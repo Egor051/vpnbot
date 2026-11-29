@@ -1118,6 +1118,11 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
         # how many single direct keys of each protocol do not follow a DNS switch.
         "fb_ask_main_ipv4",
         "fb_direct_ipv4",
+        # «🌐 Смена IP» (superadmin): which .env hosts carry the address, which links a
+        # switch to a DNS name changes (VLESS/Hysteria2) and which it does not (AWG).
+        "ipc_err_no_old",
+        "ipc_links_impact",
+        "ipc_links_confirm",
     }
     offenders = {
         key

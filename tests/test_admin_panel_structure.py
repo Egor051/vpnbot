@@ -52,6 +52,7 @@ from bot.handlers import (
     admin_warp_split_ui,
     admin_wizard,
     admin_cert,
+    admin_ipchange,
     admin_site,
     callbacks,
     common,
@@ -99,7 +100,7 @@ ROUTERS = [
     start, security, common, settings_handler, admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
     admin_warp_split_sources, admin_modules, admin_fallback, admin_relays, admin_maintenance, ssh_port, relay_hardening,
     relay_sshd, ufw,
-    admin_wizard, admin_cert, admin_site, first_setup, admin_bundles, keys, key_bundles, proxy, callbacks,
+    admin_wizard, admin_cert, admin_site, admin_ipchange, first_setup, admin_bundles, keys, key_bundles, proxy, callbacks,
 ]
 
 
@@ -419,7 +420,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
-                 admin_site]
+                 admin_site, admin_ipchange]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}

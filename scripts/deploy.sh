@@ -507,6 +507,11 @@ OUT_OF_REPO_HELPERS=(
   "scripts/wizard/vpn-bot-wizard-cert|/usr/local/sbin/vpn-bot-wizard-cert|required"
   "scripts/wizard/vpn-bot-wizard-protocol|/usr/local/sbin/vpn-bot-wizard-protocol|required"
   "scripts/wizard/vpn-bot-wizard-site|/usr/local/sbin/vpn-bot-wizard-site|required"
+  # «🌐 Смена IP» (docs/ip-change.md): the host's part of an IP change (.env, the WARP
+  # anti-loop route; the bot's DNS part through the wizard's asks). Run by the launcher's
+  # unit like every mode helper — `required` on main: the drift alert's button is on every
+  # main host. A relay has no wizard.
+  "scripts/wizard/vpn-bot-wizard-ipchange|/usr/local/sbin/vpn-bot-wizard-ipchange|required"
   # The bot's TLS certificate (docs/certificate.md): the registry of its readers and THE
   # reloadcmd acme.sh calls after a renewal (`vpn-bot-cert deploy`, once the domain is
   # adopted), the `cert` wizard mode's worker and the bot's status (sudo, exact grant

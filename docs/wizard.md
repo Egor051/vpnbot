@@ -27,6 +27,7 @@ the rest of a failed install):
 | `vpn-bot-wizard-cert` | Mode «Сертификат» (issue / renew / adopt / deploy through `vpn-bot-cert`, [certificate.md](certificate.md)) |
 | `vpn-bot-wizard-protocol` | Mode «📦 Установка протокола» (plan / apply / verify / rollback of `vpn-bot-protocol-install`, [protocol-install.md](protocol-install.md)) |
 | `vpn-bot-wizard-site` | Mode «🌐 Сайт» (plan / apply / verify / rollback of `vpn-bot-site`, the decoy site, [site.md](site.md)) |
+| `vpn-bot-wizard-ipchange` | Mode «🌐 Смена IP» (the host's part of an IP change — `.env`, the WARP anti-loop route — and the bot's part asked through `ask_bot`, [ip-change.md](ip-change.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -112,6 +113,7 @@ Changes nothing. Each check is a green / yellow / red item:
 | `disk` — `/`, `/var`, the checkout | < 1 GiB or < 5 % free | < 15 % free |
 | `reboot` — `/var/run/reboot-required` | — | a reboot is required (with the packages) |
 | `legacy_env` — the obsolete `RELAY_ENABLED` / `RELAY_NAME` / `RELAY_HOST` / `RELAY_SOURCE_IPS` in `.env` | — | they are still there: the bot does not read them (relays live in the database) — delete them ([relay.md](relay.md#the-obsolete-relay_-in-env)) |
+| `netplan` — how the WAN interface (the default route's device) gets its IPv4 in `/etc/netplan/*.yaml` | — | a static `addresses:` on it: when the hoster moves the server, the host keeps the old address and loses the network — the bot (offline then) can neither see nor fix it ([ip-change.md](ip-change.md#a-static-netplan)); dhcp4, no netplan, or the WAN not in it — green |
 
 Each item is shown in the reader's language: the helper writes `msg` and `args` next
 to the English `text`, and the bot renders the i18n message `wizard_item_<msg>` with
@@ -307,6 +309,19 @@ the run's success the bot re-lays the keys whose stored spiderX left the pool. N
 host's network (nor nginx's configuration, nor the certificate), so no dead-man. Everything about
 it: [site.md](site.md).
 
+### 🌐 Смена IP
+
+The mode `ipchange` (helper `vpn-bot-wizard-ipchange`, parameters `old` and `new` — new parameter kind
+`ipv4` in both mode tables). No button of its own in the menu: «🌐 Смена IP» opens the address's screen
+(the address the bot expects, what the WAN and the egress say, whether the links carry an address or a
+name) and starts the run from there — or the drift detector's alert does. The plan lists everything that
+names the old address — `.env`, the WARP anti-loop route (the root helper), the bot's A records, the
+failover set, the `failover_main_ipv4` override (the bot, through `ask_bot`), and what neither can change
+(UFW rules, host files, a relay without an agent: shown). Dangerous: TOTP before the plan and before apply.
+apply arms a dead-man first, verify checks from outside through a relay's agent, rollback puts back the
+host's part and the bot its own. «🔗 Ссылки на DNS-имя» on the same screen is its own confirmed step.
+Everything about it: [ip-change.md](ip-change.md).
+
 ### 🛰 Relay
 
 Not a mode: the wizard's «🛰 Relay» opens the admin panel's ONE relay screen — see
@@ -331,14 +346,20 @@ the bot), then moves SSH off 22, each step rolled back when it fails; TOTP (`rel
 
 ## The helpers' library
 
-`vpn-bot-wizard-lib` is what future modes (IP or domain change, restore) build on:
+`vpn-bot-wizard-lib` is what the modes (and future ones: domain change, restore) build on:
 
 * **dead-man** — `deadman_arm(run, seconds, helper, params)` arms
   `systemd-run --unit=vpn-bot-wizard-<id>-deadman --on-active=<N> --collect <helper>
   rollback --run <id> --deadman`; `deadman_disarm` stops the timer. A step that touches
-  the network arms it first, so a lost SSH session cannot be the end of the story. The
-  modes of this release do not touch the network; `update` relies on deploy.sh's own
+  the network arms it first, so a lost SSH session cannot be the end of the story.
+  «🌐 Смена IP» arms it before any change of the host; `update` relies on deploy.sh's own
   rollback.
+* **a step the bot does** — `ask_bot(ctx, what, timeout=…)` writes `{"event": "ask", "what",
+  "nonce"}` and waits for the bot's answer in `/run/vpn-bot/wizard/<id>.<nonce>.json` (the bot's
+  RuntimeDirectory; read with `O_NOFOLLOW`, a regular file of the bot's user, 64 KiB at most, the run
+  and the nonce must match, removed once read). The bot's monitor sees the `ask` in the status file it
+  follows anyway (`StatusSnapshot.pending_ask`) and a mode's tick hook answers it — «🌐 Смена IP» asks
+  the bot to plan, write and check its DNS records. The answer is data, never a command.
 * **backup before a change** — `backup_paths(run, paths)` writes a tar.gz with a
   sha256 manifest to `/var/lib/vpn-bot-wizard/backups/<id>/` (0600);
   `restore_backup(archive)` puts the files back with their modes and owners.
@@ -422,8 +443,11 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Certificate and DNS: a run of the `cert` mode — adopt, issue, renew, lay out ([certificate.md](certificate.md)) | «🔁 Принять текущий сертификат», «▶️ Составить план», «🔄 Проверить продление», «📦 Разложить заново»; «✅ Применить» of the plan |
 | Protocol modules: install a protocol on the server ([protocol-install.md](protocol-install.md)) | «📦 Установить» (the run's plan) and «✅ Применить» of the plan |
 | Site: deploy an archive / revert to the kept version ([site.md](site.md)) | «⬆️ Загрузить архив» (before the document; the document checks the elevation again), «↩️ Откатить на предыдущую», and «✅ Применить» of the plan |
+| IP change: a run of the `ipchange` mode, accepting a moved address ([ip-change.md](ip-change.md)) | «▶️ Составить план» (also the drift alert's «🌐 Запустить смену IP»), «✏️ Другой новый адрес» (the typed address checks the elevation again), «✅ … — ожидаемый», and «✅ Применить» of the plan |
+| IP change: direct links on a DNS name, back to the address | «✅ Перевести ссылки», «✅ Вернуть адрес» |
+| IP change: «обновите ключ» to the owners of standalone keys | «✅ Разослать» |
 | Certificate and DNS: the bot's Cloudflare token | «✏️ Задать токен» (the typed token checks the elevation again), «🗑 Удалить токен» |
-| Fallback mode: names, addresses, direct links' host, `fallback-url` | each button; a typed value checks the elevation again |
+| Fallback mode: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
 | Fallback mode: broadcast of the new proxy address ([relay.md](relay.md#the-proxies-through-the-hub)) | «✅ Разослать» |
 
 A correct code **elevates** the user for 5 minutes: inside that window nothing is asked
@@ -433,7 +457,7 @@ turns into «▶️ Продолжить», which presses the original button ag
 asked in the same message as the plan, and a correct code starts the action right there — one
 message, one confirmation; a wrong one keeps the screen and adds the error, «✖️ Отмена» drops the
 prompt. Future dangerous
-actions (rotations, IP/domain change, restore) register in `DANGEROUS_ACTIONS`
+actions (rotations, domain change, restore) register in `DANGEROUS_ACTIONS`
 (`bot/totp_gate.py`). Audit (entity `security`): `totp_enrollment_started`,
 `totp_enabled`, `totp_verified`, `totp_backup_code_used`, `totp_verify_failed`,
 `totp_locked`, `totp_backup_codes_reissued`, `totp_disabled`, `totp_reset_cli`.

@@ -57,6 +57,7 @@ async def main() -> None:
     from services.ssh_port import ssh_port_loop
     from services.ufw import ufw_deadman_loop
     from services.wizard import wizard_loop
+    from services.ip_change import ip_drift_loop
     from services.key_expiry import key_expiry_loop
     from services.offsite_backup import offsite_backup_loop
     from services.relay_health import relay_health_loop
@@ -86,6 +87,7 @@ async def main() -> None:
         ssh_port_task: asyncio.Task[None] | None = None
         ufw_deadman_task: asyncio.Task[None] | None = None
         wizard_task: asyncio.Task[None] | None = None
+        ip_drift_task: asyncio.Task[None] | None = None
         # Protocols removed from the host: every backend loop below asks this on
         # each pass (a protocol can be removed while the bot runs).
         uninstalled = services.protocol_uninstall.registry if services.protocol_uninstall is not None else None
@@ -223,6 +225,13 @@ async def main() -> None:
             # `update` restarts the bot itself — and starts the daily self-check.
             if services.wizard is not None:
                 wizard_task = asyncio.create_task(wizard_loop(services.wizard), name="setup-wizard")
+            # The main server's address (docs/ip-change.md): at startup, then every
+            # IP_DRIFT_CHECK_INTERVAL seconds; a drift alerts the superadmins once.
+            if settings.ip_drift_check_interval > 0 and services.ip_change is not None:
+                ip_drift_task = asyncio.create_task(
+                    ip_drift_loop(services.ip_change, settings.ip_drift_check_interval), name="ip-drift"
+                )
+                logger.info("IP drift detector started (interval=%ds)", settings.ip_drift_check_interval)
             server_status_task = asyncio.create_task(
                 services.server_status.run(),
                 name="server-status-sampler",
@@ -312,6 +321,15 @@ async def main() -> None:
             if wizard_task is not None:
                 wizard_task.cancel()
                 await asyncio.gather(wizard_task, return_exceptions=True)
+            if ip_drift_task is not None:
+                ip_drift_task.cancel()
+                await asyncio.gather(ip_drift_task, return_exceptions=True)
+            ip_change = getattr(services, "ip_change", None)
+            if ip_change is not None:
+                try:
+                    await ip_change.shutdown()
+                except Exception:
+                    logger.warning("IP change answers shutdown failed", exc_info=True)
             if server_status_task is not None:
                 server_status_task.cancel()
                 await asyncio.gather(server_status_task, return_exceptions=True)

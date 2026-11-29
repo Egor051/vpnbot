@@ -131,8 +131,6 @@ class AdminFallbackStates(StatesGroup):
     # The main server's / the hub's IPv4 override ("-" — derived again).
     main_ipv4 = State()
     hub_ipv4 = State()
-    # The direct links' host ("-" — .env again).
-    direct_host = State()
     # «🛟 Сделать hub»: the origin name.
     origin = State()
 
@@ -160,3 +158,10 @@ class SetupStates(StatesGroup):
     domain = State()
     # The bot's Cloudflare token: the message is deleted as soon as it is read.
     token = State()
+
+
+class IpChangeStates(StatesGroup):
+    """«🌐 Смена IP» (bot/handlers/admin_ipchange.py)."""
+
+    # The new address of the main server, typed, after the TOTP.
+    new_ip = State()

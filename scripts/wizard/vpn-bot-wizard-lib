@@ -25,6 +25,12 @@ What it holds, so that no mode re-invents it:
   deadman_*      `systemd-run --on-active=<N>` timer that runs `<helper> rollback`
                  unless the step that armed it disarms it: for steps that touch the
                  network (a lost SSH session cannot be the end of the story)
+  ask_bot        a step that needs the BOT (its database, its Cloudflare token, its
+                 relay agents' key): an {"event": "ask", "what", "nonce"} line, then
+                 the bot's answer read back from /run/vpn-bot/wizard/<id>.<nonce>.json
+                 (the bot's RuntimeDirectory; O_NOFOLLOW, a regular file of the bot's
+                 user, 64 KiB at most, the run and the nonce must match). The answer
+                 is data — a verdict and lines to show —, never a command
   backup_paths   a tar.gz of the given paths (+ manifest) before a change; restore
   contract_main  the CLI of a mode helper: plan | apply | verify | rollback
 
@@ -43,10 +49,14 @@ import fcntl
 import grp
 import hashlib
 import io
+import ipaddress
 import json
 import os
+import pwd
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -81,7 +91,15 @@ MAX_NAMES = 10
 # Parameter kind "digest": the first 16 hex of a sha256 (the archive «🌐 Сайт» deploys) or ""
 # — 16, not 64: a longer hex run looks like a secret to every redaction (utils/redact.py).
 _DIGEST_RE = re.compile(r"^[0-9a-f]{16}$")
+# Parameter kind "ipv4": a dotted-quad unicast IPv4 (no leading zeros) or "" — the
+# addresses «🌐 Смена IP» moves from and to; an IPv4 is no secret to any redaction.
+_IPV4_RE = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$")
 STEPS = ("plan", "apply", "verify", "rollback")
+# The bot's answers to ask_bot (its RuntimeDirectory, deploy/vpn-bot.service).
+BOT_ANSWER_DIR = "/run/vpn-bot/wizard"
+BOT_USER = "vpn-bot"
+MAX_ANSWER_BYTES = 64 * 1024
+_NONCE_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
 class WizardError(Exception):
@@ -98,7 +116,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "digest"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "digest" | "ipv4"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -130,7 +148,20 @@ class Param:
             if raw and not _DIGEST_RE.match(raw):
                 raise WizardError("must be 16 lowercase hex characters", 2)
             return raw
+        if self.kind == "ipv4":
+            if raw and not ipv4_ok(raw):
+                raise WizardError("must be a unicast IPv4 address", 2)
+            return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
+
+
+def ipv4_ok(raw: str) -> bool:
+    """A dotted-quad IPv4 that can be a host's address (not 0/8, loopback, multicast…)."""
+    if not _IPV4_RE.match(raw):
+        return False
+    address = ipaddress.IPv4Address(raw)
+    return not (address.is_unspecified or address.is_loopback or address.is_multicast
+                or address.is_reserved or address.is_link_local or raw.endswith(".255"))
 
 
 @dataclass(frozen=True)
@@ -199,6 +230,16 @@ MODES: dict[str, Mode] = {
             "digest": Param("digest", ""),
         },
         timeouts={"plan": 300, "apply": 600, "verify": 900, "rollback": 600},
+    ),
+    # «🌐 Смена IP» (docs/ip-change.md): the hoster moved the main server to another IPv4 —
+    # everything that names the old one: .env, the WARP anti-loop route (host, this helper)
+    # and the bot's A records, the failover set's addresses (the bot, through ask_bot).
+    # verify waits for a relay to re-resolve its upstream name (vpn-relay-resolve.timer, 5 min).
+    "ipchange": Mode(
+        helper="vpn-bot-wizard-ipchange",
+        read_only=False,
+        params={"old": Param("ipv4", ""), "new": Param("ipv4", "")},
+        timeouts={"plan": 300, "apply": 600, "verify": 1200, "rollback": 600},
     ),
 }
 
@@ -583,6 +624,96 @@ def deadman_disarm(run_id: int, log: RunLog | None = None) -> bool:
     run_cmd(["systemctl", "reset-failed", f"{deadman_unit(run_id)}.timer"], log=log)
     Status(run_id).emit("deadman", state="disarmed")
     return rc == 0
+
+
+# --------------------------------------------------------------------------- #
+# Asking the bot: a step whose work is the bot's (docs/wizard.md «A step the bot does»)
+# --------------------------------------------------------------------------- #
+ASK_INTERVAL = 0.2 if SELFTEST else 2.0
+
+
+def answer_path(run_id: int, nonce: str) -> Path:
+    if not _NONCE_RE.match(nonce):
+        raise WizardError(f"bad nonce {nonce!r}")
+    return host_path(f"{BOT_ANSWER_DIR}/{run_id}.{nonce}.json")
+
+
+def _bot_uid() -> int | None:
+    try:
+        return pwd.getpwnam(BOT_USER).pw_uid
+    except KeyError:
+        return None
+
+
+def read_bot_answer(run_id: int, nonce: str) -> dict[str, Any] | None:
+    """The bot's answer for (*run_id*, *nonce*), or None while it is not there. A file
+    that is not the bot's plain answer (a symlink, another owner, writable by others,
+    too big, another run or nonce, not a JSON object) is refused — never followed."""
+    path = answer_path(run_id, nonce)
+    try:
+        dfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise WizardError(f"{BOT_ANSWER_DIR}: {exc.strerror}") from None
+    try:
+        try:
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise WizardError(f"the bot's answer: {exc.strerror}") from None
+        with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise WizardError("the bot's answer is not a regular file")
+            if not SELFTEST and (st.st_uid not in (0, _bot_uid()) or st.st_mode & 0o022):
+                raise WizardError(f"the bot's answer: owner uid {st.st_uid}, mode {st.st_mode & 0o7777:04o} — refused")
+            data = fh.read(MAX_ANSWER_BYTES + 1)
+        if len(data) > MAX_ANSWER_BYTES:
+            raise WizardError("the bot's answer is too big")
+        try:
+            answer = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise WizardError("the bot's answer is not JSON") from None
+        if not isinstance(answer, dict) or answer.get("run") != run_id or answer.get("nonce") != nonce:
+            raise WizardError("the bot's answer is of another run")
+        with contextlib.suppress(OSError):
+            fence(path)
+            os.unlink(path.name, dir_fd=dfd)
+        return answer
+    finally:
+        os.close(dfd)
+
+
+def ask_bot(ctx: Ctx, what: str, *, timeout: float, **fields: Any) -> dict[str, Any] | None:
+    """Ask the bot to do *what* for this run and wait for its answer (None: it did not
+    answer within *timeout* s, or answered with a file that was refused). The bot sees the
+    ``ask`` line in the status file it follows anyway (services/wizard.py)."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", what):
+        raise WizardError(f"bad ask {what!r}")
+    if SELFTEST and os.environ.get("VPN_BOT_WIZARD_SELFTEST_ASK_TIMEOUT"):
+        timeout = float(os.environ["VPN_BOT_WIZARD_SELFTEST_ASK_TIMEOUT"])
+    nonce = secrets.token_hex(8)
+    ctx.event("ask", what=what, nonce=nonce, **fields)
+    ctx.log.write(f"asked the bot: {what} ({nonce}), waiting up to {timeout:.0f}s")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            answer = read_bot_answer(ctx.run_id, nonce)
+        except WizardError as exc:
+            ctx.log.write(f"the bot's answer to {what} refused: {exc}")
+            ctx.event("answered", what=what, nonce=nonce, ok=False, refused=str(exc))
+            return None
+        if answer is not None:
+            ctx.log.write(f"the bot answered {what}: ok={bool(answer.get('ok'))}")
+            ctx.event("answered", what=what, nonce=nonce, ok=bool(answer.get("ok")))
+            return answer
+        if time.monotonic() >= deadline:
+            ctx.log.write(f"the bot did not answer {what} within {timeout:.0f}s")
+            ctx.event("answered", what=what, nonce=nonce, ok=False, timeout=True)
+            return None
+        time.sleep(ASK_INTERVAL)
 
 
 # --------------------------------------------------------------------------- #

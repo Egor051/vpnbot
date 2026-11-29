@@ -163,6 +163,39 @@ class FailoverRepository:
         row = await self.db.conn.execute_fetchone(query, tuple(params))
         return int(row["n"]) - int(row["children"]) if row is not None else 0
 
+    async def standalone_keys(
+        self, key_types: Sequence[str], *, issued_before: str | None = None
+    ) -> list[tuple[int, int, str]]:
+        """(owner, key id, key type) of every ACTIVE standalone key of *key_types*: no
+        relay (its link carries the main server's host) and no bundle owning it (a
+        subscription child is re-rendered on every refresh — it follows by itself). The
+        keys whose owners «🌐 Смена IP» asks to re-import (services/ip_change.py), ordered
+        by owner.
+
+        "No bundle owning it" is the key list's own question (repositories/vpn_keys.py
+        ``_BUNDLE_OWNED``, an anti-join), not a NULL bundle_id: a child whose apply died
+        before its attach is shown to its owner as a standalone key and no subscription
+        serves it — the owner is told like for any standalone key.
+
+        *issued_before*: only the ones issued before that instant (the moment the direct
+        links' host became a name — later ones already carry the name).
+        """
+        wanted = [k for k in key_types if k in ("xray", "hysteria2", "awg")]
+        if not wanted:
+            return []
+        placeholders = ", ".join("?" for _ in wanted)
+        params: list[object] = [_ACTIVE, *wanted]
+        query = (
+            "SELECT owner_user_id, id, key_type FROM vpn_keys WHERE status = ? AND relay IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle_id) "
+            f"AND key_type IN ({placeholders})"
+        )
+        if issued_before:
+            query += " AND created_at < ?"
+            params.append(issued_before)
+        rows = await self.db.conn.execute_fetchall(query + " ORDER BY owner_user_id, id", tuple(params))
+        return [(int(row["owner_user_id"]), int(row["id"]), str(row["key_type"])) for row in rows]
+
 
 def names_of(rows: Sequence[FailoverName]) -> frozenset[str]:
     return frozenset(row.name for row in rows)

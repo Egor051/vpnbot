@@ -731,6 +731,7 @@ WIZARD_HELPERS = [
     "vpn-bot-wizard-cert",
     "vpn-bot-wizard-protocol",
     "vpn-bot-wizard-site",
+    "vpn-bot-wizard-ipchange",
     "vpn-bot-cert",
     "vpn-bot-protocol-install",
     "vpn-bot-site",

@@ -88,6 +88,12 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     # «🌐 Сайт» (bot/handlers/admin_site.py): a run of the wizard's «site» mode — an
     # uploaded archive or a kept version on the decoy site.
     "wizard_site": "dangerous_wizard_site",
+    # «🌐 Смена IP» (bot/handlers/admin_ipchange.py): a run of the wizard's «ipchange» mode
+    # (and accepting a moved address as the expected one), direct links on a DNS name, and
+    # «обновите ключ» to the owners of standalone keys.
+    "wizard_ipchange": "dangerous_wizard_ipchange",
+    "links_to_name": "dangerous_links_to_name",
+    "ipc_notice": "dangerous_ipc_notice",
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).
     "first_setup": "dangerous_first_setup",
     "dns_token": "dangerous_dns_token",
