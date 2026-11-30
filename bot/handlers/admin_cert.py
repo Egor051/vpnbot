@@ -12,7 +12,7 @@ the diff, then «✅ Применить» (both behind TOTP), apply → verify �
   «📦 Разложить заново»           the current pair to a reader whose copy differs
   «🔑 Токен Cloudflare»           the bot's ONE token (services/dns.py): typed into the
                                   chat — the message is deleted the moment it is read —,
-                                  checked against the zone (verify, read, a TXT probe
+                                  checked against every zone of the names (verify, read, a TXT probe
                                   written and deleted) BEFORE it is stored
 """
 
@@ -301,13 +301,14 @@ async def cert_token_input(message: Message, state: FSMContext, services: Servic
             return
         status, _ = await _status(services, actor)
         try:
-            name = _cert(services).token_check_name(status, actor)
-            check = await _dns(services).set_token(actor, raw, name)
+            names = _cert(services).token_check_names(status, actor)
+            check = await _dns(services).set_token(actor, raw, names)
         except InvalidOperation as exc:
             await message.answer(f"{h(service_error_text(exc))}\n{t('cert_try_again')}", reply_markup=cancel_keyboard("cert:token"))
             return
         await state.clear()
-        notice = t("cert_token_saved", fp=code(check.fingerprint), zone=code(check.zone.name))
+        zones = ", ".join(z.name for z in check.zones) or check.zone.name
+        notice = t("cert_token_saved", fp=code(check.fingerprint), zone=code(zones))
         text, markup = await _token_screen(services, actor, notice)
         await message.answer(text, reply_markup=markup)
     except Exception as exc:

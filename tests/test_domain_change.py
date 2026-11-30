@@ -46,6 +46,7 @@ from services.domain_change import (
     merge_sub_hosts,
     under,
 )
+from services.errors import InvalidOperation
 from services.relay_ssh import AgentReply
 
 pytestmark = pytest.mark.timeout(60)
@@ -77,10 +78,10 @@ class FakeRunner:
         return SimpleNamespace(returncode=0, stdout=out + "\n", stderr="")
 
 
-def _run(run_id: int = 1, *, stage: str = "add", state: str = "running") -> WizardRun:
+def _run(run_id: int = 1, *, stage: str = "add", state: str = "running", params: dict[str, str] | None = None) -> WizardRun:
     return WizardRun(
         id=run_id, mode=MODE, state=state, phase="execute", current_step="apply",
-        params={"stage": stage, "old": OLD, "new": NEW, "zone": ZONE}, started_by=ADMIN, origin="manual",
+        params=params or {"stage": stage, "old": OLD, "new": NEW, "zone": ZONE}, started_by=ADMIN, origin="manual",
         chat_id=ADMIN, message_id=1, log_path="", summary="", plan_ready=False, active=state in ("running", "planned"),
         created_at=NOW, updated_at=NOW, finished_at=None, reported_at=None,
     )
@@ -325,6 +326,73 @@ async def test_start_works_out_the_old_domain_and_the_zone(fb: Fallback) -> None
     with pytest.raises(DomainChangeError) as exc:
         await service.start(ADMIN, "finish")
     assert exc.value.key == "dom_err_no_grace"
+
+
+# ── a move into another zone of the bot's token ─────────────────────────────
+
+OTHER_ZONE = "example.org"
+FAR = f"vpn.{OTHER_ZONE}"
+
+
+async def test_a_move_into_another_zone_of_the_token_runs_like_one_inside_its_zone(fb: Fallback) -> None:
+    """The new domain in another zone of the same token: start() names both zones (and
+    proves the token edits each: a TXT probe created and deleted in both), the bot's plan,
+    DNS, apply and verify work per name in its own zone, the grace keeps the old zone, and
+    the finish is started with both."""
+    fb.cf.zones[OTHER_ZONE] = "z2"
+    ru1 = await _old_world(fb)
+    fb.client.replies["check-sni"] = AgentReply(0, {"ok": True, "check_sni": FAR, "tls": "ok", "agent": "6"})
+    fb.client.replies["status"] = AgentReply(0, {"ok": True, "agent": "6", "check_sni": FAR, "target_host": FAR,
+                                                 "check": {"rc": 0, "lines": ["vpn-relay-apply: check OK"]}})
+    wizard = FakeWizard()
+    service = world(fb, wizard=wizard)
+    started = await service.start(ADMIN, "add", FAR)
+    params = {"stage": "add", "old": OLD, "new": FAR, "zone": OTHER_ZONE, "old_zone": ZONE}
+    assert started.params == params
+    probes = [c[2]["name"] for c in fb.cf.calls if c[0] == "POST" and c[2] and c[2].get("type") == "TXT"]
+    assert sorted(probes) == [f"_vpn-bot-token-check.{ZONE}", f"_vpn-bot-token-check.{OTHER_ZONE}"]
+    assert not [r for r in fb.cf.records.values() if r["type"] == "TXT"], "every probe deleted"
+    run = _run(params=params)
+    plan = await service.plan_part(run)
+    assert plan["ok"] and plan["blocking"] == [], plan
+    dns = await service.dns_part(run, plan["digest"])
+    assert dns["ok"], dns
+    for name in (FAR, f"www.{FAR}", f"panel.{FAR}"):
+        [record] = fb.cf.a(name)
+        assert (record["content"], record["proxied"], record["ttl"]) == (MAIN, False, 60), name
+    assert (await fb.records_repo.get(f"www.{FAR}")).zone_id == "z2", "written in the new zone"
+    applied = await service.apply_part(run, plan["digest"])
+    assert applied["ok"], applied
+    relay = await fb.relays_repo.get_by_id(ru1.id)
+    assert relay.agent.target_host == FAR and relay.agent.last_status["check_sni"] == FAR
+    verified = await service.verify_part(run)
+    assert verified["ok"], verified
+    await wizard.finish_hooks[MODE](_run(state="succeeded", params=params))
+    state = json.loads(await fb.db.get_meta(META_STATE))
+    assert (state["state"], state["zone"], state["old_zone"]) == ("grace", OTHER_ZONE, ZONE)
+    finish = await service.start(ADMIN, "finish")
+    assert finish.params == {**params, "stage": "finish"}
+
+
+async def test_a_move_into_another_zone_needs_the_token_to_edit_it_and_to_see_the_old_one(fb: Fallback) -> None:
+    fb.cf.zones[OTHER_ZONE] = "z2"
+    fb.cf.no_edit_zones.add("z2")
+    wizard = FakeWizard()
+    service = world(fb, wizard=wizard)
+    with pytest.raises(InvalidOperation) as exc:
+        await service.start(ADMIN, "add", FAR)
+    assert exc.value.key == "dns_err_token_no_edit" and exc.value.params["zone"] == OTHER_ZONE
+    assert wizard.run is None, "refused before a plan"
+    # The old domain at another DNS provider: its names cannot be validated with this token.
+    service.cert = FakeCert(["vpn.duckdns.org"])  # type: ignore[assignment]
+    with pytest.raises(DomainChangeError) as dexc:
+        await service.start(ADMIN, "add", NEW)
+    assert dexc.value.key == "dom_err_other_zone" and dexc.value.params["old"] == "vpn.duckdns.org"
+    assert wizard.run is None
+    # A name in no zone of the token at all is still refused by the zone lookup.
+    with pytest.raises(InvalidOperation) as nexc:
+        await service.start(ADMIN, "add", "vpn.example.com")
+    assert nexc.value.key == "dns_err_no_zone"
 
 
 # ── the counter ───────────────────────────────────────────────────────────────

@@ -34,7 +34,8 @@ a tick hook of the wizard's monitor) into ``<HELPER_STAGING_ROOT>/wizard/<run>.<
 
 Each write is journaled FIRST (``schema_meta`` ``domain_journal``); when the run ends without
 success :meth:`after_finish` (an after-finish hook) puts every journaled write back. On
-success of ``add`` the grace starts (``domain_change``: old, new, zone, since); of
+success of ``add`` the grace starts (``domain_change``: old, new, zone — and old_zone when
+the old domain is in another zone of the bot's token —, since); of
 ``finish`` it ends.
 
 THE COUNTER (:meth:`refresh_counts`; hourly during the grace, and when the screen opens).
@@ -435,6 +436,8 @@ class DomainChangeService:
             if state is None:
                 raise DomainChangeError("нет переезда", key="dom_err_no_grace")
             params = {"stage": "finish", "old": state["old"], "new": state["new"], "zone": state["zone"]}
+            if state.get("old_zone"):
+                params["old_zone"] = state["old_zone"]
             return await self.wizard.start(actor_user_id, MODE, params, chat_id=chat_id, message_id=message_id)
         if stage != "add":
             raise ValueError(stage)
@@ -456,10 +459,22 @@ class DomainChangeService:
         if self.dns is None or not self.dns.token_set():
             raise DomainChangeError("нет токена", key="dns_err_no_token")
         zone = await self.dns.zone(target)
-        if not under(old, zone.name):
-            raise DomainChangeError("разные зоны", key="dom_err_other_zone",
-                                    params={"old": old, "new": target, "zone": zone.name})
+        try:
+            old_zone = await self.dns.zone(old)
+        except InvalidOperation as exc:
+            if exc.key != "dns_err_no_zone":
+                raise
+            # The grace's certificate carries the old names too: their DNS-01 (and every
+            # renewal's) needs a zone of THIS token — another DNS provider is not supported.
+            raise DomainChangeError("старый домен вне зон токена", key="dom_err_other_zone",
+                                    params={"old": old, "new": target, "zone": zone.name}) from None
         params = {"stage": "add", "old": old, "new": target, "zone": zone.name}
+        if old_zone.id != zone.id:
+            # Two zones of the bot's token: vpn-bot-cert validates each name in its own (its
+            # DNS hook pins both ids). The token must EDIT both — DNS-01 of the old and the new
+            # names, the new names' A records — proven before the plan (services/dns.py).
+            await self.dns.check_stored_token([old, target])
+            params["old_zone"] = old_zone.name
         return await self.wizard.start(actor_user_id, MODE, params, chat_id=chat_id, message_id=message_id)
 
     # ── the wizard's asks ─────────────────────────────────────────────────────
@@ -996,10 +1011,12 @@ class DomainChangeService:
         plan = _load(await self.store.get_meta(META_PLAN))
         note: str | None = None
         stage, old, new, zone = (run.params.get(k, "") for k in ("stage", "old", "new", "zone"))
+        old_zone = run.params.get("old_zone", "")
         if run.state == "succeeded":
             if stage == "add":
                 await self.store.set_meta(META_STATE, json.dumps({
                     "state": "grace", "old": old, "new": new, "zone": zone, "since": self.clock.now(), "run": run.id,
+                    **({"old_zone": old_zone} if old_zone else {}),
                 }, sort_keys=True))
                 note = i18n.t("dom_note_grace", old=old, new=new)
             else:

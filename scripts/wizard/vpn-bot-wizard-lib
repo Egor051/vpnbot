@@ -82,8 +82,9 @@ MAX_RUN_ID = 10**9
 _RUN_ID_RE = re.compile(r"^[1-9][0-9]{0,9}$")
 _PARAM_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 # Parameter kinds that carry text: a comma-separated list of DNS names (lowercase, at
-# most MAX_NAMES; a wildcard only as the first label) and a Cloudflare zone's name (its
-# id would look like a secret to every redaction and is asked by vpn-bot-cert). An empty
+# most MAX_NAMES; a wildcard only as the first label), a Cloudflare zone's name (its
+# id would look like a secret to every redaction and is asked by vpn-bot-cert) and a
+# comma-separated list of zone names ("zones": names spanning zones of the token). An empty
 # value is the default ("not given"); services/wizard_modes.py types them the same way.
 _DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -118,7 +119,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "digest" | "ipv4" | "name"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -145,6 +146,11 @@ class Param:
         if self.kind == "zone":
             if raw and not _ZONE_RE.match(raw):
                 raise WizardError("must be a DNS zone name (lowercase)", 2)
+            return raw
+        if self.kind == "zones":
+            zones = raw.split(",") if raw else []
+            if len(zones) > MAX_NAMES or len(set(zones)) != len(zones) or not all(_ZONE_RE.match(z) for z in zones):
+                raise WizardError(f"must be up to {MAX_NAMES} distinct DNS zone names (lowercase), comma-separated", 2)
             return raw
         if self.kind == "digest":
             if raw and not _DIGEST_RE.match(raw):
@@ -209,7 +215,7 @@ MODES: dict[str, Mode] = {
         params={
             "action": Param("enum", "deploy", choices=("issue", "renew", "adopt", "deploy")),
             "names": Param("names", ""),
-            "zone": Param("zone", ""),
+            "zone": Param("zones", ""),  # the names' zones: several when they span zones of the token
         },
         timeouts={"plan": 180, "apply": 2700, "verify": 180, "rollback": 300},
     ),
@@ -248,7 +254,8 @@ MODES: dict[str, Mode] = {
         timeouts={"plan": 300, "apply": 600, "verify": 1200, "rollback": 600},
     ),
     # «🌐 Смена домена» (docs/domain-change.md): the domain the server is known by moves
-    # (`old` → `new`, both in the Cloudflare zone `zone`) in two runs — `stage=add` (grace:
+    # (`old` → `new`: the Cloudflare zone `zone`, the old one's `old_zone` when it is another
+    # zone of the bot's token) in two runs — `stage=add` (grace:
     # the certificate covers both, REALITY serverNames and nginx carry both, .env and the
     # links say the new one, the bot's A records and its relays follow) and, later,
     # `stage=finish` (the old names leave serverNames, nginx, the certificate and the bot's
@@ -260,7 +267,8 @@ MODES: dict[str, Mode] = {
             "stage": Param("enum", "add", choices=("add", "finish")),
             "old": Param("name", ""),
             "new": Param("name", ""),
-            "zone": Param("zone", ""),
+            "zone": Param("zone", ""),       # the new domain's zone
+            "old_zone": Param("zone", ""),   # the old domain's, when another one ("" = the same)
         },
         timeouts={"plan": 300, "apply": 3300, "verify": 1200, "rollback": 1200},
     ),

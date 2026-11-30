@@ -8,6 +8,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A domain change between two Cloudflare zones of the bot's token** (docs/domain-change.md,
+  docs/certificate.md «Names in several zones») — e.g. `example.org` → `example.net`, both in the bot's
+  account: the grace's ONE certificate carries names of both zones. acme.sh's `dns_cf` cannot validate that
+  (one `CF_Zone_ID` for every name of a run, and with none it falls back to `account.conf`'s and saves the
+  token there), so:
+  - **`vpn-bot-cert issue` / `renew` take `--zone ZONE[,ZONE…]`**: every name belongs to the longest zone it
+    is under (a name under none is refused before acme.sh), each zone's id is asked with the bot's token and
+    PINNED by the helper. Names of one zone keep `dns_cf` + `CF_Zone_ID` exactly as before; names of several
+    go through the helper's own acme.sh DNS hook `/root/.acme.sh/dnsapi/dns_vpnbot_cf.sh` (root 0600, no
+    shebang — acme.sh's upgrade rewrites dnsapi shebangs), which calls the new verb `vpn-bot-cert dns-hook
+    add|rm --zones zone:id,… -- <fulldomain> <txt>`: the `_acme-challenge` TXT record created / deleted (only
+    the record holding that value) in the name's pinned zone, with the bot's token read from its file — no
+    `account.conf` is ever read, no token handed to acme.sh. The pins are written to the domain's conf
+    (`VPN_BOT_CF_ZONES`; no `CF_Token` / `CF_Zone_ID` there), so every renewal — cron's included — validates
+    the same way; `renew --force --zone …` writes the hook again and re-pins. `--expect-*` and the rollback per
+    group are unchanged. `status` shows such a domain's DNS (`dns_vpnbot_cf`), its token as the bot's, and a
+    red problem for a missing / foreign hook file or a name without a pinned zone.
+  - **The domain mode**: the new parameter `old_zone` (kind `zone`, both mode tables; "" = the same zone);
+    `cert_plan` accepts a name in either zone, `vpn-bot-cert issue` gets both; the grace state keeps
+    `old_zone` for «🏁 Завершить». `DomainChangeService.start()` takes a new domain in another zone of the
+    token and runs `DnsService.check_token` on BOTH zones first (visible, readable, a TXT probe in each);
+    an old domain in no zone of the token (another DNS provider, duckdns → Cloudflare) is still refused
+    (`dom_err_other_zone`, reworded).
+  - **«🔐 Сертификат и DNS»**: issue / renew carry every zone of the names (the cert mode's `zone` is of the
+    new kind `zones`, both tables); a name in no zone of the token is refused before a plan
+    (`cert_err_other_zone`, reworded); a new token is checked against every zone of the certificate's names
+    (`check_token` takes several names; `DnsZoneNotFound` / `dns_err_no_zone` tell «no zone» from an API
+    failure).
+
 - **«🧙 Мастер настройки → 🌐 Смена домена»: the server's domain moves from the bot** (docs/domain-change.md) —
   the repeatable version of the move duckdns → anycastedge.net made by hand (vless-selfsteal d1-d3). The new
   wizard mode `domain` (`scripts/wizard/vpn-bot-wizard-domain`, parameters `stage` = `add` | `finish`, `old` /

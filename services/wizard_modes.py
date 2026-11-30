@@ -25,8 +25,9 @@ class WizardParamError(InvalidOperation):
 
 
 # The text kinds of scripts/wizard/vpn-bot-wizard-lib, typed identically: a comma list of
-# lowercase DNS names (at most MAX_NAMES, distinct) and a Cloudflare zone's NAME (not its id:
-# 32 hex look like a secret to utils/redact and would be masked in the run's params); "" = not given.
+# lowercase DNS names (at most MAX_NAMES, distinct), a Cloudflare zone's NAME (not its id:
+# 32 hex look like a secret to utils/redact and would be masked in the run's params) and a
+# comma list of zone names ("zones": a certificate whose names span zones); "" = not given.
 _DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 MAX_NAMES = 10
@@ -49,7 +50,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "digest" | "ipv4" | "name"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -83,6 +84,12 @@ class ParamSpec:
         if self.kind == "zone":
             if not isinstance(value, str) or (value and not _ZONE_RE.match(value)):
                 raise WizardParamError(f"{name}: не имя зоны", key="wizard_param_invalid", params={"name": name})
+            return value
+        if self.kind == "zones":
+            zones = value.split(",") if isinstance(value, str) and value else []
+            if (not isinstance(value, str) or len(zones) > MAX_NAMES or len(set(zones)) != len(zones)
+                    or not all(_ZONE_RE.match(z) for z in zones)):
+                raise WizardParamError(f"{name}: не имена зон", key="wizard_param_invalid", params={"name": name})
             return value
         if self.kind == "digest":
             if not isinstance(value, str) or (value and not _DIGEST_RE.match(value)):
@@ -161,7 +168,8 @@ MODES: dict[str, WizardMode] = {
         params={
             "action": ParamSpec("enum", "deploy", choices=("issue", "renew", "adopt", "deploy")),
             "names": ParamSpec("names", ""),
-            "zone": ParamSpec("zone", ""),
+            # The zones of the names (comma-separated: names in several zones of the token).
+            "zone": ParamSpec("zones", ""),
         },
         menu=False,
     ),
@@ -216,7 +224,7 @@ MODES: dict[str, WizardMode] = {
     # one) and `stage=finish` (the old names go). The host's part is the root helper's
     # (certificate, REALITY serverNames, nginx, .env), the bot's part — its A records, the
     # failover set, its relays — answered through the wizard's asks. Started from its own
-    # screen (services/domain_change.py works out the names and the zone).
+    # screen (services/domain_change.py works out the names and the zones).
     "domain": WizardMode(
         key="domain",
         helper="vpn-bot-wizard-domain",
@@ -227,7 +235,10 @@ MODES: dict[str, WizardMode] = {
             "stage": ParamSpec("enum", "add", choices=("add", "finish")),
             "old": ParamSpec("name", ""),
             "new": ParamSpec("name", ""),
+            # The new domain's zone, and the old domain's when it is another zone of the bot's
+            # token ("" = the same one): vpn-bot-cert validates each name in its own zone.
             "zone": ParamSpec("zone", ""),
+            "old_zone": ParamSpec("zone", ""),
         },
         menu=False,
     ),

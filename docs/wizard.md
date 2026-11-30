@@ -264,9 +264,10 @@ operator reads it. Parameter `force` (`0`/`1`) is `FORCE=1`.
 ### 🔐 Сертификат и DNS
 
 The mode `cert` (helper `vpn-bot-wizard-cert`, parameters `action` = `issue` | `renew` | `adopt`
-| `deploy`, `names` — a comma list of DNS names, `zone` — the Cloudflare zone's **name**). It has no
+| `deploy`, `names` — a comma list of DNS names, `zone` — the Cloudflare zone's **name**, or several,
+comma-separated — the parameter kind `zones` — when the names span zones of the bot's token). It has no
 button of its own in the menu: «🔐 Сертификат и DNS» opens the certificate's screen, which works out
-the parameters (the names the certificate has, the zone the bot's token was checked against) and
+the parameters (the names the certificate has, the zones of those names as the bot's token sees them) and
 starts the run from there. A plan with the diff first (the acme.sh conf lines, the certificate before
 and after, every reader of the registry and what happens to it), then «✅ Применить»; dangerous: TOTP
 before the plan and before apply. apply takes a backup of everything it may touch (the acme.sh domain
@@ -326,9 +327,10 @@ Everything about it: [ip-change.md](ip-change.md).
 ### 🌐 Смена домена
 
 The mode `domain` (helper `vpn-bot-wizard-domain`, parameters `stage` = `add` | `finish`, `old` and `new`
-— new parameter kind `name`, ONE DNS name, in both mode tables — and `zone`). No button of its own in the
-menu: «🌐 Смена домена» opens the domain's screen, which works out the old domain (the certificate's name)
-and the zone, and starts the runs from there. Two runs: **add** — the grace: the certificate covers the old
+— new parameter kind `name`, ONE DNS name, in both mode tables —, `zone` — the new domain's — and
+`old_zone` — the old domain's when it is another zone of the bot's token, else ""). No button of its own in
+the menu: «🌐 Смена домена» opens the domain's screen, which works out the old domain (the certificate's
+name) and the zones, and starts the runs from there. Two runs: **add** — the grace: the certificate covers the old
 and the new names, REALITY's serverNames and nginx's `server_name` carry both, `.env`'s `XRAY_SNI` /
 `HYSTERIA2_SNI` (and so the subscription's host) say the new one, the bot's A records, failover set and
 relays follow; **finish** — after its own confirmation with the migration counter, only the old names go.

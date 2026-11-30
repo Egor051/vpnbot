@@ -49,8 +49,9 @@ fails rather than guess what such a reader serves (the same for hysteria with an
 |---|---|
 | `status [--json]` | Read-only. Every acme.sh domain (SAN, expiry, key type, whether the key matches, reloadcmd, the Cloudflare credential it renews with — a fingerprint only), the bot's domain (the one whose reloadcmd is `vpn-bot-cert deploy`) or the domain to adopt, every reader (installed or why not, its files: present, equal to acme.sh's, owner and mode, the expiry on the copy), the bot's token (fingerprint), the cron line, and the **problems** with a level. The bot's screen and the self-check show these. Text of the host's own configuration (a hand-made reloadcmd may carry a health-check URL, a header or an API key) is shown **redacted** — `utils/redact`'s patterns plus any header, `NAME=value`, `--flag value` or `curl -u` named like a credential; the screen redacts it once more. |
 | `deploy [--domain D] [--all] [--dry-run] [--json]` | THE reloadcmd (below). |
-| `issue --names a,b --zone ZONE` | DNS-01 (`dns_cf`) with the bot's token, Let's Encrypt, the domain's key type (`ec-256` for a new one), `--force`; then the install-cert above, then deploy. acme.sh is installed first when it is missing. The certificate's name cannot change here (that is a domain change) — unless `--rename-from OLD` names the current one: the finish of «🌐 Смена домена» ([domain-change.md](domain-change.md)), where the first of `--names` becomes a NEW acme.sh domain (install-cert, deploy) and OLD is released; any other `--rename-from` is refused before acme.sh runs. |
-| `renew --force [--zone ZONE]` | `acme.sh --renew --force` of the bot's domain — to prove a renewal works end to end. With the bot's token, the domain's saved `CF_Token` / `CF_Zone_ID` are set to it first (acme.sh sources the domain's conf on a renewal), so cron renews with the same token afterwards. Then deploy. |
+| `issue --names a,b --zone ZONE[,ZONE…]` | DNS-01 with the bot's token (names in one zone: `dns_cf`; in several: the helper's own DNS hook — [below](#names-in-several-zones)), Let's Encrypt, the domain's key type (`ec-256` for a new one), `--force`; then the install-cert above, then deploy. acme.sh is installed first when it is missing. The certificate's name cannot change here (that is a domain change) — unless `--rename-from OLD` names the current one: the finish of «🌐 Смена домена» ([domain-change.md](domain-change.md)), where the first of `--names` becomes a NEW acme.sh domain (install-cert, deploy) and OLD is released; any other `--rename-from` is refused before acme.sh runs. |
+| `renew --force [--zone ZONE[,ZONE…]]` | `acme.sh --renew --force` of the bot's domain — to prove a renewal works end to end. With the bot's token, the domain's saved `CF_Token` / `CF_Zone_ID` are set to it first (acme.sh sources the domain's conf on a renewal), so cron renews with the same token afterwards — or, for a domain the DNS hook validates, the hook file is written again and the zones are pinned anew. Then deploy. |
+| `dns-hook add\|rm --zones ZONE:ID,… -- FULLDOMAIN TXT` | acme.sh's DNS hook only (below): the `_acme-challenge` TXT record of one name created / deleted in its pinned zone. |
 | `adopt [--domain D] [--dry-run]` | The migration (below): the domain is taken as it is, only its install-cert is rewritten. With several domains naming `vpn-bot-cert deploy`, `--domain` picks the one that stays the bot's. Every **other** domain that still reaches the readers is **released**: a reloadcmd naming the helper is emptied, and so is every `Le_Real*` path into the registry (acme.sh copies to those itself after a renewal, without calling the helper); its other targets and its own reloadcmd stay. `issue` releases them the same way, and an adopted host with such a writer added by hand can be adopted again to release it. |
 | `act` | Every installed reader's check and action on the files it has — nothing is written. The wizard's rollback uses it. |
 
@@ -117,7 +118,7 @@ Read»** and **«Zone · DNS · Edit»** on the zone — the bot and `vpn-bot-ce
 Before it is stored the bot checks it through the API (`services/dns.py`):
 
 1. `GET /user/tokens/verify` — active;
-2. the zone of the names typed for «🆕 Выпустить» (else the certificate's name, else `HYSTERIA2_SNI`) is visible to it — on a fresh host with neither, the names are typed first;
+2. the zone of the names typed for «🆕 Выпустить» (else the certificate's names, else `HYSTERIA2_SNI`) is visible to it — on a fresh host with neither, the names are typed first; names in several zones (the grace of a domain change between zones): steps 2–4 for **every** zone among them;
 3. its records can be read;
 4. a TXT record `_vpn-bot-token-check.<zone>` is created **and deleted** — the only proof of
    «Zone · DNS · Edit» Cloudflare gives a token that may not read its own permissions (DNS-01 does
@@ -131,12 +132,43 @@ may be replaced while a renewal runs (and asking Cloudflare for the zone's id ta
 writes the newer token in its turn — the conf ends with the token the file holds (a token that keeps
 changing is refused after three turns instead of being written half way).
 
-A certificate's names must all be in one zone (`CF_Zone_ID` is one zone): issue and renew refuse
-names from another zone while the run is built, before a plan is shown. For `issue` the bot passes
-the zone's **name**; `vpn-bot-cert` asks Cloudflare for its id with the
-token (`GET /zones?name=`) and gives acme.sh `CF_Zone_ID` — a zone id left in acme.sh's
-`account.conf` by another setup is never used. (The id is not passed along: 32 hex characters are
-masked as a secret by every redaction, the wizard's stored parameters included.)
+Every name of a certificate must be in a zone the bot's token sees: issue and renew refuse a name in
+none while the run is built, before a plan is shown. The bot passes the zones' **names** (`--zone`,
+comma-separated when there are several); `vpn-bot-cert` maps each name to the longest of them it is
+under and asks Cloudflare for each zone's id with the token (`GET /zones?name=`) — the ids are
+**pinned** by the helper: a zone id left in acme.sh's `account.conf` by another setup is never used.
+(An id is not passed along: 32 hex characters are masked as a secret by every redaction, the wizard's
+stored parameters included.)
+
+### Names in several zones
+
+A domain change between two zones of the token ([domain-change.md](domain-change.md)) keeps the old
+and the new names in ONE certificate during the grace. acme.sh's `dns_cf` cannot validate that: every
+name of one acme.sh run shares one environment, so ONE `CF_Zone_ID` for all of them (its zone lookup
+then cuts any name by that zone's length), and without one it falls back to `account.conf`'s
+(`CF_Zone_ID="${CF_Zone_ID:-$(_readaccountconf_mutable CF_Zone_ID)}"`) and saves the token into
+`account.conf` for every other domain. So names in one zone keep `dns_cf` with that zone's id exactly
+as before, and names in several go through the helper's **own DNS hook**:
+
+* `/root/.acme.sh/dnsapi/dns_vpnbot_cf.sh` (root 0600, written by the helper, **no shebang** — acme.sh's
+  upgrade rewrites the shebang of every dnsapi file): acme.sh sources it and calls
+  `dns_vpnbot_cf_add/_rm <fulldomain> <txt>` per name; those run `vpn-bot-cert dns-hook add|rm
+  --zones "$VPN_BOT_CF_ZONES" -- <fulldomain> <txt>`;
+* `dns-hook` creates (deletes: only the record holding that value — a wildcard and its base share the
+  name) the `_acme-challenge.<name>` TXT record in the zone whose id was **pinned** for the longest
+  zone the name is under — a name under none is refused, nothing is discovered — with the bot's token
+  read from its file at that moment; it takes no lock (cron's renewal calls it as well as `issue`);
+* `VPN_BOT_CF_ZONES` (`zone:id,zone:id`): exported by the helper for `issue`, and written into the
+  domain's conf afterwards — every renewal, cron's included, sources the conf and hands it to the hook.
+  Such a conf holds **no** `CF_Token` / `CF_Zone_ID`: the hook reads the bot's token file (a replaced
+  token is used at the next renewal), and no single zone's id lingers in it.
+
+`status` shows such a domain's DNS (`dns: dns_vpnbot_cf`) and its token as the bot's (`source: bot`),
+and a red problem when the hook file is missing or not the helper's, or when a name has no pinned zone
+— «🔄 Проверить продление» (`renew --force --zone …`) writes the hook again and pins the zones anew.
+Issued again with names of one zone (the finish of the move without a rename), the domain is back on
+`dns_cf` and the pins are emptied. Another DNS provider (duckdns → Cloudflare) stays out of reach: the
+old names' DNS-01 needs a zone of this token.
 
 ## The DNS records the bot owns
 
@@ -260,11 +292,13 @@ token. Without the helper (a host not deployed yet) the old per-file check runs.
 | `/var/lib/vpn-bot-cert/state.json` | which pair each reader last took (root 0644) |
 | `/run/vpn-bot-cert.lock` | one change at a time (acme.sh's cron and the wizard wait for each other) |
 | `/etc/vpn-bot/dns_failover/cloudflare_token` | the bot's token (0600, the bot's user) |
+| `/root/.acme.sh/dnsapi/dns_vpnbot_cf.sh` | the helper's DNS hook for names in several zones (root 0600; written by `issue` / `renew`) |
 | `dns_records` | the DNS records the bot owns |
 
 In the helper-nonroot model the bot reads the status through one sudoers line
 (`deploy/sudoers.d/vpn-bot.example`): `/usr/local/sbin/vpn-bot-cert status --json` — nothing else.
 
 Test seam: `VPN_BOT_CERT_SELFTEST=1` needs `--root` (every host path under it), runs only stubs from
-`VPN_BOT_CERT_SELFTEST_BIN` (or an absolute path under `--root`) and keeps owners in a sidecar file
-instead of `chown`; deploy.sh runs the suite as root on the production host.
+`VPN_BOT_CERT_SELFTEST_BIN` (or an absolute path under `--root`), keeps owners in a sidecar file
+instead of `chown`, and sends the DNS hook's API calls to `VPN_BOT_CERT_SELFTEST_CF_API` (a fake on
+`http://127.0.0.1` only); deploy.sh runs the suite as root on the production host.
