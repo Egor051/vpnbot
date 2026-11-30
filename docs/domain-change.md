@@ -27,10 +27,14 @@ Measured in the code for this mode (step 0 of the PR):
 
 The SSH port and UFW are never touched.
 
-**What the code allows** (and the prompt did not say): one certificate is one Cloudflare zone
-(`CF_Zone_ID` — vpn-bot-cert refuses names from two zones), so **the old and the new domain must
-be in the same zone of the bot's token**; a move across zones or providers (duckdns → Cloudflare,
-the move this repeats) cannot keep both names in one certificate and is refused at once. And the
+**What the code allows** (and the prompt did not say): the old and the new domain may be in the
+**same or in two different Cloudflare zones of the bot's token** (e.g. `example.org` →
+`example.net`, both in its account): the grace's ONE certificate carries names of both zones, and
+vpn-bot-cert validates each name in its own zone — acme.sh's `dns_cf` takes one `CF_Zone_ID` for
+all names, so names in several zones go through the helper's own DNS hook with every zone's id
+pinned ([certificate.md](certificate.md#names-in-several-zones)); the token must **edit** both
+zones, checked before the plan. A move from another DNS **provider** (duckdns → Cloudflare, the
+move this repeats) cannot validate the old names with this token and is refused at once. And the
 REALITY serverNames of the grace would have stopped every deploy: Phase 1's backend-config-sync
 compared the list's length with the skeleton's one placeholder — it now takes a list of names
 there, and `install-xray` keeps the list while `XRAY_SNI` is in it
@@ -38,10 +42,13 @@ there, and `install-xray` keeps the list while `XRAY_SNI` is in it
 
 ## «➕ Add the new domain» — the grace (`stage=add`)
 
-The screen works out the old domain (the certificate's name) and the zone (the zone of the typed
-new domain, as the bot's token sees it; the old one must be in it). Refused at once: the same
-name, one under the other, two zones, no certificate of the bot, no token, a grace already
-running.
+The screen works out the old domain (the certificate's name) and the zones, as the bot's token
+sees them: `zone` — the typed new domain's, `old_zone` — the old domain's when it is another one
+(then the token's check of [certificate.md](certificate.md) runs on **both** zones: visible,
+readable, a TXT probe written and deleted in each — DNS-01 of the old and the new names, the new
+names' A records). Refused at once: the same name, one under the other, an old domain in no zone of
+the token (another DNS provider), a token that cannot edit one of the zones, no certificate of the
+bot, no token, a grace already running.
 
 * **plan** — the root helper: the certificate's names before → after (each old name gets its
   twin; the certificate's own name stays — a reissue), every REALITY inbound's serverNames, the
@@ -66,7 +73,8 @@ running.
   (`vpn-bot-cert act`); the bot puts its own writes back (an after-finish hook): the records it
   created deleted, the failover twins removed, the relays re-pointed.
 
-After a success the grace starts (`schema_meta` `domain_change`: old, new, zone, since). New
+After a success the grace starts (`schema_meta` `domain_change`: old, new, zone, `old_zone` when
+the old domain is in another zone, since); «🏁 Finish» runs with the same zones. New
 links and the subscriptions (on their next refresh) carry the new name; links imported before
 keep the old one — and it keeps working.
 

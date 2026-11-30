@@ -1,9 +1,10 @@
 #!/usr/bin/python3 -I
 """vpn-bot-wizard-domain — the «🌐 Смена домена» mode of the setup wizard (docs/domain-change.md).
 
-The domain the server is known by moves from `old` to `new` (both in the Cloudflare zone
-`zone`: vpn-bot-cert issues one certificate in ONE zone). Two runs of this mode, each a
-plan → apply → verify → rollback of its own:
+The domain the server is known by moves from `old` to `new` — `new` in the Cloudflare zone
+`zone`, `old` in `old_zone` when that is another zone of the bot's token ("" = the same one):
+vpn-bot-cert validates each name of the one certificate in its own zone (its DNS hook pins
+every zone's id). Two runs of this mode, each a plan → apply → verify → rollback of its own:
 
   stage=add     the GRACE: the new names are added next to the old ones, nothing old goes
                   certificate   vpn-bot-cert issue: the SAN gets the new name of every name
@@ -31,8 +32,8 @@ plan → apply → verify → rollback of its own:
                 names, the failover set's old names
 
   plan      the facts, the diff of every file, the bot's part; recorded (with the facts'
-            sha256) for apply. Refused: old = new, one under the other, a name outside the
-            zone, no bot certificate / token, more names than vpn-bot-cert takes; for finish:
+            sha256) for apply. Refused: old = new, one under the other, a name outside both
+            zones, no bot certificate / token, more names than vpn-bot-cert takes; for finish:
             .env still on the old domain (add first), a name with no new counterpart
   apply     the plan recomputed (the host must be as the plan saw it), each change journaled
             first; the certificate before the dead-man (it changes no network: DNS-01 is at
@@ -164,6 +165,14 @@ def mapped(name: str, old: str, new: str) -> str | None:
 
 def in_zone(name: str, zone: str) -> bool:
     return under(name, zone)
+
+
+def run_zones(p: dict[str, str]) -> list[str]:
+    """The run's Cloudflare zones: the new domain's, then the old one's when it is another."""
+    zones = [p["zone"]] if p.get("zone") else []
+    if p.get("old_zone") and p["old_zone"] not in zones:
+        zones.append(p["old_zone"])
+    return zones
 
 
 # --------------------------------------------------------------------------- #
@@ -584,7 +593,8 @@ def cert_facts(ctx: Any) -> dict[str, Any]:
     return {"status": st, "domain": dom}
 
 
-def cert_plan(cf: dict[str, Any], old: str, new: str, zone: str, stage: str) -> tuple[dict[str, Any] | None, list[str]]:
+def cert_plan(cf: dict[str, Any], old: str, new: str, zones: list[str],
+              stage: str) -> tuple[dict[str, Any] | None, list[str]]:
     """The certificate's names before → after (None: nothing to change) and what blocks."""
     if cf.get("error"):
         return None, [str(cf["error"])]
@@ -618,10 +628,10 @@ def cert_plan(cf: dict[str, Any], old: str, new: str, zone: str, stage: str) -> 
             after = kept
         if not after:
             blocking.append("the certificate would carry no name")
-    outside = [n for n in after if not in_zone(n, zone)]
+    outside = [n for n in after if not any(in_zone(n, z) for z in zones)]
     if outside:
-        blocking.append(f"not in the zone {zone}: {', '.join(outside)} — one certificate is one Cloudflare zone "
-                        "(vpn-bot-cert); a move to another zone is not supported")
+        blocking.append(f"not in the zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}: {', '.join(outside)} — "
+                        "vpn-bot-cert validates a name only in a Cloudflare zone of the bot's token")
     if len(after) > MAX_CERT_NAMES:
         blocking.append(f"{len(after)} names — vpn-bot-cert issues at most {MAX_CERT_NAMES}")
     if after == names and rename_from is None:
@@ -648,6 +658,8 @@ def unroot(path: Path) -> str:
 def facts(ctx: Any) -> dict[str, Any]:
     p = ctx.params
     old, new, zone, stage = p["old"], p["new"], p["zone"], p["stage"]
+    old_zone = p.get("old_zone") or zone
+    zones = run_zones(p)
     env = app_env()
     xr = xray_facts(env)
     ng = nginx_facts()
@@ -660,13 +672,16 @@ def facts(ctx: Any) -> dict[str, Any]:
         blocking.append("the old and the new domain are the same")
     elif under(new, old) or under(old, new):
         blocking.append(f"{new} and {old}: one is under the other — a domain change moves between two separate names")
-    elif not (in_zone(old, zone) and in_zone(new, zone)):
-        blocking.append(f"{old} and {new} must both be in the zone {zone} (one certificate, one Cloudflare zone)")
+    elif not in_zone(new, zone):
+        blocking.append(f"{new} is not in the zone {zone}")
+    elif not in_zone(old, old_zone):
+        blocking.append(f"{old} is not in the zone {old_zone}" + ("" if old_zone != zone else
+                        " — a move between zones names the old domain's zone (old_zone)"))
     xchanges, xblock = xray_changes(xr, env, old, new, stage)
     blocking += xblock
     nafter, nblock = nginx_after(ng, old, new, stage)
     blocking += nblock
-    cert, cblock = cert_plan(cf, old, new, zone, stage)
+    cert, cblock = cert_plan(cf, old, new, zones, stage)
     blocking += cblock
     echanges = env_changes(env, old, new, stage)
     if stage == "finish":
@@ -678,7 +693,8 @@ def facts(ctx: Any) -> dict[str, Any]:
     if not ng.get("present"):
         warnings.append(f"no nginx vhost listens on {SELFSTEAL}: no server_name to change")
     return {
-        "stage": stage, "old": old, "new": new, "zone": zone, "env": echanges, "xray": xchanges,
+        "stage": stage, "old": old, "new": new, "zone": zone, "old_zone": p.get("old_zone", ""), "zones": zones,
+        "env": echanges, "xray": xchanges,
         "xray_path": xr.get("path"), "nginx": {"path": ng.get("path"), "before": ng.get("names"), "after": nafter},
         "cert": cert, "cert_now": (cf.get("domain") or {}).get("names"), "blocking": blocking, "warnings": warnings,
         "sni": {k: env.get(k) for k in ("XRAY_SNI", "HYSTERIA2_SNI")},
@@ -700,11 +716,13 @@ def host_changes(f: dict[str, Any]) -> bool:
 def plan_text(f: dict[str, Any], bot: dict[str, Any] | None, blocking: list[str], warnings: list[str]) -> str:
     old, new = f["old"], f["new"]
     title = "Add the new domain (grace: both work)" if f["stage"] == "add" else "Finish the domain change (the old names go)"
-    lines = [f"{title}: {old} → {new} (zone {f['zone']})", "", "On this host (root):"]
+    where = f"zones {f['zones'][1]} → {f['zones'][0]}" if len(f["zones"]) > 1 else f"zone {f['zone'] or '—'}"
+    lines = [f"{title}: {old} → {new} ({where})", "", "On this host (root):"]
     cert = f.get("cert")
     if cert:
         lines.append(f"  certificate: {', '.join(cert['before'])}")
-        lines.append(f"            → {', '.join(cert['after'])} — Let's Encrypt, DNS-01 via Cloudflare")
+        lines.append(f"            → {', '.join(cert['after'])} — Let's Encrypt, DNS-01 via Cloudflare"
+                     + (f" in both zones (each name in its own: {', '.join(f['zones'])})" if len(f["zones"]) > 1 else ""))
         if cert.get("rename_from"):
             lines.append(f"    its name {cert['rename_from']} → {cert['after'][0]}: a new acme.sh domain; the old one is "
                          "released and moved aside (acme.sh stops renewing it)")
@@ -815,7 +833,7 @@ def step_plan(ctx: Any) -> int:
                                           else f"nothing on this host or in the bot names {f['old']} any more.")
     digest = host_digest(f)
     save_json(ctx, PLAN_ARTIFACT, {
-        "stage": f["stage"], "old": f["old"], "new": f["new"], "zone": f["zone"], "host": digest,
+        "stage": f["stage"], "old": f["old"], "new": f["new"], "zone": f["zone"], "old_zone": f["old_zone"], "host": digest,
         "env": f["env"], "xray": f["xray"], "nginx": f["nginx"], "cert": f["cert"],
         "bot": bot_changes, "bot_dns": bot_dns, "bot_digest": (bot or {}).get("digest") or "",
     })
@@ -829,7 +847,8 @@ def load_plan(ctx: Any) -> dict[str, Any]:
     if plan is None:
         raise lib.WizardError("no plan of this run: plan it first")
     p = ctx.params
-    if (plan.get("stage"), plan.get("old"), plan.get("new"), plan.get("zone")) != (p["stage"], p["old"], p["new"], p["zone"]):
+    if ((plan.get("stage"), plan.get("old"), plan.get("new"), plan.get("zone"), plan.get("old_zone", ""))
+            != (p["stage"], p["old"], p["new"], p["zone"], p.get("old_zone", ""))):
         raise lib.WizardError("the plan is of another stage or other names")
     return plan
 
@@ -873,7 +892,7 @@ def do_cert(ctx: Any, run: Apply, cert: dict[str, Any]) -> bool:
     archive = lib.backup_paths(ctx.run_id, cert_backup_paths(cert), log=ctx.log)
     run.journal["cert"] = {"backup": str(archive), "aside": [], "created": [], "acme_dirs_before": cert["acme_dirs_before"]}
     run.save()
-    args = ["issue", "--names", ",".join(cert["after"]), "--zone", ctx.params["zone"],
+    args = ["issue", "--names", ",".join(cert["after"]), "--zone", ",".join(run_zones(ctx.params)),
             "--expect-release", ",".join(cert.get("release_dirs") or [])]
     if cert.get("pair_sha"):
         args += ["--expect-pair", str(cert["pair_sha"])]

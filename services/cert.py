@@ -9,9 +9,11 @@ readers, deploy with a rollback per group, acme.sh). The bot
 * CHANGES it only through a run of the setup wizard's ``cert`` mode (services/wizard.py):
   a plan with the diff, the superadmin's confirmation and TOTP, apply → verify →
   rollback, in its own systemd unit. This service works out the run's parameters: the
-  names (the certificate's SAN today, else HYSTERIA2_SNI), and the Cloudflare zone the
-  bot's ONE token was checked against (services/dns.py) — the zone's NAME: its id
-  would be masked as a secret in the run's record, and root asks it with the token.
+  names (the certificate's SAN today, else HYSTERIA2_SNI), and the Cloudflare zones of
+  those names as the bot's ONE token sees them (services/dns.py) — the zones' NAMES: an
+  id would be masked as a secret in the run's record, and root asks it with the token.
+  Names in several zones of the token are one certificate (vpn-bot-cert validates each
+  in its own zone — a domain change between zones keeps both in it during the grace).
 """
 
 from __future__ import annotations
@@ -194,14 +196,39 @@ class CertService:
     def forget_names(self, actor_user_id: int) -> None:
         self._names.pop(actor_user_id, None)
 
-    def token_check_name(self, status: CertStatus | None, actor_user_id: int | None = None) -> str:
-        """The name whose zone a new token must manage: the names the superadmin typed for
-        «🆕 Выпустить» (a fresh host has no certificate and maybe no HYSTERIA2_SNI), else
-        the certificate's, else HYSTERIA2_SNI."""
+    def token_check_names(self, status: CertStatus | None, actor_user_id: int | None = None) -> list[str]:
+        """The names whose zones a new token must manage — EVERY zone among them (a
+        certificate of a domain change between zones carries both): the names the
+        superadmin typed for «🆕 Выпустить» (a fresh host has no certificate and maybe no
+        HYSTERIA2_SNI), else the certificate's, else HYSTERIA2_SNI."""
         names = self.chosen_names(actor_user_id, status) if actor_user_id is not None else self.default_names(status)
-        if not names:
+        out = list(dict.fromkeys(n.removeprefix("*.") for n in names))
+        if not out:
             raise InvalidOperation("нет имени для проверки зоны", key="cert_err_no_name")
-        return names[0].removeprefix("*.")
+        return out
+
+    async def zones_of(self, names: Sequence[str]) -> list[str]:
+        """The Cloudflare zones of *names* as the bot's token sees them (each once, in the
+        names' order) — vpn-bot-cert validates every name in its own zone. A name in no zone
+        of the token is refused here, before a plan is shown."""
+        if not self.dns.token_set():
+            raise InvalidOperation("нет токена", key="dns_err_no_token")
+        zones: list[str] = []
+        outside: list[str] = []
+        for name in names:
+            try:
+                zone = await self.dns.zone(name.removeprefix("*."))
+            except InvalidOperation as exc:
+                if exc.key != "dns_err_no_zone":
+                    raise
+                outside.append(name)
+                continue
+            if zone.name not in zones:
+                zones.append(zone.name)
+        if outside:
+            raise InvalidOperation("имена вне зон токена", key="cert_err_other_zone",
+                                   params={"zone": ", ".join(zones) or "—", "names": ", ".join(outside)})
+        return zones
 
     # ── the runs ──────────────────────────────────────────────────────────────
 
@@ -228,22 +255,11 @@ class CertService:
             chosen = [n.lower() for n in names]
             if not chosen:
                 raise InvalidOperation("нет имён", key="cert_err_no_name")
-            zone = await self.dns.zone(chosen[0].removeprefix("*."))
-            outside = [n for n in chosen if n.removeprefix("*.") != zone.name and not n.endswith("." + zone.name)]
-            if outside:
-                raise InvalidOperation("имена из разных зон", key="cert_err_other_zone",
-                                       params={"zone": zone.name, "names": ", ".join(outside)})
-            params.update(names=",".join(chosen), zone=zone.name)
+            params.update(names=",".join(chosen), zone=",".join(await self.zones_of(chosen)))
         elif action == "renew" and self.dns.token_set() and names:
-            # vpn-bot-cert hands acme.sh ONE zone (CF_Zone_ID): every name must be in it —
-            # refused here, before a plan is shown, not after the confirmation.
-            chosen = [n.lower() for n in names]
-            zone = await self.dns.zone(chosen[0].removeprefix("*."))
-            outside = [n for n in chosen if n.removeprefix("*.") != zone.name and not n.endswith("." + zone.name)]
-            if outside:
-                raise InvalidOperation("имена из разных зон", key="cert_err_other_zone",
-                                       params={"zone": zone.name, "names": ", ".join(outside)})
-            params["zone"] = zone.name
+            # Every name in a zone of the token (vpn-bot-cert pins each zone's id) — refused
+            # here, before a plan is shown, not after the confirmation.
+            params["zone"] = ",".join(await self.zones_of([n.lower() for n in names]))
         elif action == "adopt" and names:
             # One of several domains that could be the bot's: the screen names it.
             domain = names[0].lower()

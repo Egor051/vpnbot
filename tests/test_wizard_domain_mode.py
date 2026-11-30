@@ -193,10 +193,12 @@ class DomainHost(Host):
         self.stub("openssl", OPENSSL_STUB)
         self.stub("systemctl", SYSTEMCTL_STUB)
 
-    def phase(self, run_id: int, phase: str, stage: str = "add", old: str = OLD, new: str = NEW, zone: str = ZONE) -> Any:
+    def phase(self, run_id: int, phase: str, stage: str = "add", old: str = OLD, new: str = NEW, zone: str = ZONE,
+              old_zone: str = "") -> Any:
+        extra = ["--param", f"old_zone={old_zone}"] if old_zone else []
         return self.run([str(WIZ / "vpn-bot-wizard"), "run", "--mode", "domain", "--run", str(run_id), "--phase", phase,
                          "--param", f"stage={stage}", "--param", f"old={old}", "--param", f"new={new}",
-                         "--param", f"zone={zone}"])
+                         "--param", f"zone={zone}", *extra])
 
     def flag(self, name: str, value: str = "1") -> None:
         (self.bin.parent / name).write_text(value, encoding="utf-8")
@@ -380,16 +382,20 @@ def test_the_bots_xray_lock_is_taken_only_when_it_exists(host: DomainHost) -> No
 # The plan's refusals
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
-    ("old", "new", "zone", "why"),
+    ("old", "new", "zone", "old_zone", "why"),
     [
-        (OLD, OLD, ZONE, "the same"),
-        (OLD, f"x.{OLD}", ZONE, "one is under the other"),
-        (OLD, "edge.example.net", ZONE, "must both be in the zone"),
+        (OLD, OLD, ZONE, "", "the same"),
+        (OLD, f"x.{OLD}", ZONE, "", "one is under the other"),
+        # Another zone must be named: the bot passes the old domain's zone (old_zone).
+        (OLD, "edge.example.net", ZONE, "", f"edge.example.net is not in the zone {ZONE}"),
+        (OLD, "edge.example.net", "example.net", "", "names the old domain's zone (old_zone)"),
+        (OLD, "edge.example.net", "example.net", "example.com", f"{OLD} is not in the zone example.com"),
     ],
 )
-def test_the_plan_refuses_names_it_cannot_move(host: DomainHost, old: str, new: str, zone: str, why: str) -> None:
+def test_the_plan_refuses_names_it_cannot_move(host: DomainHost, old: str, new: str, zone: str, old_zone: str,
+                                               why: str) -> None:
     with FakeBot(host, 6, {"plan": BOT_PLAN}) as bot:
-        proc = host.phase(6, "plan", old=old, new=new, zone=zone)
+        proc = host.phase(6, "plan", old=old, new=new, zone=zone, old_zone=old_zone)
     assert proc.returncode != 0
     assert why in _plan(host, 6)["text"]
     assert not bot.asked, "nothing is asked of the bot for a plan that cannot be"
@@ -474,3 +480,70 @@ def test_the_helper_is_executable_and_registered() -> None:
     deploy = (ROOT / "scripts/deploy.sh").read_text(encoding="utf-8")
     assert '"scripts/wizard/vpn-bot-wizard-domain|/usr/local/sbin/vpn-bot-wizard-domain|required"' in deploy
     assert '"scripts/vpn-bot-domain-stats|/usr/local/sbin/vpn-bot-domain-stats|required"' in deploy
+
+
+# --------------------------------------------------------------------------- #
+# A move between two zones of the bot's token (vpn-bot-cert's DNS hook validates
+# each name in its own zone): planned, applied, verified, rolled back, finished
+# exactly like a move inside one zone — the helper passes both zones.
+# --------------------------------------------------------------------------- #
+NEW_ZONE = "example.net"
+FAR = f"vpn.{NEW_ZONE}"
+FAR_NAMES = [OLD, f"www.{OLD}", FAR, f"www.{FAR}"]
+
+
+def _cert_calls(host: DomainHost) -> list[list[str]]:
+    return [json.loads(ln) for ln in (host.bin.parent / "cert.log").read_text(encoding="utf-8").splitlines()]
+
+
+def test_a_move_between_two_zones_plans_applies_verifies_and_finishes(host: DomainHost) -> None:
+    far = {"new": FAR, "zone": NEW_ZONE, "old_zone": ZONE}
+    with FakeBot(host, 20, ADD_ANSWERS):
+        assert host.phase(20, "plan", **far).returncode == 0
+        text = _plan(host, 20)["text"]
+        assert f"{OLD} → {FAR} (zones {ZONE} → {NEW_ZONE})" in text
+        assert f"in both zones (each name in its own: {NEW_ZONE}, {ZONE})" in text
+        proc = host.phase(20, "execute", **far)
+    assert proc.returncode == 0, proc.stderr
+    assert host.events(20)[-1]["outcome"] == "succeeded", host.events(20)[-3:]
+    issued = _cert_calls(host)[0]
+    assert issued[:5] == ["issue", "--names", ",".join(FAR_NAMES), "--zone", f"{NEW_ZONE},{ZONE}"]
+    assert host.acme()[f"{OLD}_ecc"]["names"] == FAR_NAMES
+    tls = {e["text"].split("SNI ")[1].split(":")[0]: e["level"] for e in host.events(20)
+           if e["event"] == "item" and e["key"] == "tls"}
+    assert tls == dict.fromkeys(FAR_NAMES, "green"), "both domains' names verified"
+    assert host.server_names() == [OLD, FAR] and f"XRAY_SNI={FAR}\n" in host.env_text()
+    # The finish names both zones too: the certificate is renamed to the far domain.
+    with FakeBot(host, 21, FINISH_ANSWERS):
+        assert host.phase(21, "plan", stage="finish", **far).returncode == 0
+        proc = host.phase(21, "execute", stage="finish", **far)
+    assert proc.returncode == 0, proc.stderr
+    assert host.events(21)[-1]["outcome"] == "succeeded"
+    issued = _cert_calls(host)[-1]
+    assert issued[issued.index("--names") + 1] == f"{FAR},www.{FAR}"
+    assert issued[issued.index("--zone") + 1] == f"{NEW_ZONE},{ZONE}" and issued[issued.index("--rename-from") + 1] == OLD
+    assert list(host.acme()) == [f"{FAR}_ecc"] and host.server_names() == [FAR]
+
+
+def test_a_failed_move_between_two_zones_is_rolled_back(host: DomainHost) -> None:
+    far = {"new": FAR, "zone": NEW_ZONE, "old_zone": ZONE}
+    with FakeBot(host, 22, {**ADD_ANSWERS, "verify": BOT_VERIFY_FAIL}):
+        assert host.phase(22, "plan", **far).returncode == 0
+        host.phase(22, "execute", **far)
+    assert host.events(22)[-1]["outcome"] == "rolled_back"
+    assert host.acme()[f"{OLD}_ecc"]["names"] == CERT_NAMES, "the certificate's backup restored"
+    assert host.file("/etc/hysteria/cert.pem").read_text(encoding="utf-8").split() == CERT_NAMES
+    assert host.env_text() == ENV and host.server_names() == [OLD] and host.vhost.read_text(encoding="utf-8") == VHOST
+    assert ["act"] in _cert_calls(host), "the readers act on the restored pair"
+
+
+def test_a_certificate_name_in_neither_zone_blocks_the_plan(host: DomainHost) -> None:
+    conf = host.file(f"/root/.acme.sh/{OLD}_ecc/{OLD}.conf")
+    data = json.loads(conf.read_text(encoding="utf-8"))
+    data["names"] = [*CERT_NAMES, "cdn.example.com"]
+    conf.write_text(json.dumps(data), encoding="utf-8")
+    with FakeBot(host, 23, ADD_ANSWERS) as bot:
+        proc = host.phase(23, "plan", new=FAR, zone=NEW_ZONE, old_zone=ZONE)
+    assert proc.returncode != 0
+    assert f"not in the zones {NEW_ZONE}, {ZONE}: cdn.example.com" in _plan(host, 23)["text"]
+    assert not bot.asked

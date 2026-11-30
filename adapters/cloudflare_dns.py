@@ -78,6 +78,10 @@ class DnsTokenMissing(DnsApiError):
     """No API token is stored (or it cannot be read)."""
 
 
+class DnsZoneNotFound(DnsApiError):
+    """The token sees no zone a name belongs to (not an API failure: the answer was empty)."""
+
+
 # ── transport ─────────────────────────────────────────────────────────────────
 
 
@@ -245,7 +249,7 @@ class CloudflareDns:
                 for zone in result:
                     if isinstance(zone, dict) and str(zone.get("name", "")).lower() == candidate:
                         return DnsZone(id=str(zone["id"]), name=candidate)
-        raise DnsApiError(f"DNS API: no zone of {name} is visible to the token")
+        raise DnsZoneNotFound(f"DNS API: no zone of {name} is visible to the token")
 
     async def records(self, zone_id: str, name: str, rtype: str = "A") -> list[DnsRecord]:
         result = await self._call(

@@ -1030,6 +1030,29 @@ def test_mode_table_matches_the_bots(lib: ModuleType) -> None:
         assert (WIZ / mode.helper).is_file() and os.access(WIZ / mode.helper, os.X_OK)
 
 
+@pytest.mark.parametrize(("value", "ok"), [
+    ("", True), ("example.net", True), ("example.net,example.org", True), ("sub.example.net,example.net", True),
+    ("example.net,example.net", False), ("Example.net", False), ("*.example.net", False), ("example.net,", False),
+    (",".join(f"z{i}.example" for i in range(11)), False), ("0123456789abcdef0123456789abcdef", False),
+])
+def test_the_zones_kind_is_typed_alike_on_both_sides(lib: ModuleType, value: str, ok: bool) -> None:
+    """The cert mode's `zone`: the zones of names that span several zones of the token."""
+    from services.wizard_modes import WizardParamError
+
+    spec = BOT_MODES["cert"].params["zone"]
+    try:
+        spec.coerce("zone", value)
+        bot_ok = True
+    except WizardParamError:
+        bot_ok = False
+    try:
+        lib.MODES["cert"].params["zone"].check(value)
+        lib_ok = True
+    except lib.WizardError:
+        lib_ok = False
+    assert bot_ok == lib_ok == ok, value
+
+
 def test_deadman_is_a_systemd_run_timer_that_rolls_back(host: Host, lib: ModuleType) -> None:
     lib.ensure_dirs()
     with pytest.raises(lib.WizardError):

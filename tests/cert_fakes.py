@@ -8,7 +8,12 @@
   runs the reloadcmd from inside the domain directory with ``Le_Domain`` exported —
   exactly what acme.sh 3.1.1 does — and ``--issue`` / ``--renew`` take the next pair from
   ``$SD/next``. It logs argv and the fingerprint of CF_Token it was given, never the token;
-* ``systemctl`` / ``nginx`` stubs driven by files in ``$SD``.
+* ``systemctl`` / ``nginx`` stubs driven by files in ``$SD``;
+* :class:`FakeCloudflare`: ``/client/v4/zones/<id>/dns_records`` on loopback (TXT records per
+  zone) for the helper's DNS hook (``dns-hook``) — the fake acme.sh runs the REAL hook file the
+  helper wrote, through ``sh``, as acme.sh does: on ``--issue --dns dns_vpnbot_cf`` with
+  ``$VPN_BOT_CF_ZONES`` from its environment, on ``--renew`` with the value from the domain's
+  conf (acme.sh sources it).
 
 VPN_BOT_CERT_SELFTEST=1 re-roots every path under the fake root and refuses any command
 that is not a stub here.
@@ -18,13 +23,17 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import itertools
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts" / "vpn-bot-cert"
@@ -33,6 +42,9 @@ TOKEN = "cfTOKEN_0123456789abcdefghijklmnopqrstuv"
 ZONE_ID = "0123456789abcdef0123456789abcdef"
 DOMAIN = "example.net"
 ZONE = DOMAIN
+# A second zone of the same token: a domain change between zones (docs/domain-change.md).
+ZONE2 = "example.org"
+ZONE2_ID = "fedcba9876543210fedcba9876543210"
 
 FAKE_ACME = r'''#!/usr/bin/env python3
 """A fake acme.sh: the on-disk contract of acme.sh 3.1.1, nothing else."""
@@ -101,6 +113,36 @@ def renewed(d, ecc):
     import time
     save(conf_path(d, ecc), "Le_NextRenewTime", str(int(time.time()) + 60 * 86400))
 
+def run_hook(names, zones):
+    """acme.sh 3.1.1 with `--dns dns_vpnbot_cf`: per name, `. dnsapi/dns_vpnbot_cf.sh` and
+    `dns_vpnbot_cf_add _acme-challenge.<name> <txt>` (a wildcard by its base) — every add
+    first, then (after the validation) every rm; a failed add removes what was added."""
+    hook = home / "dnsapi" / "dns_vpnbot_cf.sh"
+    if not hook.is_file():
+        print("Cannot find DNS API hook for: dns_vpnbot_cf"); return False
+    text = hook.read_text().replace("/usr/local/sbin/vpn-bot-cert", os.environ["FAKE_CERT_HELPER"])
+
+    def call(op, fqdn, txt):
+        proc = subprocess.run(["/bin/sh", "-c", text + f'\ndns_vpnbot_cf_{op} "$1" "$2"\n', "sh", fqdn, txt],
+                              env=dict(os.environ, VPN_BOT_CF_ZONES=zones), capture_output=True, text=True)
+        with open(sd / "acme.log", "a") as fh:
+            fh.write(json.dumps({"hook": op, "name": fqdn, "rc": proc.returncode, "zones": zones,
+                                 "cf_token_env": bool(os.environ.get("CF_Token"))}) + "\n")
+        sys.stdout.write(proc.stdout + proc.stderr)
+        return proc.returncode == 0
+
+    added, ok = [], True
+    for n in names:
+        fqdn = "_acme-challenge." + (n[2:] if n.startswith("*.") else n)
+        txt = hashlib.sha256(("txt:" + n).encode()).hexdigest()[:43]
+        if not call("add", fqdn, txt):
+            print(f"Error adding TXT record to domain: {fqdn}"); ok = False
+            break
+        added.append((fqdn, txt))
+    for fqdn, txt in added:
+        call("rm", fqdn, txt)
+    return ok
+
 if "--set-default-ca" in argv:
     sys.exit(0)
 if "--install-cert" in argv:
@@ -119,10 +161,14 @@ if "--issue" in argv:
     d = domains[0]
     ecc = opt("--keylength", "ec-256").startswith("ec")
     log_next(d, ecc, "issue")
+    hooks = [argv[i + 1] for i, a in enumerate(argv) if a == "--dns"]
+    if "dns_vpnbot_cf" in hooks and not run_hook(domains, os.environ.get("VPN_BOT_CF_ZONES", "")):
+        sys.exit(1)
     take_next(d, ecc)
     path = conf_path(d, ecc)
     save(path, "Le_Domain", d)
     save(path, "Le_Alt", ",".join(domains[1:]) or "no")
+    save(path, "Le_Webroot", ",".join(hooks))
     save(path, "Le_Keylength", opt("--keylength", "ec-256"))
     save(path, "Le_API", "https://acme-v02.api.letsencrypt.org/directory")
     if os.environ.get("CF_Token") and os.environ.get("CF_Zone_ID"):
@@ -139,6 +185,11 @@ if "--renew" in argv:
         fh.write(json.dumps({"renew_with_conf_token_fp": hashlib.sha256(t.encode()).hexdigest()[:8] if t else None,
                              "renew_zone": conf.get("CF_Zone_ID")}) + "\n")
     log_next(d, ecc, "renew")
+    if conf.get("Le_Webroot") == "dns_vpnbot_cf":
+        # acme.sh sources the domain's conf: the hook sees ITS VPN_BOT_CF_ZONES.
+        alt = [a for a in conf.get("Le_Alt", "").split(",") if a and a != "no"]
+        if not run_hook([d, *alt], conf.get("VPN_BOT_CF_ZONES", "")):
+            sys.exit(1)
     if (sd / "swap-token").exists():
         # The superadmin replaces the bot's token while acme.sh renews.
         token_file = Path(str(home)[: -len("/root/.acme.sh")]) / "etc/vpn-bot/dns_failover/cloudflare_token"
@@ -198,6 +249,114 @@ def b64(value: str) -> str:
     return "__ACME_BASE64__START_" + base64.b64encode(value.encode()).decode() + "__ACME_BASE64__END_"
 
 
+class FakeCloudflare:
+    """``/client/v4/zones/<id>/dns_records`` on 127.0.0.1 for the helper's DNS hook: TXT records
+    per zone (a name outside the zone of the id is refused, as Cloudflare does), the bearer
+    token checked, every call kept with the token's fingerprint — never the token."""
+
+    def __init__(self, zones: dict[str, str], token: str = TOKEN) -> None:
+        self.zones = dict(zones)  # name -> id
+        self.token = token
+        self.records: dict[str, dict[str, Any]] = {}
+        self.calls: list[dict[str, Any]] = []
+        self.created: list[dict[str, str]] = []
+        self.refuse: set[str] = set()  # record names whose POST is refused
+        self.quoted = False  # TXT content answered in quotes (as Cloudflare may)
+        self._ids = itertools.count(1)
+        self._lock = threading.Lock()
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args: Any) -> None:
+                return
+
+            def _serve(self, method: str) -> None:
+                split = urlsplit(self.path)
+                query = {k: v[0] for k, v in parse_qs(split.query).items()}
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}") if length else None
+                token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                status, reply = fake.route(method, split.path.removeprefix("/client/v4"), query, body, token)
+                data = json.dumps(reply).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                self._serve("GET")
+
+            def do_POST(self) -> None:
+                self._serve("POST")
+
+            def do_DELETE(self) -> None:
+                self._serve("DELETE")
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_address[1]}/client/v4"
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    @staticmethod
+    def _error(status: int, code: int, message: str) -> tuple[int, dict[str, Any]]:
+        return status, {"success": False, "errors": [{"code": code, "message": message}], "messages": [], "result": None}
+
+    def _shown(self, record: dict[str, Any]) -> dict[str, Any]:
+        out = {k: v for k, v in record.items() if k != "zone_id"}
+        if self.quoted and record["type"] == "TXT":
+            out["content"] = f'"{record["content"]}"'
+        return out
+
+    def route(self, method: str, path: str, query: dict[str, str], body: Any, token: str) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            self.calls.append({"method": method, "path": path, "query": query, "body": body, "token_fp": fp(token)})
+            if token != self.token:
+                return self._error(401, 9109, "Invalid access token")
+            parts = path.strip("/").split("/")
+            if len(parts) < 3 or parts[0] != "zones" or parts[2] != "dns_records":
+                return self._error(404, 7000, f"No route for that URI: {path}")
+            zid = parts[1]
+            zone = next((n for n, i in self.zones.items() if i == zid), None)
+            if zone is None:
+                return self._error(404, 7003, "Could not route to /zones/..., perhaps your object identifier is invalid?")
+            ok = {"success": True, "errors": [], "messages": []}
+            if len(parts) == 3 and method == "GET":
+                rows = [self._shown(r) for r in self.records.values() if r["zone_id"] == zid
+                        and (not query.get("type") or r["type"] == query["type"])
+                        and (not query.get("name") or r["name"] == query["name"])]
+                return 200, {**ok, "result": rows}
+            if len(parts) == 3 and method == "POST":
+                name = str(body.get("name", "")).lower()
+                if name != zone and not name.endswith("." + zone):
+                    return self._error(400, 1004, f"DNS Validation Error: {name} is not in the zone {zone}")
+                if name in self.refuse:
+                    return self._error(400, 1004, "DNS Validation Error: refused by the test")
+                if any(r["zone_id"] == zid and r["name"] == name and r["content"] == body.get("content")
+                       for r in self.records.values()):
+                    return self._error(400, 81058, "An identical record already exists.")
+                rid = f"{next(self._ids):032x}"
+                record = {"id": rid, "zone_id": zid, "zone_name": zone, "type": body.get("type"), "name": name,
+                          "content": body.get("content"), "ttl": body.get("ttl")}
+                self.records[rid] = record
+                self.created.append({"zone": zone, "name": name, "content": str(body.get("content"))})
+                return 200, {**ok, "result": self._shown(record)}
+            if len(parts) == 4 and method == "DELETE":
+                record = self.records.get(parts[3])
+                if record is None or record["zone_id"] != zid:
+                    return self._error(404, 81044, "Record does not exist.")
+                del self.records[parts[3]]
+                return 200, {**ok, "result": {"id": parts[3]}}
+            return self._error(405, 10000, "Method not allowed")
+
+
 class CertHost:
     """The fake root, the stubs and the call log of one test."""
 
@@ -207,6 +366,8 @@ class CertHost:
         self.bin = tmp / "bin"
         self.sd = tmp / "sd"
         self.calls = tmp / "calls.log"
+        # More environment for every run (a fake Cloudflare, the zones a token sees).
+        self.extra: dict[str, str] = {}
         for d in (self.root, self.bin, self.sd, self.sd / "active"):
             d.mkdir(parents=True, exist_ok=True)
         self.calls.write_text("", encoding="utf-8")
@@ -324,8 +485,22 @@ class CertHost:
             # What Cloudflare answers for GET /zones?name= with the bot's token.
             "VPN_BOT_CERT_SELFTEST_ZONES": json.dumps({ZONE: ZONE_ID}),
             "TZ": "UTC",
+            **self.extra,
             **extra,
         }
+
+    def cloudflare(self, cf: FakeCloudflare, zones: dict[str, str] | None = None) -> None:
+        """The helper's DNS hook talks to *cf*; the token sees *zones* (default: cf's)."""
+        self.extra["VPN_BOT_CERT_SELFTEST_CF_API"] = cf.url
+        self.extra["VPN_BOT_CERT_SELFTEST_ZONES"] = json.dumps(zones if zones is not None else cf.zones)
+
+    def acme(self, *args: str, **extra: str) -> subprocess.CompletedProcess[str]:
+        """acme.sh itself, as its cron runs it: not through the helper (no VPN_BOT_CF_ZONES,
+        no CF_Token in the environment)."""
+        env = {k: v for k, v in self.env(**extra).items() if k not in ("CF_Token", "VPN_BOT_CF_ZONES")}
+        home = str(self.file("/root/.acme.sh"))
+        return subprocess.run([str(self.file("/root/.acme.sh/acme.sh")), "--home", home, "--config-home", home, *args],
+                              capture_output=True, text=True, env=env, timeout=120, check=False)
 
     def cert(self, *args: str, **extra: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(

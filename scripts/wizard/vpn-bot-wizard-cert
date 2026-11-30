@@ -11,10 +11,12 @@ back as the plan found it. Parameter `action`:
            (reloadcmd = vpn-bot-cert deploy, no file targets) — the certificate is NOT
            reissued; readers whose copy differs get the current pair. `names` (one name)
            picks the domain when several could be the bot's
-  issue    a certificate for `names` (DNS-01 through Cloudflare, zone `zone`, the bot's
-           token), then the install-cert above, then deploy
+  issue    a certificate for `names` (DNS-01 through Cloudflare, zone `zone` — several,
+           comma-separated, when the names span zones of the bot's token: vpn-bot-cert's
+           own DNS hook then validates each name in its zone —, the bot's token), then the
+           install-cert above, then deploy
   renew    `acme.sh --renew --force` of the bot's domain (and acme.sh switched to the bot's
-           token for the zone `zone`), then deploy — the proof that renewals work
+           token for the zone(s) `zone`), then deploy — the proof that renewals work
   deploy   the current pair to every reader whose copy differs (changed only)
 
   plan      what changes: vpn-bot-cert's dry run (adopt, deploy) or the status today
@@ -230,6 +232,11 @@ def readers_text(st: dict[str, Any], action: str) -> list[str]:
     return lines
 
 
+def zones_text(zone: str) -> str:
+    zones = [z for z in zone.split(",") if z]
+    return f"zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}"
+
+
 def plan_issue(ctx: Any, st: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
     names = [n for n in ctx.params["names"].split(",") if n]
     zone = ctx.params["zone"]
@@ -251,8 +258,10 @@ def plan_issue(ctx: Any, st: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     lines = [
         f"Certificate now:  {cert_line(current)}",
         f"Certificate after: {main}" + (f" + {', '.join(n for n in names if n != main)}" if len(names) > 1 else "")
-        + f" — Let's Encrypt, DNS-01 via Cloudflare (zone {zone}), key {keylength}",
-        f"Cloudflare token: the bot's ({tok['fp']}); acme.sh keeps it for its renewals",
+        + f" — Let's Encrypt, DNS-01 via Cloudflare ({zones_text(zone)}), key {keylength}",
+        f"Cloudflare token: the bot's ({tok['fp']}); " + ("acme.sh keeps it for its renewals" if "," not in zone else
+                                                         "vpn-bot-cert's DNS hook reads it at every renewal (each "
+                                                         "name in its own zone)"),
     ]
     if not st.get("acme", {}).get("installed"):
         lines.append("acme.sh: not installed — the pinned release 3.1.1 is installed first (sha256-checked)")
@@ -286,7 +295,7 @@ def plan_renew(ctx: Any, st: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     if tok.get("fp") and ctx.params["zone"]:
         if acme_tok.get("fp") != tok["fp"]:
             lines.append(f"Cloudflare token of acme.sh: {acme_tok.get('fp') or acme_tok.get('source')} → the bot's "
-                         f"({tok['fp']}), zone {ctx.params['zone']}")
+                         f"({tok['fp']}), {zones_text(ctx.params['zone'])}")
         else:
             lines.append(f"Cloudflare token: the bot's ({tok['fp']}) — unchanged")
     else:
