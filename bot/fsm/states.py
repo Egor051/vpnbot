@@ -165,3 +165,10 @@ class IpChangeStates(StatesGroup):
 
     # The new address of the main server, typed, after the TOTP.
     new_ip = State()
+
+
+class DomainStates(StatesGroup):
+    """«🌐 Смена домена» (bot/handlers/admin_domain.py)."""
+
+    # The new domain, typed, after the TOTP.
+    new_domain = State()

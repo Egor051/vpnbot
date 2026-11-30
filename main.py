@@ -57,6 +57,7 @@ async def main() -> None:
     from services.ssh_port import ssh_port_loop
     from services.ufw import ufw_deadman_loop
     from services.wizard import wizard_loop
+    from services.domain_change import domain_counter_loop
     from services.ip_change import ip_drift_loop
     from services.key_expiry import key_expiry_loop
     from services.offsite_backup import offsite_backup_loop
@@ -88,6 +89,7 @@ async def main() -> None:
         ufw_deadman_task: asyncio.Task[None] | None = None
         wizard_task: asyncio.Task[None] | None = None
         ip_drift_task: asyncio.Task[None] | None = None
+        domain_counter_task: asyncio.Task[None] | None = None
         # Protocols removed from the host: every backend loop below asks this on
         # each pass (a protocol can be removed while the bot runs).
         uninstalled = services.protocol_uninstall.registry if services.protocol_uninstall is not None else None
@@ -232,6 +234,11 @@ async def main() -> None:
                     ip_drift_loop(services.ip_change, settings.ip_drift_check_interval), name="ip-drift"
                 )
                 logger.info("IP drift detector started (interval=%ds)", settings.ip_drift_check_interval)
+            # «🌐 Смена домена» (docs/domain-change.md): during a grace, the migration counter.
+            if services.domain_change is not None:
+                domain_counter_task = asyncio.create_task(
+                    domain_counter_loop(services.domain_change), name="domain-counter"
+                )
             server_status_task = asyncio.create_task(
                 services.server_status.run(),
                 name="server-status-sampler",
@@ -330,6 +337,15 @@ async def main() -> None:
                     await ip_change.shutdown()
                 except Exception:
                     logger.warning("IP change answers shutdown failed", exc_info=True)
+            if domain_counter_task is not None:
+                domain_counter_task.cancel()
+                await asyncio.gather(domain_counter_task, return_exceptions=True)
+            domain_change = getattr(services, "domain_change", None)
+            if domain_change is not None:
+                try:
+                    await domain_change.shutdown()
+                except Exception:
+                    logger.warning("Domain change answers shutdown failed", exc_info=True)
             if server_status_task is not None:
                 server_status_task.cancel()
                 await asyncio.gather(server_status_task, return_exceptions=True)

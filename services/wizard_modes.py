@@ -49,7 +49,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "digest" | "ipv4"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "digest" | "ipv4" | "name"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -91,6 +91,11 @@ class ParamSpec:
         if self.kind == "ipv4":
             if not isinstance(value, str) or (value and not ipv4_ok(value)):
                 raise WizardParamError(f"{name}: не IPv4", key="wizard_param_invalid", params={"name": name})
+            return value
+        if self.kind == "name":
+            # ONE lowercase DNS name, no wildcard (the lib's "name": its zone regex) — or "".
+            if not isinstance(value, str) or (value and not _ZONE_RE.match(value)):
+                raise WizardParamError(f"{name}: не DNS-имя", key="wizard_param_invalid", params={"name": name})
             return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
@@ -204,6 +209,26 @@ MODES: dict[str, WizardMode] = {
         dangerous=True,
         needs_confirmation=True,
         params={"old": ParamSpec("ipv4", ""), "new": ParamSpec("ipv4", "")},
+        menu=False,
+    ),
+    # «🌐 Смена домена» (docs/domain-change.md): the server's domain moves in two runs of
+    # this mode — `stage=add` (grace: both names work, links and the subscription say the new
+    # one) and `stage=finish` (the old names go). The host's part is the root helper's
+    # (certificate, REALITY serverNames, nginx, .env), the bot's part — its A records, the
+    # failover set, its relays — answered through the wizard's asks. Started from its own
+    # screen (services/domain_change.py works out the names and the zone).
+    "domain": WizardMode(
+        key="domain",
+        helper="vpn-bot-wizard-domain",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={
+            "stage": ParamSpec("enum", "add", choices=("add", "finish")),
+            "old": ParamSpec("name", ""),
+            "new": ParamSpec("name", ""),
+            "zone": ParamSpec("zone", ""),
+        },
         menu=False,
     ),
 }

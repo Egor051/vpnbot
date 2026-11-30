@@ -83,7 +83,7 @@ bundle also carries state that is not a deployed file and so is not listed here:
 | `/etc/systemd/system/<deploy/*.service, *.timer>` | repo-managed | the operator, by hand | `/etc/systemd` | Phase 1's unit-drift gate prints the install commands |
 | `/usr/local/sbin/vpn-bot-warp-*`, `warp-failsafe`, `vpnbot-hy2-warp-mark`, `vpn-bot-db-perms`, `vpn-bot-host-check`, `vpn-bot-ssh-port`, `vpn-bot-ufw-apply` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | `/usr/local/sbin` | from `scripts/` |
 | `/usr/local/sbin/vpn-bot-{xray,awg,mtproxy}-apply`, `vpn-bot-socks5-user` | backup-only (`installer`) | `deploy/setup-nonroot-helper-mode.sh` | `/usr/local/sbin` | source `deploy/helpers/` |
-| `/usr/local/etc/xray/config.json` | template + host values | the bot (clients) / operator | recovery bundle | structure checked by `deploy/backend-config-sync.py` |
+| `/usr/local/etc/xray/config.json` | template + host values | the bot (clients) / operator; REALITY `serverNames` also a run of «🌐 Смена домена» (`vpn-bot-wizard-domain`, under the bot's `ConfigFileLock`) | recovery bundle | structure checked by `deploy/backend-config-sync.py` (`serverNames`: any list of names — [domain-change.md](domain-change.md)) |
 | `/etc/amnezia/amneziawg/awg0.conf` | template + host values | the bot (peers) / operator | recovery bundle; `/etc/amnezia` | same gate |
 | `/etc/hysteria/config.yaml` | template + host values | `deploy/hysteria/install-config.sh` | recovery bundle (Hysteria2 on); `/etc/hysteria` | same gate |
 | `/opt/vpn-service/.env` | template + host values | the operator | recovery bundle | `.env.example` |
@@ -91,7 +91,7 @@ bundle also carries state that is not a deployed file and so is not listed here:
 | `/etc/systemd/system/xray*.service` (+ `.d/`), `/usr/local/bin/xray` | backup-only (`installer`) | Xray-install | units: `/etc/systemd`; binary: — (reinstalled) | |
 | `/etc/systemd/system/hysteria-server*.service` (+ `.d/`), `/usr/local/bin/hysteria` | backup-only (`installer`) | get.hy2.sh | units: `/etc/systemd`; binary: — (reinstalled) | |
 | `/usr/local/bin/wgcf`, `/usr/local/bin/qr` | backup-only (`installer`) | their own installers | — (reinstalled) | |
-| `/etc/nginx/conf.d/*.conf` | backup-only | the operator | `/etc/nginx/conf.d` | decoy / self-steal vhost with the host's domain; a repo template is separate work |
+| `/etc/nginx/conf.d/*.conf` | backup-only | the operator; the self-steal vhost's `server_name` also a run of «🌐 Смена домена» (`vpn-bot-wizard-domain`: that one directive, a backup first, `nginx -t`) | `/etc/nginx/conf.d` | decoy / self-steal vhost with the host's domain; a repo template is separate work |
 | `/etc/netplan/*` | backup-only (`provider`) | the VPS image | `/etc/netplan` | not in the scanned set; listed for completeness |
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf` | backup-only (`provider`) | the VPS image (no package owns it) | `/etc/ssh` | one line, `PasswordAuthentication no` — the repo's own policy; our `00-*` are read first (first match wins) |
 | `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | the VPS image (no package owns it) | `/etc/sysctl.d` | `use_tempaddr = 0` for `all`/`default`; changes nothing on a host without IPv6 |

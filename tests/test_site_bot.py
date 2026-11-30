@@ -169,7 +169,7 @@ def test_the_sudoers_grant_is_status_only() -> None:
               and not ln.lstrip().startswith("#")]
     assert grants == ["/usr/local/sbin/vpn-bot-site status --json"]
     user_line = next(ln for ln in text.splitlines() if ln.startswith("vpn-bot ALL=(root) NOPASSWD:"))
-    assert user_line.rstrip().endswith(", VPN_BOT_SITE")
+    assert ", VPN_BOT_SITE, " in user_line or user_line.rstrip().endswith(", VPN_BOT_SITE")
 
 
 def test_stage_writes_the_archive_privately_and_returns_its_digest(tmp_path: Path) -> None:

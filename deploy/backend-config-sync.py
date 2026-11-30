@@ -109,6 +109,28 @@ PLACEHOLDER_ENV = {
     "<XHTTP_PATH>": "XRAY_XHTTP_PATH",
 }
 
+# REALITY's serverNames: the skeleton's ONE placeholder item stands for the host's whole
+# list. A domain change (docs/domain-change.md) keeps the old and the new names side by side
+# for weeks (the grace); compared item by item, every deploy of that time would stop on
+# "skeleton has 1 item(s), host has 2", and install-xray would collapse the list to XRAY_SNI
+# — the old names' clients dead mid-grace. Any non-empty list of names matches; install-xray
+# keeps the live list while XRAY_SNI is in it (the grace), else XRAY_SNI alone (.env is the
+# intent: the operator changed the decoy).
+XRAY_NAME_LIST_SUFFIX = ".streamSettings.realitySettings.serverNames"
+
+
+def is_name_list(expected: Any, actual: Any, path: str) -> bool:
+    """*path* is REALITY's serverNames, the skeleton holds one placeholder there and the
+    host a non-empty list of non-empty strings."""
+    return (
+        path.endswith(XRAY_NAME_LIST_SUFFIX)
+        and isinstance(expected, list) and len(expected) == 1
+        and isinstance(expected[0], str) and bool(PLACEHOLDER_RE.match(expected[0]))
+        and isinstance(actual, list) and bool(actual)
+        and all(isinstance(name, str) and name for name in actual)
+    )
+
+
 DEFAULT_XRAY_CONF = "/usr/local/etc/xray/config.json"
 DEFAULT_AWG_CONF = "/etc/amnezia/amneziawg/awg0.conf"
 DEFAULT_HYSTERIA_CONF = "/etc/hysteria/config.yaml"
@@ -219,6 +241,9 @@ def compare(expected: Any, actual: Any, path: str, findings: list[str]) -> None:
             if key not in expected:
                 findings.append(f"EXTRA on host     {path}.{key}")
         return
+
+    if is_name_list(expected, actual, path):
+        return  # REALITY serverNames: the host's list of names (XRAY_NAME_LIST_SUFFIX)
 
     if isinstance(expected, list) and isinstance(actual, list):
         if len(expected) != len(actual):
@@ -499,6 +524,14 @@ def resolve_placeholders(
             key: resolve_placeholders(val, live_dict.get(key), env, f"{path}.{key}", unresolved)
             for key, val in node.items()
         }
+
+    if is_name_list(node, live_node, path):
+        # The live list whole while it holds XRAY_SNI (a domain change's grace keeps the old
+        # names next to the new one); XRAY_SNI alone when the operator moved the decoy.
+        sni = env.get(PLACEHOLDER_ENV[node[0]]) if node[0] in PLACEHOLDER_ENV else None
+        if sni and sni not in live_node:
+            return [sni]
+        return list(live_node)
 
     if isinstance(node, list):
         live_list = live_node if isinstance(live_node, list) else []

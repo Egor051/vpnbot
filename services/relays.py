@@ -166,6 +166,8 @@ AGENT_UPDATE_STATUS = 3
 AGENT_INPUT_FILTER = 4
 # 5 — sshd-check, sshd-override-off, update-log; sshd_drift / sshd_overrides in status.
 AGENT_SSHD_OVERRIDE = 5
+# 6 — check-sni (RELAY_CHECK_SNI from the bot, «🌐 Смена домена»); check_sni in status.
+AGENT_CHECK_SNI = 6
 # «Довести relay до нормы» (docs/relay.md#bringing-a-relay-to-the-defaults): the defaults a
 # relay is brought to — SSH_PORT's default (DEFAULT_PORT of scripts/vpn-bot-ssh-port,
 # deploy/relay/relay.env.example) away from 22, and RELAY_INPUT_FILTER=on.
@@ -514,7 +516,7 @@ def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
     """What is kept of a status answer (no unbounded fields)."""
     keep = ("agent", "protocol", "target_host", "tcp", "udp", "live_target", "resolved", "ip_forward",
             "units", "ssh_ports", "egress", "checkout", "update", "check", "paired_at", "input_status", "jump",
-            "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at")
+            "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni")
     return {k: payload[k] for k in keep if k in payload}
 
 
@@ -1632,6 +1634,33 @@ class RelayService:
              "after": {"target_host": target, "tcp": list(tcp_ports), "udp": list(udp_ports)},
              **({} if reply.ok else {"error": reply.error[:300]})},
         )
+        return self._require_ok(reply)
+
+    async def set_check_sni(self, actor_user_id: int | None, relay_id: int, sni: str) -> AgentReply:
+        """``check-sni sni=<name>`` on the relay (agent 6+): the SNI its own check verifies
+        main's certificate with — kept by the agent only when that check passes («🌐 Смена
+        домена», services/domain_change.py). *actor_user_id* None: the bot itself (a wizard
+        run's step or its undo). Raises for an agent that does not know the request."""
+        if actor_user_id is not None:
+            await self.users.require_superadmin(actor_user_id)
+        try:
+            name = parse_target_host(sni)
+        except PairingCodeError as exc:
+            raise InvalidOperation(str(exc), key="relay_agent_bad_forward", params={"error": str(exc)}) from exc
+        relay = await self._claim(relay_id)
+        try:
+            reply = await self._call(relay, f"check-sni sni={name}", timeout=180.0)
+        finally:
+            self._busy.discard(relay.id)
+        if reply.ok:
+            # Its facts carry the new check_sni (an answer recorded while busy is dropped).
+            await self._record_status(relay, reply)
+        if unknown_request(reply):
+            # An agent from before check-sni: «⬆️ Обновить агент» first.
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        await self._audit(actor_user_id, "relay_agent_check_sni", relay.id,
+                          {"name": relay.name, "ok": reply.ok, "sni": name, "tls": reply.payload.get("tls"),
+                           **({} if reply.ok else {"error": reply.error[:300]})})
         return self._require_ok(reply)
 
     async def detach_agent(self, actor_user_id: int, relay_id: int, *, uninstall: bool) -> DetachReport:

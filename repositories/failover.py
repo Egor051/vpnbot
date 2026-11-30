@@ -164,7 +164,7 @@ class FailoverRepository:
         return int(row["n"]) - int(row["children"]) if row is not None else 0
 
     async def standalone_keys(
-        self, key_types: Sequence[str], *, issued_before: str | None = None
+        self, key_types: Sequence[str], *, issued_before: str | None = None, with_relays: bool = False
     ) -> list[tuple[int, int, str]]:
         """(owner, key id, key type) of every ACTIVE standalone key of *key_types*: no
         relay (its link carries the main server's host) and no bundle owning it (a
@@ -179,6 +179,9 @@ class FailoverRepository:
 
         *issued_before*: only the ones issued before that instant (the moment the direct
         links' host became a name — later ones already carry the name).
+
+        *with_relays*: relay keys too — «🌐 Смена домена» (services/domain_change.py): a
+        relay key's link carries the relay's host but main's SNI.
         """
         wanted = [k for k in key_types if k in ("xray", "hysteria2", "awg")]
         if not wanted:
@@ -186,8 +189,9 @@ class FailoverRepository:
         placeholders = ", ".join("?" for _ in wanted)
         params: list[object] = [_ACTIVE, *wanted]
         query = (
-            "SELECT owner_user_id, id, key_type FROM vpn_keys WHERE status = ? AND relay IS NULL "
-            "AND NOT EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle_id) "
+            "SELECT owner_user_id, id, key_type FROM vpn_keys WHERE status = ? "
+            + ("" if with_relays else "AND relay IS NULL ")
+            + "AND NOT EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle_id) "
             f"AND key_type IN ({placeholders})"
         )
         if issued_before:

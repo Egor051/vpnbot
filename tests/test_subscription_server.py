@@ -10,6 +10,7 @@ read-only process, rendered by the same link builders the single-key view uses.
 import asyncio
 import base64
 import html
+import json
 import logging
 import re
 import socket
@@ -2799,3 +2800,46 @@ async def test_direct_children_follow_the_direct_host_name(tmp_path: Path) -> No
         await client.close()
         await store.close()
         await harness.db.close()
+
+
+# ── «🌐 Смена домена»: which host each subscription is fetched through ─────────
+
+
+async def test_served_subscriptions_are_counted_per_host_without_the_token(tmp_path: Path) -> None:
+    """docs/domain-change.md: per day and Host, the fingerprints of the subscriptions served —
+    an imported subscription URL keeps its host; the token itself never reaches the file."""
+    from subscription_server.hosts import HostCounter
+
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    path = tmp_path / "run" / "hosts.json"
+    path.parent.mkdir()
+    counter = HostCounter(path, clock=lambda: 1_764_500_000.0, flush_every=0.0)
+    client = TestClient(TestServer(build_app(store, load_config(harness.settings), hosts=counter)))
+    await client.start_server()
+    try:
+        for host in ("vpn.example.org:2096", "VPN.example.org", "edge.example.org", "[2001:db8::1]:2096"):
+            resp = await client.get(f"/sub/{harness.token}", headers={"Host": host})
+            assert resp.status == 200
+        assert (await client.get("/sub/" + "x" * 32, headers={"Host": "evil.example.org"})).status == 404
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    (day,) = data["days"]
+    assert sorted(data["days"][day]) == ["edge.example.org", "vpn.example.org"], "a 404 and an IPv6 literal are not counted"
+    assert len(data["days"][day]["vpn.example.org"]) == 1, "one subscription, counted once"
+    assert harness.token not in path.read_text(encoding="utf-8")
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_the_host_counter_lives_in_the_units_runtime_directory() -> None:
+    from subscription_server.hosts import hosts_file_from_env, request_host
+
+    assert hosts_file_from_env({"RUNTIME_DIRECTORY": "/run/vpn-bot-subscription"}) == Path(
+        "/run/vpn-bot-subscription/hosts.json")
+    assert hosts_file_from_env({}) is None and hosts_file_from_env({"RUNTIME_DIRECTORY": "relative"}) is None
+    assert request_host("Edge.Example.org.:443") == "edge.example.org"
+    assert request_host("a b") is None and request_host("[::1]") is None and request_host(None) is None

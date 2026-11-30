@@ -970,7 +970,9 @@ class IpChangeService:
 
     async def notice_keys(self, spec: Mapping[str, Any]) -> list[tuple[int, int, str]]:
         types = [str(t) for t in spec.get("types") or []]
-        keys = await self.failover.standalone_keys(types, issued_before=spec.get("issued_before") or None)
+        # «🌐 Смена домена» (services/domain_change.py): relay keys too — they carry main's SNI.
+        keys = await self.failover.standalone_keys(types, issued_before=spec.get("issued_before") or None,
+                                                   with_relays=bool(spec.get("with_relays")))
         only = spec.get("key_ids")
         if isinstance(only, list):
             wanted = {int(k) for k in only}
@@ -1051,6 +1053,9 @@ def notice_text(spec: Mapping[str, Any], keys: Sequence[tuple[int, str]]) -> str
     listed = ", ".join(f"#{key_id}" for key_id, _t in keys[:10]) + (" …" if len(keys) > 10 else "")
     if spec.get("reason") == "links":
         return i18n.t("ipc_notice_links", host=code(str(spec.get("host") or "")), keys=listed)
+    if spec.get("reason") == "domain":
+        return i18n.t("dom_notice_keys", host=code(str(spec.get("host") or "")), old=code(str(spec.get("old") or "")),
+                      keys=listed)
     return i18n.t("ipc_notice_ip", keys=listed)
 
 

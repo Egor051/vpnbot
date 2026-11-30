@@ -411,6 +411,30 @@ def test_issue_reissues_the_adopted_domain_and_refuses_a_name_change(host: CertH
     assert host.conf()["Le_Alt"] == f"www.{DOMAIN}" and host.file(HY_CERT).read_bytes() == new_chain
 
 
+def test_issue_renames_the_domain_only_with_rename_from(host: CertHost) -> None:
+    """«🌐 Смена домена»'s finish (docs/domain-change.md): --rename-from names the
+    certificate's current name — the first of --names becomes a NEW acme.sh domain, the old
+    one is released; any other --rename-from is refused before acme.sh runs."""
+    adopted_host(host)
+    host.token()
+    new = f"edge.{DOMAIN}"
+    proc = host.cert("issue", "--names", new, "--zone", ZONE, "--rename-from", f"other.{DOMAIN}")
+    assert proc.returncode == 3 and "--rename-from" in proc.stderr
+    proc = host.cert("issue", "--names", new, "--zone", ZONE, "--rename-from", new)
+    assert proc.returncode == 3 and "--rename-from" in proc.stderr
+    assert not any("--issue" in e.get("argv", []) for e in host.acme_log()), "refused before acme.sh"
+    new_chain, _ = host.next_pair([new, f"www.{new}"])
+    proc = host.cert("issue", "--names", f"{new},www.{new}", "--zone", ZONE, "--rename-from", DOMAIN, "--json")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    issued = next(e for e in host.acme_log() if "--issue" in e.get("argv", []))
+    assert issued["argv"][issued["argv"].index("-d") + 1] == new, "the new name is the certificate's name"
+    assert host.conf(new)["Le_ReloadCmd"] == b64(RELOAD)
+    assert host.conf()["Le_ReloadCmd"] == "", "the old domain is released"
+    report = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert report["renamed_from"]["name"] == DOMAIN and report["issued"] == [new, f"www.{new}"]
+    assert host.file(HY_CERT).read_bytes() == new_chain
+
+
 @pytest.mark.parametrize(("mode", "owner"), [(0o644, ("vpn-bot", "vpn-bot")), (0o600, ("nobody", "nogroup"))])
 def test_issue_refuses_a_token_file_that_is_not_private(host: CertHost, mode: int, owner: tuple[str, str]) -> None:
     host.token(mode=mode, owner=owner)

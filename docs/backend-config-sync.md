@@ -87,6 +87,12 @@ What the comparison does:
   such as `PostUp`, the text *around* the placeholders is still asserted — a
   `MASQUERADE` → `SNAT` change is caught even though the subnet and interface are
   placeholders.
+- **REALITY's `serverNames` is a list of names.** The skeleton's one `<REALITY_SERVER_NAME>`
+  item matches any non-empty list of names on the host: a domain change keeps the old and the
+  new name side by side for its grace ([domain-change.md](domain-change.md)), and compared item
+  by item every deploy of that time would stop on «skeleton has 1 item(s), host has 2».
+  `install-xray` keeps the live list while `XRAY_SNI` is in it, and puts `[XRAY_SNI]` when it is
+  not (the operator moved the decoy — `.env` is the intent).
 - **Inbounds are matched by `tag`, not position.** Xray does not care about inbound
   order, so neither does the checker.
 - **YAML and JSON are compared as parsed data, not text.** Key order, indentation,

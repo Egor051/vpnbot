@@ -406,7 +406,8 @@ def save_json(ctx: Any, name: str, data: dict[str, Any]) -> None:
 
 
 def steps_event(ctx: Any, states: dict[str, str]) -> None:
-    ctx.event("steps", steps=dict(states))
+    # `order`: the status file sorts a JSON object's keys; the bot shows the steps in this one.
+    ctx.event("steps", steps=dict(states), order=list(states))
 
 
 def item(ctx: Any, level: str, key: str, text: str) -> None:

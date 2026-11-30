@@ -733,6 +733,32 @@ def test_env_mapping_wins_over_the_live_value(sync, tmp_path: Path, capsys) -> N
     assert reality["privateKey"] == "live-private-key-placeholder"
 
 
+def test_a_domain_changes_grace_keeps_two_server_names_without_drift(sync, tmp_path: Path, capsys) -> None:
+    """«🌐 Смена домена» (docs/domain-change.md): REALITY carries the old and the new name for
+    the grace — the skeleton's one placeholder matches the whole list (no Phase 1 stop), and
+    install-xray keeps the list while XRAY_SNI is in it."""
+    config = _live_from_skeleton()
+    reality = config["inbounds"][0]["streamSettings"]["realitySettings"]
+    reality["serverNames"] = ["vpn.example.org", "edge.example.org"]
+    live = _write(tmp_path / "config.json", config)
+    count, lines = sync.check_xray(SKELETON, live)
+    assert count == 0, lines
+    env = tmp_path / ".env"
+    env.write_text("XRAY_SNI=edge.example.org\n", encoding="utf-8")
+    sync.install_xray(SKELETON, live, env, dry_run=True, xray_bin=None)
+    merged = json.loads(capsys.readouterr().out)
+    assert merged["inbounds"][0]["streamSettings"]["realitySettings"]["serverNames"] == [
+        "vpn.example.org", "edge.example.org"]
+
+
+@pytest.mark.parametrize("names", [[], "vpn.example.org", ["a.example.org", "b.example.org", 7]])
+def test_server_names_that_are_not_a_list_of_names_are_still_drift(sync, tmp_path: Path, names: object) -> None:
+    config = _live_from_skeleton()
+    config["inbounds"][0]["streamSettings"]["realitySettings"]["serverNames"] = names
+    count, lines = sync.check_xray(SKELETON, _write(tmp_path / "config.json", config))
+    assert count >= 1, lines
+
+
 def test_commented_out_env_line_is_not_a_value(sync, tmp_path: Path) -> None:
     assert sync.read_env(_env(tmp_path, "# XRAY_SNI=commented\nXRAY_SNI=real\n")) == {
         "XRAY_SNI": "real"

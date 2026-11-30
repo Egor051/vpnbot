@@ -148,6 +148,12 @@ SAME_REQUESTS = [
     ("sshd-override-off path=/etc/ssh/sshd_config.d/x.conf x", False),
     ("sshd-override-off path=/etc/ssh/sshd_config.d/x.cfg", False),
     ("sshd-override-off path=/etc/ssh/sshd_config.d/.x.conf", False),
+    # RELAY_CHECK_SNI from the bot («🌐 Смена домена»), agent 6.
+    ("check-sni sni=vpn.example.net", True),
+    ("check-sni sni=", False),
+    ("check-sni sni=vpn.example.net;id", False),
+    ("check-sni sni=vpn.example.net x", False),
+    ("check-sni vpn.example.net", False),
     ("sshd-override-off path=/tmp/x.conf", False),
     ("sshd-override-off", False),
     ("sshd-check now", False),

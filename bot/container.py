@@ -32,6 +32,7 @@ from services.cert import CertService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
+from services.domain_change import DomainChangeService
 from services.ip_change import IpChangeService
 from services.relays import RelayService
 from services.server_status import ServerStatusService
@@ -161,3 +162,6 @@ class Services:
     # «🌐 Смена IP» (services/ip_change.py): the address drift detector, the bot's part of
     # the wizard's «ipchange» runs and «🔗 Ссылки на DNS-имя». None in test doubles.
     ip_change: IpChangeService | None = None
+    # «🌐 Смена домена» (services/domain_change.py): the bot's part of the wizard's «domain»
+    # runs and the migration counter. None in test doubles.
+    domain_change: DomainChangeService | None = None

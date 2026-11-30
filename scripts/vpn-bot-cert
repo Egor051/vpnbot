@@ -62,7 +62,9 @@ VERBS
       another setup left in acme.sh's account.conf is never used. Let's Encrypt, the key type the domain already has (ec-256 for a
       new one), --force. acme.sh itself is installed first when it is missing (a pinned
       release, sha256-checked). Then install-cert as above, then deploy. The certificate's
-      name (acme.sh's main domain) cannot change here: that is a domain change.
+      name (acme.sh's main domain) cannot change here: that is a domain change — unless
+      --rename-from OLD names the current one (the «Смена домена» mode's finish,
+      docs/domain-change.md): names[0] is then a NEW acme.sh domain and OLD is released.
   renew --force [--zone ZONE] [--json]
       `acme.sh --renew --force` of the bot's domain — to prove the renewal works end to
       end. With the bot's token, the domain's saved CF_Token / CF_Zone_ID are set to it
@@ -1784,8 +1786,12 @@ def keylength_now(ctx: Ctx, current: AcmeDomain | None) -> str:
 
 
 def issue(ctx: Ctx, raw_names: str, zone: str, *, expect: str | None = None,
-          expect_released: Sequence[str] | None = None, expect_keylength: str | None = None) -> dict[str, Any]:
+          expect_released: Sequence[str] | None = None, expect_keylength: str | None = None,
+          rename_from: str | None = None) -> dict[str, Any]:
     names = _names(raw_names)
+    rename = (rename_from or "").strip().lower().rstrip(".") or None
+    if rename is not None and (not _NAME_RE.match(rename) or rename == names[0]):
+        raise Refused(f"--rename-from {rename!r}: the old name of a domain change, not the new first name")
     zone = zone.strip().lower().rstrip(".")
     if not _ZONE_RE.match(zone):
         raise Refused("--zone must be the Cloudflare zone's name")
@@ -1813,10 +1819,17 @@ def issue(ctx: Ctx, raw_names: str, zone: str, *, expect: str | None = None,
             raise Refused("more than one acme.sh domain could be the bot's: " + ", ".join(d.dir.name for d in cands)
                           + " — adopt one first")
         current = ours[0] if ours else cands[0] if cands else None
-        if current is not None and current.name.lower() not in names:
+        if rename is not None:
+            # A domain change («🌐 Смена домена», docs/domain-change.md): the certificate's
+            # name becomes names[0] — a NEW acme.sh domain; the old one is released below.
+            # Only when the caller names the certificate's current name: anything else is
+            # the refusal right below, as for every reissue.
+            if current is None or current.name.lower() != rename:
+                raise Refused(f"--rename-from {rename}: the certificate's name is {current.name if current else 'none'}")
+        elif current is not None and current.name.lower() not in names:
             raise Refused(f"the certificate's name would change ({current.name} → {names[0]}): that is a domain change, "
                           "not a reissue")
-        main = current.name.lower() if current is not None else names[0]
+        main = names[0] if rename is not None else current.name.lower() if current is not None else names[0]
         alts = [n for n in names if n != main]
         keylength = current.keylength if current is not None else NEW_KEYLENGTH
         args = ["--issue", "--dns", "dns_cf", "--server", CA_SERVER, "--keylength", keylength, "--force", "-d", main]
@@ -1846,7 +1859,8 @@ def issue(ctx: Ctx, raw_names: str, zone: str, *, expect: str | None = None,
             if domain is None:
                 raise Cannot(f"acme.sh issued {main} but its directory is not there")
             domain = install_cert(ctx, domain, lock, log)
-            # Any other domain still reaching the readers (a hand-made install-cert) stops.
+            # Any other domain still reaching the readers (a hand-made install-cert) stops —
+            # after a rename, the old domain itself among them.
             for other in to_release(load_domains(ctx), domain):
                 release(ctx, other, log)
             # A token replaced while acme.sh issued: cron renews with the one in the file now.
@@ -1856,6 +1870,8 @@ def issue(ctx: Ctx, raw_names: str, zone: str, *, expect: str | None = None,
         lock.release()
     report["log"] = log
     report["issued"] = [main, *alts]
+    if rename is not None and current is not None:
+        report["renamed_from"] = {"name": current.name, "dir": str(current.dir)}
     return report
 
 
@@ -2164,6 +2180,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--expect-pair", type=_pair_arg)
     p.add_argument("--expect-release", type=_dirs_arg)
     p.add_argument("--expect-keylength", type=_keylength_arg)
+    # --rename-from OLD: the certificate's current name, when the names are a domain change
+    # (docs/domain-change.md): names[0] becomes the new acme.sh domain, OLD is released.
+    p.add_argument("--rename-from")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("renew", allow_abbrev=False)
     p.add_argument("--force", action="store_true", required=True)
@@ -2242,7 +2261,7 @@ def main(argv: list[str]) -> int:
                     lock.release()
         elif args.verb == "issue":
             report = issue(ctx, args.names, args.zone, expect=args.expect_pair, expect_released=args.expect_release,
-                           expect_keylength=args.expect_keylength)
+                           expect_keylength=args.expect_keylength, rename_from=args.rename_from)
         elif args.verb == "renew":
             report = renew(ctx, args.zone, expect=args.expect_pair)
         elif args.verb == "act":

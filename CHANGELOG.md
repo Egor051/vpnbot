@@ -8,6 +8,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«🧙 Мастер настройки → 🌐 Смена домена»: the server's domain moves from the bot** (docs/domain-change.md) —
+  the repeatable version of the move duckdns → anycastedge.net made by hand (vless-selfsteal d1-d3). The new
+  wizard mode `domain` (`scripts/wizard/vpn-bot-wizard-domain`, parameters `stage` = `add` | `finish`, `old` /
+  `new` of the new kind `name` — ONE DNS name — and `zone`, in both mode tables; `OUT_OF_REPO_HELPERS`
+  required on main, `INSTALL_HELPERS`). Each stage is plan → apply → verify → rollback, dangerous (TOTP
+  `wizard_domain`); the bot's part through the wizard's asks (services/domain_change.py), each write
+  journaled first and put back by an after-finish hook.
+  - **Step 0 measured** where the domain lives: the certificate's SAN (vpn-bot-cert; hysteria's `sniGuard`
+    `dns-san` refuses an SNI outside it), REALITY `serverNames`, the `server_name` of the vhost on
+    127.0.0.1:8443, `.env` `XRAY_SNI` / `XRAY_SERVER_NAME` / `HYSTERIA2_SNI` — the subscription's host IS
+    `HYSTERIA2_SNI` (no setting of its own) —, `XRAY_PUBLIC_HOST` / `HYSTERIA2_HOST` when names, the bot's A
+    records, the failover set, the direct links' name, a relay's forward and its `RELAY_CHECK_SNI` (set only
+    by hand until now: no agent command, not in the agent's facts).
+  - **«➕ Добавить новый домен» (`stage=add`) — the grace**: the bot's A records for the new names first
+    (proxied=false, TTL 60; the failover set gets each old name's twin), the certificate reissued with every
+    old name AND its twin (its own name kept), then a dead-man (`--on-active=2400`, armed after the
+    certificate, which changes no network), Xray's serverNames + the new names (under the bot's
+    `ConfigFileLock`, `xray run -test`, restart), nginx's `server_name` (the new names first, `nginx -t`,
+    reload), `.env`, then the relays (`apply target=` for a forward to an old name; RELAY_CHECK_SNI through
+    the agent). verify: the SAN, every reader, a TLS handshake on 127.0.0.1:8443 with each new AND old name,
+    DoH, a relay's verified check with the new SNI; green restarts the bot and the subscription endpoint.
+  - **«🏁 Завершить» (`stage=finish`)** after its own confirmation with the counter (TOTP `domain_finish`):
+    only the names under the old domain go — serverNames, `server_name`, the certificate (renamed to the new
+    name when its own name was an old one; the old acme.sh domain released and moved aside), the A records
+    the bot owns, the failover set's old names. Refused while `.env`, the direct links or a relay still name
+    the old domain.
+  - **The migration counter** on the mode's screen, per day: Xray's XHTTP connections by SNI — the new
+    read-only root helper `scripts/vpn-bot-domain-stats` (sudoers `VPN_BOT_DOMAIN_STATS`: exactly `--json`;
+    `/var/log/xray` is nobody's 0700) counts the `realName = <sni>` lines of Xray's error log —; the
+    subscriptions fetched through each host (the endpoint writes token fingerprints per day and Host to
+    `/run/vpn-bot-subscription/hosts.json`, `subscription_server/hosts.py`); the standalone keys (direct and
+    relay) issued before the grace, with «📣 Разослать «обновите ключ»» (TOTP `domain_notice`).
+  - **Where the prompt and the code differ**: one certificate is one Cloudflare zone, so the old and the new
+    domain must be in the same zone of the bot's token — a move across zones/providers (duckdns →
+    Cloudflare) is refused at once; Xray logs a REALITY client's SNI only on the XHTTP fallback path
+    (`realName`), a Vision client's and a Hysteria2 client's nowhere — the screen says what it cannot see.
+  - **vpn-bot-cert `issue --rename-from OLD`**: the certificate's name may change only when the caller names
+    the current one (the finish); any other is refused before acme.sh runs.
+  - **The relay agent 6: `check-sni sni=<name>`** — RELAY_CHECK_SNI kept only when `vpn-relay-apply check`
+    (its verified TLS handshake to main) passes with it; `check_sni` in `status`. The bot's whitelist
+    (services/relay_ssh.py) and `RelayService.set_check_sni`.
+  - No schema change: the state lives in `schema_meta` (`domain_change`, `domain_plan`, `domain_journal`,
+    `domain_sni_counts`, `domain_sub_hosts`). Audit: `domain_dns_applied`, `domain_applied`,
+    `domain_verified`, `domain_add_succeeded`, `domain_finish_succeeded`, `domain_rolled_back`,
+    `domain_notice_sent`, `relay_agent_check_sni`.
+
 - **«🧙 Мастер настройки → 🌐 Смена IP»: the main server's new IPv4, from the bot** (docs/ip-change.md).
   When the hoster moves the server, everything that names the old address points at nothing; the
   new wizard mode `ipchange` (`scripts/wizard/vpn-bot-wizard-ipchange`, parameters `old` / `new` of
@@ -210,6 +256,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **backend-config-sync: REALITY `serverNames` is a list of names.** The skeleton's one
+  `<REALITY_SERVER_NAME>` item now matches any non-empty list of names: a domain change's grace (two names)
+  would have stopped every deploy in Phase 1 («skeleton has 1 item(s), host has 2»); `install-xray` keeps the
+  live list while `XRAY_SNI` is in it (else `[XRAY_SNI]`, as before).
+- **The wizard's backups never overwrite each other**: two `backup_paths` of one run within one second (a mode
+  that backs up per step) wrote the same `backup-<ts>.tar.gz`; the second is `backup-<ts>~01.tar.gz` (sorted
+  after it — the newest stays the last).
+- **A helper's steps are shown in its order**: the status file's JSON has its keys sorted, so «🌐 Смена IP»'s
+  progress listed its steps alphabetically; a `steps` event carries `order` now (the `domain` and `ipchange`
+  helpers), which the bot follows.
 - **`install.sh` never leaves a checkout others can write.** A default ACL on the parent directory
   (the GitHub ubuntu-24.04 image ships `/opt` with `default:other::rwx`) overrides the umask: every
   file git wrote into `/opt/vpn-service` was 0666 — code root runs, open to any local user. The

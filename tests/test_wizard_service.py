@@ -561,3 +561,16 @@ async def test_an_unconfirmed_update_still_waits_for_its_plan(world: World) -> N
     world.emit(run.id, "finished", phase="plan", outcome="planned")
     await svc.poll_once()
     assert (await svc.get(run.id)).plan_ready and not await svc.started_confirmed(run.id)
+
+
+def test_helper_steps_follow_the_events_order_not_the_sorted_keys() -> None:
+    """The status file's JSON has its keys sorted (Status.emit): a `steps` event's `order`
+    is the helper's (vpn-bot-wizard-domain, vpn-bot-wizard-ipchange); without one, as before."""
+    from services.wizard import parse_status
+
+    line = json.dumps({"event": "steps", "steps": {"dom_cert": "ok", "dom_dns": "run", "dom_env": "wait"},
+                       "order": ["dom_dns", "dom_cert", "dom_env", "junk"]}, sort_keys=True)
+    snap = parse_status(json.dumps({"event": "launched", "phase": "execute"}) + "\n" + line + "\n")
+    assert list(snap.helper_steps) == ["dom_dns", "dom_cert", "dom_env"]
+    plain = json.dumps({"event": "steps", "steps": {"b": "ok", "a": "run"}}, sort_keys=True)
+    assert list(parse_status(plain + "\n").helper_steps) == ["a", "b"]

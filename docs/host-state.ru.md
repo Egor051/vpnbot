@@ -83,7 +83,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/systemd/system/<deploy/*.service, *.timer>` | repo-managed | оператор, руками | `/etc/systemd` | drift-гейт юнитов в Phase 1 печатает команды установки |
 | `/usr/local/sbin/vpn-bot-warp-*`, `warp-failsafe`, `vpnbot-hy2-warp-mark`, `vpn-bot-db-perms`, `vpn-bot-host-check`, `vpn-bot-ssh-port`, `vpn-bot-ufw-apply` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | `/usr/local/sbin` | из `scripts/` |
 | `/usr/local/sbin/vpn-bot-{xray,awg,mtproxy}-apply`, `vpn-bot-socks5-user` | backup-only (`installer`) | `deploy/setup-nonroot-helper-mode.sh` | `/usr/local/sbin` | исходники в `deploy/helpers/` |
-| `/usr/local/etc/xray/config.json` | шаблон + значения хоста | бот (клиенты) / оператор | бандл восстановления | структуру проверяет `deploy/backend-config-sync.py` |
+| `/usr/local/etc/xray/config.json` | шаблон + значения хоста | бот (клиенты) / оператор; `serverNames` REALITY — ещё и запуск «🌐 Смена домена» (`vpn-bot-wizard-domain`, под `ConfigFileLock` бота) | бандл восстановления | структуру проверяет `deploy/backend-config-sync.py` (`serverNames`: любой список имён — [domain-change.ru.md](domain-change.ru.md)) |
 | `/etc/amnezia/amneziawg/awg0.conf` | шаблон + значения хоста | бот (peers) / оператор | бандл восстановления; `/etc/amnezia` | тот же гейт |
 | `/etc/hysteria/config.yaml` | шаблон + значения хоста | `deploy/hysteria/install-config.sh` | бандл восстановления (при включённом Hysteria2); `/etc/hysteria` | тот же гейт |
 | `/opt/vpn-service/.env` | шаблон + значения хоста | оператор | бандл восстановления | `.env.example` |
@@ -91,7 +91,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/systemd/system/xray*.service` (+ `.d/`), `/usr/local/bin/xray` | backup-only (`installer`) | Xray-install | юниты: `/etc/systemd`; бинарник: — (переустанавливается) | |
 | `/etc/systemd/system/hysteria-server*.service` (+ `.d/`), `/usr/local/bin/hysteria` | backup-only (`installer`) | get.hy2.sh | юниты: `/etc/systemd`; бинарник: — (переустанавливается) | |
 | `/usr/local/bin/wgcf`, `/usr/local/bin/qr` | backup-only (`installer`) | их собственные установщики | — (переустанавливаются) | |
-| `/etc/nginx/conf.d/*.conf` | backup-only | оператор | `/etc/nginx/conf.d` | vhost decoy / self-steal с доменом хоста; шаблон в репо — отдельная задача |
+| `/etc/nginx/conf.d/*.conf` | backup-only | оператор; `server_name` self-steal vhost'а — ещё и запуск «🌐 Смена домена» (`vpn-bot-wizard-domain`: только эта директива, сначала бэкап, `nginx -t`) | `/etc/nginx/conf.d` | vhost decoy / self-steal с доменом хоста; шаблон в репо — отдельная задача |
 | `/etc/netplan/*` | backup-only (`provider`) | образ VPS | `/etc/netplan` | вне сканируемого набора; перечислен для полноты |
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf` | backup-only (`provider`) | образ VPS (ни один пакет им не владеет) | `/etc/ssh` | одна строка `PasswordAuthentication no` — совпадает с политикой репо; наши `00-*` читаются раньше (first match wins) |
 | `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | образ VPS (ни один пакет им не владеет) | `/etc/sysctl.d` | `use_tempaddr = 0` для `all`/`default`; на хосте без IPv6 ни на что не влияет |

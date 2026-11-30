@@ -512,6 +512,15 @@ OUT_OF_REPO_HELPERS=(
   # unit like every mode helper — `required` on main: the drift alert's button is on every
   # main host. A relay has no wizard.
   "scripts/wizard/vpn-bot-wizard-ipchange|/usr/local/sbin/vpn-bot-wizard-ipchange|required"
+  # «🌐 Смена домена» (docs/domain-change.md): the host's part of a domain change (the
+  # certificate through vpn-bot-cert, REALITY serverNames, nginx's server_name, .env; the
+  # bot's DNS and relays through the wizard's asks). Run by the launcher's unit like every
+  # mode helper — `required` on main: the screen is on every main host. A relay has no wizard.
+  "scripts/wizard/vpn-bot-wizard-domain|/usr/local/sbin/vpn-bot-wizard-domain|required"
+  # The domain change's migration counter (docs/domain-change.md): READ-ONLY, the SNI of
+  # Xray's XHTTP clients from its error log (/var/log/xray is nobody's 0700 — root reads it);
+  # the bot runs it through sudo, exact grant `--json` — `required` on main with its screen.
+  "scripts/vpn-bot-domain-stats|/usr/local/sbin/vpn-bot-domain-stats|required"
   # The bot's TLS certificate (docs/certificate.md): the registry of its readers and THE
   # reloadcmd acme.sh calls after a renewal (`vpn-bot-cert deploy`, once the domain is
   # adopted), the `cert` wizard mode's worker and the bot's status (sudo, exact grant

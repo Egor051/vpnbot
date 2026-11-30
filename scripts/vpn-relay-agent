@@ -45,6 +45,17 @@ everything else is refused with exit 2 before anything is read or changed:
                                           rolled back on any failure (below)
     update-log                            the tail of the last update's deploy log
                                           (the file redeploy.sh named), read-only
+    check-sni sni=<dns name>              RELAY_CHECK_SNI in .env — the name `vpn-relay-apply
+                                          check` does its verified TLS handshake to main
+                                          with — kept only when that check passes (below)
+
+`check-sni sni=<name>` («🌐 Смена домена», docs/domain-change.md): the main server's domain
+moved, and the relay's own check should prove the new name. The value is written to .env
+(its last assignment replaced, every other line kept), then `vpn-relay-apply check` runs; a
+check that passes (or fails only on the input filter's steps, as for `apply`) keeps it, any
+other result — the TLS handshake with the new SNI among them — puts the old .env back. Its
+`tls` says whether the handshake ran (443 forwarded) or was skipped. Nothing is applied: the
+SNI is read by `check` and by the default RELAY_CONFIRM_URL only.
 
 A FOREIGN SSHD OVERRIDE (docs/relay.md «Чужой sshd-override»). A hoster's panel that
 «resets the root password» drops a file like /etc/ssh/sshd_config.d/00-password-login.conf
@@ -182,7 +193,8 @@ from typing import Any
 # 5: sshd-check, sshd-override-off, update-log; sshd_drift / sshd_overrides in the facts;
 # the deploy log's path in update.json's progress. The protocol (what `hello` answers)
 # is unchanged.
-AGENT_VERSION = "5"
+# 6: check-sni; check_sni in the facts.
+AGENT_VERSION = "6"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -299,6 +311,7 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "sshd-check": re.compile(r"sshd-check"),
     "sshd-override-off": re.compile(rf"sshd-override-off path=(?P<path>{_SSHD_DROPIN})"),
     "update-log": re.compile(r"update-log"),
+    "check-sni": re.compile(rf"check-sni sni=(?P<sni>{_HOST})"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
 
@@ -748,6 +761,8 @@ def facts(*, with_check: bool) -> dict[str, Any]:
         "agent": AGENT_VERSION,
         "protocol": PROTOCOL,
         "target_host": host or env_value(env, "RELAY_UPSTREAM_IPV4"),
+        # The SNI `vpn-relay-apply check` verifies main's certificate with ("" = none).
+        "check_sni": env_value(env, "RELAY_CHECK_SNI"),
         "tcp": ports_of(env_value(env, "RELAY_FORWARD_TCP_PORTS")),
         "udp": ports_of(env_value(env, "RELAY_FORWARD_UDP_PORTS")),
         "live_target": target,
@@ -894,6 +909,43 @@ def cmd_apply(args: dict[str, str]) -> dict[str, Any]:
                 f"({restored}): {tail(failed.stdout + failed.stderr)}"
             )
         return {"applied": {"target": target, "tcp": tcp, "udp": udp}, **facts(with_check=False)}
+
+
+def cmd_check_sni(args: dict[str, str]) -> dict[str, Any]:
+    """`check-sni sni=<name>` — see the module docstring."""
+    sni = args["sni"].lower()
+    if not valid_dns_name(sni):
+        raise Refused(f"sni: {sni!r} is not a DNS name")
+    with exclusive():
+        require_paired()
+        before = read_env()
+        if env_value(before, "RELAY_CHECK_SNI") == sni:
+            checked = run([APPLY_HELPER, "check"], timeout=90)
+            return {"check_sni": sni, "changed": False, "tls": _tls_verdict(checked, sni),
+                    "check": {"rc": checked.returncode, "lines": _check_lines(checked)}, **facts(with_check=False)}
+        write_atomic(ENV_FILE, env_with(before, {"RELAY_CHECK_SNI": sni}))
+        checked = run([APPLY_HELPER, "check"], timeout=90)
+        kept = checked.returncode == 0 or (
+            checked.returncode in (16, 17, 18) and only_input_filter_failures(checked.stdout + checked.stderr)
+        )
+        if not kept:
+            write_atomic(ENV_FILE, before)
+            raise Failed(f"the check with sni={sni} did not pass (vpn-relay-apply exit {checked.returncode}), "
+                         f".env put back: {tail(checked.stdout + checked.stderr)}")
+        return {"check_sni": sni, "changed": True, "tls": _tls_verdict(checked, sni),
+                "check": {"rc": checked.returncode, "lines": _check_lines(checked)}, **facts(with_check=False)}
+
+
+def _check_lines(done: subprocess.CompletedProcess[str]) -> list[str]:
+    return [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-25:]
+
+
+def _tls_verdict(done: subprocess.CompletedProcess[str], sni: str) -> str:
+    """ok: check's TLS handshake with *sni* passed; skipped: it did not run (443 not forwarded)."""
+    text = done.stdout + done.stderr
+    if "ok: TLS handshake" in text and f"sni={sni}" in text:
+        return "ok"
+    return "failed" if "TLS handshake" in text and "FAIL" in text else "skipped"
 
 
 def _input_confirmed(status: str) -> bool:
@@ -1486,6 +1538,7 @@ COMMANDS = {
     "sshd-check": cmd_sshd_check,
     "sshd-override-off": cmd_sshd_override_off,
     "update-log": cmd_update_log,
+    "check-sni": cmd_check_sni,
 }
 
 
