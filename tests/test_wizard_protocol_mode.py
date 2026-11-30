@@ -7,14 +7,17 @@ the stub directory), which drives the stubs of tests/install_fakes.py on the sam
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
-from install_fakes import DOMAIN, ROOT, InstallHost
+from install_fakes import DOMAIN, HELPER, ROOT, InstallHost
 
 pytestmark = [pytest.mark.timeout(240)]
 
@@ -44,6 +47,17 @@ class WizardHost(InstallHost):
 @pytest.fixture
 def host(tmp_path: Path) -> WizardHost:
     return WizardHost(tmp_path)
+
+
+def _install_helper() -> ModuleType:
+    """scripts/vpn-bot-protocol-install as a module: its PROTO_STEPS is the order apply runs in."""
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_protocol_install_steps", str(HELPER))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
 
 
 def test_plan_then_execute_installs_verifies_and_restarts_the_bot(host: WizardHost) -> None:
@@ -118,3 +132,24 @@ def test_hysteria2_and_socks5_runs_through_the_wizard(host: WizardHost, proto: s
     from install_fakes import HELPER  # noqa: F401 — the steps come from the helper's PROTO_STEPS
     assert set(steps.values()) <= {"ok", "skip"} and "fail" not in steps.values()
     assert any(c.startswith("systemctl try-restart --no-block vpn-bot.service") for c in host.calls())
+
+
+@pytest.mark.parametrize("proto", ["xray", "hysteria2", "socks5"])
+def test_the_bot_lists_the_steps_in_the_helpers_order(host: WizardHost, proto: str) -> None:
+    """The status file's JSON has its keys sorted (Status.emit): every `steps` event carries
+    `order` — vpn-bot-protocol-install's PROTO_STEPS, the order apply runs them in — and the
+    bot's progress message lists the steps in it, not A→Z."""
+    from bot.wizard_views import helper_steps_view
+    from services.wizard import parse_status
+
+    sequence = list(_install_helper().PROTO_STEPS[proto])
+    assert sequence != sorted(sequence), "a sequence already in A→Z order would prove nothing"
+    assert host.wizard(7, "plan", proto=proto).returncode == 0
+    proc = host.wizard(7, "execute", proto=proto)
+    assert proc.returncode == 0, proc.stderr
+    assert host.outcome(7) == "succeeded"
+    steps = [e for e in host.events(7) if e["event"] == "steps"]
+    assert len(steps) > 2 and all(e.get("order") == sequence for e in steps)
+    assert list(steps[-1]["steps"]) == sorted(sequence), "the file's own key order is A→Z"
+    status = host.file("/var/lib/vpn-bot-wizard/7.status").read_text(encoding="utf-8")
+    assert [step.key for step in helper_steps_view(parse_status(status))] == sequence

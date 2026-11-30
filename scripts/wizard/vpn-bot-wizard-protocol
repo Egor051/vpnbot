@@ -189,7 +189,8 @@ def plan_text(plan: dict[str, Any]) -> str:
 
 
 def steps_event(ctx: Any, states: dict[str, str]) -> None:
-    ctx.event("steps", steps=dict(states))
+    # `order`: the status file sorts a JSON object's keys; the bot shows the steps in this one.
+    ctx.event("steps", steps=dict(states), order=list(states))
 
 
 def step_plan(ctx: Any) -> int:
