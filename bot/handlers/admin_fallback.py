@@ -41,6 +41,7 @@ from bot.fallback import (
 from bot.fsm.states import AdminFallbackStates
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
+from bot.handlers import admin_ipchange
 from bot.keyboards.admin_fallback import (
     back_keyboard,
     cancel_keyboard,
@@ -784,12 +785,17 @@ async def fallback_address(callback: CallbackQuery, state: FSMContext, services:
 
 @router.callback_query(F.data == "admin:fb:direct")
 async def fallback_direct(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«🔗 Host прямых ссылок» is «🌐 Смена IP → 🔗 Ссылки на DNS-имя» — ONE way: the switch
+    changes every direct link, so it is a confirmed step there (the names the bot rewrites,
+    the impact, the owners of standalone keys told at once), never a typed value here."""
     try:
         if not await _guard(callback, services):
             return
-        if not await require_totp(callback, state, services, action="fallback_settings"):
-            return
-        await _ask(callback, state, AdminFallbackStates.direct_host, t("fb_ask_direct_host"))
+        assert callback.from_user is not None
+        await state.clear()
+        text, markup = await admin_ipchange.links_view(services, callback.from_user.id)
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -937,23 +943,6 @@ async def fallback_address_input(message: Message, state: FSMContext, services: 
             await _retry(message, exc)
             return
         await _done(message, state, services, actor, t("relay_saved"))
-    except Exception as exc:
-        await answer_message_error(message, exc)
-
-
-@router.message(AdminFallbackStates.direct_host)
-async def fallback_direct_input(message: Message, state: FSMContext, services: Services) -> None:
-    try:
-        actor = await _typed(message, state, services)
-        if actor is None:
-            return
-        try:
-            host = await _service(services).set_direct_host(actor, message.text or "")
-        except InvalidOperation as exc:
-            await _retry(message, exc)
-            return
-        notice = t("fb_direct_set", host=code(host)) if host else t("fb_direct_cleared")
-        await _done(message, state, services, actor, notice)
     except Exception as exc:
         await answer_message_error(message, exc)
 

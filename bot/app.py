@@ -32,7 +32,7 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_bundles, admin_cert, admin_fallback, admin_dashboard, admin_maintenance, admin_modules, admin_relays, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_bundles, admin_cert, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
@@ -102,6 +102,8 @@ from services.cert import CertService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService, ProxyAlert
+from services.ip_change import IpChangeService
+from adapters.egress_ip import egress_ipv4
 from services.fallback_auto import FallbackAutoSwitch
 from services.relays import RelayService, resolve_ipv4, warn_legacy_relay_env
 from services.relay_ssh import RelayAgentClient, RelayKeyStore, jump_key_store
@@ -1026,6 +1028,30 @@ async def _build_app(
         modules=protocol_modules_service,
     )
 
+    # «🌐 Смена IP» (services/ip_change.py, docs/ip-change.md): the address drift detector
+    # (WAN interface + egress against the address stored in schema_meta), the bot's part of
+    # the wizard's «ipchange» runs — its A records and the failover set, answered through
+    # the wizard's asks into its RuntimeDirectory — and «🔗 Ссылки на DNS-имя».
+    ip_change_service = IpChangeService(
+        store=db,
+        settings=settings,
+        shell=shell,
+        egress=egress_ipv4,
+        failover=FailoverRepository(db),
+        records=DnsRecordsRepository(db),
+        relays_repo=relays_repo,
+        users=user_service,
+        audit=audit_service,
+        clock=clock,
+        doh=doh_resolve_a,
+        answer_dir=settings.helper_staging_root / "wizard",
+        fallback=fallback_service,
+        dns=dns_service,
+        relays=relay_service,
+        wizard=wizard_service,
+        get_user=users_repo.get_by_id,
+    )
+
     # «🧭 Первичная настройка» (services/first_setup.py): walks the superadmin from a bare
     # install to a working protocol through the services above — never a second way.
     first_setup_service = FirstSetupService(
@@ -1093,6 +1119,7 @@ async def _build_app(
         protocol_install=protocol_install_service,
         site=site_service,
         first_setup=first_setup_service,
+        ip_change=ip_change_service,
     )
 
     await _startup_reconcile_keys(services)
@@ -1117,6 +1144,9 @@ async def _build_app(
 
     # A proxy port the reconcile could not move: once per (port, error).
     fallback_service.proxy_alert = _fallback_proxy_alert
+    # The address drift alert (once per expected → new) and «обновите ключ» to the owners.
+    ip_change_service.notify = _fallback_notify
+    ip_change_service.bot = bot
     host_check_monitor.bot = bot
     ssh_port_monitor.bot = bot
     relay_hardening_monitor.bot = bot
@@ -1186,6 +1216,7 @@ async def _build_app(
     dp.include_router(admin_wizard.router)
     dp.include_router(admin_cert.router)
     dp.include_router(admin_site.router)
+    dp.include_router(admin_ipchange.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
     dp.include_router(keys.router)

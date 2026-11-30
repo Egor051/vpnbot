@@ -12,6 +12,7 @@ and again before a plan is applied, unless the user is elevated.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -32,11 +33,23 @@ MAX_NAMES = 10
 # "digest": the first 16 hex of a sha256 (the archive «🌐 Сайт» deploys) or "" — 16, not 64:
 # a longer hex run is masked as a secret by utils/redact (the run's stored params, the log).
 _DIGEST_RE = re.compile(r"^[0-9a-f]{16}$")
+# "ipv4": a dotted-quad unicast IPv4 without leading zeros, or "" (not given) — the lib's
+# ipv4_ok exactly (tests/test_wizard_helpers.py runs both on the same values).
+_IPV4_RE = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$")
+
+
+def ipv4_ok(raw: str) -> bool:
+    """A dotted-quad IPv4 that can be a host's address (not 0/8, loopback, multicast…)."""
+    if not _IPV4_RE.match(raw):
+        return False
+    address = ipaddress.IPv4Address(raw)
+    return not (address.is_unspecified or address.is_loopback or address.is_multicast
+                or address.is_reserved or address.is_link_local or raw.endswith(".255"))
 
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "digest"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "digest" | "ipv4"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -74,6 +87,10 @@ class ParamSpec:
         if self.kind == "digest":
             if not isinstance(value, str) or (value and not _DIGEST_RE.match(value)):
                 raise WizardParamError(f"{name}: не дайджест", key="wizard_param_invalid", params={"name": name})
+            return value
+        if self.kind == "ipv4":
+            if not isinstance(value, str) or (value and not ipv4_ok(value)):
+                raise WizardParamError(f"{name}: не IPv4", key="wizard_param_invalid", params={"name": name})
             return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
@@ -172,6 +189,21 @@ MODES: dict[str, WizardMode] = {
             "action": ParamSpec("enum", "deploy", choices=("deploy", "revert")),
             "digest": ParamSpec("digest", ""),
         },
+        menu=False,
+    ),
+    # «🌐 Смена IP» (docs/ip-change.md): the hoster moved the main server to another IPv4.
+    # The plan lists everything that names the old address — .env, the WARP anti-loop route
+    # (the root helper), the bot's A records and the failover set (the bot, asked by the
+    # helper) —, apply changes them step by step, verify checks from outside through a
+    # relay's agent, rollback puts back what was changed. Started from its own screen
+    # (the addresses are worked out there, or by the drift alert's button).
+    "ipchange": WizardMode(
+        key="ipchange",
+        helper="vpn-bot-wizard-ipchange",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"old": ParamSpec("ipv4", ""), "new": ParamSpec("ipv4", "")},
         menu=False,
     ),
 }

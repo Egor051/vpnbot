@@ -48,6 +48,11 @@ status file; the bot renders them as a traffic light.
   legacy_env   the obsolete RELAY_ENABLED/RELAY_NAME/RELAY_HOST/RELAY_SOURCE_IPS still in .env:
                yellow — the bot does not read them (relays live in the database) and logs
                the same thing once at startup; delete the lines
+  netplan      how the WAN interface (the device of the default route) gets its IPv4 in
+               /etc/netplan/*.yaml: dhcp4 green; a static `addresses:` yellow — when the
+               hoster moves the server to another address the host keeps the old one and
+               loses the network, and the bot (offline then) can neither see nor fix it
+               (docs/ip-change.md); no netplan, or the WAN not in it, green (not netplan's)
 
   plan      prints that nothing will change
   apply     runs the checks
@@ -166,6 +171,10 @@ MESSAGES = {
     "warp_egress_full_ok": "full tunnel: {protos} from {addr} leave via {iface} (probe {probe})",
     "legacy_relay_env": "obsolete in .env, not read by the bot (relays live in the database): {names} — delete them",
     "legacy_relay_env_none": "no obsolete RELAY_* variables in .env",
+    "netplan_dhcp": "{iface} gets its address by DHCP (dhcp4 in {file}): a new address from the hoster is taken up by itself",
+    "netplan_static": "{iface} has a static address in {file} ({addresses}): if the hoster moves the server to another IP, the host keeps the old one and loses the network — the bot cannot see or fix that; change netplan from the hoster's console (or use dhcp4 if the hoster gives the address by DHCP)",
+    "netplan_absent": "the network is not configured by netplan here — not checked",
+    "netplan_no_wan": "netplan does not describe {iface} — not checked",
 }
 
 
@@ -882,9 +891,100 @@ def check_legacy_env(ctx: Any, items: Items) -> None:
         items.say("green", "legacy_env", "legacy_relay_env_none")
 
 
+NETPLAN_DIR = "/etc/netplan"
+_NETPLAN_TRUE = frozenset({"true", "yes", "on", "y"})
+
+
+def netplan_blocks(text: str) -> dict[str, dict[str, Any]]:
+    """The interfaces of one netplan file: {name: {"dhcp4": bool|None, "addresses": [...],
+    "set_name": str|None, "match": str|None}} — a small indentation reader (stdlib only)
+    for the keys this check needs; anything else in the file is ignored."""
+    found: dict[str, dict[str, Any]] = {}
+    sections = ("ethernets", "bonds", "bridges", "vlans", "wifis")
+    stack: list[tuple[int, str]] = []
+    current: dict[str, Any] | None = None
+    current_indent = -1
+    in_addresses = -1
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        body = line.strip()
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        if current is not None and indent <= current_indent:
+            current = None
+        if in_addresses >= 0 and indent <= in_addresses:
+            in_addresses = -1
+        if body.startswith("- ") and in_addresses >= 0 and current is not None:
+            current["addresses"].append(body[2:].strip().strip("'\""))
+            continue
+        key, sep, value = body.partition(":")
+        if not sep:
+            continue
+        key, value = key.strip().strip("'\""), value.strip()
+        parents = [name for _i, name in stack]
+        if len(parents) >= 2 and parents[-1] in sections and parents[-2] == "network" and current is None:
+            current = {"dhcp4": None, "addresses": [], "set_name": None, "match": None}
+            current_indent = indent
+            found[key] = current
+        elif current is not None:
+            if key == "dhcp4":
+                current["dhcp4"] = value.lower() in _NETPLAN_TRUE
+            elif key == "addresses":
+                if value.startswith("["):
+                    current["addresses"] += [a.strip().strip("'\"") for a in value.strip("[]").split(",") if a.strip()]
+                else:
+                    in_addresses = indent
+            elif key == "set-name":
+                current["set_name"] = value.strip("'\"")
+            elif key == "name" and parents and parents[-1] == "match":
+                current["match"] = value.strip("'\"")
+        stack.append((indent, key))
+    return found
+
+
+def check_netplan(ctx: Any, items: Items) -> None:
+    directory = lib.host_path(NETPLAN_DIR)
+    try:
+        files = sorted(p for p in directory.iterdir() if p.suffix in (".yaml", ".yml") and p.is_file())
+    except OSError:
+        files = []
+    if not files:
+        items.say("green", "netplan", "netplan_absent")
+        return
+    wan = default_wan(ctx)
+    if not wan:
+        items.add("yellow", "netplan", "no IPv4 default route — the WAN interface is unknown, netplan not checked")
+        return
+    # netplan merges the files in order: a later file's value wins.
+    dhcp: tuple[bool, str] | None = None
+    addresses: tuple[list[str], str] | None = None
+    for path in files:
+        try:
+            blocks = netplan_blocks(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        for name, block in blocks.items():
+            if wan not in (name, block.get("set_name"), block.get("match")):
+                continue
+            if block["dhcp4"] is not None:
+                dhcp = (bool(block["dhcp4"]), path.name)
+            v4 = [a for a in block["addresses"] if re.match(r"^[0-9.]+/[0-9]+$", a)]
+            if v4:
+                addresses = (v4, path.name)
+    if dhcp is not None and dhcp[0]:
+        items.say("green", "netplan", "netplan_dhcp", iface=wan, file=dhcp[1])
+    elif addresses is not None:
+        items.say("yellow", "netplan", "netplan_static", iface=wan, file=addresses[1], addresses=", ".join(addresses[0]))
+    else:
+        items.say("green", "netplan", "netplan_no_wan", iface=wan)
+
+
 CHECKS = (
     check_listeners, check_warp, check_failed_units, check_certs, check_helpers, check_perms, check_disk, check_reboot,
-    check_legacy_env,
+    check_legacy_env, check_netplan,
 )
 
 

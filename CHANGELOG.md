@@ -8,6 +8,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«🧙 Мастер настройки → 🌐 Смена IP»: the main server's new IPv4, from the bot** (docs/ip-change.md).
+  When the hoster moves the server, everything that names the old address points at nothing; the
+  new wizard mode `ipchange` (`scripts/wizard/vpn-bot-wizard-ipchange`, parameters `old` / `new` of
+  the new kind `ipv4` in both mode tables; `OUT_OF_REPO_HELPERS` required on main,
+  `INSTALL_HELPERS`) finds it, plans, applies step by step, verifies from outside and rolls back.
+  Dangerous: TOTP before the plan and before «✅ Применить».
+  - **The plan names every dependent point** (measured in step 0): `.env` keys whose value IS the old
+    address (`XRAY_PUBLIC_HOST`/`XRAY_SERVER_ADDRESS`, `HYSTERIA2_HOST`, `AWG_ENDPOINT_HOST`,
+    `SOCKS5_HOST`, `MTPROTO_HOST`, `DEFAULT_PROXY_HOST`; a DNS name is left alone), the WARP
+    anti-loop route `<endpoint>/32 via <gateway>` in the main table and table T, the bot's own A
+    records (`dns_records`: the hub's origin, the first setup's domain), the failover set's names
+    while the fallback mode is off, the `failover_main_ipv4` override. Shown, never edited: UFW rule
+    lines and host files that still name the address (danted, xray, hysteria, nginx, netplan, AWG,
+    `/etc/hosts`), a relay without an agent. Refused: the new address not on the WAN interface, no
+    Cloudflare token for records that must move, old = new.
+  - **apply** arms a dead-man first (`systemd-run --on-active=1900`), rewrites `.env` in place
+    (backup, comments and mode kept) and the WARP route in both tables; the bot's part — its
+    database, its token — is asked through the wizard (new `ask_bot` in `vpn-bot-wizard-lib`: an
+    `ask` line, the bot's answer in `/run/vpn-bot/wizard/<run>.<nonce>.json`, read with
+    `O_NOFOLLOW`, only the bot's own file, data never a command). Each DNS write is journaled first;
+    a record that points elsewhere is refused. **verify** checks the host, then from outside: a
+    relay's agent (the hub first) forwards to the new address after its re-resolve and its own check
+    reaches `XRAY_PUBLIC_PORT` there (up to 15 min); green restarts `vpn-bot-subscription` and the
+    bot. **rollback** puts back the routes and `.env`; the bot puts back its own writes when the run
+    ends without success (new after-finish hook of `WizardService`).
+  - **The drift detector** (`services/ip_change.py`; `IP_DRIFT_CHECK_INTERVAL`, 600 s, `0` off): at
+    startup and on the interval the bot compares the address it expects (`schema_meta`
+    `ip_expected_ipv4`, seeded from the override / `.env` / the host) with the WAN interface's IPv4
+    and the egress (Cloudflare's `/cdn-cgi/trace`, `adapters/egress_ip.py`). A drift alerts every
+    superadmin once per (expected, new) with «🌐 Запустить смену IP» — at once when both signals
+    agree, on the second check otherwise; silent while an `ipchange` run is active or unreported.
+  - **«🔗 Ссылки на DNS-имя»** — direct links on a name, its own confirmed step (TOTP
+    `links_to_name`). Step 0 found that the existing «🔗 Host прямых ссылок» was a typed value
+    checked only by DoH, and that with `XRAY_PUBLIC_HOST` = an IPv4 the fallback mode never moves
+    direct links. Now only names the bot rewrites are offered (the failover set's — they also move to
+    the hub —, its own A records; never the hub's origin), the impact is shown first, and the owners
+    of standalone direct keys (not subscription children, not relay keys, not AWG) get «обновите
+    ключ» with a button per key right away. The fallback settings' button opens this screen (the
+    typed path is gone: one way).
+  - **«📣 Разослать «обновите ключ»»** after a successful run (never by itself, TOTP `ipc_notice`):
+    one message per owner of a standalone key whose link carries the old address.
+  - **Self-check `netplan`**: dhcp4 on the WAN interface 🟢, a static address 🟡 — after a move the
+    host keeps the old address and loses the network, which the bot cannot see.
+  - No schema change: the state lives in `schema_meta`. Audit: `ip_drift_detected`,
+    `ip_expected_accepted`, `ipchange_dns_applied`, `ipchange_verified`, `ipchange_succeeded`,
+    `ipchange_dns_rolled_back`, `ipchange_notice_sent`/`_dropped`, `links_to_name`.
+
 - **«🧙 Мастер настройки → 🌐 Сайт»: the decoy site is deployed from the bot** (docs/site.md),
   instead of a script run by hand. The site is the static tree nginx serves on 127.0.0.1:8443: the
   REALITY self-steal target, and through Hysteria2's `masquerade.type: proxy` the same site on UDP.

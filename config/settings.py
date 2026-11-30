@@ -757,6 +757,10 @@ class Settings:
     # Seconds between reads of the host check state file
     # (/var/lib/vpn-bot-host-check/last.json); 0 disables the alerts.
     host_check_interval: int = 300
+    # Seconds between the checks of the main server's address (services/ip_change.py,
+    # docs/ip-change.md): the WAN interface's IPv4 and the egress against the address
+    # stored in the database; a drift alerts the superadmins once. 0 disables it.
+    ip_drift_check_interval: int = 600
     # The port ssh listens on (both roles; docs/host-state.md#the-ssh-port). The deploy
     # and scripts/vpn-bot-ssh-port move ssh there in two proven phases; the bot only
     # reports the migration and offers «Подтвердить». Default 54321.
@@ -1381,6 +1385,7 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         relay_env_vars=relay_env_vars,
         relay_health_interval=_int_range("RELAY_HEALTH_INTERVAL", 300, 0, 86400),
         host_check_interval=_int_range("HOST_CHECK_INTERVAL", 300, 0, 86400),
+        ip_drift_check_interval=_int_range("IP_DRIFT_CHECK_INTERVAL", 600, 0, 86400),
         ssh_port=_int_range("SSH_PORT", 54321, 1, 65535),
         server_flag_emoji=server_flag_emoji,
         telegram_api_base=_telegram_api_base("TELEGRAM_API_BASE", _optional("TELEGRAM_API_BASE")),

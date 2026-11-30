@@ -32,6 +32,7 @@ from services.cert import CertService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
+from services.ip_change import IpChangeService
 from services.relays import RelayService
 from services.server_status import ServerStatusService
 from services.relay_hardening import RelayHardeningMonitor
@@ -157,3 +158,6 @@ class Services:
     # «🧭 Первичная настройка» (services/first_setup.py): offered after the claim while no
     # protocol is on the host; resumable. None in test doubles.
     first_setup: FirstSetupService | None = None
+    # «🌐 Смена IP» (services/ip_change.py): the address drift detector, the bot's part of
+    # the wizard's «ipchange» runs and «🔗 Ссылки на DNS-имя». None in test doubles.
+    ip_change: IpChangeService | None = None

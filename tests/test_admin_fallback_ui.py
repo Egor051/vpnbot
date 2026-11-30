@@ -18,11 +18,13 @@ from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import InlineKeyboardMarkup
 from test_fallback_mode import HUB, MAIN, ORIGIN, TOKEN, ZONE, Fallback, _ready
+from test_ip_change import ip_world
 from test_relay import ADMIN
 
 from bot.fallback import fallback_state_line, fallback_text, names_text, preflight_text, report_text
 from bot.fsm.states import AdminFallbackStates
-from bot.handlers import admin_fallback
+from bot.handlers import admin_fallback, admin_ipchange
+from bot.ipchange_views import name_tag as ipc_tag
 from bot.keyboards.admin_fallback import fallback_keyboard, name_tag, names_keyboard
 from bot.keyboards.admin_relays import relay_card_keyboard, relays_list_keyboard
 from bot.relays import relay_card_text
@@ -92,6 +94,7 @@ def _private_chat(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(admin_fallback, "ensure_private_callback", yes)
     monkeypatch.setattr(admin_fallback, "ensure_private_message", yes)
+    monkeypatch.setattr(admin_ipchange, "ensure_private_callback", yes)
 
 
 @pytest.fixture
@@ -259,11 +262,18 @@ async def test_settings_steps(world: Fallback) -> None:
     await admin_fallback.fallback_address_input(FakeMessage("10.1.1.1"), state, services)  # type: ignore[arg-type]
     assert await state.get_state() == AdminFallbackStates.main_ipv4.state
     await world.service.set_address(ADMIN, "main", "-")
-    state = _fsm()
-    await state.set_state(AdminFallbackStates.direct_host)
-    message = FakeMessage(ZONE)
-    await admin_fallback.fallback_direct_input(message, state, services)  # type: ignore[arg-type]
+    # «🔗 Host прямых ссылок» is the confirmed step of «🌐 Смена IP» (no typed value here):
+    # the names the bot rewrites, the impact, then «✅ Перевести ссылки».
+    await world.service.add_name(ADMIN, ZONE)
+    services.ip_change = ip_world(world)
+    direct = FakeCallback("admin:fb:direct")
+    await admin_fallback.fallback_direct(direct, _fsm(), services)  # type: ignore[arg-type]
+    text, markup = direct.message.edits[-1]
+    assert ZONE in text and f"ipc:lk:{ipc_tag(ZONE)}" in _callbacks(markup)
+    go = FakeCallback(f"ipc:lkgo:{ipc_tag(ZONE)}")
+    await admin_ipchange.ipchange_links_go(go, _fsm(), services, bot=None)  # type: ignore[arg-type]
     assert world.catalog.snapshot.direct_host == ZONE
+    assert "links_to_name" in world.audit.actions()
     header = FakeCallback("admin:fb:subfb")
     await admin_fallback.fallback_sub_header(header, _fsm(), services)  # type: ignore[arg-type]
     assert await world.repo.sub_fallback_url() is True

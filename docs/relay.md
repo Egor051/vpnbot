@@ -1456,6 +1456,11 @@ switch-off that comes late costs the hub's traffic; one that comes too early, th
   (VLESS/Hysteria2, not subscription children) issued before the name was set were imported with
   the IPv4 and **do not move** — the screen shows how many (an upper bound: a user may have
   re-imported).
+  The button opens **🌐 Смена IP → 🔗 Ссылки на DNS-имя** — one way, a confirmed step: only names
+  the bot rewrites (the set's, its own A records; never the hub's origin), the impact first, and
+  the owners of those single keys get «обновите ключ» with a button right away
+  ([ip-change.md](ip-change.md#links-on-a-dns-name)). A name of the set is what moves the direct
+  links to the hub in the fallback mode and survives an IP change of the main server.
 - **`fallback-url` in subscriptions** (off by default): the subscription carries
   `fallback-url: https://<hub host>:<SUBSCRIPTION_PUBLIC_PORT>/sub/<token>`. Happ reads it **only**
   for a subscription with a Provider ID. The subscription port's certificate must cover the hub's

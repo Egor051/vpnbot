@@ -119,6 +119,21 @@ def _item_message(rec: dict[str, Any]) -> tuple[str, tuple[tuple[str, str], ...]
     return msg, args
 
 
+_NONCE_RE = re.compile(r"^[0-9a-f]{16}$")
+_ASK_RE = re.compile(r"^[a-z][a-z0-9_]{0,15}$")
+
+
+@dataclass(frozen=True, slots=True)
+class Ask:
+    """A step that waits for the bot (``vpn-bot-wizard-lib`` ask_bot): what it asks, the
+    nonce its answer must carry, and the extra fields of the ``ask`` line."""
+
+    what: str
+    nonce: str
+    step: str = ""
+    fields: dict[str, Any] = field(default_factory=dict, hash=False, compare=False)
+
+
 @dataclass(slots=True)
 class StatusSnapshot:
     """What the status file says about the CURRENT phase (events after its launch)."""
@@ -154,6 +169,9 @@ class StatusSnapshot:
     # Lines the bot adds to the final report (an after-success hook: the firewall after
     # an install). Never read from the status file.
     notes: list[str] = field(default_factory=list)
+    # The helper waits for the bot (an ``ask`` line without its ``answered``) — «🌐 Смена
+    # IP» asks the bot to write its DNS records; None when nothing waits.
+    pending_ask: Ask | None = None
 
     @property
     def finished(self) -> bool:
@@ -218,6 +236,14 @@ def parse_status(text: str) -> StatusSnapshot:
                 snap.items.append(Item(level, str(rec.get("key") or ""), str(rec.get("text") or ""), msg, args))
         elif kind == "summary":
             snap.counts = {k: int(rec.get(k) or 0) for k in ("green", "yellow", "red")}
+        elif kind == "ask":
+            what, nonce = rec.get("what"), rec.get("nonce")
+            if isinstance(what, str) and _ASK_RE.match(what) and isinstance(nonce, str) and _NONCE_RE.match(nonce):
+                extra = {k: v for k, v in rec.items() if k not in ("ts", "run", "event", "what", "nonce", "step")}
+                snap.pending_ask = Ask(what=what, nonce=nonce, step=str(rec.get("step") or ""), fields=extra)
+        elif kind == "answered":
+            if snap.pending_ask is not None and rec.get("nonce") == snap.pending_ask.nonce:
+                snap.pending_ask = None
         elif kind == "artifact":
             snap.artifact = str(rec.get("name") or "") or None
         elif kind == "result":
@@ -308,6 +334,10 @@ class WizardService:
         # firewall after «📦 Установить протокол»); its line goes into the report. Runs in
         # whichever process reports the run (also after a restart), so it is idempotent.
         self._after_success: dict[str, AfterSuccess] = {}
+        # mode -> what the bot does once a run of it ENDED, whatever the outcome, before the
+        # report: «🌐 Смена IP» puts the bot's own changes back after a rollback. Idempotent
+        # for the same reason.
+        self._after_finish: dict[str, AfterSuccess] = {}
         # Told of every run once it has been reported (any outcome): «🧭 Первичная
         # настройка» moves on when the run it waits for ends (services/first_setup.py).
         self._finish_listeners: list[Callable[[WizardRun], Awaitable[None]]] = []
@@ -655,6 +685,12 @@ class WizardService:
         get_mode(mode_key)
         self._after_success[mode_key] = hook
 
+    def register_after_finish(self, mode_key: str, hook: AfterSuccess) -> None:
+        """*hook* runs for every ended run of *mode_key* (succeeded, rolled back, failed,
+        cancelled) before its report; a line it returns goes into the report."""
+        get_mode(mode_key)
+        self._after_finish[mode_key] = hook
+
     async def _report(self, run: WizardRun) -> None:
         snap = await self.snapshot(run.id)
         hook = self._after_success.get(run.mode)
@@ -663,6 +699,15 @@ class WizardService:
                 note = await hook(run)
             except Exception as exc:
                 logger.warning("wizard run %d: after-success step failed (%s: %s)", run.id, type(exc).__name__, exc)
+                note = None
+            if note:
+                snap.notes.append(note)
+        finish_hook = self._after_finish.get(run.mode)
+        if finish_hook is not None:
+            try:
+                note = await finish_hook(run)
+            except Exception as exc:
+                logger.warning("wizard run %d: after-finish step failed (%s: %s)", run.id, type(exc).__name__, exc)
                 note = None
             if note:
                 snap.notes.append(note)
@@ -702,6 +747,14 @@ class WizardService:
 
     async def active(self) -> WizardRun | None:
         return await self.repo.active()
+
+    async def busy_with(self, mode_key: str) -> bool:
+        """A run of *mode_key* is active, or ended and still owes its report (the bot
+        restarted in between: its after-finish hook has not run yet)."""
+        active = await self.repo.active()
+        if active is not None and active.mode == mode_key:
+            return True
+        return any(run.mode == mode_key for run in await self.repo.unreported())
 
     async def log_document(self, actor_user_id: int, run_id: int) -> tuple[str, bytes]:
         run = await self.get(run_id)
