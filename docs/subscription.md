@@ -252,6 +252,19 @@ guard before any service is reached. There is **no new button in the main menu**
   already holds is dead. **Delete** confirms, then removes the children before the bundle row.
   **Note** reuses the per-key note wizard.
 
+## Which host a subscription is fetched through
+
+A subscription URL keeps the host it was imported with (`HYSTERIA2_SNI`, see
+[`subscription_host`](#tls-termination)); after a domain change the old host's name leaves the
+certificate at «Завершить», and such a subscription stops refreshing. So the endpoint counts,
+per local day and per request `Host` (port dropped, lower-case; an IPv6 literal or junk is not
+counted), the subscriptions it served — the token's log fingerprint (12 hex of SHA-256, never the
+token), each once — in `$RUNTIME_DIRECTORY/hosts.json` (the unit's `RuntimeDirectory=`,
+`/run/vpn-bot-subscription`, 0700, the bot's user), written atomically at most once a minute and
+when the process stops (`subscription_server/hosts.py`). A 404 is never counted. The bot reads it
+for the migration counter of «🌐 Смена домена» ([domain-change.md](domain-change.md)) and keeps
+what it saw. Outside the unit (no `RUNTIME_DIRECTORY`) nothing is counted.
+
 ## TLS termination
 
 > **The certificate is managed from the bot now** ([certificate.md](certificate.md)): the files below

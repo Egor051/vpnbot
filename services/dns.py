@@ -14,6 +14,9 @@ BEFORE it is stored (:meth:`DnsService.check_token`):
      the only proof of «Zone · DNS · Edit» Cloudflare offers a token without the
      right to read its own permissions (DNS-01 itself creates and deletes TXT records).
 
+Several names (a certificate whose names span zones — a domain change between two zones of
+the token, docs/domain-change.md): steps 2-4 for EVERY zone among them.
+
 A token that fails a step is refused with the step's reason, and nothing is stored.
 The audit carries only its fingerprint (8 hex of sha256), never the value.
 
@@ -32,7 +35,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from adapters.clock import ClockProvider
@@ -43,6 +46,7 @@ from adapters.cloudflare_dns import (
     DnsRecord,
     DnsTokenMissing,
     DnsZone,
+    DnsZoneNotFound,
     fingerprint,
     valid_token,
 )
@@ -63,11 +67,13 @@ RECORD_TTL = 60
 
 @dataclass(frozen=True, slots=True)
 class TokenCheck:
-    """A token that passed every step: its status, the zone it manages, its fingerprint."""
+    """A token that passed every step: its status, the zone it manages (the first name's),
+    its fingerprint, and every zone checked (several names: each distinct zone)."""
 
     status: str
     zone: DnsZone
     fingerprint: str
+    zones: tuple[DnsZone, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,16 +128,23 @@ class DnsService:
         except DnsTokenMissing:
             return None
 
-    async def check_token(self, token: str, name: str) -> TokenCheck:
+    async def check_token(self, token: str, name: str | Sequence[str]) -> TokenCheck:
         """Every step of the module docstring with *token* (not stored): the zone of
-        *name* must be visible, readable and writable. Raises InvalidOperation with
-        the step that failed."""
+        *name* — of several names, every distinct zone among them — must be visible,
+        readable and writable. Raises InvalidOperation with the step that failed (and
+        its zone)."""
         value = (token or "").strip()
         if not valid_token(value):
             raise InvalidOperation("не похоже на токен", key="dns_err_token_format")
-        target = (name or "").strip().lower().rstrip(".")
-        if not valid_dns_name(target):
-            raise InvalidOperation("нет имени для проверки зоны", key="dns_err_bad_name", params={"value": target})
+        targets: list[str] = []
+        for raw in [name] if isinstance(name, str) else list(name):
+            target = (raw or "").strip().lower().rstrip(".").removeprefix("*.")
+            if not valid_dns_name(target):
+                raise InvalidOperation("нет имени для проверки зоны", key="dns_err_bad_name", params={"value": target})
+            if target not in targets:
+                targets.append(target)
+        if not targets:
+            raise InvalidOperation("нет имени для проверки зоны", key="dns_err_bad_name", params={"value": ""})
         probe = self.dns.with_token(value)
         try:
             status = await probe.verify_token()
@@ -139,10 +152,21 @@ class DnsService:
             raise InvalidOperation(str(exc), key="dns_err_token_rejected", params={"error": str(exc)}) from None
         if status != "active":
             raise InvalidOperation("токен не активен", key="dns_err_token_inactive", params={"status": status})
-        try:
-            zone = await probe.find_zone(target)
-        except DnsApiError as exc:
-            raise InvalidOperation(str(exc), key="dns_err_token_no_zone", params={"name": target, "error": str(exc)}) from None
+        zones: list[DnsZone] = []
+        for target in targets:
+            try:
+                zone = await probe.find_zone(target)
+            except DnsApiError as exc:
+                raise InvalidOperation(str(exc), key="dns_err_token_no_zone", params={"name": target, "error": str(exc)}) from None
+            if any(z.id == zone.id for z in zones):
+                continue
+            await self._check_zone(probe, zone, target)
+            zones.append(zone)
+        return TokenCheck(status=status, zone=zones[0], fingerprint=fingerprint(value), zones=tuple(zones))
+
+    @staticmethod
+    async def _check_zone(probe: CloudflareDns, zone: DnsZone, target: str) -> None:
+        """Steps 3 and 4 in *zone*: its records readable, a TXT probe created and deleted."""
         try:
             await probe.records(zone.id, target, "A")
         except DnsApiError as exc:
@@ -158,18 +182,23 @@ class DnsService:
             raise InvalidOperation(
                 str(exc), key="dns_err_token_no_delete", params={"zone": zone.name, "name": probe_name, "error": str(exc)}
             ) from None
-        return TokenCheck(status=status, zone=zone, fingerprint=fingerprint(value))
+
+    async def check_stored_token(self, names: Sequence[str]) -> TokenCheck:
+        """:meth:`check_token` of the STORED token against the zones of *names* — e.g. a
+        domain change into another zone proves, before its plan, that the token edits both."""
+        return await self.check_token(self._token(), names)
 
     async def set_token(
         self,
         actor_user_id: int,
         token: str,
-        name: str,
+        name: str | Sequence[str],
         *,
         audit_action: str = "dns_token_set",
         audit_rejected: str = "dns_token_rejected",
     ) -> TokenCheck:
-        """Check *token* against the zone of *name*, then store it (0600). SUPERADMIN only."""
+        """Check *token* against the zone of *name* (several names: each of their zones),
+        then store it (0600). SUPERADMIN only."""
         await self.users.require_superadmin(actor_user_id)
         value = (token or "").strip()
         try:
@@ -184,7 +213,10 @@ class DnsService:
             except DnsTokenMissing as exc:
                 raise ServiceError(str(exc), key="dns_err_token_unwritable", params={"path": str(self.token_file.path)}) from None
             self.forget_zones()
-        await self._audit(actor_user_id, audit_action, {"token_fp": check.fingerprint, "zone": check.zone.name})
+        details: dict[str, object] = {"token_fp": check.fingerprint, "zone": check.zone.name}
+        if len(check.zones) > 1:
+            details["zones"] = [z.name for z in check.zones]
+        await self._audit(actor_user_id, audit_action, details)
         return check
 
     async def delete_token(self, actor_user_id: int, *, audit_action: str = "dns_token_deleted") -> bool:
@@ -205,6 +237,8 @@ class DnsService:
         generation = self.zone_generation
         try:
             zone = await self.dns.find_zone(name)
+        except DnsZoneNotFound as exc:
+            raise InvalidOperation(str(exc), key="dns_err_no_zone", params={"name": name}) from None
         except DnsApiError as exc:
             raise InvalidOperation(str(exc), key="dns_err_api", params={"error": str(exc)}) from None
         self.remember_zone(name, zone, generation)

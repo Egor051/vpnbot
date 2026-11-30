@@ -14,6 +14,7 @@ from aiohttp import web
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from models.dto import Relay
 from subscription_server.config import SubscriptionConfig
+from subscription_server.hosts import HostCounter, hosts_file_from_env
 from subscription_server.render import SubscriptionRenderError, render_subscription
 from subscription_server.store import BundleStoreUnavailable, ReadOnlyBundleStore
 
@@ -32,6 +33,9 @@ _CLOCK_KEY: web.AppKey[Callable[[], float]] = web.AppKey("subscription_clock")
 # The TCP connect of POST /relay/ssh-probe. Injectable for tests (every test client
 # is 127.0.0.1, which the handler refuses to connect to).
 _PROBE_CONNECT_KEY: web.AppKey[ProbeConnect] = web.AppKey("relay_probe_connect")
+# Which host each served subscription came through (subscription_server/hosts.py); None
+# outside the unit (no RuntimeDirectory to write to).
+_HOSTS_KEY: web.AppKey[HostCounter | None] = web.AppKey("subscription_hosts")
 
 
 class _HubNetworks:
@@ -295,6 +299,11 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             fingerprint,
             len(view.keys),
         )
+        counter = request.app[_HOSTS_KEY]
+        if counter is not None:
+            # «🌐 Смена домена»: the subscriptions still fetched through the old host.
+            with suppress(Exception):
+                counter.record(request.host, fingerprint)
         return web.Response(status=200, text=rendered.body, content_type="text/plain", headers=headers)
     except Exception:
         # Final safety net: an unexpected fault still leaves as a plain 404, so
@@ -470,6 +479,7 @@ def build_app(
     *,
     clock: Callable[[], float] = time.time,
     probe_connect: ProbeConnect = tcp_connect,
+    hosts: HostCounter | None = None,
 ) -> web.Application:
     """Build the aiohttp app with its two routes, ``GET /sub/{token}`` and
     ``POST /relay/ssh-probe``.
@@ -487,6 +497,17 @@ def build_app(
     app[_CLOCK_KEY] = clock
     app[_PROBE_CONNECT_KEY] = probe_connect
     app[_HUB_NETWORKS_KEY] = _HubNetworks()
+    if hosts is None:
+        path = hosts_file_from_env()
+        hosts = HostCounter(path, clock=clock) if path is not None else None
+    app[_HOSTS_KEY] = hosts
+    if hosts is not None:
+        counter = hosts
+
+        async def _flush_hosts(_app: web.Application) -> None:
+            counter.flush()
+
+        app.on_cleanup.append(_flush_hosts)
     app.router.add_get("/sub/{token}", _subscription_handler)
     app.router.add_post(RELAY_PROBE_PATH, _relay_ssh_probe_handler)
     return app

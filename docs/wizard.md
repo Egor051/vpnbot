@@ -28,6 +28,7 @@ the rest of a failed install):
 | `vpn-bot-wizard-protocol` | Mode «📦 Установка протокола» (plan / apply / verify / rollback of `vpn-bot-protocol-install`, [protocol-install.md](protocol-install.md)) |
 | `vpn-bot-wizard-site` | Mode «🌐 Сайт» (plan / apply / verify / rollback of `vpn-bot-site`, the decoy site, [site.md](site.md)) |
 | `vpn-bot-wizard-ipchange` | Mode «🌐 Смена IP» (the host's part of an IP change — `.env`, the WARP anti-loop route — and the bot's part asked through `ask_bot`, [ip-change.md](ip-change.md)) |
+| `vpn-bot-wizard-domain` | Mode «🌐 Смена домена» (the host's part of a domain change — the certificate through `vpn-bot-cert`, REALITY serverNames, nginx's `server_name`, `.env` — and the bot's part asked through `ask_bot`, [domain-change.md](domain-change.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -263,9 +264,10 @@ operator reads it. Parameter `force` (`0`/`1`) is `FORCE=1`.
 ### 🔐 Сертификат и DNS
 
 The mode `cert` (helper `vpn-bot-wizard-cert`, parameters `action` = `issue` | `renew` | `adopt`
-| `deploy`, `names` — a comma list of DNS names, `zone` — the Cloudflare zone's **name**). It has no
+| `deploy`, `names` — a comma list of DNS names, `zone` — the Cloudflare zone's **name**, or several,
+comma-separated — the parameter kind `zones` — when the names span zones of the bot's token). It has no
 button of its own in the menu: «🔐 Сертификат и DNS» opens the certificate's screen, which works out
-the parameters (the names the certificate has, the zone the bot's token was checked against) and
+the parameters (the names the certificate has, the zones of those names as the bot's token sees them) and
 starts the run from there. A plan with the diff first (the acme.sh conf lines, the certificate before
 and after, every reader of the registry and what happens to it), then «✅ Применить»; dangerous: TOTP
 before the plan and before apply. apply takes a backup of everything it may touch (the acme.sh domain
@@ -322,6 +324,24 @@ apply arms a dead-man first, verify checks from outside through a relay's agent,
 host's part and the bot its own. «🔗 Ссылки на DNS-имя» on the same screen is its own confirmed step.
 Everything about it: [ip-change.md](ip-change.md).
 
+### 🌐 Смена домена
+
+The mode `domain` (helper `vpn-bot-wizard-domain`, parameters `stage` = `add` | `finish`, `old` and `new`
+— new parameter kind `name`, ONE DNS name, in both mode tables —, `zone` — the new domain's — and
+`old_zone` — the old domain's when it is another zone of the bot's token, else ""). No button of its own in
+the menu: «🌐 Смена домена» opens the domain's screen, which works out the old domain (the certificate's
+name) and the zones, and starts the runs from there. Two runs: **add** — the grace: the certificate covers the old
+and the new names, REALITY's serverNames and nginx's `server_name` carry both, `.env`'s `XRAY_SNI` /
+`HYSTERIA2_SNI` (and so the subscription's host) say the new one, the bot's A records, failover set and
+relays follow; **finish** — after its own confirmation with the migration counter, only the old names go.
+Dangerous: TOTP before the plan and before apply. apply takes the certificate first (it changes no network),
+then arms a dead-man; verify checks a TLS handshake with each name on `127.0.0.1:8443` and from outside
+through a relay's agent (`check-sni`). Everything about it: [domain-change.md](domain-change.md).
+
+A `steps` event may carry `order` (the list of its steps): the status file's JSON has its keys sorted, so
+the bot shows the steps in that order when it is there (every helper that sends `steps` sends it: `domain`,
+`ipchange`, `protocol`, `site`).
+
 ### 🛰 Relay
 
 Not a mode: the wizard's «🛰 Relay» opens the admin panel's ONE relay screen — see
@@ -346,7 +366,7 @@ the bot), then moves SSH off 22, each step rolled back when it fails; TOTP (`rel
 
 ## The helpers' library
 
-`vpn-bot-wizard-lib` is what the modes (and future ones: domain change, restore) build on:
+`vpn-bot-wizard-lib` is what the modes (and future ones: restore) build on:
 
 * **dead-man** — `deadman_arm(run, seconds, helper, params)` arms
   `systemd-run --unit=vpn-bot-wizard-<id>-deadman --on-active=<N> --collect <helper>
@@ -361,7 +381,8 @@ the bot), then moves SSH off 22, each step rolled back when it fails; TOTP (`rel
   follows anyway (`StatusSnapshot.pending_ask`) and a mode's tick hook answers it — «🌐 Смена IP» asks
   the bot to plan, write and check its DNS records. The answer is data, never a command.
 * **backup before a change** — `backup_paths(run, paths)` writes a tar.gz with a
-  sha256 manifest to `/var/lib/vpn-bot-wizard/backups/<id>/` (0600);
+  sha256 manifest to `/var/lib/vpn-bot-wizard/backups/<id>/` (0600) — never over another one of the
+  same second (`backup-<ts>~NN.tar.gz`, which sorts after it: the newest is the last one sorted);
   `restore_backup(archive)` puts the files back with their modes and owners.
 * **log** — `/var/log/vpn-bot-wizard/<id>.log`, every line redacted.
 
@@ -446,6 +467,9 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | IP change: a run of the `ipchange` mode, accepting a moved address ([ip-change.md](ip-change.md)) | «▶️ Составить план» (also the drift alert's «🌐 Запустить смену IP»), «✏️ Другой новый адрес» (the typed address checks the elevation again), «✅ … — ожидаемый», and «✅ Применить» of the plan |
 | IP change: direct links on a DNS name, back to the address | «✅ Перевести ссылки», «✅ Вернуть адрес» |
 | IP change: «обновите ключ» to the owners of standalone keys | «✅ Разослать» |
+| Domain change: a run of the `domain` mode ([domain-change.md](domain-change.md)) | «➕ Добавить новый домен» (the typed domain checks the elevation again) and «✅ Применить» of the plan |
+| Domain change: the finish (the old names stop working) | «✅ Да, завершить» — after its own confirmation with the counter |
+| Domain change: «обновите ключ» to the owners of keys with the old SNI | «✅ Разослать» |
 | Certificate and DNS: the bot's Cloudflare token | «✏️ Задать токен» (the typed token checks the elevation again), «🗑 Удалить токен» |
 | Fallback mode: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
 | Fallback mode: broadcast of the new proxy address ([relay.md](relay.md#the-proxies-through-the-hub)) | «✅ Разослать» |
@@ -457,7 +481,7 @@ turns into «▶️ Продолжить», which presses the original button ag
 asked in the same message as the plan, and a correct code starts the action right there — one
 message, one confirmation; a wrong one keeps the screen and adds the error, «✖️ Отмена» drops the
 prompt. Future dangerous
-actions (rotations, domain change, restore) register in `DANGEROUS_ACTIONS`
+actions (rotations, restore) register in `DANGEROUS_ACTIONS`
 (`bot/totp_gate.py`). Audit (entity `security`): `totp_enrollment_started`,
 `totp_enabled`, `totp_verified`, `totp_backup_code_used`, `totp_verify_failed`,
 `totp_locked`, `totp_backup_codes_reissued`, `totp_disabled`, `totp_reset_cli`.

@@ -13,13 +13,28 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import json
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
 import pytest
-from cert_fakes import DOMAIN, HELPER, OPENSSL, TOKEN, ZONE, ZONE_ID, CertHost, b64, fp, make_pair
+from cert_fakes import (
+    DOMAIN,
+    HELPER,
+    OPENSSL,
+    TOKEN,
+    ZONE,
+    ZONE2,
+    ZONE2_ID,
+    ZONE_ID,
+    CertHost,
+    FakeCloudflare,
+    b64,
+    fp,
+    make_pair,
+)
 
 pytestmark = [
     pytest.mark.timeout(180),
@@ -409,6 +424,30 @@ def test_issue_reissues_the_adopted_domain_and_refuses_a_name_change(host: CertH
     issued = next(e for e in host.acme_log() if "--issue" in e.get("argv", []) and e["argv"].count("-d") == 2)
     assert issued["argv"][issued["argv"].index("-d") + 1] == DOMAIN  # the certificate's name stays first
     assert host.conf()["Le_Alt"] == f"www.{DOMAIN}" and host.file(HY_CERT).read_bytes() == new_chain
+
+
+def test_issue_renames_the_domain_only_with_rename_from(host: CertHost) -> None:
+    """«🌐 Смена домена»'s finish (docs/domain-change.md): --rename-from names the
+    certificate's current name — the first of --names becomes a NEW acme.sh domain, the old
+    one is released; any other --rename-from is refused before acme.sh runs."""
+    adopted_host(host)
+    host.token()
+    new = f"edge.{DOMAIN}"
+    proc = host.cert("issue", "--names", new, "--zone", ZONE, "--rename-from", f"other.{DOMAIN}")
+    assert proc.returncode == 3 and "--rename-from" in proc.stderr
+    proc = host.cert("issue", "--names", new, "--zone", ZONE, "--rename-from", new)
+    assert proc.returncode == 3 and "--rename-from" in proc.stderr
+    assert not any("--issue" in e.get("argv", []) for e in host.acme_log()), "refused before acme.sh"
+    new_chain, _ = host.next_pair([new, f"www.{new}"])
+    proc = host.cert("issue", "--names", f"{new},www.{new}", "--zone", ZONE, "--rename-from", DOMAIN, "--json")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    issued = next(e for e in host.acme_log() if "--issue" in e.get("argv", []))
+    assert issued["argv"][issued["argv"].index("-d") + 1] == new, "the new name is the certificate's name"
+    assert host.conf(new)["Le_ReloadCmd"] == b64(RELOAD)
+    assert host.conf()["Le_ReloadCmd"] == "", "the old domain is released"
+    report = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert report["renamed_from"]["name"] == DOMAIN and report["issued"] == [new, f"www.{new}"]
+    assert host.file(HY_CERT).read_bytes() == new_chain
 
 
 @pytest.mark.parametrize(("mode", "owner"), [(0o644, ("vpn-bot", "vpn-bot")), (0o600, ("nobody", "nogroup"))])
@@ -1015,3 +1054,204 @@ def test_an_issue_planned_on_another_key_type_is_refused(host: CertHost) -> None
     assert proc.returncode == 0, proc.stdout + proc.stderr
     issued = next(e for e in host.acme_log() if "--issue" in e.get("argv", []))
     assert issued["argv"][issued["argv"].index("--keylength") + 1] == "ec-256"
+
+
+# --------------------------------------------------------------------------- #
+# Names in several zones of the bot's token: the helper's own DNS hook
+# (a domain change between zones, docs/domain-change.md)
+# --------------------------------------------------------------------------- #
+HOOK = "/root/.acme.sh/dnsapi/dns_vpnbot_cf.sh"
+TWO_ZONES = [DOMAIN, f"www.{DOMAIN}", f"vpn.{ZONE2}"]
+PINNED = f"{ZONE}:{ZONE_ID},{ZONE2}:{ZONE2_ID}"
+STALE_ACCOUNT = "SAVED_CF_Token='other_token_0123456789abcdef'\nSAVED_CF_Zone_ID='99999999999999999999999999999999'\n"
+
+
+@pytest.fixture
+def cf() -> Iterator[FakeCloudflare]:
+    fake = FakeCloudflare({ZONE: ZONE_ID, ZONE2: ZONE2_ID})
+    try:
+        yield fake
+    finally:
+        fake.close()
+
+
+def two_zone_host(host: CertHost, cf: FakeCloudflare) -> tuple[subprocess.CompletedProcess[str], bytes]:
+    """The adopted example.net (issued before with dns_cf: CF_Token / CF_Zone_ID in its conf),
+    then issued for names in example.net AND example.org — a stale zone in account.conf."""
+    host.token()
+    host.cloudflare(cf)
+    chain, key = host.acme_domain(conf={"Le_RealKeyPath": "", "Le_RealFullChainPath": "", "Le_ReloadCmd": b64(RELOAD),
+                                        "Le_Webroot": "dns_cf", "CF_Token": TOKEN, "CF_Zone_ID": ZONE_ID})
+    host.lay_out(chain, key)
+    host.write("/root/.acme.sh/account.conf", STALE_ACCOUNT, 0o600)
+    new_chain, _ = host.next_pair(TWO_ZONES)
+    proc = host.cert("issue", "--names", ",".join(TWO_ZONES), "--zone", f"{ZONE},{ZONE2}", "--json")
+    return proc, new_chain
+
+
+def test_names_in_two_zones_go_through_the_helpers_hook_with_every_zone_pinned(host: CertHost, cf: FakeCloudflare,
+                                                                               mod: ModuleType) -> None:
+    proc, new_chain = two_zone_host(host, cf)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    log = host.acme_log()
+    issued = next(e for e in log if "--issue" in e.get("argv", []))
+    argv = issued["argv"]
+    assert argv[argv.index("--dns") + 1] == "dns_vpnbot_cf" and argv[argv.index("-d") + 1] == DOMAIN
+    # Nothing for dns_cf: no token, no zone id — the account.conf fallback has nothing to fill.
+    assert issued["cf_token_fp"] is None and issued["cf_zone"] is None
+    hooks = [e for e in log if "hook" in e]
+    assert [(e["hook"], e["name"]) for e in hooks] == [
+        *[("add", f"_acme-challenge.{n}") for n in TWO_ZONES], *[("rm", f"_acme-challenge.{n}") for n in TWO_ZONES]]
+    assert all(e["rc"] == 0 and e["zones"] == PINNED and not e["cf_token_env"] for e in hooks)
+    # Each record in ITS zone (the pinned id), with the bot's token; none left behind.
+    assert sorted((c["zone"], c["name"]) for c in cf.created) == [
+        (ZONE, f"_acme-challenge.{DOMAIN}"), (ZONE, f"_acme-challenge.www.{DOMAIN}"), (ZONE2, f"_acme-challenge.vpn.{ZONE2}")]
+    assert cf.records == {} and {c["token_fp"] for c in cf.calls} == {fp(TOKEN)}
+    assert host.file(HOOK).read_text(encoding="utf-8") == mod.DNS_HOOK_TEXT and host.mode(HOOK) == 0o600
+    assert not mod.DNS_HOOK_TEXT.startswith("#!"), "acme.sh's upgrade rewrites a dnsapi file's shebang"
+    conf = host.conf()
+    assert conf["Le_Webroot"] == "dns_vpnbot_cf" and conf["VPN_BOT_CF_ZONES"] == PINNED
+    assert conf["CF_Token"] == "" and conf["CF_Zone_ID"] == "", "no token, no single zone id left in the conf"
+    assert host.file("/root/.acme.sh/account.conf").read_text(encoding="utf-8") == STALE_ACCOUNT
+    assert host.file(HY_CERT).read_bytes() == new_chain == host.file(TLS_CHAIN).read_bytes()
+    report = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert report["dns"] == {"hook": "dns_vpnbot_cf", "zones": [ZONE, ZONE2]} and report["issued"] == TWO_ZONES
+    assert TOKEN not in proc.stdout + proc.stderr
+    _, st = host.json("status")
+    dom = st["domains"][0]
+    assert dom["dns"] == "dns_vpnbot_cf" and dom["dns_unpinned"] == []
+    assert dom["token"] == {"source": "bot", "fp": fp(TOKEN), "zone": None, "zones": [ZONE, ZONE2]}
+    assert not {p["key"] for p in st["problems"]} & {"token", "dns_hook"}, st["problems"]
+
+
+def test_a_cron_renewal_of_a_two_zone_certificate_reads_the_pins_and_the_bots_token(host: CertHost,
+                                                                                   cf: FakeCloudflare) -> None:
+    assert two_zone_host(host, cf)[0].returncode == 0
+    # The superadmin replaced the token since: the hook reads the bot's file at the renewal.
+    new = "cfTOKEN_replaced_0123456789abcdefghij"
+    host.token(new)
+    cf.token = new
+    cf.created.clear()
+    cf.calls.clear()
+    renewed_chain, _ = host.next_pair(TWO_ZONES)
+    proc = host.acme("--renew", "-d", DOMAIN, "--force", "--ecc")  # as `acme.sh --cron` runs it
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    hooks = [e for e in host.acme_log() if e.get("hook") == "add"][-3:]
+    assert all(e["zones"] == PINNED and e["rc"] == 0 for e in hooks), "the conf's pins, sourced by acme.sh"
+    assert sorted(c["zone"] for c in cf.created) == [ZONE, ZONE, ZONE2] and cf.records == {}
+    assert {c["token_fp"] for c in cf.calls} == {fp(new)}
+    assert host.file(HY_CERT).read_bytes() == renewed_chain  # its reloadcmd deployed it
+
+
+def test_renew_of_a_two_zone_domain_writes_the_hook_again_and_pins_anew(host: CertHost, cf: FakeCloudflare) -> None:
+    assert two_zone_host(host, cf)[0].returncode == 0
+    host.file(HOOK).unlink()
+    conf_file = host.file(f"/root/.acme.sh/{DOMAIN}_ecc/{DOMAIN}.conf")
+    conf_file.write_text(conf_file.read_text(encoding="utf-8").replace(f"VPN_BOT_CF_ZONES='{PINNED}'",
+                                                                        f"VPN_BOT_CF_ZONES='{ZONE}:{ZONE_ID}'"))
+    _, st = host.json("status")
+    texts = [p["text"] for p in st["problems"] if p["key"] == "dns_hook" and p["level"] == "red"]
+    assert any("missing" in t for t in texts) and any(f"vpn.{ZONE2}" in t for t in texts), st["problems"]
+    # Without --zone the conf's pins are used as they are: the name of example.org has none.
+    host.next_pair(TWO_ZONES)
+    proc = host.cert("renew", "--force")
+    assert proc.returncode == 5 and "acme.sh --renew failed" in proc.stderr
+    assert "none of the pinned zones" in proc.stderr
+    # One zone does not hold every name: refused before acme.sh.
+    proc = host.cert("renew", "--force", "--zone", ZONE)
+    assert proc.returncode == 3 and f"vpn.{ZONE2}" in proc.stderr
+    renewed_chain, _ = host.next_pair(TWO_ZONES)
+    proc = host.cert("renew", "--force", "--zone", f"{ZONE2},{ZONE}")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert host.conf()["VPN_BOT_CF_ZONES"] == PINNED and host.file(HOOK).is_file()
+    assert host.file(HY_CERT).read_bytes() == renewed_chain and cf.records == {}
+    _, st = host.json("status")
+    assert not any(p["key"] == "dns_hook" for p in st["problems"]), st["problems"]
+
+
+def test_a_name_outside_the_zones_or_a_zone_the_token_cannot_see_is_refused_before_acme(
+    host: CertHost, cf: FakeCloudflare
+) -> None:
+    adopted_host(host)
+    host.token()
+    host.cloudflare(cf, zones={ZONE: ZONE_ID})  # the token sees example.net only
+    host.next_pair([*TWO_ZONES, "x.example.com"])
+    proc = host.cert("issue", "--names", ",".join([*TWO_ZONES, "x.example.com"]), "--zone", f"{ZONE},{ZONE2}")
+    assert proc.returncode == 3 and "not in the zones" in proc.stderr and "x.example.com" in proc.stderr
+    proc = host.cert("issue", "--names", ",".join(TWO_ZONES), "--zone", f"{ZONE},{ZONE2}")
+    assert proc.returncode == 3 and f"does not see the zone {ZONE2}" in proc.stderr
+    for bad in (f"{ZONE},not a zone", ",", ",".join(f"z{i}.example" for i in range(11))):
+        assert host.cert("issue", "--names", DOMAIN, "--zone", bad).returncode == 3
+    assert host.acme_log() == [] and cf.calls == [] and not host.file(HOOK).exists()
+
+
+def test_names_of_one_zone_keep_dns_cf_and_drop_the_hooks_pins(host: CertHost, cf: FakeCloudflare) -> None:
+    """The finish of a move between zones without a rename: the names are in one zone again —
+    dns_cf with that zone's id, the pins of the grace gone from the conf."""
+    assert two_zone_host(host, cf)[0].returncode == 0
+    names = [DOMAIN, f"www.{DOMAIN}"]
+    new_chain, _ = host.next_pair(names)
+    proc = host.cert("issue", "--names", ",".join(names), "--zone", f"{ZONE},{ZONE2}")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    issued = [e for e in host.acme_log() if "--issue" in e.get("argv", [])][-1]
+    assert issued["argv"][issued["argv"].index("--dns") + 1] == "dns_cf" and issued["cf_zone"] == ZONE_ID
+    conf = host.conf()
+    assert conf["Le_Webroot"] == "dns_cf" and conf["VPN_BOT_CF_ZONES"] == ""
+    assert conf["CF_Token"] == TOKEN and conf["CF_Zone_ID"] == ZONE_ID
+    assert host.file(HY_CERT).read_bytes() == new_chain
+
+
+def test_a_txt_record_cloudflare_refuses_fails_the_issue_and_changes_no_reader(host: CertHost,
+                                                                              cf: FakeCloudflare) -> None:
+    cf.refuse.add(f"_acme-challenge.vpn.{ZONE2}")
+    host.reset_calls()
+    proc, _ = two_zone_host(host, cf)
+    assert proc.returncode == 5 and "acme.sh --issue failed" in proc.stderr
+    assert "refused by the test" in proc.stderr and TOKEN not in proc.stdout + proc.stderr
+    assert host.file(HY_CERT).read_bytes() == host.file(f"/root/.acme.sh/{DOMAIN}_ecc/fullchain.cer").read_bytes()
+    assert host.actions() == [] and cf.records == {}, "what was added is removed again"
+
+
+def test_a_failing_reader_of_a_two_zone_issue_rolls_back_its_group_only(host: CertHost, cf: FakeCloudflare) -> None:
+    host.flag("nginx-t-fails")
+    proc, new_chain = two_zone_host(host, cf)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    report = json.loads(proc.stdout.strip().splitlines()[-1])
+    tls = next(g for g in report["groups"] if g["consumers"] == ["nginx", "subscription"])
+    assert tls["result"] == "rolled_back" and host.file(TLS_CHAIN).read_bytes() != new_chain
+    assert host.file(HY_CERT).read_bytes() == new_chain
+
+
+def test_the_dns_hook_verb_touches_only_its_challenge_in_its_pinned_zone(host: CertHost, cf: FakeCloudflare) -> None:
+    host.token()
+    host.cloudflare(cf)
+    sub_id = "abcdef0123456789abcdef0123456789"
+    cf.zones[f"sub.{ZONE}"] = sub_id
+    pinned = f"{ZONE}:{ZONE_ID},sub.{ZONE}:{sub_id}"
+    txt = "A" * 43
+    for zones, fqdn, value in ((pinned, f"_acme-challenge.vpn.{ZONE2}", txt), ("", f"_acme-challenge.{DOMAIN}", txt),
+                               (f"{ZONE}:nothex", f"_acme-challenge.{DOMAIN}", txt), (pinned, DOMAIN, txt),
+                               (pinned, f"_acme-challenge.{DOMAIN}", "not a value!")):
+        proc = host.cert("dns-hook", "add", "--zones", zones, "--", fqdn, value)
+        assert proc.returncode == 3, (zones, fqdn, proc.stdout + proc.stderr)
+    assert cf.calls == [], "nothing is sent for a refused call"
+    cf.quoted = True  # Cloudflare may answer a TXT content in quotes
+    # A delegated zone below another: the longer one holds its names.
+    for fqdn in (f"_acme-challenge.{DOMAIN}", f"_acme-challenge.vpn.sub.{ZONE}"):
+        proc = host.cert("dns-hook", "add", "--zones", pinned, "--", fqdn, txt)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert sorted((c["zone"], c["name"]) for c in cf.created) == [
+        (ZONE, f"_acme-challenge.{DOMAIN}"), (f"sub.{ZONE}", f"_acme-challenge.vpn.sub.{ZONE}")]
+    again = host.cert("dns-hook", "add", "--zones", pinned, "--", f"_acme-challenge.{DOMAIN}", txt)
+    assert again.returncode == 0 and "already" in again.stdout
+    # A value starting with "-" (base64url) and a second value of the same name (a wildcard
+    # and its base): rm deletes only the record holding ITS value.
+    other = "-" + "b" * 42
+    assert host.cert("dns-hook", "add", "--zones", pinned, "--", f"_acme-challenge.{DOMAIN}", other).returncode == 0
+    proc = host.cert("dns-hook", "rm", "--zones", pinned, "--", f"_acme-challenge.{DOMAIN}", txt)
+    assert proc.returncode == 0 and "deleted" in proc.stdout
+    left = sorted((r["name"], r["content"]) for r in cf.records.values())
+    assert left == [(f"_acme-challenge.{DOMAIN}", other), (f"_acme-challenge.vpn.sub.{ZONE}", txt)]
+    proc = host.cert("dns-hook", "rm", "--zones", pinned, "--", f"_acme-challenge.{DOMAIN}", txt)
+    assert proc.returncode == 0 and "nothing to delete" in proc.stdout
+    assert {c["token_fp"] for c in cf.calls} == {fp(TOKEN)}

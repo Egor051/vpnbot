@@ -205,15 +205,58 @@ async def test_the_wizard_menu_opens_the_certificate_screen_not_a_bare_run(world
     assert world.wizard.started == [] and cb.alerts[-1][1] is True
 
 
-async def test_a_renewal_across_zones_is_refused_before_a_plan(world: World) -> None:
-    """vpn-bot-cert hands acme.sh ONE zone: a certificate whose names span two zones is
-    refused while the run is being built — never after the confirmation."""
+async def test_a_name_in_no_zone_of_the_token_is_refused_before_a_plan(world: World) -> None:
+    """vpn-bot-cert validates each name in a zone of the bot's token: a name the token sees
+    no zone of is refused while the run is being built — never after the confirmation."""
     from services.errors import InvalidOperation
 
-    with pytest.raises(InvalidOperation) as caught:
-        await world.cert.start(ADMIN, "renew", names=[ZONE, "api.example.org"])
-    assert caught.value.key == "cert_err_other_zone" and "api.example.org" in str(caught.value.params["names"])
+    for action in ("renew", "issue"):
+        with pytest.raises(InvalidOperation) as caught:
+            await world.cert.start(ADMIN, action, names=[ZONE, "api.example.org"])
+        assert caught.value.key == "cert_err_other_zone" and "api.example.org" in str(caught.value.params["names"])
+        assert caught.value.params["zone"] == ZONE
     assert world.wizard.started == []
+
+
+async def test_names_in_two_zones_of_the_token_are_one_run_with_both_zones(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A certificate of a domain change between zones (its grace): issue and renew carry
+    every zone of the names, in their order — vpn-bot-cert pins each zone's id."""
+    seen: list[dict[str, Any]] = []
+    original = world.wizard.start
+
+    async def start(actor: int, mode: str, raw: Any = None, **kw: Any) -> Any:
+        seen.append(dict(raw or {}))
+        return await original(actor, mode, raw, **kw)
+
+    monkeypatch.setattr(world.wizard, "start", start)
+    world.fb.cf.zones["example.org"] = "z2"
+    await world.cert.start(ADMIN, "renew", names=[ZONE, f"www.{ZONE}", "vpn.example.org"])
+    await world.cert.start(ADMIN, "issue", names=["vpn.example.org", ZONE])
+    assert seen == [{"action": "renew", "zone": f"{ZONE},example.org"},
+                    {"action": "issue", "names": f"vpn.example.org,{ZONE}", "zone": f"example.org,{ZONE}"}]
+
+
+async def test_a_new_token_is_checked_against_every_zone_of_the_certificate(world: World) -> None:
+    """During a grace between zones the certificate's names span both: a token that cannot
+    edit one of them is refused — its renewals and the bot's records there would fail."""
+    world.fb.cf.zones["example.org"] = "z2"
+    data = report(adopted=True)
+    data["domains"][0]["names"] = [ZONE, f"www.{ZONE}", "vpn.example.org"]
+    world.runner.data = data
+    world.fb.cf.no_edit_zones.add("z2")
+    state = _fsm()
+    await state.set_state(CertStates.token)
+    refused = FakeMessage(NEW)
+    await admin_cert.cert_token_input(refused, state, world.services)  # type: ignore[arg-type]
+    assert world.fb.token_file.load() == TOKEN, "the old token stays"
+    assert "example.org" in refused.everything()
+    world.fb.cf.no_edit_zones.clear()
+    saved = FakeMessage(NEW)
+    await admin_cert.cert_token_input(saved, state, world.services)  # type: ignore[arg-type]
+    assert world.fb.token_file.load() == NEW
+    assert f"{ZONE}, example.org" in saved.everything()
 
 
 async def test_several_candidates_get_one_adopt_button_each(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

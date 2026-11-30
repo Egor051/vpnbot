@@ -1,0 +1,157 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-domain-stats — which SNI Xray's clients come with, per day (docs/domain-change.md).
+
+READ-ONLY. «🌐 Смена домена» keeps the old domain's names working next to the new ones (the
+grace) until «Завершить»; this helper counts who still comes with an old name. Xray writes
+the TLS server name of a REALITY client in exactly ONE place: its error log, at loglevel
+`info`, as
+
+    2026/11/30 12:00:01.123456 [Info] [1234567890] proxy/vless/inbound: realName = vpn.example.net
+
+— on the VLESS inbound's fallback path, i.e. for the XHTTP-over-REALITY clients (their
+traffic is not a VLESS request on the TCP inbound and falls back to the loopback XHTTP
+inbound). A VLESS-Vision client's SNI is logged nowhere: the access log carries the user and
+the destination, never the SNI, and REALITY's `show` prints no SNI for a client that
+authenticated. Hysteria2 logs `client connected` with the address and the user — no SNI
+either. So the count is of XHTTP connections, by day and by name; the bot says what it does
+not see.
+
+    vpn-bot-domain-stats --json
+
+The log is the `log.error` of Xray's config (only a path under /var/log/), else
+/var/log/xray/error.log; read are that file and its newest rotated copy (logrotate's
+`dateext` + `delaycompress`: `error.log-YYYYMMDD-<epoch>`, still uncompressed) — the last
+LOG_TAIL_BYTES of each. The days are the log's own (Xray stamps local time). The bot keeps the
+counts it saw (the largest per day and name), so a rotated-away day is not lost to it.
+
+Output: one JSON object {"version", "log", "loglevel", "files", "days": {"YYYY-MM-DD":
+{"<name>": <connections>}}, "capped"}; at most MAX_NAMES names a day (the rest under "*").
+Exit codes: 0 ok (also: no log — "files" empty); 2 usage; 5 cannot (not root).
+
+In the helper model the bot runs it through one sudoers line, exactly `--json`
+(deploy/sudoers.d/vpn-bot.example). TEST SEAM: VPN_BOT_DOMAIN_STATS_SELFTEST=1 allows
+--root (every host path under it); sudo resets the environment, so production never has it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+SELFTEST = os.environ.get("VPN_BOT_DOMAIN_STATS_SELFTEST") == "1"
+XRAY_CONFIG = "/usr/local/etc/xray/config.json"
+DEFAULT_LOG = "/var/log/xray/error.log"
+LOG_TAIL_BYTES = 64 * 1024 * 1024
+MAX_NAMES = 50
+EXIT_OK, EXIT_USAGE, EXIT_CANNOT = 0, 2, 5
+# "realName = <sni>" — an empty SNI leaves "realName =" with or without the trailing space.
+_LINE_RE = re.compile(r"^(\d{4})/(\d{2})/(\d{2}) \d{2}:\d{2}:\d{2}(?:\.\d+)? .*?\brealName =(?: (\S*))?\s*$")
+_NAME_RE = re.compile(r"^[a-z0-9*.-]{1,253}$")
+_ROTATED_RE = re.compile(r"^-\d{8}(?:-\d+)?$")
+
+
+def host(root: str, path: str) -> Path:
+    return Path(root + path) if root else Path(path)
+
+
+def xray_log(root: str) -> tuple[str, str]:
+    """(the error log's path, the loglevel) from Xray's config — defaults when unreadable."""
+    try:
+        config = json.loads(host(root, XRAY_CONFIG).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return DEFAULT_LOG, ""
+    log = config.get("log") if isinstance(config, dict) else None
+    if not isinstance(log, dict):
+        return DEFAULT_LOG, ""
+    path = log.get("error")
+    level = str(log.get("loglevel") or "warning")
+    if isinstance(path, str) and path.startswith("/var/log/") and ".." not in path.split("/"):
+        return path, level
+    return DEFAULT_LOG, level
+
+
+def log_files(root: str, path: str) -> list[Path]:
+    """The log and its newest rotated, uncompressed copy (newest first)."""
+    live = host(root, path)
+    files = [live] if live.is_file() else []
+    try:
+        rotated = [p for p in live.parent.iterdir()
+                   if p.name.startswith(live.name) and _ROTATED_RE.match(p.name[len(live.name):]) and p.is_file()]
+    except OSError:
+        rotated = []
+    rotated.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return files + rotated[:1]
+
+
+def tail_lines(path: Path) -> list[str]:
+    with path.open("rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        start = max(0, size - LOG_TAIL_BYTES)
+        fh.seek(start)
+        if start:
+            fh.readline()  # a partial line at the seek point
+        return fh.read().decode("utf-8", errors="replace").splitlines()
+
+
+def count(lines: list[str], days: dict[str, dict[str, int]]) -> bool:
+    capped = False
+    for line in lines:
+        if "realName =" not in line:
+            continue
+        m = _LINE_RE.match(line)
+        if not m:
+            continue
+        day = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        name = (m.group(4) or "").lower().rstrip(".")
+        if not name or not _NAME_RE.match(name):
+            name = "?"  # a client without an SNI (or an odd one)
+        per = days.setdefault(day, {})
+        if name not in per and len(per) >= MAX_NAMES:
+            name, capped = "*", True
+        per[name] = per.get(name, 0) + 1
+    return capped
+
+
+def stats(root: str) -> dict[str, Any]:
+    path, level = xray_log(root)
+    days: dict[str, dict[str, int]] = {}
+    files: list[str] = []
+    capped = False
+    for file in log_files(root, path):
+        try:
+            lines = tail_lines(file)
+        except OSError:
+            continue
+        files.append(str(file)[len(root):] if root else str(file))
+        capped = count(lines, days) or capped
+    return {"version": 1, "log": path, "loglevel": level, "files": files, "capped": capped,
+            "days": {day: dict(sorted(days[day].items())) for day in sorted(days)}}
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="vpn-bot-domain-stats", allow_abbrev=False)
+    parser.add_argument("--json", action="store_true", required=True)
+    parser.add_argument("--root", default="", help=argparse.SUPPRESS)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return EXIT_USAGE if exc.code not in (0, None) else EXIT_OK
+    root = args.root.rstrip("/")
+    if root and not SELFTEST:
+        print("vpn-bot-domain-stats: --root is a test option", file=sys.stderr)
+        return EXIT_USAGE
+    if not SELFTEST and os.geteuid() != 0:
+        print("vpn-bot-domain-stats: run as root", file=sys.stderr)
+        return EXIT_CANNOT
+    print(json.dumps(stats(root), sort_keys=True))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -146,4 +146,11 @@ Cmnd_Alias VPN_BOT_CERT = \
 Cmnd_Alias VPN_BOT_SITE = \
     /usr/local/sbin/vpn-bot-site status --json
 
-vpn-bot ALL=(root) NOPASSWD: VPN_BOT_SOCKS5, VPN_BOT_XRAY, VPN_BOT_AWG, VPN_BOT_MTPROTO, VPN_BOT_UNINSTALL, VPN_BOT_WARP, VPN_BOT_WARP_SPLIT, VPN_BOT_SSH_PORT, VPN_BOT_UFW, VPN_BOT_WIZARD, VPN_BOT_CERT, VPN_BOT_SITE
+# The domain change's migration counter (docs/domain-change.md): READ-ONLY — the SNI of
+# Xray's XHTTP clients per day, from Xray's error log (root's to read). Pinned to exactly
+# `--json`, no wildcard; every change of the domain is a run of the wizard's `domain` mode,
+# i.e. VPN_BOT_WIZARD above.
+Cmnd_Alias VPN_BOT_DOMAIN_STATS = \
+    /usr/local/sbin/vpn-bot-domain-stats --json
+
+vpn-bot ALL=(root) NOPASSWD: VPN_BOT_SOCKS5, VPN_BOT_XRAY, VPN_BOT_AWG, VPN_BOT_MTPROTO, VPN_BOT_UNINSTALL, VPN_BOT_WARP, VPN_BOT_WARP_SPLIT, VPN_BOT_SSH_PORT, VPN_BOT_UFW, VPN_BOT_WIZARD, VPN_BOT_CERT, VPN_BOT_SITE, VPN_BOT_DOMAIN_STATS

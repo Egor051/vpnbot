@@ -204,7 +204,7 @@ def parse_status(text: str) -> StatusSnapshot:
         if rec["event"] == "deploy" and isinstance(rec.get("progress"), dict):
             snap.earlier_deploy_progress = rec["progress"]
         elif rec["event"] == "steps":
-            snap.helper_steps = _helper_steps(rec.get("steps"))
+            snap.helper_steps = _helper_steps(rec.get("steps"), rec.get("order"))
     for rec in records[start:]:
         kind = rec["event"]
         if kind == "launched":
@@ -223,7 +223,7 @@ def parse_status(text: str) -> StatusSnapshot:
             if isinstance(progress, dict):
                 snap.deploy_progress = progress
         elif kind == "steps":
-            snap.helper_steps = _helper_steps(rec.get("steps"))
+            snap.helper_steps = _helper_steps(rec.get("steps"), rec.get("order"))
         elif kind == "plan":
             snap.plan_text = str(rec.get("text") or "")
             snap.plan_noop = bool(rec.get("noop"))
@@ -264,14 +264,20 @@ _STEP_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _STEP_STATES = frozenset({"wait", "run", "ok", "fail", "skip"})
 
 
-def _helper_steps(value: object) -> dict[str, str]:
-    """A ``steps`` event's {step: state}, in its order; anything else is dropped."""
+def _helper_steps(value: object, order: object = None) -> dict[str, str]:
+    """A ``steps`` event's {step: state}; anything else is dropped. In the event's
+    ``order`` when it has one — the status file's JSON has its keys sorted (Status.emit), so
+    the dict's own order is alphabetical, not the helper's."""
     if not isinstance(value, dict):
         return {}
-    return {
+    steps = {
         str(k): str(v) for k, v in list(value.items())[:32]
         if isinstance(k, str) and _STEP_KEY_RE.match(k) and v in _STEP_STATES
     }
+    if isinstance(order, list):
+        known = [str(k) for k in order if isinstance(k, str) and k in steps]
+        steps = {**{k: steps[k] for k in known}, **{k: v for k, v in steps.items() if k not in known}}
+    return steps
 
 
 # --------------------------------------------------------------------------- #

@@ -1123,6 +1123,11 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
         "ipc_err_no_old",
         "ipc_links_impact",
         "ipc_links_confirm",
+        # «🌐 Смена домена» (superadmin): which .env SNI keys follow the domain, which step
+        # changes them, and which protocols' SNI the migration counter cannot see.
+        "dom_sni_line",
+        "install_step_dom_env",
+        "dom_counter_blind",
     }
     offenders = {
         key

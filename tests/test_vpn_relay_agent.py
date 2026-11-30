@@ -1314,9 +1314,71 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
     assert rc == 3 and not [c for c in host.calls() if c.startswith("vpn-relay-apply")]
 
 
-def test_the_agent_says_version_5() -> None:
-    assert agent.AGENT_VERSION == "5" and "input-filter" in agent.COMMANDS
-    assert {"sshd-check", "sshd-override-off", "update-log"} <= set(agent.COMMANDS)
+def test_the_agent_says_version_6() -> None:
+    assert agent.AGENT_VERSION == "6" and "input-filter" in agent.COMMANDS
+    assert {"sshd-check", "sshd-override-off", "update-log", "check-sni"} <= set(agent.COMMANDS)
+
+
+# --------------------------------------------------------------------------- #
+# check-sni: RELAY_CHECK_SNI from the bot («🌐 Смена домена», docs/domain-change.md)
+# --------------------------------------------------------------------------- #
+def test_check_sni_keeps_the_name_its_check_proves(host: Host) -> None:
+    host.pair(paired=True)
+    host.env_path.write_text("NODE_ROLE=relay\nRELAY_UPSTREAM_HOST=main.example.com\n# the old one\n"
+                             "RELAY_CHECK_SNI=old.example.com\n", encoding="utf-8")
+    host.check_output = "vpn-relay-apply: ok: TLS handshake 198.51.100.20:443 sni=new.example.com (TLSv1.3)"
+    rc, payload = host.run("check-sni sni=new.example.com")
+    assert rc == 0, payload
+    env = host.env_path.read_text(encoding="utf-8")
+    assert env == "NODE_ROLE=relay\nRELAY_UPSTREAM_HOST=main.example.com\n# the old one\nRELAY_CHECK_SNI=new.example.com\n"
+    assert payload["check_sni"] == "new.example.com" and payload["tls"] == "ok" and payload["changed"] is True
+    assert "vpn-relay-apply check" in host.calls()
+    assert not [c for c in host.calls() if c.startswith("vpn-relay-apply apply")], "nothing applied"
+
+
+@pytest.mark.parametrize("rc", [14, 13, 124])
+def test_check_sni_puts_the_old_env_back_when_its_check_fails(host: Host, rc: int) -> None:
+    host.pair(paired=True)
+    host.env_path.write_text("NODE_ROLE=relay\nRELAY_UPSTREAM_HOST=main.example.com\nRELAY_CHECK_SNI=old.example.com\n",
+                             encoding="utf-8")
+    before = host.env_path.read_text(encoding="utf-8")
+    host.check_rc = rc
+    host.check_output = "vpn-relay-apply: FAIL: TLS handshake 198.51.100.20:443 sni=new.example.com failed: bad cert"
+    rc_, payload = host.run("check-sni sni=new.example.com")
+    assert rc_ == 4 and f"exit {rc}" in payload["error"] and ".env put back" in payload["error"]
+    assert host.env_path.read_text(encoding="utf-8") == before
+
+
+def test_check_sni_tolerates_only_the_input_filter_failures(host: Host) -> None:
+    host.pair(paired=True)
+    host.check_rc = 16
+    host.check_output = "vpn-relay-apply: FAIL: table inet vpnrelay_input differs from the render"
+    rc, payload = host.run("check-sni sni=new.example.com")
+    assert rc == 0, payload and payload["tls"] == "skipped"
+    assert "RELAY_CHECK_SNI=new.example.com" in host.env_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("request_", ["check-sni sni=203.0.113.9", "check-sni sni=localhost", "check-sni sni=a b",
+                                      "check-sni", "check-sni sni="])
+def test_check_sni_refuses_bad_names(host: Host, request_: str) -> None:
+    host.pair(paired=True)
+    before = host.env_path.read_text(encoding="utf-8")
+    rc, _ = host.run(request_)
+    assert rc == 2 and host.env_path.read_text(encoding="utf-8") == before
+    assert host.host_calls() == []
+
+
+def test_check_sni_needs_a_pairing(host: Host) -> None:
+    host.pair(paired=False)
+    assert host.run("check-sni sni=new.example.com")[0] == 3
+
+
+def test_status_reports_the_check_sni(host: Host) -> None:
+    host.pair(paired=True)
+    host.env_path.write_text("NODE_ROLE=relay\nRELAY_UPSTREAM_HOST=main.example.com\nRELAY_CHECK_SNI='vpn.example.com'\n",
+                             encoding="utf-8")
+    rc, payload = host.run("status")
+    assert rc == 0 and payload["check_sni"] == "vpn.example.com"
 
 
 # --------------------------------------------------------------------------- #

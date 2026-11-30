@@ -166,10 +166,15 @@ TOKEN = "cfTOKEN_0123456789abcdefghijklmnopqrstuv"
 
 
 class FakeCloudflare:
-    """A Cloudflare API in memory: one zone, its records, the token's status."""
+    """A Cloudflare API in memory: the token's zones (one unless a test adds another), the
+    records, the token's status."""
 
     def __init__(self) -> None:
         self.records: dict[str, dict[str, Any]] = {}
+        # The zones the token sees (name → id); a test may add another zone of the same token.
+        self.zones: dict[str, str] = {ZONE: "z1"}
+        # Zone ids the token may read but not edit (no «DNS · Edit» on that zone).
+        self.no_edit_zones: set[str] = set()
         self.token_status = "active"
         self.reject_token = False
         self.fail_writes: set[str] = set()
@@ -201,15 +206,16 @@ class FakeCloudflare:
         if path == "/user/tokens/verify":
             return self._ok({"status": self.token_status})
         if path == "/zones":
-            return self._ok([{"id": "z1", "name": ZONE}] if (params or {}).get("name") == ZONE else [])
-        if path == "/zones/z1/dns_records" and method == "GET":
+            name = (params or {}).get("name", "")
+            return self._ok([{"id": self.zones[name], "name": name}] if name in self.zones else [])
+        if path.startswith("/zones/") and path.endswith("/dns_records") and method == "GET":
             assert params is not None
             return self._ok([r for r in self.records.values() if r["type"] == params["type"] and r["name"] == params["name"]])
         body = dict(json_body or {})
         if method == "POST":
             if body["name"] in self.fail_writes:
                 return HttpReply(500, {"success": False, "errors": [{"code": 1, "message": "boom"}]})
-            if self.no_edit:
+            if self.no_edit or path.split("/")[2] in self.no_edit_zones:
                 return HttpReply(403, {"success": False, "errors": [{"code": 10000, "message": "Authentication error"}]})
             rid = self.add(str(body["name"]), str(body["content"]), rtype=str(body.get("type", "A")),
                            proxied=bool(body.get("proxied")), ttl=int(body["ttl"]))  # type: ignore[call-overload]

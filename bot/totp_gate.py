@@ -94,6 +94,12 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "wizard_ipchange": "dangerous_wizard_ipchange",
     "links_to_name": "dangerous_links_to_name",
     "ipc_notice": "dangerous_ipc_notice",
+    # «🌐 Смена домена» (bot/handlers/admin_domain.py): a run of the wizard's «domain» mode
+    # (its plan and «✅ Применить»), «🏁 Завершить» (after its own confirmation with the
+    # counter), and «обновите ключ» to the owners of keys with the old SNI.
+    "wizard_domain": "dangerous_wizard_domain",
+    "domain_finish": "dangerous_domain_finish",
+    "domain_notice": "dangerous_domain_notice",
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).
     "first_setup": "dangerous_first_setup",
     "dns_token": "dangerous_dns_token",

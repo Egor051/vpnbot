@@ -53,21 +53,42 @@ VERBS
       VPN_BOT_CERT_NESTED) it defers to that verb, which deploys itself afterwards. Run by
       acme.sh (Le_Domain) for a domain that no longer names it (released by `adopt`
       meanwhile) it lays nothing out.
-  issue --names a[,b...] --zone ZONE [--json]
-      acme.sh DNS-01 with Cloudflare (dns_cf) and the BOT's token
-      (/etc/vpn-bot/dns_failover/cloudflare_token — the one file of the bot; acme.sh gets it
-      as CF_Token in its environment, never on a command line) for ZONE — the zone NAME
-      the bot checked the token against; its id is asked from Cloudflare with the same
-      token (GET /zones?name=ZONE) and handed to acme.sh as CF_Zone_ID, so a zone id
-      another setup left in acme.sh's account.conf is never used. Let's Encrypt, the key type the domain already has (ec-256 for a
+  issue --names a[,b...] --zone ZONE[,ZONE...] [--json]
+      acme.sh DNS-01 with Cloudflare and the BOT's token
+      (/etc/vpn-bot/dns_failover/cloudflare_token — the one file of the bot) for the ZONEs —
+      the zone NAMEs the bot checked the token against. Every name belongs to the longest
+      ZONE it is under (a name under none is refused); each zone's id is asked from
+      Cloudflare with the same token (GET /zones?name=ZONE) — PINNED by the helper, so a
+      zone id another setup left in acme.sh's account.conf is never used:
+        one zone      acme.sh's dns_cf, the token as CF_Token in its environment (never on
+                      a command line) and the id as CF_Zone_ID;
+        several zones dns_cf takes ONE CF_Zone_ID for every name (and with none falls back
+                      to account.conf's), so the names are validated by the helper's own
+                      acme.sh hook instead (DNS HOOK below) with the pinned ids.
+      Let's Encrypt, the key type the domain already has (ec-256 for a
       new one), --force. acme.sh itself is installed first when it is missing (a pinned
       release, sha256-checked). Then install-cert as above, then deploy. The certificate's
-      name (acme.sh's main domain) cannot change here: that is a domain change.
-  renew --force [--zone ZONE] [--json]
+      name (acme.sh's main domain) cannot change here: that is a domain change — unless
+      --rename-from OLD names the current one (the «Смена домена» mode's finish,
+      docs/domain-change.md): names[0] is then a NEW acme.sh domain and OLD is released.
+  renew --force [--zone ZONE[,ZONE...]] [--json]
       `acme.sh --renew --force` of the bot's domain — to prove the renewal works end to
       end. With the bot's token, the domain's saved CF_Token / CF_Zone_ID are set to it
       first (acme.sh sources the domain's conf on a renewal), so cron renews with the same
-      token from then on. Then deploy.
+      token from then on — or, for a domain validated by the DNS hook, the hook is written
+      again and the conf's pinned zone ids are asked anew. Then deploy.
+  dns-hook add|rm --zones ZONE:ID[,ZONE:ID...] -- FULLDOMAIN TXT
+      Called by acme.sh only (the DNS hook): the `_acme-challenge.<name>` TXT record created
+      (add) or deleted (rm, only the record holding TXT) in the pinned zone of <name> — the
+      longest of --zones it is under; a name under none is refused, nothing is discovered.
+      The bot's token from its file. No lock: a cron renewal runs it as well as `issue`.
+
+DNS HOOK. `ACME_HOME/dnsapi/dns_vpnbot_cf.sh` (root 0600, no shebang line — acme.sh's
+upgrade rewrites the shebang of every dnsapi file): acme.sh sources it and calls
+`dns_vpnbot_cf_add/_rm <fulldomain> <txt>` per name, which run `vpn-bot-cert dns-hook` with
+$VPN_BOT_CF_ZONES — exported by the helper for `issue`, and for every renewal (cron too) the
+value the helper wrote into the domain's conf (acme.sh sources it). Such a domain's conf holds
+no CF_Token / CF_Zone_ID: the hook reads the bot's token file itself.
   adopt [--domain D] [--dry-run] [--json]
       The migration of a host set up by hand: the existing acme.sh domain is taken AS IS —
       the certificate is not reissued. Only its install-cert is rewritten (`--install-cert`
@@ -125,6 +146,7 @@ import subprocess  # noqa: S404 — fixed argv lists of system tools, never a sh
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -194,6 +216,30 @@ _NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9]
 _ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
+# The helper's own acme.sh DNS hook: a certificate whose names span several zones (DNS HOOK).
+DNS_CF = "dns_cf"
+DNS_HOOK = "dns_vpnbot_cf"
+DNS_HOOK_FILE = f"{ACME_HOME}/dnsapi/{DNS_HOOK}.sh"
+ZONES_VAR = "VPN_BOT_CF_ZONES"
+CHALLENGE_PREFIX = "_acme-challenge."
+# An ACME DNS-01 value: base64url of a sha256 (43 characters).
+_TXT_VALUE_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+_RECORD_ID_RE = re.compile(r"^[A-Za-z0-9]{1,64}$")
+# Cloudflare: "The record already exists." / "An identical record already exists."
+_CF_EXISTS = frozenset({81057, 81058})
+DNS_HOOK_TEXT = f"""\
+# vpn-bot-cert's DNS-01 hook for acme.sh (docs/certificate.md) — written by {INSTALLED_PATH}, do not edit.
+# A certificate whose names span several Cloudflare zones of the bot's token: acme.sh calls these per
+# name; the helper creates / deletes the _acme-challenge TXT record in the zone whose id it pinned
+# (${ZONES_VAR}: zone:id,...), with the bot's token from its own file. No shebang line on purpose.
+{DNS_HOOK}_add() {{
+  {INSTALLED_PATH} dns-hook add --zones "${ZONES_VAR}" -- "$1" "$2"
+}}
+
+{DNS_HOOK}_rm() {{
+  {INSTALLED_PATH} dns-hook rm --zones "${ZONES_VAR}" -- "$1" "$2"
+}}
+"""
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_.-]{20,200}$")
 _CONF_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 _B64_START = "__ACME_BASE64__START_"
@@ -697,6 +743,11 @@ class AcmeDomain:
     def keylength(self) -> str:
         return self.conf.get("Le_Keylength", "") or (NEW_KEYLENGTH if self.ecc else "2048")
 
+    @property
+    def dns_hook(self) -> bool:
+        """acme.sh validates (and renews) this domain with the helper's DNS hook."""
+        return {w.strip() for w in self.conf.get("Le_Webroot", "").split(",") if w.strip()} == {DNS_HOOK}
+
     def real_paths(self) -> dict[str, str]:
         return {k: self.conf.get(k, "") for k in _REAL_KEYS}
 
@@ -1125,6 +1176,13 @@ def token_status(ctx: Ctx) -> dict[str, Any]:
 
 def acme_token(ctx: Ctx, d: AcmeDomain) -> dict[str, Any]:
     """The Cloudflare credential acme.sh renews this domain with (a fingerprint only)."""
+    if d.dns_hook:
+        # The DNS hook reads the bot's token file at every renewal: always the bot's.
+        try:
+            fp: str | None = fingerprint(read_bot_token(ctx))
+        except Refused:
+            fp = None
+        return {"source": "bot", "fp": fp, "zone": None, "zones": sorted(pinned_zones(d.conf.get(ZONES_VAR, "")))}
     if d.conf.get("CF_Token"):
         return {"source": "domain", "fp": fingerprint(d.conf["CF_Token"]), "zone": d.conf.get("CF_Zone_ID") or None}
     account = parse_conf(read_text(ctx.host(f"{ACME_HOME}/account.conf")) or "")
@@ -1172,6 +1230,10 @@ def domain_status(ctx: Ctx, d: AcmeDomain) -> dict[str, Any]:
         "reloadcmd": shown(ctx, d.reloadcmd), "reloadcmd_kind": d.reload_kind,
         "real_paths": {k: v for k, v in d.real_paths().items() if v},
         "next_renew": d.conf.get("Le_NextRenewTimeStr") or None, "token": acme_token(ctx, d),
+        "dns": DNS_HOOK if d.dns_hook else (d.conf.get("Le_Webroot") or None),
+        # The DNS hook's names under none of the zones pinned in the conf (its renewal fails).
+        "dns_unpinned": ([n for n in d.names if zone_for(n, pinned_zones(d.conf.get(ZONES_VAR, ""))) is None]
+                         if d.dns_hook else []),
         "san": [], "not_after": None, "days_left": None, "sha256": None, "key_ok": None, "error": None,
     }
     try:
@@ -1231,6 +1293,7 @@ def status(ctx: Ctx) -> dict[str, Any]:
         "ambiguous": [d.dir.name for d in (ours if len(ours) > 1 else cands if len(cands) > 1 else [])],
         "consumers": consumers,
         "token": token_status(ctx),
+        "dns_hook": dns_hook_status(ctx),
         "hysteria2_sni": ctx.env("HYSTERIA2_SNI").strip().lower() or None,
     }
     report["problems"] = problems(report)
@@ -1308,6 +1371,15 @@ def problems(r: Mapping[str, Any]) -> list[dict[str, str]]:
         if c["in_sync"] and c["took_current"] is False:
             add("yellow", f"action:{c['name']}", f"{c['name']}: the files are current, but its last {c['action']} ran "
                                                   "on another pair — «Разложить заново» acts on it again")
+    if dom.get("dns") == DNS_HOOK:
+        hook = r.get("dns_hook") or {}
+        if not hook.get("ours"):
+            what = "not the helper's" if hook.get("present") else "missing"
+            add("red", "dns_hook", f"{dom['name']} is validated by vpn-bot-cert's DNS hook, but {hook.get('path') or DNS_HOOK_FILE} "
+                                   f"is {what} — its renewals fail; «Проверить продление» writes it again")
+        if dom.get("dns_unpinned"):
+            add("red", "dns_hook", f"{dom['name']}: no pinned Cloudflare zone for {', '.join(dom['dns_unpinned'])} — its "
+                                   "renewals fail; «Проверить продление» pins the zones again")
     bot, acme_tok = r["token"], dom["token"]
     if not bot["present"]:
         add("yellow", "token", "the bot has no Cloudflare token — «Выпустить» / «Проверить продление» need it")
@@ -1758,6 +1830,214 @@ def zone_id(ctx: Ctx, token: str, zone: str) -> str:
     return str(found[0]["id"])
 
 
+# --------------------------------------------------------------------------- #
+# Zones: a certificate's names in one or several Cloudflare zones of the bot's token
+# --------------------------------------------------------------------------- #
+def _zones(raw: str) -> list[str]:
+    """--zone: one zone NAME or several, comma-separated (the bot checked the token against each)."""
+    zones: list[str] = []
+    for part in (raw or "").split(","):
+        zone = part.strip().lower().rstrip(".")
+        if not zone:
+            continue
+        if not _ZONE_RE.match(zone):
+            raise Refused("--zone must be the Cloudflare zone's name (several: comma-separated)")
+        if zone not in zones:
+            zones.append(zone)
+    if not zones or len(zones) > MAX_NAMES:
+        raise Refused(f"--zone: 1..{MAX_NAMES} Cloudflare zone names, please")
+    return zones
+
+
+def zone_for(name: str, zones: Sequence[str] | Mapping[str, str]) -> str | None:
+    """The zone *name* belongs to: the LONGEST of *zones* it is (or is under) — a zone
+    delegated below another wins; a wildcard counts by its base. None: under none."""
+    base = name.lower().rstrip(".").removeprefix("*.")
+    hits = [z for z in zones if base == z or base.endswith("." + z)]
+    return max(hits, key=len) if hits else None
+
+
+def zones_of(names: Sequence[str], zones: Sequence[str]) -> dict[str, str]:
+    """name → its zone; refused when a name is under none of *zones*."""
+    out = {n: zone_for(n, zones) for n in names}
+    outside = [n for n, z in out.items() if z is None]
+    if outside:
+        raise Refused(f"not in the zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}: {', '.join(outside)}")
+    return {n: z for n, z in out.items() if z is not None}
+
+
+def used_zones(names: Sequence[str], zones: Sequence[str]) -> list[str]:
+    """The zones of *zones* that hold a name, in the order given."""
+    held = set(zones_of(names, zones).values())
+    return [z for z in zones if z in held]
+
+
+def pin(ids: Mapping[str, str]) -> str:
+    """The pinned zones as the conf and the hook carry them: zone:id,zone:id."""
+    return ",".join(f"{zone}:{zid}" for zone, zid in sorted(ids.items()))
+
+
+def parse_pinned(raw: str) -> dict[str, str]:
+    """zone:id,... → {zone: id}; refused when it is not exactly that."""
+    out: dict[str, str] = {}
+    for part in (raw or "").split(","):
+        if not part.strip():
+            continue
+        zone, sep, zid = part.strip().partition(":")
+        zone = zone.lower().rstrip(".")
+        if not sep or not _ZONE_RE.match(zone) or not _ZONE_ID_RE.match(zid):
+            raise Refused(f"{ZONES_VAR} is not zone:id pairs")
+        out[zone] = zid
+    if not out:
+        raise Refused(f"no pinned Cloudflare zones ({ZONES_VAR} is empty) — «Проверить продление» pins them again")
+    if len(out) > MAX_NAMES:
+        raise Refused(f"{ZONES_VAR}: more than {MAX_NAMES} zones")
+    return out
+
+
+def pinned_zones(raw: str) -> dict[str, str]:
+    """parse_pinned for showing: {} when the value is not usable."""
+    try:
+        return parse_pinned(raw)
+    except Refused:
+        return {}
+
+
+def dns_hook_status(ctx: Ctx) -> dict[str, Any]:
+    path = ctx.host(DNS_HOOK_FILE)
+    try:
+        data = read_regular(path, 1 << 16)
+    except Cannot:
+        data = b""
+    return {"path": DNS_HOOK_FILE, "present": data is not None, "ours": data == DNS_HOOK_TEXT.encode("utf-8")}
+
+
+def write_dns_hook(ctx: Ctx, log: list[str]) -> None:
+    """THE hook file, exactly DNS_HOOK_TEXT (root, 0600) — written again when it differs."""
+    if dns_hook_status(ctx)["ours"]:
+        return
+    path = ctx.host(DNS_HOOK_FILE)
+    if path.parent.is_symlink():
+        raise Cannot(f"{ctx.unroot(path.parent)} is a symlink — refusing to write the DNS hook there")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise Cannot(f"{DNS_HOOK_FILE} is not a regular file — refusing to replace it")
+    write_atomic_text(ctx, path, DNS_HOOK_TEXT, mode=0o600)
+    log.append(f"{DNS_HOOK_FILE}: vpn-bot-cert's DNS hook written")
+
+
+def cf_api(ctx: Ctx, token: str, method: str, path: str, *, query: Mapping[str, str] | None = None,
+           body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """One Cloudflare API call with the bot's token: its JSON envelope (success, errors,
+    result) — also for an HTTP error, which Cloudflare answers with one. Cannot: no answer.
+    TEST SEAM: VPN_BOT_CERT_SELFTEST_CF_API — a fake on http://127.0.0.1 only."""
+    from urllib.parse import urlencode
+
+    base = CLOUDFLARE_API
+    if SELFTEST:
+        base = os.environ.get("VPN_BOT_CERT_SELFTEST_CF_API", "")
+        if not base.startswith("http://127.0.0.1:"):
+            raise Cannot("selftest: VPN_BOT_CERT_SELFTEST_CF_API must be a fake on http://127.0.0.1")
+    url = base + path + (f"?{urlencode(dict(query))}" if query else "")
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "vpn-bot-cert"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310 — the fixed API host
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+            raw = response.read(1 << 20)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(1 << 20)
+        if not raw:
+            raise Cannot(f"Cloudflare {method} {path}: HTTP {exc.code}") from None
+    except OSError as exc:
+        raise Cannot(f"Cloudflare {method} {path}: {redact(ctx, str(exc))}") from None
+    try:
+        reply = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        raise Cannot(f"Cloudflare {method} {path}: not a JSON answer") from None
+    if not isinstance(reply, dict):
+        raise Cannot(f"Cloudflare {method} {path}: not a JSON object")
+    return reply
+
+
+def _cf_errors(reply: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [e for e in reply.get("errors") or [] if isinstance(e, dict)]
+
+
+def _cf_error_text(ctx: Ctx, reply: Mapping[str, Any]) -> str:
+    text = "; ".join(f"{e.get('code')}: {e.get('message')}" for e in _cf_errors(reply)) or "no success"
+    return redact(ctx, text)[:300]
+
+
+def _txt_content(value: object) -> str:
+    """A TXT record's content as Cloudflare returns it (sometimes in quotes)."""
+    text = str(value or "").strip()
+    return text[1:-1] if len(text) >= 2 and text[0] == text[-1] == '"' else text
+
+
+def dns_hook(ctx: Ctx, op: str, raw_zones: str, fulldomain: str, txt: str) -> str:
+    """The DNS hook's verb (acme.sh calls it per name): the TXT record of *fulldomain* in
+    the pinned zone of its name. Returns what was done."""
+    pinned = parse_pinned(raw_zones)
+    fqdn = fulldomain.strip().lower().rstrip(".")
+    name = fqdn.removeprefix(CHALLENGE_PREFIX)
+    if not fqdn.startswith(CHALLENGE_PREFIX) or not _ZONE_RE.match(name):
+        raise Refused(f"not an ACME challenge name: {fulldomain[:120]!r}")
+    if not _TXT_VALUE_RE.match(txt):
+        raise Refused("not an ACME DNS-01 value")
+    zone = zone_for(name, pinned)
+    if zone is None:
+        raise Refused(f"{name} is in none of the pinned zones ({', '.join(sorted(pinned))})")
+    zid = pinned[zone]
+    token = read_bot_token(ctx)
+    records = f"/zones/{zid}/dns_records"
+    if op == "add":
+        reply = cf_api(ctx, token, "POST", records, body={"type": "TXT", "name": fqdn, "content": txt, "ttl": 120})
+        raw = reply.get("result")
+        result: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        if reply.get("success") and _txt_content(result.get("content")) == txt:
+            return f"TXT {fqdn} added in the zone {zone}"
+        if any(e.get("code") in _CF_EXISTS for e in _cf_errors(reply)):
+            return f"TXT {fqdn} is in the zone {zone} already"
+        raise Cannot(f"Cloudflare refused the TXT record {fqdn} in the zone {zone}: {_cf_error_text(ctx, reply)}")
+    reply = cf_api(ctx, token, "GET", records, query={"type": "TXT", "name": fqdn, "per_page": "100"})
+    found = reply.get("result")
+    if not reply.get("success") or not isinstance(found, list):
+        raise Cannot(f"Cloudflare: the TXT records of {fqdn} in the zone {zone}: {_cf_error_text(ctx, reply)}")
+    # Only the record holding THIS value: a wildcard and its base share the name.
+    ids = [str(r.get("id")) for r in found if isinstance(r, dict) and _txt_content(r.get("content")) == txt
+           and _RECORD_ID_RE.match(str(r.get("id", "")))]
+    for rid in ids:
+        reply = cf_api(ctx, token, "DELETE", f"{records}/{rid}")
+        if not reply.get("success"):
+            raise Cannot(f"Cloudflare kept the TXT record {fqdn} in the zone {zone}: {_cf_error_text(ctx, reply)}")
+    return f"TXT {fqdn} deleted in the zone {zone}" if ids else f"TXT {fqdn}: nothing to delete in the zone {zone}"
+
+
+def resolve_zones(ctx: Ctx, token: str, zones: Sequence[str]) -> dict[str, str]:
+    """Each zone's id as the token sees it — the pinned ids."""
+    return {zone: zone_id(ctx, token, zone) for zone in zones}
+
+
+def pin_hook_zones(ctx: Ctx, domain: AcmeDomain, ids: Mapping[str, str], log: list[str]) -> None:
+    """A domain the DNS hook validates: the conf carries the pinned zones (every renewal,
+    cron's too, reads them) and no CF_Token / CF_Zone_ID — the hook reads the bot's token
+    file itself, and a zone id of one zone must not linger in it."""
+    now = parse_conf(read_text(domain.conf_path) or "")
+    updates = {ZONES_VAR: pin(ids)}
+    updates.update({k: "" for k in ("CF_Token", "CF_Zone_ID", "CF_Account_ID") if now.get(k)})
+    conf_set(ctx, domain.conf_path, updates)
+    log.append(f"{domain.name}: acme.sh validates it with vpn-bot-cert's DNS hook — zones {', '.join(sorted(ids))} "
+               "pinned; the bot's token is read at every renewal")
+
+
+def unpin_hook_zones(ctx: Ctx, domain: AcmeDomain) -> None:
+    """A domain issued with dns_cf again (one zone): the pins of an earlier hook issue go."""
+    if parse_conf(read_text(domain.conf_path) or "").get(ZONES_VAR):
+        conf_set(ctx, domain.conf_path, {ZONES_VAR: ""})
+
+
 def _names(raw: str) -> list[str]:
     names: list[str] = []
     for part in raw.split(","):
@@ -1783,15 +2063,17 @@ def keylength_now(ctx: Ctx, current: AcmeDomain | None) -> str:
     return fresh.keylength
 
 
-def issue(ctx: Ctx, raw_names: str, zone: str, *, expect: str | None = None,
-          expect_released: Sequence[str] | None = None, expect_keylength: str | None = None) -> dict[str, Any]:
+def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None,
+          expect_released: Sequence[str] | None = None, expect_keylength: str | None = None,
+          rename_from: str | None = None) -> dict[str, Any]:
     names = _names(raw_names)
-    zone = zone.strip().lower().rstrip(".")
-    if not _ZONE_RE.match(zone):
-        raise Refused("--zone must be the Cloudflare zone's name")
-    outside = [n for n in names if n != zone and not n.endswith("." + zone)]
-    if outside:
-        raise Refused(f"not in the zone {zone}: {', '.join(outside)}")
+    rename = (rename_from or "").strip().lower().rstrip(".") or None
+    if rename is not None and (not _NAME_RE.match(rename) or rename == names[0]):
+        raise Refused(f"--rename-from {rename!r}: the old name of a domain change, not the new first name")
+    # Every name in one of the zones; only the zones that hold a name are used. One zone:
+    # dns_cf with its CF_Zone_ID; several: the helper's DNS hook with every id pinned.
+    zones = used_zones(names, _zones(raw_zones))
+    hook = DNS_CF if len(zones) == 1 else DNS_HOOK
     token = read_bot_token(ctx)
     log: list[str] = []
     lock = Lock(ctx)
@@ -1813,16 +2095,23 @@ def issue(ctx: Ctx, raw_names: str, zone: str, *, expect: str | None = None,
             raise Refused("more than one acme.sh domain could be the bot's: " + ", ".join(d.dir.name for d in cands)
                           + " — adopt one first")
         current = ours[0] if ours else cands[0] if cands else None
-        if current is not None and current.name.lower() not in names:
+        if rename is not None:
+            # A domain change («🌐 Смена домена», docs/domain-change.md): the certificate's
+            # name becomes names[0] — a NEW acme.sh domain; the old one is released below.
+            # Only when the caller names the certificate's current name: anything else is
+            # the refusal right below, as for every reissue.
+            if current is None or current.name.lower() != rename:
+                raise Refused(f"--rename-from {rename}: the certificate's name is {current.name if current else 'none'}")
+        elif current is not None and current.name.lower() not in names:
             raise Refused(f"the certificate's name would change ({current.name} → {names[0]}): that is a domain change, "
                           "not a reissue")
-        main = current.name.lower() if current is not None else names[0]
+        main = names[0] if rename is not None else current.name.lower() if current is not None else names[0]
         alts = [n for n in names if n != main]
         keylength = current.keylength if current is not None else NEW_KEYLENGTH
-        args = ["--issue", "--dns", "dns_cf", "--server", CA_SERVER, "--keylength", keylength, "--force", "-d", main]
+        args = ["--issue", "--dns", hook, "--server", CA_SERVER, "--keylength", keylength, "--force", "-d", main]
         for alt in alts:
             args += ["-d", alt]
-        zid = zone_id(ctx, token, zone)
+        ids = resolve_zones(ctx, token, zones)
         ecc = keylength.startswith("ec")
         with cron_held_off(ctx, current, log):
             wait_for_acme(ctx, log)
@@ -1837,54 +2126,82 @@ def issue(ctx: Ctx, raw_names: str, zone: str, *, expect: str | None = None,
             if now_keylength != keylength:
                 raise Refused(f"{main}: the key type changed while the run waited ({keylength} → {now_keylength}) — "
                               "run it again")
-            rc, out = run(ctx, acme_argv(ctx, *args), timeout=ACME_TIMEOUT,
-                          env={"CF_Token": token, "CF_Zone_ID": zid, NESTED_ENV: lock.token()})
-            log.append(f"acme.sh --issue -d {' -d '.join([main, *alts])} --keylength {keylength}: exit {rc}")
+            if hook == DNS_HOOK:
+                # The token is not handed to acme.sh at all: the hook reads the bot's file.
+                write_dns_hook(ctx, log)
+                acme_env = {ZONES_VAR: pin(ids), NESTED_ENV: lock.token()}
+            else:
+                acme_env = {"CF_Token": token, "CF_Zone_ID": ids[zones[0]], NESTED_ENV: lock.token()}
+            rc, out = run(ctx, acme_argv(ctx, *args), timeout=ACME_TIMEOUT, env=acme_env)
+            log.append(f"acme.sh --issue --dns {hook} -d {' -d '.join([main, *alts])} --keylength {keylength} "
+                       f"(zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}): exit {rc}")
             if rc != 0:
                 raise Cannot(f"acme.sh --issue failed (exit {rc}): {out.strip()[-600:]}")
             domain = next((d for d in load_domains(ctx) if d.name.lower() == main and d.ecc == ecc), None)
             if domain is None:
                 raise Cannot(f"acme.sh issued {main} but its directory is not there")
             domain = install_cert(ctx, domain, lock, log)
-            # Any other domain still reaching the readers (a hand-made install-cert) stops.
+            # Any other domain still reaching the readers (a hand-made install-cert) stops —
+            # after a rename, the old domain itself among them.
             for other in to_release(load_domains(ctx), domain):
                 release(ctx, other, log)
-            # A token replaced while acme.sh issued: cron renews with the one in the file now.
-            sync_token(ctx, domain, zone, log, unless=token)
+            if hook == DNS_HOOK:
+                pin_hook_zones(ctx, domain, ids, log)
+            else:
+                unpin_hook_zones(ctx, domain)
+                # A token replaced while acme.sh issued: cron renews with the one in the file now.
+                sync_token(ctx, domain, zones[0], log, unless=token)
             report = deploy(ctx, domain)
     finally:
         lock.release()
     report["log"] = log
     report["issued"] = [main, *alts]
+    report["dns"] = {"hook": hook, "zones": zones}
+    if rename is not None and current is not None:
+        report["renamed_from"] = {"name": current.name, "dir": str(current.dir)}
     return report
 
 
-def renew(ctx: Ctx, zone: str | None, *, expect: str | None = None) -> dict[str, Any]:
-    zone = zone.strip().lower().rstrip(".") if zone else None
-    if zone is not None and not _ZONE_RE.match(zone):
-        raise Refused("--zone must be the Cloudflare zone's name")
+def renew(ctx: Ctx, raw_zones: str | None, *, expect: str | None = None) -> dict[str, Any]:
+    zones = _zones(raw_zones) if raw_zones else None
     log: list[str] = []
     lock = Lock(ctx)
     lock.acquire(LOCK_WAIT)
     try:
         domain = bot_domain(ctx, load_domains(ctx))
-        if zone and not all(n.removeprefix("*.") == zone or n.endswith("." + zone) for n in domain.names):
-            raise Refused(f"{domain.name}: not in the zone {zone}")
+        held = used_zones(domain.names, zones) if zones else None  # refuses a name outside them
+        if held and len(held) > 1 and not domain.dns_hook:
+            raise Refused(f"{domain.name}: its names are in the zones {', '.join(held)}, but acme.sh validates it with "
+                          f"{domain.conf.get('Le_Webroot') or DNS_CF} (one CF_Zone_ID) — issue it again instead")
+        zone = held[0] if held else None
         args = ["--renew", "-d", domain.name, "--force"]
         if domain.ecc:
             args.append("--ecc")
         with cron_held_off(ctx, domain, log):
             wait_for_acme(ctx, log)
             expect_pair(ctx, domain, expect)
-            # The token as it is NOW (after the wait), not as it was when the helper started.
-            used = sync_token(ctx, domain, zone, log)
-            if used is None:
-                log.append("renewing with acme.sh's own saved credential (the bot has no readable token)")
+            used: str | None = None
+            if domain.dns_hook:
+                # The DNS hook: written again if it changed, the zones pinned anew with the
+                # token as it is NOW — acme.sh sources the conf and hands them to the hook.
+                token = read_bot_token(ctx)
+                write_dns_hook(ctx, log)
+                if held:
+                    pin_hook_zones(ctx, domain, resolve_zones(ctx, token, held), log)
+                else:
+                    parse_pinned(parse_conf(read_text(domain.conf_path) or "").get(ZONES_VAR, ""))
+                    log.append(f"{domain.name}: renewing with the zones pinned in its conf")
+            else:
+                # The token as it is NOW (after the wait), not as it was when the helper started.
+                used = sync_token(ctx, domain, zone, log)
+                if used is None:
+                    log.append("renewing with acme.sh's own saved credential (the bot has no readable token)")
             rc, out = run(ctx, acme_argv(ctx, *args), timeout=ACME_TIMEOUT, env={NESTED_ENV: lock.token()})
             log.append(f"acme.sh --renew -d {domain.name} --force: exit {rc}")
             if rc != 0:
                 raise Cannot(f"acme.sh --renew failed (exit {rc}): {out.strip()[-600:]}")
-            sync_token(ctx, domain, zone, log, unless=used)
+            if not domain.dns_hook:
+                sync_token(ctx, domain, zone, log, unless=used)
             fresh = next((d for d in load_domains(ctx) if d.dir == domain.dir), domain)
             report = deploy(ctx, fresh)
     finally:
@@ -2164,6 +2481,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--expect-pair", type=_pair_arg)
     p.add_argument("--expect-release", type=_dirs_arg)
     p.add_argument("--expect-keylength", type=_keylength_arg)
+    # --rename-from OLD: the certificate's current name, when the names are a domain change
+    # (docs/domain-change.md): names[0] becomes the new acme.sh domain, OLD is released.
+    p.add_argument("--rename-from")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("renew", allow_abbrev=False)
     p.add_argument("--force", action="store_true", required=True)
@@ -2180,6 +2500,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     # releases — refused when the set differs by the time the run starts.
     p.add_argument("--expect-release", type=_dirs_arg)
     p.add_argument("--json", action="store_true")
+    # acme.sh's DNS hook (dns_vpnbot_cf.sh) only: dns-hook add|rm --zones Z:ID,... -- FULLDOMAIN TXT
+    p = sub.add_parser("dns-hook", allow_abbrev=False)
+    p.add_argument("op", choices=("add", "rm"))
+    p.add_argument("--zones", required=True)
+    p.add_argument("fulldomain")
+    p.add_argument("txt")
     return parser.parse_args(list(argv))
 
 
@@ -2242,9 +2568,12 @@ def main(argv: list[str]) -> int:
                     lock.release()
         elif args.verb == "issue":
             report = issue(ctx, args.names, args.zone, expect=args.expect_pair, expect_released=args.expect_release,
-                           expect_keylength=args.expect_keylength)
+                           expect_keylength=args.expect_keylength, rename_from=args.rename_from)
         elif args.verb == "renew":
             report = renew(ctx, args.zone, expect=args.expect_pair)
+        elif args.verb == "dns-hook":
+            print(f"vpn-bot-cert: {dns_hook(ctx, args.op, args.zones, args.fulldomain, args.txt)}")
+            return EXIT_OK
         elif args.verb == "act":
             lock = Lock(ctx)
             lock.acquire(LOCK_WAIT)
