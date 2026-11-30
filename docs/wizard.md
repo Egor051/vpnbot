@@ -339,7 +339,8 @@ then arms a dead-man; verify checks a TLS handshake with each name on `127.0.0.1
 through a relay's agent (`check-sni`). Everything about it: [domain-change.md](domain-change.md).
 
 A `steps` event may carry `order` (the list of its steps): the status file's JSON has its keys sorted, so
-the bot shows the steps in that order when it is there (the `domain` and `ipchange` helpers send it).
+the bot shows the steps in that order when it is there (every helper that sends `steps` sends it: `domain`,
+`ipchange`, `protocol`, `site`).
 
 ### 🛰 Relay
 

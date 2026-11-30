@@ -127,22 +127,44 @@ def test_the_same_archive_is_a_noop_plan(host: SiteHost) -> None:
     assert plan["noop"] is True and "Nothing to do" in plan["text"]
 
 
+def _steps_of(path: Path, name: str) -> tuple[str, ...]:
+    """The tuple literal *name* is assigned in the script at *path*."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            value = ast.literal_eval(node.value)
+            assert isinstance(value, tuple)
+            return value
+    raise AssertionError(name)
+
+
 def test_the_modes_steps_are_the_helpers() -> None:
     """vpn-bot-wizard-site's STEPS == vpn-bot-site's APPLY_STEPS (⚪ before apply, labelled)."""
-
-    def steps_of(path: Path, name: str) -> tuple[str, ...]:
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
-                value = ast.literal_eval(node.value)
-                assert isinstance(value, tuple)
-                return value
-        raise AssertionError(name)
-
-    assert steps_of(MODE_HELPER, "STEPS") == steps_of(HELPER, "APPLY_STEPS")
+    assert _steps_of(MODE_HELPER, "STEPS") == _steps_of(HELPER, "APPLY_STEPS")
     from i18n import en, ru
 
-    for step in steps_of(HELPER, "APPLY_STEPS"):
+    for step in _steps_of(HELPER, "APPLY_STEPS"):
         assert f"install_step_{step}" in ru.STRINGS and f"install_step_{step}" in en.STRINGS
+
+
+def test_the_bot_lists_the_steps_in_the_helpers_order(host: SiteHost) -> None:
+    """The status file's JSON has its keys sorted (Status.emit): every `steps` event carries
+    `order` — vpn-bot-site's APPLY_STEPS, the order apply runs them in — and the bot's
+    progress message lists the steps in it, not A→Z."""
+    from bot.wizard_views import helper_steps_view
+    from services.wizard import parse_status
+
+    sequence = list(_steps_of(HELPER, "APPLY_STEPS"))
+    assert sequence != sorted(sequence), "a sequence already in A→Z order would prove nothing"
+    digest = host.upload(zip_bytes(SITE_V2))
+    assert host.wizard(1, "plan", action="deploy", digest=digest).returncode == 0
+    proc = host.wizard(1, "execute", action="deploy", digest=digest)
+    assert proc.returncode == 0, proc.stderr
+    assert host.outcome(1) == "succeeded"
+    steps = [e for e in host.events(1) if e["event"] == "steps"]
+    assert len(steps) > 2 and all(e.get("order") == sequence for e in steps)
+    assert list(steps[-1]["steps"]) == sorted(sequence), "the file's own key order is A→Z"
+    status = host.file("/var/lib/vpn-bot-wizard/1.status").read_text(encoding="utf-8")
+    assert [step.key for step in helper_steps_view(parse_status(status))] == sequence
 
 
 def test_no_dead_man_and_no_network_step() -> None:
