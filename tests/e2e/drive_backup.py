@@ -145,8 +145,19 @@ def _issue_one(user: int, kind: str, link_prefix: str) -> tuple[int, str]:
     return key_id, link
 
 
+# The bot's own rate limits (bot/handlers/keys.py): one key created per 20 s, one «Конфиг» per 5 s.
+CREATE_COOLDOWN = 21
+SHOW_COOLDOWN = 6
+
+
 def issue(user: int) -> dict[int, str]:
-    return dict(_issue_one(user, kind, prefix) for kind, prefix in (("xray", "vless://"), ("hy2", "hysteria2://")))
+    out: dict[int, str] = {}
+    for n, (kind, prefix) in enumerate((("xray", "vless://"), ("hy2", "hysteria2://"))):
+        if n:
+            time.sleep(CREATE_COOLDOWN)
+        key_id, link = _issue_one(user, kind, prefix)
+        out[key_id] = link
+    return out
 
 
 def _show_one(user: int, key_id: int) -> str:
@@ -156,7 +167,12 @@ def _show_one(user: int, key_id: int) -> str:
 
 
 def links(user: int, ids: list[int]) -> dict[int, str]:
-    return {key_id: _show_one(user, key_id) for key_id in ids}
+    out: dict[int, str] = {}
+    for n, key_id in enumerate(ids):
+        if n:
+            time.sleep(SHOW_COOLDOWN)
+        out[key_id] = _show_one(user, key_id)
+    return out
 
 
 def backup(user: int, out_file: str) -> None:
