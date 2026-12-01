@@ -399,7 +399,8 @@ jobs:
           sudo systemctl status vpn-bot.service --no-pager || true
           sudo journalctl -u vpn-bot.service -n 200 --no-pager || true
           sudo tail -n 200 /opt/vpn-service/logs/bot.log || true
-          for f in /var/tmp/rollback-drill/*.out /var/log/vpn-bot-wizard/*.log; do echo "== $f"; sudo tail -n 400 "$f"; done || true
+          # The drill's outputs are root's (0700): the glob is expanded as root.
+          sudo bash -c 'for f in /var/tmp/rollback-drill/*.out /var/log/vpn-bot-wizard/*.log; do echo "== $f"; tail -n 400 "$f"; done' || true
           sudo journalctl -u 'vpn-bot-wizard-*' -u vpn-bot-deploy -n 300 --no-pager || true
 
   relay-installer-e2e:

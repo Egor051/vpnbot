@@ -40,8 +40,13 @@ MOCK_PID=""
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf 'E2E FAILURE: %s\n' "$*" >&2; exit 1; }
 
+SUDOERS_STASH="${WORK}/sudoers.d"
 cleanup() {
   [[ -n "$MOCK_PID" ]] && kill "$MOCK_PID" 2>/dev/null || true
+  # The runner's own sudo grants back (the job's later steps use sudo).
+  if [[ -d "$SUDOERS_STASH" ]]; then
+    cp -a "$SUDOERS_STASH"/. /etc/sudoers.d/ 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
@@ -121,6 +126,15 @@ last_event() {  # run event → the last such JSON line
 
 # --------------------------------------------------------------------------- #
 step "setup: the tools deploy.sh needs on a VPS (sqlite3, ufw, sshd), the mock Bot API"
+# The runner VM's own passwordless sudo (cloud-init's 90-cloud-init-users, NOPASSWD: ALL) is
+# what deploy.sh's sudoers audit refuses on a server — rightly. This script runs as root and
+# needs no sudo: those files are put aside while it runs and back at its exit (cleanup).
+install -d -m 0700 "$SUDOERS_STASH"
+for f in /etc/sudoers.d/*; do
+  [[ -f "$f" ]] || continue
+  case "${f##*/}" in README | vpn-bot*) continue ;; esac
+  mv "$f" "$SUDOERS_STASH/"
+done
 DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends \
   sqlite3 ufw openssh-server >/dev/null
 systemctl enable --now ssh.socket 2>/dev/null || systemctl enable --now ssh.service
@@ -166,9 +180,14 @@ B="$(git -C "${WORK}/src" rev-parse HEAD)"
 # --------------------------------------------------------------------------- #
 step "1. CHECK=1 of B: Phase 1 with its tests (the stamp the deploys below use)"
 rc="$(redeploy check CHECK=1)"
-tail -n 120 "${WORK}/check.out"
-[[ "$rc" == 0 ]] || fail "CHECK=1 of B failed (exit ${rc})"
-grep -q 'Phase 1 stamp written' "${WORK}/check.out" || fail "Phase 1 was not fully green: no stamp"
+grep -vE '^[.FEsxX]+ *(\[ *[0-9]+%\])?$' "${WORK}/check.out" | tail -n 60
+if [[ "$rc" != 0 ]] || ! grep -q 'Phase 1 stamp written' "${WORK}/check.out"; then
+  # Every gate Phase 1 reported, then its report.
+  grep -E '\[deploy\]\[(WARN|FAIL)\]|would stop|Phase 1 stamp' "${WORK}/check.out" || true
+  sed -n '/===== PHASE 1 REPORT/,$p' "${WORK}/check.out"
+  [[ "$rc" == 0 ]] || fail "CHECK=1 of B failed (exit ${rc})"
+  fail "Phase 1 was not fully green: no stamp"
+fi
 [[ "$(head_sha)" == "$A" ]] || fail "CHECK=1 moved the tree"
 
 # --------------------------------------------------------------------------- #
