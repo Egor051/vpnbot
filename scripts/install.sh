@@ -136,6 +136,9 @@ INSTALL_HELPERS=(
   scripts/wizard/vpn-bot-wizard-snapshot
   scripts/wizard/vpn-bot-wizard-backup
   scripts/wizard/vpn-bot-wizard-restore
+  scripts/wizard/vpn-bot-wizard-rollback
+  scripts/wizard/vpn-bot-wizard-reboot
+  scripts/wizard/vpn-bot-wizard-postboot
   scripts/vpn-bot-domain-stats
   scripts/vpn-bot-cert
   scripts/vpn-bot-protocol-install

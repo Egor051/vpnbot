@@ -1,0 +1,460 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-reboot — the «🔁 Безопасный ребут» mode of the setup wizard (docs/reboot.md).
+
+A reboot the host comes back from: a GATE first, then `systemctl reboot` in `delay` seconds
+through a transient systemd timer whose job checks the gate once more. What the host looks
+like after the boot is the `postboot` mode's report (vpn-bot-wizard-postboot), which the bot
+starts by itself once per boot.
+
+The gate (one item per check, red = blocked):
+  reboot_required  /var/run/reboot-required and the packages that asked — information,
+                   never a block (a reboot the superadmin asks for is a reboot)
+  kernel           the kernel GRUB boots next (GRUB_DEFAULT of /etc/default/grub, `saved` →
+                   /boot/grub/grubenv; the entry resolved in /boot/grub/grub.cfg, submenus
+                   «1>2» included; no grub.cfg → /boot/vmlinuz) against the running one
+  dkms             only when AmneziaWG is used here (awg0.conf, out-warp.conf, the module
+                   loaded, or dkms knows it): `dkms status` must say amneziawg is
+                   "installed" for THAT kernel — otherwise awg0 and WARP do not come back
+                   after the boot (red). The kernel unknown is red too: nothing is proven
+  busy             no other wizard unit active, no deploy (vpn-bot-deploy.service, the
+                   deploy lock /run/vpn-bot-deploy.lock), no relay update unit
+  dpkg             no package manager running (the dpkg lock): a reboot inside dpkg leaves
+                   half-configured packages
+
+  plan      the gate (items); a red item fails the plan — nothing to confirm
+  apply     the gate again (the host may have moved since the plan), then
+            systemd-run --unit=vpn-bot-wizard-<id>-reboot --on-active=<delay> --collect
+            <this helper> fire --run <id>; /var/lib/vpn-bot-wizard/reboot.json (0644):
+            {"run", "state": "armed", "boot_id", "armed_at", "fires_at", "kernel"}
+  verify    the timer is waiting
+  rollback  the timer stopped, reboot.json "cancelled"
+  fire      (the timer's job, not the bot's): the gate once more and the wizard's global
+            lock — another run, a deploy, dpkg, the module: reboot.json "aborted" with the
+            reason, no reboot; else "fired", then `systemctl reboot`
+
+While the timer waits, `vpn-bot-wizard launch` refuses every new run (a vpn-bot-wizard-*
+unit is active) — the bot says so. The dead-man principle does not apply: nothing of the
+network changes, and the reboot is the step itself.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load_lib() -> ModuleType:
+    path = Path(__file__).resolve().parent / "vpn-bot-wizard-lib"
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_lib", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load_lib()
+MODE = "reboot"
+REBOOT_FLAG = "/var/run/reboot-required"
+REBOOT_PKGS = "/var/run/reboot-required.pkgs"
+GRUB_DEFAULTS = "/etc/default/grub"
+GRUB_CFG = "/boot/grub/grub.cfg"
+GRUBENV = "/boot/grub/grubenv"
+VMLINUZ = "/boot/vmlinuz"
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+AWG_CONFS = ("/etc/amnezia/amneziawg/awg0.conf", "/etc/amnezia/out-warp.conf", "/etc/amnezia/amneziawg/out-warp.conf")
+AWG_MODULE = "/sys/module/amneziawg"
+DEPLOY_LOCK = "/run/vpn-bot-deploy.lock"
+DPKG_LOCKS = ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock")
+BUSY_UNITS = ("vpn-bot-deploy.service", "vpn-relay-update.service")
+STATE_NAME = "reboot.json"
+BLOCKED = "reboot-blocked"
+_KERNEL_RE = re.compile(r"vmlinuz-(\S+)$")
+_ENTRY_RE = re.compile(r"""^\s*(menuentry|submenu)\s+(['"])(.*?)\2(.*)\{\s*$""")
+_ENTRY_ID_RE = re.compile(r"""\$menuentry_id_option\s+['"]([^'"]+)['"]""")
+_LINUX_RE = re.compile(r"^\s*linux(?:efi|16)?\s+(\S+)")
+_DKMS_RE = re.compile(r"^amneziawg[/,]\s*([^,:]+),\s*([^,:]+),\s*([^,:]+):\s*([a-z]+)")
+
+
+def state_path() -> Path:
+    return lib.host_path(f"{lib.STATE_DIR}/{STATE_NAME}")
+
+
+def timer_unit(run_id: int) -> str:
+    return f"{lib.UNIT_PREFIX}{run_id}-reboot"
+
+
+def read_text(path: str) -> str:
+    try:
+        return lib.host_path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+# --------------------------------------------------------------------------- #
+# The kernel GRUB boots next
+# --------------------------------------------------------------------------- #
+@dataclass
+class Entry:
+    title: str
+    ident: str
+    kernel: str = ""
+    children: list[Entry] | None = None
+
+
+def grub_entries(text: str) -> list[Entry]:
+    """The top-level menu entries of a grub.cfg (submenus with their children)."""
+    top: list[Entry] = []
+    stack: list[Entry] = []
+    depth_of: list[int] = []
+    depth = 0
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0] if not raw.lstrip().startswith(("menuentry", "submenu")) else raw
+        m = _ENTRY_RE.match(line)
+        if m:
+            ident = _ENTRY_ID_RE.search(m.group(4))
+            entry = Entry(title=m.group(3), ident=ident.group(1) if ident else "",
+                          children=[] if m.group(1) == "submenu" else None)
+            parent = stack[-1] if stack else None
+            if parent is not None and parent.children is not None:
+                parent.children.append(entry)
+            elif parent is None:
+                top.append(entry)
+            stack.append(entry)
+            depth += 1
+            depth_of.append(depth)
+            continue
+        linux = _LINUX_RE.match(line)
+        if linux and stack and stack[-1].children is None and not stack[-1].kernel:
+            k = _KERNEL_RE.search(linux.group(1))
+            stack[-1].kernel = k.group(1) if k else ""
+        opened, closed = line.count("{"), line.count("}")
+        depth += opened - closed
+        while depth_of and depth < depth_of[-1]:
+            depth_of.pop()
+            stack.pop()
+    return top
+
+
+def grub_default_value() -> str:
+    """GRUB_DEFAULT (``saved`` resolved through grubenv's saved_entry); "0" when unset."""
+    value = ""
+    for line in read_text(GRUB_DEFAULTS).splitlines():
+        m = re.match(r"^\s*GRUB_DEFAULT\s*=\s*(.*?)\s*$", line)
+        if m:
+            value = m.group(1).strip().strip("'\"")
+    value = value or "0"
+    if value == "saved":
+        saved = ""
+        for line in read_text(GRUBENV).splitlines():
+            if line.startswith("saved_entry="):
+                saved = line.split("=", 1)[1].strip()
+        value = saved or "0"
+    return value
+
+
+def resolve_default(entries: list[Entry], value: str) -> Entry | None:
+    level: list[Entry] | None = entries
+    found: Entry | None = None
+    for part in value.split(">"):
+        if not level:
+            return None
+        part = part.strip()
+        found = None
+        if part.isdigit():
+            idx = int(part)
+            found = level[idx] if idx < len(level) else None
+        else:
+            found = next((e for e in level if part in (e.ident, e.title)), None)
+            if found is None:
+                # A saved_entry may name an entry inside a submenu by its id/title alone.
+                for e in level:
+                    if e.children:
+                        found = next((c for c in e.children if part in (c.ident, c.title)), None)
+                        if found is not None:
+                            break
+        if found is None:
+            return None
+        level = found.children
+    if found is not None and found.children is not None:
+        return found.children[0] if found.children else None
+    return found
+
+
+def grub_kernel() -> tuple[str, str]:
+    """(the kernel version GRUB boots next, how it was found); ("", why) when unknown."""
+    cfg = read_text(GRUB_CFG)
+    if cfg:
+        value = grub_default_value()
+        entry = resolve_default(grub_entries(cfg), value)
+        if entry is not None and entry.kernel:
+            return entry.kernel, f"GRUB_DEFAULT={value} → {entry.title}"
+        return "", f"GRUB_DEFAULT={value} does not resolve to an entry with a kernel in {GRUB_CFG}"
+    link = lib.host_path(VMLINUZ)
+    with contextlib.suppress(OSError):
+        target = os.readlink(link)
+        k = _KERNEL_RE.search(target)
+        if k:
+            return k.group(1), f"no {GRUB_CFG}; {VMLINUZ} → {target}"
+    return "", f"neither {GRUB_CFG} nor {VMLINUZ} says which kernel boots"
+
+
+def running_kernel(ctx: Any) -> str:
+    rc, out = ctx.run(["uname", "-r"])
+    return out.strip() if rc == 0 else ""
+
+
+# --------------------------------------------------------------------------- #
+# AmneziaWG's module for that kernel
+# --------------------------------------------------------------------------- #
+def awg_used(ctx: Any, dkms_text: str) -> bool:
+    if any(lib.host_path(p).exists() for p in AWG_CONFS) or lib.host_path(AWG_MODULE).exists():
+        return True
+    return any(line.startswith("amneziawg") for line in dkms_text.splitlines())
+
+
+def dkms_states(text: str) -> dict[str, str]:
+    """kernel → dkms state of amneziawg (`installed`, `built`, …) from `dkms status`."""
+    states: dict[str, str] = {}
+    for line in text.splitlines():
+        m = _DKMS_RE.match(line.strip())
+        if m:
+            states[m.group(2).strip()] = m.group(4)
+    return states
+
+
+# --------------------------------------------------------------------------- #
+# The gate
+# --------------------------------------------------------------------------- #
+@dataclass
+class Gate:
+    level: str  # green | yellow | red
+    key: str
+    text: str
+
+
+def lock_held(path: str, *, posix: bool) -> bool:
+    """Does somebody hold the lock file at *path*? A probe that never keeps it: flock
+    (the deploy's) or a POSIX record lock (dpkg's fcntl lock)."""
+    p = lib.host_path(path)
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        try:
+            if posix:
+                fcntl.lockf(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                fcntl.lockf(fd, fcntl.LOCK_UN)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
+def gate(ctx: Any, own: tuple[str, ...]) -> list[Gate]:
+    """The checks in order; *own* = this run's own units (never counted as busy)."""
+    out: list[Gate] = []
+    if lib.host_path(REBOOT_FLAG).exists():
+        pkgs = sorted(set(read_text(REBOOT_PKGS).split()))
+        out.append(Gate("yellow", "reboot_required", "a reboot is required" + (f" ({', '.join(pkgs[:8])})" if pkgs else "")))
+    else:
+        out.append(Gate("green", "reboot_required", "no reboot is required — the host reboots on request"))
+    target, how = grub_kernel()
+    running = running_kernel(ctx)
+    if target:
+        same = "the running kernel" if target == running else f"running {running or '?'}"
+        out.append(Gate("green", "kernel", f"GRUB boots {target} ({same}; {how})"))
+    else:
+        out.append(Gate("yellow", "kernel", f"the kernel GRUB boots is unknown: {how}"))
+    rc, dkms = ctx.run(["dkms", "status"], timeout=60)
+    if not awg_used(ctx, dkms if rc == 0 else ""):
+        out.append(Gate("green", "dkms", "AmneziaWG is not used on this host — no kernel module to check"))
+    elif rc == 127:
+        out.append(Gate("red", "dkms", "AmneziaWG is used here, but dkms is not installed — nothing proves the module will load after the boot"))
+    elif not target:
+        out.append(Gate("red", "dkms", "AmneziaWG is used here and the kernel GRUB boots is unknown — nothing proves the module is built for it"))
+    else:
+        states = dkms_states(dkms)
+        state = states.get(target, "")
+        if state == "installed":
+            out.append(Gate("green", "dkms", f"amneziawg is installed by dkms for {target}"))
+        else:
+            known = ", ".join(f"{k}: {v}" for k, v in sorted(states.items())) or "nothing"
+            out.append(Gate("red", "dkms", f"amneziawg is NOT installed for {target} (dkms: {known}) — awg0 and WARP would not "
+                                           f"come back; run `dkms autoinstall -k {target}` first"))
+    busy = [u for u in (lib.active_wizard_units() or []) if u not in own]
+    rc_units, units = ctx.run(["systemctl", "is-active", *BUSY_UNITS])
+    for unit, state in zip(BUSY_UNITS, units.split(), strict=False):
+        if state in ("active", "activating", "deactivating", "reloading"):
+            busy.append(unit)
+    if lock_held(DEPLOY_LOCK, posix=False):
+        busy.append(f"the deploy lock {DEPLOY_LOCK}")
+    if busy:
+        out.append(Gate("red", "busy", "running now: " + ", ".join(busy)))
+    else:
+        out.append(Gate("green", "busy", "no wizard run, deploy or relay update is running"))
+    held = [p for p in DPKG_LOCKS if lock_held(p, posix=True)]
+    if held:
+        out.append(Gate("red", "dpkg", "a package manager is running (" + ", ".join(held) + ") — a reboot now leaves half-configured packages"))
+    else:
+        out.append(Gate("green", "dpkg", "no package manager is running"))
+    return out
+
+
+def own_units(run_id: int) -> tuple[str, ...]:
+    return (f"{lib.UNIT_PREFIX}{run_id}.service", f"{timer_unit(run_id)}.service", f"{timer_unit(run_id)}.timer")
+
+
+def emit_gate(ctx: Any, gates: list[Gate]) -> bool:
+    """The gate as items; True when nothing blocks."""
+    for g in gates:
+        ctx.event("item", level=g.level, key=g.key, text=g.text)
+        ctx.log.write(f"[{g.level}] {g.key}: {g.text}")
+    return not any(g.level == "red" for g in gates)
+
+
+def boot_id() -> str:
+    return read_text(BOOT_ID).strip()
+
+
+def write_state(data: dict[str, Any]) -> None:
+    lib.write_private(state_path(), json.dumps(data, sort_keys=True).encode(), mode=0o644)
+
+
+def read_state() -> dict[str, Any]:
+    try:
+        data = json.loads(state_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+# --------------------------------------------------------------------------- #
+def step_plan(ctx: Any) -> int:
+    gates = gate(ctx, own_units(ctx.run_id))
+    ok = emit_gate(ctx, gates)
+    delay = int(ctx.params.get("delay", "60"))
+    lines = [f"{'🟢' if g.level == 'green' else '🟡' if g.level == 'yellow' else '🔴'} {g.key}: {g.text}" for g in gates]
+    if ok:
+        lines.append(f"apply: the reboot in {delay} s (a transient timer); the report comes after the boot")
+    else:
+        lines.append("BLOCKED: the red item(s) above must be fixed first — nothing to confirm")
+    ctx.event("plan", text="\n".join(lines), blocked=not ok)
+    return 0 if ok else 1
+
+
+def step_apply(ctx: Any) -> int:
+    gates = gate(ctx, own_units(ctx.run_id))
+    if not emit_gate(ctx, gates):
+        reds = "; ".join(f"{g.key}: {g.text}" for g in gates if g.level == "red")
+        ctx.event("result", text=f"the gate blocks the reboot now: {reds}", verdict="blocked")
+        lib.write_private(lib.artifact_path(ctx.run_id, BLOCKED), reds.encode())
+        print(f"blocked: {reds}", file=sys.stderr)
+        return 1
+    delay = int(ctx.params.get("delay", "60"))
+    target, _ = grub_kernel()
+    unit = timer_unit(ctx.run_id)
+    rc, out = ctx.run([
+        "systemd-run", f"--unit={unit}", f"--on-active={delay}", "--collect", "--quiet",
+        f"--description=vpn-bot wizard run {ctx.run_id}: safe reboot",
+        str(Path(__file__).resolve()), "fire", "--run", str(ctx.run_id),
+    ])
+    if rc != 0:
+        ctx.event("result", text=f"cannot arm the reboot timer: {out.strip()[-300:]}", verdict="arm_failed")
+        return 1
+    now = time.time()
+    write_state({"run": ctx.run_id, "state": "armed", "boot_id": boot_id(), "kernel": target,
+                 "armed_at": lib.iso_now(), "fires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + delay))})
+    ctx.say(f"the reboot fires in {delay} s ({unit}.timer)")
+    return 0
+
+
+def step_verify(ctx: Any) -> int:
+    rc, out = ctx.run(["systemctl", "is-active", f"{timer_unit(ctx.run_id)}.timer"])
+    if out.strip() != "active":
+        print(f"{timer_unit(ctx.run_id)}.timer is {out.strip() or 'unknown'}", file=sys.stderr)
+        return 1
+    state = read_state()
+    ctx.event("result", verdict="reboot_armed", fires_at=str(state.get("fires_at", "")),
+              text=f"reboot at {state.get('fires_at', '?')} UTC into {state.get('kernel') or 'the default kernel'}; "
+                   "the report comes after the boot")
+    return 0
+
+
+def step_rollback(ctx: Any) -> int:
+    if lib.artifact_path(ctx.run_id, BLOCKED).exists():
+        return 1  # apply armed nothing; its result line already says why
+    ctx.run(["systemctl", "stop", f"{timer_unit(ctx.run_id)}.timer"])
+    state = read_state()
+    if state.get("run") == ctx.run_id and state.get("state") == "armed":
+        write_state({**state, "state": "cancelled", "cancelled_at": lib.iso_now()})
+    ctx.event("result", text="the reboot is not scheduled", verdict="cancelled")
+    return 0
+
+
+def fire(argv: list[str]) -> int:
+    """The timer's job: the gate once more, the global lock, then the reboot."""
+    if len(argv) != 2 or argv[0] != "--run":
+        print("usage: vpn-bot-wizard-reboot fire --run N", file=sys.stderr)
+        return 2
+    if os.geteuid() != 0 and not lib.SELFTEST:
+        print("run as root", file=sys.stderr)
+        return 3
+    run_id = lib.parse_run_id(argv[1])
+    lib.ensure_dirs()
+    log = lib.RunLog(run_id)
+    state = read_state()
+    if state.get("run") != run_id or state.get("state") != "armed":
+        log.write(f"reboot fire: reboot.json is not armed for run {run_id} ({state.get('state')}) — no reboot")
+        return 0
+
+    class FireCtx:
+        def run(self, argv: list[str], **kw: Any) -> tuple[int, str]:
+            return lib.run_cmd(argv, log=log, **kw)
+
+    try:
+        with lib.global_lock():
+            gates = gate(FireCtx(), own_units(run_id))
+            reds = [g for g in gates if g.level == "red"]
+            if reds:
+                why = "; ".join(f"{g.key}: {g.text}" for g in reds)
+                write_state({**state, "state": "aborted", "reason": why, "at": lib.iso_now()})
+                log.write(f"reboot fire: ABORTED — {why}")
+                return 0
+            write_state({**state, "state": "fired", "at": lib.iso_now()})
+            log.write("reboot fire: the gate is green — systemctl reboot")
+            rc, out = lib.run_cmd(["systemctl", "reboot"], log=log)
+            if rc != 0:
+                write_state({**state, "state": "aborted", "reason": f"systemctl reboot failed: {out.strip()[-200:]}",
+                             "at": lib.iso_now()})
+            return 0 if rc == 0 else 1
+    except lib.WizardError as exc:
+        write_state({**state, "state": "aborted", "reason": str(exc), "at": lib.iso_now()})
+        log.write(f"reboot fire: ABORTED — {exc}")
+        return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "fire":
+        sys.exit(fire(sys.argv[2:]))
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback}, sys.argv[1:]))

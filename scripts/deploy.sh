@@ -227,6 +227,42 @@
 #             always deploys origin/main on local main; anything else stops before
 #             any mutation.
 #
+#   ROLLBACK_ARCHIVE=backup-<tag>-<ts>.tar.gz   (main only; docs/version-rollback.md)
+#     What:   A VERSION ROLLBACK: back to the revision a deploy backup of BACKUP_DIR was
+#             taken FROM (its .meta's prev_sha; an archive older than the .meta: HEAD in
+#             the reflog at the archive's time). No fetch, no test gate (the revision
+#             ran here), no helper, unit or host file of the checkout is installed. It
+#             puts back what rollback() puts back, through the same functions: the tree
+#             (on local main), the venv (the target's requirements, the live one kept in
+#             .venv.prev for a failure), vpn-bot.service and the hy2-auth unit from the
+#             archive and — ONLY when the target's CURRENT_SCHEMA_VERSION is below the
+#             live schema_version — the DB with the files that mirror it (.env, the Xray
+#             and AWG configs, the MTProxy dir). An equal schema keeps the live DB: no
+#             record is lost. Then the deploy's own start, health poll, schema gate,
+#             sidecar restart and log scan. Any failure is rollback(): back to the
+#             version that ran, from the backup this run took first.
+#             With PHASE1_ONLY=1 it prints the plan (ROLLBACK PLAN) and changes nothing.
+#     When:   The wizard's «↩️ Откатить версию» (scripts/wizard/vpn-bot-wizard-rollback),
+#             or by hand: sudo ROLLBACK_ARCHIVE=<name> bash scripts/redeploy.sh
+#             (redeploy.sh then runs THIS file of HEAD — no fetch).
+#     Risk:   A lower schema: every record written after the backup's time is gone (the
+#             plan names that time). Host files and /usr/local/sbin helpers stay at the
+#             current version (as after rollback()); the next deploy re-syncs them.
+#
+#   ROLLBACK_LIST=1   (main only)
+#     What:   Read-only: one `[rollback:backup ...]` line per deploy backup (newest first)
+#             with the revision it holds, its time, the schemas and whether
+#             ROLLBACK_ARCHIVE may take it — the wizard's list. Takes no lock.
+#
+#   DEPLOY_ROLLBACK=1   (relay only; with DEPLOY_REF=<release tag>)
+#     What:   The relay's way back to an OLDER release (docs/relay.md «Откат релиза»):
+#             the target must be an ANCESTOR of the checkout (the forward-only rule
+#             inverted, sideways still refused), the hand-over is skipped (an older
+#             deploy.sh never goes backwards — this one deploys the older tree from its
+#             files) and the relay's host files stay as they are. The rest is the relay
+#             deploy: its tests, backup, helpers and units of the target, verify, and
+#             relay_rollback() on a failure. The relay agent's `rollback` sets it.
+#
 #   DB_OWNER_USER=<user>   (default: vpn-bot)
 #     What:   The user that must own the data dir, vpn.db and its -wal/-shm
 #             sidecars — i.e. the user the non-root readers (vpnbot-hy2-auth,
@@ -265,6 +301,10 @@ ALLOW_BACKEND_CONFIG_DRIFT="${ALLOW_BACKEND_CONFIG_DRIFT:-0}"
 ALLOW_SCHEMA_DOWNGRADE="${ALLOW_SCHEMA_DOWNGRADE:-0}"
 FORCE="${FORCE:-0}"
 PHASE1_ONLY="${PHASE1_ONLY:-0}"   # 1 = run all of Phase 1, print report, exit 0 (no mutations)
+# The version rollback (main) and its list, the relay's way back (see the knobs above).
+ROLLBACK_ARCHIVE="${ROLLBACK_ARCHIVE:-}"
+ROLLBACK_LIST="${ROLLBACK_LIST:-0}"
+DEPLOY_ROLLBACK="${DEPLOY_ROLLBACK:-0}"
 # The Phase 1 stamp (run_checkout_tests, docs/deployment.md «The Phase 1 stamp»): a
 # fully green PHASE1_ONLY run writes it; a real deploy of the same commit, constraints,
 # python and role within PHASE1_STAMP_TTL seconds skips the test gate. FORCE_TESTS=1
@@ -526,6 +566,14 @@ OUT_OF_REPO_HELPERS=(
   "scripts/wizard/vpn-bot-wizard-snapshot|/usr/local/sbin/vpn-bot-wizard-snapshot|required"
   "scripts/wizard/vpn-bot-wizard-backup|/usr/local/sbin/vpn-bot-wizard-backup|required"
   "scripts/wizard/vpn-bot-wizard-restore|/usr/local/sbin/vpn-bot-wizard-restore|required"
+  # «↩️ Откатить версию» (docs/version-rollback.md): the list of deploy backups and the run of
+  # deploy.sh's ROLLBACK_ARCHIVE; «🔁 Безопасный ребут» (docs/reboot.md): the gate, the delayed
+  # reboot and the timer's own `fire`; the report after every boot (`postboot`, read-only).
+  # Run by the launcher's unit like every mode helper — `required` on main: the menu offers
+  # them on every main host. A relay has no wizard (its rollback is the agent's `rollback`).
+  "scripts/wizard/vpn-bot-wizard-rollback|/usr/local/sbin/vpn-bot-wizard-rollback|required"
+  "scripts/wizard/vpn-bot-wizard-reboot|/usr/local/sbin/vpn-bot-wizard-reboot|required"
+  "scripts/wizard/vpn-bot-wizard-postboot|/usr/local/sbin/vpn-bot-wizard-postboot|required"
   # The domain change's migration counter (docs/domain-change.md): READ-ONLY, the SNI of
   # Xray's XHTTP clients from its error log (/var/log/xray is nobody's 0700 — root reads it);
   # the bot runs it through sudo, exact grant `--json` — `required` on main with its screen.
@@ -1280,6 +1328,11 @@ scan_out_of_repo_helpers() {
     if [[ -n "$(helper_uninstalled_owner "$dst")" ]]; then
       printf '%s|%s|%s|uninstalled|%s\n' "$base" "$src" "$dst" "$policy"; continue
     fi
+    # Not in this checkout (a relay going back to a release older than the helper,
+    # DEPLOY_ROLLBACK=1): nothing to install from — the installed copy stays.
+    if [[ ! -e "$src" ]]; then
+      printf '%s|%s|%s|nosource|%s\n' "$base" "$src" "$dst" "$policy"; continue
+    fi
     if   [[ ! -e "$dst" ]];    then printf '%s|%s|%s|absent|%s\n' "$base" "$src" "$dst" "$policy"
     elif cmp -s "$src" "$dst"; then printf '%s|%s|%s|synced|%s\n' "$base" "$src" "$dst" "$policy"
     else                            printf '%s|%s|%s|drift|%s\n'  "$base" "$src" "$dst" "$policy"; fi
@@ -1324,6 +1377,7 @@ install_out_of_repo_helpers() {
         ;;
       synced) log "  ${base}: already in sync with the checkout" ;;
       uninstalled) log "  ${base}: its protocol was removed from this host (uninstall marker) — left as it is" ;;
+      nosource) log "  ${base}: not in this checkout (an older release) — the installed copy is left as it is" ;;
       drift)
         log "  ${base}: installed copy drifted from the checkout — reinstalling"
         install -o root -g root -m 0755 "$src" "$dst" \
@@ -3658,12 +3712,12 @@ collect_bot_log_tail() {
 # Apply LOG_ERR_RE to stdin text, then drop allowlisted lines
 # (deploy/log-scan-ignore.txt). Surviving lines are echoed (empty if clean).
 scan_text_for_errors() {
-  local text hits ignore
+  local text hits ignore root="${LOG_SCAN_ROOT:-$WT}"
   text="$(cat)"
   hits="$(printf '%s\n' "$text" | grep -E "$LOG_ERR_RE" || true)"
-  if [[ -n "$hits" && -f "$WT/deploy/log-scan-ignore.txt" ]]; then
+  if [[ -n "$hits" && -f "$root/deploy/log-scan-ignore.txt" ]]; then
     ignore="$(mktemp)"
-    grep -vE '^[[:space:]]*(#|$)' "$WT/deploy/log-scan-ignore.txt" > "$ignore" || true
+    grep -vE '^[[:space:]]*(#|$)' "$root/deploy/log-scan-ignore.txt" > "$ignore" || true
     if [[ -s "$ignore" ]]; then hits="$(printf '%s\n' "$hits" | grep -vE -f "$ignore" || true)"; fi
     rm -f "$ignore"
   fi
@@ -3927,8 +3981,167 @@ rotate_backups() {
   # with `set -o pipefail` + `set -e` that would otherwise abort the whole deploy.
   # shellcheck disable=SC2012  # our own backup-<tag>-<ts>.tar.gz names; ls -t is the sort
   ls -1t "$BACKUP_DIR"/backup-*.tar.gz 2>/dev/null | tail -n +"$((BACKUP_KEEP + 1))" | while IFS= read -r f; do
-    rm -f "$f"
+    rm -f "$f" "$(backup_meta_path "$f")"
   done || true
+  # A .meta whose archive is gone (removed by hand, or by a rotation before .meta existed).
+  for f in "$BACKUP_DIR"/backup-*.meta; do
+    [[ -f "$f" && ! -e "${f%.meta}.tar.gz" ]] && rm -f "$f"
+  done
+  return 0
+}
+
+# --------------------------------------------------------------------------- #
+# What a deploy backup holds — its .meta (docs/version-rollback.md)
+# --------------------------------------------------------------------------- #
+# The archive's name carries the commit being DEPLOYED when it was taken (TAG), not the
+# version it holds: that is PREV_SHA, the tree before the deploy. So each backup gets a
+# sidecar `backup-<tag>-<ts>.meta` (0600, next to it, rotated with it):
+#   version=1  kind=deploy|rollback  prev_sha=<40 hex>  schema=<schema_version of the DB
+#   snapshot>  target=<tag>  created=<UTC ISO-8601>
+# An archive from before the .meta: the version is HEAD in the reflog just BEFORE the
+# archive's time (the backup is taken right before the tree moves), the schema is read
+# from the DB snapshot inside the archive. Best effort: a backup without a .meta is still
+# a backup for rollback(); only the version rollback needs to know what it holds.
+backup_meta_path() { printf '%s.meta' "${1%.tar.gz}"; }
+
+backup_meta_write() {   # <archive> <prev_sha> <schema> <kind> <target>
+  local meta tmp
+  meta="$(backup_meta_path "$1")"
+  tmp="${meta}.tmp.$$"
+  {
+    printf 'version=1\nkind=%s\nprev_sha=%s\nschema=%s\ntarget=%s\ncreated=%s\n' \
+      "$4" "$2" "$3" "$5" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$meta" && return 0
+  rm -f "$tmp"
+  warn "could not write ${meta} — the backup is fine for a rollback, the version rollback will read its version from the reflog"
+  return 0
+}
+
+# Value of KEY in a .meta file (empty when absent).
+backup_meta_val() {
+  local file="$1" key="$2"
+  [[ -f "$file" ]] || return 0
+  sed -n "s/^${key}=//p" "$file" | tail -n1
+}
+
+# The archive's time from its name (backup-<tag>-YYYYmmddTHHMMSS[.tar.gz], the host's
+# local time as deploy.sh wrote it), as epoch seconds; empty when the name has none.
+backup_name_epoch() {
+  local base ts
+  base="${1##*/}"; base="${base%.tar.gz}"
+  ts="${base##*-}"
+  [[ "$ts" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})$ ]] || return 0
+  date -d "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}" +%s 2>/dev/null || true
+}
+
+# HEAD in the checkout's reflog just before epoch $1: the newest entry STRICTLY older
+# (the deploy's own checkout lands in the archive's second or later). Empty when the
+# reflog does not reach back that far — never the oldest entry instead.
+reflog_head_before() {
+  local when="$1" sha stamp
+  [[ "$when" =~ ^[0-9]+$ ]] || return 0
+  while read -r sha stamp; do
+    stamp="${stamp#HEAD@\{}"; stamp="${stamp%\}}"
+    [[ "$stamp" =~ ^[0-9]+$ ]] || continue
+    if (( stamp < when )); then printf '%s' "$sha"; return 0; fi
+  done < <(git log -g --format='%H %gd' --date=unix HEAD 2>/dev/null || true)
+  return 0
+}
+
+# The schema_version of the DB snapshot inside archive $1 (empty when unreadable).
+archive_db_schema() {
+  local archive="$1" tmp member v=""
+  member="./${DB_PATH#/}"
+  tmp="$(mktemp -d)" || return 0
+  if tar -xzf "$archive" -C "$tmp" "$member" >/dev/null 2>&1 && [[ -f "${tmp}/${DB_PATH#/}" ]]; then
+    v="$(sqlite3 -readonly "${tmp}/${DB_PATH#/}" "SELECT value FROM schema_meta WHERE key='schema_version';" 2>/dev/null || true)"
+  fi
+  rm -rf "$tmp"
+  [[ "$v" =~ ^[0-9]+$ ]] && printf '%s' "$v"
+  return 0
+}
+
+# The CURRENT_SCHEMA_VERSION of revision $1 (empty when it does not say exactly once).
+revision_schema() {
+  local text n
+  text="$(git show "${1}:db/database.py" 2>/dev/null || true)"
+  n="$(printf '%s\n' "$text" | grep -cE '^CURRENT_SCHEMA_VERSION[[:space:]]*=[[:space:]]*[0-9]+' || true)"
+  [[ "$n" == "1" ]] || return 0
+  printf '%s\n' "$text" | sed -nE 's/^CURRENT_SCHEMA_VERSION[[:space:]]*=[[:space:]]*([0-9]+).*$/\1/p'
+}
+
+# What deploy backup $1 holds: BK_SHA (40 hex or ""), BK_SCHEMA (its DB's), BK_CREATED
+# (UTC ISO-8601), BK_SOURCE (meta | reflog | none).
+backup_facts() {
+  local archive="$1" meta epoch
+  BK_SHA=""; BK_SCHEMA=""; BK_CREATED=""; BK_SOURCE="none"
+  meta="$(backup_meta_path "$archive")"
+  epoch="$(backup_name_epoch "$archive")"
+  [[ -z "$epoch" ]] || BK_CREATED="$(date -u -d "@${epoch}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+  if [[ -f "$meta" ]]; then
+    BK_SHA="$(backup_meta_val "$meta" prev_sha)"
+    BK_SCHEMA="$(backup_meta_val "$meta" schema)"
+    BK_CREATED="$(backup_meta_val "$meta" created)"
+    BK_SOURCE="meta"
+  elif [[ -n "$epoch" ]]; then
+    BK_SHA="$(reflog_head_before "$epoch")"
+    [[ -z "$BK_SHA" ]] || BK_SOURCE="reflog"
+  fi
+  [[ "$BK_SHA" =~ ^[0-9a-f]{40}$ ]] || { BK_SHA=""; BK_SOURCE="none"; }
+  [[ "$BK_SCHEMA" =~ ^[0-9]+$ ]] || BK_SCHEMA="$(archive_db_schema "$archive")"
+  return 0
+}
+
+# May the version rollback take a backup whose facts backup_facts set, with the live
+# schema $1? Sets RB_VERDICT (yes|no), RB_DB (keep|restore|-), RB_REASON (a code),
+# RB_CODE_SCHEMA. Read-only. The rules (docs/version-rollback.md):
+#   the revision must be known, a commit here, strictly BEHIND HEAD (a rollback goes
+#   back; forward is «Обновить бота»); its code schema equal to the live one keeps the
+#   live DB; a lower one restores the DB of the archive, which must be at exactly that
+#   schema; a higher one, or an unknown one, is refused.
+rollback_verdict() {
+  local live="$1" head
+  RB_VERDICT="no"; RB_DB="-"; RB_REASON=""; RB_CODE_SCHEMA=""
+  if [[ -z "$BK_SHA" ]]; then RB_REASON="unknown_version"; return 0; fi
+  if ! git cat-file -e "${BK_SHA}^{commit}" 2>/dev/null; then RB_REASON="missing_commit"; return 0; fi
+  head="$(git rev-parse HEAD 2>/dev/null || true)"
+  if [[ "$BK_SHA" == "$head" ]]; then RB_REASON="current"; return 0; fi
+  if ! git merge-base --is-ancestor "$BK_SHA" "$head" 2>/dev/null; then RB_REASON="not_older"; return 0; fi
+  RB_CODE_SCHEMA="$(revision_schema "$BK_SHA")"
+  if [[ -z "$RB_CODE_SCHEMA" || ! "$live" =~ ^[0-9]+$ ]]; then RB_REASON="schema_unknown"; return 0; fi
+  if (( RB_CODE_SCHEMA > live )); then RB_REASON="schema_newer"; return 0; fi
+  if (( RB_CODE_SCHEMA == live )); then RB_VERDICT="yes"; RB_DB="keep"; RB_REASON="ok"; return 0; fi
+  if [[ "$BK_SCHEMA" != "$RB_CODE_SCHEMA" ]]; then RB_REASON="schema_mismatch"; return 0; fi
+  RB_VERDICT="yes"; RB_DB="restore"; RB_REASON="ok"
+  return 0
+}
+
+# The main server's deploy backups, newest first (relay archives are not this role's).
+deploy_backups() {
+  # shellcheck disable=SC2012,SC2010  # our own backup-<tag>-<ts> names; ls -t is the sort
+  ls -1t "$BACKUP_DIR"/backup-*.tar.gz 2>/dev/null | grep -v '/backup-relay-' || true
+}
+
+# ROLLBACK_LIST=1: one machine line per deploy backup (read by the wizard's rollback
+# helper), every value one word:
+#   [rollback:backup name=<file> created=<iso> sha=<40 hex|-> source=meta|reflog|none
+#    db_schema=<n|-> code_schema=<n|-> live_schema=<n|-> eligible=yes|no db=keep|restore|-
+#    reason=<code> bytes=<n>]
+# then [rollback:head sha=<HEAD> live_schema=<n|->]. Read-only, no lock.
+rollback_list() {
+  local live head f
+  live="$(schema_version)"
+  head="$(git rev-parse HEAD 2>/dev/null || true)"
+  printf '[rollback:head sha=%s live_schema=%s]\n' "${head:--}" "${live:--}"
+  while IFS= read -r f; do
+    [[ -n "$f" && -f "$f" && ! -L "$f" ]] || continue
+    backup_facts "$f"
+    rollback_verdict "$live"
+    printf '[rollback:backup name=%s created=%s sha=%s source=%s db_schema=%s code_schema=%s live_schema=%s eligible=%s db=%s reason=%s bytes=%s]\n' \
+      "${f##*/}" "${BK_CREATED:--}" "${BK_SHA:--}" "$BK_SOURCE" "${BK_SCHEMA:--}" "${RB_CODE_SCHEMA:--}" \
+      "${live:--}" "$RB_VERDICT" "$RB_DB" "$RB_REASON" "$(file_size "$f")"
+  done < <(deploy_backups)
+  return 0
 }
 
 # --------------------------------------------------------------------------- #
@@ -4628,37 +4841,8 @@ rollback() {
   systemctl daemon-reload; report+=("daemon-reload: rc=$?")
 
   # Data-plane: restart a service only if its config actually changed (R1).
-  local xray_after awg_after dp_restarted="no" warp_reapplied="no" warp_check="n/a"
-  xray_after=$(sha256_of "$XRAY_CONF"); awg_after=$(sha256_of "$AWG_CONF")
-  if [[ "$xray_before" != "$xray_after" ]]; then
-    systemctl restart "$XRAY_UNIT"; report+=("restart ${XRAY_UNIT} (config changed): rc=$?"); dp_restarted="yes"
-  else
-    report+=("${XRAY_UNIT} not restarted (config unchanged)")
-  fi
-  if [[ "$awg_before" != "$awg_after" ]]; then
-    systemctl restart "$AWG_UNIT"; report+=("restart ${AWG_UNIT} (config changed): rc=$?"); dp_restarted="yes"
-    # awg-quick down/up recreates the iface; the RemainAfterExit WARP oneshots
-    # will NOT reapply on their own — reapply them in dependency order. But ONLY
-    # those that were ACTIVE in the Phase 1 pre-state snapshot: reapplying an
-    # oneshot that was deliberately stopped would (re)start what the operator had
-    # intentionally taken down. Inactive oneshots are listed, never restarted.
-    local w pre
-    for w in "${WARP_ONESHOTS[@]}"; do
-      pre="${U_PRE_ACTIVE[$w]:-<not snapshotted>}"
-      if [[ -n "$(unit_uninstalled_owner "$w")" ]]; then
-        report+=("skip reapply ${w} (its protocol was removed from this host)")
-      elif [[ "$pre" == "active" ]]; then
-        systemctl restart "$w"; report+=("reapply ${w} (was active pre-deploy): rc=$?"); warp_reapplied="yes"
-      else
-        report+=("skip reapply ${w} (pre-state=${pre}; not reactivating)")
-      fi
-    done
-    local msg; msg=$(warp_dataplane_ok); rc=$?
-    if (( rc == 0 )); then warp_check="pass ($msg)"
-    else warp_check="FAIL ($msg) — MANUAL ACTION REQUIRED"; fi
-  else
-    report+=("${AWG_UNIT} not restarted (config unchanged); WARP left untouched")
-  fi
+  dataplane_after_restore "$xray_before" "$awg_before"
+  report+=("${DP_REPORT[@]}")
 
   systemctl start "$BOT_UNIT"; report+=("start vpn-bot: rc=$?")
   if systemctl is-active --quiet "$BOT_UNIT"; then report+=("vpn-bot is-active: yes")
@@ -4671,10 +4855,356 @@ rollback() {
   printf '\n===== ROLLBACK REPORT =====\n' >&2
   printf '  - %s\n' "${report[@]}" >&2
   printf '  data-plane restarted: %s | WARP reapplied: %s | WARP check: %s\n' \
-    "$dp_restarted" "$warp_reapplied" "$warp_check" >&2
+    "$DP_RESTARTED" "$WARP_REAPPLIED" "$WARP_CHECK" >&2
   printf '===========================\n' >&2
   deploy_result_failed >&2
   exit 1
+}
+
+# The data plane after a restore of its configs — rollback() and the version rollback
+# (ROLLBACK_ARCHIVE) both. $1/$2: the sha256 of XRAY_CONF / AWG_CONF BEFORE the restore.
+# A service is restarted only when its config actually changed (R1). After an AWG
+# restart, awg-quick down/up recreates the iface and the RemainAfterExit WARP oneshots
+# will NOT reapply on their own — they are reapplied in dependency order, but ONLY those
+# that were ACTIVE in the Phase 1 pre-state snapshot (U_PRE_ACTIVE): reapplying an
+# oneshot that was deliberately stopped would (re)start what the operator had
+# intentionally taken down. Inactive oneshots are listed, never restarted.
+# Sets DP_REPORT (one line per action), DP_RESTARTED, WARP_REAPPLIED, WARP_CHECK; never
+# fails (fault-tolerant, like the rollback that calls it).
+DP_RESTARTED="no"; WARP_REAPPLIED="no"; WARP_CHECK="n/a"
+declare -a DP_REPORT=()
+dataplane_after_restore() {
+  local xray_before="$1" awg_before="$2" xray_after awg_after w pre msg rc
+  DP_REPORT=(); DP_RESTARTED="no"; WARP_REAPPLIED="no"; WARP_CHECK="n/a"
+  xray_after=$(sha256_of "$XRAY_CONF"); awg_after=$(sha256_of "$AWG_CONF")
+  if [[ "$xray_before" != "$xray_after" ]]; then
+    systemctl restart "$XRAY_UNIT"; DP_REPORT+=("restart ${XRAY_UNIT} (config changed): rc=$?"); DP_RESTARTED="yes"
+  else
+    DP_REPORT+=("${XRAY_UNIT} not restarted (config unchanged)")
+  fi
+  if [[ "$awg_before" != "$awg_after" ]]; then
+    systemctl restart "$AWG_UNIT"; DP_REPORT+=("restart ${AWG_UNIT} (config changed): rc=$?"); DP_RESTARTED="yes"
+    for w in "${WARP_ONESHOTS[@]}"; do
+      pre="${U_PRE_ACTIVE[$w]:-<not snapshotted>}"
+      if [[ -n "$(unit_uninstalled_owner "$w")" ]]; then
+        DP_REPORT+=("skip reapply ${w} (its protocol was removed from this host)")
+      elif [[ "$pre" == "active" ]]; then
+        systemctl restart "$w"; DP_REPORT+=("reapply ${w} (was active pre-deploy): rc=$?"); WARP_REAPPLIED="yes"
+      else
+        DP_REPORT+=("skip reapply ${w} (pre-state=${pre}; not reactivating)")
+      fi
+    done
+    msg=$(warp_dataplane_ok); rc=$?
+    if (( rc == 0 )); then WARP_CHECK="pass ($msg)"
+    else WARP_CHECK="FAIL ($msg) — MANUAL ACTION REQUIRED"; fi
+  else
+    DP_REPORT+=("${AWG_UNIT} not restarted (config unchanged); WARP left untouched")
+  fi
+  return 0
+}
+
+# --------------------------------------------------------------------------- #
+# Start + health poll, and the log scan of this run — the deploy's Phase 2 and the
+# version rollback (ROLLBACK_ARCHIVE) run the SAME code. Armed context: every failure
+# leaves through rollback_now (ERR is not inherited by functions — no errtrace).
+# --------------------------------------------------------------------------- #
+# Starts vpn-bot and waits for is-active (HEALTH_TIMEOUT, replaces a blind sleep).
+# Sets DEPLOY_START and LOG_OFFSET — the byte offset of bot.log BEFORE the start, so
+# the post-start scan reads only what the new process appends (collect_bot_log_tail).
+bot_start_health_poll() {
+  local deadline nrestarts
+  DEPLOY_START="$(date '+%Y-%m-%d %H:%M:%S')"
+  LOG_OFFSET="$(file_size "$BOT_LOG")"
+  step restart
+  log "starting vpn-bot (bot.log offset=${LOG_OFFSET})"
+  systemctl start "$BOT_UNIT" || { rollback_now "systemctl start ${BOT_UNIT} failed"; return 1; }
+  deadline=$(( SECONDS + HEALTH_TIMEOUT ))
+  until systemctl is-active --quiet "$BOT_UNIT"; do
+    (( SECONDS < deadline )) || { rollback_now "vpn-bot did not become active within ${HEALTH_TIMEOUT}s"; return 1; }
+    sleep 2
+  done
+  # One read, ~7s into the start: this only catches a unit that was ALREADY looping
+  # (e.g. left flapping by a previous deploy). It cannot see a bot that is about to
+  # die inside bootstrap(), because under Type=simple is-active goes true before
+  # bootstrap runs and the first crash has not happened yet — that is what
+  # verify_schema_migration's per-poll bot_crash_loop_reason check is for.
+  nrestarts="$(systemctl show -p NRestarts --value "$BOT_UNIT" 2>/dev/null || true)"
+  [[ "$nrestarts" == "0" ]] || { rollback_now "vpn-bot restart-loop detected (NRestarts=${nrestarts})"; return 1; }
+  log "vpn-bot active (NRestarts=0)"
+}
+
+# Log scan for this run only (content-based, allowlist-filtered). PRIMARY source:
+# bot.log tail (the bot logs to a file, not journald), read by byte offset with
+# rotation handling. SECONDARY source: the journal, which still catches interpreter
+# crashes / systemd messages that never reach bot.log.
+post_start_log_scan() {
+  local file_hits journal_scan journal_hits
+  file_hits="$(collect_bot_log_tail "$LOG_OFFSET" | scan_text_for_errors)"
+  journal_scan="$(journalctl -u "$BOT_UNIT" --since "$DEPLOY_START" --no-pager -o cat 2>/dev/null || true)"
+  journal_hits="$(printf '%s\n' "$journal_scan" | scan_text_for_errors)"
+  if [[ -n "$file_hits" ]]; then
+    warn "error signatures in ${BOT_LOG} since deploy (bytes > offset ${LOG_OFFSET}):"
+    printf '%s\n' "$file_hits" | sed 's/^/    /' >&2
+  fi
+  if [[ -n "$journal_hits" ]]; then
+    warn "error signatures in vpn-bot journal since deploy:"
+    printf '%s\n' "$journal_hits" | sed 's/^/    /' >&2
+  fi
+  if [[ -n "$file_hits" || -n "$journal_hits" ]]; then
+    rollback_now "vpn-bot logged errors after start (bot.log and/or journal)"
+    return 1
+  fi
+  log "log scan clean (bot.log tail + journal)"
+}
+
+# Post-state regression for the rest of UNIT_SET (assemble_unit_set's pre-state): a unit
+# that was active before and is not now rolls back.
+unit_set_regression_check() {
+  local u class t pre post
+  for u in "${UNIT_SET[@]}"; do
+    [[ "$u" == "$BOT_UNIT" ]] && continue
+    class="${U_CLASS[$u]:-}"; [[ -n "$class" ]] || continue   # skipped/not installed
+    t="${U_TARGET[$u]}"
+    pre="${U_PRE_ACTIVE[$u]}"
+    post="$(systemctl is-active "$t" 2>/dev/null || true)"
+    case "$class" in
+      state-only)
+        log "  ${u}: state-only check (is-active=${post}; data-plane not probed here)"
+        if [[ "$pre" == "active" && "$post" != "active" ]]; then
+          rollback_now "${u} regressed: active -> ${post}"; return 1
+        fi
+        ;;
+      oneshot-no-timer)
+        log "  ${u}: oneshot without a timer — not health-checked"
+        ;;
+      timer|regular)
+        if [[ "$pre" == "active" && "$post" != "active" ]]; then
+          rollback_now "${t} regressed: was active before deploy, now ${post}"; return 1
+        elif [[ "$pre" != "active" && "$post" != "active" ]]; then
+          warn "${t}: was ${pre} before and ${post} after — pre-existing, not caused by this deploy"
+        else
+          log "  ${t}: OK (${pre} -> ${post})"
+        fi
+        ;;
+    esac
+  done
+  return 0
+}
+
+# helper-nonroot: live post-start validation (run dir writable, sudo reachable).
+nonroot_post_start_check() {
+  [[ "$MODE" == "helper-nonroot" ]] || return 0
+  python3 "deploy/check-nonroot-helper-mode.py" --mode post-start --repo "$APP_DIR" \
+    --unit "$SYSTEM_UNIT" --sudoers "$SUDOERS_FILE" --db "$DB_PATH" \
+    || { rollback_now "helper-nonroot post-start validation failed"; return 1; }
+  return 0
+}
+
+# =========================================================================== #
+# VERSION ROLLBACK (ROLLBACK_ARCHIVE, main) — docs/version-rollback.md
+# =========================================================================== #
+# Back to the revision a deploy backup was taken from. Phase 1 below (read-only: the
+# archive, its facts, the verdict, the plan); Phase 2 is the inline block after the
+# DEPLOY_SELFTEST seam — the deploy's own Phase 2 shape (traps armed, a backup of the
+# CURRENT state first so a failure is plain rollback()), with these differences:
+#   tree     -> RB_SHA on local main (pin_tree_to_main), not origin/main
+#   venv     .venv.prev snapshot as in a deploy, then the TARGET's requirements
+#   restore  version_rollback_restore: the units from the chosen archive, and — RB_DB =
+#            restore only — the DB and the files that mirror it (VR_DATA_PATHS)
+#   no       fetch, test gate, helper/unit/host-file install: none of it is this
+#            revision's to undo (rollback() leaves helpers and host files alone too)
+# Everything after the restore is the deploy's: daemon-reload, the data plane when a
+# config changed (dataplane_after_restore), bot_start_health_poll, the unit regression,
+# the schema gate (the target's CURRENT_SCHEMA_VERSION), the DB ownership gate, the
+# sidecars, post_start_log_scan.
+RB_ARCHIVE=""; RB_SHA=""; RB_DB=""; RB_VERDICT=""; RB_REASON=""; RB_CODE_SCHEMA=""; RB_LIVE_SCHEMA=""
+BK_SHA=""; BK_SCHEMA=""; BK_CREATED=""; BK_SOURCE=""
+# The files that mirror the DB: restored WITH it, never without it (a DB of the backup's
+# time next to configs of today would be two different sets of keys). A protocol removed
+# from the host since (its uninstall marker) does not get its config back.
+version_rollback_data_paths() {
+  printf '%s\n' "$DB_PATH" "$ENV_FILE"
+  proto_uninstalled xray    || printf '%s\n' "$XRAY_CONF"
+  proto_uninstalled awg     || printf '%s\n' "$AWG_CONF"
+  proto_uninstalled mtproto || printf '%s\n' "$MTPROXY_DIR"
+  return 0
+}
+
+# Why the verdict is no, in words (one line, for die and the wizard's log).
+rollback_refusal_text() {
+  local short="${BK_SHA:0:12}"
+  case "$RB_REASON" in
+    unknown_version) printf 'the revision this backup holds is unknown: it has no .meta and the reflog does not reach back to its time' ;;
+    missing_commit)  printf 'the revision this backup holds (%s) is not a commit of this checkout' "$short" ;;
+    current)         printf 'the backup holds the revision that runs now (%s) — nothing to roll back' "$short" ;;
+    not_older)       printf '%s is not behind HEAD — a rollback only goes back (forward is a deploy: scripts/redeploy.sh, «Обновить бота»)' "$short" ;;
+    schema_unknown)  printf 'the schema of %s or of the live DB cannot be read — refusing to guess whether the DB must go back' "$short" ;;
+    schema_newer)    printf '%s targets schema %s, above the live %s — not a rollback' "$short" "$RB_CODE_SCHEMA" "$RB_LIVE_SCHEMA" ;;
+    schema_mismatch) printf '%s targets schema %s, but the DB in this backup is at %s — it cannot serve that code' "$short" "$RB_CODE_SCHEMA" "${BK_SCHEMA:-unknown}" ;;
+    *)               printf 'refused (%s)' "${RB_REASON:-unknown}" ;;
+  esac
+}
+
+# ROLLBACK_ARCHIVE -> RB_ARCHIVE, the facts and the verdict (die on a refusal). Read-only.
+version_rollback_resolve() {
+  local name="$ROLLBACK_ARCHIVE" listing member
+  [[ "$name" =~ ^backup-[0-9a-f]{7,40}-[0-9]{8}T[0-9]{6}\.tar\.gz$ ]] \
+    || die "ROLLBACK_ARCHIVE='${name}' is not the name of a deploy backup (backup-<tag>-<YYYYmmddTHHMMSS>.tar.gz in ${BACKUP_DIR}); nothing was changed"
+  RB_ARCHIVE="${BACKUP_DIR%/}/${name}"
+  [[ -f "$RB_ARCHIVE" && ! -L "$RB_ARCHIVE" ]] \
+    || die "no deploy backup ${RB_ARCHIVE} (rotated away?) — nothing was changed"
+  listing="$(tar -tzf "$RB_ARCHIVE" 2>/dev/null)" \
+    || die "${RB_ARCHIVE} is not a readable tar.gz — nothing was changed"
+  backup_facts "$RB_ARCHIVE"
+  RB_LIVE_SCHEMA="$(schema_version)"
+  rollback_verdict "$RB_LIVE_SCHEMA"
+  [[ "$RB_VERDICT" == "yes" ]] || die "version rollback refused: $(rollback_refusal_text); nothing was changed"
+  RB_SHA="$BK_SHA"
+  member="./${SYSTEM_UNIT#/}"
+  printf '%s\n' "$listing" | grep -Fx "$member" >/dev/null \
+    || die "${RB_ARCHIVE} holds no ${SYSTEM_UNIT} — not a deploy backup of this host; nothing was changed"
+  if [[ "$RB_DB" == "restore" ]]; then
+    member="./${DB_PATH#/}"
+    printf '%s\n' "$listing" | grep -Fx "$member" >/dev/null \
+      || die "${RB_ARCHIVE} holds no ${DB_PATH} although the DB must go back (schema ${RB_LIVE_SCHEMA} -> ${RB_CODE_SCHEMA}); nothing was changed"
+  fi
+  TAG="$(git rev-parse --short "$RB_SHA")"
+  return 0
+}
+
+# The members of the chosen archive the restore takes, one per line: every unit file it
+# holds of vpn-bot.service and the hy2-auth unit, plus the DB set when RB_DB = restore.
+version_rollback_members() {
+  local listing p want
+  listing="$(tar -tzf "$RB_ARCHIVE" 2>/dev/null || true)"
+  {
+    printf '%s\n' "$SYSTEM_UNIT"
+    # The hy2-auth unit only while Hysteria2 is on here (the deploy's own rule).
+    if [[ "${HYSTERIA2_ON:-no}" == "yes" && -n "${HY2_AUTH_UNIT_DST:-}" ]]; then printf '%s\n' "$HY2_AUTH_UNIT_DST"; fi
+    if [[ "$RB_DB" == "restore" ]]; then version_rollback_data_paths; fi
+  } | while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    want="./${p#/}"
+    if printf '%s\n' "$listing" | grep -Fx "$want" >/dev/null; then printf '%s\n' "$want"; fi
+  done || true
+  return 0
+}
+
+# The archive's vpn-bot.service, extracted to a temp file (for the model check and the
+# plan's diff); prints its path, empty when it cannot. The caller removes its directory.
+version_rollback_unit_copy() {
+  local tmp
+  tmp="$(mktemp -d)" || return 0
+  if tar -xzf "$RB_ARCHIVE" -C "$tmp" "./${SYSTEM_UNIT#/}" >/dev/null 2>&1; then
+    printf '%s' "${tmp}/${SYSTEM_UNIT#/}"
+  else
+    rm -rf "$tmp"
+  fi
+  return 0
+}
+
+# Phase 2's restore from the chosen archive (armed: every failure is rollback_now).
+# Through restore_archive_into_root — the ONE extraction into / (--no-overwrite-dir) —
+# with the member list, then the DB's ownership and the restore canary exactly as
+# rollback() checks them (here a failure rolls back instead of being reported).
+version_rollback_restore() {
+  local -a members=()
+  local msg rc
+  readarray -t members < <(version_rollback_members)
+  (( ${#members[@]} > 0 )) || { rollback_now "nothing to restore from ${RB_ARCHIVE}"; return 1; }
+  if [[ "$RB_DB" == "restore" ]]; then
+    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
+  fi
+  log "restoring from ${RB_ARCHIVE}: ${members[*]}"
+  restore_archive_into_root "$RB_ARCHIVE" "${members[@]}" \
+    || { rollback_now "extracting ${members[*]} from ${RB_ARCHIVE} failed"; return 1; }
+  if [[ "$RB_DB" == "restore" ]]; then
+    fix_db_perms || { rollback_now "fixing the restored DB's ownership failed"; return 1; }
+    msg="$(assert_db_ownership)" && rc=0 || rc=$?
+    if (( rc != 0 )); then
+      printf '%s\n' "$msg" | sed 's/^/    /' >&2
+      rollback_now "the restored DB's ownership is wrong (above)"; return 1
+    fi
+    log "  restored DB: ${msg}"
+  fi
+  msg="$(assert_restore_permissions)" && rc=0 || rc=$?
+  if (( rc != 0 )); then
+    printf '%s\n' "$msg" | sed 's/^/    /' >&2
+    rollback_now "the restore permission canary failed (above)"; return 1
+  fi
+  log "  restore permission canary: ${msg}"
+  return 0
+}
+
+# Phase 1 of the version rollback (after the lock): the facts, the gates, the plan.
+version_rollback_phase1() {
+  local unit_copy archive_user commits n avail_app need_app avail_bak
+  step fetch
+  log "version rollback: ${ROLLBACK_ARCHIVE} (no fetch — the revision is in the checkout)"
+  version_rollback_resolve
+  BRANCH_BEFORE="$(current_branch)"
+  BRANCH_BLOCKER="$(branch_blocker)"
+  [[ -z "$BRANCH_BLOCKER" ]] \
+    || die "local ${DEPLOY_BRANCH} is checked out in another worktree (${BRANCH_BLOCKER}) — the rollback cannot put the live tree on it; nothing was changed"
+  refuse_dirty_tree
+  [[ -x "${VENV}/bin/python" ]] || die "prod venv missing at ${VENV}"
+  need_app=$(( 1073741824 + $(du -sb "$VENV" | awk '{print $1}') ))
+  avail_app=$(fs_avail_bytes "$APP_DIR")
+  (( avail_app > need_app )) || die "insufficient space on ${APP_DIR} FS: need >$((need_app/1024/1024))MiB, have $((avail_app/1024/1024))MiB"
+  avail_bak=$(fs_avail_bytes "$BACKUP_DIR")
+  (( avail_bak > 1073741824 )) || die "insufficient space on ${BACKUP_DIR} FS: need >1GiB, have $((avail_bak/1024/1024))MiB"
+  LOG_DIR="$(env_val LOG_DIR)"; [[ -n "$LOG_DIR" ]] || LOG_DIR="/opt/vpn-service/logs"
+  [[ -d "$LOG_DIR" ]] || die "LOG_DIR ${LOG_DIR} does not exist — the post-start log scan would read nothing"
+  BOT_LOG="${LOG_DIR}/bot.log"
+
+  step tests
+  step_skip tests "a version rollback goes back to a revision this host ran — its tests are not run again"
+  step checks
+  # The privilege model: the archive's unit is the one the target ran with.
+  unit_copy="$(version_rollback_unit_copy)"
+  [[ -n "$unit_copy" ]] || die "cannot read ${SYSTEM_UNIT} from ${RB_ARCHIVE}; nothing was changed"
+  archive_user="$(unit_val "$unit_copy" User)"; [[ -n "$archive_user" ]] || archive_user="root"
+  INSTALLED_USER="$(unit_val "$SYSTEM_UNIT" User)"; [[ -n "$INSTALLED_USER" ]] || INSTALLED_USER="root"
+  INCOMING_USER="$archive_user"
+  if [[ "$INCOMING_USER" == "root" ]]; then MODE="api-root"; else MODE="helper-nonroot"; fi
+  if [[ "$INSTALLED_USER" != "$INCOMING_USER" && "$ALLOW_MODEL_SWITCH" != "1" ]]; then
+    rm -rf "${unit_copy%/"${SYSTEM_UNIT#/}"}"
+    die "the backup's ${SYSTEM_UNIT} runs as User=${INCOMING_USER}, the installed one as User=${INSTALLED_USER} — a model switch is not a rollback; nothing was changed"
+  fi
+  resolve_backend_units
+  HY2_AUTH_UNIT_DST="${SYSTEMD_UNIT_DIR}/${HY2_AUTH_SERVICE_NAME_V:-$HY2_AUTH_DEFAULT_NAME}.service"
+  # The pre-state the data plane's reapply and the regression check read — from the
+  # CURRENT checkout's unit lists (WT is only borrowed: cleanup never sees it set).
+  WT="$APP_DIR"; assemble_unit_set; WT=""
+  snapshot_sidecar_units
+
+  readarray -t commits < <(git log --oneline --no-decorate --max-count=20 "${RB_SHA}..HEAD" 2>/dev/null || true)
+  n="$(git rev-list --count "${RB_SHA}..HEAD" 2>/dev/null || echo '?')"
+  printf '\n===== ROLLBACK PLAN =====\n'
+  printf '  running          : %s (schema %s)\n' "$(git rev-parse --short HEAD)" "${RB_LIVE_SCHEMA:-?}"
+  printf '  back to          : %s %s (schema %s)\n' "$TAG" "$(git log -1 --format=%s "$RB_SHA" 2>/dev/null | cut -c1-80)" "$RB_CODE_SCHEMA"
+  printf '  backup           : %s (taken %s; version from %s)\n' "$RB_ARCHIVE" "${BK_CREATED:-?}" "$BK_SOURCE"
+  printf '  commits undone   : %s\n' "$n"
+  (( ${#commits[@]} == 0 )) || printf '    %s\n' "${commits[@]}"
+  if [[ "$RB_DB" == "restore" ]]; then
+    printf '  database         : RESTORED from the backup (schema %s -> %s), with .env, the Xray/AWG configs and the MTProxy dir\n' \
+      "$RB_LIVE_SCHEMA" "$RB_CODE_SCHEMA"
+    printf '  !! DATA LOSS     : every record written after %s (keys, users, payments, settings) is gone\n' "${BK_CREATED:-?}"
+  else
+    printf '  database         : KEPT — the target runs schema %s, as now; nothing is lost\n' "$RB_CODE_SCHEMA"
+  fi
+  printf '  model            : %s (User=%s)\n' "$MODE" "$INCOMING_USER"
+  if cmp -s "$unit_copy" "$SYSTEM_UNIT"; then
+    printf '  %s : the backup'"'"'s copy equals the installed one\n' "$SYSTEM_UNIT"
+  else
+    printf '  %s : the backup'"'"'s copy differs from the installed one — it goes back:\n' "$SYSTEM_UNIT"
+    diff -u "$SYSTEM_UNIT" "$unit_copy" 2>/dev/null | sed -n '3,40p' | sed 's/^/      /' || true
+  fi
+  rm -rf "${unit_copy%/"${SYSTEM_UNIT#/}"}"
+  printf '  venv             : the target'"'"'s requirements.txt + constraints.txt (pip); the live venv is kept in %s until the end\n' "$VENV_PREV"
+  printf '  left as they are : /usr/local/sbin helpers, host files, the other units (as after a deploy rollback)\n'
+  printf '=========================\n\n'
+  return 0
 }
 
 # --------------------------------------------------------------------------- #
@@ -4801,8 +5331,10 @@ assert_db_ownership() {
 # LOAD-BEARING, NOT COSMETIC: without it a single 0700 directory member in a
 # stale archive takes the whole host down. Do not remove it.
 restore_archive_into_root() {
+  # $2...: the members to extract (the version rollback's chosen ones); none = all.
   local archive="$1"
-  tar -p --no-overwrite-dir --xattrs --acls -xzf "$archive" -C /
+  shift
+  tar -p --no-overwrite-dir --xattrs --acls -xzf "$archive" -C / "$@"
 }
 
 # Directories a non-root unit must be able to TRAVERSE to reach the DB: "/" and
@@ -5863,6 +6395,11 @@ relay_fetch_target() {
   BRANCH_BEFORE="$(current_branch)"
   log "relay target: $(relay_target_text) (${TAG}); the checkout is at ${head:0:12} on $(branch_text "$BRANCH_BEFORE")"
 
+  if [[ "$DEPLOY_ROLLBACK" == "1" ]]; then
+    relay_rollback_target_gate "$head"
+    refuse_dirty_tree
+    return 0
+  fi
   if [[ "$head" == "$RELAY_TARGET_SHA" ]]; then
     if [[ "$PHASE1_ONLY" == "1" ]]; then
       log "HEAD already at $(relay_target_text) (${TAG}); PHASE1_ONLY=1: running Phase 1 checks anyway (no deploy)."
@@ -5890,6 +6427,27 @@ relay_fetch_target() {
   refuse_dirty_tree
 }
 
+# DEPLOY_ROLLBACK=1 (the agent's `rollback`, docs/relay.md «Откат релиза»): the target is
+# an OLDER release — a release tag (DEPLOY_REF), strictly BEHIND the checkout $1. The
+# forward-only rule inverted: at it is nothing to do, ahead of it or sideways is refused.
+relay_rollback_target_gate() {
+  local head="$1" rc
+  [[ "$RELAY_TARGET_KIND" == "tag" && "$RELAY_TARGET_NAME" =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]] \
+    || die "relay: DEPLOY_ROLLBACK=1 goes back to a RELEASE — DEPLOY_REF must be a release tag vX.Y[.Z[.W]], got '${DEPLOY_REF:-<unset>}'; nothing was changed"
+  if [[ "$head" == "$RELAY_TARGET_SHA" ]]; then
+    log "HEAD already at ${RELAY_TARGET_NAME} (${TAG}); nothing to roll back."
+    deploy_result_ok noop
+    exit 0
+  fi
+  git merge-base --is-ancestor "$RELAY_TARGET_SHA" "$head" && rc=0 || rc=$?
+  (( rc == 0 )) || {
+    (( rc == 1 )) || die "relay: git merge-base failed (exit ${rc}) comparing ${head:0:12} with ${TAG}; nothing was changed"
+    die "relay: ${RELAY_TARGET_NAME} (${TAG}) is not behind the checkout (${head:0:12}) — DEPLOY_ROLLBACK=1 only goes back; nothing was changed"
+  }
+  warn "DEPLOY_ROLLBACK=1: going BACK from ${head:0:12} to ${RELAY_TARGET_NAME} (${TAG}) — no hand-over (an older deploy.sh never goes backwards), the relay's host files stay as they are"
+  return 0
+}
+
 # The deploy.sh of the target runs the deploy (see the block comment). Called once the
 # target is known and before anything else happens: when THIS copy is not the
 # target's, its own copy is written to a new file under HANDOVER_DIR and exec'd with
@@ -5900,6 +6458,9 @@ relay_fetch_target() {
 relay_handover() {
   local self="${BASH_SOURCE[0]}" script
   [[ -z "$DEPLOY_HANDOVER_SHA" ]] || return 0
+  # Going back (DEPLOY_ROLLBACK=1): the target's own deploy.sh refuses a target behind
+  # the checkout, so THIS one deploys it — from the older tree's files.
+  [[ "$DEPLOY_ROLLBACK" != "1" ]] || return 0
   if [[ -f "$self" ]] && git show "${RELAY_TARGET_SHA}:scripts/deploy.sh" 2>/dev/null | cmp -s - "$self"; then
     return 0
   fi
@@ -6217,10 +6778,16 @@ relay_phase1() {
   fi
 
   # Host files of the relay role (MANAGED_HOST_FILES), the same gates as on main,
-  # then whether they would be in effect (host invariants).
-  ssh_port_phase1 "$WT"
-  host_state_phase1 "$WT"
-  host_invariants_phase1 "$WT"
+  # then whether they would be in effect (host invariants). Going back
+  # (DEPLOY_ROLLBACK=1) they stay as they are: an older release's ssh/sysctl files
+  # are not put back days later (the SSH port may have moved since).
+  if [[ "$DEPLOY_ROLLBACK" == "1" ]]; then
+    log "host files and host invariants: left as they are (DEPLOY_ROLLBACK=1 — a release rollback restores code, helpers and units)"
+  else
+    ssh_port_phase1 "$WT"
+    host_state_phase1 "$WT"
+    host_invariants_phase1 "$WT"
+  fi
 
   # The live relay through the checkout's own `check` — informational, never a
   # gate: absent/different/forwarding-off is exactly what Phase 2 fixes. It is the
@@ -6603,11 +7170,13 @@ relay_phase2() {
   # The registry mechanism, role-filtered: installs/refreshes vpn-relay-apply
   # (required on a relay) and nothing else; its failures reach relay_rollback.
   install_out_of_repo_helpers
-  ssh_port_phase2_pre
-  install_managed_host_files
-  # The migration state, before the restart below: vpn-relay-apply then takes the ssh
-  # ports from the listening sockets (a step changes them: the filter follows).
-  ssh_port_phase2_post
+  if [[ "$DEPLOY_ROLLBACK" != "1" ]]; then
+    ssh_port_phase2_pre
+    install_managed_host_files
+    # The migration state, before the restart below: vpn-relay-apply then takes the ssh
+    # ports from the listening sockets (a step changes them: the filter follows).
+    ssh_port_phase2_post
+  fi
 
   # The whole unit set, each verbatim (a copy that already matches is left as it is).
   for u in "${RELAY_UNITS[@]}"; do
@@ -6671,8 +7240,9 @@ relay_phase2() {
     || rollback_now "not exactly one DNAT per forwarded port in the whole ruleset — ${dnat//$'\n'/; } (a DNAT outside table ip ${RELAY_TABLE}, e.g. from /etc/nftables.conf, would race the relay's)"
   log "one DNAT per forwarded port in the whole ruleset: OK"
 
-  # Is the relay's host state in effect now? A BEATEN/MISMATCH rolls back.
-  host_invariants_phase2 "$APP_DIR"
+  # Is the relay's host state in effect now? A BEATEN/MISMATCH rolls back. Not going
+  # back: the older release's invariants would judge the current host files.
+  [[ "$DEPLOY_ROLLBACK" == "1" ]] || host_invariants_phase2 "$APP_DIR"
 
   disarm
   # disarm() is a function, and bash hands a function's caller back the ERR trap it
@@ -6792,9 +7362,13 @@ step preflight
 resolve_node_role
 role_guard
 if [[ "$NODE_ROLE" == "relay" ]]; then
+  [[ -z "$ROLLBACK_ARCHIVE" && "$ROLLBACK_LIST" != "1" ]] \
+    || die "ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only — a relay goes back to its previous release with DEPLOY_ROLLBACK=1 DEPLOY_REF=<tag> (the agent's rollback); nothing was changed"
   relay_deploy
   exit 0
 fi
+[[ "$DEPLOY_ROLLBACK" != "1" ]] \
+  || die "DEPLOY_ROLLBACK=1 applies to a relay only — the main server goes back with ROLLBACK_ARCHIVE=<backup> (docs/version-rollback.md); nothing was changed"
 # DEPLOY_REF picks a relay's release; the main server always deploys origin/main on
 # local main, so any other value is a mistake that must not pass silently.
 [[ -z "$DEPLOY_REF" || "$DEPLOY_REF" == "main" ]] \
@@ -6806,11 +7380,115 @@ require_tools git sqlite3 flock systemd-analyze systemctl tar visudo python3 sha
 cd "$APP_DIR" || die "APP_DIR ${APP_DIR} not found"
 git worktree prune >/dev/null 2>&1 || true
 install -d -m700 "$BACKUP_DIR"
+# The version rollback's list (read-only, no lock, before the rotation touches a file).
+if [[ "$ROLLBACK_LIST" == "1" ]]; then
+  rollback_list
+  exit 0
+fi
 rotate_backups   # also rotate at start so a series of failures does not pile up
 
 # Serialize against parallel deploys (lock lives outside the systemd RuntimeDirectory).
 exec {LOCK_FD}>"$LOCK" || die "cannot open lock ${LOCK}"
 flock -n "$LOCK_FD" || { DEPLOY_FAIL_REASON=busy; die "another deploy already holds ${LOCK}"; }
+
+# =========================================================================== #
+# VERSION ROLLBACK (ROLLBACK_ARCHIVE) — Phase 1 in version_rollback_phase1, Phase 2
+# here, inline like the deploy's own: the ERR trap only fires at this level.
+# =========================================================================== #
+if [[ -n "$ROLLBACK_ARCHIVE" ]]; then
+  version_rollback_phase1
+  if [[ "$PHASE1_ONLY" == "1" ]]; then
+    log "PHASE1_ONLY=1: the rollback plan above; NOT entering Phase 2 (no systemctl stop, no mutations)."
+    deploy_result_ok
+    exit 0
+  fi
+
+  step backup
+  PREV_SHA="$(git rev-parse HEAD)"
+  SCHEMA_BEFORE="$RB_LIVE_SCHEMA"
+  log "version rollback: ${PREV_SHA} -> ${RB_SHA} (${TAG}); schema ${SCHEMA_BEFORE} -> ${RB_CODE_SCHEMA}; database: ${RB_DB}"
+  arm_interim                 # a failure now (or SIGINT/TERM/HUP) just restarts the bot
+  log "stopping vpn-bot for a consistent backup of the CURRENT state"
+  systemctl stop "$BOT_UNIT"
+  # Everything this rollback may change, as it is now: a failure from here on is the
+  # deploy's rollback() back to PREV_SHA from THIS archive.
+  STAGE="$(make_stage_dir)"
+  manifest=()
+  stage_db_snapshot
+  stage_path "$SYSTEM_UNIT"
+  stage_host_paths "$HY2_AUTH_UNIT_DST"   # absent now = removed again by a rollback
+  stage_path "$ENV_FILE"
+  stage_path "$XRAY_CONF"
+  stage_path "$AWG_CONF"
+  stage_path "$MTPROXY_DIR"
+  ARCHIVE="${BACKUP_DIR}/backup-${TAG}-$(date +%Y%m%dT%H%M%S).tar.gz"
+  create_backup_archive "$ARCHIVE"
+  log "backup archive ${ARCHIVE}"
+  [[ -s "$ARCHIVE" ]] || { warn "backup archive is empty"; false; }
+  listing="$(tar -tzf "$ARCHIVE")"
+  for entry in "${manifest[@]}"; do
+    printf '%s\n' "$listing" | grep -F "$entry" >/dev/null || { warn "backup archive is missing ${entry}"; false; }
+  done
+  log "backup verified (${#manifest[@]} entries)"
+  backup_meta_write "$ARCHIVE" "$PREV_SHA" "${SCHEMA_BEFORE:-}" rollback "$TAG"
+
+  arm_rollback                # from here, any failure is rollback(): back to PREV_SHA
+  step install
+  log "moving the working tree back to ${RB_SHA} (${TAG}) on local branch ${DEPLOY_BRANCH}"
+  pin_tree_to_main "$RB_SHA"
+  log "snapshotting venv to ${VENV_PREV} (file-level, for a network-independent rollback)"
+  rm -rf "$VENV_PREV"
+  cp -a "$VENV" "$VENV_PREV"
+  VENV_SNAPSHOT_DONE=1
+  log "installing the target's prod dependencies"
+  "${VENV}/bin/pip" install -r requirements.txt -c constraints.txt
+  "${VENV}/bin/pip" check
+  assert_venv_ssl
+  rb_xray_before=$(sha256_of "$XRAY_CONF"); rb_awg_before=$(sha256_of "$AWG_CONF")
+  version_rollback_restore
+  systemctl daemon-reload
+  dataplane_after_restore "$rb_xray_before" "$rb_awg_before"
+  printf '[deploy]   %s\n' "${DP_REPORT[@]}"
+  [[ "$WARP_CHECK" != FAIL* ]] || rollback_now "WARP after the data plane's restart: ${WARP_CHECK}"
+  # The target's own log-scan allowlist (the checkout is the target now).
+  LOG_SCAN_ROOT="$APP_DIR"
+  bot_start_health_poll
+  step verify
+  unit_set_regression_check
+  nonroot_post_start_check
+  resolve_expected_schema
+  log "the target code is at schema_version=${SCHEMA_EXPECT}; verifying the live DB"
+  verify_schema_migration "$SCHEMA_EXPECT"
+  db_own_msg="$(assert_db_ownership)" && db_own_rc=0 || db_own_rc=$?
+  if (( db_own_rc != 0 )); then
+    printf '%s\n' "$db_own_msg" | sed 's/^/    /' >&2
+    rollback_now "shared-WAL DB ownership is wrong after the rollback (see the lines above)"
+  fi
+  log "restarting sidecar units that were active before the rollback"
+  restart_sidecar_units
+  post_start_log_scan
+
+  rm -rf "$VENV_PREV"
+  rotate_backups
+  disarm
+  trap - ERR INT TERM HUP     # see the deploy's success path: disarm cannot clear it here
+  cat <<EOF
+
+===== ROLLBACK OK =====
+  model            : ${MODE}
+  rolled back      : ${PREV_SHA} -> ${RB_SHA} (${TAG}, local branch ${DEPLOY_BRANCH})
+  schema_version   : ${SCHEMA_BEFORE} -> ${SCHEMA_AFTER} (target ${SCHEMA_EXPECT})
+  database         : $( [[ "$RB_DB" == "restore" ]] && printf 'restored from %s (records after %s are gone)' "${RB_ARCHIVE##*/}" "${BK_CREATED:-?}" || printf 'kept (no record lost)')
+  ssl/certifi      : ${SSL_PROBE_POST:-not probed}
+  data plane       : restarted ${DP_RESTARTED}, WARP reapplied ${WARP_REAPPLIED}, WARP check ${WARP_CHECK}
+  backup (before)  : ${ARCHIVE}
+  left as they are : /usr/local/sbin helpers, host files, other units — the next deploy re-syncs them
+EOF
+  sidecar_report_block
+  printf '=======================\n\n'
+  deploy_result_ok
+  exit 0
+fi
 
 step fetch
 fetch_origin_main
@@ -7497,6 +8175,8 @@ for entry in "${manifest[@]}"; do
   printf '%s\n' "$listing" | grep -F "$entry" >/dev/null || { warn "backup archive is missing ${entry}"; false; }
 done
 log "backup verified (${#manifest[@]} entries)"
+# What the archive holds (PREV_SHA, its schema) for the version rollback; best effort.
+backup_meta_write "$ARCHIVE" "$PREV_SHA" "${SCHEMA_BEFORE:-}" deploy "$TAG"
 
 arm_rollback                # from here, any failure triggers full rollback()
 step install
@@ -7556,62 +8236,15 @@ systemctl daemon-reload
 # bot alerts from.
 host_invariants_phase2 "$APP_DIR"
 
-# Start + health poll (replaces a blind sleep) ------------------------------
-DEPLOY_START="$(date '+%Y-%m-%d %H:%M:%S')"
-# Byte offset of bot.log BEFORE start, so the post-deploy scan reads only what
-# the new process appends (see collect_bot_log_tail).
-LOG_OFFSET="$(file_size "$BOT_LOG")"
-step restart
-log "starting vpn-bot (bot.log offset=${LOG_OFFSET})"
-systemctl start "$BOT_UNIT"
-deadline=$(( SECONDS + HEALTH_TIMEOUT ))
-until systemctl is-active --quiet "$BOT_UNIT"; do
-  (( SECONDS < deadline )) || rollback_now "vpn-bot did not become active within ${HEALTH_TIMEOUT}s"
-  sleep 2
-done
-# One read, ~7s into the start: this only catches a unit that was ALREADY looping
-# (e.g. left flapping by a previous deploy). It cannot see a bot that is about to
-# die inside bootstrap(), because under Type=simple is-active goes true before
-# bootstrap runs and the first crash has not happened yet — that is what
-# verify_schema_migration's per-poll bot_crash_loop_reason check is for.
-nrestarts="$(systemctl show -p NRestarts --value "$BOT_UNIT")"
-[[ "$nrestarts" == "0" ]] || rollback_now "vpn-bot restart-loop detected (NRestarts=${nrestarts})"
-log "vpn-bot active (NRestarts=0)"
+# Start + health poll (replaces a blind sleep) — bot_start_health_poll, shared
+# with the version rollback.
+bot_start_health_poll
 
-# Post-state regression for the rest of UNIT_SET ----------------------------
+# Post-state regression for the rest of UNIT_SET — unit_set_regression_check, and the
+# helper-nonroot live post-start validation; both shared with the version rollback.
 step verify
-for u in "${UNIT_SET[@]}"; do
-  [[ "$u" == "$BOT_UNIT" ]] && continue
-  class="${U_CLASS[$u]:-}"; [[ -n "$class" ]] || continue   # skipped/not installed
-  t="${U_TARGET[$u]}"
-  pre="${U_PRE_ACTIVE[$u]}"
-  post="$(systemctl is-active "$t" 2>/dev/null || true)"
-  case "$class" in
-    state-only)
-      log "  ${u}: state-only check (is-active=${post}; data-plane not probed here)"
-      [[ "$pre" == "active" && "$post" != "active" ]] && rollback_now "${u} regressed: active -> ${post}"
-      ;;
-    oneshot-no-timer)
-      log "  ${u}: oneshot without a timer — not health-checked"
-      ;;
-    timer|regular)
-      if [[ "$pre" == "active" && "$post" != "active" ]]; then
-        rollback_now "${t} regressed: was active before deploy, now ${post}"
-      elif [[ "$pre" != "active" && "$post" != "active" ]]; then
-        warn "${t}: was ${pre} before and ${post} after — pre-existing, not caused by this deploy"
-      else
-        log "  ${t}: OK (${pre} -> ${post})"
-      fi
-      ;;
-  esac
-done
-
-# helper-nonroot: live post-start validation (run dir writable, sudo reachable)
-if [[ "$MODE" == "helper-nonroot" ]]; then
-  python3 "deploy/check-nonroot-helper-mode.py" --mode post-start --repo "$APP_DIR" \
-    --unit "$SYSTEM_UNIT" --sudoers "$SUDOERS_FILE" --db "$DB_PATH" \
-    || rollback_now "helper-nonroot post-start validation failed"
-fi
+unit_set_regression_check
+nonroot_post_start_check
 
 # Schema migration gate -----------------------------------------------------
 # Read the target from the JUST-CHECKED-OUT code (post `git checkout -f -B main origin/main`), then WAIT for
@@ -7658,25 +8291,8 @@ fi
 log "restarting sidecar units that were active before the deploy"
 restart_sidecar_units
 
-# Log scan for this run only (content-based, allowlist-filtered) ------------
-# PRIMARY source: bot.log tail (the bot logs to a file, not journald), read by
-# byte offset with rotation handling. SECONDARY source: the journal, which still
-# catches interpreter crashes / systemd messages that never reach bot.log.
-file_hits="$(collect_bot_log_tail "$LOG_OFFSET" | scan_text_for_errors)"
-journal_scan="$(journalctl -u "$BOT_UNIT" --since "$DEPLOY_START" --no-pager -o cat 2>/dev/null || true)"
-journal_hits="$(printf '%s\n' "$journal_scan" | scan_text_for_errors)"
-if [[ -n "$file_hits" ]]; then
-  warn "error signatures in ${BOT_LOG} since deploy (bytes > offset ${LOG_OFFSET}):"
-  printf '%s\n' "$file_hits" | sed 's/^/    /' >&2
-fi
-if [[ -n "$journal_hits" ]]; then
-  warn "error signatures in vpn-bot journal since deploy:"
-  printf '%s\n' "$journal_hits" | sed 's/^/    /' >&2
-fi
-if [[ -n "$file_hits" || -n "$journal_hits" ]]; then
-  rollback_now "vpn-bot logged errors after start (bot.log and/or journal)"
-fi
-log "log scan clean (bot.log tail + journal)"
+# Log scan for this run only — post_start_log_scan, shared with the version rollback.
+post_start_log_scan
 
 # Optional PR-specific hook -------------------------------------------------
 HOOK="scripts/hooks/${TAG}.sh"

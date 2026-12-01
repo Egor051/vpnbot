@@ -37,6 +37,9 @@ _DIGEST_RE = re.compile(r"^[0-9a-f]{16}$")
 # "ipv4": a dotted-quad unicast IPv4 without leading zeros, or "" (not given) — the lib's
 # ipv4_ok exactly (tests/test_wizard_helpers.py runs both on the same values).
 _IPV4_RE = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$")
+# "backup": a deploy backup's name without ".tar.gz" (backup-<short sha>-<YYYYmmddTHHMMSS>) or
+# "" — «↩️ Откатить версию»; at most 16 hex (a longer run is a "secret" to utils/redact).
+_BACKUP_RE = re.compile(r"^backup-[0-9a-f]{7,16}-[0-9]{8}T[0-9]{6}$")
 
 
 def ipv4_ok(raw: str) -> bool:
@@ -50,7 +53,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -103,6 +106,10 @@ class ParamSpec:
             # ONE lowercase DNS name, no wildcard (the lib's "name": its zone regex) — or "".
             if not isinstance(value, str) or (value and not _ZONE_RE.match(value)):
                 raise WizardParamError(f"{name}: не DNS-имя", key="wizard_param_invalid", params={"name": name})
+            return value
+        if self.kind == "backup":
+            if not isinstance(value, str) or (value and not _BACKUP_RE.match(value)):
+                raise WizardParamError(f"{name}: не имя бэкапа", key="wizard_param_invalid", params={"name": name})
             return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
@@ -266,7 +273,44 @@ MODES: dict[str, WizardMode] = {
         params={"digest": ParamSpec("digest", "")},
         menu=False,
     ),
+    # «↩️ Откатить версию» (docs/version-rollback.md): back to the revision of a deploy backup,
+    # through deploy.sh's own rollback mechanism (ROLLBACK_ARCHIVE). The menu's button starts the
+    # run with no archive: its plan is the LIST (a no-op), the bot shows it and starts the run of
+    # the backup picked — whose plan says whether the DB goes back and from when records are lost.
+    "rollback": WizardMode(
+        key="rollback",
+        helper="vpn-bot-wizard-rollback",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"archive": ParamSpec("backup", "")},
+    ),
+    # «🔁 Безопасный ребут» (docs/reboot.md): the gate (the amneziawg module for the kernel GRUB
+    # boots, nothing running), then the reboot in `delay` s through a transient timer. The report
+    # after the boot is the `postboot` mode's.
+    "reboot": WizardMode(
+        key="reboot",
+        helper="vpn-bot-wizard-reboot",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"delay": ParamSpec("int", "60", minimum=30, maximum=600)},
+    ),
+    # The report after a boot (docs/reboot.md): READ-ONLY, started by the bot once per boot id
+    # (services/postboot.py) — after «🔁 Безопасный ребут» always, after any other boot (the
+    # scheduled even-day-reboot.timer) only on a deviation or always, as the setting says.
+    "postboot": WizardMode(
+        key="postboot",
+        helper="vpn-bot-wizard-postboot",
+        read_only=True,
+        dangerous=False,
+        needs_confirmation=False,
+        menu=False,
+    ),
 }
+
+# The modes whose apply IS a run of deploy.sh (its steps and its verdict in the status file).
+DEPLOY_MODES = frozenset({"update", "rollback"})
 
 
 def get_mode(key: str) -> WizardMode:

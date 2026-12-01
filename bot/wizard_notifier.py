@@ -17,7 +17,16 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
 from bot.messages import cap_telegram_html
-from bot.wizard_views import final_keyboard, final_text, plan_keyboard, plan_text, progress_keyboard, progress_text, scheduled_alert_text
+from bot.wizard_views import (
+    final_keyboard,
+    final_text,
+    listed_backups,
+    plan_keyboard,
+    plan_text,
+    progress_keyboard,
+    progress_text,
+    scheduled_alert_text,
+)
 from i18n import t
 from models.dto import WizardRun
 from services.wizard import StatusSnapshot, WizardService
@@ -70,7 +79,8 @@ class TelegramWizardNotifier:
         return await self._show(run, plan_text(run, snap), plan_keyboard(run))
 
     async def finished(self, run: WizardRun, snap: StatusSnapshot) -> bool:
-        ok = await self._show(run, final_text(run, snap), final_keyboard(run, artifact=snap.artifact is not None))
+        ok = await self._show(run, final_text(run, snap), final_keyboard(
+            run, artifact=snap.artifact is not None, backups=listed_backups(run, snap)))
         chat = self._chat(run)
         if ok and chat is not None and snap.artifact and run.state == "succeeded":
             await self.send_artifact(chat, run, snap.artifact)

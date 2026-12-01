@@ -104,6 +104,11 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     # (every secret of the host off the box), and a restore — the upload and «✅ Применить».
     "wizard_backup": "dangerous_wizard_backup",
     "wizard_restore": "dangerous_wizard_restore",
+    # «↩️ Откатить версию» (bot/handlers/admin_wizard.py): the list, the backup picked and
+    # «✅ Применить» (the bot is stopped; a lower schema takes the DB back to the backup).
+    "wizard_rollback": "dangerous_wizard_rollback",
+    # «🔁 Безопасный ребут»: the gate's plan and «✅ Применить» (the host reboots).
+    "wizard_reboot": "dangerous_wizard_reboot",
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).
     "first_setup": "dangerous_first_setup",
     "dns_token": "dangerous_dns_token",
