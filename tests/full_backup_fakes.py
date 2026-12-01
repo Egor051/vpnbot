@@ -126,6 +126,13 @@ class FbHost(Host):
         self.unit("vpn-bot.service", "active")
         (self.root / "run" / "vpn-bot").mkdir(parents=True, mode=0o700)
 
+    def env(self, **extra: str) -> dict[str, str]:
+        # coverage's subprocess patch ([tool.coverage.run] patch = ["subprocess"]) rides on its
+        # COVERAGE_* variables: the helpers run here are measured; the rest of the environment
+        # stays the Host's clean one.
+        passed = {k: v for k, v in os.environ.items() if k.startswith("COVERAGE_")}
+        return {**passed, **super().env(**extra)}
+
     # ------------------------------------------------------------------ state
     def write(self, rel: str, text: str | bytes, mode: int = 0o644) -> Path:
         path = self.file(rel)

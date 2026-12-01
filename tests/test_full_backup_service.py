@@ -250,8 +250,8 @@ class World:
         self.firewall = Firewall()
         self.staging = tmp / "run"
         self.state = tmp / "state"
-        self.staging.mkdir()
-        self.state.mkdir()
+        self.staging.mkdir(parents=True)
+        self.state.mkdir(parents=True)
         self.sent: list[tuple[int, bytes, str, str]] = []
         self.messages: list[tuple[int, str]] = []
         self.svc = fb.FullBackupService(
@@ -408,6 +408,17 @@ async def test_a_restore_on_the_same_address_queues_nothing(world: World) -> Non
 # --------------------------------------------------------------------------- #
 # The screen: the key typed into the chat
 # --------------------------------------------------------------------------- #
+@pytest.fixture(autouse=True)
+def _private_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fakes are not aiogram Messages; the private-chat guard is tested elsewhere."""
+
+    async def yes(*_: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(admin_backup, "ensure_private_callback", yes)
+    monkeypatch.setattr(admin_backup, "ensure_private_message", yes)
+
+
 def _fsm() -> FSMContext:
     return FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=ADMIN, user_id=ADMIN))
 
@@ -458,3 +469,124 @@ async def test_without_a_held_upload_the_key_prompt_asks_for_the_file_again(tmp_
     msg = FakeMessage(OTHER_KEY)
     await admin_backup.restore_key_input(msg, state, services)  # type: ignore[arg-type]
     assert msg.deleted and await state.get_state() == RestoreStates.file.state
+
+
+# --------------------------------------------------------------------------- #
+# The screen: the menu, the download, the upload
+# --------------------------------------------------------------------------- #
+class FakeBot:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+    async def download(self, _document: Any, destination: Any) -> None:
+        destination.write(self.data)
+
+
+def _services(world: World, wizard: HandlerWizard) -> Any:
+    world.svc.wizard = wizard  # type: ignore[assignment]
+    return SimpleNamespace(full_backup=world.svc, wizard=wizard, users=Users(), totp=None,
+                           settings=SimpleNamespace(offsite_backup_interval=604800))
+
+
+def _document_message(size: int) -> FakeMessage:
+    msg = FakeMessage("")
+    msg.document = SimpleNamespace(file_size=size, file_name="vpnbot_full_x.tar.gz.enc")  # type: ignore[attr-defined]
+    return msg
+
+
+async def test_the_menu_says_whether_a_backup_can_be_taken(tmp_path: Path) -> None:
+    from test_admin_fallback_ui import FakeCallback
+
+    for key, expect in ((KEY, "✅"), ("", "❌")):
+        world = World(tmp_path / (key[:4] or "nokey"), key=key)
+        cb = FakeCallback("bkp:menu")
+        await admin_backup.backup_menu(cb, _fsm(), _services(world, HandlerWizard()))  # type: ignore[arg-type]
+        text, markup = cb.message.edits[-1]
+        assert "OFFSITE_BACKUP_ENCRYPTION_KEY" in text and expect in text.split("OFFSITE_BACKUP_ENCRYPTION_KEY")[1][:6]
+        assert [b.callback_data for row in markup.inline_keyboard for b in row] == ["bkp:download", "bkp:restore", "wiz:menu"]
+
+
+async def test_download_without_a_key_starts_nothing(tmp_path: Path) -> None:
+    from test_admin_fallback_ui import FakeCallback
+
+    world = World(tmp_path, key="")
+    wizard = HandlerWizard()
+    cb = FakeCallback("bkp:download")
+    await admin_backup.backup_download(cb, _fsm(), _services(world, wizard))  # type: ignore[arg-type]
+    assert wizard.started == [] and cb.alerts[-1][1] is True
+
+
+async def test_download_starts_a_backup_run_on_this_message(world: World) -> None:
+    from test_admin_fallback_ui import FakeCallback
+
+    wizard = HandlerWizard()
+    cb = FakeCallback("bkp:download")
+    await admin_backup.backup_download(cb, _fsm(), _services(world, wizard))  # type: ignore[arg-type]
+    ((actor, mode, _params, kw),) = wizard.started
+    assert (actor, mode) == (ADMIN, "backup") and kw["message_id"] == cb.message.message_id
+    assert cb.message.edits  # the run's view
+
+
+async def test_a_run_already_active_refuses_the_download_and_the_upload(world: World) -> None:
+    from test_admin_fallback_ui import FakeCallback
+
+    wizard = HandlerWizard()
+    wizard.running = wizard_run(mode="update")
+    for handler, data in ((admin_backup.backup_download, "bkp:download"), (admin_backup.restore_upload, "bkp:restore")):
+        cb = FakeCallback(data)
+        state = _fsm()
+        await handler(cb, state, _services(world, wizard))  # type: ignore[operator]
+        assert cb.alerts[-1][1] is True and await state.get_state() is None
+    assert wizard.started == []
+
+
+async def test_the_upload_with_this_hosts_key_starts_the_restores_plan(world: World, plain: bytes) -> None:
+    from test_admin_fallback_ui import FakeCallback
+
+    wizard = HandlerWizard()
+    services = _services(world, wizard)
+    state = _fsm()
+    cb = FakeCallback("bkp:restore")
+    await admin_backup.restore_upload(cb, state, services)  # type: ignore[arg-type]
+    assert await state.get_state() == RestoreStates.file.state
+    assert "vpnbot_full_" in cb.message.edits[-1][0]
+    blob = fb.encrypt(plain, KEY)
+    msg = _document_message(len(blob))
+    await admin_backup.restore_file_input(msg, state, services, FakeBot(blob))  # type: ignore[arg-type]
+    ((_, mode, params, _kw),) = wizard.started
+    assert mode == "restore" and params == {"digest": fb.hashlib.sha256(plain).hexdigest()[:16]}
+    assert world.svc.upload_path.read_bytes() == plain
+    assert await state.get_state() is None
+    assert "111" in msg.everything()
+
+
+async def test_an_upload_this_hosts_key_does_not_open_asks_for_the_key(world: World, plain: bytes) -> None:
+    wizard = HandlerWizard()
+    services = _services(world, wizard)
+    state = _fsm()
+    await state.set_state(RestoreStates.file)
+    blob = fb.encrypt(plain, OTHER_KEY)
+    msg = _document_message(len(blob))
+    await admin_backup.restore_file_input(msg, state, services, FakeBot(blob))  # type: ignore[arg-type]
+    assert await state.get_state() == RestoreStates.key.state and world.svc.held(ADMIN) == blob
+    assert wizard.started == [] and "OFFSITE_BACKUP_ENCRYPTION_KEY" in msg.everything()
+
+
+@pytest.mark.parametrize("case", ["not_a_document", "too_big", "another_bot"])
+async def test_an_upload_that_cannot_be_restored_is_refused_before_a_run(world: World, plain: bytes, case: str) -> None:
+    wizard = HandlerWizard()
+    services = _services(world, wizard)
+    state = _fsm()
+    await state.set_state(RestoreStates.file)
+    blob = fb.encrypt(plain, KEY)
+    if case == "not_a_document":
+        msg = FakeMessage("some text")
+        msg.document = None  # type: ignore[attr-defined]
+    elif case == "too_big":
+        msg = _document_message(fb.MAX_DOCUMENT_BYTES + 1)
+    else:
+        world.svc.bot_id = 987654321
+        msg = _document_message(len(blob))
+    await admin_backup.restore_file_input(msg, state, services, FakeBot(blob))  # type: ignore[arg-type]
+    assert wizard.started == [] and not world.svc.upload_path.exists()
+    assert await state.get_state() == RestoreStates.file.state
