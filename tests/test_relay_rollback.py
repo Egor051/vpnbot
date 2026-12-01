@@ -20,12 +20,22 @@ from typing import Any
 
 import pytest
 from test_relay_release_tag import DEPLOY_SH, RESOLVE, Relay
-from test_vpn_relay_agent import DEPLOY_STUB, Host, _deploys, _git, _update_state, host, repo_host  # noqa: F401
+from test_vpn_relay_agent import DEPLOY_STUB, Host, _deploys, _git, _update_state, make_repo_host
 
 from bot.keyboards.admin_relays import relay_card_keyboard
 from services.relay_ssh import _REQUEST
 
 pytestmark = pytest.mark.timeout(120)
+
+
+@pytest.fixture
+def host(tmp_path: Path) -> Host:
+    return Host(tmp_path)
+
+
+@pytest.fixture
+def repo_host(host: Host) -> tuple[Host, Path]:
+    return make_repo_host(host)
 
 
 def _run_rollback(host: Host, mode: str = "ok") -> tuple[int, dict[str, Any]]:
@@ -88,7 +98,7 @@ def test_a_deploy_that_did_not_move_back_is_a_failure(repo_host: tuple[Host, Pat
     """An older wrapper drops DEPLOY_ROLLBACK: deploy.sh says «ahead of … nothing to deploy»."""
     host, _ = repo_host
     _git(host.root / "opt/vpn-service", "checkout", "-q", "--detach", "v1.1.0")
-    rc, payload = _run_rollback(host, "noop")
+    rc, _ = _run_rollback(host, "noop")
     assert rc == 4
     state = _update_state(host)
     assert state["state"] == "failed" and "did not move the checkout" in state["message"]

@@ -800,6 +800,12 @@ REDEPLOY_TEXT = "# scripts/redeploy.sh (stand-in): forwards DEPLOY_REF\n"
 
 @pytest.fixture
 def repo_host(host: Host) -> tuple[Host, Path]:
+    return make_repo_host(host)
+
+
+def make_repo_host(host: Host) -> tuple[Host, Path]:
+    """A relay checkout cloned from an origin with releases v1.0.0 and v1.1.0, at v1.0.0
+    (tests/test_relay_rollback.py builds its fixture with it too)."""
     origin = host.tmp / "origin"
     origin.mkdir()
     _git(origin, "init", "-q", "-b", "main")

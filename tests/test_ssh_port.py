@@ -1073,9 +1073,10 @@ def test_inspection_mode_reports_a_refusal(tmp_path: Path) -> None:
 def test_ssh_port_phase1_runs_before_the_host_file_scan_in_both_roles() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
     assert 'ssh_port_phase1 "$WT"\nhost_state_phase1 "$WT"' in text
-    assert '  ssh_port_phase1 "$WT"\n  host_state_phase1 "$WT"' in text
+    # The relay's: inside its DEPLOY_ROLLBACK guard (a release rollback leaves host files alone).
+    assert '    ssh_port_phase1 "$WT"\n    host_state_phase1 "$WT"' in text
     assert "ssh_port_phase2_pre\ninstall_managed_host_files\nssh_port_phase2_post" in text
-    assert "  ssh_port_phase2_pre\n  install_managed_host_files\n" in text
+    assert "    ssh_port_phase2_pre\n    install_managed_host_files\n" in text
 
 
 # --------------------------------------------------------------------------- #

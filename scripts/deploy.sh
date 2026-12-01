@@ -5085,7 +5085,8 @@ version_rollback_members() {
   } | while IFS= read -r p; do
     [[ -n "$p" ]] || continue
     want="./${p#/}"
-    if printf '%s\n' "$listing" | grep -Fx "$want" >/dev/null; then printf '%s\n' "$want"; fi
+    # GNU tar lists a directory member with a trailing slash (the MTProxy dir).
+    if printf '%s\n' "$listing" | grep -Fx -e "$want" -e "${want}/" >/dev/null; then printf '%s\n' "$want"; fi
   done || true
   return 0
 }

@@ -867,6 +867,7 @@ line, extra words, an argv, an interactive login — is refused with exit 2 befo
 | `status` | Facts: target, ports, the live DNAT target, what the name resolves to now, `ip_forward`, the units (`vpn-relay.service` and every timer of the set below), the ssh ports, the egress source address, the checkout, the last update, `vpn-relay-apply check`, `vpn-relay-apply input-status` (`input_status`), on a hub its jump line (`jump`: the relays it opens, the key's fingerprint), and from agent 5 `sshd_drift` (the login keys whose `sshd -T` value is not the repo's; cheap, every call) and `sshd_overrides` / `host_check_at` (what the host check's last run named — its `last.json`), [a foreign sshd override](#a-foreign-sshd-override). |
 | `apply target=<dns name> tcp=<ports> udp=<ports>` | Re-point / re-port: refused for a name that is not a name or does not resolve on the relay, a port outside 1..65535, more than 8, a TCP port sshd listens on. Rewrites only `RELAY_UPSTREAM_HOST` / `RELAY_FORWARD_*`, applies, checks; puts `.env` back and re-applies when the ruleset or the check (table, sysctls, the upstream not answering) fails. |
 | `update` | In a transient unit (`systemd-run --wait`): fetch the release tags, pick the newest release ([the same rule as the deploy](#which-revision-a-relay-deploys)) — only forward, never backwards or sideways — and run the relay's deploy for it: `scripts/redeploy.sh` with `DEPLOY_REF=<tag>` (that tag's `deploy.sh`, in its own transient unit, log `/root/deploy-<ts>.log`): the pytest gate, helpers, units and host files, the reload of vpn-relay, the checks; `deploy.sh` rolls back by itself. The agent never checks anything out. The result (`running` / `noop` / `failed` / `succeeded`, `from_commit`, `to_commit`, `release`, `log`; for a failure `reason`, `step`, `excerpt` — the cause deploy.sh reported in its [result line](deployment.md#step-and-result-markers), its step and the lines that tell it; for a success `warnings`) is in `/var/lib/vpn-relay/update.json` and in `status`; a failed `update` answers with the whole result, and the bot shows the cause, the step, those lines and the log path instead of «the relay refused». Minutes: the agent waits up to 45 minutes. |
+| `rollback` | Agent 7. «↩️ Откатить релиз»: [back to the previous release](#rolling-a-relay-back) — the newest release tag strictly behind the checkout — with `update`'s engine: `scripts/redeploy.sh` with `DEPLOY_REF=<tag> DEPLOY_ROLLBACK=1` in the same transient unit, its result and progress in `update.json` (`kind: rollback`, read by `update-status`). No release behind: `noop`. A deploy that did not move the checkout back (a wrapper without `DEPLOY_ROLLBACK`) is `failed`, never a silent no-op. |
 | `uninstall` | In a transient unit: the units of the set below stopped and removed (timers first, `vpn-relay.service` last), both tables deleted, the sysctl file removed and `ip_forward` back to what it was before the install, the helpers, `/etc/vpn-relay`, `/var/lib/vpn-relay`, the checkout (when the installer created it), the agent's key line and the jump line removed. The adoption backup stays. Refused on a host without the installer's `/etc/vpn-relay/install.json`. |
 | `input-confirm` | Runs `vpn-relay-apply input-confirm` as a direct child — the bot's ssh session (a new one) is among its ancestors, which is the proof that check wants ([dead-man](#keeping-access-the-dead-man-and-input-confirm)). Answers the helper's lines and the new `input-status`. Takes no agent lock: the filter waits for its confirmation exactly while `update` holds it. |
 | `jump key=<ed25519 blob> open=<host>:<port>[,…]` | A hub: write the bot's ONE jump line in root's authorized_keys (`restrict,port-forwarding,permitopen="<host>:<port>"[,…],command="/bin/false" ssh-ed25519 <blob> vpn-bot-relay-jump`) — [below](#managing-the-ru-relays-through-the-hub). A DNS name or IPv4 (not loopback, link-local, multicast), port 1..65535, unique, at most 32; a key that already has another line in the file (the agent's own) is refused; refused while `sshd -T` allows remote forwarding (not `allowtcpforwarding local`). Every other line stays byte-identical. Its own lock, so a hub's `update` does not hold it up. |
@@ -894,6 +895,26 @@ it changed was put back) · `5` busy (another mutating call holds the lock). One
 stdout. Every call is logged with `logger -t vpn-relay-agent` — the request name, the caller's
 address, the verdict; never the token. The key line carries `restrict`: no pty, no port, agent or
 X11 forwarding.
+
+### Rolling a relay back
+
+«↩️ Откатить релиз» on the relay's card (agent 7; TOTP `relay_rollback`) — the plan, then the update's
+own progress and result. The agent picks the PREVIOUS release: the newest release tag whose commit is
+strictly behind the relay's checkout (on an unreleased commit after v3.2.0 that is v3.2.0 itself), and runs
+the one relay update engine with `DEPLOY_REF=<tag> DEPLOY_ROLLBACK=1`. deploy.sh (origin/main's, which
+redeploy.sh always runs) then:
+
+- inverts the forward-only rule: the target must be a release tag BEHIND the checkout; at it is nothing
+  to do, ahead of it or sideways is refused before any change;
+- does not hand over to the target's deploy.sh (an older deploy.sh never goes backwards) — this one
+  deploys the older tree from its files: its tests, the backup, its helpers and units, the reload of
+  vpn-relay, `vpn-relay-apply check`, one DNAT per port; a helper the older tree does not have stays as
+  installed (`nosource`); any failure is `relay_rollback()` back to the version that ran;
+- leaves the relay's host files (sshd drop-ins, the SSH port, sysctl) and the host invariants alone: an
+  older release's ssh files put back later could cut the bot's access.
+
+By hand on the relay: `sudo DEPLOY_REF=<tag> DEPLOY_ROLLBACK=1 bash /opt/vpn-service/scripts/redeploy.sh`.
+The main server's own way back is [version-rollback.md](version-rollback.md).
 
 ### A DNS name as the upstream
 

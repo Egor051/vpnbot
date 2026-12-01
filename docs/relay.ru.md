@@ -857,6 +857,7 @@ SSH, как выше, но:
 | `status` | Факты: цель, порты, текущая цель DNAT, во что имя резолвится сейчас, `ip_forward`, юниты (`vpn-relay.service` и каждый таймер набора ниже), ssh-порты, source-адрес исходящего трафика, checkout, последнее обновление, `vpn-relay-apply check`, `vpn-relay-apply input-status` (`input_status`), на hub — его строка jump (`jump`: какие relay она открывает, отпечаток ключа), и с агента 5 — `sshd_drift` (ключи входа, у которых `sshd -T` не равен значению репо; дёшево, на каждый вызов) и `sshd_overrides` / `host_check_at` (что назвал последний прогон проверки хоста — её `last.json`), [чужой sshd-override](#чужой-sshd-override). |
 | `apply target=<dns-имя> tcp=<порты> udp=<порты>` | Сменить цель/порты: отказ для имени, которое не имя или не резолвится на relay, порта вне 1..65535, больше 8 портов, TCP-порта, на котором слушает sshd. Переписывает только `RELAY_UPSTREAM_HOST` / `RELAY_FORWARD_*`, применяет, проверяет; возвращает `.env` и применяет заново, если ruleset или проверка (таблица, sysctl, upstream не отвечает) не прошли. |
 | `update` | В transient-юните (`systemd-run --wait`): забирает теги релизов, выбирает самый новый релиз ([то же правило, что у деплоя](#какую-ревизию-деплоит-relay)) — только вперёд, никогда назад или вбок — и запускает для него деплой relay: `scripts/redeploy.sh` с `DEPLOY_REF=<тег>` (`deploy.sh` этого тега в своём transient-юните, лог `/root/deploy-<ts>.log`): гейт pytest, helper'ы, юниты и файлы хоста, reload vpn-relay, проверки; откатывается `deploy.sh` сам. Сам агент ничего не checkout'ит. Итог (`running` / `noop` / `failed` / `succeeded`, `from_commit`, `to_commit`, `release`, `log`; для провала `reason`, `step`, `excerpt` — причина из [строки результата](deployment.ru.md#маркеры-шагов-и-результата) deploy.sh, её шаг и строки, которые её объясняют; для успеха `warnings`) — в `/var/lib/vpn-relay/update.json` и в `status`; проваленный `update` отвечает всем итогом, и бот показывает причину, шаг, эти строки и путь к логу вместо «relay отказал». Это минуты: агент ждёт до 45 минут. |
+| `rollback` | Агент 7. «↩️ Откатить релиз»: [назад к предыдущему релизу](#откат-релиза) — новейшему тегу релиза строго позади checkout — движком `update`: `scripts/redeploy.sh` с `DEPLOY_REF=<тег> DEPLOY_ROLLBACK=1` в том же transient-юните, итог и прогресс в `update.json` (`kind: rollback`, читается `update-status`). Релиза позади нет — `noop`. Деплой, который не сдвинул checkout назад (обёртка без `DEPLOY_ROLLBACK`), — `failed`, а не тихий no-op. |
 | `uninstall` | В transient-юните: юниты набора ниже остановлены и удалены (сначала таймеры, `vpn-relay.service` последним), обе таблицы удалены, sysctl-файл удалён и `ip_forward` возвращён к значению до установки, удалены helper'ы, `/etc/vpn-relay`, `/var/lib/vpn-relay`, checkout (если его создал установщик), строка ключа агента и строка jump. Бэкап adoption остаётся. Отказ на хосте без `/etc/vpn-relay/install.json` установщика. |
 | `input-confirm` | Запускает `vpn-relay-apply input-confirm` прямым дочерним процессом — ssh-сессия бота (новая) среди его предков, а это и есть доказательство для той проверки ([dead-man](#как-не-потерять-доступ-dead-man-и-input-confirm)). Отвечает строками helper'а и новым `input-status`. Lock агента не берёт: фильтр ждёт подтверждения как раз пока `update` его держит. |
 | `jump key=<blob ed25519> open=<host>:<port>[,…]` | Hub: записать ОДНУ строку jump-ключа бота в authorized_keys root (`restrict,port-forwarding,permitopen="<host>:<port>"[,…],command="/bin/false" ssh-ed25519 <blob> vpn-bot-relay-jump`) — [ниже](#управление-ru-relay-через-hub). DNS-имя или IPv4 (не loopback, link-local, multicast), порт 1..65535, без повторов, не больше 32; ключ, у которого в файле уже есть другая строка (сам ключ агента), — отказ; отказ и пока `sshd -T` разрешает удалённый проброс (не `allowtcpforwarding local`). Все остальные строки — байт-в-байт. Свой lock, поэтому `update` hub'а его не задерживает. |
@@ -885,6 +886,26 @@ checkout есть, затрагивается только его набор. Е
 JSON-объект в stdout. Каждый вызов пишется через `logger -t vpn-relay-agent` — имя запроса, адрес
 вызывающего, вердикт; токен — никогда. В строке ключа стоит `restrict`: ни pty, ни проброса портов,
 агента или X11.
+
+### Откат релиза
+
+«↩️ Откатить релиз» на карточке relay (агент 7; TOTP `relay_rollback`) — план, затем прогресс и итог
+самого обновления. Агент выбирает ПРЕДЫДУЩИЙ релиз: новейший тег релиза, коммит которого строго позади
+checkout relay (на невыпущенном коммите после v3.2.0 это сам v3.2.0), и запускает единственный движок
+обновления relay с `DEPLOY_REF=<тег> DEPLOY_ROLLBACK=1`. deploy.sh (из origin/main — его всегда запускает
+redeploy.sh) тогда:
+
+- переворачивает правило «только вперёд»: цель должна быть тегом релиза ПОЗАДИ checkout; на нём — делать
+  нечего, впереди или вбок — отказ до любых изменений;
+- не передаёт управление deploy.sh цели (старый deploy.sh никогда не идёт назад) — этот сам деплоит
+  старое дерево из его файлов: тесты, бэкап, его helper'ы и юниты, reload vpn-relay,
+  `vpn-relay-apply check`, один DNAT на порт; helper, которого нет в старом дереве, остаётся как
+  установлен (`nosource`); любой сбой — `relay_rollback()` назад к работавшей версии;
+- не трогает host-файлы relay (drop-in'ы sshd, SSH-порт, sysctl) и инварианты хоста: ssh-файлы старого
+  релиза, возвращённые позже, могли бы отрезать боту доступ.
+
+Вручную на relay: `sudo DEPLOY_REF=<тег> DEPLOY_ROLLBACK=1 bash /opt/vpn-service/scripts/redeploy.sh`.
+Откат самого главного сервера — [version-rollback.ru.md](version-rollback.ru.md).
 
 ### DNS-имя как upstream
 

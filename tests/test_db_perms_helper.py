@@ -161,8 +161,12 @@ def test_deploy_sh_installs_helpers_before_the_unit_install_and_start() -> None:
     text = _read(DEPLOY_SH)
     helper_call = text.index("\ninstall_out_of_repo_helpers\n")
     unit_install = text.index('install -m0644 "deploy/vpn-bot.service"')
-    bot_start = text.index('systemctl start "$BOT_UNIT"\ndeadline=')
+    # The start + health poll is one function, shared with the version rollback; Phase 2
+    # calls it after the unit install, and the function itself starts the bot.
+    bot_start = text.index("\nbot_start_health_poll\n", unit_install)
     assert helper_call < unit_install < bot_start
+    poll = text[text.index("bot_start_health_poll() {"):]
+    assert 'systemctl start "$BOT_UNIT"' in poll[:poll.index("\n}\n")]
     # And the ordering constraint is written down where it can be seen.
     assert "203/EXEC" in text
 

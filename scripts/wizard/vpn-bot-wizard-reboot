@@ -303,7 +303,7 @@ def gate(ctx: Any, own: tuple[str, ...]) -> list[Gate]:
             out.append(Gate("red", "dkms", f"amneziawg is NOT installed for {target} (dkms: {known}) — awg0 and WARP would not "
                                            f"come back; run `dkms autoinstall -k {target}` first"))
     busy = [u for u in (lib.active_wizard_units() or []) if u not in own]
-    rc_units, units = ctx.run(["systemctl", "is-active", *BUSY_UNITS])
+    _, units = ctx.run(["systemctl", "is-active", *BUSY_UNITS])
     for unit, state in zip(BUSY_UNITS, units.split(), strict=False):
         if state in ("active", "activating", "deactivating", "reloading"):
             busy.append(unit)
@@ -390,7 +390,7 @@ def step_apply(ctx: Any) -> int:
 
 
 def step_verify(ctx: Any) -> int:
-    rc, out = ctx.run(["systemctl", "is-active", f"{timer_unit(ctx.run_id)}.timer"])
+    _, out = ctx.run(["systemctl", "is-active", f"{timer_unit(ctx.run_id)}.timer"])
     if out.strip() != "active":
         print(f"{timer_unit(ctx.run_id)}.timer is {out.strip() or 'unknown'}", file=sys.stderr)
         return 1

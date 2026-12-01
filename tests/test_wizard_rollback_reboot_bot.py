@@ -13,14 +13,16 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from test_admin_wizard_handlers import Callback, FakeWizard, fsm, services, wizard_run
-from test_wizard_service import ADMIN, World, world  # noqa: F401 — the fixture
+from test_wizard_service import ADMIN, World
 
 from bot.handlers import admin_wizard
+from db.database import Database
 from bot.wizard_views import final_keyboard, final_text, listed_backups, menu_keyboard, plan_text, postboot_alert_text
 from i18n import t
 from services.postboot import META_BOOT, META_MANUAL, META_PENDING, PostbootService
@@ -39,6 +41,22 @@ BACKUPS = [
     {"name": LEGACY, "created": "2026-10-01T09:00:00Z", "version": "", "subject": "",
      "db_schema": 46, "code_schema": None, "live_schema": 48, "eligible": False, "db": "", "reason": "unknown_version"},
 ]
+
+
+@pytest.fixture
+async def world(tmp_path: Path) -> AsyncIterator[World]:
+    """test_wizard_service's world: a bootstrapped database with one superadmin."""
+    db = Database(tmp_path / "vpn.db")
+    await db.connect()
+    await db.bootstrap()
+    await db.conn.execute(
+        "INSERT INTO users (telegram_user_id, role, created_at, updated_at) VALUES (?, 'SUPERADMIN', 'x', 'x')", (ADMIN,)
+    )
+    await db.commit()
+    try:
+        yield World(db, tmp_path)
+    finally:
+        await db.close()
 
 
 @pytest.fixture(autouse=True)

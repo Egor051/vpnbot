@@ -68,15 +68,16 @@ async def menu_view(services: Services) -> tuple[str, InlineKeyboardMarkup]:
     wizard = _wizard(services)
     active = await wizard.active()
     daily = await wizard.daily_selfcheck_enabled()
-    postboot = await services.postboot.policy() if services.postboot is not None else "deviations"
+    post = getattr(services, "postboot", None)
+    postboot = await post.policy() if post is not None else "deviations"
     lines = [t("wizard_title")]
     if not wizard.installed():
         lines += ["", t("wizard_not_installed")]
     if active is not None:
         lines += ["", t("wizard_active_line", id=active.id, mode=h(mode_title(active.mode)))]
     lines += ["", t("wizard_daily_line_on") if daily else t("wizard_daily_line_off")]
-    if services.postboot is not None:
-        pending = await services.postboot.pending_reboot()
+    if post is not None:
+        pending = await post.pending_reboot()
         lines.append(t("wizard_postboot_line_always") if postboot == "always" else t("wizard_postboot_line_deviations"))
         if pending is not None:
             lines.append(t("wizard_reboot_pending_line", id=pending))
@@ -373,10 +374,11 @@ async def wizard_toggle_postboot(callback: CallbackQuery, services: Services) ->
         if not await _guard(callback, services):
             return
         assert callback.from_user is not None
-        if services.postboot is None:
+        post = getattr(services, "postboot", None)
+        if post is None:
             raise ServiceError("нет сервиса", key="wizard_unavailable")
-        policy = "deviations" if await services.postboot.policy() == "always" else "always"
-        await services.postboot.set_policy(callback.from_user.id, policy)
+        policy = "deviations" if await post.policy() == "always" else "always"
+        await post.set_policy(callback.from_user.id, policy)
         await safe_callback_answer(callback, t(f"wizard_postboot_set_{policy}"))
         text, markup = await menu_view(services)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
