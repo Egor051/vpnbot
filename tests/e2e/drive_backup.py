@@ -90,7 +90,12 @@ def wait_for(what: str, check: Any, timeout: float = TIMEOUT) -> Any:
         if got:
             return got
         time.sleep(2)
-    raise SystemExit(f"E2E FAILURE: timed out waiting for {what}")
+    try:
+        said = "\n".join(f"  #{mid}: {str(m.get('text', ''))[:400]!r} {[b['data'] for b in m.get('buttons', [])]}"
+                         for mid, m in sorted((int(k), m) for k, m in call("messages").items() if k.isdigit())[-6:])
+    except (OSError, ValueError) as exc:
+        said = f"  ({type(exc).__name__}: {exc})"
+    raise SystemExit(f"E2E FAILURE: timed out waiting for {what}\nthe bot's last messages:\n{said}")
 
 
 def rows(sql: str, args: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
@@ -128,6 +133,7 @@ def _issue_one(user: int, kind: str, link_prefix: str) -> tuple[int, str]:
     if kind == "xray":
         press(user, *wait_for("the fingerprint step", lambda: find_button(user, "fp:chrome", mark), 60))
     press(user, *wait_for("the expiry step", lambda: find_button(user, "expiry:permanent", mark), 60))
+    press(user, *wait_for("the confirmation", lambda: find_button(user, "create:confirm", mark), 60))
 
     def issued() -> Any:
         new = [r["id"] for r in rows("SELECT id FROM vpn_keys") if r["id"] not in ids_before]
