@@ -263,11 +263,17 @@ _EXPECTED_BY_FUNCTION: dict[str | None, tuple[str, str]] = {
     "hy2_auth_unit_phase1": ("checks", "checks"),
     "relay_phase1": ("checks", "checks"),
     "relay_phase2": ("failed", "backup"),
+    "relay_deploy": ("preflight", "preflight"),
+    "relay_rollback_target_gate": ("preflight", "fetch"),
+    "version_rollback_resolve": ("preflight", "fetch"),
+    "version_rollback_phase1": ("preflight", "fetch"),
 }
 _EXPECTED_BY_TEXT: tuple[tuple[str, str, tuple[str, str]], ...] = (
     ("relay_fetch_target", "git fetch failed", ("fetch", "fetch")),
     ("run_checkout_tests", "Phase 1 gate:", ("tests", "tests")),
     ("relay_phase2", "the unit set is not known", ("checks", "checks")),  # before `step backup`
+    ("version_rollback_phase1", "cannot read the unit from the backup", ("checks", "checks")),
+    ("version_rollback_phase1", "a model switch is not a rollback", ("checks", "checks")),
 )
 _FUNC_START = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{")
 

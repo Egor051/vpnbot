@@ -61,6 +61,8 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "relay_pair": "dangerous_relay_pair",
     "relay_connect": "dangerous_relay_connect",
     "relay_update": "dangerous_relay_update",
+    # «↩️ Откатить релиз»: the relay back to its previous release (the agent's `rollback`).
+    "relay_rollback": "dangerous_relay_rollback",
     "relay_apply": "dangerous_relay_apply",
     "relay_detach": "dangerous_relay_detach",
     "relay_uninstall": "dangerous_relay_uninstall",

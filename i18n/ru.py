@@ -2939,4 +2939,12 @@ STRINGS: dict[str, str] = {
     "wizard_postboot_set_always": "Отчёт после загрузки приходит всегда",
     "wizard_postboot_set_deviations": "Отчёт после загрузки приходит только при отклонениях",
     "wizard_postboot_policy_invalid": "Неизвестная настройка отчёта после загрузки.",
+    # ── «↩️ Откатить релиз» relay (docs/relay.ru.md) ───────────────────────────
+    "btn_relay_agent_rollback": "↩️ Откатить релиз",
+    "relay_rollback_title": "<b>↩️ Откат relay {name}</b>",
+    "relay_rollback_plan_note": "Назад к ПРЕДЫДУЩЕМУ релизу (новейшему релизу позади версии relay — его выбирает агент): тот же деплой, что при обновлении, тесты на самом relay, собственный откат при сбое. Host-файлы relay остаются как есть.",
+    "relay_agent_rolling_back": "Откатываю relay…",
+    "relay_agent_rolled_back": "↩️ Откат: {state} — {message}",
+    "relay_rollback_agent_old": "Агент relay ({version}) не умеет откат — сначала обновите агент.",
+    "dangerous_relay_rollback": "откат relay к предыдущему релизу",
 }

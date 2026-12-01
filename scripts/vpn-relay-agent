@@ -19,6 +19,10 @@ everything else is refused with exit 2 before anything is read or changed:
     update                                deploy the newest release tag (never backwards
                                           or sideways) with scripts/deploy.sh — the
                                           relay's one update engine
+    rollback                              back to the PREVIOUS release: the newest release
+                                          tag strictly behind the checkout, with the same
+                                          engine (deploy.sh DEPLOY_ROLLBACK=1); its result
+                                          and progress in update.json like `update`'s
     update-status                         update.json as it is now (the progress of a
                                           running update: its steps and tests), read-only
     uninstall                             remove everything scripts/install.sh installed
@@ -194,7 +198,8 @@ from typing import Any
 # the deploy log's path in update.json's progress. The protocol (what `hello` answers)
 # is unchanged.
 # 6: check-sni; check_sni in the facts.
-AGENT_VERSION = "6"
+# 7: rollback — back to the previous release (deploy.sh DEPLOY_ROLLBACK=1).
+AGENT_VERSION = "7"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -297,6 +302,7 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "apply": re.compile(rf"apply target=(?P<target>{_HOST}) tcp=(?P<tcp>{_PORTS}) udp=(?P<udp>{_PORTS})"),
     "update": re.compile(r"update"),
     "update-status": re.compile(r"update-status"),
+    "rollback": re.compile(r"rollback"),
     "uninstall": re.compile(r"uninstall"),
     "input-confirm": re.compile(r"input-confirm"),
     "input-filter": re.compile(r"input-filter (?P<state>on|off)"),
@@ -1020,6 +1026,21 @@ def cmd_update(_: dict[str, str]) -> dict[str, Any]:
     return {"update": result}
 
 
+def cmd_rollback(_: dict[str, str]) -> dict[str, Any]:
+    """`rollback`: `update`'s machinery to the previous release (internal_update(rollback=True))."""
+    with exclusive():
+        require_paired()
+        done = _transient("vpn-relay-update", "--internal-rollback", UPDATE_TIMEOUT)
+    result = read_json(UPDATE_FILE) or {}
+    if done.returncode != 0 or result.get("state") == "failed":
+        if result.get("state") != "failed":
+            result = {**result, "state": "failed", "reason": "failed", "kind": "rollback",
+                      "message": f"the rollback unit ended without a result (exit {done.returncode}): "
+                                 f"{tail(done.stderr, 3) or 'see journalctl -u vpn-relay-update'}"}
+        raise Failed(str(result.get("message") or f"rollback unit exit {done.returncode}"), extra={"update": result})
+    return {"update": result}
+
+
 def cmd_update_status(_: dict[str, str]) -> dict[str, Any]:
     """update.json as it is now — no lock (it runs next to `update`), nothing else."""
     require_paired()
@@ -1526,6 +1547,7 @@ COMMANDS = {
     "apply": cmd_apply,
     "update": cmd_update,
     "update-status": cmd_update_status,
+    "rollback": cmd_rollback,
     "uninstall": cmd_uninstall,
     "input-confirm": cmd_input_confirm,
     "input-filter": cmd_input_filter,
@@ -1547,6 +1569,12 @@ COMMANDS = {
 # --------------------------------------------------------------------------- #
 def _release_key(tag: str) -> tuple[int, ...]:
     return tuple(int(x) for x in tag[1:].split("."))
+
+
+def releases_newest_first(listing: str) -> list[str]:
+    """The release tags of a listing, newest first (the RELEASE TAG RULE's order)."""
+    tags = [t for t in listing.split("\n") if RELEASE_TAG_RE.fullmatch(t)]
+    return sorted(dict.fromkeys(tags), key=_release_key, reverse=True)
 
 
 def latest_release(listing: str) -> str | None:
@@ -1763,11 +1791,25 @@ def _deploy_reason(output: str) -> str:
     return tail(output, 3)[:600]
 
 
-def internal_update() -> int:
+def previous_release(git: list[str], head: str) -> tuple[str, str] | None:
+    """(tag, commit) of the newest release tag whose commit is STRICTLY behind *head*."""
+    for tag in releases_newest_first(run([*git, *TAG_LIST], timeout=15).stdout):
+        commit = run([*git, "rev-parse", f"{tag}^{{commit}}"], timeout=15).stdout.strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", commit) or commit == head:
+            continue
+        if run([*git, "merge-base", "--is-ancestor", commit, head], timeout=15).returncode == 0:
+            return tag, commit
+    return None
+
+
+def internal_update(rollback: bool = False) -> int:
+    """`update` (the newest release, forward only) or `rollback` (the previous release:
+    the newest one strictly behind the checkout, DEPLOY_ROLLBACK=1) — one engine."""
     started = int(time.time())
+    kind = "rollback" if rollback else "update"
 
     def note(state: str, message: str, **extra: Any) -> None:
-        write_json(UPDATE_FILE, {"state": state, "message": message, "started_at": started,
+        write_json(UPDATE_FILE, {"state": state, "message": message, "started_at": started, "kind": kind,
                                  "finished_at": int(time.time()) if state != "running" else None, **extra}, 0o644)
 
     if installer_relay() is None:
@@ -1784,18 +1826,26 @@ def internal_update() -> int:
         note("failed", f"git fetch failed: {tail(fetched.stderr)}", from_commit=old, reason="fetch",
              excerpt=tail(fetched.stderr, 4).splitlines())
         return 1
-    latest = latest_release(run([*git, *TAG_LIST], timeout=15).stdout)
-    if latest is None:
-        note("noop", "no release tag (v*) in the repository", from_commit=old)
-        return 0
-    target = run([*git, "rev-parse", f"{latest}^{{commit}}"], timeout=15).stdout.strip()
-    if target == old or run([*git, "merge-base", "--is-ancestor", target, old], timeout=15).returncode == 0:
-        note("noop", f"already at or past {latest}", from_commit=old, release=latest)
-        return 0
-    if run([*git, "merge-base", "--is-ancestor", old, target], timeout=15).returncode != 0:
-        note("failed", f"{old[:12]} is not an ancestor of {latest} — not moving sideways", from_commit=old,
-             release=latest, reason="preflight")
-        return 1
+    if rollback:
+        found = previous_release(git, old)
+        if found is None:
+            note("noop", f"no release tag behind {old[:12]} — nothing to roll back to", from_commit=old)
+            return 0
+        latest, target = found
+    else:
+        picked = latest_release(run([*git, *TAG_LIST], timeout=15).stdout)
+        if picked is None:
+            note("noop", "no release tag (v*) in the repository", from_commit=old)
+            return 0
+        latest = picked
+        target = run([*git, "rev-parse", f"{latest}^{{commit}}"], timeout=15).stdout.strip()
+        if target == old or run([*git, "merge-base", "--is-ancestor", target, old], timeout=15).returncode == 0:
+            note("noop", f"already at or past {latest}", from_commit=old, release=latest)
+            return 0
+        if run([*git, "merge-base", "--is-ancestor", old, target], timeout=15).returncode != 0:
+            note("failed", f"{old[:12]} is not an ancestor of {latest} — not moving sideways", from_commit=old,
+                 release=latest, reason="preflight")
+            return 1
     redeploy = APP_DIR / REDEPLOY
     try:
         knows_ref = "DEPLOY_REF" in redeploy.read_text(encoding="utf-8")
@@ -1806,7 +1856,13 @@ def internal_update() -> int:
              "deploy the relay once by hand: sudo DEPLOY_REF=main bash scripts/redeploy.sh",
              from_commit=old, release=latest, reason="preflight")
         return 1
-    running = f"deploying {latest} (scripts/redeploy.sh, DEPLOY_REF={latest})"
+    env = {"DEPLOY_REF": latest, "REDEPLOY_ATTACH": "pipe"}
+    if rollback:
+        # redeploy.sh runs origin/main's deploy.sh, which knows the way back (no hand-over).
+        env["DEPLOY_ROLLBACK"] = "1"
+        running = f"rolling back to {latest} (scripts/redeploy.sh, DEPLOY_REF={latest} DEPLOY_ROLLBACK=1)"
+    else:
+        running = f"deploying {latest} (scripts/redeploy.sh, DEPLOY_REF={latest})"
     note("running", running, from_commit=old, release=latest)
 
     def progress(output: str) -> None:
@@ -1819,8 +1875,7 @@ def internal_update() -> int:
     # The deploy an operator runs, unattended: redeploy.sh starts the tag's deploy.sh
     # in its own transient unit and, with REDEPLOY_ATTACH=pipe, waits and exits with
     # deploy.sh's code. deploy.sh re-checks forward-only itself and rolls back by itself.
-    done = run_streaming(["bash", str(redeploy)], env={"DEPLOY_REF": latest, "REDEPLOY_ATTACH": "pipe"},
-                         timeout=UPDATE_TIMEOUT - 120, on_output=progress)
+    done = run_streaming(["bash", str(redeploy)], env=env, timeout=UPDATE_TIMEOUT - 120, on_output=progress)
     output = done.stdout + done.stderr
     verdict_of = deploy_verdict(output, done.returncode)
     where = {"log": verdict_of["log"]} if verdict_of["log"] else {}
@@ -1828,8 +1883,16 @@ def internal_update() -> int:
         where["warnings"] = verdict_of["warnings"]
     now = run([*git, "rev-parse", "HEAD"], timeout=15).stdout.strip()
     if done.returncode == 0 and now == target:
-        note("succeeded", f"updated to {latest}", from_commit=old, to_commit=target, release=latest, **where)
+        note("succeeded", f"{'rolled back' if rollback else 'updated'} to {latest}", from_commit=old, to_commit=target,
+             release=latest, **where)
         return 0
+    if done.returncode == 0 and now == old and rollback:
+        # A wrapper or a deploy.sh that does not know DEPLOY_ROLLBACK: "ahead of", a no-op.
+        note("failed", f"the rollback to {latest} did not move the checkout (a redeploy.sh/deploy.sh without "
+             f"DEPLOY_ROLLBACK?): {_deploy_reason(output)}", from_commit=old, release=latest, **where,
+             reason="preflight", step=verdict_of["step"], excerpt=verdict_of["excerpt"] or tail(output, 4).splitlines(),
+             findings=verdict_of["findings"])
+        return 1
     if done.returncode == 0 and now == old:
         note("noop", f"deploy.sh found nothing to deploy for {latest}: {_deploy_reason(output)}",
              from_commit=old, release=latest, **where)
@@ -1842,7 +1905,7 @@ def internal_update() -> int:
         verdict = f"reported DEPLOY OK but the checkout is at {now[:12] or '?'}, not {target[:12]}"
     else:
         verdict = f"stopped before any change (exit {done.returncode})"
-    note("failed", f"the deploy of {latest} {verdict}: {_deploy_reason(output)}",
+    note("failed", f"the {'rollback to' if rollback else 'deploy of'} {latest} {verdict}: {_deploy_reason(output)}",
          from_commit=old, release=latest, **({"now_commit": now} if now != old else {}), **where,
          reason=verdict_of["reason"] or "failed", step=verdict_of["step"],
          excerpt=verdict_of["excerpt"] or tail(output, 4).splitlines(), findings=verdict_of["findings"])
@@ -1949,11 +2012,13 @@ def emit(payload: dict[str, Any]) -> None:
 
 
 def main(argv: Sequence[str]) -> int:
-    if len(argv) == 2 and argv[1] in ("--internal-update", "--internal-uninstall"):
+    if len(argv) == 2 and argv[1] in ("--internal-update", "--internal-rollback", "--internal-uninstall"):
         if "SSH_CONNECTION" in os.environ or (os.geteuid() != 0 and not SELFTEST):
             sys.stderr.write("vpn-relay-agent: internal entry points run only as root, outside ssh\n")
             return E_REFUSED
-        return internal_update() if argv[1] == "--internal-update" else internal_uninstall()
+        if argv[1] == "--internal-uninstall":
+            return internal_uninstall()
+        return internal_update(rollback=argv[1] == "--internal-rollback")
     if len(argv) != 1:
         emit({"ok": False, "error": "arguments are not accepted; the request comes from SSH_ORIGINAL_COMMAND"})
         return E_REFUSED

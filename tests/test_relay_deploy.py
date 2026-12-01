@@ -1080,7 +1080,7 @@ def test_every_disarm_call_clears_the_err_trap_in_its_own_frame() -> None:
     armed through the DEPLOY OK report, so every call site clears it inline."""
     lines = _read(DEPLOY_SH).splitlines()
     calls = [i for i, ln in enumerate(lines) if ln.strip() == "disarm"]
-    assert len(calls) == 2, calls  # main Phase 2 + relay_phase2
+    assert len(calls) == 3, calls  # main Phase 2 + the version rollback's + relay_phase2
     for i in calls:
         assert any(ln.strip() == "trap - ERR INT TERM HUP" for ln in lines[i + 1 : i + 6]), lines[i : i + 6]
 

@@ -5162,7 +5162,7 @@ version_rollback_phase1() {
   step checks
   # The privilege model: the archive's unit is the one the target ran with.
   unit_copy="$(version_rollback_unit_copy)"
-  [[ -n "$unit_copy" ]] || die "cannot read ${SYSTEM_UNIT} from ${RB_ARCHIVE}; nothing was changed"
+  [[ -n "$unit_copy" ]] || die "cannot read the unit from the backup ${RB_ARCHIVE} (${SYSTEM_UNIT}); nothing was changed"
   archive_user="$(unit_val "$unit_copy" User)"; [[ -n "$archive_user" ]] || archive_user="root"
   INSTALLED_USER="$(unit_val "$SYSTEM_UNIT" User)"; [[ -n "$INSTALLED_USER" ]] || INSTALLED_USER="root"
   INCOMING_USER="$archive_user"
@@ -7312,6 +7312,8 @@ EOF
 # The whole relay deploy: Phase 1 (read-only), then Phase 2 unless PHASE1_ONLY.
 relay_deploy() {
   local avail
+  [[ -z "$ROLLBACK_ARCHIVE" && "$ROLLBACK_LIST" != "1" ]] \
+    || die "ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only — a relay goes back to its previous release with DEPLOY_ROLLBACK=1 DEPLOY_REF=<tag> (the agent's rollback); nothing was changed"
   require_tools git flock systemctl tar python3 sha256sum awk df date stat nft sysctl install cmp sed mktemp
   cd "$APP_DIR" || die "APP_DIR ${APP_DIR} not found"
   git worktree prune >/dev/null 2>&1 || true
@@ -7362,8 +7364,6 @@ step preflight
 resolve_node_role
 role_guard
 if [[ "$NODE_ROLE" == "relay" ]]; then
-  [[ -z "$ROLLBACK_ARCHIVE" && "$ROLLBACK_LIST" != "1" ]] \
-    || die "ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only — a relay goes back to its previous release with DEPLOY_ROLLBACK=1 DEPLOY_REF=<tag> (the agent's rollback); nothing was changed"
   relay_deploy
   exit 0
 fi
@@ -7471,7 +7471,8 @@ if [[ -n "$ROLLBACK_ARCHIVE" ]]; then
   rm -rf "$VENV_PREV"
   rotate_backups
   disarm
-  trap - ERR INT TERM HUP     # see the deploy's success path: disarm cannot clear it here
+  trap - ERR INT TERM HUP
+  # (as on the deploy's success path: disarm, a function, cannot clear it in this frame)
   cat <<EOF
 
 ===== ROLLBACK OK =====

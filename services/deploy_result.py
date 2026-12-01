@@ -72,13 +72,21 @@ TEXT_REASONS: tuple[tuple[re.Pattern[str], str], ...] = (
 _NOTHING_CHANGED = re.compile(r"nothing was changed", re.IGNORECASE)
 TEXT_STEPS: tuple[tuple[re.Pattern[str], str, str], ...] = (
     # preflight: the host role and DEPLOY_REF (before the lock and the fetch)
-    (re.compile(r"\bNODE_ROLE\b|DEPLOY_REF=\S* applies to a relay only"), "preflight", "preflight"),
+    (re.compile(r"\bNODE_ROLE\b|DEPLOY_REF=\S* applies to a relay only|DEPLOY_ROLLBACK=1 applies to a relay only"
+                r"|ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only"), "preflight", "preflight"),
+    # The version rollback (ROLLBACK_ARCHIVE): its backup and its verdict, in the fetch step
+    (re.compile(
+        r"ROLLBACK_ARCHIVE='|no deploy backup |is not a readable tar\.gz|version rollback refused:"
+        r"|not a deploy backup of this host|although the DB must go back|the rollback cannot put the live tree on it"
+    ), "preflight", "fetch"),
+    (re.compile(r"cannot read the unit from the backup|a model switch is not a rollback"), "checks", "checks"),
     # fetch: the fetch itself, then a relay's target and its handover
     (re.compile(r"git fetch origin main failed|relay: git fetch failed"), "fetch", "fetch"),
     (re.compile(
         r"relay: (?:no release tag|release tag \S* ?does not name|origin/main does not resolve|DEPLOY_REF='"
         r"|git merge-base failed|the checkout \(\S+\) and .* are on different lines|cannot create a file under"
-        r"|cannot read scripts/deploy\.sh|the deploy\.sh of )|moved during the handover"
+        r"|cannot read scripts/deploy\.sh|the deploy\.sh of |DEPLOY_ROLLBACK=1 goes back)|moved during the handover"
+        r"|DEPLOY_ROLLBACK=1 only goes back"
     ), "preflight", "fetch"),
     # tests: the test venv, then the gate itself
     (re.compile(

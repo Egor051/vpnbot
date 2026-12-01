@@ -2929,4 +2929,12 @@ STRINGS: dict[str, str] = {
     "wizard_postboot_set_always": "The report after a boot is sent always",
     "wizard_postboot_set_deviations": "The report after a boot is sent on a deviation only",
     "wizard_postboot_policy_invalid": "Unknown setting of the report after a boot.",
+    # ── «↩️ Roll back the release» of a relay (docs/relay.md) ──────────────────
+    "btn_relay_agent_rollback": "↩️ Roll back the release",
+    "relay_rollback_title": "<b>↩️ Rolling relay {name} back</b>",
+    "relay_rollback_plan_note": "Back to the PREVIOUS release (the newest release behind the relay's version — the agent picks it): the same deploy as an update, its tests on the relay, its own rollback on a failure. The relay's host files stay as they are.",
+    "relay_agent_rolling_back": "Rolling the relay back…",
+    "relay_agent_rolled_back": "↩️ Rollback: {state} — {message}",
+    "relay_rollback_agent_old": "The relay's agent ({version}) has no rollback — update the agent first.",
+    "dangerous_relay_rollback": "rolling a relay back to its previous release",
 }

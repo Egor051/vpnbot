@@ -90,6 +90,7 @@ from services.relay_health import LEVEL_ICONS
 from services.relay_pairing import format_ports
 from services.relay_sshd_override import remove_button
 from services.relays import (
+    AGENT_ROLLBACK,
     AGENT_SSHD_OVERRIDE,
     AGENT_UPDATE_STATUS,
     IssuedPairing,
@@ -1278,9 +1279,9 @@ class UpdateRuns:
 UPDATE_RUNS = UpdateRuns()
 
 
-def _update_view(message: object, relay: Relay) -> ProgressMessage:
-    return ProgressMessage(message, t("relay_update_title", name=h(relay.name)),  # type: ignore[arg-type]
-                           steps_of(deploy_step_titles()), edit=_progress_edit)
+def _update_view(message: object, relay: Relay, *, rollback: bool = False) -> ProgressMessage:
+    title = t("relay_rollback_title" if rollback else "relay_update_title", name=h(relay.name))
+    return ProgressMessage(message, title, steps_of(deploy_step_titles()), edit=_progress_edit)  # type: ignore[arg-type]
 
 
 def _legacy_line(relay: Relay) -> str:
@@ -1292,13 +1293,13 @@ def _legacy_agent(relay: Relay) -> bool:
     return agent_older_than(relay.agent, AGENT_UPDATE_STATUS)
 
 
-def _update_plan(relay: Relay, *, needs_code: bool = False) -> str:
-    """The plan of «Обновить агент»: every step ⚪ (an agent that cannot report steps:
-    its one line), what happens, and the one confirmation (or the code that is it)."""
-    view = _update_view(None, relay)
+def _update_plan(relay: Relay, *, needs_code: bool = False, rollback: bool = False) -> str:
+    """The plan of «Обновить агент» / «↩️ Откатить релиз»: every step ⚪ (an agent that cannot
+    report steps: its one line), what happens, and the one confirmation (or the code that is it)."""
+    view = _update_view(None, relay, rollback=rollback)
     if _legacy_agent(relay):
         view.steps = steps_of([(LEGACY_STEP, _legacy_line(relay))])
-    view.footer = t("relay_update_plan_note") + "\n\n" + (
+    view.footer = t("relay_rollback_plan_note" if rollback else "relay_update_plan_note") + "\n\n" + (
         t("relay_update_confirm_code") if needs_code else t("relay_update_confirm_hint")
     )
     return view.text(activity=False)
@@ -1381,15 +1382,16 @@ def _override_manual(relay: Relay, paths: tuple[str, ...]) -> str:
 
 
 async def _run_update(
-    actor: int, services: Services, view: ProgressMessage, poller: UpdatePoller, relay: Relay
+    actor: int, services: Services, view: ProgressMessage, poller: UpdatePoller, relay: Relay, *, rollback: bool = False
 ) -> tuple[str, list[list[InlineKeyboardButton]]] | None:
-    """The long ``update`` with the animation; the result's text and its extra buttons
-    (None: the relay is gone — the plain card/list)."""
+    """The long ``update`` (``rollback``) with the animation; the result's text and its extra
+    buttons (None: the relay is gone — the plain card/list)."""
     shown = True
     rows: list[list[InlineKeyboardButton]] = []
+    call = services.relays.rollback_agent if rollback else services.relays.update_agent
     try:
         try:
-            reply = await view.run(services.relays.update_agent(actor, relay.id))
+            reply = await view.run(call(actor, relay.id))
         finally:
             # Before any final state: a poll answer from now on is dropped.
             poller.stop()
@@ -1404,7 +1406,8 @@ async def _run_update(
         else:
             view.complete()
         notice = t(
-            "relay_agent_updated", state=h(str(update.get("state", "?"))), message=h(str(update.get("message", "")))
+            "relay_agent_rolled_back" if rollback else "relay_agent_updated",
+            state=h(str(update.get("state", "?"))), message=h(str(update.get("message", ""))),
         )
         warnings = deploy_warnings_from(update.get("warnings"))
         if warnings:
@@ -1425,14 +1428,16 @@ async def _run_update(
     except ServiceError as exc:
         shown = _close_failed(view, poller, "")
         notice = t("relay_agent_update_failed", error=h(service_error_text(exc)))
-    title = t("relay_update_title", name=h(relay.name))
+    title = t("relay_rollback_title" if rollback else "relay_update_title", name=h(relay.name))
     if not shown:
         return f"{title}\n\n{notice}", rows
     steps = view.text(activity=False).split("\n", 2)[-1].strip()
     return f"{title}\n{steps}\n\n{notice}", rows
 
 
-async def _relay_update_run(message: Message, actor: int, relay_id: int, services: Services) -> int | None:
+async def _relay_update_run(
+    message: Message, actor: int, relay_id: int, services: Services, *, rollback: bool = False
+) -> int | None:
     """The update itself on *message*: the long agent call and, next to it,
     ``update-status`` every :data:`UPDATE_POLL_SECONDS` (:class:`UpdatePoller`); only
     «📄 Лог» under it while it runs; the result with «⬅️ Назад» at the end. The run's
@@ -1446,7 +1451,7 @@ async def _relay_update_run(message: Message, actor: int, relay_id: int, service
         return None
     try:
         relay = await services.relays.get(actor, relay_id)
-        view = _update_view(message, relay)
+        view = _update_view(message, relay, rollback=rollback)
         view.markup = _update_log_keyboard(relay_id)
         poller = UpdatePoller(view, lambda: services.relays.update_progress(actor, relay_id), _legacy_line(relay))
         if _legacy_agent(relay):
@@ -1456,7 +1461,7 @@ async def _relay_update_run(message: Message, actor: int, relay_id: int, service
         await view.push(force=True)
         polling = asyncio.create_task(poller.run()) if not poller.legacy else None
         try:
-            result = await _run_update(actor, services, view, poller, relay)
+            result = await _run_update(actor, services, view, poller, relay, rollback=rollback)
             back = [InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")]
             if result is None:
                 await safe_edit_message_text(message, t("err_relay_not_found"), reply_markup=InlineKeyboardMarkup(
@@ -1506,6 +1511,81 @@ async def relay_agent_update_resume(resume: Resume) -> None:
     try:
         await require_superadmin(resume.services, resume.user.id)
         number = await _relay_update_run(resume.message, resume.user.id, relay_id, resume.services)
+        if number is None:
+            await safe_edit_message_text(
+                resume.message, t("relay_update_already_running", id=UPDATE_RUNS.running(relay_id) or "?"),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")]]),
+            )
+    except ServiceError as exc:
+        await safe_edit_message_text(resume.message, h(service_error_text(exc)), reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")]]))
+
+
+# ── «↩️ Откатить релиз»: back to the previous release, the update's own flow ─────
+
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:rb$"))
+async def relay_agent_rollback(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«↩️ Откатить релиз»: THIS message becomes the plan, as «⬆️ Обновить агент»'s — every
+    step ⚪ and the one confirmation (with TOTP, the code). The agent picks the previous
+    release itself (the newest one behind the relay's checkout)."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        relay_id = _relay_id(callback.data)
+        if await _answer_running(callback, relay_id):
+            return
+        relay = await services.relays.get(callback.from_user.id, relay_id)
+        if agent_older_than(relay.agent, AGENT_ROLLBACK):
+            await safe_callback_answer(callback, t("relay_rollback_agent_old", version=agent_release(relay.agent)),
+                                       show_alert=True)
+            return
+        if not await require_totp_in_place(
+            callback, state, services, action="relay_rollback", screen=_update_plan(relay, needs_code=True, rollback=True),
+            resume=f"admin:relay:{relay_id}:ag:rb:ok", back=f"admin:relay:{relay_id}", edit=safe_edit_message_text,
+        ):
+            return
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, _update_plan(relay, rollback=True), reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text=t("btn_relay_update_confirm"), callback_data=f"admin:relay:{relay_id}:ag:rb:ok")],
+                [InlineKeyboardButton(text=t("btn_relay_update_cancel"), callback_data=f"admin:relay:{relay_id}")],
+            ]))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:rb:ok$"))
+async def relay_agent_rollback_run(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«✅ Подтвердить»: the rollback, in this message (the update's progress and result)."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        relay_id = _relay_id(callback.data)
+        if await _answer_running(callback, relay_id):
+            return
+        relay = await services.relays.get(callback.from_user.id, relay_id)
+        if not await require_totp_in_place(
+            callback, state, services, action="relay_rollback", screen=_update_plan(relay, needs_code=True, rollback=True),
+            resume=f"admin:relay:{relay_id}:ag:rb:ok", back=f"admin:relay:{relay_id}", edit=safe_edit_message_text,
+        ):
+            return
+        await safe_callback_answer(callback, t("relay_agent_rolling_back"))
+        if await _relay_update_run(_message(callback), callback.from_user.id, relay_id, services, rollback=True) is None:
+            await _answer_running(callback, relay_id)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@register_resume(r"admin:relay:\d+:ag:rb:ok")
+async def relay_agent_rollback_resume(resume: Resume) -> None:
+    """A correct TOTP code on the plan: it was the confirmation — the rollback starts here."""
+    relay_id = _relay_id(resume.data)
+    try:
+        await require_superadmin(resume.services, resume.user.id)
+        number = await _relay_update_run(resume.message, resume.user.id, relay_id, resume.services, rollback=True)
         if number is None:
             await safe_edit_message_text(
                 resume.message, t("relay_update_already_running", id=UPDATE_RUNS.running(relay_id) or "?"),
