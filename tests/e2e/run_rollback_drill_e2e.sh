@@ -138,7 +138,7 @@ A="$(head_sha)"
 [[ "$A" == "$INSTALL_REF" ]] || fail "the install is at ${A}, not ${INSTALL_REF}"
 
 step "the host follows a drill origin whose main is A; local main"
-git init -q --bare "$ORIGIN"
+git init -q --bare -b main "$ORIGIN"   # its HEAD names main: a clone checks it out
 git -C "$APP_DIR" push -q "$ORIGIN" "${A}:refs/heads/main"
 git -C "$APP_DIR" remote set-url origin "$ORIGIN"
 git -C "$APP_DIR" fetch -q origin main
@@ -147,7 +147,7 @@ dirty="$(git -C "$APP_DIR" status --porcelain)"
 [[ -z "$dirty" ]] || fail "the installed checkout is not clean: ${dirty}"
 
 step "B: A + a break that fires only while ${MARKER} exists"
-git clone -q "$ORIGIN" "${WORK}/src"
+git clone -q -b main "$ORIGIN" "${WORK}/src"
 python3 - "${WORK}/src/main.py" <<'PY'
 import sys
 from pathlib import Path
