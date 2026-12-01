@@ -29,6 +29,7 @@ from services.protocol_uninstall import ProtocolUninstallService
 from services.proxy import ProxyService
 from services.relay_health import RelayHealthSupervisor
 from services.cert import CertService
+from services.full_backup import FullBackupService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
@@ -165,3 +166,7 @@ class Services:
     # «🌐 Смена домена» (services/domain_change.py): the bot's part of the wizard's «domain»
     # runs and the migration counter. None in test doubles.
     domain_change: DomainChangeService | None = None
+    # «💾 Бэкап и восстановление» (services/full_backup.py): the wizard's «backup» runs
+    # encrypted and sent, a restore's upload decrypted, checked and staged, and the IP
+    # change and the relays after a restore. None in test doubles.
+    full_backup: FullBackupService | None = None

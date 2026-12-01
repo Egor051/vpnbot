@@ -517,6 +517,15 @@ OUT_OF_REPO_HELPERS=(
   # bot's DNS and relays through the wizard's asks). Run by the launcher's unit like every
   # mode helper — `required` on main: the screen is on every main host. A relay has no wizard.
   "scripts/wizard/vpn-bot-wizard-domain|/usr/local/sbin/vpn-bot-wizard-domain|required"
+  # «💾 Бэкап и восстановление» (docs/backup-restore.md): the full snapshot's library (THE
+  # registry of what a snapshot holds, its format, the layout — loaded by the two helpers
+  # below like vpn-bot-wizard-lib), the read-only «backup» mode (the snapshot into the bot's
+  # RuntimeDirectory; also the scheduled offsite one) and the «restore» mode. Run by the
+  # launcher's unit like every mode helper — `required` on main: a fresh install restores
+  # from its first minute. A relay has no wizard.
+  "scripts/wizard/vpn-bot-wizard-snapshot|/usr/local/sbin/vpn-bot-wizard-snapshot|required"
+  "scripts/wizard/vpn-bot-wizard-backup|/usr/local/sbin/vpn-bot-wizard-backup|required"
+  "scripts/wizard/vpn-bot-wizard-restore|/usr/local/sbin/vpn-bot-wizard-restore|required"
   # The domain change's migration counter (docs/domain-change.md): READ-ONLY, the SNI of
   # Xray's XHTTP clients from its error log (/var/log/xray is nobody's 0700 — root reads it);
   # the bot runs it through sudo, exact grant `--json` — `required` on main with its screen.

@@ -352,6 +352,9 @@ class WizardService:
         # run it waits for once the previous run's unit is gone.
         # A hook that returns True still waits: the monitor keeps its short interval.
         self._tick_hooks: list[Callable[[], Awaitable[bool]]] = []
+        # Asked by the idle loop after the daily self-check: a scheduled run of their own
+        # (the offsite channel's full backup, services/full_backup.py), or None.
+        self._schedulers: list[Callable[[], Awaitable[WizardRun | None]]] = []
         # Plans whose confirmation screen reached the chat in THIS process. Empty after
         # a restart on purpose: the screen is shown again (an edit to the same text is a
         # no-op), so neither a failed delivery nor a restart leaves a stale screen.
@@ -683,6 +686,10 @@ class WizardService:
     def add_tick_hook(self, hook: Callable[[], Awaitable[bool]]) -> None:
         self._tick_hooks.append(hook)
 
+    def add_scheduler(self, hook: Callable[[], Awaitable[WizardRun | None]]) -> None:
+        """*hook* may start a scheduled run when nothing else runs (:meth:`maybe_run_scheduled`)."""
+        self._schedulers.append(hook)
+
     def add_startup_hook(self, hook: Callable[[], Awaitable[None]]) -> None:
         """Run once by :meth:`resume_on_startup` (the first setup resumes there)."""
         self._startup_hooks.append(hook)
@@ -804,7 +811,22 @@ class WizardService:
         )
 
     async def maybe_run_scheduled(self) -> WizardRun | None:
-        """The daily self-check, when it is switched on, due and nothing else runs."""
+        """The daily self-check, when it is switched on, due and nothing else runs — else
+        a scheduler's run (the full backup)."""
+        run = await self._scheduled_selfcheck()
+        if run is not None:
+            return run
+        for hook in self._schedulers:
+            try:
+                run = await hook()
+            except Exception as exc:
+                logger.warning("Setup wizard: a scheduler failed (%s: %s)", type(exc).__name__, exc)
+                continue
+            if run is not None:
+                return run
+        return None
+
+    async def _scheduled_selfcheck(self) -> WizardRun | None:
         if not await self.daily_selfcheck_enabled() or not self.installed():
             return None
         if await self.repo.active() is not None:

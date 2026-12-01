@@ -106,6 +106,13 @@ for helper in vpn-bot-protocol-install vpn-bot-wizard-protocol vpn-bot-ufw-apply
 done
 # The bot talks to the mock Cloudflare API (loopback http only — config/settings.py).
 printf 'CLOUDFLARE_API_BASE=%s/client/v4\n' "$CF" >>"$APP_DIR/.env"
+# The restore job's input (E2E_FULL_BACKUP_OUT, CI job setup-e2e): the offsite key, so «📥 Скачать
+# полный бэкап» can encrypt; no schedule (the run is pressed, never started by the loop).
+KEY=""
+if [[ -n "${E2E_FULL_BACKUP_OUT:-}" ]]; then
+  KEY="$("$MOCK_PYTHON" -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+  printf 'OFFSITE_BACKUP_ENCRYPTION_KEY=%s\nOFFSITE_BACKUP_INTERVAL=0\n' "$KEY" >>"$APP_DIR/.env"
+fi
 systemctl restart vpn-bot.service
 sleep 5
 
@@ -148,7 +155,29 @@ row = conn.execute("SELECT state, summary FROM wizard_runs WHERE mode = 'selfche
 print("self-check:", row)
 assert row is not None and row[0] == "succeeded" and "red=0" in row[1], row
 PY
-for secret in "$TOKEN" "$CF_TOKEN" "$code"; do
+# --------------------------------------------------------------------------- #
+if [[ -n "${E2E_FULL_BACKUP_OUT:-}" ]]; then
+  step "two keys through the bot's dialog, then «💾 → 📥 Скачать полный бэкап» (the restore job's input)"
+  OUT="$E2E_FULL_BACKUP_OUT"
+  mkdir -p "$OUT"
+  python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" issue "$OPERATOR" | tee "${WORK}/issue.out" \
+    || fail "the keys were not issued"
+  grep '^RESULT ' "${WORK}/issue.out" | cut -d' ' -f2- >"$OUT/links.json"
+  python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" backup "$OPERATOR" "$OUT/backup.enc" || fail "no full backup"
+  python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" dump-keys >"$OUT/vpn_keys.json"
+  sha256sum /usr/local/etc/xray/config.json /etc/hysteria/config.yaml >"$OUT/configs.sha256"
+  printf '%s' "$KEY" >"$OUT/key"
+  printf '%s' "$CF_TOKEN" >"$OUT/cf_token"
+  # The e2e CA and the fake acme.sh the restored /root/.acme.sh calls (tests/e2e/setup_e2e_fixtures.py).
+  tar -C / -czf "$OUT/e2e-acme.tar.gz" var/lib/vpn-bot-e2e-acme usr/local/share/ca-certificates/vpnbot-e2e-ca.crt
+  [[ "$(head -c 7 "$OUT/backup.enc")" == "gAAAAAB" ]] || fail "the backup is not a Fernet token"
+  ! grep -qa 'BOT_TOKEN' "$OUT/backup.enc" || fail "the backup carries plaintext"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d) == 2, d' "$OUT/links.json" \
+    || fail "not two links"
+  chmod -R a+rX "$OUT"
+  ls -l "$OUT"
+fi
+for secret in "$TOKEN" "$CF_TOKEN" "$code" ${KEY:+"$KEY"}; do
   for f in /var/log/vpn-bot-install.* "$APP_DIR"/logs/bot.log* /var/log/vpn-bot-wizard/*.log /var/log/vpn-bot-protocol-install.log; do
     [[ -f "$f" ]] || continue
     if grep -qF -- "$secret" "$f"; then fail "a secret reached ${f}"; fi

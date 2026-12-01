@@ -32,7 +32,7 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_bundles, admin_cert, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_bundles, admin_cert, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
@@ -95,7 +95,7 @@ from services.relay_hardening import RelayHardeningMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
 from services.ssh_port import SshPortMonitor
 from services.ufw import UfwApplier, UfwDeadmanMonitor
-from aiogram.types import InlineKeyboardMarkup
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
 from services.relay_health import broadcast_to_admins, build_relay_health_supervisor
 from services.cert import CertService
@@ -111,6 +111,7 @@ from services.relay_ssh import RelayAgentClient, RelayKeyStore, jump_key_store
 from services.server_status import ServerStatusService
 from services.socks5 import Socks5Service
 from services.superadmin_claim import SuperadminClaimService, claim_status
+from services.full_backup import FullBackupService
 from services.superadmins import SuperadminSet
 from services.totp import TotpService
 from services.wizard import WizardService
@@ -1078,6 +1079,27 @@ async def _build_app(
         ip_change=ip_change_service,
     )
 
+    # «💾 Бэкап и восстановление» (services/full_backup.py, docs/backup-restore.md): the wizard's
+    # read-only «backup» runs (root takes the full snapshot) encrypted with the offsite key and
+    # sent — on request and every OFFSITE_BACKUP_INTERVAL —, a restore's upload decrypted,
+    # checked and staged for the «restore» run, and after one the IP change and the relays.
+    superadmin_set = settings.admin_ids
+    full_backup_service = FullBackupService(
+        wizard=wizard_service,
+        store=db,
+        audit=audit_service,
+        users=user_service,
+        staging_root=settings.helper_staging_root,
+        key=lambda: settings.offsite_backup_encryption_key,
+        interval=settings.offsite_backup_interval,
+        scheduled=settings.offsite_backup_include_full,
+        bot_token=settings.bot_token,
+        admins=lambda: superadmin_set,
+        relays=relay_service,
+        relays_repo=relays_repo,
+        firewall=ufw_applier,
+    )
+
     # «🧭 Первичная настройка» (services/first_setup.py): walks the superadmin from a bare
     # install to a working protocol through the services above — never a second way.
     first_setup_service = FirstSetupService(
@@ -1147,6 +1169,7 @@ async def _build_app(
         first_setup=first_setup_service,
         ip_change=ip_change_service,
         domain_change=domain_change_service,
+        full_backup=full_backup_service,
     )
 
     await _startup_reconcile_keys(services)
@@ -1182,6 +1205,17 @@ async def _build_app(
     warp_manager.bot = bot
     wizard_service.notifier = TelegramWizardNotifier(bot=bot, service=wizard_service, admin_ids=settings.admin_ids)
     first_setup_service.notify = SetupNotifier(bot, first_setup_service)
+
+    async def _send_document(chat_id: int, data: bytes, filename: str, caption: str) -> bool:
+        await bot.send_document(chat_id, BufferedInputFile(data, filename=filename), caption=caption)
+        return True
+
+    async def _send_message(chat_id: int, text: str) -> int | None:
+        sent = await bot.send_message(chat_id, text)
+        return sent.message_id
+
+    full_backup_service.send_document = _send_document
+    full_backup_service.send_message = _send_message
     # FSM state is in-memory only — bot restart clears in-progress wizards.
     # TTLMemoryStorage expires sessions idle for >30 min via the fsm_cleanup_loop
     # background task started in main.py.
@@ -1243,6 +1277,7 @@ async def _build_app(
     dp.include_router(admin_wizard.router)
     dp.include_router(admin_cert.router)
     dp.include_router(admin_site.router)
+    dp.include_router(admin_backup.router)
     dp.include_router(admin_ipchange.router)
     dp.include_router(admin_domain.router)
     dp.include_router(first_setup.router)

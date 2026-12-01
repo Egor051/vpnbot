@@ -242,6 +242,30 @@ MODES: dict[str, WizardMode] = {
         },
         menu=False,
     ),
+    # «💾 Полный бэкап» (docs/backup-restore.md): READ-ONLY — the full snapshot of the host into
+    # the bot's RuntimeDirectory; the bot encrypts it (the offsite key) and sends it. Dangerous:
+    # it carries every secret of the host off the box. Started from «💾 Бэкап и восстановление»
+    # (the key must be set) and by the offsite schedule.
+    "backup": WizardMode(
+        key="backup",
+        helper="vpn-bot-wizard-backup",
+        read_only=True,
+        dangerous=True,
+        needs_confirmation=False,
+        menu=False,
+    ),
+    # «♻️ Восстановление» (docs/backup-restore.md): a full backup the bot decrypted and staged
+    # (`digest`) laid over this host — the plan with the diff first, TOTP, then apply → verify
+    # (→ rollback to the host's own snapshot taken first). Started from its screen.
+    "restore": WizardMode(
+        key="restore",
+        helper="vpn-bot-wizard-restore",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"digest": ParamSpec("digest", "")},
+        menu=False,
+    ),
 }
 
 

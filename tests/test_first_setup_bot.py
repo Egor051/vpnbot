@@ -292,7 +292,7 @@ def test_every_state_renders_with_the_buttons_it_needs(locale: str) -> None:
             assert t(key) in setup_text(done)
             assert _callbacks(setup_keyboard(done)) == ["admin:panel"]
 
-        assert _callbacks(offer_keyboard()) == ["setup:start", "setup:later"]
+        assert _callbacks(offer_keyboard()) == ["setup:start", "bkp:restore", "setup:later"]
 
 
 # --------------------------------------------------------------------------- #

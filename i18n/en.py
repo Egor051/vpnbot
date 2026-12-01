@@ -2770,7 +2770,7 @@ STRINGS: dict[str, str] = {
     "wizard_mode_setup": "🧭 First setup",
     "btn_wizard_first_setup": "🧭 First setup",
     "dangerous_first_setup": "the first setup (certificate, protocol installs, firewall)",
-    "setup_offer": "🧭 There is no protocol on the server yet. The <b>first setup</b> walks you through it: domain → Cloudflare token → DNS → certificate → protocols → firewall → TOTP → self-check. Each step first checks what is done already; an interrupted setup goes on where it stopped.",
+    "setup_offer": "🧭 There is no protocol on the server yet. The <b>first setup</b> walks you through it: domain → Cloudflare token → DNS → certificate → protocols → firewall → TOTP → self-check. Each step first checks what is done already; an interrupted setup goes on where it stopped. Moving from another server — «♻️ Restore from a backup»: the full backup is put in place as a whole.",
     "btn_setup_start": "🧭 Start the first setup",
     "btn_setup_later": "Later",
     "setup_later_hint": "Start it any time: «🧙 Setup wizard → 🧭 First setup».",
@@ -2816,4 +2816,78 @@ STRINGS: dict[str, str] = {
     "btn_setup_totp_skip": "Skip",
     "btn_setup_refresh": "🔄 Refresh",
     "btn_setup_cancel": "✖️ Cancel the setup",
+    # ── «💾 Backup and restore» (docs/backup-restore.md) ───────────────────────
+    "wizard_mode_backup": "💾 Full backup",
+    "wizard_mode_restore": "♻️ Restore",
+    "btn_wizard_backup": "💾 Backup and restore",
+    "dangerous_wizard_backup": "a full backup of the server into the chat (all its secrets)",
+    "dangerous_wizard_restore": "restoring the server from a backup",
+    "install_step_rst_snapshot": "this server's snapshot (for the rollback)",
+    "install_step_rst_stop": "the bot stopped",
+    "install_step_rst_files": "the backup's files",
+    "install_step_rst_db": "the database and its migrations",
+    "install_step_rst_protocols": "the protocols installed",
+    "install_step_rst_accounts": "the SOCKS5 accounts",
+    "install_step_rst_start": "the services started",
+    "install_step_rst_checks": "the checks",
+    "install_step_rst_selfcheck": "the self-check",
+    "bkp_unavailable": "The backup is not connected.",
+    "bkp_title": "💾 <b>Backup and restore</b>",
+    "bkp_holds": (
+        "The full snapshot of the server: the database (a consistent snapshot), .env, the Xray / Hysteria2 / SOCKS5 "
+        "configs, nginx and the decoy site, the certificate and the ACME account, the TOTP key, the relays' management "
+        "SSH key (the pinned host keys are in the database), the Cloudflare token, WARP, the markers, the protocol "
+        "list and versions."
+    ),
+    "bkp_key_set": "🔑 Encryption key (OFFSITE_BACKUP_ENCRYPTION_KEY): ✅ set",
+    "bkp_key_missing": "🔑 Encryption key (OFFSITE_BACKUP_ENCRYPTION_KEY): ❌ not set — no backup can be downloaded",
+    "bkp_auto_on": "⏰ Automatic: every {hours} h to every superadmin",
+    "bkp_auto_off": "⏰ Automatic: off",
+    "bkp_last": "Last full backup: {when}",
+    "bkp_restore_note": (
+        "♻️ Restore — on a fresh install (after the claim) or on this one: the bot stops, the backup's state is put in "
+        "place, the protocols are installed, the database migrates; a failure puts everything back. When the address "
+        "differs, «🌐 IP change» follows by itself, then the relays are re-pointed."
+    ),
+    "btn_bkp_download": "📥 Download a full backup",
+    "btn_bkp_restore": "♻️ Restore from a backup",
+    "bkp_no_key_alert": "No OFFSITE_BACKUP_ENCRYPTION_KEY in .env — nothing to encrypt the backup with.",
+    "bkp_restore_prompt": (
+        "♻️ <b>Restore</b>\n\nSend the full backup file (<code>vpnbot_full_*.tar.gz.enc</code>, up to {max} MB) as a "
+        "document. When this server's key does not open it, the bot asks for the key — that message is deleted at "
+        "once.\n\nA plan comes first: what is overwritten, which protocols are installed, which database schema. This "
+        "server's BOT_TOKEN is kept; the superadmins come from the backup."
+    ),
+    "bkp_restore_not_document": "A document is needed — the backup file.",
+    "bkp_restore_too_big": "The file is larger than {max} MB — the bot cannot download it.",
+    "bkp_restore_need_key": (
+        "This server's key does not open the backup. Send the OFFSITE_BACKUP_ENCRYPTION_KEY of the server it was "
+        "taken on — the message is deleted as soon as it is read."
+    ),
+    "bkp_restore_key_delete_by_hand": "⚠️ The message with the key could not be deleted — delete it by hand.",
+    "bkp_restore_key_again": "Send the key again.",
+    "bkp_restore_send_again": "The backup file did not wait for its key — send the file again.",
+    "bkp_restore_accepted": "♻️ Backup accepted: taken {created} on {host} ({ip}).",
+    "bkp_restore_db": "Database: schema v{schema}, {users} users, {keys} keys, {relays} relays.",
+    "bkp_restore_protocols": "Protocols: {protocols}.",
+    "bkp_restore_admins": "Superadmins after the restore: {ids}.",
+    "bkp_restore_you_admin": "✅ You are one of them.",
+    "bkp_restore_not_admin": "⚠️ You are not one of them: after the restore you will have no access to the admin panel.",
+    "bkp_restore_planning": "Making the plan…",
+    "fbk_err_key_format": "That is not a Fernet key (44 base64url characters).",
+    "fbk_err_decrypt": "Cannot decrypt: another key or a damaged file.",
+    "fbk_err_too_old": "The backup is {days} days old — older than {max} days is not accepted.",
+    "fbk_err_not_full": "This is not a full backup of the bot (no vpnbot-full format).",
+    "fbk_err_damaged": "The backup is damaged: its content or a sha256 does not match.",
+    "fbk_err_too_large": "The backup is larger than {max} MB.",
+    "fbk_err_format_new": "The backup's format v{got} is newer than this bot knows (v{max}) — update the bot first.",
+    "fbk_err_schema_new": "The backup's database schema v{got} is newer than this bot knows (v{max}) — update the bot first.",
+    "fbk_err_other_bot": "This is a backup of another bot (id {theirs}); this is bot {ours} — refused.",
+    "fbk_err_no_key": "No OFFSITE_BACKUP_ENCRYPTION_KEY — nothing to encrypt the backup with.",
+    "fbk_err_need_key": "The key the backup is encrypted with is needed.",
+    "fbk_err_staging": "The upload directory {path} is a symlink — refused.",
+    "fbk_chain_ipc_starting": "🌐 After the restore: IP change {old} → {new}…",
+    "fbk_chain_ipc_failed": "❌ The IP change {old} → {new} after the restore did not succeed — start it from «🌐 IP change».",
+    "fbk_chain_done": "✅ The move is done: IP {old} → {new}. Relays with an agent re-pointed:",
+    "fbk_chain_no_relays": "No relay with an agent — nothing to re-point.",
 }

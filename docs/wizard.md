@@ -29,6 +29,9 @@ the rest of a failed install):
 | `vpn-bot-wizard-site` | Mode «🌐 Сайт» (plan / apply / verify / rollback of `vpn-bot-site`, the decoy site, [site.md](site.md)) |
 | `vpn-bot-wizard-ipchange` | Mode «🌐 Смена IP» (the host's part of an IP change — `.env`, the WARP anti-loop route — and the bot's part asked through `ask_bot`, [ip-change.md](ip-change.md)) |
 | `vpn-bot-wizard-domain` | Mode «🌐 Смена домена» (the host's part of a domain change — the certificate through `vpn-bot-cert`, REALITY serverNames, nginx's `server_name`, `.env` — and the bot's part asked through `ask_bot`, [domain-change.md](domain-change.md)) |
+| `vpn-bot-wizard-snapshot` | The full snapshot's library: THE registry of what a snapshot holds, its format, the layout ([backup-restore.md](backup-restore.md)) — loaded by the two helpers below like the lib |
+| `vpn-bot-wizard-backup` | Mode «💾 Полный бэкап» (read-only: the full snapshot into the bot's RuntimeDirectory; the bot encrypts and sends it) |
+| `vpn-bot-wizard-restore` | Mode «♻️ Восстановление» (a full backup laid over this host: plan / apply / verify / rollback to the host's own snapshot, [backup-restore.md](backup-restore.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -342,6 +345,20 @@ A `steps` event may carry `order` (the list of its steps): the status file's JSO
 the bot shows the steps in that order when it is there (every helper that sends `steps` sends it: `domain`,
 `ipchange`, `protocol`, `site`).
 
+### 💾 Полный бэкап / ♻️ Восстановление
+
+The modes `backup` (helper `vpn-bot-wizard-backup`, read-only, no parameter) and `restore` (helper
+`vpn-bot-wizard-restore`, parameter `digest` — the staged backup's sha256, first 16 hex). No button of
+their own: «💾 Бэкап и восстановление» opens their screen. `backup` takes the full snapshot of the host
+(the registry of `vpn-bot-wizard-snapshot`) into the bot's RuntimeDirectory; the bot encrypts it with the
+offsite key and sends it — to the chat that asked, or every `OFFSITE_BACKUP_INTERVAL` to every superadmin
+(a scheduler of the wizard's idle loop). `restore` lays a backup the bot decrypted, checked and staged
+over this host — a fresh install after its claim or a working one: the plan (what is overwritten, the
+protocols installed, the schema), then apply with a dead-man (the bot is stopped: a detached run), verify
+with the self-check, a rollback to the host's own snapshot taken first. After a restore that moved the
+address, «🌐 Смена IP» starts by itself and the relays are re-pointed. Dangerous: TOTP before the download,
+before the upload and before «✅ Применить». Everything about it: [backup-restore.md](backup-restore.md).
+
 ### 🛰 Relay
 
 Not a mode: the wizard's «🛰 Relay» opens the admin panel's ONE relay screen — see
@@ -366,7 +383,8 @@ the bot), then moves SSH off 22, each step rolled back when it fails; TOTP (`rel
 
 ## The helpers' library
 
-`vpn-bot-wizard-lib` is what the modes (and future ones: restore) build on:
+`vpn-bot-wizard-lib` is what the modes build on (the full backup and the restore add their own library,
+`vpn-bot-wizard-snapshot`, on top of it):
 
 * **dead-man** — `deadman_arm(run, seconds, helper, params)` arms
   `systemd-run --unit=vpn-bot-wizard-<id>-deadman --on-active=<N> --collect <helper>
@@ -471,6 +489,8 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Domain change: the finish (the old names stop working) | «✅ Да, завершить» — after its own confirmation with the counter |
 | Domain change: «обновите ключ» to the owners of keys with the old SNI | «✅ Разослать» |
 | Certificate and DNS: the bot's Cloudflare token | «✏️ Задать токен» (the typed token checks the elevation again), «🗑 Удалить токен» |
+| Backup: the full snapshot into the chat ([backup-restore.md](backup-restore.md)) | «📥 Скачать полный бэкап» |
+| Restore: a full backup laid over this host | «♻️ Восстановить из бэкапа» (before the document; the document and the key check the elevation again) and «✅ Применить» of the plan |
 | Fallback mode: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
 | Fallback mode: broadcast of the new proxy address ([relay.md](relay.md#the-proxies-through-the-hub)) | «✅ Разослать» |
 
@@ -481,7 +501,7 @@ turns into «▶️ Продолжить», which presses the original button ag
 asked in the same message as the plan, and a correct code starts the action right there — one
 message, one confirmation; a wrong one keeps the screen and adds the error, «✖️ Отмена» drops the
 prompt. Future dangerous
-actions (rotations, restore) register in `DANGEROUS_ACTIONS`
+actions (rotations) register in `DANGEROUS_ACTIONS`
 (`bot/totp_gate.py`). Audit (entity `security`): `totp_enrollment_started`,
 `totp_enabled`, `totp_verified`, `totp_backup_code_used`, `totp_verify_failed`,
 `totp_locked`, `totp_backup_codes_reissued`, `totp_disabled`, `totp_reset_cli`.

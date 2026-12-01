@@ -623,6 +623,11 @@ class Settings:
     # system archive and listed in its manifest as excluded_by_policy. Resolved at
     # load time from DEFAULT_OFFSITE_SYSTEM_EXCLUDE and the two EXCLUDE variables.
     offsite_backup_system_exclude: tuple[str, ...] = ()
+    # The FULL snapshot (docs/backup-restore.md): every OFFSITE_BACKUP_INTERVAL the setup
+    # wizard's read-only «backup» run takes it (root reads the whole registry), the bot
+    # encrypts it with the same key and sends it to the superadmins — the one artifact
+    # «♻️ Восстановление» restores from. Needs the key; off without it.
+    offsite_backup_include_full: bool = True
     anomaly_check_interval: int = 300
     anomaly_window_seconds: int = 3600
     # DEPRECATED: retained only as the default for anomaly_unique_nets. The
@@ -1279,6 +1284,7 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         offsite_backup_include_system=_bool("OFFSITE_BACKUP_INCLUDE_SYSTEM", True),
         offsite_backup_system_paths=offsite_backup_system_paths,
         offsite_backup_system_exclude=offsite_backup_system_exclude,
+        offsite_backup_include_full=_bool("OFFSITE_BACKUP_INCLUDE_FULL", True),
         anomaly_check_interval=_int_range("ANOMALY_CHECK_INTERVAL", 300, 0, 86400),
         anomaly_window_seconds=_int_range("ANOMALY_WINDOW_SECONDS", 3600, 60, 86400),
         anomaly_min_unique_ips=anomaly_min_unique_ips,

@@ -8,6 +8,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«🧙 Мастер настройки → 💾 Бэкап и восстановление»: a full backup, a restore, and the move to a new
+  server with no CLI but install.sh** (docs/backup-restore.md). Step 0 found that the offsite backup
+  already sent three Fernet artifacts (the database, the recovery bundle, the system bundle — one key,
+  `OFFSITE_BACKUP_ENCRYPTION_KEY`), none of them restorable (no format, no version, no manifest across
+  them, `tar xzf` by hand, read by the bot process; the system bundle without acme.sh's `dnsapi/` hook and
+  with `claim.json`). They stay; the FULL SNAPSHOT is a fourth artifact:
+  - **The snapshot** (`scripts/wizard/vpn-bot-wizard-snapshot`, a library): ONE registry — the database
+    (a consistent sqlite3 backup-API snapshot, `quick_check`'ed), `.env`, xray / hysteria / danted
+    configs, nginx `conf.d` and the decoy site, `/etc/vpn-bot/tls`, `/root/.acme.sh` (the ACME account,
+    the certificates, the DNS hook) and vpn-bot-cert's state, acme.sh's `--cron` line, `totp.key`, the
+    relays' management SSH key (their pinned host keys are `relays.host_key`), the Cloudflare token,
+    `/etc/amnezia` (WARP), the WARP split list and its off marker, the uninstall markers, MTProxy's env,
+    the protocols and their versions; `NOT_STATE` with a reason for what never goes (the claim, SSH host
+    keys, THIS host's wizard / deploy / host-check / installer state). A tar.gz with `FORMAT` +
+    `manifest.json` (format version, the bot's id, every path's sha256, mode and owner by name).
+  - **«📥 Скачать полный бэкап»** — the new read-only wizard mode `backup` (TOTP `wizard_backup`): root
+    builds it into the bot's RuntimeDirectory (tmpfs), the bot encrypts it with the offsite key and
+    sends `vpnbot_full_*.tar.gz.enc` into the chat; the plaintext is removed whatever the outcome. The
+    offsite channel: every `OFFSITE_BACKUP_INTERVAL` to every superadmin (`OFFSITE_BACKUP_INCLUDE_FULL`,
+    default `true`; a scheduler hook of the wizard's idle loop, `WizardService.add_scheduler`).
+  - **«♻️ Восстановить из бэкапа»** — the new wizard mode `restore` (TOTP `wizard_restore`), on a fresh
+    install after its claim or a working one: the document (≤ 20 MB), decrypted with this host's key or
+    the key the superadmin sends (that message deleted at once), refused when of another key / damaged,
+    older than 30 days, not a full snapshot, a newer format or schema, ANOTHER bot; the plan (what is
+    replaced / created / removed, `.env` keys by name, the protocols to install, the schema, the
+    superadmins, the IP change); apply under a dead-man: THIS host's own snapshot first, the bot stopped,
+    the files laid out (`BOT_TOKEN` / `TELEGRAM_API_BASE` stay this host's), the database replaced and
+    migrated by `init_db.py` with this host's wizard runs carried over, the protocols installed by
+    `vpn-bot-protocol-install` KEEPING the restored configs, the SOCKS5 accounts, the services started;
+    verify (the bot, the schema, every protocol's verify, the self-check); the rollback lays THIS host's
+    snapshot back. The superadmins come from the backup; the claim is closed; UFW follows the restored
+    modules.
+  - **The move**: when the backup's address is not this host's, «🌐 Смена IP» starts by itself once the
+    restore's unit is gone (confirmed by the restore's own confirmation), then every relay with an agent
+    is re-pointed through it (`apply` with its own target and ports — the moved name resolved now). The
+    drift detector keeps quiet meanwhile (`schema_meta` `restore_chain`).
+  - The three helpers are `required` in `OUT_OF_REPO_HELPERS` (role main) and in `install.sh`'s
+    `INSTALL_HELPERS`. Tests: the registry (`tests/test_full_backup_registry.py` — every state path the
+    code names is in it or in `NOT_STATE`), the helpers on two fake hosts (`tests/test_full_backup_restore.py`
+    — the move, every refusal, a failure half way rolled back, an old schema migrated), the bot's part
+    (`tests/test_full_backup_service.py`). CI: `setup-e2e` now issues two keys and takes the full backup;
+    the new `restore-e2e` job restores it on a clean runner — the keys and their links byte for byte, the
+    self-check green. The mock Bot API learned documents (`sendDocument`, `sendPhoto`, `getFile`, uploads).
+
 - **A domain change between two Cloudflare zones of the bot's token** (docs/domain-change.md,
   docs/certificate.md «Names in several zones») — e.g. `example.org` → `example.net`, both in the bot's
   account: the grace's ONE certificate carries names of both zones. acme.sh's `dns_cf` cannot validate that

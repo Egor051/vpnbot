@@ -218,7 +218,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines += ["", _items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
         lines.append(t("wizard_dump_ready"))
-    elif run.mode in ("protocol", "site", "ipchange", "domain") and snap.helper_steps:
+    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore") and snap.helper_steps:
         lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
         if snap.items:
             lines += ["", _items_block(snap.items)]
@@ -278,6 +278,8 @@ def menu_keyboard(*, active: WizardRun | None, daily: bool) -> InlineKeyboardMar
     rows.append(_row(t("btn_wizard_cert"), "cert:menu"))
     # The decoy site's own screen: its runs need the archive the screen receives.
     rows.append(_row(t("btn_wizard_site"), "site:menu"))
+    # The full backup and the restore: the key, the upload and its own key prompt.
+    rows.append(_row(t("btn_wizard_backup"), "bkp:menu"))
     # The main server's address: its runs need the addresses the screen works out.
     rows.append(_row(t("btn_wizard_ipchange"), "ipc:menu"))
     # The server's domain: its runs need the names and the zone the screen works out.

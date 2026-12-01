@@ -1,0 +1,1013 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-snapshot — the FULL snapshot of a main server (docs/backup-restore.md).
+
+A library, like vpn-bot-wizard-lib: the helpers `vpn-bot-wizard-backup` (mode «💾 Полный
+бэкап») and `vpn-bot-wizard-restore` (mode «♻️ Восстановление») load it by path after the
+same root-owned check. Run directly it prints THE REGISTRY (`registry --json`) — what a
+snapshot holds — for a review; it never writes anything.
+
+THE REGISTRY. Every piece of state a new host needs to become this one, by path:
+
+  key            path                               restore
+  env            /opt/vpn-service/.env              env: the backup's .env, but the keys of
+                                                    HOST_LOCAL_ENV_KEYS keep THIS host's value
+  db             DB_PATH (vpn.db)                   a consistent snapshot (sqlite3 backup API —
+                                                    never a copy of the file and its WAL),
+                                                    quick_check'ed, then migrated by init_db.py
+  xray_config    /usr/local/etc/xray/config.json    replace (REALITY keys, clients)
+  hysteria       /etc/hysteria                      replace (config.yaml: the stats secret; the
+                                                    certificate pair; the masquerade mirror)
+  danted         /etc/danted.conf                   replace
+  nginx_confd    /etc/nginx/conf.d                  replace (the self-steal vhost)
+  site           /var/www                           replace (the decoy site, byte for byte)
+  site_state     /var/lib/vpn-bot-site              replace (state.json; not the kept releases)
+  tls            /etc/vpn-bot/tls                   mirror  (the registry's certificate pair)
+  acme           /root/.acme.sh                     replace (the ACME account, the certificates,
+                                                    acme.sh itself and vpn-bot-cert's DNS hook)
+  cert_state     /var/lib/vpn-bot-cert              replace (vpn-bot-cert's adopted domain)
+  acme_cron      root's crontab: the acme.sh --cron line(s) — merged, never the whole crontab
+  totp_key       /etc/vpn-bot/totp.key              mirror  (the key of totp_credentials)
+  relay_ssh      /etc/vpn-bot/relay_ssh             mirror  (the bot's key to the relay agents;
+                                                    their PINNED host keys are relays.host_key
+                                                    in the database)
+  cf_token       /etc/vpn-bot/dns_failover          mirror  (the bot's ONE Cloudflare token)
+  amnezia        /etc/amnezia                       replace (the WARP account and its config,
+                                                    out-warp-routes.list, the AWG server config)
+  warp_split     /etc/vpn-bot/warp-split.list       mirror
+  warp_split_off /etc/vpn-bot/warp-split.disabled   mirror  (a marker: absent means absent)
+  uninstalled    /etc/vpn-bot/uninstalled           mirror  (vpn-bot-protocol-uninstall's markers)
+  mtproto        /etc/mtproxy/vpn-bot               replace (the managed MTProxy env)
+  protocols      the manifest only: which protocols the host has (vpn-bot-protocol-install
+                 status, the AWG/MTProto/WARP probes) and their versions
+
+  "mirror": the host ends up exactly as the backup — a file the backup does not have is
+  removed. "replace": every file of the backup is written; others are left alone.
+
+NEVER in a snapshot: /etc/vpn-bot/claim.json (a pending claim of THIS install), SSH host
+private keys, the wizard's and the helpers' own state (/var/lib/vpn-bot-wizard, -deploy,
+-host-check, -protocol-install, /var/lib/vpn-bot/{ssh-migration,ufw-deadman}.json — they
+describe THIS host), *.bak copies, logs. tests/test_full_backup_registry.py fails when the
+code references a state path that is neither here nor in NOT_STATE.
+
+THE FORMAT (a tar.gz; the bot encrypts it with Fernet and OFFSITE_BACKUP_ENCRYPTION_KEY):
+
+  FORMAT          "vpnbot-full <version>\n" — the first member
+  manifest.json   format, version, created_at, host (hostname, WAN IPv4, the expected
+                  IPv4), bot (its id: the number before ':' of the token — no secret), app
+                  (commit, schema), db (member, sha256, schema_version, pinned relays),
+                  superadmins, protocols, entries (present or not), files (path, entry,
+                  type file|dir|symlink, mode, owner, group, size, sha256, member, target)
+  db/vpn.db       the database snapshot
+  files/<path>    every regular file, its absolute path without the leading /
+
+A reader refuses: another format, a version newer than FORMAT_VERSION, a member that is not
+one of those names (or a link, a device, a "..", too many, too big), a sha256 that differs.
+services/full_backup.py reads the same format in the bot (tests pin the two together).
+
+TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1, VPN_BOT_WIZARD_ROOT, stub commands).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fnmatch
+import grp
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import ipaddress
+import json
+import os
+import pwd
+import re
+import sqlite3
+import stat
+import sys
+import tarfile
+import tempfile
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load_lib() -> ModuleType:
+    loaded = sys.modules.get("vpn_bot_wizard_lib")
+    if loaded is not None:
+        return loaded
+    path = Path(__file__).resolve().parent / "vpn-bot-wizard-lib"
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_lib", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load_lib()
+
+FORMAT_NAME = "vpnbot-full"
+FORMAT_VERSION = 1
+APP_DIR = "/opt/vpn-service"
+ENV_FILE = f"{APP_DIR}/.env"
+DEFAULT_DB = f"{APP_DIR}/data/vpn.db"
+DB_MEMBER = "db/vpn.db"
+# The keys of .env that describe THIS host's link to Telegram, not the service: the token
+# the bot now answers with (a revoked token is replaced by a new one of the SAME bot) and the
+# Bot API it talks to. A restore keeps this host's values.
+HOST_LOCAL_ENV_KEYS = ("BOT_TOKEN", "TELEGRAM_API_BASE")
+# The Telegram bot download limit is 20 MB; Fernet adds a third (base64) on top of gzip.
+MAX_ARCHIVE_BYTES = 14 << 20
+MAX_FILE_BYTES = 8 << 20
+MAX_RAW_BYTES = 96 << 20
+MAX_MEMBERS = 20000
+EXCLUDE_ALWAYS = ("*.bak", "*.bak.*", "*.bak-*", "*.bak[0-9]*", "ssh_host_*_key", "*.log", "*.log.[0-9]*")
+PROBE_TIMEOUT = 30
+
+
+class SnapshotError(Exception):
+    """A snapshot that cannot be built or read; the message is one line for the run."""
+
+
+@dataclass(frozen=True)
+class Entry:
+    key: str
+    path: str
+    kind: str            # file | dir
+    restore: str         # replace | mirror | env
+    what: str
+    exclude: tuple[str, ...] = ()   # globs relative to the entry's directory
+
+
+REGISTRY: tuple[Entry, ...] = (
+    Entry("env", ENV_FILE, "file", "env", "the bot's .env (all settings, ADMIN_IDS, the offsite key)"),
+    Entry("xray_config", "/usr/local/etc/xray/config.json", "file", "replace", "Xray: REALITY keys and clients"),
+    Entry("hysteria", "/etc/hysteria", "dir", "replace", "Hysteria2: config (stats secret), certificate, masquerade"),
+    Entry("danted", "/etc/danted.conf", "file", "replace", "SOCKS5 (danted) configuration"),
+    Entry("nginx_confd", "/etc/nginx/conf.d", "dir", "replace", "nginx: the self-steal vhost"),
+    Entry("site", "/var/www", "dir", "replace", "the decoy site"),
+    Entry("site_state", "/var/lib/vpn-bot-site", "dir", "replace", "vpn-bot-site's state", exclude=("releases/*", "work/*")),
+    Entry("tls", "/etc/vpn-bot/tls", "dir", "mirror", "the bot's certificate pair (vpn-bot-cert's registry)"),
+    Entry("acme", "/root/.acme.sh", "dir", "replace", "acme.sh: the ACME account, certificates, DNS hook"),
+    Entry("cert_state", "/var/lib/vpn-bot-cert", "dir", "replace", "vpn-bot-cert's state (the adopted domain)"),
+    Entry("totp_key", "/etc/vpn-bot/totp.key", "file", "mirror", "the TOTP key (totp_credentials)"),
+    Entry("relay_ssh", "/etc/vpn-bot/relay_ssh", "dir", "mirror", "the bot's SSH key to the relay agents"),
+    Entry("cf_token", "/etc/vpn-bot/dns_failover", "dir", "mirror", "the bot's Cloudflare token"),
+    Entry("amnezia", "/etc/amnezia", "dir", "replace", "WARP account/config, its routes list, the AWG server config"),
+    Entry("warp_split", "/etc/vpn-bot/warp-split.list", "file", "mirror", "WARP split: the list"),
+    Entry("warp_split_off", "/etc/vpn-bot/warp-split.disabled", "file", "mirror", "WARP split: the off marker"),
+    Entry("uninstalled", "/etc/vpn-bot/uninstalled", "dir", "mirror", "markers of protocols removed from the host"),
+    Entry("mtproto", "/etc/mtproxy/vpn-bot", "dir", "replace", "MTProxy: the managed env (its secret)"),
+)
+# Pieces of state that are not a path of their own: the database, root's acme.sh cron line
+# and the protocol list. Named here so the registry test can ask for every one.
+SPECIAL_KEYS = ("db", "acme_cron", "protocols")
+# State paths the code knows of that a snapshot deliberately leaves out, and why.
+NOT_STATE: dict[str, str] = {
+    "/etc/vpn-bot/claim.json": "a pending first-superadmin claim of THIS install — a restore closes it",
+    "/var/lib/vpn-bot-wizard": "the wizard's runs on THIS host (their status files and logs)",
+    "/var/lib/vpn-bot-deploy": "deploy.sh's own state of THIS host",
+    "/var/lib/vpn-bot-host-check": "the host check's last run on THIS host",
+    "/var/lib/vpn-bot-protocol-install": "the installer's journals of THIS host",
+    "/var/lib/vpn-bot/ssh-migration.json": "THIS host's SSH port migration (SSH is never restored)",
+    "/var/lib/vpn-bot/ufw-deadman.json": "THIS host's UFW dead-man (UFW is computed, never restored)",
+    "/var/lib/vpn-bot/warp-feeds": "a cache of downloaded WARP split feeds (fetched again)",
+}
+ACME_CRON_RE = re.compile(r"acme\.sh.*--cron")
+CRON_FILE = "/var/spool/cron/crontabs/root"
+
+
+def entry_of(key: str) -> Entry:
+    for e in REGISTRY:
+        if e.key == key:
+            return e
+    raise KeyError(key)
+
+
+def registry_json() -> dict[str, Any]:
+    return {
+        "format": FORMAT_NAME, "version": FORMAT_VERSION,
+        "entries": [{"key": e.key, "path": e.path, "kind": e.kind, "restore": e.restore, "what": e.what,
+                     "exclude": list(e.exclude)} for e in REGISTRY],
+        "special": list(SPECIAL_KEYS), "host_local_env": list(HOST_LOCAL_ENV_KEYS), "not_state": NOT_STATE,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Small helpers
+# --------------------------------------------------------------------------- #
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def member_of(path: str) -> str:
+    parts = [p for p in path.split("/") if p not in ("", ".", "..")]
+    return "files/" + "/".join(parts)
+
+
+def unroot(path: Path) -> str:
+    """The host path of *path* (under the seam: the part below VPN_BOT_WIZARD_ROOT)."""
+    text = str(path)
+    root = str(lib.host_path("/")).rstrip("/")
+    if lib.SELFTEST and root and text.startswith(root + "/"):
+        return text[len(root):]
+    return text
+
+
+def owner_names(st: os.stat_result) -> tuple[str, str]:
+    try:
+        user = pwd.getpwuid(st.st_uid).pw_name
+    except KeyError:
+        user = str(st.st_uid)
+    try:
+        group = grp.getgrgid(st.st_gid).gr_name
+    except KeyError:
+        group = str(st.st_gid)
+    return user, group
+
+
+def resolve_owner(user: str, group: str) -> tuple[int, int] | None:
+    """The ids of *user*:*group* on THIS host; None when either is unknown here (yet)."""
+    try:
+        uid = pwd.getpwnam(user).pw_uid if not user.isdigit() else int(user)
+        gid = grp.getgrnam(group).gr_gid if not group.isdigit() else int(group)
+    except KeyError:
+        return None
+    return uid, gid
+
+
+def excluded(entry: Entry, rel: str) -> bool:
+    name = rel.rsplit("/", 1)[-1]
+    if any(fnmatch.fnmatchcase(name, g) for g in EXCLUDE_ALWAYS):
+        return True
+    return any(fnmatch.fnmatchcase(rel, g) for g in entry.exclude)
+
+
+def env_values(text: str) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        m = re.match(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$", line)
+        if not m:
+            continue
+        value = m.group(2).strip()
+        if value[:1] in ("'", '"'):
+            q = value[0]
+            end = value.find(q, 1)
+            value = value[1:end] if end > 0 else value[1:]
+        else:
+            value = re.sub(r"\s+#.*$", "", value).strip()
+        values[m.group(1)] = value
+    return values
+
+
+def merge_env(backup_text: str, current_text: str) -> str:
+    """The backup's .env with every HOST_LOCAL_ENV_KEYS line holding THIS host's value
+    (its last assignment replaced, the rest byte for byte; a key only this host has is
+    appended). A key neither has stays absent."""
+    current = env_values(current_text)
+    lines = backup_text.splitlines(keepends=True)
+    for key in HOST_LOCAL_ENV_KEYS:
+        if key not in current:
+            continue
+        pattern = re.compile(rf"^\s*(?:export\s+)?{key}\s*=")
+        idx = [i for i, line in enumerate(lines) if pattern.match(line)]
+        new_line = f"{key}={current[key]}\n"
+        if idx:
+            for i in idx[:-1]:
+                lines[i] = ""
+            lines[idx[-1]] = new_line
+        else:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.append(new_line)
+    return "".join(lines)
+
+
+def bot_id_of(token: str) -> int | None:
+    m = re.fullmatch(r"([0-9]{5,12}):[A-Za-z0-9_-]{30,}", token.strip())
+    return int(m.group(1)) if m else None
+
+
+def current_env() -> dict[str, str]:
+    return lib.env_file_values(lib.host_path(ENV_FILE))
+
+
+def db_path(env: Mapping[str, str] | None = None) -> str:
+    env = current_env() if env is None else env
+    value = (env.get("DB_PATH") or "").strip() or DEFAULT_DB
+    return value if value.startswith("/") else f"{APP_DIR}/{value}"
+
+
+def code_schema_version() -> int | None:
+    try:
+        text = (lib.host_path(APP_DIR) / "db" / "database.py").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r"^CURRENT_SCHEMA_VERSION\s*=\s*(\d+)", text, re.MULTILINE)
+    return int(m.group(1)) if m else None
+
+
+def checkout_commit() -> str:
+    rc, out = lib.run_cmd(["git", "-C", str(lib.host_path(APP_DIR)), "rev-parse", "HEAD"])
+    value = out.strip().splitlines()[-1] if rc == 0 and out.strip() else ""
+    return value if re.fullmatch(r"[0-9a-f]{40}", value) else ""
+
+
+def wan_ipv4() -> str | None:
+    """The IPv4 of the default route's device (never assumed to be eth0)."""
+    rc, out = lib.run_cmd(["ip", "-4", "route", "show", "default"])
+    dev = None
+    if rc == 0:
+        for line in out.splitlines():
+            parts = line.split()
+            if parts[:1] == ["default"] and "dev" in parts and parts.index("dev") + 1 < len(parts):
+                dev = parts[parts.index("dev") + 1]
+                break
+    if not dev:
+        return None
+    rc, out = lib.run_cmd(["ip", "-4", "-o", "addr", "show", "dev", dev, "scope", "global"])
+    if rc != 0:
+        return None
+    found = []
+    for m in re.finditer(r"\binet\s+([0-9.]+)/", out):
+        with contextlib.suppress(ValueError):
+            found.append(ipaddress.IPv4Address(m.group(1)))
+    public = [a for a in found if a.is_global]
+    pick = (public or found)
+    return str(sorted(pick)[0]) if pick else None
+
+
+# --------------------------------------------------------------------------- #
+# The database
+# --------------------------------------------------------------------------- #
+def rollback_journal_image(image: bytes) -> bytes:
+    """*image* with its header's file format bytes (18, 19) set to the rollback journal: a
+    WAL database's image cannot be deserialized (or opened without its -wal) as WAL. The bot
+    sets journal_mode=WAL again when it opens the file; nothing else differs."""
+    if len(image) >= 100 and image[:16] == b"SQLite format 3\x00" and (image[18] != 1 or image[19] != 1):
+        fixed = bytearray(image)
+        fixed[18] = fixed[19] = 1
+        return bytes(fixed)
+    return image
+
+
+def open_image(image: bytes) -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    conn.deserialize(rollback_journal_image(image))
+    return conn
+
+
+def snapshot_db(path: Path) -> bytes:
+    """A consistent image of the live database (the backup API, read-only, WAL included),
+    quick_check'ed — never a copy of the file next to its WAL."""
+    try:
+        src = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    except sqlite3.Error as exc:
+        raise SnapshotError(f"the database {unroot(path)} cannot be opened: {exc}") from None
+    try:
+        dst = sqlite3.connect(":memory:")
+        try:
+            src.backup(dst)
+            row = dst.execute("PRAGMA quick_check").fetchone()
+            if not row or row[0] != "ok":
+                raise SnapshotError(f"the database snapshot failed quick_check: {row[0] if row else 'no answer'}")
+            return rollback_journal_image(dst.serialize())
+        except sqlite3.Error as exc:
+            raise SnapshotError(f"the database snapshot failed: {exc}") from None
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
+def db_facts(image: bytes) -> dict[str, Any]:
+    """What the plan shows of a database image: its schema, superadmins, pinned relays."""
+    try:
+        conn = open_image(image)
+    except sqlite3.Error as exc:
+        raise SnapshotError(f"the database image cannot be read: {exc}") from None
+    try:
+        facts: dict[str, Any] = {}
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "schema_meta" in tables:
+            meta = dict(conn.execute("SELECT key, value FROM schema_meta"))
+            with contextlib.suppress(TypeError, ValueError):
+                facts["schema_version"] = int(meta.get("schema_version"))  # type: ignore[arg-type]
+            facts["expected_ipv4"] = str(meta.get("ip_expected_ipv4") or "")
+        if "claimed_superadmins" in tables:
+            facts["claimed"] = sorted(int(r[0]) for r in conn.execute("SELECT telegram_user_id FROM claimed_superadmins"))
+        if "relays" in tables:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(relays)")}
+            facts["relays"] = int(conn.execute("SELECT COUNT(*) FROM relays").fetchone()[0])
+            if "host_key" in cols:
+                facts["relays_pinned"] = int(conn.execute(
+                    "SELECT COUNT(*) FROM relays WHERE host_key IS NOT NULL AND host_key != ''").fetchone()[0])
+        if "users" in tables:
+            facts["users"] = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+        if "vpn_keys" in tables:
+            facts["keys"] = int(conn.execute("SELECT COUNT(*) FROM vpn_keys").fetchone()[0])
+        return facts
+    except sqlite3.Error as exc:
+        raise SnapshotError(f"the database image cannot be read: {exc}") from None
+    finally:
+        conn.close()
+
+
+def socks5_accounts(image: bytes) -> list[tuple[str, str]]:
+    """(login, password) of every SOCKS5 access the bot holds active — the Linux accounts
+    danted authenticates (services/socks5.py keeps the password in the payload)."""
+    out: list[tuple[str, str]] = []
+    try:
+        conn = open_image(image)
+    except sqlite3.Error:
+        return out
+    try:
+        rows = conn.execute(
+            "SELECT payload_json FROM proxy_accesses WHERE access_type = 'socks5' AND status IN ('active', 'pending_apply')"
+        ).fetchall()
+    except sqlite3.Error:
+        return out
+    finally:
+        conn.close()
+    for (raw,) in rows:
+        with contextlib.suppress(ValueError, TypeError):
+            payload = json.loads(raw)
+            login, password = str(payload.get("login") or ""), str(payload.get("password") or "")
+            if re.fullmatch(r"vpn_socks_[A-Za-z0-9_]{1,22}", login) and password and not any(
+                    c in password for c in "\n\r\x00:"):
+                out.append((login, password))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Protocols
+# --------------------------------------------------------------------------- #
+ENGINE_PROTOCOLS = ("xray", "hysteria2", "socks5")
+OTHER_PROTOCOLS = ("awg", "mtproto")
+
+
+def _first_line(rc: int, out: str) -> str:
+    line = out.strip().splitlines()[0] if rc == 0 and out.strip() else ""
+    return line[:120]
+
+
+def protocols_now(env: Mapping[str, str]) -> dict[str, Any]:
+    """Which protocols this host has and their versions: vpn-bot-protocol-install status
+    for the engine's three, probes and .env for AWG / MTProto / WARP."""
+    out: dict[str, Any] = {}
+    rc, text = lib.run_cmd(["vpn-bot-protocol-install" if lib.SELFTEST else "/usr/local/sbin/vpn-bot-protocol-install",
+                            "status", "--json"], timeout=PROBE_TIMEOUT)
+    status: dict[str, Any] = {}
+    if rc == 0:
+        for line in text.splitlines():
+            if line.startswith("{"):
+                with contextlib.suppress(ValueError):
+                    status = json.loads(line)
+    engine = status.get("protocols") if isinstance(status.get("protocols"), dict) else {}
+    marker_dir = lib.host_path("/etc/vpn-bot/uninstalled")
+
+    def enabled(key: str) -> bool:
+        return str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "on")
+
+    versions = {
+        "xray": _first_line(*lib.run_cmd(["xray", "version"], timeout=PROBE_TIMEOUT)),
+        "hysteria2": _first_line(*lib.run_cmd(["hysteria", "version"], timeout=PROBE_TIMEOUT)),
+        "socks5": _first_line(*lib.run_cmd(["danted", "-v"], timeout=PROBE_TIMEOUT)),
+    }
+    flags = {"xray": "XRAY_ENABLED", "hysteria2": "HYSTERIA2_ENABLED", "socks5": "SOCKS5_ENABLED",
+             "awg": "AWG_ENABLED", "mtproto": "MTPROTO_ENABLED"}
+    for proto in ENGINE_PROTOCOLS:
+        info = engine.get(proto) if isinstance(engine.get(proto), dict) else {}
+        state = str(info.get("state") or "unknown")
+        out[proto] = {"state": state, "version": versions[proto] if state in ("installed", "partial") else "",
+                      "enabled": enabled(flags[proto]), "engine": True}
+    awg_conf = lib.host_path(env.get("AWG_CONFIG_PATH") or "/etc/amnezia/amneziawg/awg0.conf")
+    awg_state = "uninstalled" if (marker_dir / "awg").is_file() else "installed" if awg_conf.is_file() else "absent"
+    out["awg"] = {"state": awg_state, "version": _first_line(*lib.run_cmd(["awg", "--version"], timeout=PROBE_TIMEOUT))
+                  if awg_state == "installed" else "", "enabled": enabled("AWG_ENABLED"), "engine": False}
+    mt_env = lib.host_path("/etc/mtproxy/vpn-bot/mtproxy.env")
+    mt_state = "uninstalled" if (marker_dir / "mtproto").is_file() else "installed" if mt_env.is_file() else "absent"
+    out["mtproto"] = {"state": mt_state, "version": "", "enabled": enabled("MTPROTO_ENABLED"), "engine": False}
+    warp = lib.host_path(env.get("WARP_CONFIG_PATH") or "/etc/amnezia/out-warp.conf")
+    out["warp"] = {"state": "installed" if warp.is_file() else "absent", "version": "", "enabled": warp.is_file(),
+                   "engine": False}
+    return out
+
+
+def acme_cron_lines() -> list[str]:
+    rc, out = lib.run_cmd(["crontab", "-l", "-u", "root"])
+    if rc != 0:
+        return []
+    return [line for line in out.splitlines() if not line.lstrip().startswith("#") and ACME_CRON_RE.search(line)]
+
+
+# --------------------------------------------------------------------------- #
+# Building
+# --------------------------------------------------------------------------- #
+def _walk(entry: Entry) -> Iterator[tuple[Path, str]]:
+    """(host path, path relative to the entry) of a directory entry, sorted, links not followed."""
+    base = lib.host_path(entry.path)
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        dirnames.sort()
+        rel_dir = os.path.relpath(dirpath, base)
+        rel_dir = "" if rel_dir == "." else rel_dir + "/"
+        kept = []
+        for name in dirnames:
+            rel = f"{rel_dir}{name}"
+            if excluded(entry, rel) or excluded(entry, rel + "/"):
+                continue
+            kept.append(name)
+            yield Path(dirpath) / name, rel
+        dirnames[:] = [d for d in kept if not (Path(dirpath) / d).is_symlink()]
+        for name in sorted(filenames):
+            rel = f"{rel_dir}{name}"
+            if not excluded(entry, rel):
+                yield Path(dirpath) / name, rel
+
+
+@dataclass
+class Built:
+    data: bytes
+    manifest: dict[str, Any]
+
+
+def _file_record(entry: Entry, host: Path, budget: list[int]) -> tuple[dict[str, Any], bytes | None]:
+    st = os.lstat(host)
+    user, group = owner_names(st)
+    rec: dict[str, Any] = {"path": unroot(host), "entry": entry.key, "mode": stat.S_IMODE(st.st_mode),
+                           "owner": user, "group": group}
+    if stat.S_ISLNK(st.st_mode):
+        rec.update(type="symlink", target=os.readlink(host))
+        return rec, None
+    if stat.S_ISDIR(st.st_mode):
+        rec["type"] = "dir"
+        return rec, None
+    if not stat.S_ISREG(st.st_mode):
+        raise SnapshotError(f"{unroot(host)}: not a regular file, a directory or a link")
+    if st.st_size > MAX_FILE_BYTES:
+        raise SnapshotError(f"{unroot(host)}: {st.st_size} bytes — more than {MAX_FILE_BYTES >> 20} MiB per file")
+    fd = os.open(host, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as fh:
+        data = fh.read(MAX_FILE_BYTES + 1)
+    budget[0] += len(data)
+    if budget[0] > MAX_RAW_BYTES:
+        raise SnapshotError(f"the state is more than {MAX_RAW_BYTES >> 20} MiB before compression")
+    rec.update(type="file", size=len(data), sha256=sha256(data), member=member_of(rec["path"]))
+    return rec, data
+
+
+def build(log: Any = None, *, limit: int = MAX_ARCHIVE_BYTES) -> Built:
+    """The snapshot of THIS host, in memory. Raises SnapshotError — never a partial one.
+    *limit*: the compressed size allowed (a restore's own rollback snapshot never goes through
+    Telegram: it may be as big as the state is)."""
+    env = current_env()
+    files: list[dict[str, Any]] = []
+    blobs: list[tuple[str, bytes]] = []
+    entries: list[dict[str, Any]] = []
+    budget = [0]
+    for entry in REGISTRY:
+        host = lib.host_path(entry.path)
+        present = host.exists() or host.is_symlink()
+        entries.append({"key": entry.key, "path": entry.path, "kind": entry.kind, "restore": entry.restore,
+                        "present": present})
+        if not present:
+            continue
+        if entry.kind == "dir" and host.is_symlink():
+            raise SnapshotError(f"{entry.path} is a symlink, not a directory")
+        targets = [(host, "")] if entry.kind == "file" else [(host, ""), *_walk(entry)]
+        for path, _rel in targets:
+            rec, data = _file_record(entry, path, budget)
+            files.append(rec)
+            if data is not None:
+                blobs.append((rec["member"], data))
+    db = lib.host_path(db_path(env))
+    if not db.is_file():
+        raise SnapshotError(f"no database at {db_path(env)}")
+    image = snapshot_db(db)
+    facts = db_facts(image)
+    budget[0] += len(image)
+    token_id = bot_id_of(env.get("BOT_TOKEN", ""))
+    admin_ids = sorted({int(x) for x in re.findall(r"[0-9]+", env.get("ADMIN_IDS", ""))})
+    manifest: dict[str, Any] = {
+        "format": FORMAT_NAME,
+        "version": FORMAT_VERSION,
+        "created_at": lib.iso_now(),
+        "host": {"hostname": os.uname().nodename, "ipv4": wan_ipv4() or "", "expected_ipv4": facts.get("expected_ipv4", "")},
+        "bot": {"id": token_id},
+        "app": {"commit": checkout_commit(), "code_schema_version": code_schema_version()},
+        "db": {"member": DB_MEMBER, "path": db_path(env), "size": len(image), "sha256": sha256(image),
+               "schema_version": facts.get("schema_version"), "relays": facts.get("relays", 0),
+               "relays_pinned": facts.get("relays_pinned", 0), "users": facts.get("users", 0), "keys": facts.get("keys", 0)},
+        "superadmins": {"admin_ids": admin_ids, "claimed": facts.get("claimed", [])},
+        "protocols": protocols_now(env),
+        "acme_cron": acme_cron_lines(),
+        "entries": entries,
+        "files": files,
+    }
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
+        _add(tar, "FORMAT", f"{FORMAT_NAME} {FORMAT_VERSION}\n".encode())
+        _add(tar, "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1, sort_keys=True).encode())
+        _add(tar, DB_MEMBER, image)
+        for name, data in blobs:
+            _add(tar, name, data)
+    data = buf.getvalue()
+    if len(data) > limit:
+        raise SnapshotError(f"the snapshot is {len(data) >> 20} MiB compressed — more than {limit >> 20} MiB "
+                            "(what Telegram lets a bot download once encrypted); see docs/backup-restore.md")
+    if log is not None:
+        log.write(f"snapshot: {len(files)} path(s), {len(blobs)} file(s), database {len(image)} bytes, "
+                  f"{len(data)} bytes compressed")
+    return Built(data=data, manifest=manifest)
+
+
+def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    info.mtime = 0
+    info.mode = 0o600
+    tar.addfile(info, io.BytesIO(data))
+
+
+# --------------------------------------------------------------------------- #
+# Reading
+# --------------------------------------------------------------------------- #
+_MEMBER_RE = re.compile(r"^(FORMAT|manifest\.json|db/vpn\.db|files/[^\x00]+)$")
+
+
+@dataclass
+class Snapshot:
+    manifest: dict[str, Any]
+    members: dict[str, bytes] = field(repr=False)
+
+    @property
+    def db_image(self) -> bytes:
+        return self.members[DB_MEMBER]
+
+    def file_records(self) -> list[dict[str, Any]]:
+        return [r for r in self.manifest.get("files") or [] if isinstance(r, dict)]
+
+    def content(self, rec: Mapping[str, Any]) -> bytes:
+        return self.members[str(rec["member"])]
+
+    def entry_present(self, key: str) -> bool:
+        for e in self.manifest.get("entries") or []:
+            if isinstance(e, dict) and e.get("key") == key:
+                return bool(e.get("present"))
+        return False
+
+    def env_text(self) -> str:
+        for rec in self.file_records():
+            if rec.get("entry") == "env" and rec.get("type") == "file":
+                return self.content(rec).decode("utf-8", errors="replace")
+        raise SnapshotError("the snapshot has no .env")
+
+
+def read(data: bytes) -> Snapshot:
+    """Parse and verify a snapshot (the plaintext tar.gz). SnapshotError on anything off."""
+    try:
+        tar = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise SnapshotError(f"not a snapshot (not a tar.gz: {exc})") from None
+    members: dict[str, bytes] = {}
+    total = 0
+    with tar:
+        try:
+            infos = tar.getmembers()
+        except (tarfile.TarError, OSError, EOFError) as exc:
+            raise SnapshotError(f"the archive is damaged: {exc}") from None
+        if len(infos) > MAX_MEMBERS:
+            raise SnapshotError("too many members")
+        for info in infos:
+            name = info.name
+            if not _MEMBER_RE.match(name) or ".." in name.split("/") or name.startswith("/") or name in members:
+                raise SnapshotError(f"unexpected member {name[:100]!r}")
+            if not info.isfile():
+                raise SnapshotError(f"member {name[:100]!r} is not a regular file")
+            total += info.size
+            if info.size > MAX_RAW_BYTES or total > MAX_RAW_BYTES:
+                raise SnapshotError("the archive unpacks to more than the limit")
+            fh = tar.extractfile(info)
+            if fh is None:
+                raise SnapshotError(f"member {name!r} unreadable")
+            try:
+                members[name] = fh.read()
+            except (tarfile.TarError, OSError, EOFError, ValueError) as exc:
+                raise SnapshotError(f"the archive is damaged: {exc}") from None
+    head = members.get("FORMAT", b"").decode("ascii", errors="replace").strip()
+    m = re.fullmatch(rf"{FORMAT_NAME} ([0-9]{{1,4}})", head)
+    if not m:
+        raise SnapshotError("not a full snapshot of the bot (no FORMAT line)")
+    if int(m.group(1)) > FORMAT_VERSION:
+        raise SnapshotError(f"the snapshot's format {m.group(1)} is newer than this bot reads ({FORMAT_VERSION}): update the bot")
+    try:
+        manifest = json.loads(members.get("manifest.json", b"").decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise SnapshotError("the manifest is not JSON") from None
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT_NAME or manifest.get("version") != int(m.group(1)):
+        raise SnapshotError("the manifest does not match the FORMAT line")
+    db = manifest.get("db") if isinstance(manifest.get("db"), dict) else {}
+    image = members.get(DB_MEMBER)
+    if image is None or sha256(image) != db.get("sha256"):
+        raise SnapshotError("the database in the snapshot is missing or its sha256 differs")
+    seen: set[str] = set()
+    for rec in manifest.get("files") or []:
+        if not isinstance(rec, dict) or not isinstance(rec.get("path"), str) or not rec["path"].startswith("/"):
+            raise SnapshotError("a manifest file record is malformed")
+        path = rec["path"]
+        if ".." in path.split("/") or path in seen or path in NOT_STATE:
+            raise SnapshotError(f"a manifest path is refused: {path[:120]}")
+        seen.add(path)
+        entry = next((e for e in REGISTRY if e.key == rec.get("entry")), None)
+        if entry is None or not (path == entry.path or path.startswith(entry.path.rstrip("/") + "/")):
+            raise SnapshotError(f"{path[:120]} is not under its registry entry")
+        kind = rec.get("type")
+        if kind == "file":
+            blob = members.get(str(rec.get("member")))
+            if blob is None or rec.get("member") != member_of(path) or sha256(blob) != rec.get("sha256"):
+                raise SnapshotError(f"{path[:120]}: missing or its sha256 differs")
+        elif kind == "symlink":
+            if not isinstance(rec.get("target"), str):
+                raise SnapshotError(f"{path[:120]}: a link without a target")
+        elif kind != "dir":
+            raise SnapshotError(f"{path[:120]}: unknown type {kind!r}")
+        if not isinstance(rec.get("mode"), int) or not 0 <= rec["mode"] <= 0o7777:
+            raise SnapshotError(f"{path[:120]}: bad mode")
+    return Snapshot(manifest=manifest, members=members)
+
+
+def read_file(path: Path) -> Snapshot:
+    try:
+        return read(path.read_bytes())
+    except OSError as exc:
+        raise SnapshotError(f"{unroot(path)}: {exc.strerror}") from None
+
+
+# --------------------------------------------------------------------------- #
+# Laying out
+# --------------------------------------------------------------------------- #
+@dataclass
+class Layout:
+    """What a layout did: paths it created (absent before — removed by a rollback), paths
+    whose owner is not known on this host yet (fixed by fix_owners), what it removed."""
+
+    created: list[str] = field(default_factory=list)
+    pending_owner: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    written: int = 0
+
+
+def _chown(path: Path, user: str, group: str, layout: Layout | None, *, link: bool = False) -> None:
+    if lib.SELFTEST or os.geteuid() != 0:
+        return
+    ids = resolve_owner(user, group)
+    if ids is None:
+        if layout is not None:
+            layout.pending_owner.append(unroot(path))
+        ids = (0, 0)
+    os.chown(path, *ids, follow_symlinks=not link)
+
+
+def _ensure_parent(path: Path, layout: Layout) -> None:
+    missing = []
+    parent = path.parent
+    while not parent.exists():
+        missing.append(parent)
+        parent = parent.parent
+    for d in reversed(missing):
+        lib.fence(d)
+        d.mkdir(mode=0o755)
+        layout.created.append(unroot(d))
+
+
+def _remove(path: Path, layout: Layout) -> None:
+    lib.fence(path)
+    if path.is_dir() and not path.is_symlink():
+        for child in sorted(path.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+            if child.is_dir() and not child.is_symlink():
+                child.rmdir()
+            else:
+                child.unlink()
+        path.rmdir()
+    elif path.exists() or path.is_symlink():
+        path.unlink()
+    layout.removed.append(unroot(path))
+
+
+def write_record(snap: Snapshot, rec: Mapping[str, Any], layout: Layout, data: bytes | None = None) -> None:
+    """One path of the snapshot on this host: atomic (tmp + rename in the same directory),
+    its mode and owner (by NAME — the ids of another host mean nothing here)."""
+    host = lib.host_path(str(rec["path"]))
+    lib.fence(host)
+    existed = host.exists() or host.is_symlink()
+    kind = rec["type"]
+    if kind == "dir":
+        if host.is_symlink() or (existed and not host.is_dir()):
+            _remove(host, layout)
+            existed = False
+        if not existed:
+            _ensure_parent(host, layout)
+            host.mkdir(mode=0o700)
+            layout.created.append(unroot(host))
+        os.chmod(host, int(rec["mode"]))
+        _chown(host, str(rec["owner"]), str(rec["group"]), layout)
+        return
+    _ensure_parent(host, layout)
+    if existed and host.is_dir() and not host.is_symlink():
+        _remove(host, layout)
+        existed = False
+    tmp = host.parent / f".{host.name}.restore-{os.getpid()}"
+    with contextlib.suppress(FileNotFoundError):
+        tmp.unlink()
+    if kind == "symlink":
+        os.symlink(str(rec["target"]), tmp)
+        _chown(tmp, str(rec["owner"]), str(rec["group"]), layout, link=True)
+    else:
+        payload = snap.content(rec) if data is None else data
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp, int(rec["mode"]))
+            _chown(tmp, str(rec["owner"]), str(rec["group"]), layout)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
+    os.replace(tmp, host)
+    if not existed:
+        layout.created.append(unroot(host))
+    layout.written += 1
+
+
+def lay_out(snap: Snapshot, *, env_text: str | None, layout: Layout, keys: Sequence[str] | None = None) -> Layout:
+    """Every registry entry of *snap* on this host (all of them, or *keys*). *env_text*: the
+    .env to write instead of the snapshot's (the merged one); None writes the snapshot's."""
+    records = snap.file_records()
+    for entry in REGISTRY:
+        if keys is not None and entry.key not in keys:
+            continue
+        mine = [r for r in records if r.get("entry") == entry.key]
+        host = lib.host_path(entry.path)
+        if not mine:
+            if entry.restore == "mirror" and (host.exists() or host.is_symlink()):
+                _remove(host, layout)
+            continue
+        # Directories first (parents before children), then files and links.
+        for rec in sorted(mine, key=lambda r: (r["type"] != "dir", str(r["path"]).count("/"), str(r["path"]))):
+            data = env_text.encode("utf-8") if entry.key == "env" and env_text is not None and rec["type"] == "file" else None
+            write_record(snap, rec, layout, data)
+        if entry.restore == "mirror" and entry.kind == "dir" and host.is_dir():
+            wanted = {str(r["path"]) for r in mine}
+            for path, _rel in sorted(_walk(entry), key=lambda t: len(t[0].parts), reverse=True):
+                if unroot(path) not in wanted and (path.exists() or path.is_symlink()):
+                    _remove(path, layout)
+    return layout
+
+
+def fix_owners(snap: Snapshot, paths: Sequence[str]) -> list[str]:
+    """The owner of every *paths* entry again, now that the protocols' users exist. Returns
+    the paths whose owner is still unknown here (left root)."""
+    still: list[str] = []
+    if lib.SELFTEST or os.geteuid() != 0:
+        return still
+    by_path = {str(r["path"]): r for r in snap.file_records()}
+    for path in paths:
+        rec = by_path.get(path)
+        host = lib.host_path(path)
+        if rec is None or not (host.exists() or host.is_symlink()):
+            continue
+        ids = resolve_owner(str(rec["owner"]), str(rec["group"]))
+        if ids is None:
+            still.append(path)
+            continue
+        os.chown(host, *ids, follow_symlinks=rec["type"] != "symlink")
+    return still
+
+
+def diff(snap: Snapshot) -> dict[str, list[str]]:
+    """What laying *snap* out would do to this host, per path: create / replace / same /
+    remove (a mirror entry's path the backup does not have)."""
+    out: dict[str, list[str]] = {"create": [], "replace": [], "same": [], "remove": []}
+    records = snap.file_records()
+    for entry in REGISTRY:
+        mine = [r for r in records if r.get("entry") == entry.key]
+        for rec in mine:
+            host = lib.host_path(str(rec["path"]))
+            if not (host.exists() or host.is_symlink()):
+                out["create"].append(str(rec["path"]))
+                continue
+            if rec["type"] == "file":
+                try:
+                    same = host.is_file() and not host.is_symlink() and sha256(host.read_bytes()) == rec["sha256"]
+                except OSError:
+                    same = False
+            elif rec["type"] == "symlink":
+                same = host.is_symlink() and os.readlink(host) == rec["target"]
+            else:
+                same = host.is_dir() and not host.is_symlink()
+            if rec["type"] == "dir":
+                continue  # directories are reported through their files
+            out["same" if same else "replace"].append(str(rec["path"]))
+        if entry.restore != "mirror":
+            continue
+        host = lib.host_path(entry.path)
+        if not mine:
+            if host.exists() or host.is_symlink():
+                out["remove"].append(entry.path)
+            continue
+        if entry.kind == "dir" and host.is_dir():
+            wanted = {str(r["path"]) for r in mine}
+            for path, _rel in _walk(entry):
+                if unroot(path) not in wanted and not path.is_dir():
+                    out["remove"].append(unroot(path))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Root's crontab: only the acme.sh --cron line(s)
+# --------------------------------------------------------------------------- #
+def merge_acme_cron(lines: Sequence[str]) -> list[str]:
+    """Add every acme.sh --cron line of the backup that root's crontab lacks. Returns the
+    lines added (a rollback takes exactly those out)."""
+    wanted = [line for line in lines if ACME_CRON_RE.search(line) and "\n" not in line]
+    if not wanted:
+        return []
+    rc, out = lib.run_cmd(["crontab", "-l", "-u", "root"])
+    current = out.splitlines() if rc == 0 else []
+    if any(ACME_CRON_RE.search(line) and not line.lstrip().startswith("#") for line in current):
+        return []
+    text = "\n".join([*current, *wanted]) + "\n"
+    rc, out = lib.run_cmd(["crontab", "-u", "root", "-"], stdin_text=text)
+    if rc != 0:
+        raise SnapshotError(f"crontab: {out.strip()[-200:]}")
+    return list(wanted)
+
+
+def drop_cron_lines(lines: Sequence[str]) -> None:
+    if not lines:
+        return
+    rc, out = lib.run_cmd(["crontab", "-l", "-u", "root"])
+    if rc != 0:
+        return
+    kept = [line for line in out.splitlines() if line not in lines]
+    lib.run_cmd(["crontab", "-u", "root", "-"], stdin_text="\n".join(kept) + ("\n" if kept else ""))
+
+
+def write_snapshot(path: Path, data: bytes, *, mode: int = 0o600, owner: tuple[int, int] | None = None) -> None:
+    """*data* at *path* atomically (O_NOFOLLOW tmp + rename), *mode*, *owner* (root: 0:0)."""
+    lib.fence(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        if owner is not None and os.geteuid() == 0 and not lib.SELFTEST:
+            os.chown(tmp, *owner)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def summary_lines(manifest: Mapping[str, Any]) -> list[str]:
+    """The snapshot in a few lines (paths and counts — never a value of .env)."""
+    db = manifest.get("db") if isinstance(manifest.get("db"), dict) else {}
+    host = manifest.get("host") if isinstance(manifest.get("host"), dict) else {}
+    protos = manifest.get("protocols") if isinstance(manifest.get("protocols"), dict) else {}
+    have = [f"{p} {str(v.get('version') or '').split(' (')[0]}".strip() for p, v in sorted(protos.items())
+            if isinstance(v, dict) and v.get("state") == "installed"]
+    files = [r for r in manifest.get("files") or [] if isinstance(r, dict) and r.get("type") == "file"]
+    return [
+        f"created {manifest.get('created_at')} on {host.get('hostname') or '?'} ({host.get('ipv4') or '?'})",
+        f"database: schema v{db.get('schema_version')}, {db.get('users', 0)} users, {db.get('keys', 0)} keys, "
+        f"{db.get('relays', 0)} relays ({db.get('relays_pinned', 0)} pinned host keys)",
+        f"protocols: {', '.join(have) or 'none'}",
+        f"files: {len(files)} in {sum(1 for e in manifest.get('entries') or [] if isinstance(e, dict) and e.get('present'))} "
+        "registry entries",
+    ]
+
+
+def _main(argv: Sequence[str]) -> int:
+    if list(argv) in (["registry", "--json"], ["registry"]):
+        print(json.dumps(registry_json(), ensure_ascii=False, sort_keys=True, indent=None if "--json" in argv else 1))
+        return 0
+    print("vpn-bot-wizard-snapshot: the full snapshot library of the setup wizard (docs/backup-restore.md); "
+          "`registry [--json]` prints what a snapshot holds")
+    return 0 if not argv else 2
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

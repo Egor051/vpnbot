@@ -272,6 +272,25 @@ MODES: dict[str, Mode] = {
         },
         timeouts={"plan": 300, "apply": 3300, "verify": 1200, "rollback": 1200},
     ),
+    # «💾 Полный бэкап» (docs/backup-restore.md): READ-ONLY — the full snapshot of the host
+    # (vpn-bot-wizard-snapshot's registry) into the bot's RuntimeDirectory; the bot encrypts
+    # and sends it. Also the scheduled offsite one.
+    "backup": Mode(
+        helper="vpn-bot-wizard-backup",
+        read_only=True,
+        timeouts={"plan": 60, "apply": 900, "verify": 300, "rollback": 60},
+    ),
+    # «♻️ Восстановление» (docs/backup-restore.md): a full snapshot the bot staged (`digest` =
+    # its sha256's first 16 hex) laid over this host — the bot stopped, the files, the database
+    # migrated, the protocols installed by vpn-bot-protocol-install, started, checked; the
+    # rollback lays the host's own snapshot taken first back. apply arms a dead-man (the bot
+    # is down while it runs); installs take apt-get and downloads.
+    "restore": Mode(
+        helper="vpn-bot-wizard-restore",
+        read_only=False,
+        params={"digest": Param("digest", "")},
+        timeouts={"plan": 600, "apply": 3300, "verify": 1200, "rollback": 1500},
+    ),
 }
 
 

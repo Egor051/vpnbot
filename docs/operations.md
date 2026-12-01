@@ -640,6 +640,11 @@ loads via `EnvironmentFile=`); otherwise the helper's path guard refuses to run.
 
 ## Off-site backup coverage and recovery bundle
 
+> **To restore or move a server, use the full snapshot** (`vpnbot_full_*.tar.gz.enc`,
+> `OFFSITE_BACKUP_INCLUDE_FULL`): one versioned, verified artifact that «🧙 Мастер → 💾 Бэкап и
+> восстановление → ♻️ Восстановить из бэкапа» lays over a fresh install — no CLI but install.sh
+> ([backup-restore.md](backup-restore.md)). The three artifacts below are for reading by hand.
+
 The scheduled off-site backup (`OFFSITE_BACKUP_ENCRYPTION_KEY`) delivers three encrypted
 documents to admins via Telegram:
 
