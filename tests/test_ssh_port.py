@@ -36,6 +36,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -1271,3 +1272,23 @@ def test_bad_relay_buttons_are_not_parsed(data: str) -> None:
     from services.ssh_port import parse_relay_callback
 
     assert parse_relay_callback(data) is None
+
+
+def test_every_sshd_check_of_deploy_sh_has_its_privilege_separation_directory() -> None:
+    """sshd -t / -T refuse to run without /run/sshd, which only ssh.service creates — absent
+    under socket activation until the first ssh login (a host rebooted and deployed from the
+    bot, a fresh VM: «Missing privilege separation directory: /run/sshd», every ssh candidate
+    refused). Each call in a function is preceded by sshd_privsep_dir in that function."""
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    body = text[text.index("sshd_privsep_dir() {"):]
+    body = body[:body.index("\n}\n")]
+    assert "case \"${DEPLOY_SELFTEST:-0}\" in 1) return 0 ;; esac" in body, "never under the selftest seam"
+    assert "install -d -m 0755 /run/sshd" in body
+    lines = text.splitlines()
+    calls = [i for i, ln in enumerate(lines)
+             if re.search(r"\bsshd -[tT]\b", ln) and not ln.lstrip().startswith("#") and "echo " not in ln
+             and "--label" not in ln]
+    assert len(calls) >= 5, calls
+    for i in calls:
+        start = max(j for j in range(i + 1) if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\(\) \{", lines[j]))
+        assert any("sshd_privsep_dir" in ln for ln in lines[start:i]), f"deploy.sh:{i + 1}: {lines[i].strip()}"

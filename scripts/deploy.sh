@@ -1894,6 +1894,7 @@ mh_validate_ssh() {
     return 0
   fi
   command -v sshd >/dev/null 2>&1 || { echo "sshd not found — cannot run sshd -t"; return 1; }
+  sshd_privsep_dir
   dropdir="$(dirname "$dst")"
   if ! awk -v d="$dropdir" 'tolower($1) == "include" && index($0, d) { f = 1 } END { exit !f }' "$SSHD_CONFIG"; then
     echo "${SSHD_CONFIG} has no Include of ${dropdir} — the file would not take effect"; return 1
@@ -2108,6 +2109,19 @@ mh_sshd_private_tree() {
   mh_sshd_private_config "$1" "$2"
 }
 
+# sshd -t / sshd -T refuse to run without sshd's privilege separation directory, which only
+# ssh.service's RuntimeDirectory= creates: under socket activation (Ubuntu 24.04's ssh.socket)
+# it is absent until the first ssh connection — a fresh VM, or a host rebooted and deployed
+# from the bot («Обновить бота», «↩️ Откатить версию») before anybody logged in. Then every
+# ssh candidate was «refused» («Missing privilege separation directory: /run/sshd»). Created as
+# ssh.service would (root 0755, in the /run tmpfs); scripts/install.sh does the same. The
+# selftest seam never creates it (its sshd is a stub).
+sshd_privsep_dir() {
+  case "${DEPLOY_SELFTEST:-0}" in 1) return 0 ;; esac
+  [[ -d /run/sshd ]] || install -d -m 0755 /run/sshd 2>/dev/null || true
+  return 0
+}
+
 # The effect proof of a pristine sshd_config: `sshd -T` on a private tree with the
 # host's sshd_config and on one with the package default (the same drop-ins, as Phase
 # 2 leaves them) must print byte for byte the same. This proof — not ALLOW_SSH_CHANGE —
@@ -2118,6 +2132,7 @@ mh_pristine_sshd_proof() {
     echo "class pristine covers the main sshd_config (${SSHD_CONFIG}) only, not ${dst}"; return 1
   fi
   command -v sshd >/dev/null 2>&1 || { echo "sshd not found — no proof that the restore leaves sshd's effective configuration unchanged"; return 1; }
+  sshd_privsep_dir
   if ! mh_sshd_private_tree "$dst" "${base}/now" || ! mh_sshd_private_tree "$cand" "${base}/default"; then
     echo "cannot build the private sshd trees under ${base} — no proof"; return 1
   fi
@@ -3025,6 +3040,7 @@ ssh_alive_status() {
     readarray -t ports < <(systemctl cat "$SSH_SOCKET_UNIT" 2>/dev/null | ssh_listen_ports || true)
   elif [[ "$svc" == "active" ]]; then
     holder="$SSH_UNIT"
+    sshd_privsep_dir
     readarray -t ports < <(sshd -T -f "$SSHD_CONFIG" 2>/dev/null | awk '$1 == "port" { print $2 }' || true)
   else
     echo "neither ${SSH_SOCKET_UNIT} nor ${SSH_UNIT} is active (${sock:-unknown} / ${svc:-unknown})"
@@ -3047,6 +3063,7 @@ ssh_alive_status() {
 mh_ssh_apply() {
   local d sock=0 conf=0 out msg svc
   for d in "$@"; do if [[ "$d" == *.socket.d/* ]]; then sock=1; else conf=1; fi; done
+  sshd_privsep_dir
   out="$(sshd -t -f "$SSHD_CONFIG" 2>&1)" || rollback_now "sshd -t fails on the installed ssh configuration: ${out}"
   svc="$(systemctl is-active "$SSH_UNIT" 2>/dev/null || true)"
   if (( sock )); then
@@ -3392,6 +3409,7 @@ host_files_rollback() {
     systemctl try-reload-or-restart "$RESOLVED_UNIT"; echo "try-reload-or-restart ${RESOLVED_UNIT} (configuration restored): rc=$?"
   fi
   if (( sock || conf )); then
+    sshd_privsep_dir
     out="$(sshd -t -f "$SSHD_CONFIG" 2>&1)" && rc=0 || rc=$?
     if (( rc != 0 )); then
       echo "sshd -t on the RESTORED ssh config FAILED (rc=${rc}: ${out//$'\n'/; }) — ssh NOT reloaded or restarted — MANUAL ACTION REQUIRED, keep your session open"
