@@ -368,6 +368,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **deploy.sh: `sshd -t` / `sshd -T` without `/run/sshd`.** Only ssh.service's `RuntimeDirectory=`
+  creates sshd's privilege separation directory; under socket activation (Ubuntu 24.04's `ssh.socket`) it
+  is absent until the first ssh login, and every ssh candidate of Phase 1 was refused («Missing privilege
+  separation directory: /run/sshd») — on a fresh VM, and on a host rebooted and deployed from the bot
+  before anybody logged in. `sshd_privsep_dir` creates it as ssh.service would (root 0755), as
+  `scripts/install.sh` already did. Found by the rollback drill's first CI runs.
 - **backend-config-sync: REALITY `serverNames` is a list of names.** The skeleton's one
   `<REALITY_SERVER_NAME>` item now matches any non-empty list of names: a domain change's grace (two names)
   would have stopped every deploy in Phase 1 («skeleton has 1 item(s), host has 2»); `install-xray` keeps the
