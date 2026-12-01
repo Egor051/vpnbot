@@ -901,6 +901,15 @@ not affect handshake auth or the health entry.
 > running the new code. One that does not come back is named in the `ROLLBACK REPORT` with the
 > command to restart it by hand.
 
+> **The health poll.** After `systemctl start` the bot must become `active` within
+> `HEALTH_TIMEOUT` (60 s), then **stay** `active` with no restart for `HEALTH_SETTLE` (15 s,
+> polled every 2 s — longer than the unit's `RestartSec=5`), then reach the deployed schema
+> within `SCHEMA_WAIT_TIMEOUT` (60 s) without crash-looping. The stay-up window is what
+> catches a build that dies right at start: under `Type=simple` `is-active` is true at fork,
+> before `main.py` has imported anything, and a deploy with no migration has no schema wait to
+> see the crash in. Any of the three failing is a rollback, with the unit's last journal lines
+> in the deploy log.
+
 > ⏱️ **Rollback loses the health-poll data window — deploy mutating changes at low traffic.**
 > Rollback restores the DB from the backup snapshot taken *before* the mutation. But the new
 > bot is started and then health-polled for up to `HEALTH_TIMEOUT` (**~60 s** by default)

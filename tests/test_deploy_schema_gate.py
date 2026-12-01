@@ -527,6 +527,127 @@ def test_verify_does_not_abort_while_a_healthy_bot_migrates(tmp_path: Path) -> N
 
 
 # --------------------------------------------------------------------------- #
+# bot_start_health_poll(): the stay-up window after is-active
+#
+# Found by the CI rollback drill: a build that dies at start (here: main.py refusing to
+# run) was DEPLOY OK whenever the deploy carried no migration. Under Type=simple
+# is-active is true at fork; NRestarts was read once, before the first crash; and
+# verify_schema_migration's first poll already saw the target schema, so the wait ended
+# before the bot died. The bot must now stay active with NRestarts=0 for HEALTH_SETTLE
+# seconds (polled every 2 s) before the start counts.
+# --------------------------------------------------------------------------- #
+def _start_poll(tmp_path: Path, systemctl_body: str, settle: str = "15",
+                journalctl_body: str | None = None) -> subprocess.CompletedProcess[str]:
+    return _run(
+        tmp_path,
+        f'BOT_LOG="{tmp_path}/bot.log"\n'
+        f"HEALTH_SETTLE={settle}\n"
+        "HEALTH_TIMEOUT=60\n"
+        "bot_start_health_poll\n"
+        'echo "POLL_OK"\n',
+        systemctl_body=systemctl_body,
+        journalctl_body=journalctl_body,
+    )
+
+
+def _counting_systemctl(cnt: Path, is_active: str, nrestarts: str = "echo 0") -> str:
+    """A fake systemctl whose `is-active` answer is `is_active` evaluated with $c = the
+    1-based number of the is-active call (the first one is the start's until-loop)."""
+    return (
+        'case "$*" in\n'
+        "  start*) exit 0;;\n"
+        f"  *NRestarts*) {nrestarts};;\n"
+        "  *is-active*)\n"
+        f'    c=$(cat "{cnt}" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" > "{cnt}"\n'
+        f"    {is_active};;\n"
+        "esac\n"
+        "exit 0\n"
+    )
+
+
+def test_start_poll_rolls_back_a_bot_that_dies_after_is_active(tmp_path: Path) -> None:
+    """active at fork, then gone: auto-restart pending (`activating`) is a dead start."""
+    cnt = tmp_path / "is_active.cnt"
+    proc = _start_poll(
+        tmp_path,
+        _counting_systemctl(
+            cnt, 'if (( c == 1 )); then exit 0; else echo activating; exit 3; fi'),
+        journalctl_body='echo "SystemExit: rollback drill: this build refuses to start"\n',
+    )
+    assert proc.returncode == 42, proc.stdout
+    assert "ROLLBACK_CALLED" in proc.stdout
+    assert "POLL_OK" not in proc.stdout
+    assert "vpn-bot did not stay up for 15s after the start (is-active=activating, NRestarts=0)" in proc.stdout
+    # The operator gets the bot's own last words, through the capped journal read.
+    assert "this build refuses to start" in proc.stdout
+    assert _journalctl_calls(tmp_path)
+    # Caught on the first poll of the window, not at its end.
+    assert cnt.read_text().strip() == "2"
+
+
+def test_start_poll_rolls_back_a_bot_systemd_already_restarted(tmp_path: Path) -> None:
+    """Back to active after a restart between two polls: NRestarts gives it away."""
+    cnt = tmp_path / "nrestarts.cnt"
+    nrestarts = (
+        f'c=$(cat "{cnt}" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" > "{cnt}"\n'
+        # 1st read: the already-looping check right after is-active; later: one restart.
+        "    if (( c == 1 )); then echo 0; else echo 1; fi"
+    )
+    proc = _start_poll(
+        tmp_path,
+        'case "$*" in\n'
+        "  start*) exit 0;;\n"
+        f"  *NRestarts*) {nrestarts};;\n"
+        "  *is-active*) echo active;;\n"
+        "esac\n"
+        "exit 0\n",
+    )
+    assert proc.returncode == 42, proc.stdout
+    assert "vpn-bot did not stay up for 15s after the start (is-active=active, NRestarts=1)" in proc.stdout
+
+
+def test_start_poll_passes_a_bot_that_stays_up_the_whole_window(tmp_path: Path) -> None:
+    cnt = tmp_path / "is_active.cnt"
+    proc = _start_poll(tmp_path, _counting_systemctl(cnt, "echo active"))
+    assert proc.returncode == 0, proc.stdout
+    assert "POLL_OK" in proc.stdout
+    assert "ROLLBACK_CALLED" not in proc.stdout
+    assert "vpn-bot active and stayed up 15s (NRestarts=0)" in proc.stdout
+    # The until-loop's call + ceil(15 / 2) = 8 polls of the window.
+    assert cnt.read_text().strip() == "9"
+    assert not _journalctl_calls(tmp_path)
+
+
+def test_start_poll_junk_settle_knob_falls_back_to_the_default(tmp_path: Path) -> None:
+    cnt = tmp_path / "is_active.cnt"
+    proc = _start_poll(tmp_path, _counting_systemctl(cnt, "echo active"), settle="soon")
+    assert proc.returncode == 0, proc.stdout
+    assert "stayed up 15s" in proc.stdout
+    assert cnt.read_text().strip() == "9"
+
+
+def test_start_poll_still_refuses_a_unit_already_looping(tmp_path: Path) -> None:
+    """The one read right after is-active stays: a unit left flapping is refused at once."""
+    cnt = tmp_path / "is_active.cnt"
+    proc = _start_poll(tmp_path, _counting_systemctl(cnt, "echo active", nrestarts="echo 4"))
+    assert proc.returncode == 42, proc.stdout
+    assert "vpn-bot restart-loop detected (NRestarts=4)" in proc.stdout
+    assert cnt.read_text().strip() == "1"
+
+
+def test_health_settle_outlasts_the_units_restart_delay() -> None:
+    """A crash inside the window must SHOW inside it: `activating` for RestartSec, then
+    a counted restart. A window shorter than RestartSec could end between the two."""
+    deploy = DEPLOY_SH.read_text(encoding="utf-8")
+    settle = re.search(r'^HEALTH_SETTLE="\$\{HEALTH_SETTLE:-(\d+)\}"$', deploy, re.MULTILINE)
+    assert settle, "HEALTH_SETTLE default not found"
+    unit = (ROOT / "deploy" / "vpn-bot.service").read_text(encoding="utf-8")
+    restart_sec = re.search(r"^RestartSec=(\d+)$", unit, re.MULTILINE)
+    assert restart_sec, "RestartSec not found in deploy/vpn-bot.service"
+    assert int(settle.group(1)) > int(restart_sec.group(1))
+
+
+# --------------------------------------------------------------------------- #
 # bot_journal_tail(): the cap is asked of journalctl, not applied afterwards
 #
 # The crash path runs when the bot is ALREADY down and an operator is waiting on

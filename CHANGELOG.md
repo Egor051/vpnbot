@@ -368,6 +368,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **deploy.sh: a build that dies right at start passed the health poll.** Under `Type=simple`
+  `is-active` is true at fork; NRestarts was read once, before the first crash; and with no migration
+  `verify_schema_migration`'s first poll already saw the target schema — so a bot that exited a second
+  after the start was `DEPLOY OK`. `bot_stay_up_window`: the bot must stay `active` with NRestarts=0 for
+  `HEALTH_SETTLE` (15 s, more than the unit's `RestartSec=5`), else a rollback with its journal tail.
+  Shared by the deploy and the version rollback. Found by the CI rollback drill.
 - **deploy.sh: `sshd -t` / `sshd -T` without `/run/sshd`.** Only ssh.service's `RuntimeDirectory=`
   creates sshd's privilege separation directory; under socket activation (Ubuntu 24.04's `ssh.socket`) it
   is absent until the first ssh login, and every ssh candidate of Phase 1 was refused («Missing privilege

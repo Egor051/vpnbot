@@ -201,7 +201,7 @@ tail -n 60 "${WORK}/drill.out"
 grep -q '===== ROLLBACK REPORT =====' "${WORK}/drill.out" || fail "no ROLLBACK REPORT"
 grep -qE '\[deploy:result failed step=(restart|verify) reason=rolled_back\]' "${WORK}/drill.out" \
   || fail "the result line does not say: rolled back in the health poll"
-grep -qE 'did not become active within|restart-loop detected|restarted [0-9]+ time\(s\) during the schema wait|in failed state during the schema wait' \
+grep -qE 'did not become active within|restart-loop detected|did not stay up for [0-9]+s after the start|restarted [0-9]+ time\(s\) during the schema wait|in failed state during the schema wait' \
   "${WORK}/drill.out" || fail "the rollback's reason is not the health poll's"
 grep -q 'skip tests' "${WORK}/drill.out" || fail "the deploy did not use the stamp of the CHECK"
 [[ "$(head_sha)" == "$A" ]] || fail "the tree is at $(head_sha), not A"

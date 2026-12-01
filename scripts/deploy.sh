@@ -949,6 +949,9 @@ MH_SELFTEST_ROOT="${MH_SELFTEST_ROOT:-}"
 
 BOT_UNIT="vpn-bot.service"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
+# Seconds the started bot must then stay active with no restart (bot_stay_up_window):
+# under Type=simple is-active is true at fork, before a broken build has had time to die.
+HEALTH_SETTLE="${HEALTH_SETTLE:-15}"
 # Post-start schema gate: how long to wait for bootstrap() to apply migrations up
 # to the deployed code's CURRENT_SCHEMA_VERSION (schema_version is polled every 2s
 # over this window — is-active goes true before migrations run under Type=simple,
@@ -4941,14 +4944,40 @@ bot_start_health_poll() {
     (( SECONDS < deadline )) || { rollback_now "vpn-bot did not become active within ${HEALTH_TIMEOUT}s"; return 1; }
     sleep 2
   done
-  # One read, ~7s into the start: this only catches a unit that was ALREADY looping
+  # One read right after is-active: this only catches a unit that was ALREADY looping
   # (e.g. left flapping by a previous deploy). It cannot see a bot that is about to
-  # die inside bootstrap(), because under Type=simple is-active goes true before
-  # bootstrap runs and the first crash has not happened yet — that is what
-  # verify_schema_migration's per-poll bot_crash_loop_reason check is for.
+  # die, because under Type=simple is-active goes true at fork, before main.py has
+  # imported anything, and the first crash has not happened yet.
   nrestarts="$(systemctl show -p NRestarts --value "$BOT_UNIT" 2>/dev/null || true)"
   [[ "$nrestarts" == "0" ]] || { rollback_now "vpn-bot restart-loop detected (NRestarts=${nrestarts})"; return 1; }
-  log "vpn-bot active (NRestarts=0)"
+  bot_stay_up_window || return 1
+  log "vpn-bot active and stayed up ${HEALTH_SETTLE}s (NRestarts=0)"
+}
+
+# The stay-up window after is-active (HEALTH_SETTLE seconds, polled every 2 s): the bot
+# must stay `active` with NRestarts=0 the whole time. Without it a build that dies at
+# start — an import error, a refused config, anything before the first log line — passed
+# the health poll whenever the deploy carried no migration: is-active was already true,
+# NRestarts was read before the first crash, and verify_schema_migration's first poll
+# saw the target schema and ended before the bot died (found by the CI rollback drill).
+# HEALTH_SETTLE > the unit's RestartSec=5, so a crash shows by the end of the window as
+# `activating` (auto-restart), `failed`, or a counted restart. A crash later than that,
+# while migrations run, is verify_schema_migration's per-poll bot_crash_loop_reason.
+bot_stay_up_window() {
+  local polls i state restarts
+  [[ "$HEALTH_SETTLE" =~ ^[0-9]+$ ]] || HEALTH_SETTLE=15
+  polls=$(( (HEALTH_SETTLE + 1) / 2 ))
+  for (( i = 0; i < polls; i++ )); do
+    sleep 2
+    state="$(systemctl is-active "$BOT_UNIT" 2>/dev/null || true)"
+    restarts="$(systemctl show -p NRestarts --value "$BOT_UNIT" 2>/dev/null || true)"
+    [[ "$state" == "active" && "$restarts" == "0" ]] && continue
+    warn "vpn-bot did not stay up after the start (is-active=${state:-unknown}, NRestarts=${restarts:-unknown}) — last ${CRASH_JOURNAL_LINES} journal lines of ${BOT_UNIT} follow"
+    bot_journal_tail "$CRASH_JOURNAL_LINES" >&2
+    rollback_now "vpn-bot did not stay up for ${HEALTH_SETTLE}s after the start (is-active=${state:-unknown}, NRestarts=${restarts:-unknown}); see the journal tail above for the real error"
+    return 1
+  done
+  return 0
 }
 
 # Log scan for this run only (content-based, allowlist-filtered). PRIMARY source:
