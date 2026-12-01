@@ -16,6 +16,9 @@ What it speaks
 * ``sendMessage`` — recorded (with its inline keyboard), answered with a Message.
 * ``editMessageText`` — the message's text and keyboard replaced, answered with it.
 * ``deleteMessage`` — recorded.
+* ``sendDocument`` / ``sendPhoto`` — the file kept (multipart), recorded, answered with a Message
+  that carries it; ``getFile`` and ``/file/bot<token>/<path>`` serve a file back — the bot
+  downloads a document it was sent (the restore end-to-end job, tests/e2e/run_restore_e2e.sh).
 * everything else (deleteWebhook, setMyCommands, answerCallbackQuery, …) — ``{"ok": true, "result": true}``.
 
 Control
@@ -30,6 +33,11 @@ Control
   (the offset it polled with, minus one): an injected update is HANDLED once
   this reaches it.
 * ``GET /_control/health`` — 200 once listening.
+* ``POST /_control/upload?name=<file name>`` (the raw bytes as the body) — a file the operator will
+  send; answers ``{"file_id": …}``. ``POST /_control/inject`` ``{"user_id": 1, "document": {"file_id":
+  …}}`` then queues the message that carries it.
+* ``GET /_control/documents`` — every document the bot sent: ``[{"chat_id", "message_id", "file_id",
+  "file_name", "size", "caption"}, …]``; ``GET /_control/file/<file_id>`` — its bytes.
 
 The token never appears in its output: the bot's requests are logged by method
 name only.
@@ -65,6 +73,8 @@ class MockTelegram:
         self.new_update = asyncio.Event()
         self.messages: dict[int, dict[str, Any]] = {}
         self.deleted: list[int] = []
+        self.files: dict[str, tuple[str, bytes]] = {}
+        self.documents: list[dict[str, Any]] = []
 
     async def _params(self, request: web.Request) -> dict[str, Any]:
         params: dict[str, Any] = dict(request.query)
@@ -76,8 +86,69 @@ class MockTelegram:
             else:
                 form = await request.post()
                 for key, value in form.items():
-                    params[key] = value if isinstance(value, str) else str(value)
+                    if isinstance(value, web.FileField):
+                        params[key] = (value.filename or "file", value.file.read())
+                    else:
+                        params[key] = value if isinstance(value, str) else str(value)
         return params
+
+    def _keep(self, name: str, data: bytes) -> str:
+        file_id = f"f{len(self.files) + 1:06d}"
+        self.files[file_id] = (name, data)
+        return file_id
+
+    async def _send_file(self, params: dict[str, Any], field: str) -> dict[str, Any]:
+        chat_id = int(params["chat_id"])
+        raw = params.get(field)
+        if isinstance(raw, str) and raw.startswith("attach://"):  # aiogram: the file in its own part
+            raw = params.get(raw[len("attach://"):])
+        name, data = raw if isinstance(raw, tuple) else ("file", str(raw or "").encode())
+        file_id = self._keep(name, data)
+        message_id = self.next_message_id
+        self.next_message_id += 1
+        caption = str(params.get("caption", ""))
+        self.documents.append({"chat_id": chat_id, "message_id": message_id, "file_id": file_id, "file_name": name,
+                               "size": len(data), "caption": caption, "kind": field})
+        self.messages[message_id] = {"chat_id": chat_id, "text": caption, "buttons": self._buttons(params)}
+        logger.info("%s to chat %d (%d bytes)", field, chat_id, len(data))
+        message = self._message(message_id, chat_id, "")
+        message.pop("text")
+        message["caption"] = caption
+        if field == "photo":
+            message["photo"] = [{"file_id": file_id, "file_unique_id": file_id, "width": 1, "height": 1}]
+        else:
+            message["document"] = {"file_id": file_id, "file_unique_id": file_id, "file_name": name, "file_size": len(data)}
+        return message
+
+    async def m_senddocument(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await self._send_file(params, "document")
+
+    async def m_sendphoto(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await self._send_file(params, "photo")
+
+    async def m_getfile(self, params: dict[str, Any]) -> dict[str, Any]:
+        file_id = str(params.get("file_id", ""))
+        _name, data = self.files.get(file_id, ("", b""))
+        return {"file_id": file_id, "file_unique_id": file_id, "file_size": len(data), "file_path": f"documents/{file_id}"}
+
+    async def file(self, request: web.Request) -> web.Response:
+        if request.match_info["token"] != self.token:
+            return web.Response(status=401)
+        file_id = request.match_info["path"].rsplit("/", 1)[-1]
+        if file_id not in self.files:
+            return web.Response(status=404)
+        return web.Response(body=self.files[file_id][1])
+
+    async def control_upload(self, request: web.Request) -> web.Response:
+        name = request.query.get("name", "upload.bin")
+        return web.json_response({"file_id": self._keep(name, await request.read())})
+
+    async def control_documents(self, _request: web.Request) -> web.Response:
+        return web.json_response(self.documents)
+
+    async def control_file(self, request: web.Request) -> web.Response:
+        found = self.files.get(request.match_info["file_id"])
+        return web.Response(body=found[1]) if found else web.Response(status=404)
 
     async def api(self, request: web.Request) -> web.Response:
         token = request.match_info["token"]
@@ -183,7 +254,8 @@ class MockTelegram:
         user_id = int(body["user_id"])
         if "callback_data" in body:
             return self._inject_callback(user_id, str(body["callback_data"]), int(body.get("message_id") or 0))
-        text = str(body["text"])
+        text = str(body.get("text", ""))
+        document = body.get("document")
         chat_type = str(body.get("chat_type", "private"))
         chat_id = user_id if chat_type == "private" else -1_000_000_000_000 - user_id
         update_id = self.next_update_id
@@ -197,25 +269,27 @@ class MockTelegram:
             chat["first_name"] = "Operator"
         else:
             chat["title"] = "Some group"
-        self.updates.append(
-            {
-                "update_id": update_id,
-                "message": {
-                    "message_id": 10_000 + update_id,
-                    "date": int(time.time()),
-                    "chat": chat,
-                    "from": {
-                        "id": user_id,
-                        "is_bot": False,
-                        "first_name": "Operator",
-                        "username": f"op{user_id}",
-                        "language_code": "en",
-                    },
-                    "text": text,
-                    "entities": entities,
-                },
-            }
-        )
+        message: dict[str, Any] = {
+            "message_id": 10_000 + update_id,
+            "date": int(time.time()),
+            "chat": chat,
+            "from": {
+                "id": user_id,
+                "is_bot": False,
+                "first_name": "Operator",
+                "username": f"op{user_id}",
+                "language_code": "en",
+            },
+        }
+        if isinstance(document, dict):
+            file_id = str(document["file_id"])
+            name, data = self.files[file_id]
+            message["document"] = {"file_id": file_id, "file_unique_id": file_id, "file_name": name,
+                                   "file_size": len(data)}
+        else:
+            message["text"] = text
+            message["entities"] = entities
+        self.updates.append({"update_id": update_id, "message": message})
         self.new_update.set()
         return web.json_response({"update_id": update_id})
 
@@ -258,6 +332,10 @@ def build_app(token: str) -> web.Application:
     app.router.add_get("/_control/messages", mock.control_messages)
     app.router.add_get("/_control/delivered", mock.control_delivered)
     app.router.add_get("/_control/health", mock.control_health)
+    app.router.add_post("/_control/upload", mock.control_upload)
+    app.router.add_get("/_control/documents", mock.control_documents)
+    app.router.add_get("/_control/file/{file_id}", mock.control_file)
+    app.router.add_get("/file/bot{token}/{path:.+}", mock.file)
     app.router.add_route("*", "/bot{token}/{method}", mock.api)
     return app
 

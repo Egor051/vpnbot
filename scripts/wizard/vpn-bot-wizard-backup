@@ -1,0 +1,138 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-backup — the «💾 Полный бэкап» mode of the setup wizard (docs/backup-restore.md).
+
+Read-only: it changes nothing on the host. It builds the FULL snapshot of this main server
+(the registry of vpn-bot-wizard-snapshot: the database through the backup API, .env, the
+protocols' configs, nginx and the decoy site, the certificate and the ACME account, the TOTP
+key, the relays' SSH key, the Cloudflare token, WARP, the markers, the protocol list and
+versions) and hands it to the bot:
+
+  apply     the snapshot (tar.gz, in memory) written into the bot's RuntimeDirectory —
+            /run/vpn-bot/full-backup/<run>.tar.gz, 0600, owned by that directory's owner
+            (the bot's user): tmpfs, so the plaintext never touches a disk. The bot
+            encrypts it with OFFSITE_BACKUP_ENCRYPTION_KEY (Fernet), sends it — to the
+            superadmin who asked, or to every superadmin for the scheduled one (the
+            offsite channel) — and removes the plaintext (services/full_backup.py)
+  verify    the file read back and verified (format, every sha256)
+  rollback  the file removed (a read-only mode: the run stays failed)
+
+Root runs it because root alone reads everything the snapshot needs (/root/.acme.sh,
+xray's config of user nobody, the TOTP key in the helper-nonroot model). Stdlib only.
+TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub commands).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.machinery
+import importlib.util
+import os
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load(name: str, module: str) -> ModuleType:
+    loaded = sys.modules.get(module)
+    if loaded is not None:
+        return loaded
+    path = Path(__file__).resolve().parent / name
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader(module, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+snapshot = _load("vpn-bot-wizard-snapshot", "vpn_bot_wizard_snapshot")
+MODE = "backup"
+# The bot's RuntimeDirectory (deploy/vpn-bot.service) and the bot's copy of the name
+# (services/full_backup.py: <HELPER_STAGING_ROOT>/full-backup/<run>.tar.gz).
+BOT_RUNTIME = "/run/vpn-bot"
+OUT_DIR = f"{BOT_RUNTIME}/full-backup"
+
+
+def out_path(run_id: int) -> Path:
+    return lib.host_path(f"{OUT_DIR}/{run_id}.tar.gz")
+
+
+def bot_owner() -> tuple[int, int]:
+    """The owner of the bot's RuntimeDirectory — the bot's user (root in the root model)."""
+    runtime = lib.host_path(BOT_RUNTIME)
+    try:
+        st = os.stat(runtime, follow_symlinks=False)
+    except FileNotFoundError:
+        raise lib.WizardError(f"{BOT_RUNTIME} does not exist — the bot is not running") from None
+    if not os.path.isdir(runtime) or os.path.islink(runtime):
+        raise lib.WizardError(f"{BOT_RUNTIME} is not a directory")
+    return st.st_uid, st.st_gid
+
+
+def step_plan(ctx: Any) -> int:
+    lines = ["The full snapshot of this host (read-only), what it holds:"]
+    for e in snapshot.REGISTRY:
+        present = lib.host_path(e.path).exists()
+        lines.append(f"  {'+' if present else '-'} {e.key:15} {e.path} — {e.what}")
+    lines.append("  + db              the database (a consistent snapshot)")
+    ctx.event("plan", text="\n".join(lines), noop=False)
+    return 0
+
+
+def step_apply(ctx: Any) -> int:
+    uid, gid = bot_owner()
+    ctx.say("building the snapshot")
+    try:
+        built = snapshot.build(ctx.log)
+    except snapshot.SnapshotError as exc:
+        ctx.event("result", text=f"the snapshot was not made: {exc}", verdict="failed")
+        ctx.log.write(f"snapshot failed: {exc}")
+        return 5
+    out_dir = lib.host_path(OUT_DIR)
+    lib.fence(out_dir)
+    out_dir.mkdir(mode=0o700, exist_ok=True)
+    if out_dir.is_symlink() or not out_dir.is_dir():
+        raise lib.WizardError(f"{OUT_DIR} is not a directory")
+    os.chmod(out_dir, 0o700)
+    if os.geteuid() == 0 and not lib.SELFTEST:
+        os.chown(out_dir, uid, gid)
+    snapshot.write_snapshot(out_path(ctx.run_id), built.data, mode=0o600, owner=(uid, gid))
+    text = "\n".join([*snapshot.summary_lines(built.manifest),
+                      f"size: {len(built.data)} bytes (before encryption)"])
+    ctx.event("result", text=text, verdict="ok", bytes=len(built.data))
+    ctx.log.write(text)
+    return 0
+
+
+def step_verify(ctx: Any) -> int:
+    path = out_path(ctx.run_id)
+    try:
+        snap = snapshot.read_file(path)
+    except snapshot.SnapshotError as exc:
+        ctx.event("result", text=f"the snapshot does not read back: {exc}", verdict="failed")
+        return 4
+    files = sum(1 for r in snap.file_records() if r.get("type") == "file")
+    ctx.log.write(f"verified {path}: {files} file(s), database {snap.manifest['db']['size']} bytes")
+    return 0
+
+
+def step_rollback(ctx: Any) -> int:
+    path = out_path(ctx.run_id)
+    with contextlib.suppress(FileNotFoundError):
+        lib.fence(path)
+        path.unlink()
+        ctx.log.write(f"removed {path}")
+    return 0
+
+
+HANDLERS = {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback}
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, HANDLERS, sys.argv[1:]))

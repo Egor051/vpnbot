@@ -524,6 +524,11 @@ sudo systemctl start vpn-bot vpnbot-hy2-auth vpn-bot-subscription
 
 ## Офсайтовый бэкап: покрытие и бандл восстановления
 
+> **Чтобы восстановить или перенести сервер — полный снимок** (`vpnbot_full_*.tar.gz.enc`,
+> `OFFSITE_BACKUP_INCLUDE_FULL`): один версионированный, проверяемый артефакт, который «🧙 Мастер → 💾 Бэкап
+> и восстановление → ♻️ Восстановить из бэкапа» раскладывает на свежую установку — без CLI, кроме
+> install.sh ([backup-restore.ru.md](backup-restore.ru.md)). Три артефакта ниже — для чтения руками.
+
 Плановый офсайтовый бэкап (`OFFSITE_BACKUP_ENCRYPTION_KEY`) отправляет админам в Telegram три
 зашифрованных документа:
 

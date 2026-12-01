@@ -151,6 +151,15 @@ class SiteStates(StatesGroup):
     archive = State()
 
 
+class RestoreStates(StatesGroup):
+    """«♻️ Восстановить из бэкапа» (bot/handlers/admin_backup.py)."""
+
+    # The next document is a full backup (vpnbot_full_*.tar.gz.enc), after the TOTP.
+    file = State()
+    # Its key, when the configured one does not open it (the message is deleted at once).
+    key = State()
+
+
 class SetupStates(StatesGroup):
     """«🧭 Первичная настройка» typed steps (bot/handlers/first_setup.py)."""
 

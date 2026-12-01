@@ -428,6 +428,9 @@ class IpChangeService:
         ipchange run is active or owes its report (its end moves the expected address)."""
         if self.wizard is not None and await self.wizard.busy_with(MODE):
             return None
+        # A restore moves the host on purpose: its own IP change follows it (services/full_backup.py).
+        if self.wizard is not None and (await self.wizard.busy_with("restore") or await self.store.get_meta("restore_chain")):
+            return None
         obs = await self.observe()
         if not obs.drift or obs.observed is None or obs.expected is None:
             self._streak = ("", 0)

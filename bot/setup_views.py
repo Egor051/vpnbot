@@ -78,5 +78,8 @@ def setup_keyboard(view: SetupView) -> InlineKeyboardMarkup:
 
 
 def offer_keyboard() -> InlineKeyboardMarkup:
+    # A fresh install after its claim may be a move: «♻️» restores a full backup instead
+    # (bot/handlers/admin_backup.py, docs/backup-restore.md).
     return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_setup_start"), "setup:start"),
+                                                 _row(t("btn_bkp_restore"), "bkp:restore"),
                                                  _row(t("btn_setup_later"), "setup:later")])

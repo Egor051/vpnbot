@@ -1,0 +1,1018 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-restore — the «♻️ Восстановление» mode of the setup wizard (docs/backup-restore.md).
+
+Lays a FULL snapshot (vpn-bot-wizard-snapshot: «💾 Полный бэкап» of this or another host)
+over this main server — a fresh install after its claim, or a working one. Parameter
+`digest`: the first 16 hex of the snapshot's sha256; the bot decrypted it (Fernet, the
+offsite key) and staged the plaintext in its RuntimeDirectory
+(/run/vpn-bot/restore/upload.tar.gz, tmpfs).
+
+  plan      the upload taken (O_NOFOLLOW, a regular file, the digest it announced) into the
+            run's directory (/var/lib/vpn-bot-wizard/backups/<run>/, root 0700 — the bot's
+            RuntimeDirectory goes away when the bot stops) and verified (format, version,
+            every sha256, the database's quick_check). Refused: a snapshot of ANOTHER bot
+            (its id differs from this token's), a database newer than this checkout's
+            CURRENT_SCHEMA_VERSION, a format newer than the library reads. The plan: what is
+            overwritten, created and removed (by path; .env by key name — never a value), the
+            protocols vpn-bot-protocol-install will install, the schema's migration, the
+            superadmins (from the backup; a pending claim is closed), the SOCKS5 accounts, the
+            IP change that follows when the backup's address is not this host's
+  apply     the plan recomputed (the host must be as the plan saw it); a dead-man first (the
+            bot is down while this runs: a unit that dies is rolled back by it); then
+              rst_snapshot   THIS host's own full snapshot (the rollback's source)
+              rst_stop       vpn-bot, vpn-bot-subscription, vpnbot-hy2-auth stopped
+              rst_files      every registry entry laid out (.env: the backup's, with this
+                             host's BOT_TOKEN / TELEGRAM_API_BASE); the claim closed
+              rst_db         the database replaced (the old one kept), migrated by the
+                             checkout's init_db.py, the wizard's runs of THIS host carried
+                             over (their status files are here), vpn-bot-db-perms
+              rst_protocols  vpn-bot-protocol-install plan / apply / verify of every protocol
+                             the backup has and this host has not (the restored config is
+                             KEPT: the same REALITY keys, the same clients)
+              rst_accounts   the SOCKS5 Linux accounts of the database's active accesses
+              rst_start      the owners again (by name), acme.sh's --cron line, the
+                             certificate laid out to its readers, the protocols' units and the
+                             bot started
+  verify    the bot active on the CURRENT schema, every restored protocol's verify, then the
+            self-check (its items in this report). Green: the installs committed, the dead-man
+            disarmed, the uploaded snapshot removed, <run>.restore-result.json for the bot
+            (the IP change it starts next, docs/backup-restore.md)
+  rollback  the journal backwards: the bot stopped, the protocols this run installed rolled
+            back by their installer, the accounts removed, the cron line removed, THIS host's
+            snapshot laid back (and every path the restore created removed), the old database
+            back, the claim back, the units started as they were
+
+SSH, UFW and the network configuration are never touched. Stdlib only, every command an
+argv list. TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub
+commands); VPN_BOT_WIZARD_RESTORE_FAIL=<step> fails right after that step (tests only).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sqlite3
+import stat
+import sys
+import time
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load(name: str, module: str) -> ModuleType:
+    loaded = sys.modules.get(module)
+    if loaded is not None:
+        return loaded
+    path = Path(__file__).resolve().parent / name
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader(module, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+snapshot = _load("vpn-bot-wizard-snapshot", "vpn_bot_wizard_snapshot")
+MODE = "restore"
+HELPER = "vpn-bot-wizard-restore"
+UPLOAD_DIR = "/run/vpn-bot/restore"
+UPLOAD_FILE = f"{UPLOAD_DIR}/upload.tar.gz"
+CLAIM_FILE = "/etc/vpn-bot/claim.json"
+PLAN_ARTIFACT = "restore-plan.json"
+RESULT_ARTIFACT = "restore-result.json"
+BOT_UNIT = "vpn-bot.service"
+BOT_UNITS = (BOT_UNIT, "vpn-bot-subscription.service", "vpnbot-hy2-auth.service")
+PROTO_UNITS = {"xray": ("xray.service",), "hysteria2": ("hysteria-server.service",), "socks5": ("danted.service",)}
+# The dead-man: longer than apply (3300 s, the mode's timeout) and than verify (1200 s), so a
+# merely slow step is rolled back by the runner — the timer only when the unit itself died.
+DEADMAN_APPLY = 3500
+DEADMAN_VERIFY = 1500
+INSTALL_TIMEOUT = 1500
+BOT_WAIT = 120 if not lib.SELFTEST else 2
+ORDER = ("rst_snapshot", "rst_stop", "rst_files", "rst_db", "rst_protocols", "rst_accounts", "rst_start",
+         "rst_checks", "rst_selfcheck")
+# The wizard's own state in schema_meta, carried over with its runs (it names run ids of THIS host).
+CARRIED_META = ("wizard_confirmed_run",)
+FLAG_OF = {"awg": "AWG_ENABLED", "mtproto": "MTPROTO_ENABLED"}
+
+
+class Failed(Exception):
+    """A step failed; the message is the run's one line."""
+
+
+def tool(name: str, path: str) -> str:
+    return name if lib.SELFTEST else path
+
+
+def fault(step: str) -> None:
+    if lib.SELFTEST and os.environ.get("VPN_BOT_WIZARD_RESTORE_FAIL") == step:
+        raise Failed(f"selftest: injected failure after {step}")
+
+
+def run_dir(run_id: int) -> Path:
+    d = lib.backup_dir(run_id)
+    lib.fence(d)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    return d
+
+
+def source_path(run_id: int) -> Path:
+    return run_dir(run_id) / "source.tar.gz"
+
+
+def journal_path(run_id: int) -> Path:
+    return run_dir(run_id) / "journal.json"
+
+
+def load_journal(run_id: int) -> dict[str, Any]:
+    try:
+        data = json.loads(journal_path(run_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_journal(run_id: int, journal: Mapping[str, Any]) -> None:
+    snapshot.write_snapshot(journal_path(run_id), json.dumps(journal, sort_keys=True, indent=1).encode(), mode=0o600)
+
+
+def load_artifact(run_id: int, name: str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(lib.artifact_path(run_id, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_artifact(run_id: int, name: str, data: Mapping[str, Any]) -> None:
+    # 0640 root:<the bot's group>: the bot reads the plan's facts (no secret is in them).
+    lib.write_private(lib.artifact_path(run_id, name), json.dumps(data, sort_keys=True).encode(), mode=0o640)
+
+
+def steps_event(ctx: Any, states: Mapping[str, str]) -> None:
+    ctx.event("steps", steps=dict(states), order=list(states))
+
+
+def item(ctx: Any, level: str, key: str, text: str) -> None:
+    ctx.event("item", level=level, key=key, text=text)
+    ctx.log.write(f"[{level}] {key}: {text}")
+
+
+# --------------------------------------------------------------------------- #
+# The upload
+# --------------------------------------------------------------------------- #
+def take_upload(digest: str) -> bytes:
+    """The bot's upload, read once (O_NOFOLLOW, a regular file of root or the bot's user,
+    not writable by others, the digest it announced) and removed."""
+    updir = lib.host_path(UPLOAD_DIR)
+    name = UPLOAD_FILE.rsplit("/", 1)[1]
+    try:
+        dfd = os.open(updir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise Failed(f"{UPLOAD_DIR}: {exc.strerror} — send the backup to the bot again") from None
+    try:
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        except OSError as exc:
+            raise Failed(f"{UPLOAD_FILE}: {exc.strerror} — send the backup to the bot again") from None
+        with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise Failed(f"{UPLOAD_FILE} is not a regular file")
+            if st.st_mode & 0o022 and not lib.SELFTEST:
+                raise Failed(f"{UPLOAD_FILE} is writable by others — refused")
+            data = fh.read(snapshot.MAX_ARCHIVE_BYTES + 1)
+        if len(data) > snapshot.MAX_ARCHIVE_BYTES or not data:
+            raise Failed(f"{UPLOAD_FILE}: {len(data)} bytes (1..{snapshot.MAX_ARCHIVE_BYTES})")
+        if hashlib.sha256(data).hexdigest()[:16] != digest:
+            raise Failed("the upload is not the backup this run was started for (its sha256 differs) — send it again")
+        with contextlib.suppress(OSError):
+            lib.fence(updir / name)
+            os.unlink(name, dir_fd=dfd)
+        return data
+    finally:
+        os.close(dfd)
+
+
+# --------------------------------------------------------------------------- #
+# The plan
+# --------------------------------------------------------------------------- #
+def engine_status() -> dict[str, str]:
+    rc, out = lib.run_cmd([tool("vpn-bot-protocol-install", "/usr/local/sbin/vpn-bot-protocol-install"), "status", "--json"],
+                          timeout=60)
+    status: dict[str, Any] = {}
+    if rc == 0:
+        for line in out.splitlines():
+            if line.startswith("{"):
+                with contextlib.suppress(ValueError):
+                    status = json.loads(line)
+    protos = status.get("protocols") if isinstance(status.get("protocols"), dict) else {}
+    return {p: str((v or {}).get("state") or "unknown") for p, v in protos.items() if isinstance(v, dict)}
+
+
+def tool_present(argv: list[str]) -> bool:
+    rc, _ = lib.run_cmd(argv, timeout=30)
+    return rc == 0
+
+
+def relays_with_agent(image: bytes) -> int:
+    try:
+        conn = snapshot.open_image(image)
+    except sqlite3.Error:
+        return 0
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(relays)")}
+        if "agent_paired_at" not in cols:
+            return 0
+        return int(conn.execute("SELECT COUNT(*) FROM relays WHERE agent_paired_at IS NOT NULL").fetchone()[0])
+    except sqlite3.Error:
+        return 0
+    finally:
+        conn.close()
+
+
+def db_quick_check(image: bytes) -> str:
+    try:
+        conn = snapshot.open_image(image)
+    except sqlite3.Error as exc:
+        return str(exc)
+    try:
+        row = conn.execute("PRAGMA quick_check").fetchone()
+        return str(row[0]) if row else "no answer"
+    except sqlite3.Error as exc:
+        return str(exc)
+    finally:
+        conn.close()
+
+
+def env_text_now() -> str:
+    try:
+        return lib.host_path(snapshot.ENV_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def set_env_key(text: str, key: str, value: str) -> str:
+    """*key* = *value*: its last assignment replaced, the rest byte for byte."""
+    lines = text.splitlines(keepends=True)
+    pattern = re.compile(rf"^\s*(?:export\s+)?{key}\s*=")
+    idx = [i for i, line in enumerate(lines) if pattern.match(line)]
+    if idx:
+        lines[idx[-1]] = f"{key}={value}\n"
+    else:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(f"{key}={value}\n")
+    return "".join(lines)
+
+
+def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
+    manifest = snap.manifest
+    blocking: list[str] = []
+    warnings: list[str] = []
+    env_now = env_text_now()
+    current = snapshot.env_values(env_now)
+    # Whose bot: the number before ':' of the token is the bot's id (a revoked token is
+    # replaced by a new one of the SAME bot, same id).
+    here_id = snapshot.bot_id_of(current.get("BOT_TOKEN", ""))
+    backup_id = (manifest.get("bot") or {}).get("id")
+    if here_id is None:
+        blocking.append("this host's .env has no valid BOT_TOKEN")
+    elif backup_id != here_id:
+        blocking.append(f"the backup is of ANOTHER bot (id {backup_id}); this host runs bot {here_id} — refused")
+    code_schema = snapshot.code_schema_version()
+    db = manifest.get("db") if isinstance(manifest.get("db"), dict) else {}
+    backup_schema = db.get("schema_version")
+    if code_schema is None:
+        blocking.append("the checkout's CURRENT_SCHEMA_VERSION cannot be read")
+    elif not isinstance(backup_schema, int):
+        blocking.append("the backup's database has no schema_version")
+    elif backup_schema > code_schema:
+        blocking.append(f"the backup's database is schema v{backup_schema}, this bot knows v{code_schema}: "
+                        "update the bot first («⬆️ Обновить бота»)")
+    check = db_quick_check(snap.db_image)
+    if check != "ok":
+        blocking.append(f"the backup's database fails quick_check: {check}")
+    diff = snapshot.diff(snap)
+    # .env: names only — the values are secrets.
+    backup_env = snapshot.env_values(snap.env_text())
+    merged_env = snapshot.merge_env(snap.env_text(), env_now)
+    env_changed = sorted(k for k in set(backup_env) | set(current)
+                         if k not in snapshot.HOST_LOCAL_ENV_KEYS and backup_env.get(k) != current.get(k))
+    # Protocols.
+    protos = manifest.get("protocols") if isinstance(manifest.get("protocols"), dict) else {}
+    here = engine_status()
+    install: list[str] = []
+    present: list[str] = []
+    off: list[str] = []
+    for proto in snapshot.ENGINE_PROTOCOLS:
+        info = protos.get(proto) if isinstance(protos.get(proto), dict) else {}
+        if info.get("state") not in ("installed", "partial"):
+            continue
+        if here.get(proto) == "installed":
+            present.append(proto)
+        else:
+            install.append(proto)
+        version = str(info.get("version") or "")
+        if version:
+            warnings.append(f"{proto}: the backup ran {version.split(' (')[0]}; the installer puts its pinned version")
+    awg_here = tool_present(["awg", "--version"])
+    for proto, flag in FLAG_OF.items():
+        info = protos.get(proto) if isinstance(protos.get(proto), dict) else {}
+        if info.get("state") != "installed" or not info.get("enabled"):
+            continue
+        installed_here = awg_here if proto == "awg" else lib.host_path(f"/etc/systemd/system/{current.get('MTPROTO_SERVICE_NAME') or 'mtproxy'}.service").exists()
+        if installed_here:
+            present.append(proto)
+        else:
+            off.append(proto)
+            merged_env = set_env_key(merged_env, flag, "false")
+            warnings.append(f"{proto}: the bot cannot install it — its configuration is restored, {flag}=false until "
+                            "it is installed by hand (docs/backup-restore.md)")
+    warp = protos.get("warp") if isinstance(protos.get("warp"), dict) else {}
+    if warp.get("state") == "installed" and not awg_here:
+        warnings.append("WARP: its account and config are restored; the interface needs amneziawg — install WARP from "
+                        "«WARP» (docs/warp.md)")
+    host = manifest.get("host") if isinstance(manifest.get("host"), dict) else {}
+    ip_old = str(host.get("expected_ipv4") or host.get("ipv4") or "")
+    ip_new = snapshot.wan_ipv4() or ""
+    if ip_old and not ip_new:
+        warnings.append("this host's WAN IPv4 is unknown: the IP change after the restore is not started")
+    sup = manifest.get("superadmins") if isinstance(manifest.get("superadmins"), dict) else {}
+    accounts = snapshot.socks5_accounts(snap.db_image)
+    plan: dict[str, Any] = {
+        "source_sha": source_sha,
+        "created_at": manifest.get("created_at"),
+        "source_host": host.get("hostname") or "",
+        "commit": (manifest.get("app") or {}).get("commit") or "",
+        "bot_id": backup_id,
+        "schema": {"backup": backup_schema, "code": code_schema},
+        "superadmins": {"admin_ids": list(sup.get("admin_ids") or []), "claimed": list(sup.get("claimed") or [])},
+        "claim_open": lib.host_path(CLAIM_FILE).exists(),
+        "files": {k: sorted(v) for k, v in diff.items()},
+        "env_changed": env_changed,
+        "env_sha": hashlib.sha256(merged_env.encode()).hexdigest(),
+        "protocols": {"install": install, "present": present, "off": off},
+        "socks5_accounts": len(accounts),
+        "relays": int(db.get("relays") or 0),
+        "relays_agent": relays_with_agent(snap.db_image),
+        "relays_pinned": int(db.get("relays_pinned") or 0),
+        "ip_old": ip_old,
+        "ip_new": ip_new,
+        "ip_change": bool(ip_old and ip_new and ip_old != ip_new),
+        "blocking": blocking,
+        "warnings": warnings,
+    }
+    canon = json.dumps({k: v for k, v in plan.items() if k not in ("warnings",)}, sort_keys=True)
+    plan["sha256"] = hashlib.sha256(canon.encode()).hexdigest()
+    plan["merged_env"] = merged_env  # not saved in the artifact (see save_plan)
+    return plan
+
+
+def plan_text(plan: Mapping[str, Any]) -> str:
+    files = plan["files"]
+    schema = plan["schema"]
+    sup = plan["superadmins"]
+    protos = plan["protocols"]
+    lines = [f"Restore the backup of {plan['created_at']} (host {plan['source_host'] or '?'}, bot {plan['bot_id']}).", ""]
+    lines.append(f"Database: schema v{schema['backup']} → v{schema['code']}"
+                 + (" (migrated by init_db.py)" if schema["backup"] != schema["code"] else " (as is)")
+                 + f"; {plan['relays']} relay(s), {plan['relays_pinned']} pinned host key(s)")
+    lines.append(f"Superadmins after the restore: ADMIN_IDS {', '.join(map(str, sup['admin_ids'])) or '—'}; "
+                 f"claimed {', '.join(map(str, sup['claimed'])) or '—'}"
+                 + ("; the pending claim is closed" if plan["claim_open"] else ""))
+    lines.append(f"Files: {len(files['replace'])} replaced, {len(files['create'])} created, "
+                 f"{len(files['remove'])} removed, {len(files['same'])} unchanged")
+    for kind in ("replace", "create", "remove"):
+        for path in files[kind][:12]:
+            lines.append(f"  {kind:7} {path}")
+        if len(files[kind]) > 12:
+            lines.append(f"  {kind:7} … and {len(files[kind]) - 12} more")
+    lines.append(f".env: {len(plan['env_changed'])} key(s) take the backup's value"
+                 + (f" ({', '.join(plan['env_changed'][:20])}{', …' if len(plan['env_changed']) > 20 else ''})"
+                    if plan["env_changed"] else "")
+                 + f"; {', '.join(snapshot.HOST_LOCAL_ENV_KEYS)} stay this host's")
+    lines.append(f"Protocols: install {', '.join(protos['install']) or '—'}; already here {', '.join(protos['present']) or '—'}"
+                 + (f"; turned off (not installable by the bot) {', '.join(protos['off'])}" if protos["off"] else ""))
+    if plan["socks5_accounts"]:
+        lines.append(f"SOCKS5: {plan['socks5_accounts']} Linux account(s) created with their passwords from the database")
+    if plan["ip_change"]:
+        lines.append(f"Then: «🌐 Смена IP» {plan['ip_old']} → {plan['ip_new']} starts by itself; the "
+                     f"{plan['relays_agent']} relay(s) with an agent are re-pointed through their agents")
+    lines.append("The bot is stopped while this runs; this host's own snapshot is taken first — a failure puts it back.")
+    lines += [f"WARNING: {w}" for w in plan["warnings"]]
+    lines += [f"BLOCKING: {b}" for b in plan["blocking"]]
+    return "\n".join(lines)
+
+
+def save_plan(run_id: int, plan: Mapping[str, Any]) -> None:
+    save_artifact(run_id, PLAN_ARTIFACT, {k: v for k, v in plan.items() if k != "merged_env"})
+
+
+def step_plan(ctx: Any) -> int:
+    digest = ctx.params["digest"]
+    if not digest:
+        ctx.event("plan", text="BLOCKING: no backup was given (digest is empty)", noop=False)
+        return 3
+    try:
+        data = take_upload(digest)
+        snapshot.write_snapshot(source_path(ctx.run_id), data, mode=0o600)
+        snap = snapshot.read(data)
+    except (Failed, snapshot.SnapshotError) as exc:
+        ctx.event("plan", text=f"BLOCKING: {exc}", noop=False)
+        return 3
+    plan = make_plan(snap, hashlib.sha256(data).hexdigest())
+    save_plan(ctx.run_id, plan)
+    text = plan_text(plan)
+    ctx.log.write(text)
+    steps_event(ctx, {s: "wait" for s in ORDER})
+    ctx.event("plan", text=text, noop=False)
+    return 3 if plan["blocking"] else 0
+
+
+# --------------------------------------------------------------------------- #
+# Apply
+# --------------------------------------------------------------------------- #
+class Progress:
+    def __init__(self, ctx: Any, states: dict[str, str] | None = None) -> None:
+        self.ctx = ctx
+        self.states = states or {s: "wait" for s in ORDER}
+
+    @contextlib.contextmanager
+    def step(self, name: str) -> Iterator[None]:
+        self.states[name] = "run"
+        steps_event(self.ctx, self.states)
+        try:
+            yield
+        except BaseException:
+            self.states[name] = "fail"
+            steps_event(self.ctx, self.states)
+            raise
+        self.states[name] = "ok"
+        steps_event(self.ctx, self.states)
+        fault(name)
+
+    def skip(self, name: str) -> None:
+        self.states[name] = "skip"
+        steps_event(self.ctx, self.states)
+
+
+def unit_active(unit: str) -> bool:
+    _rc, out = lib.run_cmd(["systemctl", "is-active", unit])
+    return out.strip() == "active"
+
+
+def unit_known(unit: str) -> bool:
+    rc, out = lib.run_cmd(["systemctl", "show", "--property=LoadState", "--value", unit])
+    return rc == 0 and out.strip() == "loaded"
+
+
+def unit_enabled(unit: str) -> bool:
+    _rc, out = lib.run_cmd(["systemctl", "is-enabled", unit])
+    return out.strip() in ("enabled", "enabled-runtime", "static", "alias")
+
+
+def systemctl(*args: str) -> None:
+    rc, out = lib.run_cmd(["systemctl", *args], timeout=180)
+    if rc != 0:
+        raise Failed(f"systemctl {' '.join(args)}: {out.strip()[-200:]}")
+
+
+def stop_bot(journal: dict[str, Any], run_id: int) -> None:
+    was = journal.setdefault("units_before", {})
+    for unit in BOT_UNITS:
+        if unit not in was:
+            was[unit] = unit_active(unit)
+    save_journal(run_id, journal)
+    for unit in BOT_UNITS:
+        if was.get(unit):
+            systemctl("stop", unit)
+
+
+def write_db(target: Path, image: bytes) -> None:
+    """*image* as the database at *target*: the old WAL and shm gone first (the bot is
+    stopped and the old database is kept elsewhere), then an atomic rename."""
+    for suffix in ("-wal", "-shm", "-journal"):
+        side = Path(f"{target}{suffix}")
+        with contextlib.suppress(FileNotFoundError):
+            lib.fence(side)
+            side.unlink()
+    snapshot.write_snapshot(target, image, mode=0o600)
+
+
+def carry_over_runs(db: Path, old_db: Path) -> None:
+    """THIS host's wizard runs into the restored database (their status files and logs are
+    here), the backup's own runs out; ids never go back (sqlite_sequence)."""
+    conn = sqlite3.connect(str(db), timeout=30)
+    try:
+        conn.execute("ATTACH DATABASE ? AS old", (str(old_db),))
+        main_cols = [r[1] for r in conn.execute("PRAGMA main.table_info(wizard_runs)")]
+        old_cols = {r[1] for r in conn.execute("PRAGMA old.table_info(wizard_runs)")}
+        if not main_cols:
+            raise Failed("the migrated database has no wizard_runs")
+        cols = [c for c in main_cols if c in old_cols]
+        names = ", ".join(f'"{c}"' for c in cols)
+        old_seq = conn.execute("SELECT seq FROM old.sqlite_sequence WHERE name = 'wizard_runs'").fetchone() if old_cols else None
+        main_seq = conn.execute("SELECT seq FROM main.sqlite_sequence WHERE name = 'wizard_runs'").fetchone()
+        with conn:
+            conn.execute("DELETE FROM main.wizard_runs")
+            if cols:
+                conn.execute(f"INSERT INTO main.wizard_runs ({names}) SELECT {names} FROM old.wizard_runs")  # noqa: S608 — column names from PRAGMA
+            conn.execute("UPDATE main.wizard_runs SET started_by = NULL WHERE started_by IS NOT NULL AND "
+                         "started_by NOT IN (SELECT telegram_user_id FROM main.users)")
+            for key in CARRIED_META:
+                conn.execute("DELETE FROM main.schema_meta WHERE key = ?", (key,))
+                conn.execute("INSERT INTO main.schema_meta (key, value) SELECT key, value FROM old.schema_meta WHERE key = ?",
+                             (key,))
+            top = max([int(r[0]) for r in (old_seq, main_seq) if r] + [
+                int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM main.wizard_runs").fetchone()[0])])
+            conn.execute("DELETE FROM main.sqlite_sequence WHERE name = 'wizard_runs'")
+            conn.execute("INSERT INTO main.sqlite_sequence (name, seq) VALUES ('wizard_runs', ?)", (top,))
+        conn.execute("DETACH DATABASE old")
+    except sqlite3.Error as exc:
+        raise Failed(f"carrying the wizard's runs over: {exc}") from None
+    finally:
+        conn.close()
+
+
+def migrate(ctx: Any) -> None:
+    argv = ["vpn-bot-init-db"] if lib.SELFTEST else [f"{snapshot.APP_DIR}/.venv/bin/python", f"{snapshot.APP_DIR}/init_db.py"]
+    rc, out = ctx.run(argv, timeout=600, env={"BOT_LOCK_PATH": "/run/vpn-bot-restore-initdb.lock"})
+    if rc != 0:
+        raise Failed(f"init_db.py (the schema's migration): {out.strip()[-300:]}")
+
+
+def schema_of(db: Path) -> int | None:
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+        try:
+            row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
+        finally:
+            conn.close()
+        return int(row[0]) if row else None
+    except (sqlite3.Error, ValueError, TypeError):
+        return None
+
+
+def protocol_install(ctx: Any, proto: str, journal: dict[str, Any]) -> None:
+    helper = tool("vpn-bot-protocol-install", "/usr/local/sbin/vpn-bot-protocol-install")
+    rc, out = ctx.run([helper, "plan", proto, "--json"], timeout=300)
+    sha = ""
+    for line in out.splitlines():
+        if line.startswith("{"):
+            with contextlib.suppress(ValueError):
+                obj = json.loads(line)
+                if isinstance(obj, dict) and isinstance(obj.get("sha256"), str):
+                    sha = obj["sha256"]
+                    if obj.get("blocking"):
+                        raise Failed(f"{proto}: the installer's plan blocks: {'; '.join(map(str, obj['blocking']))[:300]}")
+    if rc != 0 or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise Failed(f"{proto}: the installer's plan failed: {out.strip()[-300:]}")
+    journal.setdefault("installed", []).append(proto)
+    save_journal(ctx.run_id, journal)
+    ctx.say(f"installing {proto}")
+    rc, out = ctx.run([helper, "apply", proto, "--expect-plan", sha, "--json"], timeout=INSTALL_TIMEOUT)
+    if rc != 0:
+        raise Failed(f"{proto}: the install failed (exit {rc}): {out.strip()[-300:]}")
+    rc, out = ctx.run([helper, "verify", proto, "--json"], timeout=300)
+    if rc != 0:
+        raise Failed(f"{proto}: the install's verify failed: {out.strip()[-300:]}")
+
+
+def account_exists(login: str) -> bool:
+    rc, _ = lib.run_cmd(["getent", "passwd", login])
+    return rc == 0
+
+
+def group_exists(name: str) -> bool:
+    rc, _ = lib.run_cmd(["getent", "group", name])
+    return rc == 0
+
+
+# The service accounts a restored file may be owned by, created exactly as
+# vpn-bot-protocol-install's `users` step creates them (tests/test_full_backup_restore.py pins
+# the values against it) — BEFORE the files are laid out, so a restored config gets its owner
+# at once: hysteria reads its config.yaml (0600) as its own user when the installer starts it.
+# The installer then finds them and keeps them.
+NOLOGIN = "/usr/sbin/nologin"
+BOT_USER = "vpn-bot"
+BOT_HOME = "/var/lib/vpn-bot"
+HY2_USER = "hysteria"
+HY2_UID = 992
+
+
+def ensure_accounts(ctx: Any, snap: Any, journal: dict[str, Any]) -> list[str]:
+    """Create the service accounts the backup's files name and this host lacks. Returns them."""
+    named = {str(r.get("owner")) for r in snap.file_records()} | {str(r.get("group")) for r in snap.file_records()}
+    made: list[str] = []
+    if BOT_USER in named and not account_exists(BOT_USER):
+        if not group_exists(BOT_USER):
+            journal.setdefault("groups_created", []).append(BOT_USER)
+            save_journal(ctx.run_id, journal)
+            rc, out = ctx.run(["groupadd", "--system", BOT_USER])
+            if rc != 0:
+                raise Failed(f"groupadd {BOT_USER}: {out.strip()[-200:]}")
+        journal.setdefault("users_created", []).append(BOT_USER)
+        save_journal(ctx.run_id, journal)
+        rc, out = ctx.run(["useradd", "--system", "--gid", BOT_USER, "--home-dir", BOT_HOME, "--no-create-home",
+                           "--shell", NOLOGIN, BOT_USER])
+        if rc != 0:
+            raise Failed(f"useradd {BOT_USER}: {out.strip()[-200:]}")
+        made.append(BOT_USER)
+    if HY2_USER in named and not account_exists(HY2_USER):
+        argv = ["useradd", "--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent", "--shell", NOLOGIN]
+        if lib.run_cmd(["getent", "passwd", str(HY2_UID)])[0] != 0:
+            argv += ["--uid", str(HY2_UID)]
+        journal.setdefault("users_created", []).append(HY2_USER)
+        save_journal(ctx.run_id, journal)
+        rc, out = ctx.run([*argv, HY2_USER])
+        if rc != 0:
+            raise Failed(f"useradd {HY2_USER}: {out.strip()[-200:]}")
+        made.append(HY2_USER)
+    return made
+
+
+def create_accounts(ctx: Any, snap: Any, journal: dict[str, Any]) -> int:
+    made = 0
+    for login, password in snapshot.socks5_accounts(snap.db_image):
+        if not account_exists(login):
+            journal.setdefault("accounts", []).append(login)
+            save_journal(ctx.run_id, journal)
+            rc, out = ctx.run(["useradd", "-r", "-s", "/usr/sbin/nologin", login])
+            if rc != 0:
+                raise Failed(f"useradd {login}: {out.strip()[-200:]}")
+            made += 1
+        rc, _ = lib.run_cmd(["chpasswd"], stdin_text=f"{login}:{password}\n")  # never logged: a password
+        if rc != 0:
+            raise Failed(f"chpasswd {login} failed")
+    return made
+
+
+def restart_services(ctx: Any, journal: dict[str, Any]) -> list[str]:
+    """The protocols' units and the bot, on the restored configs. Returns what failed."""
+    failed: list[str] = []
+    systemctl("daemon-reload")
+    rc, out = ctx.run([tool("vpn-bot-cert", "/usr/local/sbin/vpn-bot-cert"), "deploy", "--all"], timeout=300)
+    if rc != 0:
+        item(ctx, "yellow", "cert", f"vpn-bot-cert deploy --all: exit {rc} ({out.strip()[-160:]})")
+    if unit_known("nginx.service") and (unit_active("nginx.service") or unit_enabled("nginx.service")):
+        rc, out = ctx.run(["nginx", "-t"])
+        if rc != 0 or lib.run_cmd(["systemctl", "reload-or-restart", "nginx.service"], timeout=120)[0] != 0:
+            failed.append("nginx.service")
+    for units in PROTO_UNITS.values():
+        for unit in units:
+            if unit_known(unit) and (unit_active(unit) or unit_enabled(unit)):
+                if lib.run_cmd(["systemctl", "restart", unit], timeout=120)[0] != 0:
+                    failed.append(unit)
+    env = snapshot.current_env()
+    awg_unit = f"awg-quick@{env.get('AWG_INTERFACE') or 'awg0'}.service"
+    if unit_active(awg_unit) and lib.run_cmd(["systemctl", "restart", awg_unit], timeout=120)[0] != 0:
+        failed.append(awg_unit)
+    before = journal.get("units_before") or {}
+    for unit in BOT_UNITS:
+        if unit == BOT_UNIT or before.get(unit) or unit_enabled(unit):
+            if not unit_known(unit):
+                continue
+            if lib.run_cmd(["systemctl", "start", unit], timeout=120)[0] != 0:
+                failed.append(unit)
+    return failed
+
+
+def step_apply(ctx: Any) -> int:
+    saved = load_artifact(ctx.run_id, PLAN_ARTIFACT)
+    if saved is None:
+        raise lib.WizardError("no plan for this run — start the restore again")
+    try:
+        data = source_path(ctx.run_id).read_bytes()
+        snap = snapshot.read(data)
+    except (OSError, snapshot.SnapshotError) as exc:
+        raise lib.WizardError(f"the backup of this run cannot be read: {exc}") from None
+    plan = make_plan(snap, hashlib.sha256(data).hexdigest())
+    if plan["sha256"] != saved.get("sha256"):
+        ctx.event("result", text="the host changed since the plan — nothing was done; start the restore again",
+                  verdict="refused")
+        return 3
+    if plan["blocking"]:
+        ctx.event("result", text="; ".join(plan["blocking"]), verdict="refused")
+        return 3
+    journal: dict[str, Any] = {"state": "applying", "started": lib.iso_now(), "plan": plan["sha256"]}
+    save_journal(ctx.run_id, journal)
+    lib.deadman_arm(ctx.run_id, DEADMAN_APPLY, HELPER, ctx.params, log=ctx.log)
+    journal["deadman"] = True
+    save_journal(ctx.run_id, journal)
+    progress = Progress(ctx)
+    try:
+        with progress.step("rst_snapshot"):
+            ctx.say("this host's own snapshot (the rollback's source)")
+            pre = snapshot.build(ctx.log, limit=snapshot.MAX_RAW_BYTES)
+            pre_path = run_dir(ctx.run_id) / "pre-restore.tar.gz"
+            snapshot.write_snapshot(pre_path, pre.data, mode=0o600)
+            journal["pre"] = str(pre_path)
+            journal["pre_db_path"] = str(pre.manifest["db"]["path"])
+            save_journal(ctx.run_id, journal)
+        with progress.step("rst_stop"):
+            ctx.say("stopping the bot")
+            stop_bot(journal, ctx.run_id)
+            journal["units_before"].update({u: unit_active(u) for units in PROTO_UNITS.values() for u in units})
+            save_journal(ctx.run_id, journal)
+        with progress.step("rst_files"):
+            ctx.say("laying the backup's files out")
+            claim = lib.host_path(CLAIM_FILE)
+            if claim.is_file() and not claim.is_symlink():
+                keep = run_dir(ctx.run_id) / "claim.json"
+                snapshot.write_snapshot(keep, claim.read_bytes(), mode=0o600)
+                journal["claim"] = str(keep)
+                save_journal(ctx.run_id, journal)
+            made = ensure_accounts(ctx, snap, journal)
+            if made:
+                ctx.say(f"service accounts created: {', '.join(made)}")
+            layout = snapshot.Layout()
+            journal["layout"] = "started"
+            save_journal(ctx.run_id, journal)
+            try:
+                snapshot.lay_out(snap, env_text=plan["merged_env"], layout=layout)
+            finally:
+                journal["created"] = layout.created
+                journal["pending_owner"] = layout.pending_owner
+                save_journal(ctx.run_id, journal)
+            with contextlib.suppress(FileNotFoundError):
+                lib.fence(claim)
+                claim.unlink()
+                ctx.log.write("the pending claim is closed")
+        with progress.step("rst_db"):
+            ctx.say("the database: replaced, migrated")
+            env = snapshot.env_values(plan["merged_env"])
+            target = lib.host_path(snapshot.db_path(env))
+            old = lib.host_path(journal["pre_db_path"])
+            keep_db = run_dir(ctx.run_id) / "pre-restore.db"
+            if old.is_file():
+                snapshot.write_snapshot(keep_db, snapshot.snapshot_db(old), mode=0o600)
+            else:
+                pre_snap = snapshot.read(pre.data)
+                snapshot.write_snapshot(keep_db, pre_snap.db_image, mode=0o600)
+            journal["pre_db"] = str(keep_db)
+            journal["db_path"] = snapshot.unroot(target)
+            journal["db_replaced"] = True
+            save_journal(ctx.run_id, journal)
+            write_db(target, snapshot.rollback_journal_image(snap.db_image))
+            migrate(ctx)
+            carry_over_runs(target, keep_db)
+            rc, out = ctx.run([tool("vpn-bot-db-perms", "/usr/local/sbin/vpn-bot-db-perms")], timeout=60)
+            if rc != 0:
+                raise Failed(f"vpn-bot-db-perms: {out.strip()[-200:]}")
+            got, want = schema_of(target), snapshot.code_schema_version()
+            if got != want:
+                raise Failed(f"the database is schema v{got} after the migration, the checkout v{want}")
+        install = list(plan["protocols"]["install"])
+        if install:
+            with progress.step("rst_protocols"):
+                for proto in install:
+                    protocol_install(ctx, proto, journal)
+        else:
+            progress.skip("rst_protocols")
+        if snapshot.socks5_accounts(snap.db_image) and engine_status().get("socks5") == "installed":
+            with progress.step("rst_accounts"):
+                made = create_accounts(ctx, snap, journal)
+                ctx.say(f"SOCKS5: {made} account(s) created")
+        else:
+            progress.skip("rst_accounts")
+        with progress.step("rst_start"):
+            paths = [str(r["path"]) for r in snap.file_records()]
+            still = snapshot.fix_owners(snap, paths)
+            if still:
+                item(ctx, "yellow", "owners", f"{len(still)} path(s) keep root: their owner does not exist here "
+                                              f"({', '.join(still[:5])})")
+            added = snapshot.merge_acme_cron(snap.manifest.get("acme_cron") or [])
+            journal["cron_added"] = added
+            save_journal(ctx.run_id, journal)
+            ctx.say("starting the services")
+            failed = restart_services(ctx, journal)
+            if failed:
+                raise Failed(f"not started: {', '.join(failed)}")
+    except Exception as exc:  # whatever broke: a result line, and the runner rolls back
+        journal["error"] = f"{type(exc).__name__}: {exc}"[:500]
+        save_journal(ctx.run_id, journal)
+        ctx.event("result", text=f"the restore failed: {exc}", verdict="failed")
+        ctx.log.write(f"apply failed: {exc}")
+        return 6
+    journal["state"] = "applied"
+    journal["steps"] = dict(progress.states)
+    save_journal(ctx.run_id, journal)
+    ctx.event("result", text="the backup is laid out; the checks follow", verdict="ok")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Verify
+# --------------------------------------------------------------------------- #
+def wait_bot() -> bool:
+    deadline = time.monotonic() + BOT_WAIT
+    while True:
+        if unit_active(BOT_UNIT):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(3 if not lib.SELFTEST else 0.1)
+
+
+def step_verify(ctx: Any) -> int:
+    journal = load_journal(ctx.run_id)
+    plan = load_artifact(ctx.run_id, PLAN_ARTIFACT) or {}
+    if not journal.get("deadman"):
+        raise lib.WizardError("verify without an applied restore")
+    # The apply's dead-man covers apply; verify gets its own budget. A dead-man that cannot be armed
+    # again is no reason to roll back a host that works: the runner still rolls back a failed verify.
+    lib.deadman_disarm(ctx.run_id, log=ctx.log)
+    try:
+        lib.deadman_arm(ctx.run_id, DEADMAN_VERIFY, HELPER, ctx.params, log=ctx.log)
+    except lib.WizardError as exc:
+        item(ctx, "yellow", "deadman", f"the dead-man for verify was not armed: {exc}")
+    done = journal.get("steps") if isinstance(journal.get("steps"), dict) else {}
+    progress = Progress(ctx, {s: str(done.get(s) or "ok") for s in ORDER[:7]} | {s: "wait" for s in ORDER[7:]})
+    red: list[str] = []
+    try:
+        with progress.step("rst_checks"):
+            if wait_bot():
+                item(ctx, "green", "bot", "vpn-bot is active")
+            else:
+                item(ctx, "red", "bot", f"vpn-bot is not active {BOT_WAIT} s after the start")
+                red.append("bot")
+            target = lib.host_path(str(journal.get("db_path") or snapshot.db_path()))
+            got, want = schema_of(target), snapshot.code_schema_version()
+            if got == want:
+                item(ctx, "green", "schema", f"the database is on schema v{got}")
+            else:
+                item(ctx, "red", "schema", f"the database is schema v{got}, the checkout v{want}")
+                red.append("schema")
+            here = engine_status()
+            helper = tool("vpn-bot-protocol-install", "/usr/local/sbin/vpn-bot-protocol-install")
+            for proto in list(plan.get("protocols", {}).get("install") or []) + [
+                    p for p in plan.get("protocols", {}).get("present") or [] if p in snapshot.ENGINE_PROTOCOLS]:
+                rc, _out = ctx.run([helper, "verify", proto, "--json"], timeout=300)
+                if rc == 0 and here.get(proto) == "installed":
+                    item(ctx, "green", proto, f"{proto} works (the installer's verify)")
+                else:
+                    item(ctx, "red", proto, f"{proto}: the installer's verify failed (exit {rc})")
+                    red.append(proto)
+            if red:
+                raise Failed(f"the restored host does not work: {', '.join(red)}")
+        with progress.step("rst_selfcheck"):
+            selfcheck = Path(__file__).resolve().parent / "vpn-bot-wizard-selfcheck"
+            if selfcheck.is_file():
+                ctx.run([str(selfcheck), "apply", "--run", str(ctx.run_id)], timeout=300)
+    except Failed as exc:
+        ctx.event("result", text=f"the restore did not verify: {exc}", verdict="failed")
+        return 4
+    helper = tool("vpn-bot-protocol-install", "/usr/local/sbin/vpn-bot-protocol-install")
+    for proto in journal.get("installed") or []:
+        rc, _out = ctx.run([helper, "commit", proto, "--json"], timeout=120)
+        if rc != 0:
+            item(ctx, "yellow", proto, f"{proto}: the install's commit: exit {rc}")
+    lib.deadman_disarm(ctx.run_id, log=ctx.log)
+    journal["state"] = "committed"
+    save_journal(ctx.run_id, journal)
+    with contextlib.suppress(OSError):
+        source_path(ctx.run_id).unlink()
+    result = {"ip_old": plan.get("ip_old") or "", "ip_new": plan.get("ip_new") or "",
+              "ip_change": bool(plan.get("ip_change")), "relays_agent": int(plan.get("relays_agent") or 0),
+              "created_at": plan.get("created_at"), "source_host": plan.get("source_host") or "",
+              "protocols": plan.get("protocols") or {}, "warnings": plan.get("warnings") or []}
+    save_artifact(ctx.run_id, RESULT_ARTIFACT, result)
+    text = f"restored the backup of {plan.get('created_at')} ({plan.get('source_host') or '?'})"
+    if result["ip_change"]:
+        text += f"; the IP change {result['ip_old']} → {result['ip_new']} follows"
+    ctx.event("result", text=text, verdict="ok")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Rollback
+# --------------------------------------------------------------------------- #
+@contextlib.contextmanager
+def rollback_lock(run_id: int) -> Iterator[None]:
+    """The runner's rollback and the dead-man's never run at once: the second waits and
+    then finds the journal rolled back."""
+    path = run_dir(run_id) / "rollback.lock"
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def remove_created(paths: list[str], keep: set[str]) -> None:
+    for raw in sorted(set(paths), key=lambda p: p.count("/"), reverse=True):
+        if raw in keep:
+            continue
+        host = lib.host_path(raw)
+        with contextlib.suppress(OSError):
+            lib.fence(host)
+            if host.is_dir() and not host.is_symlink():
+                if not any(host.iterdir()):
+                    host.rmdir()
+            elif host.exists() or host.is_symlink():
+                host.unlink()
+
+
+def step_rollback(ctx: Any) -> int:
+    with rollback_lock(ctx.run_id):
+        journal = load_journal(ctx.run_id)
+        if journal.get("state") in ("rolled_back", "committed") or not journal:
+            ctx.log.write(f"rollback: nothing to do (journal {journal.get('state') or 'empty'})")
+            if not ctx.deadman:
+                lib.deadman_disarm(ctx.run_id, log=ctx.log)
+            return 0
+        if not ctx.deadman:
+            lib.deadman_disarm(ctx.run_id, log=ctx.log)
+        problems: list[str] = []
+        ctx.say("rolling back: this host as it was")
+        for unit in BOT_UNITS:
+            if unit_active(unit):
+                lib.run_cmd(["systemctl", "stop", unit], timeout=180)
+        helper = tool("vpn-bot-protocol-install", "/usr/local/sbin/vpn-bot-protocol-install")
+        for proto in reversed(journal.get("installed") or []):
+            rc, _out = ctx.run([helper, "rollback", proto, "--json"], timeout=900)
+            if rc != 0:
+                problems.append(f"{proto}: the installer's rollback exit {rc}")
+        for login in reversed(journal.get("accounts") or []):
+            if ctx.run(["userdel", login])[0] != 0:
+                problems.append(f"userdel {login}")
+        with contextlib.suppress(Exception):
+            snapshot.drop_cron_lines(journal.get("cron_added") or [])
+        pre_snap = None
+        if journal.get("pre"):
+            try:
+                pre_snap = snapshot.read_file(Path(journal["pre"]))
+            except snapshot.SnapshotError as exc:
+                problems.append(f"this host's snapshot: {exc}")
+        if pre_snap is not None and journal.get("layout"):
+            try:
+                snapshot.lay_out(pre_snap, env_text=None, layout=snapshot.Layout())
+                remove_created(journal.get("created") or [], {str(r["path"]) for r in pre_snap.file_records()})
+                snapshot.fix_owners(pre_snap, [str(r["path"]) for r in pre_snap.file_records()])
+            except (snapshot.SnapshotError, OSError) as exc:
+                problems.append(f"the files: {exc}")
+        for name in reversed(journal.get("users_created") or []):
+            if account_exists(name) and ctx.run(["userdel", name])[0] != 0:
+                problems.append(f"userdel {name}")
+        for name in reversed(journal.get("groups_created") or []):
+            if group_exists(name) and ctx.run(["groupdel", name])[0] != 0:
+                problems.append(f"groupdel {name}")
+        if journal.get("claim"):
+            with contextlib.suppress(OSError):
+                claim = lib.host_path(CLAIM_FILE)
+                snapshot.write_snapshot(claim, Path(journal["claim"]).read_bytes(), mode=0o600)
+        if journal.get("db_replaced") and journal.get("pre_db"):
+            try:
+                target = lib.host_path(str(journal["db_path"]))
+                old_target = lib.host_path(str(journal.get("pre_db_path") or journal["db_path"]))
+                image = Path(journal["pre_db"]).read_bytes()
+                write_db(old_target, image)
+                if old_target != target:
+                    # The restore's .env moved the database: the restored copy goes.
+                    for suffix in ("", "-wal", "-shm", "-journal"):
+                        with contextlib.suppress(FileNotFoundError):
+                            Path(f"{target}{suffix}").unlink()
+                ctx.run([tool("vpn-bot-db-perms", "/usr/local/sbin/vpn-bot-db-perms")], timeout=60)
+            except OSError as exc:
+                problems.append(f"the database: {exc}")
+        lib.run_cmd(["systemctl", "daemon-reload"], timeout=120)
+        before = journal.get("units_before") or {}
+        for unit, was in before.items():
+            if was and unit not in BOT_UNITS and unit_known(unit):
+                lib.run_cmd(["systemctl", "restart", unit], timeout=120)
+        if unit_known("nginx.service") and unit_active("nginx.service"):
+            lib.run_cmd(["systemctl", "reload-or-restart", "nginx.service"], timeout=120)
+        for unit in BOT_UNITS:
+            if (before.get(unit) or unit == BOT_UNIT) and unit_known(unit):
+                if lib.run_cmd(["systemctl", "start", unit], timeout=120)[0] != 0:
+                    problems.append(f"{unit} not started")
+        journal["state"] = "rolled_back" if not problems else "rollback_incomplete"
+        journal["rollback_problems"] = problems
+        save_journal(ctx.run_id, journal)
+        text = "rolled back: this host is as it was" if not problems else "rollback INCOMPLETE: " + "; ".join(problems)
+        ctx.event("result", text=text, verdict="rolled_back" if not problems else "failed")
+        ctx.log.write(text)
+        return 0 if not problems else 1
+
+
+HANDLERS = {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback}
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, HANDLERS, sys.argv[1:]))

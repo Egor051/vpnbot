@@ -1128,6 +1128,9 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
         "dom_sni_line",
         "install_step_dom_env",
         "dom_counter_blind",
+        # «💾 Бэкап и восстановление» (superadmin): what the full snapshot holds, every protocol's
+        # configuration included, whether the protocol is on or not.
+        "bkp_holds",
     }
     offenders = {
         key

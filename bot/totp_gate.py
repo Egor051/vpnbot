@@ -100,6 +100,10 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "wizard_domain": "dangerous_wizard_domain",
     "domain_finish": "dangerous_domain_finish",
     "domain_notice": "dangerous_domain_notice",
+    # «💾 Бэкап и восстановление» (bot/handlers/admin_backup.py): the full snapshot into the chat
+    # (every secret of the host off the box), and a restore — the upload and «✅ Применить».
+    "wizard_backup": "dangerous_wizard_backup",
+    "wizard_restore": "dangerous_wizard_restore",
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).
     "first_setup": "dangerous_first_setup",
     "dns_token": "dangerous_dns_token",

@@ -1,0 +1,460 @@
+"""The bot's part of the full backup and the restore (services/full_backup.py, bot/handlers/admin_backup.py).
+
+The snapshot is the real one: taken by scripts/wizard/vpn-bot-wizard-backup on a fake host
+(tests/full_backup_fakes.py). Then:
+
+* the bot encrypts it with the offsite key and sends it — to the chat that asked, or every
+  superadmin for the scheduled one — and no plaintext stays in its RuntimeDirectory;
+* an upload is refused when it is of another key or damaged (Fernet), too old, not a full
+  backup, of another bot, of a newer format or schema; the key the superadmin types is
+  deleted at once and never echoed;
+* after a restore the IP change starts by itself once the restore's unit is gone, then the
+  relays with an agent are re-pointed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import json
+import tarfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.base import StorageKey
+from aiogram.fsm.storage.memory import MemoryStorage
+from full_backup_fakes import BOT_ID, IP_A, IP_B, KEY, TOKEN_B, make_source, take_backup
+from test_admin_fallback_ui import FakeMessage
+from test_admin_wizard_handlers import wizard_run
+from test_relay import ADMIN
+
+from bot.fsm.states import RestoreStates
+from bot.handlers import admin_backup
+from db.database import CURRENT_SCHEMA_VERSION
+from models.dto import WizardRun
+from services import full_backup as fb
+from services.errors import ServiceError
+
+pytestmark = pytest.mark.timeout(120)
+OTHER_KEY = base64.urlsafe_b64encode(b"z" * 32).decode()
+
+
+@pytest.fixture(scope="module")
+def plain(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    return take_backup(make_source(tmp_path_factory.mktemp("src")))
+
+
+def _rebuild(data: bytes, edit: Any) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as src, tarfile.open(fileobj=out, mode="w:gz") as dst:
+        for info in src.getmembers():
+            blob = src.extractfile(info).read()  # type: ignore[union-attr]
+            blob = edit(info.name, blob)
+            info.size = len(blob)
+            dst.addfile(info, io.BytesIO(blob))
+    return out.getvalue()
+
+
+# --------------------------------------------------------------------------- #
+# Encryption, the format, the refusals
+# --------------------------------------------------------------------------- #
+def test_inspect_reads_the_helpers_snapshot(plain: bytes) -> None:
+    info = fb.inspect(plain, code_schema=CURRENT_SCHEMA_VERSION, bot_id=BOT_ID)
+    assert info.bot_id == BOT_ID and info.schema_version == CURRENT_SCHEMA_VERSION
+    assert info.superadmins == {111, 222} and info.ipv4 == IP_A
+    assert "xray" in info.protocols and info.relays == 1 and info.users == 3
+    assert info.files > 15
+
+
+def test_encrypt_then_decrypt_is_the_same_snapshot(plain: bytes) -> None:
+    blob = fb.encrypt(plain, KEY)
+    assert plain not in blob
+    assert fb.decrypt(blob, KEY) == plain
+
+
+@pytest.mark.parametrize("case", ["other_key", "flipped_byte", "truncated"])
+def test_another_key_or_a_damaged_file_is_refused(plain: bytes, case: str) -> None:
+    blob = fb.encrypt(plain, KEY)
+    if case == "flipped_byte":
+        middle = len(blob) // 2
+        blob = blob[:middle] + (b"A" if blob[middle:middle + 1] != b"A" else b"B") + blob[middle + 1:]
+    elif case == "truncated":
+        blob = blob[: len(blob) - 100]
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.decrypt(blob, OTHER_KEY if case == "other_key" else KEY)
+    assert err.value.key == "fbk_err_decrypt"
+
+
+def test_an_old_backup_is_refused(plain: bytes) -> None:
+    blob = fb.encrypt(plain, KEY)
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.decrypt(blob, KEY, now=time.time() + 31 * 86400)
+    assert err.value.key == "fbk_err_too_old" and err.value.params["max"] == fb.MAX_AGE_DAYS
+
+
+def test_a_key_that_is_not_fernets_is_refused(plain: bytes) -> None:
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.decrypt(fb.encrypt(plain, KEY), "hunter2")
+    assert err.value.key == "fbk_err_key_format"
+
+
+@pytest.mark.parametrize(
+    ("edit", "key"),
+    [
+        (lambda n, b: b"vpnbot-full 2\n" if n == "FORMAT" else b, "fbk_err_format_new"),
+        (lambda n, b: b"something else\n" if n == "FORMAT" else b, "fbk_err_not_full"),
+        (lambda n, b: b"EVIL\n" if n == "files/etc/vpn-bot/totp.key" else b, "fbk_err_damaged"),
+        (lambda n, b: b[:200] + bytes([b[200] ^ 1]) + b[201:] if n == "db/vpn.db" else b, "fbk_err_damaged"),
+    ],
+    ids=["format_newer", "not_a_snapshot", "a_file_replaced", "the_db_changed"],
+)
+def test_a_broken_or_newer_snapshot_is_refused(plain: bytes, edit: Any, key: str) -> None:
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.inspect(_rebuild(plain, edit), code_schema=CURRENT_SCHEMA_VERSION, bot_id=BOT_ID)
+    assert err.value.key == key
+
+
+def test_a_backup_of_another_bot_is_refused(plain: bytes) -> None:
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.inspect(plain, code_schema=CURRENT_SCHEMA_VERSION, bot_id=987654321)
+    assert err.value.key == "fbk_err_other_bot" and err.value.params == {"theirs": BOT_ID, "ours": 987654321}
+
+
+def test_a_database_newer_than_the_code_is_refused(plain: bytes) -> None:
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.inspect(plain, code_schema=CURRENT_SCHEMA_VERSION - 1, bot_id=BOT_ID)
+    assert err.value.key == "fbk_err_schema_new"
+
+
+def test_the_old_db_only_offsite_backup_is_not_a_full_one() -> None:
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE t (x)")
+    image = conn.serialize()
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.inspect(image, code_schema=CURRENT_SCHEMA_VERSION, bot_id=BOT_ID)
+    assert err.value.key == "fbk_err_not_full"
+
+
+# --------------------------------------------------------------------------- #
+# The service
+# --------------------------------------------------------------------------- #
+class Store:
+    def __init__(self) -> None:
+        self.meta: dict[str, str] = {}
+
+    async def get_meta(self, key: str) -> str | None:
+        return self.meta.get(key)
+
+    async def set_meta(self, key: str, value: str) -> None:
+        self.meta[key] = value
+
+
+class Audit:
+    def __init__(self) -> None:
+        self.rows: list[dict[str, Any]] = []
+
+    async def write_best_effort(self, **kw: Any) -> None:
+        self.rows.append(kw)
+
+
+class Users:
+    async def require_superadmin(self, user_id: int) -> object:
+        return object()
+
+
+class Wizard:
+    def __init__(self) -> None:
+        self.after_success: dict[str, Any] = {}
+        self.after_finish: dict[str, Any] = {}
+        self.listeners: list[Any] = []
+        self.ticks: list[Any] = []
+        self.schedulers: list[Any] = []
+        self.started: list[tuple[int | None, str, dict[str, Any], dict[str, Any]]] = []
+        self.running: WizardRun | None = None
+        self.alive: bool | None = False
+
+    def register_after_success(self, mode: str, hook: Any) -> None:
+        self.after_success[mode] = hook
+
+    def register_after_finish(self, mode: str, hook: Any) -> None:
+        self.after_finish[mode] = hook
+
+    def add_finish_listener(self, hook: Any) -> None:
+        self.listeners.append(hook)
+
+    def add_tick_hook(self, hook: Any) -> None:
+        self.ticks.append(hook)
+
+    def add_scheduler(self, hook: Any) -> None:
+        self.schedulers.append(hook)
+
+    def installed(self) -> bool:
+        return True
+
+    async def active(self) -> WizardRun | None:
+        return self.running
+
+    async def unit_alive(self, run_id: int) -> bool | None:
+        return self.alive
+
+    async def start(self, actor: int | None, mode: str, raw: dict[str, Any] | None = None, **kw: Any) -> WizardRun:
+        self.started.append((actor, mode, dict(raw or {}), kw))
+        return wizard_run(id=40 + len(self.started), mode=mode, origin=kw.get("origin", "manual"))
+
+
+class Relays:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int, str, str, str]] = []
+
+    async def change_forward(self, actor: int, relay_id: int, *, target_host: str, tcp: str, udp: str) -> object:
+        if relay_id == 3:
+            raise ServiceError("relay занят", key="relay_busy")
+        self.calls.append((actor, relay_id, target_host, tcp, udp))
+        return object()
+
+
+class RelaysRepo:
+    async def list_all(self) -> list[Any]:
+        agent = SimpleNamespace(target_host="vpn.example.net", tcp_ports=(443,), udp_ports=(443,), last_status={})
+        return [
+            SimpleNamespace(id=1, name="he1", enabled=True, is_hub=False, agent=agent),
+            SimpleNamespace(id=2, name="hub", enabled=True, is_hub=True, agent=agent),
+            SimpleNamespace(id=3, name="busy", enabled=True, is_hub=False, agent=agent),
+            SimpleNamespace(id=4, name="manual", enabled=True, is_hub=False, agent=None),
+            SimpleNamespace(id=5, name="off", enabled=False, is_hub=False, agent=agent),
+        ]
+
+
+class Firewall:
+    def __init__(self) -> None:
+        self.reasons: list[str] = []
+
+    async def apply(self, reason: str) -> object:
+        self.reasons.append(reason)
+        return SimpleNamespace(ok=True, summary="3 rule(s)")
+
+
+class World:
+    def __init__(self, tmp: Path, *, key: str = KEY) -> None:
+        self.wizard = Wizard()
+        self.store = Store()
+        self.audit = Audit()
+        self.relays = Relays()
+        self.firewall = Firewall()
+        self.staging = tmp / "run"
+        self.state = tmp / "state"
+        self.staging.mkdir()
+        self.state.mkdir()
+        self.sent: list[tuple[int, bytes, str, str]] = []
+        self.messages: list[tuple[int, str]] = []
+        self.svc = fb.FullBackupService(
+            wizard=self.wizard,  # type: ignore[arg-type]
+            store=self.store, audit=self.audit, users=Users(), staging_root=self.staging,  # type: ignore[arg-type]
+            key=lambda: key, interval=604800, scheduled=True, bot_token=TOKEN_B, admins=lambda: [ADMIN, 2],
+            state_dir=self.state, relays=self.relays, relays_repo=RelaysRepo(), firewall=self.firewall,
+        )
+
+        async def send_document(chat: int, data: bytes, name: str, caption: str) -> bool:
+            self.sent.append((chat, data, name, caption))
+            return True
+
+        async def send_message(chat: int, text: str) -> int | None:
+            self.messages.append((chat, text))
+            return 900 + len(self.messages)
+
+        self.svc.send_document = send_document
+        self.svc.send_message = send_message
+
+    def leave_snapshot(self, run_id: int, data: bytes) -> Path:
+        path = self.svc.backup_path(run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+def test_the_service_registers_its_hooks(world: World) -> None:
+    assert set(world.wizard.after_success) == {"backup", "restore"}
+    assert set(world.wizard.after_finish) == {"backup"}
+    assert world.wizard.listeners and world.wizard.ticks and world.wizard.schedulers
+
+
+async def test_a_manual_backup_is_encrypted_sent_to_its_chat_and_the_plaintext_removed(world: World, plain: bytes) -> None:
+    path = world.leave_snapshot(5, plain)
+    note = await world.svc._after_backup(wizard_run(id=5, mode="backup", chat_id=ADMIN, state="succeeded"))
+    assert not path.exists()
+    ((chat, blob, name, _caption),) = world.sent
+    assert chat == ADMIN and name.startswith("vpnbot_full_") and name.endswith(".tar.gz.enc")
+    assert fb.decrypt(blob, KEY) == plain and plain[:200] not in blob
+    assert note is not None and name in note and "1/1" in note
+    assert world.store.meta[fb.META_LAST]
+    assert world.audit.rows[-1]["action"] == "full_backup_sent"
+
+
+async def test_the_scheduled_backup_goes_to_every_superadmin(world: World, plain: bytes) -> None:
+    world.leave_snapshot(6, plain)
+    await world.svc._after_backup(wizard_run(id=6, mode="backup", chat_id=None, origin="scheduled", state="succeeded"))
+    assert [s[0] for s in world.sent] == [ADMIN, 2]
+
+
+async def test_without_a_key_nothing_is_sent_and_no_plaintext_stays(tmp_path: Path, plain: bytes) -> None:
+    world = World(tmp_path, key="")
+    path = world.leave_snapshot(7, plain)
+    note = await world.svc._after_backup(wizard_run(id=7, mode="backup", state="succeeded"))
+    assert world.sent == [] and not path.exists() and note and "OFFSITE_BACKUP_ENCRYPTION_KEY" in note
+    with pytest.raises(fb.FullBackupError) as err:
+        await world.svc.start_backup(ADMIN, chat_id=ADMIN, message_id=1)
+    assert err.value.key == "fbk_err_no_key"
+
+
+async def test_a_failed_backup_run_leaves_no_plaintext(world: World, plain: bytes) -> None:
+    path = world.leave_snapshot(8, plain)
+    await world.svc._discard_backup(wizard_run(id=8, mode="backup", state="failed"))
+    assert not path.exists()
+
+
+async def test_the_scheduled_backup_runs_when_due_and_backs_off_after_an_attempt(world: World) -> None:
+    run = await world.svc.maybe_scheduled()
+    assert run is not None and world.wizard.started[-1][:2] == (None, "backup")
+    assert world.wizard.started[-1][3] == {"origin": "scheduled"}
+    assert await world.svc.maybe_scheduled() is None  # the attempt waits an hour
+    world.store.meta[fb.META_ATTEMPT] = "2000-01-01T00:00:00+00:00"
+    from datetime import datetime, timezone
+
+    world.store.meta[fb.META_LAST] = datetime.now(timezone.utc).isoformat()
+    assert await world.svc.maybe_scheduled() is None  # the last one is recent
+    world.wizard.running = wizard_run()
+    world.store.meta[fb.META_LAST] = "2000-01-01T00:00:00+00:00"
+    assert await world.svc.maybe_scheduled() is None  # something else runs
+
+
+def test_an_upload_opens_with_the_configured_key_or_the_one_given(world: World, plain: bytes) -> None:
+    got, info = world.svc.open_upload(fb.encrypt(plain, KEY))
+    assert got == plain and info.bot_id == BOT_ID
+    with pytest.raises(fb.FullBackupError) as err:
+        world.svc.open_upload(fb.encrypt(plain, OTHER_KEY))
+    assert err.value.key == "fbk_err_decrypt"
+    got, _ = world.svc.open_upload(fb.encrypt(plain, OTHER_KEY), OTHER_KEY)
+    assert got == plain
+
+
+def test_staging_is_private_and_the_digest_is_the_plaintexts(world: World, plain: bytes) -> None:
+    import hashlib
+
+    digest = world.svc.stage(plain)
+    assert digest == hashlib.sha256(plain).hexdigest()[:16]
+    assert world.svc.upload_path.read_bytes() == plain
+    assert world.svc.upload_path.stat().st_mode & 0o777 == 0o600
+    assert world.svc.upload_path.parent.stat().st_mode & 0o777 == 0o700
+    world.svc.discard_upload()
+    assert not world.svc.upload_path.exists()
+
+
+async def test_a_restore_queues_the_ip_change_and_the_tick_starts_it_once_the_unit_is_gone(world: World) -> None:
+    (world.state / f"21.{fb.RESULT_ARTIFACT}").write_text(json.dumps(
+        {"ip_change": True, "ip_old": IP_A, "ip_new": IP_B, "created_at": "t", "source_host": "old"}), encoding="utf-8")
+    restore = wizard_run(id=21, mode="restore", state="succeeded", started_by=ADMIN, chat_id=ADMIN)
+    note = await world.svc._after_restore(restore)
+    assert note == f"UFW: 3 rule(s)\n🌐 {IP_A} → {IP_B}" and await world.svc.chain_pending()
+    assert world.firewall.reasons == ["restoring a backup"]
+    assert world.audit.rows[-1]["action"] == "restore_applied"
+    world.wizard.alive = True
+    assert await world.svc.tick() is True and world.wizard.started == []  # the restore's unit still runs
+    world.wizard.alive = False
+    assert await world.svc.tick() is False
+    ((actor, mode, params, kw),) = world.wizard.started
+    assert (actor, mode, params) == (ADMIN, "ipchange", {"old": IP_A, "new": IP_B})
+    assert kw["confirmed"] is True and kw["chat_id"] == ADMIN and kw["message_id"] == 901
+    assert await world.svc.tick() is False and len(world.wizard.started) == 1  # started once
+    # The IP change succeeded: the relays with an agent (not the hub, not off) re-pointed.
+    ipc = wizard_run(id=41, mode="ipchange", state="succeeded")
+    await world.svc._on_finished(ipc)
+    assert world.relays.calls == [(ADMIN, 1, "vpn.example.net", "443", "443")]
+    text = world.messages[-1][1]
+    assert "✅ he1" in text and "❌ busy" in text and "hub" not in text and "manual" not in text
+    assert not await world.svc.chain_pending()
+
+
+async def test_a_failed_ip_change_after_a_restore_says_so(world: World) -> None:
+    (world.state / f"22.{fb.RESULT_ARTIFACT}").write_text(json.dumps(
+        {"ip_change": True, "ip_old": IP_A, "ip_new": IP_B}), encoding="utf-8")
+    await world.svc._after_restore(wizard_run(id=22, mode="restore", state="succeeded", chat_id=ADMIN))
+    await world.svc.tick()
+    await world.svc._on_finished(wizard_run(id=41, mode="ipchange", state="rolled_back"))
+    assert world.relays.calls == []
+    assert IP_B in world.messages[-1][1] and "❌" in world.messages[-1][1]
+    assert not await world.svc.chain_pending()
+
+
+async def test_a_restore_on_the_same_address_queues_nothing(world: World) -> None:
+    (world.state / f"23.{fb.RESULT_ARTIFACT}").write_text(json.dumps(
+        {"ip_change": False, "ip_old": IP_B, "ip_new": IP_B}), encoding="utf-8")
+    assert await world.svc._after_restore(wizard_run(id=23, mode="restore", state="succeeded")) == "UFW: 3 rule(s)"
+    assert not await world.svc.chain_pending()
+    assert await world.svc.tick() is False and world.wizard.started == []
+
+
+# --------------------------------------------------------------------------- #
+# The screen: the key typed into the chat
+# --------------------------------------------------------------------------- #
+def _fsm() -> FSMContext:
+    return FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=ADMIN, user_id=ADMIN))
+
+
+class HandlerWizard(Wizard):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lock = asyncio.Lock()
+
+    def exclusive(self) -> Any:
+        return self.lock
+
+    async def snapshot(self, run_id: int) -> Any:
+        from services.wizard import StatusSnapshot
+
+        return StatusSnapshot()
+
+
+async def test_the_typed_key_is_deleted_first_and_never_echoed(tmp_path: Path, plain: bytes) -> None:
+    world = World(tmp_path, key="")
+    wizard = HandlerWizard()
+    world.svc.wizard = wizard  # type: ignore[assignment]
+    services = SimpleNamespace(full_backup=world.svc, wizard=wizard, users=Users(), totp=None)
+    world.svc.hold(ADMIN, fb.encrypt(plain, OTHER_KEY))
+    state = _fsm()
+    await state.set_state(RestoreStates.key)
+    wrong = FakeMessage(KEY)
+    await admin_backup.restore_key_input(wrong, state, services)  # type: ignore[arg-type]
+    assert wrong.deleted and KEY not in wrong.everything()
+    assert await state.get_state() == RestoreStates.key.state and wizard.started == []
+    right = FakeMessage(OTHER_KEY)
+    await admin_backup.restore_key_input(right, state, services)  # type: ignore[arg-type]
+    assert right.deleted and OTHER_KEY not in right.everything()
+    assert await state.get_state() is None
+    ((_, mode, params, _kw),) = wizard.started
+    assert mode == "restore" and params["digest"] == world.svc.stage(plain)
+    assert world.svc.held(ADMIN) is None
+    text = right.everything()
+    assert "111" in text and "222" in text  # the backup's superadmins, and that this user is not one of them
+    assert "s3cret-pw" not in text and "PRIVATE-A" not in text
+
+
+async def test_without_a_held_upload_the_key_prompt_asks_for_the_file_again(tmp_path: Path) -> None:
+    world = World(tmp_path, key="")
+    services = SimpleNamespace(full_backup=world.svc, wizard=HandlerWizard(), users=Users(), totp=None)
+    state = _fsm()
+    await state.set_state(RestoreStates.key)
+    msg = FakeMessage(OTHER_KEY)
+    await admin_backup.restore_key_input(msg, state, services)  # type: ignore[arg-type]
+    assert msg.deleted and await state.get_state() == RestoreStates.file.state

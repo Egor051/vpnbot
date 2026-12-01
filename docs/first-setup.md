@@ -11,8 +11,9 @@ already does elsewhere and never a second way.
 Right after a successful claim (`/start claim_<code>`, [install.md](install.md)) when no
 protocol the bot installs is on the host (`services/protocol_install.py`: none of Xray,
 Hysteria2, SOCKS5 is there or only removed) and no first setup has succeeded yet:
-**🧭 Начать первичную настройку** / «Позже». At any time: «🧙 Мастер настройки →
-🧭 Первичная настройка» — an open setup is resumed, not started again.
+**🧭 Начать первичную настройку** / **♻️ Восстановить из бэкапа** (a move from another server: the full
+backup instead of a setup, [backup-restore.md](backup-restore.md)) / «Позже». At any time: «🧙 Мастер
+настройки → 🧭 Первичная настройка» — an open setup is resumed, not started again.
 
 ## The steps
 
