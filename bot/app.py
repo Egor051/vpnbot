@@ -112,6 +112,7 @@ from services.server_status import ServerStatusService
 from services.socks5 import Socks5Service
 from services.superadmin_claim import SuperadminClaimService, claim_status
 from services.full_backup import FullBackupService
+from services.postboot import PostbootService
 from services.superadmins import SuperadminSet
 from services.totp import TotpService
 from services.wizard import WizardService
@@ -1100,6 +1101,11 @@ async def _build_app(
         firewall=ufw_applier,
     )
 
+    # «🔁 Безопасный ребут» and the report after a boot (services/postboot.py, docs/reboot.md):
+    # one read-only «postboot» run per boot id, a couple of minutes after the boot — always
+    # reported after a safe reboot, after any other boot as «📨 Отчёт после загрузки» says.
+    postboot_service = PostbootService(wizard=wizard_service, store=db, audit=audit_service)
+
     # «🧭 Первичная настройка» (services/first_setup.py): walks the superadmin from a bare
     # install to a working protocol through the services above — never a second way.
     first_setup_service = FirstSetupService(
@@ -1170,6 +1176,7 @@ async def _build_app(
         ip_change=ip_change_service,
         domain_change=domain_change_service,
         full_backup=full_backup_service,
+        postboot=postboot_service,
     )
 
     await _startup_reconcile_keys(services)
@@ -1196,6 +1203,8 @@ async def _build_app(
     fallback_service.proxy_alert = _fallback_proxy_alert
     # The address drift alert (once per expected → new) and «обновите ключ» to the owners.
     ip_change_service.notify = _fallback_notify
+    # A safe reboot whose timer found the gate red and did not reboot.
+    postboot_service.notify = _fallback_notify
     ip_change_service.bot = bot
     host_check_monitor.bot = bot
     ssh_port_monitor.bot = bot

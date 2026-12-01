@@ -800,6 +800,12 @@ REDEPLOY_TEXT = "# scripts/redeploy.sh (stand-in): forwards DEPLOY_REF\n"
 
 @pytest.fixture
 def repo_host(host: Host) -> tuple[Host, Path]:
+    return make_repo_host(host)
+
+
+def make_repo_host(host: Host) -> tuple[Host, Path]:
+    """A relay checkout cloned from an origin with releases v1.0.0 and v1.1.0, at v1.0.0
+    (tests/test_relay_rollback.py builds its fixture with it too)."""
     origin = host.tmp / "origin"
     origin.mkdir()
     _git(origin, "init", "-q", "-b", "main")
@@ -1314,9 +1320,9 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
     assert rc == 3 and not [c for c in host.calls() if c.startswith("vpn-relay-apply")]
 
 
-def test_the_agent_says_version_6() -> None:
-    assert agent.AGENT_VERSION == "6" and "input-filter" in agent.COMMANDS
-    assert {"sshd-check", "sshd-override-off", "update-log", "check-sni"} <= set(agent.COMMANDS)
+def test_the_agent_says_version_7() -> None:
+    assert agent.AGENT_VERSION == "7" and "input-filter" in agent.COMMANDS
+    assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback"} <= set(agent.COMMANDS)
 
 
 # --------------------------------------------------------------------------- #

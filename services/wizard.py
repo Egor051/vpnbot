@@ -121,6 +121,59 @@ def _item_message(rec: dict[str, Any]) -> tuple[str, tuple[tuple[str, str], ...]
 
 _NONCE_RE = re.compile(r"^[0-9a-f]{16}$")
 _ASK_RE = re.compile(r"^[a-z][a-z0-9_]{0,15}$")
+# «↩️ Откатить версию»: a deploy backup as the rollback helper lists it (its ``backups`` event).
+_BACKUP_NAME_RE = re.compile(r"^backup-[0-9a-f]{7,16}-[0-9]{8}T[0-9]{6}$")
+_BACKUP_DB = frozenset({"keep", "restore"})
+_MAX_BACKUPS = 12
+# The plan fields «↩️ Откатить версию» adds to its ``plan`` line (the rest is the text).
+_PLAN_FIELDS = ("archive", "version", "subject", "db", "data_loss_since", "created", "schema_from", "schema_to")
+
+
+@dataclass(frozen=True, slots=True)
+class BackupChoice:
+    """One deploy backup of the list: what it holds and whether the rollback may take it."""
+
+    name: str
+    created: str
+    version: str
+    subject: str
+    code_schema: int | None
+    db_schema: int | None
+    live_schema: int | None
+    eligible: bool
+    db: str  # keep | restore | "" (not eligible)
+    reason: str
+
+
+def _int_or_none(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _backups(value: object) -> list[BackupChoice]:
+    """A ``backups`` event's list; an entry that does not fit is dropped, never fatal."""
+    if not isinstance(value, list):
+        return []
+    out: list[BackupChoice] = []
+    for raw in value[:_MAX_BACKUPS]:
+        if not isinstance(raw, dict):
+            continue
+        name = raw.get("name")
+        if not isinstance(name, str) or not _BACKUP_NAME_RE.match(name):
+            continue
+        db = raw.get("db")
+        out.append(BackupChoice(
+            name=name,
+            created=str(raw.get("created") or "")[:32],
+            version=str(raw.get("version") or "")[:16],
+            subject=str(raw.get("subject") or "")[:80],
+            code_schema=_int_or_none(raw.get("code_schema")),
+            db_schema=_int_or_none(raw.get("db_schema")),
+            live_schema=_int_or_none(raw.get("live_schema")),
+            eligible=raw.get("eligible") is True and db in _BACKUP_DB,
+            db=db if isinstance(db, str) and db in _BACKUP_DB else "",
+            reason=str(raw.get("reason") or "")[:32],
+        ))
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +225,10 @@ class StatusSnapshot:
     # The helper waits for the bot (an ``ask`` line without its ``answered``) — «🌐 Смена
     # IP» asks the bot to write its DNS records; None when nothing waits.
     pending_ask: Ask | None = None
+    # «↩️ Откатить версию»: the deploy backups its listing plan found, and the fields of the
+    # plan of one picked (whether the DB goes back, from when records are lost).
+    backups: list[BackupChoice] = field(default_factory=list)
+    plan_fields: dict[str, Any] = field(default_factory=dict)
 
     @property
     def finished(self) -> bool:
@@ -227,8 +284,14 @@ def parse_status(text: str) -> StatusSnapshot:
         elif kind == "plan":
             snap.plan_text = str(rec.get("text") or "")
             snap.plan_noop = bool(rec.get("noop"))
+            snap.plan_fields = {
+                k: rec[k] for k in _PLAN_FIELDS
+                if isinstance(rec.get(k), str | int) and not isinstance(rec.get(k), bool)
+            }
             if rec.get("reason"):
                 snap.deploy_failure = deploy_failure_from(rec)
+        elif kind == "backups":
+            snap.backups = _backups(rec.get("backups"))
         elif kind == "item":
             level = str(rec.get("level") or "")
             if level in ("green", "yellow", "red"):
@@ -344,6 +407,9 @@ class WizardService:
         # report: «🌐 Смена IP» puts the bot's own changes back after a rollback. Idempotent
         # for the same reason.
         self._after_finish: dict[str, AfterSuccess] = {}
+        # mode -> whether a scheduled run of it reports although nothing deviates (the report
+        # after a boot: always after «🔁 Безопасный ребут», else as its setting says).
+        self._report_always: dict[str, Callable[[WizardRun], Awaitable[bool]]] = {}
         # Told of every run once it has been reported (any outcome): «🧭 Первичная
         # настройка» moves on when the run it waits for ends (services/first_setup.py).
         self._finish_listeners: list[Callable[[WizardRun], Awaitable[None]]] = []
@@ -698,6 +764,12 @@ class WizardService:
         get_mode(mode_key)
         self._after_success[mode_key] = hook
 
+    def register_report_always(self, mode_key: str, predicate: Callable[[WizardRun], Awaitable[bool]]) -> None:
+        """A scheduled run of *mode_key* is reported also when all is green, when *predicate*
+        says so (the default: only a deviation or a failure speaks)."""
+        get_mode(mode_key)
+        self._report_always[mode_key] = predicate
+
     def register_after_finish(self, mode_key: str, hook: AfterSuccess) -> None:
         """*hook* runs for every ended run of *mode_key* (succeeded, rolled back, failed,
         cancelled) before its report; a line it returns goes into the report."""
@@ -728,8 +800,9 @@ class WizardService:
         if self.notifier is not None:
             try:
                 if run.origin == "scheduled":
-                    # The daily self-check speaks only when something deviates.
-                    if snap.deviations or run.state != "succeeded":
+                    # The daily self-check speaks only when something deviates (a mode may
+                    # say it speaks always: the report after a boot).
+                    if snap.deviations or run.state != "succeeded" or await self._always(run):
                         delivered = await self.notifier.scheduled_alert(run, snap)
                 else:
                     delivered = await self.notifier.finished(run, snap)
@@ -747,6 +820,16 @@ class WizardService:
                 await listener(run)
             except Exception as exc:
                 logger.warning("wizard run %d: a finish listener failed (%s: %s)", run.id, type(exc).__name__, exc)
+
+    async def _always(self, run: WizardRun) -> bool:
+        predicate = self._report_always.get(run.mode)
+        if predicate is None:
+            return False
+        try:
+            return await predicate(run)
+        except Exception as exc:
+            logger.warning("wizard run %d: report policy failed (%s: %s)", run.id, type(exc).__name__, exc)
+            return True
 
     # ---------------------------------------------------------------- reading
     async def get(self, run_id: int) -> WizardRun:

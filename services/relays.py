@@ -168,6 +168,8 @@ AGENT_INPUT_FILTER = 4
 AGENT_SSHD_OVERRIDE = 5
 # 6 — check-sni (RELAY_CHECK_SNI from the bot, «🌐 Смена домена»); check_sni in status.
 AGENT_CHECK_SNI = 6
+# 7 — rollback: back to the previous release (deploy.sh DEPLOY_ROLLBACK=1, docs/relay.md).
+AGENT_ROLLBACK = 7
 # «Довести relay до нормы» (docs/relay.md#bringing-a-relay-to-the-defaults): the defaults a
 # relay is brought to — SSH_PORT's default (DEFAULT_PORT of scripts/vpn-bot-ssh-port,
 # deploy/relay/relay.env.example) away from 22, and RELAY_INPUT_FILTER=on.
@@ -1549,13 +1551,28 @@ class RelayService:
     async def update_agent(self, actor_user_id: int, relay_id: int) -> AgentReply:
         """``update`` on the relay: deploy.sh of the newest release tag (minutes — its
         pytest gate runs on the relay)."""
+        return await self._deploy_command(actor_user_id, relay_id, "update", "relay_agent_update")
+
+    async def rollback_agent(self, actor_user_id: int, relay_id: int) -> AgentReply:
+        """``rollback`` on the relay: back to the PREVIOUS release (the newest release tag
+        behind its checkout) with the same engine — deploy.sh with DEPLOY_ROLLBACK=1, its
+        tests, its own rollback on a failure. An agent older than :data:`AGENT_ROLLBACK`
+        does not know it: update the agent first."""
+        relay = await self.get(actor_user_id, relay_id)
+        if agent_older_than(relay.agent, AGENT_ROLLBACK):
+            raise RelayAgentError("агент без rollback", key="relay_rollback_agent_old",
+                                  params={"version": agent_release(relay.agent)})
+        return await self._deploy_command(actor_user_id, relay_id, "rollback", "relay_agent_rollback")
+
+    async def _deploy_command(self, actor_user_id: int, relay_id: int, command: str, action: str) -> AgentReply:
+        """``update`` / ``rollback``: one long agent call that runs deploy.sh on the relay."""
         await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id)
         try:
-            reply = await self._call(relay, "update", timeout=AGENT_UPDATE_TIMEOUT)
+            reply = await self._call(relay, command, timeout=AGENT_UPDATE_TIMEOUT)
         finally:
             self._busy.discard(relay.id)
-        await self._audit(actor_user_id, "relay_agent_update", relay.id,
+        await self._audit(actor_user_id, action, relay.id,
                           {"name": relay.name, "ok": reply.ok, "result": reply.payload.get("update") or reply.error})
         if not reply.ok:
             update = reply.payload.get("update")

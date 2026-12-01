@@ -270,7 +270,8 @@ def test_main_phase2_order() -> None:
     in DEPLOY OK; and the rollback restores host paths before its daemon-reload and the
     sidecar restart on PREV_SHA."""
     text = DEPLOY_SH.read_text(encoding="utf-8")
-    top = text[text.index('if [[ "${DEPLOY_SELFTEST:-0}" == "1" ]]; then return 0'):]
+    flow = _without_version_rollback(text)
+    top = flow[flow.index('if [[ "${DEPLOY_SELFTEST:-0}" == "1" ]]; then return 0'):]
     order = [top.index(s) for s in (
         'hy2_auth_unit_phase1 "$WT"',
         'stage_host_paths "$HY2_AUTH_UNIT_DST"',
@@ -306,3 +307,11 @@ def test_the_drift_gate_leaves_the_hy2_auth_unit_to_its_installer() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
     loop = text[text.index("# Unit drift check (R3)"): text.index("# Backend config drift (R3c)")]
     assert '[[ "$base" == "${HY2_AUTH_UNIT_SRC##*/}" ]] && continue' in loop
+
+
+def _without_version_rollback(text: str) -> str:
+    """The deploy's own flow: deploy.sh without its version-rollback branch (ROLLBACK_ARCHIVE,
+    an inline Phase 2 of its own between the lock and the fetch — tests/test_deploy_version_rollback.py)."""
+    start = text.index('if [[ -n "$ROLLBACK_ARCHIVE" ]]; then\n  version_rollback_phase1')
+    end = text.index("\nfi\n", start) + len("\nfi\n")
+    return text[:start] + text[end:]

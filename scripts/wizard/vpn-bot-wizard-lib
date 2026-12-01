@@ -97,6 +97,10 @@ _DIGEST_RE = re.compile(r"^[0-9a-f]{16}$")
 _IPV4_RE = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$")
 # Parameter kind "name": ONE lowercase DNS name with at least two labels, no wildcard, or "" —
 # the domains «🌐 Смена домена» moves from and to (the zone regex: a name is no secret).
+# Parameter kind "backup": a deploy backup of /var/backups/vpn-bot by its name without
+# ".tar.gz" (backup-<short sha>-<YYYYmmddTHHMMSS>), or "" — «↩️ Откатить версию». At most
+# 16 hex: a longer run looks like a secret to every redaction (utils/redact.py).
+_BACKUP_RE = re.compile(r"^backup-[0-9a-f]{7,16}-[0-9]{8}T[0-9]{6}$")
 STEPS = ("plan", "apply", "verify", "rollback")
 # The bot's answers to ask_bot (its RuntimeDirectory, deploy/vpn-bot.service).
 BOT_ANSWER_DIR = "/run/vpn-bot/wizard"
@@ -119,7 +123,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -163,6 +167,10 @@ class Param:
         if self.kind == "name":
             if raw and not _ZONE_RE.match(raw):
                 raise WizardError("must be one lowercase DNS name", 2)
+            return raw
+        if self.kind == "backup":
+            if raw and not _BACKUP_RE.match(raw):
+                raise WizardError("must be a deploy backup's name (backup-<sha>-<YYYYmmddTHHMMSS>)", 2)
             return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
@@ -290,6 +298,35 @@ MODES: dict[str, Mode] = {
         read_only=False,
         params={"digest": Param("digest", "")},
         timeouts={"plan": 600, "apply": 3300, "verify": 1200, "rollback": 1500},
+    ),
+    # «↩️ Откатить версию» (docs/version-rollback.md): back to the revision a deploy backup
+    # of /var/backups/vpn-bot was taken from, through deploy.sh's ROLLBACK_ARCHIVE (the
+    # mechanism of its own rollback). `archive` = "" plans nothing but the LIST of backups
+    # (the bot shows it and starts the run of the one picked). apply = redeploy.sh: the bot
+    # is stopped and restarted (pip installs the target's requirements).
+    "rollback": Mode(
+        helper="vpn-bot-wizard-rollback",
+        read_only=False,
+        params={"archive": Param("backup", "")},
+        timeouts={"plan": 300, "apply": 2700, "verify": 120, "rollback": 120},
+    ),
+    # «🔁 Безопасный ребут» (docs/reboot.md): a gate first (the amneziawg module built for the
+    # kernel GRUB boots — dkms status —, no wizard run or deploy active, no package manager
+    # running), then a reboot in `delay` seconds through a transient systemd timer whose job
+    # checks the gate once more. The report comes after the boot (the `postboot` mode).
+    "reboot": Mode(
+        helper="vpn-bot-wizard-reboot",
+        read_only=False,
+        params={"delay": Param("int", "60", minimum=30, maximum=600)},
+        timeouts={"plan": 120, "apply": 120, "verify": 60, "rollback": 60},
+    ),
+    # The report after a boot (docs/reboot.md): READ-ONLY — the listeners, WARP's routes and
+    # rules against the intent (the self-check's own checks), the host's egress, failed units,
+    # what warp-failsafe did this boot, the restarts. The bot starts it once per boot id.
+    "postboot": Mode(
+        helper="vpn-bot-wizard-postboot",
+        read_only=True,
+        timeouts={"plan": 30, "apply": 300, "verify": 30, "rollback": 30},
     ),
 }
 

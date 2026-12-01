@@ -481,3 +481,12 @@ relay запускает `deploy.sh` целевой ревизии, и шаги 
 текста — строка `[deploy:result …]` в нём, иначе причина через `REASON_STEPS`
 (services/deploy_result.py, обратная `deploy_fail_reason`, закреплено тестом); если ничто его не
 называет, бот пишет «шаг неизвестен» и не отмечает ни одного шага.
+
+### Путь назад: `ROLLBACK_ARCHIVE`, `ROLLBACK_LIST`, `DEPLOY_ROLLBACK`
+
+У каждого бэкапа, который деплой снимает в `/var/backups/vpn-bot`, рядом лежит `.meta` (`prev_sha` —
+версия в архиве, `schema`, `created`), ротируется вместе с ним. На этом бэкапе главный сервер
+откатывается через `ROLLBACK_ARCHIVE=<бэкап>` (`ROLLBACK_LIST=1` их перечисляет, только чтение), relay —
+через `DEPLOY_ROLLBACK=1 DEPLOY_REF=<тег релиза>`; оба — функциями самого деплоя, их запускают
+«↩️ Откатить версию» мастера и «↩️ Откатить релиз» relay. Всё об этом:
+[version-rollback.ru.md](version-rollback.ru.md), [relay.ru.md](relay.ru.md#откат-релиза).

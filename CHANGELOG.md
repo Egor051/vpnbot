@@ -8,6 +8,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«🧙 Мастер настройки → ↩️ Откатить версию» and a relay's «↩️ Откатить релиз»** (docs/version-rollback.md,
+  docs/relay.md). Step 0 found: a deploy backup's name carries the commit the deploy was GOING to, the
+  version it holds (PREV_SHA) was recorded nowhere; `.venv.prev` exists only during a deploy; the deploy's
+  `rollback()` restores the archive wholesale (host files included) and never the helpers; a relay never
+  goes backwards and hands over to the target's own (older) deploy.sh; redeploy.sh always fetches.
+  - **deploy.sh**: every backup gets a `.meta` (`prev_sha`, `schema`, `created`; 0600, rotated with it; an
+    older archive's version is HEAD in the reflog just before its time). `ROLLBACK_LIST=1` lists them with
+    the verdict; `ROLLBACK_ARCHIVE=<backup>` goes back to that version through `rollback()`'s own pieces —
+    the data plane step (`dataplane_after_restore`), the start and health poll (`bot_start_health_poll`),
+    the unit regression, the log scan (`post_start_log_scan`), now shared with the deploy's Phase 2 —: a
+    backup of the current state first (a failure is `rollback()`), the tree on local main, the venv (the
+    target's requirements; `.venv.prev` kept for a failure), the units of the archive and, ONLY when the
+    target's schema is lower than the live one, the database with the files that mirror it (`.env`, the
+    Xray / AWG configs, the MTProxy dir) — the plan names the data loss and the backup's exact time; an
+    equal schema keeps the database. No fetch, no test gate, no helper / host file / other unit touched.
+    `DEPLOY_ROLLBACK=1` (relay): back to an older release tag, no hand-over, host files left alone.
+    redeploy.sh forwards both and, with `ROLLBACK_ARCHIVE`, runs HEAD's deploy.sh without a fetch.
+  - **The wizard**: the mode `rollback` (helper `vpn-bot-wizard-rollback`, new parameter kind `backup`):
+    the list (each backup's time, version, schema, whether the database is kept or goes back), a button per
+    backup that can be taken, its plan, apply/verify through redeploy.sh with the deploy's steps, the report
+    after the restart. Dangerous (`wizard_rollback`).
+  - **The relay agent 7**: `rollback` — the newest release tag strictly behind the checkout, through
+    `update`'s engine (`DEPLOY_ROLLBACK=1`); the bot's card offers it from agent 7 (`relay_rollback`).
+  - **CI: the rollback drill** (`rollback-drill-e2e`, ubuntu-24.04): a deploy that breaks in the health poll
+    is rolled back by deploy.sh and the bot runs the previous version; then the wizard's rollback after a
+    good deploy (tests/e2e/run_rollback_drill_e2e.sh).
+- **«🧙 Мастер настройки → 🔁 Безопасный ребут» and the report after a boot** (docs/reboot.md). The mode
+  `reboot` (helper `vpn-bot-wizard-reboot`, `delay` 30–600 s): the gate — amneziawg installed by dkms for
+  the kernel GRUB boots next (GRUB_DEFAULT / grubenv's saved_entry / submenu paths resolved in grub.cfg), no
+  wizard run, deploy or relay update, no dpkg; reboot-required informs — then a transient timer whose job
+  checks the gate again under the wizard's lock before `systemctl reboot` (an aborted one is told). The
+  read-only mode `postboot` (helper `vpn-bot-wizard-postboot`): once per boot id, 150 s after the boot —
+  listeners, WARP's table and rules against the intent and the proxies' egress (the self-check's own
+  checks), the host's egress, failed units, warp-failsafe's log of this boot, NRestarts. After a safe
+  reboot always; after any other boot (the scheduled `even-day-reboot.timer` — days 5, 10, … 30, not
+  «even» days) on a deviation only or always: «📨 Отчёт после загрузки» in the wizard's menu
+  (`wizard_postboot_report`). Dangerous (`wizard_reboot`). No schema change: the report runs with origin
+  `scheduled`, the state lives in `schema_meta`.
+
 - **«🧙 Мастер настройки → 💾 Бэкап и восстановление»: a full backup, a restore, and the move to a new
   server with no CLI but install.sh** (docs/backup-restore.md). Step 0 found that the offsite backup
   already sent three Fernet artifacts (the database, the recovery bundle, the system bundle — one key,
@@ -329,6 +368,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **deploy.sh: a build that dies right at start passed the health poll.** Under `Type=simple`
+  `is-active` is true at fork; NRestarts was read once, before the first crash; and with no migration
+  `verify_schema_migration`'s first poll already saw the target schema — so a bot that exited a second
+  after the start was `DEPLOY OK`. `bot_stay_up_window`: the bot must stay `active` with NRestarts=0 for
+  `HEALTH_SETTLE` (15 s, more than the unit's `RestartSec=5`), else a rollback with its journal tail.
+  Shared by the deploy and the version rollback. Found by the CI rollback drill.
+- **deploy.sh: `sshd -t` / `sshd -T` without `/run/sshd`.** Only ssh.service's `RuntimeDirectory=`
+  creates sshd's privilege separation directory; under socket activation (Ubuntu 24.04's `ssh.socket`) it
+  is absent until the first ssh login, and every ssh candidate of Phase 1 was refused («Missing privilege
+  separation directory: /run/sshd») — on a fresh VM, and on a host rebooted and deployed from the bot
+  before anybody logged in. `sshd_privsep_dir` creates it as ssh.service would (root 0755), as
+  `scripts/install.sh` already did. Found by the rollback drill's first CI runs.
 - **backend-config-sync: REALITY `serverNames` is a list of names.** The skeleton's one
   `<REALITY_SERVER_NAME>` item now matches any non-empty list of names: a domain change's grace (two names)
   would have stopped every deploy in Phase 1 («skeleton has 1 item(s), host has 2»); `install-xray` keeps the

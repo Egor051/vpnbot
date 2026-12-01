@@ -493,3 +493,12 @@ relay agent before v3.2.1 hands only its one-line message) gets its step read fr
 a `[deploy:result …]` line in it, else its reason through `REASON_STEPS` (services/deploy_result.py,
 the inverse of `deploy_fail_reason`, pinned by a test); when nothing tells it, the bot says «шаг
 неизвестен» and marks no step.
+
+### The way back: `ROLLBACK_ARCHIVE`, `ROLLBACK_LIST`, `DEPLOY_ROLLBACK`
+
+Every backup a deploy takes in `/var/backups/vpn-bot` gets a `.meta` next to it (`prev_sha` — the
+version the archive holds, `schema`, `created`), rotated with it. On top of that backup the main server
+goes back with `ROLLBACK_ARCHIVE=<backup>` (`ROLLBACK_LIST=1` lists them, read-only), a relay with
+`DEPLOY_ROLLBACK=1 DEPLOY_REF=<release tag>` — both through the deploy's own functions; the wizard's
+«↩️ Откатить версию» and a relay's «↩️ Откатить релиз» run them. Everything about it:
+[version-rollback.md](version-rollback.md), [relay.md](relay.md#rolling-a-relay-back).

@@ -1,0 +1,237 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-postboot — the report after a boot (docs/reboot.md).
+
+STRICTLY READ-ONLY. The bot starts it once per boot id, a couple of minutes after the boot
+(warp-failsafe sleeps 75 s first): after «🔁 Безопасный ребут», after the scheduled
+even-day-reboot.timer, after any boot. One item per check, as the self-check's:
+
+  boot         the boot id, the running kernel against the one the reboot's gate expected
+               (reboot.json), how long the host is up; reboot-required still there (yellow)
+  module       only when AmneziaWG is used here: /sys/module/amneziawg loaded, else red
+               (awg0 and WARP are down)
+  listeners    the self-check's own check (vpn-bot-ufw-apply listeners)
+  warp, warp:rule, warp:clients_nat, warp:egress
+               the self-check's own checks: WARP's table T and ip rules against the intent
+               (the bot's settings, the split marker and list), the egress of the proxies
+  egress       the HOST's own way out: `ip -4 route get 1.1.1.1` — through out-warp is
+               red (warp-failsafe's own criterion: SSH goes with it), no route is red
+  failed_units the self-check's own check (systemctl --failed)
+  failsafe     what warp-failsafe logged this boot (journalctl -b -t warp-failsafe):
+               "reverting" = WARP was torn down at boot (red); "healthy" green; nothing
+               while it is enabled — not run yet (yellow)
+  restarts     NRestarts of the bot and the backends since the boot: > 0 yellow, >= 3 red
+
+The checks live in vpn-bot-wizard-selfcheck, loaded from the file next to this one — one
+implementation of «WARP by intent», never two.
+
+  plan      prints that nothing will change
+  apply     runs the checks
+  verify    the checks produced their summary line
+  rollback  nothing to undo
+"""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load(name: str, module_name: str) -> ModuleType:
+    path = Path(__file__).resolve().parent / name
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader(module_name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+selfcheck = _load("vpn-bot-wizard-selfcheck", "vpn_bot_wizard_selfcheck")
+MODE = "postboot"
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+UPTIME = "/proc/uptime"
+REBOOT_STATE = "reboot.json"
+AWG_CONFS = ("/etc/amnezia/amneziawg/awg0.conf", "/etc/amnezia/out-warp.conf", "/etc/amnezia/amneziawg/out-warp.conf")
+AWG_MODULE = "/sys/module/amneziawg"
+FAILSAFE_UNIT = "warp-failsafe.service"
+FAILSAFE_TAG = "warp-failsafe"
+EGRESS_PROBE = "1.1.1.1"
+RESTARTS_RED = 3
+# The units whose restarts since the boot say something: the bot, its sidecars and the
+# backends (their names from .env, the defaults of config/settings.py), AWG and WARP.
+UNIT_ENV = (
+    ("XRAY_SERVICE_NAME", "xray"), ("HYSTERIA2_SERVICE_NAME", "hysteria-server"),
+    ("HYSTERIA2_AUTH_SERVICE_NAME", "vpnbot-hy2-auth"), ("SOCKS5_SERVICE_NAME", "danted"),
+    ("MTPROTO_SERVICE_NAME", "mtproxy"),
+)
+FIXED_UNITS = ("vpn-bot.service", "vpn-bot-subscription.service", "awg-quick@awg0.service", "awg-quick@out-warp.service",
+               "nginx.service")
+
+
+def read(path: str) -> str:
+    try:
+        return lib.host_path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def uptime_seconds() -> float | None:
+    try:
+        return float(read(UPTIME).split()[0])
+    except (IndexError, ValueError):
+        return None
+
+
+def reboot_state() -> dict[str, Any]:
+    try:
+        data = json.loads(lib.host_path(f"{lib.STATE_DIR}/{REBOOT_STATE}").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def awg_used() -> bool:
+    return any(lib.host_path(p).exists() for p in AWG_CONFS) or lib.host_path(AWG_MODULE).exists()
+
+
+# --------------------------------------------------------------------------- #
+def check_boot(ctx: Any, items: Any) -> None:
+    rc, kernel = ctx.run(["uname", "-r"])
+    kernel = kernel.strip() if rc == 0 else "?"
+    up = uptime_seconds()
+    boot = read(BOOT_ID).strip()[:8] or "?"
+    text = f"boot {boot}, kernel {kernel}, up {int(up // 60) if up is not None else '?'} min"
+    level = "green"
+    state = reboot_state()
+    want = str(state.get("kernel") or "")
+    if state.get("state") == "fired" and want and want != kernel:
+        level = "yellow"
+        text += f" — the reboot's gate expected {want}: GRUB booted another kernel"
+    if lib.host_path(selfcheck.REBOOT_FLAG).exists():
+        level = "yellow"
+        text += "; a reboot is still required (/var/run/reboot-required)"
+    items.add(level, "boot", text)
+
+
+def check_module(ctx: Any, items: Any) -> None:
+    if not awg_used():
+        items.add("green", "module", "AmneziaWG is not used on this host")
+    elif lib.host_path(AWG_MODULE).exists():
+        items.add("green", "module", "the amneziawg kernel module is loaded")
+    else:
+        items.add("red", "module", "the amneziawg kernel module is NOT loaded — awg0 and WARP are down (dkms status; modprobe amneziawg)")
+
+
+def check_egress(ctx: Any, items: Any) -> None:
+    rc, out = ctx.run(["ip", "-4", "route", "get", EGRESS_PROBE])
+    m = re.search(r"\bdev\s+(\S+)", out) if rc == 0 else None
+    if m is None:
+        items.add("red", "egress", f"the host has no route to {EGRESS_PROBE} (no default route?)")
+        return
+    dev = m.group(1)
+    iface = selfcheck.app_env().get("WARP_INTERFACE", "").strip() or selfcheck.WARP_IFACE
+    if dev == iface:
+        items.add("red", "egress", f"the host's own egress goes through {dev} — the state warp-failsafe exists for "
+                                   "(SSH and the backends' replies leave through the tunnel)")
+    else:
+        items.add("green", "egress", f"the host leaves via {dev} (probe {EGRESS_PROBE}, a route lookup — no packet sent)")
+
+
+def check_failsafe(ctx: Any, items: Any) -> None:
+    if not selfcheck.warp_deployed(ctx):
+        items.add("green", "failsafe", "WARP is not deployed — warp-failsafe has nothing to guard")
+        return
+    _, enabled = ctx.run(["systemctl", "is-enabled", FAILSAFE_UNIT])
+    rc, out = ctx.run(["journalctl", "-b", "-t", FAILSAFE_TAG, "-o", "cat", "--no-pager"], timeout=60)
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()] if rc == 0 else []
+    if any("reverting" in ln or "revert complete" in ln for ln in lines):
+        items.add("red", "failsafe", "warp-failsafe tore WARP down at this boot: " + lines[-1][:200])
+    elif any("healthy" in ln for ln in lines):
+        items.add("green", "failsafe", "warp-failsafe: " + next(ln for ln in reversed(lines) if "healthy" in ln)[:200])
+    elif enabled.strip() == "enabled":
+        up = uptime_seconds()
+        items.add("yellow", "failsafe", "warp-failsafe has logged nothing this boot"
+                  + (" yet (it waits 75 s after the boot)" if up is not None and up < 180 else ""))
+    else:
+        items.add("green", "failsafe", f"{FAILSAFE_UNIT} is not enabled here ({enabled.strip() or 'unknown'})")
+
+
+def watched_units() -> list[str]:
+    env = selfcheck.app_env()
+    names = [f"{env.get(key, '').strip() or default}.service" for key, default in UNIT_ENV]
+    return list(dict.fromkeys([*FIXED_UNITS[:2], *names, *FIXED_UNITS[2:]]))
+
+
+def check_restarts(ctx: Any, items: Any) -> None:
+    counted: list[tuple[str, int]] = []
+    for unit in watched_units():
+        # KEY=value lines, not --value: systemctl prints the properties in its own order.
+        rc, out = ctx.run(["systemctl", "show", "-p", "LoadState", "-p", "NRestarts", unit])
+        props = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        restarts = props.get("NRestarts", "").strip()
+        if rc != 0 or props.get("LoadState", "").strip() != "loaded" or not restarts.isdigit():
+            continue
+        counted.append((unit, int(restarts)))
+    restarted = [(u, n) for u, n in counted if n > 0]
+    if not counted:
+        items.add("yellow", "restarts", "no unit answered systemctl show")
+    elif not restarted:
+        items.add("green", "restarts", f"no restart since the boot ({len(counted)} unit(s): NRestarts=0)")
+    else:
+        level = "red" if any(n >= RESTARTS_RED for _, n in restarted) else "yellow"
+        items.add(level, "restarts", "restarted since the boot: " + ", ".join(f"{u} ×{n}" for u, n in restarted))
+
+
+CHECKS = (
+    check_boot, check_module, selfcheck.check_listeners, selfcheck.check_warp, check_egress,
+    selfcheck.check_failed_units, check_failsafe, check_restarts,
+)
+
+
+def step_plan(ctx: Any) -> int:
+    ctx.event("plan", text="read-only: the report after the boot changes nothing on the host", read_only=True)
+    print("read-only: nothing will change")
+    return 0
+
+
+def step_apply(ctx: Any) -> int:
+    items = selfcheck.Items(ctx)
+    for check in CHECKS:
+        name = check.__name__.removeprefix("check_")
+        ctx.say(f"checking {name}")
+        try:
+            check(ctx, items)
+        except Exception as exc:  # one broken check must not hide the others
+            items.add("yellow", name, f"the check itself failed: {type(exc).__name__}: {exc}")
+    ctx.event("summary", **items.counts)
+    lib.write_private(lib.artifact_path(ctx.run_id, "postboot.json"), json.dumps(items.counts).encode())
+    print(f"green={items.counts['green']} yellow={items.counts['yellow']} red={items.counts['red']}")
+    return 0
+
+
+def step_verify(ctx: Any) -> int:
+    if not [e for e in lib.read_events(ctx.run_id) if e.get("event") == "summary"]:
+        print("no summary line: the checks did not finish", file=sys.stderr)
+        return 1
+    return 0
+
+
+def step_rollback(ctx: Any) -> int:
+    print("read-only: nothing to roll back")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback}, sys.argv[1:]))

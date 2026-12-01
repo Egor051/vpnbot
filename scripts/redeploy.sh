@@ -19,6 +19,8 @@
 #   sudo REDEPLOY_ATTACH=pipe bash scripts/redeploy.sh   # no terminal: wait, exit with deploy.sh's code
 #   sudo DEPLOY_REF=main bash scripts/redeploy.sh   # a relay: follow main instead of the newest release
 #   sudo FORCE_TESTS=1 bash scripts/redeploy.sh     # run the tests even when a CHECK=1 run just passed them
+#   sudo ROLLBACK_ARCHIVE=backup-<tag>-<ts>.tar.gz bash scripts/redeploy.sh   # back to the revision of a deploy backup
+#                                                    (no fetch: HEAD's deploy.sh runs; CHECK=1 prints the plan)
 #
 # deploy.sh's gate bypasses (ALLOW_*) and tuning timeouts go on the same command
 # line, AFTER `sudo` (sudo drops the caller's environment). Only the names in
@@ -70,6 +72,8 @@ REDEPLOY_ATTACH="${REDEPLOY_ATTACH:-pty}"
 #     server unless it is `main`).
 #   * FORCE_TESTS / PHASE1_STAMP_TTL: the Phase 1 stamp (deploy.sh, «The Phase 1
 #     stamp»): FORCE_TESTS=1 runs the tests although a `CHECK=1` run just passed them.
+#   * ROLLBACK_ARCHIVE: the version rollback of the main server (docs/version-rollback.md),
+#     DEPLOY_ROLLBACK: a relay's way back to an older release (DEPLOY_REF=<tag>).
 # An ALLOW_* that is set but NOT listed (a typo, or a new deploy.sh flag nobody
 # added here) used to be dropped silently, and deploy.sh then stopped on the very
 # gate it was meant to open. check_allow_env refuses to run instead.
@@ -84,6 +88,8 @@ DEPLOY_ENV_PASSTHROUGH=(
   DEPLOY_REF
   FORCE_TESTS
   PHASE1_STAMP_TTL
+  ROLLBACK_ARCHIVE
+  DEPLOY_ROLLBACK
 )
 deploy_env=()
 
@@ -145,6 +151,15 @@ launch_deploy() {
   systemd-run --unit="$DEPLOY_UNIT" --collect --pty \
     env ${deploy_env[@]+"${deploy_env[@]}"} \
     bash -c "bash ${TMP_DEPLOY} 2>&1 | tee ${log_file}"
+}
+
+# ROLLBACK_ARCHIVE is the bare name of a deploy backup (deploy.sh checks it again, and
+# that it is in BACKUP_DIR); anything else stops here, before any work.
+check_rollback_archive() {
+  [[ -z "${ROLLBACK_ARCHIVE:-}" ]] && return 0
+  [[ "$ROLLBACK_ARCHIVE" =~ ^backup-[0-9a-f]{7,40}-[0-9]{8}T[0-9]{6}\.tar\.gz$ ]] && return 0
+  echo "redeploy: refusing to run — ROLLBACK_ARCHIVE must be the name of a deploy backup (backup-<tag>-<YYYYmmddTHHMMSS>.tar.gz), got '${ROLLBACK_ARCHIVE}'" >&2
+  return 1
 }
 
 # REDEPLOY_ATTACH is one of two words; a typo must not silently pick the default.
@@ -240,6 +255,7 @@ fi
 # --------------------------------------------------------------------------- #
 check_allow_env || exit 1
 check_attach || exit 1
+check_rollback_archive || exit 1
 
 # --------------------------------------------------------------------------- #
 # 1. Root guard. deploy.sh stops the bot and writes under /etc, /usr/local/sbin,
@@ -255,8 +271,14 @@ cd "$APP_DIR" || { echo "redeploy: APP_DIR ${APP_DIR} not found" >&2; exit 1; }
 # --------------------------------------------------------------------------- #
 # 3. Fetch the latest origin/main only (the one branch we deploy), not the world.
 # --------------------------------------------------------------------------- #
-echo "redeploy: fetching origin/main"
-git fetch origin main
+# A version rollback (ROLLBACK_ARCHIVE) needs no network and must not run code newer
+# than the one that wrote the backups: no fetch, no re-exec, HEAD's deploy.sh (step 5).
+if [[ -n "${ROLLBACK_ARCHIVE:-}" ]]; then
+  echo "redeploy: version rollback to the revision of ${ROLLBACK_ARCHIVE} — no fetch; HEAD's deploy.sh runs"
+else
+  echo "redeploy: fetching origin/main"
+  git fetch origin main
+fi
 
 # --------------------------------------------------------------------------- #
 # 3a. Run origin/main's copy of this wrapper, not the checkout's — the knobs it
@@ -264,16 +286,16 @@ git fetch origin main
 #     differ it prints one line and does not return; when origin/main's copy
 #     cannot be read it WARNs and this copy goes on.
 # --------------------------------------------------------------------------- #
-reexec_from_origin_main "$REDEPLOY_SELF" "$@"
+[[ -n "${ROLLBACK_ARCHIVE:-}" ]] || reexec_from_origin_main "$REDEPLOY_SELF" "$@"
 
 # --------------------------------------------------------------------------- #
 # 4. Show where the host stands relative to the tip we are about to deploy, and
 #    spell out what will happen given CHECK / FORCE when they already match.
 # --------------------------------------------------------------------------- #
 host_head="$(git rev-parse --short HEAD)"
-origin_head="$(git rev-parse --short origin/main)"
+origin_head="$(git rev-parse --short origin/main 2>/dev/null || echo '?')"
 echo "redeploy: host HEAD=${host_head}  origin/main=${origin_head}"
-if [[ "$host_head" == "$origin_head" ]]; then
+if [[ -z "${ROLLBACK_ARCHIVE:-}" && "$host_head" == "$origin_head" ]]; then
   if   [[ "$CHECK" == "1" ]]; then echo "redeploy: host already at origin/main — CHECK=1 runs Phase 1 anyway (no mutations)"
   elif [[ "$FORCE" == "1" ]]; then echo "redeploy: host already at origin/main — FORCE=1 will redeploy anyway"
   else echo "redeploy: host already at origin/main — deploy.sh will no-op (use FORCE=1 to redeploy)"
@@ -286,8 +308,13 @@ fi
 #    origin/main copy that runs — reading it out of the checkout could execute an
 #    older deploy.sh than the one being deployed.
 # --------------------------------------------------------------------------- #
-echo "redeploy: extracting deploy.sh from origin/main -> ${TMP_DEPLOY}"
-git show origin/main:scripts/deploy.sh > "$TMP_DEPLOY"
+if [[ -n "${ROLLBACK_ARCHIVE:-}" ]]; then
+  echo "redeploy: extracting deploy.sh from HEAD -> ${TMP_DEPLOY}"
+  git show HEAD:scripts/deploy.sh > "$TMP_DEPLOY"
+else
+  echo "redeploy: extracting deploy.sh from origin/main -> ${TMP_DEPLOY}"
+  git show origin/main:scripts/deploy.sh > "$TMP_DEPLOY"
+fi
 
 # --------------------------------------------------------------------------- #
 # 6. Build deploy.sh's environment: CHECK/FORCE plus the allowlisted knobs

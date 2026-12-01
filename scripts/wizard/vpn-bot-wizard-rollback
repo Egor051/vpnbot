@@ -1,0 +1,291 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-rollback — the «↩️ Откатить версию» mode of the setup wizard (docs/version-rollback.md).
+
+A thin wrapper around deploy.sh's VERSION ROLLBACK (ROLLBACK_ARCHIVE): back to the revision
+a deploy backup of /var/backups/vpn-bot was taken from, by the functions of deploy.sh's own
+rollback() — the tree, the venv, the units of the archive and, only when the target's schema
+is below the live one, the DB with the files that mirror it. deploy.sh decides everything;
+this helper lists, plans, runs it the way an operator would, and reads its verdict.
+
+  plan      archive="" — the LIST: `ROLLBACK_LIST=1 deploy.sh` (read-only, no lock), one
+            {"event": "backups"} line with every deploy backup (its revision, time, the
+            schemas, whether it can be taken, whether the DB goes back). The run ends there
+            (a no-op plan); the bot shows the list and starts the run of the one picked.
+            archive=<backup> — the facts of that backup again (eligible, the DB decision,
+            the time records would be lost from) and `CHECK=1 ROLLBACK_ARCHIVE=<backup>
+            redeploy.sh` (deploy.sh's ROLLBACK PLAN: the commits undone, the unit's diff).
+            The plan records the archive's sha256 and HEAD: apply refuses when either moved.
+  apply     `ROLLBACK_ARCHIVE=<backup> redeploy.sh` (no fetch — HEAD's deploy.sh runs):
+            the bot is stopped and restarted by deploy.sh; this process runs in the wizard's
+            own unit and the restarted bot reports the run. The deploy's steps stream into
+            the status file as `deploy` events (the progress «Обновить бота» shows).
+  verify    "===== ROLLBACK OK =====", the checkout at the planned revision, vpn-bot active.
+  rollback  deploy.sh rolled itself back (ROLLBACK REPORT: the version that ran is back, from
+            the backup it took first) — rolled_back when the bot runs; anything else failed.
+
+The deploy's helpers — the streaming runner, the DEPLOY VERDICT block, the report reader —
+are vpn-bot-wizard-update's, loaded from the file next to this one (never copied).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load(name: str, module_name: str) -> ModuleType:
+    path = Path(__file__).resolve().parent / name
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader(module_name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+update = _load("vpn-bot-wizard-update", "vpn_bot_wizard_update")
+MODE = "rollback"
+BACKUP_DIR = "/var/backups/vpn-bot"
+BOT_UNIT = "vpn-bot.service"
+PLAN_FILE = "rollback-plan.json"
+CHECK_LOG = "check.log"
+DEPLOY_LOG = "deploy.log"
+VERDICT_FILE = "deploy-verdict.json"
+REFUSED = "refused"
+ROLLBACK_OK = "===== ROLLBACK OK ====="
+ROLLBACK_PLAN = "===== ROLLBACK PLAN ====="
+ROLLBACK_REPORT = "===== ROLLBACK REPORT ====="
+MAX_LISTED = 12
+_LINE_RE = re.compile(r"^\[rollback:(backup|head) (.*)\]$")
+_PAIR_RE = re.compile(r"([a-z_]+)=(\S+)")
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+# Why a backup cannot be taken (deploy.sh's rollback_verdict), for the log and the bot.
+REASONS = ("ok", "unknown_version", "missing_commit", "current", "not_older", "schema_unknown", "schema_newer",
+           "schema_mismatch")
+
+
+def app() -> str:
+    return str(lib.host_path(lib.APP_DIR))
+
+
+def git(ctx: Any, *args: str, timeout: int = 60) -> tuple[int, str]:
+    rc, out = ctx.run(["git", "-C", app(), *args], timeout=timeout)
+    return rc, out
+
+
+def archive_path(name: str) -> Path:
+    return lib.host_path(f"{BACKUP_DIR}/{name}.tar.gz")
+
+
+# --------------------------------------------------------------------------- #
+# The list (deploy.sh ROLLBACK_LIST=1)
+# --------------------------------------------------------------------------- #
+def parse_list(text: str) -> tuple[dict[str, str], list[dict[str, str]]]:
+    """deploy.sh's `[rollback:head ...]` and `[rollback:backup ...]` lines: (head, backups)."""
+    head: dict[str, str] = {}
+    backups: list[dict[str, str]] = []
+    for line in text.splitlines():
+        m = _LINE_RE.match(line.strip())
+        if m is None:
+            continue
+        fields = dict(_PAIR_RE.findall(m.group(2)))
+        if m.group(1) == "head":
+            head = fields
+        elif fields.get("name", "").endswith(".tar.gz"):
+            backups.append(fields)
+    return head, backups
+
+
+def list_backups(ctx: Any) -> tuple[int, dict[str, str], list[dict[str, str]], str]:
+    rc, out = ctx.run(["bash", f"{app()}/scripts/deploy.sh"], env={"ROLLBACK_LIST": "1"}, timeout=180)
+    head, backups = parse_list(out)
+    return rc, head, backups, out
+
+
+def _num(value: str) -> int | None:
+    return int(value) if value.isdigit() else None
+
+
+def choice(ctx: Any, raw: dict[str, str]) -> dict[str, Any]:
+    """One backup as the bot shows it (every value typed; the subject from git)."""
+    sha = raw.get("sha", "-")
+    subject = ""
+    if _SHA_RE.match(sha):
+        rc, out = git(ctx, "log", "-1", "--format=%s", sha)
+        subject = out.strip().splitlines()[0][:80] if rc == 0 and out.strip() else ""
+    reason = raw.get("reason", "")
+    return {
+        "name": raw.get("name", "").removesuffix(".tar.gz"),
+        "created": raw.get("created", "-"),
+        "version": sha[:7] if _SHA_RE.match(sha) else "",
+        "subject": subject,
+        "db_schema": _num(raw.get("db_schema", "")),
+        "code_schema": _num(raw.get("code_schema", "")),
+        "live_schema": _num(raw.get("live_schema", "")),
+        "eligible": raw.get("eligible") == "yes",
+        "db": raw.get("db", "-") if raw.get("db") in ("keep", "restore") else "",
+        "reason": reason if reason in REASONS else "refused",
+        "source": raw.get("source", ""),
+    }
+
+
+def list_text(choices: list[dict[str, Any]], head: dict[str, str]) -> str:
+    lines = [f"running {head.get('sha', '?')[:7]} (schema {head.get('live_schema', '?')}); deploy backups, newest first:"]
+    for c in choices:
+        mark = "✓" if c["eligible"] else "✗"
+        db = {"keep": "DB kept", "restore": f"DB back to {c['created']} — newer records are lost"}.get(c["db"], c["reason"])
+        lines.append(f"{mark} {c['created']} {c['version'] or '?'} {c['subject']} — schema {c['code_schema'] or '?'}; {db}")
+    if not choices:
+        lines.append("(no deploy backup in /var/backups/vpn-bot)")
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------- #
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def save_plan(ctx: Any, data: dict[str, str]) -> None:
+    lib.write_private(lib.artifact_path(ctx.run_id, PLAN_FILE), json.dumps(data, sort_keys=True).encode())
+
+
+def read_plan(ctx: Any) -> dict[str, str]:
+    try:
+        data = json.loads(lib.artifact_path(ctx.run_id, PLAN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(data, dict) else {}
+
+
+def redeploy(ctx: Any, archive: str, *, check: bool, timeout: int) -> tuple[int, str]:
+    env = {"REDEPLOY_ATTACH": "pipe", "ROLLBACK_ARCHIVE": f"{archive}.tar.gz"}
+    if check:
+        env["CHECK"] = "1"
+    ctx.say("CHECK=1 ROLLBACK_ARCHIVE (the plan, read-only)" if check else
+            "ROLLBACK_ARCHIVE: deploy.sh stops and restarts the bot; the run continues in its own unit")
+    rc, out = update.run_streaming(ctx, ["bash", f"{app()}/scripts/redeploy.sh"], env=env, timeout=timeout)
+    return int(rc), str(out)
+
+
+def step_plan(ctx: Any) -> int:
+    archive = ctx.params.get("archive", "")
+    ctx.say("ROLLBACK_LIST=1 deploy.sh (the deploy backups, read-only)")
+    rc, head, raw, out = list_backups(ctx)
+    if rc != 0 or not head:
+        tail = "\n".join(out.strip().splitlines()[-8:])
+        ctx.event("plan", text=f"the list of deploy backups failed (exit {rc}):\n{tail}")
+        return 1
+    choices = [choice(ctx, r) for r in raw[:MAX_LISTED]]
+    if not archive:
+        ctx.event("backups", backups=choices, head=head.get("sha", "")[:7], live_schema=_num(head.get("live_schema", "")))
+        ctx.event("plan", text=list_text(choices, head), noop=True, listing=True)
+        return 0
+    picked = next((c for c in choices if c["name"] == archive), None)
+    if picked is None or not picked["eligible"]:
+        why = "not in /var/backups/vpn-bot (rotated away?)" if picked is None else picked["reason"]
+        ctx.event("plan", text=f"{archive}: cannot be taken — {why}", reason="refused", refused=why)
+        return 1
+    path = archive_path(archive)
+    rc, check = redeploy(ctx, archive, check=True, timeout=lib.mode_of(MODE).timeout("plan") - 60)
+    update.save(ctx, CHECK_LOG, check)
+    block = update.report_block(check, ROLLBACK_PLAN)
+    if rc != 0 or not block:
+        verdict = update.deploy_verdict(check, rc)
+        tail = "\n".join(check.strip().splitlines()[-10:])
+        ctx.event("plan", text=f"deploy.sh refused the rollback (exit {rc}):\n{tail}",
+                  **update._failure_fields(verdict, "checks"))
+        return 1
+    _, head_sha = git(ctx, "rev-parse", "HEAD")
+    save_plan(ctx, {"archive": archive, "sha256": sha256_of(path), "head": head_sha.strip(),
+                    "target": next((r.get("sha", "") for r in raw if r.get("name") == f"{archive}.tar.gz"), "")})
+    loss = picked["created"] if picked["db"] == "restore" else ""
+    ctx.event("plan", text=block, noop=False, archive=archive, version=picked["version"], subject=picked["subject"],
+              db=picked["db"], data_loss_since=loss, created=picked["created"],
+              schema_from=picked["live_schema"], schema_to=picked["code_schema"])
+    return 0
+
+
+def refuse(ctx: Any, text: str) -> int:
+    ctx.event("result", text=text, verdict="refused")
+    lib.write_private(lib.artifact_path(ctx.run_id, REFUSED), text.encode())
+    print(text, file=sys.stderr)
+    return 1
+
+
+def step_apply(ctx: Any) -> int:
+    archive = ctx.params.get("archive", "")
+    plan = read_plan(ctx)
+    if not archive or plan.get("archive") != archive:
+        return refuse(ctx, "no plan recorded for this backup — nothing was rolled back; start the rollback again")
+    path = archive_path(archive)
+    try:
+        digest = sha256_of(path)
+    except OSError:
+        return refuse(ctx, f"{archive} is gone since the plan (rotated by a deploy?) — nothing was rolled back")
+    if digest != plan.get("sha256"):
+        return refuse(ctx, f"{archive} changed since the plan — nothing was rolled back; start the rollback again")
+    _, head = git(ctx, "rev-parse", "HEAD")
+    if head.strip() != plan.get("head"):
+        return refuse(ctx, "the checkout moved since the plan (a deploy?) — nothing was rolled back; start the rollback again")
+    rc, out = redeploy(ctx, archive, check=False, timeout=lib.mode_of(MODE).timeout("apply") - 120)
+    update.save(ctx, DEPLOY_LOG, out)
+    update.save(ctx, VERDICT_FILE, json.dumps(update.deploy_verdict(out, rc)))
+    if ROLLBACK_OK in out:
+        return 0
+    print(f"deploy.sh did not report ROLLBACK OK (exit {rc})", file=sys.stderr)
+    return 1
+
+
+def step_verify(ctx: Any) -> int:
+    out = update.read_artifact(ctx, DEPLOY_LOG)
+    if ROLLBACK_OK not in out:
+        print("no ROLLBACK OK in the deploy output", file=sys.stderr)
+        return 1
+    target = read_plan(ctx).get("target", "")
+    _, head = git(ctx, "rev-parse", "HEAD")
+    if target and head.strip() != target:
+        print(f"the checkout is at {head.strip()[:12]}, the plan was {target[:12]}", file=sys.stderr)
+        return 1
+    _, state = ctx.run(["systemctl", "is-active", BOT_UNIT])
+    if state.strip() != "active":
+        print(f"{BOT_UNIT} is {state.strip() or 'unknown'} after the rollback", file=sys.stderr)
+        return 1
+    ctx.event("result", text=update.report_block(out, ROLLBACK_OK), verdict="rollback_ok")
+    return 0
+
+
+def step_rollback(ctx: Any) -> int:
+    if lib.artifact_path(ctx.run_id, REFUSED).exists():
+        return 1  # apply changed nothing; its result line already says why
+    out = update.read_artifact(ctx, DEPLOY_LOG)
+    block = update.report_block(out, ROLLBACK_REPORT)
+    _, state = ctx.run(["systemctl", "is-active", BOT_UNIT])
+    running = state.strip() == "active"
+    cause = update._failure_fields(update.saved_verdict(ctx), "rolled_back" if block else "failed")
+    if block:
+        ctx.event("result", text=block + f"\n{BOT_UNIT}: {state.strip() or 'unknown'}", verdict="rolled_back", **cause)
+        return 0 if running else 1
+    ctx.event("result", text=f"no ROLLBACK REPORT: deploy.sh stopped before it changed anything, or did not finish — "
+              f"read the run log. {BOT_UNIT}: {state.strip() or 'unknown'}", verdict="no_report", **cause)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback}, sys.argv[1:]))

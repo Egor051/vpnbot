@@ -33,6 +33,7 @@ from bot.totp_gate import Resume, register_resume, require_totp, require_totp_in
 from bot.wizard_views import (
     history_keyboard,
     history_text,
+    listed_backups,
     menu_keyboard,
     mode_title,
     run_view,
@@ -67,13 +68,20 @@ async def menu_view(services: Services) -> tuple[str, InlineKeyboardMarkup]:
     wizard = _wizard(services)
     active = await wizard.active()
     daily = await wizard.daily_selfcheck_enabled()
+    post = getattr(services, "postboot", None)
+    postboot = await post.policy() if post is not None else "deviations"
     lines = [t("wizard_title")]
     if not wizard.installed():
         lines += ["", t("wizard_not_installed")]
     if active is not None:
         lines += ["", t("wizard_active_line", id=active.id, mode=h(mode_title(active.mode)))]
     lines += ["", t("wizard_daily_line_on") if daily else t("wizard_daily_line_off")]
-    return "\n".join(lines), menu_keyboard(active=active, daily=daily)
+    if post is not None:
+        pending = await post.pending_reboot()
+        lines.append(t("wizard_postboot_line_always") if postboot == "always" else t("wizard_postboot_line_deviations"))
+        if pending is not None:
+            lines.append(t("wizard_reboot_pending_line", id=pending))
+    return "\n".join(lines), menu_keyboard(active=active, daily=daily, postboot=postboot)
 
 
 async def _guard(callback: CallbackQuery, services: Services) -> bool:
@@ -318,6 +326,62 @@ async def wizard_send_artifact(callback: CallbackQuery, state: FSMContext, servi
             return
         await safe_callback_answer(callback)
         await bot.send_document(callback.message.chat.id, BufferedInputFile(doc[1], filename=doc[0]), caption=t("wizard_artifact_caption", id=run.id))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^wiz:rb:\d+:\d{1,2}$"))
+async def wizard_rollback_pick(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«↩️ Откатить версию»: a backup picked from the list a listing run found — the run of
+    THAT backup starts here (its plan: the commits undone, whether the DB goes back and from
+    when records are lost; «✅ Применить» after it)."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None and callback.from_user is not None and callback.message is not None
+        _, _, run_part, index_part = callback.data.split(":")
+        wizard = _wizard(services)
+        listing = await wizard.get(int(run_part))
+        backups = listed_backups(listing, await wizard.snapshot(listing.id))
+        index = int(index_part)
+        if listing.mode != "rollback" or index >= len(backups) or not backups[index].eligible:
+            await safe_callback_answer(callback, t("wizard_rollback_pick_gone"), show_alert=True)
+            return
+        if await _already_running(callback, wizard):
+            return
+        if not await require_totp(callback, state, services, action="wizard_rollback"):
+            return
+        async with wizard.exclusive():
+            run = await wizard.start(
+                callback.from_user.id,
+                "rollback",
+                {"archive": backups[index].name},
+                chat_id=callback.message.chat.id,
+                message_id=callback.message.message_id,
+            )
+            await safe_callback_answer(callback, t("wizard_started", id=run.id))
+            text, markup = run_view(run, await wizard.snapshot(run.id))
+            await safe_edit_message_text(callback.message, text, reply_markup=markup)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data == "wiz:pbr")
+async def wizard_toggle_postboot(callback: CallbackQuery, services: Services) -> None:
+    """«📨 Отчёт после загрузки»: after a boot that was not a safe reboot — on a deviation
+    only (the default), or always."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None
+        post = getattr(services, "postboot", None)
+        if post is None:
+            raise ServiceError("нет сервиса", key="wizard_unavailable")
+        policy = "deviations" if await post.policy() == "always" else "always"
+        await post.set_policy(callback.from_user.id, policy)
+        await safe_callback_answer(callback, t(f"wizard_postboot_set_{policy}"))
+        text, markup = await menu_view(services)
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

@@ -333,8 +333,16 @@ def test_e2e_phase2_writes_the_state_file(tmp_path: Path) -> None:
 # 4. Where the gates sit; the reports
 # --------------------------------------------------------------------------- #
 def _main_flow() -> str:
-    text = DEPLOY_SH.read_text(encoding="utf-8")
+    text = _without_version_rollback(DEPLOY_SH.read_text(encoding="utf-8"))
     return text[text.index('if [[ "${DEPLOY_SELFTEST:-0}" == "1" ]]; then return 0'):]
+
+
+def _without_version_rollback(text: str) -> str:
+    """The deploy's own flow: deploy.sh without its version-rollback branch (ROLLBACK_ARCHIVE,
+    an inline Phase 2 of its own between the lock and the fetch — tests/test_deploy_version_rollback.py)."""
+    start = text.index('if [[ -n "$ROLLBACK_ARCHIVE" ]]; then\n  version_rollback_phase1')
+    end = text.index("\nfi\n", start) + len("\nfi\n")
+    return text[:start] + text[end:]
 
 
 def test_main_phase1_gate_sits_before_any_mutation() -> None:
@@ -350,7 +358,7 @@ def test_main_phase2_gate_sits_after_the_install_and_before_the_start() -> None:
     at = flow.index('host_invariants_phase2 "$APP_DIR"')
     assert flow.index("install_managed_host_files\n") < at
     assert flow.index('install -m0644 "deploy/vpn-bot.service" "$SYSTEM_UNIT"') < at
-    assert at < flow.index('systemctl start "$BOT_UNIT"')
+    assert at < flow.index("\nbot_start_health_poll\n")
     assert at < flow.index("===== DEPLOY OK =====")
 
 

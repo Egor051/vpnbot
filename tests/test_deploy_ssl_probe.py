@@ -220,7 +220,7 @@ def test_phase2_probe_sits_after_pip_check_and_before_any_other_mutation() -> No
     probe = phase2.index("\nassert_venv_ssl\n")
     helpers = phase2.index("\ninstall_out_of_repo_helpers\n")
     host_files = phase2.index("\ninstall_managed_host_files\n")
-    start = phase2.index('systemctl start "$BOT_UNIT"')
+    start = phase2.index("\nbot_start_health_poll\n")
     # Armed + snapshotted first: a failure restores the venv from .venv.prev.
     assert armed < snapshot < pip_check < probe < helpers < host_files < start
 

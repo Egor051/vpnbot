@@ -10,7 +10,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from i18n import t
 from models.dto import Relay, RelayPairing
 from services.relay_health import ProbeResult
-from services.relays import RelayOverview, agent_uninstalled, hardening_of, input_pending
+from services.relays import AGENT_ROLLBACK, RelayOverview, agent_older_than, agent_uninstalled, hardening_of, input_pending
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
@@ -109,6 +109,9 @@ def relay_card_keyboard(
                 InlineKeyboardButton(text=t("btn_relay_agent_forward"), callback_data=f"{base}:ag:fw"),
             ]
         )
+        if not agent_older_than(agent, AGENT_ROLLBACK):
+            # Back to the previous release (the agent's `rollback`, docs/relay.md).
+            rows.append(_row(t("btn_relay_agent_rollback"), f"{base}:ag:rb"))
         if input_pending(agent.last_status or {}):
             # Its input filter waits for input-confirm: the bot's new ssh session is the proof.
             rows.append(_row(t("btn_relay_input_confirm"), f"{base}:ag:inconf"))

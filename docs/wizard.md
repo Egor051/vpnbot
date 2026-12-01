@@ -32,6 +32,9 @@ the rest of a failed install):
 | `vpn-bot-wizard-snapshot` | The full snapshot's library: THE registry of what a snapshot holds, its format, the layout ([backup-restore.md](backup-restore.md)) — loaded by the two helpers below like the lib |
 | `vpn-bot-wizard-backup` | Mode «💾 Полный бэкап» (read-only: the full snapshot into the bot's RuntimeDirectory; the bot encrypts and sends it) |
 | `vpn-bot-wizard-restore` | Mode «♻️ Восстановление» (a full backup laid over this host: plan / apply / verify / rollback to the host's own snapshot, [backup-restore.md](backup-restore.md)) |
+| `vpn-bot-wizard-rollback` | Mode «↩️ Откатить версию» (the list of deploy backups, then deploy.sh's `ROLLBACK_ARCHIVE` — the mechanism of its own rollback, [version-rollback.md](version-rollback.md)) |
+| `vpn-bot-wizard-reboot` | Mode «🔁 Безопасный ребут» (the gate — dkms for the kernel GRUB boots, nothing running —, a delayed reboot whose job checks it again, [reboot.md](reboot.md)) |
+| `vpn-bot-wizard-postboot` | Mode `postboot`: the report after a boot (read-only; the self-check's checks, the egress, warp-failsafe, the restarts, [reboot.md](reboot.md#the-report-after-a-boot)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -358,6 +361,34 @@ protocols installed, the schema), then apply with a dead-man (the bot is stopped
 with the self-check, a rollback to the host's own snapshot taken first. After a restore that moved the
 address, «🌐 Смена IP» starts by itself and the relays are re-pointed. Dangerous: TOTP before the download,
 before the upload and before «✅ Применить». Everything about it: [backup-restore.md](backup-restore.md).
+
+### ↩️ Откатить версию
+
+The mode `rollback` (helper `vpn-bot-wizard-rollback`, parameter `archive` — a deploy backup's name
+without `.tar.gz`, new parameter kind `backup` in both mode tables: `backup-<7–16 hex>-<YYYYmmddTHHMMSS>`,
+or "" for the list). Its menu button starts a run with no archive: the plan is the LIST of deploy backups
+(an event `backups`: each one's time, version, commit subject, schemas, whether it can be taken and whether
+the database is kept or goes back) and the run ends there; a button per backup that can be taken starts
+the run of that one — its plan is deploy.sh's `ROLLBACK PLAN` and, when the database goes back, the data
+loss with the backup's exact time. apply runs `ROLLBACK_ARCHIVE=<backup> redeploy.sh`, streaming the
+deploy's steps like «Обновить бота»; verify wants `===== ROLLBACK OK =====`, the planned revision and the
+bot running; a `ROLLBACK REPORT` is `rolled_back`. Dangerous: TOTP (`wizard_rollback`) for the list, the
+backup picked and «✅ Применить». Everything about it: [version-rollback.md](version-rollback.md).
+
+### 🔁 Безопасный ребут
+
+The mode `reboot` (helper `vpn-bot-wizard-reboot`, parameter `delay`, 30–600 s, default 60). The plan is
+the gate (red blocks): `dkms status` must say amneziawg is installed for the kernel GRUB boots next, no other
+wizard run, deploy or relay update, no dpkg; `/var/run/reboot-required` only informs. apply arms a transient
+timer `vpn-bot-wizard-<id>-reboot` whose job (`fire`) checks the gate once more under the wizard's lock, then
+`systemctl reboot`; verify: the timer waits. While it waits no run starts. Dangerous: TOTP (`wizard_reboot`).
+
+After the boot the bot starts the read-only mode `postboot` (no button) once per boot id: listeners, WARP's
+table and rules against the intent and the proxies' egress (the self-check's own checks), the host's own
+egress, failed units, what warp-failsafe logged, the restarts since the boot. After a safe reboot the
+report goes to every superadmin always; after any other boot (the scheduled `even-day-reboot.timer`, …) on
+a deviation only, or always — «📨 Отчёт после загрузки» in the menu (`schema_meta` `wizard_postboot_report`).
+Everything about it: [reboot.md](reboot.md).
 
 ### 🛰 Relay
 

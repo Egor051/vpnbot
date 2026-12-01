@@ -1,0 +1,53 @@
+# Safe reboot and the report after a boot
+
+«🧙 Мастер настройки → 🔁 Безопасный ребут» reboots the main server only when it will come back,
+and after every boot the bot reports what the host looks like.
+
+🇷🇺 Russian version: [reboot.ru.md](reboot.ru.md)
+
+## The gate
+
+The mode `reboot` (helper `vpn-bot-wizard-reboot`, parameter `delay` 30–600 s, default 60;
+TOTP `wizard_reboot`). Its plan is the gate, one item per check — a red one blocks:
+
+| Check | Red | Yellow / green |
+|---|---|---|
+| `reboot_required` | — | `/var/run/reboot-required` with the packages that asked (yellow) — information only: a reboot the superadmin asks for is a reboot |
+| `kernel` | — | the kernel GRUB boots next: `GRUB_DEFAULT` of `/etc/default/grub` (`saved` → `saved_entry` of `/boot/grub/grubenv`), resolved in `/boot/grub/grub.cfg` (titles, `$menuentry_id_option` ids, submenu paths `1>2`); no `grub.cfg` → `/boot/vmlinuz`. Unknown is yellow |
+| `dkms` | AmneziaWG is used here (`awg0.conf`, `out-warp.conf`, the module loaded, or dkms knows it) and `dkms status` does not say amneziawg is `installed` for THAT kernel — awg0 and WARP would not come back (`dkms autoinstall -k <kernel>` first); dkms missing; the kernel unknown | AmneziaWG not used here, or the module installed for it |
+| `busy` | another `vpn-bot-wizard-*` unit, `vpn-bot-deploy.service`, `vpn-relay-update.service`, the deploy lock `/run/vpn-bot-deploy.lock` held | nothing runs |
+| `dpkg` | the dpkg lock is held (a package manager runs: a reboot leaves half-configured packages) | — |
+
+apply checks the gate again, then arms a transient timer —
+`systemd-run --unit=vpn-bot-wizard-<id>-reboot --on-active=<delay> … vpn-bot-wizard-reboot fire --run <id>` —
+and writes `/var/lib/vpn-bot-wizard/reboot.json` (`armed`, the boot id, the kernel the gate expects, when it
+fires). verify: the timer waits; the run ends «✅» with the time of the reboot. While it waits, the
+launcher starts no other run (a `vpn-bot-wizard-*` unit is active), and the wizard's menu says so.
+
+The timer's job (`fire`) takes the wizard's global lock and checks the gate once more: a run, a
+deploy, dpkg or the module turned red in between → no reboot, `reboot.json` «aborted» with the reason,
+and the bot tells every superadmin «🔁 Безопасный ребут #N не выполнен: …». Otherwise «fired» and
+`systemctl reboot`. The reboot is the step itself, nothing of the network changes: no dead-man.
+
+## The report after a boot
+
+The read-only mode `postboot` (helper `vpn-bot-wizard-postboot`, no button). The bot keeps the boot id
+it last reported (`schema_meta` `wizard_postboot_boot_id`); a new one (`/proc/sys/kernel/random/boot_id`)
+starts a run once the host has been up 150 s (warp-failsafe judges at 75 s) and nothing else runs —
+once per boot. The very first pass on a host only records the boot.
+
+| Item | Red | Yellow | Green |
+|---|---|---|---|
+| `boot` | — | GRUB booted another kernel than the gate expected; a reboot is still required | the boot id, the kernel, the uptime |
+| `module` | AmneziaWG used and `/sys/module/amneziawg` missing | — | loaded, or not used |
+| `listeners`, `warp`, `warp:rule`, `warp:clients_nat`, `warp:egress`, `failed_units` | the self-check's own checks ([wizard.md](wizard.md#-самопроверка-read-only)): the listeners against the firewall set, WARP's table and rules against the intent, the egress of the proxies, failed units |||
+| `egress` | the HOST's own way out (`ip -4 route get 1.1.1.1`, a route lookup) goes through `out-warp` — warp-failsafe's own criterion; no route | — | via the WAN |
+| `failsafe` | warp-failsafe tore WARP down at this boot («reverting» in `journalctl -b -t warp-failsafe`) | enabled and nothing logged (yet) | «healthy», or WARP not deployed / the unit not enabled |
+| `restarts` | a unit restarted ≥ 3 times since the boot (`NRestarts`) | restarted 1–2 times | no restart (the bot, its sidecars, the backends by their `.env` names, `awg-quick@awg0` / `@out-warp`, nginx) |
+
+Who gets it: every superadmin. After «🔁 Безопасный ребут» — **always** (the safe reboot's run is
+remembered, `wizard_reboot_pending`, and the report says «после безопасного ребута #N»). After any
+other boot — the scheduled `even-day-reboot.timer` (days 5, 10, 15, 20, 25, 30 at 01:00 UTC), the
+hoster, a crash — on a deviation only, or always, as «📨 Отчёт после загрузки» in the wizard's menu
+says (`wizard_postboot_report`: `deviations`, the default, or `always`). Audit:
+`wizard_postboot_policy_changed`.
