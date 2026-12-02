@@ -88,6 +88,9 @@ class Database:
         self._transaction_depth = 0
         self._implicit_write_owner: asyncio.Task[object] | None = None
         self._implicit_write_depth = 0
+        # Rollbacks of implicit writes whose owning task ended without commit() or
+        # rollback() (see _on_implicit_write_owner_done); held so they are not GC'd.
+        self._orphan_rollbacks: set[asyncio.Task[None]] = set()
 
     @property
     def conn(self) -> "_ConnectionProxy":
@@ -101,6 +104,17 @@ class Database:
         return self._conn
 
     async def connect(self) -> None:
+        for path in self._sqlite_paths():
+            if path.is_symlink():
+                # The data dir belongs to the reader user (scripts/vpn-bot-db-perms),
+                # so a link here is what a compromised reader would plant, and SQLite
+                # follows it: it would create a dangling link's target, or write the
+                # WAL/shm — as root in the root model — into whatever file the link
+                # names. Point DB_PATH at the real file instead of linking to it.
+                raise RuntimeError(
+                    f"SQLite: {path} — символическая ссылка; открытие БД остановлено. "
+                    "Укажите в DB_PATH сам файл, а не ссылку на него."
+                )
         created = not self.path.exists()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._chmod_private_dir(self.path.parent)
@@ -162,6 +176,13 @@ class Database:
         sql = schema_path.read_text(encoding="utf-8")
         indexes_sql = indexes_path.read_text(encoding="utf-8")
         try:
+            # A database written by a NEWER release is refused BEFORE phase 1 touches
+            # it: executescript() autocommits statement by statement, so by the time
+            # the migration chain got to refuse, schema.sql would already have
+            # recreated tables and seed rows the newer release dropped — changes the
+            # rollback below cannot undo.
+            if await self._table_exists("schema_meta"):
+                self._refuse_newer_schema(await self._schema_version())
             await self.conn.executescript(sql)
             await self._apply_migrations()
             await self._execute_script_statements(indexes_sql)
@@ -179,12 +200,16 @@ class Database:
         for statement in _split_sql_statements(script):
             await self.conn.execute(statement)
 
-    async def _apply_migrations(self) -> None:
-        version = await self._schema_version()
+    @staticmethod
+    def _refuse_newer_schema(version: int) -> None:
         if version > CURRENT_SCHEMA_VERSION:
             raise RuntimeError(
                 f"SQLite schema version {version} новее поддерживаемой {CURRENT_SCHEMA_VERSION}"
             )
+
+    async def _apply_migrations(self) -> None:
+        version = await self._schema_version()
+        self._refuse_newer_schema(version)
         if version < 1:
             await self._set_schema_version(1)
             version = 1
@@ -946,6 +971,18 @@ class Database:
             await raw.execute("PRAGMA foreign_keys = ON")
 
     async def _migrate_v17(self) -> None:
+        # Idempotency guard, like every other rebuild in the chain (v9, v16, v29,
+        # v36): the rebuild widens the role CHECK to MODERATOR, so a table whose
+        # CHECK already lists it (a fresh DB from schema.sql, or the chain re-run on
+        # a database whose schema_version went missing) has nothing to gain from it.
+        # And re-running it would LOSE data: it copies only the nine v16 columns, so
+        # every users column added later (language, expiry_notifications_enabled —
+        # _migrate_v26) would be dropped and come back with its default.
+        users = await self.conn.execute_fetchone(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+        )
+        if users is not None and "'MODERATOR'" in str(users["sql"] or ""):
+            return
         # Commit any writes buffered by previous migrations so that
         # PRAGMA foreign_keys = OFF takes effect (SQLite silently ignores
         # the pragma when a transaction is already open).
@@ -2344,7 +2381,7 @@ class Database:
         await self._raw_conn().rollback()
 
     @asynccontextmanager
-    async def transaction(self, immediate: bool = True) -> AsyncIterator[aiosqlite.Connection]:
+    async def transaction(self, immediate: bool = True) -> AsyncIterator["_ConnectionProxy"]:
         # Nested transactions are intentionally FLATTENED (join semantics), NOT
         # implemented with SAVEPOINTs: a nested `transaction()` in the same task
         # joins the outer transaction, and only the outermost commits/rolls back.
@@ -2368,15 +2405,28 @@ class Database:
                 self._transaction_depth = 0
                 await self._raw_conn().execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
                 context_token = _ACTIVE_TRANSACTION_DB.set(self)
-            except Exception:
-                self._transaction_owner = None
-                self._transaction_depth = 0
-                self._transaction_lock.release()
+            except BaseException:
+                # BaseException, not Exception: a task cancelled while BEGIN was in
+                # flight must still give the lock back, or every later read and
+                # write of the process waits on it forever. aiosqlite runs the queued
+                # BEGIN on its worker thread regardless of the cancellation, so a
+                # rollback is queued behind it before the next task gets the
+                # connection (a no-op when BEGIN itself failed).
+                try:
+                    await self._raw_conn().rollback()
+                except BaseException:
+                    logger.warning("Не удалось откатить SQLite-транзакцию после сбоя BEGIN", exc_info=True)
+                finally:
+                    self._transaction_owner = None
+                    self._transaction_depth = 0
+                    self._transaction_lock.release()
                 raise
         self._transaction_depth += 1
         try:
-            yield self.conn  # type: ignore[misc]
-        except Exception:
+            yield self.conn
+        except BaseException:
+            # BaseException, not Exception: asyncio.CancelledError (a task cancelled
+            # inside the block) must roll back and release the lock as well.
             self._transaction_depth -= 1
             if outermost:
                 try:
@@ -2425,6 +2475,10 @@ class Database:
             await self._transaction_lock.acquire()
             self._implicit_write_owner = current_task
             self._implicit_write_depth = 1
+            # Only this task's commit()/rollback() releases the slot. If it ends
+            # without either — cancelled between its write and its commit, say —
+            # the callback rolls the write back instead of leaving the lock held.
+            current_task.add_done_callback(self._on_implicit_write_owner_done)
             return True
 
         if self._transaction_lock.locked():
@@ -2444,11 +2498,35 @@ class Database:
             self._clear_implicit_write_owner()
 
     def _clear_implicit_write_owner(self) -> None:
-        if self._implicit_write_owner is not None:
+        owner = self._implicit_write_owner
+        if owner is not None:
+            owner.remove_done_callback(self._on_implicit_write_owner_done)
             self._implicit_write_owner = None
             self._implicit_write_depth = 0
             if self._transaction_lock.locked():
                 self._transaction_lock.release()
+
+    def _on_implicit_write_owner_done(self, task: asyncio.Task[Any]) -> None:
+        """Roll back an implicit write whose task ended without commit()/rollback().
+
+        Nothing else can ever release that slot: commit()/rollback() only release it
+        for the owning task, and every other reader/writer waits on the lock. Left
+        alone, one task cancelled between its write and its commit would freeze
+        every later query of the process.
+        """
+        if self._implicit_write_owner is not task:
+            return
+        logger.warning(
+            "SQLite: задача %r завершилась с незакоммиченной записью — откатываю её и освобождаю соединение",
+            task.get_name(),
+        )
+        rollback = task.get_loop().create_task(self._rollback_orphaned_implicit_write(task))
+        self._orphan_rollbacks.add(rollback)
+        rollback.add_done_callback(self._orphan_rollbacks.discard)
+
+    async def _rollback_orphaned_implicit_write(self, task: asyncio.Task[Any]) -> None:
+        if self._implicit_write_owner is task:
+            await self._rollback_implicit_write_owner()
 
     def _chmod_private_dir(self, path: Path) -> None:
         if os.name != "posix":
@@ -2462,24 +2540,49 @@ class Database:
         if os.name != "posix":
             return
         try:
-            fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
+            # O_EXCL | O_NOFOLLOW: create a NEW regular file or nothing — never the
+            # target of a symlink that appeared at this path. Runs before SQLite
+            # opens the file, so this open()/close() cannot cost SQLite its locks.
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
             os.close(fd)
+        except FileExistsError:
+            logger.debug("Файл SQLite %s уже существует — предсоздание пропущено", path)
         except OSError:
             logger.warning("Не удалось предсоздать файл SQLite с правами 600 %s", path, exc_info=True)
 
     def _chmod_private_file(self, path: Path) -> None:
         if os.name != "posix":
             return
+        if path.is_symlink():
+            # The data dir belongs to the reader user: chmod through a link planted
+            # there would change an arbitrary file (as root in the root model).
+            logger.warning("Файл SQLite %s — символическая ссылка: права 600 не выставляю", path)
+            return
         try:
-            path.chmod(0o600)
+            # follow_symlinks=False closes the window between the check above and the
+            # chmod. It is fchmodat(AT_SYMLINK_NOFOLLOW), done through an O_PATH
+            # descriptor: unlike an open()/close() of a file SQLite holds open — which
+            # would drop every POSIX lock this process has on it — closing an O_PATH
+            # descriptor leaves those locks alone.
+            os.chmod(path, 0o600, follow_symlinks=False)
+        except NotImplementedError:
+            logger.warning("Файл SQLite %s — символическая ссылка: права 600 не выставляю", path)
         except OSError:
             logger.warning("Не удалось выставить права 600 на файл SQLite %s", path, exc_info=True)
+
+    def _sqlite_paths(self) -> tuple[Path, Path, Path]:
+        """The database file and its two WAL-mode sidecars."""
+        return (
+            self.path,
+            self.path.with_name(self.path.name + "-wal"),
+            self.path.with_name(self.path.name + "-shm"),
+        )
 
     def _chmod_sqlite_files(self) -> None:
         if os.name != "posix":
             return
-        for path in (self.path, self.path.with_name(self.path.name + "-wal"), self.path.with_name(self.path.name + "-shm")):
-            if path.exists():
+        for path in self._sqlite_paths():
+            if path.exists() or path.is_symlink():
                 self._chmod_private_file(path)
 
 
@@ -2498,13 +2601,17 @@ class _ConnectionProxy:
     def __init__(self, db: Database) -> None:
         self._db = db
 
+    # Every handler below catches BaseException, not Exception: a task cancelled
+    # while its write is in flight must roll it back and free the implicit-write
+    # slot too (Database._on_implicit_write_owner_done covers a cancellation that
+    # lands between two statements).
     async def execute(self, sql: str, parameters: Any = None, /) -> aiosqlite.Cursor:
         implicit_write = await self._db._before_connection_execute(sql)
         try:
             if parameters is None:
                 return await self._db._raw_conn().execute(sql)
             return await self._db._raw_conn().execute(sql, parameters)
-        except Exception:
+        except BaseException:
             if implicit_write:
                 await self._db._rollback_implicit_write_owner()
             raise
@@ -2513,7 +2620,7 @@ class _ConnectionProxy:
         implicit_write = await self._db._before_connection_execute(sql)
         try:
             return await self._db._raw_conn().executemany(sql, parameters)
-        except Exception:
+        except BaseException:
             if implicit_write:
                 await self._db._rollback_implicit_write_owner()
             raise
@@ -2522,7 +2629,7 @@ class _ConnectionProxy:
         implicit_write = await self._db._before_connection_execute(sql_script, write=True)
         try:
             return await self._db._raw_conn().executescript(sql_script)
-        except Exception:
+        except BaseException:
             if implicit_write:
                 await self._db._rollback_implicit_write_owner()
             raise
@@ -2533,7 +2640,7 @@ class _ConnectionProxy:
             if parameters is None:
                 return await self._db._raw_conn().execute_insert(sql)
             return await self._db._raw_conn().execute_insert(sql, parameters)
-        except Exception:
+        except BaseException:
             if implicit_write:
                 await self._db._rollback_implicit_write_owner()
             raise
@@ -2542,7 +2649,7 @@ class _ConnectionProxy:
         cursor = await self.execute(sql) if parameters is None else await self.execute(sql, parameters)
         try:
             return await cursor.fetchall()  # type: ignore[return-value]
-        except Exception:
+        except BaseException:
             if self._db._implicit_write_owner is asyncio.current_task():
                 await self._db._rollback_implicit_write_owner()
             raise
@@ -2551,7 +2658,7 @@ class _ConnectionProxy:
         cursor = await self.execute(sql) if parameters is None else await self.execute(sql, parameters)
         try:
             return await cursor.fetchone()
-        except Exception:
+        except BaseException:
             if self._db._implicit_write_owner is asyncio.current_task():
                 await self._db._rollback_implicit_write_owner()
             raise
@@ -2666,9 +2773,16 @@ def _cte_is_write(sql: str) -> bool:
                     # Comma separates CTE definitions — keep scanning.
                     i += 1
                     continue
+                first_word = rest.split(None, 1)[0].upper().rstrip(";") if rest else ""
+                if first_word == "AS" or first_word.startswith("AS("):
+                    # That ")" closed a CTE's column list — `name(a, b) AS (...)` —
+                    # not its body; the body follows. Stopping here read
+                    # `WITH x(a) AS (...) INSERT …` as a read, i.e. a write that would
+                    # bypass the connection lock.
+                    i += 1
+                    continue
                 # Whatever follows is the main DML statement.
-                first_token = rest.split(None, 1)[0].upper().rstrip(";") if rest else ""
-                return first_token in {"INSERT", "UPDATE", "DELETE", "REPLACE"}
+                return first_word in {"INSERT", "UPDATE", "DELETE", "REPLACE"}
         i += 1
     return True  # Cannot parse — conservatively treat as write.
 

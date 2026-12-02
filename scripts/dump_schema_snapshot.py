@@ -66,7 +66,8 @@ async def _dump() -> str:
             await db.bootstrap()
             rows = await db.conn.execute_fetchall(
                 "SELECT type, name, sql FROM sqlite_master "
-                "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
+                # "_" is a LIKE wildcard: escaped, so only the real sqlite_* objects go.
+                "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' "
                 "ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name"
             )
         finally:

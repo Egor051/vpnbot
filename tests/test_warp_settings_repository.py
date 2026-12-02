@@ -230,3 +230,42 @@ async def test_writes_survive_reconnect(tmp_path: Path, frozen_clock: int) -> No
 
     # Assert
     assert (state.config_path, state.interface_name, state.routes_count) == ("/k.conf", "wk", 1)
+
+
+# Invariant (Z01-015): a damaged JSON column of the split-feed journal or of the
+# pending candidate leaves that card blank — it never raises and takes the whole
+# WARP screen down.
+async def test_split_feed_rows_with_damaged_json_read_back_empty(db: Database) -> None:
+    from repositories.warp_split_sources import WarpSplitSourceRepository
+
+    repo = WarpSplitSourceRepository(db)
+    await repo.set_pending(list_hash="h", prefixes=["192.0.2.0/24"], reason="r", deltas={"a": 1}, now=1)
+    await repo.record_run(mode="review", decision="queued", sources=[{"slug": "s"}], metrics={"m": 1}, now=1)
+    await repo.record_run(mode="review", decision="queued", now=2)
+    await db.conn.execute("UPDATE warp_split_pending SET deltas_json = '{bad'")
+    await db.conn.execute(
+        "UPDATE warp_split_runs SET sources_json = '[{\"slug\": \"s\"}, 7, \"x\"]', metrics_json = '[1]' WHERE ts = 1"
+    )
+    await db.conn.execute("UPDATE warp_split_runs SET sources_json = '{bad', metrics_json = '{bad' WHERE ts = 2")
+    await db.commit()
+
+    pending = await repo.pending()
+    assert pending is not None and pending.deltas == {} and pending.prefixes == ("192.0.2.0/24",)
+    newest, oldest = await repo.recent_runs()
+    assert (newest.sources, newest.metrics) == ([], {})
+    assert (oldest.sources, oldest.metrics) == ([{"slug": "s"}], {})
+
+
+# Invariant: deleting a source disables (never promotes) the subtract source scoped
+# onto it, in the same transaction as the delete.
+async def test_deleting_a_scope_source_disables_its_dependent(db: Database) -> None:
+    from repositories.warp_split_sources import WarpSplitSourceRepository
+
+    repo = WarpSplitSourceRepository(db)
+    await repo.set_enabled("google-cloud", True)
+    await repo.delete_source("google-goog")
+    assert await repo.get_source("google-goog") is None
+    dependent = await repo.get_source("google-cloud")
+    assert dependent is not None and dependent.scope_slug is None and not dependent.enabled
+    assert dependent.mode == "subtract"
+    assert not db._transaction_lock.locked()

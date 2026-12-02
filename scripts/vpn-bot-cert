@@ -252,15 +252,18 @@ _TOKEN_ASSIGN_RE = re.compile(r"(?i)\b(CF_Token|CF_Key|SAVED_CF_Token|SAVED_CF_K
 # a credential: a health-check URL, a header, an API key). First the patterns of
 # utils/redact.py, kept identical by a test; then what such a command line holds besides.
 _SECRET_ASSIGNMENT_RE = re.compile(
-    r"\b(bot_token|token|password|passwd|secret|mtproto_secret|private_key|preshared_key)\s*([:=])\s*[^,\s;]+",
+    r"\b([A-Za-z0-9_]*?(?:token|password|passwd|secret|private[_\s-]?key|preshared[_\s-]?key|api[_-]?key))"
+    r"(\s*[\"']?\s*[:=]\s*[\"']?)[^,\s;\"'&}\]]+",
     re.IGNORECASE,
 )
 _SECRET_QUERY_RE = re.compile(r"(?i)(secret=)[^&\s]+")
 _HEX_SECRET_RE = re.compile(r"\b(?:dd)?[0-9a-fA-F]{32,}\b")
-_TG_BOT_TOKEN_RE = re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{35}\b")
+_TG_BOT_TOKEN_RE = re.compile(r"(?<!\d)\d{8,12}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])")
 _BEARER_TOKEN_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9_.~+/=-]{16,}\b")
-_URL_CREDENTIALS_RE = re.compile(r"(?i)([a-z][a-z0-9+\-.]*://)([^:@/\s]+:[^@/\s]+@)")
+_URL_CREDENTIALS_RE = re.compile(r"(?i)([a-z][a-z0-9+\-.]*://)([^@/\s?#]+@)")
 _WG_PRIVATE_KEY_RE = re.compile(r"\b[A-Za-z0-9+/]{43}={1,2}(?=[^A-Za-z0-9+/=]|$)")
+_URLSAFE_KEY_RE = re.compile(r"(?<![A-Za-z0-9_+=-])[A-Za-z0-9_-]{43}=(?![A-Za-z0-9_+/=-])")
+_SUB_PATH_RE = re.compile(r"(/sub/)[A-Za-z0-9_-]{16,}")
 _CREDENTIAL_WORDS = r"(?:token|key|secret|passwd|password|pass|auth|credential|cred)"
 _HEADER_SECRET_RE = re.compile(
     r"(?i)\b((?:proxy-)?authorization|x-[a-z0-9-]*" + _CREDENTIAL_WORDS + r"[a-z0-9-]*|api-?key)(\s*:\s*)"
@@ -423,7 +426,9 @@ def shown(ctx: Ctx, text: str) -> str:
     text = _TG_BOT_TOKEN_RE.sub("***", text)
     text = _BEARER_TOKEN_RE.sub("Bearer ***", text)
     text = _URL_CREDENTIALS_RE.sub(r"\1***@", text)
-    return _WG_PRIVATE_KEY_RE.sub("***", text)
+    text = _WG_PRIVATE_KEY_RE.sub("***", text)
+    text = _URLSAFE_KEY_RE.sub("***", text)
+    return _SUB_PATH_RE.sub(r"\1***", text)
 
 
 def tool_allowed(ctx: Ctx, name: str) -> str | None:

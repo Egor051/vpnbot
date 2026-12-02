@@ -20,7 +20,7 @@ optional with the shown default.
 |---|---|---|---|---|
 | `BOT_TOKEN` | **Yes** | — | Telegram Bot API token from BotFather. 🔒 | `123456:ABC-DEF...` |
 | `ADMIN_IDS` | No | empty | Comma-separated Telegram user IDs with **superadmin** access. Additional moderators are assigned in-bot by a superadmin (no env var). Empty is allowed: the effective superadmins are `ADMIN_IDS` ∪ the users who claimed the bot with the one-time install link ([install.md](install.md#the-first-superadmin-claim)); with any ID here the claim is inert. With neither, the bot logs a loud `NO SUPERADMIN` warning at startup. | `123456,789012` |
-| `DB_PATH` | No | `/opt/vpn-service/data/vpn.db` | Path to the SQLite database file. | `/opt/vpn-service/data/vpn.db` |
+| `DB_PATH` | No | `/opt/vpn-service/data/vpn.db` | Path to the SQLite database file — the file itself: a symlink at it or at its `-wal`/`-shm` is refused at startup (the data dir belongs to the reader user, and SQLite would write through such a link). | `/opt/vpn-service/data/vpn.db` |
 | `SQLITE_SYNCHRONOUS` | No | `FULL` | SQLite synchronous mode: `FULL`, `NORMAL`, or `EXTRA`. `FULL` is safest. | `FULL` |
 | `LOG_DIR` | No | `/opt/vpn-service/logs` | Directory for rotating log files. | `/opt/vpn-service/logs` |
 | `BOT_LOCK_PATH` | No | `/run/vpn-bot/vpn-bot.lock` | Path to the single-instance PID lock file. | `/run/vpn-bot/vpn-bot.lock` |
@@ -69,7 +69,7 @@ optional with the shown default.
 | `XRAY_FLOW` | No | `xtls-rprx-vision` | VLESS flow control. | `xtls-rprx-vision` |
 | `XRAY_FINGERPRINT` | No | `chrome` | Global fallback TLS fingerprint (the key-creation flow lets the user pick per key). One of: `chrome`, `firefox`, `safari`, `ios`, `android`, `edge`, `360`, `qq`, `random`, `randomized`, `randomizedalpn`, `randomizednoalpn`. | `chrome` |
 | `XRAY_NETWORK_TYPE` | No | `tcp` | Network type: `tcp` or `raw`. | `tcp` |
-| `XRAY_SHORT_ID` | No* | — | Hex short ID (≤16 chars). Required if `XRAY_MANAGE_SHORT_IDS=false`. | `abcd1234` |
+| `XRAY_SHORT_ID` | No* | — | Hex short ID of even length, up to 16 characters. Required if `XRAY_MANAGE_SHORT_IDS=false`. | `abcd1234` |
 | `XRAY_MANAGE_SHORT_IDS` | No | `false` | Let the bot manage short IDs automatically. | `false` |
 | `XRAY_ALLOW_RESTART_ON_ROLLBACK` | No | `false` | Allow service restart during config rollback. | `false` |
 | `XRAY_STATS_SERVER` | No* | — | Address of the Xray gRPC stats/API server. Required for `api` mode. | `127.0.0.1:10085` |
@@ -152,8 +152,8 @@ _Legacy aliases accepted: `XRAY_SERVER_ADDRESS` (= `XRAY_PUBLIC_HOST`), `XRAY_SE
 | `AWG_NETWORK` | No | `10.0.0.0/24` | IPv4 subnet for the VPN. | `10.0.0.0/24` |
 | `AWG_SERVER_ADDRESS` | No | `10.0.0.1` | Server's IPv4 address inside the VPN subnet. | `10.0.0.1` |
 | `AWG_ENDPOINT_HOST` | No* | — | Public hostname/IP for AWG endpoint. Required to issue keys. | `vpn.example.com` |
-| `AWG_ENDPOINT_PORT` | No | `0` | Public UDP port for AWG endpoint. | `51820` |
-| `AWG_SERVER_PUBLIC_KEY` | No | _(empty)_ | AWG server public key (base64). Shown in client configs. | `ABC123...` |
+| `AWG_ENDPOINT_PORT` | No* | `0` | Public UDP port for AWG endpoint (0–65535). Issuing an AWG key needs 1–65535, so the default `0` must be replaced first. | `51820` |
+| `AWG_SERVER_PUBLIC_KEY` | No | _(empty)_ | AWG server public key (base64). Shown in client configs; control characters are refused. | `ABC123...` |
 | `AWG_DNS` | No | `1.1.1.1` | DNS server for AWG clients. | `1.1.1.1` |
 | `AWG_MTU` | No | _(auto)_ | MTU for AWG client interface (576–1500). Omit to let client decide. | `1280` |
 | `AWG_ALLOWED_IPS` | No | `0.0.0.0/0, ::/0` | Allowed IPs for AWG client routing (full-tunnel by default). | `0.0.0.0/0, ::/0` |
@@ -169,7 +169,7 @@ _Legacy alias: `AWG_CLIENT_DNS` (= `AWG_DNS`)._
 |---|---|---|---|---|
 | `SOCKS5_ENABLED` | No | `false` | Enable SOCKS5 proxy backend. | `false` |
 | `SOCKS5_HOST` | No* | _(empty)_ | Public host for SOCKS5 (required if `SOCKS5_ENABLED=true`). | `vpn.example.com` |
-| `SOCKS5_PORT` | No | `31337` | Public port for SOCKS5 connections. | `31337` |
+| `SOCKS5_PORT` | No* | — | Public port for SOCKS5 connections (1–65535). **Required** when `SOCKS5_ENABLED=true` — there is no built-in default; `.env.example` sets `31337`. | `31337` |
 | `SOCKS5_LOGIN_PREFIX` | No | `vpn_socks_` | Prefix for all managed Linux users. Must be unique and non-generic. | `vpn_socks_` |
 | `SOCKS5_SYSTEM_USER_SHELL` | No | `/usr/sbin/nologin` | Shell for managed SOCKS5 Linux users. | `/usr/sbin/nologin` |
 | `SOCKS5_SERVICE_NAME` | No | `danted` | systemd service name for Dante. | `danted` |
@@ -288,7 +288,7 @@ authenticate without a valid per-key secret.
 | Variable | Required | Default | Description | Example |
 |---|---|---|---|---|
 | `KEY_EXPIRY_CHECK_INTERVAL` | No | `1800` | How often (seconds) to check for expiring/expired keys (0–86400). | `1800` |
-| `KEY_EXPIRY_NOTIFY_DAYS` | No | _(empty)_ | Comma-separated list of days before expiry to send user notifications. | `7,3,1` |
+| `KEY_EXPIRY_NOTIFY_DAYS` | No | _(empty)_ | Comma-separated list of days before expiry to send user notifications (each 1–3650). | `7,3,1` |
 | `KEY_MAX_TRIAL_DAYS` | No | `365` | Maximum duration (days) for trial VPN keys (1–3650). | `30` |
 
 > **Trial access flow.** An approved user without an active key can request a short-lived *trial* key; a superadmin or moderator approves/rejects it from the admin panel, and the granted key is capped at `KEY_MAX_TRIAL_DAYS`. Per-user trial eligibility is tracked (`users.trial_quota_reset_at`) so trials cannot be farmed; the requests live in the `trial_key_requests` table.

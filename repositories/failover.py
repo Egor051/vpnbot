@@ -116,8 +116,11 @@ class FailoverRepository:
         return await self.db.get_meta(META_MODE) == "on"
 
     async def set_mode(self, on: bool, *, now: str) -> None:
-        await self.db.set_meta(META_MODE, "on" if on else "off")
-        await self.db.set_meta(META_MODE_AT, now)
+        # One transaction (set_meta's own commit is a no-op inside it): the mode and
+        # the moment it changed are one fact, never half-written.
+        async with self.db.transaction():
+            await self.db.set_meta(META_MODE, "on" if on else "off")
+            await self.db.set_meta(META_MODE_AT, now)
 
     async def mode_changed_at(self) -> str | None:
         return await self.db.get_meta(META_MODE_AT)

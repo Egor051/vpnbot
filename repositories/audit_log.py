@@ -58,7 +58,7 @@ class AuditLogRepository:
             """
             SELECT id, actor_user_id, action, entity_type, entity_id, details_json, created_at
             FROM audit_log
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
             """,
             (_clamp_limit(limit), _clamp_offset(offset)),

@@ -15,8 +15,10 @@ and is written only by the privileged helper — see
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 from aiosqlite import Row
 
@@ -30,6 +32,33 @@ _SOURCE_COLUMNS = (
     "refresh_interval_sec, last_attempt_ts, last_success_ts, last_etag, "
     "last_modified, last_status, prefix_count, last_error, fail_streak"
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _json_object(raw: object, source: str) -> dict[str, Any]:
+    """A stored JSON object, or ``{}`` for a damaged / non-object value.
+
+    The panel renders these columns; one damaged row must leave its card blank
+    rather than raise and take the whole WARP screen down with it.
+    """
+    try:
+        data = json.loads(str(raw or "{}"))
+    except ValueError:
+        logger.warning("Некорректный JSON в %s", source)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _json_objects(raw: object, source: str) -> list[dict[str, Any]]:
+    """A stored JSON list of objects; anything else in it is dropped."""
+    try:
+        data = json.loads(str(raw or "[]"))
+    except ValueError:
+        logger.warning("Некорректный JSON в %s", source)
+        return []
+    return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
 
 # How many run rows to keep. Two weeks of six-hourly runs is 56 rows, so 200
 # covers the review period the feature exists to support with room to spare,
@@ -131,22 +160,25 @@ class WarpSplitSourceRepository:
         without anyone noticing. Disabled with a stated reason is the only
         outcome the operator can actually see.
         """
-        dependents = await self.db.conn.execute_fetchall(
-            "SELECT slug FROM warp_split_sources WHERE scope_slug = ?", (slug,)
-        )
-        await self.db.conn.execute("DELETE FROM warp_split_sources WHERE slug = ?", (slug,))
-        await self.db.conn.execute("DELETE FROM warp_split_prefixes WHERE origin = ?", (slug,))
-        for row in dependents:
-            await self.db.conn.execute(
-                """
-                UPDATE warp_split_sources
-                   SET scope_slug = NULL, enabled = 0, last_status = 'disabled',
-                       last_error = ?
-                 WHERE slug = ?
-                """,
-                (f"scope source '{slug}' was deleted — re-enable deliberately", str(row["slug"])),
+        # One transaction: the dependents read and the writes that act on them must
+        # see the same table — a subtract source scoped onto *slug* and added in
+        # between would otherwise keep pointing at a source that no longer exists.
+        async with self.db.transaction():
+            dependents = await self.db.conn.execute_fetchall(
+                "SELECT slug FROM warp_split_sources WHERE scope_slug = ?", (slug,)
             )
-        await self.db.conn.commit()
+            await self.db.conn.execute("DELETE FROM warp_split_sources WHERE slug = ?", (slug,))
+            await self.db.conn.execute("DELETE FROM warp_split_prefixes WHERE origin = ?", (slug,))
+            for row in dependents:
+                await self.db.conn.execute(
+                    """
+                    UPDATE warp_split_sources
+                       SET scope_slug = NULL, enabled = 0, last_status = 'disabled',
+                           last_error = ?
+                     WHERE slug = ?
+                    """,
+                    (f"scope source '{slug}' was deleted — re-enable deliberately", str(row["slug"])),
+                )
 
     async def set_enabled(self, slug: str, enabled: bool) -> None:
         await self.db.conn.execute(
@@ -361,7 +393,7 @@ class WarpSplitSourceRepository:
             list_hash=str(row["list_hash"]),
             prefixes=tuple(str(row["list_text"]).split()),
             reason=str(row["reason"]),
-            deltas=json.loads(str(row["deltas_json"]) or "{}"),
+            deltas=_json_object(row["deltas_json"], "warp_split_pending.deltas_json"),
         )
 
     async def set_pending(
@@ -455,8 +487,8 @@ class WarpSplitSourceRepository:
                 decision=str(row["decision"]),
                 reason=str(row["reason"]),
                 list_hash=str(row["list_hash"]),
-                sources=json.loads(str(row["sources_json"]) or "[]"),
-                metrics=json.loads(str(row["metrics_json"]) or "{}"),
+                sources=_json_objects(row["sources_json"], "warp_split_runs.sources_json"),
+                metrics=_json_object(row["metrics_json"], "warp_split_runs.metrics_json"),
             )
             for row in rows
         ]

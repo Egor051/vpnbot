@@ -1,7 +1,9 @@
 
-from datetime import datetime
+from datetime import datetime, timezone
 from html import escape
 from zoneinfo import ZoneInfo
+
+from i18n import t
 
 
 MSK_TZ = ZoneInfo("Europe/Moscow")
@@ -21,11 +23,11 @@ def pre(value: object) -> str:
 
 def format_bytes(value: int | None) -> str:
     if value is None:
-        return "нет данных"
+        return t("no_data")
     try:
         size = max(int(value), 0)
     except (TypeError, ValueError, OverflowError):
-        return "нет данных"
+        return t("no_data")
     units = ("B", "KB", "MB", "GB", "TB")
     amount = float(size)
     unit = units[0]
@@ -38,37 +40,33 @@ def format_bytes(value: int | None) -> str:
     return f"{amount:.2f} {unit}"
 
 
-_MONTHS_RU = [
-    "января", "февраля", "марта", "апреля", "мая", "июня",
-    "июля", "августа", "сентября", "октября", "ноября", "декабря",
-]
+# Every text below goes through i18n (the active locale), never a literal: these
+# helpers render values on English screens too. A timestamp without an offset is
+# read as UTC, like every timestamp the database stores (adapters/clock.py) and
+# like repositories.traffic_stats.hour_utc_from_iso; it is shown in Moscow time.
+def _from_iso_utc(value: str) -> datetime:
+    dt = datetime.fromisoformat(value)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 def format_expiry_date(value: str | None) -> str:
     if not value:
-        return "бессрочный"
+        return t("fmt_expiry_permanent")
     try:
-        dt = datetime.fromisoformat(value)
+        dt_msk = _from_iso_utc(value).astimezone(MSK_TZ)
     except ValueError:
         return str(value)
-    if dt.tzinfo is None:
-        from datetime import timezone
-        dt = dt.replace(tzinfo=timezone.utc)
-    dt_msk = dt.astimezone(MSK_TZ)
-    month = _MONTHS_RU[dt_msk.month - 1]
-    return f"{dt_msk.day} {month} {dt_msk.year}"
+    return t("fmt_expiry_date", day=dt_msk.day, month=t(f"fmt_month_{dt_msk.month}"), year=dt_msk.year)
 
 
 def format_msk_datetime(value: str | None) -> str:
     if not value:
-        return "нет данных"
+        return t("no_data")
     try:
-        dt = datetime.fromisoformat(value)
+        dt_msk = _from_iso_utc(value).astimezone(MSK_TZ)
     except ValueError:
         return str(value)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=MSK_TZ)
-    return dt.astimezone(MSK_TZ).strftime("%d.%m.%Y %H:%M:%S МСК")
+    return t("fmt_msk_datetime", value=dt_msk.strftime("%d.%m.%Y %H:%M:%S"))
 
 
 def format_user_display(telegram_user_id: int | None, username: str | None) -> str:
@@ -77,7 +75,7 @@ def format_user_display(telegram_user_id: int | None, username: str | None) -> s
         if clean:
             return f"@{h(clean)}"
     if telegram_user_id is None:
-        return "неизвестный пользователь"
+        return t("fmt_unknown_user")
     return f"tg{telegram_user_id}"
 
 

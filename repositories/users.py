@@ -15,6 +15,9 @@ _ANNOUNCEMENT_ROLE_SQL_VALUES = (
     UserRole.SUPERADMIN.value,
 )
 _ANNOUNCEMENT_ROLE_SQL_PLACEHOLDERS = ", ".join("?" for _ in _ANNOUNCEMENT_ROLE_SQL_VALUES)
+# The largest value an SQLite INTEGER holds; binding a larger Python int raises
+# OverflowError instead of simply matching nothing.
+_SQLITE_MAX_INTEGER = 2**63 - 1
 
 
 def _row_to_user(row: Row | None) -> User | None:
@@ -176,7 +179,7 @@ class UserRepository:
         cursor = await self.db.conn.execute(
             """
             SELECT * FROM users
-            ORDER BY updated_at DESC
+            ORDER BY updated_at DESC, telegram_user_id DESC
             LIMIT ? OFFSET ?
             """,
             (_clamp_limit(limit), _clamp_offset(offset)),
@@ -195,11 +198,14 @@ class UserRepository:
             text = text[1:]
         if not text:
             return []
-        if text.isdigit():
-            if len(text) > 19:  # beyond SQLite's 64-bit INTEGER: no such id
+        # ASCII digits only: str.isdigit() also accepts "²" or "١٢٣", and int("²")
+        # raises ValueError. Such text is searched as part of a username instead.
+        if text.isascii() and text.isdigit():
+            user_id = int(text)
+            if user_id > _SQLITE_MAX_INTEGER:  # beyond SQLite's 64-bit INTEGER: no such id
                 return []
             cursor = await self.db.conn.execute(
-                "SELECT * FROM users WHERE telegram_user_id = ? LIMIT 1", (int(text),)
+                "SELECT * FROM users WHERE telegram_user_id = ? LIMIT 1", (user_id,)
             )
         else:
             pattern = "%" + text.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -207,7 +213,7 @@ class UserRepository:
                 """
                 SELECT * FROM users
                 WHERE lower(username) LIKE ? ESCAPE '\\'
-                ORDER BY updated_at DESC
+                ORDER BY updated_at DESC, telegram_user_id DESC
                 LIMIT ?
                 """,
                 (pattern, _clamp_limit(limit)),

@@ -69,7 +69,7 @@ class TrialKeyRequestRepository:
             """
             SELECT * FROM trial_key_requests
             WHERE status = 'pending'
-            ORDER BY requested_at ASC
+            ORDER BY requested_at ASC, id ASC
             LIMIT ? OFFSET ?
             """,
             (_clamp_limit(limit), _clamp_offset(offset)),
