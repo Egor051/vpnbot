@@ -138,9 +138,10 @@ def test_the_new_binary_refusing_the_live_config_changes_nothing(host: CoreHost)
 
 def test_a_unit_that_does_not_come_back_gets_the_old_binary_back(host: CoreHost) -> None:
     publish_xray(host)
-    run_phase(host, 53, "core", "plan", "component=xray")
+    # Through the launcher's real runner (`vpn-bot-wizard run`): the contract end to end.
+    run_phase(host, 53, "core", "plan", "component=xray", launcher=True)
     host.set("unit-state", "failed")
-    events = run_phase(host, 53, "core", "execute", "component=xray")
+    events = run_phase(host, 53, "core", "execute", "component=xray", launcher=True)
     assert outcome(events) == "failed", events  # the rollback's own restart finds the unit dead too
     assert host.file("/usr/local/bin/xray").read_text() == "version=25.10.15\ntest=0\n", "the backup was put back"
     assert host.file("/usr/local/share/xray/geosite.dat").read_text() == "geosite-old"

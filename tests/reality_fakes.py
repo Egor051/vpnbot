@@ -20,6 +20,7 @@ Nothing reaches the network or a loopback listener of the host the suite runs on
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -217,8 +218,12 @@ esac
 ''')
 
     def env(self, **extra: str) -> dict[str, str]:
-        return super().env(VPN_BOT_WIZARD_SELFTEST_RELEASES=str(self.releases), VPN_BOT_WIZARD_SELFTEST_MACHINE="x86_64",
-                           **extra)
+        # coverage's subprocess patch ([tool.coverage.run] patch = ["subprocess"]) rides on its
+        # COVERAGE_* variables (tests/full_backup_fakes.py): the helpers run here are measured; the
+        # rest of the environment stays the Host's clean one.
+        passed = {k: v for k, v in os.environ.items() if k.startswith("COVERAGE_")}
+        return {**passed, **super().env(VPN_BOT_WIZARD_SELFTEST_RELEASES=str(self.releases),
+                                        VPN_BOT_WIZARD_SELFTEST_MACHINE="x86_64", **extra)}
 
     def write(self, rel: str, text: str, mode: int = 0o644) -> Path:
         path = self.file(rel)
@@ -255,11 +260,39 @@ esac
         conn.close()
 
 
-def run_phase(host: Host, run_id: int, mode: str, phase: str, *params: str) -> list[dict[str, Any]]:
-    args = ["run", "--mode", mode, "--run", str(run_id), "--phase", phase]
-    for p in params:
-        args += ["--param", p]
-    host.launcher(*args)
+HELPERS = {"reality": "vpn-bot-wizard-reality", "compromise": "vpn-bot-wizard-compromise", "core": "vpn-bot-wizard-core",
+           "selfcheck": "vpn-bot-wizard-selfcheck"}
+
+
+def run_phase(host: Host, run_id: int, mode: str, phase: str, *params: str, launcher: bool = False) -> list[dict[str, Any]]:
+    """One phase of a run. *launcher*: through the real runner (`vpn-bot-wizard run`), which
+    executes each step by the helper's shebang — the system python, which coverage does not see.
+    Otherwise the runner's own sequence (plan; apply → verify, rollback on a failure) with each
+    step run by this interpreter (Host.helper), so the helper's code is measured; the outcome
+    is written as the runner writes it."""
+    pairs = [x for p in params for x in ("--param", p)]
+    if launcher:
+        host.launcher("run", "--mode", mode, "--run", str(run_id), "--phase", phase, *pairs)
+        return host.events(run_id)
+
+    def step(name: str) -> int:
+        return host.helper(HELPERS[mode], name, "--run", str(run_id), *pairs).returncode
+
+    if phase == "plan":
+        result = "planned" if step("plan") == 0 else "failed"
+    else:
+        rc = step("apply")
+        if rc == 0:
+            rc = step("verify")
+        if rc == 0:
+            result = "succeeded"
+        else:
+            undone = step("rollback") == 0
+            result = "rolled_back" if undone and mode != "selfcheck" else "failed"
+    status = host.file(f"/var/lib/vpn-bot-wizard/{run_id}.status")
+    status.parent.mkdir(parents=True, exist_ok=True)
+    with status.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"run": run_id, "event": "finished", "phase": phase, "outcome": result}) + "\n")
     return host.events(run_id)
 
 

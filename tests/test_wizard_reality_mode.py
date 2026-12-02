@@ -153,7 +153,10 @@ def test_the_private_key_never_reaches_the_status_the_log_or_an_argv(host: CoreH
 
 
 def test_without_a_grace_the_old_short_id_goes_at_once(host: CoreHost) -> None:
-    events = _rotate(host, 33, "key=0", "sid=1", "grace=0")
+    # Through the launcher's real runner (`vpn-bot-wizard run`): the contract end to end.
+    with FakeBot(host, 33, ANSWERS):
+        assert outcome(run_phase(host, 33, "reality", "plan", "key=0", "sid=1", "grace=0", launcher=True)) == "planned"
+        events = run_phase(host, 33, "reality", "execute", "key=0", "sid=1", "grace=0", launcher=True)
     assert outcome(events) == "succeeded", events
     reality = host.reality()
     assert reality["privateKey"] == PRIV, "the key was not asked for"

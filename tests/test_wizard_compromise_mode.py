@@ -49,11 +49,12 @@ def host(tmp_path: Path) -> CompromiseHost:
     return CompromiseHost(tmp_path)
 
 
-def _run(host: CompromiseHost, run_id: int, *params: str, answers: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], FakeBot]:
+def _run(host: CompromiseHost, run_id: int, *params: str, answers: dict[str, Any] | None = None,
+         launcher: bool = False) -> tuple[list[dict[str, Any]], FakeBot]:
     with FakeBot(host, run_id, answers or ANSWERS) as bot:
-        events = run_phase(host, run_id, "compromise", "plan", *params)
+        events = run_phase(host, run_id, "compromise", "plan", *params, launcher=launcher)
         assert outcome(events) == "planned", events
-        events = run_phase(host, run_id, "compromise", "execute", *params)
+        events = run_phase(host, run_id, "compromise", "execute", *params, launcher=launcher)
     return events, bot
 
 
@@ -86,7 +87,7 @@ def test_everything_ticked_rotates_everything(host: CompromiseHost) -> None:
 
 
 def test_only_bot_secrets_touch_nothing_on_the_host(host: CompromiseHost) -> None:
-    events, bot = _run(host, 82, "hy2=1", "subs=1")
+    events, bot = _run(host, 82, "hy2=1", "subs=1", launcher=True)  # the launcher's real runner
     assert outcome(events) == "succeeded", events
     assert host.reality()["privateKey"] == PRIV and host.keys() == [OLD_KEY]
     assert host.file("/etc/vpn-bot/claim.json").exists()
