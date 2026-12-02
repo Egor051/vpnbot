@@ -21,11 +21,14 @@ _BEARER_TOKEN_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9_.~+/=-]{16,}\b")
 # vless://<uuid>@ or hysteria2://<secret>@.
 _URL_CREDENTIALS_RE = re.compile(r"(?i)([a-z][a-z0-9+\-.]*://)([^@/\s?#]+@)")
 _WG_PRIVATE_KEY_RE = re.compile(r"\b[A-Za-z0-9+/]{43}={1,2}(?=[^A-Za-z0-9+/=]|$)")
-# 32 random bytes in URL-safe base64: a REALITY private key (43 characters, no
-# padding), a Fernet key (44 with "="), and the secrets.token_urlsafe(32) tokens of
-# subscriptions and relay pairing (a path segment too: /sub/<token>). A public key
-# of the same shape is masked as well.
-_URLSAFE_KEY_RE = re.compile(r"(?<![A-Za-z0-9_+=-])[A-Za-z0-9_-]{43}=?(?![A-Za-z0-9_+/=-])")
+# 32 bytes in padded URL-safe base64 — a Fernet key (OFFSITE_BACKUP_ENCRYPTION_KEY,
+# the TOTP key file). The UNPADDED 43-character form is deliberately not matched on
+# its own: an X25519 PUBLIC key (REALITY pbk) has exactly that shape and must stay
+# readable (the rotation plan shows it). The private key is caught by its name above
+# ("privateKey": …, Private key: …), a token by the path or the name it comes with.
+_URLSAFE_KEY_RE = re.compile(r"(?<![A-Za-z0-9_+=-])[A-Za-z0-9_-]{43}=(?![A-Za-z0-9_+/=-])")
+# The subscription token in its URL: /sub/<secrets.token_urlsafe(32)>.
+_SUB_PATH_RE = re.compile(r"(/sub/)[A-Za-z0-9_-]{16,}")
 
 
 # Secrets that match no pattern (e.g. the DNS API token of the fallback mode: 40
@@ -60,6 +63,7 @@ def _apply_patterns(text: str) -> str:
     text = _URL_CREDENTIALS_RE.sub(r"\1***@", text)
     text = _WG_PRIVATE_KEY_RE.sub("***", text)
     text = _URLSAFE_KEY_RE.sub("***", text)
+    text = _SUB_PATH_RE.sub(r"\1***", text)
     return text
 
 

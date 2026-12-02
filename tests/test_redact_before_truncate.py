@@ -185,7 +185,7 @@ _FERNET = "Q2xhdWRlLXRlc3Qta2V5LW5vdC1hLXNlY3JldC0wMDE="
         ("access_token=abcdefghijklmnop123", "abcdefghijklmnop123"),
         ("X-Api-Key: abcdef123456", "abcdef123456"),
         (f"GET /sub/{_URLSAFE_43} 200", _URLSAFE_43),  # a subscription URL
-        (f"pairing token {_URLSAFE_43}", _URLSAFE_43),
+        (f"https://h.example.net:8443/sub/{_URLSAFE_43}?x=1", _URLSAFE_43),
         (f"key {_FERNET}", _FERNET.rstrip("=")),  # an OFFSITE_BACKUP_ENCRYPTION_KEY
         ("vless://11111111-2222-3333-4444-555555555555@relay.example.net:443?type=tcp", "11111111-2222"),
     ],
@@ -207,6 +207,10 @@ def test_every_secret_shape_is_masked(text: str, secret: str) -> None:
         "https://example.net/a@b",
         "user 123 (@alice)",
         "root@relay.example.net",
+        # An X25519 PUBLIC key (REALITY pbk) has the shape of a token_urlsafe(32): the
+        # rotation plan shows it, so the bare unpadded form stays readable.
+        f"X25519 key: public {_URLSAFE_43} → {_URLSAFE_43[::-1]}",
+        f"vless://***@vpn.example.net:443?pbk={_URLSAFE_43}&sid=ab",
     ],
 )
 def test_ordinary_text_is_left_alone(text: str) -> None:
