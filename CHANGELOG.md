@@ -456,6 +456,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   bot), the role taken away, the process stopping. «message is not modified» is no error; a 429 is
   waited out for its full `retry_after` (no 30 s clamp) and the loop goes on; a transient failure
   (network, 5xx, a failed snapshot) skips one tick. One message, one loop; the interval stays 3 s.
+- **tests: «⬆️ Hysteria2» check config — a flaky substring check.** `test_hysteria_checks_its_config_on_loopback_then_swaps`
+  asserted `":443" not in` the check config, whose listeners sit on random free loopback ports: on
+  `127.0.0.1:44339` it failed (main's CI, run 46877822865). The live ports are now compared as numbers.
 - **deploy.sh: a build that dies right at start passed the health poll.** Under `Type=simple`
   `is-active` is true at fork; NRestarts was read once, before the first crash; and with no migration
   `verify_schema_migration`'s first poll already saw the target schema — so a bot that exited a second
