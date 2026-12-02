@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.4.0](https://github.com/Egor051/vpnbot/releases/tag/v3.4.0) — 2026-12-02
+
 ### Added
 
 - **«🧙 Мастер настройки → 🔑 Ротация REALITY», «🚨 Компрометация», «⬆️ Xray / Hysteria2»**
