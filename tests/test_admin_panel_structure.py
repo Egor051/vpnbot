@@ -82,7 +82,7 @@ from bot.keyboards import warp_split_keyboard as kb_split
 from bot.keyboards import warp_split_sources_keyboard as kb_src
 from bot import cert_views as cv
 from bot import site_views as sv
-from bot import totp_gate, wizard_views as wv
+from bot import nav, totp_gate, wizard_views as wv
 from services.cert import CertStatus
 from services.site import SiteStatus
 from models.dto import WizardRun
@@ -110,7 +110,9 @@ ROUTERS = [
 
 
 def _resolve(data: str, state: str | None) -> str:
-    """The first handler aiogram would run for *data* in FSM *state*."""
+    """The first handler aiogram would run for *data* in FSM *state* — after the
+    origin suffix is stripped, as bot/nav.py's middleware does before any filter."""
+    data = str(nav.split(data)[0])
     cb = CallbackQuery(id="1", from_user=TgUser(id=1, is_bot=False, first_name="a"), chat_instance="x", data=data)
 
     async def run() -> str:
@@ -300,6 +302,14 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("relay_add_ipv4", lambda: kb_rel.add_ipv4_keyboard("203.0.113.9"), AdminRelayStates.add_host_ipv4.state),
     ("relay_add_target", lambda: kb_rel.target_keyboard("vpn.example.com", "admin:relay:add:tg", "admin:relays"),
      AdminRelayStates.add_target.state),
+    # THE relay screen opened from the wizard: the same buttons, with its origin.
+    ("relays_from_wizard", lambda: _from_wizard(lambda: kb_rel.relays_list_keyboard(
+        [RelayOverview(_relay(), 3), RelayOverview(_relay(agent=True), 0)], {}, [_pairing(), _pairing("attach")],
+        main_basic_visible=True,
+    )), None),
+    ("relay_card_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_card_keyboard(_relay(agent=True))), None),
+    ("relay_edit_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_cancel_keyboard("admin:relay:7")),
+     AdminRelayStates.edit_host.state),
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, None),
     ("aio_confirm", lambda: kb_aio.admin_bundles_confirm_keyboard("basic"), None),
     ("aio_back", kb_aio.admin_bundles_back_keyboard, None),
@@ -332,6 +342,11 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("totp_claim_offer", security.claim_offer_keyboard, None),
     ("totp_codes", security.codes_keyboard, None),
 ]
+
+
+def _from_wizard(factory: Callable[[], InlineKeyboardMarkup]) -> InlineKeyboardMarkup:
+    with nav.origin_scope(nav.WIZARD):
+        return factory()
 
 
 def _wrun() -> WizardRun:
@@ -400,6 +415,9 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("relay_card", lambda: kb_rel.relay_card_keyboard(_relay()), "admin:relays"),
     ("relays_main_basic", lambda: kb_rel.relays_list_keyboard([], main_basic_visible=False), "admin:grp:infra"),
     ("relay_subs_report", lambda: kb_rel.relay_subs_report_keyboard(7, "add", retry=True), "admin:relays"),
+    # Opened from the wizard, the relay screen leads back to it (bot/nav.py).
+    ("relays_from_wizard", lambda: _from_wizard(lambda: kb_rel.relays_list_keyboard([])), "wiz:menu"),
+    ("relay_card_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_card_keyboard(_relay())), "admin:relays~w"),
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, "admin:grp:infra"),
     ("warp", lambda: kb_warp.warp_main_keyboard(WarpState(routes_count=2), _split("on")), "admin:grp:infra"),
     ("warp_settings", lambda: kb_warp.warp_settings_keyboard(WarpState(routes_count=2)), "admin:warp"),

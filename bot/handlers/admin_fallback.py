@@ -22,8 +22,9 @@ from typing import cast
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from bot import nav
 from bot.container import Services
 from bot.fallback import (
     candidates_text,
@@ -1018,8 +1019,8 @@ async def fallback_origin_input(message: Message, state: FSMContext, services: S
 
 def _hub_back(relay_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t("btn_relay_page"), callback_data=f"admin:relay:{relay_id}")],
-        [InlineKeyboardButton(text=t("btn_fb_open"), callback_data="admin:fb")],
+        [nav.button(t("btn_relay_page"), f"admin:relay:{relay_id}")],
+        [nav.button(t("btn_fb_open"), "admin:fb")],
     ])
 
 

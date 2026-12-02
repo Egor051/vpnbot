@@ -41,6 +41,7 @@ from bot.middlewares.access import BlockedUserMiddleware
 from bot.middlewares.config_cleanup import ConfigDocumentCleanupMiddleware
 from bot.middlewares.locale import LocaleMiddleware
 from bot.middlewares.maintenance import MaintenanceModeMiddleware
+from bot.nav import NavOriginMiddleware
 from bot.rate_limit import RateLimiter
 import config.settings as settings_module
 from config.settings import Settings
@@ -1302,6 +1303,11 @@ async def _build_app(
         observer.outer_middleware(maintenance_middleware)
         observer.outer_middleware(blocked_middleware)
 
+    # Where a section was opened from (bot/nav.py): strips the origin off a callback
+    # before any filter sees it, and carries it through a typed step.
+    nav_origin_middleware = NavOriginMiddleware()
+    dp.callback_query.outer_middleware(nav_origin_middleware)
+    dp.message.outer_middleware(nav_origin_middleware)
     # Runs after the blocked-user gate so the cleanup only fires for callbacks
     # that are actually about to be handled.
     dp.callback_query.outer_middleware(ConfigDocumentCleanupMiddleware())

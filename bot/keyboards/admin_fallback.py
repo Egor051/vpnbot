@@ -3,6 +3,9 @@
 A name of the set is addressed by its ``id`` (``admin:fb:nrm:<id>``); a suggested
 name by a short hash of it (``admin:fb:nadd:<hash>``) — a DNS name does not fit in
 callback data, and the handler recomputes the suggestions and matches the hash.
+
+The screens are nested in THE relay screen: every callback goes through
+:func:`bot.nav.cb`, so one opened from the wizard keeps its way back there.
 """
 
 from __future__ import annotations
@@ -12,12 +15,13 @@ from collections.abc import Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from i18n import t
 from services.fallback import Candidate, FallbackOverview, HubCandidate
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    return [nav.button(text, data)]
 
 
 def name_tag(name: str) -> str:
@@ -58,10 +62,10 @@ def settings_keyboard(overview: FallbackOverview, *, auto_on: bool) -> InlineKey
     """«⚙️ Настройки»: names, token, the two IPv4, direct links' host, fallback-url,
     «Автопереключение», the setup again."""
     rows = [
-        [InlineKeyboardButton(text=t("btn_fb_names"), callback_data="admin:fb:names"),
-         InlineKeyboardButton(text=t("btn_fb_token"), callback_data="admin:fb:token")],
-        [InlineKeyboardButton(text=t("btn_fb_addr_main"), callback_data="admin:fb:addr:main"),
-         InlineKeyboardButton(text=t("btn_fb_addr_hub"), callback_data="admin:fb:addr:hub")],
+        [nav.button(t("btn_fb_names"), "admin:fb:names"),
+         nav.button(t("btn_fb_token"), "admin:fb:token")],
+        [nav.button(t("btn_fb_addr_main"), "admin:fb:addr:main"),
+         nav.button(t("btn_fb_addr_hub"), "admin:fb:addr:hub")],
         _row(t("btn_fb_direct"), "admin:fb:direct"),
         _row(t("btn_fb_sub_on") if overview.sub_fallback_url else t("btn_fb_sub_off"), "admin:fb:subfb"),
         _row(t("btn_fb_auto_on") if auto_on else t("btn_fb_auto_off"), "admin:fb:auto"),

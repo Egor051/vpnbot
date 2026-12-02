@@ -1099,7 +1099,10 @@ password login on the hub. The same check is the first step of [«Довести
 ## Managing relays in the admin panel
 
 SUPERADMIN only. **🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🛰 Relay** — ONE screen for
-every relay; the setup wizard's «🛰 Relay» opens it too (it has no list of its own). The list shows
+every relay; the setup wizard's «🛰 Relay» opens it too (it has no list of its own). «⬅️ Назад» leads
+back to where the screen was opened from — at any depth (a relay's page, its steps, the codes, «🛟 Режим
+фолбэка», «🛡 Довести»): the origin rides in the buttons of the message (`~w` in the callback data,
+`bot/nav.py`), so two messages of this screen opened from each entry keep their own way back. The list shows
 each relay with its label, name, host for links, on/off, «в подписках», «👁 в базовых», the number
 of active keys, its [health](#health-monitor) (one icon, one reason) and how it is managed —
 «агент vX» or «⚠️ без агента»; then the codes still waiting. Above the relays is the **main

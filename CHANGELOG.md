@@ -429,6 +429,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **«🧙 Мастер настройки → 🛰 Relay → ⬅️ Назад» opened «Протоколы и маршрутизация».** The relay
+  screen has two entries since the two relay sections were merged, and the list's «Назад» was
+  hard-wired to `admin:grp:infra`. The origin now rides in the buttons of the message (`~w` on every
+  callback of the section, `bot/nav.py`): a middleware strips it before any filter, the section's
+  keyboards put it back, a typed step keeps it in its FSM data, the TOTP gate's «▶️ Продолжить» and
+  «Назад» keep it. So «Назад» from any depth (a relay's page and its steps, the codes, «🛟 Режим
+  фолбэка», «🛡 Довести», «🧹 Убрать override») ends where the screen was opened; two messages opened
+  from each entry keep their own way back. The wizard's «🔑 SSH-порт relay» and «🛡 Входной фильтр
+  relay» open «Довести» with the wizard as its origin too. The other sections of the wizard were
+  checked: each has one entry and leads back to the wizard.
 - **deploy.sh: a build that dies right at start passed the health poll.** Under `Type=simple`
   `is-active` is true at fork; NRestarts was read once, before the first crash; and with no migration
   `verify_schema_migration`'s first poll already saw the target schema — so a bot that exited a second

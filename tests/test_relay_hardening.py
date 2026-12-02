@@ -367,10 +367,12 @@ async def test_the_wizard_leads_back_to_it(prod: Env) -> None:
     screen = Callback("admin:rfilt")
     await ui.relay_filter_list(screen, services)  # type: ignore[arg-type]
     assert t("relay_filter_line", name="ru1", status=OFF) in screen.message.edits[-1]
-    assert "rhard:go:1" in _buttons(screen.message.markups[-1])
+    # «Довести» opened here keeps the wizard as its origin (bot/nav.py): «к карточке
+    # relay» → «Назад» comes back to the wizard.
+    assert "rhard:go:1~w" in _buttons(screen.message.markups[-1])
     card = Callback("admin:sshp:1")
     await sshp.relay_ssh_port_card(card, fsm(), services)
-    assert "rhard:go:1" in _buttons(card.message.markups[-1])
+    assert "rhard:go:1~w" in _buttons(card.message.markups[-1])
     assert t("relay_harden_what_filter") in card.message.edits[-1]
 
 

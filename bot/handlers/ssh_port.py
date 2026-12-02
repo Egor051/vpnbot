@@ -24,6 +24,7 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from bot import nav
 from bot.container import Services
 from bot.fsm.states import RelaySshPortStates
 from bot.guards import require_superadmin
@@ -122,7 +123,8 @@ def relay_ssh_keyboard(relay: Relay) -> InlineKeyboardMarkup:
     hardening = hardening_of(relay)
     if hardening is not None and hardening.needed:
         # SSH on 22 / no input filter: «Довести» (bot/handlers/relay_hardening.py) — also after «Позже».
-        rows.append([InlineKeyboardButton(text=t("btn_relay_harden"), callback_data=f"rhard:go:{relay.id}")])
+        # This screen is the wizard's: «Довести» → «к карточке relay» → «Назад» leads back to it.
+        rows.append([InlineKeyboardButton(text=t("btn_relay_harden"), callback_data=nav.cb(f"rhard:go:{relay.id}", nav.WIZARD))])
     rows.append([InlineKeyboardButton(text=t("btn_relay_ssh_port_set"), callback_data=f"admin:sshp:{relay.id}:set")])
     rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data="admin:sshp")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
