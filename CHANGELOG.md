@@ -429,6 +429,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **«🧙 Мастер настройки → 🛰 Relay → ⬅️ Назад» opened «Протоколы и маршрутизация».** The relay
+  screen has two entries since the two relay sections were merged, and the list's «Назад» was
+  hard-wired to `admin:grp:infra`. The origin now rides in the buttons of the message (`~w` on every
+  callback of the section, `bot/nav.py`): a middleware strips it before any filter, the section's
+  keyboards put it back, a typed step keeps it in its FSM data, the TOTP gate's «▶️ Продолжить» and
+  «Назад» keep it. So «Назад» from any depth (a relay's page and its steps, the codes, «🛟 Режим
+  фолбэка», «🛡 Довести», «🧹 Убрать override») ends where the screen was opened; two messages opened
+  from each entry keep their own way back. The wizard's «🔑 SSH-порт relay» and «🛡 Входной фильтр
+  relay» open «Довести» with the wizard as its origin too. The other sections of the wizard were
+  checked: each has one entry and leads back to the wizard.
+- **The All-in-One card listed keys a basic subscription does not serve.** With the main server
+  hidden «в базовых», a basic subscription's «Состав» still listed its direct keys («VLESS (TCP)»,
+  «Hysteria2») — the card listed every child, the endpoint filtered them. ONE function now decides
+  what a subscription serves (`services.key_bundles.served_children`: active children, a relay
+  that is off left out, the «в базовых» filter with its fail-open, the serving order), and both the
+  endpoint's render and the card use it; «Состав» says «подписка сейчас не отдаёт ни одного ключа»
+  instead of standing empty. The traffic figures are unchanged (every child). «Конфиг» was
+  checked: it hands out the sub-URL only.
+- **«📊 Мониторинг» threw the admin out after an hour.** The server-status card's refresh loop had a
+  lifetime cap (`services/auto_refresh.py`: `DEFAULT_DURATION_SECONDS = 3600`) and then put the admin
+  panel over the card — meant to stop an abandoned card from editing forever. The cap is gone; the
+  loop ends when the user leaves the card instead: any other button or anything sent to the bot
+  (`bot/middlewares/live_refresh.py`, by the user who opened it), the message deleted or no longer
+  editable, an edit Telegram refuses for good (a Bad Request other than «not modified», a blocked
+  bot), the role taken away, the process stopping. «message is not modified» is no error; a 429 is
+  waited out for its full `retry_after` (no 30 s clamp) and the loop goes on; a transient failure
+  (network, 5xx, a failed snapshot) skips one tick. One message, one loop; the interval stays 3 s.
+- **tests: «⬆️ Hysteria2» check config — a flaky substring check.** `test_hysteria_checks_its_config_on_loopback_then_swaps`
+  asserted `":443" not in` the check config, whose listeners sit on random free loopback ports: on
+  `127.0.0.1:44339` it failed (main's CI, run 46877822865). The live ports are now compared as numbers.
 - **deploy.sh: a build that dies right at start passed the health poll.** Under `Type=simple`
   `is-active` is true at fork; NRestarts was read once, before the first crash; and with no migration
   `verify_schema_migration`'s first poll already saw the target schema — so a bot that exited a second

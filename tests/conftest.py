@@ -876,13 +876,17 @@ def relay_snapshot(*relays: Any) -> Any:
     return RelaySnapshot.of(relays if relays else (make_relay(),))
 
 
-def relay_services(*relays: Any) -> Any:
-    """The ``services.relays`` stand-in a handler test needs: just ``.snapshot``."""
+def relay_services(*relays: Any, main_basic_visible: bool = True) -> Any:
+    """The ``services.relays`` stand-in a handler test needs: ``.snapshot`` and the
+    main server's «👁 в базовых» (``main_in_basic``, read by a subscription's card)."""
     from types import SimpleNamespace
 
     from services.relay import RelaySnapshot
 
-    return SimpleNamespace(snapshot=RelaySnapshot.of(relays))
+    async def main_in_basic() -> bool:
+        return main_basic_visible
+
+    return SimpleNamespace(snapshot=RelaySnapshot.of(relays), main_in_basic=main_in_basic)
 
 
 def availability_settings(**overrides: Any) -> dict[str, Any]:

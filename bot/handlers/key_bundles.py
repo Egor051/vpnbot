@@ -84,6 +84,7 @@ async def open_bundle(callback: CallbackQuery, services: Services, rate_limiter:
                 available=await current_availability(services),
                 views=views,
                 relays=services.relays.snapshot,
+                main_basic_visible=await services.relays.main_in_basic(),
             ),
             reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
         )

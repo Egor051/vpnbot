@@ -18,7 +18,7 @@ from the moment it exists.
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
@@ -36,7 +36,7 @@ from services.key_naming import XHTTP_PROFILES, key_member_name
 from services.notes import normalize_note
 from services.protocol_availability import Protocol
 from services.protocol_modules import ProtocolModulesService
-from services.relay import RelayCatalog, RelaySnapshot, relay_available
+from services.relay import RelayCatalog, RelaySnapshot, basic_visible_child, relay_available
 from services.users import UserService
 from services.xray import XrayService
 
@@ -223,6 +223,58 @@ def subscription_sort_key(key: VpnKey, relays: RelaySnapshot) -> tuple[int, int,
     name = key_member_name(key)
     rank = order.index(name) if name in order else len(order)
     return (relays.group_of(key.relay), rank, key.id)
+
+
+@dataclass(frozen=True, slots=True)
+class ServedChildren:
+    """What a subscription serves of its children — see :func:`served_children`."""
+
+    # The children whose links the subscription serves, in its order.
+    keys: tuple[VpnKey, ...]
+    # Active children left out because their relay is switched off, deleted or unknown.
+    relay_off: tuple[VpnKey, ...] = ()
+    # BASIC: every server with a child here is hidden «в базовых», so the
+    # subscription is served unfiltered rather than empty (fail-open).
+    fail_open: bool = False
+
+
+def served_children(
+    kind: KeyBundleKind, keys: Iterable[VpnKey], relays: RelaySnapshot, *, main_basic_visible: bool
+) -> ServedChildren:
+    """THE answer to «which children does this subscription serve, in which order».
+
+    The subscription endpoint renders exactly these (subscription_server/render.py)
+    and the bundle's card lists exactly these under «Состав» (bot/bundles.py) — one
+    function, so the card can never show a key the subscription does not hand out,
+    or miss one it does.
+
+    * Only ACTIVE children, in the composition seam's order (:func:`subscription_sort_key`).
+    * A child whose relay is switched off, deleted or unknown is left out
+      (``relay_off``): its link would need a host the bot refuses to invent.
+    * A BASIC subscription leaves out the children of every server switched out of
+      «👁 в базовых» — the main server's flag (*main_basic_visible*) for direct
+      children, a relay's ``basic_visible`` for its own. Fail-open: when that would
+      leave nothing to serve, every servable child is served (``fail_open``) — an
+      empty subscription would 404 and leave the client with nothing. EXTENDED
+      subscriptions serve every child.
+    """
+    ordered = sorted(
+        (key for key in keys if key.status is VpnKeyStatus.ACTIVE),
+        key=lambda key: subscription_sort_key(key, relays),
+    )
+    servable: list[VpnKey] = []
+    relay_off: list[VpnKey] = []
+    for key in ordered:
+        if key.relay is not None and not relay_available(relays, key.relay):
+            relay_off.append(key)
+        else:
+            servable.append(key)
+    if kind is not KeyBundleKind.BASIC:
+        return ServedChildren(tuple(servable), tuple(relay_off))
+    visible = [key for key in servable if basic_visible_child(relays, key.relay, main_visible=main_basic_visible)]
+    if visible or not servable:
+        return ServedChildren(tuple(visible), tuple(relay_off))
+    return ServedChildren(tuple(servable), tuple(relay_off), fail_open=True)
 
 
 def child_audit_name(key: VpnKey) -> str:

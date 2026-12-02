@@ -1,5 +1,9 @@
 """Keyboards of the ONE relay screen. A relay is addressed by its ``id``, a pairing
-code by its ``id`` (``admin:rpair:<id>``)."""
+code by its ``id`` (``admin:rpair:<id>``).
+
+Every callback here goes through :func:`bot.nav.cb`: opened from the wizard, the
+section's buttons carry its origin, and the list's «⬅️ Назад» leads back to the
+wizard (:func:`bot.nav.relays_back`) — see bot/nav.py."""
 
 from __future__ import annotations
 
@@ -7,6 +11,7 @@ from collections.abc import Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from i18n import t
 from models.dto import Relay, RelayPairing
 from services.relay_health import ProbeResult
@@ -14,7 +19,7 @@ from services.relays import AGENT_ROLLBACK, RelayOverview, agent_older_than, age
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    return [nav.button(text, data)]
 
 
 # The relay card's «в подписках» actions as they appear in callback data:
@@ -57,7 +62,8 @@ def relays_list_keyboard(
     if fallback:
         rows.append(_row(t("btn_fb_open"), "admin:fb"))
     rows.append(_row(t("btn_relay_add"), "admin:relay:add"))
-    rows.append(_row(t("btn_back"), "admin:grp:infra"))
+    # Back where the section was opened from: «Протоколы и маршрутизация» or the wizard.
+    rows.append(_row(t("btn_back"), nav.relays_back()))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -75,21 +81,21 @@ def relay_card_keyboard(
     rows.extend(
         [
             [
-                InlineKeyboardButton(text=t("btn_relay_edit_host"), callback_data=f"{base}:edit:host"),
-                InlineKeyboardButton(text=t("btn_relay_edit_label"), callback_data=f"{base}:edit:label"),
+                nav.button(t("btn_relay_edit_host"), f"{base}:edit:host"),
+                nav.button(t("btn_relay_edit_label"), f"{base}:edit:label"),
             ],
             [
-                InlineKeyboardButton(text=t("btn_relay_edit_src"), callback_data=f"{base}:edit:src"),
-                InlineKeyboardButton(text=t("btn_relay_edit_note"), callback_data=f"{base}:edit:note"),
+                nav.button(t("btn_relay_edit_src"), f"{base}:edit:src"),
+                nav.button(t("btn_relay_edit_note"), f"{base}:edit:note"),
             ],
             [
-                InlineKeyboardButton(
-                    text=t("btn_relay_disable") if relay.enabled else t("btn_relay_enable"),
-                    callback_data=f"{base}:toggle:enabled",
+                nav.button(
+                    t("btn_relay_disable") if relay.enabled else t("btn_relay_enable"),
+                    f"{base}:toggle:enabled",
                 ),
-                InlineKeyboardButton(
-                    text=t("btn_relay_subs_rm") if relay.in_subscriptions else t("btn_relay_subs_add"),
-                    callback_data=f"{base}:subs:{SUBS_REMOVE if relay.in_subscriptions else SUBS_ADD}",
+                nav.button(
+                    t("btn_relay_subs_rm") if relay.in_subscriptions else t("btn_relay_subs_add"),
+                    f"{base}:subs:{SUBS_REMOVE if relay.in_subscriptions else SUBS_ADD}",
                 ),
             ],
             _row(t("btn_relay_basic_on") if relay.basic_visible else t("btn_relay_basic_off"), f"{base}:basic"),
@@ -105,8 +111,8 @@ def relay_card_keyboard(
     elif not agent_uninstalled(agent):
         rows.append(
             [
-                InlineKeyboardButton(text=t("btn_relay_agent_update"), callback_data=f"{base}:ag:up"),
-                InlineKeyboardButton(text=t("btn_relay_agent_forward"), callback_data=f"{base}:ag:fw"),
+                nav.button(t("btn_relay_agent_update"), f"{base}:ag:up"),
+                nav.button(t("btn_relay_agent_forward"), f"{base}:ag:fw"),
             ]
         )
         if not agent_older_than(agent, AGENT_ROLLBACK):

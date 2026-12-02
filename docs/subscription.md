@@ -106,6 +106,12 @@ server its direct children (the «👁 Основной сервер в базо
   relay was switched off or deleted — never refused), the endpoint serves the basic subscription
   **unfiltered** and logs `WARNING … serving it unfiltered (fail-open)`: showing a hidden server
   beats serving an empty subscription (`404`).
+- The subscription's card in the bot lists under «Состав» exactly what the endpoint serves: the
+  same function decides for both (`services.key_bundles.served_children`), so a basic
+  subscription's card does not list the keys of a hidden server (and lists them again once it is
+  shown); when nothing is served it says so. Its traffic figures («Всего по подписке», «По
+  протоколам») still count every child — that is what was really used. «Конфиг» hands out the
+  sub-URL (and its QR) only, never a key of its own.
 
 A standalone key's link is named `<label>_[<relay label>]<SERVER_FLAG_EMOJI>` everywhere the
 bot shows it (config screen, QR, create wizard) — `xray_tcp_ab12c_🇫🇮`, `hy2_x7k2p_relay🇫🇮`

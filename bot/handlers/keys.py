@@ -725,6 +725,7 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
                     settings=services.settings,
                     available=await current_availability(services),
                     relays=services.relays.snapshot,
+                    main_basic_visible=await services.relays.main_in_basic(),
                 ),
                 reply_markup=bundle_actions_keyboard(
                     bundle_result.bundle, has_vless=bundle_has_vless(list(bundle_result.keys))
@@ -1185,7 +1186,7 @@ async def edit_fp_select(
                 + bundle_detail_text(
                     bundle, keys, viewer_user_id=callback.from_user.id,
                     available=await current_availability(services), views=views,
-                    relays=services.relays.snapshot,
+                    relays=services.relays.snapshot, main_basic_visible=await services.relays.main_in_basic(),
                 ),
                 reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
             )

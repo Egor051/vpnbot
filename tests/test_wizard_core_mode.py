@@ -201,6 +201,29 @@ def test_assets_outside_the_release_are_refused(host: CoreHost) -> None:
 # --------------------------------------------------------------------------- #
 # Hysteria2
 # --------------------------------------------------------------------------- #
+# The live config's listeners (tests/reality_fakes.py: ``listen: :443``, trafficStats on 9999).
+LIVE_HY2_PORTS = frozenset({443, 9999})
+
+
+def _listen_ports(config: str) -> set[int]:
+    """The ports of every ``listen:`` line of a hysteria config, as numbers."""
+    return {int(ln.rsplit(":", 1)[1]) for ln in config.splitlines() if ln.strip().startswith("listen:")}
+
+
+@pytest.mark.parametrize(
+    ("config", "taken"),
+    [
+        # The check config CI got (run 46877822865): a free port that merely STARTS with 443.
+        ("listen: 127.0.0.1:44339\ntrafficStats:\n  listen: 127.0.0.1:48211\n", set()),
+        ("listen: 127.0.0.1:59999\ntrafficStats:\n  listen: 127.0.0.1:4430\n", set()),
+        ("listen: :443\ntrafficStats:\n  listen: 127.0.0.1:48211\n", {443}),
+        ("listen: 127.0.0.1:44339\ntrafficStats:\n  listen: 127.0.0.1:9999\n", {9999}),
+    ],
+)
+def test_a_live_listener_is_told_by_its_port_not_by_a_substring(config: str, taken: set[int]) -> None:
+    assert _listen_ports(config) & LIVE_HY2_PORTS == taken
+
+
 def test_hysteria_checks_its_config_on_loopback_then_swaps(host: CoreHost) -> None:
     publish_hy2(host)
     events = _update(host, 60, "hysteria2")
@@ -209,7 +232,9 @@ def test_hysteria_checks_its_config_on_loopback_then_swaps(host: CoreHost) -> No
     checked = (host.bin.parent / "hy2-check.yaml").read_text()
     listens = [ln.strip() for ln in checked.splitlines() if "listen:" in ln]
     assert len(listens) == 2 and all(ln.split(": ", 1)[1].startswith("127.0.0.1:") for ln in listens), checked
-    assert ":443" not in checked and "9999" not in checked, "no listener of the running server is taken"
+    # Compared as port numbers: the free loopback port is random and may well be 443xx or
+    # x9999 — a substring check failed on 127.0.0.1:44339.
+    assert not _listen_ports(checked) & LIVE_HY2_PORTS, f"a listener of the running server is taken: {checked}"
     assert ("green", "handshake") in {(lvl, key) for lvl, key, _t in items(events)}
     assert "systemctl restart hysteria-server.service" in host.calls.read_text()
 

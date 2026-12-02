@@ -46,6 +46,7 @@ from aiogram.types import (
     Message,
 )
 
+from bot import nav
 from bot.container import Services
 from bot.deploy_views import deploy_failure_text, deploy_warnings_text
 from bot.fsm.states import AdminFallbackStates, AdminRelayStates
@@ -1304,7 +1305,7 @@ def _update_plan(relay: Relay, *, needs_code: bool = False, rollback: bool = Fal
 def _update_log_keyboard(relay_id: int) -> InlineKeyboardMarkup:
     """While the update runs: only «📄 Лог»."""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t("btn_wizard_log"), callback_data=f"admin:relay:{relay_id}:ag:log")],
+        [nav.button(t("btn_wizard_log"), f"admin:relay:{relay_id}:ag:log")],
     ])
 
 
@@ -1336,8 +1337,8 @@ async def relay_agent_update(callback: CallbackQuery, state: FSMContext, service
             return
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, _update_plan(relay), reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=t("btn_relay_update_confirm"), callback_data=f"admin:relay:{relay_id}:ag:up:ok")],
-            [InlineKeyboardButton(text=t("btn_relay_update_cancel"), callback_data=f"admin:relay:{relay_id}")],
+            [nav.button(t("btn_relay_update_confirm"), f"admin:relay:{relay_id}:ag:up:ok")],
+            [nav.button(t("btn_relay_update_cancel"), f"admin:relay:{relay_id}")],
         ]))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -1365,7 +1366,11 @@ def _override_rows(relay: Relay, paths: tuple[str, ...]) -> list[list[InlineKeyb
     """«🧹 Убрать чужой override» for each foreign sshd override the result names."""
     if agent_older_than(relay.agent, AGENT_SSHD_OVERRIDE):
         return []
-    return [remove_button(relay.id, path) for path in paths[:4]]
+    # The button comes from the service; its callback carries this screen's origin.
+    return [
+        [nav.button(str(button.text), str(button.callback_data)) for button in remove_button(relay.id, path)]
+        for path in paths[:4]
+    ]
 
 
 def _override_manual(relay: Relay, paths: tuple[str, ...]) -> str:
@@ -1458,13 +1463,13 @@ async def _relay_update_run(
         polling = asyncio.create_task(poller.run()) if not poller.legacy else None
         try:
             result = await _run_update(actor, services, view, poller, relay, rollback=rollback)
-            back = [InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")]
+            back = [nav.button(t("btn_back"), f"admin:relay:{relay_id}")]
             if result is None:
                 await safe_edit_message_text(message, t("err_relay_not_found"), reply_markup=InlineKeyboardMarkup(
-                    inline_keyboard=[[InlineKeyboardButton(text=t("btn_back"), callback_data="admin:relays")]]))
+                    inline_keyboard=[[nav.button(t("btn_back"), "admin:relays")]]))
             else:
                 body, rows = result
-                log = [InlineKeyboardButton(text=t("btn_wizard_log"), callback_data=f"admin:relay:{relay_id}:ag:log")]
+                log = [nav.button(t("btn_wizard_log"), f"admin:relay:{relay_id}:ag:log")]
                 await safe_edit_message_text(message, body, reply_markup=InlineKeyboardMarkup(
                     inline_keyboard=[*rows, log, back]))
         finally:
@@ -1511,11 +1516,11 @@ async def relay_agent_update_resume(resume: Resume) -> None:
             await safe_edit_message_text(
                 resume.message, t("relay_update_already_running", id=UPDATE_RUNS.running(relay_id) or "?"),
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")]]),
+                    [nav.button(t("btn_back"), f"admin:relay:{relay_id}")]]),
             )
     except ServiceError as exc:
         await safe_edit_message_text(resume.message, h(service_error_text(exc)), reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")]]))
+            inline_keyboard=[[nav.button(t("btn_back"), f"admin:relay:{relay_id}")]]))
 
 
 # ── «↩️ Откатить релиз»: back to the previous release, the update's own flow ─────
@@ -1545,8 +1550,8 @@ async def relay_agent_rollback(callback: CallbackQuery, state: FSMContext, servi
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, _update_plan(relay, rollback=True), reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text=t("btn_relay_update_confirm"), callback_data=f"admin:relay:{relay_id}:ag:rb:ok")],
-                [InlineKeyboardButton(text=t("btn_relay_update_cancel"), callback_data=f"admin:relay:{relay_id}")],
+                [nav.button(t("btn_relay_update_confirm"), f"admin:relay:{relay_id}:ag:rb:ok")],
+                [nav.button(t("btn_relay_update_cancel"), f"admin:relay:{relay_id}")],
             ]))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -1586,11 +1591,11 @@ async def relay_agent_rollback_resume(resume: Resume) -> None:
             await safe_edit_message_text(
                 resume.message, t("relay_update_already_running", id=UPDATE_RUNS.running(relay_id) or "?"),
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")]]),
+                    [nav.button(t("btn_back"), f"admin:relay:{relay_id}")]]),
             )
     except ServiceError as exc:
         await safe_edit_message_text(resume.message, h(service_error_text(exc)), reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")]]))
+            inline_keyboard=[[nav.button(t("btn_back"), f"admin:relay:{relay_id}")]]))
 
 
 @router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:log$"))
@@ -1983,7 +1988,7 @@ async def relay_host_key_reject(callback: CallbackQuery, state: FSMContext, serv
         fingerprint = code(probe.fingerprint) if probe is not None else "—"
         await _edit(
             callback, t("relay_host_key_rejected", fingerprint=fingerprint),
-            InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t("btn_relays_back"), callback_data="admin:relays")]]),
+            InlineKeyboardMarkup(inline_keyboard=[[nav.button(t("btn_relays_back"), "admin:relays")]]),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -1997,6 +2002,12 @@ async def relay_host_key_reject(callback: CallbackQuery, state: FSMContext, serv
 
 @router.callback_query(F.data.regexp(r"^wrl:"))
 async def legacy_wizard_relay(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    # These buttons were the wizard's: the screen they open leads back to the wizard.
+    with nav.origin_scope(nav.WIZARD):
+        await _legacy_wizard_relay(callback, state, services)
+
+
+async def _legacy_wizard_relay(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return

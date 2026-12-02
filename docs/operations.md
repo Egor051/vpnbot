@@ -456,6 +456,14 @@ A superadmin can put the whole bot into maintenance from the admin panel (🛠 *
 
 The admin panel's server-status view shows a real-time snapshot (CPU, disk, network, online clients). A superadmin toggle enables the detailed view; the choice is persisted in `server_status_settings.detailed_enabled`. It is a read-only observability panel and never changes backend state.
 
+The view (📊 Мониторинг → server status) refreshes itself every 3 s for as long as it is on screen — no
+time limit. Its loop ends when the superadmin leaves it: any other button (of this message or another)
+or anything sent to the bot, the message deleted or no longer editable (the bot blocked, …), the role
+taken away, the bot stopped or restarted (the loop is a task of the bot process; after a restart the
+message simply stops moving). One message has one loop: opening it again replaces the old one.
+Telegram's flood control (429) is waited out for the `retry_after` it names, and the loop goes on;
+«message is not modified» is not an error.
+
 ## Anomaly detection: IP-to-ASN database
 
 The anomaly detector flags a key when it sees too many **distinct networks** in the window (`ANOMALY_UNIQUE_NETS`). To turn a source IP into a network it uses a local copy of the iptoasn IPv4→ASN table at `/opt/vpn-service/data/ip2asn-v4.tsv` (override with `IP2ASN_DB_PATH`). Lookups are an in-memory `bisect`, so the detector never makes a network call. If the file is missing the detector still works — it falls back to `/24` grouping — but ASN grouping is more precise, so keep the file present and fresh.

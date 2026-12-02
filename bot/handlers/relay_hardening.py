@@ -25,6 +25,7 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, service_error_text
@@ -60,7 +61,8 @@ def harden_steps(hardening: RelayHardening) -> list[tuple[str, str]]:
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    # «Довести» is nested in THE relay screen: its buttons keep the origin (bot/nav.py).
+    return [nav.button(text, data)]
 
 
 def harden_button(relay_id: int) -> list[InlineKeyboardButton]:
@@ -205,7 +207,9 @@ def filter_screen(relays: list[Relay]) -> tuple[str, InlineKeyboardMarkup]:
         hardening = hardening_of(relay)
         if hardening is not None and hardening.needed:
             line += " — ⚠️ " + what_text(hardening)
-            rows.append(_row(t("btn_relay_harden_named", name=relay.name), f"{CALLBACK_PREFIX}go:{relay.id}"))
+            # This screen is the wizard's: «Довести» → «к карточке relay» → «Назад» leads back to it.
+            rows.append([InlineKeyboardButton(text=t("btn_relay_harden_named", name=relay.name),
+                                              callback_data=nav.cb(f"{CALLBACK_PREFIX}go:{relay.id}", nav.WIZARD))])
         lines.append(line)
     rows.append(_row(t("btn_wizard_menu"), "wiz:menu"))
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)

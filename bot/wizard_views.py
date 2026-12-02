@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from bot.deploy_views import deploy_failure_text, deploy_warnings_text
 from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
@@ -354,8 +355,9 @@ def menu_keyboard(*, active: WizardRun | None, daily: bool, postboot: str = "dev
     rows.append(_row(t("btn_wizard_reality"), "rea:menu"))
     rows.append(_row(t("btn_wizard_compromise"), "cmp:menu"))
     rows.append(_row(t("btn_wizard_core"), "core:menu"))
-    # «🛰 Relay» opens THE relay screen of the admin panel (no list of its own).
-    rows.append(_row(t("btn_wizard_relay"), "admin:relays"))
+    # «🛰 Relay» opens THE relay screen of the admin panel (no list of its own) — with
+    # the wizard as its origin, so its «⬅️ Назад» leads back here (bot/nav.py).
+    rows.append(_row(t("btn_wizard_relay"), nav.cb("admin:relays", nav.WIZARD)))
     # The relays' SSH port: back to a held migration, or another port (bot/handlers/ssh_port.py).
     rows.append(_row(t("btn_wizard_relay_ssh_port"), "admin:sshp"))
     rows.append(_row(t("btn_wizard_relay_input_filter"), "admin:rfilt"))

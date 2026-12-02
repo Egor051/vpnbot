@@ -59,6 +59,7 @@ from aiogram.types import (
     User,
 )
 
+from bot import nav
 from bot.container import Services
 from bot.fsm.states import TotpStates
 from bot.messages import safe_callback_answer, safe_edit_message_text
@@ -275,9 +276,11 @@ async def require_totp_in_place(
         await safe_callback_answer(callback, t("totp_gate_required"), show_alert=True)
         return False
     await state.set_state(TotpStates.gate_code)
+    # *back* keeps the screen's origin (bot/nav.py); *resume* is a resumer's key, and
+    # the resumer runs with the origin the code's step carries.
     await state.update_data({
         RESUME_KEY: resume, ACTION_KEY: action, PROMPT_KEY: callback.message.message_id,
-        IN_PLACE_KEY: True, SCREEN_KEY: screen, BACK_KEY: back,
+        IN_PLACE_KEY: True, SCREEN_KEY: screen, BACK_KEY: nav.cb(back),
     })
     await safe_callback_answer(callback, t("totp_gate_required"))
     text = screen + "\n\n" + t("totp_gate_in_place", action=t(DANGEROUS_ACTIONS[action]))
@@ -319,7 +322,9 @@ async def require_totp(
     prompt = await callback.message.answer(
         t("totp_gate_prompt", action=t(DANGEROUS_ACTIONS[action])), reply_markup=gate_cancel_keyboard()
     )
-    data: dict[str, object] = {RESUME_KEY: callback.data, ACTION_KEY: action, PROMPT_KEY: prompt.message_id}
+    # «▶️ Продолжить» is the very button that was pressed — with the origin it carried
+    # (bot/nav.py strips it before the handler sees the data).
+    data: dict[str, object] = {RESUME_KEY: nav.cb(callback.data), ACTION_KEY: action, PROMPT_KEY: prompt.message_id}
     if dialog and dialog != TotpStates.gate_code.state:
         data[DIALOG_KEY] = dialog
     await state.update_data(data)

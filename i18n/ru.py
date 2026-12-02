@@ -950,6 +950,9 @@ STRINGS: dict[str, str] = {
     "bundle_title": "All-in-One #{id}",
     "bundle_type_label": "All-in-One",
     "bundle_composition": "Состав",
+    # «Состав» when the subscription serves nothing (bot/bundles.py: every server hidden
+    # «в базовых» is served anyway — fail-open —, so: no active child, every relay off).
+    "bundle_composition_nothing_served": "подписка сейчас не отдаёт ни одного ключа",
     "bundle_awg_separate": (
         "ℹ️ AmneziaWG в набор не входит и выдаётся отдельным ключом: "
         "конфиг WireGuard нельзя передать ссылкой-подпиской."

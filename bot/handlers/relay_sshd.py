@@ -19,8 +19,9 @@ from typing import cast
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from bot import nav
 from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, service_error_text
@@ -42,7 +43,7 @@ _PATTERN = rf"^{CALLBACK_PREFIX}(go|ok):\d+:[0-9a-f]{{10}}$"
 
 def _back(relay_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:relay:{relay_id}")],
+        [nav.button(t("btn_back"), f"admin:relay:{relay_id}")],
     ])
 
 
@@ -137,8 +138,8 @@ async def relay_sshd_override(callback: CallbackQuery, state: FSMContext, servic
             await safe_callback_answer(callback)
             await safe_edit_message_text(callback.message, plan_text(relay, path), reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [InlineKeyboardButton(text=t("btn_relay_harden_confirm"), callback_data=resume)],
-                    [InlineKeyboardButton(text=t("btn_relay_update_cancel"), callback_data=f"admin:relay:{relay.id}")],
+                    [nav.button(t("btn_relay_harden_confirm"), resume)],
+                    [nav.button(t("btn_relay_update_cancel"), f"admin:relay:{relay.id}")],
                 ]))
             return
         await safe_callback_answer(callback, t("relay_sshd_override_working"))

@@ -1075,6 +1075,12 @@ class RelayService:
         await self.users.require_superadmin(actor_user_id)
         return await self.relays.main_basic_visible()
 
+    async def main_in_basic(self) -> bool:
+        """The same flag as :meth:`main_basic_visible`, read without a role: every
+        subscription's card lists what the subscription serves (bot/bundles.py), its
+        owner's included — the flag the subscription endpoint reads per request."""
+        return await self.relays.main_basic_visible()
+
     async def basic_has_visible_server(self, actor_user_id: int) -> bool:
         """Whether BASIC subscriptions show any server right now (False: they fail open)."""
         await self.users.require_superadmin(actor_user_id)

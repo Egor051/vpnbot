@@ -39,8 +39,10 @@ from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboar
 from bot.wizard_notifier import TelegramWizardNotifier
 from bot.middlewares.access import BlockedUserMiddleware
 from bot.middlewares.config_cleanup import ConfigDocumentCleanupMiddleware
+from bot.middlewares.live_refresh import LiveRefreshStopMiddleware
 from bot.middlewares.locale import LocaleMiddleware
 from bot.middlewares.maintenance import MaintenanceModeMiddleware
+from bot.nav import NavOriginMiddleware
 from bot.rate_limit import RateLimiter
 import config.settings as settings_module
 from config.settings import Settings
@@ -1302,6 +1304,16 @@ async def _build_app(
         observer.outer_middleware(maintenance_middleware)
         observer.outer_middleware(blocked_middleware)
 
+    # Where a section was opened from (bot/nav.py): strips the origin off a callback
+    # before any filter sees it, and carries it through a typed step.
+    nav_origin_middleware = NavOriginMiddleware()
+    dp.callback_query.outer_middleware(nav_origin_middleware)
+    dp.message.outer_middleware(nav_origin_middleware)
+    # A user who presses anything or sends anything has left their live panel: its
+    # refresh loop stops (bot/middlewares/live_refresh.py) — the panel has no timer.
+    live_refresh_middleware = LiveRefreshStopMiddleware()
+    dp.callback_query.outer_middleware(live_refresh_middleware)
+    dp.message.outer_middleware(live_refresh_middleware)
     # Runs after the blocked-user gate so the cleanup only fires for callbacks
     # that are actually about to be handled.
     dp.callback_query.outer_middleware(ConfigDocumentCleanupMiddleware())

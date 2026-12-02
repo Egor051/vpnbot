@@ -169,7 +169,9 @@ def test_cancel_with_a_bundle_target_returns_to_the_bundle_card(monkeypatch) -> 
         monkeypatch.setattr(
             callbacks_mod,
             "bundle_detail_text",
-            lambda bundle, keys, viewer_user_id, available, views=None, relays=None: f"BUNDLE-CARD-{bundle.id}",
+            lambda bundle, keys, viewer_user_id, available, views=None, relays=None, main_basic_visible=True: (
+                f"BUNDLE-CARD-{bundle.id}"
+            ),
             raising=False,
         )
 

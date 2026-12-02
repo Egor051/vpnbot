@@ -8,11 +8,18 @@ from contextlib import suppress
 from typing import Any
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNotFound,
+    TelegramRetryAfter,
+    TelegramUnauthorizedError,
+)
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
 from models.dto import VpnKey
+from services.auto_refresh import RefreshBackoff
 from utils.formatting import h, pre
 from utils.qr import QrPayloadTooLarge, render_config_qr
 
@@ -31,15 +38,6 @@ _TRUNCATED_SUFFIX = "\n...обрезано"
 # user stare at a frozen UI. A larger value is clamped to this and the edit is
 # retried once.
 _MAX_REFRESH_RETRY_AFTER = 5.0
-
-# Upper bound for the *live auto-refresh loop* path (``edit_message_for_refresh``),
-# which edits a single ``message_id`` on a fixed cadence for up to an hour. Unlike
-# the user-facing edit above, there is no human blocked on this tick, so it must
-# honour a realistic penalty window: clamping to a few seconds and then re-poking
-# the same message mid-cooldown only prolongs Telegram's flood ban (each early
-# edit resets/extends it). A larger ceiling lets one tick actually wait the flood
-# out; the loop's own cadence (``DEFAULT_INTERVAL_SECONDS``) keeps the panel alive.
-_MAX_LIVE_REFRESH_RETRY_AFTER = 30.0
 
 # FSM data keys used to track the config messages most recently delivered to the
 # user. The message ids let us delete them when the user taps another button, and
@@ -287,28 +285,20 @@ async def edit_message_for_refresh(
     text: str,
     *,
     reply_markup: InlineKeyboardMarkup | None = None,
-    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> bool:
-    """Edit a message in place for an auto-refresh loop.
+    """Edit a message in place for an auto-refresh loop (services/auto_refresh.py).
 
-    Returns ``True`` while the card is still present — including when the new
-    content is byte-for-byte identical to the old (Telegram rejects that, but for
-    a periodic refresh it just means "nothing changed, keep going"). Returns
-    ``False`` once the message can no longer be edited (deleted or otherwise
-    inaccessible) so the caller can stop the loop. Unlike
-    :func:`safe_edit_message_text` it never re-posts a fresh message, so an
-    abandoned card is not resurrected on every tick.
-
-    Telegram rate-limits frequent edits of one message with HTTP 429
-    (:class:`~aiogram.exceptions.TelegramRetryAfter`). That back-off is honoured
-    here, local to this Telegram-specific helper: on a 429 we wait the
-    server-provided ``retry_after`` (clamped to
-    :data:`_MAX_LIVE_REFRESH_RETRY_AFTER` so a pathological value cannot park the
-    loop indefinitely, but generously enough that one tick actually waits out a
-    realistic penalty window instead of re-poking the message mid-cooldown) and
-    retry the edit exactly once. If the flood persists we keep the card alive and
-    let the next tick try again rather than spinning on retries. ``sleep`` is
-    injectable so tests can drive the back-off without real delays.
+    * ``True`` — the card is still there: edited, or its content is byte-for-byte
+      the same (Telegram's «message is not modified» is no error for a periodic
+      refresh: nothing changed, keep going).
+    * ``False`` — the card is gone for this loop, which stops: the message was
+      deleted or can no longer be edited, any other refusal of THIS edit (a Bad
+      Request would repeat identically on every tick), the chat blocked the bot or
+      is gone. Never re-posts: an abandoned card is not resurrected on every tick.
+    * :class:`~services.auto_refresh.RefreshBackoff` — Telegram's flood control
+      (HTTP 429): the loop waits the ``retry_after`` it names, in full, and goes on.
+    * anything else (the network, a Telegram 5xx) propagates: a transient failure
+      the loop skips.
     """
     if message is None or isinstance(message, InaccessibleMessage):
         return False
@@ -316,31 +306,23 @@ async def edit_message_for_refresh(
     try:
         await message.edit_text(text, reply_markup=reply_markup)
     except TelegramRetryAfter as exc:
-        await sleep(min(exc.retry_after, _MAX_LIVE_REFRESH_RETRY_AFTER))
-        try:
-            await message.edit_text(text, reply_markup=reply_markup)
-        except TelegramRetryAfter:
-            logger.debug("live refresh still rate-limited after retry; skipping tick")
-            return True
-        except TelegramBadRequest as retry_exc:
-            return _refresh_edit_outcome(retry_exc)
+        raise RefreshBackoff(exc.retry_after) from exc
     except TelegramBadRequest as exc:
         return _refresh_edit_outcome(exc)
+    except (TelegramForbiddenError, TelegramNotFound, TelegramUnauthorizedError) as exc:
+        logger.info("live refresh: the chat cannot be edited any more (%s); the panel stops", exc)
+        return False
     return True
 
 
 def _refresh_edit_outcome(exc: TelegramBadRequest) -> bool:
-    """Map a failed refresh edit to "card alive" (``True``) / "gone" (``False``).
-
-    ``message is not modified`` means the card is still there with identical
-    content, so the loop keeps going. An edit-unavailable error means the card is
-    gone and the loop should stop. Anything else is unexpected and re-raised.
-    """
+    """A refused refresh edit: «card alive» (``True``) only for «message is not
+    modified»; every other Bad Request stops the loop (``False``)."""
     if _is_message_not_modified(exc):
         return True
-    if _is_edit_unavailable(exc):
-        return False
-    raise exc
+    if not _is_edit_unavailable(exc):
+        logger.warning("live refresh: Telegram refused the edit (%s); the panel stops", exc)
+    return False
 
 
 async def safe_callback_answer(

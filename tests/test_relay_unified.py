@@ -696,8 +696,9 @@ def _buttons(markup: Any) -> list[str]:
 
 
 def test_the_wizard_opens_the_same_screen() -> None:
+    # The same screen, opened with the wizard as its origin (bot/nav.py: «Назад» leads back).
     buttons = _buttons(menu_keyboard(active=None, daily=False))
-    assert "admin:relays" in buttons and not any(b.startswith("wrl:") for b in buttons)
+    assert "admin:relays~w" in buttons and not any(b.startswith("wrl:") for b in buttons)
 
 
 async def test_add_a_relay_from_the_screen(env: Env) -> None:
