@@ -299,6 +299,13 @@ on the split **routes** in the dynamic table `T`, NOT on the tunnel: the `out-wa
 interface and the `awg-quick@out-warp` process stay owned by systemd (observer
 model) and the bot never touches them.
 
+**TOTP.** With the superadmin's TOTP on, every change here asks for the code first
+([wizard.md](wizard.md#where-it-is-asked)): the routes on / off / re-run and the kill-switch
+(`warp_routes`, `warp_killswitch`), the tunnel's config (`warp_config`: upload, replace, delete —
+a typed config checks the elevation again), and every change of the split list or its sources
+(`warp_split`), the `/warp_split_add|del|reload` commands included (the code, then the command
+again). Screens, previews and `/warp_split_list` need no code.
+
 - **Disable** — reconcile table `T` to empty: every per-prefix `<prefix> dev
   out-warp` route **and the table default `default dev out-warp`** are retracted, and
   the direct-WAN `MASQUERADE` for the client subnet and the proxy source plus the

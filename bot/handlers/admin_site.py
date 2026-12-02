@@ -40,7 +40,7 @@ from bot.site_views import (
     upload_keyboard,
     upload_text,
 )
-from bot.totp_gate import require_totp
+from bot.totp_gate import require_totp, still_elevated
 from bot.wizard_views import mode_title, run_view
 from i18n import t
 from services.errors import InvalidOperation, ServiceError
@@ -72,13 +72,6 @@ async def _guard(callback: CallbackQuery, services: Services) -> bool:
         return False
     await require_superadmin(services, callback.from_user.id)
     return True
-
-
-async def _still_elevated(services: Services, user_id: int) -> bool:
-    totp = getattr(services, "totp", None)
-    if totp is None:
-        return True
-    return not await totp.is_enabled(user_id) or totp.is_elevated(user_id)
 
 
 async def _status(services: Services, actor: int) -> tuple[SiteStatus | None, str | None]:
@@ -168,7 +161,7 @@ async def site_archive_input(message: Message, state: FSMContext, services: Serv
             return
         await require_superadmin(services, message.from_user.id)
         actor = message.from_user.id
-        if not await _still_elevated(services, actor):
+        if not await still_elevated(services, actor):
             await state.clear()
             await message.answer(t("relay_reauth"), reply_markup=upload_keyboard())
             return

@@ -10,6 +10,26 @@ passes the gate. Without TOTP enabled the gate is open: the factor is opt-in.
 
 The message with the code is deleted as soon as it is read.
 
+A DIALOG (``keep_dialog=True``): a button that only exists inside an FSM dialog (the
+announcement's «📤 Отправить» in its «confirming» state, with the message to send in
+the state's data) cannot be resumed from a cleared state. Such a gate remembers the
+dialog's state and puts it back — data and all — once the code is right (or the code
+prompt is cancelled), so «▶️ Продолжить» lands in the same dialog it left.
+
+A TYPED COMMAND (:func:`require_totp_message`, ``/warp_split_add …``): there is no
+button to resume, so a correct code elevates the user and the prompt says to send the
+command again (within the same 5 minutes).
+
+A TYPED STEP (:func:`still_elevated`): a dialog whose dangerous start was gated checks
+the elevation again when the typed value arrives — the value may come after the 5
+minutes, and then the dialog is ended («Подтверждение TOTP истекло…»).
+
+THE INVENTORY. Every staff handler (a superadmin's or a moderator's) is either gated —
+it reaches :func:`require_totp`, :func:`require_totp_in_place`,
+:func:`require_totp_message` or :func:`still_elevated` — or listed in
+``bot/totp_policy.py`` with the reason it needs no code; tests/test_totp_policy.py
+fails on a handler that is neither.
+
 IN PLACE (:func:`require_totp_in_place`): one message, one confirmation. A screen whose
 own job is to confirm (the plan of «⬆️ Обновить бота», «Обновить агент», «Убрать чужой
 override») does not get a second message with a code prompt and a «▶️ Продолжить» after
@@ -123,6 +143,33 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).
     "first_setup": "dangerous_first_setup",
     "dns_token": "dangerous_dns_token",
+    # «📦 Модули» → «Включить» (bot/handlers/admin_modules.py): the backend starts serving
+    # and the firewall opens its ports.
+    "protocol_enable": "dangerous_protocol_enable",
+    # «🌐 WARP» (bot/handlers/admin_warp.py): the split routes on / off / re-run, the
+    # kill-switch, and the tunnel's config (upload, replace, delete — where traffic exits).
+    "warp_routes": "dangerous_warp_routes",
+    "warp_killswitch": "dangerous_warp_killswitch",
+    "warp_config": "dangerous_warp_config",
+    # The split list and its sources (admin_warp_split*.py, /warp_split_add|del|reload):
+    # which prefixes go out through WARP.
+    "warp_split": "dangerous_warp_split",
+    # «🛠 Обслуживание» (bot/handlers/admin_maintenance.py): on (with its broadcast) and off.
+    "maintenance": "dangerous_maintenance",
+    # «📣 Рассылка» (bot/handlers/admin.py): send now, schedule, resume / retry a batch.
+    "broadcast": "dangerous_broadcast",
+    # A user's role (bot/handlers/admin.py): the moderator role given or taken; a block
+    # (every key of the user revoked) and an unblock. A moderator, who has no TOTP,
+    # passes the gate; a superadmin with TOTP is asked.
+    "user_role": "dangerous_user_role",
+    "user_block": "dangerous_user_block",
+    # «🧩 All-in-One» (bot/handlers/admin_bundles.py): the bulk run over every subscription.
+    "bundles_reconcile": "dangerous_bundles_reconcile",
+    # «Подтвердить» under the MAIN server's SSH-port migration (bot/handlers/ssh_port.py)
+    # and under a UFW dead-man change (bot/handlers/ufw.py): the confirmation disarms the
+    # dead-man and makes the change permanent.
+    "ssh_port_confirm": "dangerous_ssh_port_confirm",
+    "ufw_confirm": "dangerous_ufw_confirm",
 }
 
 RESUME_KEY = "totp_resume"
@@ -134,6 +181,11 @@ IN_PLACE_KEY = "totp_in_place"
 SCREEN_KEY = "totp_screen"
 BACK_KEY = "totp_back"
 UNDO_DATA = "sec:gate:undo"
+# keep_dialog: the FSM state the gate replaced, put back after the code.
+DIALOG_KEY = "totp_dialog"
+# A typed command was gated: after the code, «send the command again».
+REPEAT_KEY = "totp_repeat"
+GATE_KEYS = (RESUME_KEY, ACTION_KEY, PROMPT_KEY, IN_PLACE_KEY, SCREEN_KEY, BACK_KEY, DIALOG_KEY, REPEAT_KEY)
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +243,22 @@ async def code_required(services: Services, user_id: int) -> bool:
     return bool(await totp.is_enabled(user_id)) and not totp.is_elevated(user_id)
 
 
+async def still_elevated(services: Services, user_id: int) -> bool:
+    """A typed step of a dangerous action: TOTP (when on) must still be fresh."""
+    return not await code_required(services, user_id)
+
+
+async def restore_dialog(state: FSMContext, data: dict[str, object]) -> bool:
+    """After the code (or its cancel): the dialog a ``keep_dialog`` gate replaced comes
+    back — its state and its data without the gate's keys. False: there was none."""
+    dialog = data.get(DIALOG_KEY)
+    if not isinstance(dialog, str) or not dialog:
+        return False
+    await state.set_data({k: v for k, v in data.items() if k not in GATE_KEYS})
+    await state.set_state(dialog)
+    return True
+
+
 async def require_totp_in_place(
     callback: CallbackQuery, state: FSMContext | None, services: Services, *,
     action: str, screen: str, resume: str, back: str, edit: EditFn | None = None,
@@ -226,12 +294,14 @@ def resume_keyboard(resume: str) -> InlineKeyboardMarkup:
 
 
 async def require_totp(
-    callback: CallbackQuery, state: FSMContext | None, services: Services, *, action: str
+    callback: CallbackQuery, state: FSMContext | None, services: Services, *, action: str,
+    keep_dialog: bool = False,
 ) -> bool:
     """True: go on. False: a code prompt was shown instead; the handler must stop.
 
     Fails closed: when the code is required but cannot be asked (no FSM context, no
-    message to answer under), the action is refused with an alert.
+    message to answer under), the action is refused with an alert. *keep_dialog*: the
+    button lives in an FSM dialog — its state comes back after the code (see above).
     """
     if action not in DANGEROUS_ACTIONS:
         raise ValueError(f"unknown dangerous action {action!r}")
@@ -244,12 +314,37 @@ async def require_totp(
     if state is None or callback.message is None or callback.data is None:
         await safe_callback_answer(callback, t("totp_gate_required"), show_alert=True)
         return False
+    dialog = await state.get_state() if keep_dialog else None
     await state.set_state(TotpStates.gate_code)
     prompt = await callback.message.answer(
         t("totp_gate_prompt", action=t(DANGEROUS_ACTIONS[action])), reply_markup=gate_cancel_keyboard()
     )
-    await state.update_data({RESUME_KEY: callback.data, ACTION_KEY: action, PROMPT_KEY: prompt.message_id})
+    data: dict[str, object] = {RESUME_KEY: callback.data, ACTION_KEY: action, PROMPT_KEY: prompt.message_id}
+    if dialog and dialog != TotpStates.gate_code.state:
+        data[DIALOG_KEY] = dialog
+    await state.update_data(data)
     await safe_callback_answer(callback, t("totp_gate_required"))
+    return False
+
+
+async def require_totp_message(
+    message: Message, state: FSMContext | None, services: Services, *, action: str
+) -> bool:
+    """A typed command (``/warp_split_add …``). True: go on. False: the code is asked
+    instead; after a correct one the prompt says to send the command again — there is
+    no button to resume. Fails closed without an FSM context."""
+    if action not in DANGEROUS_ACTIONS:
+        raise ValueError(f"unknown dangerous action {action!r}")
+    if message.from_user is None or not await code_required(services, message.from_user.id):
+        return True
+    if state is None:
+        await message.answer(t("totp_gate_required"))
+        return False
+    await state.set_state(TotpStates.gate_code)
+    prompt = await message.answer(
+        t("totp_gate_prompt", action=t(DANGEROUS_ACTIONS[action])), reply_markup=gate_cancel_keyboard()
+    )
+    await state.update_data({RESUME_KEY: None, ACTION_KEY: action, PROMPT_KEY: prompt.message_id, REPEAT_KEY: True})
     return False
 
 

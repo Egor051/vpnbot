@@ -2947,6 +2947,36 @@ STRINGS: dict[str, str] = {
     "relay_agent_rolled_back": "↩️ Откат: {state} — {message}",
     "relay_rollback_agent_old": "Агент relay ({version}) не умеет откат — сначала обновите агент.",
     "dangerous_relay_rollback": "откат relay к предыдущему релизу",
+    # ── TOTP: the gaps of the review (bot/totp_gate.py, bot/totp_policy.py) ─────
+    "dangerous_protocol_enable": "включение протокола (бэкенд начинает обслуживать, файрвол открывает порты)",
+    "dangerous_warp_routes": "маршруты WARP (включение, выключение, перезапуск)",
+    "dangerous_warp_killswitch": "kill-switch WARP",
+    "dangerous_warp_config": "конфиг туннеля WARP (загрузка, замена, удаление)",
+    "dangerous_warp_split": "список split WARP и его источники",
+    "dangerous_maintenance": "режим обслуживания и его рассылка всем пользователям",
+    "dangerous_broadcast": "рассылка пользователям",
+    "dangerous_user_role": "роль модератора",
+    "dangerous_user_block": "блокировка или разблокировка пользователя",
+    "dangerous_bundles_reconcile": "массовый прогон по всем подпискам (All-in-One)",
+    "dangerous_ssh_port_confirm": "подтверждение нового SSH-порта сервера (старый закрывается)",
+    "dangerous_ufw_confirm": "подтверждение изменения правил UFW (dead-man снимается)",
+    "totp_gate_repeat_command": "Теперь отправьте команду ещё раз.",
+    # ── pairing relay: отпечаток ключа хоста (docs/relay.ru.md) ─────────────────
+    "relay_host_key_probing": "⏳ Подключаюсь к relay по SSH, получаю ключ хоста…",
+    "relay_host_key_check": (
+        "🔑 <b>Ключ хоста relay</b> {ssh}\n\n{fingerprint}\n\n"
+        "Сравните с отпечатком, который установщик напечатал на relay в конце "
+        "(«Отпечаток SSH-ключа этого relay»). Совпадает символ в символ?\n\n"
+        "Пока вы не ответили, ключ не сохранён и код pairing на relay не отправлен."
+    ),
+    "btn_relay_host_key_ok": "✅ Совпадает",
+    "btn_relay_host_key_no": "❌ Нет",
+    "relay_host_key_rejected": (
+        "❌ Pairing отменён: отпечаток {fingerprint} не подтверждён. Ключ не сохранён.\n\n"
+        "Проверьте адрес relay. Чтобы подключить его, выпустите новый код и запустите установщик на relay заново."
+    ),
+    "relay_host_key_stale": "Эта кнопка относится к другому ключу или pairing уже завершён — отправьте адрес relay заново.",
+    "relay_host_key_unconfirmed": "Отпечаток ключа relay не подтверждён — отправьте адрес relay заново.",
     # ── «🔑 Ротация REALITY», «🚨 Компрометация», «⬆️ Xray / Hysteria2» (docs/reality-rotation.md,
     # docs/compromise.md, docs/core-update.md) ─────────────────────────────────
     "wizard_mode_reality": "🔑 Ротация REALITY",

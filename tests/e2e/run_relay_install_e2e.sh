@@ -19,6 +19,7 @@
 #   R2. a real install ADOPTS it: one table ip vpnrelay, exactly one DNAT per port
 #       (to the new target), the old relay kept in /var/backups/vpn-relay, units
 #       active, one restricted authorized_keys line, no token or code in any log;
+#       the host key's fingerprint printed exactly as ssh-keygen -l -E sha256 says;
 #   R3. the agent over a real ssh: nothing but hello before the pairing, a wrong
 #       token refused, hello, status; shell syntax, other commands, an interactive
 #       shell and port forwarding refused;
@@ -198,6 +199,11 @@ grep -q '^restrict,command="/usr/local/sbin/vpn-relay-agent" ssh-ed25519 ' "$AUT
 grep -q 'operator@e2e' "$AUTH_KEYS" || fail "the operator's own key was lost"
 [[ "$(stat -c '%a' /etc/vpn-relay/pairing.json)" == 600 ]] || fail "pairing.json is not 0600"
 grep -q '^RELAY_UPSTREAM_HOST=vpn-main.e2e.test$' /opt/vpn-service/.env || fail ".env has no RELAY_UPSTREAM_HOST"
+# The fingerprint the operator compares with the bot's (docs/relay.md): what the real
+# ssh-keygen says of this host's ed25519 key, printed by the installer.
+want_fp="$(ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
+grep -q "Отпечаток SSH-ключа этого relay" "${WORK}/r2.err" || fail "the installer printed no host key fingerprint"
+grep -qF "  ${want_fp} (ED25519)" "${WORK}/r2.err" || fail "the printed fingerprint is not ssh-keygen's ${want_fp}"
 [[ "$(sysctl -n net.ipv4.ip_forward)" == 1 ]] || fail "ip_forward is not 1"
 [[ "$(cat /etc/sysctl.d/90-vpn-relay.conf | head -n1)" == "net.ipv4.ip_forward = 1" ]] || fail "no sysctl.d file"
 nft list chain ip vpnrelay relayfwd | grep -q 'policy drop' || fail "the forward chain is not policy drop"

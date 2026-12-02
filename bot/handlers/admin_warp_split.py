@@ -6,6 +6,10 @@ Admin-only commands (superadmin gate via require_superadmin):
   /warp_split_del     — remove one or more CIDRs
   /warp_split_reload  — re-apply the current file (recovery after manual edits)
 
+Add, delete and reload change which prefixes leave through WARP: dangerous actions
+(``warp_split``). With TOTP on and no fresh code the bot asks for one and then
+for the command again (bot/totp_gate.py, require_totp_message).
+
 Add and delete go through :class:`services.warp_split_feeds.WarpSplitFeedService`,
 exactly like the panel's buttons, so a prefix typed here is stored as
 origin='manual' and survives the next merge. The bot never calls
@@ -17,12 +21,14 @@ import logging
 
 from aiogram import Router
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, Message
 
 from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_message_error
 from bot.private_chat import ensure_private_message
+from bot.totp_gate import require_totp_message
 from i18n import t
 from services.errors import InvalidOperation
 from utils.formatting import code, h
@@ -82,7 +88,7 @@ async def warp_split_list_cmd(message: Message, services: Services) -> None:
 
 
 @router.message(Command("warp_split_add"))
-async def warp_split_add_cmd(message: Message, services: Services) -> None:
+async def warp_split_add_cmd(message: Message, services: Services, state: FSMContext | None = None) -> None:
     """Add one or more IPv4 CIDRs to the selective-split list.
 
     Usage: /warp_split_add 1.2.3.0/24 5.6.0.0/16
@@ -104,6 +110,8 @@ async def warp_split_add_cmd(message: Message, services: Services) -> None:
         tokens = parse_cidr_tokens(raw_args)
         if not tokens:
             await message.answer(t("warp_split_no_tokens"))
+            return
+        if not await require_totp_message(message, state, services, action="warp_split"):
             return
 
         # The same path as the panel's «Добавить» button: the prefix is recorded as
@@ -128,7 +136,7 @@ async def warp_split_add_cmd(message: Message, services: Services) -> None:
 
 
 @router.message(Command("warp_split_del"))
-async def warp_split_del_cmd(message: Message, services: Services) -> None:
+async def warp_split_del_cmd(message: Message, services: Services, state: FSMContext | None = None) -> None:
     """Remove one or more CIDRs from the selective-split list.
 
     Usage: /warp_split_del 1.2.3.0/24
@@ -149,6 +157,8 @@ async def warp_split_del_cmd(message: Message, services: Services) -> None:
         tokens = parse_cidr_tokens(raw_args)
         if not tokens:
             await message.answer(t("warp_split_no_tokens"))
+            return
+        if not await require_totp_message(message, state, services, action="warp_split"):
             return
 
         mgr = services.warp_split
@@ -190,7 +200,7 @@ async def warp_split_del_cmd(message: Message, services: Services) -> None:
 
 
 @router.message(Command("warp_split_reload"))
-async def warp_split_reload_cmd(message: Message, services: Services) -> None:
+async def warp_split_reload_cmd(message: Message, services: Services, state: FSMContext | None = None) -> None:
     """Re-apply the current warp-split list (recovery after manual file edits)."""
     if message.from_user is None:
         return
@@ -203,6 +213,8 @@ async def warp_split_reload_cmd(message: Message, services: Services) -> None:
         current_list = mgr.read_list()
         if not current_list:
             await message.answer(t("warp_split_reload_empty"))
+            return
+        if not await require_totp_message(message, state, services, action="warp_split"):
             return
 
         # reapply() forces the helper even on an unchanged file — the same call as

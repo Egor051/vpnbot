@@ -21,6 +21,7 @@ from bot.keyboards.warp_keyboard import (
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimitExceeded, RateLimiter
+from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from utils.formatting import code, h
 from warp.config_validator import WarpConfigError, validate_amnezia_config
@@ -188,19 +189,25 @@ async def warp_action_confirm(callback: CallbackQuery, services: Services) -> No
 
 @router.callback_query(F.data == "admin:warp:killswitch:toggle:ok")
 async def warp_killswitch_toggle(
-    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
 ) -> None:
-    """Flip the WARP kill-switch (fail-closed on tunnel-down) and re-render settings."""
+    """Flip the WARP kill-switch (fail-closed on tunnel-down) and re-render settings.
+
+    Dangerous (TOTP): with the kill-switch off a tunnel that goes down lets the WARP
+    prefixes out directly; with it on, they are dropped."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
     if callback.from_user is None or callback.message is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_killswitch"):
+            return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
-        state = await services.warp.get_state()
-        await services.warp.set_kill_switch(not state.kill_switch)
+        current = await services.warp.get_state()
+        await services.warp.set_kill_switch(not current.kill_switch)
         await safe_callback_answer(callback)
         new_state = await services.warp.get_state()
         await safe_edit_message_text(
@@ -218,7 +225,10 @@ async def warp_killswitch_toggle(
 
 
 @router.callback_query(F.data == "admin:warp:enable")
-async def warp_enable(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None) -> None:
+async def warp_enable(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
     """Turn split ROUTING on: reconcile table T → saved list (never touches the tunnel)."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
@@ -226,6 +236,8 @@ async def warp_enable(callback: CallbackQuery, services: Services, rate_limiter:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_routes"):
+            return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
         await safe_callback_answer(callback, t("warp_processing"))
@@ -240,7 +252,10 @@ async def warp_enable(callback: CallbackQuery, services: Services, rate_limiter:
 
 
 @router.callback_query(F.data == "admin:warp:disable:ok")
-async def warp_disable(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None) -> None:
+async def warp_disable(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
     """Turn split ROUTING off: reconcile table T → empty (all direct); list preserved."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
@@ -248,6 +263,8 @@ async def warp_disable(callback: CallbackQuery, services: Services, rate_limiter
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_routes"):
+            return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
         await safe_callback_answer(callback, t("warp_processing"))
@@ -259,7 +276,10 @@ async def warp_disable(callback: CallbackQuery, services: Services, rate_limiter
 
 
 @router.callback_query(F.data == "admin:warp:restart:ok")
-async def warp_restart(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None) -> None:
+async def warp_restart(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
     """Restart split ROUTING: off-reconcile then on-reconcile (final state: on)."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
@@ -267,6 +287,8 @@ async def warp_restart(callback: CallbackQuery, services: Services, rate_limiter
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_routes"):
+            return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
         # The restart verb always ends ON. With the routes off it would switch
@@ -301,6 +323,9 @@ async def warp_upload_start(callback: CallbackQuery, state: FSMContext, services
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        # The tunnel's config decides where WARP traffic exits: dangerous (TOTP).
+        if not await require_totp(callback, state, services, action="warp_config"):
+            return
         back = "admin:warp:settings" if callback.data == "admin:warp:replace" else "admin:warp"
         await state.set_state(WarpConfigStates.waiting_config)
         await state.update_data(cancel_target=back, upload_prompt_msg_id=callback.message.message_id)
@@ -315,13 +340,22 @@ async def warp_upload_start(callback: CallbackQuery, state: FSMContext, services
 
 @router.message(WarpConfigStates.waiting_config)
 async def warp_upload_receive(message: Message, state: FSMContext, services: Services, bot: Bot, rate_limiter: RateLimiter | None = None) -> None:
-    """Validate and install an uploaded AmneziaWG config."""
+    """Validate and install an uploaded AmneziaWG config.
+
+    The config carries the tunnel's PrivateKey: the message with it is deleted as soon
+    as it is read (or refused)."""
     if message.from_user is None:
         return
     if not await ensure_private_message(message, t("admin_private_only_text")):
         return
     try:
         await require_superadmin(services, message.from_user.id)
+        if not await still_elevated(services, message.from_user.id):
+            await state.clear()
+            if message.document is not None:
+                await _delete_secret(message)
+            await message.answer(t("relay_reauth"))
+            return
         if rate_limiter is not None:
             rate_limiter.check(message.from_user.id, "warp_upload", 30)
         upload_keyboard = warp_upload_keyboard(str((await state.get_data()).get("cancel_target") or "admin:warp"))
@@ -330,11 +364,15 @@ async def warp_upload_receive(message: Message, state: FSMContext, services: Ser
             await message.answer(t("warp_upload_not_document"), reply_markup=upload_keyboard)
             return
         if (document.file_size or 0) > _MAX_CONFIG_BYTES:
+            await _delete_secret(message)
             await message.answer(t("warp_upload_too_large"), reply_markup=upload_keyboard)
             return
         try:
             buffer = BytesIO()
-            await bot.download(document, destination=buffer)
+            try:
+                await bot.download(document, destination=buffer)
+            finally:
+                await _delete_secret(message)
             if len(buffer.getvalue()) > _MAX_CONFIG_BYTES:
                 await message.answer(t("warp_upload_too_large"), reply_markup=upload_keyboard)
                 return
@@ -392,7 +430,10 @@ async def warp_delete_confirm(callback: CallbackQuery, services: Services) -> No
 
 
 @router.callback_query(F.data == "admin:warp:delete:confirm")
-async def warp_delete(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None) -> None:
+async def warp_delete(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
     """Delete the WARP config and disable the module."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
@@ -400,19 +441,29 @@ async def warp_delete(callback: CallbackQuery, services: Services, rate_limiter:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_config"):
+            return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
         await safe_callback_answer(callback, t("warp_processing"))
         await services.warp.delete_config()
-        state = await services.warp.get_state()
+        warp_state = await services.warp.get_state()
         split_status = await services.warp_split.status()
         await safe_edit_message_text(
             callback.message,
-            f"{t('warp_deleted')}\n\n{warp_main_text(state, split_status, last_error=services.warp.last_error)}",
-            reply_markup=warp_main_keyboard(state, split_status),
+            f"{t('warp_deleted')}\n\n{warp_main_text(warp_state, split_status, last_error=services.warp.last_error)}",
+            reply_markup=warp_main_keyboard(warp_state, split_status),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+async def _delete_secret(message: Message) -> None:
+    """A message that carries a secret (the WARP config's PrivateKey) leaves the chat."""
+    try:
+        await message.delete()
+    except Exception:
+        logger.warning("WARP: the message with the config could not be deleted — delete it by hand")
 
 
 async def _safe_render_after_error(callback: CallbackQuery, services: Services) -> None:

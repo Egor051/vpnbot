@@ -11,7 +11,9 @@ is reachable from the WARP section regardless of the WARP tunnel-module state.
 
 Every callback and the FSM input handler is superadmin-gated: a callback can be
 fired by anyone who can see the message, so the gate is enforced server-side and
-never relies on a button being hidden.
+never relies on a button being hidden. Every change of the list (add, delete,
+re-apply) is a dangerous action behind the TOTP gate (``warp_split``): «Добавить» asks
+for the code before the prompt, and the typed prefixes check the elevation again.
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ from bot.keyboards.warp_split_keyboard import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation
 from utils.formatting import code, h
@@ -144,6 +147,8 @@ async def warp_split_add_start(callback: CallbackQuery, state: FSMContext, servi
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await state.set_state(WarpSplitStates.waiting_cidrs)
         await safe_edit_message_text(callback.message, t("warp_split_add_prompt"), reply_markup=warp_split_add_keyboard())
     except Exception as exc:
@@ -159,6 +164,10 @@ async def warp_split_add_receive(message: Message, state: FSMContext, services: 
         return
     try:
         await require_superadmin(services, message.from_user.id)
+        if not await still_elevated(services, message.from_user.id):
+            await state.clear()
+            await message.answer(t("relay_reauth"))
+            return
         tokens = parse_cidr_tokens(message.text or "")
         if not tokens:
             await message.answer(
@@ -190,7 +199,7 @@ async def warp_split_add_receive(message: Message, state: FSMContext, services: 
 
 
 @router.callback_query(F.data.startswith("wsplit:delok:"))
-async def warp_split_del_execute(callback: CallbackQuery, services: Services) -> None:
+async def warp_split_del_execute(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Remove the confirmed prefix via the manager and redraw the panel."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
@@ -198,6 +207,8 @@ async def warp_split_del_execute(callback: CallbackQuery, services: Services) ->
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await safe_callback_answer(callback, t("warp_processing"))
         cidr = _cidr_from_data(callback.data)
         mgr = services.warp_split
@@ -244,7 +255,7 @@ async def warp_split_del_confirm(callback: CallbackQuery, services: Services) ->
 
 
 @router.callback_query(F.data == "wsplit:apply")
-async def warp_split_apply(callback: CallbackQuery, services: Services) -> None:
+async def warp_split_apply(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Re-apply the current list (recovery after manual edits / restart)."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
@@ -252,6 +263,8 @@ async def warp_split_apply(callback: CallbackQuery, services: Services) -> None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await safe_callback_answer(callback, t("warp_processing"))
         mgr = services.warp_split
         current = mgr.read_list()

@@ -24,12 +24,15 @@ from typing import Any
 
 import aiosqlite
 import pytest
+
+from relay_fakes import pair
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 from test_relay import ADMIN, _settings
 from test_relay_admin import MODERATOR, _Audit, _Users
 from test_relay_agents import HOST_KEY, SHA, TARGET, FakeClient, _hello
+from services.relay_ssh import host_key_fingerprint
 from test_schema_upgrade_path import _materialise
 
 from adapters.clock import ClockProvider
@@ -299,7 +302,7 @@ async def test_production_scenario_attach_then_detach(prod: Env) -> None:
     again = await prod.service.issue_attach(ADMIN, before.id, target_host=TARGET)
     assert again.pairing.id == issued.pairing.id
 
-    outcome = await prod.service.complete(ADMIN, issued.pairing.id, f"{RU1_IP}:22")
+    outcome = await pair(prod.service, ADMIN, issued.pairing.id, f"{RU1_IP}:22")
     attached = outcome.relay
     assert outcome.attached and attached.agent is not None
     assert await prod.repo.count() == 1, "ONE relay — no second one with a new label"
@@ -337,7 +340,7 @@ async def test_attach_to_another_server_is_refused_and_changes_nothing(prod: Env
     before = await prod.relay()
     issued = await prod.service.issue_attach(ADMIN, before.id, target_host=TARGET)
     with pytest.raises(InvalidOperation) as exc:
-        await prod.service.complete(ADMIN, issued.pairing.id, OTHER_IP)
+        await pair(prod.service, ADMIN, issued.pairing.id, OTHER_IP)
     assert exc.value.key == "relay_attach_other_server"
     assert t(exc.value.key, **exc.value.params).startswith(OTHER_IP)
     assert prod.client.calls == [], "the other server was not even contacted"
@@ -353,7 +356,7 @@ async def test_attach_accepts_the_same_server_by_host_source_ip_or_resolution(pr
     prod.dns["relay-ssh.example.net"] = [RU1_IP]
     prod.dns[RU1_HOST] = [RU1_IP]
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    outcome = await prod.service.complete(ADMIN, issued.pairing.id, address)
+    outcome = await pair(prod.service, ADMIN, issued.pairing.id, address)
     assert outcome.attached and outcome.relay.agent is not None and outcome.relay.agent.ssh_host == address
 
 
@@ -364,15 +367,15 @@ async def test_every_failure_of_an_attach_leaves_the_relay_as_it_was(prod: Env, 
     # 1. traffic through the relay does not reach this server
     prod.tcp[0] = False
     with pytest.raises(PairingCheckFailed):
-        await prod.service.complete(ADMIN, pid, RU1_IP)
+        await pair(prod.service, ADMIN, pid, RU1_IP)
     prod.tcp[0] = True
     # 2. the relay refuses hello / answers for another code
     prod.client.replies["hello"] = AgentReply(3, {"ok": False, "error": "token does not match"})
     with pytest.raises(RelayAgentError):
-        await prod.service.complete(ADMIN, pid, RU1_IP)
+        await pair(prod.service, ADMIN, pid, RU1_IP)
     prod.client.replies["hello"] = _hello(target_host="other.example.com")
     with pytest.raises(RelayAgentError):
-        await prod.service.complete(ADMIN, pid, RU1_IP)
+        await pair(prod.service, ADMIN, pid, RU1_IP)
     prod.client.replies["hello"] = _hello()
     # 3. the database fails half-way through the write: one transaction, rolled back
     original = prod.repo.update
@@ -382,7 +385,7 @@ async def test_every_failure_of_an_attach_leaves_the_relay_as_it_was(prod: Env, 
 
     monkeypatch.setattr(prod.repo, "update", broken_update)
     with pytest.raises(RuntimeError):
-        await prod.service.complete(ADMIN, pid, RU1_IP)
+        await pair(prod.service, ADMIN, pid, RU1_IP)
     monkeypatch.setattr(prod.repo, "update", original)
     assert await prod.relay() == before
     pending = await prod.repo.get_pairing(pid)
@@ -397,7 +400,7 @@ async def test_every_failure_of_an_attach_leaves_the_relay_as_it_was(prod: Env, 
 
     prod.client.call = closing_call  # type: ignore[method-assign]
     with pytest.raises(NotFound):
-        await prod.service.complete(ADMIN, pid, RU1_IP)
+        await pair(prod.service, ADMIN, pid, RU1_IP)
     assert await prod.relay() == before
     assert prod.catalog.snapshot.get("ru1") == before
 
@@ -406,7 +409,7 @@ async def test_attach_guards(prod: Env) -> None:
     with pytest.raises(AccessDenied):
         await prod.service.issue_attach(MODERATOR, 1, target_host=TARGET)
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     with pytest.raises(InvalidOperation) as exc:
         await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
     assert exc.value.key == "relay_agent_already"
@@ -426,7 +429,7 @@ async def test_deleting_a_relay_cancels_its_attach_code(env: Env) -> None:
 
 async def test_detach_with_uninstall_and_when_the_relay_does_not_answer(prod: Env) -> None:
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     prod.client.replies["uninstall"] = AgentReply(4, {"ok": False, "error": "connection refused"})
     with pytest.raises(RelayAgentError):
         await prod.service.detach_agent(ADMIN, 1, uninstall=True)
@@ -441,7 +444,7 @@ async def test_a_long_agent_call_marks_the_relay_busy(prod: Env) -> None:
     import asyncio
 
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     gate, entered = asyncio.Event(), asyncio.Event()
     original = prod.client.call
 
@@ -472,7 +475,7 @@ async def test_a_long_agent_call_marks_the_relay_busy(prod: Env) -> None:
 async def test_new_relay_public_host_and_a_mismatch_warning(env: Env) -> None:
     env.dns["relay2.example.net"] = ["192.0.2.99"]  # the A record points elsewhere
     issued = await env.service.issue_new(ADMIN, name="ru2", host="relay2.example.net", target_host=TARGET)
-    outcome = await env.service.complete(ADMIN, issued.pairing.id, "203.0.113.50:2222")
+    outcome = await pair(env.service, ADMIN, issued.pairing.id, "203.0.113.50:2222")
     relay = outcome.relay
     assert relay.host == "relay2.example.net" and relay.agent is not None and relay.agent.ssh_host == "203.0.113.50"
     assert outcome.host_mismatch == ("192.0.2.99",)
@@ -486,7 +489,7 @@ async def test_new_relay_public_host_and_a_mismatch_warning(env: Env) -> None:
 async def test_new_relay_may_take_an_ipv4_host(env: Env) -> None:
     issued = await env.service.issue_new(ADMIN, name="ru2", host="203.0.113.50", target_host=TARGET)
     assert "203.0.113.50" in pairing_text(issued)
-    outcome = await env.service.complete(ADMIN, issued.pairing.id, "203.0.113.50")
+    outcome = await pair(env.service, ADMIN, issued.pairing.id, "203.0.113.50")
     assert outcome.relay.host == "203.0.113.50" and outcome.host_mismatch is None
 
 
@@ -527,7 +530,7 @@ async def test_one_alert_per_change_never_two(prod: Env) -> None:
     """Traffic AND the agent failing is ONE alert, not one per monitor; traffic
     back with the agent still silent is one 🟡; both fine is one 🟢."""
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     traffic = {"ok": False}
     sent: list[tuple[int, str]] = []
 
@@ -722,7 +725,15 @@ async def test_add_a_relay_from_the_screen(env: Env) -> None:
     env.dns["relay2.example.net"] = ["203.0.113.50"]
     msg = Msg("203.0.113.50:2222")
     await ui.relay_connect_address(msg, state, services)  # type: ignore[arg-type]
-    assert "ru2" in msg.shown and t("relay_paired_health_on", interval=300) in msg.shown
+    # The relay's key first: its fingerprint, «✅ Совпадает» / «❌ Нет» — nothing pinned yet.
+    assert host_key_fingerprint(HOST_KEY) in msg.shown
+    confirm, reject = _buttons(msg.answers[-1].markups[-1])
+    assert confirm.startswith(f"admin:rpair:{pairing.id}:hk:") and reject == f"admin:rpair:{pairing.id}:hk:no"
+    assert await env.repo.list_all() == [] and await state.get_state() is None
+    matches = Callback(confirm)
+    await ui.relay_host_key_confirm(matches, state, services)  # type: ignore[arg-type]
+    shown = matches.message.edits[-1]
+    assert "ru2" in shown and t("relay_paired_health_on", interval=300) in shown
     [relay] = await env.repo.list_all()
     assert relay.host == "relay2.example.net" and relay.agent is not None and relay.agent.ssh_port == 2222
 
@@ -767,7 +778,11 @@ async def test_attach_from_the_page_and_the_list_shows_one_relay(prod: Env) -> N
     await ui.relay_connect(Callback(f"admin:rpair:{pairing.id}:go"), state, services)  # type: ignore[arg-type]
     msg = Msg(RU1_IP)
     await ui.relay_connect_address(msg, state, services)  # type: ignore[arg-type]
-    assert t("relay_attached_sources_added", sources=EGRESS) in msg.shown
+    confirm, _ = _buttons(msg.answers[-1].markups[-1])
+    assert (await prod.repo.get_by_id(1)).agent is None, "nothing pinned before «Совпадает»"  # type: ignore[union-attr]
+    matches = Callback(confirm)
+    await ui.relay_host_key_confirm(matches, state, services)  # type: ignore[arg-type]
+    assert t("relay_attached_sources_added", sources=EGRESS) in matches.message.edits[-1]
     listing = Callback("admin:relays")
     await ui.relays_panel(listing, fsm(), services)  # type: ignore[arg-type]
     assert _buttons(listing.message.markups[-1]) == [
@@ -797,7 +812,7 @@ async def test_attach_from_another_server_via_the_screen(prod: Env) -> None:
 
 async def _attached(prod: Env) -> None:
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
 
 
 async def test_detach_from_the_screen(prod: Env) -> None:
@@ -1054,7 +1069,7 @@ async def test_a_late_status_answer_never_erases_the_uninstall_mark(prod: Env) -
 
 async def test_the_repository_refuses_to_erase_the_uninstall_mark(env: Env) -> None:
     issued = await env.service.issue_new(ADMIN, name="ru2", host="203.0.113.50", target_host=TARGET)
-    relay = (await env.service.complete(ADMIN, issued.pairing.id, "203.0.113.50")).relay
+    relay = (await pair(env.service, ADMIN, issued.pairing.id, "203.0.113.50")).relay
     assert await env.repo.record_agent_status(relay.id, {"agent": "1", "uninstalled_at": "t1"}, now="t1", agent_version="1")
     assert not await env.repo.record_agent_status(relay.id, {"agent": "1", "check": {"rc": 0}}, now="t2", agent_version="1")
     stored = await env.relay(relay.id)
@@ -1066,7 +1081,7 @@ async def test_the_repository_refuses_to_erase_the_uninstall_mark(env: Env) -> N
 
 async def test_a_failed_update_shows_the_cause_step_lines_and_log(prod: Env) -> None:
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     prod.client.replies["update"] = AgentReply(4, {
         "ok": False, "error": "the deploy of v9.1.0 stopped before any change (exit 1): …",
         "update": {"state": "failed", "reason": "no_venv", "step": "tests",
@@ -1086,7 +1101,7 @@ async def test_a_failed_update_shows_the_cause_step_lines_and_log(prod: Env) -> 
 
 async def test_a_successful_update_shows_the_deploys_warning(prod: Env) -> None:
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     prod.client.replies["update"] = AgentReply(0, {"ok": True, "update": {
         "state": "succeeded", "message": "updated to v9.1.0",
         "warnings": [{"code": "upstream_preexisting", "text": "TCP connect 203.0.113.5:443"}],
@@ -1130,7 +1145,7 @@ PROGRESS = {"step": "tests", "steps": {"preflight": "ok", "fetch": "ok", "tests"
 async def _agent_v(prod: Env, version: str, describe: str = "") -> None:
     """Pair ru1 with an agent that says AGENT_VERSION=*version* in its status."""
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     status: dict[str, Any] = {"ok": True, "agent": version, "check": {"rc": 0}}
     if describe:
         status["checkout"] = {"commit": SHA, "describe": describe}
@@ -1243,7 +1258,7 @@ async def test_an_unknown_agent_that_refuses_update_status_turns_into_the_one_li
     import asyncio
 
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     await prod.repo.record_agent_status(1, {}, now="t", agent_version="")
     prod.client.replies["update-status"] = AgentReply(2, {"ok": False, "error": "refused: not an agent command"})
     relay = _UpdateOnRelay(prod)
@@ -1412,7 +1427,7 @@ def sshp(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 async def _relay_in_phase1(prod: Env) -> None:
     issued = await prod.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await prod.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(prod.service, ADMIN, issued.pairing.id, RU1_IP)
     prod.client.replies["status"] = AgentReply(0, {"ok": True, "agent": "3", "check": {"rc": 0},
                                                    "ssh_migration": PHASE1})
     await prod.service.agent_status(ADMIN, 1)

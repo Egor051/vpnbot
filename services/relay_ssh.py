@@ -14,9 +14,13 @@
   relay's authorized_keys forces ``vpn-relay-agent`` anyway; the request is one of
   its whitelisted command lines, built here from validated values only.
 
-Host keys: trust on first use. The pairing's first call runs with an empty
+Host keys: trust on first use, CONFIRMED by the operator. The pairing's first call
+(a ``status`` the unpaired agent refuses — no secret goes out) runs with an empty
 known_hosts and ``StrictHostKeyChecking=accept-new`` under ``HostKeyAlias``; the key
-it learned is returned and pinned in ``relays.host_key``. Every later call
+it learned is returned, its fingerprint (:func:`host_key_fingerprint`) is shown in the
+bot next to the one scripts/install.sh printed on the relay, and only after
+«Совпадает» does the ``hello`` run — already pinned to that key — and the key is
+stored in ``relays.host_key`` (services/relays.py). Every later call
 writes that one key to a private temporary known_hosts and runs with
 ``StrictHostKeyChecking=yes`` — a relay that shows another key is refused
 (:class:`RelayHostKeyMismatch`). The alias makes the pin independent of the address
@@ -41,6 +45,9 @@ that list (:attr:`JumpHost.opens`) before any process starts.
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import json
 import logging
 import os
@@ -264,6 +271,30 @@ def parse_host_key(value: str) -> str:
     if match is None:
         raise RelaySshError("непонятный ключ хоста", key="relay_ssh_bad_host_key")
     return f"{match[1]} {match[2]}"
+
+
+# ssh-keygen's names of the key types, in the fingerprint line.
+_KEY_LABELS = {
+    "ssh-ed25519": "ED25519",
+    "ecdsa-sha2-nistp256": "ECDSA",
+    "ecdsa-sha2-nistp384": "ECDSA",
+    "ecdsa-sha2-nistp521": "ECDSA",
+    "ssh-rsa": "RSA",
+}
+
+
+def host_key_fingerprint(host_key: str) -> str:
+    """``SHA256:<base64> (ED25519)`` — what ``ssh-keygen -l -E sha256`` says of the key,
+    and exactly the line scripts/install.sh prints on the relay at the end of its run
+    (``relay_host_key_fingerprints``, the same rule; tests/test_install_relay.py runs
+    both on the same keys). The operator compares the two before the bot pins the key."""
+    key_type, blob = parse_host_key(host_key).split()
+    try:
+        raw = base64.b64decode(blob, validate=True)
+    except binascii.Error as exc:
+        raise RelaySshError("непонятный ключ хоста", key="relay_ssh_bad_host_key") from exc
+    digest = base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii").rstrip("=")
+    return f"SHA256:{digest} ({_KEY_LABELS[key_type]})"
 
 
 class RelayAgentClient:

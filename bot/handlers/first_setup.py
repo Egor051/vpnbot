@@ -22,7 +22,7 @@ from bot.handlers.common import answer_callback_error, answer_message_error, ser
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.setup_views import setup_keyboard, setup_text
-from bot.totp_gate import require_totp
+from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation, ServiceError
 from services.first_setup import FirstSetupService, SetupView
@@ -127,6 +127,12 @@ async def _typed(message: Message, state: FSMContext, services: Services, what: 
         if message.from_user is None or not await ensure_private_message(message, t("admin_private_only_text")):
             return
         await require_superadmin(services, message.from_user.id)
+        # The token's step was gated (dns_token): the token itself checks the
+        # elevation again — it may arrive long after the button.
+        if what == "token" and not await still_elevated(services, message.from_user.id):
+            await state.clear()
+            await message.answer(t("relay_reauth"))
+            return
         data = await state.get_data()
         run_id = int(data.get("setup_run") or 0)
         setup = _setup(services)

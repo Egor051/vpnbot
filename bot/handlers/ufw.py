@@ -11,12 +11,14 @@ from __future__ import annotations
 import logging
 
 from aiogram import F, Router
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error
 from bot.messages import safe_callback_answer
+from bot.totp_gate import require_totp
 from i18n import t
 from services.ufw import CALLBACK_PREFIX, parse_callback_data
 from utils.formatting import h
@@ -26,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 
 @router.callback_query(F.data.startswith(CALLBACK_PREFIX))
-async def ufw_deadman_confirm(callback: CallbackQuery, services: Services) -> None:
+async def ufw_deadman_confirm(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """Keep the armed UFW policy change: the dead-man is disarmed. Dangerous (TOTP,
+    ``ufw_confirm``); unconfirmed, the dead-man rolls the change back by itself."""
     if callback.from_user is None or callback.data is None:
         return
     try:
@@ -34,6 +38,8 @@ async def ufw_deadman_confirm(callback: CallbackQuery, services: Services) -> No
         armed_at = parse_callback_data(callback.data)
         if armed_at is None or services.ufw_deadman is None:
             await safe_callback_answer(callback, t("ufw_confirm_stale"), show_alert=True)
+            return
+        if not await require_totp(callback, state, services, action="ufw_confirm"):
             return
         line = await services.ufw_deadman.confirm(callback.from_user.id, armed_at)
         logger.info("UFW policy change of %d confirmed by superadmin %d: %s", armed_at, callback.from_user.id, line)

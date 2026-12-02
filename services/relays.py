@@ -94,13 +94,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import ipaddress
 import logging
 import re
 import socket
 import sqlite3
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -143,6 +145,7 @@ from services.relay_ssh import (
     RelayAgentClient,
     RelayKeyStore,
     RelaySshError,
+    host_key_fingerprint,
     jump_request,
 )
 from services.users import UserService
@@ -692,6 +695,32 @@ class IssuedPairing:
     command: str
 
 
+# The request of the host-key probe (step 1 of completing a pairing): before its
+# ``hello`` the agent refuses everything else at once (exit 3, scripts/vpn-relay-agent),
+# but the ssh handshake — and with it the host key — is done by then. Nothing secret
+# is in it.
+HOST_KEY_PROBE_REQUEST = "status"
+
+
+@dataclass(frozen=True, slots=True)
+class HostKeyProbe:
+    """The relay's host key as step 1 of completing a pairing learned it — not pinned,
+    not stored: the operator confirms its fingerprint first."""
+
+    pairing_id: int
+    ssh_host: str
+    ssh_port: int
+    host_key: str
+    # ``SHA256:<base64> (ED25519)``, as scripts/install.sh prints it on the relay.
+    fingerprint: str
+
+    @property
+    def tag(self) -> str:
+        """What the «Совпадает» button carries: THIS key, so a button of an earlier
+        probe (another key) cannot confirm a later one."""
+        return hashlib.sha256(self.host_key.encode("ascii")).hexdigest()[:16]
+
+
 @dataclass(frozen=True, slots=True)
 class PairingOutcome:
     relay: Relay
@@ -789,8 +818,10 @@ class RelayService:
         self._busy: set[int] = set()
         # The hub's jump line as the bot last wrote it: hub id -> (jump key, opens).
         self._jump_written: dict[int, tuple[str, tuple[tuple[str, int], ...]]] = {}
-        # Addresses opened on the hub for a pairing that is running (complete()).
+        # Addresses opened on the hub for a pairing step that is running.
         self._jump_pairing: set[tuple[str, int]] = set()
+        # Pairing id -> the relay's host key step 1 learned, until «Совпадает» / «Нет».
+        self._probes: dict[int, HostKeyProbe] = {}
         self._jump_lock = asyncio.Lock()
         # Called with (relay, status payload) after a status answer is kept (the SSH
         # port monitor, services/ssh_port.py). Set by the bot's wiring.
@@ -1334,41 +1365,117 @@ class RelayService:
             udp = await uprobe(host, settings.hysteria2_port)
         return CheckResult(tcp=tcp, udp=udp)
 
-    async def complete(self, actor_user_id: int, pairing_id: int, address: str) -> PairingOutcome:
-        """The operator sent the relay's SSH address: hello → the outside checks →
-        a new relay with its agent, or the agent written onto the existing relay."""
+    async def _pairing_target(self, actor_user_id: int, pairing: RelayPairing, ssh_host: str) -> Relay | None:
+        """The relay an attach writes its agent onto (it must be THIS server), or None
+        for a new relay (its name must still be free)."""
+        if pairing.kind != "attach":
+            await self._ensure_name_free(pairing.name)
+            return None
+        target = await self._attach_target(pairing)
+        if not await self._same_server(target, ssh_host):
+            await self._audit(
+                actor_user_id, "relay_attach_refused", target.id,
+                {"pairing_id": pairing.id, "name": target.name, "host": target.host, "ssh_host": ssh_host},
+            )
+            raise InvalidOperation(
+                "это другой сервер",
+                key="relay_attach_other_server",
+                params={"value": ssh_host, "name": target.name, "host": target.host},
+            )
+        return target
+
+    @contextlib.asynccontextmanager
+    async def _pairing_route(
+        self, ssh_host: str, ssh_port: int, target: Relay | None
+    ) -> AsyncIterator[JumpHost | None]:
+        """Behind the hub (the fallback mode, or an attach to a relay «через hub»): the
+        hub's jump line opens this address too, for as long as the step runs — kept in
+        the set every sync builds, so a health poll syncing the line meanwhile does not
+        close it under the call. Yields the hub to go through (None: directly)."""
+        opened: tuple[str, int] | None = None
+        if await self.relays.fallback_mode_on() or (target is not None and target.via_hub):
+            opened = (ssh_host.lower(), ssh_port)
+            self._jump_pairing.add(opened)
+        try:
+            yield (await self._jump_to(None)) if opened is not None else None
+        finally:
+            if opened is not None:
+                # Paired: the relay itself is behind the hub now (the same set, nothing
+                # to write). Not paired: the address is closed again.
+                self._jump_pairing.discard(opened)
+                await self.sync_hub_jump_quietly()
+
+    async def probe_host_key(self, actor_user_id: int, pairing_id: int, address: str) -> HostKeyProbe:
+        """Step 1 of completing a pairing: the operator sent the relay's SSH address.
+        ONE trust-on-first-use ssh learns the relay's host key — its request is a
+        ``status`` the unpaired agent refuses, so the pairing token does NOT go to a host
+        nobody has vouched for yet. Nothing is pinned or written: the key waits here for
+        the operator to compare its fingerprint with the one scripts/install.sh printed
+        on the relay (:meth:`complete` on «Совпадает», :meth:`reject_host_key` on «Нет»)."""
         await self.users.require_superadmin(actor_user_id)
         client = self._require_client()
         ssh_host, ssh_port = parse_address(address)
         async with self._lock:
             pairing = await self._pending(pairing_id)
-            target: Relay | None = None
-            if pairing.kind == "attach":
-                target = await self._attach_target(pairing)
-                if not await self._same_server(target, ssh_host):
-                    await self._audit(
-                        actor_user_id, "relay_attach_refused", target.id,
-                        {"pairing_id": pairing.id, "name": target.name, "host": target.host, "ssh_host": ssh_host},
-                    )
-                    raise InvalidOperation(
-                        "это другой сервер",
-                        key="relay_attach_other_server",
-                        params={"value": ssh_host, "name": target.name, "host": target.host},
-                    )
-            else:
-                await self._ensure_name_free(pairing.name)
-            # Behind the hub (the fallback mode, or an attach to a relay «через hub»):
-            # the hub's jump line opens this address too, for as long as the pairing
-            # runs — kept in the set every sync builds, so a health poll syncing the
-            # line meanwhile does not close it under the hello or the check.
-            via: JumpHost | None = None
-            opened: tuple[str, int] | None = None
-            if await self.relays.fallback_mode_on() or (target is not None and target.via_hub):
-                opened = (ssh_host.lower(), ssh_port)
-                self._jump_pairing.add(opened)
-            try:
-                if opened is not None:
-                    via = await self._jump_to(None)
+            target = await self._pairing_target(actor_user_id, pairing, ssh_host)
+            async with self._pairing_route(ssh_host, ssh_port, target) as via:
+                reply = await _agent_call(
+                    client, ssh_host, ssh_port, HOST_KEY_PROBE_REQUEST,
+                    alias=f"vpn-relay-pairing-{pairing.id}", host_key=None, via=via,
+                )
+            if reply.learned_host_key is None:
+                raise RelaySshError("ключ хоста relay не получен", key="relay_ssh_bad_host_key")
+            probe = HostKeyProbe(
+                pairing_id=pairing.id, ssh_host=ssh_host, ssh_port=ssh_port, host_key=reply.learned_host_key,
+                fingerprint=host_key_fingerprint(reply.learned_host_key),
+            )
+            self._probes[pairing.id] = probe
+        await self._audit(
+            actor_user_id, "relay_pairing_host_key_seen", target.id if target else None,
+            {"pairing_id": pairing.id, "ssh": f"{ssh_host}:{ssh_port}", "fingerprint": probe.fingerprint},
+        )
+        return probe
+
+    async def reject_host_key(self, actor_user_id: int, pairing_id: int) -> HostKeyProbe | None:
+        """«Нет»: the fingerprint is not the relay's. The key is dropped (it was never
+        pinned) and the pairing is CANCELLED — its code may have reached someone else;
+        a new code and a new run of the installer pair the relay."""
+        await self.users.require_superadmin(actor_user_id)
+        async with self._lock:
+            probe = self._probes.pop(pairing_id, None)
+            pairing = await self.relays.get_pairing(pairing_id)
+            cancelled = await self.relays.finish_pairing(pairing_id, "cancelled", now=self.clock.now())
+        if cancelled or probe is not None:
+            relay_id = pairing.relay_id if pairing is not None else None
+            await self._audit(
+                actor_user_id, "relay_pairing_host_key_rejected", relay_id,
+                {"pairing_id": pairing_id, "fingerprint": probe.fingerprint if probe else None,
+                 "ssh": f"{probe.ssh_host}:{probe.ssh_port}" if probe else None, "cancelled": bool(cancelled)},
+            )
+        return probe
+
+    def host_key_probe(self, pairing_id: int) -> HostKeyProbe | None:
+        """The key step 1 learned for this pairing and the operator has not answered yet."""
+        return self._probes.get(pairing_id)
+
+    async def complete(self, actor_user_id: int, pairing_id: int, *, confirmed: str) -> PairingOutcome:
+        """Step 2, «Совпадает»: *confirmed* is the :attr:`HostKeyProbe.tag` of the
+        fingerprint the operator saw. The hello runs PINNED to that key (a host that
+        shows another key now is refused), then the outside checks, then a new relay
+        with its agent — or the agent written onto the existing relay — with the key.
+        Without a probe of this pairing, or for another fingerprint, nothing is done."""
+        await self.users.require_superadmin(actor_user_id)
+        client = self._require_client()
+        async with self._lock:
+            pairing = await self._pending(pairing_id)
+            probe = self._probes.get(pairing.id)
+            if probe is None or not hmac.compare_digest(probe.tag, confirmed):
+                raise InvalidOperation("отпечаток ключа relay не подтверждён", key="relay_host_key_unconfirmed")
+            # One confirmation, one attempt: a retry probes (and asks) again.
+            del self._probes[pairing.id]
+            ssh_host, ssh_port, host_key = probe.ssh_host, probe.ssh_port, probe.host_key
+            target = await self._pairing_target(actor_user_id, pairing, ssh_host)
+            async with self._pairing_route(ssh_host, ssh_port, target) as via:
                 alias = f"vpn-relay-pairing-{pairing.id}"
                 reply = await _agent_call(
                     client,
@@ -1376,7 +1483,7 @@ class RelayService:
                     ssh_port,
                     f"hello {pairing.token}",
                     alias=alias,
-                    host_key=None,
+                    host_key=host_key,
                     sensitive=(pairing.token,),
                     via=via,
                 )
@@ -1385,12 +1492,10 @@ class RelayService:
                         f"relay отказал: {reply.error}", key="relay_agent_refused", params={"error": reply.error[:300]}
                     )
                 self._expect_pairing(reply.payload, pairing)
-                if reply.learned_host_key is None:
-                    raise RelaySshError("ключ хоста relay не получен", key="relay_ssh_bad_host_key")
                 if via is None:
                     checks = await self.checks(target.host if target is not None else ssh_host)
                 else:
-                    checks = await self._checks_through(ssh_host, ssh_port, alias, reply.learned_host_key, via)
+                    checks = await self._checks_through(ssh_host, ssh_port, alias, host_key, via)
                 if not checks.passed:
                     await self._audit(
                         actor_user_id, "relay_pairing_check_failed", target.id if target else None,
@@ -1402,7 +1507,7 @@ class RelayService:
                 agent = RelayAgent(
                     ssh_host=ssh_host,
                     ssh_port=ssh_port,
-                    host_key=reply.learned_host_key,
+                    host_key=host_key,
                     target_host=pairing.target_host,
                     tcp_ports=pairing.tcp_ports,
                     udp_ports=pairing.udp_ports,
@@ -1417,18 +1522,13 @@ class RelayService:
                     relay, added = await self._complete_attach(actor_user_id, pairing, target, agent, found, now)
                     mismatch = None
                 await self.refresh_catalog()
-            finally:
-                if opened is not None:
-                    # Paired: the relay itself is behind the hub now (the same set, nothing
-                    # to write). Not paired: the address is closed again.
-                    self._jump_pairing.discard(opened)
-                    await self.sync_hub_jump_quietly()
+        fingerprint = {"fingerprint": probe.fingerprint}
         if target is None:
             await self._audit(
                 actor_user_id,
                 "relay_paired",
                 relay.id,
-                {**_audit_view(relay), "checks": checks.describe(), "pairing_id": pairing.id,
+                {**_audit_view(relay), "checks": checks.describe(), "pairing_id": pairing.id, **fingerprint,
                  **({"via_hub": True} if via is not None else {})},
             )
         else:
@@ -1438,7 +1538,7 @@ class RelayService:
                 relay.id,
                 {"name": relay.name, "ssh": f"{ssh_host}:{ssh_port}", "target_host": pairing.target_host,
                  "added_source_ips": list(added), "checks": checks.describe(), "pairing_id": pairing.id,
-                 **({"via_hub": True} if via is not None else {})},
+                 **fingerprint, **({"via_hub": True} if via is not None else {})},
             )
         # The pairing's hello is the relay's first status: the listeners hear it too
         # (a relay the installer left on SSH 22 without the input filter is told now).

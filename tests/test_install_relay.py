@@ -509,3 +509,60 @@ def test_a_repair_rollback_puts_back_the_old_upstream_cache(tmp_path: Path) -> N
     ))
     assert state.read_text(encoding="utf-8").startswith("host=old.example.com")
 
+
+
+# ── the host key's fingerprint: the installer prints what the bot will show ──────
+
+
+def _blob(key_type: str, body: bytes) -> str:
+    name = key_type.encode()
+    return base64.b64encode(len(name).to_bytes(4, "big") + name + body).decode()
+
+
+def test_the_installer_prints_the_fingerprint_the_bot_shows(tmp_path: Path) -> None:
+    """relay_report's «Отпечаток SSH-ключа этого relay» lines and the bot's
+    «Ключ хоста relay» (services/relay_ssh.host_key_fingerprint): the same rule, so the
+    operator compares two identical strings. The keys sshd serves (`sshd -T`), ed25519
+    first; a broken .pub is skipped, never fatal."""
+    from services.relay_ssh import host_key_fingerprint
+
+    keys = {
+        "rsa": f"ssh-rsa {_blob('ssh-rsa', bytes(range(64)))} root@relay",
+        "ed25519": f"ssh-ed25519 {_blob('ssh-ed25519', bytes(range(1, 33)))} root@relay",
+        "ecdsa": f"ecdsa-sha2-nistp256 {_blob('ecdsa-sha2-nistp256', bytes(range(2, 70)))} root@relay",
+    }
+    etc_ssh = tmp_path / "etc/ssh"
+    etc_ssh.mkdir(parents=True)
+    for name, line in keys.items():
+        (etc_ssh / f"ssh_host_{name}_key.pub").write_text(line + "\n", encoding="utf-8")
+    (etc_ssh / "ssh_host_broken_key.pub").write_text("ssh-ed25519 not*base64\n", encoding="utf-8")
+    hostkeys = "".join(f"hostkey {etc_ssh}/ssh_host_{name}_key\n" for name in ("rsa", "ecdsa", "ed25519", "broken"))
+    stubs = {"sshd": f'[[ "$1" == "-T" ]] && printf "%s" "{hostkeys}"\nexit 0\n'}
+    printed = _ok(_run(tmp_path, "relay_host_key_fingerprints", stubs=stubs)).stdout.splitlines()
+    expected = [host_key_fingerprint(" ".join(keys[name].split()[:2])) for name in ("ed25519", "ecdsa", "rsa")]
+    assert printed == expected
+    assert printed[0].endswith(" (ED25519)") and printed[0].startswith("SHA256:")
+
+
+def test_the_fingerprints_fall_back_to_the_key_files(tmp_path: Path) -> None:
+    etc_ssh = tmp_path / "etc/ssh"
+    etc_ssh.mkdir(parents=True)
+    line = f"ssh-ed25519 {_blob('ssh-ed25519', bytes(32))}"
+    (etc_ssh / "ssh_host_ed25519_key.pub").write_text(line + " root@relay\n", encoding="utf-8")
+    stubs = {"sshd": "exit 255\n"}  # `sshd -T` cannot run
+    result = _ok(_run(tmp_path, f'SSH_HOST_KEY_DIR="{etc_ssh}"; relay_host_key_fingerprints', stubs=stubs))
+    from services.relay_ssh import host_key_fingerprint
+
+    assert result.stdout.splitlines() == [host_key_fingerprint(line)]
+
+
+def test_the_report_tells_the_operator_to_compare(tmp_path: Path) -> None:
+    etc_ssh = tmp_path / "etc/ssh"
+    etc_ssh.mkdir(parents=True)
+    (etc_ssh / "ssh_host_ed25519_key.pub").write_text(f"ssh-ed25519 {_blob('ssh-ed25519', bytes(32))}\n", encoding="utf-8")
+    stubs = {"sshd": "exit 255\n", "ss": "exit 0\n", "getent": "exit 2\n", "ip": "exit 0\n"}
+    body = (f'SSH_HOST_KEY_DIR="{etc_ssh}"; PAIR_TARGET=vpn.example.com; PAIR_TCP=443; PAIR_UDP=443; '
+            f"PAIR_EXP=$(( $(date +%s) + 600 )); STATE=fresh; open_log; relay_report")
+    result = _ok(_run(tmp_path, body, stubs=stubs))
+    assert "Отпечаток SSH-ключа этого relay" in result.stderr and "«Совпадает»" in result.stderr
+    assert "  SHA256:" in result.stderr

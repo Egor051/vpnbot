@@ -238,18 +238,23 @@ async def admin_module_enable_confirm(callback: CallbackQuery, services: Service
 
 
 @router.callback_query(F.data.regexp(r"^admin:module:enable:[a-z0-9]+:exec$"))
-async def admin_module_enable_exec(callback: CallbackQuery, services: Services) -> None:
-    """Execute protocol enable."""
+async def admin_module_enable_exec(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """Execute protocol enable. Dangerous (TOTP): the backend starts serving and the
+    firewall opens its ports."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("module_enabling"))
     if callback.from_user is None or callback.message is None or callback.data is None:
+        await safe_callback_answer(callback)
         return
     try:
         await require_superadmin(services, callback.from_user.id)
         name = callback.data.split(":")[-2]
         if name not in PROTOCOL_NAMES:
+            await safe_callback_answer(callback)
             return
+        if not await require_totp(callback, state, services, action="protocol_enable"):
+            return
+        await safe_callback_answer(callback, t("module_enabling"))
         label = PROTOCOL_DISPLAY.get(name, name)
         firewall = await services.modules.enable_protocol(name, callback.from_user.id)
         modules = await services.modules.get_all()
