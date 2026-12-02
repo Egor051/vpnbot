@@ -32,7 +32,7 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_bundles, admin_cert, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_bundles, admin_cert, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
@@ -103,6 +103,9 @@ from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService, ProxyAlert
 from services.domain_change import DomainChangeService
+from services.compromise import CompromiseService
+from services.core_update import CoreUpdateService
+from services.reality_rotation import RealityRotationService
 from services.ip_change import IpChangeService
 from adapters.egress_ip import egress_ipv4
 from services.fallback_auto import FallbackAutoSwitch
@@ -1080,6 +1083,45 @@ async def _build_app(
         ip_change=ip_change_service,
     )
 
+    # «🔑 Ротация REALITY» (services/reality_rotation.py, docs/reality-rotation.md): the keys'
+    # stored shortId (asked by the root helper), the grace, «обновите ключ» (through ip_change).
+    reality_service = RealityRotationService(
+        store=db,
+        settings=settings,
+        vpn_keys=vpn_keys_repo,
+        failover=FailoverRepository(db),
+        users=user_service,
+        audit=audit_service,
+        clock=clock,
+        answer_dir=settings.helper_staging_root / "wizard",
+        wizard=wizard_service,
+        ip_change=ip_change_service,
+    )
+    # «🚨 Компрометация» (services/compromise.py, docs/compromise.md): the ticked secrets of the
+    # bot (Hysteria2 / SOCKS5 passwords, subscription tokens, TOTP re-encryption) and the ONE
+    # broadcast after the run.
+    compromise_service = CompromiseService(
+        store=db,
+        vpn_keys=vpn_keys_repo,
+        bundles=key_bundles_repo,
+        accesses=proxy_accesses_repo,
+        failover=FailoverRepository(db),
+        users=user_service,
+        audit=audit_service,
+        clock=clock,
+        answer_dir=settings.helper_staging_root / "wizard",
+        hysteria=hysteria_service,
+        socks5=socks5_service,
+        totp=totp_service,
+        reality=reality_service,
+        wizard=wizard_service,
+    )
+    compromise_service.get_user = users_repo.get_by_id
+    # «⬆️ Xray / Hysteria2» (services/core_update.py, docs/core-update.md): the installed and the
+    # pinned versions; the pin after a run that succeeded.
+    core_update_service = CoreUpdateService(store=db, shell=shell, users=user_service, audit=audit_service,
+                                            wizard=wizard_service)
+
     # «💾 Бэкап и восстановление» (services/full_backup.py, docs/backup-restore.md): the wizard's
     # read-only «backup» runs (root takes the full snapshot) encrypted with the offsite key and
     # sent — on request and every OFFSITE_BACKUP_INTERVAL —, a restore's upload decrypted,
@@ -1177,6 +1219,9 @@ async def _build_app(
         domain_change=domain_change_service,
         full_backup=full_backup_service,
         postboot=postboot_service,
+        reality=reality_service,
+        compromise=compromise_service,
+        core_update=core_update_service,
     )
 
     await _startup_reconcile_keys(services)
@@ -1206,6 +1251,7 @@ async def _build_app(
     # A safe reboot whose timer found the gate red and did not reboot.
     postboot_service.notify = _fallback_notify
     ip_change_service.bot = bot
+    compromise_service.bot = bot
     host_check_monitor.bot = bot
     ssh_port_monitor.bot = bot
     relay_hardening_monitor.bot = bot
@@ -1289,6 +1335,7 @@ async def _build_app(
     dp.include_router(admin_backup.router)
     dp.include_router(admin_ipchange.router)
     dp.include_router(admin_domain.router)
+    dp.include_router(admin_rotation.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
     dp.include_router(keys.router)

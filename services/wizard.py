@@ -229,6 +229,9 @@ class StatusSnapshot:
     # plan of one picked (whether the DB goes back, from when records are lost).
     backups: list[BackupChoice] = field(default_factory=list)
     plan_fields: dict[str, Any] = field(default_factory=dict)
+    # «⬆️ Xray / Hysteria2»: the core a verify found healthy — {component, version, previous}
+    # (its ``core`` event); the bot pins the version (services/core_update.py).
+    core: dict[str, str] | None = None
 
     @property
     def finished(self) -> bool:
@@ -309,6 +312,10 @@ def parse_status(text: str) -> StatusSnapshot:
                 snap.pending_ask = None
         elif kind == "artifact":
             snap.artifact = str(rec.get("name") or "") or None
+        elif kind == "core":
+            fields = {k: rec.get(k) for k in ("component", "version", "previous")}
+            if all(isinstance(v, str) and len(v) <= 32 for v in fields.values()):
+                snap.core = {k: str(v) for k, v in fields.items()}
         elif kind == "result":
             snap.result_text = str(rec.get("text") or "")
             snap.result_verdict = str(rec.get("verdict") or "") or None

@@ -266,7 +266,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines += ["", _items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
         lines.append(t("wizard_dump_ready"))
-    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore") and snap.helper_steps:
+    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core") and snap.helper_steps:
         lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
         if snap.items:
             lines += ["", _items_block(snap.items)]
@@ -350,6 +350,10 @@ def menu_keyboard(*, active: WizardRun | None, daily: bool, postboot: str = "dev
     rows.append(_row(t("btn_wizard_ipchange"), "ipc:menu"))
     # The server's domain: its runs need the names and the zone the screen works out.
     rows.append(_row(t("btn_wizard_domain"), "dom:menu"))
+    # The secrets: REALITY's key and shortId (with its grace), the compromise checkboxes; the cores.
+    rows.append(_row(t("btn_wizard_reality"), "rea:menu"))
+    rows.append(_row(t("btn_wizard_compromise"), "cmp:menu"))
+    rows.append(_row(t("btn_wizard_core"), "core:menu"))
     # «🛰 Relay» opens THE relay screen of the admin panel (no list of its own).
     rows.append(_row(t("btn_wizard_relay"), "admin:relays"))
     # The relays' SSH port: back to a held migration, or another port (bot/handlers/ssh_port.py).
@@ -396,6 +400,14 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     if run.mode == "domain":
         # The counter, «Завершить» and «обновите ключ» live on the mode's screen.
         rows.append(_row(t("btn_wizard_domain"), "dom:menu"))
+    if run.mode == "reality":
+        # «Завершить grace» and «📣 Разослать «обновите ключ»» live on the mode's screen.
+        rows.append(_row(t("btn_wizard_reality"), "rea:menu"))
+    if run.mode == "compromise":
+        # The ONE broadcast («📣 Разослать») lives on the mode's screen.
+        rows.append(_row(t("btn_wizard_compromise"), "cmp:menu"))
+    if run.mode == "core":
+        rows.append(_row(t("btn_wizard_core"), "core:menu"))
     rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

@@ -31,6 +31,9 @@ from services.relay_health import RelayHealthSupervisor
 from services.cert import CertService
 from services.full_backup import FullBackupService
 from services.postboot import PostbootService
+from services.compromise import CompromiseService
+from services.core_update import CoreUpdateService
+from services.reality_rotation import RealityRotationService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
@@ -174,3 +177,9 @@ class Services:
     # «🔁 Безопасный ребут» and the report after a boot (services/postboot.py): which boot is
     # reported, to whom, and the setting. None in test doubles.
     postboot: PostbootService | None = None
+    # «🔑 Ротация REALITY», «🚨 Компрометация», «⬆️ Xray / Hysteria2» (services/reality_rotation.py,
+    # services/compromise.py, services/core_update.py): the bot's part of those wizard modes and
+    # their screens. None in test doubles.
+    reality: RealityRotationService | None = None
+    compromise: CompromiseService | None = None
+    core_update: CoreUpdateService | None = None

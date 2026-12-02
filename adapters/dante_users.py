@@ -81,6 +81,28 @@ class DanteUserAdapter:
         if not password_set.ok:
             raise DanteUserError(f"Не удалось установить пароль SOCKS5 Linux user: rc={password_set.returncode}")
 
+    async def set_password(self, login: str, password: str) -> None:
+        """A new password for an EXISTING managed SOCKS5 Linux user («🚨 Компрометация»): the
+        same stdin path as :meth:`create_user` — the password never reaches an argv."""
+        self._ensure_managed_login(login)
+        self._ensure_safe_password(password)
+        if not await self.exists(login):
+            raise DanteUserNotFoundError("SOCKS5 Linux user не найден")
+        if self.helper_runner is not None:
+            result = await self.helper_runner.run(
+                self.helper_path, ["set-password", login], input_text=f"{password}\n", timeout=20,
+                sensitive_values=(password,),
+            )
+            if not result.ok:
+                raise DanteUserError(f"Не удалось сменить пароль SOCKS5 Linux user через helper: rc={result.returncode}")
+            return
+        result = await self.shell.run(
+            ["chpasswd"], input_text=f"{login}:{password}\n", timeout=15, sensitive_values=(password,),
+            max_output_chars=1024,
+        )
+        if not result.ok:
+            raise DanteUserError(f"Не удалось сменить пароль SOCKS5 Linux user: rc={result.returncode}")
+
     async def lock_user(self, login: str) -> None:
         """Lock the password of the managed SOCKS5 Linux user."""
         self._ensure_managed_login(login)

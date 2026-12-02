@@ -109,6 +109,15 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     # «↩️ Откатить версию» (bot/handlers/admin_wizard.py): the list, the backup picked and
     # «✅ Применить» (the bot is stopped; a lower schema takes the DB back to the backup).
     "wizard_rollback": "dangerous_wizard_rollback",
+    # «🔑 Ротация REALITY» (bot/handlers/admin_rotation.py): a rotation's plan, the end of its
+    # grace and «✅ Применить»; «обновите ключ» to the owners of links imported by hand.
+    "wizard_reality": "dangerous_wizard_reality",
+    "reality_notice": "dangerous_reality_notice",
+    # «🚨 Компрометация»: the run of the ticked secrets and the ONE broadcast after it.
+    "wizard_compromise": "dangerous_wizard_compromise",
+    "compromise_notice": "dangerous_compromise_notice",
+    # «⬆️ Xray / Hysteria2»: the update of a core (its plan downloads the release, «✅ Применить» swaps).
+    "wizard_core": "dangerous_wizard_core",
     # «🔁 Безопасный ребут»: the gate's plan and «✅ Применить» (the host reboots).
     "wizard_reboot": "dangerous_wizard_reboot",
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).

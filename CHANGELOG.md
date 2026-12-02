@@ -8,6 +8,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«🧙 Мастер настройки → 🔑 Ротация REALITY», «🚨 Компрометация», «⬆️ Xray / Hysteria2»**
+  (docs/reality-rotation.md, docs/compromise.md, docs/core-update.md). Step 0 found: the REALITY private key
+  is ONE per inbound (no grace for a key) but shortIds are a list (a grace for a shortId); every key STORES
+  its shortId in `payload.short_id` — also with `XRAY_MANAGE_SHORT_IDS=false` — and the links and the
+  subscriptions render it from there, so a new `XRAY_SHORT_ID` alone changes nothing for them (the bot
+  moves the keys); hysteria has no `-test`; the claim code is single-use, only its sha256 is stored and it
+  is inert once a superadmin exists; the core binaries are "known unmanaged" (installer-owned), not
+  MANAGED_HOST_FILES.
+  - **`reality`** (helper `vpn-bot-wizard-reality`, new parameter kind `sid`): a new X25519 key (generated on
+    the host, the public half by the protocol installer's pure-Python RFC 7748 code — never on an argv; the
+    private key only in a 0600 artifact, scrubbed after the run) and/or a new shared shortId, the shortId
+    with a grace and «🏁 Завершить grace» (`stage=finish`). The plan says what breaks and for how many
+    users; apply under a dead-man (`xray run -test` before the swap); verify: config and `.env`, the
+    listener, `s_client`, a handshake of xray AS A CLIENT on loopback with the new key and shortId (and the
+    old shortId in the grace); rollback field by field. The bot moves the keys' stored shortId (journaled,
+    put back on a failure) and arms «📣 Разослать «обновите ключ»» for the links imported by hand.
+  - **`compromise`** (helper `vpn-bot-wizard-compromise`): checkboxes — Hysteria2 / SOCKS5 passwords,
+    subscription tokens, REALITY (no grace), the TOTP key (re-encryption: the key file holds the new and the
+    old key while the bot re-encrypts — MultiFernet —, then the new one) and a leftover claim file; the
+    preview «затронет N пользователей»; ONE broadcast at the end, a button per link. The bot's rotations are
+    never undone; REALITY goes back only when it never passed its own check.
+  - **`core`** (helper `vpn-bot-wizard-core`): the latest GitHub release of Xray or Hysteria2 with its
+    changelog link, downloaded and checked against the release's `.dgst` / `hashes.txt` AND GitHub's asset
+    digest; the new binary tested with the live config BEFORE the swap (Hysteria2: `server` on a copy of the
+    config moved to loopback ports), the old one backed up, an atomic rename, the restart, verify (version,
+    listener, `s_client`, a test client's handshake against a baseline taken before the swap), rollback to the
+    previous binary. The version is pinned in `schema_meta` `core_versions` (no schema migration); the
+    self-check's `core:<component>` reports an update, or a binary that is not the pinned one, in yellow —
+    never red.
+  - The lib: `spawn` / `reap` (a probe next to a step), `github_release` / `fetch_url` with the test seam
+    `VPN_BOT_WIZARD_SELFTEST_RELEASES` (fixtures; a missing one is offline), `core_pins`. The bot:
+    services/wizard_asks.py (the ask loop shared by the new modes), `TotpService.reencrypt_all`,
+    `Socks5Service.rotate_password` (the adapter's `set_password`, stdin), `HysteriaService.rotate_secret`.
+    The helpers are `required` OUT_OF_REPO_HELPERS of role main and INSTALL_HELPERS; TOTP actions
+    `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`.
 - **«🧙 Мастер настройки → ↩️ Откатить версию» and a relay's «↩️ Откатить релиз»** (docs/version-rollback.md,
   docs/relay.md). Step 0 found: a deploy backup's name carries the commit the deploy was GOING to, the
   version it holds (PREV_SHA) was recorded nowhere; `.venv.prev` exists only during a deploy; the deploy's

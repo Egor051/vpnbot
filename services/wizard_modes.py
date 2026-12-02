@@ -40,6 +40,9 @@ _IPV4_RE = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(
 # "backup": a deploy backup's name without ".tar.gz" (backup-<short sha>-<YYYYmmddTHHMMSS>) or
 # "" — «↩️ Откатить версию»; at most 16 hex (a longer run is a "secret" to utils/redact).
 _BACKUP_RE = re.compile(r"^backup-[0-9a-f]{7,16}-[0-9]{8}T[0-9]{6}$")
+# "sid": a REALITY shortId (2..16 lowercase hex, even length) or "" — the old shortId
+# «🔑 Ротация REALITY» drops when its grace ends (the lib's "sid" exactly).
+_SID_RE = re.compile(r"^(?:[0-9a-f]{2}){1,8}$")
 
 
 def ipv4_ok(raw: str) -> bool:
@@ -53,7 +56,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -110,6 +113,10 @@ class ParamSpec:
         if self.kind == "backup":
             if not isinstance(value, str) or (value and not _BACKUP_RE.match(value)):
                 raise WizardParamError(f"{name}: не имя бэкапа", key="wizard_param_invalid", params={"name": name})
+            return value
+        if self.kind == "sid":
+            if not isinstance(value, str) or (value and not _SID_RE.match(value)):
+                raise WizardParamError(f"{name}: не shortId", key="wizard_param_invalid", params={"name": name})
             return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
@@ -295,6 +302,57 @@ MODES: dict[str, WizardMode] = {
         dangerous=True,
         needs_confirmation=True,
         params={"delay": ParamSpec("int", "60", minimum=30, maximum=600)},
+    ),
+    # «🔑 Ротация REALITY» (docs/reality-rotation.md): a new X25519 key and/or a new shared
+    # shortId. The shortId has a grace (the old one stays until `stage=finish`); the key cannot
+    # (one privateKey per inbound: every link imported by hand breaks at once — the plan says
+    # so). Started from its own screen (services/reality_rotation.py works out the old shortId).
+    "reality": WizardMode(
+        key="reality",
+        helper="vpn-bot-wizard-reality",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={
+            "stage": ParamSpec("enum", "rotate", choices=("rotate", "finish")),
+            "key": ParamSpec("bool", "1"),
+            "sid": ParamSpec("bool", "1"),
+            "grace": ParamSpec("bool", "1"),
+            "old_sid": ParamSpec("sid", ""),
+        },
+        menu=False,
+    ),
+    # «🚨 Компрометация» (docs/compromise.md): the ticked secrets rotated in one run — the bot's
+    # (Hysteria2 / SOCKS5 passwords, subscription tokens, the TOTP secrets re-encrypted) through
+    # ask_bot, the host's (REALITY without a grace, the TOTP key file, a leftover claim file) by
+    # the helper. Started from its own screen (the checkboxes and the «затронет N» preview).
+    "compromise": WizardMode(
+        key="compromise",
+        helper="vpn-bot-wizard-compromise",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={
+            "hy2": ParamSpec("bool", "0"),
+            "socks5": ParamSpec("bool", "0"),
+            "subs": ParamSpec("bool", "0"),
+            "reality": ParamSpec("bool", "0"),
+            "totp": ParamSpec("bool", "0"),
+        },
+        menu=False,
+    ),
+    # «⬆️ Xray / Hysteria2» (docs/core-update.md): the latest release of one core, checked,
+    # tested with the live config before the swap, swapped atomically and verified; rollback
+    # puts the previous binary back. Started from its own screen (the installed and pinned
+    # versions; services/core_update.py pins the version after a success).
+    "core": WizardMode(
+        key="core",
+        helper="vpn-bot-wizard-core",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"component": ParamSpec("enum", "xray", choices=("xray", "hysteria2"))},
+        menu=False,
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY, started by the bot once per boot id
     # (services/postboot.py) — after «🔁 Безопасный ребут» always, after any other boot (the

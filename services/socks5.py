@@ -421,6 +421,30 @@ class Socks5Service:
             "note": self.settings.socks5_note,
         }
 
+    async def rotate_password(self, access_id: int) -> ProxyAccess:
+        """A new password for an ACTIVE SOCKS5 access («🚨 Компрометация», docs/compromise.md):
+        the Linux user's password first (stdin, never an argv), then the stored link. A failure of
+        the first leaves the access as it was; of the second, the next rotation repeats both."""
+        async with self._lock:
+            access = await self._get_access(access_id)
+            if access.status != ProxyAccessStatus.ACTIVE or access.access_type != ProxyAccessType.SOCKS5:
+                raise InvalidOperation("SOCKS5-доступ не активен")
+            login = str(access.payload.get("login") or "")
+            password = self._generate_password()
+            try:
+                await self.adapter.set_password(login, password)
+            except Exception as exc:
+                raise InvalidOperation(f"SOCKS5 {login}: {self._redact_value(str(exc), password)}") from None
+            payload = {**access.payload, **self._payload(login, password)}
+            await self.accesses.update_payloads(access.id, self.clock.now(), payload=payload,
+                                                public_payload={**access.public_payload, **self._public_payload(login)})
+            await self._write_audit_best_effort(
+                actor_user_id=None, action="socks5_password_rotated", entity_id=access.id,
+                details={"owner_user_id": access.owner_user_id, "login": login},
+            )
+            fresh = await self.accesses.get_by_id(access.id)
+            return fresh if fresh is not None else access
+
     def _generate_password(self) -> str:
         return secrets.token_urlsafe(24)
 
