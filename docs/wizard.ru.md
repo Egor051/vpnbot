@@ -35,6 +35,9 @@
 | `vpn-bot-wizard-rollback` | Режим «↩️ Откатить версию» (список бэкапов деплоя, затем `ROLLBACK_ARCHIVE` в deploy.sh — механизм его собственного отката, [version-rollback.ru.md](version-rollback.ru.md)) |
 | `vpn-bot-wizard-reboot` | Режим «🔁 Безопасный ребут» (проверка — dkms под ядро, которое загрузит GRUB, ничего не выполняется —, отложенный ребут, задание которого проверяет ещё раз, [reboot.ru.md](reboot.ru.md)) |
 | `vpn-bot-wizard-postboot` | Режим `postboot`: отчёт после загрузки (только чтение; проверки самопроверки, egress, warp-failsafe, перезапуски, [reboot.ru.md](reboot.ru.md#отчёт-после-загрузки)) |
+| `vpn-bot-wizard-reality` | Режим «🔑 Ротация REALITY» (новый ключ X25519 и/или общий shortId, shortId — с grace; также часть REALITY «Компрометации», загружается как lib — [reality-rotation.ru.md](reality-rotation.ru.md)) |
+| `vpn-bot-wizard-compromise` | Режим «🚨 Компрометация» (отмеченные секреты одним прогоном: часть хоста — REALITY, файл ключа TOTP, оставшийся файл claim —, часть бота через `ask_bot`, [compromise.ru.md](compromise.ru.md)) |
+| `vpn-bot-wizard-core` | Режим «⬆️ Xray / Hysteria2» (последний релиз GitHub, проверенный, проверенный с живым конфигом до атомарной подмены, verify, откат, [core-update.ru.md](core-update.ru.md)) |
 | `vpn-bot-totp-reset` | Аварийный сброс TOTP (root CLI, бот его не вызывает) |
 
 В модели helper-nonroot бот обращается к лаунчеру через одну строку sudoers
@@ -121,6 +124,7 @@ namespace PID 1 (`nsenter --mount=/proc/1/ns/mnt`), так же как `vpn-bot-
 | `reboot` — `/var/run/reboot-required` | — | нужна перезагрузка (со списком пакетов) |
 | `legacy_env` — устаревшие `RELAY_ENABLED` / `RELAY_NAME` / `RELAY_HOST` / `RELAY_SOURCE_IPS` в `.env` | — | они ещё там: бот их не читает (relay хранятся в базе) — удалите ([relay.ru.md](relay.ru.md#устаревшие-relay_-в-env)) |
 | `netplan` — как WAN-интерфейс (устройство маршрута по умолчанию) получает IPv4 в `/etc/netplan/*.yaml` | — | на нём статический `addresses:`: при переезде сервера хост остаётся со старым адресом и без сети — бот (тогда без сети) этого не увидит и не исправит ([ip-change.ru.md](ip-change.ru.md#статический-netplan)); dhcp4, netplan нет или WAN в нём нет — зелёный |
+| `core` — для каждого установленного ядра (xray, hysteria): `<binary> version` против версии, закреплённой ботом (`schema_meta` `core_versions`, `mode=ro`), и последнего релиза GitHub (кеш 12 ч в `core-releases.json`) | — | доступно обновление или бинарь не той версии, что закреплена ([core-update.ru.md](core-update.ru.md)); недоступный GitHub — зелёный с причиной |
 
 Каждый пункт показывается на языке читателя: рядом с английским `text` хелпер пишет
 `msg` и `args`, а бот выводит по ним i18n-сообщение `wizard_item_<msg>`. `text`
@@ -388,6 +392,38 @@ apply с dead-man (бот остановлен: detached-запуск), verify �
 `even-day-reboot.timer`, …) — только при отклонениях или всегда: «📨 Отчёт после загрузки» в меню
 (`schema_meta` `wizard_postboot_report`). Всё о нём: [reboot.ru.md](reboot.ru.md).
 
+### 🔑 Ротация REALITY
+
+Режим `reality` (helper `vpn-bot-wizard-reality`, параметры `stage` = `rotate` | `finish`, `key`, `sid`,
+`grace` (`0`/`1`) и `old_sid` — новый вид параметра `sid`, shortId REALITY, 2–16 строчных hex чётной длины,
+в обеих таблицах режимов). Своей кнопки в меню нет: «🔑 Ротация REALITY» открывает свой экран (публичный
+ключ, общий shortId, grace, ссылки, импортированные вручную) и запускает прогоны оттуда. Приватный ключ —
+ОДИН на inbound: у нового ключа нет grace, и он сразу ломает все ссылки, импортированные вручную (план это
+говорит, с числом); shortId — список: новый добавляется рядом со старым до «🏁 Завершить grace». shortId в
+ключах (`payload.short_id`, из которого рендерятся ссылки и подписки) переводит бот через `ask_bot`. verify:
+`xray run -test` до подмены, слушатель, `s_client`, рукопожатие xray как клиента на loopback с новыми ключом
+и shortId. Опасный: TOTP перед планом и перед apply. apply ставит dead-man. Всё о нём:
+[reality-rotation.ru.md](reality-rotation.ru.md).
+
+### 🚨 Компрометация
+
+Режим `compromise` (helper `vpn-bot-wizard-compromise`, параметры `hy2`, `socks5`, `subs`, `reality`,
+`totp` — `0`/`1`). Своей кнопки нет: «🚨 Компрометация» открывает чекбоксы с «затронет N пользователей» и
+запускает прогон. REALITY без grace (код helper'а REALITY) и файл ключа TOTP — на хосте; пароли Hysteria2 /
+SOCKS5, токены подписок и перешифровка TOTP — бот (`ask_bot`). Смены секретов ботом не откатываются (откат
+вернул бы утёкшие секреты); ОДНА рассылка после прогона. Опасный: TOTP перед планом, перед apply и перед
+рассылкой. Всё о нём: [compromise.ru.md](compromise.ru.md).
+
+### ⬆️ Xray / Hysteria2
+
+Режим `core` (helper `vpn-bot-wizard-core`, параметр `component` = `xray` | `hysteria2`). Своей кнопки нет:
+«⬆️ Xray / Hysteria2» открывает экран установленных и закреплённых версий. План скачивает последний релиз и
+проверяет его sha256 (`.dgst` / `hashes.txt` релиза и digest GitHub), даёт ссылку на changelog; apply
+проверяет новый бинарь с живым конфигом ДО подмены, подменяет атомарно и перезапускает; verify проверяет
+версию, слушатель, `s_client` и рукопожатие тестового клиента; rollback возвращает прежний бинарь. Бот
+закрепляет версию (`schema_meta` `core_versions`); самопроверка сообщает об обновлении жёлтым. Опасный: TOTP.
+Всё о нём: [core-update.ru.md](core-update.ru.md).
+
 ### 🛰 Relay
 
 Не режим: «🛰 Relay» мастера открывает ОДИН экран relay админ-панели — см.
@@ -432,10 +468,16 @@ Relay, который всё ещё на 22 или без входного фи�
   (`backup-<ts>~NN.tar.gz`, сортируется после него: самый новый — последний); `restore_backup(archive)`
   возвращает файлы с их правами и владельцами.
 * **лог** — `/var/log/vpn-bot-wizard/<id>.log`, каждая строка после редакции.
+* **проба рядом с шагом** — `spawn(argv)` / `reap(proc)`: процесс в своей сессии (xray или hysteria как
+  клиент на loopback), останавливается вместе с группой; только argv, как `run_cmd`.
+* **релизы GitHub** — `github_release(repo)` (`/releases/latest`: без черновиков и пре-релизов) и
+  `fetch_url(url)` (только https, с лимитом размера); `core_pins(env)` читает версии, закреплённые ботом
+  (`schema_meta` `core_versions`, `mode=ro`).
 
 Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под `VPN_BOT_WIZARD_ROOT` и
 отказывает любой команде, которая не является заглушкой в
-`VPN_BOT_WIZARD_SELFTEST_BIN`. В production этих переменных нет (sudo сбрасывает
+`VPN_BOT_WIZARD_SELFTEST_BIN`; каждый URL, который читает `fetch_url`, — файл из
+`VPN_BOT_WIZARD_SELFTEST_RELEASES` (нет файла — «нет сети»: тест никогда не выходит в сеть). В production этих переменных нет (sudo сбрасывает
 окружение, systemd запускает юнит с чистым).
 
 ## TOTP
@@ -466,6 +508,8 @@ Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под
   python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())' | sudo install -o vpn-bot -g vpn-bot -m 0600 /dev/stdin /etc/vpn-bot/totp.key
   ```
 
+* В файле может быть несколько ключей, по одному на строку (MultiFernet: первый шифрует, любой
+  расшифровывает) — только пока «🚨 Компрометация» перешифровывает секреты ([compromise.ru.md](compromise.ru.md)).
 * Файл ключа, пропавший при живых секретах, никогда не заменяется новым (это скрыло бы
   потерю): проверка отказывает и указывает на сброс ниже.
 * Резервные коды хранятся только как `hashlib.scrypt` (N=2¹⁴, r=8, p=1, своя 16-байтная
@@ -518,6 +562,11 @@ Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под
 | Смена домена: «обновите ключ» владельцам ключей со старым SNI | «✅ Разослать» |
 | Сертификат и DNS: токен Cloudflare бота | «✏️ Задать токен» (введённый токен проверяет повышение ещё раз), «🗑 Удалить токен» |
 | Бэкап: полный снимок в чат ([backup-restore.ru.md](backup-restore.ru.md)) | «📥 Скачать полный бэкап» |
+| Ротация REALITY: прогон режима `reality` — ключ, shortId, оба, конец grace ([reality-rotation.ru.md](reality-rotation.ru.md)) | «🔁 Ключ и shortId», «🔁 Только shortId», «🔁 Только ключ», «🏁 Завершить grace» и «✅ Применить» плана |
+| Ротация REALITY: «обновите ключ» владельцам ссылок, импортированных вручную | «✅ Разослать» |
+| Компрометация: прогон отмеченных секретов ([compromise.ru.md](compromise.ru.md)) | «▶️ Составить план» и «✅ Применить» плана |
+| Компрометация: одна рассылка новых ссылок | «✅ Разослать» |
+| Xray / Hysteria2: обновление ядра ([core-update.ru.md](core-update.ru.md)) | «⬆️ Обновить …» (план скачивает релиз) и «✅ Применить» плана |
 | Восстановление: полный бэкап поверх этого хоста | «♻️ Восстановить из бэкапа» (перед документом; документ и ключ проверяют повышение ещё раз) и «✅ Применить» плана |
 | Режим фолбэка: имена, адреса, `fallback-url` (host прямых ссылок — «🔗 Ссылки на DNS-имя», ниже) | каждая кнопка; введённое значение проверяет повышение ещё раз |
 | Режим фолбэка: рассылка нового адреса прокси ([relay.ru.md](relay.ru.md#прокси-через-hub)) | «✅ Разослать» |

@@ -1,0 +1,1000 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-reality — the «🔑 Ротация REALITY» mode of the setup wizard (docs/reality-rotation.md).
+
+What a REALITY client must know: the server's X25519 PUBLIC key (`pbk`) and one of its
+shortIds (`sid`). The server holds the private key in Xray's config.json — ONE per inbound
+(inbounds[*].streamSettings.realitySettings.privateKey) — and a LIST of shortIds.
+
+  key=1     a new X25519 pair: privateKey of every REALITY inbound, .env XRAY_REALITY_PUBLIC_KEY
+            (and the legacy alias XRAY_PUBLIC_KEY when the file has it). There is no grace —
+            an inbound has one private key, so every link imported by hand stops working the
+            moment Xray restarts. Subscriptions follow once the bot and the subscription
+            endpoint restart (the links take pbk from .env).
+  sid=1     a new shared shortId: .env XRAY_SHORT_ID, the shortIds of every REALITY inbound and
+            the shortId each key stores (the bot rewrites `payload.short_id` of the keys that
+            carry the old shared one — the links and the subscriptions render it from there;
+            keys with their own managed shortId are not touched). grace=1: the old shortId
+            STAYS in shortIds, so links that carry it keep working until `stage=finish`
+            (old_sid) drops it; grace=0: it goes in the same run.
+
+  stage=rotate  plan    the facts, the new pair and shortId (generated here: the private key
+                        never reaches a log, a status line or an argv — the public half is
+                        computed by the RFC 7748 code below), the diff, the bot's part (how
+                        many keys carry the old shortId, how many links imported by hand
+                        break); the plan, with the new private key, in a 0600 artifact
+                apply   the host as the plan saw it; a dead-man; config.json under the bot's
+                        ConfigFileLock (`xray run -test` on the new file first, then the
+                        restart), .env; the bot rewrites the keys' stored shortId
+                verify  the config and .env as planned, xray active and listening, s_client
+                        through the REALITY port (the target's certificate verifies), a
+                        handshake of xray AS A CLIENT on loopback with the new key and
+                        shortId (and the old shortId in the grace); the bot's count; then the
+                        bot and the subscription endpoint restart to read .env
+                rollback the journal backwards: privateKey and shortIds as they were (Xray
+                        restarted), .env from its backup; the bot puts the keys' shortId back
+  stage=finish  the old shortId (`old_sid`) leaves shortIds — refused while it is the current
+                XRAY_SHORT_ID or a key still stores it; verify: the handshake with the current
+                shortId still works.
+
+The functions below are also the REALITY part of «🚨 Компрометация» (vpn-bot-wizard-compromise
+loads this file like the lib). The SSH port and UFW are never touched. Stdlib only, every command
+an argv list. TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub
+commands, release fixtures).
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import secrets
+import socket
+import stat
+import sys
+import tempfile
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load_lib() -> ModuleType:
+    path = Path(__file__).resolve().parent / "vpn-bot-wizard-lib"
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    if "vpn_bot_wizard_lib" in sys.modules:
+        return sys.modules["vpn_bot_wizard_lib"]
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_lib", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load_lib()
+MODE = "reality"
+HELPER = "vpn-bot-wizard-reality"
+ENV_FILE = f"{lib.APP_DIR}/.env"
+XRAY_CONFIG = "/usr/local/etc/xray/config.json"       # XRAY_CONFIG_PATH
+# The bot's ConfigFileLock (adapters/file_lock.py) — the one next to the config and, in the
+# helper model, the one in its staging directory: both held while the file changes, so the
+# bot's next whole-file rewrite reads the new privateKey / shortIds.
+XRAY_BOT_LOCK = "/run/vpn-bot/xray/.config.json.lock"
+XRAY_LOCK_WAIT = 60
+XRAY_UNIT = "xray"
+BOT_UNIT = "vpn-bot.service"
+SUBSCRIPTION_UNIT = "vpn-bot-subscription.service"
+PUB_KEYS = ("XRAY_REALITY_PUBLIC_KEY", "XRAY_PUBLIC_KEY")   # config/settings.py: the alias too
+SID_KEY = "XRAY_SHORT_ID"
+SNI_KEYS = ("XRAY_SNI", "XRAY_SERVER_NAME")
+PLAN_ARTIFACT = "reality-plan.json"
+JOURNAL_ARTIFACT = "reality-journal.json"
+# apply (≤ 900 s) + verify (≤ 600 s) of the lib's timeouts, and a margin: the runner rolls back a
+# run that is merely slow, the timer one whose unit died.
+DEADMAN_SECONDS = 1800
+TLS_TIMEOUT = 20
+PROBE_START = 0.2 if lib.SELFTEST else 1.5
+PROBE_TRIES = 3
+PROBE_GAP = 0.1 if lib.SELFTEST else 1.0
+ASK_PLAN_TIMEOUT = 240
+ASK_APPLY_TIMEOUT = 600
+ASK_VERIFY_TIMEOUT = 240
+ROTATE_STEPS = ("rea_xray", "rea_env", "rea_bot", "rea_check", "rea_probe", "rea_bot_check", "rea_restart")
+FINISH_STEPS = ("rea_xray", "rea_check", "rea_probe")
+_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_SID_RE = re.compile(r"^(?:[0-9a-f]{2}){1,8}$")
+# The xray client's own words when the server did not take the REALITY handshake: the
+# server could not authenticate it and handed it to the target, whose real certificate the
+# client refuses (transport/internet/reality).
+_REALITY_FAILED_RE = re.compile(r"REALITY: (?:received real certificate|processed invalid connection)|reality.*verify", re.I)
+
+
+# --------------------------------------------------------------------------- #
+# X25519 (RFC 7748) — the same code as scripts/vpn-bot-protocol-install's x25519_public
+# (tests/test_wizard_reality_mode.py keeps the two identical and pins Xray's own pairs).
+# Never `xray x25519 -i <private>`: the private key would sit on an argv every local user
+# reads in /proc.
+# --------------------------------------------------------------------------- #
+_P25519 = 2**255 - 19
+
+
+def x25519_public(private_key: str) -> str:
+    """The base64url (unpadded) public key of a base64url X25519 private key."""
+    raw = base64.urlsafe_b64decode(private_key + "=" * (-len(private_key) % 4))
+    if len(raw) != 32:
+        raise ValueError("an X25519 private key is 32 bytes")
+    k = bytearray(raw)
+    k[0] &= 248
+    k[31] &= 127
+    k[31] |= 64
+    scalar = int.from_bytes(k, "little")
+    x1, x2, z2, x3, z3, swap = 9, 1, 0, 9, 1, 0
+    for t in reversed(range(255)):
+        bit = (scalar >> t) & 1
+        swap ^= bit
+        if swap:
+            x2, x3, z2, z3 = x3, x2, z3, z2
+        swap = bit
+        a = (x2 + z2) % _P25519
+        aa = a * a % _P25519
+        b = (x2 - z2) % _P25519
+        bb = b * b % _P25519
+        e = (aa - bb) % _P25519
+        c = (x3 + z3) % _P25519
+        d = (x3 - z3) % _P25519
+        da = d * a % _P25519
+        cb = c * b % _P25519
+        x3 = (da + cb) ** 2 % _P25519
+        z3 = x1 * (da - cb) ** 2 % _P25519
+        x2 = aa * bb % _P25519
+        z2 = e * (aa + 121665 * e) % _P25519
+    if swap:
+        x2, z2 = x3, z3
+    public = x2 * pow(z2, _P25519 - 2, _P25519) % _P25519
+    return base64.urlsafe_b64encode(public.to_bytes(32, "little")).rstrip(b"=").decode()
+
+
+def new_private_key() -> str:
+    """A fresh X25519 private key (32 random bytes, clamped as RFC 7748 says), base64url."""
+    k = bytearray(secrets.token_bytes(32))
+    k[0] &= 248
+    k[31] &= 127
+    k[31] |= 64
+    return base64.urlsafe_b64encode(bytes(k)).rstrip(b"=").decode()
+
+
+def new_short_id(taken: list[str], length: int) -> str:
+    """A shortId of *length* hex characters (even, 2..16) that no inbound carries yet."""
+    length = min(16, max(2, length - length % 2))
+    while True:
+        sid = secrets.token_hex(length // 2)
+        if sid not in taken:
+            return sid
+
+
+# --------------------------------------------------------------------------- #
+# Paths and files
+# --------------------------------------------------------------------------- #
+def unroot(path: Path) -> str:
+    text = str(path)
+    prefix = str(lib.host_path("/")).rstrip("/")
+    return text[len(prefix):] if lib.SELFTEST and prefix and text.startswith(prefix) else text
+
+
+def env_path() -> Path:
+    path: Path = lib.host_path(ENV_FILE)
+    return path
+
+
+def app_env() -> dict[str, str]:
+    values: dict[str, str] = lib.env_file_values(env_path())
+    return values
+
+
+def xray_config_path(env: dict[str, str]) -> Path:
+    configured = (env.get("XRAY_CONFIG_PATH") or "").strip()
+    path: Path = lib.host_path(configured if configured.startswith("/") else XRAY_CONFIG)
+    return path
+
+
+def atomic_replace(path: Path, data: bytes, st: os.stat_result) -> None:
+    """*data* over *path* — a temporary file next to it, the old mode and owner, rename."""
+    lib.fence(path)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.reality.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, stat.S_IMODE(st.st_mode))
+        if os.geteuid() == 0 and not lib.SELFTEST:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def rewrite_env(changes: list[dict[str, str]], *, field: str = "after") -> None:
+    """The planned keys get their *field* value in place (comments, order and every other line
+    kept), each only where it still holds the other one; written atomically."""
+    other = "before" if field == "after" else "after"
+    path = env_path()
+    lib.fence(path)
+    st = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(st.st_mode):
+        raise lib.WizardError(f"{ENV_FILE} is not a regular file")
+    text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    wanted = {c["key"]: (c[other], c[field]) for c in changes}
+    out: list[str] = []
+    done: set[str] = set()
+    for line in text.splitlines(keepends=True):
+        m = re.match(r"^(\s*(?:export\s+)?)([A-Z][A-Z0-9_]*)(\s*=\s*)(['\"]?)([^'\"\s#]*)(['\"]?)(.*?)(\r?\n?)$", line)
+        if m and m.group(2) in wanted and m.group(5) in wanted[m.group(2)]:
+            line = f"{m.group(1)}{m.group(2)}{m.group(3)}{m.group(4)}{wanted[m.group(2)][1]}{m.group(6)}{m.group(7)}{m.group(8)}"
+            done.add(m.group(2))
+        out.append(line)
+    missing = set(wanted) - done
+    if missing:
+        raise lib.WizardError(f".env changed since the plan: {', '.join(sorted(missing))} no longer hold the planned value")
+    atomic_replace(path, "".join(out).encode("utf-8", errors="surrogateescape"), st)
+
+
+@contextlib.contextmanager
+def xray_locked(config: Path) -> Iterator[None]:
+    """The bot's ConfigFileLock(s) on config.json. The one next to the config may be created
+    (a root directory); the one in the bot's staging directory only when it exists (a
+    root-owned file there would lock the bot out of its own lock)."""
+    paths = [config.with_name(f".{config.name}.lock")]
+    bot_lock = lib.host_path(XRAY_BOT_LOCK)
+    if bot_lock.is_file() and not bot_lock.is_symlink():
+        paths.append(bot_lock)
+    fds: list[int] = []
+    try:
+        for path in paths:
+            lib.fence(path)
+            flags = os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT if path == paths[0] else 0)
+            fd = os.open(path, flags, 0o600)
+            fds.append(fd)
+            deadline = time.monotonic() + XRAY_LOCK_WAIT
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise lib.WizardError(f"{unroot(path)} is held (the bot is writing Xray's config) — try again") from None
+                    time.sleep(0.2)
+        yield
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+# --------------------------------------------------------------------------- #
+# Facts
+# --------------------------------------------------------------------------- #
+def load_config(path: Path) -> dict[str, Any]:
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict):
+        raise ValueError("not a JSON object")
+    return config
+
+
+def reality_inbounds(config: dict[str, Any]) -> list[tuple[int, dict[str, Any], dict[str, Any]]]:
+    """(index, inbound, its realitySettings) of every inbound with REALITY."""
+    out = []
+    for index, inbound in enumerate(config.get("inbounds") or []):
+        if isinstance(inbound, dict):
+            reality = (inbound.get("streamSettings") or {}).get("realitySettings")
+            if isinstance(reality, dict):
+                out.append((index, inbound, reality))
+    return out
+
+
+def safe_public(private: object) -> str:
+    """The public half of a private key read from the config, or "" (never the private key)."""
+    if not isinstance(private, str) or not _KEY_RE.match(private):
+        return ""
+    try:
+        return x25519_public(private)
+    except ValueError:
+        return ""
+
+
+def reality_facts(env: dict[str, str] | None = None) -> dict[str, Any]:
+    """What the host says — never a private key (only the public half of each)."""
+    env = app_env() if env is None else env
+    path = xray_config_path(env)
+    facts: dict[str, Any] = {
+        "config": unroot(path), "present": path.exists(), "inbounds": [],
+        "env_public": next((env[k] for k in PUB_KEYS if env.get(k)), ""),
+        "env_public_keys": [k for k in PUB_KEYS if k in env],
+        "env_sid": (env.get(SID_KEY) or "").strip().lower(),
+        "manage": (env.get("XRAY_MANAGE_SHORT_IDS") or "").strip().lower() in ("1", "true", "yes", "on"),
+        "sni": next(((env.get(k) or "").strip().lower() for k in SNI_KEYS if env.get(k)), ""),
+    }
+    if not facts["present"]:
+        return facts
+    try:
+        config = load_config(path)
+    except (OSError, ValueError) as exc:
+        facts["error"] = f"cannot read: {exc}"
+        return facts
+    for index, inbound, reality in reality_inbounds(config):
+        sids = reality.get("shortIds")
+        names = reality.get("serverNames")
+        facts["inbounds"].append({
+            "index": index, "tag": str(inbound.get("tag") or f"#{index}"), "port": inbound.get("port"),
+            "public": safe_public(reality.get("privateKey")),
+            "short_ids": [str(s) for s in sids] if isinstance(sids, list) else None,
+            "server_names": [str(n) for n in names] if isinstance(names, list) else [],
+            "target": str(reality.get("target") or reality.get("dest") or ""),
+        })
+    return facts
+
+
+def facts_digest(f: dict[str, Any]) -> str:
+    """What apply must find again (the public halves, the shortIds, .env's values)."""
+    body = json.dumps({k: f.get(k) for k in ("inbounds", "env_public", "env_sid", "env_public_keys")}, sort_keys=True)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+# --------------------------------------------------------------------------- #
+# The plan of a rotation (stage=rotate) and of the end of a grace (stage=finish)
+# --------------------------------------------------------------------------- #
+def rotation_plan(f: dict[str, Any], *, key: bool, sid: bool, grace: bool) -> dict[str, Any]:
+    """The decisions of a rotation, with what blocks. Holds the NEW private key (the plan
+    artifact is 0600 root; the status file and the log only ever see the public half)."""
+    blocking: list[str] = []
+    warnings: list[str] = []
+    inbounds = f.get("inbounds") or []
+    if not f.get("present"):
+        blocking.append(f"Xray is not installed here ({f['config']}): there is no REALITY to rotate")
+    elif f.get("error"):
+        blocking.append(f"Xray's config {f['config']}: {f['error']}")
+    elif not inbounds:
+        blocking.append(f"{f['config']} has no inbound with REALITY")
+    if not key and not sid:
+        blocking.append("nothing to rotate: neither the key nor the shortId was asked for")
+    publics = {i["public"] for i in inbounds}
+    if inbounds and ("" in publics or len(publics) != 1):
+        blocking.append("the REALITY inbounds do not share one valid privateKey — the bot knows ONE public key; "
+                        "set the config right first")
+    elif inbounds and f.get("env_public") != next(iter(publics)):
+        blocking.append("the privateKey in config.json does not belong to XRAY_REALITY_PUBLIC_KEY of .env — the links "
+                        "are already broken; set the two right first")
+    if key and not f.get("env_public_keys"):
+        blocking.append(f"{ENV_FILE} has no XRAY_REALITY_PUBLIC_KEY line to change")
+    old_sid = f.get("env_sid") or ""
+    if sid:
+        if not old_sid:
+            blocking.append(f"{SID_KEY} is empty in .env: there is no shared shortId to rotate")
+        elif not _SID_RE.match(old_sid):
+            blocking.append(f"{SID_KEY}={old_sid} is not a shortId this wizard handles (even-length lowercase hex)")
+        else:
+            missing = [i["tag"] for i in inbounds if old_sid not in (i["short_ids"] or [])]
+            if missing:
+                blocking.append(f"{SID_KEY}={old_sid} is not in the shortIds of {', '.join(missing)}")
+    for i in inbounds:
+        if i["short_ids"] is None:
+            blocking.append(f"Xray inbound {i['tag']}: shortIds is not a list")
+    taken = sorted({s for i in inbounds for s in (i["short_ids"] or [])})
+    new_sid = new_short_id(taken, len(old_sid) or 16) if sid and old_sid else ""
+    private = new_private_key() if key else ""
+    public = x25519_public(private) if key else f.get("env_public", "")
+    changes = []
+    for i in inbounds:
+        before = list(i["short_ids"] or [])
+        after = before
+        if new_sid:
+            after = [*before, new_sid] if grace else [new_sid if s == old_sid else s for s in before]
+        changes.append({"index": i["index"], "tag": i["tag"], "public_before": i["public"], "public_after": public,
+                        "sids_before": before, "sids_after": after})
+    env_changes = []
+    if key:
+        env_changes += [{"key": k, "before": f["env_public"], "after": public} for k in f.get("env_public_keys") or []]
+    if new_sid:
+        env_changes.append({"key": SID_KEY, "before": old_sid, "after": new_sid})
+    if f.get("manage") and sid:
+        warnings.append("XRAY_MANAGE_SHORT_IDS=true: keys with their own shortId keep it — only the shared one rotates")
+    return {
+        "stage": "rotate", "key": key, "sid": sid, "grace": bool(grace and new_sid), "private_after": private,
+        "public_before": f.get("env_public", ""), "public_after": public, "old_sid": old_sid if new_sid else "",
+        "new_sid": new_sid, "inbounds": changes, "env": env_changes, "blocking": blocking, "warnings": warnings,
+        "host": facts_digest(f), "sni": f.get("sni", ""),
+    }
+
+
+def finish_plan(f: dict[str, Any], old_sid: str) -> dict[str, Any]:
+    blocking: list[str] = []
+    inbounds = f.get("inbounds") or []
+    if not old_sid:
+        blocking.append("the old shortId is needed (the bot passes it)")
+    elif old_sid == f.get("env_sid"):
+        blocking.append(f"{old_sid} is the current {SID_KEY}: it cannot be dropped")
+    if f.get("error"):
+        blocking.append(f"Xray's config {f['config']}: {f['error']}")
+    changes = []
+    for i in inbounds:
+        before = list(i["short_ids"] or [])
+        if old_sid and old_sid in before:
+            after = [s for s in before if s != old_sid]
+            if not after:
+                blocking.append(f"Xray inbound {i['tag']}: no shortId would be left")
+            changes.append({"index": i["index"], "tag": i["tag"], "public_before": i["public"],
+                            "public_after": i["public"], "sids_before": before, "sids_after": after})
+    return {"stage": "finish", "key": False, "sid": True, "grace": False, "private_after": "", "public_before":
+            f.get("env_public", ""), "public_after": f.get("env_public", ""), "old_sid": old_sid,
+            "new_sid": f.get("env_sid", ""), "inbounds": changes, "env": [], "blocking": blocking, "warnings": [],
+            "host": facts_digest(f), "sni": f.get("sni", "")}
+
+
+def plan_lines(plan: dict[str, Any]) -> list[str]:
+    """The host's part of the plan, as the operator reads it (never a private key)."""
+    lines: list[str] = []
+    if plan["stage"] == "finish":
+        for c in plan["inbounds"]:
+            lines.append(f"  Xray {c['tag']} shortIds: {', '.join(c['sids_before'])} → {', '.join(c['sids_after'])} "
+                         "(xray run -test, restart xray)")
+        if not plan["inbounds"]:
+            lines.append(f"  shortId {plan['old_sid']}: no inbound carries it any more")
+        return lines
+    if plan["key"]:
+        lines.append(f"  X25519 key: public {plan['public_before']} → {plan['public_after']}")
+        lines.append("    the new private key is generated on this host and written only to config.json "
+                     "(privateKey of " + ", ".join(c["tag"] for c in plan["inbounds"]) + ")")
+    for c in plan["inbounds"]:
+        if c["sids_after"] != c["sids_before"]:
+            lines.append(f"  Xray {c['tag']} shortIds: {', '.join(c['sids_before'])} → {', '.join(c['sids_after'])}")
+    if plan["inbounds"]:
+        lines.append("    xray run -test on the new config, then the restart of xray (every connection drops once)")
+    for c in plan["env"]:
+        lines.append(f"  .env {c['key']}: {c['before']} → {c['after']}")
+    if plan["env"]:
+        lines.append("    the bot and the subscription endpoint restart after a green verify to read .env")
+    return lines
+
+
+def breakage_lines(plan: dict[str, Any], bot: dict[str, Any] | None) -> list[str]:
+    """What stops working, said plainly — the operator confirms THIS."""
+    standalone = int((bot or {}).get("standalone") or 0)
+    owners = int((bot or {}).get("owners") or 0)
+    lines = ["", "What breaks:"]
+    if plan["stage"] == "finish":
+        lines.append(f"  a link that still carries the shortId {plan['old_sid']} stops working "
+                     f"({standalone} key(s) imported by hand, {owners} user(s), were told to re-import)")
+        return lines
+    if plan["key"]:
+        lines.append("  the key has NO grace (one privateKey per inbound): every VLESS link imported by hand stops "
+                     f"working the moment Xray restarts — {standalone} standalone key(s) (direct and relay) of {owners} "
+                     "user(s); «📣 Разослать» after the run tells them, with a button to the new link")
+        lines.append("  subscriptions follow by themselves once the bot and the subscription endpoint restart")
+    if plan["new_sid"]:
+        if plan["grace"]:
+            lines.append(f"  shortId {plan['old_sid']} → {plan['new_sid']} with a grace: links with the old one keep "
+                         "working until «Завершить grace»; the keys' stored shortId moves to the new one, so "
+                         "subscriptions switch at once and links imported by hand on the next re-import")
+        elif not plan["key"]:
+            lines.append(f"  shortId {plan['old_sid']} → {plan['new_sid']} without a grace: links with the old one stop "
+                         f"at once — {standalone} standalone key(s) of {owners} user(s)")
+    return lines
+
+
+# --------------------------------------------------------------------------- #
+# Applying a plan to config.json (and putting it back)
+# --------------------------------------------------------------------------- #
+def write_reality(ctx: Any, plan: dict[str, Any], *, field: str, private: str) -> bool:
+    """privateKey (when *private* is given) and shortIds of each planned inbound := their
+    *field* side ("after", or "before" for a rollback) — each checked against the other side
+    first (changed by hand since the plan: refused); `xray run -test` on the new file, then the
+    restart. False when the config was already as wanted (nothing written, nothing restarted)."""
+    other = "before" if field == "after" else "after"
+    path = xray_config_path(app_env())
+    with xray_locked(path):
+        st = os.stat(path, follow_symlinks=False)
+        config = load_config(path)
+        inbounds = config.get("inbounds") or []
+        touched = 0
+        for change in plan["inbounds"]:
+            inbound = inbounds[change["index"]] if change["index"] < len(inbounds) else None
+            reality = ((inbound or {}).get("streamSettings") or {}).get("realitySettings")
+            if not isinstance(reality, dict):
+                raise lib.WizardError(f"Xray inbound {change['tag']} has no realitySettings any more")
+            now_public, now_sids = safe_public(reality.get("privateKey")), reality.get("shortIds")
+            if (now_public, now_sids) == (change[f"public_{field}"], change[f"sids_{field}"]):
+                continue
+            if (now_public, now_sids) != (change[f"public_{other}"], change[f"sids_{other}"]):
+                raise lib.WizardError(f"Xray inbound {change['tag']}: its REALITY key or shortIds changed by hand since "
+                                      "the plan")
+            if private and change[f"public_{field}"] != change[f"public_{other}"]:
+                if x25519_public(private) != change[f"public_{field}"]:
+                    raise lib.WizardError("the private key does not belong to the planned public key")
+                reality["privateKey"] = private
+            reality["shortIds"] = list(change[f"sids_{field}"])
+            touched += 1
+        if not touched:
+            return False
+        data = (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.reality.", suffix=".json")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            os.chmod(tmp, 0o600)
+            rc, out = ctx.run(["xray", "run", "-test", "-config", unroot(Path(tmp))], timeout=60)
+            if rc != 0:
+                raise lib.WizardError(f"xray run -test refused the new config: {out.strip()[-300:]}")
+            os.chmod(tmp, stat.S_IMODE(st.st_mode))
+            if os.geteuid() == 0 and not lib.SELFTEST:
+                os.chown(tmp, st.st_uid, st.st_gid)
+            os.replace(tmp, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+    rc, out = ctx.run(["systemctl", "restart", XRAY_UNIT], timeout=90)
+    if rc != 0 or not unit_active(ctx, XRAY_UNIT):
+        raise lib.WizardError(f"xray did not come back after the restart: {out.strip()[-200:]}")
+    return True
+
+
+def unit_active(ctx: Any, unit: str) -> bool:
+    rc, out = ctx.run(["systemctl", "is-active", unit], timeout=20)
+    return bool(rc == 0 and out.strip() == "active")
+
+
+def current_private() -> str:
+    """The privateKey of the first REALITY inbound (the journal keeps it for a rollback)."""
+    config = load_config(xray_config_path(app_env()))
+    for _index, _inbound, reality in reality_inbounds(config):
+        value = reality.get("privateKey")
+        return value if isinstance(value, str) else ""
+    return ""
+
+
+def apply_host(ctx: Any, plan: dict[str, Any], journal: dict[str, Any], save: Any) -> tuple[bool, str]:
+    """config.json, then .env — each journaled FIRST (the old private key in the 0600 journal,
+    .env's backup). (ok, what failed)."""
+    if plan["inbounds"]:
+        journal["private_before"] = current_private() if plan["key"] else ""
+        journal["xray"] = True
+        save()
+        try:
+            write_reality(ctx, plan, field="after", private=plan.get("private_after") or "")
+        except (OSError, ValueError, lib.WizardError) as exc:
+            return False, f"Xray: {exc}"
+        ctx.say("Xray: " + ("a new X25519 key" if plan["key"] else "") + (", " if plan["key"] and plan["new_sid"] else "")
+                + (f"shortIds {', '.join(plan['inbounds'][0]['sids_after'])}" if plan["new_sid"] or plan["stage"] == "finish"
+                   else "") + "; xray restarted")
+    if plan["env"]:
+        journal["env_backup"] = str(lib.backup_paths(ctx.run_id, [ENV_FILE], log=ctx.log))
+        save()
+        try:
+            rewrite_env(plan["env"])
+        except (OSError, lib.WizardError) as exc:
+            return False, f".env: {exc}"
+        ctx.say(".env: " + ", ".join(f"{c['key']} → {c['after']}" for c in plan["env"]))
+    return True, ""
+
+
+def rollback_host(ctx: Any, plan: dict[str, Any], journal: dict[str, Any], errors: list[str], done: list[str]) -> None:
+    archive = journal.get("env_backup")
+    if archive:
+        try:
+            rewrite_env(plan["env"], field="before")
+            done.append(".env")
+        except (OSError, lib.WizardError) as exc:
+            try:
+                lib.restore_backup(Path(archive), log=ctx.log)
+                done.append(f".env (from its backup: {exc})")
+            except (OSError, lib.WizardError, ValueError) as exc2:
+                errors.append(f".env: {exc2}")
+    if journal.get("xray"):
+        private = str(journal.get("private_before") or "")
+        if plan["key"] and not private:
+            errors.append("Xray: the old private key was not journaled — restore config.json from the run's backup")
+            return
+        try:
+            changed = write_reality(ctx, plan, field="before", private=private)
+            done.append("Xray's REALITY key and shortIds (xray restarted)" if changed else "Xray (already as it was)")
+        except (OSError, ValueError, lib.WizardError) as exc:
+            errors.append(f"Xray: {exc}")
+
+
+# --------------------------------------------------------------------------- #
+# Checking: config, .env, xray listening, s_client, a handshake of xray as a client
+# --------------------------------------------------------------------------- #
+def item(ctx: Any, level: str, key: str, text: str) -> None:
+    ctx.event("item", level=level, key=key, text=text)
+    ctx.log.write(f"[{level}] {key}: {text}")
+
+
+def listening(ctx: Any, port: int) -> bool:
+    rc, out = ctx.run(["ss", "-Hltn"], timeout=15)
+    return rc == 0 and any(len(p := line.split()) >= 4 and p[3].rsplit(":", 1)[-1] == str(port) for line in out.splitlines())
+
+
+def tls_through(ctx: Any, port: int, sni: str) -> tuple[bool, str]:
+    """A TLS handshake on 127.0.0.1:<port> with SNI *sni*, the certificate verified for it."""
+    rc, out = ctx.run(["openssl", "s_client", "-connect", f"127.0.0.1:{port}", "-servername", sni, "-verify_hostname",
+                       sni, "-verify_return_error", "-brief"], timeout=TLS_TIMEOUT, stdin_text="")
+    ok = rc == 0 and ("Verification: OK" in out or "Verify return code: 0 (ok)" in out)
+    tail = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), f"exit {rc}")
+    return ok, tail[:200]
+
+
+def probe_client() -> dict[str, str] | None:
+    """A VLESS client of the REALITY inbound to authenticate the probe with (its id and flow) —
+    read here, never logged."""
+    config = load_config(xray_config_path(app_env()))
+    for _index, inbound, _reality in reality_inbounds(config):
+        for client in (inbound.get("settings") or {}).get("clients") or []:
+            if isinstance(client, dict) and isinstance(client.get("id"), str) and client["id"]:
+                return {"id": client["id"], "flow": str(client.get("flow") or "")}
+    return None
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def handshake(ctx: Any, *, binary: str, port: int, sni: str, public: str, sid: str,
+              client: dict[str, str]) -> tuple[str, str]:
+    """xray (*binary*) AS A CLIENT on loopback: a dokodemo-door on a free port, a VLESS+REALITY
+    outbound to 127.0.0.1:<port> with *public* / *sid*; then s_client THROUGH it to the REALITY
+    port again — the tunnel's freedom outbound reaches Xray from inside, Xray hands the plain
+    TLS to its target, and the target's certificate must verify. ("green"|"yellow"|"red", why):
+    red when the client says the server refused the REALITY handshake, yellow when the probe
+    could not prove it either way (no client to authenticate with, a routing rule in the way)."""
+    lport = free_port()
+    conf = {
+        "log": {"loglevel": "info"},
+        "inbounds": [{"tag": "probe-in", "listen": "127.0.0.1", "port": lport, "protocol": "dokodemo-door",
+                      "settings": {"address": "127.0.0.1", "port": port, "network": "tcp"}}],
+        "outbounds": [{"protocol": "vless", "settings": {"vnext": [{"address": "127.0.0.1", "port": port, "users": [
+            {"id": client["id"], "encryption": "none", "flow": client["flow"]}]}]},
+            "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {
+                "serverName": sni, "fingerprint": "chrome", "publicKey": public, "shortId": sid, "spiderX": "/"}}}],
+    }
+    tmpdir = lib.host_path(f"{lib.STATE_DIR}/probe")
+    lib.fence(tmpdir)
+    tmpdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(tmpdir), prefix=f"{ctx.run_id}.", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(conf, fh)
+        proc = lib.spawn([binary, "run", "-config", unroot(Path(tmp))], log=ctx.log)
+        if proc is None:
+            return "yellow", f"{binary} could not start as a client"
+        out = ""
+        try:
+            time.sleep(PROBE_START)
+            ok, why = False, "the client did not start"
+            for _ in range(PROBE_TRIES):
+                if proc.poll() is not None:
+                    break
+                ok, why = tls_through(ctx, lport, sni)
+                if ok:
+                    break
+                time.sleep(PROBE_GAP)
+        finally:
+            out = lib.reap(proc, log=ctx.log)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+    if ok:
+        return "green", f"xray as a client with pbk {public[:8]}… sid {sid}: the handshake passed, the tunnel reached the target"
+    if _REALITY_FAILED_RE.search(out):
+        return "red", f"xray as a client with pbk {public[:8]}… sid {sid}: the server refused the REALITY handshake"
+    return "yellow", f"xray as a client with sid {sid}: could not prove the handshake ({why})"
+
+
+def verify_host(ctx: Any, plan: dict[str, Any], *, binary: str = "xray") -> bool:
+    good = True
+    env = app_env()
+    f = reality_facts(env)
+    by_index = {i["index"]: i for i in f.get("inbounds") or []}
+    for change in plan["inbounds"]:
+        now = by_index.get(change["index"]) or {}
+        if now.get("public") != change["public_after"] or now.get("short_ids") != change["sids_after"]:
+            item(ctx, "red", "xray", f"Xray {change['tag']}: the REALITY key or shortIds are not as planned")
+            good = False
+    wrong = [c["key"] for c in plan["env"] if env.get(c["key"]) != c["after"]]
+    if wrong:
+        item(ctx, "red", "env", f".env: {', '.join(wrong)} are not as planned")
+        good = False
+    elif plan["env"]:
+        item(ctx, "green", "env", ".env: " + ", ".join(f"{c['key']}={c['after']}" for c in plan["env"]))
+    if not unit_active(ctx, XRAY_UNIT):
+        item(ctx, "red", "xray", "xray is not active")
+        return False
+    if good and plan["inbounds"]:
+        item(ctx, "green", "xray", "Xray is active with the planned key and shortIds")
+    sni = plan.get("sni") or next((n for i in f.get("inbounds") or [] for n in i["server_names"]), "")
+    ports = sorted({int(i["port"]) for i in f.get("inbounds") or [] if isinstance(i.get("port"), int)})
+    for port in ports:
+        if listening(ctx, port):
+            item(ctx, "green", "listen", f"xray listens on {port}/tcp")
+        else:
+            item(ctx, "red", "listen", f"nothing listens on {port}/tcp")
+            good = False
+    if not ports or not sni:
+        item(ctx, "yellow", "probe", "no REALITY port or serverName to probe")
+        return good
+    port = ports[0]
+    ok, why = tls_through(ctx, port, sni)
+    item(ctx, "green" if ok else "red", "s_client", f"TLS 127.0.0.1:{port} with SNI {sni} (handed to the target): "
+                                                    f"{'verified' if ok else why}")
+    good = good and ok
+    client = probe_client()
+    if client is None:
+        item(ctx, "yellow", "probe", "no VLESS client in the REALITY inbound to authenticate a probe with")
+        return good
+    sids = [plan["new_sid"]] if plan["new_sid"] else [f.get("env_sid") or ""]
+    if plan.get("grace") and plan.get("old_sid"):
+        sids.append(plan["old_sid"])
+    for sid in [s for s in sids if s]:
+        level, why = handshake(ctx, binary=binary, port=port, sni=sni, public=plan["public_after"], sid=sid, client=client)
+        item(ctx, level, "handshake", why)
+        good = good and level != "red"
+    return good
+
+
+# --------------------------------------------------------------------------- #
+# Artifacts, events, the bot's part
+# --------------------------------------------------------------------------- #
+def load_json(ctx: Any, name: str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(lib.artifact_path(ctx.run_id, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_json(ctx: Any, name: str, data: dict[str, Any]) -> None:
+    lib.write_private(lib.artifact_path(ctx.run_id, name), json.dumps(data, sort_keys=True).encode(), mode=0o600)
+
+
+def scrub(ctx: Any) -> None:
+    """The run is over: neither artifact keeps a private key."""
+    for name, field in ((PLAN_ARTIFACT, "private_after"), (JOURNAL_ARTIFACT, "private_before")):
+        data = load_json(ctx, name)
+        if data is not None and data.get(field):
+            data[field] = ""
+            save_json(ctx, name, data)
+
+
+def steps_event(ctx: Any, states: dict[str, str]) -> None:
+    # `order`: the status file sorts a JSON object's keys; the bot shows the steps in this one.
+    ctx.event("steps", steps=dict(states), order=list(states))
+
+
+def bot_items(ctx: Any, answer: dict[str, Any] | None) -> None:
+    for entry in (answer or {}).get("items") or []:
+        if isinstance(entry, dict) and entry.get("level") in ("green", "yellow", "red"):
+            item(ctx, str(entry["level"]), str(entry.get("key") or "bot")[:40], str(entry.get("text") or "")[:400])
+
+
+def ask_fields(plan: dict[str, Any]) -> dict[str, Any]:
+    return {"stage": plan["stage"], "key": int(plan["key"]), "sid": int(bool(plan["new_sid"])),
+            "grace": int(bool(plan["grace"])), "old_sid": plan["old_sid"], "new_sid": plan["new_sid"]}
+
+
+def stage_steps(plan_or_stage: dict[str, Any] | str) -> tuple[str, ...]:
+    stage = plan_or_stage if isinstance(plan_or_stage, str) else plan_or_stage["stage"]
+    return ROTATE_STEPS if stage == "rotate" else FINISH_STEPS
+
+
+# --------------------------------------------------------------------------- #
+# The contract
+# --------------------------------------------------------------------------- #
+def step_plan(ctx: Any) -> int:
+    p = ctx.params
+    f = reality_facts()
+    if p["stage"] == "rotate":
+        plan = rotation_plan(f, key=p["key"] == "1", sid=p["sid"] == "1", grace=p["grace"] == "1")
+    else:
+        plan = finish_plan(f, p["old_sid"])
+    blocking, warnings = list(plan["blocking"]), list(plan["warnings"])
+    bot = None
+    if not blocking:
+        bot = lib.ask_bot(ctx, "plan", timeout=ASK_PLAN_TIMEOUT, **ask_fields(plan))
+        if bot is None:
+            blocking.append("the bot did not answer: its part of the plan (the keys' shortId) is unknown")
+        else:
+            blocking += [str(b) for b in bot.get("blocking") or []]
+            warnings += [str(w) for w in bot.get("warnings") or []]
+    title = ("Finish the shortId grace" if plan["stage"] == "finish" else
+             "Rotate REALITY: " + " and ".join(x for x in ("the X25519 key" if plan["key"] else "",
+                                                           "the shortId" if plan["sid"] else "") if x))
+    lines = [title, "", "On this host (root):", *plan_lines(plan), "", "The bot (database):"]
+    lines += [f"  {line}" for line in (bot or {}).get("lines") or []] or ["  nothing to change"]
+    lines += breakage_lines(plan, bot)
+    if plan["inbounds"] or plan["env"]:
+        lines.append(f"  a dead-man puts config.json and .env back in {DEADMAN_SECONDS // 60} min if the run is lost")
+    lines += [f"⚠ {w}" for w in warnings] + [f"⛔ {b}" for b in blocking]
+    noop = not blocking and not plan["inbounds"] and not plan["env"]
+    if noop:
+        lines += ["", f"Nothing to do: no inbound carries the shortId {plan['old_sid']} any more."]
+    elif not blocking:
+        lines += ["", "Verify: config and .env as planned, xray active and listening, s_client through the REALITY port, "
+                      "a handshake of xray as a client on loopback with the "
+                      + ("new key and shortId" if plan["stage"] == "rotate" else "current shortId")
+                      + ". A failure rolls everything back."]
+    save_json(ctx, PLAN_ARTIFACT, plan)
+    steps_event(ctx, dict.fromkeys(stage_steps(plan), "wait"))
+    ctx.event("plan", text="\n".join(lines) + f"\nplan {plan['host'][:12]}", noop=noop,
+              public_after=plan["public_after"], new_sid=plan["new_sid"], old_sid=plan["old_sid"])
+    return 1 if blocking else 0
+
+
+def load_plan(ctx: Any) -> dict[str, Any]:
+    plan = load_json(ctx, PLAN_ARTIFACT)
+    if plan is None:
+        raise lib.WizardError("no plan of this run: plan it first")
+    p = ctx.params
+    if plan.get("stage") != p["stage"] or (p["stage"] == "finish" and plan.get("old_sid") != p["old_sid"]):
+        raise lib.WizardError("the plan is of another stage")
+    return plan
+
+
+def step_apply(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    states = dict.fromkeys(stage_steps(plan), "wait")
+    journal: dict[str, Any] = {"run": ctx.run_id, "stage": plan["stage"], "xray": False, "env_backup": None,
+                               "private_before": "", "deadman": False}
+
+    def save() -> None:
+        save_json(ctx, JOURNAL_ARTIFACT, journal)
+
+    def state(step: str, value: str) -> None:
+        if step in states:
+            states[step] = value
+            steps_event(ctx, states)
+
+    save()
+    steps_event(ctx, states)
+    if facts_digest(reality_facts()) != plan["host"]:
+        ctx.event("result", text="the host changed since the plan (Xray's REALITY or .env): nothing was changed — start "
+                                 "again", verdict="failed")
+        return 1
+    if plan["inbounds"] or plan["env"]:
+        lib.deadman_arm(ctx.run_id, DEADMAN_SECONDS, HELPER, ctx.params, log=ctx.log)
+        journal["deadman"] = True
+        save()
+    state("rea_xray", "run" if plan["inbounds"] else "skip")
+    state("rea_env", "wait" if plan["env"] else "skip")
+    ok, why = apply_host(ctx, plan, journal, save)
+    if not ok:
+        state("rea_env" if why.startswith(".env") else "rea_xray", "fail")
+        ctx.event("result", text=why, verdict="failed")
+        return 1
+    if plan["inbounds"]:
+        state("rea_xray", "ok")
+    if plan["env"]:
+        state("rea_env", "ok")
+    if "rea_bot" in states:
+        if plan["new_sid"]:
+            state("rea_bot", "run")
+            answer = lib.ask_bot(ctx, "apply", timeout=ASK_APPLY_TIMEOUT, **ask_fields(plan))
+            bot_items(ctx, answer)
+            if answer is None or not answer.get("ok"):
+                state("rea_bot", "fail")
+                ctx.event("result", text=f"the bot's part: {(answer or {}).get('text') or 'the bot did not answer'}",
+                          verdict="failed")
+                return 1
+            state("rea_bot", "ok")
+        else:
+            state("rea_bot", "skip")
+    ctx.event("result", text="applied: " + "; ".join(x for x in (
+        "a new X25519 key" if plan["key"] else "",
+        f"shortId {plan['old_sid']} → {plan['new_sid']}" + (" (grace)" if plan["grace"] else "") if plan["new_sid"] else "",
+        f"shortId {plan['old_sid']} dropped" if plan["stage"] == "finish" else "") if x), verdict="ok")
+    return 0
+
+
+def step_verify(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    journal = load_json(ctx, JOURNAL_ARTIFACT) or {}
+    states = dict.fromkeys(stage_steps(plan), "ok")
+    for step, done in (("rea_xray", plan["inbounds"]), ("rea_env", plan["env"]), ("rea_bot", plan["new_sid"])):
+        if step in states and not done:
+            states[step] = "skip"
+    for step in ("rea_probe", "rea_bot_check", "rea_restart"):
+        if step in states:
+            states[step] = "wait"
+    states["rea_check"] = "run"
+    steps_event(ctx, states)
+    if not verify_host(ctx, plan):
+        states["rea_check"] = "fail"
+        steps_event(ctx, states)
+        ctx.event("result", text="verify: REALITY is not as planned or the handshake failed", verdict="failed")
+        return 1
+    states["rea_check"] = states["rea_probe"] = "ok"
+    steps_event(ctx, states)
+    if "rea_bot_check" in states:
+        states["rea_bot_check"] = "run"
+        steps_event(ctx, states)
+        answer = lib.ask_bot(ctx, "verify", timeout=ASK_VERIFY_TIMEOUT, **ask_fields(plan))
+        bot_items(ctx, answer)
+        if answer is None or not answer.get("ok"):
+            states["rea_bot_check"] = "fail"
+            steps_event(ctx, states)
+            ctx.event("result", text=f"verify, the bot: {(answer or {}).get('text') or 'the bot did not answer'}",
+                      verdict="failed")
+            return 1
+        states["rea_bot_check"] = "ok"
+        steps_event(ctx, states)
+    if journal.get("deadman") and not lib.deadman_disarm(ctx.run_id, log=ctx.log):
+        ctx.event("result", text="verify passed, but the dead-man could not be disarmed — rolling back", verdict="failed")
+        return 1
+    parts = []
+    if "rea_restart" in states:
+        if plan["env"]:
+            states["rea_restart"] = "run"
+            steps_event(ctx, states)
+            parts.append(restart_readers(ctx))
+            states["rea_restart"] = "ok"
+        else:
+            states["rea_restart"] = "skip"
+        steps_event(ctx, states)
+    scrub(ctx)
+    head = (f"shortId {plan['old_sid']} dropped" if plan["stage"] == "finish" else "REALITY rotated: " + "; ".join(x for x in (
+        f"public key {plan['public_after']}" if plan["key"] else "",
+        f"shortId {plan['new_sid']}" + (f" (the old {plan['old_sid']} works until «Завершить grace»)" if plan["grace"] else "")
+        if plan["new_sid"] else "") if x))
+    ctx.event("result", text="; ".join([head, *parts]), verdict="ok", public_after=plan["public_after"],
+              new_sid=plan["new_sid"], old_sid=plan["old_sid"])
+    return 0
+
+
+def restart_readers(ctx: Any) -> str:
+    """The subscription endpoint and the bot read .env at start."""
+    src, _ = ctx.run(["systemctl", "try-restart", SUBSCRIPTION_UNIT])
+    brc, _ = ctx.run(["systemctl", "try-restart", "--no-block", BOT_UNIT])
+    return (("the subscription endpoint restarted" if src == 0 else "restart vpn-bot-subscription to read .env")
+            + ("; the bot restarts to read .env" if brc == 0 else "; restart the bot to read .env"))
+
+
+def step_rollback(ctx: Any) -> int:
+    journal = load_json(ctx, JOURNAL_ARTIFACT)
+    plan = load_json(ctx, PLAN_ARTIFACT)
+    if journal is None or plan is None or journal.get("rolled_back"):
+        ctx.event("result", text="nothing to roll back on this host" if journal is None else "already rolled back",
+                  verdict="ok")
+        return 0
+    errors: list[str] = []
+    done: list[str] = []
+    rollback_host(ctx, plan, journal, errors, done)
+    if journal.get("deadman") and not ctx.deadman:
+        lib.deadman_disarm(ctx.run_id, log=ctx.log)
+    journal["rolled_back"] = not errors
+    journal["rollback_errors"] = errors
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    if not errors:
+        scrub(ctx)
+    who = " (by the dead-man)" if ctx.deadman else ""
+    if errors:
+        ctx.event("result", text=f"rollback{who} incomplete: " + "; ".join(errors), verdict="failed")
+        return 1
+    ctx.event("result", text=f"rolled back{who}: " + (", ".join(done) or "nothing had changed on this host")
+              + "; the bot puts the keys' shortId back itself", verdict="ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback},
+                               sys.argv[1:]))

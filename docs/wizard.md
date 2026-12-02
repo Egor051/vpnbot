@@ -35,6 +35,9 @@ the rest of a failed install):
 | `vpn-bot-wizard-rollback` | Mode «↩️ Откатить версию» (the list of deploy backups, then deploy.sh's `ROLLBACK_ARCHIVE` — the mechanism of its own rollback, [version-rollback.md](version-rollback.md)) |
 | `vpn-bot-wizard-reboot` | Mode «🔁 Безопасный ребут» (the gate — dkms for the kernel GRUB boots, nothing running —, a delayed reboot whose job checks it again, [reboot.md](reboot.md)) |
 | `vpn-bot-wizard-postboot` | Mode `postboot`: the report after a boot (read-only; the self-check's checks, the egress, warp-failsafe, the restarts, [reboot.md](reboot.md#the-report-after-a-boot)) |
+| `vpn-bot-wizard-reality` | Mode «🔑 Ротация REALITY» (a new X25519 key and/or shared shortId, the shortId with a grace; also the REALITY part of «Компрометация», loaded like the lib — [reality-rotation.md](reality-rotation.md)) |
+| `vpn-bot-wizard-compromise` | Mode «🚨 Компрометация» (the ticked secrets in one run: the host's part — REALITY, the TOTP key file, a leftover claim file —, the bot's through `ask_bot`, [compromise.md](compromise.md)) |
+| `vpn-bot-wizard-core` | Mode «⬆️ Xray / Hysteria2» (the latest GitHub release, checked, tested with the live config before an atomic swap, verified, rolled back, [core-update.md](core-update.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -121,6 +124,7 @@ Changes nothing. Each check is a green / yellow / red item:
 | `reboot` — `/var/run/reboot-required` | — | a reboot is required (with the packages) |
 | `legacy_env` — the obsolete `RELAY_ENABLED` / `RELAY_NAME` / `RELAY_HOST` / `RELAY_SOURCE_IPS` in `.env` | — | they are still there: the bot does not read them (relays live in the database) — delete them ([relay.md](relay.md#the-obsolete-relay_-in-env)) |
 | `netplan` — how the WAN interface (the default route's device) gets its IPv4 in `/etc/netplan/*.yaml` | — | a static `addresses:` on it: when the hoster moves the server, the host keeps the old address and loses the network — the bot (offline then) can neither see nor fix it ([ip-change.md](ip-change.md#a-static-netplan)); dhcp4, no netplan, or the WAN not in it — green |
+| `core` — per installed core (xray, hysteria): `<binary> version` against the version the bot pinned (`schema_meta` `core_versions`, `mode=ro`) and the latest GitHub release (cached 12 h in `core-releases.json`) | — | an update is available, or the binary is not the pinned one ([core-update.md](core-update.md)); GitHub unreachable is green with the reason |
 
 Each item is shown in the reader's language: the helper writes `msg` and `args` next
 to the English `text`, and the bot renders the i18n message `wizard_item_<msg>` with
@@ -390,6 +394,39 @@ report goes to every superadmin always; after any other boot (the scheduled `eve
 a deviation only, or always — «📨 Отчёт после загрузки» in the menu (`schema_meta` `wizard_postboot_report`).
 Everything about it: [reboot.md](reboot.md).
 
+### 🔑 Ротация REALITY
+
+The mode `reality` (helper `vpn-bot-wizard-reality`, parameters `stage` = `rotate` | `finish`, `key`, `sid`,
+`grace` (`0`/`1`) and `old_sid` — new parameter kind `sid`, a REALITY shortId, 2–16 lowercase hex of even
+length, in both mode tables). No button of its own in the menu: «🔑 Ротация REALITY» opens its screen (the
+public key, the shared shortId, the grace, the links imported by hand) and starts the runs from there. A
+private key is ONE per inbound — a new key has no grace and breaks every link imported by hand at once (the
+plan says so, with the count); a shortId is a list — the new one is added next to the old one until «🏁
+Завершить grace». The keys' stored shortId (`payload.short_id`, which the links and the subscriptions render)
+moves through `ask_bot`. verify: `xray run -test` before the swap, the listener, `s_client`, a handshake of
+xray as a client on loopback with the new key and shortId. Dangerous: TOTP before the plan and before apply.
+apply arms a dead-man. Everything about it: [reality-rotation.md](reality-rotation.md).
+
+### 🚨 Компрометация
+
+The mode `compromise` (helper `vpn-bot-wizard-compromise`, parameters `hy2`, `socks5`, `subs`, `reality`,
+`totp` — `0`/`1`). No button of its own: «🚨 Компрометация» opens the checkboxes with «затронет N
+пользователей» and starts the run. REALITY without a grace (the REALITY helper's code) and the TOTP key file
+on the host; the Hysteria2 / SOCKS5 passwords, the subscription tokens and the TOTP re-encryption by the bot
+(`ask_bot`). The bot's rotations are never rolled back (an undo would bring the leaked secrets back); ONE
+broadcast after the run. Dangerous: TOTP before the plan, before apply and before the broadcast. Everything
+about it: [compromise.md](compromise.md).
+
+### ⬆️ Xray / Hysteria2
+
+The mode `core` (helper `vpn-bot-wizard-core`, parameter `component` = `xray` | `hysteria2`). No button of
+its own: «⬆️ Xray / Hysteria2» opens the screen of the installed and the pinned versions. The plan downloads
+the latest release and checks its sha256 (the release's `.dgst` / `hashes.txt` and GitHub's digest), gives the
+changelog link; apply tests the new binary with the live config BEFORE the swap, swaps it atomically and
+restarts; verify checks the version, the listener, `s_client` and a test client's handshake; rollback puts the
+previous binary back. The bot pins the version (`schema_meta` `core_versions`); the self-check reports an
+update in yellow. Dangerous: TOTP. Everything about it: [core-update.md](core-update.md).
+
 ### 🛰 Relay
 
 Not a mode: the wizard's «🛰 Relay» opens the admin panel's ONE relay screen — see
@@ -434,10 +471,16 @@ the bot), then moves SSH off 22, each step rolled back when it fails; TOTP (`rel
   same second (`backup-<ts>~NN.tar.gz`, which sorts after it: the newest is the last one sorted);
   `restore_backup(archive)` puts the files back with their modes and owners.
 * **log** — `/var/log/vpn-bot-wizard/<id>.log`, every line redacted.
+* **a probe next to the step** — `spawn(argv)` / `reap(proc)`: a process in its own session (xray or hysteria
+  as a client on loopback), stopped with its group; argv only, like `run_cmd`.
+* **GitHub releases** — `github_release(repo)` (`/releases/latest`: no drafts, no prereleases) and
+  `fetch_url(url)` (https only, size-capped); `core_pins(env)` reads the versions the bot pinned
+  (`schema_meta` `core_versions`, `mode=ro`).
 
 Test seam: `VPN_BOT_WIZARD_SELFTEST=1` re-roots every path under
 `VPN_BOT_WIZARD_ROOT` and refuses any command that is not a stub in
-`VPN_BOT_WIZARD_SELFTEST_BIN`. Production never has these variables (sudo resets the
+`VPN_BOT_WIZARD_SELFTEST_BIN`; every URL `fetch_url` reads is a file of `VPN_BOT_WIZARD_SELFTEST_RELEASES`
+(a missing one is "offline" — a test never reaches the network). Production never has these variables (sudo resets the
 environment, systemd starts the unit with a clean one).
 
 ## TOTP
@@ -468,6 +511,8 @@ successful first-superadmin claim ([install.md](install.md)):
   python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())' | sudo install -o vpn-bot -g vpn-bot -m 0600 /dev/stdin /etc/vpn-bot/totp.key
   ```
 
+* The key file may hold several keys, one per line (MultiFernet: the first encrypts, every one decrypts) —
+  only while «🚨 Компрометация» re-encrypts the secrets ([compromise.md](compromise.md)).
 * A key file that disappears while credentials exist is never replaced with a new one
   (that would hide the loss): the check fails closed and points at the reset below.
 * Backup codes are stored only as `hashlib.scrypt` (N=2¹⁴, r=8, p=1, a 16-byte salt per
@@ -521,6 +566,11 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Domain change: «обновите ключ» to the owners of keys with the old SNI | «✅ Разослать» |
 | Certificate and DNS: the bot's Cloudflare token | «✏️ Задать токен» (the typed token checks the elevation again), «🗑 Удалить токен» |
 | Backup: the full snapshot into the chat ([backup-restore.md](backup-restore.md)) | «📥 Скачать полный бэкап» |
+| REALITY rotation: a run of the `reality` mode — key, shortId, both, the end of the grace ([reality-rotation.md](reality-rotation.md)) | «🔁 Ключ и shortId», «🔁 Только shortId», «🔁 Только ключ», «🏁 Завершить grace», and «✅ Применить» of the plan |
+| REALITY rotation: «обновите ключ» to the owners of links imported by hand | «✅ Разослать» |
+| Compromise: the run of the ticked secrets ([compromise.md](compromise.md)) | «▶️ Составить план» and «✅ Применить» of the plan |
+| Compromise: the one broadcast of the new links | «✅ Разослать» |
+| Xray / Hysteria2: the update of a core ([core-update.md](core-update.md)) | «⬆️ Обновить …» (the plan downloads the release) and «✅ Применить» of the plan |
 | Restore: a full backup laid over this host | «♻️ Восстановить из бэкапа» (before the document; the document and the key check the elevation again) and «✅ Применить» of the plan |
 | Fallback mode: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
 | Fallback mode: broadcast of the new proxy address ([relay.md](relay.md#the-proxies-through-the-hub)) | «✅ Разослать» |

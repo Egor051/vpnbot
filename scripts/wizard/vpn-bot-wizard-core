@@ -1,0 +1,635 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-core — the «⬆️ Xray / Hysteria2» mode of the setup wizard (docs/core-update.md).
+
+One core (`component` = xray | hysteria2) to the latest GitHub release (no drafts, no
+prereleases — /releases/latest), never below what is installed.
+
+  plan      the installed version (`<binary> version`), the version the bot pinned (schema_meta
+            core_versions, read-only), the latest release and its changelog link; the asset
+            for this machine DOWNLOADED into a root-only staging directory and its sha256
+            checked against the release's own checksum file (Xray: `<asset>.dgst`, Hysteria2:
+            `hashes.txt`) AND the asset digest GitHub's API reports — both from GitHub: they
+            prove the file is the one GitHub publishes, not that the release is honest (the
+            plan says so). Nothing to do when the installed version is the latest.
+  apply     the staged file's sha256 again; the new binary written NEXT to the old one and
+            tested BEFORE the swap — Xray: `<new> run -test -config <live config>`; Hysteria2
+            has no such flag, so `<new> server` runs on a copy of the live config with every
+            listener moved to a free loopback port and must come up —, then a baseline
+            handshake of the new binary as a client against the server still running; the old
+            binary (and Xray's geo files) backed up, the new one renamed over it (atomic), the
+            unit restarted
+  verify    `<binary> version` is the new one, the unit active, its listener, s_client through
+            the REALITY port (Xray; QUIC has no s_client), a handshake of the new binary as a
+            client on loopback — red when the baseline passed and this one does not
+  rollback  the backup put back (atomic), the unit restarted
+
+The bot pins the version in its database after a success (services/core_update.py); the self-check
+reports an available update in yellow. Changes no network: no dead-man. Stdlib only, every command
+an argv list. TEST SEAM: the lib's (stub commands; the releases are fixture files).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import sys
+import time
+import zipfile
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load(name: str, module: str) -> ModuleType:
+    path = Path(__file__).resolve().parent / name
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    if module in sys.modules:
+        return sys.modules[module]
+    loader = importlib.machinery.SourceFileLoader(module, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    loaded = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = loaded
+    loader.exec_module(loaded)
+    return loaded
+
+
+lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+rea = _load("vpn-bot-wizard-reality", "vpn_bot_wizard_reality")
+MODE = "core"
+HELPER = "vpn-bot-wizard-core"
+XRAY_SHARE = "/usr/local/share/xray"
+XRAY_GEO = ("geoip.dat", "geosite.dat")
+HY2_CONFIG = "/etc/hysteria/config.yaml"              # HYSTERIA2_CONFIG_PATH
+ASSETS = {
+    "xray": {"x86_64": "Xray-linux-64.zip", "aarch64": "Xray-linux-arm64-v8a.zip"},
+    "hysteria2": {"x86_64": "hysteria-linux-amd64", "aarch64": "hysteria-linux-arm64"},
+}
+HY2_SUMS = "hashes.txt"
+PLAN_ARTIFACT = "core-plan.json"
+JOURNAL_ARTIFACT = "core-journal.json"
+STEPS = ("core_download", "core_test", "core_backup", "core_swap", "core_restart", "core_check", "core_probe")
+HY2_TEST_SECONDS = 2.0 if lib.SELFTEST else 8.0
+HY2_PROBE_SECONDS = 1.0 if lib.SELFTEST else 8.0
+_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_HY2_UP_RE = re.compile(r"server up and running", re.I)
+# A client that reached the server: it answered QUIC and TLS and then refused the random auth
+# (or, unlikely, took it) — the server works.
+_HY2_REACHED_RE = re.compile(r"authentication error|connected to server", re.I)
+
+
+def machine() -> str:
+    if lib.SELFTEST and os.environ.get("VPN_BOT_WIZARD_SELFTEST_MACHINE"):
+        return os.environ["VPN_BOT_WIZARD_SELFTEST_MACHINE"]
+    return os.uname().machine
+
+
+def binary_path(component: str) -> Path:
+    path: Path = lib.host_path(lib.CORE_BINARIES[component])
+    return path
+
+
+def seam_env(path: Path | None) -> dict[str, str] | None:
+    """Under the test seam: which "binary" the stub plays (the new one being tested)."""
+    return {"VPN_BOT_CORE_BINARY": str(path)} if path is not None and lib.SELFTEST else None
+
+
+def tool(component: str, path: Path | None = None) -> str:
+    """The argv[0] of a core: under the seam the stub of its basename (a temporary copy, too),
+    else the real path."""
+    if lib.SELFTEST:
+        return "hysteria" if component == "hysteria2" else "xray"
+    return str(path or lib.CORE_BINARIES[component])
+
+
+def installed(ctx: Any, component: str, path: Path | None = None) -> str:
+    rc, out = ctx.run([tool(component, path), "version"], timeout=30, env=seam_env(path))
+    return lib.core_version_of(component, out) if rc == 0 else ""
+
+
+def staging_dir(run_id: int) -> Path:
+    path: Path = lib.host_path(f"{lib.STATE_DIR}/core/{run_id}")
+    return path
+
+
+def checksum_from(component: str, text: str, asset: str) -> str | None:
+    """The sha256 the release's own checksum file gives for *asset*."""
+    if component == "xray":
+        for line in text.splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip().upper() in ("SHA2-256", "SHA256"):
+                value = value.strip().lower()
+                return value if _SHA_RE.match(value) else None
+        return None
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].rsplit("/", 1)[-1] == asset and _SHA_RE.match(parts[0].lower()):
+            return parts[0].lower()
+    return None
+
+
+def release_asset(release: dict[str, Any], name: str) -> dict[str, Any] | None:
+    for asset in release.get("assets") or []:
+        if isinstance(asset, dict) and asset.get("name") == name:
+            return asset
+    return None
+
+
+def download_url_ok(component: str, url: object, tag: str, name: str) -> bool:
+    """The asset's URL is THIS release's, on github.com (Hysteria2's tag has a "/", which GitHub
+    writes as %2F in the URL)."""
+    from urllib.parse import quote
+
+    repo = lib.RELEASE_REPOS[component]
+    return isinstance(url, str) and url in {f"https://github.com/{repo}/releases/download/{t}/{name}"
+                                            for t in (tag, quote(tag, safe=""))}
+
+
+# --------------------------------------------------------------------------- #
+# plan
+# --------------------------------------------------------------------------- #
+def step_plan(ctx: Any) -> int:
+    component = ctx.params["component"]
+    env = rea.app_env()
+    blocking: list[str] = []
+    warnings: list[str] = []
+    path = binary_path(component)
+    have = installed(ctx, component) if path.exists() else ""
+    pins = lib.core_pins(env)
+    lines = [f"Update {component}"]
+    if not path.exists():
+        blocking.append(f"{component} is not installed here ({lib.CORE_BINARIES[component]}) — install it from «Модули протоколов»")
+    elif not have:
+        blocking.append(f"`{lib.CORE_BINARIES[component]} version` printed no version this wizard can read")
+    lines.append(f"  installed: {have or '—'}" + (f" (the bot pinned {pins[component]})" if pins.get(component) else ""))
+    plan: dict[str, Any] = {"component": component, "from": have, "to": "", "noop": False}
+    release: dict[str, Any] = {}
+    if not blocking:
+        try:
+            release = lib.github_release(lib.RELEASE_REPOS[component])
+        except (OSError, ValueError) as exc:
+            blocking.append(f"the latest release of {lib.RELEASE_REPOS[component]} cannot be read: {exc}")
+    tag = str(release.get("tag_name") or "")
+    if release and not lib.core_tag_ok(component, tag):
+        blocking.append(f"the latest release's tag {tag!r} is not a {component} version this wizard knows")
+    if not blocking:
+        plan["to"] = tag
+        plan["changelog"] = str(release.get("html_url") or f"https://github.com/{lib.RELEASE_REPOS[component]}/releases/tag/{tag}")
+        lines.append(f"  latest:    {tag} — the changelog: {plan['changelog']}")
+        if lib.version_tuple(tag) <= lib.version_tuple(have):
+            plan["noop"] = True
+            why = "is the latest" if lib.version_tuple(tag) == lib.version_tuple(have) else "is NEWER than the latest release"
+            lines += ["", f"Nothing to do: {have} {why}."]
+        else:
+            blocking += stage_download(ctx, component, release, plan, lines, warnings)
+    if not blocking and not plan["noop"]:
+        lines += ["", "Then, on «✅ Применить»:",
+                  "  the new binary is written next to the old one and tested BEFORE the swap — "
+                  + ("`xray run -test` with the live config" if component == "xray"
+                     else "`hysteria server` on a copy of the live config, every listener on a free loopback port"),
+                  f"  the old binary{' and the geo files' if component == 'xray' else ''} backed up, the new one renamed over "
+                  f"it (atomic), {lib.CORE_UNITS[component]} restarted — every connection drops once",
+                  "  verify: the version, the unit, its listener, "
+                  + ("s_client through the REALITY port, " if component == "xray" else "")
+                  + "a handshake of the new binary as a client on loopback; a failure puts the old binary back",
+                  "  after a success the bot pins the version; the self-check reports the next update in yellow"]
+    lines += [f"⚠ {w}" for w in warnings] + [f"⛔ {b}" for b in blocking]
+    lib.write_private(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT), json.dumps(plan, sort_keys=True).encode(), mode=0o600)
+    if not plan["noop"]:
+        ctx.event("steps", steps=dict.fromkeys(STEPS, "wait"), order=list(STEPS))
+    ctx.event("plan", text="\n".join(lines), noop=bool(plan["noop"] and not blocking), version=tag or have,
+              subject=plan.get("changelog", ""))
+    return 1 if blocking else 0
+
+
+def stage_download(ctx: Any, component: str, release: dict[str, Any], plan: dict[str, Any], lines: list[str],
+                   warnings: list[str]) -> list[str]:
+    """The asset into the staging directory, its sha256 checked; what blocks."""
+    arch = machine()
+    name = ASSETS[component].get(arch)
+    if name is None:
+        return [f"no {component} asset for this machine ({arch})"]
+    sums_name = f"{name}.dgst" if component == "xray" else HY2_SUMS
+    asset, sums = release_asset(release, name), release_asset(release, sums_name)
+    tag = plan["to"]
+    if asset is None or sums is None:
+        return [f"the release {tag} has no {name if asset is None else sums_name}"]
+    if not download_url_ok(component, asset.get("browser_download_url"), tag, name) or not download_url_ok(
+            component, sums.get("browser_download_url"), tag, sums_name):
+        return [f"the release {tag} points its assets outside github.com/{lib.RELEASE_REPOS[component]}"]
+    try:
+        data = lib.fetch_url(str(asset["browser_download_url"]))
+        sums_text = lib.fetch_url(str(sums["browser_download_url"]), limit=1 << 20).decode("utf-8", errors="replace")
+    except (OSError, ValueError) as exc:
+        return [f"cannot download {name}: {exc}"]
+    got = hashlib.sha256(data).hexdigest()
+    published = checksum_from(component, sums_text, name)
+    api = str(asset.get("digest") or "")
+    api_sha = api.removeprefix("sha256:") if api.startswith("sha256:") else ""
+    if published != got:
+        return [f"{name}: the release's {sums_name} says {(published or 'nothing')[:16]}…, the download is {got[:16]}… — refused"]
+    if api_sha and api_sha != got:
+        return [f"{name}: GitHub's API reports the digest {api_sha[:16]}…, the download is {got[:16]}… — refused"]
+    if not api_sha:
+        warnings.append("GitHub's API reports no digest for the asset: only the release's checksum file vouches for it")
+    stage = staging_dir(ctx.run_id)
+    lib.fence(stage)
+    stage.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lib.write_private(stage / name, data, mode=0o600)
+    plan.update({"asset": name, "sha256": got, "size": len(data), "arch": arch})
+    lines.append(f"  asset:     {name} ({len(data) // 1024} KiB, {arch}) — downloaded and staged")
+    # 16 hex, not 64: a longer hex run is a "secret" to every redaction (the status file, the log).
+    lines.append(f"  sha256:    {got[:16]}… = the release's {sums_name}" + (" = the digest GitHub's API reports" if api_sha else ""))
+    lines.append("    both come from GitHub: they prove this is the file GitHub publishes for the release, not that the "
+                 "release itself is honest")
+    return []
+
+
+# --------------------------------------------------------------------------- #
+# apply
+# --------------------------------------------------------------------------- #
+def load_plan(ctx: Any) -> dict[str, Any]:
+    try:
+        plan = json.loads(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise lib.WizardError("no plan of this run: plan it first") from None
+    if not isinstance(plan, dict) or plan.get("component") != ctx.params["component"]:
+        raise lib.WizardError("the plan is of another component")
+    return plan
+
+
+def load_journal(ctx: Any) -> dict[str, Any]:
+    try:
+        data = json.loads(lib.artifact_path(ctx.run_id, JOURNAL_ARTIFACT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_journal(ctx: Any, journal: dict[str, Any]) -> None:
+    lib.write_private(lib.artifact_path(ctx.run_id, JOURNAL_ARTIFACT), json.dumps(journal, sort_keys=True).encode(),
+                      mode=0o600)
+
+
+def payload_of(component: str, data: bytes) -> dict[str, bytes]:
+    """{basename: bytes} the swap installs: Xray's binary and geo files, Hysteria2's binary."""
+    if component == "hysteria2":
+        return {"hysteria": data}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            members = {i.filename: i for i in zf.infolist()}
+            if "xray" not in members:
+                raise lib.WizardError("the zip holds no xray binary")
+            return {name: zf.read(members[name]) for name in ("xray", *XRAY_GEO) if name in members}
+    except zipfile.BadZipFile as exc:
+        raise lib.WizardError(f"the zip: {exc}") from None
+
+
+def targets(component: str) -> dict[str, Path]:
+    """{basename: where it is installed}."""
+    out = {Path(lib.CORE_BINARIES[component]).name: binary_path(component)}
+    if component == "xray":
+        out.update({g: lib.host_path(f"{XRAY_SHARE}/{g}") for g in XRAY_GEO})
+    return out
+
+
+def write_next_to(dst: Path, data: bytes, run_id: int) -> Path:
+    """*data* as a root 0755 file in *dst*'s directory (the same filesystem: the swap is a rename)."""
+    lib.fence(dst)
+    tmp = dst.with_name(f".{dst.name}.wizard-{run_id}-{secrets.token_hex(4)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o755 if dst.name in ("xray", "hysteria") else 0o644)
+        if os.geteuid() == 0 and not lib.SELFTEST:
+            os.chown(tmp, 0, 0)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    return tmp
+
+
+def test_new(ctx: Any, component: str, new: Path, want: str) -> tuple[bool, str]:
+    """The new binary BEFORE the swap: its version, and the live config."""
+    got = installed(ctx, component, new)
+    if got != want:
+        return False, f"the new binary says {got or 'no version'}, the plan is for {want}"
+    if component == "xray":
+        config = rea.xray_config_path(rea.app_env())
+        rc, out = ctx.run([tool(component, new), "run", "-test", "-config", rea.unroot(config)], timeout=60,
+                          env=seam_env(new))
+        return (rc == 0, f"xray run -test with the live config: {'ok' if rc == 0 else out.strip()[-300:]}")
+    return hy2_config_check(ctx, new)
+
+
+def hy2_listen_lines(text: str) -> list[tuple[int, str, str]]:
+    """(line index, indent, key) of every `listen` / `listenHTTP` / `listenHTTPS` of a YAML config."""
+    out = []
+    for i, line in enumerate(text.splitlines()):
+        m = re.match(r"^(\s*)(listen|listenHTTP|listenHTTPS)\s*:\s*\S", line)
+        if m:
+            out.append((i, m.group(1), m.group(2)))
+    return out
+
+
+def hy2_config_path() -> Path:
+    configured = (rea.app_env().get("HYSTERIA2_CONFIG_PATH") or "").strip()
+    path: Path = lib.host_path(configured if configured.startswith("/") else HY2_CONFIG)
+    return path
+
+
+def hy2_config_check(ctx: Any, new: Path) -> tuple[bool, str]:
+    """Hysteria2 has no `-test`: `<new> server` on a COPY of the live config whose every
+    listener (the QUIC port, trafficStats, a masquerade's listenHTTP(S)) sits on a free loopback
+    port must say it is up within a few seconds — then it is stopped."""
+    try:
+        text = hy2_config_path().read_text(encoding="utf-8")
+    except OSError as exc:
+        return False, f"the live config: {exc}"
+    lines = text.splitlines()
+    found = hy2_listen_lines(text)
+    for index, indent, key in found:
+        lines[index] = f"{indent}{key}: 127.0.0.1:{rea.free_port()}"
+    if not any(not indent and key == "listen" for _i, indent, key in found):
+        lines.insert(0, f"listen: 127.0.0.1:{rea.free_port()}")
+    tmpdir = staging_dir(ctx.run_id)
+    lib.fence(tmpdir)
+    tmpdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    conf = tmpdir / "hy2-check.yaml"
+    lib.write_private(conf, ("\n".join(lines) + "\n").encode("utf-8"), mode=0o600)
+    proc = lib.spawn([tool("hysteria2", new), "server", "-c", rea.unroot(conf)], log=ctx.log, env=seam_env(new))
+    if proc is None:
+        return False, "the new binary could not start"
+    deadline = time.monotonic() + HY2_TEST_SECONDS
+    while time.monotonic() < deadline and proc.poll() is None:
+        time.sleep(0.1)
+    exited = proc.poll() is not None
+    out = lib.reap(proc, log=ctx.log)
+    with contextlib.suppress(OSError):
+        conf.unlink()
+    if _HY2_UP_RE.search(out):
+        return True, "hysteria server with the live config (on loopback): up and running"
+    tail = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "no output")
+    return False, f"hysteria server with the live config {'exited' if exited else 'did not come up'}: {tail[:300]}"
+
+
+def probe(ctx: Any, component: str, binary: Path) -> tuple[str, str]:
+    """A handshake of *binary* as a client on loopback. ("green"|"yellow"|"red", why)."""
+    env = rea.app_env()
+    if component == "xray":
+        f = rea.reality_facts(env)
+        inbound = next((i for i in f.get("inbounds") or [] if isinstance(i.get("port"), int)), None)
+        client = rea.probe_client() if inbound else None
+        sni = f.get("sni") or next((n for n in (inbound or {}).get("server_names") or []), "")
+        if inbound is None or client is None or not sni or not f.get("env_public") or not f.get("env_sid"):
+            return "yellow", "no REALITY inbound, client, serverName, public key or shortId to probe with"
+        return rea.handshake(ctx, binary=tool(component, binary), port=int(inbound["port"]), sni=sni,
+                             public=f["env_public"], sid=f["env_sid"], client=client)
+    port = hy2_port()
+    if port is None:
+        return "yellow", "no QUIC port in the live config to probe"
+    sni = (env.get("HYSTERIA2_SNI") or "").strip()
+    conf = staging_dir(ctx.run_id) / "hy2-probe.yaml"
+    lib.fence(conf)
+    conf.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    body = (f"server: 127.0.0.1:{port}\nauth: {secrets.token_hex(16)}\ntls:\n"
+            + (f"  sni: {sni}\n  insecure: false\n" if sni else "  insecure: true\n")
+            + f"socks5:\n  listen: 127.0.0.1:{rea.free_port()}\n")
+    lib.write_private(conf, body.encode("utf-8"), mode=0o600)
+    proc = lib.spawn([tool(component, binary), "client", "-c", rea.unroot(conf)], log=ctx.log)
+    if proc is None:
+        return "yellow", "hysteria could not start as a client"
+    deadline = time.monotonic() + HY2_PROBE_SECONDS
+    while time.monotonic() < deadline and proc.poll() is None:
+        time.sleep(0.1)
+    out = lib.reap(proc, log=ctx.log)
+    with contextlib.suppress(OSError):
+        conf.unlink()
+    if _HY2_REACHED_RE.search(out):
+        return "green", f"hysteria as a client on 127.0.0.1:{port}: QUIC and TLS answered (the random auth refused, as it must)"
+    tail = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "no output")
+    return "red", f"hysteria as a client on 127.0.0.1:{port}: no answer ({tail[:200]})"
+
+
+def hy2_port() -> int | None:
+    try:
+        text = hy2_config_path().read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r"^listen\s*:\s*['\"]?[^\s'\"]*:([0-9]{1,5})['\"]?\s*$", text, re.M)
+    return int(m.group(1)) if m else None
+
+
+def step_apply(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    component = plan["component"]
+    states = dict.fromkeys(STEPS, "wait")
+    journal: dict[str, Any] = {"run": ctx.run_id, "swapped": [], "backup": None, "temps": [], "baseline": ""}
+    save_journal(ctx, journal)
+
+    def state(step: str, value: str) -> None:
+        states[step] = value
+        ctx.event("steps", steps=dict(states), order=list(states))
+
+    def fail(step: str, text: str) -> int:
+        state(step, "fail")
+        ctx.event("result", text=text, verdict="failed")
+        return 1
+
+    if plan.get("noop") or not plan.get("to"):
+        ctx.event("result", text="nothing to do", verdict="ok")
+        return 0
+    if installed(ctx, component) != plan["from"]:
+        return fail("core_download", f"{component} is no longer {plan['from']} — start again")
+    state("core_download", "run")
+    staged = staging_dir(ctx.run_id) / str(plan["asset"])
+    try:
+        data = staged.read_bytes()
+    except OSError as exc:
+        return fail("core_download", f"the staged {plan['asset']}: {exc}")
+    if hashlib.sha256(data).hexdigest() != plan["sha256"]:
+        return fail("core_download", f"the staged {plan['asset']} is not the file the plan checked — start again")
+    try:
+        files = payload_of(component, data)
+    except lib.WizardError as exc:
+        return fail("core_download", str(exc))
+    state("core_download", "ok")
+    state("core_test", "run")
+    where = targets(component)
+    temps: dict[str, Path] = {}
+    try:
+        for name, content in files.items():
+            temps[name] = write_next_to(where[name], content, ctx.run_id)
+        journal["temps"] = [rea.unroot(p) for p in temps.values()]
+        save_journal(ctx, journal)
+        new_bin = temps[binary_path(component).name]
+        ok, why = test_new(ctx, component, new_bin, plan["to"])
+        ctx.say(why)
+        if not ok:
+            return fail("core_test", f"the new binary was refused BEFORE the swap — nothing changed: {why}")
+        journal["baseline"], baseline_why = probe(ctx, component, new_bin)
+        ctx.say(f"baseline (the running server, the new client): {baseline_why}")
+        save_journal(ctx, journal)
+        state("core_test", "ok")
+        state("core_backup", "run")
+        archive = lib.backup_paths(ctx.run_id, [rea.unroot(p) for p in where.values() if p.exists()], log=ctx.log)
+        journal["backup"] = str(archive)
+        save_journal(ctx, journal)
+        state("core_backup", "ok")
+        state("core_swap", "run")
+        for name, tmp in temps.items():
+            journal["swapped"].append(rea.unroot(where[name]))
+            save_journal(ctx, journal)
+            os.replace(tmp, where[name])
+        journal["temps"] = []
+        save_journal(ctx, journal)
+        state("core_swap", "ok")
+    except (OSError, lib.WizardError) as exc:
+        return fail(next(s for s, v in states.items() if v == "run"), f"{type(exc).__name__}: {exc}")
+    finally:
+        for tmp in temps.values():
+            with contextlib.suppress(FileNotFoundError):
+                tmp.unlink()
+    state("core_restart", "run")
+    unit = lib.CORE_UNITS[component]
+    rc, out = ctx.run(["systemctl", "restart", unit], timeout=90)
+    if rc != 0 or not rea.unit_active(ctx, unit):
+        return fail("core_restart", f"{unit} did not come back after the restart: {out.strip()[-200:]}")
+    state("core_restart", "ok")
+    ctx.event("result", text=f"{component} {plan['from']} → {plan['to']} swapped, {unit} restarted", verdict="ok")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# verify
+# --------------------------------------------------------------------------- #
+def step_verify(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    component = plan["component"]
+    journal = load_journal(ctx)
+    states = dict.fromkeys(STEPS, "ok")
+    states["core_check"], states["core_probe"] = "run", "wait"
+    ctx.event("steps", steps=dict(states), order=list(states))
+    good = True
+    got = installed(ctx, component)
+    if got != plan["to"]:
+        rea.item(ctx, "red", "version", f"{lib.CORE_BINARIES[component]} says {got or 'no version'}, want {plan['to']}")
+        good = False
+    else:
+        rea.item(ctx, "green", "version", f"{component} {got}")
+    unit = lib.CORE_UNITS[component]
+    if not rea.unit_active(ctx, unit):
+        rea.item(ctx, "red", "unit", f"{unit} is not active")
+        good = False
+    if component == "xray":
+        f = rea.reality_facts()
+        ports = sorted({int(i["port"]) for i in f.get("inbounds") or [] if isinstance(i.get("port"), int)})
+        sni = f.get("sni") or next((n for i in f.get("inbounds") or [] for n in i["server_names"]), "")
+        for port in ports:
+            if rea.listening(ctx, port):
+                rea.item(ctx, "green", "listen", f"xray listens on {port}/tcp")
+            else:
+                rea.item(ctx, "red", "listen", f"nothing listens on {port}/tcp")
+                good = False
+        if ports and sni:
+            ok, why = rea.tls_through(ctx, ports[0], sni)
+            rea.item(ctx, "green" if ok else "red", "s_client", f"TLS 127.0.0.1:{ports[0]} with SNI {sni}: "
+                                                               f"{'verified' if ok else why}")
+            good = good and ok
+    else:
+        port = hy2_port()
+        if port is not None:
+            rc, out = ctx.run(["ss", "-Hlun"], timeout=15)
+            up = rc == 0 and any(len(p) >= 4 and p[3].rsplit(":", 1)[-1] == str(port)
+                                 for p in (line.split() for line in out.splitlines()))
+            rea.item(ctx, "green" if up else "red", "listen", f"hysteria {'listens' if up else 'does not listen'} on {port}/udp")
+            good = good and up
+    states["core_check"] = "ok" if good else "fail"
+    states["core_probe"] = "run" if good else "wait"
+    ctx.event("steps", steps=dict(states), order=list(states))
+    if good:
+        level, why = probe(ctx, component, binary_path(component))
+        baseline = str(journal.get("baseline") or "")
+        if level != "green" and baseline == "green":
+            rea.item(ctx, "red", "handshake", f"{why} — it passed before the swap")
+            good = False
+        else:
+            rea.item(ctx, "green" if level == "green" else "yellow", "handshake",
+                     why if level == "green" else f"{why} (it did not pass before the swap either)")
+        states["core_probe"] = "ok" if good else "fail"
+        ctx.event("steps", steps=dict(states), order=list(states))
+    if not good:
+        ctx.event("result", text=f"verify: {component} {plan['to']} is not healthy", verdict="failed")
+        return 1
+    cleanup(ctx)
+    ctx.event("core", component=component, version=plan["to"], previous=plan["from"])
+    ctx.event("result", text=f"{component} {plan['from']} → {plan['to']}: running and answering; the changelog: "
+                             f"{plan.get('changelog', '')}", verdict="ok")
+    return 0
+
+
+def cleanup(ctx: Any) -> None:
+    stage = staging_dir(ctx.run_id)
+    lib.fence(stage)
+    shutil.rmtree(stage, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
+# rollback
+# --------------------------------------------------------------------------- #
+def step_rollback(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    journal = load_journal(ctx)
+    if not journal or journal.get("rolled_back"):
+        cleanup(ctx)
+        ctx.event("result", text="nothing to roll back on this host" if not journal else "already rolled back", verdict="ok")
+        return 0
+    errors: list[str] = []
+    done: list[str] = []
+    for tmp in journal.get("temps") or []:
+        with contextlib.suppress(OSError):
+            path = lib.host_path(tmp)
+            lib.fence(path)
+            path.unlink()
+    if journal.get("swapped") and journal.get("backup"):
+        try:
+            restored = lib.restore_backup(Path(journal["backup"]), log=ctx.log)
+            done.append("the previous " + ", ".join(Path(p).name for p in restored))
+        except (OSError, lib.WizardError, ValueError) as exc:
+            errors.append(f"the backup: {exc}")
+        unit = lib.CORE_UNITS[plan["component"]]
+        rc, out = ctx.run(["systemctl", "restart", unit], timeout=90)
+        if rc != 0 or not rea.unit_active(ctx, unit):
+            errors.append(f"{unit} after the restore: {out.strip()[-200:]}")
+        else:
+            done.append(f"{unit} restarted")
+            back = installed(ctx, plan["component"])
+            done.append(f"{plan['component']} {back or '?'} again")
+    journal["rolled_back"] = not errors
+    save_journal(ctx, journal)
+    cleanup(ctx)
+    if errors:
+        ctx.event("result", text="rollback incomplete: " + "; ".join(errors), verdict="failed")
+        return 1
+    ctx.event("result", text="rolled back: " + (", ".join(done) or "nothing had changed (the swap never happened)"),
+              verdict="ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback},
+                               sys.argv[1:]))

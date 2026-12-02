@@ -1059,6 +1059,10 @@ def notice_text(spec: Mapping[str, Any], keys: Sequence[tuple[int, str]]) -> str
     if spec.get("reason") == "domain":
         return i18n.t("dom_notice_keys", host=code(str(spec.get("host") or "")), old=code(str(spec.get("old") or "")),
                       keys=listed)
+    if spec.get("reason") == "reality":
+        # «🔑 Ротация REALITY» (services/reality_rotation.py): a new key breaks the link at once,
+        # a new shortId with a grace only later — the text says which.
+        return i18n.t("rea_notice_keys" if spec.get("key") else "rea_notice_keys_grace", keys=listed)
     return i18n.t("ipc_notice_ip", keys=listed)
 
 

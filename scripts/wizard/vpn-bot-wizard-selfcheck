@@ -48,6 +48,12 @@ status file; the bot renders them as a traffic light.
   legacy_env   the obsolete RELAY_ENABLED/RELAY_NAME/RELAY_HOST/RELAY_SOURCE_IPS still in .env:
                yellow — the bot does not read them (relays live in the database) and logs
                the same thing once at startup; delete the lines
+  core         per installed core (xray, hysteria): `<binary> version` against the version the
+               bot pinned after «⬆️ Xray / Hysteria2» (schema_meta core_versions, mode=ro) and
+               the latest GitHub release (cached for 12 h in /var/lib/vpn-bot-wizard/
+               core-releases.json — the one file this check writes, its own state). An update
+               available, or a binary that is not the pinned one, is YELLOW, never red; GitHub
+               unreachable is green with the reason (the update cannot be known, nothing is wrong)
   netplan      how the WAN interface (the device of the default route) gets its IPv4 in
                /etc/netplan/*.yaml: dhcp4 green; a static `addresses:` yellow — when the
                hoster moves the server to another address the host keeps the old one and
@@ -63,6 +69,7 @@ status file; the bot renders them as a traffic light.
 from __future__ import annotations
 
 import calendar
+import contextlib
 import importlib.machinery
 import importlib.util
 import ipaddress
@@ -982,9 +989,75 @@ def check_netplan(ctx: Any, items: Items) -> None:
         items.say("green", "netplan", "netplan_no_wan", iface=wan)
 
 
+RELEASE_CACHE = "core-releases.json"
+RELEASE_CACHE_SECONDS = 12 * 3600
+
+
+def latest_releases(ctx: Any, components: list[str]) -> tuple[dict[str, str], str]:
+    """{component: the latest release's tag} from the cache (12 h) or GitHub; and why a
+    component is missing ("" when nothing is). The cache is root 0640 in the wizard's state dir."""
+    cache = lib.host_path(f"{lib.STATE_DIR}/{RELEASE_CACHE}")
+    data: dict[str, Any] = {}
+    with contextlib.suppress(OSError, ValueError):
+        loaded = json.loads(cache.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            data = loaded
+    fresh = isinstance(data.get("checked"), (int, float)) and time.time() - float(data["checked"]) < RELEASE_CACHE_SECONDS
+    tags = {k: str(v) for k, v in (data.get("tags") or {}).items() if isinstance(v, str)} if fresh else {}
+    why = ""
+    missing = [c for c in components if c not in tags]
+    if missing:
+        for component in missing:
+            try:
+                release = lib.github_release(lib.RELEASE_REPOS[component])
+            except (OSError, ValueError) as exc:
+                why = f"GitHub unreachable ({str(exc)[:120]})"
+                continue
+            if lib.core_tag_ok(component, str(release["tag_name"])):
+                tags[component] = str(release["tag_name"])
+        if not why:
+            with contextlib.suppress(OSError):
+                lib.write_private(cache, json.dumps({"checked": time.time(), "tags": tags}, sort_keys=True).encode())
+    return tags, why
+
+
+def check_core(ctx: Any, items: Items) -> None:
+    present = [c for c, path in lib.CORE_BINARIES.items() if lib.host_path(path).exists()]
+    if not present:
+        return
+    env = app_env()
+    pins = lib.core_pins(env)
+    tags, why = latest_releases(ctx, present)
+    for component in present:
+        # Under the test seam the binary is the stub of its basename (lib.tool_allowed).
+        binary = ("hysteria" if component == "hysteria2" else "xray") if lib.SELFTEST else lib.CORE_BINARIES[component]
+        rc, out = ctx.run([binary, "version"], timeout=30)
+        have = lib.core_version_of(component, out) if rc == 0 else ""
+        key = f"core:{component}"
+        if not have:
+            items.add("yellow", key, f"`{lib.CORE_BINARIES[component]} version` printed no version")
+            continue
+        notes = []
+        level = "green"
+        pin = pins.get(component)
+        if pin and pin != have:
+            level = "yellow"
+            notes.append(f"the bot pinned {pin} («⬆️ Xray / Hysteria2») — replaced outside the wizard, or a reinstall "
+                         "put the installer's version back")
+        latest = tags.get(component)
+        if latest and lib.version_tuple(latest) > lib.version_tuple(have):
+            level = "yellow"
+            notes.append(f"an update is available: {latest} («🧙 Мастер → ⬆️ Xray / Hysteria2»)")
+        elif latest:
+            notes.append("the latest release")
+        else:
+            notes.append(f"the latest release is unknown: {why or 'no tag'}")
+        items.add(level, key, f"{component} {have}: " + "; ".join(notes))
+
+
 CHECKS = (
     check_listeners, check_warp, check_failed_units, check_certs, check_helpers, check_perms, check_disk, check_reboot,
-    check_legacy_env, check_netplan,
+    check_legacy_env, check_netplan, check_core,
 )
 
 

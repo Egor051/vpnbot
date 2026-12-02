@@ -335,6 +335,23 @@ class HysteriaService:
             raise NotFound("Ключ не найден", key="err_key_not_found")
         return key
 
+    async def rotate_secret(self, key_id: int) -> VpnKey:
+        """A new password for an ACTIVE Hysteria2 key («🚨 Компрометация», docs/compromise.md):
+        a pure DB write — hy2_auth reads the live database, so the old password stops at the
+        next handshake —, then a kick of the live sessions that authenticated with it."""
+        async with self._lock:
+            key = await self._get_key(key_id)
+            if key.key_type != VpnKeyType.HYSTERIA2 or key.status != VpnKeyStatus.ACTIVE:
+                raise InvalidOperation("Hysteria2-ключ не активен")
+            payload = {**key.payload, "secret": secrets.token_hex(24)}
+            await self.vpn_keys.update_payload(key.id, payload, dict(key.public_payload), self.clock.now())
+        await self._kick_best_effort(key.email_label)
+        await self._write_audit_best_effort(
+            actor_user_id=None, action="hysteria2_secret_rotated", entity_id=key.id,
+            details={"owner_user_id": key.owner_user_id, "label": key.email_label},
+        )
+        return await self._get_key(key.id)
+
     async def _kick_best_effort(self, label: str | None) -> None:
         """Terminate any live session for *label* via the Traffic Stats API.
 
