@@ -574,6 +574,13 @@ OUT_OF_REPO_HELPERS=(
   "scripts/wizard/vpn-bot-wizard-rollback|/usr/local/sbin/vpn-bot-wizard-rollback|required"
   "scripts/wizard/vpn-bot-wizard-reboot|/usr/local/sbin/vpn-bot-wizard-reboot|required"
   "scripts/wizard/vpn-bot-wizard-postboot|/usr/local/sbin/vpn-bot-wizard-postboot|required"
+  # «🔑 Ротация REALITY» (docs/reality-rotation.md), «🚨 Компрометация» (docs/compromise.md) — it loads
+  # the REALITY helper like the lib — and «⬆️ Xray / Hysteria2» (docs/core-update.md). Run by the
+  # launcher's unit like every mode helper — `required` on main: the menu offers them on every main
+  # host. A relay has no wizard.
+  "scripts/wizard/vpn-bot-wizard-reality|/usr/local/sbin/vpn-bot-wizard-reality|required"
+  "scripts/wizard/vpn-bot-wizard-compromise|/usr/local/sbin/vpn-bot-wizard-compromise|required"
+  "scripts/wizard/vpn-bot-wizard-core|/usr/local/sbin/vpn-bot-wizard-core|required"
   # The domain change's migration counter (docs/domain-change.md): READ-ONLY, the SNI of
   # Xray's XHTTP clients from its error log (/var/log/xray is nobody's 0700 — root reads it);
   # the bot runs it through sudo, exact grant `--json` — `required` on main with its screen.

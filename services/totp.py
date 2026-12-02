@@ -3,7 +3,10 @@
 Storage
     The secret lives in ``totp_credentials.secret_enc`` only as a Fernet token; the
     Fernet key is ``/etc/vpn-bot/totp.key`` (0600, owned by the bot's user), created on
-    the first enrollment and never written to the database. A key file that is missing
+    the first enrollment and never written to the database. The file may hold SEVERAL keys,
+    one per line (MultiFernet): the first encrypts, every one decrypts — «🚨 Компрометация»
+    (docs/compromise.md) writes the new key above the old one, re-encrypts every secret with
+    :meth:`TotpService.reencrypt_all`, then leaves the new key alone. A key file that is missing
     while credentials exist is never silently replaced — that would make every secret
     undecryptable; :class:`TotpKeyUnavailable` points at ``vpn-bot-totp-reset``.
     Backup codes are stored as ``scrypt(code, salt)`` only.
@@ -31,7 +34,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from adapters.clock import ClockProvider
 from models.enums import AuditEntityType
@@ -47,7 +50,8 @@ ISSUER = "vpnbot"
 MAX_FAILURES = 5
 LOCK_SECONDS = 15 * 60
 ELEVATION_SECONDS = 5 * 60
-_MAX_KEY_FILE_BYTES = 256
+# A few Fernet keys (44 characters each) while «Компрометация» re-encrypts.
+_MAX_KEY_FILE_BYTES = 1024
 
 AlertSender = Callable[[str], Awaitable[None]]
 
@@ -96,7 +100,7 @@ class TotpKeyFile:
     def exists(self) -> bool:
         return os.path.lexists(self.path)
 
-    def load(self) -> Fernet:
+    def load(self) -> Fernet | MultiFernet:
         try:
             fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
         except FileNotFoundError:
@@ -114,12 +118,16 @@ class TotpKeyFile:
             raw = os.read(fd, _MAX_KEY_FILE_BYTES + 1).strip()
         finally:
             os.close(fd)
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
         try:
-            return Fernet(raw)
+            keys = [Fernet(line) for line in lines]
         except (ValueError, TypeError) as exc:
             raise TotpKeyUnavailable("файл ключа TOTP повреждён", key="totp_key_unusable") from exc
+        if not keys:
+            raise TotpKeyUnavailable("файл ключа TOTP пуст", key="totp_key_unusable")
+        return keys[0] if len(keys) == 1 else MultiFernet(keys)
 
-    def create(self) -> Fernet:
+    def create(self) -> Fernet | MultiFernet:
         """Write a new key (O_EXCL: never over an existing file) and return it."""
         key = Fernet.generate_key()
         parent = self.path.parent
@@ -205,7 +213,7 @@ class TotpService:
         self._elevated.pop(user_id, None)
 
     # -------------------------------------------------------------- enrollment
-    async def _fernet_for_enrollment(self) -> Fernet:
+    async def _fernet_for_enrollment(self) -> Fernet | MultiFernet:
         if self.key_file.exists():
             return await asyncio.to_thread(self.key_file.load)
         if await self.repo.count_credentials() > 0:
@@ -341,6 +349,40 @@ class TotpService:
     def _raise_if_locked(self, locked_until: int) -> None:
         if locked_until > int(self._now()):
             raise TotpLocked(locked_until, self._now())
+
+    # ------------------------------------------------------- re-encryption
+    async def reencrypt_all(self) -> tuple[int, int]:
+        """Every stored secret (enabled or pending) re-encrypted with the FIRST key of the key
+        file (MultiFernet.rotate — any key of the file decrypts it). (re-encrypted, total).
+        Raises TotpKeyUnavailable when the file is unusable or a secret decrypts with no key."""
+        fernet = await asyncio.to_thread(self.key_file.load)
+        multi = fernet if isinstance(fernet, MultiFernet) else MultiFernet([fernet])
+        done = 0
+        rows = await self.repo.list_secrets()
+        for user_id, token in rows:
+            async with self._lock(user_id):
+                try:
+                    fresh = multi.rotate(token.encode("ascii")).decode("ascii")
+                except InvalidToken as exc:
+                    raise TotpKeyUnavailable("секрет TOTP не расшифровывается", key="totp_key_unusable") from exc
+                if await self.repo.replace_secret(user_id, token, fresh):
+                    done += 1
+        await self.audit.write_best_effort(
+            actor_user_id=None, action="totp_reencrypted", entity_type=AuditEntityType.SECURITY, entity_id=None,
+            details={"secrets": done, "total": len(rows)},
+        )
+        return done, len(rows)
+
+    async def undecryptable(self) -> list[int]:
+        """The users whose stored secret no key of the key file decrypts (should be none)."""
+        fernet = await asyncio.to_thread(self.key_file.load)
+        bad = []
+        for user_id, token in await self.repo.list_secrets():
+            try:
+                fernet.decrypt(token.encode("ascii"))
+            except InvalidToken:
+                bad.append(user_id)
+        return bad
 
     async def _decrypt(self, token: str) -> bytes:
         fernet = await asyncio.to_thread(self.key_file.load)

@@ -1,0 +1,487 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-compromise — the «🚨 Компрометация» mode of the setup wizard (docs/compromise.md).
+
+The operator ticks what may have leaked; ONE run rotates all of it, and ONE broadcast at the end
+tells the users whose links changed.
+
+  hy2      the Hysteria2 passwords (vpn_keys.payload.secret) — the bot (ask_bot): hy2_auth reads
+           the live database, a new secret takes effect at the next handshake; live sessions
+           are kicked through the Traffic Stats API
+  socks5   the SOCKS5 passwords (the Linux user's password and the stored link) — the bot
+  subs     the subscriptions' tokens (key_bundles.token): every old sub-URL dies — the bot
+  reality  a new X25519 key AND a new shared shortId, WITHOUT a grace (a leaked shortId must
+           stop at once) — this host, with vpn-bot-wizard-reality's own code (loaded like the
+           lib), the keys' stored shortId by the bot
+  totp     the TOTP key file /etc/vpn-bot/totp.key re-encrypted: a new Fernet key; the file
+           first holds the new AND the old key (the bot reads every line — MultiFernet), the
+           bot re-encrypts every secret with the new one, then the file holds the new one
+           only. A leftover /etc/vpn-bot/claim.json (the first superadmin's one-time code,
+           only its sha256; inert while a superadmin exists) is removed with it.
+
+  plan      the host's facts and the bot's counts — what changes, what breaks, «затронет N»
+  apply     REALITY first (a dead-man, config.json and .env, the restart) and checked at once
+            — a later failure keeps a REALITY that works rather than the leaked one —, the TOTP
+            key file, the claim file, then the bot's secrets
+  verify    REALITY again, the key file holds one key (the new one), the bot decrypts every
+            TOTP secret and counts what it rotated; the bot and the subscription endpoint
+            restart to read .env
+  rollback  REALITY back only when it never passed its check (else kept, the readers
+            restarted); the TOTP key file keeps BOTH keys (every secret decrypts, whatever
+            the bot got through); the bot's rotations are not undone — they only make things
+            safer, and an undo would bring the leaked secrets back. The removed claim file is
+            not put back (it is inert).
+
+The SSH port and UFW are never touched. Stdlib only, every command an argv list.
+TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub commands).
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load(name: str, module: str) -> ModuleType:
+    path = Path(__file__).resolve().parent / name
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    if module in sys.modules:
+        return sys.modules[module]
+    loader = importlib.machinery.SourceFileLoader(module, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    loaded = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = loaded
+    loader.exec_module(loaded)
+    return loaded
+
+
+lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+rea = _load("vpn-bot-wizard-reality", "vpn_bot_wizard_reality")
+MODE = "compromise"
+HELPER = "vpn-bot-wizard-compromise"
+TOTP_KEY = "/etc/vpn-bot/totp.key"
+CLAIM_FILE = "/etc/vpn-bot/claim.json"
+PLAN_ARTIFACT = "compromise-plan.json"
+JOURNAL_ARTIFACT = "compromise-journal.json"
+CATEGORIES = ("hy2", "socks5", "subs", "reality", "totp")
+BOT_CATEGORIES = ("hy2", "socks5", "subs")
+STEPS = ("cmp_reality", "cmp_totp", "cmp_claim", "cmp_bot", "cmp_check", "cmp_bot_check", "cmp_restart")
+DEADMAN_SECONDS = 2700        # apply (≤ 1800 s) + verify (≤ 600 s) and a margin
+ASK_PLAN_TIMEOUT = 240
+ASK_TOTP_TIMEOUT = 300
+ASK_APPLY_TIMEOUT = 1500
+ASK_VERIFY_TIMEOUT = 300
+_MAX_KEY_FILE = 1024
+
+
+def ticked(ctx: Any) -> list[str]:
+    return [c for c in CATEGORIES if ctx.params.get(c) == "1"]
+
+
+# --------------------------------------------------------------------------- #
+# The TOTP key file: Fernet keys, one per line — the first one encrypts, every one decrypts
+# (services/totp.py, MultiFernet). Never logged: only a fingerprint (sha256, 12 hex).
+# --------------------------------------------------------------------------- #
+def key_path() -> Path:
+    path: Path = lib.host_path(TOTP_KEY)
+    return path
+
+
+def read_keys() -> tuple[list[str], os.stat_result] | None:
+    """The key file's keys and its stat; None when there is none. A file that is not a plain
+    regular file of a sane size is refused (never followed)."""
+    path = key_path()
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise lib.WizardError(f"{TOTP_KEY}: {exc.strerror}") from None
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_KEY_FILE:
+            raise lib.WizardError(f"{TOTP_KEY} is not a plain key file")
+        lines = [ln.strip() for ln in fh.read().decode("ascii", errors="replace").splitlines() if ln.strip()]
+    for line in lines:
+        try:
+            if len(base64.urlsafe_b64decode(line)) != 32:
+                raise ValueError
+        except ValueError:
+            raise lib.WizardError(f"{TOTP_KEY} holds a line that is not a Fernet key") from None
+    return lines, st
+
+
+def fingerprint(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def write_keys(keys: list[str], st: os.stat_result) -> None:
+    """The key file := *keys*, atomically, with its own owner and mode (the bot's user, 0600)."""
+    rea.atomic_replace(key_path(), ("\n".join(keys) + "\n").encode("ascii"), st)
+
+
+def claim_files() -> list[Path]:
+    """The pending claim file and the copies a claim leaves while it runs (``.claim.json.consumed-*``)."""
+    base = lib.host_path(CLAIM_FILE)
+    out = [base] if base.exists() or base.is_symlink() else []
+    with contextlib.suppress(OSError):
+        out += sorted(p for p in base.parent.iterdir() if p.name.startswith(f".{base.name}.consumed-"))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Facts and the plan
+# --------------------------------------------------------------------------- #
+def host_part(ctx: Any) -> dict[str, Any]:
+    cats = ticked(ctx)
+    out: dict[str, Any] = {"blocking": [], "warnings": [], "lines": []}
+    if "reality" in cats:
+        plan = rea.rotation_plan(rea.reality_facts(), key=True, sid=True, grace=False)
+        out["reality"] = plan
+        out["blocking"] += plan["blocking"]
+        out["warnings"] += plan["warnings"]
+        out["lines"] += ["  REALITY (no grace — a leaked shortId must stop at once):", *plan_lines_indent(plan)]
+    if "totp" in cats:
+        keys = read_keys()
+        if keys is None:
+            out["totp"] = {"present": False}
+            out["lines"].append(f"  TOTP: no key file {TOTP_KEY} — nothing to re-encrypt")
+        else:
+            lines, _st = keys
+            out["totp"] = {"present": True, "count": len(lines), "old": [fingerprint(k) for k in lines]}
+            out["lines"].append(f"  TOTP key file {TOTP_KEY}: a new Fernet key; the file holds the new and the old key while "
+                                "the bot re-encrypts every secret, then the new one only")
+            if len(lines) > 1:
+                out["warnings"].append(f"{TOTP_KEY} already holds {len(lines)} keys (an earlier run did not finish): "
+                                       "every one of them is dropped")
+        claims = claim_files()
+        out["claim"] = [rea.unroot(p) for p in claims]
+        out["lines"].append(f"  claim: {', '.join(out['claim'])} removed (the first superadmin's one-time code — inert "
+                            "while a superadmin exists)" if claims else "  claim: no leftover claim file")
+    return out
+
+
+def plan_lines_indent(plan: dict[str, Any]) -> list[str]:
+    return [f"  {line}" for line in rea.plan_lines(plan)]
+
+
+def bot_fields(ctx: Any, host: dict[str, Any]) -> dict[str, Any]:
+    reality = host.get("reality") or {}
+    return {**{c: int(c in ticked(ctx)) for c in CATEGORIES},
+            "old_sid": reality.get("old_sid", ""), "new_sid": reality.get("new_sid", "")}
+
+
+def load_json(ctx: Any, name: str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(lib.artifact_path(ctx.run_id, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_json(ctx: Any, name: str, data: dict[str, Any]) -> None:
+    lib.write_private(lib.artifact_path(ctx.run_id, name), json.dumps(data, sort_keys=True).encode(), mode=0o600)
+
+
+def steps_event(ctx: Any, states: dict[str, str]) -> None:
+    ctx.event("steps", steps=dict(states), order=list(states))
+
+
+def step_plan(ctx: Any) -> int:
+    cats = ticked(ctx)
+    host = host_part(ctx)
+    blocking, warnings = list(host["blocking"]), list(host["warnings"])
+    if not cats:
+        blocking.append("nothing ticked: tick at least one secret")
+    bot = None
+    if not blocking:
+        bot = lib.ask_bot(ctx, "plan", timeout=ASK_PLAN_TIMEOUT, **bot_fields(ctx, host))
+        if bot is None:
+            blocking.append("the bot did not answer: its part of the plan (the users affected) is unknown")
+        else:
+            blocking += [str(b) for b in bot.get("blocking") or []]
+            warnings += [str(w) for w in bot.get("warnings") or []]
+    users = int((bot or {}).get("users") or 0)
+    lines = [f"Compromise: rotate {', '.join(cats) or 'nothing'} — affects {users} user(s)", ""]
+    if host["lines"]:
+        lines += ["On this host (root):", *host["lines"], ""]
+    lines += ["The bot (database):"] + ([f"  {ln}" for ln in (bot or {}).get("lines") or []] or ["  nothing to change"])
+    lines += ["", "What breaks:"] + [f"  {ln}" for ln in (bot or {}).get("breaks") or []]
+    if "reality" in cats:
+        lines.append("  REALITY: every VLESS link imported by hand stops at once; subscriptions follow after the restart")
+    if "totp" in cats:
+        lines.append("  TOTP: nothing for the superadmins — the codes stay; if the database leaked WITH the old key file, "
+                     "the TOTP secret itself is known: disable and enable TOTP again after the run")
+    lines += ["", "Not rolled back on a failure: the bot's rotations (an undo would bring the leaked secrets back); "
+                  "REALITY goes back only when it never passed its own check. One broadcast after the run "
+                  "(«📣 Разослать») tells every affected user what to re-import, with a button per link."]
+    lines += [f"⚠ {w}" for w in warnings] + [f"⛔ {b}" for b in blocking]
+    save_json(ctx, PLAN_ARTIFACT, {"categories": cats, "reality": host.get("reality"), "totp": host.get("totp"),
+                                   "claim": host.get("claim") or [], "users": users,
+                                   "bot_digest": (bot or {}).get("digest") or ""})
+    steps_event(ctx, initial_steps(cats))
+    ctx.event("plan", text="\n".join(lines), noop=False)
+    return 1 if blocking else 0
+
+
+def initial_steps(cats: list[str]) -> dict[str, str]:
+    states = dict.fromkeys(STEPS, "wait")
+    if "reality" not in cats:
+        states["cmp_reality"] = "skip"
+    if "totp" not in cats:
+        states["cmp_totp"] = states["cmp_claim"] = "skip"
+    if not any(c in cats for c in BOT_CATEGORIES) and "reality" not in cats:
+        states["cmp_bot"] = "skip"
+    return states
+
+
+def load_plan(ctx: Any) -> dict[str, Any]:
+    plan = load_json(ctx, PLAN_ARTIFACT)
+    if plan is None:
+        raise lib.WizardError("no plan of this run: plan it first")
+    if plan.get("categories") != ticked(ctx):
+        raise lib.WizardError("the plan is of other categories")
+    return plan
+
+
+# --------------------------------------------------------------------------- #
+# apply
+# --------------------------------------------------------------------------- #
+def step_apply(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    cats = plan["categories"]
+    states = initial_steps(cats)
+    journal: dict[str, Any] = {"run": ctx.run_id, "reality": False, "reality_ok": False, "xray": False,
+                               "env_backup": None, "private_before": "", "totp": None, "claim": [], "deadman": False}
+
+    def save() -> None:
+        save_json(ctx, JOURNAL_ARTIFACT, journal)
+
+    def state(step: str, value: str) -> None:
+        states[step] = value
+        steps_event(ctx, states)
+
+    def fail(step: str, text: str) -> int:
+        state(step, "fail")
+        ctx.event("result", text=text, verdict="failed")
+        return 1
+
+    save()
+    steps_event(ctx, states)
+    reality = plan.get("reality")
+    if reality:
+        if rea.facts_digest(rea.reality_facts()) != reality["host"]:
+            return fail("cmp_reality", "REALITY changed on this host since the plan: nothing was changed — start again")
+        lib.deadman_arm(ctx.run_id, DEADMAN_SECONDS, HELPER, ctx.params, log=ctx.log)
+        journal["deadman"] = journal["reality"] = True
+        save()
+        state("cmp_reality", "run")
+        ok, why = rea.apply_host(ctx, reality, journal, save)
+        if not ok:
+            return fail("cmp_reality", f"REALITY: {why}")
+        if not rea.verify_host(ctx, reality):
+            return fail("cmp_reality", "REALITY: the new key and shortId did not pass their check")
+        journal["reality_ok"] = True
+        save()
+        state("cmp_reality", "ok")
+    if "totp" in cats:
+        state("cmp_totp", "run")
+        if not (plan.get("totp") or {}).get("present"):
+            state("cmp_totp", "skip")
+        elif not totp_rotate(ctx, journal, save):
+            return fail("cmp_totp", "the TOTP key: the bot did not re-encrypt the secrets (the key file keeps the new and "
+                                    "the old key: every secret still decrypts)")
+        else:
+            state("cmp_totp", "ok")
+        state("cmp_claim", "run")
+        removed = remove_claims(ctx)
+        journal["claim"] = removed
+        save()
+        state("cmp_claim", "ok" if removed else "skip")
+    if states["cmp_bot"] != "skip":
+        state("cmp_bot", "run")
+        answer = lib.ask_bot(ctx, "apply", timeout=ASK_APPLY_TIMEOUT, **bot_fields(ctx, {"reality": reality or {}}),
+                             digest=plan.get("bot_digest") or "")
+        rea.bot_items(ctx, answer)
+        if answer is None or not answer.get("ok"):
+            return fail("cmp_bot", f"the bot's part: {(answer or {}).get('text') or 'the bot did not answer'}")
+        state("cmp_bot", "ok")
+    ctx.event("result", text="applied: " + ", ".join(cats), verdict="ok")
+    return 0
+
+
+def totp_rotate(ctx: Any, journal: dict[str, Any], save: Any) -> bool:
+    keys = read_keys()
+    if keys is None:
+        return True
+    old, st = keys
+    new = base64.urlsafe_b64encode(os.urandom(32)).decode()
+    journal["totp"] = {"new": fingerprint(new), "old": [fingerprint(k) for k in old], "stage": "both"}
+    save()
+    write_keys([new, *old], st)
+    ctx.say(f"TOTP key file: the new key {fingerprint(new)} first, the old one(s) still there")
+    answer = lib.ask_bot(ctx, "totp", timeout=ASK_TOTP_TIMEOUT, fingerprint=fingerprint(new))
+    rea.bot_items(ctx, answer)
+    if answer is None or not answer.get("ok"):
+        return False
+    current = read_keys()
+    if current is None or not current[0] or fingerprint(current[0][0]) != fingerprint(new):
+        raise lib.WizardError(f"{TOTP_KEY} changed while the bot re-encrypted")
+    write_keys([new], current[1])
+    journal["totp"]["stage"] = "new"
+    save()
+    ctx.say(f"TOTP key file: the new key {fingerprint(new)} only ({int(answer.get('count') or 0)} secret(s) re-encrypted)")
+    return True
+
+
+def remove_claims(ctx: Any) -> list[str]:
+    removed = []
+    for path in claim_files():
+        lib.fence(path)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+            removed.append(rea.unroot(path))
+    if removed:
+        ctx.say("claim: removed " + ", ".join(removed))
+    return removed
+
+
+# --------------------------------------------------------------------------- #
+# verify
+# --------------------------------------------------------------------------- #
+def step_verify(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    journal = load_json(ctx, JOURNAL_ARTIFACT) or {}
+    states = initial_steps(plan["categories"])
+    for step in ("cmp_reality", "cmp_totp", "cmp_claim", "cmp_bot"):
+        if states[step] != "skip":
+            states[step] = "ok"
+    states["cmp_check"] = "run"
+    steps_event(ctx, states)
+    good = True
+    reality = plan.get("reality")
+    if reality:
+        good = rea.verify_host(ctx, reality)
+    totp = journal.get("totp")
+    if totp:
+        keys = read_keys()
+        if keys is None or [fingerprint(k) for k in keys[0]] != [totp["new"]]:
+            rea.item(ctx, "red", "totp", f"{TOTP_KEY} does not hold the new key alone")
+            good = False
+        else:
+            rea.item(ctx, "green", "totp", f"{TOTP_KEY}: the new key {totp['new']} alone")
+    if "totp" in plan["categories"] and any(p.exists() for p in claim_files()):
+        rea.item(ctx, "red", "claim", f"{CLAIM_FILE} is still there")
+        good = False
+    if not good:
+        states["cmp_check"] = "fail"
+        steps_event(ctx, states)
+        ctx.event("result", text="verify: the host is not as planned", verdict="failed")
+        return 1
+    states["cmp_check"] = "ok"
+    states["cmp_bot_check"] = "run"
+    steps_event(ctx, states)
+    answer = lib.ask_bot(ctx, "verify", timeout=ASK_VERIFY_TIMEOUT, **bot_fields(ctx, {"reality": reality or {}}))
+    rea.bot_items(ctx, answer)
+    if answer is None or not answer.get("ok"):
+        states["cmp_bot_check"] = "fail"
+        steps_event(ctx, states)
+        ctx.event("result", text=f"verify, the bot: {(answer or {}).get('text') or 'the bot did not answer'}",
+                  verdict="failed")
+        return 1
+    states["cmp_bot_check"] = "ok"
+    steps_event(ctx, states)
+    if journal.get("deadman") and not lib.deadman_disarm(ctx.run_id, log=ctx.log):
+        ctx.event("result", text="verify passed, but the dead-man could not be disarmed — rolling back", verdict="failed")
+        return 1
+    parts = [str((answer or {}).get("text") or "the bot's secrets rotated")]
+    if reality and reality.get("env"):
+        states["cmp_restart"] = "run"
+        steps_event(ctx, states)
+        parts.append(rea.restart_readers(ctx))
+        states["cmp_restart"] = "ok"
+    else:
+        states["cmp_restart"] = "skip"
+    steps_event(ctx, states)
+    scrub(ctx)
+    ctx.event("result", text="rotated: " + ", ".join(plan["categories"]) + "; " + "; ".join(parts), verdict="ok")
+    return 0
+
+
+def scrub(ctx: Any) -> None:
+    plan = load_json(ctx, PLAN_ARTIFACT)
+    if plan is not None and (plan.get("reality") or {}).get("private_after"):
+        plan["reality"]["private_after"] = ""
+        save_json(ctx, PLAN_ARTIFACT, plan)
+    journal = load_json(ctx, JOURNAL_ARTIFACT)
+    if journal is not None and journal.get("private_before"):
+        journal["private_before"] = ""
+        save_json(ctx, JOURNAL_ARTIFACT, journal)
+
+
+# --------------------------------------------------------------------------- #
+# rollback
+# --------------------------------------------------------------------------- #
+def step_rollback(ctx: Any) -> int:
+    journal = load_json(ctx, JOURNAL_ARTIFACT)
+    plan = load_json(ctx, PLAN_ARTIFACT)
+    if journal is None or plan is None or journal.get("rolled_back"):
+        ctx.event("result", text="nothing to roll back on this host" if journal is None else "already rolled back",
+                  verdict="ok")
+        return 0
+    errors: list[str] = []
+    done: list[str] = []
+    kept: list[str] = []
+    reality = plan.get("reality")
+    if journal.get("reality") and reality:
+        if journal.get("reality_ok"):
+            kept.append("REALITY (it passed its check: the new key and shortId stay)")
+            if reality.get("env"):
+                kept.append(rea.restart_readers(ctx))
+        else:
+            rea.rollback_host(ctx, reality, journal, errors, done)
+    totp = journal.get("totp")
+    if totp:
+        keys = read_keys()
+        if keys is not None:
+            lines, _st = keys
+            if totp.get("stage") == "new":
+                kept.append("the TOTP key file: the new key (every secret was re-encrypted)")
+            else:
+                kept.append(f"the TOTP key file with both keys ({len(lines)}): every secret decrypts — run «Компрометация» "
+                            "with TOTP again to drop the old one")
+    if journal.get("claim"):
+        kept.append("the removed claim file stays removed (inert while a superadmin exists)")
+    if journal.get("deadman") and not ctx.deadman:
+        lib.deadman_disarm(ctx.run_id, log=ctx.log)
+    journal["rolled_back"] = not errors
+    journal["rollback_errors"] = errors
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    if not errors:
+        scrub(ctx)
+    who = " (by the dead-man)" if ctx.deadman else ""
+    text = (f"rolled back{who}: " + (", ".join(done) or "nothing on this host")
+            + ("; kept: " + "; ".join(kept) if kept else "")
+            + "; the bot's rotations are kept (an undo would bring the leaked secrets back)")
+    if errors:
+        ctx.event("result", text=f"rollback{who} incomplete: " + "; ".join(errors), verdict="failed")
+        return 1
+    ctx.event("result", text=text, verdict="ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback},
+                               sys.argv[1:]))

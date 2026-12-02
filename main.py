@@ -346,6 +346,14 @@ async def main() -> None:
                     await domain_change.shutdown()
                 except Exception:
                     logger.warning("Domain change answers shutdown failed", exc_info=True)
+            # «🔑 Ротация REALITY» and «🚨 Компрометация»: their answers to a run's asks.
+            for name in ("reality", "compromise"):
+                rotation = getattr(services, name, None)
+                if rotation is not None:
+                    try:
+                        await rotation.asks.shutdown()
+                    except Exception:
+                        logger.warning("%s answers shutdown failed", name, exc_info=True)
             if server_status_task is not None:
                 server_status_task.cancel()
                 await asyncio.gather(server_status_task, return_exceptions=True)

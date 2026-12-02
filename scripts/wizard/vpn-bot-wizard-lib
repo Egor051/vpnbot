@@ -32,12 +32,16 @@ What it holds, so that no mode re-invents it:
                  user, 64 KiB at most, the run and the nonce must match). The answer
                  is data — a verdict and lines to show —, never a command
   backup_paths   a tar.gz of the given paths (+ manifest) before a change; restore
+  spawn / reap   a process NEXT to the step (a probe client on loopback), stopped with its group
+  github_release the latest (or a tagged) release of Xray / Hysteria2; fetch_url — https only,
+                 size-capped; core_pins — the versions the bot pinned (schema_meta, mode=ro)
   contract_main  the CLI of a mode helper: plan | apply | verify | rollback
 
 TEST SEAM: VPN_BOT_WIZARD_SELFTEST=1 re-roots every host path under
 VPN_BOT_WIZARD_ROOT, refuses any command that is not a stub in
-VPN_BOT_WIZARD_SELFTEST_BIN (or a helper next to this file), and refuses to write
-outside the root. deploy.sh runs the test suite AS ROOT on the production host, so
+VPN_BOT_WIZARD_SELFTEST_BIN (or a helper next to this file), refuses to write
+outside the root, and reads every URL of fetch_url from a FILE of
+VPN_BOT_WIZARD_SELFTEST_RELEASES (a missing one is "offline": no test reaches the network). deploy.sh runs the test suite AS ROOT on the production host, so
 the seam must hold even there. sudo (env_reset) and systemd-run give the helpers a
 clean environment: production never sees these variables.
 """
@@ -56,6 +60,7 @@ import pwd
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -101,6 +106,9 @@ _IPV4_RE = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(
 # ".tar.gz" (backup-<short sha>-<YYYYmmddTHHMMSS>), or "" — «↩️ Откатить версию». At most
 # 16 hex: a longer run looks like a secret to every redaction (utils/redact.py).
 _BACKUP_RE = re.compile(r"^backup-[0-9a-f]{7,16}-[0-9]{8}T[0-9]{6}$")
+# Parameter kind "sid": a REALITY shortId (2..16 lowercase hex, even length) or "" — the old
+# shortId «🔑 Ротация REALITY» drops when its grace ends. At most 16 hex: no redaction masks it.
+_SID_RE = re.compile(r"^(?:[0-9a-f]{2}){1,8}$")
 STEPS = ("plan", "apply", "verify", "rollback")
 # The bot's answers to ask_bot (its RuntimeDirectory, deploy/vpn-bot.service).
 BOT_ANSWER_DIR = "/run/vpn-bot/wizard"
@@ -123,7 +131,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -171,6 +179,10 @@ class Param:
         if self.kind == "backup":
             if raw and not _BACKUP_RE.match(raw):
                 raise WizardError("must be a deploy backup's name (backup-<sha>-<YYYYmmddTHHMMSS>)", 2)
+            return raw
+        if self.kind == "sid":
+            if raw and not _SID_RE.match(raw):
+                raise WizardError("must be a REALITY shortId (2..16 lowercase hex, even length)", 2)
             return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
@@ -327,6 +339,51 @@ MODES: dict[str, Mode] = {
         helper="vpn-bot-wizard-postboot",
         read_only=True,
         timeouts={"plan": 30, "apply": 300, "verify": 30, "rollback": 30},
+    ),
+    # «🔑 Ротация REALITY» (docs/reality-rotation.md): a new X25519 key (`key`) and/or a new
+    # shared shortId (`sid`) of the REALITY inbounds — config.json, .env, the keys' stored
+    # shortId (the bot, through ask_bot). A shortId has a grace (`grace=1`: the old one stays in
+    # shortIds until `stage=finish` drops `old_sid`); a key cannot have one (one privateKey per
+    # inbound). verify: xray active and listening, s_client, a handshake of xray as a client on
+    # loopback with the new key and shortId (and the old shortId in the grace).
+    "reality": Mode(
+        helper="vpn-bot-wizard-reality",
+        read_only=False,
+        params={
+            "stage": Param("enum", "rotate", choices=("rotate", "finish")),
+            "key": Param("bool", "1"),
+            "sid": Param("bool", "1"),
+            "grace": Param("bool", "1"),
+            "old_sid": Param("sid", ""),
+        },
+        timeouts={"plan": 300, "apply": 900, "verify": 600, "rollback": 600},
+    ),
+    # «🚨 Компрометация» (docs/compromise.md): the secrets the operator ticked — the Hysteria2
+    # passwords, the SOCKS5 passwords, the subscriptions' tokens (the bot, through ask_bot),
+    # REALITY without a grace (vpn-bot-wizard-reality's code), the TOTP key re-encrypted and a
+    # leftover claim file removed (this host, the bot re-encrypts). One broadcast at the end.
+    "compromise": Mode(
+        helper="vpn-bot-wizard-compromise",
+        read_only=False,
+        params={
+            "hy2": Param("bool", "0"),
+            "socks5": Param("bool", "0"),
+            "subs": Param("bool", "0"),
+            "reality": Param("bool", "0"),
+            "totp": Param("bool", "0"),
+        },
+        timeouts={"plan": 300, "apply": 1800, "verify": 600, "rollback": 900},
+    ),
+    # «⬆️ Xray / Hysteria2» (docs/core-update.md): the latest GitHub release of one core —
+    # downloaded, its sha256 checked against the release's .dgst / hashes.txt and the API's
+    # asset digest, tested with the live config BEFORE the swap, swapped atomically, restarted,
+    # verified (listener, s_client, a handshake of the new binary as a client on loopback);
+    # rollback puts the previous binary back. The bot pins the version in its database.
+    "core": Mode(
+        helper="vpn-bot-wizard-core",
+        read_only=False,
+        params={"component": Param("enum", "xray", choices=("xray", "hysteria2"))},
+        timeouts={"plan": 300, "apply": 900, "verify": 300, "rollback": 300},
     ),
 }
 
@@ -612,6 +669,161 @@ def run_cmd(
     if log is not None:
         log.write(f"$ {' '.join(argv)}  (exit {proc.returncode})\n{out.rstrip()}")
     return proc.returncode, out
+
+
+def spawn(argv: Sequence[str], *, log: RunLog | None = None, env: Mapping[str, str] | None = None) -> subprocess.Popen[str] | None:
+    """A process that runs NEXT to the step (a probe client on loopback): argv only, C locale,
+    its own session (killed with its group by :func:`reap`); None when it is refused or absent."""
+    args = list(argv)
+    exe = tool_allowed(args[0])
+    if exe is None:
+        if log is not None:
+            log.write(f"$ {' '.join(argv)} &\n{args[0]}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)")
+        return None
+    args[0] = exe
+    run_env = {k: v for k, v in os.environ.items() if k not in ("LANGUAGE", "LC_MESSAGES")}
+    run_env["LC_ALL"] = "C"
+    if env:
+        run_env.update(env)
+    try:
+        proc = subprocess.Popen(  # noqa: S603 - argv list, never a shell
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            errors="replace", env=run_env, start_new_session=True,
+        )
+    except OSError as exc:
+        if log is not None:
+            log.write(f"$ {' '.join(argv)} &\n{argv[0]}: {exc.strerror}")
+        return None
+    if log is not None:
+        log.write(f"$ {' '.join(argv)} &  (pid {proc.pid})")
+    return proc
+
+
+def reap(proc: subprocess.Popen[str], *, log: RunLog | None = None, grace: float = 3.0) -> str:
+    """Stop a :func:`spawn`ed process (its whole group) and return what it printed."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, 15)
+    try:
+        out, _ = proc.communicate(timeout=grace)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, 9)
+        out, _ = proc.communicate()
+    if log is not None:
+        log.write(f"[pid {proc.pid} stopped, exit {proc.returncode}]\n{(out or '').rstrip()[-2000:]}")
+    return out or ""
+
+
+# --------------------------------------------------------------------------- #
+# GitHub releases: the «core» mode (the latest Xray / Hysteria2) and the self-check's
+# update item. Under the test seam every URL is a FILE of the fixture directory
+# VPN_BOT_WIZARD_SELFTEST_RELEASES (the URL's path, every other character "_"): a test never
+# reaches the network, and a missing fixture is "offline".
+# --------------------------------------------------------------------------- #
+GITHUB_API = "https://api.github.com/repos"
+RELEASE_REPOS = {"xray": "XTLS/Xray-core", "hysteria2": "apernet/hysteria"}
+MAX_DOWNLOAD = 64 << 20
+RELEASE_TIMEOUT = 30
+_FIXTURE_CHARS_RE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def fixture_name(url: str) -> str:
+    """The fixture file a URL is read from under the seam (tests name theirs with it)."""
+    from urllib.parse import urlparse
+
+    return _FIXTURE_CHARS_RE.sub("_", urlparse(url).path.strip("/"))
+
+
+def fetch_url(url: str, *, timeout: int = RELEASE_TIMEOUT, limit: int = MAX_DOWNLOAD) -> bytes:
+    """The body of an https URL (at most *limit* bytes). OSError/ValueError on any failure."""
+    if not url.startswith("https://"):
+        raise ValueError(f"refusing a non-https URL {url!r}")
+    if SELFTEST:
+        base = os.environ.get("VPN_BOT_WIZARD_SELFTEST_RELEASES", "")
+        path = Path(base) / fixture_name(url) if base else None
+        if path is None or not path.is_file():
+            raise OSError(f"offline (selftest: no fixture {fixture_name(url)})")
+        data = path.read_bytes()
+    else:
+        import urllib.request
+
+        request = urllib.request.Request(url, headers={  # noqa: S310 — an https URL, checked above
+            "User-Agent": "vpn-bot-wizard", "Accept": "application/vnd.github+json" if "api.github.com" in url else "*/*",
+        })
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{url}: larger than {limit} bytes")
+    return data
+
+
+def github_release(repo: str, tag: str = "") -> dict[str, Any]:
+    """The release *tag* of *repo* (``owner/name``), or its latest (no drafts, no
+    prereleases — GitHub's /releases/latest). Raises OSError/ValueError."""
+    if repo not in RELEASE_REPOS.values():
+        raise ValueError(f"not a release repository of this wizard: {repo!r}")
+    from urllib.parse import quote
+
+    url = f"{GITHUB_API}/{repo}/releases/" + (f"tags/{quote(tag, safe='')}" if tag else "latest")
+    data = json.loads(fetch_url(url, limit=4 << 20).decode("utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("tag_name"), str) or not isinstance(data.get("assets"), list):
+        raise ValueError(f"{url}: not a GitHub release")
+    if data.get("draft") or data.get("prerelease"):
+        raise ValueError(f"{url}: a draft or a prerelease")
+    return data
+
+
+# The cores the «core» mode updates and the self-check watches: the binary, the unit, the
+# release repository, and how a version is written in the release's tag.
+CORE_BINARIES = {"xray": "/usr/local/bin/xray", "hysteria2": "/usr/local/bin/hysteria"}
+CORE_UNITS = {"xray": "xray", "hysteria2": "hysteria-server.service"}
+_CORE_VERSION_RE = {
+    "xray": re.compile(r"^Xray\s+v?([0-9]+\.[0-9]+\.[0-9]+)\b", re.M),
+    "hysteria2": re.compile(r"^Version:\s*v?([0-9]+\.[0-9]+\.[0-9]+)\b", re.M | re.I),
+}
+_TAG_RE = {"xray": re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+)$"), "hysteria2": re.compile(r"^app/v([0-9]+\.[0-9]+\.[0-9]+)$")}
+
+
+def core_version_of(component: str, output: str) -> str:
+    """The version `<binary> version` printed, as the release's tag writes it ("" unknown)."""
+    m = _CORE_VERSION_RE[component].search(output)
+    if m is None:
+        return ""
+    return f"v{m.group(1)}" if component == "xray" else f"app/v{m.group(1)}"
+
+
+def core_tag_ok(component: str, tag: str) -> bool:
+    return bool(_TAG_RE[component].match(tag))
+
+
+def version_tuple(tag: str) -> tuple[int, ...]:
+    m = re.search(r"([0-9]+)\.([0-9]+)\.([0-9]+)$", tag)
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+CORE_PINS_META = "core_versions"
+
+
+def core_pins(env: Mapping[str, str]) -> dict[str, str]:
+    """The versions the bot pinned after a «core» run (schema_meta ``core_versions``, written
+    by services/core_update.py), read-only (mode=ro: the bot owns the WAL); {} when unknown."""
+    from urllib.parse import quote
+
+    db = host_path(env.get("DB_PATH", "").strip() or f"{APP_DIR}/data/vpn.db")
+    if not db.is_file():
+        return {}
+    try:
+        conn = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT value FROM schema_meta WHERE key = ?", (CORE_PINS_META,)).fetchone()
+        finally:
+            conn.close()
+        data = json.loads(row[0]) if row else {}
+    except (sqlite3.Error, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: str(v) for k, v in data.items() if k in CORE_BINARIES and isinstance(v, str) and core_tag_ok(k, v)}
 
 
 def env_file_values(path: Path) -> dict[str, str]:

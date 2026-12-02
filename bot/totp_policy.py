@@ -175,6 +175,14 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "relay_hardening.relay_filter_list": "view: the relays' input filters",
     "ssh_port.relay_ssh_port_list": "view: the relays' SSH ports",
     "ssh_port.relay_ssh_port_card": "view: a relay's SSH port and migration",
+    # ── REALITY rotation, compromise, core update: screens; runs and notices are gated ─
+    "admin_rotation.reality_menu": "view: the REALITY rotation screen; a rotation is gated (wizard_reality)",
+    "admin_rotation.reality_notify": "view: the confirmation of the notice; sending is gated (reality_notice)",
+    "admin_rotation.compromise_menu": (
+        "view: the compromise checkboxes (the ticks travel in the button) and who is affected; the run is gated"
+    ),
+    "admin_rotation.compromise_notify": "view: the confirmation of the notice; sending is gated (compromise_notice)",
+    "admin_rotation.core_menu": "view: the Xray / Hysteria2 versions; an update is gated (wizard_core)",
     # ── decoy site ──────────────────────────────────────────────────────────────
     "admin_site.site_menu": "view: the site screen",
     "admin_site.site_pages": "view: the site's pages",

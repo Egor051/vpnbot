@@ -35,6 +35,23 @@ class TotpRepository:
         )
         return _credential(row) if row is not None else None
 
+    async def list_secrets(self) -> list[tuple[int, str]]:
+        """(user, ciphertext) of every stored secret, enabled or pending — «Компрометация»
+        re-encrypts them (services/totp.py)."""
+        rows = await self.db.conn.execute_fetchall(
+            "SELECT telegram_user_id, secret_enc FROM totp_credentials ORDER BY telegram_user_id"
+        )
+        return [(int(row["telegram_user_id"]), str(row["secret_enc"])) for row in rows]
+
+    async def replace_secret(self, user_id: int, old_enc: str, new_enc: str) -> bool:
+        """The same secret under a new key: only where the row still holds *old_enc*."""
+        cursor = await self.db.conn.execute(
+            "UPDATE totp_credentials SET secret_enc = ? WHERE telegram_user_id = ? AND secret_enc = ?",
+            (new_enc, user_id, old_enc),
+        )
+        await self.db.commit()
+        return cursor.rowcount == 1
+
     async def count_credentials(self) -> int:
         row = await self.db.conn.execute_fetchone("SELECT COUNT(*) AS n FROM totp_credentials WHERE enabled = 1")
         return int(row["n"]) if row is not None else 0
