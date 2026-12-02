@@ -276,6 +276,11 @@ async def main() -> None:
                 await bundle_reconcile_runner.shutdown()
             except Exception:
                 logger.warning("All-in-One bulk reconcile shutdown failed", exc_info=True)
+            # The live panels' refresh loops (they have no timer of their own).
+            try:
+                services.auto_refresh.cancel_all()
+            except Exception:
+                logger.warning("Live refresh loops shutdown failed", exc_info=True)
             # The startup reconcile of the hub's proxy ports, if it is still running.
             fallback = getattr(services, "fallback", None)
             if fallback is not None:

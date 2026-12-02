@@ -65,13 +65,13 @@ class _FakeRefreshManager:
 
     def __init__(self) -> None:
         self.refresh = None
-        self.on_expire = None
+        self.owner = None
         self.started_key = None
 
-    def start(self, key, *, refresh, on_expire) -> None:  # type: ignore[no-untyped-def]
+    def start(self, key, *, refresh, owner=None) -> None:  # type: ignore[no-untyped-def]
         self.started_key = key
         self.refresh = refresh
-        self.on_expire = on_expire
+        self.owner = owner
 
     def cancel(self, key) -> None:  # type: ignore[no-untyped-def]
         pass

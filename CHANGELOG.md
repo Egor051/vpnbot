@@ -447,6 +447,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   endpoint's render and the card use it; «Состав» says «подписка сейчас не отдаёт ни одного ключа»
   instead of standing empty. The traffic figures are unchanged (every child). «Конфиг» was
   checked: it hands out the sub-URL only.
+- **«📊 Мониторинг» threw the admin out after an hour.** The server-status card's refresh loop had a
+  lifetime cap (`services/auto_refresh.py`: `DEFAULT_DURATION_SECONDS = 3600`) and then put the admin
+  panel over the card — meant to stop an abandoned card from editing forever. The cap is gone; the
+  loop ends when the user leaves the card instead: any other button or anything sent to the bot
+  (`bot/middlewares/live_refresh.py`, by the user who opened it), the message deleted or no longer
+  editable, an edit Telegram refuses for good (a Bad Request other than «not modified», a blocked
+  bot), the role taken away, the process stopping. «message is not modified» is no error; a 429 is
+  waited out for its full `retry_after` (no 30 s clamp) and the loop goes on; a transient failure
+  (network, 5xx, a failed snapshot) skips one tick. One message, one loop; the interval stays 3 s.
 - **deploy.sh: a build that dies right at start passed the health poll.** Under `Type=simple`
   `is-active` is true at fork; NRestarts was read once, before the first crash; and with no migration
   `verify_schema_migration`'s first poll already saw the target schema — so a bot that exited a second

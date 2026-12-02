@@ -8,7 +8,7 @@ from bot.container import Services
 from bot.formatters import dashboard_text, server_status_text
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error
-from bot.keyboards.admin import admin_panel_keyboard, dashboard_keyboard, server_status_keyboard
+from bot.keyboards.admin import dashboard_keyboard, server_status_keyboard
 from bot.messages import (
     edit_message_for_refresh,
     message_target_key,
@@ -72,10 +72,14 @@ async def _render_server_status(callback: CallbackQuery, services: Services) -> 
 
 
 def _start_server_status_auto_refresh(callback: CallbackQuery, services: Services) -> None:
-    """Keep the server-status card live: re-render it every few seconds for up to
-    an hour, then fall back to the admin panel so an abandoned card stops
-    sampling the host. Re-opening the panel restarts the timer; navigating away
-    cancels it (see the ``admin:panel`` handler)."""
+    """Keep the server-status card live: re-render it every few seconds for as long
+    as it is on screen — no lifetime cap (services/auto_refresh.py).
+
+    The loop belongs to the user who opened the card and ends when they leave it:
+    any other button or screen of theirs (bot/middlewares/live_refresh.py, and the
+    ``admin:panel`` / section handlers that replace this very message), the message
+    deleted or no longer editable, the user no longer a superadmin. Re-opening the
+    card (or «Подробно») restarts it: one loop per message, ever."""
     message = callback.message
     user = callback.from_user
     if user is None or message is None or isinstance(message, InaccessibleMessage):
@@ -88,25 +92,20 @@ def _start_server_status_auto_refresh(callback: CallbackQuery, services: Service
     async def refresh() -> bool:
         try:
             await require_superadmin(services, user_id)
-            status = await services.server_status.snapshot_averaged()
-            online = await services.online_clients.get()
         except Exception:
-            logger.debug("server status auto-refresh snapshot failed", exc_info=True)
+            logger.info("server status auto-refresh: user %s is no longer a superadmin; the card stops", user_id)
             return False
+        # A failed snapshot is a transient tick failure: the loop skips it and the
+        # card stays (services/auto_refresh.py).
+        status = await services.server_status.snapshot_averaged()
+        online = await services.online_clients.get()
         return await edit_message_for_refresh(
             message,
             server_status_text(status, online),
             reply_markup=server_status_keyboard(services.server_status.detailed),
         )
 
-    async def on_expire() -> None:
-        await edit_message_for_refresh(
-            message,
-            t("admin_panel_title"),
-            reply_markup=admin_panel_keyboard(subscription_enabled=services.settings.subscription_enabled),
-        )
-
-    services.auto_refresh.start(key, refresh=refresh, on_expire=on_expire)
+    services.auto_refresh.start(key, refresh=refresh, owner=user_id)
 
 
 def stop_server_status_auto_refresh(message: Message | InaccessibleMessage | None, services: Services) -> None:

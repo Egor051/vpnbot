@@ -22,13 +22,13 @@ from bot.handlers.start import start_command
 from bot.keyboards.common import main_menu
 from bot.keyboards.keys import key_actions_keyboard, keys_list_keyboard
 from bot.messages import (
-    _MAX_LIVE_REFRESH_RETRY_AFTER,
     _MAX_REFRESH_RETRY_AFTER,
     edit_message_for_refresh,
     safe_edit_message_text,
 )
 from models.dto import AccessRequest, UnblockUserWarning, User, VpnKey
 from models.enums import AccessRequestStatus, UserRole, VpnKeyStatus, VpnKeyType
+from services.auto_refresh import RefreshBackoff
 from services.errors import AccessDenied, NotFound
 
 
@@ -1029,86 +1029,23 @@ class _RefreshMessage:
             raise outcome
 
 
-def test_refresh_honours_retry_after_then_succeeds() -> None:
-    slept: list[float] = []
+def test_refresh_hands_retry_after_to_the_loop() -> None:
+    """A 429 is not waited out here: the loop waits the ``retry_after`` in full
+    (services/auto_refresh.py, RefreshBackoff) and goes on — the panel has no timer
+    that a long wait could run out."""
+    for seconds in (2, int(_MAX_REFRESH_RETRY_AFTER) + 10, 3600):
+        message = _RefreshMessage([_retry_after(seconds)])
 
-    async def sleep(delay: float) -> None:
-        slept.append(delay)
+        async def run(message: _RefreshMessage = message) -> bool:
+            return await edit_message_for_refresh(message, "text")  # type: ignore[arg-type]
 
-    message = _RefreshMessage([_retry_after(2), None])
-
-    async def run() -> bool:
-        return await edit_message_for_refresh(message, "text", sleep=sleep)  # type: ignore[arg-type]
-
-    result = asyncio.run(run())
-
-    assert result is True
-    assert slept == [2.0]  # waited exactly retry_after, once
-    assert message.edit_calls == 2  # initial attempt + one retry
-
-
-def test_refresh_caps_retry_after_at_loop_ceiling() -> None:
-    slept: list[float] = []
-
-    async def sleep(delay: float) -> None:
-        slept.append(delay)
-
-    # retry_after far above the ceiling: the loop path waits out the *loop*
-    # ceiling (a realistic penalty window), not the short user-facing clamp, so
-    # a single tick honours the back-off instead of re-poking mid-cooldown.
-    message = _RefreshMessage([_retry_after(3600), None])
-
-    async def run() -> bool:
-        return await edit_message_for_refresh(message, "text", sleep=sleep)  # type: ignore[arg-type]
-
-    result = asyncio.run(run())
-
-    assert result is True
-    assert slept == [_MAX_LIVE_REFRESH_RETRY_AFTER]
-    # The loop path must wait longer than the user-facing one-shot clamp.
-    assert _MAX_LIVE_REFRESH_RETRY_AFTER > _MAX_REFRESH_RETRY_AFTER
-    assert message.edit_calls == 2
-
-
-def test_refresh_retry_after_between_ceilings_is_not_clamped_to_user_cap() -> None:
-    # A retry_after between the user clamp (5s) and the loop ceiling (30s) must
-    # be honoured in full by the loop path — proving the loop no longer reuses
-    # the short user-facing clamp.
-    slept: list[float] = []
-
-    async def sleep(delay: float) -> None:
-        slept.append(delay)
-
-    retry_after = int(_MAX_REFRESH_RETRY_AFTER) + 10  # 15s: above user clamp, below loop cap
-    message = _RefreshMessage([_retry_after(retry_after), None])
-
-    async def run() -> bool:
-        return await edit_message_for_refresh(message, "text", sleep=sleep)  # type: ignore[arg-type]
-
-    result = asyncio.run(run())
-
-    assert result is True
-    assert slept == [float(retry_after)]  # waited the full retry_after, not the 5s user clamp
-    assert message.edit_calls == 2
-
-
-def test_refresh_persistent_flood_keeps_card_alive_without_looping() -> None:
-    slept: list[float] = []
-
-    async def sleep(delay: float) -> None:
-        slept.append(delay)
-
-    # Both the initial edit and the single retry hit 429.
-    message = _RefreshMessage([_retry_after(2), _retry_after(2)])
-
-    async def run() -> bool:
-        return await edit_message_for_refresh(message, "text", sleep=sleep)  # type: ignore[arg-type]
-
-    result = asyncio.run(run())
-
-    assert result is True  # card stays alive; next tick will try again
-    assert len(slept) == 1  # slept once, did not spin on retries
-    assert message.edit_calls == 2  # exactly one retry, no infinite loop
+        try:
+            asyncio.run(run())
+        except RefreshBackoff as exc:
+            assert abs(exc.seconds - seconds) < 1e-9
+        else:
+            raise AssertionError("a 429 must reach the loop as RefreshBackoff")
+        assert message.edit_calls == 1  # no retry mid-cooldown
 
 
 def test_refresh_message_not_modified_returns_true_without_sleeping() -> None:
@@ -1124,7 +1061,7 @@ def test_refresh_message_not_modified_returns_true_without_sleeping() -> None:
     message = _RefreshMessage([not_modified])
 
     async def run() -> bool:
-        return await edit_message_for_refresh(message, "text", sleep=sleep)  # type: ignore[arg-type]
+        return await edit_message_for_refresh(message, "text")  # type: ignore[arg-type]
 
     result = asyncio.run(run())
 
@@ -1146,7 +1083,7 @@ def test_refresh_edit_unavailable_returns_false_without_sleeping() -> None:
     message = _RefreshMessage([gone])
 
     async def run() -> bool:
-        return await edit_message_for_refresh(message, "text", sleep=sleep)  # type: ignore[arg-type]
+        return await edit_message_for_refresh(message, "text")  # type: ignore[arg-type]
 
     result = asyncio.run(run())
 
@@ -1164,7 +1101,7 @@ def test_refresh_success_returns_true_without_sleeping() -> None:
     message = _RefreshMessage([None])
 
     async def run() -> bool:
-        return await edit_message_for_refresh(message, "text", sleep=sleep)  # type: ignore[arg-type]
+        return await edit_message_for_refresh(message, "text")  # type: ignore[arg-type]
 
     result = asyncio.run(run())
 
@@ -1239,7 +1176,6 @@ def test_safe_edit_caps_retry_after_at_ceiling() -> None:
     # Regression guard: the user-facing one-shot edit keeps its short clamp and
     # must NOT inherit the longer live-refresh-loop ceiling — a human is waiting.
     assert slept == [_MAX_REFRESH_RETRY_AFTER]
-    assert slept != [_MAX_LIVE_REFRESH_RETRY_AFTER]
     assert message.edit_calls == 2
     assert message.answer_calls == 0
 
