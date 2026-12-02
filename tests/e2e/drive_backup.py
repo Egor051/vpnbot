@@ -220,7 +220,10 @@ def restore(user: int, path: str, key: str) -> None:
     press(user, *ok)
 
     def ended() -> Any:
-        found = rows("SELECT state, summary, finished_at FROM wizard_runs WHERE id = ?", (run_id,))
+        # `mode = 'restore'`: while apply lays the backup's database, the row with this id is the
+        # SOURCE host's run of the same number (its first setup, long finished) until the helper
+        # carries this host's runs over (carry_over_runs) — without the mode the wait ended there.
+        found = rows("SELECT state, summary, finished_at FROM wizard_runs WHERE id = ? AND mode = 'restore'", (run_id,))
         return found[0] if found and found[0]["finished_at"] else None
 
     row = wait_for(f"the end of the restore run #{run_id}", ended, TIMEOUT)
