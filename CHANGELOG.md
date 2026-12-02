@@ -439,6 +439,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   from each entry keep their own way back. The wizard's «🔑 SSH-порт relay» and «🛡 Входной фильтр
   relay» open «Довести» with the wizard as its origin too. The other sections of the wizard were
   checked: each has one entry and leads back to the wizard.
+- **The All-in-One card listed keys a basic subscription does not serve.** With the main server
+  hidden «в базовых», a basic subscription's «Состав» still listed its direct keys («VLESS (TCP)»,
+  «Hysteria2») — the card listed every child, the endpoint filtered them. ONE function now decides
+  what a subscription serves (`services.key_bundles.served_children`: active children, a relay
+  that is off left out, the «в базовых» filter with its fail-open, the serving order), and both the
+  endpoint's render and the card use it; «Состав» says «подписка сейчас не отдаёт ни одного ключа»
+  instead of standing empty. The traffic figures are unchanged (every child). «Конфиг» was
+  checked: it hands out the sub-URL only.
 - **deploy.sh: a build that dies right at start passed the health poll.** Under `Type=simple`
   `is-active` is true at fork; NRestarts was read once, before the first crash; and with no migration
   `verify_schema_migration`'s first poll already saw the target schema — so a bot that exited a second

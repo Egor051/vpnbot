@@ -37,7 +37,7 @@ from i18n import t
 from models.dto import KeyBundle, KeyTrafficStatsView, VpnKey
 from models.enums import KeyBundleKind, VpnKeyType
 from services.errors import InvalidOperation
-from services.key_bundles import BundleMember, KeyBundleCreateResult, member_protocol, subscription_sort_key
+from services.key_bundles import BundleMember, KeyBundleCreateResult, member_protocol, served_children
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from utils.formatting import code, format_bytes, format_expiry_date, format_msk_datetime, h
 
@@ -211,11 +211,15 @@ def bundle_detail_text(
     available: Availability,
     views: list[KeyTrafficStatsView] | None = None,
     relays: RelaySnapshot = EMPTY_RELAYS,
+    main_basic_visible: bool = True,
 ) -> str:
     """The full bundle screen: card, what is inside it, its traffic, its notices.
 
-    *relays* only orders the «Состав» preview the way the subscription serves it
-    (relay children grouped by relay, in relay order).
+    «Состав» is what the subscription SERVES — :func:`_composition_block`, with
+    *relays* (the relays table) and *main_basic_visible* (the main server's «👁 в
+    базовых») exactly as the endpoint reads them; a BASIC subscription does not list
+    the keys of a hidden server. The traffic block counts every child: it is what
+    was really used.
 
     ``views`` carries the children's traffic, rendered here rather than behind a
     «Статистика» button — the same move the per-key screen makes. ``None`` means the
@@ -236,35 +240,32 @@ def bundle_detail_text(
         lines.append(f"{t('field_expires')}: {h(format_expiry_date(expires_at))}")
     lines.append(f"{t('field_note')}: {h(note or t('none'))}")
     lines.append("")
-    lines.append(_composition_block(keys, relays))
+    lines.append(_composition_block(bundle, keys, relays, main_basic_visible=main_basic_visible))
     lines.append("")
     lines.extend(bundle_stats_block(views))
     _with_notices(lines, bundle_notices(available, with_marks_legend=marks_legend_for(bundle)))
     return "\n".join(lines)
 
 
-def _composition_block(keys: list[VpnKey], relays: RelaySnapshot) -> str:
+def _composition_block(
+    bundle: KeyBundle, keys: Sequence[VpnKey], relays: RelaySnapshot, *, main_basic_visible: bool
+) -> str:
+    """«Состав»: the preview of the profile list the client imports — the children
+    the subscription serves, in the order it serves them.
+
+    Decided by :func:`services.key_bundles.served_children`, the very function the
+    subscription endpoint renders with: no second filter here that could drift from
+    it. A child the subscription does not serve (its server hidden «в базовых» in a
+    basic subscription, its relay switched off, not active) is not listed; when
+    nothing is served the block says so instead of standing empty.
+    """
     if not keys:
         return f"{t('bundle_composition')}: {h(t('none'))}"
-    entries = "\n".join(
-        f"• {h(bundle_key_label(key))} #{key.id}" for key in _in_subscription_order(keys, relays)
-    )
+    served = served_children(bundle.kind, keys, relays, main_basic_visible=main_basic_visible).keys
+    if not served:
+        return f"{t('bundle_composition')}: {t('bundle_composition_nothing_served')}"
+    entries = "\n".join(f"• {h(bundle_key_label(key))} #{key.id}" for key in served)
     return f"{t('bundle_composition')}:\n{entries}"
-
-
-def _in_subscription_order(keys: list[VpnKey], relays: RelaySnapshot) -> list[VpnKey]:
-    """Order the children the way the subscription serves them.
-
-    «Состав» is a preview of the profile list the client is about to import, so it
-    has to agree with it: the same order — direct children first, then the
-    children of each relay in relay order, each group from the member giving the
-    best connection to the worst.
-    Sorted with the renderer's own sort key rather than left in row order, which
-    for a bundle provisioned before the seam's order last changed would show
-    something the client never displays. Unknown members keep their relative
-    position at the end of their group instead of disappearing.
-    """
-    return sorted(keys, key=lambda key: subscription_sort_key(key, relays))
 
 
 # ── create ────────────────────────────────────────────────────────────────────
@@ -306,6 +307,7 @@ def bundle_created_text(
     settings: Settings,
     available: Availability,
     relays: RelaySnapshot = EMPTY_RELAYS,
+    main_basic_visible: bool = True,
 ) -> str:
     """What the user gets after a successful create — including a partial one.
 
@@ -327,7 +329,7 @@ def bundle_created_text(
         "",
         bundle_card_text(result.bundle, viewer_user_id=viewer_user_id),
         "",
-        _composition_block(list(result.keys), relays),
+        _composition_block(result.bundle, list(result.keys), relays, main_basic_visible=main_basic_visible),
     ]
     visible_skipped = [member for member in result.skipped if member_protocol(member) in available]
     if visible_skipped:
