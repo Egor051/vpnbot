@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from relay_fakes import pair
 from test_relay import ADMIN
 from test_relay_agents import TARGET, _hello
 from test_relay_unified import RU1_IP, Callback, Env, FakeTotp, _services, fsm
@@ -128,7 +130,7 @@ class RelaySim:
 async def _he2(world: Env, **kw: Any) -> RelaySim:
     """ru1 paired, its agent's status as he2's: SSH 22, the filter off."""
     issued = await world.service.issue_attach(ADMIN, 1, target_host=TARGET)
-    await world.service.complete(ADMIN, issued.pairing.id, RU1_IP)
+    await pair(world.service, ADMIN, issued.pairing.id, RU1_IP)
     sim = RelaySim(world, **kw)
     await world.service.agent_status(ADMIN, 1)
     return sim
@@ -180,7 +182,7 @@ async def test_a_new_relay_left_on_22_without_a_filter_is_told_once_after_its_pa
     env.client.replies["hello"] = _hello(agent="4", input_status=OFF, ssh_ports=[22],
                                          ssh_migration={"ssh_port": "22", "state": "steady"})
     issued = await env.service.issue_new(ADMIN, name="he2", host="203.0.113.50", target_host=TARGET)
-    relay = (await env.service.complete(ADMIN, issued.pairing.id, "203.0.113.50")).relay
+    relay = (await pair(env.service, ADMIN, issued.pairing.id, "203.0.113.50")).relay
     assert len(sent) == 1, "told right after the pairing"
     text, markup = sent[0]
     assert text.startswith("<b>⚠️ relay he2: " + t("relay_harden_what_ssh") + ", " + t("relay_harden_what_filter"))

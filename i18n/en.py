@@ -2937,4 +2937,34 @@ STRINGS: dict[str, str] = {
     "relay_agent_rolled_back": "↩️ Rollback: {state} — {message}",
     "relay_rollback_agent_old": "The relay's agent ({version}) has no rollback — update the agent first.",
     "dangerous_relay_rollback": "rolling a relay back to its previous release",
+    # ── TOTP: the gaps of the review (bot/totp_gate.py, bot/totp_policy.py) ─────
+    "dangerous_protocol_enable": "enabling a protocol (the backend starts serving, the firewall opens its ports)",
+    "dangerous_warp_routes": "the WARP routes (on, off, re-run)",
+    "dangerous_warp_killswitch": "the WARP kill-switch",
+    "dangerous_warp_config": "the WARP tunnel's config (upload, replace, delete)",
+    "dangerous_warp_split": "the WARP split list and its sources",
+    "dangerous_maintenance": "the maintenance mode and its broadcast to every user",
+    "dangerous_broadcast": "a broadcast to users",
+    "dangerous_user_role": "the moderator role",
+    "dangerous_user_block": "blocking or unblocking a user",
+    "dangerous_bundles_reconcile": "the bulk run over every subscription (All-in-One)",
+    "dangerous_ssh_port_confirm": "confirming the server's new SSH port (the old one is closed)",
+    "dangerous_ufw_confirm": "confirming a UFW rules change (the dead-man is disarmed)",
+    "totp_gate_repeat_command": "Now send the command again.",
+    # ── relay pairing: the host key's fingerprint (docs/relay.md) ───────────────
+    "relay_host_key_probing": "⏳ Connecting to the relay over SSH, getting its host key…",
+    "relay_host_key_check": (
+        "🔑 <b>The relay's host key</b> {ssh}\n\n{fingerprint}\n\n"
+        "Compare it with the fingerprint the installer printed on the relay at the end "
+        "(«Отпечаток SSH-ключа этого relay»). Does it match character for character?\n\n"
+        "Until you answer, the key is not stored and the pairing code is not sent to the relay."
+    ),
+    "btn_relay_host_key_ok": "✅ It matches",
+    "btn_relay_host_key_no": "❌ No",
+    "relay_host_key_rejected": (
+        "❌ Pairing cancelled: fingerprint {fingerprint} not confirmed. The key is not stored.\n\n"
+        "Check the relay's address. To connect it, issue a new code and run the installer on the relay again."
+    ),
+    "relay_host_key_stale": "This button is about another key, or the pairing is over — send the relay's address again.",
+    "relay_host_key_unconfirmed": "The relay's key fingerprint is not confirmed — send the relay's address again.",
 }

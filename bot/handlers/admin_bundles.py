@@ -32,6 +32,7 @@ from collections.abc import Callable, Coroutine
 from typing import Any
 
 from aiogram import F, Router
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
 from bot.bundles import require_subscription_ui
@@ -49,6 +50,7 @@ from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
 from bot.progress import PROGRESS_EDIT_INTERVAL_SECONDS as PROGRESS_INTERVAL
 from bot.progress import ProgressMessage, Timer, current_timer, steps_of
+from bot.totp_gate import require_totp
 from i18n import t
 from models.enums import KeyBundleKind
 from services.key_bundles import ReconcileOutcome, ReconcileResult, ReconcileSummary
@@ -182,8 +184,9 @@ async def admin_bundles_plan(callback: CallbackQuery, services: Services) -> Non
 
 
 @router.callback_query(F.data.startswith("admin:aio:run:"))
-async def admin_bundles_run(callback: CallbackQuery, services: Services) -> None:
-    """Start the confirmed bulk run in the background and return at once."""
+async def admin_bundles_run(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """Start the confirmed bulk run in the background and return at once. Dangerous
+    (TOTP): it creates or deletes members in EVERY active subscription."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
     if callback.from_user is None or callback.message is None or callback.data is None:
@@ -192,6 +195,8 @@ async def admin_bundles_run(callback: CallbackQuery, services: Services) -> None
         await require_superadmin(services, callback.from_user.id)
         require_subscription_ui(services)
         mode = _mode(callback.data, "run")
+        if not await require_totp(callback, state, services, action="bundles_reconcile"):
+            return
     except Exception as exc:
         await answer_callback_error(callback, exc)
         return

@@ -182,6 +182,9 @@ RELAY_BACKUP_ROOT="/var/backups/vpn-relay"
 # SBIN_DIR, never this).
 readonly RELAY_AGENT_COMMAND="/usr/local/sbin/vpn-relay-agent"
 RELAY_MIN_FREE_MB=300
+# Where the host keys of sshd live (the fallback when `sshd -T` does not list them):
+# relay_report prints their fingerprints for the operator to compare in the bot.
+SSH_HOST_KEY_DIR="/etc/ssh"
 # Accepted clock skew between the main server and the relay for the code's expiry.
 RELAY_CODE_SKEW=300
 # python3-venv: a relay's deploy.sh (Phase 1) builds its test venv with `python3 -m
@@ -1593,8 +1596,50 @@ os.replace(tmp, path)
 PY
 }
 
+# The SHA256 fingerprints of this host's SSH host keys, one line each, ed25519 first:
+# `SHA256:<base64> (ED25519)` — exactly what the bot shows when it completes the
+# pairing (services/relay_ssh.py host_key_fingerprint, the same rule; pinned by
+# tests/test_install_relay.py). The keys sshd serves (`sshd -T` hostkey), else every
+# ${SSH_HOST_KEY_DIR}/ssh_host_*_key.pub. Prints nothing when there is no readable key.
+relay_host_key_fingerprints() {
+  local key
+  local -a pubs=()
+  while IFS= read -r key; do
+    if [[ -n "$key" && -r "${key}.pub" ]]; then pubs+=("${key}.pub"); fi
+  done < <(sshd -T 2>/dev/null | awk '$1 == "hostkey" {print $2}' || true)
+  if [[ ${#pubs[@]} -eq 0 ]]; then
+    for key in "${SSH_HOST_KEY_DIR}"/ssh_host_*_key.pub; do
+      if [[ -r "$key" ]]; then pubs+=("$key"); fi
+    done
+  fi
+  if [[ ${#pubs[@]} -eq 0 ]]; then return 0; fi
+  python3 -I - "${pubs[@]}" <<'PY'
+import base64, binascii, hashlib, sys
+LABELS = {"ssh-ed25519": "ED25519", "ecdsa-sha2-nistp256": "ECDSA", "ecdsa-sha2-nistp384": "ECDSA",
+          "ecdsa-sha2-nistp521": "ECDSA", "ssh-rsa": "RSA"}
+ORDER = ("ED25519", "ECDSA", "RSA")
+lines = []
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="ascii") as fh:
+            fields = fh.read().split()
+        raw = base64.b64decode(fields[1], validate=True)
+    except (OSError, IndexError, ValueError, binascii.Error):
+        continue
+    label = LABELS.get(fields[0])
+    if label is None:
+        continue
+    digest = base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii").rstrip("=")
+    line = f"SHA256:{digest} ({label})"
+    if line not in lines:
+        lines.append(line)
+for line in sorted(lines, key=lambda item: ORDER.index(item.rsplit("(", 1)[1].rstrip(")"))):
+    print(line)
+PY
+}
+
 relay_report() {
-  local target_ip src port
+  local target_ip src port fps
   target_ip="$(resolve_target "$PAIR_TARGET")"
   src="$(ip -4 route get "${target_ip:-1.1.1.1}" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)"
   port="$(sshd_ports | head -n1)"
@@ -1605,6 +1650,15 @@ relay_report() {
     printf '%s\n' "(адрес выше внутренний — этот хост за NAT: отправьте его публичный IPv4 или DNS-имя и ssh-порт ${port:-22})" >&2
   fi
   printf '%s\n' "Pairing-код действует до $(date -u -d "@${PAIR_EXP}" '+%H:%M UTC'); бот завершит подключение по SSH." >&2
+  # The bot shows the fingerprint of the key it met and asks «Совпадает?»: the operator
+  # compares it with these lines before the key is pinned (docs/relay.md).
+  fps="$(relay_host_key_fingerprints)"
+  if [[ -n "$fps" ]]; then
+    printf '\n%s\n' "Отпечаток SSH-ключа этого relay (бот покажет отпечаток при подключении — сравните и нажмите «Совпадает» только при полном совпадении):" >&2
+    printf '%s\n' "$fps" | sed 's/^/  /' >&2
+  else
+    printf '\n%s\n' "Отпечаток SSH-ключа не прочитан: посмотрите его сами (ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub) и сравните с тем, что покажет бот." >&2
+  fi
   log "relay installed (${STATE}); address hint ${src:-?}:${port:-?}"
 }
 

@@ -227,6 +227,16 @@ def pairing_keyboard(pairing: RelayPairing) -> InlineKeyboardMarkup:
     )
 
 
+def host_key_keyboard(pairing_id: int, tag: str) -> InlineKeyboardMarkup:
+    """«✅ Совпадает» (bound to THIS key by its tag) / «❌ Нет» under the fingerprint."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            _row(t("btn_relay_host_key_ok"), f"admin:rpair:{pairing_id}:hk:{tag}"),
+            _row(t("btn_relay_host_key_no"), f"admin:rpair:{pairing_id}:hk:no"),
+        ]
+    )
+
+
 def pairing_retry_keyboard(pairing_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[

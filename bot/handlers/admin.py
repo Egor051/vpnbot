@@ -81,6 +81,7 @@ from bot.messages import awg_config_filename, safe_callback_answer, safe_edit_me
 from bot.pagination import MAX_PAGE, page_offset, split_page
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimitExceeded, RateLimiter
+from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from models.dto import RecipientFilter, TelegramUserProfile
 from models.access import is_blocked_user
@@ -615,6 +616,10 @@ async def admin_announcement_send(
     try:
         async with _announcement_confirm_locks.lock(callback.from_user.id):
             await require_superadmin(services, callback.from_user.id)
+            # A broadcast to every recipient of the segment: dangerous (TOTP). The
+            # dialog (its state and the message to send) is kept across the code.
+            if not await require_totp(callback, state, services, action="broadcast", keep_dialog=True):
+                return
             data = await state.get_data()
             if "from_chat_id" not in data or "message_id" not in data:
                 await safe_callback_answer(callback, t("announce_stale"), show_alert=True)
@@ -654,6 +659,8 @@ async def admin_announcement_schedule_request(callback: CallbackQuery, state: FS
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="broadcast", keep_dialog=True):
+            return
         await state.set_state(AdminAnnouncementStates.waiting_schedule_time)
         await safe_callback_answer(callback)
         await safe_edit_message_text(
@@ -674,6 +681,10 @@ async def admin_announcement_schedule_time(message: Message, state: FSMContext, 
         return
     try:
         await require_superadmin(services, message.from_user.id)
+        if not await still_elevated(services, message.from_user.id):
+            await state.clear()
+            await message.answer(t("relay_reauth"), reply_markup=admin_group_keyboard("comms"))
+            return
         scheduled_at = _parse_schedule_time(message.text or "")
         if scheduled_at is None:
             await message.answer(t("announce_invalid_time"))
@@ -770,7 +781,10 @@ async def admin_announcement_batch_confirm(callback: CallbackQuery, services: Se
 
 
 @router.callback_query(F.data.regexp(r"^admin:announce:(resume|retry|cancelbatch):\d+:ok$"))
-async def admin_announcement_batch_action(callback: CallbackQuery, services: Services, bot: Bot, rate_limiter: RateLimiter | None = None) -> None:
+async def admin_announcement_batch_action(
+    callback: CallbackQuery, services: Services, bot: Bot, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
     """Resume, retry, or cancel the selected announcement batch (confirmed)."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
@@ -782,6 +796,9 @@ async def admin_announcement_batch_action(callback: CallbackQuery, services: Ser
         await require_superadmin(services, callback.from_user.id)
         _admin, _announce, action, raw_batch_id, _ok = callback.data.split(":", 4)
         batch_id = int(raw_batch_id)
+        # Resume / retry send a broadcast (TOTP); stopping one needs no code.
+        if action != "cancelbatch" and not await require_totp(callback, state, services, action="broadcast"):
+            return
         if action == "cancelbatch":
             await safe_callback_answer(callback, t("announce_update_list"))
             result = await services.announcements.cancel_batch(
@@ -1124,8 +1141,12 @@ async def admin_set_moderator_confirm(callback: CallbackQuery, services: Service
 
 
 @router.callback_query(F.data.regexp(r"^admin:setmoderator:\d+:ok$"))
-async def admin_set_moderator(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None) -> None:
-    """Toggle the moderator role for the selected user (confirmed)."""
+async def admin_set_moderator(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
+    """Toggle the moderator role for the selected user (confirmed). Dangerous (TOTP):
+    a moderator decides access requests and blocks users."""
     if callback.from_user is None or callback.data is None:
         return
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
@@ -1133,6 +1154,8 @@ async def admin_set_moderator(callback: CallbackQuery, services: Services, rate_
     await safe_callback_answer(callback, t("processing"))
     try:
         actor = await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="user_role"):
+            return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "admin_set_moderator", 10)
         user_id = parse_int_callback(callback.data.split(":")[2])
@@ -1184,8 +1207,12 @@ async def admin_block_user(callback: CallbackQuery, services: Services) -> None:
 
 
 @router.callback_query(F.data.regexp(r"^admin:block:confirm:\d+$"))
-async def admin_block_user_confirm(callback: CallbackQuery, services: Services, bot: Bot, rate_limiter: RateLimiter | None = None) -> None:
-    """Block the user, revoke their active keys, and notify them."""
+async def admin_block_user_confirm(
+    callback: CallbackQuery, services: Services, bot: Bot, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
+    """Block the user, revoke their active keys, and notify them. Dangerous (TOTP) for
+    a superadmin who has it on; a moderator (no TOTP) passes the gate."""
     if callback.from_user is None or callback.data is None:
         return
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
@@ -1196,6 +1223,8 @@ async def admin_block_user_confirm(callback: CallbackQuery, services: Services, 
             rate_limiter.check(callback.from_user.id, "admin_block_user", 5)
         user_id = int(callback.data.rsplit(":", 1)[-1])
         actor = await require_moderator_or_admin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="user_block"):
+            return
         current = await services.users.get_user(user_id)
         if is_blocked_user(current):
             if callback.message:
@@ -1265,8 +1294,11 @@ async def admin_unblock_user(callback: CallbackQuery, services: Services) -> Non
 
 
 @router.callback_query(F.data.regexp(r"^admin:unblock:confirm:\d+$"))
-async def admin_unblock_user_confirm(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None) -> None:
-    """Unblock the selected user."""
+async def admin_unblock_user_confirm(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
+    """Unblock the selected user (TOTP for a superadmin who has it on, as a block)."""
     if callback.from_user is None or callback.data is None:
         return
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
@@ -1277,6 +1309,8 @@ async def admin_unblock_user_confirm(callback: CallbackQuery, services: Services
             rate_limiter.check(callback.from_user.id, "admin_unblock_user", 5)
         user_id = int(callback.data.rsplit(":", 1)[-1])
         actor = await require_moderator_or_admin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="user_block"):
+            return
         warning = await services.users.inspect_unblock_risk(callback.from_user.id, user_id)
         has_used_trial = not await services.trial_access.can_request_trial(user_id)
         if not is_blocked_user(warning.user):

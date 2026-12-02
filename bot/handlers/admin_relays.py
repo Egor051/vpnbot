@@ -7,6 +7,9 @@ about how it is managed: its agent (status, update, ports/target, disconnect) or
 for a relay set up by hand — «🔗 Подключить агент (ключи не меняются)». «Добавить
 relay» is the only way to create one: a name, the public host for links and a
 pairing code (services/relays.py). A new relay starts OUT of subscriptions.
+Completing a pairing is two steps: the relay's SSH address → its host key's
+fingerprint, to compare with the one ``install.sh --relay`` printed → «✅ Совпадает»
+(the hello, the checks, the key pinned) or «❌ Нет» (the pairing cancelled, no key kept).
 
 «в подписках» acts on every issued subscription at once: adding a relay creates
 its members in every active bundle, removing it deletes them — a dry run and a
@@ -60,6 +63,7 @@ from bot.keyboards.admin_relays import (
     SUBS_REMOVE,
     add_ipv4_keyboard,
     add_name_keyboard,
+    host_key_keyboard,
     pairing_keyboard,
     pairing_retry_keyboard,
     relay_back_keyboard,
@@ -79,7 +83,7 @@ from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import STATES, ProgressMessage, Timer, steps_of
 from bot.fallback import fallback_state_line
 from bot.relays import outcome_text, pairing_text, relay_card_text, relay_delete_text, relays_list_text
-from bot.totp_gate import Resume, register_resume, require_totp, require_totp_in_place
+from bot.totp_gate import Resume, register_resume, require_totp, require_totp_in_place, still_elevated
 from config.validators import format_ipv4_networks, ipv4_address
 from i18n import t
 from models.dto import Relay, RelayPairing
@@ -168,14 +172,6 @@ async def _guard_message(message: Message, services: Services) -> bool:
         return False
     await require_superadmin(services, message.from_user.id)
     return True
-
-
-async def _still_elevated(services: Services, user_id: int) -> bool:
-    """A typed step of a dangerous action: TOTP (when on) must still be fresh."""
-    totp = getattr(services, "totp", None)
-    if totp is None:
-        return True
-    return not await totp.is_enabled(user_id) or totp.is_elevated(user_id)
 
 
 def _reason(services: Services) -> Any:
@@ -884,7 +880,7 @@ async def _apply_edit(message: Message, state: FSMContext, services: Services, f
             return
         relay_id = int(raw_id)
         actor = message.from_user.id
-        if not await _still_elevated(services, actor):
+        if not await still_elevated(services, actor):
             await _reauth(message, state, relay_id)
             return
         value = message.text or ""
@@ -1063,7 +1059,7 @@ async def _show_pairing(message: Message, issued: IssuedPairing, relay: Relay | 
 
 
 async def _issue_new(message: Message, state: FSMContext, services: Services, actor: int, target: str, *, edit: bool) -> None:
-    if not await _still_elevated(services, actor):
+    if not await still_elevated(services, actor):
         await _reauth(message, state)
         return
     draft = await _draft(state)
@@ -1153,7 +1149,7 @@ async def relay_attach_target(message: Message, state: FSMContext, services: Ser
             return
         assert message.from_user is not None
         relay_id = int((await state.get_data()).get("relay_id") or 0)
-        if not await _still_elevated(services, message.from_user.id):
+        if not await still_elevated(services, message.from_user.id):
             await _reauth(message, state, relay_id)
             return
         try:
@@ -1736,7 +1732,7 @@ async def relay_agent_forward_input(message: Message, state: FSMContext, service
             return
         assert message.from_user is not None
         relay_id = int((await state.get_data()).get("relay_id") or 0)
-        if not await _still_elevated(services, message.from_user.id):
+        if not await still_elevated(services, message.from_user.id):
             await _reauth(message, state, relay_id)
             return
         relay = await services.relays.get(message.from_user.id, relay_id)
@@ -1907,24 +1903,19 @@ async def relay_connect(callback: CallbackQuery, state: FSMContext, services: Se
 
 @router.message(AdminRelayStates.pair_address)
 async def relay_connect_address(message: Message, state: FSMContext, services: Services) -> None:
+    """The relay's SSH address: the relay's host key is learned — NOT pinned — and its
+    fingerprint shown, to compare with the installer's line on the relay."""
     try:
         if not await _guard_message(message, services):
             return
         assert message.from_user is not None
         pairing_id = int((await state.get_data()).get("relay_pairing") or 0)
-        if not await _still_elevated(services, message.from_user.id):
+        if not await still_elevated(services, message.from_user.id):
             await _reauth(message, state)
             return
-        progress = await message.answer(t("relay_connecting"))
+        progress = await message.answer(t("relay_host_key_probing"))
         try:
-            outcome = await services.relays.complete(message.from_user.id, pairing_id, message.text or "")
-        except PairingCheckFailed as exc:
-            await safe_edit_message_text(
-                progress,
-                t("relay_check_failed_pairing", checks=h(exc.checks.describe())),
-                reply_markup=pairing_retry_keyboard(pairing_id),
-            )
-            return
+            probe = await services.relays.probe_host_key(message.from_user.id, pairing_id, message.text or "")
         except ServiceError as exc:
             await safe_edit_message_text(
                 progress,
@@ -1933,9 +1924,69 @@ async def relay_connect_address(message: Message, state: FSMContext, services: S
             )
             return
         await state.clear()
-        await safe_edit_message_text(progress, outcome_text(outcome), reply_markup=relay_back_keyboard(outcome.relay.id))
+        await safe_edit_message_text(
+            progress,
+            t("relay_host_key_check", ssh=code(f"{probe.ssh_host}:{probe.ssh_port}"), fingerprint=code(probe.fingerprint)),
+            reply_markup=host_key_keyboard(pairing_id, probe.tag),
+        )
     except Exception as exc:
         await answer_message_error(message, exc)
+
+
+@router.callback_query(F.data.regexp(r"^admin:rpair:\d+:hk:[0-9a-f]{16}$"))
+async def relay_host_key_confirm(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«✅ Совпадает»: the pairing completes PINNED to the key whose fingerprint was shown
+    (TOTP: it is the pairing's own action, relay_connect — asked again if the code is no
+    longer fresh; the learned key waits in the service meanwhile)."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        parts = callback.data.split(":")
+        pairing_id, tag = int(parts[2]), parts[4]
+        probe = services.relays.host_key_probe(pairing_id)
+        if probe is None or probe.tag != tag:
+            await safe_callback_answer(callback, t("relay_host_key_stale"), show_alert=True)
+            return
+        if not await require_totp(callback, state, services, action="relay_connect"):
+            return
+        await safe_callback_answer(callback)
+        await _edit(callback, t("relay_connecting"), InlineKeyboardMarkup(inline_keyboard=[]))
+        try:
+            outcome = await services.relays.complete(callback.from_user.id, pairing_id, confirmed=tag)
+        except PairingCheckFailed as exc:
+            await _edit(
+                callback, t("relay_check_failed_pairing", checks=h(exc.checks.describe())), pairing_retry_keyboard(pairing_id)
+            )
+            return
+        except ServiceError as exc:
+            await _edit(
+                callback, t("relay_connect_failed", error=h(service_error_text(exc))), pairing_retry_keyboard(pairing_id)
+            )
+            return
+        await _edit(callback, outcome_text(outcome), relay_back_keyboard(outcome.relay.id))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^admin:rpair:\d+:hk:no$"))
+async def relay_host_key_reject(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«❌ Нет»: not the relay's key. The pairing is cancelled, the key is not kept."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        pairing_id = int(callback.data.split(":")[2])
+        await _leave_relay_wizard(state)
+        probe = await services.relays.reject_host_key(callback.from_user.id, pairing_id)
+        await safe_callback_answer(callback, t("relay_pairing_cancelled"))
+        fingerprint = code(probe.fingerprint) if probe is not None else "—"
+        await _edit(
+            callback, t("relay_host_key_rejected", fingerprint=fingerprint),
+            InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t("btn_relays_back"), callback_data="admin:relays")]]),
+        )
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
 
 
 # ── buttons of the two former sections still in the chat history ──────────────

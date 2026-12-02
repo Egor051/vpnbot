@@ -1,4 +1,12 @@
 
+"""«🛠 Обслуживание»: the maintenance mode and its broadcasts.
+
+SUPERADMIN only. Switching it on (with or without a typed banner) and off are
+dangerous actions behind the TOTP gate (``maintenance``, bot/totp_gate.py): each
+blocks or unblocks every user and messages all of them. The typed banner checks the
+elevation again when it arrives.
+"""
+
 import logging
 from datetime import datetime, timezone
 
@@ -17,6 +25,7 @@ from bot.keyboards.admin import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 
 router = Router()
@@ -69,6 +78,8 @@ async def admin_maintenance_enable_start(callback: CallbackQuery, state: FSMCont
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="maintenance"):
+            return
         await state.clear()
         await state.set_state(MaintenanceStates.waiting_message)
         await safe_edit_message_text(
@@ -90,6 +101,9 @@ async def admin_maintenance_enable_message(message: Message, state: FSMContext, 
     await state.clear()
     try:
         await require_superadmin(services, message.from_user.id)
+        if not await still_elevated(services, message.from_user.id):
+            await message.answer(t("relay_reauth"), reply_markup=maintenance_panel_keyboard(services.maintenance.is_enabled()))
+            return
         await _enable_and_broadcast(message.from_user.id, message.text, services, bot)
         await message.answer(
             _panel_text(services),
@@ -110,6 +124,8 @@ async def admin_maintenance_enable_default(callback: CallbackQuery, state: FSMCo
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="maintenance"):
+            return
         await _enable_and_broadcast(callback.from_user.id, None, services, bot)
         await safe_edit_message_text(
             callback.message,
@@ -155,6 +171,8 @@ async def admin_maintenance_disable(callback: CallbackQuery, state: FSMContext, 
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="maintenance"):
+            return
         await services.maintenance.disable(callback.from_user.id)
         result = await services.announcements.send_text_to_all(
             actor_user_id=callback.from_user.id,

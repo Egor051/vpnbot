@@ -30,10 +30,13 @@ import stat
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from relay_fakes import pair
 from conftest import wait_until_lock_contended
 from test_relay import ADMIN, _settings
 from test_relay_admin import MODERATOR, _Audit, _Users
@@ -64,7 +67,8 @@ from services.relay_ssh import AgentReply, RelayAgentClient, RelayHostKeyMismatc
 BLOB = base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(range(32))).decode()
 PUBKEY = f"ssh-ed25519 {BLOB}"
 SHA = "0123456789abcdef0123456789abcdef01234567"
-HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyOfTheRelayHostKeyOfTheRelay00"
+# A well-formed ed25519 key (its fingerprint is computed: services/relay_ssh.host_key_fingerprint).
+HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g"
 RELAY_IP = "203.0.113.50"
 PUBLIC_HOST = "relay.example.com"
 TARGET = "vpn.example.com"
@@ -510,16 +514,29 @@ async def test_the_token_is_redacted_from_the_runner_log(tmp_path: Path, fake_ss
 
 
 class FakeClient:
-    """Records requests; answers from ``replies`` (first word of the request)."""
+    """Records requests; answers from ``replies`` (first word of the request).
+
+    SSH's part too: a call without a pinned key (trust on first use) learns
+    ``host_key`` — the key the host at the other end shows — whatever the agent
+    answers. With ``strict_keys`` a call pinned to another key is refused, as
+    StrictHostKeyChecking=yes (tests/test_relay_host_key.py; elsewhere relays carry
+    keys of their own)."""
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
         self.replies: dict[str, AgentReply] = {}
+        self.host_key = HOST_KEY
+        self.strict_keys = False
 
     async def call(self, host: str, port: int, request: str, *, alias: str, host_key: str | None,
                    timeout: float = 60.0, sensitive: Any = ()) -> AgentReply:
         self.calls.append({"host": host, "port": port, "request": request, "alias": alias, "host_key": host_key})
-        return self.replies.get(request.split()[0], AgentReply(4, {"ok": False, "error": "unexpected"}))
+        if self.strict_keys and host_key is not None and host_key != self.host_key:
+            raise RelayHostKeyMismatch("ключ хоста relay не совпадает с закреплённым", key="relay_ssh_host_key_changed")
+        default = (AgentReply(3, {"ok": False, "error": "not paired yet: hello first"}) if request == "status"
+                   else AgentReply(4, {"ok": False, "error": "unexpected"}))
+        reply = self.replies.get(request.split()[0], default)
+        return replace(reply, learned_host_key=self.host_key) if host_key is None else replace(reply, learned_host_key=None)
 
 
 def _hello(**kw: Any) -> AgentReply:
@@ -629,10 +646,13 @@ async def _agent(world: World, relay_id: int) -> RelayAgent | None:
 async def test_complete_registers_the_relay(world: World) -> None:
     issued = await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
     assert issued.pairing.kind == "new" and issued.pairing.relay_host == PUBLIC_HOST
-    outcome = await world.service.complete(ADMIN, issued.pairing.id, f"{RELAY_IP}:2222")
-    hello = world.client.calls[0]
+    outcome = await pair(world.service, ADMIN, issued.pairing.id, f"{RELAY_IP}:2222")
+    # Trust on first use learns the key with a request that carries no secret; the
+    # hello — the token — goes only to the confirmed key (pinned).
+    probe, hello = world.client.calls[0], world.client.calls[1]
+    assert probe["request"] == "status" and probe["host_key"] is None and probe["port"] == 2222
     assert hello["request"] == f"hello {issued.pairing.token}"
-    assert hello["host_key"] is None and hello["port"] == 2222
+    assert hello["host_key"] == HOST_KEY and hello["port"] == 2222
     relay = outcome.relay
     assert not outcome.attached and outcome.host_mismatch is None
     # The links point at the PUBLIC host; the SSH address is the agent's, apart.
@@ -657,13 +677,13 @@ async def test_a_failed_check_registers_nothing_and_a_retry_works(world: World) 
     issued = await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
     world.udp[0] = False
     with pytest.raises(PairingCheckFailed) as exc:
-        await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+        await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
     assert exc.value.checks.udp is False
     assert await world.relay_repo.count() == 0
     still = await world.repo.get_pairing(issued.pairing.id)
     assert still is not None and still.state == "pending" and still.token
     world.udp[0] = None  # this host's own QUIC server does not answer: not judged
-    outcome = await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+    outcome = await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
     assert outcome.checks.udp is None
 
 
@@ -671,17 +691,17 @@ async def test_tcp_failure_blocks_too(world: World) -> None:
     issued = await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
     world.tcp[0] = False
     with pytest.raises(PairingCheckFailed):
-        await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+        await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
 
 
 async def test_a_relay_set_up_by_another_code_is_refused(world: World) -> None:
     issued = await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
     world.client.replies["hello"] = _hello(target_host="other.example.com")
     with pytest.raises(RelayAgentError):
-        await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+        await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
     world.client.replies["hello"] = _hello(protocol=2)
     with pytest.raises(RelayAgentError):
-        await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+        await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
     assert await world.relay_repo.count() == 0
 
 
@@ -689,14 +709,14 @@ async def test_a_refused_hello_is_reported(world: World) -> None:
     issued = await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
     world.client.replies["hello"] = AgentReply(3, {"ok": False, "error": "token does not match"})
     with pytest.raises(RelayAgentError, match="token does not match"):
-        await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+        await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
 
 
 async def test_an_expired_pairing_cannot_complete_and_loses_its_token(world: World) -> None:
     issued = await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
     world.now += 1800 + 900 + 1
     with pytest.raises(NotFound):
-        await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+        await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
     pairing = await world.repo.get_pairing(issued.pairing.id)
     assert pairing is not None and pairing.state == "expired" and pairing.token == ""
     assert world.client.calls == []
@@ -705,7 +725,7 @@ async def test_an_expired_pairing_cannot_complete_and_loses_its_token(world: Wor
 async def test_within_the_grace_it_completes(world: World) -> None:
     issued = await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
     world.now += 1800 + 600
-    await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+    await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
 
 
 async def test_cancel_clears_the_token(world: World) -> None:
@@ -719,7 +739,7 @@ async def test_cancel_clears_the_token(world: World) -> None:
 
 async def _paired(world: World) -> int:
     issued = await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
-    return (await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)).relay.id
+    return (await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)).relay.id
 
 
 async def test_status_uses_the_pinned_key_and_records_it(world: World) -> None:
@@ -937,8 +957,9 @@ async def test_a_cancel_waits_for_a_completion_in_flight(world: World) -> None:
         await gate.wait()
         return await original(*args, **kwargs)
 
+    probe = await world.service.probe_host_key(ADMIN, issued.pairing.id, RELAY_IP)
     world.client.call = slow_call  # type: ignore[method-assign]
-    completing = asyncio.create_task(world.service.complete(ADMIN, issued.pairing.id, RELAY_IP))
+    completing = asyncio.create_task(world.service.complete(ADMIN, issued.pairing.id, confirmed=probe.tag))
     await entered.wait()  # the completion holds the lock and talks to the relay
     cancelling = asyncio.create_task(world.service.cancel(ADMIN, issued.pairing.id))
     await wait_until_lock_contended(world.service._lock)  # the cancel parked on it — no sleep
@@ -962,7 +983,7 @@ async def test_a_pairing_closed_during_completion_leaves_no_relay(world: World) 
 
     world.client.call = expiring_call  # type: ignore[method-assign]
     with pytest.raises(NotFound):
-        await world.service.complete(ADMIN, issued.pairing.id, RELAY_IP)
+        await pair(world.service, ADMIN, issued.pairing.id, RELAY_IP)
     assert await world.relay_repo.count() == 0
 
 

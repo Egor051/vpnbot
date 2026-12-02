@@ -366,6 +366,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   whose copy already is acme.sh's is not restarted. `/usr/local/sbin/acme-reload.sh` stays for a host not
   adopted yet. The sudoers example grants the bot exactly `/usr/local/sbin/vpn-bot-cert status --json`.
 
+### Security
+
+- **TOTP in front of every server-changing superadmin action, with an inventory test**
+  (bot/totp_gate.py, bot/totp_policy.py, docs/wizard.md#the-inventory). Step 0 walked every router:
+  ~290 staff handlers, 72 gated. Newly behind the code: the WARP routes on / off / re-run
+  (`warp_routes`), the kill-switch (`warp_killswitch`), the tunnel's config upload / replace / delete
+  (`warp_config`), every change of the split list and its sources incl. `/warp_split_add|del|reload`
+  (`warp_split`); the maintenance mode on / off (`maintenance`); a broadcast sent, scheduled, resumed or
+  retried (`broadcast`); the moderator role (`user_role`); a block / unblock (`user_block` — a moderator,
+  who has no TOTP, passes); enabling a protocol (`protocol_enable`); the All-in-One bulk run
+  (`bundles_reconcile`); «Подтвердить» of the main server's SSH-port migration (`ssh_port_confirm`) and
+  of a UFW dead-man change (`ufw_confirm`); the first setup's typed Cloudflare token now checks the
+  elevation again. The fallback mode and the relays were already covered. Every staff handler is now
+  either gated or listed in `bot/totp_policy.py` with its reason (`view:` / `step:` / `safe:`);
+  `tests/test_totp_policy.py` fails on a new handler that is neither. The gate learned two cases: a
+  button inside an FSM dialog keeps its dialog across the code (`keep_dialog`, the broadcast's
+  «Отправить сейчас»), and a typed command asks for the code and then for the command again
+  (`require_totp_message`). The seven module copies of `_still_elevated` became one `still_elevated`.
+- **A relay's SSH host key is confirmed before it is pinned** (services/relays.py, docs/relay.md#the-relays-host-key-fingerprint).
+  `install.sh --relay` ends with the SHA256 fingerprints of the relay's host keys
+  (`SHA256:<base64> (ED25519)`, the same rule as the bot's `host_key_fingerprint`). Completing a pairing
+  is two steps now: the address → one trust-on-first-use ssh with a `status` the unpaired agent refuses
+  (the token is NOT sent) → the fingerprint with «✅ Совпадает» / «❌ Нет». «Совпадает» runs the hello
+  pinned to that key and stores it; «Нет» cancels the pairing and keeps no key
+  (`relay_pairing_host_key_rejected`). The button is bound to the key it was shown under.
+
 ### Fixed
 
 - **deploy.sh: a build that dies right at start passed the health poll.** Under `Type=simple`

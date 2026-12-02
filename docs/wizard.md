@@ -524,6 +524,18 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Restore: a full backup laid over this host | «♻️ Восстановить из бэкапа» (before the document; the document and the key check the elevation again) and «✅ Применить» of the plan |
 | Fallback mode: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
 | Fallback mode: broadcast of the new proxy address ([relay.md](relay.md#the-proxies-through-the-hub)) | «✅ Разослать» |
+| Relay: complete a pairing — the relay's host key ([relay.md](relay.md#the-relays-host-key-fingerprint)) | «✅ Совпадает» under the fingerprint (asked again when the code is no longer fresh) |
+| Protocol modules: enable a protocol (the backend serves, the firewall opens its ports) | «Включить протокол» of the confirmation |
+| WARP: the routes on / off / re-run, the kill-switch ([warp.md](warp.md)) | «🟢 Включить», «Подтвердить» of «🔴 Выключить» / «🔄 Перезапустить» / «🛡 … kill-switch» |
+| WARP: the tunnel's config — upload, replace, delete | «📤 Загрузить конфиг» / «📤 Заменить конфиг» (before the document; the document checks the elevation again), «Подтвердить» of «🗑 Удалить конфиг» |
+| WARP: the split list and its sources | «➕ Добавить» (the typed prefixes check the elevation again), «✅ Да» of a deletion, «🔄 Применить», a source «✅ Вкл» / «⛔ Выкл» / «➕ Добавить URL» (the typed source checks the elevation again) / «🗑 Удалить», the confirmation of a refresh, the migration and an exclusion, «✅ Применить» of a queued candidate («🚫 Отклонить» needs no code); `/warp_split_add`, `/warp_split_del`, `/warp_split_reload` (the code is asked, then the command is sent again) |
+| Maintenance mode: on (with a typed banner or the default one) and off — each messages every user | «🛠 Включить режим обслуживания» (before the banner; the banner checks the elevation again), «Без текста (по умолчанию)», «✅ Завершить и уведомить» |
+| Broadcasts: send now, schedule, resume / retry a batch | «Отправить сейчас», «Запланировать» (the typed time checks the elevation again) — the dialog is kept across the code; «Подтвердить» of «▶️ Продолжить #…» / «🔁 Повторить ошибки #…» (stopping a batch needs no code) |
+| People: give / take the moderator role | «Подтвердить» of the role change |
+| People: block (every key revoked) / unblock a user — a moderator, who has no TOTP, is not asked | «Подтвердить блокировку» / «Подтвердить разблокировку» |
+| All-in-One: the bulk run over every subscription | «✅ Выполнить» under the dry run |
+| The main server's SSH port: confirm the new port (phase 2 closes the old one) ([host-state.md](host-state.md)) | «✅ Подтвердить: я зашёл на порт …» under the migration message |
+| UFW: confirm an armed policy change (the dead-man is disarmed) ([host-state.md](host-state.md#the-firewall-ufw)) | «✅ Подтвердить: SSH отвечает» under the dead-man message |
 
 A correct code **elevates** the user for 5 minutes: inside that window nothing is asked
 again. Elevations live in the bot process only — a restart drops them. The prompt
@@ -536,6 +548,24 @@ actions (rotations) register in `DANGEROUS_ACTIONS`
 (`bot/totp_gate.py`). Audit (entity `security`): `totp_enrollment_started`,
 `totp_enabled`, `totp_verified`, `totp_backup_code_used`, `totp_verify_failed`,
 `totp_locked`, `totp_backup_codes_reissued`, `totp_disabled`, `totp_reset_cli`.
+
+### The inventory
+
+`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `fallback_proxy_notice`, `fallback_proxy_reconcile`, `fallback_switch`, `fallback_hub`, `fallback_token`, `fallback_settings`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reboot`, `first_setup`, `dns_token`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `ssh_port_confirm`, `ufw_confirm`.
+
+Every staff handler of `bot/handlers` — one that checks `require_superadmin` or
+`require_moderator_or_admin` — is either gated (it reaches `require_totp`,
+`require_totp_in_place`, `require_totp_message` or `still_elevated`) or listed in
+`bot/totp_policy.py` with the reason it needs no code (`view:` — shows or navigates;
+`step:` — a step of a dialog whose action is gated; `safe:` — writes nothing a second
+factor must guard: a cancel, a dismissal, routine access management a moderator does
+too). `tests/test_totp_policy.py` walks every router and fails on a handler that is
+neither, so a new handler is classified when it is written. A typed command
+(`require_totp_message`) has no button to resume: after the code the bot asks for the
+command again. A button inside a dialog (`keep_dialog=True`, the broadcast's
+«Отправить сейчас») gets its dialog back after the code. Not in the inventory: the handlers
+of a user's own keys, subscriptions, proxy and settings — they check ownership, not a
+staff role.
 
 ### Disabling
 

@@ -45,7 +45,7 @@ from bot.ipchange_views import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.totp_gate import require_totp
+from bot.totp_gate import require_totp, still_elevated
 from bot.wizard_views import mode_title, run_view
 from i18n import t
 from services.errors import InvalidOperation, ServiceError
@@ -80,13 +80,6 @@ async def _guard(callback: CallbackQuery, services: Services) -> bool:
         return False
     await require_superadmin(services, callback.from_user.id)
     return True
-
-
-async def _still_elevated(services: Services, user_id: int) -> bool:
-    totp = getattr(services, "totp", None)
-    if totp is None:
-        return True
-    return not await totp.is_enabled(user_id) or totp.is_elevated(user_id)
 
 
 async def ipchange_view(services: Services, actor: int, notice: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
@@ -177,7 +170,7 @@ async def ipchange_new_input(message: Message, state: FSMContext, services: Serv
         if not await ensure_private_message(message, t("admin_private_only_text")):
             return
         await require_superadmin(services, message.from_user.id)
-        if not await _still_elevated(services, message.from_user.id):
+        if not await still_elevated(services, message.from_user.id):
             await state.clear()
             await message.answer(t("relay_reauth"), reply_markup=cancel_keyboard())
             return

@@ -30,12 +30,14 @@ from bot.totp_gate import (
     BACK_KEY,
     IN_PLACE_KEY,
     PROMPT_KEY,
+    REPEAT_KEY,
     RESUME_KEY,
     SCREEN_KEY,
     UNDO_DATA,
     Resume,
     delete_quietly,
     in_place_keyboard,
+    restore_dialog,
     resume_keyboard,
     resumer_for,
     screen_message,
@@ -349,7 +351,10 @@ async def totp_gate_code(message: Message, state: FSMContext, services: Services
             InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_cancel"), "sec:gate:cancel")]),
         )
         return
-    await state.clear()
+    # A dialog the gate stood in for (keep_dialog) comes back, so the resumed button
+    # finds its state and data; otherwise the gate's dialog simply ends.
+    if not await restore_dialog(state, data):
+        await state.clear()
     resume_fn = resumer_for(resume) if in_place and isinstance(resume, str) else None
     prompt = data.get(PROMPT_KEY)
     if resume_fn is not None and isinstance(resume, str) and isinstance(prompt, int):
@@ -362,6 +367,8 @@ async def totp_gate_code(message: Message, state: FSMContext, services: Services
     text = t("totp_gate_ok")
     if result.method == "backup":
         text += "\n" + t("totp_backup_used", left=result.backup_left)
+    if data.get(REPEAT_KEY) is True:
+        text += "\n" + t("totp_gate_repeat_command")
     await _edit_prompt(bot, message.chat.id, data, text, resume_keyboard(resume) if isinstance(resume, str) else None)
 
 
@@ -383,7 +390,11 @@ async def totp_gate_undo(callback: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "sec:gate:cancel")
 async def totp_gate_cancel(callback: CallbackQuery, state: FSMContext) -> None:
-    await state.clear()
+    # Only the code prompt is cancelled: a dialog it stood in for (keep_dialog) stays,
+    # so its own buttons («📤 Отправить», «Отмена») still work.
+    data = await state.get_data()
+    if await state.get_state() != TotpStates.gate_code.state or not await restore_dialog(state, data):
+        await state.clear()
     await safe_callback_answer(callback, t("totp_gate_cancelled"))
     if callback.message is not None:
         try:

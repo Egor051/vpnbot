@@ -36,12 +36,15 @@ import subprocess
 import sys
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import aiosqlite
 import pytest
+
+from relay_fakes import pair
 from test_relay import ADMIN, _settings
 from test_relay_admin import _Audit, _Users
 
@@ -72,7 +75,8 @@ ROOT = Path(__file__).resolve().parents[1]
 AGENT = ROOT / "scripts" / "vpn-relay-agent"
 SNAPSHOT_DIR = ROOT / "tests" / "schema_snapshots"
 HUB_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHubHostKeyHubHostKeyHubHostKeyHubHost00"
-RELAY_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRelayHostKeyRelayHostKeyRelayHostKey00"
+# Well-formed: a pairing computes its fingerprint (services/relay_ssh.host_key_fingerprint).
+RELAY_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUm"
 OTHER_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAnotherKeyAnotherKeyAnotherKeyAnother0"
 HUB_IP = "198.51.100.9"
 RU_IP = "203.0.113.50"
@@ -711,7 +715,9 @@ class FakeClient:
         if word in ("jump", "jump-off"):
             return AgentReply(0, {"ok": True, "jump": {"changed": True}})
         queue = self.replies.get(word) or [AgentReply(0, {"ok": True})]
-        return queue.pop(0) if len(queue) > 1 else queue[0]
+        reply = queue.pop(0) if len(queue) > 1 else queue[0]
+        # Trust on first use (a pairing's host-key probe): ssh learns the relay's key.
+        return replace(reply, learned_host_key=RELAY_KEY) if host_key is None else reply
 
     def requests(self) -> list[tuple[str, str, str | None]]:
         """(host, request, the hub it went through)."""
@@ -895,8 +901,10 @@ async def test_a_health_poll_during_a_pairing_keeps_its_address_open(world: Worl
         "egress": {"src": new_ip, "dev": "eth0"},
     }, learned_host_key=RELAY_KEY))
     world.client.answer("status", AgentReply(0, {"ok": True, "check": {"rc": 0, "lines": []}}))
-    await world.service.complete(ADMIN, issued.pairing.id, new_ip)
-    jumps = [_open_of(r) for r in _jump_requests(world)]
+    probe = await world.service.probe_host_key(ADMIN, issued.pairing.id, new_ip)
+    before = len(_jump_requests(world))
+    await world.service.complete(ADMIN, issued.pairing.id, confirmed=probe.tag)
+    jumps = [_open_of(r) for r in _jump_requests(world)[before:]]
     assert len(jumps) == 2, "the pairing's write and the poll's"
     assert set(jumps) == {f"{RU_IP}:22,{RU2_IP}:22,{new_ip}:22"}, "never rewritten without the pairing's address"
     check = [c for c in world.client.calls if c["request"] == "status" and c["host"] == new_ip][0]
@@ -922,14 +930,23 @@ async def test_a_pairing_in_the_fallback_mode_says_hello_through_the_hub(world: 
         "egress": {"src": new_ip, "dev": "eth0"},
     }, learned_host_key=RELAY_KEY))
     world.client.answer("status", AgentReply(0, {"ok": True, "check": {"rc": 0, "lines": ["ok: TCP connect"]}}))
-    outcome = await world.service.complete(ADMIN, issued.pairing.id, new_ip)
+    probe = await world.service.probe_host_key(ADMIN, issued.pairing.id, new_ip)
+    # The host-key probe went through the hub too (trust on first use, nothing pinned),
+    # and the address was opened for it and closed again after it.
+    first = next(c for c in world.client.calls if c["host"] == new_ip)
+    assert first["request"] == "status" and first["host_key"] is None and (new_ip, 22) in first["via"].opens
+    assert [_open_of(r) for r in _jump_requests(world)] == [
+        f"{RU_IP}:22,{RU2_IP}:22,{new_ip}:22", f"{RU_IP}:22,{RU2_IP}:22",
+    ]
+    before = len(_jump_requests(world))
+    outcome = await world.service.complete(ADMIN, issued.pairing.id, confirmed=probe.tag)
     assert outcome.checks.passed and outcome.checks.via_hub
     assert world.outside == [], "main cannot probe a relay behind the hub — its own check stands in"
-    jumps = _jump_requests(world)
+    jumps = _jump_requests(world)[before:]
     assert _open_of(jumps[0]) == f"{RU_IP}:22,{RU2_IP}:22,{new_ip}:22", "the new address opened for the hello"
     hello = next(c for c in world.client.calls if c["request"].startswith("hello"))
-    assert hello["via"] is not None and hello["host_key"] is None and (new_ip, 22) in hello["via"].opens
-    check = [c for c in world.client.calls if c["request"] == "status"][0]
+    assert hello["via"] is not None and hello["host_key"] == RELAY_KEY and (new_ip, 22) in hello["via"].opens
+    check = [c for c in world.client.calls if c["request"] == "status" and c["host_key"] is not None][0]
     assert check["via"] is not None and check["host_key"] == RELAY_KEY and check["alias"] == hello["alias"]
     # Paired: now one of the relays behind the hub — the same list, nothing rewritten.
     assert len(jumps) == 1
@@ -940,10 +957,12 @@ async def test_a_failed_pairing_through_the_hub_closes_the_address_again(world: 
     issued = await world.service.issue_new(ADMIN, name="ru3", host="ru3.example.net", target_host="vpn.example.com")
     world.client.answer("hello", AgentReply(3, {"ok": False, "error": "token does not match"}))
     with pytest.raises(ServiceError):
-        await world.service.complete(ADMIN, issued.pairing.id, "203.0.113.70")
+        await pair(world.service, ADMIN, issued.pairing.id, "203.0.113.70")
+    # Each step (the host-key probe, then the refused hello) opens the address and
+    # closes it again.
     assert [_open_of(r) for r in _jump_requests(world)] == [
         f"{RU_IP}:22,{RU2_IP}:22,203.0.113.70:22", f"{RU_IP}:22,{RU2_IP}:22",
-    ]
+    ] * 2
 
 
 async def test_confirm_input_goes_through_the_hub_for_a_relay_behind_it(world: World) -> None:

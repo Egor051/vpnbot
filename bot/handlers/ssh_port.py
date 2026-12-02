@@ -31,7 +31,7 @@ from bot.handlers.common import answer_callback_error, answer_message_error, ser
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import ProgressMessage, render_steps, steps_of
-from bot.totp_gate import require_totp
+from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from models.dto import Relay
 from services.errors import ServiceError
@@ -53,7 +53,11 @@ logger = logging.getLogger(__name__)
 
 
 @router.callback_query(F.data.startswith(CALLBACK_PREFIX))
-async def ssh_port_confirm(callback: CallbackQuery, services: Services) -> None:
+async def ssh_port_confirm(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """«Подтвердить» of the MAIN server's migration: phase 2 closes the old port, the
+    dead-man is disarmed. Dangerous (TOTP, ``ssh_port_confirm``): a confirmation the
+    operator did not check could close the only way in. Without it the dead-man rolls
+    the migration back by itself."""
     if callback.from_user is None or callback.data is None:
         return
     try:
@@ -61,6 +65,8 @@ async def ssh_port_confirm(callback: CallbackQuery, services: Services) -> None:
         parsed = parse_callback_data(callback.data)
         if parsed is None or services.ssh_port is None:
             await safe_callback_answer(callback, t("ssh_port_confirm_stale"), show_alert=True)
+            return
+        if not await require_totp(callback, state, services, action="ssh_port_confirm"):
             return
         port, since = parsed
         line = await services.ssh_port.confirm(callback.from_user.id, port, since)
@@ -233,8 +239,7 @@ async def relay_ssh_port_set_input(message: Message, state: FSMContext, services
         if message.from_user is None or not await ensure_private_message(message, t("admin_private_only_text")):
             return
         await require_superadmin(services, message.from_user.id)
-        totp = getattr(services, "totp", None)
-        if totp is not None and await totp.is_enabled(message.from_user.id) and not totp.is_elevated(message.from_user.id):
+        if not await still_elevated(services, message.from_user.id):
             await state.clear()
             await message.answer(t("relay_reauth"))
             return

@@ -781,7 +781,10 @@ signal, a log in `/var/log/vpn-bot-install.<ts>.log` (the code and the token nev
    server not answering from the relay (`check` exit 13/14) is a warning — the bot checks the path
    itself when it connects.
 5. The installer prints the address to send to the bot — `ip -4 route get <target>`'s source
-   address and the ssh port; behind NAT it says to send the public one.
+   address and the ssh port; behind NAT it says to send the public one — and the **SHA256
+   fingerprints of the relay's SSH host keys** («Отпечаток SSH-ключа этого relay»), ed25519 first,
+   in the very format the bot shows them: `SHA256:<base64> (ED25519)` (the keys `sshd -T` lists,
+   else `/etc/ssh/ssh_host_*_key.pub`; [The relay's host key](#the-relays-host-key-fingerprint)).
 
 A re-run with a new code on a relay this installer installed is a **re-pair**: same checkout,
 new `pairing.json`, the key line replaced, everything re-applied.
@@ -805,13 +808,17 @@ A relay that was set up by hand — `/etc/vpn-relay.nft`, a `vpn-relay.service` 
 
 «🔌 Подключить» (TOTP) → send the relay's SSH address (`IP`, `IP:port` or a DNS name). The bot:
 
-1. connects as `root` with its key — **trust on first use**: the relay's host key is learned
-   now and pinned in `relays.host_key`; every later call runs with `StrictHostKeyChecking=yes`
-   under `HostKeyAlias=vpn-relay-<id>`, and a relay that shows another key is refused («ключ хоста
-   relay изменился»);
-2. runs `hello <token>`; the agent compares the sha256 in constant time, within the expiry, and
+1. connects as `root` with its key — **trust on first use, confirmed by you**: one ssh with an
+   empty known_hosts learns the relay's host key. Its request is a `status` the unpaired agent
+   refuses — **the pairing token is not sent yet**. Nothing is stored: the bot shows the key's
+   fingerprint ([below](#the-relays-host-key-fingerprint)) with «✅ Совпадает» / «❌ Нет»;
+2. on «✅ Совпадает» (TOTP: `relay_connect`, asked again when the code is no longer fresh) it runs
+   `hello <token>` **pinned to that key** (`StrictHostKeyChecking=yes`: a host that shows another
+   key now is refused); the agent compares the sha256 in constant time, within the expiry, and
    marks itself paired. A repeated `hello` with the same token answers again (the bot may retry
-   its checks), any other token is refused;
+   its checks), any other token is refused. The key is pinned in `relays.host_key`; every later
+   call runs with `StrictHostKeyChecking=yes` under `HostKeyAlias=vpn-relay-<id>`, and a relay that
+   shows another key is refused («ключ хоста relay изменился»);
 3. checks the relay **from outside**, both through its DNAT to this server: **TCP** — a verified
    TLS handshake with `XRAY_SNI` to `<relay>:XRAY_PUBLIC_PORT` (the [health probe](#health-monitor));
    **UDP** (when Hysteria2 is on) — a QUIC packet with a reserved version to
@@ -827,6 +834,26 @@ A relay that was set up by hand — `/etc/vpn-relay.nft`, a `vpn-relay.service` 
 5. the [health monitor](#health-monitor) watches it from the next pass on and alerts the
    superadmins when its state changes (`RELAY_HEALTH_INTERVAL`, default 300 s; with `0` the result
    says there will be no alerts).
+
+### The relay's host key: fingerprint
+
+The installer ends with «Отпечаток SSH-ключа этого relay» — a line like
+`SHA256:Xk3…8nQ (ED25519)`. After the address, the bot shows the fingerprint of the key the host
+at that address presented, in the same format, and asks whether it matches:
+
+- **«✅ Совпадает»** — character for character the installer's line of the same type: the pairing
+  completes as above, pinned to that key; the audit rows `relay_paired` / `relay_agent_attached`
+  carry the fingerprint.
+- **«❌ Нет»** — the address leads somewhere else (a typo, a hijacked DNS name or address, a
+  machine in the middle): the **pairing is cancelled and no key is kept** — none was ever written,
+  and the token never reached that host. Audit: `relay_pairing_host_key_rejected` with the
+  fingerprint. To pair the relay, issue a new code and run the installer on it again.
+
+The key waits in the bot process between the two steps (a restart drops it — send the address
+again); one confirmation is one attempt: a failed check asks for the address, and the
+fingerprint, again. The «✅ Совпадает» button is bound to the key it was shown under, so a button
+of an earlier attempt cannot confirm a later key. No fingerprint at hand on the relay? `ssh-keygen
+-l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub` prints the same line.
 
 ### Connecting an agent to an existing relay
 

@@ -14,6 +14,10 @@ Two interaction rules are deliberate and worth keeping:
   ``WARP_SPLIT_FEED_ALERT_DELTA_PCT``.
 * **Every callback is superadmin-gated server-side.** A callback can be fired by
   anyone who can see the message, so the gate never relies on a hidden button.
+* **Every change is a dangerous action** (TOTP, ``warp_split``): a source on / off /
+  added / deleted, an applied merge, the migration, an exclusion, an approved
+  candidate. A preview (refresh without apply), the history and a REJECTED candidate
+  change nothing that is routed and need no code.
 """
 from __future__ import annotations
 
@@ -38,6 +42,7 @@ from bot.keyboards.warp_split_sources_keyboard import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation
 from services.warp_split_feeds import (
@@ -234,28 +239,32 @@ async def warp_split_sources_panel(
 
 
 @router.callback_query(F.data.startswith("wsplit:srcon:"))
-async def warp_split_source_on(callback: CallbackQuery, services: Services) -> None:
-    await _toggle(callback, services, enabled=True)
+async def warp_split_source_on(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    await _toggle(callback, services, state, enabled=True)
 
 
 @router.callback_query(F.data.startswith("wsplit:srcoff:"))
-async def warp_split_source_off(callback: CallbackQuery, services: Services) -> None:
-    await _toggle(callback, services, enabled=False)
+async def warp_split_source_off(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    await _toggle(callback, services, state, enabled=False)
 
 
-async def _toggle(callback: CallbackQuery, services: Services, *, enabled: bool) -> None:
+async def _toggle(callback: CallbackQuery, services: Services, state: FSMContext | None, *, enabled: bool) -> None:
     """Flip a source on or off.
 
     Nothing is applied here on purpose: enabling a source changes what the NEXT
     refresh will compute, and the operator gets to preview that before it lands.
+    Still a dangerous action: the unattended scheduler applies an enabled source's
+    prefixes without asking.
     """
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None or callback.data is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
+        await safe_callback_answer(callback)
         slug = _tail(callback.data)
         await services.warp_split_feeds.set_enabled(slug, enabled)
         note = t("warp_split_source_enabled" if enabled else "warp_split_source_disabled", slug=slug)
@@ -322,7 +331,7 @@ async def _refresh_preview(
 
 
 @router.callback_query(F.data == "wsplit:srcapply")
-async def warp_split_sources_apply(callback: CallbackQuery, services: Services) -> None:
+async def warp_split_sources_apply(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Apply the previewed merge.
 
     The plan is recomputed inside the manager's lock rather than replayed from
@@ -335,6 +344,8 @@ async def warp_split_sources_apply(callback: CallbackQuery, services: Services) 
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await safe_callback_answer(callback, t("warp_processing"))
         service = services.warp_split_feeds
         plan = await service.build_plan()
@@ -365,6 +376,8 @@ async def warp_split_source_add_start(
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await state.set_state(WarpSplitStates.waiting_source)
         await safe_edit_message_text(
             callback.message,
@@ -386,6 +399,10 @@ async def warp_split_source_add_receive(
         return
     try:
         await require_superadmin(services, message.from_user.id)
+        if not await still_elevated(services, message.from_user.id):
+            await state.clear()
+            await message.answer(t("relay_reauth"))
+            return
         fields = [line.strip() for line in (message.text or "").splitlines() if line.strip()]
         if len(fields) < 4:
             await message.answer(
@@ -441,13 +458,15 @@ async def warp_split_source_delete_confirm(callback: CallbackQuery, services: Se
 
 
 @router.callback_query(F.data.startswith("wsplit:srcdelok:"))
-async def warp_split_source_delete(callback: CallbackQuery, services: Services) -> None:
+async def warp_split_source_delete(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
     if callback.from_user is None or callback.message is None or callback.data is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await safe_callback_answer(callback, t("warp_processing"))
         slug = _tail(callback.data)
         await services.warp_split_feeds.delete_source(slug)
@@ -482,13 +501,15 @@ async def warp_split_migrate_confirm(callback: CallbackQuery, services: Services
 
 
 @router.callback_query(F.data == "wsplit:migok")
-async def warp_split_migrate_execute(callback: CallbackQuery, services: Services) -> None:
+async def warp_split_migrate_execute(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
     if callback.from_user is None or callback.message is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await safe_callback_answer(callback, t("warp_processing"))
         moved, _outcome = await services.warp_split_feeds.migrate_manual_into_feeds(
             actor_user_id=callback.from_user.id
@@ -534,13 +555,15 @@ async def warp_split_exclude_confirm(callback: CallbackQuery, services: Services
 
 
 @router.callback_query(F.data.startswith("wsplit:exclok:"))
-async def warp_split_exclude_execute(callback: CallbackQuery, services: Services) -> None:
+async def warp_split_exclude_execute(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
     if callback.from_user is None or callback.message is None or callback.data is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await safe_callback_answer(callback, t("warp_processing"))
         cidr = callback.data.split(":", 2)[2]
         await services.warp_split_feeds.exclude_prefix(cidr, actor_user_id=callback.from_user.id)
@@ -555,7 +578,7 @@ async def warp_split_exclude_execute(callback: CallbackQuery, services: Services
 
 
 @router.callback_query(F.data == "wsplit:pend:ok")
-async def warp_split_pending_apply(callback: CallbackQuery, services: Services) -> None:
+async def warp_split_pending_apply(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Apply the queued candidate from the card.
 
     Nothing about this path is special-cased: the same merge is recomputed, the
@@ -570,6 +593,8 @@ async def warp_split_pending_apply(callback: CallbackQuery, services: Services) 
         return
     try:
         await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_split"):
+            return
         await safe_callback_answer(callback, t("warp_processing"))
         outcome = await services.warp_split_feeds.apply_pending(
             actor_user_id=callback.from_user.id

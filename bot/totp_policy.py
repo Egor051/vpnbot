@@ -1,0 +1,225 @@
+"""The other half of the TOTP inventory: staff handlers that need NO code, and why.
+
+Every handler of ``bot/handlers/*`` that checks a staff role (``require_superadmin``
+or ``require_moderator_or_admin``, directly or through a helper of the bot) is
+either GATED — it reaches :func:`bot.totp_gate.require_totp`,
+:func:`~bot.totp_gate.require_totp_in_place`,
+:func:`~bot.totp_gate.require_totp_message` or :func:`~bot.totp_gate.still_elevated`
+— or listed HERE with the reason it changes nothing that needs the second factor.
+tests/test_totp_policy.py walks every router and fails on a handler that is neither,
+on an entry here whose handler is gone, and on an entry here whose handler is gated
+after all (one place decides).
+
+A reason starts with its kind:
+
+* ``view:`` — shows or navigates; nothing is written (a screen, a list, a plan, a
+  confirmation screen whose «Да» is gated, a redacted log);
+* ``step:`` — one step of a dialog: the FSM draft only (a choice, a typed value);
+  the dialog's action itself is gated;
+* ``safe:`` — writes something, but nothing a second factor must stand in front of:
+  the state of the server and who has access stay as they are, or the write only
+  takes back an offer (a cancel, a dismissal), or it is routine user management a
+  moderator does without TOTP too (see the reason).
+
+Keys are ``<module>.<function>`` under ``bot.handlers``. Handlers of a user's own
+things (``keys``, ``key_bundles``, ``proxy``, ``settings``, ``start``, ``common``)
+check ownership, not a staff role, and are not in this inventory: the factor is the
+superadmin's, for the server and for other people's access.
+"""
+
+from __future__ import annotations
+
+UNGATED_STAFF_HANDLERS: dict[str, str] = {
+    # ── the panel, its sections, the moderator panel ─────────────────────────────
+    "admin.admin_command": "view: /admin opens the panel",
+    "admin.moderator_command": "view: /moderator opens the moderator panel",
+    "admin.admin_panel": "view: the panel of the actor's role",
+    "admin.admin_group": "view: a section of the panel",
+    "admin.moderator_panel_callback": "view: the moderator panel",
+    "admin.admin_audit": "view: the audit log",
+    "admin.admin_stats": "view: the traffic statistics",
+    "admin.admin_proxy_combined": "view: the proxy overview",
+    "admin.admin_backend_diagnostics": "view: the backends' health, read-only probes",
+    "callbacks.cancel_callback": "safe: «Отмена» ends whatever dialog is open; nothing is applied",
+    # ── announcements: the dialog is a draft; sending / scheduling is gated (broadcast) ─
+    "admin.admin_announcement_start": "step: the announcement dialog starts (audience roles)",
+    "admin.admin_announcement_toggle_role": "step: the audience draft (a role)",
+    "admin.admin_announcement_roles_done": "step: the audience draft (roles chosen)",
+    "admin.admin_announcement_back_to_roles": "step: the audience draft (back)",
+    "admin.admin_announcement_toggle_protocol": "step: the audience draft (a protocol)",
+    "admin.admin_announcement_protocols_done": "step: the audience draft (protocols chosen)",
+    "admin.admin_announcement_back_to_protocols": "step: the audience draft (back)",
+    "admin.admin_announcement_toggle_transport": "step: the audience draft (a transport)",
+    "admin.admin_announcement_transports_done": "step: the audience draft (transports chosen)",
+    "admin.admin_announcement_message": "step: the message to send is remembered; «📤 Отправить» is gated",
+    "admin.admin_announcement_cancel": "safe: the announcement dialog is dropped; nothing is sent",
+    "admin.admin_announcement_batches": "view: the unfinished broadcasts",
+    "admin.admin_announcement_batch_confirm": "view: the confirmation of a batch action; resume / retry are gated",
+    # ── people: access decisions are routine (moderators make them without TOTP) ──
+    "admin.admin_requests": "view: the access requests",
+    "admin.admin_request_detail": "view: one access request",
+    "admin.admin_approve": "view: the confirmation of an access decision",
+    "admin.admin_reject": "view: the confirmation of an access decision",
+    "admin.admin_access_decision_confirm": (
+        "safe: an access request decided — routine, moderators do it without TOTP; audited, undone by a block"
+    ),
+    "admin.admin_users": "view: the user list",
+    "admin.admin_users_find": "step: the user search asks for a query",
+    "admin.admin_users_find_query": "view: the search result",
+    "admin.admin_user_detail": "view: a user's card",
+    "admin.admin_user_approve": (
+        "safe: a user approved — the same access a moderator grants without TOTP; audited, undone by a block"
+    ),
+    "admin.admin_set_moderator_confirm": "view: the confirmation of the role change; the change is gated (user_role)",
+    "admin.admin_block_user": "view: the confirmation of a block; the block is gated (user_block)",
+    "admin.admin_unblock_user": "view: the confirmation of an unblock; the unblock is gated (user_block)",
+    "admin.admin_user_keys": "view: a user's keys",
+    "admin.admin_edit_user_note": "step: the user's note asks for the text",
+    "admin.admin_edit_user_note_input": "safe: the admin's private note on a user; no access or server state",
+    "admin.admin_trial_list": "view: the trial requests",
+    "admin.admin_trial_approve": "safe: a trial key granted — routine access management, time-limited, audited",
+    "admin.admin_trial_reject": "safe: a trial request declined — no access is granted",
+    "admin.admin_trial_reset_confirm": "view: the confirmation of a trial reset",
+    "admin.admin_trial_reset": "safe: the user may ask for a trial again — no access is granted by it",
+    # ── issuing a key for a user: routine; the key is per user and revocable ─────
+    "admin.admin_issue_choose_user": "step: the key dialog (the owner)",
+    "admin.admin_issue_user_selected": "step: the key dialog (the owner chosen)",
+    "admin.admin_issue_proto_vless": "step: the key dialog (the protocol)",
+    "admin.admin_issue_type_selected": "step: the key dialog (the type)",
+    "admin.admin_issue_route": "step: the key dialog (direct or through a relay)",
+    "admin.admin_issue_xhttp_profile": "step: the key dialog (the key's own XHTTP profile; the server's inbound stays)",
+    "admin.admin_issue_fp": "step: the key dialog (the key's own fingerprint; the server stays)",
+    "admin.admin_issue_mtu": "step: the key dialog (MTU)",
+    "admin.admin_issue_mtu_custom_request": "step: the key dialog (asks for an MTU)",
+    "admin.admin_issue_mtu_custom": "step: the key dialog (a typed MTU)",
+    "admin.admin_issue_expiry": "step: the key dialog (the expiry)",
+    "admin.admin_issue_expiry_custom": "step: the key dialog (asks for days)",
+    "admin.admin_issue_custom_days": "step: the key dialog (typed days)",
+    "admin.admin_issue_note": "step: the key dialog (the note)",
+    "admin.admin_issue_confirm": (
+        "safe: one key for one user — routine access management, revocable, audited; the server's settings stay"
+    ),
+    # ── the offsite backup: encrypted, to the configured admins ────────────────────
+    "admin.admin_backup_confirm": "view: the confirmation of the offsite backup",
+    "admin.admin_backup_now": (
+        "safe: the scheduled offsite backup sent now — Fernet-encrypted (the key is not in Telegram), "
+        "to the ADMIN_IDS the schedule sends it to; the full snapshot into the chat is gated (wizard_backup)"
+    ),
+    "admin_backup.backup_menu": "view: the backup and restore screen",
+    # ── All-in-One ──────────────────────────────────────────────────────────────
+    "admin_bundles.admin_bundles_panel": "view: the bulk operations",
+    "admin_bundles.admin_bundles_plan": "view: a dry run (nothing written); the run is gated (bundles_reconcile)",
+    # ── certificate ─────────────────────────────────────────────────────────────
+    "admin_cert.cert_menu": "view: the certificate screen",
+    "admin_cert.cert_issue": "view: what an issue would cover; the run is gated (wizard_cert)",
+    "admin_cert.cert_names": "step: asks for the names of the next issue",
+    "admin_cert.cert_names_input": "step: the names of the next issue (a draft); the run is gated (wizard_cert)",
+    "admin_cert.cert_token": "view: the token screen; setting / deleting it is gated (dns_token)",
+    # ── dashboard ───────────────────────────────────────────────────────────────
+    "admin_dashboard.admin_dashboard": "view: the dashboard",
+    "admin_dashboard.admin_dashboard_refresh": "view: the dashboard, refreshed",
+    "admin_dashboard.admin_server_status": "view: the server status (its sparkline window restarts)",
+    "admin_dashboard.admin_server_status_toggle_detailed": "safe: how much the status card samples — monitoring only",
+    # ── domain / IP change: screens; runs and notices are gated ──────────────────
+    "admin_domain.domain_menu": "view: the domain screen",
+    "admin_domain.domain_finish": "view: the confirmation of «Завершить»; the finish is gated (domain_finish)",
+    "admin_domain.domain_notify": "view: the confirmation of the notice; sending is gated (domain_notice)",
+    "admin_ipchange.ipchange_menu": "view: the IP change screen",
+    "admin_ipchange.ipchange_links": "view: the DNS names direct links could move to",
+    "admin_ipchange.ipchange_links_pick": "view: what moving the links does; the move is gated (links_to_name)",
+    "admin_ipchange.ipchange_links_back": "view: back to the IP change screen",
+    "admin_ipchange.ipchange_notify": "view: the confirmation of the notice; sending is gated (ipc_notice)",
+    "admin_ipchange.ipchange_notify_drop": "safe: the pending «обновите ключ» notice is dropped; nothing is sent",
+    # ── fallback mode: screens and drafts; every change is gated (fallback_*) ────
+    "admin_fallback.fallback_panel": "view: the fallback screen",
+    "admin_fallback.fallback_settings": "view: the fallback settings",
+    "admin_fallback.fallback_preflight": "view: the preflight checks, read-only",
+    "admin_fallback.fallback_confirm": "view: the switch's plan; the switch is gated (fallback_switch)",
+    "admin_fallback.fallback_proxy_notice": "view: the confirmation of the proxy notice; sending is gated",
+    "admin_fallback.fallback_proxy_notice_skip": "safe: the pending proxy notice is dropped; nothing is sent",
+    "admin_fallback.fallback_candidate_toggle": "step: the names to switch with (a draft); the switch is gated",
+    "admin_fallback.fallback_names": "view: the failover names",
+    "admin_fallback.fallback_direct": "view: leads to «Смена IP → Ссылки на DNS-имя» (gated there)",
+    "admin_fallback.fallback_token": "view: the DNS API token screen; set / delete are gated (fallback_token)",
+    "admin_fallback.stale_fallback_callback": "view: an old button leads to the fallback screen",
+    # ── maintenance ─────────────────────────────────────────────────────────────
+    "admin_maintenance.admin_maintenance_panel": "view: the maintenance screen",
+    "admin_maintenance.admin_maintenance_disable_confirm": "view: the confirmation of «off»; «off» is gated (maintenance)",
+    # ── modules ─────────────────────────────────────────────────────────────────
+    "admin_modules.admin_modules_panel": "view: the modules",
+    "admin_modules.admin_module_disable_step1": "view: the first confirmation; the disable is gated (protocol_disable)",
+    "admin_modules.admin_module_disable_step2": "view: the second confirmation; the disable is gated (protocol_disable)",
+    "admin_modules.admin_module_enable_confirm": "view: the confirmation; the enable is gated (protocol_enable)",
+    "admin_modules.admin_module_env_off": "view: which .env flag switches the protocol off",
+    "admin_modules.admin_module_uninstall_plan": "view: the helper's plan; the removal is gated (protocol_uninstall)",
+    # ── relay: screens and drafts; every change is gated (relay_*) ─────────────
+    "admin_relays.relays_panel": "view: the relay list",
+    "admin_relays.relay_card": "view: a relay's page",
+    "admin_relays.relay_subs_plan": "view: the subscription plan (nothing written); the run is gated (relay_edit)",
+    "admin_relays.relay_subs_legacy_toggle": "view: an old toggle shows the plan of what it means now",
+    "admin_relays.relay_check_now": "view: one health probe of the relay, read-only",
+    "admin_relays.relay_delete_prompt": "view: the deletion choices; each is gated (relay_delete*, relay_uninstall)",
+    "admin_relays.relay_add_name": "step: «Добавить relay» (the name); the code is issued gated (relay_pair)",
+    "admin_relays.relay_add_suggested_name": "step: «Добавить relay» (the suggested name)",
+    "admin_relays.relay_add_host": "step: «Добавить relay» (the public host)",
+    "admin_relays.relay_add_keep_ipv4": "step: «Добавить relay» (keep the IPv4 as the host)",
+    "admin_relays.relay_agent_update_log": "view: the relay's update log, redacted",
+    "admin_relays.relay_detach_prompt": "view: the confirmation of «Отключить агент»; gated (relay_detach)",
+    "admin_relays.relay_pairing_view": "view: a pending pairing code",
+    "admin_relays.relay_pairing_cancel": "safe: a pending pairing code is withdrawn — an offer taken back",
+    "admin_relays.relay_host_key_reject": (
+        "safe: «Нет» to the relay's SSH key fingerprint — the pairing is cancelled, no key is pinned"
+    ),
+    "admin_relays.stale_relay_callback": "view: an old button leads to the relay list",
+    "relay_hardening.relay_harden_later": "safe: the «довести до нормы» reminder is postponed; the relay stays as it is",
+    "relay_hardening.relay_filter_list": "view: the relays' input filters",
+    "ssh_port.relay_ssh_port_list": "view: the relays' SSH ports",
+    "ssh_port.relay_ssh_port_card": "view: a relay's SSH port and migration",
+    # ── decoy site ──────────────────────────────────────────────────────────────
+    "admin_site.site_menu": "view: the site screen",
+    "admin_site.site_pages": "view: the site's pages",
+    # ── WARP: screens; every change is gated (warp_*) ───────────────────────────
+    "admin_warp.warp_panel": "view: the WARP screen",
+    "admin_warp.warp_settings": "view: the WARP settings",
+    "admin_warp.warp_action_confirm": "view: the confirmation; the action is gated (warp_routes, warp_killswitch)",
+    "admin_warp.warp_delete_confirm": "view: the confirmation; the deletion is gated (warp_config)",
+    "admin_warp_split.warp_split_list_cmd": "view: /warp_split_list",
+    "admin_warp_split_ui.warp_split_panel": "view: the split list",
+    "admin_warp_split_ui.warp_split_del_confirm": "view: the confirmation; the deletion is gated (warp_split)",
+    "admin_warp_split_sources.warp_split_sources_panel": "view: the split sources",
+    "admin_warp_split_sources.warp_split_source_refresh": "view: one source fetched and its delta shown; nothing applied",
+    "admin_warp_split_sources.warp_split_sources_refresh_all": "view: every source fetched and the delta shown; nothing applied",
+    "admin_warp_split_sources.warp_split_source_delete_confirm": "view: the confirmation; the deletion is gated",
+    "admin_warp_split_sources.warp_split_migrate_confirm": "view: the confirmation; the migration is gated",
+    "admin_warp_split_sources.warp_split_exclude_confirm": "view: the confirmation; the exclusion is gated",
+    "admin_warp_split_sources.warp_split_pending_reject": (
+        "safe: the queued candidate is declined — the routed list stays exactly as it is"
+    ),
+    "admin_warp_split_sources.warp_split_pending_full": "view: the queued candidate in full",
+    "admin_warp_split_sources.warp_split_history": "view: the recent runs",
+    # ── the setup wizard: menu and run cards; dangerous modes are gated (wizard_*) ─
+    "admin_wizard.wizard_menu": "view: the wizard's menu",
+    "admin_wizard.wizard_cancel": "safe: a planned run is cancelled before «Применить» — nothing is applied",
+    "admin_wizard.wizard_run_card": "view: a run's card",
+    "admin_wizard.wizard_history": "view: the history of the runs",
+    "admin_wizard.wizard_send_log": "view: a run's log, redacted (utils/redact)",
+    "admin_wizard.wizard_toggle_postboot": "safe: when the report after a boot is sent — a notification setting",
+    "admin_wizard.wizard_toggle_schedule": "safe: the daily read-only self-check on / off — monitoring only",
+    # ── first setup: the run is a draft until its one gated confirmation ─────────
+    "first_setup.setup_start": "step: a setup run is opened as a draft",
+    "first_setup.setup_later": "view: how to come back to the setup",
+    "first_setup.setup_show": "view: the setup run",
+    "first_setup.setup_toggle": "step: the protocols to install (a draft); the confirmation is gated (first_setup)",
+    "first_setup.setup_totp": "step: the TOTP step of the setup is marked done or skipped",
+    "first_setup.setup_cancel": "safe: the setup draft is cancelled — nothing is applied",
+    # ── the factor itself ───────────────────────────────────────────────────────
+    "security.security_menu": "view: the security screen",
+    "security.totp_enable_start": "safe: enrolling TOTP only adds protection (refused while it is on)",
+    "security.totp_enroll_code": "safe: the enrollment confirmed with a code from the new secret",
+    "security.totp_enable_cancel": "safe: an unfinished enrollment is dropped",
+    "security.totp_codes_saved": "safe: the backup codes' message is deleted",
+    "security.totp_code_prompt": "step: asks for the CURRENT code to disable TOTP / reissue the codes",
+    "security.totp_disable_code": "safe: disabling needs the current code itself (services/totp.py)",
+    "security.totp_reissue_code": "safe: reissuing needs the current code itself (services/totp.py)",
+    "security.totp_gate_code": "safe: the gate's own code — it is the second factor",
+}
