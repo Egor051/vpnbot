@@ -88,6 +88,11 @@ class WizardRunRepository:
                     (log_path_template.format(id=run_id), run_id),
                 )
         except sqlite3.IntegrityError as exc:
+            # Only the one-active-run index means "busy"; any other constraint (a
+            # CHECK on origin, a dangling started_by) is a bug to surface as itself,
+            # not a misleading "another run is active".
+            if "wizard_runs.active" not in str(exc):
+                raise
             raise WizardBusy(str(exc)) from exc
         run = await self.get(run_id)
         assert run is not None

@@ -44,7 +44,8 @@
 #
 # EXIT CODES
 #   0  applied (or nothing to do: non-root, DB absent, target user absent)
-#   2  refused — precondition guard tripped (never mutates anything)
+#   2  refused — precondition guard tripped, or a target is a symlink
+#      (never mutates anything)
 set -uo pipefail
 
 SELF="vpn-bot-db-perms"
@@ -69,13 +70,14 @@ die()  { printf '%s: %s\n' "$SELF" "$*" >&2; exit 2; }
 # --------------------------------------------------------------------------- #
 # Read one assignment out of an .env file: last wins, inline comment stripped,
 # surrounding quotes removed. Anchored at line start so IP2ASN_DB_PATH & friends
-# can never be mistaken for DB_PATH.
+# can never be mistaken for DB_PATH. A comment starts at a '#' AFTER whitespace,
+# as python-dotenv reads it: /data#1/vpn.db is a path, not '/data' + a comment.
 env_db_path() {
   local file="${1-}"
   [[ -n "$file" && -r "$file" ]] || return 0
   sed -n 's/^[[:space:]]*\(export[[:space:]]\+\)\?DB_PATH[[:space:]]*=[[:space:]]*//p' "$file" \
     | tail -n1 \
-    | sed -e 's/[[:space:]]*#.*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/[[:space:]]*$//'
+    | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/[[:space:]]*$//'
 }
 
 resolve_db_path() {
@@ -115,21 +117,50 @@ guard_target() {
 }
 
 # --------------------------------------------------------------------------- #
-# Idempotent chown/chmod
+# Idempotent chown/chmod — never through a symlink
 # --------------------------------------------------------------------------- #
+# The data dir belongs to the READER user, so whatever runs as it (the internet-
+# facing subscription endpoint among them) can replace vpn.db and its sidecars with
+# a symlink. chown/chmod DEREFERENCE a symlink named on the command line; as root
+# that would hand an arbitrary file (a sudoers drop-in, a root helper) to vpn-bot, or
+# chmod it 0600 (setuid bits gone, /etc/passwd unreadable). Hence three rules:
+#   * a symlink is refused outright (exit 2, nothing changed);
+#   * ownership is changed with `chown -h`: a link swapped in after the check has
+#     itself re-owned, never its target;
+#   * the mode is changed AS THE TARGET USER (setpriv): by then the file is that
+#     user's own, and a link swapped in can only reach what that user may chmod
+#     anyway.
+target_user()  { printf '%s' "${DB_PERMS_OWNER%%:*}"; }
+target_group() {
+  local group="${DB_PERMS_OWNER#*:}"
+  [[ "$group" != "$DB_PERMS_OWNER" && -n "$group" ]] || group="$(target_user)"
+  printf '%s' "$group"
+}
+
+as_owner() {
+  setpriv --reuid="$(target_user)" --regid="$(target_group)" --clear-groups -- "$@"
+}
+
+refuse_symlink() {
+  local path="${1}"
+  [[ -L "$path" ]] && die "${path} is a symlink — refusing to chown/chmod through it"
+  return 0
+}
+
 # Compare first, act only on a real difference, and log ONLY what changed.
 ensure_owner_mode() {
   local path="${1}" mode="${2}" cur_owner cur_mode
+  refuse_symlink "$path"
   [[ -e "$path" ]] || return 0
   cur_owner="$(stat -c '%U:%G' "$path" 2>/dev/null || true)"
   cur_mode="$(stat -c '%a' "$path" 2>/dev/null || true)"
   if [[ "$cur_owner" != "$DB_PERMS_OWNER" ]]; then
-    chown "$DB_PERMS_OWNER" "$path" \
+    chown -h "$DB_PERMS_OWNER" -- "$path" \
       || die "chown ${DB_PERMS_OWNER} ${path} failed (was ${cur_owner:-<unknown>})"
     note "chown ${cur_owner:-<unknown>} -> ${DB_PERMS_OWNER}: ${path}"
   fi
   if [[ "$cur_mode" != "$mode" ]]; then
-    chmod "0${mode}" "$path" \
+    as_owner chmod "0${mode}" -- "$path" \
       || die "chmod 0${mode} ${path} failed (was ${cur_mode:-<unknown>})"
     note "chmod ${cur_mode:-<unknown>} -> 0${mode}: ${path}"
   fi
@@ -151,7 +182,7 @@ main() {
     exit 0
   fi
 
-  owner_user="${DB_PERMS_OWNER%%:*}"
+  owner_user="$(target_user)"
   [[ -n "$owner_user" ]] || die "DB_PERMS_OWNER='${DB_PERMS_OWNER}' has no user part"
   if ! id -u "$owner_user" >/dev/null 2>&1; then
     # No readers on this host (hy2-auth / subscription not deployed), so there is
@@ -161,6 +192,12 @@ main() {
   fi
 
   dir="$(dirname "$db")"
+  # Every target is checked BEFORE the first change, so a planted link refuses the
+  # whole run instead of half of it.
+  refuse_symlink "$dir"
+  refuse_symlink "$db"
+  refuse_symlink "${db}-wal"
+  refuse_symlink "${db}-shm"
   ensure_owner_mode "$dir" "$DIR_MODE"
 
   # A missing vpn.db is a valid first-run state: the bot creates it on start. We

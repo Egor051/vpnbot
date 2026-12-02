@@ -199,8 +199,10 @@ class VpnKey:
     relay: str | None = None
 
     def __repr__(self) -> str:
-        # payload carries AWG private_key/preshared_key — never expose it in repr.
-        return _redacted_repr(self, frozenset({"payload"}))
+        # payload carries AWG private_key/preshared_key; uuid IS the VLESS credential;
+        # public_payload holds the client link, which embeds the uuid / the Hysteria2
+        # secret — none of them may surface in a repr.
+        return _redacted_repr(self, frozenset({"payload", "public_payload", "uuid"}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,6 +319,10 @@ class RelayPairing:
     # The public host a NEW relay's links will point at; None for 'attach' (and on
     # a pre-v44 'new' row, which falls back to the SSH address as it used to).
     relay_host: str | None = None
+
+    def __repr__(self) -> str:
+        # token is the live one-time pairing secret — never expose it in repr.
+        return _redacted_repr(self, frozenset({"token"}))
 
 
 @dataclass(frozen=True, slots=True)

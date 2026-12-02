@@ -221,3 +221,75 @@ def test_foreign_keys_enforced_after_bootstrap(tmp_path: Path) -> None:
             await db.close()
 
     asyncio.run(run())
+
+
+def test_a_newer_database_is_refused_before_schema_sql_touches_it(tmp_path: Path) -> None:
+    """Old code meeting a database a NEWER release migrated (a code-only rollback)
+    must refuse it untouched. schema.sql runs through executescript(), which
+    autocommits each statement, so a refusal that came only after phase 1 left the
+    newer database with tables and seed rows recreated that the newer release had
+    dropped — and bootstrap()'s rollback cannot undo autocommitted statements."""
+    db_path = tmp_path / "vpn.db"
+
+    async def first() -> None:
+        db = Database(db_path)
+        await db.connect()
+        try:
+            await db.bootstrap()
+        finally:
+            await db.close()
+
+    asyncio.run(first())
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (str(CURRENT_SCHEMA_VERSION + 1),)
+        )
+        conn.execute("DROP TABLE warp_split_runs")  # dropped by the "newer" release
+        conn.execute("DELETE FROM protocol_modules WHERE name = 'socks5'")  # a seed row it removed
+    conn.close()
+
+    async def second() -> None:
+        db = Database(db_path)
+        await db.connect()
+        try:
+            with pytest.raises(RuntimeError, match="новее поддерживаемой"):
+                await db.bootstrap()
+        finally:
+            await db.close()
+
+    asyncio.run(second())
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM sqlite_master WHERE name = 'warp_split_runs'").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM protocol_modules WHERE name = 'socks5'").fetchone()[0] == 0
+    conn.close()
+
+
+def test_rerunning_v17_keeps_the_users_columns_added_after_it(tmp_path: Path) -> None:
+    """_migrate_v17 rebuilds users from its nine v16 columns. Re-run on a current
+    table (a database whose schema_version went missing or stale) it used to drop
+    language/expiry_notifications_enabled (_migrate_v26) and bring them back with
+    their defaults — every user's language and opt-out silently reset."""
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            await db.conn.execute(
+                "INSERT INTO users (telegram_user_id, role, created_at, updated_at, language, "
+                "expiry_notifications_enabled) VALUES (1, 'APPROVED_USER', 'x', 'x', 'en', 0)"
+            )
+            await db.commit()
+            await db.conn.execute("UPDATE schema_meta SET value = '16' WHERE key = 'schema_version'")
+            await db.commit()
+            await db.bootstrap()
+            row = await db.conn.execute_fetchone(
+                "SELECT language, expiry_notifications_enabled FROM users WHERE telegram_user_id = 1"
+            )
+            assert row is not None
+            assert (row["language"], row["expiry_notifications_enabled"]) == ("en", 0)
+            assert await db.get_meta("schema_version") == str(CURRENT_SCHEMA_VERSION)
+        finally:
+            await db.close()
+
+    asyncio.run(run())

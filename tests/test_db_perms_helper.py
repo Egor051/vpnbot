@@ -251,6 +251,7 @@ def _stub_dir(tmp_path: Path, *, uid: str = "0", user_exists: bool = True) -> tu
     `id -u`            -> uid          (drives the non-root no-op branch)
     `id -u <user>`     -> 0 / 1        (target-user existence)
     `chown` / `chmod`  -> log the call and exit 0 (no real ownership change)
+    `setpriv`          -> log the call, then run the wrapped (stubbed) command
     """
     stub = tmp_path / "bin"
     stub.mkdir(parents=True, exist_ok=True)
@@ -262,6 +263,13 @@ def _stub_dir(tmp_path: Path, *, uid: str = "0", user_exists: bool = True) -> tu
     ))
     for tool in ("chown", "chmod"):
         _make_stub(stub / tool, f'echo "{tool} $*" >> "{log}"\nexit 0\n')
+    # setpriv: log the privilege drop, then run the wrapped (stubbed) command.
+    _make_stub(stub / "setpriv", (
+        f'echo "setpriv $*" >> "{log}"\n'
+        'while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done\n'
+        'shift\n'
+        'exec "$@"\n'
+    ))
     return stub, log
 
 
@@ -494,10 +502,14 @@ def test_root_run_fixes_dir_db_and_both_sidecars(tmp_path: Path) -> None:
     assert rc == 0, stderr
     joined = "\n".join(mutations)
     for path in (data, data / "vpn.db", data / "vpn.db-wal", data / "vpn.db-shm"):
-        assert f"chown vpn-bot:vpn-bot {path}" in joined
-    assert f"chmod 0700 {data}" in joined
+        # -h: a symlink swapped in after the check is re-owned itself, never its target.
+        assert f"chown -h vpn-bot:vpn-bot -- {path}" in joined
+    # The mode is changed as the target user, never as root through a link.
+    assert f"setpriv --reuid=vpn-bot --regid=vpn-bot --clear-groups -- chmod 0700 -- {data}" in joined
+    assert f"chmod 0700 -- {data}" in joined
     for name in ("vpn.db", "vpn.db-wal", "vpn.db-shm"):
-        assert f"chmod 0600 {data / name}" in joined
+        assert f"setpriv --reuid=vpn-bot --regid=vpn-bot --clear-groups -- chmod 0600 -- {data / name}" in joined
+    assert not any(line.startswith("chown vpn-bot") for line in mutations), "chown must never dereference"
     # Only real changes are reported, and every reported line names the path.
     assert "chown" in stderr and str(data / "vpn.db") in stderr
 
@@ -533,7 +545,7 @@ def test_missing_db_is_a_valid_first_run_and_is_not_created(tmp_path: Path) -> N
     assert not (data / "vpn.db").exists(), "the helper must never create the DB"
     joined = "\n".join(mutations)
     # The data dir is still fixed; the absent DB is simply skipped.
-    assert f"chmod 0700 {data}" in joined
+    assert f"chmod 0700 -- {data}" in joined
     assert "vpn.db" not in joined
 
 
@@ -547,7 +559,59 @@ def test_absent_sidecars_are_skipped_not_reported(tmp_path: Path) -> None:
     assert rc == 0, stderr
     joined = "\n".join(mutations)
     assert "vpn.db-wal" not in joined and "vpn.db-shm" not in joined
-    assert f"chown vpn-bot:vpn-bot {data / 'vpn.db'}" in joined
+    assert f"chown -h vpn-bot:vpn-bot -- {data / 'vpn.db'}" in joined
+
+
+@pytest.mark.parametrize("name", ["vpn.db-wal", "vpn.db-shm", "vpn.db"])
+def test_a_symlinked_target_is_refused_and_nothing_is_changed(tmp_path: Path, name: str) -> None:
+    """The data dir belongs to the reader user (vpn-bot), so whatever runs as it can
+    swap vpn.db or a sidecar for a symlink. As root, chown/chmod would follow it and
+    re-own / chmod an arbitrary file (a sudoers drop-in, a root helper, /etc/passwd).
+    The helper refuses before its FIRST change — the dir is not touched either."""
+    app_dir = _app(tmp_path)
+    data = app_dir / "data"
+    data.chmod(0o755)
+    victim = tmp_path / "victim"
+    victim.write_text("root-owned file\n", encoding="utf-8")
+    victim.chmod(0o644)
+    target = data / name
+    target.unlink()
+    target.symlink_to(victim)
+    rc, stderr, mutations = _run_helper(
+        tmp_path, app_dir=app_dir, env={"DB_PERMS_OWNER": "vpn-bot:vpn-bot"},
+    )
+    assert rc == 2, stderr
+    assert "symlink" in stderr and str(target) in stderr
+    assert mutations == [], f"nothing may be chowned/chmodded: {mutations}"
+    assert (victim.stat().st_mode & 0o777) == 0o644
+
+
+def test_a_dangling_symlinked_db_is_refused_not_taken_for_a_first_run(tmp_path: Path) -> None:
+    """A dangling vpn.db link is not "no database yet": the bot would create the
+    link's target as root on start. Refused like any other link."""
+    app_dir = _app(tmp_path, with_db=False)
+    data = app_dir / "data"
+    (data / "vpn.db").symlink_to(tmp_path / "nowhere" / "file")
+    rc, stderr, mutations = _run_helper(
+        tmp_path, app_dir=app_dir, env={"DB_PERMS_OWNER": "vpn-bot:vpn-bot"},
+    )
+    assert rc == 2
+    assert "symlink" in stderr
+    assert mutations == []
+
+
+def test_env_file_hash_without_whitespace_is_part_of_the_path(tmp_path: Path) -> None:
+    """python-dotenv starts an inline comment only at a '#' AFTER whitespace; a path
+    containing '#' must resolve exactly as the bot reads it, or the guard would refuse
+    a valid DB (exit 2 -> the bot does not start)."""
+    env_file = tmp_path / "env"
+    env_file.write_text("DB_PATH=/opt/vpn-service/data/db#1/vpn.db # a comment\n", encoding="utf-8")
+    proc = _call_function(
+        tmp_path, "resolve_db_path",
+        env={"APP_DIR": "/opt/vpn-service", "DB_PERMS_ENV_FILE": str(env_file)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "/opt/vpn-service/data/db#1/vpn.db"
 
 
 def test_absent_target_user_is_a_no_op_and_never_fails_the_start(tmp_path: Path) -> None:

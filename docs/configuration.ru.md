@@ -21,7 +21,7 @@
 |---|---|---|---|
 | `BOT_TOKEN` | **Да** | — | Токен Telegram Bot API из BotFather. 🔒 |
 | `ADMIN_IDS` | Нет | пусто | Telegram user ID **суперадминов** через запятую. Дополнительные модераторы назначаются в боте суперадмином (переменной окружения нет). Пустое значение допустимо: фактические суперадмины — это `ADMIN_IDS` ∪ пользователи, забравшие бота одноразовой ссылкой установщика ([install.ru.md](install.ru.md#claim-первого-суперадмина)); при любом ID здесь claim инертен. Если нет ни того, ни другого, бот при старте пишет громкий WARNING `NO SUPERADMIN`. |
-| `DB_PATH` | Нет | `/opt/vpn-service/data/vpn.db` | Путь к файлу базы данных SQLite. |
+| `DB_PATH` | Нет | `/opt/vpn-service/data/vpn.db` | Путь к файлу базы данных SQLite — к самому файлу: символическая ссылка на его месте или на месте `-wal`/`-shm` отвергается при старте (каталог данных принадлежит пользователю-читателю, а SQLite писал бы сквозь такую ссылку). |
 | `SQLITE_SYNCHRONOUS` | Нет | `FULL` | Режим synchronous SQLite: `FULL`, `NORMAL` или `EXTRA`. `FULL` безопаснее всего. |
 | `LOG_DIR` | Нет | `/opt/vpn-service/logs` | Каталог для ротируемых логов. |
 | `BOT_LOCK_PATH` | Нет | `/run/vpn-bot/vpn-bot.lock` | Путь к PID-локу single-instance. |
@@ -70,7 +70,7 @@
 | `XRAY_FLOW` | Нет | `xtls-rprx-vision` | VLESS flow control. |
 | `XRAY_FINGERPRINT` | Нет | `chrome` | Глобальный fallback TLS-fingerprint (при создании ключа пользователь выбирает per key). Один из: `chrome`, `firefox`, `safari`, `ios`, `android`, `edge`, `360`, `qq`, `random`, `randomized`, `randomizedalpn`, `randomizednoalpn`. |
 | `XRAY_NETWORK_TYPE` | Нет | `tcp` | Тип сети: `tcp` или `raw`. |
-| `XRAY_SHORT_ID` | Нет* | — | Hex short ID (≤16 символов). Обязателен, если `XRAY_MANAGE_SHORT_IDS=false`. |
+| `XRAY_SHORT_ID` | Нет* | — | Hex short ID чётной длины, до 16 символов. Обязателен, если `XRAY_MANAGE_SHORT_IDS=false`. |
 | `XRAY_MANAGE_SHORT_IDS` | Нет | `false` | Разрешить боту управлять short ID автоматически. |
 | `XRAY_ALLOW_RESTART_ON_ROLLBACK` | Нет | `false` | Разрешить рестарт сервиса при rollback конфига. |
 | `XRAY_STATS_SERVER` | Нет* | — | Адрес gRPC stats/API сервера Xray. Нужен для `api` mode. |
@@ -152,8 +152,8 @@ _Legacy-aliases: `XRAY_SERVER_ADDRESS` (= `XRAY_PUBLIC_HOST`), `XRAY_SERVER_PORT
 | `AWG_NETWORK` | Нет | `10.0.0.0/24` | IPv4-подсеть VPN. |
 | `AWG_SERVER_ADDRESS` | Нет | `10.0.0.1` | IPv4-адрес сервера внутри VPN-подсети. |
 | `AWG_ENDPOINT_HOST` | Нет* | — | Публичный hostname/IP для AWG endpoint. Нужен для выдачи ключей. |
-| `AWG_ENDPOINT_PORT` | Нет | `0` | Публичный UDP-порт для AWG endpoint. |
-| `AWG_SERVER_PUBLIC_KEY` | Нет | _(пусто)_ | Публичный ключ сервера AWG (base64). Показывается в клиентских конфигах. |
+| `AWG_ENDPOINT_PORT` | Нет* | `0` | Публичный UDP-порт для AWG endpoint (0–65535). Для выдачи AWG-ключа нужен порт 1–65535, поэтому значение по умолчанию `0` надо заменить. |
+| `AWG_SERVER_PUBLIC_KEY` | Нет | _(пусто)_ | Публичный ключ сервера AWG (base64). Показывается в клиентских конфигах; управляющие символы отвергаются. |
 | `AWG_DNS` | Нет | `1.1.1.1` | DNS-сервер для AWG-клиентов. |
 | `AWG_MTU` | Нет | _(авто)_ | MTU клиентского интерфейса AWG (576–1500). Пусто — пусть решает клиент. |
 | `AWG_ALLOWED_IPS` | Нет | `0.0.0.0/0, ::/0` | Allowed IPs для маршрутизации AWG-клиента (по умолчанию full-tunnel). |
@@ -169,7 +169,7 @@ _Legacy-alias: `AWG_CLIENT_DNS` (= `AWG_DNS`)._
 |---|---|---|---|
 | `SOCKS5_ENABLED` | Нет | `false` | Включить SOCKS5 proxy backend. |
 | `SOCKS5_HOST` | Нет* | _(пусто)_ | Публичный host для SOCKS5 (нужен при `SOCKS5_ENABLED=true`). |
-| `SOCKS5_PORT` | Нет | `31337` | Публичный порт для SOCKS5. |
+| `SOCKS5_PORT` | Нет* | — | Публичный порт для SOCKS5 (1–65535). **Обязателен** при `SOCKS5_ENABLED=true` — встроенного значения по умолчанию нет; в `.env.example` стоит `31337`. |
 | `SOCKS5_LOGIN_PREFIX` | Нет | `vpn_socks_` | Префикс для всех управляемых Linux-пользователей. Должен быть уникальным и неуниверсальным. |
 | `SOCKS5_SYSTEM_USER_SHELL` | Нет | `/usr/sbin/nologin` | Shell для управляемых SOCKS5 Linux-пользователей. |
 | `SOCKS5_SERVICE_NAME` | Нет | `danted` | Имя systemd-сервиса Dante. |
@@ -288,7 +288,7 @@ TLS-сертификата; это не ослабляет секрет авто
 | Переменная | Обязательна | По умолчанию | Описание |
 |---|---|---|---|
 | `KEY_EXPIRY_CHECK_INTERVAL` | Нет | `1800` | Как часто (сек) проверять истекающие/истёкшие ключи (0–86400). |
-| `KEY_EXPIRY_NOTIFY_DAYS` | Нет | _(пусто)_ | Дни до истечения для уведомления пользователя, через запятую. Например: `7,3,1`. |
+| `KEY_EXPIRY_NOTIFY_DAYS` | Нет | _(пусто)_ | Дни до истечения для уведомления пользователя, через запятую (каждое 1–3650). Например: `7,3,1`. |
 | `KEY_MAX_TRIAL_DAYS` | Нет | `365` | Максимальная длительность (дней) пробных VPN-ключей (1–3650). |
 
 > **Флоу пробного доступа.** Одобренный пользователь без активного ключа может запросить временный *пробный* ключ; суперадмин или модератор одобряет/отклоняет запрос из админ-панели, а выданный ключ ограничен `KEY_MAX_TRIAL_DAYS`. Право на пробный доступ отслеживается по пользователю (`users.trial_quota_reset_at`), чтобы пробники нельзя было фармить; запросы хранятся в таблице `trial_key_requests`.

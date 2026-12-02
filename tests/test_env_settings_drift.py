@@ -78,3 +78,37 @@ def test_env_example_has_no_dead_variables() -> None:
     known = _settings_env_vars() | LEGACY_ALIASES
     dead = sorted(declared - known)
     assert not dead, f".env.example declares variables not read by settings.py: {dead}"
+
+
+# The canonical reference is docs/configuration.md + its Russian twin. The corpus test
+# above accepts a variable mentioned anywhere in any English doc, so one documented
+# only in, say, docs/relay.md — or missing from the Russian reference altogether —
+# passed. These pin the reference itself, in both languages, matched as whole names
+# (SOCKS5_PORT must not count as documented because SOCKS5_PORTS is).
+CONFIG_DOCS = (DOCS / "configuration.md", DOCS / "configuration.ru.md")
+_TABLE_ROW_VAR = re.compile(r"^\|\s*`([A-Z][A-Z0-9_]+)`", re.M)
+
+
+def _mentions(text: str, var: str) -> bool:
+    return re.search(rf"(?<![A-Z0-9_]){var}(?![A-Z0-9_])", text) is not None
+
+
+def test_every_setting_is_in_the_canonical_reference_in_both_languages() -> None:
+    for doc in CONFIG_DOCS:
+        text = doc.read_text(encoding="utf-8")
+        missing = sorted(v for v in _settings_env_vars() if not _mentions(text, v))
+        assert not missing, f"{doc.name} does not document: {missing}"
+
+
+def test_both_references_have_a_row_for_the_same_variables() -> None:
+    en, ru = (set(_TABLE_ROW_VAR.findall(doc.read_text(encoding="utf-8"))) for doc in CONFIG_DOCS)
+    assert en == ru, f"rows only in configuration.md: {sorted(en - ru)}; only in .ru.md: {sorted(ru - en)}"
+
+
+def test_reference_rows_name_only_real_settings() -> None:
+    from config.settings import LEGACY_RELAY_ENV_VARS
+
+    known = _settings_env_vars() | LEGACY_ALIASES | set(LEGACY_RELAY_ENV_VARS)
+    for doc in CONFIG_DOCS:
+        rows = set(_TABLE_ROW_VAR.findall(doc.read_text(encoding="utf-8")))
+        assert not rows - known, f"{doc.name} documents variables settings.py does not read: {sorted(rows - known)}"

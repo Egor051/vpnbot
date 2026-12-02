@@ -170,6 +170,62 @@ def test_sqlite_and_log_files_are_private_on_posix(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX modes are Linux-only")
+@pytest.mark.parametrize("name", ["vpn.db", "vpn.db-wal", "vpn.db-shm"])
+@pytest.mark.parametrize("dangling", [False, True])
+def test_a_symlink_at_a_sqlite_path_is_refused_untouched(tmp_path: Path, name: str, dangling: bool) -> None:
+    """The data dir belongs to the reader user (vpn-bot), so a link there may be
+    planted. The bot (root in the root model) used to chmod 0600 through it and let
+    SQLite create / write the link's target; it now refuses to open the database and
+    the link's target keeps its mode and content."""
+    data = tmp_path / "data"
+    data.mkdir()
+
+    async def first() -> None:
+        db = Database(data / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+        finally:
+            await db.close()
+
+    if name != "vpn.db":
+        asyncio.run(first())
+    victim = tmp_path / "victim"
+    if not dangling:
+        victim.write_text("root-owned file\n", encoding="utf-8")
+        victim.chmod(0o644)
+    link = data / name
+    if link.exists():
+        link.unlink()
+    link.symlink_to(victim)
+
+    async def second() -> None:
+        db = Database(data / "vpn.db")
+        with pytest.raises(RuntimeError, match="символическая ссылка"):
+            await db.connect()
+
+    asyncio.run(second())
+    if dangling:
+        assert not victim.exists(), "the link's target must not be created"
+    else:
+        assert stat.S_IMODE(victim.stat().st_mode) == 0o644
+        assert victim.read_text(encoding="utf-8") == "root-owned file\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes are Linux-only")
+def test_private_chmod_never_follows_a_symlink(tmp_path: Path) -> None:
+    """Defence in depth for a link that appears after connect(): the chmod at the end
+    of bootstrap skips it instead of changing the file it points at."""
+    victim = tmp_path / "victim"
+    victim.write_text("x", encoding="utf-8")
+    victim.chmod(0o644)
+    link = tmp_path / "vpn.db-wal"
+    link.symlink_to(victim)
+    Database(tmp_path / "vpn.db")._chmod_private_file(link)
+    assert stat.S_IMODE(victim.stat().st_mode) == 0o644
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes are Linux-only")
 def test_rotated_log_files_stay_private_on_rollover(tmp_path: Path) -> None:
     log_dir = tmp_path / "logs"
     setup_logging(log_dir)
@@ -209,3 +265,40 @@ def test_cap_telegram_html_closes_tags_and_limits_length() -> None:
     assert len(capped) <= 100
     assert capped.endswith("...обрезано")
     assert "</b>" in capped
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        # timedelta(days=…) overflowed in the expiry loop on every pass.
+        ("KEY_EXPIRY_NOTIFY_DAYS", "7,4000000000", "не больше 3650"),
+        # Stored in users.telegram_user_id: beyond int64 SQLite raised OverflowError at startup.
+        ("ADMIN_IDS", "9223372036854775808", "слишком велик"),
+    ],
+)
+def test_numbers_beyond_what_their_consumer_holds_are_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, value: str, message: str
+) -> None:
+    _base_env(monkeypatch, tmp_path)
+    monkeypatch.setenv(name, value)
+    with pytest.raises(SettingsError, match=message):
+        load_settings(tmp_path / "missing.env")
+
+
+def test_key_expiry_notify_days_upper_bound_is_accepted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _base_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("KEY_EXPIRY_NOTIFY_DAYS", "1,3650")
+    assert load_settings(tmp_path / "missing.env").key_expiry_notify_days == (3650, 1)
+
+
+@pytest.mark.parametrize("name", ["AWG_SERVER_PUBLIC_KEY", "XRAY_REALITY_PUBLIC_KEY", "MTPROTO_SECRET"])
+def test_values_written_into_client_configs_reject_control_characters(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    """python-dotenv expands \\n inside double quotes: such a value would add lines to
+    every AWG client config ("PostUp = …" runs on the client) or break the links."""
+    _base_env(monkeypatch, tmp_path)
+    monkeypatch.setenv(name, "abc\nPostUp = touch /tmp/pwned")
+    with pytest.raises(SettingsError, match="управляющие символы") as exc_info:
+        load_settings(tmp_path / "missing.env")
+    assert "PostUp" not in str(exc_info.value), "the value itself must not be echoed"

@@ -355,3 +355,153 @@ def test_existing_duplicate_reserved_awg_client_ip_detected_before_index_creatio
             await db.close()
 
     asyncio.run(run())
+
+
+# --------------------------------------------------------------------------- #
+# Cancellation must never leave the connection lock held (Z01-001). One aiosqlite
+# connection serves the whole bot, so a held _transaction_lock freezes every later
+# read and write of the process. Every wait below is bounded: a regression fails
+# with a TimeoutError instead of hanging the suite.
+# --------------------------------------------------------------------------- #
+async def _assert_connection_free(db: Database) -> None:
+    await asyncio.wait_for(db.set_meta("after_cancel", "1"), 5)
+    assert await asyncio.wait_for(db.get_meta("after_cancel"), 5) == "1"
+    assert not db._transaction_lock.locked()
+    assert db._transaction_owner is None
+    assert db._implicit_write_owner is None
+
+
+def test_task_cancelled_inside_transaction_rolls_back_and_frees_the_connection(tmp_path: Path) -> None:
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            await _create_user(db)
+            inside = asyncio.Event()
+
+            async def victim() -> None:
+                async with db.transaction():
+                    await db.conn.execute(
+                        "UPDATE users SET role = ? WHERE telegram_user_id = ?",
+                        (UserRole.APPROVED_USER.value, 100),
+                    )
+                    inside.set()
+                    await asyncio.Event().wait()
+
+            task = asyncio.create_task(victim())
+            await asyncio.wait_for(inside.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await _assert_connection_free(db)
+            user = await UserRepository(db).get_by_id(100)
+            assert user is not None and user.role == UserRole.PENDING_USER, "the cancelled write must be rolled back"
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_task_cancelled_between_implicit_write_and_commit_is_rolled_back(tmp_path: Path) -> None:
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            await _create_user(db)
+            written = asyncio.Event()
+
+            async def victim() -> None:
+                await db.conn.execute(
+                    "UPDATE users SET role = ? WHERE telegram_user_id = ?",
+                    (UserRole.APPROVED_USER.value, 100),
+                )
+                written.set()
+                await asyncio.Event().wait()
+                await db.commit()  # pragma: no cover - never reached
+
+            task = asyncio.create_task(victim())
+            await asyncio.wait_for(written.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await _assert_connection_free(db)
+            user = await UserRepository(db).get_by_id(100)
+            assert user is not None and user.role == UserRole.PENDING_USER, "the orphaned write must be rolled back"
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_task_cancelled_while_begin_is_in_flight_frees_the_connection(tmp_path: Path) -> None:
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            raw = db._raw_conn()
+            real_execute = raw.execute
+
+            async def cancelled_begin(sql: str, *args: object) -> aiosqlite.Cursor:
+                if sql.startswith("BEGIN"):
+                    await real_execute(sql, *args)  # the worker thread runs it anyway
+                    raise asyncio.CancelledError
+                return await real_execute(sql, *args)
+
+            raw.execute = cancelled_begin  # type: ignore[method-assign, assignment]
+            try:
+                with pytest.raises(asyncio.CancelledError):
+                    async with db.transaction():
+                        pass  # pragma: no cover - BEGIN never returns
+            finally:
+                raw.execute = real_execute  # type: ignore[method-assign]
+            assert not raw.in_transaction, "the BEGIN that ran must be rolled back"
+            await _assert_connection_free(db)
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_committed_implicit_write_detaches_its_orphan_guard(tmp_path: Path) -> None:
+    """A long-lived task (a background loop) writes thousands of times: the guard
+    callback added per write must be removed again on commit, never accumulate."""
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            for index in range(3):
+                await db.set_meta(f"k{index}", "v")
+            task = asyncio.current_task()
+            assert task is not None
+            assert task.remove_done_callback(db._on_implicit_write_owner_done) == 0
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("sql", "is_write"),
+    [
+        ("WITH x AS (SELECT 1) SELECT * FROM x", False),
+        ("WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", True),
+        # A CTE with a column list: the first ")" closes the list, not the body.
+        ("WITH x(a) AS (SELECT 1) INSERT INTO t(a) SELECT a FROM x", True),
+        ("WITH x(a, b) AS (SELECT 1, 2), y(c) AS (SELECT 3) DELETE FROM t WHERE a IN (SELECT a FROM x)", True),
+        ("WITH x(a) AS (SELECT 1) SELECT a FROM x", False),
+        ("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 3) SELECT n FROM c", False),
+        ("WITH x(a) AS MATERIALIZED (SELECT 1) UPDATE t SET a = (SELECT a FROM x)", True),
+        ("WITH x(a) AS(SELECT 1) REPLACE INTO t SELECT a FROM x", True),
+    ],
+)
+def test_cte_statements_are_classified_by_their_main_statement(sql: str, is_write: bool) -> None:
+    """A write misread as a read skips the implicit-write slot, i.e. runs without the
+    connection lock (Z01-020)."""
+    from db.database import _is_write_statement
+
+    assert _is_write_statement(sql) is is_write

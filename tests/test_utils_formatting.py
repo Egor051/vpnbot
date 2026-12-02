@@ -167,3 +167,31 @@ def test_format_greeting_name_html_in_username_escaped() -> None:
     result = format_greeting_name(1, None, "<script>xss</script>")
     assert "<script>" not in result
     assert "&lt;script&gt;" in result
+
+
+def test_format_msk_datetime_reads_a_naive_timestamp_as_utc() -> None:
+    """Every stored timestamp is UTC (adapters/clock.py); one without an offset is UTC
+    too — like format_expiry_date and hour_utc_from_iso read it — never Moscow time."""
+    assert "10:00:00" in format_msk_datetime("2026-01-15T07:00:00")
+    assert format_msk_datetime("2026-01-15T07:00:00") == format_msk_datetime("2026-01-15T07:00:00+00:00")
+
+
+def test_formatters_follow_the_active_locale() -> None:
+    """These helpers render values on English screens too: no Russian literal may
+    reach them (i18n keys fmt_* in both catalogues)."""
+    import i18n
+    from utils.formatting import format_expiry_date
+
+    assert format_expiry_date("2026-01-15T22:30:00+00:00") == "16 января 2026"  # MSK = UTC+3
+    with i18n.use_locale("en"):
+        assert format_bytes(None) == "no data"
+        assert format_msk_datetime(None) == "no data"
+        assert format_msk_datetime("2026-01-15T07:00:00+00:00") == "15.01.2026 10:00:00 MSK"
+        assert format_expiry_date(None) == "permanent"
+        assert format_expiry_date("2026-01-15T22:30:00+00:00") == "16 January 2026"
+        assert format_user_display(None, None) == "unknown user"
+        rendered = " ".join(
+            (format_bytes(None), format_expiry_date(None), format_expiry_date("2026-03-01T00:00:00+00:00"),
+             format_msk_datetime("2026-01-15T07:00:00+00:00"), format_user_display(None, None))
+        )
+        assert not any("а" <= ch <= "я" or "А" <= ch <= "Я" for ch in rendered), rendered

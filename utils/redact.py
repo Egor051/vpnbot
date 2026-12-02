@@ -1,16 +1,31 @@
 
 import re
 
+# A secret-named field followed by its value: ``password=x``, ``token: x``, and the
+# quoted forms a JSON document or a Python dict repr prints (``"privateKey": "x"``,
+# ``{'secret': 'x'}``). The name may carry a prefix (``access_token``, ``api_key``,
+# ``mtproto_secret``) and is matched whole, so ``secret_fingerprint`` stays.
 _SECRET_ASSIGNMENT_RE = re.compile(
-    r"\b(bot_token|token|password|passwd|secret|mtproto_secret|private_key|preshared_key)\s*([:=])\s*[^,\s;]+",
+    r"\b([A-Za-z0-9_]*?(?:token|password|passwd|secret|private[_\s-]?key|preshared[_\s-]?key|api[_-]?key))"
+    r"(\s*[\"']?\s*[:=]\s*[\"']?)[^,\s;\"'&}\]]+",
     re.IGNORECASE,
 )
 _SECRET_QUERY_RE = re.compile(r"(?i)(secret=)[^&\s]+")
 _HEX_SECRET_RE = re.compile(r"\b(?:dd)?[0-9a-fA-F]{32,}\b")
-_TG_BOT_TOKEN_RE = re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{35}\b")
+# Not \b on either side: the token sits right after "bot" in every Bot API URL
+# (…/bot<id>:<secret>/getMe — no word boundary between "t" and the id), and its
+# last character may be "-", after which \b would need a word character.
+_TG_BOT_TOKEN_RE = re.compile(r"(?<!\d)\d{8,12}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])")
 _BEARER_TOKEN_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9_.~+/=-]{16,}\b")
-_URL_CREDENTIALS_RE = re.compile(r"(?i)([a-z][a-z0-9+\-.]*://)([^:@/\s]+:[^@/\s]+@)")
+# The whole userinfo of a URL — ``user:password@`` and also a bare credential such as
+# vless://<uuid>@ or hysteria2://<secret>@.
+_URL_CREDENTIALS_RE = re.compile(r"(?i)([a-z][a-z0-9+\-.]*://)([^@/\s?#]+@)")
 _WG_PRIVATE_KEY_RE = re.compile(r"\b[A-Za-z0-9+/]{43}={1,2}(?=[^A-Za-z0-9+/=]|$)")
+# 32 random bytes in URL-safe base64: a REALITY private key (43 characters, no
+# padding), a Fernet key (44 with "="), and the secrets.token_urlsafe(32) tokens of
+# subscriptions and relay pairing (a path segment too: /sub/<token>). A public key
+# of the same shape is masked as well.
+_URLSAFE_KEY_RE = re.compile(r"(?<![A-Za-z0-9_+=-])[A-Za-z0-9_-]{43}=?(?![A-Za-z0-9_+/=-])")
 
 
 # Secrets that match no pattern (e.g. the DNS API token of the fallback mode: 40
@@ -44,6 +59,7 @@ def _apply_patterns(text: str) -> str:
     text = _BEARER_TOKEN_RE.sub("Bearer ***", text)
     text = _URL_CREDENTIALS_RE.sub(r"\1***@", text)
     text = _WG_PRIVATE_KEY_RE.sub("***", text)
+    text = _URLSAFE_KEY_RE.sub("***", text)
     return text
 
 

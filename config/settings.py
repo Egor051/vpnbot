@@ -30,6 +30,14 @@ class SettingsError(RuntimeError):
 LEGACY_RELAY_ENV_VARS: tuple[str, ...] = ("RELAY_ENABLED", "RELAY_NAME", "RELAY_HOST", "RELAY_SOURCE_IPS")
 
 
+# The largest value an SQLite INTEGER column holds (users.telegram_user_id).
+_SQLITE_MAX_INTEGER = 2**63 - 1
+
+# KEY_EXPIRY_NOTIFY_DAYS: a reminder further ahead than KEY_MAX_TRIAL_DAYS' own
+# ceiling means nothing, and a huge value overflowed timedelta in the expiry loop.
+KEY_EXPIRY_NOTIFY_DAYS_MAX = 3650
+
+
 # SERVER_FLAG_EMOJI is a display decoration, not data: a short cap keeps a typo
 # (a whole sentence pasted into it) from bloating every link name.
 SERVER_FLAG_EMOJI_MAX_CHARS = 16
@@ -210,7 +218,7 @@ def _glob_list(name: str, default: tuple[str, ...] = ()) -> tuple[str, ...]:
     return tuple(result)
 
 
-def _int_list_positive(name: str, default: tuple[int, ...]) -> tuple[int, ...]:
+def _int_list_positive(name: str, default: tuple[int, ...], max_value: int | None = None) -> tuple[int, ...]:
     raw = _optional(name)
     if not raw:
         return default
@@ -225,6 +233,8 @@ def _int_list_positive(name: str, default: tuple[int, ...]) -> tuple[int, ...]:
             raise SettingsError(f"Переменная {name} должна быть списком целых чисел через запятую") from exc
         if v <= 0:
             raise SettingsError(f"Переменная {name}: все значения должны быть положительными числами")
+        if max_value is not None and v > max_value:
+            raise SettingsError(f"Переменная {name}: значения должны быть не больше {max_value}")
         result.append(v)
     return tuple(sorted(set(result), reverse=True))
 
@@ -354,6 +364,10 @@ def _admin_ids(raw: str) -> frozenset[int]:
             raise SettingsError("ADMIN_IDS должен быть списком Telegram ID через запятую") from exc
         if parsed <= 0:
             raise SettingsError("ADMIN_IDS: все Telegram ID должны быть положительными числами")
+        if parsed > _SQLITE_MAX_INTEGER:
+            # Stored in users.telegram_user_id: a larger value would fail at startup
+            # with an OverflowError from the SQLite binding instead of this message.
+            raise SettingsError("ADMIN_IDS: Telegram ID слишком велик")
         values.add(parsed)
     return frozenset(values)
 
@@ -1070,10 +1084,9 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
     mtproto_enabled = _bool("MTPROTO_ENABLED", False)
     mtproto_mode = _choice("MTPROTO_MODE", "static", {"static", "managed"})
     mtproto_host = _required("MTPROTO_HOST") if mtproto_enabled else _optional("MTPROTO_HOST")
-    mtproto_secret = (
-        _required("MTPROTO_SECRET")
-        if mtproto_enabled and mtproto_mode == "static"
-        else _optional("MTPROTO_SECRET")
+    mtproto_secret = _no_control_chars(
+        "MTPROTO_SECRET",
+        _required("MTPROTO_SECRET") if mtproto_enabled and mtproto_mode == "static" else _optional("MTPROTO_SECRET"),
     )
     mtproto_service_name = _optional("MTPROTO_SERVICE_NAME", "mtproxy")
     mtproto_binary_path = _optional("MTPROTO_BINARY_PATH", "/usr/local/bin/mtproto-proxy")
@@ -1184,7 +1197,10 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
             if xray_port
             else 443
         ),
-        xray_reality_public_key=_optional("XRAY_REALITY_PUBLIC_KEY") or _optional("XRAY_PUBLIC_KEY"),
+        # Lands in every VLESS link (pbk=): no control characters, like XRAY_SNI.
+        xray_reality_public_key=_no_control_chars(
+            "XRAY_REALITY_PUBLIC_KEY", _optional("XRAY_REALITY_PUBLIC_KEY") or _optional("XRAY_PUBLIC_KEY")
+        ),
         xray_sni=_no_control_chars("XRAY_SNI", _optional("XRAY_SNI") or _optional("XRAY_SERVER_NAME")),
         xray_flow=_no_control_chars("XRAY_FLOW", _optional("XRAY_FLOW", "xtls-rprx-vision")),
         xray_fingerprint=_choice(
@@ -1214,7 +1230,9 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         awg_server_address=awg_server_address,
         awg_endpoint_host=_no_control_chars("AWG_ENDPOINT_HOST", _optional("AWG_ENDPOINT_HOST")),
         awg_endpoint_port=_int_range("AWG_ENDPOINT_PORT", 0, 0, 65535),
-        awg_server_public_key=_optional("AWG_SERVER_PUBLIC_KEY"),
+        # Written into every AWG client config ("PublicKey = …"): a newline here
+        # (python-dotenv expands \n inside double quotes) would add lines to it.
+        awg_server_public_key=_no_control_chars("AWG_SERVER_PUBLIC_KEY", _optional("AWG_SERVER_PUBLIC_KEY")),
         awg_client_dns=_no_control_chars("AWG_DNS", awg_dns),
         awg_mtu=_optional_int_range("AWG_MTU", 576, 1500),
         awg_allowed_ips=_no_control_chars("AWG_ALLOWED_IPS", _optional("AWG_ALLOWED_IPS", "0.0.0.0/0, ::/0")),
@@ -1273,7 +1291,7 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         health_port=_optional_int_range("HEALTH_PORT", 1, 65535),
         health_host=_optional("HEALTH_HOST", "127.0.0.1") or "127.0.0.1",
         key_expiry_check_interval=_int_range("KEY_EXPIRY_CHECK_INTERVAL", 1800, 0, 86400),
-        key_expiry_notify_days=_int_list_positive("KEY_EXPIRY_NOTIFY_DAYS", ()),
+        key_expiry_notify_days=_int_list_positive("KEY_EXPIRY_NOTIFY_DAYS", (), KEY_EXPIRY_NOTIFY_DAYS_MAX),
         key_max_trial_days=_int_range("KEY_MAX_TRIAL_DAYS", 365, 1, 3650),
         privilege_helpers_enabled=privilege_helpers_enabled,
         helper_staging_root=helper_staging_root,

@@ -161,3 +161,55 @@ def test_auto_revoke_error_in_alert_is_redacted_before_cut(secret: str, inside: 
     (text,) = _sent(svc)
     assert "Авто-отзыв не удался" in text
     assert not [f for f in _fragments(secret) if f in text], text
+
+
+# ── coverage of every secret shape the project produces (utils/redact.py) ────
+# Fixed, synthetic values of the same shape as the real ones (none is a live secret).
+_BOT_TOKEN = "1234567890:" + "AbCdEfGhIjKlMnOpQrStUvWxYz012345-_x"  # 35 chars after ':'
+_BOT_TOKEN_DASH = "1234567890:" + "Zq" * 17 + "-"  # ends with "-"
+_URLSAFE_43 = "Q2xhdWRlLXRlc3Qta2V5LW5vdC1hLXNlY3JldC0wMDE"  # REALITY private key / token_urlsafe(32)
+_FERNET = "Q2xhdWRlLXRlc3Qta2V5LW5vdC1hLXNlY3JldC0wMDE="
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        # The Bot API URL: no word boundary between "bot" and the token's id.
+        (f"url=https://api.telegram.org/bot{_BOT_TOKEN}/getUpdates", _BOT_TOKEN.split(":", 1)[1]),
+        (f"token is {_BOT_TOKEN_DASH} here", _BOT_TOKEN_DASH.split(":", 1)[1]),
+        (f'{{"privateKey": "{_URLSAFE_43}"}}', _URLSAFE_43),  # Xray config JSON
+        (f"Private key: {_URLSAFE_43}", _URLSAFE_43),  # `xray x25519` output
+        (f"PrivateKey: {_URLSAFE_43}", _URLSAFE_43),
+        (str({"password": "s0meP4ss_word-x"}), "s0meP4ss_word-x"),  # a dict repr
+        ('{"secret": "plain-text-secret"}', "plain-text-secret"),  # a JSON body
+        ("access_token=abcdefghijklmnop123", "abcdefghijklmnop123"),
+        ("X-Api-Key: abcdef123456", "abcdef123456"),
+        (f"GET /sub/{_URLSAFE_43} 200", _URLSAFE_43),  # a subscription URL
+        (f"pairing token {_URLSAFE_43}", _URLSAFE_43),
+        (f"key {_FERNET}", _FERNET.rstrip("=")),  # an OFFSITE_BACKUP_ENCRYPTION_KEY
+        ("vless://11111111-2222-3333-4444-555555555555@relay.example.net:443?type=tcp", "11111111-2222"),
+    ],
+)
+def test_every_secret_shape_is_masked(text: str, secret: str) -> None:
+    from utils.redact import redact, redact_text, redact_value
+
+    for masked in (redact(text, limit=1000), redact_value(text), redact_text(text)):
+        assert secret not in masked, masked
+        assert "***" in masked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "secret_fingerprint=abcd1234",  # a fingerprint, not the secret
+        "xray_tcp_ab12c_🇫🇮",
+        "token expired, retry",
+        "https://example.net/a@b",
+        "user 123 (@alice)",
+        "root@relay.example.net",
+    ],
+)
+def test_ordinary_text_is_left_alone(text: str) -> None:
+    from utils.redact import redact_value
+
+    assert redact_value(text) == text

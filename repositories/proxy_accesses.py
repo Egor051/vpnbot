@@ -96,7 +96,23 @@ def _row_to_proxy_stats_item(row: Row | None) -> ProxyAccessStatsItem | None:
     )
 
 
-_SANITIZED_STATS_SELECT = """
+def _json_field(column: str, path: str) -> str:
+    """``json_extract`` that reads a corrupted document as NULL.
+
+    SQLite's json_extract raises "malformed JSON" on an invalid document, failing
+    the whole statement: one damaged row would take down every admin statistics
+    screen. The rest of the layer reads such a row as a sentinel instead
+    (repositories._helpers.json_loads_dict). *column* and *path* are internal
+    constants, never user input.
+    """
+    return f"CASE WHEN json_valid({column}) THEN json_extract({column}, '{path}') END"
+
+
+def _public_or_private(path: str) -> str:
+    return f"COALESCE({_json_field('pa.public_payload_json', path)}, {_json_field('pa.payload_json', path)})"
+
+
+_SANITIZED_STATS_SELECT = f"""
 SELECT
   pa.id,
   pa.owner_user_id,
@@ -109,30 +125,15 @@ SELECT
   pa.last_shown_at,
   pa.revoked_at,
   pa.deleted_at,
-  COALESCE(
-    json_extract(pa.public_payload_json, '$.host'),
-    json_extract(pa.payload_json, '$.host')
-  ) AS host,
-  COALESCE(
-    json_extract(pa.public_payload_json, '$.port'),
-    json_extract(pa.payload_json, '$.port')
-  ) AS port,
-  COALESCE(
-    json_extract(pa.public_payload_json, '$.login'),
-    json_extract(pa.payload_json, '$.login')
-  ) AS login,
-  COALESCE(
-    json_extract(pa.public_payload_json, '$.mode'),
-    json_extract(pa.payload_json, '$.mode')
-  ) AS mtproto_mode,
-  COALESCE(
-    json_extract(pa.public_payload_json, '$.source'),
-    json_extract(pa.payload_json, '$.source')
-  ) AS mtproto_source,
+  {_public_or_private('$.host')} AS host,
+  {_public_or_private('$.port')} AS port,
+  {_public_or_private('$.login')} AS login,
+  {_public_or_private('$.mode')} AS mtproto_mode,
+  {_public_or_private('$.source')} AS mtproto_source,
   COALESCE(
     pa.secret_fingerprint,
-    json_extract(pa.public_payload_json, '$.fingerprint'),
-    json_extract(pa.payload_json, '$.fingerprint')
+    {_json_field('pa.public_payload_json', '$.fingerprint')},
+    {_json_field('pa.payload_json', '$.fingerprint')}
   ) AS secret_fingerprint
 FROM proxy_accesses pa
 LEFT JOIN users u ON u.telegram_user_id = pa.owner_user_id
@@ -282,7 +283,7 @@ class ProxyAccessRepository:
             WHERE access_type = ?
               AND json_extract(payload_json, '$.login') = ?
               AND status NOT IN (?, ?)
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT 1
             """,
             (ProxyAccessType.SOCKS5.value, login,
@@ -299,7 +300,7 @@ class ProxyAccessRepository:
             WHERE access_type = ?
               AND secret_fingerprint = ?
               AND status NOT IN (?, ?)
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT 1
             """,
             (ProxyAccessType.MTPROTO.value, fingerprint,
@@ -553,9 +554,9 @@ class ProxyAccessRepository:
             )
 
         mode_cursor = await self.db.conn.execute(
-            """
+            f"""
             SELECT
-              COALESCE(json_extract(payload_json, '$.mode'), 'static') AS mode,
+              COALESCE({_json_field("payload_json", "$.mode")}, 'static') AS mode,
               status,
               COUNT(*) AS cnt
             FROM proxy_accesses
@@ -712,11 +713,11 @@ class ProxyAccessRepository:
         total_users = int(total_users_row["cnt"]) if total_users_row is not None else 0
 
         mode_cursor = await self.db.conn.execute(
-            """
+            f"""
             SELECT
               COALESCE(
-                json_extract(public_payload_json, '$.mode'),
-                json_extract(payload_json, '$.mode'),
+                {_json_field("public_payload_json", "$.mode")},
+                {_json_field("payload_json", "$.mode")},
                 'static'
               ) AS mode,
               COUNT(*) AS cnt

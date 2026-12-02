@@ -297,7 +297,7 @@ class VpnKeyRepository:
             f"""
             SELECT * FROM vpn_keys
             WHERE owner_user_id = ? AND status != ?{_BUNDLED_FILTER if exclude_bundled else ""}
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
             """,
             (owner_user_id, VpnKeyStatus.DELETED.value, _clamp_limit(limit), _clamp_offset(offset)),
@@ -325,7 +325,7 @@ class VpnKeyRepository:
             """
             SELECT * FROM vpn_keys
             WHERE key_type IN (?, ?, ?) AND status != ?
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
             """,
             (
@@ -514,7 +514,7 @@ class VpnKeyRepository:
             """
             SELECT * FROM vpn_keys
             WHERE owner_user_id = ? AND key_type = ? AND status != ?
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
             """,
             (owner_user_id, key_type.value, VpnKeyStatus.DELETED.value, _clamp_limit(limit), _clamp_offset(offset)),
@@ -537,7 +537,7 @@ class VpnKeyRepository:
             f"""
             SELECT * FROM vpn_keys
             WHERE owner_user_id = ? AND status IN ({placeholders})
-            ORDER BY created_at ASC
+            ORDER BY created_at ASC, id ASC
             LIMIT ? OFFSET ?
             """,
             (owner_user_id, *(status.value for status in statuses), _clamp_limit(limit), _clamp_offset(offset)),
@@ -871,7 +871,7 @@ class VpnKeyRepository:
                 expiry_notified_days IS NULL
                 OR (',' || expiry_notified_days || ',') NOT LIKE ('%,' || ? || ',%')
               )
-            ORDER BY expires_at ASC
+            ORDER BY expires_at ASC, id ASC
             LIMIT ?
             """,
             (VpnKeyStatus.ACTIVE.value, now, deadline, str(threshold_days), _clamp_limit(limit)),
@@ -900,7 +900,7 @@ class VpnKeyRepository:
             """
             SELECT * FROM vpn_keys
             WHERE status = ? AND expires_at IS NOT NULL AND expires_at <= ?
-            ORDER BY expires_at ASC
+            ORDER BY expires_at ASC, id ASC
             LIMIT ?
             """,
             (VpnKeyStatus.ACTIVE.value, now, _clamp_limit(limit)),
@@ -915,7 +915,7 @@ class VpnKeyRepository:
             SELECT vk.* FROM vpn_keys vk
             JOIN trial_key_requests tkr ON tkr.key_id = vk.id AND tkr.status = 'approved'
             WHERE vk.owner_user_id = ? AND vk.status = ?
-            ORDER BY vk.created_at DESC
+            ORDER BY vk.created_at DESC, vk.id DESC
             """,
             (owner_user_id, VpnKeyStatus.ACTIVE.value),
         )
@@ -923,7 +923,13 @@ class VpnKeyRepository:
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
 
     async def count_active_managed_short_id(self, short_id: str, exclude_key_id: int | None = None) -> int:
-        """Return the count of non-terminal XRAY keys using the given managed short id."""
+        """Return the count of non-terminal XRAY keys using the given managed short id.
+
+        ``json_valid(payload_json)`` is the partial index's own condition
+        (idx_vpn_keys_short_id): naming it lets the lookup use that index — and keeps
+        a row with a corrupted payload out of reach of json_extract, which raises
+        "malformed JSON" and would fail every key issue instead of skipping one row.
+        """
         statuses = (
             VpnKeyStatus.ACTIVE,
             VpnKeyStatus.PENDING_APPLY,
@@ -948,6 +954,7 @@ class VpnKeyRepository:
             FROM vpn_keys
             WHERE key_type = ?
               AND status IN ({placeholders})
+              AND json_valid(payload_json)
               AND json_extract(payload_json, '$.short_id') = ?
               AND json_extract(payload_json, '$.short_id_managed') = 1
               {exclude_sql}

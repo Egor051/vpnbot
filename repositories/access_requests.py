@@ -72,7 +72,7 @@ class AccessRequestRepository:
             """
             SELECT * FROM access_requests
             WHERE telegram_user_id = ? AND status = ?
-            ORDER BY requested_at DESC
+            ORDER BY requested_at DESC, id DESC
             LIMIT 1
             """,
             (telegram_user_id, AccessRequestStatus.PENDING.value),
@@ -86,7 +86,7 @@ class AccessRequestRepository:
             """
             SELECT * FROM access_requests
             WHERE telegram_user_id = ?
-            ORDER BY requested_at DESC
+            ORDER BY requested_at DESC, id DESC
             LIMIT 1
             """,
             (telegram_user_id,),
@@ -136,7 +136,7 @@ class AccessRequestRepository:
             """
             SELECT * FROM access_requests
             WHERE status = ?
-            ORDER BY requested_at ASC
+            ORDER BY requested_at ASC, id ASC
             LIMIT ? OFFSET ?
             """,
             (status.value, _clamp_limit(limit), _clamp_offset(offset)),

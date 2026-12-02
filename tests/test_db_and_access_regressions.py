@@ -2767,3 +2767,220 @@ def test_xray_api_mode_remove_client_uses_systemctl_when_short_id_removed(tmp_pa
         assert not any(c[:3] in [["xray", "api", "rmi"], ["xray", "api", "adi"]] for c in shell.calls), "xray api rmi/adi не должны вызываться при short_id fallback"
 
     asyncio.run(run())
+
+
+# --------------------------------------------------------------------------- #
+# Z01-007 / Z01-008: admin user search input and stable list order.
+# --------------------------------------------------------------------------- #
+def test_user_search_never_raises_on_unicode_digits_or_an_int64_overflow(tmp_path: Path) -> None:
+    from models.dto import TelegramUserProfile
+    from models.enums import UserRole
+    from repositories.users import UserRepository
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            repo = UserRepository(db)
+            await repo.upsert_profile(TelegramUserProfile(555, "alice", "A"), UserRole.APPROVED_USER, "now")
+            # "²".isdigit() is True but int("²") raises; 2**63 does not fit SQLite.
+            for query in ("²", "١٢٣", "9223372036854775808", "9999999999999999999", "@²"):
+                assert await repo.search_users(query) == []
+            assert [u.telegram_user_id for u in await repo.search_users("555")] == [555]
+            assert await repo.search_users("9223372036854775807") == []  # the largest int64 is fine
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_lists_order_rows_with_equal_timestamps_newest_id_first(tmp_path: Path) -> None:
+    """Timestamps have one-second precision: a bundle creates several keys in the same
+    second. «Мои ключи» merges VpnKeyRepository.list_by_owner with
+    KeyBundleRepository.list_by_user, which orders by (created_at DESC, id DESC); the
+    key list used to leave ties in arbitrary (oldest-first) order, so the merge and
+    the page boundaries disagreed."""
+    from models.dto import TelegramUserProfile
+    from models.enums import UserRole, VpnKeyType
+    from repositories.key_bundles import KeyBundleRepository
+    from repositories.users import UserRepository
+    from repositories.vpn_keys import VpnKeyRepository
+
+    same = "2026-01-01T00:00:00+00:00"
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            users = UserRepository(db)
+            for uid in (5, 3, 9):
+                await users.upsert_profile(TelegramUserProfile(uid, f"u{uid}", "U"), UserRole.APPROVED_USER, same)
+            assert [u.telegram_user_id for u in await users.list_users(limit=10)] == [9, 5, 3]
+            assert [u.telegram_user_id for u in await users.list_users(limit=1, offset=1)] == [5]
+
+            keys = VpnKeyRepository(db)
+            ids = [
+                (
+                    await keys.create_pending(
+                        owner_user_id=5, username="u5", key_type=VpnKeyType.XRAY, note=None, payload={},
+                        public_payload={}, created_by=5, now=same, uuid=f"uuid-{i}", email_label=f"label-{i}",
+                    )
+                ).id
+                for i in range(3)
+            ]
+            expected = sorted(ids, reverse=True)
+            assert [k.id for k in await keys.list_by_owner(5)] == expected
+            assert [k.id for k in await keys.list_by_owner_and_type(5, VpnKeyType.XRAY)] == expected
+            assert [k.id for k in await keys.list_traffic_supported()] == expected
+            paged = [k.id for offset in range(3) for k in await keys.list_by_owner(5, limit=1, offset=offset)]
+            assert paged == expected
+
+            bundles = KeyBundleRepository(db)
+            first = await bundles.create(user_id=5, label="b-1", now=same)
+            second = await bundles.create(user_id=5, label="b-2", now=same)
+            assert [b.id for b in await bundles.list_by_user(5)] == [second.id, first.id]
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_one_corrupted_payload_does_not_fail_proxy_stats_or_short_id_checks(tmp_path: Path) -> None:
+    """json_extract raises "malformed JSON" on an invalid document and fails the whole
+    statement. The repositories read a damaged row as a sentinel elsewhere
+    (json_loads_dict); one such row must not take down the admin proxy statistics or
+    every managed-short-id key issue (Z01-009)."""
+    from models.dto import TelegramUserProfile
+    from models.enums import ProxyAccessStatus, ProxyAccessType, UserRole, VpnKeyType
+    from repositories.proxy_accesses import ProxyAccessRepository
+    from repositories.users import UserRepository
+    from repositories.vpn_keys import VpnKeyRepository
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            await UserRepository(db).upsert_profile(TelegramUserProfile(7, "u7", "U"), UserRole.APPROVED_USER, "now")
+            proxies = ProxyAccessRepository(db)
+            good = await proxies.create(
+                owner_user_id=7, username="u7", access_type=ProxyAccessType.MTPROTO,
+                status=ProxyAccessStatus.ACTIVE, payload={"mode": "managed"}, public_payload={"host": "h.example.net"},
+                created_by=7, now="now",
+            )
+            bad = await proxies.create(
+                owner_user_id=7, username="u7", access_type=ProxyAccessType.MTPROTO,
+                status=ProxyAccessStatus.REVOKED, payload={}, public_payload={}, created_by=7, now="now",
+            )
+            await db.conn.execute(
+                "UPDATE proxy_accesses SET payload_json = '{bad', public_payload_json = '{bad' WHERE id = ?", (bad.id,)
+            )
+            await db.commit()
+            lifecycle = await proxies.lifecycle_stats()
+            assert lifecycle.mtproto_issued == 2 and lifecycle.mtproto_managed_issued == 1
+            admin = await proxies.get_admin_proxy_stats()
+            assert admin.mtproto_mode_counts == {"managed": 1, "static": 1}
+            items = await proxies.list_proxy_accesses_for_admin()
+            assert {item.id: item.host for item in items} == {good.id: "h.example.net", bad.id: None}
+            assert len((await proxies.get_user_proxy_stats(7)).accesses) == 2
+
+            keys = VpnKeyRepository(db)
+            for index, payload in enumerate(({"short_id": "ab", "short_id_managed": 1}, {})):
+                await keys.create_pending(
+                    owner_user_id=7, username="u7", key_type=VpnKeyType.XRAY, note=None, payload=payload,
+                    public_payload={}, created_by=7, now="now", uuid=f"uuid-{index}", email_label=f"label-{index}",
+                )
+            await db.conn.execute("UPDATE vpn_keys SET payload_json = '{bad' WHERE email_label = 'label-1'")
+            await db.commit()
+            assert await keys.count_active_managed_short_id("ab") == 1
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_dto_reprs_never_show_a_credential() -> None:
+    """A DTO interpolated into a log line or a traceback must not carry a credential:
+    a VLESS uuid, the client link (it embeds the uuid / the Hysteria2 secret), a live
+    relay pairing token (Z01-011)."""
+    from models.dto import RelayPairing, VpnKey
+    from models.enums import VpnKeyStatus, VpnKeyType
+
+    uuid_value = "11111111-2222-3333-4444-555555555555"
+    link = f"vless://{uuid_value}@vpn.example.net:443?security=reality#xray_tcp_ab12c"
+    key = VpnKey(
+        id=1, owner_user_id=7, username="u7", key_type=VpnKeyType.XRAY, status=VpnKeyStatus.ACTIVE, note=None,
+        uuid=uuid_value, email_label="xray_tcp_ab12c", public_key=None, client_ip=None,
+        payload={"uuid": uuid_value}, public_payload={"link": link}, created_at="now", updated_at="now",
+        revoked_at=None, deleted_at=None, created_by=7, revoked_by=None, deleted_by=None,
+    )
+    shown = repr(key)
+    assert uuid_value not in shown and "vless://" not in shown
+    assert "xray_tcp_ab12c" in shown and "id=1" in shown  # still useful for diagnostics
+    token = "Q2xhdWRlLXRlc3QtcGFpcmluZy10b2tlbi0wMDAwMDE"
+    pairing = RelayPairing(
+        id=3, name="r1", token=token, target_host="vpn.example.net", tcp_ports=(443,), udp_ports=(443,),
+        state="pending", expires_at=0, created_by=None, created_at="now", relay_id=None, completed_at=None,
+    )
+    assert token not in repr(pairing) and "name='r1'" in repr(pairing)
+
+
+def test_wizard_busy_means_only_the_one_active_run_lock(tmp_path: Path) -> None:
+    """Every IntegrityError used to read as WizardBusy («another run is active»), a
+    CHECK violation included (Z01-016)."""
+    import sqlite3 as sqlite3_module
+
+    from repositories.wizard_runs import WizardBusy, WizardRunRepository
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            runs = WizardRunRepository(db)
+            kwargs: dict[str, object] = {
+                "mode": "check", "params": {}, "started_by": None, "chat_id": None,
+                "log_path_template": "/tmp/wizard-{id}.log", "now": "now",
+            }
+            with pytest.raises(sqlite3_module.IntegrityError) as exc_info:
+                await runs.create(origin="bogus", **kwargs)  # type: ignore[arg-type]
+            assert not isinstance(exc_info.value, WizardBusy)
+            await runs.create(origin="manual", **kwargs)  # type: ignore[arg-type]
+            with pytest.raises(WizardBusy):
+                await runs.create(origin="manual", **kwargs)  # type: ignore[arg-type]
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_failover_mode_and_its_timestamp_are_written_together(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """set_mode used to commit the mode, then the timestamp: a failure in between left
+    the new mode with the previous change's time (Z01-017)."""
+    from repositories.failover import META_MODE_AT, FailoverRepository
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            repo = FailoverRepository(db)
+            await repo.set_mode(False, now="t0")
+            real_set_meta = db.set_meta
+
+            async def failing_set_meta(key: str, value: str) -> None:
+                if key == META_MODE_AT:
+                    raise RuntimeError("disk full")
+                await real_set_meta(key, value)
+
+            monkeypatch.setattr(db, "set_meta", failing_set_meta)
+            with pytest.raises(RuntimeError, match="disk full"):
+                await repo.set_mode(True, now="t1")
+            assert not await repo.mode_on()
+            assert await repo.mode_changed_at() == "t0"
+        finally:
+            await db.close()
+
+    asyncio.run(run())

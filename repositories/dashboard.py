@@ -248,7 +248,7 @@ class DashboardRepository:
                 FROM {rows_sql}
             )
             GROUP BY owner_user_id
-            ORDER BY total_bytes DESC
+            ORDER BY total_bytes DESC, owner_user_id ASC
             LIMIT ?
             """,
             (*params, _clamp_limit(limit)),
