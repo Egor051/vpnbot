@@ -1131,6 +1131,11 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
         # «💾 Бэкап и восстановление» (superadmin): what the full snapshot holds, every protocol's
         # configuration included, whether the protocol is on or not.
         "bkp_holds",
+        # «⬆️ Xray / Hysteria2» (superadmin): the wizard mode that updates either core.
+        "btn_wizard_core",
+        "wizard_mode_core",
+        "core_title",
+        "dangerous_wizard_core",
     }
     offenders = {
         key
