@@ -1,4 +1,5 @@
 
+import logging
 import re
 from pathlib import Path
 
@@ -7,6 +8,8 @@ from adapters.privileged_helpers import PrivilegedHelperRunner
 from adapters.shell_runner import ShellRunner
 
 _LOGIN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
+
+logger = logging.getLogger(__name__)
 
 
 class DanteUserAdapter:
@@ -60,6 +63,7 @@ class DanteUserAdapter:
                 sensitive_values=(password,),
             )
             if not password_set.ok:
+                await self._discard_half_created(login)
                 raise DanteUserError(
                     f"Не удалось установить пароль SOCKS5 Linux user через helper: rc={password_set.returncode}"
                 )
@@ -79,7 +83,24 @@ class DanteUserAdapter:
             max_output_chars=1024,
         )
         if not password_set.ok:
+            await self._discard_half_created(login)
             raise DanteUserError(f"Не удалось установить пароль SOCKS5 Linux user: rc={password_set.returncode}")
+
+    async def _discard_half_created(self, login: str) -> None:
+        """Remove a user created a moment ago whose password could not be set.
+
+        The create failed as a whole: a Linux user left behind would outlive its
+        APPLY_FAILED row, and the startup reconcile used to read it as an applied
+        access. Best-effort — the reconcile removes what this could not.
+        """
+        try:
+            await self.delete_user(login)
+        except Exception:
+            logger.warning(
+                "SOCKS5 Linux user %s stays after a failed password set; the startup reconcile removes it",
+                login,
+                exc_info=True,
+            )
 
     async def set_password(self, login: str, password: str) -> None:
         """A new password for an EXISTING managed SOCKS5 Linux user («🚨 Компрометация»): the

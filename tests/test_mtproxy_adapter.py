@@ -2,7 +2,9 @@
 import asyncio
 import json
 import os
+import re
 import stat
+import types
 from pathlib import Path
 
 import pytest
@@ -365,3 +367,154 @@ def test_listening_check_accepts_no_process_info_when_service_active(tmp_path: P
         assert await adapter.check_mtproxy_listening() is True
 
     asyncio.run(run())
+
+
+# ── audit Z04 regressions ──────────────────────────────────────────────────
+
+
+# Invariant (audit Z04-017): a secret is exactly 32 hex digits; int(s, 16) also
+# took "0x…", "_" separators, a sign and whitespace.
+@pytest.mark.parametrize("secret", ["0x" + "a" * 30, "a" * 15 + "_" + "a" * 16, "+" + "a" * 31, " " + "a" * 31, "g" * 32])
+def test_secret_validation_takes_only_32_hex_digits(tmp_path: Path, secret: str) -> None:
+    from adapters.errors import MtProxyError
+
+    adapter = _adapter(tmp_path)
+    adapter._validate_secret("aB" * 16)
+    with pytest.raises(MtProxyError):
+        adapter._validate_secret(secret)
+
+
+# Invariant (audit Z04-018): the runtime status looks at the port once; it no
+# longer polls up to the apply timeout when the proxy is down.
+def test_runtime_status_looks_at_the_port_once(tmp_path: Path) -> None:
+    async def run() -> None:
+        shell = _SequencedListeningShell([])
+        adapter = _adapter(tmp_path, shell=shell)  # type: ignore[arg-type]
+        adapter.helper_path = tmp_path / "no-helper"
+        status = await adapter.runtime_status()
+        assert status.port_listening is False
+        assert len(shell.calls) == 1
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+
+# Invariant (audit Z04-019): a restore reads each copy from its own backup
+# directory only, never from a path the manifest points elsewhere.
+def test_restore_refuses_a_backup_file_outside_its_backup(tmp_path: Path) -> None:
+    from adapters.errors import MtProxyRollbackError
+
+    async def run() -> None:
+        adapter = _adapter(tmp_path)
+        await _init_baseline(adapter)
+        await adapter.apply_managed_secrets([_secret("a" * 32)])
+        backup_id = adapter.backup_managed_files()
+        manifest_path = tmp_path / "backups" / backup_id / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        elsewhere = tmp_path / "elsewhere.json"
+        elsewhere.write_text("{}", encoding="utf-8")
+        manifest["files"][0]["backup"] = str(elsewhere)
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        before = (tmp_path / "managed-secrets.json").read_text(encoding="utf-8")
+
+        with pytest.raises(MtProxyRollbackError, match="outside its backup"):
+            adapter.restore_backup(backup_id)
+        assert (tmp_path / "managed-secrets.json").read_text(encoding="utf-8") == before
+
+    asyncio.run(run())
+
+
+def _load_wrapper(monkeypatch: pytest.MonkeyPatch, env_path: Path) -> types.ModuleType:
+    import importlib.machinery
+    import importlib.util
+
+    monkeypatch.setenv("MTPROTO_MANAGED_ENV_PATH", str(env_path))
+    loader = importlib.machinery.SourceFileLoader("run_mtproxy_managed", "deploy/run-mtproxy-managed")
+    spec = importlib.util.spec_from_loader("run_mtproxy_managed", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _wrapper_env(tmp_path: Path, **overrides: str) -> Path:
+    values = {
+        "MTPROTO_BINARY_PATH": "/usr/local/bin/mtproto-proxy",
+        "MTPROTO_RUN_USER": "mtproxy",
+        "MTPROTO_PROXY_SECRET_PATH": "/etc/mtproxy/proxy-secret",
+        "MTPROTO_PROXY_MULTI_CONF_PATH": "/etc/mtproxy/proxy-multi.conf",
+        "MTPROTO_MANAGED_SECRETS_PATH": str(tmp_path / "managed-secrets.json"),
+        "MTPROTO_PORT": "8443",
+        "MTPROTO_INTERNAL_STATS_PORT": "8888",
+        "MTPROTO_WORKERS": "1",
+    }
+    values.update(overrides)
+    env = tmp_path / "mtproxy.env"
+    env.write_text("".join(f"{key}={value}\n" for key, value in values.items()), encoding="utf-8")
+    return env
+
+
+# Invariant (audit Z04-033): the root-run wrapper starts the system interpreter
+# in isolated mode, not whatever python3 comes first on PATH.
+def test_wrapper_runs_the_system_python_isolated() -> None:
+    first = Path("deploy/run-mtproxy-managed").read_text(encoding="utf-8").splitlines()[0]
+    assert first == "#!/usr/bin/python3 -I"
+
+
+# Invariant (audit Z04-034): only well-formed secrets reach the proxy's -S, and
+# a malformed entry is skipped instead of crashing the wrapper (or, starting
+# with "-", reading as another option); the value is never printed.
+def test_wrapper_passes_only_well_formed_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = "0123456789abcdef" * 2
+    (tmp_path / "managed-secrets.json").write_text(
+        json.dumps({"runtime_secrets": [{"secret": good}, {"secret": "-v" + "a" * 30}, 5, {"secret": "0x" + "a" * 30}]}),
+        encoding="utf-8",
+    )
+    wrapper = _load_wrapper(monkeypatch, _wrapper_env(tmp_path))
+    executed: list[list[str]] = []
+    monkeypatch.setattr(wrapper.os, "execv", lambda path, args: executed.append(list(args)))
+
+    wrapper.main()
+
+    (args,) = executed
+    assert [args[i + 1] for i, arg in enumerate(args) if arg == "-S"] == [good]
+    err = capsys.readouterr().err
+    assert "skipped 3 malformed" in err
+    assert "-v" + "a" * 30 not in err
+
+
+# Invariant (audit Z04-034): a port, worker count or run user the proxy would
+# misread is refused — non-ASCII digits pass str.isdigit() and int().
+@pytest.mark.parametrize(
+    "overrides",
+    [{"MTPROTO_PORT": "\u0668\u0664\u0664\u0663"}, {"MTPROTO_WORKERS": "\uff11"}, {"MTPROTO_RUN_USER": "-x"}],
+)
+def test_wrapper_refuses_values_the_proxy_would_misread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overrides: dict[str, str]
+) -> None:
+    (tmp_path / "managed-secrets.json").write_text(json.dumps({"runtime_secrets": []}), encoding="utf-8")
+    wrapper = _load_wrapper(monkeypatch, _wrapper_env(tmp_path, **overrides))
+    monkeypatch.setattr(wrapper.os, "execv", lambda path, args: pytest.fail("the proxy was started"))
+
+    with pytest.raises(SystemExit):
+        wrapper.main()
+
+
+@pytest.mark.parametrize("doc", ["docs/proxy.md", "docs/proxy.ru.md"])
+def test_proxy_docs_follow_the_apply_helper_backups_and_modes(doc: str) -> None:
+    helper = Path("deploy/helpers/vpn-bot-mtproxy-apply").read_text(encoding="utf-8")
+    keep = re.search(r"^BACKUP_KEEP = (\d+)$", helper, re.MULTILINE)
+    file_mode = re.search(r"^FINAL_FILE_MODE = 0o(\d+)$", helper, re.MULTILINE)
+    dir_mode = re.search(r"^FINAL_DIR_MODE = 0o(\d+)$", helper, re.MULTILINE)
+    assert keep and file_mode and dir_mode
+    text = Path(doc).read_text(encoding="utf-8")
+
+    # The helper's own backups and modes, not only the root bot's backup directory.
+    assert "<name>.<time_ns>.bak" in text
+    assert f" {keep.group(1)} " in text
+    assert f"root:vpn-bot `0{file_mode.group(1)}`" in text
+    assert f"root:vpn-bot `0{dir_mode.group(1)}`" in text
+    assert "setup-nonroot-helper-mode.sh" in text
+    # The checkout's scripts/ directory is never re-created with another mode.
+    assert "install -m 700 -d /opt/vpn-service/scripts" not in text

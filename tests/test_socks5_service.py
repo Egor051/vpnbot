@@ -72,6 +72,7 @@ class FakeDante:
     def __init__(self) -> None:
         self.users: set[str] = set()
         self.locked: set[str] = set()
+        self.passwords: dict[str, str] = {}
         self.calls: list[tuple[str, str]] = []
         self.fail: dict[str, BaseException] = {}
 
@@ -88,6 +89,12 @@ class FakeDante:
     async def create_user(self, login: str, password: str) -> None:
         self._maybe_fail("create_user", login)
         self.users.add(login)
+
+    async def set_password(self, login: str, password: str) -> None:
+        self._maybe_fail("set_password", login)
+        if login not in self.users:
+            raise DanteUserNotFoundError(login)
+        self.passwords[login] = password
 
     async def lock_user(self, login: str) -> None:
         self._maybe_fail("lock_user", login)
@@ -553,6 +560,24 @@ async def test_delete_failure_marks_delete_failed(world: World) -> None:
     assert await world.audit_actions() == ["socks5_proxy_delete_failed"]
 
 
+# Invariant (audit Z04-014): revoking (hard block) an access whose delete did not
+# finish completes the delete instead of turning it REVOKED — nothing retries the
+# delete of a REVOKED row, so its Linux user stayed for good.
+@pytest.mark.parametrize("status", [ProxyAccessStatus.PENDING_DELETE, ProxyAccessStatus.DELETE_FAILED])
+async def test_revoke_of_an_unfinished_delete_finishes_the_delete(world: World, status: ProxyAccessStatus) -> None:
+    # Arrange
+    access = await world.seed(status)
+    world.dante.users.add("vpn_socks_100_aaaa")
+
+    # Act
+    result = await world.service.revoke_socks5_proxy_system(ADMIN, access.id, "hard_block")
+
+    # Assert
+    assert result.status is ProxyAccessStatus.DELETED
+    assert "vpn_socks_100_aaaa" not in world.dante.users
+    assert await world.audit_actions() == ["socks5_proxy_deleted"]
+
+
 # Invariant: deleting an already deleted access is a no-op.
 async def test_delete_already_deleted_is_noop(world: World) -> None:
     # Arrange
@@ -610,6 +635,100 @@ async def test_reconcile_converges_all_inflight_statuses(world: World) -> None:
     assert await world.status(active.id) is ProxyAccessStatus.ACTIVE
     assert "vpn_socks_100_a005" in world.dante.locked
     assert "vpn_socks_100_a006" not in world.dante.users
+
+
+# Invariant (audit Z04-001): a failed apply whose Linux user survived, superseded
+# by a newer live access of the same owner, is not activated (the schema allows one
+# live access per owner, so that failed on every start and marked SOCKS5 degraded):
+# the leftover Linux user is removed and the row stays APPLY_FAILED.
+async def test_reconcile_removes_leftover_user_of_failed_apply_superseded_by_live_access(world: World) -> None:
+    # Arrange
+    failed = await world.seed(ProxyAccessStatus.APPLY_FAILED, login="vpn_socks_100_old1")
+    live = await world.seed(ProxyAccessStatus.ACTIVE, login="vpn_socks_100_new1")
+    world.dante.users |= {"vpn_socks_100_old1", "vpn_socks_100_new1"}
+
+    # Act
+    summary = await world.service.reconcile_socks5_state()
+
+    # Assert
+    assert summary == {"checked": 1, "recovered": 1, "failed": 0}
+    assert await world.status(failed.id) is ProxyAccessStatus.APPLY_FAILED
+    assert await world.status(live.id) is ProxyAccessStatus.ACTIVE
+    assert world.dante.users == {"vpn_socks_100_new1"}
+    assert ("set_password", "vpn_socks_100_old1") not in world.dante.calls
+    (details,) = await world.audit_details("socks5_startup_orphan_removed")
+    assert details["live_access_id"] == live.id
+    # A second start finds nothing left to do.
+    assert await world.service.reconcile_socks5_state() == {"checked": 1, "recovered": 0, "failed": 0}
+
+
+# Invariant (audit Z04-001): a userdel that fails on that leftover is logged and
+# audited, but is not a reconcile failure — it must not mark SOCKS5 degraded.
+async def test_reconcile_leftover_user_removal_failure_is_not_a_reconcile_failure(world: World) -> None:
+    # Arrange
+    failed = await world.seed(ProxyAccessStatus.APPLY_FAILED, login="vpn_socks_100_old2")
+    await world.seed(ProxyAccessStatus.ACTIVE, login="vpn_socks_100_new2")
+    world.dante.users |= {"vpn_socks_100_old2", "vpn_socks_100_new2"}
+    world.dante.fail["delete_user"] = RuntimeError("userdel: busy")
+
+    # Act
+    summary = await world.service.reconcile_socks5_state()
+
+    # Assert
+    assert summary == {"checked": 1, "recovered": 0, "failed": 0}
+    assert await world.status(failed.id) is ProxyAccessStatus.APPLY_FAILED
+    assert await world.audit_actions() == ["socks5_startup_orphan_remove_failed"]
+
+
+# Invariant (audit Z04-002): an apply that stopped after the Linux user was made is
+# completed by setting the stored password again before the access is activated,
+# so the credentials the user is shown work.
+@pytest.mark.parametrize("status", [ProxyAccessStatus.PENDING_APPLY, ProxyAccessStatus.APPLY_FAILED])
+async def test_reconcile_sets_the_stored_password_before_activating(world: World, status: ProxyAccessStatus) -> None:
+    # Arrange
+    access = await world.seed(status, login="vpn_socks_100_pw01")
+    world.dante.users.add("vpn_socks_100_pw01")
+
+    # Act
+    summary = await world.service.reconcile_socks5_state()
+
+    # Assert
+    assert summary == {"checked": 1, "recovered": 1, "failed": 0}
+    assert world.dante.passwords == {"vpn_socks_100_pw01": "pw"}
+    assert await world.status(access.id) is ProxyAccessStatus.ACTIVE
+
+
+# Invariant (audit Z04-002): without a stored password there is nothing to set, so
+# the access is not activated; a failing set-password is a reconcile failure whose
+# message carries no password.
+async def test_reconcile_does_not_activate_without_a_password_and_redacts_failures(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Arrange
+    no_password = await world.repo.create(
+        owner_user_id=101,
+        username="u101",
+        access_type=ProxyAccessType.SOCKS5,
+        status=ProxyAccessStatus.PENDING_APPLY,
+        payload={"type": "socks5", "login": "vpn_socks_100_np01"},
+        public_payload={"type": "socks5"},
+        created_by=ADMIN,
+        now=NOW,
+    )
+    failing = await world.seed(ProxyAccessStatus.PENDING_APPLY, owner=102, login="vpn_socks_100_np02")
+    world.dante.users |= {"vpn_socks_100_np01", "vpn_socks_100_np02"}
+    world.dante.fail["set_password"] = RuntimeError("chpasswd rejected pw")
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+
+    # Act
+    summary = await world.service.reconcile_socks5_state()
+
+    # Assert
+    assert summary == {"checked": 2, "recovered": 1, "failed": 1}
+    assert await world.status(no_password.id) is ProxyAccessStatus.APPLY_FAILED
+    assert await world.status(failing.id) is ProxyAccessStatus.PENDING_APPLY
+    assert "rejected ***" in caplog.text
+    assert "rejected pw" not in caplog.text
 
 
 # Invariant: reconcile is idempotent — a second run changes nothing and only

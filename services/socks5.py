@@ -28,6 +28,14 @@ SOCKS5_ACCESS_MAY_EXIST_STATUSES = {
     ProxyAccessStatus.DELETE_FAILED,
 }
 
+# The statuses the unique index idx_proxy_accesses_one_live_per_user_type counts:
+# an owner holds at most one SOCKS5 access in them.
+SOCKS5_LIVE_STATUSES = {
+    ProxyAccessStatus.ACTIVE,
+    ProxyAccessStatus.PENDING_APPLY,
+    ProxyAccessStatus.PENDING_REVOKE,
+}
+
 SOCKS5_STARTUP_RECONCILE_STATUSES = {
     ProxyAccessStatus.PENDING_APPLY,
     ProxyAccessStatus.APPLY_FAILED,
@@ -176,6 +184,11 @@ class Socks5Service:
             access = await self._get_access(access_id)  # re-fetch under lock
             if access.status in {ProxyAccessStatus.REVOKED, ProxyAccessStatus.INACTIVE, ProxyAccessStatus.DELETED}:
                 return access
+            if access.status in {ProxyAccessStatus.PENDING_DELETE, ProxyAccessStatus.DELETE_FAILED}:
+                # A delete was already asked for and did not finish. Revoking would
+                # turn the row REVOKED, and nothing retries the delete of a REVOKED
+                # row: the Linux user would stay for good. Finish the delete instead.
+                return await self._delete_locked(actor_user_id, access, reason or access.reason)
             self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
             previous_status = access.status
             await self.accesses.set_status(access.id, ProxyAccessStatus.PENDING_REVOKE, self.clock.now(), reason=reason)
@@ -216,29 +229,33 @@ class Socks5Service:
             access = await self._get_access(access_id)  # re-fetch under lock
             if access.status == ProxyAccessStatus.DELETED:
                 return access
-            self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
-            await self.accesses.set_status(access.id, ProxyAccessStatus.PENDING_DELETE, self.clock.now(), reason=reason)
-            login = str(access.payload.get("login") or "")
-            try:
-                if login:
-                    await self.adapter.delete_user(login)
-            except Exception as exc:
-                await self.accesses.set_status(access.id, ProxyAccessStatus.DELETE_FAILED, self.clock.now(), error=str(exc), reason=reason)
-                await self._write_audit_best_effort(
-                    actor_user_id=actor_user_id,
-                    action="socks5_proxy_delete_failed",
-                    entity_id=access.id,
-                    details={"owner_user_id": access.owner_user_id, "login": login, "error": str(exc)},
-                )
-                raise
-            await self.accesses.mark_deleted(access.id, actor_user_id, self.clock.now(), reason=reason)
+            return await self._delete_locked(actor_user_id, access, reason)
+
+    async def _delete_locked(self, actor_user_id: int, access: ProxyAccess, reason: str | None) -> ProxyAccess:
+        """Remove the Linux user and mark the access DELETED; the caller holds ``_lock``."""
+        self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
+        await self.accesses.set_status(access.id, ProxyAccessStatus.PENDING_DELETE, self.clock.now(), reason=reason)
+        login = str(access.payload.get("login") or "")
+        try:
+            if login:
+                await self.adapter.delete_user(login)
+        except Exception as exc:
+            await self.accesses.set_status(access.id, ProxyAccessStatus.DELETE_FAILED, self.clock.now(), error=str(exc), reason=reason)
             await self._write_audit_best_effort(
                 actor_user_id=actor_user_id,
-                action="socks5_proxy_deleted",
+                action="socks5_proxy_delete_failed",
                 entity_id=access.id,
-                details={"owner_user_id": access.owner_user_id, "login": login, "reason": reason},
+                details={"owner_user_id": access.owner_user_id, "login": login, "error": str(exc)},
             )
-            return await self._get_access(access.id)
+            raise
+        await self.accesses.mark_deleted(access.id, actor_user_id, self.clock.now(), reason=reason)
+        await self._write_audit_best_effort(
+            actor_user_id=actor_user_id,
+            action="socks5_proxy_deleted",
+            entity_id=access.id,
+            details={"owner_user_id": access.owner_user_id, "login": login, "reason": reason},
+        )
+        return await self._get_access(access.id)
 
     async def reconcile_socks5_state(self) -> dict[str, int]:
         """Idempotent startup reconcile: brings SOCKS5 DB state in line with the Linux user database.
@@ -276,6 +293,64 @@ class Socks5Service:
                         )
         return summary
 
+    async def _startup_mark_apply_failed(self, access: ProxyAccess, login: str, error: str) -> bool:
+        """Leave an apply that cannot be completed as APPLY_FAILED; True when the status changed."""
+        if access.status != ProxyAccessStatus.APPLY_FAILED:
+            await self.accesses.set_status(access.id, ProxyAccessStatus.APPLY_FAILED, self.clock.now(), error=error)
+        logger.warning(
+            "SOCKS5 reconcile: access_id=%s owner_user_id=%s login=%s — %s, marked APPLY_FAILED for admin review",
+            access.id,
+            access.owner_user_id,
+            login,
+            error,
+        )
+        return access.status != ProxyAccessStatus.APPLY_FAILED
+
+    async def _startup_remove_orphan(self, access: ProxyAccess, login: str, live_access_id: int) -> bool:
+        """Remove the Linux user of a failed apply superseded by another live access.
+
+        The row stays APPLY_FAILED as the record of the failure. A userdel that
+        fails is logged and audited, not raised: it must not mark the whole SOCKS5
+        backend degraded over one leftover account with no working password.
+        """
+        details: dict[str, object] = {
+            "owner_user_id": access.owner_user_id,
+            "login": login,
+            "live_access_id": live_access_id,
+            "previous_status": access.status.value,
+        }
+        try:
+            await self.adapter.delete_user(login)
+        except Exception as exc:
+            logger.warning(
+                "SOCKS5 reconcile: access_id=%s login=%s — leftover Linux user of a failed apply not removed: %s",
+                access.id,
+                login,
+                exc,
+                exc_info=True,
+            )
+            await self._write_audit_best_effort(
+                actor_user_id=None,
+                action="socks5_startup_orphan_remove_failed",
+                entity_id=access.id,
+                details={**details, "error": str(exc)},
+            )
+            return False
+        if access.status != ProxyAccessStatus.APPLY_FAILED:
+            await self.accesses.set_status(
+                access.id,
+                ProxyAccessStatus.APPLY_FAILED,
+                self.clock.now(),
+                error="startup reconciliation: superseded by another live access",
+            )
+        await self._write_audit_best_effort(
+            actor_user_id=None,
+            action="socks5_startup_orphan_removed",
+            entity_id=access.id,
+            details=details,
+        )
+        return True
+
     async def _startup_reconcile_access(self, access: ProxyAccess) -> bool:
         login = str(access.payload.get("login") or "")
         if not login:
@@ -290,6 +365,31 @@ class Socks5Service:
 
         if access.status in {ProxyAccessStatus.PENDING_APPLY, ProxyAccessStatus.APPLY_FAILED}:
             if linux_user_exists:
+                live = await self.accesses.find_user_access_by_type_statuses(
+                    access.owner_user_id, ProxyAccessType.SOCKS5, SOCKS5_LIVE_STATUSES
+                )
+                if live is not None and live.id != access.id:
+                    # The owner was issued a new access after this one failed: its Linux
+                    # user is the leftover of the failed apply, not a second proxy. The
+                    # schema allows one live access per owner, so activating this row
+                    # would fail on every start and mark SOCKS5 degraded.
+                    return await self._startup_remove_orphan(access, login, live.id)
+                password = str(access.payload.get("password") or "")
+                if not password:
+                    return await self._startup_mark_apply_failed(
+                        access, login, "startup reconciliation: no stored password to apply"
+                    )
+                # The apply may have stopped between the user and its password (a
+                # crash, a failed set-password): set it again before calling the
+                # access active, so the credentials shown to the user work.
+                try:
+                    await self.adapter.set_password(login, password)
+                except DanteUserNotFoundError:
+                    return await self._startup_mark_apply_failed(
+                        access, login, "startup reconciliation: Linux user not found"
+                    )
+                except Exception as exc:
+                    raise InvalidOperation(f"SOCKS5 {login}: {self._redact_value(str(exc), password)}") from None
                 await self.accesses.mark_active(
                     access.id,
                     self.clock.now(),
@@ -307,22 +407,9 @@ class Socks5Service:
                     },
                 )
                 return True
-            else:
-                if access.status != ProxyAccessStatus.APPLY_FAILED:
-                    await self.accesses.set_status(
-                        access.id,
-                        ProxyAccessStatus.APPLY_FAILED,
-                        self.clock.now(),
-                        error="startup reconciliation: Linux user not found",
-                    )
-                logger.warning(
-                    "SOCKS5 reconcile: access_id=%s owner_user_id=%s login=%s — "
-                    "Linux user missing, marked APPLY_FAILED for admin review",
-                    access.id,
-                    access.owner_user_id,
-                    login,
-                )
-                return access.status != ProxyAccessStatus.APPLY_FAILED
+            return await self._startup_mark_apply_failed(
+                access, login, "startup reconciliation: Linux user not found"
+            )
 
         if access.status in {ProxyAccessStatus.PENDING_REVOKE}:
             if linux_user_exists:

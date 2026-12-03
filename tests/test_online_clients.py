@@ -135,6 +135,57 @@ def test_second_poll_counts_increased_identities() -> None:
     assert result.available is True
 
 
+# Invariant (audit Z04-012): an identity absent from the previous poll with
+# traffic now (xray makes a user's counters on its first packet) and a counter that
+# went down (the backend restarted and counts again from zero) both carried
+# traffic since the last poll — they are online. A new identity at 0 is not.
+def test_new_identities_and_reset_counters_count_as_online() -> None:
+    awg = _FakeAwg([{"p1": (500, 500)}, {"p1": (10, 10), "p2": (1, 1), "p3": (0, 0)}])
+    xray = _FakeXray([_xray_user("a@x", 100, 100), {**_xray_user("a@x", 3, 3), **_xray_user("new@x", 1, 0)}])
+    clock = count(0, 100)
+    svc = OnlineClientsService(awg_adapter=awg, xray_stats=xray, ttl=30.0, clock=lambda: next(clock))
+
+    asyncio.run(svc.get())  # establishes baseline
+    result = asyncio.run(svc.get())
+
+    assert result.wg == 2
+    assert result.xray == 2
+
+
+# Invariant (audit Z04-013): the backends are asked together, so one slow backend
+# does not add its wait to the others'.
+def test_backends_are_polled_concurrently() -> None:
+    running = 0
+    peak = 0
+
+    async def _slow(value):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return value
+
+    class _SlowAwg:
+        async def list_transfer(self):
+            return await _slow({"p1": (1, 1)})
+
+    class _SlowXray:
+        async def query_all(self):
+            return await _slow(_xray_user("a@x", 1, 1))
+
+    class _SlowHysteria:
+        async def query_online(self):
+            return await _slow({"k1": 1})
+
+    svc = OnlineClientsService(
+        awg_adapter=_SlowAwg(), xray_stats=_SlowXray(), hysteria_stats=_SlowHysteria(), clock=lambda: 0.0
+    )
+    asyncio.run(svc.get())
+
+    assert peak == 3
+
+
 def test_cache_serves_within_ttl_without_re_polling() -> None:
     awg = _FakeAwg([{"p1": (10, 20)}, {"p1": (30, 40)}])
     xray = _FakeXray([_xray_user("a@x", 1, 1), _xray_user("a@x", 9, 9)])

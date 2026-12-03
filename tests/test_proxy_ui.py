@@ -536,6 +536,46 @@ def test_proxy_confirm_issues_socks5_and_edits_same_message(monkeypatch) -> None
     asyncio.run(run())
 
 
+# Invariant (audit Z04-015): a module switched off between the prompt and the
+# confirmation is refused at the confirmation too — the services check only the
+# .env flag, so nothing would stop the backend issuance otherwise.
+def test_proxy_confirm_refuses_a_module_switched_off_after_the_prompt(monkeypatch) -> None:
+    monkeypatch.setattr("bot.handlers.proxy.ensure_private_callback", _allow_private)
+
+    class Proxy:
+        async def list_user_accesses(self, user_id: int) -> list[ProxyAccess]:
+            return []
+
+    class Socks5:
+        calls = 0
+
+        async def issue_socks5_proxy(self, actor_user_id: int, profile: object) -> ProxyAccess:
+            Socks5.calls += 1
+            raise AssertionError("issued with the module off")
+
+    async def _is_enabled(name: str) -> bool:
+        return name != "socks5"
+
+    async def run() -> None:
+        services = SimpleNamespace(
+            proxy=Proxy(),
+            socks5=Socks5(),
+            mtproto=SimpleNamespace(),
+            settings=SimpleNamespace(**availability_settings(socks5_enabled=True, mtproto_enabled=True)),
+            modules=SimpleNamespace(is_enabled=_is_enabled),
+        )
+        state = _State({"proxy_type": "socks5", "nonce": "abc"})
+        callback = _Callback("proxy:confirm:socks5:abc")
+        await proxy_confirm(callback, state, services, RateLimiter())  # type: ignore[arg-type]
+
+        assert Socks5.calls == 0
+        assert state.cleared is True
+        assert (t("socks5_unavailable"), True) in callback.answers
+        assert callback.message.edits
+
+    asyncio.run(run())
+
+
 def test_proxy_stats_callback_shows_current_user_stats(monkeypatch) -> None:
     monkeypatch.setattr("bot.handlers.proxy.ensure_private_callback", _allow_private)
 

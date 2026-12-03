@@ -67,6 +67,29 @@ class DashboardSnapshot:
     announcements_30d: int
 
 
+def _utc_datetime(iso: str) -> datetime:
+    """The clock's ISO-8601 string as an aware UTC datetime."""
+    parsed = datetime.fromisoformat(iso)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _db_size_bytes(db_path: Path) -> int:
+    """The database on disk: the main file plus its write-ahead log.
+
+    In WAL mode recent writes live in ``<db>-wal`` until a checkpoint, which can
+    hold a large share of the data; the main file alone undercounts it.
+    """
+    total = 0
+    for path in (db_path, db_path.with_name(db_path.name + "-wal")):
+        try:
+            total += os.path.getsize(path)
+        except OSError:
+            continue
+    return total
+
+
 class DashboardService:
     def __init__(
         self,
@@ -96,8 +119,10 @@ class DashboardService:
         self._db_path = db_path
 
     async def build_snapshot(self) -> DashboardSnapshot:
-        now_dt = datetime.now(timezone.utc)
+        # One clock for every cutoff and the "refreshed at" time: the injected
+        # one, the same the poller writes the traffic buckets with.
         now_str = self._clock.now()
+        now_dt = _utc_datetime(now_str)
 
         # Cutoffs MUST use the same UTC ISO-8601 format (with the '+00:00' offset,
         # no microseconds) as the timestamps stored in the DB (see adapters/clock.py).
@@ -146,7 +171,11 @@ class DashboardService:
 
         # Compute proxy counters from the full type→status breakdown so that
         # SOCKS5 failures are included alongside MTProto failures.
-        stuck_statuses = {ProxyAccessStatus.APPLY_FAILED, ProxyAccessStatus.REVOKE_FAILED}
+        stuck_statuses = {
+            ProxyAccessStatus.APPLY_FAILED,
+            ProxyAccessStatus.REVOKE_FAILED,
+            ProxyAccessStatus.DELETE_FAILED,
+        }
         stuck_proxies = sum(
             per_status.get(s, 0)
             for per_status in proxy_type_counts.values()
@@ -159,11 +188,7 @@ class DashboardService:
             ProxyAccessStatus.ACTIVE, 0
         )
 
-        db_size = 0
-        try:
-            db_size = os.path.getsize(self._db_path)
-        except OSError:
-            pass
+        db_size = _db_size_bytes(self._db_path)
 
         active_module_names = [m.name for m in all_modules if m.enabled]
 

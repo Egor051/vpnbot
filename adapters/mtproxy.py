@@ -23,6 +23,8 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.validation import reject_option_like
 from models.dto import ShellResult
 
+_SECRET_RE = re.compile(r"[0-9a-fA-F]{32}")
+
 _MANAGED_RUNTIME_NOT_INITIALIZED = (
     "MTProto managed runtime is not initialized; run manual setup/preflight first"
 )
@@ -232,6 +234,10 @@ class MtProxyAdapter:
             if backup_value is None:
                 raise MtProxyRollbackError("MTProxy backup is incomplete")
             backup_path = Path(str(backup_value))
+            # The copy is read from this backup's own directory only (as written by
+            # backup_managed_files), never from wherever the manifest points.
+            if backup_path.parent != backup_dir or backup_path.name != target.name or backup_path.is_symlink():
+                raise MtProxyRollbackError("MTProxy backup file is outside its backup directory")
             if not backup_path.exists():
                 raise MtProxyRollbackError("MTProxy backup file is missing")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -344,7 +350,10 @@ class MtProxyAdapter:
         except Exception:
             active = None
         try:
-            listening = await self.check_mtproxy_listening()
+            # One look, not check_mtproxy_listening(): that one waits up to the
+            # apply timeout for the port, which held the status screen that long
+            # whenever the proxy was down.
+            listening = await self._check_mtproxy_listening_once()
         except Exception:
             listening = None
         return MtProxyRuntimeStatus(systemd_active=active, port_listening=listening)
@@ -522,12 +531,10 @@ class MtProxyAdapter:
         return data
 
     def _validate_secret(self, secret: str) -> None:
-        if len(secret) != 32:
+        # A full match, not int(secret, 16): that accepts "0x", "_", a sign and
+        # surrounding whitespace, none of which mtproto-proxy takes as a secret.
+        if not isinstance(secret, str) or _SECRET_RE.fullmatch(secret) is None:
             raise MtProxyError("MTProto secret must be 32 hex characters")
-        try:
-            int(secret, 16)
-        except ValueError as exc:
-            raise MtProxyError("MTProto secret must be hex") from exc
 
     def _redact(self, text: str, secrets: list[MtProxyManagedSecret]) -> str:
         redacted = text

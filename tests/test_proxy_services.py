@@ -110,6 +110,22 @@ class _Shell:
         raise AssertionError(f"unexpected command {args}")
 
 
+# Invariant (audit Z04-016, Z04-050): an IPv6 proxy host goes into a socks5://
+# URL in brackets, and the t.me/proxy links are encoded like the SOCKS5 one.
+def test_proxy_links_bracket_ipv6_and_encode_the_query() -> None:
+    from services.proxy_endpoint import ProxyEndpoint, mtproto_links, socks5_url
+
+    v6 = ProxyEndpoint(host="2001:db8::1", port=1080)
+    assert socks5_url(v6, "vpn_socks_1", "p w") == "socks5://vpn_socks_1:p%20w@[2001:db8::1]:1080"
+    v4 = ProxyEndpoint(host="203.0.113.7", port=8443)
+    assert socks5_url(v4, "u", "p") == "socks5://u:p@203.0.113.7:8443"
+    plain, dd = mtproto_links(v4, "ab" * 16)
+    assert plain == f"https://t.me/proxy?server=203.0.113.7&port=8443&secret={'ab' * 16}"
+    assert dd == f"https://t.me/proxy?server=203.0.113.7&port=8443&secret=dd{'ab' * 16}"
+    odd = ProxyEndpoint(host="proxy.example.net&secret=00", port=8443)
+    assert "&secret=00" not in mtproto_links(odd, "ab" * 16)[0]
+
+
 class _Users:
     clock = ClockProvider()
 
@@ -246,6 +262,29 @@ def test_dante_adapter_uses_argv_and_hides_password() -> None:
         assert all("secret-password" not in part for argv in args for part in argv)
         chpasswd = [call for call in shell.calls if call[0] == ("chpasswd",)][0]
         assert chpasswd[2] == ("secret-password",)
+
+    asyncio.run(run())
+
+
+class _ChpasswdFailingShell(_Shell):
+    async def run(self, args: list[str], **kwargs: object) -> ShellResult:
+        if args[0] == "chpasswd":
+            self.calls.append((tuple(args), None, ()))
+            return ShellResult(tuple(args), 1, "", "")
+        return await super().run(args, **kwargs)
+
+
+# Invariant (audit Z04-003): a create whose password cannot be set removes the
+# Linux user it has just made, so no account outlives the failed apply.
+def test_dante_adapter_create_removes_the_user_when_the_password_cannot_be_set() -> None:
+    async def run() -> None:
+        shell = _ChpasswdFailingShell()
+        adapter = DanteUserAdapter(shell=shell, login_prefix="vpn_socks_", system_user_shell="/usr/sbin/nologin")  # type: ignore[arg-type]
+        with pytest.raises(DanteUserError):
+            await adapter.create_user("vpn_socks_100_abcd", "secret-password")
+
+        assert ("userdel", "vpn_socks_100_abcd") in [call[0] for call in shell.calls]
+        assert "vpn_socks_100_abcd" not in shell.existing
 
     asyncio.run(run())
 

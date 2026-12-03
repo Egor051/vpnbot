@@ -231,3 +231,102 @@ def test_absent_hysteria_counter_is_not_a_backend_failure(tmp_path: Path) -> Non
             await db.close()
 
     asyncio.run(run())
+
+
+# ── the stats adapters' failure contract (audit Z04-020, Z04-021, Z04-022) ──────
+
+
+async def _hy2_server(handler):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    app = web.Application()
+    app.router.add_route("GET", "/traffic", handler)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+    return server
+
+
+def test_hysteria_stats_refuses_an_oversized_body_while_reading(monkeypatch) -> None:
+    """The size cap is applied while reading: an endless body is refused at once,
+    not buffered until the timeout (which then escaped as a bare TimeoutError)."""
+    import time
+
+    import pytest
+    from aiohttp import web
+
+    import adapters.hysteria_stats as hy
+
+    monkeypatch.setattr(hy, "_MAX_RESPONSE_BYTES", 1024)
+
+    async def endless(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        await response.prepare(request)
+        await response.write(b"{" + b" " * 4096)
+        await asyncio.sleep(30)
+        return response
+
+    async def run() -> float:
+        server = await _hy2_server(endless)
+        try:
+            adapter = hy.HysteriaStatsAdapter(listen=f"127.0.0.1:{server.port}", secret="t", timeout=5)
+            started = time.monotonic()
+            with pytest.raises(hy.HysteriaStatsUnavailable, match="слишком большой"):
+                await adapter.query_all()
+            return time.monotonic() - started
+        finally:
+            await server.close()
+
+    assert asyncio.run(run()) < 4
+
+
+def test_hysteria_stats_timeout_and_infinity_stay_inside_the_contract() -> None:
+    """A total timeout is HysteriaStatsUnavailable, like every other transport
+    fault; an Infinity counter (json accepts it) reads as 0 instead of failing
+    the whole query with OverflowError."""
+    import pytest
+    from aiohttp import web
+
+    import adapters.hysteria_stats as hy
+
+    async def slow(request: web.Request) -> web.Response:
+        await asyncio.sleep(5)
+        return web.json_response({})
+
+    async def infinite(request: web.Request) -> web.Response:
+        return web.Response(body=b'{"hy2_a": {"tx": Infinity, "rx": 5}}', content_type="application/json")
+
+    async def run() -> None:
+        server = await _hy2_server(slow)
+        try:
+            adapter = hy.HysteriaStatsAdapter(listen=f"127.0.0.1:{server.port}", secret="t", timeout=1)
+            with pytest.raises(hy.HysteriaStatsUnavailable):
+                await adapter.query_all()
+        finally:
+            await server.close()
+        server = await _hy2_server(infinite)
+        try:
+            adapter = hy.HysteriaStatsAdapter(listen=f"127.0.0.1:{server.port}", secret="t", timeout=5)
+            assert await adapter.query_all() == {"hy2_a": (0, 5)}
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+def test_xray_stats_error_carries_a_bounded_slice_of_the_output() -> None:
+    import pytest
+
+    from adapters.shell_runner import ShellResult
+    from adapters.xray_stats import XrayStatsAdapter, XrayStatsUnavailable
+
+    class _FailingShell:
+        async def run(self, args: list[str], **kwargs: object) -> ShellResult:
+            return ShellResult(tuple(args), 1, "", "failed to dial: " + "x" * 100_000)
+
+    adapter = XrayStatsAdapter(shell=_FailingShell(), stats_server="127.0.0.1:10085")  # type: ignore[arg-type]
+    with pytest.raises(XrayStatsUnavailable) as excinfo:
+        asyncio.run(adapter.query_all())
+    message = str(excinfo.value)
+    assert message.startswith("Xray stats API недоступен: failed to dial: ")
+    assert len(message) < 600

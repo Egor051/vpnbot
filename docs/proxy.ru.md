@@ -64,12 +64,13 @@
   env/секреты, доступные только root, и запускает `mtproto-proxy` с `-u mtproxy` из
   `MTPROTO_RUN_USER`, чтобы процесс прокси сбрасывал привилегии изнутри.
   ```bash
-  sudo install -m 700 -d /opt/vpn-service/scripts
-  sudo install -m 700 deploy/run-mtproxy-managed /opt/vpn-service/scripts/run-mtproxy-managed
+  # /opt/vpn-service/scripts — собственный каталог scripts/ checkout'а (владелец root):
+  # wrapper кладётся в него, сам каталог с другим режимом не пересоздаётся.
+  sudo install -m 700 -o root -g root deploy/run-mtproxy-managed /opt/vpn-service/scripts/run-mtproxy-managed
   sudo install -m 700 -d /etc/systemd/system/mtproxy.service.d
   sudo install -m 600 deploy/mtproxy-vpn-bot-managed.conf /etc/systemd/system/mtproxy.service.d/vpn-bot-managed.conf
   sudo install -m 700 -d /etc/mtproxy/vpn-bot /etc/mtproxy/vpn-bot/backups
-  sudo chown root:root /opt/vpn-service/scripts/run-mtproxy-managed /etc/mtproxy/vpn-bot /etc/mtproxy/vpn-bot/backups
+  sudo chown root:root /etc/mtproxy/vpn-bot /etc/mtproxy/vpn-bot/backups
   sudo /opt/vpn-service/.venv/bin/python - <<'PY'
   import json, secrets
   from pathlib import Path
@@ -102,16 +103,24 @@
   sudo systemctl status mtproxy --no-pager
   sudo ss -tlnp | grep 8443
   ```
+  Этот фрагмент — root-модель: бот сам работает от root и читает файлы, доступные только root.
+  С non-root ботом и `PRIVILEGE_HELPERS_ENABLED=true` бот должен читать `managed-secrets.json` и
+  `mtproxy.env`, поэтому запустите `deploy/setup-nonroot-helper-mode.sh` **после** фрагмента (или
+  повторно): он выставляет `/etc/mtproxy/vpn-bot` в root:vpn-bot `0750`, а оба файла — в
+  root:vpn-bot `0640`, те же режимы, что пишет сам apply-хелпер. Повторный запуск фрагмента после
+  этого снова делает их доступными только root, и выдача/отзыв в боте перестанут работать.
 - Drop-in очищает любые существующие `User=`/`Group=` из `mtproxy.service`; вывод `systemctl show mtproxy -p User -p Group -p ExecStart` должен показывать пустые `User`/`Group` и `ExecStart=/opt/vpn-service/scripts/run-mtproxy-managed`.
 - Если `MTPROTO_MANAGED_WRAPPER_PATH` или `MTPROTO_MANAGED_ENV_PATH` отличаются от дефолтов, отредактируйте установленный wrapper/drop-in при деплое и вручную выполните `systemctl daemon-reload`.
 - Установленный wrapper — это копия `deploy/run-mtproxy-managed` (не симлинк), и ничто не обновляет его автоматически: `git pull`/`git reset` и `scripts/deploy.sh` его не трогают (это gitignore-артефакт установки). После обновления релиза переустановите его, чтобы security-фиксы wrapper'а реально попали в прокси: `sudo install -m 700 -o root -g root deploy/run-mtproxy-managed /opt/vpn-service/scripts/run-mtproxy-managed && sudo systemctl restart mtproxy`. См. ранбук обновления в [operations.ru.md](operations.ru.md#обслуживание--обновление-с-github).
 - Перед включением `MTPROTO_MODE=managed` убедитесь, что `MTPROTO_MANAGED_SECRETS_PATH` в живом `mtproxy.env` указывает на каталог, где реально лежит `managed-secrets.json`. Managed-каталог — `/etc/mtproxy/vpn-bot/` (с дефисом — как репо-дефолт и `MTPROTO_MANAGED_ENV_PATH`); устаревший путь без дефиса вроде `/etc/mtproxy/vpnbot/managed-secrets.json` не будет найден, и wrapper не сможет прочитать секреты. Сначала согласуйте написание и в переменной окружения, и в пути файла на диске.
 - Не устанавливайте `MTPROTO_MODE=managed` в `vpn-bot`, пока baseline-конфигурация выше не перезапустится успешно и `mtproxy` не будет активен/слушает порт. Issue/revoke откажут, если `MTPROTO_MANAGED_SECRETS_PATH` или `MTPROTO_MANAGED_ENV_PATH` отсутствуют, поэтому первый apply хелпера всегда имеет known-good файлы для rollback.
-- Во время работы бот размещает MTProxy-кандидаты в `/run/vpn-bot/mtproxy`. Хелпер `/usr/local/sbin/vpn-bot-mtproxy-apply` валидирует эти файлы, записывает `MTPROTO_MANAGED_SECRETS_PATH`, записывает `MTPROTO_MANAGED_ENV_PATH`, поддерживает `MTPROTO_BACKUP_DIR/<backup-id>/`, перезапускает `mtproxy`, проверяет `systemctl is-active`, проверяет, что `MTPROTO_PORT` слушает, и восстанавливает предыдущие managed-файлы при ошибке apply.
+- Во время работы бот размещает MTProxy-кандидаты в `/run/vpn-bot/mtproxy`. Хелпер `/usr/local/sbin/vpn-bot-mtproxy-apply` валидирует эти файлы, записывает `managed-secrets.json` и `mtproxy.env`, перезапускает `mtproxy`, проверяет `systemctl is-active`, проверяет, что `MTPROTO_PORT` слушает, и восстанавливает предыдущие managed-файлы при ошибке apply.
+- Цели хелпера зафиксированы в нём самом, а не берутся из настроек бота: файлы в `/etc/mtproxy/vpn-bot/` и unit `mtproxy`. В режиме хелперов оставьте `MTPROTO_MANAGED_SECRETS_PATH` и `MTPROTO_MANAGED_ENV_PATH` по умолчанию, в `/etc/mtproxy/vpn-bot/`, а сервис — с именем `mtproxy`.
+- Бэкапы зависят от режима. Бот под root (без хелперов) копирует managed-файлы в `MTPROTO_BACKUP_DIR/<backup-id>/` (по умолчанию `/etc/mtproxy/vpn-bot/backups`) и хранит последние `MTPROTO_KEEP_LAST_BACKUPS`. Хелпер пишет `<name>.<time_ns>.bak` рядом с каждым файлом в `/etc/mtproxy/vpn-bot/` (например, `managed-secrets.json.1764000000000000000.bak`) и хранит 10 самых новых для каждого файла; `MTPROTO_BACKUP_DIR` он не использует.
 - Обычные issue/revoke не пишут в `/etc/systemd/system` и не запускают `systemctl daemon-reload`; устанавливайте/обновляйте MTProxy unit/drop-in вручную при деплое.
 - Managed mode обеспечивает реальный per-user revoke: удаляется только секрет конкретного пользователя из active MTProxy list. Секреты других остаются в managed-файле.
 - Сырые MTProto-секреты не отображаются в статусе администратора, audit log, логах, README или `.env.example`; диагностика использует только счётчики и fingerprint'ы.
-- Managed secrets и env-файлы: root:root `0600`; директории backup: root:root `0700`; файлы backup с секретами: root:root `0600`; wrapper: root:root `0700`; systemd drop-in без секретов, может быть root:root `0600`.
+- Root-модель: managed secrets и env-файлы — root:root `0600`; директории backup — root:root `0700`; файлы backup с секретами — root:root `0600`. Режим хелперов: managed-каталог — root:vpn-bot `0750`, managed-файлы и `.bak`-копии хелпера (в них те же секреты) — root:vpn-bot `0640`. В обоих режимах: wrapper — root:root `0700`; systemd drop-in без секретов, может быть root:root `0600`.
 
 ### Проверки видимости секретов в managed mode
 
@@ -122,8 +131,8 @@
 ### Ручной rollback для managed MTProto
 
 1. Остановите `vpn-bot`.
-2. Проверьте `MTPROTO_BACKUP_DIR`, по умолчанию `/etc/mtproxy/vpn-bot/backups`.
-3. Восстановите предыдущие managed secrets/env-файлы из последнего known-good backup, если автоматический rollback не сработал.
+2. Найдите последний known-good backup: в root-модели — в `MTPROTO_BACKUP_DIR`, по умолчанию `/etc/mtproxy/vpn-bot/backups`; в режиме хелперов — файлы `<name>.<time_ns>.bak` в `/etc/mtproxy/vpn-bot/` (самый новый — с наибольшим числом).
+3. Восстановите из него предыдущие managed secrets/env-файлы, если автоматический rollback не сработал, сохранив владельца и режим заменяемого файла (в режиме хелперов — `sudo install -m 640 -o root -g vpn-bot <backup> <target>`).
 4. Выполните `sudo systemctl restart mtproxy`.
 5. Проверьте `sudo systemctl status mtproxy --no-pager` и `sudo ss -tlnp | grep 8443`.
 
