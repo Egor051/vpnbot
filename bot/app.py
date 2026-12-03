@@ -3,6 +3,7 @@ import asyncio
 import dataclasses
 import logging
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Protocol
@@ -45,6 +46,7 @@ from bot.middlewares.maintenance import MaintenanceModeMiddleware
 from bot.nav import NavOriginMiddleware
 from bot.rate_limit import RateLimiter
 import config.settings as settings_module
+import i18n
 from config.settings import Settings
 from db.database import Database
 from models.enums import AuditEntityType, ProxyAccessType, VpnKeyType
@@ -980,10 +982,14 @@ async def _build_app(
         db_path=settings.db_path,
     )
 
-    async def _totp_alert(text: str) -> None:
-        """Five wrong TOTP codes in a row: every superadmin hears about it."""
+    async def _totp_alert(render: Callable[[], str]) -> None:
+        """Five wrong TOTP codes in a row: every superadmin hears about it, in their
+        own language (the active locale is the locked-out admin's)."""
         for admin_id in settings.admin_ids:
             try:
+                admin = await users_repo.get_by_id(admin_id)
+                with i18n.use_locale(admin.language if admin is not None else None):
+                    text = render()
                 await bot.send_message(admin_id, text)
             except Exception:
                 logger.warning("Failed to send the TOTP lockout alert to admin %d", admin_id, exc_info=True)
