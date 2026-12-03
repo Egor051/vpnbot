@@ -232,3 +232,84 @@ def test_rate_limit_error_is_rendered_in_the_active_locale(locale: str) -> None:
         assert "Слишком" not in service_error_text(exc)
     # The log text is unchanged.
     assert str(exc) == "Слишком часто. Повторите через 7 сек."
+
+
+# ── a notice to another user is in that user's language (audit Z02-011) ──
+class _LangUsers:
+    def __init__(self, languages: dict[int, str | None]) -> None:
+        self.languages = languages
+
+    async def get_user(self, user_id: int) -> SimpleNamespace:
+        if user_id not in self.languages:
+            from services.errors import NotFound
+
+            raise NotFound("missing")
+        return SimpleNamespace(language=self.languages[user_id])
+
+
+class _SendBot:
+    def __init__(self) -> None:
+        self.sent: list[tuple[int, str]] = []
+
+    async def send_message(self, chat_id: int, text: str, **kwargs: object) -> None:
+        self.sent.append((chat_id, text))
+
+    async def send_document(self, chat_id: int, **kwargs: object) -> None:
+        self.sent.append((chat_id, "<document>"))
+
+
+def test_access_decision_notice_uses_the_recipients_language() -> None:
+    from bot.handlers.admin import _safe_notify
+    from i18n import t, use_locale
+
+    async def run() -> None:
+        bot = _SendBot()
+        services = SimpleNamespace(users=_LangUsers({200: "en", 300: None}))
+        with use_locale("ru"):  # the deciding admin's locale
+            await _safe_notify(bot, services, 200, "notify_approved")  # type: ignore[arg-type]
+            await _safe_notify(bot, services, 300, "notify_approved")  # type: ignore[arg-type]
+            await _safe_notify(bot, services, 404, "notify_user_blocked")  # type: ignore[arg-type]
+        with use_locale("en"):
+            expected_en = t("notify_approved")
+        with use_locale(None):
+            expected_default = t("notify_approved")
+            expected_default_blocked = t("notify_user_blocked")
+        assert bot.sent == [(200, expected_en), (300, expected_default), (404, expected_default_blocked)]
+
+    asyncio.run(run())
+
+
+def test_new_request_reaches_each_admin_in_their_language() -> None:
+    from bot.handlers.start import _notify_admins
+    from i18n import t, use_locale
+
+    async def run() -> None:
+        bot = _SendBot()
+        services = SimpleNamespace(
+            users=_LangUsers({1: "en", 2: "ru"}),
+            settings=SimpleNamespace(admin_ids=(1, 2)),
+        )
+        with use_locale("ru"):  # the requester's locale
+            await _notify_admins(services, bot, 5, 100, "alice")  # type: ignore[arg-type]
+        texts = dict(bot.sent)
+        with use_locale("en"):
+            assert texts[1] == t("notify_admin_new_request", user_id=100, username="@alice", request_id=5)
+        with use_locale("ru"):
+            assert texts[2] == t("notify_admin_new_request", user_id=100, username="@alice", request_id=5)
+
+    asyncio.run(run())
+
+
+def test_key_for_a_pending_owner_is_in_the_owners_language() -> None:
+    from bot.handlers.admin import _deliver_key_to_pending_user
+    from i18n import t, use_locale
+
+    async def run() -> None:
+        bot = _SendBot()
+        result = SimpleNamespace(key=SimpleNamespace(id=7, key_type=VpnKeyType.XRAY), config_text="<code>vless://x</code>")
+        with use_locale("ru"):  # the issuing admin's locale
+            await _deliver_key_to_pending_user(bot, result, 200, language="en")  # type: ignore[arg-type]
+        with use_locale("en"):
+            assert bot.sent == [(200, t("admin_delivered_xray", id=7, config_text="<code>vless://x</code>"))]
+
+    asyncio.run(run())

@@ -43,6 +43,7 @@ from bot.handlers.common import (
     config_delivery,
     offered_relays,
     parse_int_callback,
+    recipient_locale,
     service_error_text,
 )
 from bot.keyboards.admin import (
@@ -83,6 +84,7 @@ from bot.pagination import MAX_PAGE, page_offset, split_page
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from bot.totp_gate import require_totp, still_elevated
+import i18n
 from i18n import t
 from models.dto import RecipientFilter, TelegramUserProfile, User
 from models.access import is_blocked_user
@@ -950,12 +952,12 @@ async def admin_access_decision_confirm(callback: CallbackQuery, services: Servi
         if action == "approve":
             request, changed = await services.access.approve(callback.from_user.id, request_id)
             if changed:
-                await _safe_notify(bot, request.telegram_user_id, t("notify_approved"))
+                await _safe_notify(bot, services, request.telegram_user_id, "notify_approved")
             text = t("request_approved_msg") if changed else t("request_already_processed_msg")
         else:
             request, changed = await services.access.reject(callback.from_user.id, request_id)
             if changed:
-                await _safe_notify(bot, request.telegram_user_id, t("notify_rejected"))
+                await _safe_notify(bot, services, request.telegram_user_id, "notify_rejected")
             text = t("request_rejected_msg") if changed else t("request_already_processed_msg")
         if callback.message:
             await safe_edit_message_text(callback.message, text, reply_markup=access_request_detail_keyboard(None))
@@ -1267,7 +1269,7 @@ async def admin_block_user_confirm(
                 await safe_edit_message_text(callback.message, t("user_already_blocked"), reply_markup=user_actions_keyboard(current, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id))
             return
         result = await services.users.block_user(callback.from_user.id, user_id, revoke_active_keys=True)
-        await _safe_notify(bot, user_id, t("notify_user_blocked"))
+        await _safe_notify(bot, services, user_id, "notify_user_blocked")
         if callback.message:
             user = await services.users.get_user(user_id)
             revoked_proxy_ids = getattr(result, "revoked_proxy_ids", ())
@@ -2169,32 +2171,43 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
                 document=document,
             )
             if owner_is_pending:
-                await _deliver_key_to_pending_user(bot, result, owner_user_id, plain_awg_config=plain_awg_config)
+                await _deliver_key_to_pending_user(
+                    bot, result, owner_user_id, plain_awg_config=plain_awg_config, language=owner.language
+                )
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def _deliver_key_to_pending_user(bot: Bot, result: Any, user_id: int, plain_awg_config: str | None = None) -> None:
+async def _deliver_key_to_pending_user(
+    bot: Bot, result: Any, user_id: int, plain_awg_config: str | None = None, language: str | None = None
+) -> None:
+    """The issued key for a PENDING owner, in the owner's language (the issuing
+    admin's locale is the one active here)."""
     try:
-        if result.key.key_type == VpnKeyType.AWG:
-            await bot.send_message(
-                user_id,
-                t("admin_delivered_awg", id=result.key.id, config_text=result.config_text),
-            )
-            if plain_awg_config is not None:
-                filename = awg_config_filename(result.key)
-                await bot.send_document(
-                    user_id,
-                    document=BufferedInputFile(plain_awg_config.encode("utf-8"), filename=filename),
-                )
-        else:
-            key = "admin_delivered_hysteria2" if result.key.key_type == VpnKeyType.HYSTERIA2 else "admin_delivered_xray"
-            await bot.send_message(
-                user_id,
-                t(key, id=result.key.id, config_text=result.config_text),
-            )
+        with i18n.use_locale(language):
+            await _send_pending_owner_key(bot, result, user_id, plain_awg_config)
     except Exception:
         logger.warning("Failed to deliver key to PENDING user %s", user_id, exc_info=True)
+
+
+async def _send_pending_owner_key(bot: Bot, result: Any, user_id: int, plain_awg_config: str | None) -> None:
+    if result.key.key_type == VpnKeyType.AWG:
+        await bot.send_message(
+            user_id,
+            t("admin_delivered_awg", id=result.key.id, config_text=result.config_text),
+        )
+        if plain_awg_config is not None:
+            filename = awg_config_filename(result.key)
+            await bot.send_document(
+                user_id,
+                document=BufferedInputFile(plain_awg_config.encode("utf-8"), filename=filename),
+            )
+    else:
+        key = "admin_delivered_hysteria2" if result.key.key_type == VpnKeyType.HYSTERIA2 else "admin_delivered_xray"
+        await bot.send_message(
+            user_id,
+            t(key, id=result.key.id, config_text=result.config_text),
+        )
 
 
 @router.callback_query(F.data.regexp(r"^admin:trial(?::\d+)?$"))
@@ -2457,8 +2470,11 @@ async def admin_backup_now(callback: CallbackQuery, services: Services, bot: Bot
         await answer_callback_error(callback, exc)
 
 
-async def _safe_notify(bot: Bot, user_id: int, text: str) -> None:
+async def _safe_notify(bot: Bot, services: Services, user_id: int, key: str) -> None:
+    """Send the *key* notice to another user, in that user's language."""
     try:
+        with i18n.use_locale(await recipient_locale(services, user_id)):
+            text = t(key)
         await bot.send_message(user_id, text)
     except Exception:
         logger.warning("Failed to notify user %s", user_id, exc_info=True)
