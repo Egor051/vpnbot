@@ -15,10 +15,10 @@ from adapters.id_generator import IdGenerator
 from adapters.xray_config import XrayConfigAdapter
 from bot.formatters import (
     create_type_label,
+    key_config_card,
     key_note_for_viewer,
     key_type_label,
     relay_unavailable_config_text,
-    status_text,
 )
 from config.settings import Settings
 from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
@@ -42,7 +42,6 @@ from services.protocol_availability import ModuleToggles
 from services.relay import RelayCatalog, RelayUnavailable, relay_link_host, require_relay_for_issue
 from services.user_locks import UserLockManager
 from services.users import UserService
-from utils.formatting import code, h
 from utils.redact import redact_value
 from utils.spider_x import pick_spider_x, rotating_spider_x
 
@@ -1228,8 +1227,8 @@ class XrayService:
         if not short_id and not short_id_managed:
             short_id = self.settings.xray_short_id
         transport = self._key_transport(key)
-        # XHTTP clients never carry a flow; TCP keeps the configured flow.
-        flow = "" if transport == "http" else str(key.payload.get("flow") or self.settings.xray_flow or "")
+        # XHTTP clients never carry a flow; TCP keeps the flow stored at creation.
+        flow = self._key_flow(key)
         if not uuid_value or not email_label:
             raise InvalidOperation("Xray active key cannot be restored: missing UUID or email label in DB")
         if not short_id:
@@ -1418,9 +1417,15 @@ class XrayService:
         profile: str = XHTTP_DEFAULT_PROFILE,
         spider_x: str | None = None,
         relay: str | None = None,
+        flow: str | None = None,
     ) -> str:
         """Render a ``vless://`` link. *name* becomes the ``#fragment`` verbatim
         (callers pass :func:`services.key_naming.key_display_name`).
+
+        *flow* is the key's own flow (:meth:`_key_flow`) — the value its client was
+        written to the inbound with — so the link keeps matching the server after
+        ``XRAY_FLOW`` changes. ``None`` falls back to ``XRAY_FLOW`` (a link that is
+        not rendered for a stored key). XHTTP links never carry a flow.
 
         *relay* selects the host and nothing else: ``None`` keeps
         ``XRAY_PUBLIC_HOST``; an enabled relay gives its ``host`` (from the
@@ -1477,8 +1482,9 @@ class XrayService:
             "sni": self.settings.xray_sni,
             "sid": short_id,
         }
-        if self.settings.xray_flow:
-            params["flow"] = self.settings.xray_flow
+        tcp_flow = self.settings.xray_flow if flow is None else flow
+        if tcp_flow:
+            params["flow"] = tcp_flow
         query = urlencode(params) + self._spx_suffix(spider_x)
         return f"vless://{uuid_value}@{host}:{self.settings.xray_public_port}?{query}#{fragment}"
 
@@ -1517,7 +1523,19 @@ class XrayService:
             fingerprint=fingerprint, transport=self._key_transport(key), profile=self._key_profile(key),
             spider_x=self.link_spider_x(key, bundle_member=bundle_member, now_unix=now_unix),
             relay=key.relay,
+            flow=self._key_flow(key),
         )
+
+    def _key_flow(self, key: VpnKey) -> str:
+        """The flow the key's client carries on the inbound — what its link must say.
+
+        The same expression the startup reconcile re-adds a missing client with, so
+        the link, the live client and a re-added client agree: the flow stored at
+        creation, else today's ``XRAY_FLOW``; never one for an XHTTP key.
+        """
+        if self._key_transport(key) == "http":
+            return ""
+        return str(key.payload.get("flow") or self.settings.xray_flow or "")
 
     def _format_config(
         self,
@@ -1530,10 +1548,4 @@ class XrayService:
         email_label = str(key.payload.get("email_label") or key.email_label or "")
         link = self.connection_link(key, bundle_member=bundle_member, now_unix=now_unix)
         visible_note = key_note_for_viewer(key, viewer_user_id) if viewer_user_id is not None else None
-        note = f"\nЗаметка: {h(visible_note)}" if visible_note else ""
-        label = f"\nМетка: {h(email_label)}" if email_label else ""
-        return (
-            f"<b>{key_type_label(key)} #{key.id}</b>\n"
-            f"Статус: {status_text(key.status)}{label}{note}\n\n"
-            f"{code(link)}"
-        )
+        return key_config_card(f"{key_type_label(key)} #{key.id}", key, link, label=email_label, note=visible_note)

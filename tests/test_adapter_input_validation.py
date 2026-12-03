@@ -22,7 +22,9 @@ from adapters.xray_config import XrayConfigAdapter
 # --- adapters.validation -----------------------------------------------------
 
 
-@pytest.mark.parametrize("bad", ["", "-flag", "with space", "line\nbreak", "\ttab"])
+@pytest.mark.parametrize(
+    "bad", ["", "-flag", "with space", "line\nbreak", "\ttab", "ctrl\x01char", "nul\x00", "del\x7f"]
+)
 def test_reject_option_like_rejects(bad: str) -> None:
     with pytest.raises(ValueError):
         reject_option_like(bad, "field")
@@ -262,3 +264,101 @@ def test_mtproxy_restore_backup_rejects_symlink_target(tmp_path: Path) -> None:
     with pytest.raises(MtProxyRollbackError, match="must not be a symlink"):
         adapter.restore_backup("b2")
     assert outside.read_text(encoding="utf-8") == "original"
+
+
+# --- Z03-012: temp files are private without touching the process-wide umask ---
+
+
+def _forbid_umask(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls: list[int] = []
+
+    def spy(mask: int) -> int:
+        calls.append(mask)
+        return 0o022
+
+    monkeypatch.setattr(os, "umask", spy)
+    return calls
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_xray_temp_config_is_private_without_umask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    adapter = XrayConfigAdapter(
+        config_path=config,
+        service_name="xray",
+        apply_mode="reload",
+        inbound_tag="",
+        allow_restart_on_rollback=False,
+        backup=BackupAdapter(ClockProvider()),
+        systemctl=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    calls = _forbid_umask(monkeypatch)
+    # No mode source: the mode is the temp file's own, not one copied from config.json.
+    temp = asyncio.run(adapter._write_temp_config({"inbounds": []}, tmp_path / "absent.json"))
+    try:
+        assert calls == []
+        assert temp.stat().st_mode & 0o777 == 0o600
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_awg_validation_candidate_is_private_without_umask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = AwgConfigAdapter(
+        config_path=tmp_path / "awg0.conf",
+        interface="awg0",
+        backup=BackupAdapter(ClockProvider()),
+        shell=ShellRunner(),
+        persistent_keepalive=25,
+    )
+    calls = _forbid_umask(monkeypatch)
+    candidate = tmp_path / "awg0.conf.candidate"
+    adapter._write_candidate_file(candidate, "[Interface]\n")
+    assert calls == []
+    assert candidate.stat().st_mode & 0o777 == 0o600
+    assert candidate.read_text(encoding="utf-8") == "[Interface]\n"
+
+
+# --- Z03-013: ConfigFileLock never leaks its descriptor --------------------------
+
+
+def _open_fds() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc/self/fd")
+def test_config_lock_cancelled_while_waiting_closes_its_file(tmp_path: Path) -> None:
+    from adapters.file_lock import ConfigFileLock
+
+    target = tmp_path / "config.json"
+
+    async def run() -> None:
+        with ConfigFileLock(target):  # held: the async acquire below has to poll
+            before = _open_fds()
+            waiter = asyncio.create_task(ConfigFileLock(target, timeout=30, poll_interval=0.01).__aenter__())
+            await asyncio.sleep(0.05)
+            waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+            assert _open_fds() == before
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(os.name != "posix" or not Path("/proc/self/fd").is_dir(), reason="flock + /proc")
+def test_config_lock_unexpected_flock_error_closes_its_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import errno
+    import fcntl
+
+    from adapters.file_lock import ConfigFileLock
+
+    def broken_flock(fd: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, "no locks available")
+
+    monkeypatch.setattr(fcntl, "flock", broken_flock)
+    lock = ConfigFileLock(tmp_path / "config.json")
+    before = _open_fds()
+    with pytest.raises(OSError):
+        asyncio.run(lock.__aenter__())
+    assert _open_fds() == before

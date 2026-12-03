@@ -351,9 +351,8 @@ def _subscription_block(bundle: KeyBundle, settings: Settings) -> list[str]:
     Shared by the config screen and the just-created screen so the credential is
     presented identically on both — including the warning that the link *is* the
     credential. The URL is emitted as a ``<code>`` block, which Telegram makes
-    tap-to-copy. No QR image: the dependency tree has no QR library, and pulling
-    one in to draw a picture of a string the user can already copy is not a trade
-    this feature needs.
+    tap-to-copy. The QR of the same URL is not part of this text: the config
+    handler sends it as a separate image.
     """
     url = subscription_url(settings, bundle.token)
     if url is None:

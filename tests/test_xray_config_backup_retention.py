@@ -192,6 +192,29 @@ def test_other_backends_keep_the_create_time_cleanup(tmp_path: Path) -> None:
     assert len(list(tmp_path.glob("awg0.conf.*.bak"))) == 2
 
 
+def test_create_time_cleanup_spares_foreign_backups(tmp_path: Path) -> None:
+    """Z03-002: create_backup(target) prunes only its own template, never a loose glob.
+
+    An operator's ``awg0.conf.pre-x.bak`` and the AWG helper's ``awg0.conf.<ns>.bak``
+    used to match ``awg0.conf.*.bak`` and be deleted by the next key create/delete.
+    """
+    awg = tmp_path / "awg0.conf"
+    awg.write_text("[Interface]\n", encoding="utf-8")
+    foreign = ("awg0.conf.pre-migration.bak", "awg0.conf.1794823936074532507.bak", "awg0.conf.bak")
+    for index, name in enumerate(foreign):
+        path = tmp_path / name
+        path.write_text("foreign\n", encoding="utf-8")
+        # Older than anything create_backup writes, so mtime order alone would delete them.
+        os.utime(path, (1_600_000_000 + index, 1_600_000_000 + index))
+    backup = BackupAdapter(ClockProvider(), keep_last=1)
+    for _ in range(3):
+        backup.create_backup(awg)
+    rx = BackupAdapter.backup_name_re(awg)
+    assert len([p for p in tmp_path.iterdir() if rx.fullmatch(p.name)]) == 1
+    for name in foreign:
+        assert (tmp_path / name).read_text(encoding="utf-8") == "foreign\n", name
+
+
 # --------------------------------------------------------------------------- #
 # XrayConfigAdapter
 # --------------------------------------------------------------------------- #

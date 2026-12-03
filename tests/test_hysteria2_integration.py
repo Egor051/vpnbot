@@ -234,6 +234,27 @@ def test_format_hysteria2_link_default_insecure_off_valid_cert_domain() -> None:
     assert "obfs" not in link
 
 
+@pytest.mark.parametrize(
+    ("host", "authority"),
+    [
+        ("2001:db8::10", "[2001:db8::10]"),
+        ("[2001:db8::10]", "[2001:db8::10]"),
+        ("192.0.2.10", "192.0.2.10"),
+        ("vpn.example.net", "vpn.example.net"),
+    ],
+)
+def test_format_hysteria2_link_brackets_an_ipv6_host(host: str, authority: str) -> None:
+    """An IPv6 literal has to be bracketed in a URI, or the client splits the host
+    at its first ":" and reads the rest as a port (audit Z03-010)."""
+    from urllib.parse import urlsplit
+
+    link = format_hysteria2_link("hy2_x", "abcd", host=host, port=443, sni="vpn.example.net")
+    assert link.startswith(f"hysteria2://abcd@{authority}:443/?")
+    parts = urlsplit(link)
+    assert parts.hostname == authority.strip("[]")
+    assert parts.port == 443
+
+
 # ── IDOR ─────────────────────────────────────────────────────────────────────
 
 def test_idor_user_cannot_revoke_or_view_others_key(tmp_path: Path) -> None:
@@ -254,6 +275,27 @@ def test_idor_user_cannot_revoke_or_view_others_key(tmp_path: Path) -> None:
             # The owner still can.
             revoked = await service.revoke(100, key_id)
             assert revoked.status == VpnKeyStatus.REVOKED
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_config_card_follows_the_viewer_locale(tmp_path: Path) -> None:
+    """The card's title and field names were Russian for every viewer (audit Z03-008)."""
+    import i18n
+
+    async def run() -> None:
+        db, service = await _build(tmp_path)
+        try:
+            result = await service.issue(100, TelegramUserProfile(100, "user100", "User"), note=None)
+            key_id = result.key.id
+            with i18n.use_locale("en"):
+                english = await service.get_config(100, key_id)
+            assert english.startswith(f"<b>Hysteria2 key #{key_id}</b>\nStatus: active\nLabel: ")
+            assert not re.search(r"[А-Яа-яЁё]", english)
+            russian = await service.get_config(100, key_id)
+            assert russian.startswith(f"<b>Hysteria2-ключ #{key_id}</b>\nСтатус: активен\nМетка: ")
         finally:
             await db.close()
 
@@ -711,5 +753,156 @@ def test_issue_marks_apply_failed_when_mark_active_fails(tmp_path: Path) -> None
             assert "hysteria2_apply_failed" in actions
         finally:
             await db.close()
+
+    asyncio.run(run())
+
+
+# ── trial reveal ────────────────────────────────────────────────────────────
+
+_HY2_TRIAL_LINK = "hysteria2://c2VjcmV0@vpn.example.net:443/?sni=vpn.example.net#hy2_trial"
+
+
+class _TrialMessage:
+    def __init__(self) -> None:
+        self.chat = type("Chat", (), {"id": 100})()
+        self.photos: list[object] = []
+        self.documents: list[object] = []
+
+    async def answer_photo(self, photo: object, **kwargs: object) -> object:
+        self.photos.append(photo)
+        return type("Sent", (), {"message_id": 500 + len(self.photos)})()
+
+    async def answer_document(self, document: object, **kwargs: object) -> object:
+        self.documents.append(document)
+        return type("Sent", (), {"message_id": 600 + len(self.documents)})()
+
+
+class _TrialCallback:
+    def __init__(self, data: str) -> None:
+        self.from_user = type("From", (), {"id": 100, "username": "user", "first_name": "User"})()
+        self.message = _TrialMessage()
+        self.data = data
+        self.answers: list[tuple[str | None, bool | None]] = []
+
+    async def answer(self, text: str | None = None, show_alert: bool | None = None, **kwargs: object) -> None:
+        self.answers.append((text, show_alert))
+
+
+def _trial_services(key_type: VpnKeyType) -> object:
+    from types import SimpleNamespace
+
+    from models.dto import VpnKey
+
+    key = VpnKey(
+        id=10,
+        owner_user_id=100,
+        username="user",
+        key_type=key_type,
+        status=VpnKeyStatus.ACTIVE,
+        note=None,
+        uuid=None,
+        email_label="hy2_trial",
+        public_key=None,
+        client_ip=None,
+        payload={"secret": "secret"},
+        public_payload={},
+        created_at="now",
+        updated_at="now",
+        revoked_at=None,
+        deleted_at=None,
+        created_by=100,
+        revoked_by=None,
+        deleted_by=None,
+    )
+    calls: list[str] = []
+
+    class VpnKeys:
+        async def get_for_actor(self, actor_user_id: int, key_id: int) -> VpnKey:
+            calls.append("get_for_actor")
+            return key
+
+    class Hysteria:
+        async def get_config(self, actor_user_id: int, key_id: int) -> str:
+            calls.append(f"hysteria.get_config:{actor_user_id}:{key_id}")
+            return "hy2 card"
+
+        def connection_link(self, key: VpnKey) -> str:
+            return _HY2_TRIAL_LINK
+
+    class Awg:
+        async def get_awg_formatted_config_for_owner(self, owner_user_id: int, key_id: int) -> str:
+            raise InvalidOperation("Ключ не является AmneziaWG-ключом")
+
+        async def get_awg_client_config_for_owner(self, owner_user_id: int, key_id: int) -> str:
+            raise InvalidOperation("Ключ не является AmneziaWG-ключом")
+
+    return SimpleNamespace(vpn_keys=VpnKeys(), hysteria=Hysteria(), awg=Awg(), xray=None, calls=calls)
+
+
+def _patch_trial_handler(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    edits: list[str] = []
+
+    async def allow_private(callback: object) -> bool:
+        return True
+
+    async def fake_edit(message: object, text: str, reply_markup: object = None, **kwargs: object) -> None:
+        edits.append(text)
+
+    monkeypatch.setattr("bot.handlers.keys.ensure_private_callback", allow_private)
+    monkeypatch.setattr("bot.handlers.keys.safe_edit_message_text", fake_edit)
+    return edits
+
+
+def test_trial_reveal_of_a_hysteria2_key_shows_its_link_and_qr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Hysteria2 trial key fell through to the AmneziaWG branch and the owner got
+    an error instead of their link (audit Z03-001)."""
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.base import StorageKey
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from qrcode.constants import ERROR_CORRECT_M
+
+    from bot.handlers.keys import trial_key_show
+    from tests.qr_decode import decode_qr
+
+    edits = _patch_trial_handler(monkeypatch)
+
+    async def run() -> None:
+        services = _trial_services(VpnKeyType.HYSTERIA2)
+        callback = _TrialCallback("trial:show:10")
+        state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=100, user_id=100))
+        await trial_key_show(callback, state, services)  # type: ignore[arg-type]
+
+        assert services.calls == ["get_for_actor", "hysteria.get_config:100:10"]  # type: ignore[attr-defined]
+        assert len(edits) == 1 and edits[0].startswith("hy2 card")
+        assert callback.message.documents == []
+        assert len(callback.message.photos) == 1
+        photo = callback.message.photos[0]
+        assert decode_qr(photo.data, error_correction=ERROR_CORRECT_M) == _HY2_TRIAL_LINK  # type: ignore[attr-defined]
+        assert all(not alert for _text, alert in callback.answers)
+
+    asyncio.run(run())
+
+
+def test_trial_reveal_refuses_a_malformed_key_id_without_a_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key id is parsed like every other key callback: a malformed one gets the
+    stale-button alert, never a ValueError turned into a generic error (Z03-020)."""
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.base import StorageKey
+    from aiogram.fsm.storage.memory import MemoryStorage
+
+    from bot.handlers.keys import trial_key_show
+    from i18n import t
+
+    edits = _patch_trial_handler(monkeypatch)
+
+    async def run() -> None:
+        services = _trial_services(VpnKeyType.HYSTERIA2)
+        callback = _TrialCallback("trial:show:1x")
+        state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=100, user_id=100))
+        await trial_key_show(callback, state, services)  # type: ignore[arg-type]
+
+        assert services.calls == []  # type: ignore[attr-defined]
+        assert edits == []
+        assert callback.answers == [(t("invalid_callback_btn"), True)]
 
     asyncio.run(run())

@@ -509,3 +509,111 @@ Address = 10.0.0.1/24
         encoding="utf-8",
     )
     return path
+
+
+# Z03-006 / Z03-017: identity-based removal and managed markers.
+_KEY_A = "A" * 43 + "="
+_KEY_B = "B" * 43 + "="
+_KEY_C = "C" * 43 + "="
+
+
+def _managed(adapter: AwgConfigAdapter, key_id: int, public_key: str, ip: str) -> str:
+    return adapter._peer_block(key_id, 100, public_key, None, ip, label=f"k{key_id}")
+
+
+def test_identity_removal_keeps_the_next_managed_start_marker(tmp_path: Path) -> None:
+    """A legacy (unmanaged) peer right before a managed block: removing it by public
+    key must not swallow the next block's start marker, which sits between them."""
+    adapter = _adapter(tmp_path / "awg0.conf")
+    text = (
+        "[Interface]\nPrivateKey = server\nAddress = 10.0.0.1/24\n\n"
+        f"[Peer]\nPublicKey = {_KEY_A}\nAllowedIPs = 10.0.0.2/32\n\n"
+        + _managed(adapter, 7, _KEY_B, "10.0.0.3")
+    )
+    updated = adapter._remove_peer_section_by_identity(text, public_key=_KEY_A)
+    assert _KEY_A not in updated
+    assert adapter._managed_block_exists(updated, 7)
+    assert adapter._managed_block_lines(updated, 7) is not None
+    # Key 7 still removes cleanly by its markers.
+    assert _KEY_B not in adapter._remove_managed_block(updated, 7)
+
+
+def test_identity_removal_of_a_managed_peer_drops_its_start_marker(tmp_path: Path) -> None:
+    """A peer found by identity inside a managed block (registered under another key
+    id) goes with its start marker, so no start marker is left without its end."""
+    adapter = _adapter(tmp_path / "awg0.conf")
+    text = (
+        "[Interface]\nPrivateKey = server\nAddress = 10.0.0.1/24\n\n"
+        + _managed(adapter, 5, _KEY_A, "10.0.0.2")
+        + _managed(adapter, 6, _KEY_C, "10.0.0.4")
+    )
+    updated = adapter._remove_peer_section_by_identity(text, public_key=_KEY_A)
+    assert _KEY_A not in updated
+    assert not adapter._managed_block_exists(updated, 5)
+    assert adapter._remove_managed_block(updated, 5) == updated
+    assert adapter._managed_block_lines(updated, 6) is not None
+
+
+def test_indented_managed_marker_is_seen_as_existing(tmp_path: Path) -> None:
+    adapter = _adapter(tmp_path / "awg0.conf")
+    block = _managed(adapter, 9, _KEY_A, "10.0.0.2")
+    indented = "\n".join(f"  {line}" if line.startswith("#") else line for line in block.splitlines())
+    assert adapter._managed_block_exists(indented, 9)
+
+
+# Z03-011 / Z03-019: the per-key MTU.
+
+
+def test_create_awg_key_refuses_an_mtu_below_the_ipv4_minimum(tmp_path: Path) -> None:
+    """MTU 1..575 used to reach the client config, which then cannot come up."""
+    adapter = SimpleNamespace(read_server_config=lambda: pytest.fail("must refuse before any backend work"))
+    service = _service(tmp_path, object(), adapter)
+
+    with pytest.raises(InvalidOperation) as excinfo:
+        asyncio.run(
+            service.create_awg_key(100, TelegramUserProfile(100, "user", "User"), None, mtu=575)
+        )
+    assert excinfo.value.key == "mtu_invalid"
+
+
+@pytest.mark.parametrize("text,expected", [("575", None), ("1", None), ("576", 576), ("1500", 1500), ("1501", None)])
+def test_mtu_wizard_accepts_only_the_awg_mtu_range(text: str, expected: int | None) -> None:
+    from bot.handlers.keys import _parse_mtu
+
+    assert _parse_mtu(text) == expected
+
+
+def test_corrupted_stored_mtu_is_reported_as_corrupted_payload(tmp_path: Path) -> None:
+    """An unreadable stored MTU is the "corrupted payload" error, not a ValueError."""
+    service = _service(tmp_path, object(), object())
+    key = replace(_key(), payload={**_key().payload, "private_key": _KEY_C, "mtu": "13x7"})
+
+    with pytest.raises(InvalidOperation, match="MTU"):
+        asyncio.run(service._ensure_client_payload_valid(100, key))
+    # A key issued before the 576 floor keeps its MTU: only unreadable values are refused.
+    legacy = replace(key, payload={**key.payload, "mtu": 500})
+    assert service._required_mtu(legacy) == 500
+
+
+def test_key_card_shows_a_malformed_mtu_instead_of_failing() -> None:
+    from bot.formatters import key_detail_text
+
+    key = replace(_key(), payload={**_key().payload, "mtu": "13x7"})
+    assert "MTU: 13x7" in key_detail_text(key, viewer_user_id=100)
+
+
+def test_awg_config_card_follows_the_viewer_locale(tmp_path: Path) -> None:
+    """The config card's title and field names were Russian whatever the viewer's
+    language (audit Z03-008); the Russian card stays as it was."""
+    import i18n
+
+    service = _service(tmp_path, object(), object())
+    service._build_amnezia_link = lambda key: "vpn://link"  # type: ignore[method-assign]
+    key = replace(_key(), note="mine")
+
+    with i18n.use_locale("en"):
+        english = service._format_config(key, viewer_user_id=100)
+    assert english == "<b>AWG key #10</b>\nStatus: active\nLabel: awg_A7kQz\nNote: mine\n\n<code>vpn://link</code>"
+    assert service._format_config(key, viewer_user_id=100) == (
+        "<b>AWG-ключ #10</b>\nСтатус: активен\nМетка: awg_A7kQz\nЗаметка: mine\n\n<code>vpn://link</code>"
+    )

@@ -15,9 +15,10 @@ from adapters.clock import ClockProvider
 from adapters.id_generator import IdGenerator
 from adapters.ip_allocator import IpAllocator
 from config.settings import Settings
+from i18n import t
 from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
 from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
-from bot.formatters import key_note_for_viewer, status_text
+from bot.formatters import key_config_card, key_note_for_viewer
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.backend_health import BackendHealth
@@ -26,10 +27,30 @@ from services.notes import normalize_note
 from services.protocol_availability import ModuleToggles
 from services.user_locks import UserLockManager
 from services.users import UserService
-from utils.formatting import code, h
 from utils.redact import redact_value
 
 logger = logging.getLogger(__name__)
+
+# The per-key MTU a client config may carry: the bounds AWG_MTU itself is held to
+# (config/settings.py). Below 576 an IPv4 tunnel is broken, and Linux refuses an
+# interface MTU under 68 outright, so the client could not even bring it up.
+AWG_MTU_MIN = 576
+AWG_MTU_MAX = 1500
+
+
+def is_valid_awg_mtu(value: int) -> bool:
+    """Whether *value* is an MTU a client config may carry."""
+    return AWG_MTU_MIN <= value <= AWG_MTU_MAX
+
+
+def parse_awg_mtu(value: object) -> int | None:
+    """A stored per-key MTU as a positive int, or None when it cannot be read as one."""
+    try:
+        mtu = int(str(value).strip())
+    except ValueError:
+        return None
+    return mtu if mtu > 0 else None
+
 
 AWG_ACCESS_MAY_EXIST_STATUSES = {
     VpnKeyStatus.ACTIVE,
@@ -99,6 +120,8 @@ class AwgService:
     ) -> VpnKeyCreateResult:
         """Provision a new AWG peer and persist its key, returning the client config."""
         self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
+        if mtu is not None and not is_valid_awg_mtu(mtu):
+            raise InvalidOperation(f"Недопустимое значение MTU: {AWG_MTU_MIN}–{AWG_MTU_MAX}", key="mtu_invalid")
         if self.modules is not None and not await self.modules.is_enabled("awg"):
             raise InvalidOperation("Протокол сейчас отключён", key="protocol_unavailable")
         self.settings.validate_awg_ready()
@@ -1128,13 +1151,7 @@ class AwgService:
     def _format_config(self, key: VpnKey, *, viewer_user_id: int | None = None) -> str:
         link = self._build_amnezia_link(key)
         visible_note = key_note_for_viewer(key, viewer_user_id) if viewer_user_id is not None else None
-        note = f"\nЗаметка: {h(visible_note)}" if visible_note else ""
-        label = f"\nМетка: {h(key.email_label)}" if key.email_label else ""
-        return (
-            f"<b>AWG-ключ #{key.id}</b>\n"
-            f"Статус: {status_text(key.status)}{label}{note}\n\n"
-            f"{code(link)}"
-        )
+        return key_config_card(t("config_card_title_awg", id=key.id), key, link, label=key.email_label, note=visible_note)
 
     def _client_config(self, key: VpnKey) -> str:
         server_config = self.adapter.read_server_config()
@@ -1151,9 +1168,9 @@ class AwgService:
             f"DNS = {self.settings.awg_client_dns}",
         ]
         interface_options = self.adapter.client_interface_options()
-        key_mtu = key.payload.get("mtu")
+        key_mtu = self._required_mtu(key)
         if key_mtu is not None:
-            interface_options["MTU"] = str(int(str(key_mtu)))
+            interface_options["MTU"] = str(key_mtu)
         elif self.settings.awg_mtu is not None:
             interface_options["MTU"] = str(self.settings.awg_mtu)
         for option, value in interface_options.items():
@@ -1191,6 +1208,7 @@ class AwgService:
         try:
             self._required_private_key(key)
             self._required_client_ip(key)
+            self._required_mtu(key)
         except InvalidOperation as exc:
             logger.warning("AWG client payload is corrupted for key_id=%s: %s", key.id, exc)
             await self.audit.write(
@@ -1201,6 +1219,20 @@ class AwgService:
                 details={"client_ip": key.client_ip, "reason": str(exc)},
             )
             raise
+
+    def _required_mtu(self, key: VpnKey) -> int | None:
+        """The key's own MTU (None when it has none), or the "corrupted" error.
+
+        Only an unreadable value is refused here: a key issued before the
+        AWG_MTU_MIN floor existed keeps the MTU it was given.
+        """
+        value = key.payload.get("mtu")
+        if value is None:
+            return None
+        mtu = parse_awg_mtu(value)
+        if mtu is None:
+            raise InvalidOperation("AWG-конфигурация повреждена: некорректный MTU клиента")
+        return mtu
 
     def _required_private_key(self, key: VpnKey) -> str:
         private_key = str(key.payload.get("private_key") or "")

@@ -424,3 +424,26 @@ def test_mark_active_without_payload_preserves_corrupt_payload_json(tmp_path: Pa
             await db.close()
 
     asyncio.run(run())
+
+
+def test_an_out_of_range_key_id_is_not_found_rather_than_an_overflow(tmp_path: Path) -> None:
+    """A callback can carry an id past SQLite's 64-bit range; the lookup reported
+    it as an internal error (OverflowError) instead of a missing key (Z03-020)."""
+    from services.errors import NotFound
+    from services.vpn_keys import VpnKeyQueryService
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            service = VpnKeyQueryService(vpn_keys=VpnKeyRepository(db), users=object())  # type: ignore[arg-type]
+            for key_id in (2**63, 10**40, -(2**63) - 1):
+                with pytest.raises(NotFound):
+                    await service.get_for_actor(100, key_id)
+            with pytest.raises(NotFound):
+                await service.get_for_actor(100, 2**63 - 1)
+        finally:
+            await db.close()
+
+    asyncio.run(run())

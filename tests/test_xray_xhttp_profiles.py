@@ -8,6 +8,10 @@ outside the repo, the network, ``/sys``, ``/usr/local``, ``.env``, or the xray
 binary — so they pass identically in a clean CI container and on the host.
 """
 
+from pathlib import Path
+
+import pytest
+
 from services.xray import _XHTTP_PROFILE_EXTRA, _XHTTP_SERVER_MAX_EACH_POST_BYTES
 
 
@@ -103,3 +107,21 @@ def test_multi_ranges_stay_strings() -> None:
     ):
         assert isinstance(value, str), f"multi {source} must be a string, got {type(value).__name__}"
         assert "-" in value, f"multi {source} {value!r} must be a 'N-M' range"
+
+
+@pytest.mark.parametrize("doc", ["docs/xray-xhttp-inbound.md", "docs/xray-xhttp-inbound.ru.md"])
+def test_profile_table_quotes_the_xmux_values_the_links_carry(doc: str) -> None:
+    """The profile table in both docs still listed the old multi-profile xmux
+    rotation (8-16 reuses, 30-60 s) after the code moved on (audit Z03-014)."""
+    text = (Path(__file__).resolve().parent.parent / doc).read_text(encoding="utf-8")
+    rows = {
+        profile: next(line for line in text.splitlines() if line.startswith("| ") and f"(`{profile}`" in line)
+        for profile in ("multi", "antisib")
+    }
+    for profile, row in rows.items():
+        extra = _XHTTP_PROFILE_EXTRA[profile]
+        assert extra is not None
+        xmux = extra["xmux"]
+        assert isinstance(xmux, dict)
+        for name, value in xmux.items():
+            assert f"`{name}:{value}`" in row, (profile, name, value)

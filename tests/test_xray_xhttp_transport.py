@@ -1060,3 +1060,55 @@ def test_migration_backfills_existing_rows_to_tcp(tmp_path: Path) -> None:
             await conn.close()
 
     asyncio.run(run())
+
+
+def test_tcp_link_keeps_the_flow_its_client_was_written_with(tmp_path: Path) -> None:
+    """Z03-015: XRAY_FLOW changing later must not change an issued key's link.
+
+    The client went onto the inbound with the flow stored in the key's payload; a
+    link that followed today's setting would tell the client a flow the server does
+    not expect for it. The subscription renders the same flow.
+    """
+
+    async def run() -> None:
+        from subscription_server.render import _VlessLinkRenderer
+
+        service, _repo, _tcp, _http, db = await _make_service(tmp_path)
+        try:
+            result = await service.create_xray_key(100, TelegramUserProfile(100, "user", "User"), None)
+            assert result.key.payload.get("flow") == "xtls-rprx-vision"
+            service.settings = replace(service.settings, xray_flow="")
+
+            params = parse_qs(urlsplit(service.connection_link(result.key)).query)
+            assert params["flow"] == ["xtls-rprx-vision"]
+
+            renderer = _VlessLinkRenderer(service.settings)
+            sub_params = parse_qs(urlsplit(renderer.vless_link(result.key, now_unix=0)).query)
+            assert sub_params["flow"] == ["xtls-rprx-vision"]
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_config_card_follows_the_viewer_locale(tmp_path: Path) -> None:
+    """The card's field names were Russian for every viewer (audit Z03-008)."""
+    import i18n
+
+    async def run() -> None:
+        service, _repo, _tcp, _http, db = await _make_service(tmp_path)
+        try:
+            created = await service.create_xray_key(100, TelegramUserProfile(100, "user", "User"), "mine")
+            key_id = created.key.id
+            with i18n.use_locale("en"):
+                english = await service.get_xray_key_config(100, key_id)
+            assert english.startswith(f"<b>VLESS (TCP) #{key_id}</b>\nStatus: active\nLabel: ")
+            assert "\nNote: mine\n" in english
+            assert not re.search(r"[А-Яа-яЁё]", english)
+            russian = await service.get_xray_key_config(100, key_id)
+            assert russian.startswith(f"<b>VLESS (TCP) #{key_id}</b>\nСтатус: активен\nМетка: ")
+            assert "\nЗаметка: mine\n" in russian
+        finally:
+            await db.close()
+
+    asyncio.run(run())

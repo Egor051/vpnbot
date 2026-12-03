@@ -58,7 +58,9 @@ class BackupAdapter:
         if backup_path is None:
             raise AdapterError(f"Не удалось создать уникальное имя backup для {target}")
         if prune and self.keep_last:
-            self.cleanup_old_backups(target.parent, pattern=f"{target.name}.*.bak", keep_last=self.keep_last)
+            # Only this adapter's own copies: a bare "<name>.*.bak" glob would also
+            # delete the operator's and the privileged helpers' backups of <name>.
+            self.prune_backups(target, self.keep_last)
         return backup_path
 
     def prune_backups(self, target: Path, keep_last: int) -> int:

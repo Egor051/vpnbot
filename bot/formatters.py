@@ -3,6 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from datetime import datetime, timezone
+import ipaddress
 from urllib.parse import quote
 from html import escape
 
@@ -132,6 +133,16 @@ def relay_unavailable_config_text(title: str, exc: RelayUnavailable) -> str:
 
 def key_title(key: VpnKey) -> str:
     return f"{key_type_label(key)} #{key.id}"
+
+
+def key_config_card(title: str, key: VpnKey, link: str, *, label: str | None, note: str | None) -> str:
+    """The config screen of one key: title, status, label and note, then its link.
+
+    One layout for every protocol, with its field names in the viewer's language.
+    """
+    label_line = f"\n{t('field_label')}: {h(label)}" if label else ""
+    note_line = f"\n{t('field_note')}: {h(note)}" if note else ""
+    return f"<b>{title}</b>\n{t('field_status')}: {status_text(key.status)}{label_line}{note_line}\n\n{code(link)}"
 
 
 def key_note_for_viewer(key: VpnKey, viewer_user_id: int) -> str | None:
@@ -368,7 +379,9 @@ def key_detail_text(key: VpnKey, *, viewer_user_id: int) -> str:
     if key.key_type == VpnKeyType.AWG:
         mtu = key.payload.get("mtu")
         if mtu is not None:
-            lines.append(f"MTU: {h(str(int(str(mtu))))}")
+            # Printed as stored: a card is no place to fail on a malformed value
+            # (the config read reports that one as corrupted).
+            lines.append(f"MTU: {h(str(mtu).strip())}")
     else:
         fp = key.payload.get("fingerprint")
         if fp:
@@ -651,7 +664,18 @@ def format_hysteria2_link(
     query = f"sni={sni_q}"
     if insecure:
         query += "&insecure=1"
-    return f"hysteria2://{user}@{host}:{port}/?{query}#{label_q}"
+    return f"hysteria2://{user}@{_uri_host(host)}:{port}/?{query}#{label_q}"
+
+
+def _uri_host(host: str) -> str:
+    """``host`` as a URI authority host: an IPv6 literal goes in brackets (RFC 3986)."""
+    if host.startswith("[") and host.endswith("]"):
+        return host
+    try:
+        parsed = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    return f"[{host}]" if parsed.version == 6 else host
 
 
 def hysteria2_key_link(

@@ -308,3 +308,67 @@ def test_notify_expired_key_calls_bot_send_message(tmp_path: Path) -> None:
 )
 def test_days_noun(days: int, expected: str) -> None:
     assert _days_noun(days) == expected
+
+
+def test_failing_expired_keys_do_not_starve_later_ones(tmp_path: Path) -> None:
+    """Z03-003: a key whose revoke fails stays ACTIVE at the head of the expiry order.
+
+    With one fixed batch of 100, a hundred such keys (a degraded Xray) hid every later
+    expired key — here an AWG key — from the expiry job for as long as Xray stayed down.
+    """
+
+    async def run() -> None:
+        db, repo = await _setup_db(tmp_path)
+        try:
+            for index in range(100):
+                key = await repo.create_pending(
+                    owner_user_id=100,
+                    username="user",
+                    key_type=VpnKeyType.XRAY,
+                    note=None,
+                    payload={},
+                    public_payload={},
+                    created_by=100,
+                    now="2026-01-01T00:00:00",
+                    uuid=f"00000000-0000-4000-8000-{index:012d}",
+                    expires_at="2026-01-02T00:00:00+00:00",
+                )
+                await repo.mark_active(key.id, "2026-01-01T00:01:00")
+            awg_key = await repo.create_pending(
+                owner_user_id=100,
+                username="user",
+                key_type=VpnKeyType.AWG,
+                note=None,
+                payload={},
+                public_payload={},
+                created_by=100,
+                now="2026-01-01T00:00:00",
+                client_ip="10.8.0.2",
+                expires_at="2026-01-05T00:00:00+00:00",
+            )
+            await repo.mark_active(awg_key.id, "2026-01-01T00:01:00")
+
+            xray = MagicMock()
+            xray.revoke_xray_key_system = AsyncMock(side_effect=RuntimeError("Xray degraded"))
+            awg = MagicMock()
+            awg.revoke_awg_key_system = AsyncMock()
+            clock = MagicMock()
+            clock.now.return_value = "2026-01-10T00:00:00+00:00"
+            service = KeyExpiryService(
+                vpn_keys=repo,
+                users=UserRepository(repo.db),
+                xray=xray,
+                awg=awg,
+                audit=MagicMock(),
+                clock=clock,
+                bot=None,
+            )
+
+            assert await service.revoke_expired_keys() == 1
+            awg.revoke_awg_key_system.assert_awaited_once_with(awg_key.id)
+            # Every failing key was tried exactly once in this run.
+            assert xray.revoke_xray_key_system.await_count == 100
+        finally:
+            await db.close()
+
+    asyncio.run(run())
