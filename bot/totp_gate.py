@@ -260,6 +260,19 @@ async def restore_dialog(state: FSMContext, data: dict[str, object]) -> bool:
     return True
 
 
+async def _start_gate(state: FSMContext, gate: dict[str, object]) -> None:
+    """Store a new gate's keys on a clean slate.
+
+    update_data() merged them into the data of a gate left unfinished (its prompt
+    abandoned, the state still TotpStates.gate_code): an old IN_PLACE / SCREEN /
+    BACK / REPEAT / DIALOG then steered the new gate — a correct code resumed the
+    wrong way or showed the screen of the earlier action. The dialog's own data
+    (anything but the gate keys) is kept.
+    """
+    kept = {k: v for k, v in (await state.get_data()).items() if k not in GATE_KEYS}
+    await state.set_data({**kept, **gate})
+
+
 async def require_totp_in_place(
     callback: CallbackQuery, state: FSMContext | None, services: Services, *,
     action: str, screen: str, resume: str, back: str, edit: EditFn | None = None,
@@ -278,7 +291,7 @@ async def require_totp_in_place(
     await state.set_state(TotpStates.gate_code)
     # *back* keeps the screen's origin (bot/nav.py); *resume* is a resumer's key, and
     # the resumer runs with the origin the code's step carries.
-    await state.update_data({
+    await _start_gate(state, {
         RESUME_KEY: resume, ACTION_KEY: action, PROMPT_KEY: callback.message.message_id,
         IN_PLACE_KEY: True, SCREEN_KEY: screen, BACK_KEY: nav.cb(back),
     })
@@ -327,7 +340,7 @@ async def require_totp(
     data: dict[str, object] = {RESUME_KEY: nav.cb(callback.data), ACTION_KEY: action, PROMPT_KEY: prompt.message_id}
     if dialog and dialog != TotpStates.gate_code.state:
         data[DIALOG_KEY] = dialog
-    await state.update_data(data)
+    await _start_gate(state, data)
     await safe_callback_answer(callback, t("totp_gate_required"))
     return False
 
@@ -349,7 +362,7 @@ async def require_totp_message(
     prompt = await message.answer(
         t("totp_gate_prompt", action=t(DANGEROUS_ACTIONS[action])), reply_markup=gate_cancel_keyboard()
     )
-    await state.update_data({RESUME_KEY: None, ACTION_KEY: action, PROMPT_KEY: prompt.message_id, REPEAT_KEY: True})
+    await _start_gate(state, {RESUME_KEY: None, ACTION_KEY: action, PROMPT_KEY: prompt.message_id, REPEAT_KEY: True})
     return False
 
 

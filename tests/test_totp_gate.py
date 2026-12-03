@@ -337,3 +337,23 @@ async def test_in_place_cancel_clears_the_gate_and_leads_back(monkeypatch: pytes
 def test_the_screen_message_is_bound_to_the_bot() -> None:
     message = screen_message(FakeBot(), UID, 42)  # type: ignore[arg-type]
     assert (message.message_id, message.chat.id) == (42, UID)
+
+
+async def test_a_new_gate_does_not_inherit_an_abandoned_one() -> None:
+    """Audit Z02-014: the gate keys were merged (update_data) into the data of a
+    gate left unfinished, so an abandoned in-place gate made the next ordinary
+    gate resume «in place» — the new action got no «▶️ Продолжить» and the
+    earlier screen was shown instead."""
+    _RESUMED.clear()
+    totp = FakeTotp()
+    state, _abandoned = await _in_place(totp)
+    callback = FakeCallback("admin:relay:7:del:keys")
+    assert not await require_totp(callback, state, services(totp), action="relay_delete_keys")  # type: ignore[arg-type]
+    data = await state.get_data()
+    assert IN_PLACE_KEY not in data and data[RESUME_KEY] == "admin:relay:7:del:keys"
+
+    bot = FakeBot()
+    await security.totp_gate_code(FakeMessage(text="123456"), state, services(totp), bot)  # type: ignore[arg-type]
+    assert _RESUMED == [], "the abandoned in-place action must not run"
+    _text, markup = bot.edited[-1]
+    assert _buttons(markup) == ["admin:relay:7:del:keys"]
