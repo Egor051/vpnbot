@@ -2,7 +2,9 @@
 import asyncio
 import json
 import os
+import re
 import stat
+import types
 from pathlib import Path
 
 import pytest
@@ -421,7 +423,7 @@ def test_restore_refuses_a_backup_file_outside_its_backup(tmp_path: Path) -> Non
     asyncio.run(run())
 
 
-def _load_wrapper(monkeypatch: pytest.MonkeyPatch, env_path: Path):
+def _load_wrapper(monkeypatch: pytest.MonkeyPatch, env_path: Path) -> types.ModuleType:
     import importlib.machinery
     import importlib.util
 
@@ -497,3 +499,22 @@ def test_wrapper_refuses_values_the_proxy_would_misread(
 
     with pytest.raises(SystemExit):
         wrapper.main()
+
+
+@pytest.mark.parametrize("doc", ["docs/proxy.md", "docs/proxy.ru.md"])
+def test_proxy_docs_follow_the_apply_helper_backups_and_modes(doc: str) -> None:
+    helper = Path("deploy/helpers/vpn-bot-mtproxy-apply").read_text(encoding="utf-8")
+    keep = re.search(r"^BACKUP_KEEP = (\d+)$", helper, re.MULTILINE)
+    file_mode = re.search(r"^FINAL_FILE_MODE = 0o(\d+)$", helper, re.MULTILINE)
+    dir_mode = re.search(r"^FINAL_DIR_MODE = 0o(\d+)$", helper, re.MULTILINE)
+    assert keep and file_mode and dir_mode
+    text = Path(doc).read_text(encoding="utf-8")
+
+    # The helper's own backups and modes, not only the root bot's backup directory.
+    assert "<name>.<time_ns>.bak" in text
+    assert f" {keep.group(1)} " in text
+    assert f"root:vpn-bot `0{file_mode.group(1)}`" in text
+    assert f"root:vpn-bot `0{dir_mode.group(1)}`" in text
+    assert "setup-nonroot-helper-mode.sh" in text
+    # The checkout's scripts/ directory is never re-created with another mode.
+    assert "install -m 700 -d /opt/vpn-service/scripts" not in text

@@ -63,12 +63,13 @@ out as `SOCKS5_HOST:SOCKS5_PORT` is dead for users in Russia. So, while the mode
   wrapper reads root-only managed env/secrets, and it starts `mtproto-proxy` with `-u mtproxy`
   from `MTPROTO_RUN_USER` so the proxy process drops privileges internally.
   ```bash
-  sudo install -m 700 -d /opt/vpn-service/scripts
-  sudo install -m 700 deploy/run-mtproxy-managed /opt/vpn-service/scripts/run-mtproxy-managed
+  # /opt/vpn-service/scripts is the checkout's own (root-owned) scripts/ directory:
+  # install the wrapper into it, do not re-create it with another mode.
+  sudo install -m 700 -o root -g root deploy/run-mtproxy-managed /opt/vpn-service/scripts/run-mtproxy-managed
   sudo install -m 700 -d /etc/systemd/system/mtproxy.service.d
   sudo install -m 600 deploy/mtproxy-vpn-bot-managed.conf /etc/systemd/system/mtproxy.service.d/vpn-bot-managed.conf
   sudo install -m 700 -d /etc/mtproxy/vpn-bot /etc/mtproxy/vpn-bot/backups
-  sudo chown root:root /opt/vpn-service/scripts/run-mtproxy-managed /etc/mtproxy/vpn-bot /etc/mtproxy/vpn-bot/backups
+  sudo chown root:root /etc/mtproxy/vpn-bot /etc/mtproxy/vpn-bot/backups
   sudo /opt/vpn-service/.venv/bin/python - <<'PY'
   import json, secrets
   from pathlib import Path
@@ -101,16 +102,24 @@ out as `SOCKS5_HOST:SOCKS5_PORT` is dead for users in Russia. So, while the mode
   sudo systemctl status mtproxy --no-pager
   sudo ss -tlnp | grep 8443
   ```
+  This snippet is the root model: the bot itself runs as root and reads the root-only
+  files. With the non-root bot and `PRIVILEGE_HELPERS_ENABLED=true`, the bot must read
+  `managed-secrets.json` and `mtproxy.env`, so run `deploy/setup-nonroot-helper-mode.sh` **after**
+  the snippet (or run it again): it sets `/etc/mtproxy/vpn-bot` to root:vpn-bot `0750` and the
+  two files to root:vpn-bot `0640` — the modes the apply helper itself writes. Re-running the
+  snippet afterwards puts them back to root-only, and bot issue/revoke fails.
 - The drop-in clears any existing `User=`/`Group=` from `mtproxy.service`; `systemctl show mtproxy -p User -p Group -p ExecStart` should show empty `User`/`Group` and `ExecStart=/opt/vpn-service/scripts/run-mtproxy-managed`.
 - If `MTPROTO_MANAGED_WRAPPER_PATH` or `MTPROTO_MANAGED_ENV_PATH` differs from the defaults, edit the installed wrapper/drop-in during deploy and run `systemctl daemon-reload` manually.
 - The installed wrapper is a copy of `deploy/run-mtproxy-managed` (not a symlink), and nothing refreshes it automatically — `git pull`/`git reset` and `scripts/deploy.sh` leave it untouched (it is a gitignored install artifact). After pulling a new release, re-install it so wrapper security fixes actually reach the proxy: `sudo install -m 700 -o root -g root deploy/run-mtproxy-managed /opt/vpn-service/scripts/run-mtproxy-managed && sudo systemctl restart mtproxy`. See the update runbook in [operations.md](operations.md#maintenance--update-from-github).
 - Before switching `MTPROTO_MODE=managed` on, confirm `MTPROTO_MANAGED_SECRETS_PATH` in the live `mtproxy.env` points at the directory that actually holds `managed-secrets.json`. The managed directory is `/etc/mtproxy/vpn-bot/` (hyphenated — matching the repo default and `MTPROTO_MANAGED_ENV_PATH`); a legacy non-hyphen path such as `/etc/mtproxy/vpnbot/managed-secrets.json` will not be found and the wrapper will fail to read secrets. Reconcile the spelling on both the env variable and the on-disk file first.
 - Do not set `MTPROTO_MODE=managed` in `vpn-bot` until the placeholder managed baseline above has restarted successfully and `mtproxy` is active/listening. Bot issue/revoke refuses to proceed when `MTPROTO_MANAGED_SECRETS_PATH` or `MTPROTO_MANAGED_ENV_PATH` is missing, so the first helper apply always has known-good files to roll back to.
-- At runtime the non-root bot stages MTProxy candidates under `/run/vpn-bot/mtproxy`. The `/usr/local/sbin/vpn-bot-mtproxy-apply` helper validates the staged files, writes `MTPROTO_MANAGED_SECRETS_PATH`, writes `MTPROTO_MANAGED_ENV_PATH`, maintains `MTPROTO_BACKUP_DIR/<backup-id>/`, restarts `mtproxy`, checks `systemctl is-active`, checks that `MTPROTO_PORT` is listening, and restores the previous managed files on apply failure.
+- At runtime the non-root bot stages MTProxy candidates under `/run/vpn-bot/mtproxy`. The `/usr/local/sbin/vpn-bot-mtproxy-apply` helper validates the staged files, writes `managed-secrets.json` and `mtproxy.env`, restarts `mtproxy`, checks `systemctl is-active`, checks that `MTPROTO_PORT` is listening, and restores the previous managed files on apply failure.
+- The helper has fixed targets, not the bot's settings: the files in `/etc/mtproxy/vpn-bot/` and the `mtproxy` unit. In helper mode keep `MTPROTO_MANAGED_SECRETS_PATH` and `MTPROTO_MANAGED_ENV_PATH` at their defaults under `/etc/mtproxy/vpn-bot/`, and the service named `mtproxy`.
+- Backups differ by mode. The root bot (no helpers) copies the managed files to `MTPROTO_BACKUP_DIR/<backup-id>/` (default `/etc/mtproxy/vpn-bot/backups`) and keeps the last `MTPROTO_KEEP_LAST_BACKUPS`. The helper writes `<name>.<time_ns>.bak` next to each file in `/etc/mtproxy/vpn-bot/` (for example `managed-secrets.json.1764000000000000000.bak`) and keeps the newest 10 of each; it does not use `MTPROTO_BACKUP_DIR`.
 - Normal issue/revoke does not write `/etc/systemd/system` and does not run `systemctl daemon-reload`; install or update the MTProxy unit/drop-in manually during deploy.
 - Managed mode gives real per-user revoke by removing only that user's secret from the active MTProxy list. Other users' secrets remain in the managed file.
 - Raw MTProto secrets are not shown in admin status, audit, logs, README, or `.env.example`; admin diagnostics use counts and fingerprints only.
-- Managed secrets and env files are root:root `0600`; backup directories are root:root `0700`; backup files that may contain secrets are root:root `0600`; the wrapper is root:root `0700`; the systemd drop-in contains no secrets and can be root:root `0600`.
+- Root model: managed secrets and env files are root:root `0600`; backup directories are root:root `0700`; backup files that may contain secrets are root:root `0600`. Helper mode: the managed directory is root:vpn-bot `0750`, and the managed files and the helper's `.bak` copies (they hold the same secrets) are root:vpn-bot `0640`. In both: the wrapper is root:root `0700`; the systemd drop-in contains no secrets and can be root:root `0600`.
 
 ### MTProto managed mode visibility checks
 
@@ -121,8 +130,8 @@ out as `SOCKS5_HOST:SOCKS5_PORT` is dead for users in Russia. So, while the mode
 ### Manual rollback for managed MTProto
 
 1. Stop `vpn-bot`.
-2. Inspect `MTPROTO_BACKUP_DIR`, default `/etc/mtproxy/vpn-bot/backups`.
-3. Restore the previous managed secrets/env files from the latest known-good backup if automatic rollback did not recover.
+2. Find the latest known-good backup: in the root model under `MTPROTO_BACKUP_DIR`, default `/etc/mtproxy/vpn-bot/backups`; in helper mode the `<name>.<time_ns>.bak` files in `/etc/mtproxy/vpn-bot/` (the largest number is the newest).
+3. Restore the previous managed secrets/env files from it if automatic rollback did not recover, keeping the owner and mode of the file you replace (`sudo install -m 640 -o root -g vpn-bot <backup> <target>` in helper mode).
 4. Run `sudo systemctl restart mtproxy`.
 5. Check `sudo systemctl status mtproxy --no-pager` and `sudo ss -tlnp | grep 8443`.
 
