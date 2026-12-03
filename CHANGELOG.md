@@ -12,6 +12,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   full-size packets; the create wizard and the service refuse them. Existing keys keep their MTU, and a
   malformed stored MTU is reported as a corrupted config instead of failing the key card.
   (audit Z03-011, Z03-019)
+- **The anomaly detector groups IPv6 clients by their /64.** Each temporary privacy address of one
+  client counted as a network of its own and raised false alerts and auto-revokes; an IPv4-mapped
+  address (`::ffff:a.b.c.d`) is read as IPv4, and bracketed dual-stack sources are parsed.
+  (audit Z04-009, Z04-026, Z04-049)
+- **Server traffic in the status panel counts hardware interfaces only.** Tunnel, WARP, docker and veth
+  interfaces were added on top of the uplink carrying the same bytes, up to doubling the shown speed;
+  with no hardware interface left, all but `lo` are counted. (audit Z04-010)
 
 ### Security
 
@@ -26,6 +33,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   AWG validation file is now opened `0600` with `O_EXCL|O_NOFOLLOW`. (audit Z03-012)
 - **Service, interface and tag names with control characters are refused** before they reach a
   `systemctl`, `awg` or `xray` argument. (audit Z03-018)
+- **The ip2asn refresh stays on HTTPS and is size-capped.** `curl -L` followed redirects to plain http,
+  where the ASN table could be swapped; redirects are now HTTPS-only with TLS 1.2+, and a decompressed
+  table over `IP2ASN_MAX_BYTES` (default 200 MiB) is refused, so a gzip bomb cannot fill the disk.
+  (audit Z04-029, Z04-030)
+- **The MTProxy root wrapper runs isolated and passes on only valid values.** Shebang
+  `/usr/bin/python3 -I`; non-ASCII digits, a bad run user and non-object entries are refused, and secrets
+  that are not 32 hex digits are skipped without being printed. Reinstall the wrapper after updating.
+  (audit Z04-033, Z04-034)
+- **MTProto secrets must be exactly 32 hex digits**, and a managed-file restore reads only files inside
+  its own backup directory, never a symlink. (audit Z04-017, Z04-019)
 
 ### Fixed
 
@@ -76,6 +93,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Smaller fixes:** the config file lock closes its descriptor when a waiter is cancelled; the XHTTP
   guide lists the real `multi` xmux values; two bundle docstrings match the code. (audit Z03-013,
   Z03-014, Z03-021)
+- **SOCKS5 startup reconcile no longer degrades the module after every restart.** A failed apply whose
+  Linux user survived next to a newer live access was activated against the unique index; the leftover
+  user is removed instead, the stored password is set before activating, and a failed create removes
+  its half-created user. (audit Z04-001, Z04-002, Z04-003)
+- **Blocking a user finishes an unfinished SOCKS5 delete** instead of marking it revoked and leaving its
+  Linux user behind. (audit Z04-014)
+- **Anomaly alerts are neither lost nor repeated early.** The cooldown survives a quiet hour, error text is
+  HTML-escaped, a flood-control wait of up to 60 s is retried once, and log lines from the second of the
+  last scan are counted. (audit Z04-006, Z04-007, Z04-025, Z04-027, Z04-041)
+- **The ASN table loads off the event loop.** The ~500k-row parse ran inside the async scan after each
+  daily refresh and froze the bot; it now loads in a worker thread into an atomic snapshot, and a lookup
+  never waits for it. (audit Z04-008, Z04-028)
+- **Monitoring figures are right.** CPU% no longer counts guest time twice; new and reset counters count
+  as online and the backends are polled concurrently; the dashboard lists `DELETE_FAILED` as stuck, uses
+  the injected clock and adds the `-wal` file to the database size.
+  (audit Z04-011, Z04-012, Z04-013, Z04-023, Z04-024, Z04-045)
+- **Hysteria and Xray stats keep their contracts.** The 8 MiB body cap is enforced while reading, a
+  timeout or an `Infinity` value reads as unavailable, and Xray error output is truncated.
+  (audit Z04-020, Z04-021, Z04-022)
+- **Proxy issue re-checks the module at confirmation.** SOCKS5 links bracket IPv6 hosts, MTProto links are
+  URL-encoded, and the direct-mode MTProxy status checks the port once instead of waiting out the apply
+  timeout. (audit Z04-015, Z04-016, Z04-018, Z04-050)
+- **The ip2asn refresh installs where the bot reads and survives a crash.** The table goes to
+  `IP2ASN_DB_PATH` unless `IP2ASN_DEST` overrides it, and is synced before the rename.
+  (audit Z04-031, Z04-032)
+- **The managed MTProxy docs match helper mode.** The install snippet no longer re-creates the checkout's
+  `scripts/` directory as `0700`; the helper-mode modes (root:vpn-bot `0750`/`0640`) and the helper's
+  `<name>.<time_ns>.bak` backups are described, with rollback steps for each mode.
+  (audit Z04-004, Z04-005)
 
 ## [3.4.0](https://github.com/Egor051/vpnbot/releases/tag/v3.4.0) — 2026-12-02
 
