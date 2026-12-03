@@ -19,6 +19,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
 from models.dto import VpnKey
+from i18n import t
 from services.auto_refresh import RefreshBackoff
 from utils.formatting import h, pre
 from utils.qr import QrPayloadTooLarge, render_config_qr
@@ -32,7 +33,6 @@ CALLBACK_ANSWER_LIMIT = 200
 _ELLIPSIS = "…"
 AWG_CONFIG_FILENAME = "awg.conf"
 _AWG_GENERATED_NAME_RE = re.compile(r"^awg_[A-Za-z0-9]{5}$")
-_TRUNCATED_SUFFIX = "\n...обрезано"
 
 # Upper bound on how long a one-shot, user-facing edit (``safe_edit_message_text``)
 # will wait on a Telegram 429 (``TelegramRetryAfter.retry_after``) before retrying.
@@ -425,7 +425,7 @@ def awg_config_filename(key: VpnKey) -> str:
 def cap_telegram_html(text: str, limit: int = TELEGRAM_TEXT_LIMIT) -> str:
     if len(text) <= limit:
         return text
-    suffix = _TRUNCATED_SUFFIX
+    suffix = "\n" + t("message_truncated_suffix")
     if limit <= len(suffix):
         return suffix[-limit:]
     raw_limit = limit - len(suffix)

@@ -313,3 +313,15 @@ def test_key_for_a_pending_owner_is_in_the_owners_language() -> None:
             assert bot.sent == [(200, t("admin_delivered_xray", id=7, config_text="<code>vless://x</code>"))]
 
     asyncio.run(run())
+
+
+# ── the truncation marker follows the reader's language (audit Z02-018) ──
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_truncation_suffix_is_localized(locale: str) -> None:
+    from bot.messages import cap_telegram_html
+    from i18n import t, use_locale
+
+    with use_locale(locale):
+        capped = cap_telegram_html("x" * 5000, 100)
+        assert capped.endswith(t("message_truncated_suffix"))
+    assert len(capped) <= 100

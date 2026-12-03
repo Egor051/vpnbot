@@ -471,6 +471,7 @@ STRINGS: dict[str, str] = {
     "faq_not_found": "Answer not found.",
     # ── errors ────────────────────────────────────────────────────────────────
     "internal_error": "An internal error occurred. Please try again later.",
+    "message_truncated_suffix": "...truncated",
     "cancel_done": "Operation cancelled.",
     # ── start handler ─────────────────────────────────────────────────────────
     "blocked_no_request": "A new request has not been created yet. Wait for the admin's decision.",
