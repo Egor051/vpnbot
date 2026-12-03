@@ -1209,6 +1209,7 @@ STRINGS: dict[str, str] = {
     "maintenance_enabling": "Enabling maintenance mode…",
     "maintenance_disabling": "Ending maintenance…",
     "maintenance_broadcast_on": "🛠 Dear users!\n\n{banner}",
+    "maintenance_banner_invalid": "The banner must be a single text message: not a command, at most {max} characters. Send the text or press «No text (default)».",
     "maintenance_broadcast_off": "✅ Maintenance is finished. The bot is available again. Thanks for waiting!",
     "maintenance_enabled_ok": "Maintenance mode enabled. Users notified: {count}.",
     "maintenance_disabled_ok": "Maintenance mode disabled. Users notified: {count}.",

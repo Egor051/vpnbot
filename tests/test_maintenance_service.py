@@ -186,3 +186,58 @@ def test_alert_is_the_unescaped_custom_message(tmp_path: Path) -> None:
             await db.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("text", "ok"),
+    [
+        (None, False),  # a sticker / photo: no text
+        ("   ", False),
+        ("/oops", False),  # an unknown command would be broadcast to everyone
+        ("x" * 3501, False),
+        ("Работы до 18:00", True),
+        ("x" * 3500, True),
+    ],
+)
+def test_banner_input_is_text_not_a_command_within_the_limit(text: str | None, ok: bool) -> None:
+    """Audit Z02-013."""
+    from services.maintenance import banner_input_ok
+
+    assert banner_input_ok(text) is ok
+
+
+def test_typed_banner_handler_keeps_the_step_on_bad_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z02-013: a sticker switched maintenance on (default banner) and
+    broadcast it at once; an unknown /command became the banner. The step now
+    asks again and nothing is enabled or sent."""
+    from types import SimpleNamespace
+
+    from bot.handlers import admin_maintenance
+
+    async def allow(*args: object, **kwargs: object) -> bool:
+        return True
+
+    monkeypatch.setattr(admin_maintenance, "ensure_private_message", allow)
+    answers: list[str] = []
+    enabled: list[object] = []
+
+    async def answer(text: str, **kwargs: object) -> None:
+        answers.append(text)
+
+    class State:
+        cleared = False
+
+        async def clear(self) -> None:
+            self.cleared = True
+
+    async def enable(*args: object) -> None:
+        enabled.append(args)
+
+    services = SimpleNamespace(maintenance=SimpleNamespace(enable=enable))
+    for text in (None, "/oops"):
+        state = State()
+        message = SimpleNamespace(from_user=SimpleNamespace(id=1), chat=SimpleNamespace(id=1), text=text, answer=answer)
+        asyncio.run(admin_maintenance.admin_maintenance_enable_message(message, state, services, SimpleNamespace()))  # type: ignore[arg-type]
+        assert state.cleared is False
+    assert enabled == []
+    assert answers == [t("maintenance_banner_invalid", max=3500)] * 2

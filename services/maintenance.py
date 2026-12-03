@@ -25,6 +25,24 @@ from utils.formatting import h
 
 logger = logging.getLogger(__name__)
 
+# The longest typed banner. It is broadcast inside «maintenance_broadcast_on» and
+# shown inside the admin panel; Telegram's 4096-character message limit (counted
+# after the HTML is parsed) must hold for both with room to spare.
+MAX_BANNER_LENGTH = 3500
+
+
+def banner_input_ok(text: str | None) -> bool:
+    """Whether *text* can become the banner: real text, not a command, in the limit.
+
+    A sticker or a photo has no text (it used to switch the default banner on
+    silently), a ``/command`` the bot does not know would be broadcast to every
+    user, and an over-long banner made every broadcast message fail.
+    """
+    if text is None:
+        return False
+    clean = text.strip()
+    return bool(clean) and not clean.startswith("/") and len(clean) <= MAX_BANNER_LENGTH
+
 
 class MaintenanceService:
     def __init__(
