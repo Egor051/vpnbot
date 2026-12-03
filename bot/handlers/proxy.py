@@ -128,6 +128,18 @@ async def proxy_confirm(callback: CallbackQuery, state: FSMContext, services: Se
                 )
                 return
 
+            # The module may have been switched off since the prompt was shown: the
+            # services check only the .env flag, so ask again here, the same way
+            # the menu does, before anything is created on the backend.
+            protocol = Protocol.SOCKS5 if access_type == ProxyAccessType.SOCKS5.value else Protocol.MTPROTO
+            if protocol not in await current_availability(services):
+                await state.clear()
+                unavailable = "socks5_unavailable" if protocol is Protocol.SOCKS5 else "mtproto_unavailable"
+                await safe_callback_answer(callback, t(unavailable), show_alert=True)
+                text, markup = await _proxy_menu_view(services, callback.from_user.id, accesses=accesses)
+                await safe_edit_message_text(callback.message, text, reply_markup=markup)
+                return
+
             # Cooldown before a real backend issuance (creates a Dante Linux user
             # or manages an MTProxy secret). Checked before clearing state so a
             # throttled retry keeps the same valid nonce.

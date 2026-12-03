@@ -56,8 +56,13 @@ class ProxyEndpoint:
         return f"{self.host}:{self.port}" if self.port is not None else self.host
 
 
+def _url_host(host: str) -> str:
+    """The host as a URL authority needs it: an IPv6 literal in brackets."""
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
 def socks5_url(endpoint: ProxyEndpoint, login: str, password: str) -> str:
-    return f"socks5://{quote(login, safe='')}:{quote(password, safe='')}@{endpoint.host}:{endpoint.port}"
+    return f"socks5://{quote(login, safe='')}:{quote(password, safe='')}@{_url_host(endpoint.host)}:{endpoint.port}"
 
 
 def socks5_tg_link(endpoint: ProxyEndpoint, login: str, password: str) -> str:
@@ -68,8 +73,11 @@ def socks5_tg_link(endpoint: ProxyEndpoint, login: str, password: str) -> str:
 
 def mtproto_links(endpoint: ProxyEndpoint, secret: str) -> tuple[str, str]:
     """The two t.me/proxy links of an MTProto secret (plain and «dd»)."""
-    base = f"https://t.me/proxy?server={endpoint.host}&port={endpoint.port}"
-    return f"{base}&secret={secret}", f"{base}&secret=dd{secret}"
+    # Encoded like socks5_tg_link, so a host never breaks out of its parameter.
+    def link(value: str) -> str:
+        return "https://t.me/proxy?" + urlencode({"server": endpoint.host, "port": endpoint.port, "secret": value})
+
+    return link(secret), link(f"dd{secret}")
 
 
 class ProxyEndpoints:

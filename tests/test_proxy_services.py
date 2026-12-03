@@ -110,6 +110,22 @@ class _Shell:
         raise AssertionError(f"unexpected command {args}")
 
 
+# Invariant (audit Z04-016, Z04-050): an IPv6 proxy host goes into a socks5://
+# URL in brackets, and the t.me/proxy links are encoded like the SOCKS5 one.
+def test_proxy_links_bracket_ipv6_and_encode_the_query() -> None:
+    from services.proxy_endpoint import ProxyEndpoint, mtproto_links, socks5_url
+
+    v6 = ProxyEndpoint(host="2001:db8::1", port=1080)
+    assert socks5_url(v6, "vpn_socks_1", "p w") == "socks5://vpn_socks_1:p%20w@[2001:db8::1]:1080"
+    v4 = ProxyEndpoint(host="203.0.113.7", port=8443)
+    assert socks5_url(v4, "u", "p") == "socks5://u:p@203.0.113.7:8443"
+    plain, dd = mtproto_links(v4, "ab" * 16)
+    assert plain == f"https://t.me/proxy?server=203.0.113.7&port=8443&secret={'ab' * 16}"
+    assert dd == f"https://t.me/proxy?server=203.0.113.7&port=8443&secret=dd{'ab' * 16}"
+    odd = ProxyEndpoint(host="proxy.example.net&secret=00", port=8443)
+    assert "&secret=00" not in mtproto_links(odd, "ab" * 16)[0]
+
+
 class _Users:
     clock = ClockProvider()
 

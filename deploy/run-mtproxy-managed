@@ -1,8 +1,9 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 
@@ -30,6 +31,18 @@ _ALLOWED_ENV_KEYS: frozenset[str] = frozenset({
 # Numeric fields validated before they reach the proxy argv.
 _PORT_KEYS = ("MTPROTO_PORT", "MTPROTO_INTERNAL_STATS_PORT")
 
+# What mtproto-proxy takes after -S: exactly 32 hex digits. Anything else (a
+# value starting with "-" would even read as another option) is not passed on.
+_SECRET_RE = re.compile(r"[0-9a-fA-F]{32}")
+# The account the proxy drops to with -u: a plain user name, never an option.
+_RUN_USER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}")
+
+
+def _is_number(raw: str) -> bool:
+    # str.isdigit() alone also takes non-ASCII digits ("٨٤٤٣"), which int() reads
+    # as a number while the proxy gets the original string in its argv.
+    return raw.isascii() and raw.isdigit()
+
 
 def read_env(path: str) -> dict[str, str]:
     result: dict[str, str] = {}
@@ -47,7 +60,7 @@ def read_env(path: str) -> dict[str, str]:
 
 def _require_port(env: dict[str, str], key: str) -> str:
     raw = env[key]
-    if not raw.isdigit() or not (1 <= int(raw) <= 65535):
+    if not _is_number(raw) or not (1 <= int(raw) <= 65535):
         print(f"error: {key} is not a valid port: {raw!r}", file=sys.stderr)
         raise SystemExit(1)
     return raw
@@ -79,12 +92,21 @@ def main() -> None:
     # Validate numeric fields and workers before building argv.
     for port_key in _PORT_KEYS:
         _require_port(env, port_key)
-    if not env["MTPROTO_WORKERS"].isdigit():
+    if not _is_number(env["MTPROTO_WORKERS"]):
         print(f"error: MTPROTO_WORKERS is not numeric: {env['MTPROTO_WORKERS']!r}", file=sys.stderr)
+        raise SystemExit(1)
+    if _RUN_USER_RE.fullmatch(env["MTPROTO_RUN_USER"]) is None:
+        print(f"error: MTPROTO_RUN_USER is not a user name: {env['MTPROTO_RUN_USER']!r}", file=sys.stderr)
         raise SystemExit(1)
     with open(env["MTPROTO_MANAGED_SECRETS_PATH"], "r", encoding="utf-8") as file:
         document = json.load(file)
+    if not isinstance(document, dict):
+        print("error: the managed secrets file is not a JSON object", file=sys.stderr)
+        raise SystemExit(1)
     runtime_items = document.get("runtime_secrets") or document.get("secrets") or []
+    if not isinstance(runtime_items, list):
+        print("error: the managed secrets list is not a JSON array", file=sys.stderr)
+        raise SystemExit(1)
     args = [
         binary_path,
         "-u",
@@ -94,10 +116,16 @@ def main() -> None:
         "-H",
         env["MTPROTO_PORT"],
     ]
+    skipped = 0
     for item in runtime_items:
-        secret = str(item.get("secret") or "")
-        if secret:
+        secret = item.get("secret") if isinstance(item, dict) else None
+        if isinstance(secret, str) and _SECRET_RE.fullmatch(secret):
             args.extend(["-S", secret])
+        elif secret or not isinstance(item, dict):
+            skipped += 1
+    if skipped:
+        # Never the value itself: it may be a real secret with a typo.
+        print(f"warning: skipped {skipped} malformed managed secret entr{'y' if skipped == 1 else 'ies'}", file=sys.stderr)
     args.extend(
         [
             "--aes-pwd",
@@ -107,7 +135,7 @@ def main() -> None:
             env["MTPROTO_WORKERS"],
         ]
     )
-    os.execv(binary_path, args)
+    os.execv(binary_path, args)  # noqa: S606 — an allowlisted binary, an argv validated above, no shell
 
 
 if __name__ == "__main__":
