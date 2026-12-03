@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **AWG keys take an MTU of 576–1500.** Values below the IPv4 minimum gave a tunnel that cannot carry
+  full-size packets; the create wizard and the service refuse them. Existing keys keep their MTU, and a
+  malformed stored MTU is reported as a corrupted config instead of failing the key card.
+  (audit Z03-011, Z03-019)
+
 ### Security
 
 - **«Одобрить» no longer unblocks users or demotes moderators past TOTP.** The ungated approval
@@ -14,6 +21,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A command typed at a TOTP prompt is no longer a wrong code.** `/cancel`, `/help`, `/admin` counted
   as failures (five locked the superadmin out and alerted everyone); a command now leaves the code
   step and runs. (audit Z02-003)
+- **Key-config temp files are private without changing the process umask.** The Xray and AWG adapters
+  switched the process-wide umask around temp files, so files created concurrently inherited it; the
+  AWG validation file is now opened `0600` with `O_EXCL|O_NOFOLLOW`. (audit Z03-012)
+- **Service, interface and tag names with control characters are refused** before they reach a
+  `systemctl`, `awg` or `xray` argument. (audit Z03-018)
 
 ### Fixed
 
@@ -42,6 +54,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`vpn-bot-totp-reset` reads a relative `DB_PATH` under `/opt/vpn-service`**, as the bot does.
   (audit Z02-017)
 - **The truncation marker of long messages is localized.** (audit Z02-018)
+- **Config backups no longer delete the operator's own `.bak` files.** Retention after each AWG write
+  pruned every `<name>.*.bak`, including the operator's and the helpers' copies; it now prunes only the
+  bot's own. (audit Z03-002)
+- **Keys whose revocation fails no longer block other expired keys.** They stayed first in line and filled
+  every batch; each run now reads past them. (audit Z03-003)
+- **An interrupted bundle creation leaves no stray keys.** A child whose attach failed, and the children
+  of a cancelled creation, are now rolled back. (audit Z03-004, Z03-016)
+- **The health report cannot hang on `systemctl`.** The check runs through the shell runner with a 10 s
+  timeout, and the line for a removed backend is in English. (audit Z03-005, Z03-022)
+- **Removing an AWG peer by key keeps the managed markers intact**, so the next peer can still be
+  removed, and an indented marker is no longer written twice. (audit Z03-006, Z03-017)
+- **Hysteria2 trial keys open their config and QR.** The trial reveal sent them down the AmneziaWG path
+  and showed an error. A malformed key id gets the stale-button alert, and an id too large for SQLite
+  reads as «not found» instead of an internal error. (audit Z03-001, Z03-020)
+- **Key config cards and the degraded-backend refusal are in the user's language.** (audit Z03-008,
+  Z03-009)
+- **Hysteria2 links put an IPv6 server address in brackets**, so clients can parse them. (audit Z03-010)
+- **VLESS TCP links keep the flow they were issued with** when `XRAY_FLOW` changes, on the key screen and
+  in the subscription. (audit Z03-015)
+- **Smaller fixes:** the config file lock closes its descriptor when a waiter is cancelled; the XHTTP
+  guide lists the real `multi` xmux values; two bundle docstrings match the code. (audit Z03-013,
+  Z03-014, Z03-021)
 
 ## [3.4.0](https://github.com/Egor051/vpnbot/releases/tag/v3.4.0) — 2026-12-02
 
