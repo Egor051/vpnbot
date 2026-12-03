@@ -15,9 +15,10 @@ from adapters.clock import ClockProvider
 from adapters.id_generator import IdGenerator
 from adapters.ip_allocator import IpAllocator
 from config.settings import Settings
+from i18n import t
 from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
 from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
-from bot.formatters import key_note_for_viewer, status_text
+from bot.formatters import key_config_card, key_note_for_viewer
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.backend_health import BackendHealth
@@ -26,7 +27,6 @@ from services.notes import normalize_note
 from services.protocol_availability import ModuleToggles
 from services.user_locks import UserLockManager
 from services.users import UserService
-from utils.formatting import code, h
 from utils.redact import redact_value
 
 logger = logging.getLogger(__name__)
@@ -1151,13 +1151,7 @@ class AwgService:
     def _format_config(self, key: VpnKey, *, viewer_user_id: int | None = None) -> str:
         link = self._build_amnezia_link(key)
         visible_note = key_note_for_viewer(key, viewer_user_id) if viewer_user_id is not None else None
-        note = f"\nЗаметка: {h(visible_note)}" if visible_note else ""
-        label = f"\nМетка: {h(key.email_label)}" if key.email_label else ""
-        return (
-            f"<b>AWG-ключ #{key.id}</b>\n"
-            f"Статус: {status_text(key.status)}{label}{note}\n\n"
-            f"{code(link)}"
-        )
+        return key_config_card(t("config_card_title_awg", id=key.id), key, link, label=key.email_label, note=visible_note)
 
     def _client_config(self, key: VpnKey) -> str:
         server_config = self.adapter.read_server_config()

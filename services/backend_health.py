@@ -92,7 +92,9 @@ class BackendHealth:
         label = _BACKEND_LABELS.get(backend_type, str(backend_type))
         raise InvalidOperation(
             f"{label}-операции временно заблокированы: backend degraded ({reason}). "
-            "Проверьте конфиг/runtime на сервере и перезапустите бота после восстановления."
+            "Проверьте конфиг/runtime на сервере и перезапустите бота после восстановления.",
+            key="backend_degraded_blocked",
+            params={"label": label, "reason": reason},
         )
 
 

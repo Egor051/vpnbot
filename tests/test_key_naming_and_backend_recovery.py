@@ -280,6 +280,23 @@ def test_degraded_mode_after_failed_reconcile_blocks_only_matching_backend() -> 
     health.require_mutation_allowed(VpnKeyType.AWG)
 
 
+def test_degraded_backend_refusal_is_shown_in_the_actor_locale() -> None:
+    """The refusal had no i18n key, so an English-speaking user got the raw
+    Russian exception text (audit Z03-009)."""
+    import i18n
+    from bot.handlers.common import service_error_text
+
+    health = BackendHealth()
+    health.mark_degraded(VpnKeyType.AWG, "reconcile failed")
+    with pytest.raises(InvalidOperation) as caught:
+        health.require_mutation_allowed(VpnKeyType.AWG)
+
+    with i18n.use_locale("en"):
+        english = service_error_text(caught.value)
+    assert english.startswith("AWG operations are temporarily blocked: the backend is degraded (reconcile failed).")
+    assert service_error_text(caught.value) == str(caught.value)
+
+
 def test_xray_apply_failed_recovered_when_client_present(tmp_path: Path) -> None:
     class Repo:
         def __init__(self) -> None:

@@ -15,10 +15,10 @@ from adapters.id_generator import IdGenerator
 from adapters.xray_config import XrayConfigAdapter
 from bot.formatters import (
     create_type_label,
+    key_config_card,
     key_note_for_viewer,
     key_type_label,
     relay_unavailable_config_text,
-    status_text,
 )
 from config.settings import Settings
 from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
@@ -42,7 +42,6 @@ from services.protocol_availability import ModuleToggles
 from services.relay import RelayCatalog, RelayUnavailable, relay_link_host, require_relay_for_issue
 from services.user_locks import UserLockManager
 from services.users import UserService
-from utils.formatting import code, h
 from utils.redact import redact_value
 from utils.spider_x import pick_spider_x, rotating_spider_x
 
@@ -1549,10 +1548,4 @@ class XrayService:
         email_label = str(key.payload.get("email_label") or key.email_label or "")
         link = self.connection_link(key, bundle_member=bundle_member, now_unix=now_unix)
         visible_note = key_note_for_viewer(key, viewer_user_id) if viewer_user_id is not None else None
-        note = f"\nЗаметка: {h(visible_note)}" if visible_note else ""
-        label = f"\nМетка: {h(email_label)}" if email_label else ""
-        return (
-            f"<b>{key_type_label(key)} #{key.id}</b>\n"
-            f"Статус: {status_text(key.status)}{label}{note}\n\n"
-            f"{code(link)}"
-        )
+        return key_config_card(f"{key_type_label(key)} #{key.id}", key, link, label=email_label, note=visible_note)

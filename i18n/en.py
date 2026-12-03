@@ -66,6 +66,8 @@ STRINGS: dict[str, str] = {
     "field_updated": "Updated",
     "field_expires": "Expires",
     "field_note": "Note",
+    "config_card_title_awg": "AWG key #{id}",
+    "config_card_title_hy2": "Hysteria2 key #{id}",
     "field_ip": "IP",
     "field_pubkey": "Public key",
     "field_owner": "Owner",
@@ -1382,6 +1384,10 @@ STRINGS: dict[str, str] = {
     "module_uninstall_helper_refused": "The removal helper refused: {error} {detail}",
     "module_enable_blocked_uninstalled": "The protocol was removed from the server; it has to be reinstalled.",
     "backend_uninstalled_blocked": "{label} was removed from the server: no operations until it is reinstalled.",
+    "backend_degraded_blocked": (
+        "{label} operations are temporarily blocked: the backend is degraded ({reason}). "
+        "Check the config/runtime on the server and restart the bot once it has recovered."
+    ),
     "module_status_uninstalled_short": "removed from the server",
     "module_uninstall_step_backup": "backup",
     "module_uninstall_step_units": "units",

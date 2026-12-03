@@ -600,3 +600,20 @@ def test_key_card_shows_a_malformed_mtu_instead_of_failing() -> None:
 
     key = replace(_key(), payload={**_key().payload, "mtu": "13x7"})
     assert "MTU: 13x7" in key_detail_text(key, viewer_user_id=100)
+
+
+def test_awg_config_card_follows_the_viewer_locale(tmp_path: Path) -> None:
+    """The config card's title and field names were Russian whatever the viewer's
+    language (audit Z03-008); the Russian card stays as it was."""
+    import i18n
+
+    service = _service(tmp_path, object(), object())
+    service._build_amnezia_link = lambda key: "vpn://link"  # type: ignore[method-assign]
+    key = replace(_key(), note="mine")
+
+    with i18n.use_locale("en"):
+        english = service._format_config(key, viewer_user_id=100)
+    assert english == "<b>AWG key #10</b>\nStatus: active\nLabel: awg_A7kQz\nNote: mine\n\n<code>vpn://link</code>"
+    assert service._format_config(key, viewer_user_id=100) == (
+        "<b>AWG-ключ #10</b>\nСтатус: активен\nМетка: awg_A7kQz\nЗаметка: mine\n\n<code>vpn://link</code>"
+    )

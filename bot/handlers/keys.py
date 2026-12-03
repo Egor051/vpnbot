@@ -1308,13 +1308,21 @@ async def trial_key_show(callback: CallbackQuery, state: FSMContext, services: S
     if callback.from_user is None or callback.message is None or callback.data is None:
         return
     try:
-        key_id = int(callback.data.rsplit(":", 1)[-1])
+        key_id = parse_int_callback(callback.data.rsplit(":", 1)[-1])
+        if key_id is None:
+            await safe_callback_answer(callback, t("invalid_callback_btn"), show_alert=True)
+            return
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
         if key.owner_user_id != callback.from_user.id:
             await safe_callback_answer(callback, t("trial_no_access"), show_alert=True)
             return
         await safe_callback_answer(callback)
-        if key.key_type == VpnKeyType.XRAY:
+        if key.key_type == VpnKeyType.HYSTERIA2:
+            # The owner was checked above, so the actor read is the owner's read.
+            text = hysteria2_config_text(await services.hysteria.get_config(callback.from_user.id, key_id))
+            qr_content = services.hysteria.connection_link(key)
+            document = None
+        elif key.key_type == VpnKeyType.XRAY:
             # Same seam and same single instant as the «Конфиг» screen: this
             # callback does not check the key is a trial, so it can show a bundle
             # child too, and must then match the subscription.

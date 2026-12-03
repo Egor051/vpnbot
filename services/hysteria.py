@@ -8,12 +8,13 @@ from adapters.hysteria_stats import HysteriaStatsAdapter
 from adapters.id_generator import IdGenerator
 from bot.formatters import (
     hysteria2_key_link,
+    key_config_card,
     key_note_for_viewer,
     relay_label,
     relay_unavailable_config_text,
-    status_text,
 )
 from config.settings import Settings
+from i18n import t
 from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
 from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
@@ -24,7 +25,6 @@ from services.protocol_modules import ProtocolModulesService
 from services.relay import RelayCatalog, RelayUnavailable, require_relay_for_issue
 from services.user_locks import UserLockManager
 from services.users import UserService
-from utils.formatting import code, h
 
 logger = logging.getLogger(__name__)
 
@@ -386,13 +386,8 @@ class HysteriaService:
         label = key.email_label or ""
         link = self.connection_link(key)
         visible_note = key_note_for_viewer(key, viewer_user_id) if viewer_user_id is not None else None
-        note = f"\nЗаметка: {h(visible_note)}" if visible_note else ""
-        label_line = f"\nМетка: {h(label)}" if label else ""
-        return (
-            f"<b>{relay_label(f'Hysteria2-ключ #{key.id}', key.relay)}</b>\n"
-            f"Статус: {status_text(key.status)}{label_line}{note}\n\n"
-            f"{code(link)}"
-        )
+        title = relay_label(t("config_card_title_hy2", id=key.id), key.relay)
+        return key_config_card(title, key, link, label=label, note=visible_note)
 
     async def _write_audit_best_effort(
         self,

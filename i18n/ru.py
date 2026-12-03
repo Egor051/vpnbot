@@ -66,6 +66,8 @@ STRINGS: dict[str, str] = {
     "field_updated": "Обновлён",
     "field_expires": "Действует до",
     "field_note": "Заметка",
+    "config_card_title_awg": "AWG-ключ #{id}",
+    "config_card_title_hy2": "Hysteria2-ключ #{id}",
     "field_ip": "IP",
     "field_pubkey": "Публичный ключ",
     "field_owner": "Владелец",
@@ -1392,6 +1394,10 @@ STRINGS: dict[str, str] = {
     "module_uninstall_helper_refused": "Хелпер удаления отказал: {error} {detail}",
     "module_enable_blocked_uninstalled": "Протокол удалён с сервера, нужна переустановка.",
     "backend_uninstalled_blocked": "{label} удалён с сервера: операции невозможны до переустановки.",
+    "backend_degraded_blocked": (
+        "{label}-операции временно заблокированы: backend degraded ({reason}). "
+        "Проверьте конфиг/runtime на сервере и перезапустите бота после восстановления."
+    ),
     "module_status_uninstalled_short": "удалён с сервера",
     "module_uninstall_step_backup": "бэкап",
     "module_uninstall_step_units": "юниты",

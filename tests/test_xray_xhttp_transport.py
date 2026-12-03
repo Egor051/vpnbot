@@ -1089,3 +1089,26 @@ def test_tcp_link_keeps_the_flow_its_client_was_written_with(tmp_path: Path) -> 
             await db.close()
 
     asyncio.run(run())
+
+
+def test_config_card_follows_the_viewer_locale(tmp_path: Path) -> None:
+    """The card's field names were Russian for every viewer (audit Z03-008)."""
+    import i18n
+
+    async def run() -> None:
+        service, _repo, _tcp, _http, db = await _make_service(tmp_path)
+        try:
+            created = await service.create_xray_key(100, TelegramUserProfile(100, "user", "User"), "mine")
+            key_id = created.key.id
+            with i18n.use_locale("en"):
+                english = await service.get_xray_key_config(100, key_id)
+            assert english.startswith(f"<b>VLESS (TCP) #{key_id}</b>\nStatus: active\nLabel: ")
+            assert "\nNote: mine\n" in english
+            assert not re.search(r"[А-Яа-яЁё]", english)
+            russian = await service.get_xray_key_config(100, key_id)
+            assert russian.startswith(f"<b>VLESS (TCP) #{key_id}</b>\nСтатус: активен\nМетка: ")
+            assert "\nЗаметка: mine\n" in russian
+        finally:
+            await db.close()
+
+    asyncio.run(run())
