@@ -559,3 +559,44 @@ def test_indented_managed_marker_is_seen_as_existing(tmp_path: Path) -> None:
     block = _managed(adapter, 9, _KEY_A, "10.0.0.2")
     indented = "\n".join(f"  {line}" if line.startswith("#") else line for line in block.splitlines())
     assert adapter._managed_block_exists(indented, 9)
+
+
+# Z03-011 / Z03-019: the per-key MTU.
+
+
+def test_create_awg_key_refuses_an_mtu_below_the_ipv4_minimum(tmp_path: Path) -> None:
+    """MTU 1..575 used to reach the client config, which then cannot come up."""
+    adapter = SimpleNamespace(read_server_config=lambda: pytest.fail("must refuse before any backend work"))
+    service = _service(tmp_path, object(), adapter)
+
+    with pytest.raises(InvalidOperation) as excinfo:
+        asyncio.run(
+            service.create_awg_key(100, TelegramUserProfile(100, "user", "User"), None, mtu=575)
+        )
+    assert excinfo.value.key == "mtu_invalid"
+
+
+@pytest.mark.parametrize("text,expected", [("575", None), ("1", None), ("576", 576), ("1500", 1500), ("1501", None)])
+def test_mtu_wizard_accepts_only_the_awg_mtu_range(text: str, expected: int | None) -> None:
+    from bot.handlers.keys import _parse_mtu
+
+    assert _parse_mtu(text) == expected
+
+
+def test_corrupted_stored_mtu_is_reported_as_corrupted_payload(tmp_path: Path) -> None:
+    """An unreadable stored MTU is the "corrupted payload" error, not a ValueError."""
+    service = _service(tmp_path, object(), object())
+    key = replace(_key(), payload={**_key().payload, "private_key": _KEY_C, "mtu": "13x7"})
+
+    with pytest.raises(InvalidOperation, match="MTU"):
+        asyncio.run(service._ensure_client_payload_valid(100, key))
+    # A key issued before the 576 floor keeps its MTU: only unreadable values are refused.
+    legacy = replace(key, payload={**key.payload, "mtu": 500})
+    assert service._required_mtu(legacy) == 500
+
+
+def test_key_card_shows_a_malformed_mtu_instead_of_failing() -> None:
+    from bot.formatters import key_detail_text
+
+    key = replace(_key(), payload={**_key().payload, "mtu": "13x7"})
+    assert "MTU: 13x7" in key_detail_text(key, viewer_user_id=100)

@@ -7,6 +7,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
+from adapters.shell_runner import (
+    COMMAND_NOT_FOUND_RETURNCODE,
+    COMMAND_NOT_FOUND_STDERR,
+    TIMEOUT_RETURNCODE,
+    TIMEOUT_STDERR,
+    ShellRunner,
+)
 from services.backend_health import BackendHealthStatus
 from utils.redact import redact
 
@@ -124,7 +131,7 @@ def check_backends(statuses: tuple[BackendHealthStatus, ...]) -> list[HealthChec
                     name=f"backend_{s.backend_type.value}",
                     status="ok",
                     severity="info",
-                    message=f"{s.label}: UNINSTALLED (удалён с сервера)",
+                    message=f"{s.label}: UNINSTALLED (removed from the server)",
                 )
             )
         elif s.degraded:
@@ -178,52 +185,62 @@ async def check_sqlite_quick(db: Any) -> HealthCheckItem:
         )
 
 
-async def check_service_active(service_name: str) -> HealthCheckItem:
+# How long one `systemctl is-active` may take. The diagnostics screen waits for every
+# check, so a hung systemd/D-Bus must surface as a warning, not as a screen that never
+# answers.
+SERVICE_CHECK_TIMEOUT_SECONDS = 10.0
+
+
+async def check_service_active(service_name: str, *, shell: ShellRunner | None = None) -> HealthCheckItem:
     """Check whether a systemd service is currently active."""
+    name = f"service_{service_name}"
     if os.name != "posix":
         return HealthCheckItem(
-            name=f"service_{service_name}",
+            name=name,
             status="warning",
             severity="warning",
             message=f"{service_name}: systemctl check skipped (non-POSIX)",
         )
+    runner = shell or ShellRunner()
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "systemctl",
-            "is-active",
-            "--quiet",
-            service_name,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await proc.wait()
-        if proc.returncode == 0:
-            return HealthCheckItem(
-                name=f"service_{service_name}",
-                status="ok",
-                severity="info",
-                message=f"{service_name}: active",
-            )
-        return HealthCheckItem(
-            name=f"service_{service_name}",
-            status="degraded",
-            severity="warning",
-            message=f"{service_name}: not active (rc={proc.returncode})",
-        )
-    except FileNotFoundError:
-        return HealthCheckItem(
-            name=f"service_{service_name}",
-            status="warning",
-            severity="warning",
-            message=f"{service_name}: systemctl not found",
+        result = await runner.run(
+            ["systemctl", "is-active", "--quiet", "--", service_name],
+            timeout=SERVICE_CHECK_TIMEOUT_SECONDS,
         )
     except Exception as exc:
         return HealthCheckItem(
-            name=f"service_{service_name}",
+            name=name,
             status="warning",
             severity="warning",
             message=f"{service_name}: systemctl check failed ({type(exc).__name__})",
         )
+    if result.returncode == COMMAND_NOT_FOUND_RETURNCODE and result.stderr == COMMAND_NOT_FOUND_STDERR:
+        return HealthCheckItem(
+            name=name,
+            status="warning",
+            severity="warning",
+            message=f"{service_name}: systemctl not found",
+        )
+    if result.returncode == TIMEOUT_RETURNCODE and result.stderr == TIMEOUT_STDERR:
+        return HealthCheckItem(
+            name=name,
+            status="warning",
+            severity="warning",
+            message=f"{service_name}: systemctl did not answer within {SERVICE_CHECK_TIMEOUT_SECONDS:.0f} s",
+        )
+    if result.returncode == 0:
+        return HealthCheckItem(
+            name=name,
+            status="ok",
+            severity="info",
+            message=f"{service_name}: active",
+        )
+    return HealthCheckItem(
+        name=name,
+        status="degraded",
+        severity="warning",
+        message=f"{service_name}: not active (rc={result.returncode})",
+    )
 
 
 async def run_bot_health(
@@ -233,6 +250,7 @@ async def run_bot_health(
     privilege_helpers_enabled: bool,
     xray_api_mode: bool = False,
     service_names: list[str],
+    shell: ShellRunner | None = None,
 ) -> HealthCheckResult:
     """Run all on-demand bot health checks. Read-only. Never modifies config or restarts services."""
     checks: list[HealthCheckItem] = []
@@ -252,7 +270,7 @@ async def run_bot_health(
         )
     sqlite_result, *service_results = await asyncio.gather(
         check_sqlite_quick(db),
-        *(check_service_active(name) for name in service_names),
+        *(check_service_active(name, shell=shell) for name in service_names),
     )
     checks.append(sqlite_result)
     checks.extend(service_results)

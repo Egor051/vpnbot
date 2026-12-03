@@ -83,6 +83,7 @@ from i18n import t
 from models.access import is_blocked_user
 from models.dto import KeyBundle, TelegramUserProfile, TrafficStats, VpnKey
 from models.enums import AuditEntityType, KeyBundleKind, VpnKeyType
+from services.awg import is_valid_awg_mtu
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_bundles import KeyBundleCreateResult
 from services.notes import MAX_NOTE_LENGTH
@@ -549,7 +550,7 @@ async def create_key_mtu(callback: CallbackQuery, state: FSMContext, services: S
         await _ensure_can_enter_create(callback.from_user.id, services)
         raw = callback.data.split(":", 1)[1]
         mtu = int(raw)
-        if mtu < 1 or mtu > 1500:
+        if not is_valid_awg_mtu(mtu):
             await safe_callback_answer(callback, t("mtu_invalid"), show_alert=True)
             return
         await state.update_data(mtu=mtu)
@@ -1416,7 +1417,7 @@ def _parse_mtu(text: str) -> int | None:
     if not text.isdigit():
         return None
     value = int(text)
-    return value if 1 <= value <= 1500 else None
+    return value if is_valid_awg_mtu(value) else None
 
 
 def _clean_note(value: str | None) -> str | None:

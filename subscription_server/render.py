@@ -102,6 +102,8 @@ class _VlessLinkRenderer(XrayService):
             profile=self._key_profile(key),
             spider_x=self.link_spider_x(key, bundle_member=True, now_unix=now_unix),
             relay=key.relay,
+            # Z03 (audit Z03-015): the key's own flow, as on its per-key link.
+            flow=self._key_flow(key),
         )
 
 

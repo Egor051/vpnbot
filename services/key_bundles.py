@@ -615,10 +615,14 @@ class KeyBundleService:
                         allow_pending_owner=allow_pending_owner,
                         fingerprint=fingerprint,
                     )
-                    await self.bundles.attach_key_to_bundle(key.id, bundle.id, self.clock.now())
+                    # Recorded before the attach, so a failed attach is unwound too —
+                    # the child is already live on its backend at this point.
                     created.append(key)
-            except Exception as exc:
-                await self._rollback_partial_bundle(actor_user_id, bundle, created, exc)
+                    await self.bundles.attach_key_to_bundle(key.id, bundle.id, self.clock.now())
+            except BaseException as exc:
+                # BaseException: a create cancelled mid-way (bot shutdown) is unwound
+                # as well, and shielded so a second cancel cannot cut the unwind short.
+                await asyncio.shield(self._rollback_partial_bundle(actor_user_id, bundle, created, exc))
                 raise
 
             await self._write_audit_best_effort(
@@ -1535,7 +1539,7 @@ class KeyBundleService:
         actor_user_id: int,
         bundle: KeyBundle,
         created: list[VpnKey],
-        original_error: Exception,
+        original_error: BaseException,
     ) -> None:
         """Unwind a half-built bundle on both the backends and in the DB.
 

@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -15,13 +15,22 @@ from bot.formatters import system_diagnostics_text
 from models.dto import User
 from models.enums import ProxyAccessType, UserRole, VpnKeyType
 from services.backend_health import BackendHealth
+from adapters.shell_runner import (
+    COMMAND_NOT_FOUND_RETURNCODE,
+    COMMAND_NOT_FOUND_STDERR,
+    TIMEOUT_RETURNCODE,
+    TIMEOUT_STDERR,
+)
+from models.dto import ShellResult
 from services.health import (
+    SERVICE_CHECK_TIMEOUT_SECONDS,
     HealthCheckItem,
     aggregate_status,
     build_result,
     check_backends,
     check_bot_non_root,
     check_helper_mode,
+    check_service_active,
     run_bot_health,
 )
 from utils.redact import redact, redact_value
@@ -276,6 +285,72 @@ def test_system_diagnostics_text_overall_shown() -> None:
 # ---------------------------------------------------------------------------
 
 
+class _FakeShell:
+    """ShellRunner stand-in: records the argv, answers with a canned ShellResult."""
+
+    def __init__(self, returncode: int = 0, stderr: str = "") -> None:
+        self.returncode = returncode
+        self.stderr = stderr
+        self.calls: list[tuple[list[str], float]] = []
+
+    async def run(self, args: list[str], *, timeout: float = 15.0, **_: object) -> ShellResult:
+        self.calls.append((list(args), timeout))
+        return ShellResult(tuple(args), self.returncode, "", self.stderr)
+
+
+def test_service_check_goes_through_shell_runner_with_a_timeout() -> None:
+    """Z03-005: `systemctl is-active` runs through ShellRunner, bounded by a timeout."""
+    if os.name != "posix":
+        pytest.skip("POSIX only")
+    shell = _FakeShell()
+    item = asyncio.run(check_service_active("xray", shell=shell))  # type: ignore[arg-type]
+    assert item.status == "ok"
+    assert shell.calls == [(["systemctl", "is-active", "--quiet", "--", "xray"], SERVICE_CHECK_TIMEOUT_SECONDS)]
+
+
+@pytest.mark.parametrize(
+    "returncode,stderr,status,fragment",
+    [
+        (TIMEOUT_RETURNCODE, TIMEOUT_STDERR, "warning", "did not answer"),
+        (COMMAND_NOT_FOUND_RETURNCODE, COMMAND_NOT_FOUND_STDERR, "warning", "not found"),
+        (3, "", "degraded", "rc=3"),
+    ],
+)
+def test_service_check_outcomes(returncode: int, stderr: str, status: str, fragment: str) -> None:
+    if os.name != "posix":
+        pytest.skip("POSIX only")
+    item = asyncio.run(check_service_active("xray", shell=_FakeShell(returncode, stderr)))  # type: ignore[arg-type]
+    assert item.status == status
+    assert fragment in item.message
+
+
+def test_service_check_never_hangs_on_a_stuck_systemctl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A systemctl that never exits is cut off by the timeout (a real child, loopback-free)."""
+    if os.name != "posix":
+        pytest.skip("POSIX only")
+    stub = tmp_path / "systemctl"
+    stub.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setattr("services.health.SERVICE_CHECK_TIMEOUT_SECONDS", 0.5)
+
+    async def run() -> HealthCheckItem:
+        return await asyncio.wait_for(check_service_active("xray"), timeout=10)
+
+    item = asyncio.run(run())
+    assert item.status == "warning"
+    assert "did not answer" in item.message
+
+
+def test_uninstalled_backend_message_is_english() -> None:
+    """Z03-022: the diagnostics line carries no Russian fragment."""
+    health = BackendHealth()
+    health.mark_uninstalled(VpnKeyType.AWG)
+    (item,) = [i for i in check_backends(health.snapshot()) if i.name == "backend_awg"]
+    assert "UNINSTALLED" in item.message
+    assert not any("а" <= ch.lower() <= "я" for ch in item.message)
+
+
 def test_run_bot_health_returns_result() -> None:
     """run_bot_health returns a result with all expected check names."""
     async def _run() -> None:
@@ -285,18 +360,13 @@ def test_run_bot_health_returns_result() -> None:
         mock_cursor.fetchone = AsyncMock(return_value=("ok",))
         mock_db.conn.execute = AsyncMock(return_value=mock_cursor)
 
-        with patch("services.health.asyncio.create_subprocess_exec") as mock_proc_fn:
-            mock_proc = AsyncMock()
-            mock_proc.returncode = 0
-            mock_proc.wait = AsyncMock()
-            mock_proc_fn.return_value = mock_proc
-
-            result = await run_bot_health(
-                backend_health=health,
-                db=mock_db,
-                privilege_helpers_enabled=True,
-                service_names=["vpn-bot", "xray"],
-            )
+        result = await run_bot_health(
+            backend_health=health,
+            db=mock_db,
+            privilege_helpers_enabled=True,
+            service_names=["vpn-bot", "xray"],
+            shell=_FakeShell(),  # type: ignore[arg-type]
+        )
 
         assert result.overall in ("ok", "warning", "degraded", "failed")
         names = {c.name for c in result.checks}
@@ -316,18 +386,13 @@ def test_run_bot_health_sqlite_fail_propagates() -> None:
         mock_db = MagicMock()
         mock_db.conn.execute = AsyncMock(side_effect=RuntimeError("db locked"))
 
-        with patch("services.health.asyncio.create_subprocess_exec") as mock_proc_fn:
-            mock_proc = AsyncMock()
-            mock_proc.returncode = 0
-            mock_proc.wait = AsyncMock()
-            mock_proc_fn.return_value = mock_proc
-
-            result = await run_bot_health(
-                backend_health=health,
-                db=mock_db,
-                privilege_helpers_enabled=True,
-                service_names=[],
-            )
+        result = await run_bot_health(
+            backend_health=health,
+            db=mock_db,
+            privilege_helpers_enabled=True,
+            service_names=[],
+            shell=_FakeShell(),  # type: ignore[arg-type]
+        )
 
         db_item = next(c for c in result.checks if c.name == "db_sqlite")
         assert db_item.status == "failed"
@@ -345,13 +410,15 @@ def test_run_bot_health_empty_service_list() -> None:
         mock_cursor.fetchone = AsyncMock(return_value=("ok",))
         mock_db.conn.execute = AsyncMock(return_value=mock_cursor)
 
-        with patch("services.health.asyncio.create_subprocess_exec"):
-            result = await run_bot_health(
-                backend_health=health,
-                db=mock_db,
-                privilege_helpers_enabled=False,
-                service_names=[],
-            )
+        shell = _FakeShell()
+        result = await run_bot_health(
+            backend_health=health,
+            db=mock_db,
+            privilege_helpers_enabled=False,
+            service_names=[],
+            shell=shell,  # type: ignore[arg-type]
+        )
+        assert shell.calls == []
 
         names = {c.name for c in result.checks}
         assert "bot_runtime" in names

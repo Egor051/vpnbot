@@ -368,7 +368,9 @@ def key_detail_text(key: VpnKey, *, viewer_user_id: int) -> str:
     if key.key_type == VpnKeyType.AWG:
         mtu = key.payload.get("mtu")
         if mtu is not None:
-            lines.append(f"MTU: {h(str(int(str(mtu))))}")
+            # Printed as stored: a card is no place to fail on a malformed value
+            # (the config read reports that one as corrupted).
+            lines.append(f"MTU: {h(str(mtu).strip())}")
     else:
         fp = key.payload.get("fingerprint")
         if fp:

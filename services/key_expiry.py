@@ -15,6 +15,10 @@ from services.audit import AuditService
 
 logger = logging.getLogger(__name__)
 
+# Fresh expired keys read per pass of revoke_expired_keys, on top of the ones that
+# already failed this run (those stay ACTIVE and keep their place in the order).
+_EXPIRY_BATCH = 100
+
 
 def _add_days(iso_str: str, days: int) -> str:
     dt = datetime.fromisoformat(iso_str)
@@ -50,36 +54,59 @@ class KeyExpiryService:
         self._backend_health = backend_health
 
     async def revoke_expired_keys(self) -> int:
-        """Revoke all active keys whose expiry has passed and notify their owners."""
+        """Revoke all active keys whose expiry has passed and notify their owners.
+
+        A key whose revoke fails stays ACTIVE and keeps its place at the head of the
+        expiry order, so a single fixed-size batch would let a degraded backend's
+        keys starve every later one. The window therefore grows past each failure
+        until a read brings no key this run has not tried yet.
+        """
         now = self.clock.now()
-        expired = await self.vpn_keys.list_expired_active(now)
         count = 0
-        for key in expired:
-            try:
-                if key.key_type == VpnKeyType.XRAY:
-                    await self.xray.revoke_xray_key_system(key.id)  # type: ignore[attr-defined]
-                elif key.key_type == VpnKeyType.HYSTERIA2:
-                    if self.hysteria is None:
-                        raise RuntimeError("Hysteria2 service not wired for expiry revocation")
-                    await self.hysteria.revoke_hysteria2_key_system(key.id)  # type: ignore[attr-defined]
+        attempted: set[int] = set()
+        failed = 0
+        while True:
+            limit = failed + _EXPIRY_BATCH
+            batch = await self.vpn_keys.list_expired_active(now, limit=limit)
+            fresh = [key for key in batch if key.id not in attempted]
+            if not fresh:
+                return count
+            for key in fresh:
+                attempted.add(key.id)
+                if await self._revoke_expired_key(key):
+                    count += 1
                 else:
-                    await self.awg.revoke_awg_key_system(key.id)  # type: ignore[attr-defined]
-                count += 1
-                await self._notify_owner_expired(key)
-            except Exception as exc:
-                logger.warning(
-                    "Не удалось отозвать истёкший ключ key_id=%s owner_user_id=%s key_type=%s reason=%s",
-                    key.id,
-                    key.owner_user_id,
-                    key.key_type.value,
-                    exc,
-                    exc_info=True,
-                )
-                if self._backend_health is not None:
-                    record = getattr(self._backend_health, "record_skipped_revocation", None)
-                    if record is not None:
-                        record()
-        return count
+                    failed += 1
+            if len(batch) < limit:
+                return count
+
+    async def _revoke_expired_key(self, key: VpnKey) -> bool:
+        """Revoke one expired key and notify its owner; False when the revoke failed."""
+        try:
+            if key.key_type == VpnKeyType.XRAY:
+                await self.xray.revoke_xray_key_system(key.id)  # type: ignore[attr-defined]
+            elif key.key_type == VpnKeyType.HYSTERIA2:
+                if self.hysteria is None:
+                    raise RuntimeError("Hysteria2 service not wired for expiry revocation")
+                await self.hysteria.revoke_hysteria2_key_system(key.id)  # type: ignore[attr-defined]
+            else:
+                await self.awg.revoke_awg_key_system(key.id)  # type: ignore[attr-defined]
+        except Exception as exc:
+            logger.warning(
+                "Не удалось отозвать истёкший ключ key_id=%s owner_user_id=%s key_type=%s reason=%s",
+                key.id,
+                key.owner_user_id,
+                key.key_type.value,
+                exc,
+                exc_info=True,
+            )
+            if self._backend_health is not None:
+                record = getattr(self._backend_health, "record_skipped_revocation", None)
+                if record is not None:
+                    record()
+            return False
+        await self._notify_owner_expired(key)
+        return True
 
     async def notify_expiring_keys(self) -> int:
         """Send reminders to owners of keys expiring within the configured lead times."""

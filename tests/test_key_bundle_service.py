@@ -682,6 +682,66 @@ def test_create_bundle_never_looks_successful_when_rollback_itself_fails(tmp_pat
     asyncio.run(run())
 
 
+def test_create_bundle_unwinds_a_child_whose_attach_failed(tmp_path: Path) -> None:
+    """Z03-004: the child is live on its backend before the attach; an attach that
+    fails must not leave it there, unattached and outside the rollback."""
+
+    async def run() -> None:
+        h = await _build(tmp_path)
+        try:
+            original = h.bundles.attach_key_to_bundle
+            calls = 0
+
+            async def flaky_attach(key_id: int, bundle_id: int, now: str) -> None:
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise RuntimeError("attach exploded")
+                await original(key_id, bundle_id, now)
+
+            h.bundles.attach_key_to_bundle = flaky_attach  # type: ignore[method-assign]
+            with pytest.raises(RuntimeError, match="attach exploded"):
+                await h.service.create_bundle(ADMIN, h.owner, None)
+
+            assert await h.count("key_bundles") == 0
+            assert h.live_clients() == []
+            assert await h.count("vpn_keys") == 0
+        finally:
+            await h.db.close()
+
+    asyncio.run(run())
+
+
+def test_cancelled_create_bundle_is_unwound(tmp_path: Path) -> None:
+    """Z03-016: a create cancelled mid-way (bot shutdown) is rolled back too, instead
+    of leaving an ACTIVE bundle holding half its children."""
+
+    async def run() -> None:
+        h = await _build(tmp_path)
+        try:
+            original = h.bundles.attach_key_to_bundle
+            calls = 0
+
+            async def cancelled_attach(key_id: int, bundle_id: int, now: str) -> None:
+                nonlocal calls
+                calls += 1
+                if calls == 3:
+                    raise asyncio.CancelledError
+                await original(key_id, bundle_id, now)
+
+            h.bundles.attach_key_to_bundle = cancelled_attach  # type: ignore[method-assign]
+            with pytest.raises(asyncio.CancelledError):
+                await h.service.create_bundle(ADMIN, h.owner, None)
+
+            assert await h.count("key_bundles") == 0
+            assert h.live_clients() == []
+            assert h.audit.actions().count("key_bundle_create_rolled_back") == 1
+        finally:
+            await h.db.close()
+
+    asyncio.run(run())
+
+
 def test_create_bundle_gives_up_on_repeated_label_collisions(tmp_path: Path) -> None:
     async def run() -> None:
         h = await _build(tmp_path, ids=_Ids(fixed_key_name="FIXED"))
