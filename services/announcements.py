@@ -421,7 +421,10 @@ class AnnouncementService:
             raise
 
         result = await self._ledger_result(batch.id, last_seen_id=last_seen_id)
-        completed = result.failed == 0
+        # Finished when no delivery failed. ``result.failed`` also counts the skipped
+        # ones (recipients no longer eligible), and a skip is final: counting it
+        # kept the batch "failed" forever, and «Повторить» never picks a skip up.
+        completed = not result.failed_user_ids
         await self.announcements.set_batch_status(batch.id, "completed" if completed else "failed", self._now(), completed=completed)
         await self.announcements.refresh_batch_counts(batch.id, self._now())
         logger.info(

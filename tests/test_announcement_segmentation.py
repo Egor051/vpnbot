@@ -279,3 +279,47 @@ def test_scheduled_segment_targets_pending_role_and_skips_blocked_on_send(tmp_pa
             await db.close()
 
     asyncio.run(run())
+
+
+def test_batch_with_only_skipped_leftovers_completes(tmp_path: Path) -> None:
+    """Audit Z02-004: a skipped delivery (recipient no longer eligible) is final,
+    but it was counted as a failure, so the batch stayed "failed" and listed as
+    unfinished forever — and «Повторить» could never finish it."""
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db")
+        await db.connect()
+        try:
+            await db.bootstrap()
+            users = UserRepository(db)
+            await _add_user(users, 1, UserRole.SUPERADMIN)
+            await _add_user(users, 10, UserRole.PENDING_USER)
+            await _add_user(users, 11, UserRole.PENDING_USER)
+            repo = AnnouncementRepository(db)
+            service = AnnouncementService(
+                users=_Users(),  # type: ignore[arg-type]
+                users_repo=users,
+                announcements=repo,
+                audit=_AuditWithClock(),  # type: ignore[arg-type]
+                delay_seconds=0,
+            )
+            batch = await service.schedule_to_all(
+                actor_user_id=1,
+                from_chat_id=1,
+                message_id=77,
+                scheduled_at="2099-01-01T00:00:00",
+                recipient_filter=RecipientFilter.create(roles=("PENDING_USER",)),
+            )
+            await users.set_role(11, UserRole.BLOCKED_USER, "now", blocked_at="now")
+
+            await service.resume_batch(actor_user_id=1, bot=_Bot(), announcement_id=batch.id, retry_failed=False)
+
+            stored = await repo.get_batch(batch.id)
+            assert stored is not None
+            assert stored.status == "completed"
+            assert stored.completed_at is not None
+            assert batch.id not in [b.id for b in await repo.list_incomplete_batches(limit=10)]
+        finally:
+            await db.close()
+
+    asyncio.run(run())
