@@ -575,22 +575,21 @@ class XrayConfigAdapter:
                 suffix=".json",
                 content=content,
             )
-        old_umask = os.umask(0o177)
-        try:
-            with tempfile.NamedTemporaryFile(
-                "w",
-                encoding="utf-8",
-                dir=self.config_path.parent,
-                prefix=f".{self.config_path.name}.",
-                suffix=".json",
-                delete=False,
-            ) as file:
-                file.write(content)
-                file.flush()
-                await asyncio.to_thread(os.fsync, file.fileno())
-                temp_path = Path(file.name)
-        finally:
-            os.umask(old_umask)
+        # NamedTemporaryFile (mkstemp) creates the file 0600 by itself. No os.umask()
+        # here: the umask is process-wide, and holding it across the await below
+        # would apply it to whatever any other coroutine or thread creates meanwhile.
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=self.config_path.parent,
+            prefix=f".{self.config_path.name}.",
+            suffix=".json",
+            delete=False,
+        ) as file:
+            file.write(content)
+            file.flush()
+            await asyncio.to_thread(os.fsync, file.fileno())
+            temp_path = Path(file.name)
         if mode_from.exists():
             await async_copy_stat(mode_from, temp_path)
         return temp_path
@@ -850,25 +849,22 @@ class XrayConfigAdapter:
         tmp_path: Path | None = None
         try:
             # Write next to the (private) config rather than /tmp: the payload carries the
-            # server REALITY privateKey and all client UUIDs. umask(0o177) guarantees the
-            # file is 0600 from creation (no copy-then-chmod world-readable window).
+            # server REALITY privateKey and all client UUIDs. NamedTemporaryFile (mkstemp)
+            # creates it 0600 (no copy-then-chmod world-readable window) without touching
+            # the process-wide umask.
             content = json.dumps(inbound_payload, ensure_ascii=False)
-            old_umask = os.umask(0o177)
-            try:
-                with tempfile.NamedTemporaryFile(
-                    "w",
-                    encoding="utf-8",
-                    dir=self.config_path.parent,
-                    prefix=f".{self.config_path.name}.inbound.",
-                    suffix=".json",
-                    delete=False,
-                ) as f:
-                    f.write(content)
-                    f.flush()
-                    os.fsync(f.fileno())
-                    tmp_path = Path(f.name)
-            finally:
-                os.umask(old_umask)
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                dir=self.config_path.parent,
+                prefix=f".{self.config_path.name}.inbound.",
+                suffix=".json",
+                delete=False,
+            ) as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+                tmp_path = Path(f.name)
 
             rmi_result = await self.shell.run(
                 ["xray", "api", "rmi", f"--server={self.stats_server}", self.inbound_tag],

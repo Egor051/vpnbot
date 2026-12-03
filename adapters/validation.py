@@ -10,10 +10,11 @@ def reject_option_like(value: str, field: str, *, error: type[Exception] = Value
     """Reject a value bound for a subprocess argv slot that is empty, whitespace, or option-like.
 
     A leading ``-`` would be parsed as a flag by the invoked tool (systemctl / awg /
-    xray); embedded whitespace could word-split or smuggle a second token. Returns the
-    value unchanged when safe so callers can assign inline.
+    xray); embedded whitespace could word-split or smuggle a second token, and a
+    control character (NUL, ESC, DEL, ...) has no business in a unit, interface or
+    tag name either. Returns the value unchanged when safe so callers can assign inline.
     """
-    if not value or value.startswith("-") or any(ch.isspace() for ch in value):
+    if not value or value.startswith("-") or _has_control_or_space(value):
         raise error(f"{field} содержит недопустимое значение для аргумента команды: {value!r}")
     return value
 

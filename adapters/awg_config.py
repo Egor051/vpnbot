@@ -27,6 +27,10 @@ logger = logging.getLogger(__name__)
 
 MACHINE_OUTPUT_LIMIT = 1024 * 1024
 
+# The comment lines that frame a managed peer block (see AwgConfigAdapter._peer_block).
+_MANAGED_START_PREFIX = "# vpn-bot peer start key_id="
+_MANAGED_END_PREFIX = "# vpn-bot peer end key_id="
+
 
 @dataclass(frozen=True, slots=True)
 class AwgServerConfig:
@@ -568,14 +572,13 @@ class AwgConfigAdapter:
         return directory / self._validation_candidate_filename()
 
     def _write_candidate_file(self, path: Path, text: str) -> None:
-        old_umask = os.umask(0o177)
-        try:
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(text)
-                handle.flush()
-                os.fsync(handle.fileno())
-        finally:
-            os.umask(old_umask)
+        # Created 0600 by the open() mode itself; no os.umask(), which is process-wide
+        # and would leak into whatever another thread creates at the same moment.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
 
     async def _validate_candidate_config(self, text: str) -> None:
         self._parse_sections(text)
@@ -618,22 +621,20 @@ class AwgConfigAdapter:
             stripped = await self._quick_strip(config_path)
             if not stripped.ok:
                 raise AwgApplyError("Не удалось подготовить AWG config для syncconf")
-            old_umask = os.umask(0o177)
-            try:
-                with tempfile.NamedTemporaryFile(
-                    "w",
-                    encoding="utf-8",
-                    dir=config_path.parent,
-                    prefix=f".{config_path.name}.",
-                    suffix=".conf",
-                    delete=False,
-                ) as tmp:
-                    tmp.write(stripped.stdout)
-                    tmp.flush()
-                    await asyncio.to_thread(os.fsync, tmp.fileno())
-                    stripped_path = Path(tmp.name)
-            finally:
-                os.umask(old_umask)
+            # mkstemp creates it 0600; the process-wide umask is left alone (it would
+            # otherwise be held across the await below).
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                dir=config_path.parent,
+                prefix=f".{config_path.name}.",
+                suffix=".conf",
+                delete=False,
+            ) as tmp:
+                tmp.write(stripped.stdout)
+                tmp.flush()
+                await asyncio.to_thread(os.fsync, tmp.fileno())
+                stripped_path = Path(tmp.name)
             result = await self._run_awg_or_wg(["syncconf", self.interface, str(stripped_path)], timeout=15)
             if not result.ok:
                 raise AwgApplyError("Не удалось синхронизировать AWG runtime из восстановленного config")
@@ -760,13 +761,28 @@ class AwgConfigAdapter:
             index += 1
             while index < len(lines):
                 stripped = lines[index].strip()
-                if stripped.startswith("[") and stripped.endswith("]"):
+                # The next section header ends this peer, and so does the start marker
+                # of the next managed block: that marker belongs to the peer after it.
+                if (stripped.startswith("[") and stripped.endswith("]")) or stripped.startswith(_MANAGED_START_PREFIX):
                     break
                 block.append(lines[index])
                 index += 1
             section = self._parse_sections("\n".join(["[Interface]", *block]))[-1]
             if section.options.get("PublicKey") == public_key:
                 removed = True
+                # A peer that closes a managed block takes that block's start marker
+                # (the line right before its [Peer]) with it, or the marker would dangle.
+                closed = {
+                    line.strip()[len(_MANAGED_END_PREFIX):].strip()
+                    for line in block
+                    if line.strip().startswith(_MANAGED_END_PREFIX)
+                }
+                if closed and updated_lines:
+                    previous = updated_lines[-1].strip()
+                    if previous.startswith(_MANAGED_START_PREFIX):
+                        opened = previous[len(_MANAGED_START_PREFIX):].split(maxsplit=1)
+                        if opened and opened[0] in closed:
+                            updated_lines.pop()
                 continue
             updated_lines.extend(lines[start:index])
 
@@ -863,7 +879,9 @@ class AwgConfigAdapter:
         return "\n".join(lines)
 
     def _managed_block_exists(self, text: str, key_id: int) -> bool:
-        return any(line.startswith(f"# vpn-bot peer start key_id={key_id} ") for line in text.splitlines())
+        # Stripped like _remove_managed_block/_managed_block_lines read the marker, so an
+        # indented marker is seen here too instead of being written a second time.
+        return any(line.strip().startswith(f"# vpn-bot peer start key_id={key_id} ") for line in text.splitlines())
 
     def _remove_managed_block(self, text: str, key_id: int) -> str:
         lines = text.splitlines()
@@ -963,21 +981,18 @@ class AwgConfigAdapter:
                 # with a hidden prefix — content is 0600 but the private dir avoids leaving
                 # secret-bearing temp files in a shared tmpfs. Direct mode only (the bot owns
                 # this dir here); helper mode embeds the PSK in the applied config text.
-                old_umask = os.umask(0o177)
-                try:
-                    with tempfile.NamedTemporaryFile(
-                        "w",
-                        encoding="utf-8",
-                        dir=self.config_path.parent,
-                        prefix=f".{self.config_path.name}.psk.",
-                        delete=False,
-                    ) as tmp:
-                        tmp.write(preshared_key + "\n")
-                        tmp.flush()
-                        await asyncio.to_thread(os.fsync, tmp.fileno())
-                        temp_path = tmp.name
-                finally:
-                    os.umask(old_umask)
+                # mkstemp creates it 0600 without the process-wide umask.
+                with tempfile.NamedTemporaryFile(
+                    "w",
+                    encoding="utf-8",
+                    dir=self.config_path.parent,
+                    prefix=f".{self.config_path.name}.psk.",
+                    delete=False,
+                ) as tmp:
+                    tmp.write(preshared_key + "\n")
+                    tmp.flush()
+                    await asyncio.to_thread(os.fsync, tmp.fileno())
+                    temp_path = tmp.name
                 args.extend(["preshared-key", temp_path])
             args.extend(["allowed-ips", f"{client_ip}/32", "persistent-keepalive", str(self.persistent_keepalive)])
             result = await self._run_awg_or_wg(args, timeout=15, sensitive_values=[preshared_key or ""])

@@ -42,19 +42,24 @@ class ConfigFileLock:
     def _acquire_sync(self) -> None:
         self._ensure_lock_dir()
         file = self.lock_path.open("a+", encoding="utf-8")
-        if os.name == "posix":
-            import fcntl
+        try:
+            if os.name == "posix":
+                import fcntl
 
-            deadline = time.monotonic() + self.timeout
-            while True:
-                try:
-                    fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError as exc:
-                    if time.monotonic() >= deadline:
-                        file.close()
-                        raise ConfigLockBusyError("config lock busy: другой процесс уже изменяет конфигурацию") from exc
-                    time.sleep(min(self.poll_interval, max(deadline - time.monotonic(), 0.0)))
+                deadline = time.monotonic() + self.timeout
+                while True:
+                    try:
+                        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError as exc:
+                        if time.monotonic() >= deadline:
+                            raise ConfigLockBusyError("config lock busy: другой процесс уже изменяет конфигурацию") from exc
+                        time.sleep(min(self.poll_interval, max(deadline - time.monotonic(), 0.0)))
+        except BaseException:
+            # Busy, interrupted, or flock failed some other way: the lock is not
+            # held, so the descriptor must not outlive this call.
+            file.close()
+            raise
         self._file = file
 
     def _release_sync(self) -> None:
@@ -84,22 +89,27 @@ class ConfigFileLock:
     async def __aenter__(self) -> Self:
         await asyncio.to_thread(self._ensure_lock_dir)
         file = self.lock_path.open("a+", encoding="utf-8")
-        if os.name == "posix":
-            import fcntl
+        try:
+            if os.name == "posix":
+                import fcntl
 
-            deadline = time.monotonic() + self.timeout
-            while True:
-                try:
-                    # LOCK_NB makes flock non-blocking, so it is safe to call directly on the
-                    # event loop without an executor (avoids the deprecated get_event_loop()).
-                    fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError as exc:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        file.close()
-                        raise ConfigLockBusyError("config lock busy: другой процесс уже изменяет конфигурацию") from exc
-                    await asyncio.sleep(min(self.poll_interval, remaining))
+                deadline = time.monotonic() + self.timeout
+                while True:
+                    try:
+                        # LOCK_NB makes flock non-blocking, so it is safe to call directly on the
+                        # event loop without an executor (avoids the deprecated get_event_loop()).
+                        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError as exc:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise ConfigLockBusyError("config lock busy: другой процесс уже изменяет конфигурацию") from exc
+                        await asyncio.sleep(min(self.poll_interval, remaining))
+        except BaseException:
+            # Busy, cancelled while polling, or flock failed some other way: the lock
+            # is not held, so the descriptor must not outlive this call.
+            file.close()
+            raise
         self._file = file
         return self
 

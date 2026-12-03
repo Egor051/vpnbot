@@ -509,3 +509,53 @@ Address = 10.0.0.1/24
         encoding="utf-8",
     )
     return path
+
+
+# Z03-006 / Z03-017: identity-based removal and managed markers.
+_KEY_A = "A" * 43 + "="
+_KEY_B = "B" * 43 + "="
+_KEY_C = "C" * 43 + "="
+
+
+def _managed(adapter: AwgConfigAdapter, key_id: int, public_key: str, ip: str) -> str:
+    return adapter._peer_block(key_id, 100, public_key, None, ip, label=f"k{key_id}")
+
+
+def test_identity_removal_keeps_the_next_managed_start_marker(tmp_path: Path) -> None:
+    """A legacy (unmanaged) peer right before a managed block: removing it by public
+    key must not swallow the next block's start marker, which sits between them."""
+    adapter = _adapter(tmp_path / "awg0.conf")
+    text = (
+        "[Interface]\nPrivateKey = server\nAddress = 10.0.0.1/24\n\n"
+        f"[Peer]\nPublicKey = {_KEY_A}\nAllowedIPs = 10.0.0.2/32\n\n"
+        + _managed(adapter, 7, _KEY_B, "10.0.0.3")
+    )
+    updated = adapter._remove_peer_section_by_identity(text, public_key=_KEY_A)
+    assert _KEY_A not in updated
+    assert adapter._managed_block_exists(updated, 7)
+    assert adapter._managed_block_lines(updated, 7) is not None
+    # Key 7 still removes cleanly by its markers.
+    assert _KEY_B not in adapter._remove_managed_block(updated, 7)
+
+
+def test_identity_removal_of_a_managed_peer_drops_its_start_marker(tmp_path: Path) -> None:
+    """A peer found by identity inside a managed block (registered under another key
+    id) goes with its start marker, so no start marker is left without its end."""
+    adapter = _adapter(tmp_path / "awg0.conf")
+    text = (
+        "[Interface]\nPrivateKey = server\nAddress = 10.0.0.1/24\n\n"
+        + _managed(adapter, 5, _KEY_A, "10.0.0.2")
+        + _managed(adapter, 6, _KEY_C, "10.0.0.4")
+    )
+    updated = adapter._remove_peer_section_by_identity(text, public_key=_KEY_A)
+    assert _KEY_A not in updated
+    assert not adapter._managed_block_exists(updated, 5)
+    assert adapter._remove_managed_block(updated, 5) == updated
+    assert adapter._managed_block_lines(updated, 6) is not None
+
+
+def test_indented_managed_marker_is_seen_as_existing(tmp_path: Path) -> None:
+    adapter = _adapter(tmp_path / "awg0.conf")
+    block = _managed(adapter, 9, _KEY_A, "10.0.0.2")
+    indented = "\n".join(f"  {line}" if line.startswith("#") else line for line in block.splitlines())
+    assert adapter._managed_block_exists(indented, 9)
