@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -102,10 +103,24 @@ def test_garbage_is_returned_unchanged(asn_db: Path, value: str) -> None:
     assert ip_asn.lookup_asn(value) is None
 
 
-def test_ipv6_literal_is_returned_unchanged(asn_db: Path) -> None:
-    # IPv4-only deployment: v6 literals leaking from logs are passed through.
-    assert ip_asn.normalize_ip("2001:db8::1") == "2001:db8::1"
+# Invariant (audit Z04-009): the temporary IPv6 addresses one client rotates inside
+# its line's /64 are one network, not one each (which raised false alerts and
+# auto-revokes, and put the full addresses in the alert); another /64 is another.
+def test_ipv6_addresses_collapse_to_their_64(asn_db: Path) -> None:
+    assert ip_asn.normalize_ip("2001:db8:1:2:aaaa::1") == "2001:db8:1:2::/64"
+    assert ip_asn.normalize_ip("2001:db8:1:2:bbbb:cccc:dddd:9") == "2001:db8:1:2::/64"
+    assert ip_asn.normalize_ip("2001:db8:1:3::1") == "2001:db8:1:3::/64"
+    assert ip_asn.normalize_ip("fe80::1%eth0") == "fe80::/64"
     assert ip_asn.lookup_asn("2001:db8::1") is None
+
+
+# Invariant (audit Z04-009): an IPv4-mapped IPv6 address, as a dual-stack listener
+# logs it, is resolved as its IPv4 address.
+def test_ipv4_mapped_address_is_resolved_as_ipv4(asn_db: Path) -> None:
+    assert ip_asn.normalize_ip("::ffff:91.79.3.141") == "AS8359"
+    assert ip_asn.lookup_asn("::ffff:91.79.3.141") == 8359
+    assert ip_asn.lookup_country("::ffff:91.79.3.141") == "RU"
+    assert ip_asn.normalize_ip("::ffff:192.0.2.5") == "192.0.2.0/24"
 
 
 # --------------------------------------------------------------- cache reloading
@@ -119,6 +134,28 @@ def test_cache_reloads_when_file_changes(asn_db: Path) -> None:
         "91.79.3.0\t91.79.3.255\t64500\tRU\tRENAMED-CARRIER\n",
         encoding="utf-8",
     )
+    assert ip_asn.normalize_ip("91.79.3.141") == "AS64500"
+
+
+# Invariant (audit Z04-008): a lookup never waits for a load running in another
+# thread — it answers from the table it already has — and refresh() is the call
+# that does the (blocking) reload, meant for a worker thread.
+def test_a_lookup_does_not_wait_for_a_load_in_progress(asn_db: Path) -> None:
+    assert ip_asn.normalize_ip("91.79.3.141") == "AS8359"
+    asn_db.write_text("91.79.3.0\t91.79.3.255\t64500\tRU\tRENAMED-CARRIER\n", encoding="utf-8")
+    results: list[str] = []
+    ip_asn._LOCK.acquire()  # another thread is loading the new file
+    try:
+        lookup = threading.Thread(target=lambda: results.append(ip_asn.normalize_ip("91.79.3.141")), daemon=True)
+        lookup.start()
+        lookup.join(timeout=5)
+        finished = not lookup.is_alive()
+    finally:
+        ip_asn._LOCK.release()
+    lookup.join(timeout=5)
+    assert finished, "the lookup waited for the load"
+    assert results == ["AS8359"]
+    assert ip_asn.refresh() == 1
     assert ip_asn.normalize_ip("91.79.3.141") == "AS64500"
 
 

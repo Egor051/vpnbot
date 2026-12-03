@@ -551,3 +551,155 @@ def test_garbage_ip_does_not_crash_detector():
     svc.bot.send_message.assert_called_once()
     text = svc.bot.send_message.call_args.args[1]
     assert "garbage-not-an-ip: 1 IP" in text
+
+
+# ------------------------------------------------------------------ audit Z04 regressions
+
+
+def _alerting_service(**kwargs):
+    key = _awg_key(key_id=40, public_key="pkZ")
+    vpn_keys_mock = AsyncMock()
+    vpn_keys_mock.get_by_id.return_value = key
+    vpn_keys_mock.list_by_type_statuses.return_value = [key]
+    defaults = dict(vpn_keys=vpn_keys_mock, unique_nets=3, window_seconds=3600, cooldown_seconds=7200)
+    defaults.update(kwargs)
+    return _make_service(**defaults)
+
+
+def _record_sharing(svc, key_id, at):
+    # Three distinct /24s (no ASN database in these tests) => three networks.
+    for offset, ip in enumerate(("10.0.0.1", "10.1.0.2", "10.2.0.3")):
+        svc._record_ip(key_id, at + offset, ip)
+
+
+def test_cooldown_survives_the_observations_ageing_out():
+    """Audit Z04-006: a key whose IPs aged out of the window (shorter than the
+    cooldown) is not alerted again before its cooldown has passed."""
+    svc = _alerting_service()
+    start = time_module.time()
+    _record_sharing(svc, 40, start)
+    asyncio.run(svc._check_thresholds(start + 10))
+    assert svc.bot.send_message.call_count == 1
+
+    # One window of silence: every observation ages out.
+    quiet = start + 3600 + 100
+    asyncio.run(svc._check_thresholds(quiet))
+    # Sharing again, still inside the 7200 s cooldown.
+    _record_sharing(svc, 40, quiet + 10)
+    asyncio.run(svc._check_thresholds(quiet + 20))
+
+    assert svc.bot.send_message.call_count == 1
+
+
+def test_a_failed_auto_revoke_error_is_html_escaped_in_the_alert():
+    """Audit Z04-007: alerts go out with parse_mode=HTML; an error with < or &
+    made Telegram refuse the whole alert."""
+    awg_service = AsyncMock()
+    awg_service.revoke_awg_key_system.side_effect = RuntimeError("apply failed: <stdin> & more")
+    svc = _alerting_service(auto_revoke=True, concurrent_window_seconds=600, awg_service=awg_service, cooldown_seconds=0)
+    now = time_module.time()
+    _record_sharing(svc, 40, now - 30)
+
+    asyncio.run(svc._check_thresholds(now))
+
+    (text,) = [call.args[1] for call in svc.bot.send_message.call_args_list]
+    assert "apply failed: &lt;stdin&gt; &amp; more" in text
+    assert "<stdin>" not in text
+
+
+def test_an_alert_hit_by_flood_control_is_sent_after_the_wait():
+    """Audit Z04-027: TelegramRetryAfter is waited out and the alert sent once more."""
+    from aiogram.exceptions import TelegramRetryAfter
+
+    svc = _alerting_service(cooldown_seconds=0)
+    flood = TelegramRetryAfter(method=MagicMock(), message="Too Many Requests", retry_after=3)
+    svc.bot.send_message.side_effect = [flood, None]
+    now = time_module.time()
+    _record_sharing(svc, 40, now - 30)
+
+    with patch("services.anomaly_detection.asyncio.sleep", new=AsyncMock()) as sleep:
+        asyncio.run(svc._check_thresholds(now))
+
+    assert svc.bot.send_message.call_count == 2
+    sleep.assert_awaited_once_with(3)
+
+
+def test_an_alert_whose_flood_wait_is_too_long_is_dropped_without_waiting():
+    from aiogram.exceptions import TelegramRetryAfter
+
+    svc = _alerting_service(cooldown_seconds=0)
+    svc.bot.send_message.side_effect = TelegramRetryAfter(method=MagicMock(), message="Too Many Requests", retry_after=600)
+    now = time_module.time()
+    _record_sharing(svc, 40, now - 30)
+
+    with patch("services.anomaly_detection.asyncio.sleep", new=AsyncMock()) as sleep:
+        asyncio.run(svc._check_thresholds(now))
+
+    assert svc.bot.send_message.call_count == 1
+    sleep.assert_not_awaited()
+
+
+def _xray_scan_service(tmp_path):
+    key = _xray_key(key_id=31, email_label="xray_label1")
+
+    def _list(key_type, statuses, limit, after_id):
+        return [key] if after_id == 0 else []
+
+    vpn_keys_mock = AsyncMock()
+    vpn_keys_mock.list_by_type_statuses = AsyncMock(side_effect=_list)
+    return _make_service(vpn_keys=vpn_keys_mock, xray_access_log_path=str(tmp_path / "access.log"))
+
+
+def test_a_line_written_later_in_the_last_scanned_second_is_not_skipped(tmp_path):
+    """Audit Z04-025: the log has one-second resolution; a line of the second the
+    previous scan ended on, written after that scan, is still ingested — once."""
+    import datetime as dt
+
+    svc = _xray_scan_service(tmp_path)
+    now = time_module.time()
+    ts_str = dt.datetime.fromtimestamp(now - 60).strftime("%Y/%m/%d %H:%M:%S")
+    log = tmp_path / "access.log"
+    log.write_text(f"{ts_str} from 1.2.3.4:5678 accepted tcp:x.com:443 email: xray_label1 [vless]\n")
+    asyncio.run(svc._sample_xray_log(now))
+
+    with log.open("a") as fh:
+        fh.write(f"{ts_str} from 5.6.7.8:5678 accepted tcp:x.com:443 email: xray_label1 [vless]\n")
+    asyncio.run(svc._sample_xray_log(now + 1))
+    asyncio.run(svc._sample_xray_log(now + 2))
+
+    assert sorted(ip for _ts, ip in svc._observations[31]) == ["1.2.3.4", "5.6.7.8"]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("[::ffff:1.2.3.4]:5678", "::ffff:1.2.3.4"), ("tcp:1.2.3.4:5678", "1.2.3.4"), ("[2001:db8::7]:443", "2001:db8::7")],
+)
+def test_xray_log_sources_in_every_logged_form_are_parsed(tmp_path, source, expected):
+    """Audit Z04-026: the bracketed IPv4-mapped form a dual-stack listener logs
+    (and a network-prefixed source) is a connection like any other."""
+    import datetime as dt
+
+    svc = _xray_scan_service(tmp_path)
+    now = time_module.time()
+    ts_str = dt.datetime.fromtimestamp(now - 60).strftime("%Y/%m/%d %H:%M:%S")
+    (tmp_path / "access.log").write_text(f"{ts_str} from {source} accepted tcp:x.com:443 email: xray_label1 [vless]\n")
+
+    asyncio.run(svc._sample_xray_log(now))
+
+    assert [ip for _ts, ip in svc._observations[31]] == [expected]
+
+
+def test_check_all_loads_the_asn_database_off_the_event_loop(monkeypatch):
+    """Audit Z04-008: the (blocking) table load runs in a worker thread before
+    the scan, so the normalizations of the scan never parse the dump inline."""
+    import threading
+
+    threads: list[int] = []
+    monkeypatch.setattr(ip_asn, "refresh", lambda: threads.append(threading.get_ident()) or 0)
+    svc = _make_service()
+    svc._removed = lambda name: True
+
+    asyncio.run(svc.check_all())
+
+    assert len(threads) == 1
+    assert threads[0] != threading.get_ident()

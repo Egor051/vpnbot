@@ -1,6 +1,7 @@
 
 import asyncio
 import collections
+import html
 import ipaddress
 import logging
 import re
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from aiogram import Bot
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from adapters import ip_asn
@@ -33,9 +35,29 @@ _XRAY_LOG_TAIL_BYTES = 2 * 1024 * 1024  # 2 MB tail read
 # cutoff / this skew guard, degrading to "no Xray anomaly signal" rather than a
 # wrong one. A small tolerance absorbs benign clock jitter between write and read.
 _XRAY_LOG_FUTURE_SKEW_SECONDS = 120.0
+# The source is an IPv4 address or a bracketed IPv6 one; the bracketed form
+# includes the IPv4-mapped ``[::ffff:a.b.c.d]`` a dual-stack listener logs. A
+# ``tcp:``/``udp:`` network prefix, which some inbounds put before it, is skipped.
 _XRAY_LOG_RE = re.compile(
-    r"from ([\d.]+|\[[\da-fA-F:]+\]):\d+.*?email: (\S+)"
+    r"from (?:(?:tcp|udp):)?([\d.]+|\[[\da-fA-F:.]+\]):\d+.*?email: (\S+)"
 )
+# Flood control: an alert is retried once after Telegram's retry_after when that
+# wait is at most this long; a longer one would hold up the whole scan.
+_ALERT_RETRY_AFTER_MAX_SECONDS = 60.0
+# Every alert cuts the auto-revoke error to this many characters.
+_ALERT_ERROR_CHARS = 120
+
+
+def _alert_error(error: str) -> str:
+    """The auto-revoke error as alert text: cut, then HTML-escaped.
+
+    Alerts are sent with parse_mode=HTML, and an exception text with a ``<`` or
+    ``&`` would make Telegram refuse the whole alert. Escaped after the cut, so
+    the cut never splits an entity.
+    """
+    return html.escape(error[:_ALERT_ERROR_CHARS])
+
+
 _XRAY_TS_RE = re.compile(r"^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})")
 
 
@@ -211,11 +233,16 @@ class AnomalyDetectionService:
         # from being re-recorded each scan (which would re-stamp it to "now",
         # doubling the effective window and defeating the concurrent-window check).
         self._xray_log_high_water: float = 0.0
+        # The (key_id, ip) pairs already ingested at that very second: the log has
+        # one-second resolution, so a scan can read a second that is still being
+        # written, and the next scan must take the rest of it, not skip it.
+        self._xray_log_seen_at_high_water: set[tuple[int, str]] = set()
 
     async def check_all(self) -> None:
         """Sample all backends for connection IPs and fire alerts when thresholds are exceeded."""
         now = time_module.time()
         await self._refresh_relay_source_ips()
+        await self._refresh_asn_database()
         self._evict_stale_last_alerted(now)
         if not self._removed("awg"):
             await self._sample_awg_endpoints(now)
@@ -224,6 +251,18 @@ class AnomalyDetectionService:
         await self._check_thresholds(now)
         if not self._removed("hysteria2"):
             await self._check_hysteria_online(now)
+
+    async def _refresh_asn_database(self) -> None:
+        """Load the IP-to-ASN table, when it changed, in a worker thread.
+
+        Parsing the whole dump takes seconds; done here, off the event loop, the
+        normalizations of this scan find it loaded. A failure only leaves the
+        previous table (or the /24 fallback) in use.
+        """
+        try:
+            await asyncio.to_thread(ip_asn.refresh)
+        except Exception:
+            logger.warning("Failed to load the IP-to-ASN database for anomaly detection", exc_info=True)
 
     def _removed(self, name: str) -> bool:
         check = getattr(self._uninstalled, "is_uninstalled", None)
@@ -309,13 +348,20 @@ class AnomalyDetectionService:
         # clock (e.g. a log written in a different timezone) instead of trusting them.
         future_bound = now + _XRAY_LOG_FUTURE_SKEW_SECONDS
         previous_high_water = self._xray_log_high_water
+        seen_at_high_water = self._xray_log_seen_at_high_water
         max_ts = previous_high_water
         for key_id, ip, ts in entries:
-            if ts <= previous_high_water or ts > future_bound:
+            if ts < previous_high_water or ts > future_bound:
+                continue
+            if ts == previous_high_water and (key_id, ip) in seen_at_high_water:
                 continue
             self._record_ip(key_id, ts, ip)
             if ts > max_ts:
                 max_ts = ts
+        at_max = {(key_id, ip) for key_id, ip, ts in entries if ts == max_ts}
+        self._xray_log_seen_at_high_water = (
+            seen_at_high_water | at_max if max_ts == previous_high_water else at_max
+        )
         self._xray_log_high_water = max_ts
 
     def _parse_xray_log_tail(
@@ -364,8 +410,11 @@ class AnomalyDetectionService:
             if not self._observations[key_id]:
                 # All samples aged out of the window; drop the key so the
                 # observation maps don't accumulate an entry per key seen.
+                # The cooldown stamp stays: the window is shorter than the
+                # cooldown, and dropping it here let a key that went quiet for one
+                # window alert (and be auto-revoked) again before its cooldown.
+                # _evict_stale_last_alerted drops it once the cooldown has passed.
                 del self._observations[key_id]
-                self._last_alerted.pop(key_id, None)
             if self._concurrent_window_seconds > 0:
                 trigger_ips = self._unique_ips_in_concurrent_window(key_id, now)
             else:
@@ -556,7 +605,7 @@ class AnomalyDetectionService:
             lines.append(t("anomaly_bundle_auto_revoked", count=revoked))
         elif revoke_error:
             lines.append(
-                t("anomaly_bundle_revoke_failed", count=len(members), error=revoke_error[:120])
+                t("anomaly_bundle_revoke_failed", count=len(members), error=_alert_error(revoke_error))
             )
         await self._send_alert_to_admins("\n".join(lines))
 
@@ -568,9 +617,9 @@ class AnomalyDetectionService:
         trigger_ips: frozenset[str],
         all_ips: frozenset[str],
     ) -> None:
-        # Log host-masked IPs only: the full IPs go to admins in the Telegram alert
-        # below (where they are needed to act), so the server log keeps just enough
-        # to spot a pattern without accumulating PII in log files.
+        # Log host-masked IPs only, so the server log keeps just enough to spot a
+        # pattern without accumulating PII in log files. (The Telegram alert below
+        # shows the networks — ASN, /24 or /64 — not the addresses.)
         logger.warning(
             "Anomaly: key #%d (%s) owner=%d trigger_ips=%d all_ips=%d ips=%s",
             key.id,
@@ -629,7 +678,7 @@ class AnomalyDetectionService:
         if auto_revoked:
             lines.append("🔒 <b>Ключ автоматически отозван</b>")
         elif revoke_error:
-            lines.append(f"⚠️ Авто-отзыв не удался: {revoke_error[:120]}")
+            lines.append(f"⚠️ Авто-отзыв не удался: {_alert_error(revoke_error)}")
         await self._send_alert_to_admins("\n".join(lines))
 
     # ------------------------------------------------------ Hysteria2 (conn count)
@@ -696,7 +745,7 @@ class AnomalyDetectionService:
         if auto_revoked:
             lines.append("🔒 <b>Ключ автоматически отозван</b>")
         elif revoke_error:
-            lines.append(f"⚠️ Авто-отзыв не удался: {revoke_error[:120]}")
+            lines.append(f"⚠️ Авто-отзыв не удался: {_alert_error(revoke_error)}")
         await self._send_alert_to_admins("\n".join(lines))
 
     async def _fire_bundle_hysteria_alert(
@@ -726,7 +775,7 @@ class AnomalyDetectionService:
         if auto_revoked:
             lines.append(t("anomaly_bundle_auto_revoked", count=1))
         elif revoke_error:
-            lines.append(t("anomaly_bundle_revoke_failed", count=1, error=revoke_error[:120]))
+            lines.append(t("anomaly_bundle_revoke_failed", count=1, error=_alert_error(revoke_error)))
         await self._send_alert_to_admins("\n".join(lines))
 
     # ------------------------------------------------------------------ Alert I/O
@@ -770,6 +819,21 @@ class AnomalyDetectionService:
         for admin_id in self._admin_ids:
             try:
                 await self.bot.send_message(admin_id, text, reply_markup=keyboard)
+            except TelegramRetryAfter as exc:
+                # Flood control: once more after the wait Telegram asked for, so
+                # the alert is not lost when several fire at once.
+                if exc.retry_after > _ALERT_RETRY_AFTER_MAX_SECONDS:
+                    logger.warning(
+                        "Anomaly alert to admin %d dropped: flood control asks to wait %ss",
+                        admin_id,
+                        exc.retry_after,
+                    )
+                    continue
+                await asyncio.sleep(exc.retry_after)
+                try:
+                    await self.bot.send_message(admin_id, text, reply_markup=keyboard)
+                except Exception:
+                    logger.warning("Failed to send anomaly alert to admin %d", admin_id, exc_info=True)
             except Exception:
                 logger.warning("Failed to send anomaly alert to admin %d", admin_id, exc_info=True)
 
