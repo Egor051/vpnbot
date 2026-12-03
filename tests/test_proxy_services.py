@@ -250,6 +250,29 @@ def test_dante_adapter_uses_argv_and_hides_password() -> None:
     asyncio.run(run())
 
 
+class _ChpasswdFailingShell(_Shell):
+    async def run(self, args: list[str], **kwargs: object) -> ShellResult:
+        if args[0] == "chpasswd":
+            self.calls.append((tuple(args), None, ()))
+            return ShellResult(tuple(args), 1, "", "")
+        return await super().run(args, **kwargs)
+
+
+# Invariant (audit Z04-003): a create whose password cannot be set removes the
+# Linux user it has just made, so no account outlives the failed apply.
+def test_dante_adapter_create_removes_the_user_when_the_password_cannot_be_set() -> None:
+    async def run() -> None:
+        shell = _ChpasswdFailingShell()
+        adapter = DanteUserAdapter(shell=shell, login_prefix="vpn_socks_", system_user_shell="/usr/sbin/nologin")  # type: ignore[arg-type]
+        with pytest.raises(DanteUserError):
+            await adapter.create_user("vpn_socks_100_abcd", "secret-password")
+
+        assert ("userdel", "vpn_socks_100_abcd") in [call[0] for call in shell.calls]
+        assert "vpn_socks_100_abcd" not in shell.existing
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("method", ["exists", "create_user", "lock_user", "delete_user"])
 def test_dante_adapter_rejects_unmanaged_login(method: str) -> None:
     async def run() -> None:
