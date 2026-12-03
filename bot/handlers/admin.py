@@ -43,6 +43,7 @@ from bot.handlers.common import (
     config_delivery,
     offered_relays,
     parse_int_callback,
+    service_error_text,
 )
 from bot.keyboards.admin import (
     ADMIN_GROUPS,
@@ -87,6 +88,7 @@ from models.dto import RecipientFilter, TelegramUserProfile, User
 from models.access import is_blocked_user
 from models.enums import AccessRequestStatus, UserRole, VpnKeyType
 from services.errors import AccessDenied
+from services.notes import NoteValidationError, normalize_note
 from services.protocol_availability import Protocol
 from services.relay import require_relay_for_issue
 from services.user_locks import UserLockManager
@@ -1856,6 +1858,13 @@ async def admin_issue_note(message: Message, state: FSMContext, services: Servic
     try:
         await require_superadmin(services, message.from_user.id)
         note = _clean_note(message.text)
+        try:
+            # Checked here, not only by the key service at the last step: there the
+            # wizard is already cleared and the note error lost it.
+            normalize_note(note)
+        except NoteValidationError as exc:
+            await message.answer(service_error_text(exc))
+            return
         data = await state.get_data()
         key_type = str(data.get("key_type") or "")
         note_prompt_msg_id = data.get("note_prompt_msg_id")
@@ -2366,15 +2375,18 @@ async def admin_edit_user_note_input(message: Message, state: FSMContext, servic
         data = await state.get_data()
         user_id = int(data["target_user_id"])
         note_prompt_msg_id = data.get("note_prompt_msg_id")
+        try:
+            await services.notes.update_user_note(message.from_user.id, user_id, message.text)
+        except NoteValidationError as exc:
+            # The prompt (with «Отмена») stays and so does the step: type it again.
+            await message.answer(service_error_text(exc))
+            return
         if note_prompt_msg_id:
             with suppress(Exception):
                 await bot.delete_message(chat_id=message.chat.id, message_id=note_prompt_msg_id)
-        await services.notes.update_user_note(message.from_user.id, user_id, message.text)
         await state.clear()
         text, markup = await user_card_view(services, message.from_user.id, user_id)
         await message.answer(text, reply_markup=markup)
-    except ValueError as exc:
-        await answer_message_error(message, exc)
     except Exception as exc:
         await state.clear()
         await answer_message_error(message, exc)
