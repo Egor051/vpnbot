@@ -219,3 +219,49 @@ async def test_security_menu_reflects_the_state(world: tuple[Any, Bot, FSMContex
     cb = Callback("sec:menu", bot)
     await security.security_menu(cb, state, services)  # type: ignore[arg-type]
     assert cb.message.edits
+
+
+_CODE_HANDLERS = {
+    "totp_enroll_code": TotpStates.enroll_code,
+    "totp_disable_code": TotpStates.disable_code,
+    "totp_reissue_code": TotpStates.reissue_code,
+    "totp_gate_code": TotpStates.gate_code,
+}
+
+
+async def test_a_command_is_never_taken_for_a_code() -> None:
+    """Audit Z02-003: the security router comes before the others, and its code
+    handlers took /cancel, /help or /admin as a wrong code — five of them locked
+    the superadmin out and alerted every superadmin. A command is not a code."""
+    seen: set[str] = set()
+    for handler in security.router.message.handlers:
+        name = getattr(handler.callback, "__name__", "")
+        if name not in _CODE_HANDLERS:
+            continue
+        seen.add(name)
+        raw_state = _CODE_HANDLERS[name].state
+        takes_command, _ = await handler.check(Msg("/cancel"), raw_state=raw_state)
+        takes_code, _ = await handler.check(Msg("123456"), raw_state=raw_state)
+        assert not takes_command, name
+        assert takes_code, name
+    assert seen == set(_CODE_HANDLERS)
+
+
+async def test_a_command_leaves_the_code_step_and_goes_on(world: tuple[Any, Bot, FSMContext]) -> None:
+    from aiogram.dispatcher.event.bases import SkipHandler
+
+    services, bot, state = world
+    await security.totp_enable_start(Callback("sec:totp:on", bot), state, services, bot)  # type: ignore[arg-type]
+    sent = [*bot.photos, *[i for i, t in bot.texts.items() if "otpauth://" in t]]
+    leave = next(h for h in security.router.message.handlers if h.callback is security.totp_leave_on_command)
+    matches, _ = await leave.check(Msg("/cancel"), raw_state=TotpStates.enroll_code.state)
+    assert matches
+    not_in_state, _ = await leave.check(Msg("/cancel"), raw_state=None)
+    assert not not_in_state
+
+    with pytest.raises(SkipHandler):
+        await security.totp_leave_on_command(Msg("/cancel"), state, bot)  # type: ignore[arg-type]
+    assert await state.get_state() is None
+    # The unconfirmed secret does not stay in the chat, as with «Отмена».
+    assert set(sent) <= set(bot.deleted)
+    assert (await services.totp.status(UID)).enabled is False

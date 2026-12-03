@@ -530,6 +530,9 @@ successful first-superadmin claim ([install.md](install.md)):
 * 5 wrong codes in a row → input locked for 15 minutes and an alert to every
   superadmin. The counter and the lock are in the database: a restart does not lift
   them. A correct code resets the series.
+* A command (`/cancel`, `/help`, `/admin`, …) typed while a code is asked is not a
+  code: it leaves the code step (an unconfirmed secret and its QR are deleted) and
+  runs as usual. It is not counted as a wrong code.
 
 ### Where it is asked
 
