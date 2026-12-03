@@ -273,3 +273,50 @@ def test_admin_announcement_batches_handler_lists_actions(monkeypatch: pytest.Mo
         assert "admin:announce:cancelbatch:7" in callbacks
 
     asyncio.run(run())
+
+
+def test_copy_message_does_not_wait_out_a_long_flood_back_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z02-015: retry_after was slept unbounded, under the batch lock and in
+    the admin's handler — Telegram can ask for hours. A long back-off fails the
+    delivery at once (it is retried later with «Повторить»)."""
+    from aiogram.exceptions import TelegramRetryAfter
+
+    import services.announcements as announcements_module
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(announcements_module.asyncio, "sleep", fake_sleep)
+
+    class _AuditWithClock:
+        clock = ClockProvider()
+
+        async def write(self, **kwargs: object) -> None:
+            return None
+
+    class _SlowFloodBot:
+        calls = 0
+
+        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+            self.calls += 1
+            raise TelegramRetryAfter(
+                method=SimpleNamespace(), message="Too Many Requests: retry after 3600", retry_after=3600
+            )
+
+    async def run() -> None:
+        service = AnnouncementService(
+            users=SimpleNamespace(),  # type: ignore[arg-type]
+            users_repo=SimpleNamespace(),  # type: ignore[arg-type]
+            announcements=None,
+            audit=_AuditWithClock(),  # type: ignore[arg-type]
+            delay_seconds=0,
+        )
+        bot = _SlowFloodBot()
+        sent, error = await service._copy_message(bot, 5, 1, 77)  # type: ignore[arg-type]
+        assert sent is False and error is not None
+        assert bot.calls == 1
+        assert sleeps == []
+
+    asyncio.run(run())

@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 # Each attempt honours the server's retry_after before the next try; after the
 # cap the delivery is marked failed and can be retried by resuming the batch.
 _MAX_SEND_ATTEMPTS = 3
+# The longest flood-control back-off waited out inline. The wait runs under the
+# batch lock and inside the admin's handler; a longer one (Telegram can ask for
+# hours) fails the delivery at once, and «Повторить» sends it later.
+_MAX_RETRY_AFTER_SECONDS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -562,11 +566,12 @@ class AnnouncementService:
                 await send()
                 return True, None
             except TelegramRetryAfter as exc:
-                if attempt < _MAX_SEND_ATTEMPTS:
+                if attempt < _MAX_SEND_ATTEMPTS and exc.retry_after <= _MAX_RETRY_AFTER_SECONDS:
                     await asyncio.sleep(max(exc.retry_after, 0))
                     continue
                 logger.warning(
-                    "%s still throttled after %d attempts for user_id=%s", what, attempt, target_id, exc_info=True
+                    "%s still throttled after %d attempts (retry_after=%ss) for user_id=%s",
+                    what, attempt, exc.retry_after, target_id, exc_info=True,
                 )
                 return False, _public_error_text(exc)
             except Exception as error:
