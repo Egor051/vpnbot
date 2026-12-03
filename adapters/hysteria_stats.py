@@ -75,11 +75,12 @@ class HysteriaStatsAdapter:
                 async with session.get(url, headers=self._headers) as resp:
                     if resp.status != 200:
                         raise HysteriaStatsUnavailable(f"Hysteria2 stats API {path} вернул HTTP {resp.status}")
-                    raw = await resp.read()
+                    raw = await _read_capped(resp)
         except aiohttp.ClientError as exc:
             raise HysteriaStatsUnavailable(f"Hysteria2 stats API недоступен: {exc}") from exc
-        if len(raw) > _MAX_RESPONSE_BYTES:
-            raise HysteriaStatsUnavailable("Hysteria2 stats API вернул слишком большой ответ")
+        except TimeoutError as exc:
+            # The session's total timeout is a plain TimeoutError, not a ClientError.
+            raise HysteriaStatsUnavailable(f"Hysteria2 stats API {path} не ответил за {self._timeout} с") from exc
         try:
             return json.loads(raw)
         except (ValueError, TypeError) as exc:
@@ -133,6 +134,24 @@ class HysteriaStatsAdapter:
                         raise HysteriaStatsUnavailable(f"Hysteria2 stats API /kick вернул HTTP {resp.status}")
         except aiohttp.ClientError as exc:
             raise HysteriaStatsUnavailable(f"Hysteria2 stats API /kick недоступен: {exc}") from exc
+        except TimeoutError as exc:
+            raise HysteriaStatsUnavailable(f"Hysteria2 stats API /kick не ответил за {self._timeout} с") from exc
+
+
+async def _read_capped(resp: aiohttp.ClientResponse) -> bytes:
+    """The response body, refused as soon as it passes :data:`_MAX_RESPONSE_BYTES`.
+
+    Checked while reading (and up front from Content-Length), so an oversized or
+    endless body is never buffered whole.
+    """
+    if resp.content_length is not None and resp.content_length > _MAX_RESPONSE_BYTES:
+        raise HysteriaStatsUnavailable("Hysteria2 stats API вернул слишком большой ответ")
+    body = bytearray()
+    async for chunk in resp.content.iter_chunked(64 * 1024):
+        body += chunk
+        if len(body) > _MAX_RESPONSE_BYTES:
+            raise HysteriaStatsUnavailable("Hysteria2 stats API вернул слишком большой ответ")
+    return bytes(body)
 
 
 def _coerce_int(value: object) -> int:
@@ -145,7 +164,7 @@ def _coerce_int(value: object) -> int:
     if isinstance(value, (float, str)):
         try:
             return max(int(value), 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity in the JSON
             logger.warning("Hysteria2 stats: не удалось привести счётчик к int, использую 0: %r", value)
             return 0
     logger.warning("Hysteria2 stats: счётчик неожиданного типа, использую 0: %r", value)

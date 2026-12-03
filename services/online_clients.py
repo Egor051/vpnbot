@@ -1,7 +1,8 @@
 """Best-effort counter of currently-online VPN clients (WireGuard + Xray + Hysteria2).
 
 "Online" is inferred from traffic movement: a client counts as online when its
-cumulative transfer counters grew since the previous poll. Both backends expose
+cumulative transfer counters moved since the previous poll (grew, appeared with
+traffic, or restarted from zero after a backend restart). Both backends expose
 non-destructive cumulative counters that are cheap to read:
 
 * WireGuard via the AWG adapter's ``list_transfer`` (``wg/awg show transfer``).
@@ -118,9 +119,11 @@ class OnlineClientsService:
         # so its per-identity delta is not available yet. An empty, failed or
         # unconfigured read is (None, False) — not collecting — so a
         # peerless/broken leg never traps the snapshot in "collecting".
-        wg, wg_collecting = await self._count_wg()
-        xray, xray_collecting = await self._count_xray()
-        hysteria2 = await self._count_hysteria()
+        # The three backends are independent; asked together, a slow one no
+        # longer adds its timeout to the others' (each leg catches its own errors).
+        (wg, wg_collecting), (xray, xray_collecting), hysteria2 = await asyncio.gather(
+            self._count_wg(), self._count_xray(), self._count_hysteria()
+        )
         if wg_collecting or xray_collecting:
             # A delta-based leg still lacks a baseline: report "collecting"
             # rather than a misleading total built from the instantaneous
@@ -182,12 +185,15 @@ class OnlineClientsService:
     @staticmethod
     def _count_increased(cur: dict[str, int], prev: dict[str, int]) -> int:
         # Callers only reach here once a baseline exists (see _count_wg /
-        # _count_xray); an identity counts as online when its cumulative
-        # transfer grew since the previous poll.
+        # _count_xray); an identity counts as online when its cumulative transfer
+        # moved since the previous poll. That includes an identity absent from the
+        # previous poll with traffic now (xray makes a user's counters on its first
+        # packet) and a counter that went down (the backend restarted and counts
+        # again from zero): both carried traffic since the last poll.
         count = 0
         for identity, total in cur.items():
             prev_total = prev.get(identity)
-            if prev_total is not None and total > prev_total:
+            if total > 0 and (prev_total is None or total != prev_total):
                 count += 1
         return count
 

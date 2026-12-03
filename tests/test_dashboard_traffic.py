@@ -109,3 +109,58 @@ def test_top_users_by_traffic_include_archived_and_username_is_deterministic(tmp
             await db.close()
 
     asyncio.run(run())
+
+
+# ── DashboardService.build_snapshot (audit Z04) ─────────────────────────────
+
+
+def _dashboard_service(tmp_path: Path, *, proxy_counts, clock_now: str):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from services.dashboard import DashboardService
+
+    repo = AsyncMock()
+    repo.count_users_by_role.return_value = {}
+    for name in ("count_new_users_since", "count_users_with_active_keys", "count_audit_since", "count_announcements_since"):
+        getattr(repo, name).return_value = 0
+    proxy_accesses = AsyncMock()
+    proxy_accesses.count_by_type_status.return_value = proxy_counts
+    audit_log = AsyncMock()
+    audit_log.list_recent.return_value = []
+    modules = AsyncMock()
+    modules.get_all.return_value = []
+    return DashboardService(
+        repo=repo,
+        access_requests=AsyncMock(count_by_status=AsyncMock(return_value=0)),
+        trial_requests=AsyncMock(count_pending=AsyncMock(return_value=0)),
+        proxy_accesses=proxy_accesses,
+        audit_log=audit_log,
+        backend_health=MagicMock(),
+        warp=AsyncMock(),
+        offsite_backup=AsyncMock(),
+        modules=modules,
+        clock=SimpleNamespace(now=lambda: clock_now),
+        db_path=tmp_path / "vpn.db",
+    ), repo
+
+
+def test_dashboard_snapshot_counts_failed_deletes_uses_the_clock_and_the_wal(tmp_path: Path) -> None:
+    """Audit Z04-023/024/045: a stuck delete is a stuck proxy; every cutoff and
+    the refresh time come from the injected clock; the size includes the WAL."""
+    from models.enums import ProxyAccessStatus, ProxyAccessType
+
+    (tmp_path / "vpn.db").write_bytes(b"x" * 100)
+    (tmp_path / "vpn.db-wal").write_bytes(b"x" * 50)
+    counts = {
+        ProxyAccessType.SOCKS5: {ProxyAccessStatus.DELETE_FAILED: 2, ProxyAccessStatus.APPLY_FAILED: 1},
+        ProxyAccessType.MTPROTO: {ProxyAccessStatus.REVOKE_FAILED: 1, ProxyAccessStatus.ACTIVE: 4},
+    }
+    service, repo = _dashboard_service(tmp_path, proxy_counts=counts, clock_now="2020-01-02T03:04:05+00:00")
+
+    snapshot = asyncio.run(service.build_snapshot())
+
+    assert snapshot.stuck_proxies == 4
+    assert snapshot.refreshed_at == "03:04:05"
+    repo.count_audit_since.assert_any_await("2020-01-01T03:04:05+00:00")
+    assert snapshot.db_size_bytes == 150

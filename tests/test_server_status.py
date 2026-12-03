@@ -45,6 +45,52 @@ def test_read_cpu_times_returns_total_idle_steal() -> None:
     assert len(result) == 3
 
 
+# Invariant (audit Z04-011): guest/guest_nice are already inside user/nice, so the
+# total is the first eight /proc/stat fields — not all ten.
+def test_read_cpu_times_does_not_count_guest_time_twice(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stat = tmp_path / "stat"
+    # user nice system idle iowait irq softirq steal guest guest_nice
+    stat.write_text("cpu  100 10 50 800 20 5 5 10 60 6\ncpu0 1 2 3 4 5 6 7 8 9 10\n", encoding="ascii")
+    monkeypatch.setattr(ss, "_PROC_STAT", str(stat))
+
+    assert ss._read_cpu_times() == (1000, 820, 10)
+
+
+_NET_DEV_HEADER = (
+    "Inter-|   Receive                                                |  Transmit\n"
+    " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+)
+
+
+def _net_dev_line(name: str, rx: int, tx: int) -> str:
+    return f"{name:>6}: {rx} 0 0 0 0 0 0 0 {tx} 0 0 0 0 0 0 0\n"
+
+
+# Invariant (audit Z04-010): a VPN tunnel carries the bytes the NIC already
+# counted, so software interfaces (awg0, WARP, docker, …) are not summed again.
+def test_read_net_bytes_counts_hardware_interfaces_only(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dev = tmp_path / "dev"
+    dev.write_text(
+        _NET_DEV_HEADER
+        + _net_dev_line("lo", 999, 999)
+        + _net_dev_line("eth0", 1000, 2000)
+        + _net_dev_line("awg0", 700, 800)
+        + _net_dev_line("docker0", 50, 60),
+        encoding="ascii",
+    )
+    virtual = tmp_path / "virtual"
+    for name in ("lo", "awg0", "docker0"):
+        (virtual / name).mkdir(parents=True)
+    monkeypatch.setattr(ss, "_PROC_NET_DEV", str(dev))
+    monkeypatch.setattr(ss, "_SYS_VIRTUAL_NET", str(virtual))
+
+    assert ss._read_net_bytes() == (1000, 2000)
+
+    # A container whose only uplink is itself virtual (veth) still reports traffic.
+    (virtual / "eth0").mkdir()
+    assert ss._read_net_bytes() == (1750, 2860)
+
+
 def test_net_mbps_converts_bytes_to_megabits() -> None:
     # 1_000_000 bytes over 1s = 8 Mbps
     assert ss._net_mbps(0, 1_000_000, 1.0) == approx(8.0)

@@ -7,6 +7,9 @@ from adapters.shell_runner import ShellRunner
 logger = logging.getLogger(__name__)
 
 MACHINE_OUTPUT_LIMIT = 1024 * 1024
+# How much of a failed statsquery's output goes into the error (and so the log):
+# the reason is in the first lines; the rest of a megabyte only bloats bot.log.
+_ERROR_OUTPUT_CHARS = 500
 
 
 class XrayStatsUnavailable(RuntimeError):
@@ -28,7 +31,10 @@ class XrayStatsAdapter:
             max_output_chars=MACHINE_OUTPUT_LIMIT,
         )
         if not result.ok:
-            raise XrayStatsUnavailable(f"Xray stats API недоступен: {result.stderr or result.stdout}")
+            output = (result.stderr or result.stdout).strip()
+            if len(output) > _ERROR_OUTPUT_CHARS:
+                output = output[:_ERROR_OUTPUT_CHARS] + "…"
+            raise XrayStatsUnavailable(f"Xray stats API недоступен: {output}")
         return self.parse_statsquery_output(result.stdout)
 
     @staticmethod

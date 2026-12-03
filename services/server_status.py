@@ -17,6 +17,12 @@ logger = logging.getLogger(__name__)
 
 _GB = 1024**3
 
+_PROC_STAT = "/proc/stat"
+_PROC_NET_DEV = "/proc/net/dev"
+# Interfaces the kernel creates in software (loopback, WireGuard/AmneziaWG, tun,
+# WARP, bridges, veth, docker, …) have their device node here; NICs do not.
+_SYS_VIRTUAL_NET = "/sys/devices/virtual/net"
+
 # Number of columns (buckets) in the network history. One bucket is emitted per
 # Telegram render (see :meth:`ServerStatusService.snapshot_averaged`), each
 # averaging the ~render-interval worth of one-second samples gathered since the
@@ -108,7 +114,7 @@ class ServerStatus:
 def _read_cpu_times() -> tuple[int, int, int] | None:
     """Return (total_jiffies, idle_jiffies, steal_jiffies) from /proc/stat's aggregate line."""
     try:
-        with open("/proc/stat", encoding="ascii") as fh:
+        with open(_PROC_STAT, encoding="ascii") as fh:
             line = fh.readline()
     except OSError:
         return None
@@ -121,9 +127,11 @@ def _read_cpu_times() -> tuple[int, int, int] | None:
     if len(values) < 5:
         return None
     # Fields: user nice system idle iowait irq softirq steal guest guest_nice.
-    # "Busy" idle is idle + iowait; everything counts toward the total.
+    # "Busy" idle is idle + iowait. The total is the first eight: the kernel
+    # already counts guest time inside user and guest_nice inside nice, so adding
+    # them again would inflate the total on a host that runs guests.
     idle = values[3] + values[4]
-    total = sum(values)
+    total = sum(values[:8])
     # "steal" is the time the hypervisor ran other guests instead of this VM —
     # i.e. CPU consumed by the hypervisor. Absent on bare metal and on kernels
     # older than 2.6.11, so default to 0 when the field is missing.
@@ -131,30 +139,46 @@ def _read_cpu_times() -> tuple[int, int, int] | None:
     return total, idle, steal
 
 
-def _read_net_bytes() -> tuple[int, int] | None:
-    """Return total (rx_bytes, tx_bytes) across real interfaces from /proc/net/dev."""
+def _virtual_interfaces() -> frozenset[str]:
+    """The names of the software-made interfaces; empty when the list cannot be read."""
     try:
-        with open("/proc/net/dev", encoding="ascii") as fh:
+        return frozenset(os.listdir(_SYS_VIRTUAL_NET))
+    except OSError:
+        return frozenset()
+
+
+def _read_net_bytes() -> tuple[int, int] | None:
+    """Return total (rx_bytes, tx_bytes) across the host's real interfaces from /proc/net/dev.
+
+    Software interfaces are left out: a VPN tunnel (awg0, WARP, tun) carries the
+    same bytes the NIC already counted, so summing both showed the traffic up to
+    twice. When no hardware interface is left (a container whose eth0 is a veth),
+    every interface but loopback is summed, as before.
+    """
+    try:
+        with open(_PROC_NET_DEV, encoding="ascii") as fh:
             lines = fh.readlines()
     except OSError:
         return None
-    rx_total = 0
-    tx_total = 0
+    counters: dict[str, tuple[int, int]] = {}
     for line in lines[2:]:  # first two lines are headers
         iface, sep, data = line.partition(":")
         if not sep:
             continue
-        if iface.strip() == "lo":  # loopback is not real network activity
+        name = iface.strip()
+        if name == "lo":  # loopback is not real network activity
             continue
         fields = data.split()
         if len(fields) < 16:
             continue
         try:
-            rx_total += int(fields[0])
-            tx_total += int(fields[8])
+            counters[name] = (int(fields[0]), int(fields[8]))
         except ValueError:
             continue
-    return rx_total, tx_total
+    virtual = _virtual_interfaces()
+    hardware = {name: value for name, value in counters.items() if name not in virtual}
+    chosen = hardware or counters
+    return sum(rx for rx, _ in chosen.values()), sum(tx for _, tx in chosen.values())
 
 
 def _read_mem_gb() -> tuple[float, float] | None:
