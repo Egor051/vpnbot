@@ -154,6 +154,9 @@ STRINGS: dict[str, str] = {
     "unblock_manual_check_desc": "There may be previously active or problematic VPN keys.",
     "unblock_warning_last_error": "Last block error: {at}",
     "unblock_no_auto_fix": "Unblocking will restore bot access, but will not fix Xray/AWG on the server automatically.",
+    "unblock_reason_revoke_errors": "the previous block ended with revoke errors: {count}",
+    "unblock_reason_live_access": "keys/accesses in states where access may remain: {count}",
+    "unblock_reason_static_mtproto": "static MTProto is deactivated, but the shared secret works until MTPROTO_SECRET is rotated: {count}",
     "unblock_confirm_success": "After confirmation, the user will regain access to the bot.",
     "unblock_success": "User unblocked. Unfinished dialogs were reset, flows will restart.",
     "unblock_vpn_check_warning": (

@@ -154,6 +154,9 @@ STRINGS: dict[str, str] = {
     "unblock_manual_check_desc": "Ранее могли остаться активные или проблемные VPN-ключи.",
     "unblock_warning_last_error": "Последняя ошибка блокировки: {at}",
     "unblock_no_auto_fix": "Разблокировка восстановит доступ к боту, но не восстановит доступ Xray/AWG на сервере автоматически.",
+    "unblock_reason_revoke_errors": "предыдущая блокировка завершилась с ошибками отзыва: {count}",
+    "unblock_reason_live_access": "ключей/доступов в статусах, где доступ мог сохраниться: {count}",
+    "unblock_reason_static_mtproto": "static-MTProto деактивирован, но общий секрет работает до ротации MTPROTO_SECRET: {count}",
     "unblock_confirm_success": "После подтверждения пользователь снова получит доступ к боту.",
     "unblock_success": "Пользователь разблокирован. Незавершённые диалоги сброшены, сценарии начнутся заново.",
     "unblock_vpn_check_warning": (
