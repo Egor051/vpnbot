@@ -396,6 +396,12 @@ class UserService:
         if target.role == UserRole.SUPERADMIN:
             raise InvalidOperation("Нельзя изменить роль superadmin")
         async with self.users.db.transaction():
+            # Unblocking restores APPROVED_USER, so on anyone not blocked it would
+            # demote a moderator (a moderator could do it to another) or approve a
+            # pending user. Checked inside the write transaction, not only by the
+            # handler's earlier look.
+            if not is_blocked_user(await self.get_user(target_user_id)):
+                raise InvalidOperation("Пользователь не заблокирован", key="user_already_unblocked")
             await self.users.set_role(target_user_id, UserRole.APPROVED_USER, self.clock.now(), blocked_at=None)
             await self.audit.write(
                 actor_user_id=actor_user_id,

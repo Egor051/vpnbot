@@ -671,3 +671,44 @@ async def test_trial_approve_rolls_back_key_when_mark_approved_fails(tmp_path: P
         assert again is not None and again.status == "pending"
     finally:
         await db.close()
+
+
+# --- audit Z02-008: unblock_user acts on blocked users only -------------------
+
+
+@pytest.mark.parametrize("role", [UserRole.MODERATOR, UserRole.PENDING_USER, UserRole.APPROVED_USER])
+async def test_unblock_user_refuses_a_target_that_is_not_blocked(tmp_path: Path, role: UserRole) -> None:
+    """unblock_user restores APPROVED_USER; called for anyone not blocked it
+    demoted a moderator (a moderator could do it to another) or approved a
+    pending user — only the handler's earlier look stood in the way."""
+    db = await _db(tmp_path)
+    try:
+        users_repo = UserRepository(db)
+        await _user(users_repo, 1, UserRole.MODERATOR)
+        await _user(users_repo, 100, role)
+        audit = AuditService(AuditLogRepository(db), ClockProvider(), users=users_repo)
+        user_service = UserService(users=users_repo, settings=_settings(tmp_path), clock=ClockProvider(), audit=audit)
+
+        with pytest.raises(InvalidOperation) as caught:
+            await user_service.unblock_user(1, 100)
+        assert caught.value.key == "user_already_unblocked"
+        user = await users_repo.get_by_id(100)
+        assert user is not None and user.role == role
+    finally:
+        await db.close()
+
+
+async def test_unblock_user_unblocks_a_blocked_user(tmp_path: Path) -> None:
+    db = await _db(tmp_path)
+    try:
+        users_repo = UserRepository(db)
+        await _user(users_repo, 1, UserRole.MODERATOR)
+        await _user(users_repo, 100, UserRole.APPROVED_USER)
+        await users_repo.set_role(100, UserRole.BLOCKED_USER, "now", blocked_at="now")
+        audit = AuditService(AuditLogRepository(db), ClockProvider(), users=users_repo)
+        user_service = UserService(users=users_repo, settings=_settings(tmp_path), clock=ClockProvider(), audit=audit)
+
+        user = await user_service.unblock_user(1, 100)
+        assert user.role == UserRole.APPROVED_USER and user.blocked_at is None
+    finally:
+        await db.close()
