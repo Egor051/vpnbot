@@ -9,11 +9,12 @@ from aiogram.types import Message
 from bot.commands import publish_admin_commands
 from bot.container import Services
 from bot.formatters import key_detail_text, main_menu_text
-from bot.handlers.common import answer_message_error, main_menu_markup, profile_from_tg
+from bot.handlers.common import answer_message_error, main_menu_markup, profile_from_tg, recipient_locale
 from bot.keyboards.admin import access_request_keyboard
 from bot.keyboards.keys import request_trial_keyboard, trial_key_show_keyboard
 from bot.private_chat import ensure_private_message
 from bot.rate_limit import RateLimiter
+import i18n
 from i18n import t
 from models.access import is_blocked_user
 from models.dto import TelegramUserProfile
@@ -128,14 +129,17 @@ async def _send_trial_offer(message: Message, services: Services, user_id: int) 
 
 
 async def _notify_admins(services: Services, bot: Bot, request_id: int, user_id: int, username: str | None) -> None:
-    text = t(
-        "notify_admin_new_request",
-        user_id=user_id,
-        username=h("@" + username if username else t("not_specified")),
-        request_id=request_id,
-    )
     for admin_id in services.settings.admin_ids:
         try:
-            await bot.send_message(admin_id, text, reply_markup=access_request_keyboard(request_id))
+            # Each admin reads it in their own language, not the requester's.
+            with i18n.use_locale(await recipient_locale(services, admin_id)):
+                text = t(
+                    "notify_admin_new_request",
+                    user_id=user_id,
+                    username=h("@" + username if username else t("not_specified")),
+                    request_id=request_id,
+                )
+                markup = access_request_keyboard(request_id)
+            await bot.send_message(admin_id, text, reply_markup=markup)
         except Exception:
             logger.warning("Failed to notify admin %s", admin_id, exc_info=True)

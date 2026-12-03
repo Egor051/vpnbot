@@ -6,6 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **«Одобрить» no longer unblocks users or demotes moderators past TOTP.** The ungated approval
+  button called `set_role(APPROVED_USER)` for any role; it now acts on a pending user only, and the
+  moderator toggle no longer makes a blocked or pending user a moderator. (audit Z02-001)
+- **A command typed at a TOTP prompt is no longer a wrong code.** `/cancel`, `/help`, `/admin` counted
+  as failures (five locked the superadmin out and alerted everyone); a command now leaves the code
+  step and runs. (audit Z02-003)
+
+### Fixed
+
+- **Button presses during maintenance show the banner again.** The default banner exceeded the
+  200-character alert limit, so every answer failed; alerts are plain text and capped. (audit Z02-002)
+- **A broadcast whose leftovers are only skipped completes.** Skipped recipients kept the batch
+  «failed» and unfinished forever. (audit Z02-004)
+- **The FSM storage no longer keeps a record for every user who ever wrote.** Empty records and expired
+  sessions are dropped by the hourly cleanup. (audit Z02-005)
+- **A refused note says why instead of «internal error».** The admin note inputs check the note at
+  their own step and keep the prompt. (audit Z02-006)
+- **`unblock_user` refuses a user who is not blocked**, re-checked inside the write transaction.
+  (audit Z02-008)
+- **The rate-limit refusal is shown in the user's language.** (audit Z02-009)
+- **Trial decisions reach the owner in their language**, with the real trial length. (audit Z02-010)
+- **Notices to other users use the recipient's language**: access decisions, block notices, keys for a
+  pending owner, new requests for the admins. (audit Z02-011)
+- **The unblock risk reasons are localized.** (audit Z02-012)
+- **The typed maintenance banner must be text, not a command, of at most 3500 characters.** A sticker
+  or an unknown command no longer switches maintenance on and broadcasts it. (audit Z02-013)
+- **A new TOTP gate no longer inherits an abandoned one**, which resumed the wrong action or screen.
+  (audit Z02-014)
+- **A broadcast does not wait out a flood-control back-off over 60 s**; the delivery fails and stays
+  retryable. (audit Z02-015)
+- **The TOTP lockout alert reaches each superadmin in their language.** (audit Z02-016)
+- **`vpn-bot-totp-reset` reads a relative `DB_PATH` under `/opt/vpn-service`**, as the bot does.
+  (audit Z02-017)
+- **The truncation marker of long messages is localized.** (audit Z02-018)
+
 ## [3.4.0](https://github.com/Egor051/vpnbot/releases/tag/v3.4.0) — 2026-12-02
 
 ### Added

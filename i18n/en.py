@@ -154,6 +154,9 @@ STRINGS: dict[str, str] = {
     "unblock_manual_check_desc": "There may be previously active or problematic VPN keys.",
     "unblock_warning_last_error": "Last block error: {at}",
     "unblock_no_auto_fix": "Unblocking will restore bot access, but will not fix Xray/AWG on the server automatically.",
+    "unblock_reason_revoke_errors": "the previous block ended with revoke errors: {count}",
+    "unblock_reason_live_access": "keys/accesses in states where access may remain: {count}",
+    "unblock_reason_static_mtproto": "static MTProto is deactivated, but the shared secret works until MTPROTO_SECRET is rotated: {count}",
     "unblock_confirm_success": "After confirmation, the user will regain access to the bot.",
     "unblock_success": "User unblocked. Unfinished dialogs were reset, flows will restart.",
     "unblock_vpn_check_warning": (
@@ -468,6 +471,7 @@ STRINGS: dict[str, str] = {
     "faq_not_found": "Answer not found.",
     # ── errors ────────────────────────────────────────────────────────────────
     "internal_error": "An internal error occurred. Please try again later.",
+    "message_truncated_suffix": "...truncated",
     "cancel_done": "Operation cancelled.",
     # ── start handler ─────────────────────────────────────────────────────────
     "blocked_no_request": "A new request has not been created yet. Wait for the admin's decision.",
@@ -530,6 +534,7 @@ STRINGS: dict[str, str] = {
     "unblocking": "Unblocking...",
     "user_already_blocked": "User is already blocked.",
     "user_already_unblocked": "User is not blocked.",
+    "user_role_changed_since": "The user's role has changed since — nothing was done. The current actions are below.",
     "user_blocked_success": "User blocked.\nVPN keys disabled: {keys}\nProxy accesses disabled: {proxies}\nErrors: 0\nThe user can now only use /start to submit a new request.",
     "user_blocked_with_errors": "User blocked in the bot, but not all server access could be revoked automatically.\nVPN keys disabled: {keys}\nProxy accesses disabled: {proxies}\nErrors: {errors}\nCheck Xray/AWG/SOCKS5/MTProto runtime and config manually.",
     "static_mtproto_block_warning": "⚠️ MTProto is running in static mode: the shared secret remains active for all users. To revoke access rotate MTPROTO_SECRET and restart the proxy.",
@@ -1008,6 +1013,9 @@ STRINGS: dict[str, str] = {
     "trial_already_used": "You have already used your trial access.",
     "trial_choose_protocol": "Choose protocol for the trial key (7 days):",
     "trial_request_submitted": "Trial access request submitted. Waiting for admin's decision.",
+    "trial_key_delivered_awg": "Your trial AWG key #{id} ({days} days). Use this file to connect.",
+    "trial_key_delivered": "Your trial {label} key #{id} ({days} days) is approved!\n\n{config_text}",
+    "trial_request_rejected_notify": "Unfortunately, your trial access request was rejected.",
     "trial_request_sent": "Request submitted!",
     "trial_no_access": "No access to this key.",
     "ensure_send_start": "Send /start first to create an access request",
@@ -1198,9 +1206,11 @@ STRINGS: dict[str, str] = {
         "remain fully available.\n\n"
         "Please try reaching the bot again later."
     ),
+    "maintenance_default_alert": "🛠 Maintenance is in progress on the bot. The bot is temporarily unavailable; your VPN keeps working as usual. Please try again later.",
     "maintenance_enabling": "Enabling maintenance mode…",
     "maintenance_disabling": "Ending maintenance…",
     "maintenance_broadcast_on": "🛠 Dear users!\n\n{banner}",
+    "maintenance_banner_invalid": "The banner must be a single text message: not a command, at most {max} characters. Send the text or press «No text (default)».",
     "maintenance_broadcast_off": "✅ Maintenance is finished. The bot is available again. Thanks for waiting!",
     "maintenance_enabled_ok": "Maintenance mode enabled. Users notified: {count}.",
     "maintenance_disabled_ok": "Maintenance mode disabled. Users notified: {count}.",
@@ -1767,6 +1777,7 @@ STRINGS: dict[str, str] = {
     "err_user_not_found": "User not found",
     "err_key_not_found": "Key not found",
     "err_insufficient_rights": "Insufficient permissions",
+    "err_rate_limited": "Too many requests. Try again in {seconds} s.",
     "err_access_blocked": "Access blocked",
     "err_foreign_keys_view": "You cannot view other users' keys",
     "err_foreign_key_view": "You cannot view another user's key",

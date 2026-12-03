@@ -43,6 +43,8 @@ from bot.handlers.common import (
     config_delivery,
     offered_relays,
     parse_int_callback,
+    recipient_locale,
+    service_error_text,
 )
 from bot.keyboards.admin import (
     ADMIN_GROUPS,
@@ -82,11 +84,13 @@ from bot.pagination import MAX_PAGE, page_offset, split_page
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from bot.totp_gate import require_totp, still_elevated
+import i18n
 from i18n import t
-from models.dto import RecipientFilter, TelegramUserProfile
+from models.dto import RecipientFilter, TelegramUserProfile, User
 from models.access import is_blocked_user
 from models.enums import AccessRequestStatus, UserRole, VpnKeyType
 from services.errors import AccessDenied
+from services.notes import NoteValidationError, normalize_note
 from services.protocol_availability import Protocol
 from services.relay import require_relay_for_issue
 from services.user_locks import UserLockManager
@@ -948,12 +952,12 @@ async def admin_access_decision_confirm(callback: CallbackQuery, services: Servi
         if action == "approve":
             request, changed = await services.access.approve(callback.from_user.id, request_id)
             if changed:
-                await _safe_notify(bot, request.telegram_user_id, t("notify_approved"))
+                await _safe_notify(bot, services, request.telegram_user_id, "notify_approved")
             text = t("request_approved_msg") if changed else t("request_already_processed_msg")
         else:
             request, changed = await services.access.reject(callback.from_user.id, request_id)
             if changed:
-                await _safe_notify(bot, request.telegram_user_id, t("notify_rejected"))
+                await _safe_notify(bot, services, request.telegram_user_id, "notify_rejected")
             text = t("request_rejected_msg") if changed else t("request_already_processed_msg")
         if callback.message:
             await safe_edit_message_text(callback.message, text, reply_markup=access_request_detail_keyboard(None))
@@ -1108,6 +1112,15 @@ async def admin_user_approve(callback: CallbackQuery, services: Services, rate_l
         if user_id is None:
             await safe_callback_answer(callback, t("invalid_callback_btn"), show_alert=True)
             return
+        # «Одобрить» approves a PENDING user and is ungated on purpose (routine, see
+        # bot/totp_policy.py). set_role(APPROVED_USER) on any other role would unblock
+        # a blocked user or demote a moderator past the TOTP gates of those actions
+        # (user_block / user_role) and the unblock risk check: a stale or crafted
+        # button for such a user changes nothing and shows the current card.
+        target = await services.users.get_user(user_id)
+        if target.role != UserRole.PENDING_USER or is_blocked_user(target):
+            await _show_role_changed_card(callback, services, actor, target)
+            return
         await services.users.set_role(callback.from_user.id, user_id, UserRole.APPROVED_USER)
         if callback.message:
             user = await services.users.get_user(user_id)
@@ -1115,6 +1128,21 @@ async def admin_user_approve(callback: CallbackQuery, services: Services, rate_l
             await safe_edit_message_text(callback.message, t("user_approved_msg"), reply_markup=user_actions_keyboard(user, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id))
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+async def _show_role_changed_card(callback: CallbackQuery, services: Services, actor: User, target: User) -> None:
+    """A role action whose button no longer fits the user's current role: nothing
+    is changed, the card is shown with the actions that do fit."""
+    if not callback.message:
+        return
+    has_used_trial = not await services.trial_access.can_request_trial(target.telegram_user_id)
+    await safe_edit_message_text(
+        callback.message,
+        t("user_role_changed_since"),
+        reply_markup=user_actions_keyboard(
+            target, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id
+        ),
+    )
 
 
 @router.callback_query(F.data.regexp(r"^admin:setmoderator:\d+$"))
@@ -1126,9 +1154,12 @@ async def admin_set_moderator_confirm(callback: CallbackQuery, services: Service
         return
     await safe_callback_answer(callback)
     try:
-        await require_superadmin(services, callback.from_user.id)
+        actor = await require_superadmin(services, callback.from_user.id)
         user_id = int(callback.data.rsplit(":", 1)[-1])
         target = await services.users.get_user(user_id)
+        if target.role != UserRole.MODERATOR and (target.role != UserRole.APPROVED_USER or is_blocked_user(target)):
+            await _show_role_changed_card(callback, services, actor, target)
+            return
         key = "moderator_remove_confirm" if target.role == UserRole.MODERATOR else "moderator_assign_confirm"
         if callback.message:
             await safe_edit_message_text(
@@ -1166,9 +1197,15 @@ async def admin_set_moderator(
         if target.role == UserRole.MODERATOR:
             new_role = UserRole.APPROVED_USER
             result_text = t("moderator_role_removed")
-        else:
+        elif target.role == UserRole.APPROVED_USER and not is_blocked_user(target):
             new_role = UserRole.MODERATOR
             result_text = t("moderator_role_assigned")
+        else:
+            # The card offers the role only to an approved user. A button left over
+            # from before a block (or a crafted one for a pending user) must not make
+            # them a moderator: that would lift the block past the unblock check.
+            await _show_role_changed_card(callback, services, actor, target)
+            return
         await services.users.set_role(callback.from_user.id, user_id, new_role)
         if callback.message:
             user = await services.users.get_user(user_id)
@@ -1232,7 +1269,7 @@ async def admin_block_user_confirm(
                 await safe_edit_message_text(callback.message, t("user_already_blocked"), reply_markup=user_actions_keyboard(current, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id))
             return
         result = await services.users.block_user(callback.from_user.id, user_id, revoke_active_keys=True)
-        await _safe_notify(bot, user_id, t("notify_user_blocked"))
+        await _safe_notify(bot, services, user_id, "notify_user_blocked")
         if callback.message:
             user = await services.users.get_user(user_id)
             revoked_proxy_ids = getattr(result, "revoked_proxy_ids", ())
@@ -1823,6 +1860,13 @@ async def admin_issue_note(message: Message, state: FSMContext, services: Servic
     try:
         await require_superadmin(services, message.from_user.id)
         note = _clean_note(message.text)
+        try:
+            # Checked here, not only by the key service at the last step: there the
+            # wizard is already cleared and the note error lost it.
+            normalize_note(note)
+        except NoteValidationError as exc:
+            await message.answer(service_error_text(exc))
+            return
         data = await state.get_data()
         key_type = str(data.get("key_type") or "")
         note_prompt_msg_id = data.get("note_prompt_msg_id")
@@ -2127,32 +2171,43 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
                 document=document,
             )
             if owner_is_pending:
-                await _deliver_key_to_pending_user(bot, result, owner_user_id, plain_awg_config=plain_awg_config)
+                await _deliver_key_to_pending_user(
+                    bot, result, owner_user_id, plain_awg_config=plain_awg_config, language=owner.language
+                )
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def _deliver_key_to_pending_user(bot: Bot, result: Any, user_id: int, plain_awg_config: str | None = None) -> None:
+async def _deliver_key_to_pending_user(
+    bot: Bot, result: Any, user_id: int, plain_awg_config: str | None = None, language: str | None = None
+) -> None:
+    """The issued key for a PENDING owner, in the owner's language (the issuing
+    admin's locale is the one active here)."""
     try:
-        if result.key.key_type == VpnKeyType.AWG:
-            await bot.send_message(
-                user_id,
-                t("admin_delivered_awg", id=result.key.id, config_text=result.config_text),
-            )
-            if plain_awg_config is not None:
-                filename = awg_config_filename(result.key)
-                await bot.send_document(
-                    user_id,
-                    document=BufferedInputFile(plain_awg_config.encode("utf-8"), filename=filename),
-                )
-        else:
-            key = "admin_delivered_hysteria2" if result.key.key_type == VpnKeyType.HYSTERIA2 else "admin_delivered_xray"
-            await bot.send_message(
-                user_id,
-                t(key, id=result.key.id, config_text=result.config_text),
-            )
+        with i18n.use_locale(language):
+            await _send_pending_owner_key(bot, result, user_id, plain_awg_config)
     except Exception:
         logger.warning("Failed to deliver key to PENDING user %s", user_id, exc_info=True)
+
+
+async def _send_pending_owner_key(bot: Bot, result: Any, user_id: int, plain_awg_config: str | None) -> None:
+    if result.key.key_type == VpnKeyType.AWG:
+        await bot.send_message(
+            user_id,
+            t("admin_delivered_awg", id=result.key.id, config_text=result.config_text),
+        )
+        if plain_awg_config is not None:
+            filename = awg_config_filename(result.key)
+            await bot.send_document(
+                user_id,
+                document=BufferedInputFile(plain_awg_config.encode("utf-8"), filename=filename),
+            )
+    else:
+        key = "admin_delivered_hysteria2" if result.key.key_type == VpnKeyType.HYSTERIA2 else "admin_delivered_xray"
+        await bot.send_message(
+            user_id,
+            t(key, id=result.key.id, config_text=result.config_text),
+        )
 
 
 @router.callback_query(F.data.regexp(r"^admin:trial(?::\d+)?$"))
@@ -2333,15 +2388,18 @@ async def admin_edit_user_note_input(message: Message, state: FSMContext, servic
         data = await state.get_data()
         user_id = int(data["target_user_id"])
         note_prompt_msg_id = data.get("note_prompt_msg_id")
+        try:
+            await services.notes.update_user_note(message.from_user.id, user_id, message.text)
+        except NoteValidationError as exc:
+            # The prompt (with «Отмена») stays and so does the step: type it again.
+            await message.answer(service_error_text(exc))
+            return
         if note_prompt_msg_id:
             with suppress(Exception):
                 await bot.delete_message(chat_id=message.chat.id, message_id=note_prompt_msg_id)
-        await services.notes.update_user_note(message.from_user.id, user_id, message.text)
         await state.clear()
         text, markup = await user_card_view(services, message.from_user.id, user_id)
         await message.answer(text, reply_markup=markup)
-    except ValueError as exc:
-        await answer_message_error(message, exc)
     except Exception as exc:
         await state.clear()
         await answer_message_error(message, exc)
@@ -2412,8 +2470,11 @@ async def admin_backup_now(callback: CallbackQuery, services: Services, bot: Bot
         await answer_callback_error(callback, exc)
 
 
-async def _safe_notify(bot: Bot, user_id: int, text: str) -> None:
+async def _safe_notify(bot: Bot, services: Services, user_id: int, key: str) -> None:
+    """Send the *key* notice to another user, in that user's language."""
     try:
+        with i18n.use_locale(await recipient_locale(services, user_id)):
+            text = t(key)
         await bot.send_message(user_id, text)
     except Exception:
         logger.warning("Failed to notify user %s", user_id, exc_info=True)

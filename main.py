@@ -388,7 +388,7 @@ if __name__ == "__main__":
         logger.error("%s", exc)
         raise SystemExit(1) from exc
     except SettingsError as exc:
-        logger.error("Ошибка конфигурации: %s", exc)
+        logger.error("Configuration error: %s", exc)
         raise SystemExit(1) from exc
     except StartupReconcileError as exc:
         logger.error("%s", exc)

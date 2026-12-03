@@ -16,6 +16,8 @@ import logging
 from typing import Any
 
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
+from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -180,7 +182,31 @@ async def _edit_prompt(bot: Bot, chat_id: int, data: dict[str, Any], text: str, 
     await bot.send_message(chat_id, text, reply_markup=markup)
 
 
-@router.message(TotpStates.enroll_code)
+def _is_command(message: Message) -> bool:
+    return (message.text or "").startswith("/")
+
+
+def _is_not_command(message: Message) -> bool:
+    return not _is_command(message)
+
+
+@router.message(StateFilter(TotpStates), _is_command)
+async def totp_leave_on_command(message: Message, state: FSMContext, bot: Bot) -> None:
+    """A command typed while a code is asked is not a code.
+
+    This router comes before the others (bot/app.py), so the code handlers below
+    used to take /cancel, /help or /admin as a wrong code — five of them locked the
+    superadmin out and alerted every superadmin. A command now leaves the code step
+    (the unconfirmed secret and its QR are deleted, as «Отмена» does) and goes on to
+    its own handler.
+    """
+    data = await state.get_data()
+    await state.clear()
+    await _delete_ids(bot, message.chat.id, [int(i) for i in data.get(SECRET_MSGS_KEY, [])])
+    raise SkipHandler
+
+
+@router.message(TotpStates.enroll_code, _is_not_command)
 async def totp_enroll_code(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
     if message.from_user is None:
         return
@@ -268,7 +294,7 @@ async def totp_code_prompt(callback: CallbackQuery, state: FSMContext, services:
     await state.update_data({PROMPT_KEY: callback.message.message_id})
 
 
-@router.message(TotpStates.disable_code)
+@router.message(TotpStates.disable_code, _is_not_command)
 async def totp_disable_code(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
     if message.from_user is None:
         return
@@ -291,7 +317,7 @@ async def totp_disable_code(message: Message, state: FSMContext, services: Servi
     await _edit_prompt(bot, message.chat.id, data, t("totp_disabled_ok") + "\n\n" + text, markup)
 
 
-@router.message(TotpStates.reissue_code)
+@router.message(TotpStates.reissue_code, _is_not_command)
 async def totp_reissue_code(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
     if message.from_user is None:
         return
@@ -314,7 +340,7 @@ async def totp_reissue_code(message: Message, state: FSMContext, services: Servi
 
 
 # ── the gate's code (bot/totp_gate.py) ───────────────────────────────────────
-@router.message(TotpStates.gate_code)
+@router.message(TotpStates.gate_code, _is_not_command)
 async def totp_gate_code(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
     if message.from_user is None:
         return

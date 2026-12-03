@@ -27,6 +27,7 @@ from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
+from services.maintenance import MAX_BANNER_LENGTH, banner_input_ok
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -97,6 +98,13 @@ async def admin_maintenance_enable_message(message: Message, state: FSMContext, 
     if message.from_user is None:
         return
     if not await ensure_private_message(message, t("admin_private_only_text")):
+        return
+    if not banner_input_ok(message.text):
+        # The step stays (with «Без текста» and «Отмена»): what came is not a banner.
+        await message.answer(
+            t("maintenance_banner_invalid", max=MAX_BANNER_LENGTH),
+            reply_markup=maintenance_enable_skip_keyboard(),
+        )
         return
     await state.clear()
     try:

@@ -671,3 +671,82 @@ async def test_trial_approve_rolls_back_key_when_mark_approved_fails(tmp_path: P
         assert again is not None and again.status == "pending"
     finally:
         await db.close()
+
+
+# --- audit Z02-008: unblock_user acts on blocked users only -------------------
+
+
+@pytest.mark.parametrize("role", [UserRole.MODERATOR, UserRole.PENDING_USER, UserRole.APPROVED_USER])
+async def test_unblock_user_refuses_a_target_that_is_not_blocked(tmp_path: Path, role: UserRole) -> None:
+    """unblock_user restores APPROVED_USER; called for anyone not blocked it
+    demoted a moderator (a moderator could do it to another) or approved a
+    pending user — only the handler's earlier look stood in the way."""
+    db = await _db(tmp_path)
+    try:
+        users_repo = UserRepository(db)
+        await _user(users_repo, 1, UserRole.MODERATOR)
+        await _user(users_repo, 100, role)
+        audit = AuditService(AuditLogRepository(db), ClockProvider(), users=users_repo)
+        user_service = UserService(users=users_repo, settings=_settings(tmp_path), clock=ClockProvider(), audit=audit)
+
+        with pytest.raises(InvalidOperation) as caught:
+            await user_service.unblock_user(1, 100)
+        assert caught.value.key == "user_already_unblocked"
+        user = await users_repo.get_by_id(100)
+        assert user is not None and user.role == role
+    finally:
+        await db.close()
+
+
+async def test_unblock_user_unblocks_a_blocked_user(tmp_path: Path) -> None:
+    db = await _db(tmp_path)
+    try:
+        users_repo = UserRepository(db)
+        await _user(users_repo, 1, UserRole.MODERATOR)
+        await _user(users_repo, 100, UserRole.APPROVED_USER)
+        await users_repo.set_role(100, UserRole.BLOCKED_USER, "now", blocked_at="now")
+        audit = AuditService(AuditLogRepository(db), ClockProvider(), users=users_repo)
+        user_service = UserService(users=users_repo, settings=_settings(tmp_path), clock=ClockProvider(), audit=audit)
+
+        user = await user_service.unblock_user(1, 100)
+        assert user.role == UserRole.APPROVED_USER and user.blocked_at is None
+    finally:
+        await db.close()
+
+
+# --- audit Z02-012: the unblock risk reasons follow the admin's language ------
+
+
+async def test_inspect_unblock_risk_reasons_are_localized(tmp_path: Path) -> None:
+    from i18n import t, use_locale
+
+    db = await _db(tmp_path)
+    try:
+        users_repo = UserRepository(db)
+        await _user(users_repo, 1, UserRole.SUPERADMIN)
+        await _user(users_repo, 100, UserRole.APPROVED_USER)
+        audit = AuditService(AuditLogRepository(db), ClockProvider(), users=users_repo)
+        user_service = UserService(users=users_repo, settings=_settings(tmp_path), clock=ClockProvider(), audit=audit)
+        proxy_repo = ProxyAccessRepository(db)
+        user_service.attach_proxy_access_management(proxy_repo, {})
+        access = await proxy_repo.create(
+            owner_user_id=100,
+            username="u100",
+            access_type=ProxyAccessType.MTPROTO,
+            status=ProxyAccessStatus.ACTIVE,
+            payload={"mode": "static"},
+            public_payload={"mode": "static"},
+            created_by=1,
+            now="now",
+        )
+        await proxy_repo.mark_inactive(access.id, 1, "now")
+
+        with use_locale("en"):
+            warning = await user_service.inspect_unblock_risk(1, 100)
+            assert warning.reasons == (
+                t("unblock_reason_live_access", count=1),
+                t("unblock_reason_static_mtproto", count=1),
+            )
+        assert not any(ch in "".join(warning.reasons) for ch in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+    finally:
+        await db.close()

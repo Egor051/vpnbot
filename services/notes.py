@@ -6,12 +6,21 @@ from repositories.proxy_entries import ProxyRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
-from services.errors import AccessDenied, NotFound
+from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.users import UserService
 
 
 MAX_NOTE_LENGTH = 256
 logger = logging.getLogger(__name__)
+
+
+class NoteValidationError(InvalidOperation, ValueError):
+    """A note the service refuses.
+
+    An InvalidOperation with an i18n key, so the bot shows the reason (a bare
+    ValueError is not a user-safe error and surfaced as «internal error»); still a
+    ValueError for the callers that catch one.
+    """
 
 
 def normalize_note(note: str | None) -> str | None:
@@ -22,9 +31,13 @@ def normalize_note(note: str | None) -> str | None:
     if value in {"", "-"}:
         return None
     if "\n" in value or "\r" in value:
-        raise ValueError("Заметка не должна содержать переводы строк")
+        raise NoteValidationError("Заметка не должна содержать переводы строк", key="note_no_newlines")
     if len(value) > MAX_NOTE_LENGTH:
-        raise ValueError(f"Заметка не должна быть длиннее {MAX_NOTE_LENGTH} символов")
+        raise NoteValidationError(
+            f"Заметка не должна быть длиннее {MAX_NOTE_LENGTH} символов",
+            key="note_too_long",
+            params={"max": MAX_NOTE_LENGTH},
+        )
     return value
 
 

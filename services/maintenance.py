@@ -25,6 +25,24 @@ from utils.formatting import h
 
 logger = logging.getLogger(__name__)
 
+# The longest typed banner. It is broadcast inside «maintenance_broadcast_on» and
+# shown inside the admin panel; Telegram's 4096-character message limit (counted
+# after the HTML is parsed) must hold for both with room to spare.
+MAX_BANNER_LENGTH = 3500
+
+
+def banner_input_ok(text: str | None) -> bool:
+    """Whether *text* can become the banner: real text, not a command, in the limit.
+
+    A sticker or a photo has no text (it used to switch the default banner on
+    silently), a ``/command`` the bot does not know would be broadcast to every
+    user, and an over-long banner made every broadcast message fail.
+    """
+    if text is None:
+        return False
+    clean = text.strip()
+    return bool(clean) and not clean.startswith("/") and len(clean) <= MAX_BANNER_LENGTH
+
 
 class MaintenanceService:
     def __init__(
@@ -62,6 +80,16 @@ class MaintenanceService:
         if message:
             return h(message)
         return t("maintenance_default_banner")
+
+    def alert_text(self) -> str:
+        """The banner for a button press: a callback alert is plain text (no HTML,
+        so the custom message is NOT escaped) of at most 200 characters, which the
+        full default banner exceeds — it has a short form of its own. A longer
+        custom message is cut by bot.messages.safe_callback_answer."""
+        message = self._state.message
+        if message:
+            return message
+        return t("maintenance_default_alert")
 
     async def enable(self, actor_id: int, message: str | None) -> None:
         await self._users.require_superadmin(actor_id)

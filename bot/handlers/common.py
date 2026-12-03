@@ -208,6 +208,22 @@ _SAFE_EXCEPTIONS = (
 )
 
 
+async def recipient_locale(services: Services, user_id: int) -> str | None:
+    """The stored language of a user the bot writes to on someone else's update.
+
+    The active locale is the actor's (LocaleMiddleware), so a notice to another
+    user — an access decision, a block, a delivered key, a new request for the
+    admins — must be rendered under ``i18n.use_locale(recipient_locale(...))``.
+    None (no stored choice, unknown user, lookup failure) means the bot default.
+    """
+    try:
+        user = await services.users.get_user(user_id)
+    except Exception:
+        return None
+    language = getattr(user, "language", None)
+    return language if isinstance(language, str) else None
+
+
 def service_error_text(exc: Exception) -> str:
     """Return a user-safe message for the exception, hiding internal errors.
 

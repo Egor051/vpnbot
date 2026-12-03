@@ -6,6 +6,10 @@ from collections import OrderedDict
 class RateLimitExceeded(RuntimeError):
     def __init__(self, retry_after: int) -> None:
         self.retry_after = retry_after
+        # The i18n key the bot renders (bot.handlers.common.service_error_text), so
+        # the user reads it in their own language; str(exc) stays the log text.
+        self.key = "err_rate_limited"
+        self.params: dict[str, object] = {"seconds": retry_after}
         super().__init__(f"Слишком часто. Повторите через {retry_after} сек.")
 
 

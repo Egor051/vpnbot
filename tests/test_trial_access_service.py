@@ -492,3 +492,34 @@ async def test_request_audit_details(world: World) -> None:
     row = await world.db.conn.execute_fetchone("SELECT details_json FROM audit_log WHERE action = 'trial_key_requested'")
     assert row is not None
     assert json.loads(str(row["details_json"])) == {"key_type": "hysteria2", "request_id": req.id}
+
+
+# Invariant (audit Z02-010): the trial owner hears about the decision in their
+# own language, not the approving admin's, with the real trial length.
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+async def test_decision_reaches_the_owner_in_their_language(world: World, decision: str) -> None:
+    from i18n import t, use_locale
+
+    # Arrange — Alice speaks English; the admin's locale (ru) is the active one.
+    await world.users.set_language(ALICE, "en", "2026-01-01T00:00:00+00:00")
+    req = await world.service.create_trial_request(ALICE, VpnKeyType.XRAY)
+
+    # Act
+    with use_locale("ru"):
+        if decision == "approve":
+            await world.service.approve_trial_request(ADMIN, req.id)
+        else:
+            await world.service.reject_trial_request(ADMIN, req.id)
+
+    # Assert
+    ((chat_id, text),) = world.bot.messages
+    assert chat_id == ALICE
+    if decision == "approve":
+        with use_locale("en"):
+            expected_head = t("trial_key_delivered", label="Xray", id=1, days=TRIAL_DAYS, config_text="").strip()
+        assert text.startswith(expected_head.split("#")[0])
+        assert f"({TRIAL_DAYS} days)" in text
+    else:
+        with use_locale("en"):
+            assert text == t("trial_request_rejected_notify")
+    assert "пробн" not in text

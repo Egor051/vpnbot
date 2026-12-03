@@ -248,3 +248,117 @@ def test_confirm_cancel_keeps_admin_owner_and_page_context() -> None:
     assert "key:open:10:100:2" in admin_callbacks
     assert "confirm:delete:10" in user_callbacks
     assert "key:open:10" in user_callbacks
+
+
+# ── audit Z02-006: a refused note says why instead of «internal error» ──
+@pytest.mark.parametrize(
+    ("note", "key"),
+    [("x" * 257, "note_too_long"), ("one\ntwo", "note_no_newlines")],
+)
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_refused_note_is_a_user_safe_localized_error(note: str, key: str, locale: str) -> None:
+    from bot.handlers.common import service_error_text
+    from i18n import t, use_locale
+    from services.errors import InvalidOperation
+    from services.notes import MAX_NOTE_LENGTH, NoteValidationError, normalize_note
+
+    with pytest.raises(NoteValidationError) as caught:
+        normalize_note(note)
+    exc = caught.value
+    # Still a ValueError for the callers that catch one; now also user-safe.
+    assert isinstance(exc, ValueError) and isinstance(exc, InvalidOperation)
+    with use_locale(locale):
+        assert service_error_text(exc) == t(key, max=MAX_NOTE_LENGTH)
+        assert service_error_text(exc) != t("internal_error")
+
+
+def _note_message(text: str):
+    from types import SimpleNamespace
+
+    answers: list[str] = []
+
+    async def answer(value: str, **kwargs: object) -> None:
+        answers.append(value)
+
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=1),
+        chat=SimpleNamespace(id=1, type="private"),
+        text=text,
+        answer=answer,
+    )
+    return message, answers
+
+
+class _NoteState:
+    def __init__(self, data: dict) -> None:
+        self.data = dict(data)
+        self.cleared = False
+
+    async def get_data(self) -> dict:
+        return dict(self.data)
+
+    async def update_data(self, *args: object, **kwargs: object) -> None:
+        self.data.update(kwargs)
+
+    async def set_state(self, value: object) -> None:
+        self.data["__state__"] = value
+
+    async def clear(self) -> None:
+        self.cleared = True
+
+
+def test_user_note_input_keeps_the_step_on_a_refused_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from bot.handlers import admin
+    from i18n import t
+    from services.notes import MAX_NOTE_LENGTH, normalize_note
+
+    async def allow(*args: object, **kwargs: object) -> bool:
+        return True
+
+    monkeypatch.setattr(admin, "ensure_private_message", allow)
+
+    class Notes:
+        async def update_user_note(self, actor: int, target: int, note: str | None) -> None:
+            normalize_note(note)
+
+    class Users:
+        async def require_superadmin(self, uid: int) -> User:
+            return User(uid, "a", "A", UserRole.SUPERADMIN, "now", "now", None)
+
+    deleted: list[int] = []
+
+    async def delete_message(**kwargs: object) -> None:
+        deleted.append(int(kwargs["message_id"]))  # type: ignore[call-overload]
+
+    message, answers = _note_message("x" * (MAX_NOTE_LENGTH + 1))
+    state = _NoteState({"target_user_id": 200, "note_prompt_msg_id": 55})
+    services = SimpleNamespace(notes=Notes(), users=Users())
+    bot = SimpleNamespace(delete_message=delete_message)
+    asyncio.run(admin.admin_edit_user_note_input(message, state, services, bot))  # type: ignore[arg-type]
+    assert answers == [t("note_too_long", max=MAX_NOTE_LENGTH)]
+    assert deleted == [] and state.cleared is False
+
+
+def test_issue_wizard_refuses_a_bad_note_at_its_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from bot.handlers import admin
+    from i18n import t
+
+    async def allow(*args: object, **kwargs: object) -> bool:
+        return True
+
+    monkeypatch.setattr(admin, "ensure_private_message", allow)
+
+    class Users:
+        async def require_superadmin(self, uid: int) -> User:
+            return User(uid, "a", "A", UserRole.SUPERADMIN, "now", "now", None)
+
+    message, answers = _note_message("first line\nsecond line")
+    state = _NoteState({"key_type": "xray", "owner_user_id": 200})
+    bot = SimpleNamespace()
+    asyncio.run(admin.admin_issue_note(message, state, SimpleNamespace(users=Users()), bot))  # type: ignore[arg-type]
+    assert answers == [t("note_no_newlines")]
+    assert "note" not in state.data and "__state__" not in state.data and state.cleared is False

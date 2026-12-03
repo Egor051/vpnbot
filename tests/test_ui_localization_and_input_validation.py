@@ -112,6 +112,49 @@ def test_ttl_storage_cleared_session_not_tracked() -> None:
     asyncio.run(run())
 
 
+# ── reading a state must not leave a record behind for ever (audit Z02-005) ──
+def test_ttl_storage_drops_records_left_by_reads_and_expiry() -> None:
+    """MemoryStorage is a defaultdict and aiogram reads the state of every update,
+    so each user who ever wrote got a record that the cleanup only reset: the
+    storage grew by one record per distinct user until a restart."""
+
+    async def run() -> None:
+        storage = TTLMemoryStorage(ttl_seconds=0)
+        readers = [StorageKey(bot_id=1, chat_id=uid, user_id=uid) for uid in range(1000, 1050)]
+        for key in readers:
+            assert await storage.get_state(key) is None
+            assert await storage.get_data(key) == {}
+        stale = StorageKey(bot_id=1, chat_id=7, user_id=7)
+        await storage.set_state(stale, "CreateKeyStates:waiting_note")
+        await storage.set_data(stale, {"key_type": "xray"})
+        assert len(storage.storage) == len(readers) + 1
+
+        await asyncio.sleep(0.01)
+        assert await storage.expire_stale() == 1
+        assert len(storage.storage) == 0
+        assert await storage.get_state(stale) is None
+
+    asyncio.run(run())
+
+
+def test_ttl_storage_keeps_live_sessions() -> None:
+    async def run() -> None:
+        storage = TTLMemoryStorage(ttl_seconds=1800)
+        live = StorageKey(bot_id=1, chat_id=8, user_id=8)
+        await storage.set_state(live, "CreateKeyStates:waiting_note")
+        await storage.set_data(live, {"key_type": "xray"})
+        data_only = StorageKey(bot_id=1, chat_id=9, user_id=9)
+        await storage.set_data(data_only, {"cancel_target": "menu:main"})
+        await storage.get_state(StorageKey(bot_id=1, chat_id=10, user_id=10))
+
+        assert await storage.expire_stale() == 0
+        assert set(storage.storage) == {live, data_only}
+        assert await storage.get_state(live) == "CreateKeyStates:waiting_note"
+        assert await storage.get_data(data_only) == {"cancel_target": "menu:main"}
+
+    asyncio.run(run())
+
+
 # ── a stale/crafted create callback for a disabled protocol is gated ──
 def test_protocol_enabled_honors_module_and_settings_flags() -> None:
     async def run() -> None:
@@ -173,3 +216,112 @@ def test_blocked_banner_uses_active_locale(monkeypatch: pytest.MonkeyPatch) -> N
     assert len(answers) == 1
     assert answers[0] != ru_text
     assert "blocked" in answers[0].lower()
+
+
+# ── a rate limit speaks the user's language (audit Z02-009) ──
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_rate_limit_error_is_rendered_in_the_active_locale(locale: str) -> None:
+    from bot.handlers.common import service_error_text
+    from bot.rate_limit import RateLimitExceeded
+    from i18n import t, use_locale
+
+    exc = RateLimitExceeded(7)
+    with use_locale(locale):
+        assert service_error_text(exc) == t("err_rate_limited", seconds=7)
+    with use_locale("en"):
+        assert "Слишком" not in service_error_text(exc)
+    # The log text is unchanged.
+    assert str(exc) == "Слишком часто. Повторите через 7 сек."
+
+
+# ── a notice to another user is in that user's language (audit Z02-011) ──
+class _LangUsers:
+    def __init__(self, languages: dict[int, str | None]) -> None:
+        self.languages = languages
+
+    async def get_user(self, user_id: int) -> SimpleNamespace:
+        if user_id not in self.languages:
+            from services.errors import NotFound
+
+            raise NotFound("missing")
+        return SimpleNamespace(language=self.languages[user_id])
+
+
+class _SendBot:
+    def __init__(self) -> None:
+        self.sent: list[tuple[int, str]] = []
+
+    async def send_message(self, chat_id: int, text: str, **kwargs: object) -> None:
+        self.sent.append((chat_id, text))
+
+    async def send_document(self, chat_id: int, **kwargs: object) -> None:
+        self.sent.append((chat_id, "<document>"))
+
+
+def test_access_decision_notice_uses_the_recipients_language() -> None:
+    from bot.handlers.admin import _safe_notify
+    from i18n import t, use_locale
+
+    async def run() -> None:
+        bot = _SendBot()
+        services = SimpleNamespace(users=_LangUsers({200: "en", 300: None}))
+        with use_locale("ru"):  # the deciding admin's locale
+            await _safe_notify(bot, services, 200, "notify_approved")  # type: ignore[arg-type]
+            await _safe_notify(bot, services, 300, "notify_approved")  # type: ignore[arg-type]
+            await _safe_notify(bot, services, 404, "notify_user_blocked")  # type: ignore[arg-type]
+        with use_locale("en"):
+            expected_en = t("notify_approved")
+        with use_locale(None):
+            expected_default = t("notify_approved")
+            expected_default_blocked = t("notify_user_blocked")
+        assert bot.sent == [(200, expected_en), (300, expected_default), (404, expected_default_blocked)]
+
+    asyncio.run(run())
+
+
+def test_new_request_reaches_each_admin_in_their_language() -> None:
+    from bot.handlers.start import _notify_admins
+    from i18n import t, use_locale
+
+    async def run() -> None:
+        bot = _SendBot()
+        services = SimpleNamespace(
+            users=_LangUsers({1: "en", 2: "ru"}),
+            settings=SimpleNamespace(admin_ids=(1, 2)),
+        )
+        with use_locale("ru"):  # the requester's locale
+            await _notify_admins(services, bot, 5, 100, "alice")  # type: ignore[arg-type]
+        texts = dict(bot.sent)
+        with use_locale("en"):
+            assert texts[1] == t("notify_admin_new_request", user_id=100, username="@alice", request_id=5)
+        with use_locale("ru"):
+            assert texts[2] == t("notify_admin_new_request", user_id=100, username="@alice", request_id=5)
+
+    asyncio.run(run())
+
+
+def test_key_for_a_pending_owner_is_in_the_owners_language() -> None:
+    from bot.handlers.admin import _deliver_key_to_pending_user
+    from i18n import t, use_locale
+
+    async def run() -> None:
+        bot = _SendBot()
+        result = SimpleNamespace(key=SimpleNamespace(id=7, key_type=VpnKeyType.XRAY), config_text="<code>vless://x</code>")
+        with use_locale("ru"):  # the issuing admin's locale
+            await _deliver_key_to_pending_user(bot, result, 200, language="en")  # type: ignore[arg-type]
+        with use_locale("en"):
+            assert bot.sent == [(200, t("admin_delivered_xray", id=7, config_text="<code>vless://x</code>"))]
+
+    asyncio.run(run())
+
+
+# ── the truncation marker follows the reader's language (audit Z02-018) ──
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_truncation_suffix_is_localized(locale: str) -> None:
+    from bot.messages import cap_telegram_html
+    from i18n import t, use_locale
+
+    with use_locale(locale):
+        capped = cap_telegram_html("x" * 5000, 100)
+        assert capped.endswith(t("message_truncated_suffix"))
+    assert len(capped) <= 100

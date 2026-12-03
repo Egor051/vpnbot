@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from adapters.clock import ClockProvider
 from config.settings import Settings
+from i18n import t
 from models.access import is_blocked_user
 from models.dto import BlockUserResult, KeyOperationError, ProxyAccess, TelegramUserProfile, UnblockUserWarning, User, VpnKey
 from models.enums import AuditEntityType, ProxyAccessStatus, ProxyAccessType, UserRole, VpnKeyStatus, VpnKeyType
@@ -396,6 +397,12 @@ class UserService:
         if target.role == UserRole.SUPERADMIN:
             raise InvalidOperation("Нельзя изменить роль superadmin")
         async with self.users.db.transaction():
+            # Unblocking restores APPROVED_USER, so on anyone not blocked it would
+            # demote a moderator (a moderator could do it to another) or approve a
+            # pending user. Checked inside the write transaction, not only by the
+            # handler's earlier look.
+            if not is_blocked_user(await self.get_user(target_user_id)):
+                raise InvalidOperation("Пользователь не заблокирован", key="user_already_unblocked")
             await self.users.set_role(target_user_id, UserRole.APPROVED_USER, self.clock.now(), blocked_at=None)
             await self.audit.write(
                 actor_user_id=actor_user_id,
@@ -449,16 +456,14 @@ class UserService:
             )
         previous_revoke_error_count, last_block_error_at = await self._last_block_revoke_error(target_user_id)
 
+        # Shown on the unblock confirmation, so rendered in the actor's locale.
         reasons: list[str] = []
         if previous_revoke_error_count:
-            reasons.append(f"предыдущая блокировка завершилась с ошибками отзыва: {previous_revoke_error_count}")
+            reasons.append(t("unblock_reason_revoke_errors", count=previous_revoke_error_count))
         if active_or_problem_key_count:
-            reasons.append(f"ключей/доступов в статусах, где доступ мог сохраниться: {active_or_problem_key_count}")
+            reasons.append(t("unblock_reason_live_access", count=active_or_problem_key_count))
         if inactive_static_mtproto_count:
-            reasons.append(
-                "static-MTProto деактивирован, но общий секрет работает до ротации MTPROTO_SECRET: "
-                f"{inactive_static_mtproto_count}"
-            )
+            reasons.append(t("unblock_reason_static_mtproto", count=inactive_static_mtproto_count))
         return UnblockUserWarning(
             user=target,
             has_warning=bool(reasons),

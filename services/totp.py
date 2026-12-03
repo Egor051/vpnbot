@@ -19,13 +19,14 @@ Checks
 
 Elevation
     A successful check elevates the user for :data:`ELEVATION_SECONDS`: the dangerous
-    actions (services/dangerous.py) do not ask again inside that window. Held in this
+    actions (bot/totp_gate.py) do not ask again inside that window. Held in this
     process only — a restart drops every elevation, on purpose.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import stat
@@ -53,7 +54,10 @@ ELEVATION_SECONDS = 5 * 60
 # A few Fernet keys (44 characters each) while «Компрометация» re-encrypts.
 _MAX_KEY_FILE_BYTES = 1024
 
-AlertSender = Callable[[str], Awaitable[None]]
+# The lockout alert goes to every superadmin, each in their own language: the
+# sender gets the renderer and calls it under each recipient's locale (the active
+# one is the locked-out admin's).
+AlertSender = Callable[[Callable[[], str]], Awaitable[None]]
 
 
 class TotpError(InvalidOperation):
@@ -342,7 +346,7 @@ class TotpService:
             logger.warning("TOTP: %d wrong codes in a row for user %d — locked for %ds", failures, user_id, LOCK_SECONDS)
             if self.alert is not None:
                 try:
-                    await self.alert(_lock_alert_text(user_id, lock_until))
+                    await self.alert(functools.partial(_lock_alert_text, user_id, lock_until))
                 except Exception:
                     logger.warning("TOTP lockout alert could not be sent", exc_info=True)
 

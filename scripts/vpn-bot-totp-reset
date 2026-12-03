@@ -86,7 +86,16 @@ def main(argv: list[str]) -> int:
     if not yes and not sys.stdin.isatty():
         print("vpn-bot-totp-reset: not a terminal — pass --yes", file=sys.stderr)
         return 2
-    db_path = Path(db_arg or env_value(Path(env_arg or f"{APP_DIR}/.env"), "DB_PATH") or DEFAULT_DB)
+    env_db = env_value(Path(env_arg or f"{APP_DIR}/.env"), "DB_PATH")
+    if db_arg:
+        db_path = Path(db_arg)
+    elif env_db:
+        # The bot runs with WorkingDirectory=APP_DIR (deploy/vpn-bot.service): a
+        # relative DB_PATH in .env means a path under it, not under the directory
+        # this is run from.
+        db_path = Path(env_db) if Path(env_db).is_absolute() else Path(APP_DIR) / env_db
+    else:
+        db_path = Path(DEFAULT_DB)
     if not db_path.is_file():
         print(f"vpn-bot-totp-reset: no database at {db_path}", file=sys.stderr)
         return 3

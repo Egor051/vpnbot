@@ -20,6 +20,7 @@ import subprocess
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -209,10 +210,14 @@ async def world(tmp_path: Path) -> AsyncIterator[tuple[Database, Path]]:
         await db.close()
 
 
-def make_service(db: Database, key: Path, clock: Clock, alerts: list[str] | None = None) -> TotpService:
-    async def alert(text: str) -> None:
+def make_service(
+    db: Database, key: Path, clock: Clock, alerts: list[str] | None = None, renderers: list[Any] | None = None
+) -> TotpService:
+    async def alert(render: Any) -> None:
         if alerts is not None:
-            alerts.append(text)
+            alerts.append(render())
+        if renderers is not None:
+            renderers.append(render)
 
     return TotpService(
         repo=TotpRepository(db),
@@ -508,3 +513,50 @@ async def test_enable_matches_the_verified_ciphertext(world: tuple[Database, Pat
     assert await svc.repo.enable(USER, secret_enc=cred.secret_enc, step=1, codes=[], now="t")
     await svc.cancel_enrollment(USER)  # never removes an enabled credential
     assert await svc.is_enabled(USER)
+
+
+async def test_lockout_alert_is_rendered_for_each_recipient(world: tuple[Database, Path]) -> None:
+    """Audit Z02-016: the alert text was rendered once, in the locked-out admin's
+    locale, and that one text went to every superadmin. The sender now gets a
+    renderer and renders it under each recipient's language."""
+    from i18n import use_locale
+
+    db, key_path = world
+    clock = Clock()
+    renderers: list[Any] = []
+    svc = make_service(db, key_path, clock, renderers=renderers)
+    key, _ = await enroll(svc, clock)
+    clock.t += 30
+    wrong = "000000" if otp.totp(key, clock.t) != "000000" else "111111"
+    with use_locale("ru"):
+        for _ in range(MAX_FAILURES):
+            with pytest.raises(TotpError):
+                await svc.verify(USER, wrong, purpose="test")
+    (render,) = renderers
+    with use_locale("en"):
+        english = render()
+    with use_locale("ru"):
+        russian = render()
+    assert english != russian
+    assert str(USER) in english and str(USER) in russian
+
+
+def test_totp_reset_cli_reads_a_relative_db_path_under_the_app_dir(tmp_path: Path) -> None:
+    """Audit Z02-017: a relative DB_PATH from .env was resolved against the
+    caller's working directory, while the bot resolves it against its
+    WorkingDirectory (/opt/vpn-service). Run from a directory that holds a file
+    of that relative name, the CLI must not touch it."""
+    name = "data/vpn-bot-totp-reset-z02-missing.db"
+    decoy = tmp_path / name
+    decoy.parent.mkdir()
+    decoy.write_bytes(b"")
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"DB_PATH={name}\n", encoding="utf-8")
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "VPN_BOT_TOTP_RESET_SELFTEST": "1"}
+    done = subprocess.run(
+        [sys.executable, "-I", str(RESET), str(USER), "--yes", "--env", str(env_file)],
+        capture_output=True, text=True, env=env, timeout=30, check=False, cwd=tmp_path,
+    )
+    assert done.returncode == 3, done.stderr
+    assert f"no database at /opt/vpn-service/{name}" in done.stderr
+    assert decoy.read_bytes() == b""
