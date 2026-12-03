@@ -539,3 +539,24 @@ async def test_lockout_alert_is_rendered_for_each_recipient(world: tuple[Databas
         russian = render()
     assert english != russian
     assert str(USER) in english and str(USER) in russian
+
+
+def test_totp_reset_cli_reads_a_relative_db_path_under_the_app_dir(tmp_path: Path) -> None:
+    """Audit Z02-017: a relative DB_PATH from .env was resolved against the
+    caller's working directory, while the bot resolves it against its
+    WorkingDirectory (/opt/vpn-service). Run from a directory that holds a file
+    of that relative name, the CLI must not touch it."""
+    name = "data/vpn-bot-totp-reset-z02-missing.db"
+    decoy = tmp_path / name
+    decoy.parent.mkdir()
+    decoy.write_bytes(b"")
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"DB_PATH={name}\n", encoding="utf-8")
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "VPN_BOT_TOTP_RESET_SELFTEST": "1"}
+    done = subprocess.run(
+        [sys.executable, "-I", str(RESET), str(USER), "--yes", "--env", str(env_file)],
+        capture_output=True, text=True, env=env, timeout=30, check=False, cwd=tmp_path,
+    )
+    assert done.returncode == 3, done.stderr
+    assert f"no database at /opt/vpn-service/{name}" in done.stderr
+    assert decoy.read_bytes() == b""

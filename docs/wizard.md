@@ -635,7 +635,7 @@ sudo vpn-bot-totp-reset <telegram_id>
 It asks for confirmation on a terminal (`--yes` skips it; without a terminal `--yes`
 is required), deletes the user's TOTP and every backup code in one transaction and
 writes the audit row `totp_reset_cli`. The database is `DB_PATH` from
-`/opt/vpn-service/.env` (`--db PATH` overrides). The bot reads TOTP state from the
+`/opt/vpn-service/.env` — a relative one is under `/opt/vpn-service`, as for the bot (`--db PATH` overrides). The bot reads TOTP state from the
 database on every check, so the reset is effective at once; an elevation it still holds
 expires within 5 minutes (or `sudo systemctl restart vpn-bot`). Enable TOTP again from
 «🔐 Безопасность».
