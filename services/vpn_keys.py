@@ -6,6 +6,10 @@ from repositories.vpn_keys import VpnKeyRepository
 from services.errors import AccessDenied, NotFound
 from services.users import UserService
 
+# An SQLite INTEGER is 64-bit signed: a larger id names no key, and binding it
+# raises OverflowError instead of simply matching nothing.
+_SQLITE_INTEGER_RANGE = range(-(2**63), 2**63)
+
 
 class VpnKeyQueryService:
     def __init__(self, *, vpn_keys: VpnKeyRepository, users: UserService) -> None:
@@ -95,6 +99,8 @@ class VpnKeyQueryService:
 
     async def get_for_actor(self, actor_user_id: int, key_id: int) -> VpnKey:
         """Return a single VPN key if the actor is allowed to view it."""
+        if key_id not in _SQLITE_INTEGER_RANGE:
+            raise NotFound("Ключ не найден", key="err_key_not_found")
         key = await self.vpn_keys.get_by_id(key_id)
         if key is None or key.status == VpnKeyStatus.DELETED:
             raise NotFound("Ключ не найден", key="err_key_not_found")
