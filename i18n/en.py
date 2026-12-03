@@ -1769,6 +1769,7 @@ STRINGS: dict[str, str] = {
     "err_user_not_found": "User not found",
     "err_key_not_found": "Key not found",
     "err_insufficient_rights": "Insufficient permissions",
+    "err_rate_limited": "Too many requests. Try again in {seconds} s.",
     "err_access_blocked": "Access blocked",
     "err_foreign_keys_view": "You cannot view other users' keys",
     "err_foreign_key_view": "You cannot view another user's key",

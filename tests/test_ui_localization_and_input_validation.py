@@ -216,3 +216,19 @@ def test_blocked_banner_uses_active_locale(monkeypatch: pytest.MonkeyPatch) -> N
     assert len(answers) == 1
     assert answers[0] != ru_text
     assert "blocked" in answers[0].lower()
+
+
+# ── a rate limit speaks the user's language (audit Z02-009) ──
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_rate_limit_error_is_rendered_in_the_active_locale(locale: str) -> None:
+    from bot.handlers.common import service_error_text
+    from bot.rate_limit import RateLimitExceeded
+    from i18n import t, use_locale
+
+    exc = RateLimitExceeded(7)
+    with use_locale(locale):
+        assert service_error_text(exc) == t("err_rate_limited", seconds=7)
+    with use_locale("en"):
+        assert "Слишком" not in service_error_text(exc)
+    # The log text is unchanged.
+    assert str(exc) == "Слишком часто. Повторите через 7 сек."

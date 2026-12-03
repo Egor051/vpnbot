@@ -1781,6 +1781,7 @@ STRINGS: dict[str, str] = {
     "err_user_not_found": "Пользователь не найден",
     "err_key_not_found": "Ключ не найден",
     "err_insufficient_rights": "Недостаточно прав",
+    "err_rate_limited": "Слишком часто. Повторите через {seconds} сек.",
     "err_access_blocked": "Доступ заблокирован",
     "err_foreign_keys_view": "Нельзя смотреть чужие ключи",
     "err_foreign_key_view": "Нельзя смотреть чужой ключ",
