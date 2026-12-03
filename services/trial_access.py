@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from aiogram import Bot
 
+import i18n
 from adapters.clock import ClockProvider
 from models.access import is_blocked_user
 from models.dto import TelegramUserProfile, TrialKeyRequest, VpnKeyCreateResult
@@ -189,7 +190,7 @@ class TrialAccessService:
                 "request_id": request_id,
             },
         )
-        await self._deliver_key_to_user(result, owner.telegram_user_id)
+        await self._deliver_key_to_user(result, owner.telegram_user_id, owner.language)
         return result
 
     async def reject_trial_request(self, actor_user_id: int, request_id: int) -> None:
@@ -214,7 +215,8 @@ class TrialAccessService:
             entity_id=req.telegram_user_id,
             details={"request_id": request_id},
         )
-        await self._notify_user_rejected(req.telegram_user_id)
+        requester = await self.users_repo.get_by_id(req.telegram_user_id)
+        await self._notify_user_rejected(req.telegram_user_id, requester.language if requester else None)
 
     async def admin_reset_trial_quota(self, actor_user_id: int, target_user_id: int) -> None:
         """Reset a user's trial quota so they can request another trial."""
@@ -263,37 +265,46 @@ class TrialAccessService:
         except Exception:
             logger.warning("Audit write failed after trial key rollback key_id=%s", key_id, exc_info=True)
 
-    async def _deliver_key_to_user(self, result: VpnKeyCreateResult, user_id: int) -> None:
+    async def _deliver_key_to_user(self, result: VpnKeyCreateResult, user_id: int, language: str | None) -> None:
+        """Send the approved trial key to its owner, in the owner's language (the
+        approving admin's locale is the one active here)."""
         if self.bot is None:
             return
         try:
-            if result.key.key_type == VpnKeyType.AWG:
-                from bot.messages import awg_config_filename
-                # Send AWG config as document
-                from aiogram.types import BufferedInputFile
-                config_bytes = result.config_text.encode("utf-8")
-                filename = awg_config_filename(result.key)
-                await self.bot.send_document(
-                    user_id,
-                    document=BufferedInputFile(config_bytes, filename=filename),
-                    caption=f"Ваш пробный AWG-ключ #{result.key.id} (7 дней). Используйте этот файл для подключения.",
-                )
-            else:
-                label = "Hysteria2" if result.key.key_type == VpnKeyType.HYSTERIA2 else "Xray"
-                await self.bot.send_message(
-                    user_id,
-                    f"Ваш пробный {label}-ключ #{result.key.id} (7 дней) одобрен!\n\n{result.config_text}",
-                )
+            with i18n.use_locale(language):
+                if result.key.key_type == VpnKeyType.AWG:
+                    from aiogram.types import BufferedInputFile
+
+                    from bot.messages import awg_config_filename
+
+                    # The AWG config goes as a document.
+                    config_bytes = result.config_text.encode("utf-8")
+                    filename = awg_config_filename(result.key)
+                    await self.bot.send_document(
+                        user_id,
+                        document=BufferedInputFile(config_bytes, filename=filename),
+                        caption=i18n.t("trial_key_delivered_awg", id=result.key.id, days=TRIAL_DAYS),
+                    )
+                else:
+                    label = "Hysteria2" if result.key.key_type == VpnKeyType.HYSTERIA2 else "Xray"
+                    await self.bot.send_message(
+                        user_id,
+                        i18n.t(
+                            "trial_key_delivered",
+                            label=label,
+                            id=result.key.id,
+                            days=TRIAL_DAYS,
+                            config_text=result.config_text,
+                        ),
+                    )
         except Exception:
             logger.warning("Не удалось доставить пробный ключ пользователю %s", user_id, exc_info=True)
 
-    async def _notify_user_rejected(self, user_id: int) -> None:
+    async def _notify_user_rejected(self, user_id: int, language: str | None) -> None:
         if self.bot is None:
             return
         try:
-            await self.bot.send_message(
-                user_id,
-                "К сожалению, ваша заявка на пробный доступ была отклонена.",
-            )
-        except Exception:  # noqa: S110
-            pass
+            with i18n.use_locale(language):
+                await self.bot.send_message(user_id, i18n.t("trial_request_rejected_notify"))
+        except Exception:
+            logger.debug("Could not notify user %s about the rejected trial request", user_id, exc_info=True)
