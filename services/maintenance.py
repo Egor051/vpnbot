@@ -63,6 +63,16 @@ class MaintenanceService:
             return h(message)
         return t("maintenance_default_banner")
 
+    def alert_text(self) -> str:
+        """The banner for a button press: a callback alert is plain text (no HTML,
+        so the custom message is NOT escaped) of at most 200 characters, which the
+        full default banner exceeds — it has a short form of its own. A longer
+        custom message is cut by bot.messages.safe_callback_answer."""
+        message = self._state.message
+        if message:
+            return message
+        return t("maintenance_default_alert")
+
     async def enable(self, actor_id: int, message: str | None) -> None:
         await self._users.require_superadmin(actor_id)
         clean = message.strip() if message else None

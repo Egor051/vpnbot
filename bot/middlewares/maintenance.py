@@ -44,11 +44,11 @@ class MaintenanceModeMiddleware(BaseMiddleware):
         if tg_user.id in self.settings.admin_ids:
             return await handler(event, data)
         await _clear_state(data)
-        banner = self.maintenance.banner_text()
         if isinstance(event, Message):
-            await event.answer(banner)
+            await event.answer(self.maintenance.banner_text())
         elif isinstance(event, CallbackQuery):
-            await safe_callback_answer(event, banner, show_alert=True)
+            # An alert is plain text of at most 200 characters: not the HTML banner.
+            await safe_callback_answer(event, self.maintenance.alert_text(), show_alert=True)
         elif isinstance(event, InlineQuery):
             await event.answer(results=[], cache_time=60, is_personal=True)
         return None

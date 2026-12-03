@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 MAX_TEXT_CONFIG_LEN = 3500
 TELEGRAM_TEXT_LIMIT = 4096
+# answerCallbackQuery: "Text of the notification ... 0-200 characters".
+CALLBACK_ANSWER_LIMIT = 200
+_ELLIPSIS = "…"
 AWG_CONFIG_FILENAME = "awg.conf"
 _AWG_GENERATED_NAME_RE = re.compile(r"^awg_[A-Za-z0-9]{5}$")
 _TRUNCATED_SUFFIX = "\n...обрезано"
@@ -325,6 +328,31 @@ def _refresh_edit_outcome(exc: TelegramBadRequest) -> bool:
     return False
 
 
+def cap_callback_answer_text(text: str) -> str:
+    """*text* cut to the 200 characters answerCallbackQuery accepts.
+
+    Telegram refuses a longer notification outright (MESSAGE_TOO_LONG), so the
+    user saw nothing. Counted in UTF-16 code units — never more than code points,
+    so the cap holds whichever unit Telegram counts.
+    """
+    if _utf16_len(text) <= CALLBACK_ANSWER_LIMIT:
+        return text
+    budget = CALLBACK_ANSWER_LIMIT - _utf16_len(_ELLIPSIS)
+    kept: list[str] = []
+    used = 0
+    for char in text:
+        width = _utf16_len(char)
+        if used + width > budget:
+            break
+        kept.append(char)
+        used += width
+    return "".join(kept).rstrip() + _ELLIPSIS
+
+
+def _utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
 async def safe_callback_answer(
     callback: CallbackQuery,
     text: str | None = None,
@@ -333,6 +361,8 @@ async def safe_callback_answer(
     url: str | None = None,
     cache_time: int | None = None,
 ) -> bool:
+    if text:
+        text = cap_callback_answer_text(text)
     try:
         await callback.answer(text=text, show_alert=show_alert, url=url, cache_time=cache_time)
     except TelegramBadRequest as exc:

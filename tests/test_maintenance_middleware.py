@@ -11,6 +11,7 @@ def _make_middleware(*, enabled: bool, admin_ids=frozenset({1})) -> MaintenanceM
     maintenance = SimpleNamespace(
         is_enabled=lambda: enabled,
         banner_text=lambda: "works in progress",
+        alert_text=lambda: "works in progress (alert)",
     )
     settings = SimpleNamespace(admin_ids=admin_ids)
     return MaintenanceModeMiddleware(maintenance, settings)  # type: ignore[arg-type]
@@ -66,8 +67,9 @@ def test_regular_user_callback_gets_alert() -> None:
         assert result is None
         handler.assert_not_awaited()
         event.answer.assert_awaited_once()
-        # banner is shown as an alert
+        # banner is shown as an alert, in its plain-text form (audit Z02-002)
         assert event.answer.await_args.kwargs.get("show_alert") is True
+        assert event.answer.await_args.kwargs.get("text") == "works in progress (alert)"
 
     asyncio.run(run())
 

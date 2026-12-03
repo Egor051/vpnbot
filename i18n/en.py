@@ -1199,6 +1199,7 @@ STRINGS: dict[str, str] = {
         "remain fully available.\n\n"
         "Please try reaching the bot again later."
     ),
+    "maintenance_default_alert": "🛠 Maintenance is in progress on the bot. The bot is temporarily unavailable; your VPN keeps working as usual. Please try again later.",
     "maintenance_enabling": "Enabling maintenance mode…",
     "maintenance_disabling": "Ending maintenance…",
     "maintenance_broadcast_on": "🛠 Dear users!\n\n{banner}",

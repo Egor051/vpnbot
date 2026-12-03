@@ -1237,3 +1237,27 @@ def test_safe_edit_success_returns_true() -> None:
     assert result is True
     assert message.edit_calls == 1
     assert message.answer_calls == 0
+
+
+def test_safe_callback_answer_caps_text_at_the_telegram_limit() -> None:
+    """Audit Z02-002: answerCallbackQuery refuses more than 200 characters
+    (MESSAGE_TOO_LONG); a longer alert is cut instead of failing."""
+    from bot.messages import CALLBACK_ANSWER_LIMIT, cap_callback_answer_text, safe_callback_answer
+
+    async def run() -> None:
+        callback = _Callback("noop")
+        long_text = "🛠 " + "x" * 300
+        await safe_callback_answer(callback, long_text, show_alert=True)  # type: ignore[arg-type]
+        sent, show_alert = callback.answers[0]
+        assert show_alert is True
+        assert len(sent.encode("utf-16-le")) // 2 <= CALLBACK_ANSWER_LIMIT
+        assert sent.startswith("🛠 xxx") and sent.endswith("…")
+
+    asyncio.run(run())
+    short = "Готово"
+    assert cap_callback_answer_text(short) == short
+    exact = "y" * CALLBACK_ANSWER_LIMIT
+    assert cap_callback_answer_text(exact) == exact
+    # Astral characters count twice (UTF-16): 150 emoji = 300 units.
+    emoji = cap_callback_answer_text("😀" * 150)
+    assert len(emoji.encode("utf-16-le")) // 2 <= CALLBACK_ANSWER_LIMIT

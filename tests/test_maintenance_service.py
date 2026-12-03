@@ -143,3 +143,46 @@ def test_load_restores_persisted_state(tmp_path: Path) -> None:
             await db2.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_default_alert_fits_a_callback_answer(tmp_path: Path, locale: str) -> None:
+    """Audit Z02-002: the default banner (211/204 characters) exceeded the
+    200-character answerCallbackQuery limit, so every button press during
+    maintenance failed with MESSAGE_TOO_LONG. The alert has a short form."""
+    from i18n import use_locale
+
+    async def run() -> None:
+        db, users, audit = _build(tmp_path)
+        await db.connect()
+        try:
+            await db.bootstrap()
+            service = MaintenanceService(MaintenanceSettingsRepository(db), users, audit)
+            await service.load()
+            await service.enable(1, None)
+            with use_locale(locale):
+                alert = service.alert_text()
+                assert alert == t("maintenance_default_alert")
+            assert len(alert.encode("utf-16-le")) // 2 <= 200
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_alert_is_the_unescaped_custom_message(tmp_path: Path) -> None:
+    """An alert is plain text: the custom banner must not show HTML entities."""
+
+    async def run() -> None:
+        db, users, audit = _build(tmp_path)
+        await db.connect()
+        try:
+            await db.bootstrap()
+            service = MaintenanceService(MaintenanceSettingsRepository(db), users, audit)
+            await service.load()
+            await service.enable(1, "down until 5 < 6 & back")
+            assert service.alert_text() == "down until 5 < 6 & back"
+        finally:
+            await db.close()
+
+    asyncio.run(run())
