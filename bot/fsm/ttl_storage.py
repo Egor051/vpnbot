@@ -53,9 +53,30 @@ class TTLMemoryStorage(MemoryStorage):
             await super().set_data(key, data={})
             self._touched.pop(key, None)
             expired += 1
+        dropped = self._drop_empty_records()
         if expired:
             logger.info("FSM TTL cleanup: expired %d stale sessions", expired)
+        if dropped:
+            logger.debug("FSM TTL cleanup: dropped %d empty records", dropped)
         return expired
+
+    def _drop_empty_records(self) -> int:
+        """Remove records holding no state and no data.
+
+        ``MemoryStorage.storage`` is a defaultdict, and aiogram reads the state of
+        every update: each user who ever wrote to the bot — blocked users and
+        strangers included — got a record that was never removed (an expired
+        session was only reset). An empty record is the same as none, so it is
+        dropped. Synchronous, so no handler runs in between.
+        """
+        empty = [
+            key
+            for key, record in self.storage.items()
+            if record.state is None and not record.data and key not in self._touched
+        ]
+        for key in empty:
+            del self.storage[key]
+        return len(empty)
 
 
 async def fsm_cleanup_loop(storage: TTLMemoryStorage, interval_seconds: int = 3600) -> None:

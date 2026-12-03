@@ -112,6 +112,49 @@ def test_ttl_storage_cleared_session_not_tracked() -> None:
     asyncio.run(run())
 
 
+# ── reading a state must not leave a record behind for ever (audit Z02-005) ──
+def test_ttl_storage_drops_records_left_by_reads_and_expiry() -> None:
+    """MemoryStorage is a defaultdict and aiogram reads the state of every update,
+    so each user who ever wrote got a record that the cleanup only reset: the
+    storage grew by one record per distinct user until a restart."""
+
+    async def run() -> None:
+        storage = TTLMemoryStorage(ttl_seconds=0)
+        readers = [StorageKey(bot_id=1, chat_id=uid, user_id=uid) for uid in range(1000, 1050)]
+        for key in readers:
+            assert await storage.get_state(key) is None
+            assert await storage.get_data(key) == {}
+        stale = StorageKey(bot_id=1, chat_id=7, user_id=7)
+        await storage.set_state(stale, "CreateKeyStates:waiting_note")
+        await storage.set_data(stale, {"key_type": "xray"})
+        assert len(storage.storage) == len(readers) + 1
+
+        await asyncio.sleep(0.01)
+        assert await storage.expire_stale() == 1
+        assert len(storage.storage) == 0
+        assert await storage.get_state(stale) is None
+
+    asyncio.run(run())
+
+
+def test_ttl_storage_keeps_live_sessions() -> None:
+    async def run() -> None:
+        storage = TTLMemoryStorage(ttl_seconds=1800)
+        live = StorageKey(bot_id=1, chat_id=8, user_id=8)
+        await storage.set_state(live, "CreateKeyStates:waiting_note")
+        await storage.set_data(live, {"key_type": "xray"})
+        data_only = StorageKey(bot_id=1, chat_id=9, user_id=9)
+        await storage.set_data(data_only, {"cancel_target": "menu:main"})
+        await storage.get_state(StorageKey(bot_id=1, chat_id=10, user_id=10))
+
+        assert await storage.expire_stale() == 0
+        assert set(storage.storage) == {live, data_only}
+        assert await storage.get_state(live) == "CreateKeyStates:waiting_note"
+        assert await storage.get_data(data_only) == {"cancel_target": "menu:main"}
+
+    asyncio.run(run())
+
+
 # ── a stale/crafted create callback for a disabled protocol is gated ──
 def test_protocol_enabled_honors_module_and_settings_flags() -> None:
     async def run() -> None:
