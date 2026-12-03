@@ -168,7 +168,7 @@ profiles means issuing a new key).
 | Profile | Link label | `mode` | Client tuning | When to use |
 |---|---|---|---|---|
 | **Basic** (`base`, default) | `VLESS (HTTP)` | `XRAY_XHTTP_MODE` (default `stream-one`) | none | Universal — best balance of speed and stability; the link is byte-for-byte the pre-profile output. |
-| **Multi-connection** (`multi`) | `VLESS (HTTP) · 🔀 Multi-connection` | `packet-up` | split-post + rotating xmux (`scMaxEachPostBytes`, `scMinPostsIntervalMs`, `maxConnections:2`, `cMaxReuseTimes:8-16`, `hMaxReusableSecs:30-60`) | Resilient long sessions: splits traffic into short connections to resist speed-throttling on long-lived connections. |
+| **Multi-connection** (`multi`) | `VLESS (HTTP) · 🔀 Multi-connection` | `packet-up` | split-post + rotating xmux (`scMaxEachPostBytes`, `scMinPostsIntervalMs`, `maxConnections:2`, `cMaxReuseTimes:64-128`, `hMaxReusableSecs:180-300`) | Resilient long sessions: splits traffic into short connections to resist speed-throttling on long-lived connections. |
 | **Anti-blocking** (`antisib`) | `VLESS (HTTP) · 🛡 Anti-blocking` | `stream-one` | single-channel xmux (`maxConnections:1`, `cMaxReuseTimes:64-128`) | The connection drops at connect time because of TLS-handshake-count blocking. One channel — may be slower on a weak network. |
 
 > ⚠️ **Client version.** The `multi` profile uses `hMaxReusableSecs` (seconds-based

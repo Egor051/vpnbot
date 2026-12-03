@@ -49,7 +49,7 @@ class KeyBundleViewService:
         return self.settings.subscription_enabled
 
     async def list_for_actor(self, actor_user_id: int, *, limit: int = 20, offset: int = 0) -> list[KeyBundle]:
-        """Return the actor's own bundles, oldest first."""
+        """Return the actor's own bundles, newest first."""
         self._require_enabled()
         await self.users.require_approved_or_admin(actor_user_id)
         return await self.bundles.list_by_user(actor_user_id, limit=limit, offset=offset)
