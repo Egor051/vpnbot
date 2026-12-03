@@ -83,7 +83,7 @@ from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
-from models.dto import RecipientFilter, TelegramUserProfile
+from models.dto import RecipientFilter, TelegramUserProfile, User
 from models.access import is_blocked_user
 from models.enums import AccessRequestStatus, UserRole, VpnKeyType
 from services.errors import AccessDenied
@@ -1108,6 +1108,15 @@ async def admin_user_approve(callback: CallbackQuery, services: Services, rate_l
         if user_id is None:
             await safe_callback_answer(callback, t("invalid_callback_btn"), show_alert=True)
             return
+        # «Одобрить» approves a PENDING user and is ungated on purpose (routine, see
+        # bot/totp_policy.py). set_role(APPROVED_USER) on any other role would unblock
+        # a blocked user or demote a moderator past the TOTP gates of those actions
+        # (user_block / user_role) and the unblock risk check: a stale or crafted
+        # button for such a user changes nothing and shows the current card.
+        target = await services.users.get_user(user_id)
+        if target.role != UserRole.PENDING_USER or is_blocked_user(target):
+            await _show_role_changed_card(callback, services, actor, target)
+            return
         await services.users.set_role(callback.from_user.id, user_id, UserRole.APPROVED_USER)
         if callback.message:
             user = await services.users.get_user(user_id)
@@ -1115,6 +1124,21 @@ async def admin_user_approve(callback: CallbackQuery, services: Services, rate_l
             await safe_edit_message_text(callback.message, t("user_approved_msg"), reply_markup=user_actions_keyboard(user, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id))
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+async def _show_role_changed_card(callback: CallbackQuery, services: Services, actor: User, target: User) -> None:
+    """A role action whose button no longer fits the user's current role: nothing
+    is changed, the card is shown with the actions that do fit."""
+    if not callback.message:
+        return
+    has_used_trial = not await services.trial_access.can_request_trial(target.telegram_user_id)
+    await safe_edit_message_text(
+        callback.message,
+        t("user_role_changed_since"),
+        reply_markup=user_actions_keyboard(
+            target, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id
+        ),
+    )
 
 
 @router.callback_query(F.data.regexp(r"^admin:setmoderator:\d+$"))
@@ -1126,9 +1150,12 @@ async def admin_set_moderator_confirm(callback: CallbackQuery, services: Service
         return
     await safe_callback_answer(callback)
     try:
-        await require_superadmin(services, callback.from_user.id)
+        actor = await require_superadmin(services, callback.from_user.id)
         user_id = int(callback.data.rsplit(":", 1)[-1])
         target = await services.users.get_user(user_id)
+        if target.role != UserRole.MODERATOR and (target.role != UserRole.APPROVED_USER or is_blocked_user(target)):
+            await _show_role_changed_card(callback, services, actor, target)
+            return
         key = "moderator_remove_confirm" if target.role == UserRole.MODERATOR else "moderator_assign_confirm"
         if callback.message:
             await safe_edit_message_text(
@@ -1166,9 +1193,15 @@ async def admin_set_moderator(
         if target.role == UserRole.MODERATOR:
             new_role = UserRole.APPROVED_USER
             result_text = t("moderator_role_removed")
-        else:
+        elif target.role == UserRole.APPROVED_USER and not is_blocked_user(target):
             new_role = UserRole.MODERATOR
             result_text = t("moderator_role_assigned")
+        else:
+            # The card offers the role only to an approved user. A button left over
+            # from before a block (or a crafted one for a pending user) must not make
+            # them a moderator: that would lift the block past the unblock check.
+            await _show_role_changed_card(callback, services, actor, target)
+            return
         await services.users.set_role(callback.from_user.id, user_id, new_role)
         if callback.message:
             user = await services.users.get_user(user_id)
