@@ -180,3 +180,10 @@ migration of an older schema), `tests/test_full_backup_service.py` (the bot's pa
 * The installed protocol versions are the installer's pins, not the backup's (the plan warns when
   they differ).
 * A backup of another bot is refused; moving users to a new bot is not a restore.
+* **Trust model (helper-nonroot).** A restore runs as root and lays out what the snapshot holds,
+  including what root later executes (`/root/.acme.sh`, its cron line, `.env`). The bot's user holds
+  `OFFSITE_BACKUP_ENCRYPTION_KEY` and may launch any wizard mode (`vpn-bot-wizard launch *` in
+  sudoers), so a compromised bot process can stage a snapshot of its own and restore it: in this
+  model the bot's user is root-equivalent through the restore. TOTP gates the bot's button, not the
+  sudo grant. Keep that in mind when choosing the model; whether to narrow the restore (no
+  executable content) or sign snapshots with a root-only key is an open decision (audit Z05-008).
