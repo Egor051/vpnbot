@@ -144,7 +144,7 @@ class OffsiteBackupService:
 
         from cryptography.fernet import Fernet
         fernet = Fernet(self._encryption_key.encode())
-        encrypted = fernet.encrypt(raw_data)
+        encrypted = await asyncio.to_thread(fernet.encrypt, raw_data)
 
         # The Fernet token already embeds a creation timestamp used by
         # decrypt_backup() to enforce the TTL; the filename stamp is for
@@ -205,7 +205,7 @@ class OffsiteBackupService:
 
         from cryptography.fernet import Fernet
         fernet = Fernet(self._encryption_key.encode())
-        encrypted = fernet.encrypt(tar_bytes)
+        encrypted = await asyncio.to_thread(fernet.encrypt, tar_bytes)
 
         filename = f"vpnbot_recovery_{self._filename_stamp()}.tar.gz.enc"
         return encrypted, filename
@@ -234,7 +234,7 @@ class OffsiteBackupService:
 
         from cryptography.fernet import Fernet
         fernet = Fernet(self._encryption_key.encode())
-        encrypted = fernet.encrypt(tar_bytes)
+        encrypted = await asyncio.to_thread(fernet.encrypt, tar_bytes)
 
         filename = f"vpnbot_system_{self._filename_stamp()}.tar.gz.enc"
         return encrypted, filename

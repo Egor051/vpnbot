@@ -616,6 +616,36 @@ async def test_the_upload_with_this_hosts_key_starts_the_restores_plan(world: Wo
     assert "111" in msg.everything()
 
 
+async def test_the_upload_is_opened_and_staged_off_the_event_loop(world: World, plain: bytes) -> None:
+    """Fernet, gunzip, untar and the sha256 of up to 20 MiB, then the staging write: never on
+    the event loop's thread, where they froze every other chat (Z05-010)."""
+    import threading
+
+    wizard = HandlerWizard()
+    services = _services(world, wizard)
+    state = _fsm()
+    await state.set_state(RestoreStates.file)
+    loop_thread = threading.get_ident()
+    threads: dict[str, int] = {}
+    svc = world.svc
+    real_open, real_stage = svc.open_upload, svc.stage
+
+    def open_upload(blob: bytes, key: str | None = None) -> Any:
+        threads["open"] = threading.get_ident()
+        return real_open(blob, key)
+
+    def stage(data: bytes) -> str:
+        threads["stage"] = threading.get_ident()
+        return real_stage(data)
+
+    svc.open_upload = open_upload  # type: ignore[method-assign]
+    svc.stage = stage  # type: ignore[method-assign]
+    blob = fb.encrypt(plain, KEY)
+    await admin_backup.restore_file_input(_document_message(len(blob)), state, services, FakeBot(blob))  # type: ignore[arg-type]
+    assert wizard.started, "the restore's plan started"
+    assert set(threads) == {"open", "stage"} and loop_thread not in threads.values()
+
+
 async def test_an_upload_this_hosts_key_does_not_open_asks_for_the_key(world: World, plain: bytes) -> None:
     wizard = HandlerWizard()
     services = _services(world, wizard)

@@ -170,6 +170,39 @@ async def test_send_recovery_to_admins_delivers_per_admin(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
+async def test_the_encryption_runs_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fernet over the whole database / bundle: never on the event loop's thread (Z05-010)."""
+    import threading
+
+    from db.database import Database
+
+    db_path = tmp_path / "vpn.db"
+    db = Database(db_path)
+    await db.connect()
+    try:
+        await db.bootstrap()
+    finally:
+        await db.close()
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+    real = Fernet.encrypt
+
+    def encrypt(self: Fernet, data: bytes) -> bytes:
+        threads.append(threading.get_ident())
+        return real(self, data)
+
+    monkeypatch.setattr(Fernet, "encrypt", encrypt)
+    service = OffsiteBackupService(
+        db=object(),  # type: ignore[arg-type]
+        db_path=db_path,
+        encryption_key=Fernet.generate_key().decode(),
+        clock=ClockProvider(),
+    )
+    await service.create_encrypted_backup()
+    assert threads and loop_thread not in threads
+
+
+@pytest.mark.asyncio
 async def test_encrypted_db_backup_roundtrips_and_verifies_integrity(tmp_path: Path) -> None:
     # P5-006: a real DB snapshot round-trips through create -> decrypt and opens as
     # a consistent SQLite image. P5-005: the filename carries seconds resolution.
