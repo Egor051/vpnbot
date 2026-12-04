@@ -187,7 +187,8 @@ def build(ctx: Any) -> str:
     ])))
     ctx.say("checkout and schema")
     parts.append(section("checkout", "\n".join([
-        f"HEAD: {cmd(ctx, ['git', '-C', app, 'rev-parse', 'HEAD']).strip()}",
+        # 12 hex digits: a full 40-digit SHA reads as a secret to redact_text and would show as ***.
+        f"HEAD: {cmd(ctx, ['git', '-C', app, 'rev-parse', '--short=12', 'HEAD']).strip()}",
         f"last commit: {cmd(ctx, ['git', '-C', app, 'log', '-1', '--format=%h %cI %s']).strip()}",
         f"dirty: {'yes' if cmd(ctx, ['git', '-C', app, 'status', '--porcelain']).strip() else 'no'}",
     ])))

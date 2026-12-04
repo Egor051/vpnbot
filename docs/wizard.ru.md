@@ -200,7 +200,7 @@ warp-routes — забота host invariants / drift-проверок, а не �
 ### 📦 Диагностический дамп (только чтение)
 
 Собирает в `/var/lib/vpn-bot-wizard/<id>.dump.txt` (root:vpn-bot 0640): версии (ОС,
-ядро, python3, xray, hysteria, systemd), checkout (`HEAD`, последний коммит, чистый ли),
+ядро, python3, xray, hysteria, systemd), checkout (`HEAD` — 12 шестнадцатеричных цифр, последний коммит, чистый ли),
 живой `schema_version` против `CURRENT_SCHEMA_VERSION` checkout'а, юниты,
 `systemctl --failed`, listeners (`ss`), `ip rule` / `ip -6 rule`, хвост `bot.log` и
 `error.log` Xray (параметр `lines`, 20–1000, по умолчанию 200).
@@ -455,7 +455,8 @@ Relay, который всё ещё на 22 или без входного фи�
 
 * **dead-man** — `deadman_arm(run, seconds, helper, params)` взводит
   `systemd-run --unit=vpn-bot-wizard-<id>-deadman --on-active=<N> --collect <helper>
-  rollback --run <id> --deadman`; `deadman_disarm` останавливает таймер. Шаг, который
+  rollback --run <id> --deadman`; `deadman_disarm` останавливает таймер, пока он не сработал
+  (уже начатый им откат доходит до конца). Шаг, который
   трогает сеть, сначала взводит его — потерянная SSH-сессия не станет концом истории.
   «🌐 Смена IP» взводит его перед любым изменением хоста; `update` опирается на собственный
   откат deploy.sh.
@@ -473,7 +474,7 @@ Relay, который всё ещё на 22 или без входного фи�
 * **проба рядом с шагом** — `spawn(argv)` / `reap(proc)`: процесс в своей сессии (xray или hysteria как
   клиент на loopback), останавливается вместе с группой; только argv, как `run_cmd`.
 * **релизы GitHub** — `github_release(repo)` (`/releases/latest`: без черновиков и пре-релизов) и
-  `fetch_url(url)` (только https, с лимитом размера); `core_pins(env)` читает версии, закреплённые ботом
+  `fetch_url(url)` (только https, редиректы только на https, с лимитом размера); `core_pins(env)` читает версии, закреплённые ботом
   (`schema_meta` `core_versions`, `mode=ro`).
 
 Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под `VPN_BOT_WIZARD_ROOT` и
