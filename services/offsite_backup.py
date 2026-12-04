@@ -49,6 +49,20 @@ _SYSTEM_EXCLUDE_GLOBS = ("ssh_host_*_key",)
 # when they bite, so a truncated bundle never looks complete.
 _SYSTEM_MAX_FILE_BYTES = 8 * 1024 * 1024
 _SYSTEM_MAX_TOTAL_BYTES = 32 * 1024 * 1024
+# What the Bot API accepts in one upload. A file above it would be uploaded to every
+# admin and refused each time; it is not sent, and the log says why.
+TELEGRAM_UPLOAD_MAX_BYTES = 50 * 1024 * 1024
+
+
+def _too_large_to_send(data: bytes, filename: str, admin_ids: AbstractSet[int]) -> dict[str, int] | None:
+    """The delivery counts of a file Telegram would refuse (none sent); None when it fits."""
+    if len(data) <= TELEGRAM_UPLOAD_MAX_BYTES:
+        return None
+    logger.error(
+        "Offsite backup: %s is %d bytes, over the %d-byte Telegram upload limit — not sent",
+        filename, len(data), TELEGRAM_UPLOAD_MAX_BYTES,
+    )
+    return {"success": 0, "failed": len(admin_ids), "total": len(admin_ids)}
 
 
 class OffsiteBackupService:
@@ -492,6 +506,9 @@ class OffsiteBackupService:
     async def send_to_admins(self, bot: Bot, admin_ids: AbstractSet[int]) -> dict[str, int]:
         """Send an encrypted backup to all admins and return delivery counts."""
         encrypted, filename = await self.create_encrypted_backup()
+        too_large = _too_large_to_send(encrypted, filename, admin_ids)
+        if too_large is not None:
+            return too_large
         success = 0
         failed = 0
         for admin_id in admin_ids:
@@ -522,6 +539,9 @@ class OffsiteBackupService:
         if built is None:
             return None
         encrypted, filename = built
+        too_large = _too_large_to_send(encrypted, filename, admin_ids)
+        if too_large is not None:
+            return too_large
         success = 0
         failed = 0
         for admin_id in admin_ids:
@@ -554,6 +574,9 @@ class OffsiteBackupService:
         if built is None:
             return None
         encrypted, filename = built
+        too_large = _too_large_to_send(encrypted, filename, admin_ids)
+        if too_large is not None:
+            return too_large
         success = 0
         failed = 0
         for admin_id in admin_ids:

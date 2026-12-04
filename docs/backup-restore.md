@@ -16,7 +16,8 @@ could be **restored**: no format and no version, no manifest across the three, n
 `tar xzf` by hand, the bot process (not root) reading the host — and the system bundle leaves out
 `/root/.acme.sh/dnsapi` (where `vpn-bot-cert`'s DNS hook lives) and carries
 `/etc/vpn-bot/claim.json`. Those three stay as they were; the **full snapshot** is a fourth
-artifact, built for the restore.
+artifact, built for the restore. An artifact over Telegram's 50 MiB bot upload limit is not sent: the bot log says so
+(`over the … Telegram upload limit`) instead of each admin's upload failing.
 
 ## The full snapshot
 
