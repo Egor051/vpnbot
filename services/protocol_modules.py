@@ -93,8 +93,13 @@ class ProtocolModulesService:
         return await self._repo.is_enabled(name)
 
     async def disable_protocol(self, name: str, actor_id: int) -> tuple[int, int]:
-        """Disable a protocol: revoke all backend access, delete the DB rows,
-        then mark the module disabled.
+        """Disable a protocol: mark the module disabled, then revoke all backend
+        access and delete the DB rows.
+
+        The module goes off FIRST, so no key or access is created while the purge
+        runs (the create paths check the module): one made after the ids were
+        collected would outlive the disable, live on a backend an uninstall then
+        removes. The purge's wiring is checked before anything changes.
 
         Returns ``(deleted, failed)``: records fully purged, and records whose
         purge raised. Failed records stay in the DB (usually in a *_FAILED state,
@@ -106,10 +111,14 @@ class ProtocolModulesService:
         deleted = 0
         failed = 0
         if name in _VPN_KEY_TYPES:
+            self._key_purge_wiring(name)
+        elif name in _PROXY_TYPES:
+            self._proxy_purge_wiring(name)
+        await self._repo.set_enabled(name, enabled=False, disabled_by=actor_id, disabled_at=now)
+        if name in _VPN_KEY_TYPES:
             deleted, failed = await self._purge_vpn_keys(name, actor_id)
         elif name in _PROXY_TYPES:
             deleted, failed = await self._purge_proxy_accesses(name, actor_id)
-        await self._repo.set_enabled(name, enabled=False, disabled_by=actor_id, disabled_at=now)
         await self._write_audit(
             actor_id,
             "protocol_disabled",
@@ -148,14 +157,27 @@ class ProtocolModulesService:
         if require is not None:
             await require(actor_id)
 
-    async def _purge_vpn_keys(self, name: str, actor_id: int) -> tuple[int, int]:
-        key_type = VpnKeyType(name)
-        purger = self._key_purgers.get(key_type)
+    def _key_purge_wiring(self, name: str) -> tuple[KeyPurger, VpnKeyRepository]:
+        purger = self._key_purgers.get(VpnKeyType(name))
         repo = self._vpn_keys_repo
         if repo is None or purger is None:
             raise InvalidOperation(
                 "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде."
             )
+        return purger, repo
+
+    def _proxy_purge_wiring(self, name: str) -> tuple[ProxyPurger, ProxyAccessRepository]:
+        purger = self._proxy_purgers.get(ProxyAccessType(name))
+        repo = self._proxy_accesses_repo
+        if repo is None or purger is None:
+            raise InvalidOperation(
+                "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде."
+            )
+        return purger, repo
+
+    async def _purge_vpn_keys(self, name: str, actor_id: int) -> tuple[int, int]:
+        key_type = VpnKeyType(name)
+        purger, repo = self._key_purge_wiring(name)
         statuses: set[VpnKeyStatus] = set(VpnKeyStatus)
         statuses.discard(VpnKeyStatus.DELETED)
         # Collect ids up-front so deletions don't disturb keyset pagination.
@@ -183,12 +205,7 @@ class ProtocolModulesService:
 
     async def _purge_proxy_accesses(self, name: str, actor_id: int) -> tuple[int, int]:
         access_type = ProxyAccessType(name)
-        purger = self._proxy_purgers.get(access_type)
-        repo = self._proxy_accesses_repo
-        if repo is None or purger is None:
-            raise InvalidOperation(
-                "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде."
-            )
+        purger, repo = self._proxy_purge_wiring(name)
         statuses: set[ProxyAccessStatus] = set(ProxyAccessStatus)
         statuses.discard(ProxyAccessStatus.DELETED)
         ids: list[int] = []

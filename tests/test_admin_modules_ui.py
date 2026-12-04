@@ -24,6 +24,7 @@ from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
+from services.errors import InvalidOperation
 from services.protocol_modules import ProtocolModulesService
 from services.users import UserService
 
@@ -124,6 +125,39 @@ async def test_disable_warns_when_a_purger_fails(tmp_path: Path) -> None:
         assert await keys_repo.get_by_id(key_ids[0]) is None
         assert await keys_repo.get_by_id(key_ids[2]) is None
         assert await services.modules.is_enabled("xray") is False
+    finally:
+        await db.close()
+
+
+async def test_the_module_is_off_before_the_purge_starts(tmp_path: Path) -> None:
+    """A key created while the purge runs would outlive the disable (its id was not collected):
+    the module goes off first, so the create paths refuse while the purge runs (Z05-003)."""
+    db, services, _keys_repo, key_ids = await _world(tmp_path, fail_on=set())
+    try:
+        modules = services.modules
+        seen: list[bool] = []
+        inner = modules._key_purgers[VpnKeyType.XRAY]
+
+        async def purger(actor_id: int, key_id: int) -> object:
+            seen.append(await modules.is_enabled("xray"))
+            return await inner(actor_id, key_id)
+
+        modules._key_purgers[VpnKeyType.XRAY] = purger
+        assert await modules.disable_protocol("xray", ADMIN) == (3, 0)
+        assert seen == [False] * len(key_ids)
+    finally:
+        await db.close()
+
+
+async def test_disable_without_a_purger_changes_nothing(tmp_path: Path) -> None:
+    db, services, _keys_repo, key_ids = await _world(tmp_path, fail_on=set())
+    try:
+        modules = services.modules
+        modules._key_purgers.clear()
+        with pytest.raises(InvalidOperation):
+            await modules.disable_protocol("xray", ADMIN)
+        assert await modules.is_enabled("xray") is True
+        assert len(key_ids) == 3
     finally:
         await db.close()
 

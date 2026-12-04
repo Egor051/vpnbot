@@ -23,8 +23,10 @@ from the host.
 3. **Apply.**
    1. The helper plan is recomputed; a different sha256 (the host changed) is refused
       and the new plan is shown for a fresh confirmation.
-   2. The existing per-client purge (`disable_protocol`). **If any record could not be
-      revoked, nothing is removed from the server** — those clients may still be live.
+   2. The existing per-client purge (`disable_protocol`): the module is switched off
+      first (no key can be created while the purge runs), then every client is revoked.
+      **If any record could not be revoked, nothing is removed from the server** — those
+      clients may still be live.
    3. Backup of everything about to change (files, directories, unit files, drop-ins,
       enable/mask links, `.env`, conffiles of a purged package) plus `ufw status
       numbered`, `ufw show added`, the `getent` lines of the users to delete and the
