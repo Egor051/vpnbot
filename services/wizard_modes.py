@@ -81,7 +81,11 @@ class ParamSpec:
                 raise WizardParamError(f"{name}: не из списка", key="wizard_param_invalid", params={"name": name})
             return str(value)
         if self.kind == "names":
-            raw = value if isinstance(value, str) else ",".join(value) if isinstance(value, (list, tuple)) else None
+            raw: str | None = None
+            if isinstance(value, str):
+                raw = value
+            elif isinstance(value, (list, tuple)) and all(isinstance(n, str) for n in value):
+                raw = ",".join(value)
             names = [n.strip() for n in raw.split(",") if n.strip()] if raw is not None else None
             if (names is None or len(names) > MAX_NAMES or len(set(names)) != len(names)
                     or not all(_DNS_NAME_RE.match(n) for n in names)):

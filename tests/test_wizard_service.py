@@ -578,6 +578,12 @@ def test_param_specs_type_every_kind() -> None:
             number.coerce("n", bad)
     with pytest.raises(WizardParamError):
         ParamSpec("float", "0").coerce("x", "1")
+    names = ParamSpec("names", "")
+    assert names.coerce("names", ["example.net", "www.example.net"]) == "example.net,www.example.net"
+    # A list with a non-string in it raised TypeError, not the parameter error (Z05-022).
+    for bad in (["example.net", 1], [None], ("a.example.net", b"b.example.net"), 7):
+        with pytest.raises(WizardParamError):
+            names.coerce("names", bad)
 
 
 async def test_the_confirmation_screen_is_retried_until_delivered_and_after_a_restart(world: World) -> None:
