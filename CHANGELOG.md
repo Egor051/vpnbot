@@ -19,9 +19,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Server traffic in the status panel counts hardware interfaces only.** Tunnel, WARP, docker and veth
   interfaces were added on top of the uplink carrying the same bytes, up to doubling the shown speed;
   with no hardware interface left, all but `lo` are counted. (audit Z04-010)
-- **First setup points the domain only at a public IPv4.** On a host behind NAT the A record got the
-  interface's private address; only global addresses are used now, and a host with none stops at
-  «no host address» instead of writing an unreachable record. (audit Z05-006)
 - **The wizard's own time and the zone's helper scripts are checked.** A run's plan TTL, report give-up
   and self-check interval read the service's clock instead of `datetime.now`; the wizard helpers pass
   ruff and `mypy --strict`, and `vpn-bot-protocol-uninstall` passes shellcheck (no behaviour change).

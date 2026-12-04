@@ -21,7 +21,7 @@ backup instead of a setup, [backup-restore.md](backup-restore.md)) / «Позж�
 |---|---|---|
 | domain | — | asks the domain the server serves (typed into the chat); the TOTP code is asked for it when it is on (`first_setup`) — the domain leads on to the A record and the certificate's run by itself when the token is already set |
 | token | the bot's Cloudflare token is set | asks it (TOTP `dns_token`); checked against the domain's zone before it is stored — verify, zone read, a TXT probe written and deleted ([certificate.md](certificate.md#the-cloudflare-token-one-per-bot)); the message with it is **deleted the moment it is read** |
-| dns | the domain resolves to a public address of this host (`ip -4 addr show scope global`, globally routable ones only) | writes the A record → this host through the bot's DNS (`DnsService.upsert_a`, purpose `host`, proxied=false); a host with no public address on its interfaces (behind NAT) gets no record — the step fails |
+| dns | the domain resolves to an address of this host (`ip -4 addr show scope global`) | writes the A record → this host through the bot's DNS (`DnsService.upsert_a`, purpose `host`, proxied=false) |
 | cert | the bot's certificate covers the domain (adopted, a usable key, 7+ days) | a run of the wizard's `cert` mode: **adopt** the acme.sh domain of that name, else **issue** one (DNS-01 with the bot's token) |
 | protocols | — | the superadmin picks (☑️ VLESS REALITY and Hysteria2 by default, SOCKS5 offered); **✅ Продолжить** is the confirmation of the installs and everything after them — the TOTP code is asked here when it is on |
 | install | a protocol already on the host | one run of the wizard's `protocol` mode per protocol ([protocol-install.md](protocol-install.md)) |

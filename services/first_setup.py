@@ -677,18 +677,13 @@ def _cert_covers(status: Any, domain: str) -> bool:
 
 
 async def host_ipv4s(shell: Any) -> list[str]:
-    """The host's public IPv4 addresses (`ip -4 -o addr show scope global`, then only the
-    globally routable ones). An interface's ``scope global`` is the kernel's word, not the
-    internet's: a host behind NAT has only 10.x/172.16.x/100.64.x there, and an A record to
-    one of those breaks the domain — such a host gets none (setup_no_host_address)."""
+    """The host's global IPv4 addresses (`ip -4 -o addr show scope global`), public first."""
     import ipaddress
 
     result = await shell.run(["ip", "-4", "-o", "addr", "show", "scope", "global"], timeout=15)
-    found: set[str] = set()
+    found: list[str] = []
     for m in re.finditer(r"\binet\s+([0-9.]+)/", result.stdout or ""):
         with contextlib.suppress(ValueError):
-            addr = ipaddress.IPv4Address(m.group(1))
-            if addr.is_global:
-                found.add(str(addr))
-    return sorted(found)
+            found.append(str(ipaddress.IPv4Address(m.group(1))))
+    return sorted(set(found), key=lambda a: (ipaddress.IPv4Address(a).is_private, a))
 

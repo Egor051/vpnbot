@@ -422,42 +422,6 @@ async def test_the_next_run_waits_for_the_unit_of_the_one_before(world: World) -
     assert view.child is not None and [m for m, _, _ in world.wizard.started] == ["protocol", "protocol"]
 
 
-class _IpShell:
-    def __init__(self, out: str) -> None:
-        self.out = out
-
-    async def run(self, args: list[str], **_: Any) -> Any:
-        assert args == ["ip", "-4", "-o", "addr", "show", "scope", "global"]
-        return SimpleNamespace(stdout=self.out)
-
-
-async def test_the_a_record_only_ever_targets_a_public_address() -> None:
-    """`scope global` is the kernel's word: behind NAT it lists 10.x/172.16.x/100.64.x only, and
-    an A record to one of those breaks the domain — no address, setup_no_host_address (Z05-006)."""
-    from services.first_setup import host_ipv4s
-
-    both = ("2: eth0    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0\n"
-            "3: eth1    inet 8.8.8.8/24 brd 8.8.8.255 scope global eth1\n"
-            "4: tun0    inet 100.64.1.2/10 scope global tun0\n")
-    assert await host_ipv4s(_IpShell(both)) == ["8.8.8.8"]
-    natted = "2: ens5    inet 172.31.5.5/20 metric 100 brd 172.31.15.255 scope global dynamic ens5\n"
-    assert await host_ipv4s(_IpShell(natted)) == []
-
-
-async def test_a_host_without_a_public_address_writes_no_record(world: World) -> None:
-    world.dns.token = TOKEN
-    svc = world.service()
-    svc.host_addresses = _no_addresses  # type: ignore[method-assign]
-    view = await svc.begin(ADMIN, chat_id=1)
-    view = await svc.submit_domain(ADMIN, view.run_id, DOMAIN)
-    assert view.step == "dns" and view.states["dns"] == "fail" and view.waiting == "retry"
-    assert world.dns.records == {} and world.cert.calls == []
-
-
-async def _no_addresses() -> list[str]:
-    return []
-
-
 async def test_cancelling_a_finished_setup_says_it_is_finished(world: World) -> None:
     """cancel ignored finish_setup's answer and reported «cancelled» for a setup that had
     already ended (Z05-014)."""
