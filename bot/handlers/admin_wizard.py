@@ -341,7 +341,7 @@ async def wizard_rollback_pick(callback: CallbackQuery, state: FSMContext, servi
         assert callback.data is not None and callback.from_user is not None and callback.message is not None
         _, _, run_part, index_part = callback.data.split(":")
         wizard = _wizard(services)
-        listing = await wizard.get(int(run_part))
+        listing = await wizard.get(_run_id(run_part))
         backups = listed_backups(listing, await wizard.snapshot(listing.id))
         index = int(index_part)
         if listing.mode != "rollback" or index >= len(backups) or not backups[index].eligible:

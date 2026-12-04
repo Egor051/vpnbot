@@ -217,6 +217,31 @@ async def test_a_backup_that_cannot_be_taken_is_not_started(data: str) -> None:
     assert cb.alerts == [(t("wizard_rollback_pick_gone"), True)]
 
 
+@pytest.mark.parametrize("data", ["wiz:rb:0:0", f"wiz:rb:{'9' * 40}:0"])
+async def test_a_run_number_out_of_range_is_refused_before_the_database(data: str) -> None:
+    """«wiz:rb:<run>:<i>» took any run number: one past SQLite's integer range raised
+    OverflowError there, logged as an unhandled error (Z05-024). It is bounded like the
+    other wizard buttons and answered «run not found»."""
+    from bot.handlers.common import service_error_text
+    from services.errors import ServiceError
+
+    asked: list[int] = []
+
+    class Sqlite(ListingWizard):
+        async def get(self, run_id: int) -> Any:
+            asked.append(run_id)
+            if not -(2**63) <= run_id < 2**63:
+                raise OverflowError("Python int too large to convert to SQLite INTEGER")
+            return await super().get(run_id)
+
+    svc = services(totp=False)
+    svc.wizard = Sqlite()
+    cb = Callback(data)
+    await admin_wizard.wizard_rollback_pick(cb, fsm(), svc)
+    assert asked == [] and svc.wizard.started == []
+    assert cb.alerts == [(service_error_text(ServiceError("x", key="wizard_run_not_found")), True)]
+
+
 async def test_the_menu_offers_both_modes_and_the_postboot_setting() -> None:
     markup = menu_keyboard(active=None, daily=False, postboot="always")
     data = [b.callback_data for row in markup.inline_keyboard for b in row]
