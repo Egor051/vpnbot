@@ -414,6 +414,10 @@ class WizardService:
         # report: «🌐 Смена IP» puts the bot's own changes back after a rollback. Idempotent
         # for the same reason.
         self._after_finish: dict[str, AfterSuccess] = {}
+        # run id -> the lines its after-success / after-finish hooks returned: a report that
+        # could not be delivered is tried again every pass (for REPORT_GIVE_UP), the hooks
+        # (a firewall apply, a restore's audit) run once per process, not once per pass.
+        self._hook_notes: dict[int, list[str]] = {}
         # mode -> whether a scheduled run of it reports although nothing deviates (the report
         # after a boot: always after «🔁 Безопасный ребут», else as its setting says).
         self._report_always: dict[str, Callable[[WizardRun], Awaitable[bool]]] = {}
@@ -783,8 +787,12 @@ class WizardService:
         get_mode(mode_key)
         self._after_finish[mode_key] = hook
 
-    async def _report(self, run: WizardRun) -> None:
-        snap = await self.snapshot(run.id)
+    async def _hook_lines(self, run: WizardRun) -> list[str]:
+        """The lines of *run*'s after-success / after-finish hooks — run once per process."""
+        cached = self._hook_notes.get(run.id)
+        if cached is not None:
+            return cached
+        lines: list[str] = []
         hook = self._after_success.get(run.mode)
         if hook is not None and run.state == "succeeded":
             try:
@@ -793,7 +801,7 @@ class WizardService:
                 logger.warning("wizard run %d: after-success step failed (%s: %s)", run.id, type(exc).__name__, exc)
                 note = None
             if note:
-                snap.notes.append(note)
+                lines.append(note)
         finish_hook = self._after_finish.get(run.mode)
         if finish_hook is not None:
             try:
@@ -802,7 +810,13 @@ class WizardService:
                 logger.warning("wizard run %d: after-finish step failed (%s: %s)", run.id, type(exc).__name__, exc)
                 note = None
             if note:
-                snap.notes.append(note)
+                lines.append(note)
+        self._hook_notes[run.id] = lines
+        return lines
+
+    async def _report(self, run: WizardRun) -> None:
+        snap = await self.snapshot(run.id)
+        snap.notes.extend(await self._hook_lines(run))
         delivered = True
         if self.notifier is not None:
             try:
@@ -822,6 +836,7 @@ class WizardService:
                 return  # the next pass tries again
             logger.warning("wizard run %d: report undeliverable for %s — giving up", run.id, REPORT_GIVE_UP)
         await self.repo.mark_reported(run.id, self.clock.now())
+        self._hook_notes.pop(run.id, None)
         for listener in self._finish_listeners:
             try:
                 await listener(run)

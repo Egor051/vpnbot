@@ -448,6 +448,41 @@ async def test_an_undeliverable_report_is_retried_then_dropped(world: World) -> 
     assert world.notifier.kinds().count("refused") == 3
 
 
+async def test_the_hooks_run_once_while_the_report_is_retried(world: World) -> None:
+    """An undelivered report is tried again every pass; its hooks (a firewall apply after an
+    install, a restore's audit) are not run again with it (Z05-009)."""
+    svc = world.service()
+    calls: list[str] = []
+
+    async def after_success(run: WizardRun) -> str:
+        calls.append("success")
+        return "firewall applied"
+
+    async def after_finish(run: WizardRun) -> str:
+        calls.append("finish")
+        return "cleaned"
+
+    svc.register_after_success("selfcheck", after_success)
+    svc.register_after_finish("selfcheck", after_finish)
+    run = await svc.start(ADMIN, "selfcheck", chat_id=5)
+    world.emit(run.id, "launched", phase="execute")
+    world.emit(run.id, "finished", phase="execute", outcome="succeeded")
+    notes: list[list[str]] = []
+    answers = [False, False, True]
+
+    async def finished(run: WizardRun, snap: StatusSnapshot) -> bool:
+        notes.append(list(snap.notes))
+        return answers.pop(0)
+
+    world.notifier.finished = finished  # type: ignore[method-assign]
+    for _ in range(4):
+        await svc.poll_once()
+    assert calls == ["success", "finish"]
+    assert len(notes) == 3 and all(n[-2:] == ["firewall applied", "cleaned"] for n in notes)
+    assert (await svc.get(run.id)).reported_at is not None
+    assert svc._hook_notes == {}
+
+
 def test_param_specs_type_every_kind() -> None:
     from services.wizard_modes import ParamSpec
 

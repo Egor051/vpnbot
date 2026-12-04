@@ -93,7 +93,9 @@ States in `wizard_runs.state`: `planned`, `running`, `verifying`, `succeeded`,
 At start the bot finds the active run, logs `Setup wizard: resuming run #N`, and
 follows the status file and the unit to the end. The final report is sent exactly
 once (`wizard_runs.reported_at`), also when the bot died between the end of the run
-and the report. The monitor never writes a traceback to `bot.log`: it runs in the
+and the report. A report Telegram did not take is tried again every pass for 24 hours;
+the mode's after-success / after-finish steps (a firewall apply, a restore's audit) run
+once for it per bot process, not once per pass. The monitor never writes a traceback to `bot.log`: it runs in the
 very window in which `deploy.sh` scans the log after the restart it caused.
 
 ### History
