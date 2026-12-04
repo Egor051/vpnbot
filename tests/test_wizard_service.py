@@ -337,6 +337,27 @@ async def test_an_unconfirmed_plan_expires(world: World) -> None:
         await svc.confirm(ADMIN, run.id)
 
 
+async def test_the_plan_expires_by_the_services_clock(world: World) -> None:
+    """The plan's age was measured with datetime.now while every timestamp of a run is the
+    clock's: the service judged by one time and wrote by another (Z05-026)."""
+
+    class Ahead(ClockProvider):
+        def now(self) -> str:
+            return (datetime.now(timezone.utc) + timedelta(minutes=31)).replace(microsecond=0).isoformat()
+
+    svc = world.service()
+    run = await svc.start(ADMIN, "update", chat_id=5)
+    world.emit(run.id, "launched", phase="plan")
+    world.emit(run.id, "plan", text="p")
+    world.emit(run.id, "finished", phase="plan", outcome="planned")
+    await svc.poll_once()
+    await world.age(run.id, 0)
+    later = world.service()
+    later.clock = Ahead()
+    await later.poll_once()
+    assert (await svc.get(run.id)).state == "cancelled"
+
+
 async def test_a_noop_plan_finishes_without_a_confirmation(world: World) -> None:
     svc = world.service()
     run = await svc.start(ADMIN, "update", chat_id=5)

@@ -460,6 +460,11 @@ class WizardService:
         self._poll_lock = asyncio.Lock()
 
     # ------------------------------------------------------------- helpers
+
+    def _now(self) -> datetime:
+        """The clock's time (the one every timestamp of a run is written with) as a datetime."""
+        return _parse_iso(self.clock.now()) or datetime.now(timezone.utc)
+
     def installed(self) -> bool:
         return self.helper.is_file()
 
@@ -696,7 +701,7 @@ class WizardService:
         return busy
 
     async def _drive(self, run: WizardRun) -> None:
-        now = datetime.now(timezone.utc)
+        now = self._now()
         if run.state == "planned" and run.plan_ready:
             if await self.started_confirmed(run.id):
                 # A restart between the ready plan and its launch: go on now.
@@ -855,7 +860,7 @@ class WizardService:
                 delivered = False
         if not delivered:
             finished = _parse_iso(run.finished_at or "")
-            if finished is None or datetime.now(timezone.utc) - finished < REPORT_GIVE_UP:
+            if finished is None or self._now() - finished < REPORT_GIVE_UP:
                 return  # the next pass tries again
             logger.warning("wizard run %d: report undeliverable for %s — giving up", run.id, REPORT_GIVE_UP)
         await self.repo.mark_reported(run.id, self.clock.now())
@@ -964,7 +969,7 @@ class WizardService:
         last = await self.repo.last_scheduled("selfcheck")
         if last is not None:
             created = _parse_iso(last.created_at)
-            if created is not None and datetime.now(timezone.utc) - created < SCHEDULE_EVERY:
+            if created is not None and self._now() - created < SCHEDULE_EVERY:
                 return None
         try:
             return await self.start(None, "selfcheck", origin="scheduled")
