@@ -3,8 +3,9 @@
 Offered by itself right after the claim when no protocol is on the host, and from
 «🧙 Мастер настройки» at any time (an open setup is resumed where it stopped). The domain
 and the Cloudflare token are typed into the chat — the token's message is deleted the
-moment it is read, before anything else; «✅ Продолжить» under the protocols is the one
-confirmation of everything that follows (TOTP when it is on).
+moment it is read, before anything else. TOTP (when it is on) is asked for the domain
+(it leads to the A record and the certificate's run), for the token (dns_token) and at
+«✅ Продолжить» under the protocols — the confirmation of the installs.
 """
 
 from __future__ import annotations
@@ -104,7 +105,10 @@ async def setup_ask(callback: CallbackQuery, state: FSMContext, services: Servic
         assert callback.data is not None and callback.message is not None
         what = callback.data.split(":")[2]
         run_id = _run_id(callback.data)
-        if what == "token" and not await require_totp(callback, state, services, action="dns_token"):
+        # Both are gated: the domain alone takes the setup on to the A record and the
+        # certificate's run when a token is already set (services/first_setup.py advance).
+        action = "dns_token" if what == "token" else "first_setup"
+        if not await require_totp(callback, state, services, action=action):
             return
         await state.set_state(SetupStates.domain if what == "domain" else SetupStates.token)
         await state.update_data(setup_run=run_id)
@@ -127,9 +131,9 @@ async def _typed(message: Message, state: FSMContext, services: Services, what: 
         if message.from_user is None or not await ensure_private_message(message, t("admin_private_only_text")):
             return
         await require_superadmin(services, message.from_user.id)
-        # The token's step was gated (dns_token): the token itself checks the
+        # The step was gated (dns_token / first_setup): the typed value checks the
         # elevation again — it may arrive long after the button.
-        if what == "token" and not await still_elevated(services, message.from_user.id):
+        if not await still_elevated(services, message.from_user.id):
             await state.clear()
             await message.answer(t("relay_reauth"))
             return
@@ -177,7 +181,8 @@ async def setup_toggle(callback: CallbackQuery, services: Services) -> None:
 
 @router.callback_query(F.data.regexp(r"^setup:go:[0-9]{1,10}$"))
 async def setup_confirm(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """The one confirmation of the certificate, the installs, the firewall."""
+    """The confirmation of the installs, the firewall and what follows (the certificate was
+    confirmed by the TOTP-gated domain step)."""
     try:
         if not await _guard(callback, services):
             return

@@ -148,6 +148,51 @@ async def test_a_wrong_domain_keeps_the_prompt(setup_world: World) -> None:
     assert await state.get_state() == SetupStates.domain.state
 
 
+async def test_the_domain_step_asks_the_totp_code_first(setup_world: World) -> None:
+    """With the token already set, the domain alone writes the A record and starts the
+    certificate's run (confirmed): its button is gated like «✅ Продолжить» (Z05-002)."""
+    from bot.fsm.states import TotpStates
+    from test_totp_policy import FakeTotp
+
+    setup_world.dns.token = TOKEN
+    svc = setup_world.service()
+    services = _services(svc)
+    services.totp = FakeTotp()
+    state = _fsm()
+    await handlers.setup_start(_cb("setup:start"), state, services)  # type: ignore[arg-type]
+    view = await svc.current()
+    assert view is not None
+    ask = _cb(f"setup:ask:domain:{view.run_id}")
+    await handlers.setup_ask(ask, state, services)  # type: ignore[arg-type]
+    assert await state.get_state() == TotpStates.gate_code.state
+    assert ask.message.answers[-1][0] != t("setup_type_domain")
+    assert setup_world.dns.records == {} and setup_world.cert.calls == []
+
+
+async def test_a_typed_domain_after_the_elevation_expired_does_nothing(setup_world: World) -> None:
+    from test_totp_policy import FakeTotp
+
+    setup_world.dns.token = TOKEN
+    svc = setup_world.service()
+    services = _services(svc)
+    totp = FakeTotp(elevated=True)
+    services.totp = totp
+    state = _fsm()
+    await handlers.setup_start(_cb("setup:start"), state, services)  # type: ignore[arg-type]
+    view = await svc.current()
+    assert view is not None
+    await handlers.setup_ask(_cb(f"setup:ask:domain:{view.run_id}"), state, services)  # type: ignore[arg-type]
+    assert await state.get_state() == SetupStates.domain.state
+    totp.elevated = False
+    typed = _msg(DOMAIN)
+    await handlers.setup_domain_input(typed, state, services)  # type: ignore[arg-type]
+    assert typed.answers[-1][0] == t("relay_reauth")
+    assert await state.get_state() is None
+    assert setup_world.dns.records == {} and setup_world.cert.calls == []
+    after = await svc.current()
+    assert after is not None and after.domain == ""
+
+
 async def test_a_token_that_cannot_be_deleted_is_reported_and_still_never_echoed(setup_world: World) -> None:
     setup_world.resolved[DOMAIN] = [HOST_IP]
     svc = setup_world.service()
