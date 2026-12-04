@@ -280,7 +280,9 @@ class FirstSetupService:
     async def cancel(self, actor: int, run_id: int) -> SetupView:
         await self.users.require_superadmin(actor)
         view = await self.get(run_id)
-        await self.repo.finish_setup(run_id, "cancelled", "cancelled by a superadmin", self.clock.now())
+        if not await self.repo.finish_setup(run_id, "cancelled", "cancelled by a superadmin", self.clock.now()):
+            # Ended already (succeeded, or cancelled from another message): not «cancelled».
+            raise SetupError("настройка уже завершена", key="setup_finished")
         view.finished = "cancelled"
         return view
 

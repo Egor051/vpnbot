@@ -456,3 +456,16 @@ async def test_a_host_without_a_public_address_writes_no_record(world: World) ->
 
 async def _no_addresses() -> list[str]:
     return []
+
+
+async def test_cancelling_a_finished_setup_says_it_is_finished(world: World) -> None:
+    """cancel ignored finish_setup's answer and reported «cancelled» for a setup that had
+    already ended (Z05-014)."""
+    svc = world.service()
+    view = await svc.begin(ADMIN, chat_id=1)
+    assert (await svc.cancel(ADMIN, view.run_id)).finished == "cancelled"
+    with pytest.raises(SetupError) as err:
+        await svc.cancel(ADMIN, view.run_id)
+    assert err.value.key == "setup_finished"
+    last = await WizardRunRepository(world.db).last_setup()
+    assert last is not None and last.state == "cancelled"
