@@ -191,8 +191,8 @@ def test_stage_writes_the_archive_privately_and_returns_its_digest(tmp_path: Pat
 # The payloads are FACTORIES, called inside the test, and every case has an explicit id.
 # A bytes argument is rendered into the node id with repr(): the too-large payload used to be
 # an 83,886,172-character node id, +260 MB held by collection alone, on the 1 GiB host that
-# runs this suite as the deploy.sh Phase 1 gate (OOM-killed). tests/nodeid_guard.py now
-# refuses such an id at collection.
+# runs this suite as the deploy.sh Phase 1 gate (OOM-killed). tests/conftest.py now refuses
+# such an id at collection.
 @pytest.mark.parametrize(("make", "key"), [
     pytest.param(lambda: b"", "site_err_empty", id="empty"),
     pytest.param(lambda: b"PK\x03\x04" + b"\0" * MAX_ARCHIVE_BYTES, "site_err_too_large", id="too_large"),
