@@ -34,7 +34,9 @@ and the bot tells every superadmin «🔁 Безопасный ребут #N н�
 The read-only mode `postboot` (helper `vpn-bot-wizard-postboot`, no button). The bot keeps the boot id
 it last reported (`schema_meta` `wizard_postboot_boot_id`); a new one (`/proc/sys/kernel/random/boot_id`)
 starts a run once the host has been up 150 s (warp-failsafe judges at 75 s) and nothing else runs —
-once per boot. The very first pass on a host only records the boot.
+once per boot. A run the launcher cannot start counts as that boot's attempt (it is a failed
+scheduled run, alerted to every superadmin once); a busy wizard is waited for. The very first
+pass on a host only records the boot.
 
 | Item | Red | Yellow | Green |
 |---|---|---|---|

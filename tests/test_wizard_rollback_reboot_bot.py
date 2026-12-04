@@ -305,6 +305,26 @@ async def test_a_new_boot_is_reported_once_after_the_host_settled(world: World, 
     assert await post.maybe_start() is None, "one report per boot"
 
 
+async def test_a_report_that_cannot_be_launched_is_tried_once_per_boot(world: World, tmp_path: Path) -> None:
+    """A failed launch is a failed scheduled run (and an alert to every superadmin): tried once
+    for the boot, not again on every idle pass (Z05-005)."""
+    host = Host(tmp_path)
+    _, post = _post(world, host)
+    await post.maybe_start()
+    await post._after_reboot(wizard_run(id=7, mode="reboot"))
+    host.set(boot="boot-2", up=200)
+    world.runner.rc = 1
+    for _ in range(3):
+        assert await post.maybe_start() is None
+    assert len(world.runner.calls) == 1, "one launch for this boot"
+    assert await world.db.get_meta(META_BOOT) == "boot-2"
+    assert await post.pending_reboot() is None
+    world.runner.rc = 0
+    host.set(boot="boot-3")
+    run = await post.maybe_start()
+    assert run is not None and await post._manual_of(run) is None, "the next boot reports as usual"
+
+
 async def _report(world: World, wizard: Any, run_id: int, items: list[tuple[str, str]]) -> None:
     world.emit(run_id, "launched", phase="execute")
     for level, key in items:
