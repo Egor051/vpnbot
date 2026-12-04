@@ -511,6 +511,54 @@ async def test_an_artifact_outside_the_state_directory_is_never_read(world: Worl
     assert await svc.artifact_document(run, "dump.txt") == (f"wizard-{run.id}-dump.txt", b"hello")
 
 
+def test_an_answer_too_large_is_a_readable_refusal(tmp_path: Path) -> None:
+    """Cutting the JSON's bytes at ANSWER_MAX left a file the helper could not parse (Z05-013)."""
+    from services.wizard_asks import ANSWER_MAX, AskResponder
+
+    responder = AskResponder("reality", None, tmp_path / "answers")
+    responder.write_answer(4, "0123456789abcdef", {"ok": True, "lines": ["x" * 100] * (ANSWER_MAX // 50)})
+    answer = json.loads((tmp_path / "answers" / "4.0123456789abcdef.json").read_text(encoding="utf-8"))
+    assert answer["ok"] is False and answer["run"] == 4 and answer["nonce"] == "0123456789abcdef"
+    assert "over" in answer["text"]
+
+
+async def test_the_responder_remembers_only_the_pending_ask() -> None:
+    from types import SimpleNamespace
+
+    from services.wizard import Ask
+    from services.wizard_asks import AskResponder
+
+    class Wizard:
+        def __init__(self) -> None:
+            self.run: Any = SimpleNamespace(id=3, mode="reality")
+            self.ask: Ask | None = None
+
+        def add_tick_hook(self, hook: Any) -> None:
+            pass
+
+        async def active(self) -> Any:
+            return self.run
+
+        async def snapshot(self, run_id: int) -> Any:
+            return SimpleNamespace(pending_ask=self.ask)
+
+    wizard = Wizard()
+    responder = AskResponder("reality", wizard, Path("/nonexistent"))  # type: ignore[arg-type]
+
+    async def answer(run: Any, ask: Ask) -> dict[str, Any]:
+        return {"ok": True}
+
+    responder.on("plan", answer)
+    responder.write_answer = lambda *a: None  # type: ignore[method-assign]
+    for i in range(5):
+        wizard.ask = Ask(what="plan", nonce=f"{i:016x}", step="", fields={})
+        assert await responder.tick() is True
+        await responder.wait_answers()
+        assert responder._answering == {f"{i:016x}"}
+    wizard.ask = None
+    assert await responder.tick() is False and responder._answering == set()
+
+
 def test_param_specs_type_every_kind() -> None:
     from services.wizard_modes import ParamSpec
 
