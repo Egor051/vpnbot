@@ -34,7 +34,7 @@ registry --json` его печатает):
 | `tls` | `/etc/vpn-bot/tls` | mirror |
 | `acme` | `/root/.acme.sh` (без логов) | replace — ACME-аккаунт, сертификаты, сам acme.sh, DNS-хук |
 | `cert_state` | `/var/lib/vpn-bot-cert` | replace |
-| `acme_cron` | crontab root: строка `acme.sh --cron` | дописывается — никогда не весь crontab |
+| `acme_cron` | crontab root: строка `acme.sh --cron` | дописывается — никогда не весь crontab, и только строка того вида, который пишет `acme.sh --install-cronjob` для `/root/.acme.sh` (расписание, `acme.sh --cron --home …`, необязательный `--config-home`, `> /dev/null`) |
 | `totp_key` | `/etc/vpn-bot/totp.key` | mirror |
 | `relay_ssh` | `/etc/vpn-bot/relay_ssh` | mirror — ключ бота к агентам relay; их **закреплённые ключи хостов** — `relays.host_key` в БД |
 | `cf_token` | `/etc/vpn-bot/dns_failover` | mirror |
@@ -61,7 +61,9 @@ tar.gz: `FORMAT` (`vpnbot-full 1`), `manifest.json` (формат, версия,
 суперадмины, протоколы, каждый путь с типом, режимом, владельцем **по имени**, размером и sha256),
 `db/vpn.db`, `files/<путь>`. Бот шифрует его **Fernet и `OFFSITE_BACKUP_ENCRYPTION_KEY`** — ключом всех
 offsite-артефактов; HMAC Fernet — это подпись: чужой ключ или один изменённый байт — отказ целиком.
-Файл: `vpnbot_full_<UTC>.tar.gz.enc`.
+Файл: `vpnbot_full_<UTC>.tar.gz.enc`. Запись, лежащая под симлинком или файлом снимка (хелпер таких не
+создаёт: он не следует по ссылкам), отвергается и ботом, и хелпером — при раскладке она записалась бы
+через ссылку.
 
 **Размер.** Бот скачивает из Telegram не больше **20 МБ** (`getFile`), поэтому снимок ограничен 14 МиБ
 в сжатом виде (зашифрованный ~19 МБ); больший — ошибка запуска с причиной, а не обрезанный снимок. 8 МиБ

@@ -119,6 +119,38 @@ def test_a_broken_or_newer_snapshot_is_refused(plain: bytes, edit: Any, key: str
     assert err.value.key == key
 
 
+def _manifest_edit(change: Any) -> Any:
+    def edit(name: str, blob: bytes) -> bytes:
+        if name != "manifest.json":
+            return blob
+        manifest = json.loads(blob)
+        change(manifest)
+        return json.dumps(manifest).encode()
+
+    return edit
+
+
+def test_a_record_beneath_a_link_is_refused_by_the_bot_too(plain: bytes) -> None:
+    """The bot reads a snapshot the way the helper does: a record beneath a link (Z05-016)."""
+    def link(manifest: dict[str, Any]) -> None:
+        for rec in manifest["files"]:
+            if rec["path"] == "/var/www/selfsteal":
+                rec.update(type="symlink", target="/etc")
+
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.inspect(_rebuild(plain, _manifest_edit(link)), code_schema=CURRENT_SCHEMA_VERSION, bot_id=BOT_ID)
+    assert err.value.key == "fbk_err_damaged"
+
+
+def test_junk_counts_in_the_manifest_are_not_a_crash(plain: bytes) -> None:
+    """`int("many")` was a ValueError out of inspect, past every FullBackupError (Z05-023)."""
+    def junk(manifest: dict[str, Any]) -> None:
+        manifest["db"].update(users="many", keys=None, relays=True)
+
+    info = fb.inspect(_rebuild(plain, _manifest_edit(junk)), code_schema=CURRENT_SCHEMA_VERSION, bot_id=BOT_ID)
+    assert (info.users, info.keys, info.relays) == (0, 0, 0)
+
+
 def test_a_backup_of_another_bot_is_refused(plain: bytes) -> None:
     with pytest.raises(fb.FullBackupError) as err:
         fb.inspect(plain, code_schema=CURRENT_SCHEMA_VERSION, bot_id=987654321)

@@ -180,6 +180,15 @@ NOT_STATE: dict[str, str] = {
     "/var/lib/vpn-bot/warp-feeds": "a cache of downloaded WARP split feeds (fetched again)",
 }
 ACME_CRON_RE = re.compile(r"acme\.sh.*--cron")
+# The line `acme.sh --install-cronjob` writes for the home the registry backs up — the only
+# shape a backup's line is restored in: it becomes a job of root's crontab, so a line with
+# anything else in it (`; curl … | sh`) is never written.
+ACME_CRON_LINE_RE = re.compile(
+    r"[ \t]*(?:[0-9*/,-]+[ \t]+){5}"
+    r'"?/root/\.acme\.sh"?/acme\.sh[ \t]+--cron[ \t]+--home[ \t]+"?/root/\.acme\.sh"?'
+    r'(?:[ \t]+--config-home[ \t]+"?/[A-Za-z0-9._/-]+"?)?'
+    r"(?:[ \t]*>[ \t]*/dev/null(?:[ \t]+2>&1)?)?[ \t]*"
+)
 CRON_FILE = "/var/spool/cron/crontabs/root"
 
 
@@ -739,7 +748,22 @@ def read(data: bytes) -> Snapshot:
             raise SnapshotError(f"{path[:120]}: unknown type {kind!r}")
         if not isinstance(rec.get("mode"), int) or not 0 <= rec["mode"] <= 0o7777:
             raise SnapshotError(f"{path[:120]}: bad mode")
+    beneath = record_beneath_leaf({rec["path"]: str(rec.get("type")) for rec in manifest.get("files") or []})
+    if beneath is not None:
+        raise SnapshotError(f"{beneath[:120]} is beneath a link or a file of the snapshot")
     return Snapshot(manifest=manifest, members=members)
+
+
+def record_beneath_leaf(kinds: Mapping[str, str]) -> str | None:
+    """A path of *kinds* (path -> record type) beneath a symlink or a file record — never in
+    a snapshot the helper builds (it does not follow links); laying it out would write
+    through the link restored just before it. None when there is none."""
+    for path in kinds:
+        parts = path.split("/")
+        for depth in range(2, len(parts)):
+            if kinds.get("/".join(parts[:depth])) in ("symlink", "file"):
+                return path
+    return None
 
 
 def read_file(path: Path) -> Snapshot:
@@ -956,9 +980,10 @@ def diff(snap: Snapshot) -> dict[str, list[str]]:
 # Root's crontab: only the acme.sh --cron line(s)
 # --------------------------------------------------------------------------- #
 def merge_acme_cron(lines: Sequence[str]) -> list[str]:
-    """Add every acme.sh --cron line of the backup that root's crontab lacks. Returns the
-    lines added (a rollback takes exactly those out)."""
-    wanted = [line for line in lines if ACME_CRON_RE.search(line) and "\n" not in line]
+    """Add every acme.sh --cron line of the backup that root's crontab lacks — only lines of
+    the shape acme.sh writes (ACME_CRON_LINE_RE). Returns the lines added (a rollback takes
+    exactly those out)."""
+    wanted = [line for line in lines if isinstance(line, str) and ACME_CRON_LINE_RE.fullmatch(line)]
     if not wanted:
         return []
     rc, out = lib.run_cmd(["crontab", "-l", "-u", "root"])

@@ -151,6 +151,21 @@ def _member_of(path: str) -> str:
     return "files/" + "/".join(p for p in path.split("/") if p not in ("", ".", ".."))
 
 
+def _beneath_leaf(kinds: dict[str, str]) -> bool:
+    """A record beneath a symlink or a file record (a crafted snapshot: the layout would
+    write through the link)."""
+    for path in kinds:
+        parts = path.split("/")
+        if any(kinds.get("/".join(parts[:depth])) in ("symlink", "file") for depth in range(2, len(parts))):
+            return True
+    return False
+
+
+def _count(value: object) -> int:
+    """A count of the manifest as the helper wrote it (an int); anything else is 0."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
 def inspect(data: bytes, *, code_schema: int | None, bot_id: int | None) -> SnapshotInfo:
     """Read and check a decrypted snapshot the way the restore helper does: the format and
     its version, every member's sha256, then this bot's own refusals — another bot, a
@@ -202,14 +217,19 @@ def inspect(data: bytes, *, code_schema: int | None, bot_id: int | None) -> Snap
     if image is None or _sha(image) != db.get("sha256"):
         raise FullBackupError("повреждён", key="fbk_err_damaged")
     files = 0
+    kinds: dict[str, str] = {}
     for rec in manifest.get("files") or []:
         if not isinstance(rec, dict) or not isinstance(rec.get("path"), str):
             raise FullBackupError("повреждён", key="fbk_err_damaged")
+        kinds[rec["path"]] = str(rec.get("type"))
         if rec.get("type") == "file":
             blob = members.get(str(rec.get("member")))
             if blob is None or rec.get("member") != _member_of(rec["path"]) or _sha(blob) != rec.get("sha256"):
                 raise FullBackupError("повреждён", key="fbk_err_damaged")
             files += 1
+    if _beneath_leaf(kinds):
+        # The helper refuses it too (vpn-bot-wizard-snapshot record_beneath_leaf).
+        raise FullBackupError("повреждён", key="fbk_err_damaged")
     backup_bot = _obj(manifest.get("bot")).get("id")
     if bot_id is not None and backup_bot != bot_id:
         raise FullBackupError("другой бот", key="fbk_err_other_bot", params={"theirs": backup_bot, "ours": bot_id})
@@ -227,9 +247,9 @@ def inspect(data: bytes, *, code_schema: int | None, bot_id: int | None) -> Snap
         ipv4=str(host.get("expected_ipv4") or host.get("ipv4") or ""),
         bot_id=backup_bot if isinstance(backup_bot, int) else None,
         schema_version=schema,
-        users=int(db.get("users") or 0),
-        keys=int(db.get("keys") or 0),
-        relays=int(db.get("relays") or 0),
+        users=_count(db.get("users")),
+        keys=_count(db.get("keys")),
+        relays=_count(db.get("relays")),
         protocols=tuple(sorted(p for p, v in protos.items() if isinstance(v, dict) and v.get("state") == "installed")),
         admin_ids=tuple(int(x) for x in sup.get("admin_ids") or [] if isinstance(x, int)),
         claimed=tuple(int(x) for x in sup.get("claimed") or [] if isinstance(x, int)),

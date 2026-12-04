@@ -36,7 +36,7 @@ Built by **root** — the setup wizard's read-only mode `backup`
 | `tls` | `/etc/vpn-bot/tls` | mirror |
 | `acme` | `/root/.acme.sh` (logs left out) | replace — the ACME account, the certificates, acme.sh, the DNS hook |
 | `cert_state` | `/var/lib/vpn-bot-cert` | replace |
-| `acme_cron` | root's crontab: the `acme.sh --cron` line | merged — never the whole crontab |
+| `acme_cron` | root's crontab: the `acme.sh --cron` line | merged — never the whole crontab, and only a line of the shape `acme.sh --install-cronjob` writes for `/root/.acme.sh` (a schedule, `acme.sh --cron --home …`, optional `--config-home`, `> /dev/null`) |
 | `totp_key` | `/etc/vpn-bot/totp.key` | mirror |
 | `relay_ssh` | `/etc/vpn-bot/relay_ssh` | mirror — the bot's key to the relay agents; their **pinned host keys** are `relays.host_key` in the database |
 | `cf_token` | `/etc/vpn-bot/dns_failover` | mirror |
@@ -64,7 +64,9 @@ the commit, the database's sha256 / schema / counts, the superadmins, the protoc
 its type, mode, owner **by name**, size and sha256), `db/vpn.db`, `files/<path>`. The bot encrypts it
 with **Fernet and `OFFSITE_BACKUP_ENCRYPTION_KEY`** — the key of every offsite artifact; Fernet's
 HMAC is the signature: another key or one changed byte fails as a whole. File:
-`vpnbot_full_<UTC>.tar.gz.enc`.
+`vpnbot_full_<UTC>.tar.gz.enc`. A record beneath a link or a file of the snapshot (never built: the
+helper does not follow links) is refused by the bot and by the helper — laid out, it would be written
+through the link.
 
 **Size.** A bot downloads at most **20 MB** from Telegram (`getFile`), so the snapshot is capped at
 14 MiB compressed (encrypted: ~19 MB); a bigger one fails the run with the reason instead of being
