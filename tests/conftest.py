@@ -24,6 +24,10 @@ from typing import Any, NamedTuple
 import aiosqlite
 import pytest
 
+# The collection guard (a node id must not carry a payload): the hook lives in its own module
+# so tests/test_nodeid_guard.py can run exactly this function in a nested pytest.
+from nodeid_guard import pytest_collection_modifyitems  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

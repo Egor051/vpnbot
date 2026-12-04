@@ -18,6 +18,7 @@ import stat
 import tarfile
 import warnings
 import zipfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -147,8 +148,17 @@ def _encrypted_zip() -> bytes:
     return bytes(data)
 
 
-ZEROS_15M = b"\0" * (15 << 20)
-EVIL: dict[str, tuple[bytes, str]] = {
+def _zeros_bomb(pack: Callable[[Mapping[str, bytes]], bytes]) -> bytes:
+    """Five 15 MiB members (75 MiB unpacked, over the 64 MiB total) sharing ONE zero buffer."""
+    zeros = bytes(15 << 20)
+    return pack({**INDEX, **{f"z{i}.txt": zeros for i in range(5)}})
+
+
+# A case is the archive, or a callable that builds it. The big ones are callables: built at
+# import, they held 15 MB for good and peaked ~90 MB higher while collecting, on every pytest
+# run, and the 1 GiB host that runs this suite as the deploy.sh Phase 1 gate has no room for
+# that. A callable is called inside the test that uses it, and its memory is gone with it.
+EVIL: dict[str, tuple[bytes | Callable[[], bytes], str]] = {
     "zip_absolute": (zip_bytes({**INDEX, "/etc/cron.d/x.txt": b"x"}), "an absolute path"),
     "zip_dotdot": (zip_bytes({**INDEX, "../../etc/x.txt": b"x"}), "`..`"),
     "zip_dotdot_inside": (zip_bytes({**INDEX, "css/../../x.css": b"x"}), "`..`"),
@@ -175,9 +185,9 @@ EVIL: dict[str, tuple[bytes, str]] = {
     "tar_char_device": (tar_gz_bytes(INDEX, members=[_tar_member("x.html", tarfile.CHRTYPE)]), "not a regular file"),
     "tar_absolute": (tar_gz_bytes({**INDEX, "/etc/passwd.txt": b"x"}), "an absolute path"),
     "tar_dotdot": (tar_gz_bytes({**INDEX, "../x.html": b"x"}), "`..`"),
-    "tar_file_too_big": (tar_gz_bytes({**INDEX, "big.txt": b"\0" * ((16 << 20) + 1)}), "per file"),
-    "tar_bomb_total": (tar_gz_bytes({**INDEX, **{f"z{i}.txt": ZEROS_15M for i in range(5)}}), "bytes unpacked"),
-    "zip_bomb_total": (zip_bytes({**INDEX, **{f"z{i}.txt": ZEROS_15M for i in range(5)}}), "bytes unpacked"),
+    "tar_file_too_big": (lambda: tar_gz_bytes({**INDEX, "big.txt": bytes((16 << 20) + 1)}), "per file"),
+    "tar_bomb_total": (lambda: _zeros_bomb(tar_gz_bytes), "bytes unpacked"),
+    "zip_bomb_total": (lambda: _zeros_bomb(zip_bytes), "bytes unpacked"),
     "not_an_archive": (b"just some text, not an archive", "neither a zip nor a tar.gz"),
     "plain_tar": (b"x" * 600, "neither a zip nor a tar.gz"),
     "broken_gzip": (b"\x1f\x8b" + b"\0" * 100, "not a readable tar.gz"),
@@ -187,7 +197,8 @@ EVIL: dict[str, tuple[bytes, str]] = {
 
 @pytest.mark.parametrize("case", sorted(EVIL))
 def test_an_evil_archive_is_refused_and_changes_nothing(host: SiteHost, case: str) -> None:
-    data, why = EVIL[case]
+    payload, why = EVIL[case]
+    data = payload() if callable(payload) else payload
     before = snapshot(host)
     rc, result, text = plan_deploy(host, data)
     assert rc == 3, text

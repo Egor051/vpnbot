@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -187,12 +188,18 @@ def test_stage_writes_the_archive_privately_and_returns_its_digest(tmp_path: Pat
     assert not site.upload_path.exists()
 
 
-@pytest.mark.parametrize(("data", "key"), [
-    (b"", "site_err_empty"),
-    (b"PK\x03\x04" + b"\0" * MAX_ARCHIVE_BYTES, "site_err_too_large"),
-    (b"<html>not an archive</html>", "site_err_not_archive"),
+# The payloads are FACTORIES, called inside the test, and every case has an explicit id.
+# A bytes argument is rendered into the node id with repr(): the too-large payload used to be
+# an 83,886,172-character node id, +260 MB held by collection alone, on the 1 GiB host that
+# runs this suite as the deploy.sh Phase 1 gate (OOM-killed). tests/nodeid_guard.py now
+# refuses such an id at collection.
+@pytest.mark.parametrize(("make", "key"), [
+    pytest.param(lambda: b"", "site_err_empty", id="empty"),
+    pytest.param(lambda: b"PK\x03\x04" + b"\0" * MAX_ARCHIVE_BYTES, "site_err_too_large", id="too_large"),
+    pytest.param(lambda: b"<html>not an archive</html>", "site_err_not_archive", id="not_archive"),
 ])
-def test_stage_refuses_what_is_no_archive(tmp_path: Path, data: bytes, key: str) -> None:
+def test_stage_refuses_what_is_no_archive(tmp_path: Path, make: Callable[[], bytes], key: str) -> None:
+    data = make()
     site, *_ = make_site(tmp_path)
     with pytest.raises(SiteError) as exc:
         site.stage(data)
