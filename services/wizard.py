@@ -242,6 +242,26 @@ class StatusSnapshot:
         return [item for item in self.items if item.level in ("yellow", "red")]
 
 
+# The lib's artifact names (scripts/wizard/vpn-bot-wizard-lib artifact_path): a file of the
+# state directory, never a path out of it.
+_ARTIFACT_NAME_RE = re.compile(r"[a-z][a-z0-9_.-]{0,40}")
+
+
+def artifact_name_ok(name: str) -> bool:
+    return bool(_ARTIFACT_NAME_RE.fullmatch(name)) and ".." not in name
+
+
+def _count(value: object) -> int:
+    """A summary count as the helper wrote it; anything else (junk, a bool) is 0."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return max(value, 0)
+    if isinstance(value, str) and value.isdigit() and len(value) <= 9:
+        return int(value)
+    return 0
+
+
 def parse_status(text: str) -> StatusSnapshot:
     """Fold the JSON lines of a status file. Junk lines are skipped, never fatal."""
     records: list[dict[str, Any]] = []
@@ -301,7 +321,7 @@ def parse_status(text: str) -> StatusSnapshot:
                 msg, args = _item_message(rec)
                 snap.items.append(Item(level, str(rec.get("key") or ""), str(rec.get("text") or ""), msg, args))
         elif kind == "summary":
-            snap.counts = {k: int(rec.get(k) or 0) for k in ("green", "yellow", "red")}
+            snap.counts = {k: _count(rec.get(k)) for k in ("green", "yellow", "red")}
         elif kind == "ask":
             what, nonce = rec.get("what"), rec.get("nonce")
             if isinstance(what, str) and _ASK_RE.match(what) and isinstance(nonce, str) and _NONCE_RE.match(nonce):
@@ -311,7 +331,8 @@ def parse_status(text: str) -> StatusSnapshot:
             if snap.pending_ask is not None and rec.get("nonce") == snap.pending_ask.nonce:
                 snap.pending_ask = None
         elif kind == "artifact":
-            snap.artifact = str(rec.get("name") or "") or None
+            name = rec.get("name")
+            snap.artifact = name if isinstance(name, str) and artifact_name_ok(name) else None
         elif kind == "core":
             fields = {k: rec.get(k) for k in ("component", "version", "previous")}
             if all(isinstance(v, str) and len(v) <= 32 for v in fields.values()):
@@ -446,6 +467,8 @@ class WizardService:
         return self.state_dir / f"{run_id}.status"
 
     def artifact_path(self, run_id: int, name: str) -> Path:
+        if not artifact_name_ok(name):
+            raise ValueError(f"bad artifact name {name[:60]!r}")
         return self.state_dir / f"{run_id}.{name}"
 
     async def snapshot(self, run_id: int) -> StatusSnapshot:
@@ -894,6 +917,8 @@ class WizardService:
         return f"wizard-{run.id}-{run.mode}.log", redact_text(data).encode("utf-8")
 
     async def artifact_document(self, run: WizardRun, name: str) -> tuple[str, bytes] | None:
+        if not artifact_name_ok(name):
+            return None
         path = self.artifact_path(run.id, name)
         try:
             data = await asyncio.to_thread(_read_tail, path, MAX_ARTIFACT_BYTES)

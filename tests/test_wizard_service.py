@@ -483,6 +483,34 @@ async def test_the_hooks_run_once_while_the_report_is_retried(world: World) -> N
     assert svc._hook_notes == {}
 
 
+def test_a_junk_summary_or_artifact_line_is_never_fatal() -> None:
+    """parse_status promises junk is skipped: a count that is not a number was a ValueError
+    that failed every poll of the run (Z05-012); an artifact name is a file of the state
+    directory, never a path (Z05-015)."""
+    lines = [
+        {"event": "launched", "phase": "execute"},
+        {"event": "summary", "green": "x", "yellow": True, "red": "12"},
+        {"event": "artifact", "name": "../../etc/shadow"},
+    ]
+    snap = parse_status("\n".join(json.dumps(line) for line in lines))
+    assert snap.counts == {"green": 0, "yellow": 0, "red": 12}
+    assert snap.artifact is None
+    ok = parse_status(json.dumps({"event": "artifact", "name": "dump.txt"}))
+    assert ok.artifact == "dump.txt"
+
+
+async def test_an_artifact_outside_the_state_directory_is_never_read(world: World) -> None:
+    svc = world.service()
+    secret = world.tmp / "secret.txt"
+    secret.write_text("TOKEN", encoding="utf-8")
+    run = await svc.start(ADMIN, "selfcheck", chat_id=5)
+    assert await svc.artifact_document(run, "../secret.txt") is None
+    with pytest.raises(ValueError):
+        svc.artifact_path(run.id, "../secret.txt")
+    svc.artifact_path(run.id, "dump.txt").write_text("hello", encoding="utf-8")
+    assert await svc.artifact_document(run, "dump.txt") == (f"wizard-{run.id}-dump.txt", b"hello")
+
+
 def test_param_specs_type_every_kind() -> None:
     from services.wizard_modes import ParamSpec
 
