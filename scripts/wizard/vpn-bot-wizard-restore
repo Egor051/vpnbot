@@ -558,7 +558,7 @@ def migrate(ctx: Any) -> None:
 
 def schema_of(db: Path) -> int | None:
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+        conn = sqlite3.connect(lib.ro_uri(db), uri=True, timeout=10)
         try:
             row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
         finally:

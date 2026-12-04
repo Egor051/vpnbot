@@ -376,7 +376,7 @@ def snapshot_db(path: Path) -> bytes:
     """A consistent image of the live database (the backup API, read-only, WAL included),
     quick_check'ed — never a copy of the file next to its WAL."""
     try:
-        src = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        src = sqlite3.connect(lib.ro_uri(path), uri=True, timeout=30)
     except sqlite3.Error as exc:
         raise SnapshotError(f"the database {unroot(path)} cannot be opened: {exc}") from None
     try:

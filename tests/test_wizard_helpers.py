@@ -1160,6 +1160,48 @@ def test_release_downloads_follow_only_https_redirects(lib: ModuleType, monkeypa
     assert [type(h).__name__ for h in used] == ["HttpsOnly"]
 
 
+def test_databases_with_url_characters_in_their_path_open_read_only(
+    host: Host, lib: ModuleType, tmp_path: Path,
+) -> None:
+    """A DB_PATH with "#" or "?" ended the path of «file:…?mode=ro» early: the snapshot, the
+    dump, the update and the restore opened another file or failed (Z05-020)."""
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_snapshot_under_test", str(WIZ / "vpn-bot-wizard-snapshot"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    snapshot = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = snapshot  # its dataclasses look their module up
+    try:
+        loader.exec_module(snapshot)
+        _check_url_character_paths(lib, snapshot, tmp_path)
+    finally:
+        sys.modules.pop(loader.name, None)
+        sys.modules.pop("vpn_bot_wizard_lib", None)
+
+
+def _check_url_character_paths(lib: ModuleType, snapshot: ModuleType, tmp_path: Path) -> None:
+    import sqlite3
+
+    for folder in ("a#b", "a?mode=rwc", "a%20b"):
+        db = tmp_path / folder / "vpn.db"
+        db.parent.mkdir()
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO schema_meta VALUES ('schema_version', '41')")
+        conn.commit()
+        conn.close()
+        ro = sqlite3.connect(lib.ro_uri(db), uri=True)
+        try:
+            assert ro.execute("SELECT value FROM schema_meta").fetchone() == ("41",)
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                ro.execute("DELETE FROM schema_meta")
+        finally:
+            ro.close()
+        image = sqlite3.connect(":memory:")
+        image.deserialize(snapshot.snapshot_db(db))
+        assert image.execute("SELECT value FROM schema_meta").fetchone() == ("41",)
+        image.close()
+
+
 def test_selftest_refuses_commands_and_writes_outside_the_fence(lib: ModuleType) -> None:
     rc, out = lib.run_cmd(["rm", "-rf", "/nonexistent-wizard-test"])
     assert rc == 127 and "refused" in out

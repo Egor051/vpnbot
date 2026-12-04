@@ -134,7 +134,7 @@ def schema_versions(env: dict[str, str]) -> str:
     db = lib.host_path(env.get("DB_PATH", "").strip() or f"{lib.APP_DIR}/data/vpn.db")
     live = "?"
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(lib.ro_uri(db), uri=True, timeout=5)
         try:
             row = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
             live = str(row[0]) if row else "?"

@@ -833,16 +833,22 @@ def version_tuple(tag: str) -> tuple[int, ...]:
 CORE_PINS_META = "core_versions"
 
 
+def ro_uri(path: Path | str) -> str:
+    """The read-only sqlite URI of a database file. The path is percent-quoted: a DB_PATH
+    with "#" or "?" in it would otherwise end the path early and open another file."""
+    from urllib.parse import quote
+
+    return f"file:{quote(str(path))}?mode=ro"
+
+
 def core_pins(env: Mapping[str, str]) -> dict[str, str]:
     """The versions the bot pinned after a «core» run (schema_meta ``core_versions``, written
     by services/core_update.py), read-only (mode=ro: the bot owns the WAL); {} when unknown."""
-    from urllib.parse import quote
-
     db = host_path(env.get("DB_PATH", "").strip() or f"{APP_DIR}/data/vpn.db")
     if not db.is_file():
         return {}
     try:
-        conn = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(ro_uri(db), uri=True, timeout=5)
         try:
             row = conn.execute("SELECT value FROM schema_meta WHERE key = ?", (CORE_PINS_META,)).fetchone()
         finally:
