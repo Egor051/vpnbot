@@ -40,7 +40,9 @@ is missing. The setup's progress — each step's state, the domain, the protocol
 waits for — is one row of `wizard_runs` (mode `setup`; it does not hold the wizard's lock:
 its steps are runs of other modes, which do; no schema change). An install restarts the bot:
 at start the open setup is found and goes on (`WizardService` startup hook); a run it waited
-for that finished meanwhile moves it on (`WizardService` finish listener). A failed step
+for that finished meanwhile moves it on (`WizardService` finish listener). A wizard busy with
+another run is waited for; a run the launcher could not start (`wizard_launch_failed`, each
+attempt a failed run of its own) is tried 3 times in a row, then the step fails. A failed step
 waits for **🔁 Повторить**, which checks again and starts a new run where one is needed;
 **✖️ Отменить настройку** ends it. A token typed into the chat never reaches the row, the
 log or the audit (its fingerprint does).

@@ -52,6 +52,10 @@ PROTOCOL_CHOICES: tuple[str, ...] = MODES["protocol"].params["proto"].choices
 DEFAULT_PROTOCOLS: tuple[str, ...] = ("xray", "hysteria2")
 CERT_MIN_DAYS = 7
 DNS_PURPOSE = "host"
+# A launcher that cannot start the wizard's run (wizard_launch_failed): this many tries in a
+# row, then the step fails and waits for «Повторить» (each try is a failed run of its own).
+LAUNCH_ATTEMPTS = 3
+LAUNCH_FAILURES_NOTE = "launch_failures"
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
@@ -481,11 +485,27 @@ class FirstSetupService:
         try:
             run = await start()
         except InvalidOperation as exc:
-            if getattr(exc, "key", "") not in ("wizard_busy", "wizard_launch_failed"):
+            key = getattr(exc, "key", "")
+            if key not in ("wizard_busy", "wizard_launch_failed"):
                 raise
+            if key == "wizard_launch_failed":
+                # Every failed launch is a failed run of its own (a row, an audit entry, a
+                # report): a launcher that cannot start (sudo, systemd-run) is tried a few
+                # times — the unit of the run before may just have been going — then the
+                # step fails and waits for «Повторить».
+                failures = int(view.notes.get(LAUNCH_FAILURES_NOTE, "0") or 0) + 1
+                if failures >= LAUNCH_ATTEMPTS:
+                    view.notes.pop(LAUNCH_FAILURES_NOTE, None)
+                    self._fail(view, step, f"the wizard's run did not start {failures} times: {exc}"[:300])
+                    return False
+                view.notes[LAUNCH_FAILURES_NOTE] = str(failures)
+                view.waiting = "run"
+                view.note = f"the wizard's run did not start ({exc}); trying again"
+                return None
             view.waiting = "run"
             view.note = f"the wizard is busy ({exc}); trying again"
             return None
+        view.notes.pop(LAUNCH_FAILURES_NOTE, None)
         view.child = run.id
         view.waiting = "run"
         self._mark(view, step, "run")

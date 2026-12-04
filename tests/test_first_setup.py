@@ -347,6 +347,37 @@ async def test_a_busy_wizard_is_waited_for(world: World) -> None:
     assert view.child is not None and world.cert.calls, "the cert run starts once the lock is free"
 
 
+async def test_a_launcher_that_cannot_start_fails_the_step_after_a_few_tries(world: World) -> None:
+    """wizard_launch_failed is not «busy»: each try is a failed run of its own (a row, an audit
+    entry, a report), so it is tried LAUNCH_ATTEMPTS times, then the step waits for «Повторить»
+    — not every tick forever (Z05-004)."""
+    from services.first_setup import LAUNCH_ATTEMPTS
+    from services.wizard import WizardError
+
+    world.dns.token = TOKEN
+    world.resolved[DOMAIN] = [HOST_IP]
+    tries: list[str] = []
+
+    async def refuse(*_: Any, **__: Any) -> WizardRun:
+        tries.append("start")
+        raise WizardError("systemd-run failed", key="wizard_launch_failed")
+
+    real_start = world.wizard.start
+    world.wizard.start = refuse  # type: ignore[method-assign]
+    svc = world.service()
+    view = await svc.begin(ADMIN, chat_id=1)
+    view = await svc.submit_domain(ADMIN, view.run_id, DOMAIN)
+    assert view.step == "cert" and view.waiting == "run" and view.child is None
+    for _ in range(10):
+        await svc.tick()
+    view = await svc.current()  # type: ignore[assignment]
+    assert len(tries) == LAUNCH_ATTEMPTS
+    assert view.waiting == "retry" and view.states["cert"] == "fail" and "did not start" in view.note
+    world.wizard.start = real_start  # type: ignore[method-assign]
+    view = await svc.retry(ADMIN, view.run_id)
+    assert view.child is not None and view.waiting == "run" and "launch_failures" not in view.notes
+
+
 async def test_only_a_superadmin_and_only_the_current_step(world: World) -> None:
     svc = world.service()
     with pytest.raises(InvalidOperation):
