@@ -161,6 +161,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   leaves no temp file and syncs before the rename; a `DB_PATH` with `#` or `?` opens the right file
   read-only; the diagnostic dump shows `HEAD` (it was redacted as a secret); the dead-man's docstring
   says what it stops. (audit Z05-018, Z05-020, Z05-025, Z05-027)
+- **The Phase 1 pytest no longer runs out of memory on a 1 GiB host** (tests only). A `bytes`
+  parametrize argument without ids is rendered into the node id with `repr()`: the 20 MiB case of
+  `test_stage_refuses_what_is_no_archive` was an 83,886,172-character node id, and test_site_helper.py
+  built ~90 MB of archives at import. The case now has an id and builds its payload inside the test, the
+  big archives of test_site_helper.py are built lazily, and collection fails with a short message when any
+  node id is longer than 8192 characters. Peak RSS on Python 3.12, `--collect-only`: 635–647 → 254 MiB;
+  the full run: 2139 → 440 MiB.
 
 ## [3.4.0](https://github.com/Egor051/vpnbot/releases/tag/v3.4.0) — 2026-12-02
 
