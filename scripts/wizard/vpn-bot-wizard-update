@@ -49,7 +49,7 @@ import sys
 import time
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load_lib() -> ModuleType:
@@ -219,6 +219,8 @@ def deploy_verdict(output: str, rc: int) -> dict[str, Any]:
         ],
         "log": log.group("log") if log else "",
     }
+
+
 # deploy.sh's DEPLOY_STEPS, in order (the progress of a running deploy).
 DEPLOY_STEPS = ("preflight", "fetch", "tests", "checks", "backup", "install", "restart", "verify")
 _DV_STEP = re.compile(r"\[deploy:step [0-9]+/[0-9]+ ([a-z_]{1,32})\]")
@@ -271,7 +273,7 @@ def app() -> str:
 
 
 def git(ctx: Any, *args: str, timeout: int = 120) -> tuple[int, str]:
-    return ctx.run(["git", "-C", app(), *args], timeout=timeout)
+    return cast(tuple[int, str], ctx.run(["git", "-C", app(), *args], timeout=timeout))
 
 
 def schema_of(ctx: Any, rev: str) -> str:
@@ -284,7 +286,7 @@ def live_schema() -> str:
     env = lib.env_file_values(lib.host_path(f"{lib.APP_DIR}/.env"))
     db = lib.host_path(env.get("DB_PATH", "").strip() or f"{lib.APP_DIR}/data/vpn.db")
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(lib.ro_uri(db), uri=True, timeout=5)
         try:
             row = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
         finally:
@@ -368,7 +370,7 @@ def save(ctx: Any, name: str, text: str) -> None:
 
 def read_artifact(ctx: Any, name: str) -> str:
     try:
-        return lib.artifact_path(ctx.run_id, name).read_text(encoding="utf-8", errors="replace")
+        return cast(str, lib.artifact_path(ctx.run_id, name).read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return ""
 
@@ -530,7 +532,7 @@ def step_verify(ctx: Any) -> int:
     else:
         print("no DEPLOY OK in the deploy output", file=sys.stderr)
         return 1
-    rc, state = ctx.run(["systemctl", "is-active", BOT_UNIT])
+    _, state = ctx.run(["systemctl", "is-active", BOT_UNIT])
     if state.strip() != "active":
         print(f"{BOT_UNIT} is {state.strip() or 'unknown'} after the deploy", file=sys.stderr)
         return 1

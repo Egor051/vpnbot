@@ -51,7 +51,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load_lib() -> ModuleType:
@@ -92,7 +92,7 @@ _DKMS_RE = re.compile(r"^amneziawg[/,]\s*([^,:]+),\s*([^,:]+),\s*([^,:]+):\s*([a
 
 
 def state_path() -> Path:
-    return lib.host_path(f"{lib.STATE_DIR}/{STATE_NAME}")
+    return cast(Path, lib.host_path(f"{lib.STATE_DIR}/{STATE_NAME}"))
 
 
 def timer_unit(run_id: int) -> str:
@@ -101,7 +101,7 @@ def timer_unit(run_id: int) -> str:
 
 def read_text(path: str) -> str:
     try:
-        return lib.host_path(path).read_text(encoding="utf-8", errors="replace")
+        return cast(str, lib.host_path(path).read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return ""
 
@@ -430,7 +430,7 @@ def fire(argv: list[str]) -> int:
 
     class FireCtx:
         def run(self, argv: list[str], **kw: Any) -> tuple[int, str]:
-            return lib.run_cmd(argv, log=log, **kw)
+            return cast(tuple[int, str], lib.run_cmd(argv, log=log, **kw))
 
     try:
         with lib.global_lock():

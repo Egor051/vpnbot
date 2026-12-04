@@ -799,6 +799,20 @@ def test_dump_is_redacted_and_judges_errors_by_timestamp(host: Host) -> None:
     assert token not in log
 
 
+def test_dump_shows_the_checkout_commit(host: Host) -> None:
+    """A full 40-digit SHA reads as a hex secret to the redaction and showed as «HEAD: ***»:
+    the dump names the commit by 12 digits, which it keeps (Z05-027)."""
+    host.stub("git", (
+        'case "$*" in *"rev-parse --short=12 HEAD"*) echo 0123456789ab ;; '
+        f'*rev-parse*) echo {"0123456789ab" * 3}0123 ;; *log*) echo "0123456 2026 msg" ;; esac\n'
+    ))
+    result = host.launcher("run", "--mode", "dump", "--run", "13", "--phase", "execute", "--param", "lines=20")
+    assert result.returncode == 0, result.stderr
+    assert finished(host.events(13))["outcome"] == "succeeded"
+    text = host.file("/var/lib/vpn-bot-wizard/13.dump.txt").read_text(encoding="utf-8")
+    assert "HEAD: 0123456789ab\n" in text
+
+
 def test_dump_verify_refuses_an_artifact_with_a_secret(host: Host) -> None:
     path = host.file("/var/lib/vpn-bot-wizard/12.dump.txt")
     path.parent.mkdir(parents=True)
@@ -1080,6 +1094,112 @@ def test_backup_before_a_change_restores(host: Host, lib: ModuleType) -> None:
     assert lib.restore_backup(archive) == ["/etc/example.conf"]
     assert target.read_text(encoding="utf-8") == "before\n"
     assert (target.stat().st_mode & 0o777) == 0o640
+
+
+def test_a_failed_restore_leaves_no_temp_file(host: Host, lib: ModuleType) -> None:
+    """A member that cannot be put back (here its target is a directory) raised and left the
+    ".<name>.*" temp file beside the target (Z05-018)."""
+    lib.ensure_dirs()
+    target = host.file("/etc/example.conf")
+    target.parent.mkdir(parents=True)
+    target.write_text("before\n", encoding="utf-8")
+    archive = lib.backup_paths(10, ["/etc/example.conf"])
+    target.unlink()
+    target.mkdir()
+    (target / "inside").write_text("x", encoding="utf-8")
+    with pytest.raises(OSError):
+        lib.restore_backup(archive)
+    assert sorted(p.name for p in target.parent.iterdir()) == ["example.conf"]
+
+
+def test_release_downloads_follow_only_https_redirects(lib: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """urlopen's redirect handler follows a redirect to plain http as well: a release asset
+    sent on to http is refused instead of fetched in the clear (Z05-019)."""
+    import urllib.request
+
+    handler = lib.https_redirects()
+    request = urllib.request.Request("https://github.com/x/releases/download/v1/a.zip")
+
+    class Body:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    body = Body()
+    with pytest.raises(ValueError, match="non-https"):
+        handler.redirect_request(request, body, 302, "Found", {}, "http://cdn.example/a.zip")
+    assert body.closed
+    follow = handler.redirect_request(request, Body(), 302, "Found", {}, "https://cdn.example/a.zip")
+    assert follow is not None and follow.full_url == "https://cdn.example/a.zip"
+
+    used: list[object] = []
+
+    class Response:
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def read(self, size: int) -> bytes:
+            return b"payload"
+
+    class Opener:
+        def open(self, req: object, timeout: float) -> Response:
+            return Response()
+
+    def build_opener(*handlers: object) -> Opener:
+        used.extend(handlers)
+        return Opener()
+
+    monkeypatch.setattr(lib, "SELFTEST", False)
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    monkeypatch.setattr(urllib.request, "urlopen", None)
+    assert lib.fetch_url("https://github.com/x/releases/download/v1/a.zip") == b"payload"
+    assert [type(h).__name__ for h in used] == ["HttpsOnly"]
+
+
+def test_databases_with_url_characters_in_their_path_open_read_only(
+    host: Host, lib: ModuleType, tmp_path: Path,
+) -> None:
+    """A DB_PATH with "#" or "?" ended the path of «file:…?mode=ro» early: the snapshot, the
+    dump, the update and the restore opened another file or failed (Z05-020)."""
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_snapshot_under_test", str(WIZ / "vpn-bot-wizard-snapshot"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    snapshot = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = snapshot  # its dataclasses look their module up
+    try:
+        loader.exec_module(snapshot)
+        _check_url_character_paths(lib, snapshot, tmp_path)
+    finally:
+        sys.modules.pop(loader.name, None)
+        sys.modules.pop("vpn_bot_wizard_lib", None)
+
+
+def _check_url_character_paths(lib: ModuleType, snapshot: ModuleType, tmp_path: Path) -> None:
+    import sqlite3
+
+    for folder in ("a#b", "a?mode=rwc", "a%20b"):
+        db = tmp_path / folder / "vpn.db"
+        db.parent.mkdir()
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO schema_meta VALUES ('schema_version', '41')")
+        conn.commit()
+        conn.close()
+        ro = sqlite3.connect(lib.ro_uri(db), uri=True)
+        try:
+            assert ro.execute("SELECT value FROM schema_meta").fetchone() == ("41",)
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                ro.execute("DELETE FROM schema_meta")
+        finally:
+            ro.close()
+        image = sqlite3.connect(":memory:")
+        image.deserialize(snapshot.snapshot_db(db))
+        assert image.execute("SELECT value FROM schema_meta").fetchone() == ("41",)
+        image.close()
 
 
 def test_selftest_refuses_commands_and_writes_outside_the_fence(lib: ModuleType) -> None:

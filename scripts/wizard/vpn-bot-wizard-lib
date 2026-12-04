@@ -62,7 +62,7 @@ import secrets
 import shutil
 import sqlite3
 import stat
-import subprocess
+import subprocess  # noqa: S404 — argv lists of fixed programs, never a shell
 import sys
 import tarfile
 import tempfile
@@ -70,7 +70,11 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import http.client
+    import urllib.request
 
 SELFTEST = os.environ.get("VPN_BOT_WIZARD_SELFTEST") == "1"
 _FAKE_ROOT = os.environ.get("VPN_BOT_WIZARD_ROOT", "") if SELFTEST else ""
@@ -739,6 +743,24 @@ def fixture_name(url: str) -> str:
     return _FIXTURE_CHARS_RE.sub("_", urlparse(url).path.strip("/"))
 
 
+def https_redirects() -> urllib.request.HTTPRedirectHandler:
+    """A redirect handler that follows only redirects to https: a release download that
+    is sent on to plain http fails (ValueError) instead of being fetched in the clear."""
+    import urllib.request
+
+    class HttpsOnly(urllib.request.HTTPRedirectHandler):
+        def redirect_request(
+            self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str,
+            headers: http.client.HTTPMessage, newurl: str,
+        ) -> urllib.request.Request | None:
+            if not newurl.startswith("https://"):
+                fp.close()
+                raise ValueError(f"refusing a redirect to a non-https URL {newurl!r}")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    return HttpsOnly()
+
+
 def fetch_url(url: str, *, timeout: int = RELEASE_TIMEOUT, limit: int = MAX_DOWNLOAD) -> bytes:
     """The body of an https URL (at most *limit* bytes). OSError/ValueError on any failure."""
     if not url.startswith("https://"):
@@ -755,7 +777,9 @@ def fetch_url(url: str, *, timeout: int = RELEASE_TIMEOUT, limit: int = MAX_DOWN
         request = urllib.request.Request(url, headers={  # noqa: S310 — an https URL, checked above
             "User-Agent": "vpn-bot-wizard", "Accept": "application/vnd.github+json" if "api.github.com" in url else "*/*",
         })
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+        # urlopen's own redirect handler would follow a redirect to plain http as well.
+        opener = urllib.request.build_opener(https_redirects())
+        with opener.open(request, timeout=timeout) as response:
             data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError(f"{url}: larger than {limit} bytes")
@@ -809,16 +833,22 @@ def version_tuple(tag: str) -> tuple[int, ...]:
 CORE_PINS_META = "core_versions"
 
 
+def ro_uri(path: Path | str) -> str:
+    """The read-only sqlite URI of a database file. The path is percent-quoted: a DB_PATH
+    with "#" or "?" in it would otherwise end the path early and open another file."""
+    from urllib.parse import quote
+
+    return f"file:{quote(str(path))}?mode=ro"
+
+
 def core_pins(env: Mapping[str, str]) -> dict[str, str]:
     """The versions the bot pinned after a «core» run (schema_meta ``core_versions``, written
     by services/core_update.py), read-only (mode=ro: the bot owns the WAL); {} when unknown."""
-    from urllib.parse import quote
-
     db = host_path(env.get("DB_PATH", "").strip() or f"{APP_DIR}/data/vpn.db")
     if not db.is_file():
         return {}
     try:
-        conn = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(ro_uri(db), uri=True, timeout=5)
         try:
             row = conn.execute("SELECT value FROM schema_meta WHERE key = ?", (CORE_PINS_META,)).fetchone()
         finally:
@@ -923,7 +953,8 @@ def deadman_arm(run_id: int, seconds: int, helper: str, params: Mapping[str, str
 
 
 def deadman_disarm(run_id: int, log: RunLog | None = None) -> bool:
-    """Stop the timer (and a rollback it may have started). True when it was armed."""
+    """Stop the timer before it fires. True when it was armed. A rollback the timer has
+    already started is not stopped here: it runs to its end."""
     rc, _ = run_cmd(["systemctl", "stop", f"{deadman_unit(run_id)}.timer"], log=log)
     run_cmd(["systemctl", "reset-failed", f"{deadman_unit(run_id)}.timer"], log=log)
     Status(run_id).emit("deadman", state="disarmed")
@@ -1076,12 +1107,21 @@ def restore_backup(archive: Path, log: RunLog | None = None) -> list[str]:
             fence(dst)
             dst.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=str(dst.parent), prefix=f".{dst.name}.")
-            with os.fdopen(fd, "wb") as fh:
-                shutil.copyfileobj(source, fh)
-            os.chmod(tmp, member.mode & 0o7777)
-            if os.geteuid() == 0 and not SELFTEST:
-                os.chown(tmp, member.uid, member.gid)
-            os.replace(tmp, dst)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    shutil.copyfileobj(source, fh)
+                    # On the descriptor: the temp file's name could be swapped before a chmod by path.
+                    os.fchmod(fh.fileno(), member.mode & 0o7777)
+                    if os.geteuid() == 0 and not SELFTEST:
+                        os.fchown(fh.fileno(), member.uid, member.gid)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, dst)
+            except BaseException:
+                # A failed restore leaves no ".<name>.*" temp file beside the target.
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+                raise
             restored.append(name)
     if log is not None:
         log.write(f"restored from {archive}: {', '.join(restored) or 'nothing'}")

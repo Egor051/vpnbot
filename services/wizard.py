@@ -242,6 +242,26 @@ class StatusSnapshot:
         return [item for item in self.items if item.level in ("yellow", "red")]
 
 
+# The lib's artifact names (scripts/wizard/vpn-bot-wizard-lib artifact_path): a file of the
+# state directory, never a path out of it.
+_ARTIFACT_NAME_RE = re.compile(r"[a-z][a-z0-9_.-]{0,40}")
+
+
+def artifact_name_ok(name: str) -> bool:
+    return bool(_ARTIFACT_NAME_RE.fullmatch(name)) and ".." not in name
+
+
+def _count(value: object) -> int:
+    """A summary count as the helper wrote it; anything else (junk, a bool) is 0."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return max(value, 0)
+    if isinstance(value, str) and value.isdigit() and len(value) <= 9:
+        return int(value)
+    return 0
+
+
 def parse_status(text: str) -> StatusSnapshot:
     """Fold the JSON lines of a status file. Junk lines are skipped, never fatal."""
     records: list[dict[str, Any]] = []
@@ -301,7 +321,7 @@ def parse_status(text: str) -> StatusSnapshot:
                 msg, args = _item_message(rec)
                 snap.items.append(Item(level, str(rec.get("key") or ""), str(rec.get("text") or ""), msg, args))
         elif kind == "summary":
-            snap.counts = {k: int(rec.get(k) or 0) for k in ("green", "yellow", "red")}
+            snap.counts = {k: _count(rec.get(k)) for k in ("green", "yellow", "red")}
         elif kind == "ask":
             what, nonce = rec.get("what"), rec.get("nonce")
             if isinstance(what, str) and _ASK_RE.match(what) and isinstance(nonce, str) and _NONCE_RE.match(nonce):
@@ -311,7 +331,8 @@ def parse_status(text: str) -> StatusSnapshot:
             if snap.pending_ask is not None and rec.get("nonce") == snap.pending_ask.nonce:
                 snap.pending_ask = None
         elif kind == "artifact":
-            snap.artifact = str(rec.get("name") or "") or None
+            name = rec.get("name")
+            snap.artifact = name if isinstance(name, str) and artifact_name_ok(name) else None
         elif kind == "core":
             fields = {k: rec.get(k) for k in ("component", "version", "previous")}
             if all(isinstance(v, str) and len(v) <= 32 for v in fields.values()):
@@ -414,6 +435,10 @@ class WizardService:
         # report: «🌐 Смена IP» puts the bot's own changes back after a rollback. Idempotent
         # for the same reason.
         self._after_finish: dict[str, AfterSuccess] = {}
+        # run id -> the lines its after-success / after-finish hooks returned: a report that
+        # could not be delivered is tried again every pass (for REPORT_GIVE_UP), the hooks
+        # (a firewall apply, a restore's audit) run once per process, not once per pass.
+        self._hook_notes: dict[int, list[str]] = {}
         # mode -> whether a scheduled run of it reports although nothing deviates (the report
         # after a boot: always after «🔁 Безопасный ребут», else as its setting says).
         self._report_always: dict[str, Callable[[WizardRun], Awaitable[bool]]] = {}
@@ -435,6 +460,11 @@ class WizardService:
         self._poll_lock = asyncio.Lock()
 
     # ------------------------------------------------------------- helpers
+
+    def _now(self) -> datetime:
+        """The clock's time (the one every timestamp of a run is written with) as a datetime."""
+        return _parse_iso(self.clock.now()) or datetime.now(timezone.utc)
+
     def installed(self) -> bool:
         return self.helper.is_file()
 
@@ -442,6 +472,8 @@ class WizardService:
         return self.state_dir / f"{run_id}.status"
 
     def artifact_path(self, run_id: int, name: str) -> Path:
+        if not artifact_name_ok(name):
+            raise ValueError(f"bad artifact name {name[:60]!r}")
         return self.state_dir / f"{run_id}.{name}"
 
     async def snapshot(self, run_id: int) -> StatusSnapshot:
@@ -669,7 +701,7 @@ class WizardService:
         return busy
 
     async def _drive(self, run: WizardRun) -> None:
-        now = datetime.now(timezone.utc)
+        now = self._now()
         if run.state == "planned" and run.plan_ready:
             if await self.started_confirmed(run.id):
                 # A restart between the ready plan and its launch: go on now.
@@ -783,8 +815,12 @@ class WizardService:
         get_mode(mode_key)
         self._after_finish[mode_key] = hook
 
-    async def _report(self, run: WizardRun) -> None:
-        snap = await self.snapshot(run.id)
+    async def _hook_lines(self, run: WizardRun) -> list[str]:
+        """The lines of *run*'s after-success / after-finish hooks — run once per process."""
+        cached = self._hook_notes.get(run.id)
+        if cached is not None:
+            return cached
+        lines: list[str] = []
         hook = self._after_success.get(run.mode)
         if hook is not None and run.state == "succeeded":
             try:
@@ -793,7 +829,7 @@ class WizardService:
                 logger.warning("wizard run %d: after-success step failed (%s: %s)", run.id, type(exc).__name__, exc)
                 note = None
             if note:
-                snap.notes.append(note)
+                lines.append(note)
         finish_hook = self._after_finish.get(run.mode)
         if finish_hook is not None:
             try:
@@ -802,7 +838,13 @@ class WizardService:
                 logger.warning("wizard run %d: after-finish step failed (%s: %s)", run.id, type(exc).__name__, exc)
                 note = None
             if note:
-                snap.notes.append(note)
+                lines.append(note)
+        self._hook_notes[run.id] = lines
+        return lines
+
+    async def _report(self, run: WizardRun) -> None:
+        snap = await self.snapshot(run.id)
+        snap.notes.extend(await self._hook_lines(run))
         delivered = True
         if self.notifier is not None:
             try:
@@ -818,10 +860,11 @@ class WizardService:
                 delivered = False
         if not delivered:
             finished = _parse_iso(run.finished_at or "")
-            if finished is None or datetime.now(timezone.utc) - finished < REPORT_GIVE_UP:
+            if finished is None or self._now() - finished < REPORT_GIVE_UP:
                 return  # the next pass tries again
             logger.warning("wizard run %d: report undeliverable for %s — giving up", run.id, REPORT_GIVE_UP)
         await self.repo.mark_reported(run.id, self.clock.now())
+        self._hook_notes.pop(run.id, None)
         for listener in self._finish_listeners:
             try:
                 await listener(run)
@@ -879,6 +922,8 @@ class WizardService:
         return f"wizard-{run.id}-{run.mode}.log", redact_text(data).encode("utf-8")
 
     async def artifact_document(self, run: WizardRun, name: str) -> tuple[str, bytes] | None:
+        if not artifact_name_ok(name):
+            return None
         path = self.artifact_path(run.id, name)
         try:
             data = await asyncio.to_thread(_read_tail, path, MAX_ARTIFACT_BYTES)
@@ -924,7 +969,7 @@ class WizardService:
         last = await self.repo.last_scheduled("selfcheck")
         if last is not None:
             created = _parse_iso(last.created_at)
-            if created is not None and datetime.now(timezone.utc) - created < SCHEDULE_EVERY:
+            if created is not None and self._now() - created < SCHEDULE_EVERY:
                 return None
         try:
             return await self.start(None, "selfcheck", origin="scheduled")

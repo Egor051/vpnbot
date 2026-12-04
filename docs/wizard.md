@@ -93,7 +93,9 @@ States in `wizard_runs.state`: `planned`, `running`, `verifying`, `succeeded`,
 At start the bot finds the active run, logs `Setup wizard: resuming run #N`, and
 follows the status file and the unit to the end. The final report is sent exactly
 once (`wizard_runs.reported_at`), also when the bot died between the end of the run
-and the report. The monitor never writes a traceback to `bot.log`: it runs in the
+and the report. A report Telegram did not take is tried again every pass for 24 hours;
+the mode's after-success / after-finish steps (a firewall apply, a restore's audit) run
+once for it per bot process, not once per pass. The monitor never writes a traceback to `bot.log`: it runs in the
 very window in which `deploy.sh` scans the log after the restart it caused.
 
 ### History
@@ -197,7 +199,7 @@ run itself failed; an all-green day is silent.
 ### 📦 Диагностический дамп (read-only)
 
 Collects, into `/var/lib/vpn-bot-wizard/<id>.dump.txt` (root:vpn-bot 0640): versions
-(OS, kernel, python3, xray, hysteria, systemd), the checkout (`HEAD`, last commit,
+(OS, kernel, python3, xray, hysteria, systemd), the checkout (`HEAD` by 12 hex digits, last commit,
 dirty or not), the live `schema_version` against the checkout's
 `CURRENT_SCHEMA_VERSION`, the units, `systemctl --failed`, the listeners (`ss`),
 `ip rule` / `ip -6 rule`, and the tail of `bot.log` and of Xray's `error.log`
@@ -456,7 +458,8 @@ the bot), then moves SSH off 22, each step rolled back when it fails; TOTP (`rel
 
 * **dead-man** — `deadman_arm(run, seconds, helper, params)` arms
   `systemd-run --unit=vpn-bot-wizard-<id>-deadman --on-active=<N> --collect <helper>
-  rollback --run <id> --deadman`; `deadman_disarm` stops the timer. A step that touches
+  rollback --run <id> --deadman`; `deadman_disarm` stops the timer before it fires (a rollback
+  it has already started runs to its end). A step that touches
   the network arms it first, so a lost SSH session cannot be the end of the story.
   «🌐 Смена IP» arms it before any change of the host; `update` relies on deploy.sh's own
   rollback.
@@ -474,7 +477,7 @@ the bot), then moves SSH off 22, each step rolled back when it fails; TOTP (`rel
 * **a probe next to the step** — `spawn(argv)` / `reap(proc)`: a process in its own session (xray or hysteria
   as a client on loopback), stopped with its group; argv only, like `run_cmd`.
 * **GitHub releases** — `github_release(repo)` (`/releases/latest`: no drafts, no prereleases) and
-  `fetch_url(url)` (https only, size-capped); `core_pins(env)` reads the versions the bot pinned
+  `fetch_url(url)` (https only, redirects to https only, size-capped); `core_pins(env)` reads the versions the bot pinned
   (`schema_meta` `core_versions`, `mode=ro`).
 
 Test seam: `VPN_BOT_WIZARD_SELFTEST=1` re-roots every path under

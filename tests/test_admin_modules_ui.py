@@ -24,6 +24,7 @@ from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
+from services.errors import InvalidOperation
 from services.protocol_modules import ProtocolModulesService
 from services.users import UserService
 
@@ -124,6 +125,68 @@ async def test_disable_warns_when_a_purger_fails(tmp_path: Path) -> None:
         assert await keys_repo.get_by_id(key_ids[0]) is None
         assert await keys_repo.get_by_id(key_ids[2]) is None
         assert await services.modules.is_enabled("xray") is False
+    finally:
+        await db.close()
+
+
+async def test_the_module_is_off_before_the_purge_starts(tmp_path: Path) -> None:
+    """A key created while the purge runs would outlive the disable (its id was not collected):
+    the module goes off first, so the create paths refuse while the purge runs (Z05-003)."""
+    db, services, _keys_repo, key_ids = await _world(tmp_path, fail_on=set())
+    try:
+        modules = services.modules
+        seen: list[bool] = []
+        inner = modules._key_purgers[VpnKeyType.XRAY]
+
+        async def purger(actor_id: int, key_id: int) -> object:
+            seen.append(await modules.is_enabled("xray"))
+            return await inner(actor_id, key_id)
+
+        modules._key_purgers[VpnKeyType.XRAY] = purger
+        assert await modules.disable_protocol("xray", ADMIN) == (3, 0)
+        assert seen == [False] * len(key_ids)
+    finally:
+        await db.close()
+
+
+async def test_disable_without_a_purger_changes_nothing(tmp_path: Path) -> None:
+    db, services, _keys_repo, key_ids = await _world(tmp_path, fail_on=set())
+    try:
+        modules = services.modules
+        modules._key_purgers.clear()
+        with pytest.raises(InvalidOperation):
+            await modules.disable_protocol("xray", ADMIN)
+        assert await modules.is_enabled("xray") is True
+        assert len(key_ids) == 3
+    finally:
+        await db.close()
+
+
+async def test_an_error_after_the_answer_goes_into_the_message(tmp_path: Path) -> None:
+    """The callback is answered («⏳ …») before the work: a second answer would be dropped as
+    stale and the error lost — it is written into the message instead (Z05-011)."""
+    from bot.handlers.common import service_error_text
+
+    db, services, _keys_repo, _key_ids = await _world(tmp_path, fail_on=set())
+    try:
+        services.modules._key_purgers.clear()
+        callback = _Callback("admin:module:disable:xray:exec")
+        await handlers.admin_module_disable_exec(callback, services)  # type: ignore[arg-type]
+        assert callback.answers == [(t("module_disabling"), None)], "answered once"
+        assert callback.message.sent, "the error is in the message"
+        text, markup = callback.message.sent[-1]
+        assert text == service_error_text(InvalidOperation(
+            "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде."))
+        assert markup is not None
+
+        async def boom(name: str, actor_id: int) -> None:
+            raise RuntimeError("the firewall helper is gone")
+
+        services.modules.enable_protocol = boom
+        callback = _Callback("admin:module:enable:xray:exec")
+        await handlers.admin_module_enable_exec(callback, services)  # type: ignore[arg-type]
+        assert callback.answers == [(t("module_enabling"), None)]
+        assert callback.message.last_text == t("internal_error")
     finally:
         await db.close()
 

@@ -15,6 +15,7 @@ SUPERADMIN only. Both actions are dangerous (TOTP):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from io import BytesIO
 from typing import cast
@@ -195,7 +196,8 @@ def accepted_text(info: SnapshotInfo, actor: int) -> str:
 async def _start(message: Message, services: Services, actor: int, plain: bytes, info: SnapshotInfo) -> None:
     """The plaintext staged for root and the run's plan on a message of its own."""
     svc, wizard = _service(services), _wizard(services)
-    digest = svc.stage(plain)
+    # Hashing and writing up to 14 MiB: off the event loop, as the decryption.
+    digest = await asyncio.to_thread(svc.stage, plain)
     holder = await message.answer(accepted_text(info, actor))
     async with wizard.exclusive():
         busy = await wizard.active()
@@ -237,7 +239,8 @@ async def restore_file_input(message: Message, state: FSMContext, services: Serv
         blob = buffer.getvalue()
         svc = _service(services)
         try:
-            plain, info = svc.open_upload(blob)
+            # Fernet, gunzip, untar and every sha256 of up to 20 MiB: off the event loop.
+            plain, info = await asyncio.to_thread(svc.open_upload, blob)
         except FullBackupError as exc:
             if exc.key in ("fbk_err_need_key", "fbk_err_decrypt", "fbk_err_key_format"):
                 # Not this host's key (a fresh install has none): the superadmin sends it.
@@ -278,7 +281,7 @@ async def restore_key_input(message: Message, state: FSMContext, services: Servi
             await message.answer(t("bkp_restore_send_again"), reply_markup=cancel_keyboard())
             return
         try:
-            plain, info = svc.open_upload(blob, raw)
+            plain, info = await asyncio.to_thread(svc.open_upload, blob, raw)
         except FullBackupError as exc:
             await message.answer(f"{h(service_error_text(exc))}\n{t('bkp_restore_key_again')}", reply_markup=cancel_keyboard())
             return

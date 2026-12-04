@@ -38,7 +38,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load(name: str, module_name: str) -> ModuleType:
@@ -87,7 +87,7 @@ def git(ctx: Any, *args: str, timeout: int = 60) -> tuple[int, str]:
 
 
 def archive_path(name: str) -> Path:
-    return lib.host_path(f"{BACKUP_DIR}/{name}.tar.gz")
+    return cast(Path, lib.host_path(f"{BACKUP_DIR}/{name}.tar.gz"))
 
 
 # --------------------------------------------------------------------------- #

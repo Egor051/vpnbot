@@ -45,7 +45,7 @@ import time
 import zipfile
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load(name: str, module: str) -> ModuleType:
@@ -397,8 +397,8 @@ def probe(ctx: Any, component: str, binary: Path) -> tuple[str, str]:
         sni = f.get("sni") or next((n for n in (inbound or {}).get("server_names") or []), "")
         if inbound is None or client is None or not sni or not f.get("env_public") or not f.get("env_sid"):
             return "yellow", "no REALITY inbound, client, serverName, public key or shortId to probe with"
-        return rea.handshake(ctx, binary=tool(component, binary), port=int(inbound["port"]), sni=sni,
-                             public=f["env_public"], sid=f["env_sid"], client=client)
+        return cast(tuple[str, str], rea.handshake(ctx, binary=tool(component, binary), port=int(inbound["port"]), sni=sni,
+                                                   public=f["env_public"], sid=f["env_sid"], client=client))
     port = hy2_port()
     if port is None:
         return "yellow", "no QUIC port in the live config to probe"
@@ -551,12 +551,12 @@ def step_verify(ctx: Any) -> int:
                                                                f"{'verified' if ok else why}")
             good = good and ok
     else:
-        port = hy2_port()
-        if port is not None:
+        udp_port = hy2_port()
+        if udp_port is not None:
             rc, out = ctx.run(["ss", "-Hlun"], timeout=15)
-            up = rc == 0 and any(len(p) >= 4 and p[3].rsplit(":", 1)[-1] == str(port)
+            up = rc == 0 and any(len(p) >= 4 and p[3].rsplit(":", 1)[-1] == str(udp_port)
                                  for p in (line.split() for line in out.splitlines()))
-            rea.item(ctx, "green" if up else "red", "listen", f"hysteria {'listens' if up else 'does not listen'} on {port}/udp")
+            rea.item(ctx, "green" if up else "red", "listen", f"hysteria {'listens' if up else 'does not listen'} on {udp_port}/udp")
             good = good and up
     states["core_check"] = "ok" if good else "fail"
     states["core_probe"] = "run" if good else "wait"

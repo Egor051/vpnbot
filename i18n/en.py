@@ -2806,7 +2806,7 @@ STRINGS: dict[str, str] = {
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py, docs/first-setup.md).
     "wizard_mode_setup": "🧭 First setup",
     "btn_wizard_first_setup": "🧭 First setup",
-    "dangerous_first_setup": "the first setup (certificate, protocol installs, firewall)",
+    "dangerous_first_setup": "the first setup (A record, certificate, protocol installs, firewall)",
     "setup_offer": "🧭 There is no protocol on the server yet. The <b>first setup</b> walks you through it: domain → Cloudflare token → DNS → certificate → protocols → firewall → TOTP → self-check. Each step first checks what is done already; an interrupted setup goes on where it stopped. Moving from another server — «♻️ Restore from a backup»: the full backup is put in place as a whole.",
     "btn_setup_start": "🧭 Start the first setup",
     "btn_setup_later": "Later",

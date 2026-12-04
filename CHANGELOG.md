@@ -19,6 +19,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Server traffic in the status panel counts hardware interfaces only.** Tunnel, WARP, docker and veth
   interfaces were added on top of the uplink carrying the same bytes, up to doubling the shown speed;
   with no hardware interface left, all but `lo` are counted. (audit Z04-010)
+- **The wizard's own time and the zone's helper scripts are checked.** A run's plan TTL, report give-up
+  and self-check interval read the service's clock instead of `datetime.now`; the wizard helpers pass
+  ruff and `mypy --strict`, and `vpn-bot-protocol-uninstall` passes shellcheck (no behaviour change).
+  (audit Z05-026, Z05-029, Z05-030, Z05-031)
 
 ### Security
 
@@ -43,6 +47,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (audit Z04-033, Z04-034)
 - **MTProto secrets must be exactly 32 hex digits**, and a managed-file restore reads only files inside
   its own backup directory, never a symlink. (audit Z04-017, Z04-019)
+- **The full-backup snapshot is written through directory descriptors.** In helper-nonroot mode the
+  bot user owns `/run/vpn-bot`, and root chmod/chowned the snapshot's directory and temp file by path:
+  swapping either for a symlink handed the bot any file. The helper now opens, writes, settles and
+  verifies the snapshot with `O_NOFOLLOW` descriptors. (audit Z05-001)
+- **The first-setup domain step asks for the TOTP code.** Typing a domain wrote the DNS A record and
+  started the certificate run before any code was asked; the typed domain also needs a still-valid
+  elevation. (audit Z05-002)
+- **A restore refuses crafted snapshots.** A record beneath a symlink or file record of the same snapshot
+  is refused (it would be written through the link), and only cron lines of acme.sh's own form are
+  merged. The backup guide states the restore's trust model in helper-nonroot mode. (audit Z05-008,
+  Z05-016, Z05-017)
+- **Wizard downloads and artifacts stay where they belong.** Release downloads follow redirects to https
+  only, and an artifact name from a status file that is not a plain name is never read. (audit Z05-015,
+  Z05-019)
 
 ### Fixed
 
@@ -122,6 +140,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `scripts/` directory as `0700`; the helper-mode modes (root:vpn-bot `0750`/`0640`) and the helper's
   `<name>.<time_ns>.bak` backups are described, with rollback steps for each mode.
   (audit Z04-004, Z04-005)
+- **A wizard run that cannot be launched is no longer retried forever.** First setup stops after three
+  launch failures in a row instead of a new failed run every 3 s, and the after-boot report is tried
+  once per boot instead of alerting every 30 s. (audit Z05-004, Z05-005)
+- **A protocol module goes off before its keys are purged.** Keys created during a long purge outlived
+  the disable; the purge wiring is checked first, so a module without it is left untouched. A failed
+  disable or enable is shown in the panel instead of being lost. (audit Z05-003, Z05-011)
+- **The protocol helper's deadline holds while it is silent.** A hung install was only stopped by the
+  runner, leaving the helper alive and racing the rollback. (audit Z05-007)
+- **A wizard report is delivered once.** Its hooks (UFW apply, audit) ran again on every retry, and a
+  failed file upload made the whole report undelivered and re-sent for a day. (audit Z05-009, Z05-021)
+- **The bot stays responsive while a backup is encrypted, decrypted or staged**, and an offsite artifact
+  over Telegram's 50 MiB upload limit is not sent; the log says why. (audit Z05-010, Z05-028)
+- **Malformed wizard input is refused, not fatal.** A junk count or artifact line in a status file, a
+  helper answer over the size limit (cut into invalid JSON before), a crafted backup manifest's
+  counts, a non-text `names` list and an out-of-range rollback button no longer raise.
+  (audit Z05-012, Z05-013, Z05-022, Z05-023, Z05-024)
+- **Cancelling a finished first setup says it is finished** instead of «cancelled». (audit Z05-014)
+- **Wizard helpers: clean restores, quoted database paths, the dump's commit.** A failed file restore
+  leaves no temp file and syncs before the rename; a `DB_PATH` with `#` or `?` opens the right file
+  read-only; the diagnostic dump shows `HEAD` (it was redacted as a secret); the dead-man's docstring
+  says what it stops. (audit Z05-018, Z05-020, Z05-025, Z05-027)
 
 ## [3.4.0](https://github.com/Egor051/vpnbot/releases/tag/v3.4.0) — 2026-12-02
 

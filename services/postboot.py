@@ -153,6 +153,12 @@ class PostbootService:
             run = await self.wizard.start(None, MODE_POSTBOOT, origin="scheduled")
         except ServiceError as exc:
             logger.warning("The report after the boot not started: %s", exc)
+            if getattr(exc, "key", "") == "wizard_launch_failed":
+                # The launch failed: that is a failed scheduled run of its own, already
+                # alerted to every superadmin. One attempt per boot — not one failed run and
+                # one alert every idle pass until the next boot. (Busy: tried again.)
+                await self.store.set_meta(META_BOOT, current)
+                await self.store.set_meta(META_PENDING, "")
             return None
         await self.store.set_meta(META_BOOT, current)
         pending = await self.pending_reboot()

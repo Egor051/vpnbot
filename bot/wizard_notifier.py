@@ -83,7 +83,13 @@ class TelegramWizardNotifier:
             run, artifact=snap.artifact is not None, backups=listed_backups(run, snap)))
         chat = self._chat(run)
         if ok and chat is not None and snap.artifact and run.state == "succeeded":
-            await self.send_artifact(chat, run, snap.artifact)
+            try:
+                await self.send_artifact(chat, run, snap.artifact)
+            except Exception as exc:
+                # The report is delivered and its keyboard offers the file again: a failed upload
+                # must not mark the report undelivered (it would be shown and uploaded every pass).
+                logger.warning("wizard run %d: cannot send the artifact %s (%s: %s)",
+                               run.id, snap.artifact, type(exc).__name__, exc)
         return ok
 
     async def send_artifact(self, chat_id: int, run: WizardRun, name: str) -> bool:

@@ -35,7 +35,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load_lib() -> ModuleType:
@@ -134,7 +134,7 @@ def schema_versions(env: dict[str, str]) -> str:
     db = lib.host_path(env.get("DB_PATH", "").strip() or f"{lib.APP_DIR}/data/vpn.db")
     live = "?"
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(lib.ro_uri(db), uri=True, timeout=5)
         try:
             row = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
             live = str(row[0]) if row else "?"
@@ -157,10 +157,10 @@ def xray_error_log() -> Path:
         cfg = json.loads(lib.host_path(XRAY_CONFIG).read_text(encoding="utf-8"))
         path = (cfg.get("log") or {}).get("error")
         if isinstance(path, str) and path.startswith("/"):
-            return lib.host_path(path)
+            return cast(Path, lib.host_path(path))
     except (OSError, ValueError, AttributeError):
         pass
-    return lib.host_path(XRAY_ERROR_LOG)
+    return cast(Path, lib.host_path(XRAY_ERROR_LOG))
 
 
 def build(ctx: Any) -> str:
@@ -187,7 +187,8 @@ def build(ctx: Any) -> str:
     ])))
     ctx.say("checkout and schema")
     parts.append(section("checkout", "\n".join([
-        f"HEAD: {cmd(ctx, ['git', '-C', app, 'rev-parse', 'HEAD']).strip()}",
+        # 12 hex digits: a full 40-digit SHA reads as a secret to redact_text and would show as ***.
+        f"HEAD: {cmd(ctx, ['git', '-C', app, 'rev-parse', '--short=12', 'HEAD']).strip()}",
         f"last commit: {cmd(ctx, ['git', '-C', app, 'log', '-1', '--format=%h %cI %s']).strip()}",
         f"dirty: {'yes' if cmd(ctx, ['git', '-C', app, 'status', '--porcelain']).strip() else 'no'}",
     ])))
@@ -214,7 +215,7 @@ def build(ctx: Any) -> str:
         f"xray error.log (last {len(x_lines)} lines) — {last_error_line(x_lines, _XRAY_ERROR_RE, xray_log_epoch)}",
         "\n".join(x_lines) or f"(no {xlog})",
     ))
-    return lib.redact_text("".join(parts))
+    return cast(str, lib.redact_text("".join(parts)))
 
 
 def step_plan(ctx: Any) -> int:

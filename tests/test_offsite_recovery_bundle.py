@@ -170,6 +170,39 @@ async def test_send_recovery_to_admins_delivers_per_admin(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
+async def test_the_encryption_runs_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fernet over the whole database / bundle: never on the event loop's thread (Z05-010)."""
+    import threading
+
+    from db.database import Database
+
+    db_path = tmp_path / "vpn.db"
+    db = Database(db_path)
+    await db.connect()
+    try:
+        await db.bootstrap()
+    finally:
+        await db.close()
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+    real = Fernet.encrypt
+
+    def encrypt(self: Fernet, data: bytes) -> bytes:
+        threads.append(threading.get_ident())
+        return real(self, data)
+
+    monkeypatch.setattr(Fernet, "encrypt", encrypt)
+    service = OffsiteBackupService(
+        db=object(),  # type: ignore[arg-type]
+        db_path=db_path,
+        encryption_key=Fernet.generate_key().decode(),
+        clock=ClockProvider(),
+    )
+    await service.create_encrypted_backup()
+    assert threads and loop_thread not in threads
+
+
+@pytest.mark.asyncio
 async def test_encrypted_db_backup_roundtrips_and_verifies_integrity(tmp_path: Path) -> None:
     # P5-006: a real DB snapshot round-trips through create -> decrypt and opens as
     # a consistent SQLite image. P5-005: the filename carries seconds resolution.
@@ -207,6 +240,35 @@ async def test_encrypted_db_backup_roundtrips_and_verifies_integrity(tmp_path: P
         assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone() is not None
     finally:
         conn.close()
+
+
+@pytest.mark.asyncio
+async def test_a_backup_over_the_upload_limit_is_not_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Nothing capped the DB backup: one above Telegram's 50 MB was uploaded to every admin
+    and refused each time, with nothing saying why (Z05-028)."""
+    import services.offsite_backup as offsite
+
+    service = _make_service(sources=[])
+
+    async def big() -> tuple[bytes, str]:
+        return b"x" * 101, "vpn-backup.enc"
+
+    monkeypatch.setattr(offsite, "TELEGRAM_UPLOAD_MAX_BYTES", 100)
+    monkeypatch.setattr(service, "create_encrypted_backup", big)
+    bot = FakeBot()
+    with caplog.at_level("ERROR", logger="services.offsite_backup"):
+        result = await service.send_to_admins(bot, frozenset({1, 2}))  # type: ignore[arg-type]
+    assert result == {"success": 0, "failed": 2, "total": 2}
+    assert bot.documents == []
+    assert "over the 100-byte Telegram upload limit" in caplog.text
+
+    async def fits() -> tuple[bytes, str]:
+        return b"x" * 100, "vpn-backup.enc"
+
+    monkeypatch.setattr(service, "create_encrypted_backup", fits)
+    assert (await service.send_to_admins(bot, frozenset({1})))["success"] == 1  # type: ignore[arg-type]
 
 
 @pytest.mark.asyncio

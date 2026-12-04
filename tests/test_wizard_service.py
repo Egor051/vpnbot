@@ -337,6 +337,27 @@ async def test_an_unconfirmed_plan_expires(world: World) -> None:
         await svc.confirm(ADMIN, run.id)
 
 
+async def test_the_plan_expires_by_the_services_clock(world: World) -> None:
+    """The plan's age was measured with datetime.now while every timestamp of a run is the
+    clock's: the service judged by one time and wrote by another (Z05-026)."""
+
+    class Ahead(ClockProvider):
+        def now(self) -> str:
+            return (datetime.now(timezone.utc) + timedelta(minutes=31)).replace(microsecond=0).isoformat()
+
+    svc = world.service()
+    run = await svc.start(ADMIN, "update", chat_id=5)
+    world.emit(run.id, "launched", phase="plan")
+    world.emit(run.id, "plan", text="p")
+    world.emit(run.id, "finished", phase="plan", outcome="planned")
+    await svc.poll_once()
+    await world.age(run.id, 0)
+    later = world.service()
+    later.clock = Ahead()
+    await later.poll_once()
+    assert (await svc.get(run.id)).state == "cancelled"
+
+
 async def test_a_noop_plan_finishes_without_a_confirmation(world: World) -> None:
     svc = world.service()
     run = await svc.start(ADMIN, "update", chat_id=5)
@@ -448,6 +469,117 @@ async def test_an_undeliverable_report_is_retried_then_dropped(world: World) -> 
     assert world.notifier.kinds().count("refused") == 3
 
 
+async def test_the_hooks_run_once_while_the_report_is_retried(world: World) -> None:
+    """An undelivered report is tried again every pass; its hooks (a firewall apply after an
+    install, a restore's audit) are not run again with it (Z05-009)."""
+    svc = world.service()
+    calls: list[str] = []
+
+    async def after_success(run: WizardRun) -> str:
+        calls.append("success")
+        return "firewall applied"
+
+    async def after_finish(run: WizardRun) -> str:
+        calls.append("finish")
+        return "cleaned"
+
+    svc.register_after_success("selfcheck", after_success)
+    svc.register_after_finish("selfcheck", after_finish)
+    run = await svc.start(ADMIN, "selfcheck", chat_id=5)
+    world.emit(run.id, "launched", phase="execute")
+    world.emit(run.id, "finished", phase="execute", outcome="succeeded")
+    notes: list[list[str]] = []
+    answers = [False, False, True]
+
+    async def finished(run: WizardRun, snap: StatusSnapshot) -> bool:
+        notes.append(list(snap.notes))
+        return answers.pop(0)
+
+    world.notifier.finished = finished  # type: ignore[method-assign]
+    for _ in range(4):
+        await svc.poll_once()
+    assert calls == ["success", "finish"]
+    assert len(notes) == 3 and all(n[-2:] == ["firewall applied", "cleaned"] for n in notes)
+    assert (await svc.get(run.id)).reported_at is not None
+    assert svc._hook_notes == {}
+
+
+def test_a_junk_summary_or_artifact_line_is_never_fatal() -> None:
+    """parse_status promises junk is skipped: a count that is not a number was a ValueError
+    that failed every poll of the run (Z05-012); an artifact name is a file of the state
+    directory, never a path (Z05-015)."""
+    lines = [
+        {"event": "launched", "phase": "execute"},
+        {"event": "summary", "green": "x", "yellow": True, "red": "12"},
+        {"event": "artifact", "name": "../../etc/shadow"},
+    ]
+    snap = parse_status("\n".join(json.dumps(line) for line in lines))
+    assert snap.counts == {"green": 0, "yellow": 0, "red": 12}
+    assert snap.artifact is None
+    ok = parse_status(json.dumps({"event": "artifact", "name": "dump.txt"}))
+    assert ok.artifact == "dump.txt"
+
+
+async def test_an_artifact_outside_the_state_directory_is_never_read(world: World) -> None:
+    svc = world.service()
+    secret = world.tmp / "secret.txt"
+    secret.write_text("TOKEN", encoding="utf-8")
+    run = await svc.start(ADMIN, "selfcheck", chat_id=5)
+    assert await svc.artifact_document(run, "../secret.txt") is None
+    with pytest.raises(ValueError):
+        svc.artifact_path(run.id, "../secret.txt")
+    svc.artifact_path(run.id, "dump.txt").write_text("hello", encoding="utf-8")
+    assert await svc.artifact_document(run, "dump.txt") == (f"wizard-{run.id}-dump.txt", b"hello")
+
+
+def test_an_answer_too_large_is_a_readable_refusal(tmp_path: Path) -> None:
+    """Cutting the JSON's bytes at ANSWER_MAX left a file the helper could not parse (Z05-013)."""
+    from services.wizard_asks import ANSWER_MAX, AskResponder
+
+    responder = AskResponder("reality", None, tmp_path / "answers")
+    responder.write_answer(4, "0123456789abcdef", {"ok": True, "lines": ["x" * 100] * (ANSWER_MAX // 50)})
+    answer = json.loads((tmp_path / "answers" / "4.0123456789abcdef.json").read_text(encoding="utf-8"))
+    assert answer["ok"] is False and answer["run"] == 4 and answer["nonce"] == "0123456789abcdef"
+    assert "over" in answer["text"]
+
+
+async def test_the_responder_remembers_only_the_pending_ask() -> None:
+    from types import SimpleNamespace
+
+    from services.wizard import Ask
+    from services.wizard_asks import AskResponder
+
+    class Wizard:
+        def __init__(self) -> None:
+            self.run: Any = SimpleNamespace(id=3, mode="reality")
+            self.ask: Ask | None = None
+
+        def add_tick_hook(self, hook: Any) -> None:
+            pass
+
+        async def active(self) -> Any:
+            return self.run
+
+        async def snapshot(self, run_id: int) -> Any:
+            return SimpleNamespace(pending_ask=self.ask)
+
+    wizard = Wizard()
+    responder = AskResponder("reality", wizard, Path("/nonexistent"))  # type: ignore[arg-type]
+
+    async def answer(run: Any, ask: Ask) -> dict[str, Any]:
+        return {"ok": True}
+
+    responder.on("plan", answer)
+    responder.write_answer = lambda *a: None  # type: ignore[method-assign]
+    for i in range(5):
+        wizard.ask = Ask(what="plan", nonce=f"{i:016x}", step="", fields={})
+        assert await responder.tick() is True
+        await responder.wait_answers()
+        assert responder._answering == {f"{i:016x}"}
+    wizard.ask = None
+    assert await responder.tick() is False and responder._answering == set()
+
+
 def test_param_specs_type_every_kind() -> None:
     from services.wizard_modes import ParamSpec
 
@@ -467,6 +599,12 @@ def test_param_specs_type_every_kind() -> None:
             number.coerce("n", bad)
     with pytest.raises(WizardParamError):
         ParamSpec("float", "0").coerce("x", "1")
+    names = ParamSpec("names", "")
+    assert names.coerce("names", ["example.net", "www.example.net"]) == "example.net,www.example.net"
+    # A list with a non-string in it raised TypeError, not the parameter error (Z05-022).
+    for bad in (["example.net", 1], [None], ("a.example.net", b"b.example.net"), 7):
+        with pytest.raises(WizardParamError):
+            names.coerce("names", bad)
 
 
 async def test_the_confirmation_screen_is_retried_until_delivered_and_after_a_restart(world: World) -> None:

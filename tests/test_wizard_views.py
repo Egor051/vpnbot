@@ -142,6 +142,21 @@ async def test_the_dump_file_follows_the_report() -> None:
     assert bot.documents == [(9, "wizard-3-dump.txt")]
 
 
+async def test_a_failed_upload_of_the_dump_file_leaves_the_report_delivered() -> None:
+    """send_document failing (file too big, network) made the whole report undelivered: the
+    service showed it again and retried the upload every pass for a day (Z05-021)."""
+
+    class NoUploads(FakeBot):
+        async def send_document(self, chat_id: int, document: Any, **_: Any) -> None:
+            raise TelegramBadRequest(method=EditMessageText(text="x"), message="Bad Request: file is too big")
+
+    bot = NoUploads()
+    notifier = TelegramWizardNotifier(bot=bot, service=FakeService(), admin_ids={9})  # type: ignore[arg-type]
+    snap = parse_status('{"event": "artifact", "name": "dump.txt"}\n{"event": "finished", "outcome": "succeeded"}')
+    assert await notifier.finished(run(mode="dump", state="succeeded", active=False), snap) is True
+    assert bot.edits == 1
+
+
 async def test_the_scheduled_alert_reaches_every_superadmin() -> None:
     bot = FakeBot()
     notifier = TelegramWizardNotifier(bot=bot, service=FakeService(), admin_ids={9, 10})  # type: ignore[arg-type]

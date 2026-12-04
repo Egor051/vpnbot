@@ -90,7 +90,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load_lib() -> ModuleType:
@@ -180,6 +180,15 @@ NOT_STATE: dict[str, str] = {
     "/var/lib/vpn-bot/warp-feeds": "a cache of downloaded WARP split feeds (fetched again)",
 }
 ACME_CRON_RE = re.compile(r"acme\.sh.*--cron")
+# The line `acme.sh --install-cronjob` writes for the home the registry backs up — the only
+# shape a backup's line is restored in: it becomes a job of root's crontab, so a line with
+# anything else in it (`; curl … | sh`) is never written.
+ACME_CRON_LINE_RE = re.compile(
+    r"[ \t]*(?:[0-9*/,-]+[ \t]+){5}"
+    r'"?/root/\.acme\.sh"?/acme\.sh[ \t]+--cron[ \t]+--home[ \t]+"?/root/\.acme\.sh"?'
+    r'(?:[ \t]+--config-home[ \t]+"?/[A-Za-z0-9._/-]+"?)?'
+    r"(?:[ \t]*>[ \t]*/dev/null(?:[ \t]+2>&1)?)?[ \t]*"
+)
 CRON_FILE = "/var/spool/cron/crontabs/root"
 
 
@@ -289,13 +298,18 @@ def merge_env(backup_text: str, current_text: str) -> str:
     return "".join(lines)
 
 
+def as_dict(value: object) -> dict[str, Any]:
+    """*value* when it is a dict (a manifest's or a status's section), else an empty one."""
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
 def bot_id_of(token: str) -> int | None:
     m = re.fullmatch(r"([0-9]{5,12}):[A-Za-z0-9_-]{30,}", token.strip())
     return int(m.group(1)) if m else None
 
 
 def current_env() -> dict[str, str]:
-    return lib.env_file_values(lib.host_path(ENV_FILE))
+    return cast(dict[str, str], lib.env_file_values(lib.host_path(ENV_FILE)))
 
 
 def db_path(env: Mapping[str, str] | None = None) -> str:
@@ -367,7 +381,7 @@ def snapshot_db(path: Path) -> bytes:
     """A consistent image of the live database (the backup API, read-only, WAL included),
     quick_check'ed — never a copy of the file next to its WAL."""
     try:
-        src = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        src = sqlite3.connect(lib.ro_uri(path), uri=True, timeout=30)
     except sqlite3.Error as exc:
         raise SnapshotError(f"the database {unroot(path)} cannot be opened: {exc}") from None
     try:
@@ -469,7 +483,7 @@ def protocols_now(env: Mapping[str, str]) -> dict[str, Any]:
             if line.startswith("{"):
                 with contextlib.suppress(ValueError):
                     status = json.loads(line)
-    engine = status.get("protocols") if isinstance(status.get("protocols"), dict) else {}
+    engine = as_dict(status.get("protocols"))
     marker_dir = lib.host_path("/etc/vpn-bot/uninstalled")
 
     def enabled(key: str) -> bool:
@@ -483,7 +497,7 @@ def protocols_now(env: Mapping[str, str]) -> dict[str, Any]:
     flags = {"xray": "XRAY_ENABLED", "hysteria2": "HYSTERIA2_ENABLED", "socks5": "SOCKS5_ENABLED",
              "awg": "AWG_ENABLED", "mtproto": "MTPROTO_ENABLED"}
     for proto in ENGINE_PROTOCOLS:
-        info = engine.get(proto) if isinstance(engine.get(proto), dict) else {}
+        info = as_dict(engine.get(proto))
         state = str(info.get("state") or "unknown")
         out[proto] = {"state": state, "version": versions[proto] if state in ("installed", "partial") else "",
                       "enabled": enabled(flags[proto]), "engine": True}
@@ -712,7 +726,7 @@ def read(data: bytes) -> Snapshot:
         raise SnapshotError("the manifest is not JSON") from None
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT_NAME or manifest.get("version") != int(m.group(1)):
         raise SnapshotError("the manifest does not match the FORMAT line")
-    db = manifest.get("db") if isinstance(manifest.get("db"), dict) else {}
+    db = as_dict(manifest.get("db"))
     image = members.get(DB_MEMBER)
     if image is None or sha256(image) != db.get("sha256"):
         raise SnapshotError("the database in the snapshot is missing or its sha256 differs")
@@ -739,7 +753,22 @@ def read(data: bytes) -> Snapshot:
             raise SnapshotError(f"{path[:120]}: unknown type {kind!r}")
         if not isinstance(rec.get("mode"), int) or not 0 <= rec["mode"] <= 0o7777:
             raise SnapshotError(f"{path[:120]}: bad mode")
+    beneath = record_beneath_leaf({rec["path"]: str(rec.get("type")) for rec in manifest.get("files") or []})
+    if beneath is not None:
+        raise SnapshotError(f"{beneath[:120]} is beneath a link or a file of the snapshot")
     return Snapshot(manifest=manifest, members=members)
+
+
+def record_beneath_leaf(kinds: Mapping[str, str]) -> str | None:
+    """A path of *kinds* (path -> record type) beneath a symlink or a file record — never in
+    a snapshot the helper builds (it does not follow links); laying it out would write
+    through the link restored just before it. None when there is none."""
+    for path in kinds:
+        parts = path.split("/")
+        for depth in range(2, len(parts)):
+            if kinds.get("/".join(parts[:depth])) in ("symlink", "file"):
+                return path
+    return None
 
 
 def read_file(path: Path) -> Snapshot:
@@ -747,6 +776,26 @@ def read_file(path: Path) -> Snapshot:
         return read(path.read_bytes())
     except OSError as exc:
         raise SnapshotError(f"{unroot(path)}: {exc.strerror}") from None
+
+
+def read_file_at(dir_fd: int, name: str) -> Snapshot:
+    """read_file of *name* in the directory open as *dir_fd* — one another user owns (the
+    bot's RuntimeDirectory): never through a symlink (O_NOFOLLOW), a regular file only (a
+    FIFO swapped in does not hang the reader: O_NONBLOCK), at most MAX_ARCHIVE_BYTES."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+    except OSError as exc:
+        raise SnapshotError(f"{name}: {exc.strerror}") from None
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise SnapshotError(f"{name}: not a regular file")
+        try:
+            data = fh.read(MAX_ARCHIVE_BYTES + 1)
+        except OSError as exc:
+            raise SnapshotError(f"{name}: {exc.strerror}") from None
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise SnapshotError(f"{name}: more than {MAX_ARCHIVE_BYTES} bytes")
+    return read(data)
 
 
 # --------------------------------------------------------------------------- #
@@ -936,9 +985,10 @@ def diff(snap: Snapshot) -> dict[str, list[str]]:
 # Root's crontab: only the acme.sh --cron line(s)
 # --------------------------------------------------------------------------- #
 def merge_acme_cron(lines: Sequence[str]) -> list[str]:
-    """Add every acme.sh --cron line of the backup that root's crontab lacks. Returns the
-    lines added (a rollback takes exactly those out)."""
-    wanted = [line for line in lines if ACME_CRON_RE.search(line) and "\n" not in line]
+    """Add every acme.sh --cron line of the backup that root's crontab lacks — only lines of
+    the shape acme.sh writes (ACME_CRON_LINE_RE). Returns the lines added (a rollback takes
+    exactly those out)."""
+    wanted = [line for line in lines if isinstance(line, str) and ACME_CRON_LINE_RE.fullmatch(line)]
     if not wanted:
         return []
     rc, out = lib.run_cmd(["crontab", "-l", "-u", "root"])
@@ -962,8 +1012,17 @@ def drop_cron_lines(lines: Sequence[str]) -> None:
     lib.run_cmd(["crontab", "-u", "root", "-"], stdin_text="\n".join(kept) + ("\n" if kept else ""))
 
 
+def _settle(fd: int, mode: int, owner: tuple[int, int] | None) -> None:
+    """*mode* and *owner* of the open file *fd* — on the fd, never through a name another user
+    could swap for a symlink between the write and the chmod/chown."""
+    os.fchmod(fd, mode)
+    if owner is not None and os.geteuid() == 0 and not lib.SELFTEST:
+        os.fchown(fd, *owner)
+
+
 def write_snapshot(path: Path, data: bytes, *, mode: int = 0o600, owner: tuple[int, int] | None = None) -> None:
-    """*data* at *path* atomically (O_NOFOLLOW tmp + rename), *mode*, *owner* (root: 0:0)."""
+    """*data* at *path* atomically (O_EXCL|O_NOFOLLOW tmp + rename), *mode*, *owner* (root: 0:0),
+    both set on the tmp's fd. For a directory root owns; write_snapshot_at for one it does not."""
     lib.fence(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
@@ -971,10 +1030,8 @@ def write_snapshot(path: Path, data: bytes, *, mode: int = 0o600, owner: tuple[i
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
+            _settle(fh.fileno(), mode, owner)
             os.fsync(fh.fileno())
-        os.chmod(tmp, mode)
-        if owner is not None and os.geteuid() == 0 and not lib.SELFTEST:
-            os.chown(tmp, *owner)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -982,11 +1039,35 @@ def write_snapshot(path: Path, data: bytes, *, mode: int = 0o600, owner: tuple[i
         raise
 
 
+def write_snapshot_at(dir_fd: int, name: str, data: bytes, *, mode: int = 0o600,
+                      owner: tuple[int, int] | None = None) -> None:
+    """*data* as *name* in the directory open as *dir_fd*, atomically — for a directory another
+    user owns (the bot's RuntimeDirectory, docs/backup-restore.md): every name is resolved
+    against *dir_fd* (O_CREAT|O_EXCL|O_NOFOLLOW tmp, rename between the same fd), mode and owner
+    set on the tmp's fd, so a name swapped for a symlink is never followed by root."""
+    if not name or "/" in name or name in (".", ".."):
+        raise SnapshotError(f"bad file name {name!r}")
+    tmp = f".{name}.{os.urandom(6).hex()}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(tmp, flags, 0o600, dir_fd=dir_fd)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            _settle(fh.fileno(), mode, owner)
+            os.fsync(fh.fileno())
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=dir_fd)
+        raise
+
+
 def summary_lines(manifest: Mapping[str, Any]) -> list[str]:
     """The snapshot in a few lines (paths and counts — never a value of .env)."""
-    db = manifest.get("db") if isinstance(manifest.get("db"), dict) else {}
-    host = manifest.get("host") if isinstance(manifest.get("host"), dict) else {}
-    protos = manifest.get("protocols") if isinstance(manifest.get("protocols"), dict) else {}
+    db = as_dict(manifest.get("db"))
+    host = as_dict(manifest.get("host"))
+    protos = as_dict(manifest.get("protocols"))
     have = [f"{p} {str(v.get('version') or '').split(' (')[0]}".strip() for p, v in sorted(protos.items())
             if isinstance(v, dict) and v.get("state") == "installed"]
     files = [r for r in manifest.get("files") or [] if isinstance(r, dict) and r.get("type") == "file"]

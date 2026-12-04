@@ -119,6 +119,38 @@ def test_a_broken_or_newer_snapshot_is_refused(plain: bytes, edit: Any, key: str
     assert err.value.key == key
 
 
+def _manifest_edit(change: Any) -> Any:
+    def edit(name: str, blob: bytes) -> bytes:
+        if name != "manifest.json":
+            return blob
+        manifest = json.loads(blob)
+        change(manifest)
+        return json.dumps(manifest).encode()
+
+    return edit
+
+
+def test_a_record_beneath_a_link_is_refused_by_the_bot_too(plain: bytes) -> None:
+    """The bot reads a snapshot the way the helper does: a record beneath a link (Z05-016)."""
+    def link(manifest: dict[str, Any]) -> None:
+        for rec in manifest["files"]:
+            if rec["path"] == "/var/www/selfsteal":
+                rec.update(type="symlink", target="/etc")
+
+    with pytest.raises(fb.FullBackupError) as err:
+        fb.inspect(_rebuild(plain, _manifest_edit(link)), code_schema=CURRENT_SCHEMA_VERSION, bot_id=BOT_ID)
+    assert err.value.key == "fbk_err_damaged"
+
+
+def test_junk_counts_in_the_manifest_are_not_a_crash(plain: bytes) -> None:
+    """`int("many")` was a ValueError out of inspect, past every FullBackupError (Z05-023)."""
+    def junk(manifest: dict[str, Any]) -> None:
+        manifest["db"].update(users="many", keys=None, relays=True)
+
+    info = fb.inspect(_rebuild(plain, _manifest_edit(junk)), code_schema=CURRENT_SCHEMA_VERSION, bot_id=BOT_ID)
+    assert (info.users, info.keys, info.relays) == (0, 0, 0)
+
+
 def test_a_backup_of_another_bot_is_refused(plain: bytes) -> None:
     with pytest.raises(fb.FullBackupError) as err:
         fb.inspect(plain, code_schema=CURRENT_SCHEMA_VERSION, bot_id=987654321)
@@ -140,6 +172,62 @@ def test_the_old_db_only_offsite_backup_is_not_a_full_one() -> None:
     with pytest.raises(fb.FullBackupError) as err:
         fb.inspect(image, code_schema=CURRENT_SCHEMA_VERSION, bot_id=BOT_ID)
     assert err.value.key == "fbk_err_not_full"
+
+
+# The helper-nonroot model: the bot's user owns /run/vpn-bot and full-backup/ in it, so it can
+# swap a name there for a symlink while root writes the snapshot. Driven in a child interpreter
+# (the helper is loaded the way the launcher runs it), with os.fsync hooked to do the swap at the
+# widest moment: the tmp file written, its mode and owner not yet set.
+_SWAP_DRIVER = """\
+import importlib.machinery, importlib.util, os, sys
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_backup", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = mod
+loader.exec_module(mod)
+out_dir, victim = Path(sys.argv[2]), sys.argv[3]
+real_fsync = os.fsync
+def fsync(fd):
+    real_fsync(fd)
+    for tmp in out_dir.glob(".7.tar.gz.*"):
+        if not tmp.is_symlink():
+            tmp.rename(out_dir.parent / "stolen")
+            tmp.symlink_to(victim)
+os.fsync = fsync
+sys.exit(mod.lib.contract_main(mod.MODE, mod.HANDLERS, ["apply", "--run", "7"]))
+"""
+
+
+def test_the_snapshot_is_never_written_through_a_symlink_the_bots_user_swaps_in(tmp_path: Path) -> None:
+    """Root never chmods/chowns a file the bot's user points it at (Z05-001): the mode and
+    the owner are set on the tmp's fd, the names resolved against the directory's fd with
+    O_NOFOLLOW — and verify does not follow the symlink left in place of the snapshot."""
+    source = make_source(tmp_path / "host")
+    victim = source.write("/etc/victim.conf", "secret\n", mode=0o644)
+    out_dir = source.file("/run/vpn-bot/full-backup")
+    out_dir.mkdir(mode=0o700)
+    driver = tmp_path / "driver.py"
+    driver.write_text(_SWAP_DRIVER, encoding="utf-8")
+    from test_wizard_helpers import WIZ
+
+    proc = source.run([str(driver), str(WIZ / "vpn-bot-wizard-backup"), str(out_dir), str(victim)])
+    assert (tmp_path / "host" / "root" / "run" / "vpn-bot" / "stolen").exists(), proc.stdout + proc.stderr
+    assert victim.stat().st_mode & 0o7777 == 0o644, "root changed the mode of the file the symlink points at"
+    assert victim.read_text(encoding="utf-8") == "secret\n"
+    verify = source.wizard("vpn-bot-wizard-backup", "verify", 7)
+    assert verify.returncode == 4 and victim.read_text(encoding="utf-8") == "secret\n"
+
+
+def test_a_full_backup_directory_swapped_for_a_symlink_is_refused(tmp_path: Path) -> None:
+    source = make_source(tmp_path / "host")
+    elsewhere = source.file("/etc/elsewhere")
+    elsewhere.mkdir(mode=0o755)
+    source.file("/run/vpn-bot/full-backup").symlink_to(elsewhere)
+    result = source.wizard("vpn-bot-wizard-backup", "apply", 8)
+    assert result.returncode != 0 and "is not a directory" in result.stderr
+    assert elsewhere.stat().st_mode & 0o7777 == 0o755 and not any(elsewhere.iterdir())
+    assert source.wizard("vpn-bot-wizard-backup", "rollback", 8).returncode == 0
 
 
 # --------------------------------------------------------------------------- #
@@ -558,6 +646,36 @@ async def test_the_upload_with_this_hosts_key_starts_the_restores_plan(world: Wo
     assert world.svc.upload_path.read_bytes() == plain
     assert await state.get_state() is None
     assert "111" in msg.everything()
+
+
+async def test_the_upload_is_opened_and_staged_off_the_event_loop(world: World, plain: bytes) -> None:
+    """Fernet, gunzip, untar and the sha256 of up to 20 MiB, then the staging write: never on
+    the event loop's thread, where they froze every other chat (Z05-010)."""
+    import threading
+
+    wizard = HandlerWizard()
+    services = _services(world, wizard)
+    state = _fsm()
+    await state.set_state(RestoreStates.file)
+    loop_thread = threading.get_ident()
+    threads: dict[str, int] = {}
+    svc = world.svc
+    real_open, real_stage = svc.open_upload, svc.stage
+
+    def open_upload(blob: bytes, key: str | None = None) -> Any:
+        threads["open"] = threading.get_ident()
+        return real_open(blob, key)
+
+    def stage(data: bytes) -> str:
+        threads["stage"] = threading.get_ident()
+        return real_stage(data)
+
+    svc.open_upload = open_upload  # type: ignore[method-assign]
+    svc.stage = stage  # type: ignore[method-assign]
+    blob = fb.encrypt(plain, KEY)
+    await admin_backup.restore_file_input(_document_message(len(blob)), state, services, FakeBot(blob))  # type: ignore[arg-type]
+    assert wizard.started, "the restore's plan started"
+    assert set(threads) == {"open", "stage"} and loop_thread not in threads.values()
 
 
 async def test_an_upload_this_hosts_key_does_not_open_asks_for_the_key(world: World, plain: bytes) -> None:

@@ -30,7 +30,7 @@ import os
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load(name: str, module: str) -> ModuleType:
@@ -57,22 +57,45 @@ MODE = "backup"
 # (services/full_backup.py: <HELPER_STAGING_ROOT>/full-backup/<run>.tar.gz).
 BOT_RUNTIME = "/run/vpn-bot"
 OUT_DIR = f"{BOT_RUNTIME}/full-backup"
+OUT_NAME = Path(OUT_DIR).name
+# The bot's user owns /run/vpn-bot and everything in it (the helper-nonroot model): root never
+# resolves a name there through a symlink — every step opens the directories with O_NOFOLLOW
+# and works through their fds (open, fchmod, fchown, rename, unlink relative to the fd).
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def out_path(run_id: int) -> Path:
-    return lib.host_path(f"{OUT_DIR}/{run_id}.tar.gz")
+    return cast(Path, lib.host_path(f"{OUT_DIR}/{run_id}.tar.gz"))
 
 
-def bot_owner() -> tuple[int, int]:
-    """The owner of the bot's RuntimeDirectory — the bot's user (root in the root model)."""
+def out_name(run_id: int) -> str:
+    return f"{run_id}.tar.gz"
+
+
+def open_runtime() -> int:
+    """An fd of the bot's RuntimeDirectory itself (never a symlink's target)."""
     runtime = lib.host_path(BOT_RUNTIME)
     try:
-        st = os.stat(runtime, follow_symlinks=False)
+        return os.open(runtime, _DIR_FLAGS)
     except FileNotFoundError:
         raise lib.WizardError(f"{BOT_RUNTIME} does not exist — the bot is not running") from None
-    if not os.path.isdir(runtime) or os.path.islink(runtime):
-        raise lib.WizardError(f"{BOT_RUNTIME} is not a directory")
-    return st.st_uid, st.st_gid
+    except OSError:
+        raise lib.WizardError(f"{BOT_RUNTIME} is not a directory") from None
+
+
+def open_out_dir(runtime_fd: int, *, create: bool) -> int:
+    """An fd of <runtime>/full-backup, opened relative to *runtime_fd* (created 0700 when
+    *create*); FileNotFoundError when it is absent and not to be created."""
+    lib.fence(lib.host_path(OUT_DIR))
+    if create:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(OUT_NAME, 0o700, dir_fd=runtime_fd)
+    try:
+        return os.open(OUT_NAME, _DIR_FLAGS, dir_fd=runtime_fd)
+    except FileNotFoundError:
+        raise
+    except OSError:
+        raise lib.WizardError(f"{OUT_DIR} is not a directory") from None
 
 
 def step_plan(ctx: Any) -> int:
@@ -86,23 +109,27 @@ def step_plan(ctx: Any) -> int:
 
 
 def step_apply(ctx: Any) -> int:
-    uid, gid = bot_owner()
-    ctx.say("building the snapshot")
+    runtime_fd = open_runtime()
     try:
-        built = snapshot.build(ctx.log)
-    except snapshot.SnapshotError as exc:
-        ctx.event("result", text=f"the snapshot was not made: {exc}", verdict="failed")
-        ctx.log.write(f"snapshot failed: {exc}")
-        return 5
-    out_dir = lib.host_path(OUT_DIR)
-    lib.fence(out_dir)
-    out_dir.mkdir(mode=0o700, exist_ok=True)
-    if out_dir.is_symlink() or not out_dir.is_dir():
-        raise lib.WizardError(f"{OUT_DIR} is not a directory")
-    os.chmod(out_dir, 0o700)
-    if os.geteuid() == 0 and not lib.SELFTEST:
-        os.chown(out_dir, uid, gid)
-    snapshot.write_snapshot(out_path(ctx.run_id), built.data, mode=0o600, owner=(uid, gid))
+        st = os.fstat(runtime_fd)
+        owner = (st.st_uid, st.st_gid)
+        ctx.say("building the snapshot")
+        try:
+            built = snapshot.build(ctx.log)
+        except snapshot.SnapshotError as exc:
+            ctx.event("result", text=f"the snapshot was not made: {exc}", verdict="failed")
+            ctx.log.write(f"snapshot failed: {exc}")
+            return 5
+        out_fd = open_out_dir(runtime_fd, create=True)
+        try:
+            os.fchmod(out_fd, 0o700)
+            if os.geteuid() == 0 and not lib.SELFTEST:
+                os.fchown(out_fd, *owner)
+            snapshot.write_snapshot_at(out_fd, out_name(ctx.run_id), built.data, mode=0o600, owner=owner)
+        finally:
+            os.close(out_fd)
+    finally:
+        os.close(runtime_fd)
     text = "\n".join([*snapshot.summary_lines(built.manifest),
                       f"size: {len(built.data)} bytes (before encryption)"])
     ctx.event("result", text=text, verdict="ok", bytes=len(built.data))
@@ -113,8 +140,16 @@ def step_apply(ctx: Any) -> int:
 def step_verify(ctx: Any) -> int:
     path = out_path(ctx.run_id)
     try:
-        snap = snapshot.read_file(path)
-    except snapshot.SnapshotError as exc:
+        runtime_fd = open_runtime()
+        try:
+            out_fd = open_out_dir(runtime_fd, create=False)
+        finally:
+            os.close(runtime_fd)
+        try:
+            snap = snapshot.read_file_at(out_fd, out_name(ctx.run_id))
+        finally:
+            os.close(out_fd)
+    except (snapshot.SnapshotError, lib.WizardError, FileNotFoundError) as exc:
         ctx.event("result", text=f"the snapshot does not read back: {exc}", verdict="failed")
         return 4
     files = sum(1 for r in snap.file_records() if r.get("type") == "file")
@@ -124,9 +159,16 @@ def step_verify(ctx: Any) -> int:
 
 def step_rollback(ctx: Any) -> int:
     path = out_path(ctx.run_id)
-    with contextlib.suppress(FileNotFoundError):
-        lib.fence(path)
-        path.unlink()
+    with contextlib.suppress(FileNotFoundError, lib.WizardError):
+        runtime_fd = open_runtime()
+        try:
+            out_fd = open_out_dir(runtime_fd, create=False)
+        finally:
+            os.close(runtime_fd)
+        try:
+            os.unlink(out_name(ctx.run_id), dir_fd=out_fd)
+        finally:
+            os.close(out_fd)
         ctx.log.write(f"removed {path}")
     return 0
 

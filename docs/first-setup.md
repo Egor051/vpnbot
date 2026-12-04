@@ -19,18 +19,18 @@ backup instead of a setup, [backup-restore.md](backup-restore.md)) / «Позж�
 
 | Step | What it checks first | What it does when that is not so |
 |---|---|---|
-| domain | — | asks the domain the server serves (typed into the chat) |
-| token | the bot's Cloudflare token is set | asks it; checked against the domain's zone before it is stored — verify, zone read, a TXT probe written and deleted ([certificate.md](certificate.md#the-cloudflare-token-one-per-bot)); the message with it is **deleted the moment it is read** |
+| domain | — | asks the domain the server serves (typed into the chat); the TOTP code is asked for it when it is on (`first_setup`) — the domain leads on to the A record and the certificate's run by itself when the token is already set |
+| token | the bot's Cloudflare token is set | asks it (TOTP `dns_token`); checked against the domain's zone before it is stored — verify, zone read, a TXT probe written and deleted ([certificate.md](certificate.md#the-cloudflare-token-one-per-bot)); the message with it is **deleted the moment it is read** |
 | dns | the domain resolves to an address of this host (`ip -4 addr show scope global`) | writes the A record → this host through the bot's DNS (`DnsService.upsert_a`, purpose `host`, proxied=false) |
 | cert | the bot's certificate covers the domain (adopted, a usable key, 7+ days) | a run of the wizard's `cert` mode: **adopt** the acme.sh domain of that name, else **issue** one (DNS-01 with the bot's token) |
-| protocols | — | the superadmin picks (☑️ VLESS REALITY and Hysteria2 by default, SOCKS5 offered); **✅ Продолжить** is the ONE confirmation of everything that follows — the TOTP code is asked here when it is on |
+| protocols | — | the superadmin picks (☑️ VLESS REALITY and Hysteria2 by default, SOCKS5 offered); **✅ Продолжить** is the confirmation of the installs and everything after them — the TOTP code is asked here when it is on |
 | install | a protocol already on the host | one run of the wizard's `protocol` mode per protocol ([protocol-install.md](protocol-install.md)) |
 | ufw | — | `vpn-bot-ufw-apply apply` ([host-state.md](host-state.md#the-firewall-ufw)); a change of the incoming policy is under its own dead-man and is confirmed as usual |
 | totp | TOTP is on for the superadmin | the existing enrollment (🔐 Включить TOTP), then «▶️ TOTP включён», or «Пропустить» |
 | selfcheck | — | a run of the wizard's `selfcheck` mode; no red item ends the setup **succeeded** |
 
-The certificate's and the installs' runs are started **confirmed** (the confirmation was the
-one above): their plans go on to apply by themselves; each run's report arrives as a
+The certificate's run is started **confirmed** by the TOTP-gated domain step, the installs'
+runs by «✅ Продолжить»: their plans go on to apply by themselves; each run's report arrives as a
 message of its own, and the setup's message is sent again under it.
 
 ## Resumable
@@ -40,7 +40,9 @@ is missing. The setup's progress — each step's state, the domain, the protocol
 waits for — is one row of `wizard_runs` (mode `setup`; it does not hold the wizard's lock:
 its steps are runs of other modes, which do; no schema change). An install restarts the bot:
 at start the open setup is found and goes on (`WizardService` startup hook); a run it waited
-for that finished meanwhile moves it on (`WizardService` finish listener). A failed step
+for that finished meanwhile moves it on (`WizardService` finish listener). A wizard busy with
+another run is waited for; a run the launcher could not start (`wizard_launch_failed`, each
+attempt a failed run of its own) is tried 3 times in a row, then the step fails. A failed step
 waits for **🔁 Повторить**, which checks again and starts a new run where one is needed;
 **✖️ Отменить настройку** ends it. A token typed into the chat never reaches the row, the
 log or the audit (its fingerprint does).

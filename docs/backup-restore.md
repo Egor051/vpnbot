@@ -16,7 +16,8 @@ could be **restored**: no format and no version, no manifest across the three, n
 `tar xzf` by hand, the bot process (not root) reading the host — and the system bundle leaves out
 `/root/.acme.sh/dnsapi` (where `vpn-bot-cert`'s DNS hook lives) and carries
 `/etc/vpn-bot/claim.json`. Those three stay as they were; the **full snapshot** is a fourth
-artifact, built for the restore.
+artifact, built for the restore. An artifact over Telegram's 50 MiB bot upload limit is not sent: the bot log says so
+(`over the … Telegram upload limit`) instead of each admin's upload failing.
 
 ## The full snapshot
 
@@ -36,7 +37,7 @@ Built by **root** — the setup wizard's read-only mode `backup`
 | `tls` | `/etc/vpn-bot/tls` | mirror |
 | `acme` | `/root/.acme.sh` (logs left out) | replace — the ACME account, the certificates, acme.sh, the DNS hook |
 | `cert_state` | `/var/lib/vpn-bot-cert` | replace |
-| `acme_cron` | root's crontab: the `acme.sh --cron` line | merged — never the whole crontab |
+| `acme_cron` | root's crontab: the `acme.sh --cron` line | merged — never the whole crontab, and only a line of the shape `acme.sh --install-cronjob` writes for `/root/.acme.sh` (a schedule, `acme.sh --cron --home …`, optional `--config-home`, `> /dev/null`) |
 | `totp_key` | `/etc/vpn-bot/totp.key` | mirror |
 | `relay_ssh` | `/etc/vpn-bot/relay_ssh` | mirror — the bot's key to the relay agents; their **pinned host keys** are `relays.host_key` in the database |
 | `cf_token` | `/etc/vpn-bot/dns_failover` | mirror |
@@ -64,7 +65,9 @@ the commit, the database's sha256 / schema / counts, the superadmins, the protoc
 its type, mode, owner **by name**, size and sha256), `db/vpn.db`, `files/<path>`. The bot encrypts it
 with **Fernet and `OFFSITE_BACKUP_ENCRYPTION_KEY`** — the key of every offsite artifact; Fernet's
 HMAC is the signature: another key or one changed byte fails as a whole. File:
-`vpnbot_full_<UTC>.tar.gz.enc`.
+`vpnbot_full_<UTC>.tar.gz.enc`. A record beneath a link or a file of the snapshot (never built: the
+helper does not follow links) is refused by the bot and by the helper — laid out, it would be written
+through the link.
 
 **Size.** A bot downloads at most **20 MB** from Telegram (`getFile`), so the snapshot is capped at
 14 MiB compressed (encrypted: ~19 MB); a bigger one fails the run with the reason instead of being
@@ -75,7 +78,10 @@ cut. 8 MiB per file.
 * **«📥 Скачать полный бэкап»** (TOTP `wizard_backup`): a run of `backup`; the snapshot goes into
   the bot's RuntimeDirectory (`/run/vpn-bot/full-backup/<run>.tar.gz`, tmpfs, 0600, the bot's
   user); the bot encrypts it, sends the file into this chat and removes the plaintext — whatever
-  the outcome (an after-finish hook).
+  the outcome (an after-finish hook). The bot's user owns that directory, so root writes there
+  only through directory fds opened with `O_NOFOLLOW` (the tmp file `O_EXCL`, its mode and owner
+  set on its fd, the rename and the verify read relative to the fd): a name swapped for a
+  symlink is never followed.
 * **The offsite channel**: every `OFFSITE_BACKUP_INTERVAL` (`OFFSITE_BACKUP_INCLUDE_FULL=true`, the
   default; needs the key) the wizard's idle loop starts a `backup` run when nothing else runs and
   sends the file to **every superadmin**; a failed attempt waits an hour. `schema_meta`
@@ -177,3 +183,10 @@ migration of an older schema), `tests/test_full_backup_service.py` (the bot's pa
 * The installed protocol versions are the installer's pins, not the backup's (the plan warns when
   they differ).
 * A backup of another bot is refused; moving users to a new bot is not a restore.
+* **Trust model (helper-nonroot).** A restore runs as root and lays out what the snapshot holds,
+  including what root later executes (`/root/.acme.sh`, its cron line, `.env`). The bot's user holds
+  `OFFSITE_BACKUP_ENCRYPTION_KEY` and may launch any wizard mode (`vpn-bot-wizard launch *` in
+  sudoers), so a compromised bot process can stage a snapshot of its own and restore it: in this
+  model the bot's user is root-equivalent through the restore. TOTP gates the bot's button, not the
+  sudo grant. Keep that in mind when choosing the model; whether to narrow the restore (no
+  executable content) or sign snapshots with a root-only key is an open decision (audit Z05-008).

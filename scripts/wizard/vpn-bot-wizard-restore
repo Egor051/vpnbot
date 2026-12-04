@@ -64,7 +64,7 @@ import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load(name: str, module: str) -> ModuleType:
@@ -123,7 +123,7 @@ def fault(step: str) -> None:
 
 
 def run_dir(run_id: int) -> Path:
-    d = lib.backup_dir(run_id)
+    d = cast(Path, lib.backup_dir(run_id))
     lib.fence(d)
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(d, 0o700)
@@ -220,13 +220,13 @@ def engine_status() -> dict[str, str]:
             if line.startswith("{"):
                 with contextlib.suppress(ValueError):
                     status = json.loads(line)
-    protos = status.get("protocols") if isinstance(status.get("protocols"), dict) else {}
+    protos = snapshot.as_dict(status.get("protocols"))
     return {p: str((v or {}).get("state") or "unknown") for p, v in protos.items() if isinstance(v, dict)}
 
 
 def tool_present(argv: list[str]) -> bool:
     rc, _ = lib.run_cmd(argv, timeout=30)
-    return rc == 0
+    return bool(rc == 0)
 
 
 def relays_with_agent(image: bytes) -> int:
@@ -261,7 +261,7 @@ def db_quick_check(image: bytes) -> str:
 
 def env_text_now() -> str:
     try:
-        return lib.host_path(snapshot.ENV_FILE).read_text(encoding="utf-8")
+        return cast(str, lib.host_path(snapshot.ENV_FILE).read_text(encoding="utf-8"))
     except OSError:
         return ""
 
@@ -320,7 +320,7 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
     present: list[str] = []
     off: list[str] = []
     for proto in snapshot.ENGINE_PROTOCOLS:
-        info = protos.get(proto) if isinstance(protos.get(proto), dict) else {}
+        info = snapshot.as_dict(protos.get(proto))
         if info.get("state") not in ("installed", "partial"):
             continue
         if here.get(proto) == "installed":
@@ -332,7 +332,7 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
             warnings.append(f"{proto}: the backup ran {version.split(' (')[0]}; the installer puts its pinned version")
     awg_here = tool_present(["awg", "--version"])
     for proto, flag in FLAG_OF.items():
-        info = protos.get(proto) if isinstance(protos.get(proto), dict) else {}
+        info = snapshot.as_dict(protos.get(proto))
         if info.get("state") != "installed" or not info.get("enabled"):
             continue
         installed_here = awg_here if proto == "awg" else lib.host_path(f"/etc/systemd/system/{current.get('MTPROTO_SERVICE_NAME') or 'mtproxy'}.service").exists()
@@ -343,7 +343,7 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
             merged_env = set_env_key(merged_env, flag, "false")
             warnings.append(f"{proto}: the bot cannot install it — its configuration is restored, {flag}=false until "
                             "it is installed by hand (docs/backup-restore.md)")
-    warp = protos.get("warp") if isinstance(protos.get("warp"), dict) else {}
+    warp = snapshot.as_dict(protos.get("warp"))
     if warp.get("state") == "installed" and not awg_here:
         warnings.append("WARP: its account and config are restored; the interface needs amneziawg — install WARP from "
                         "«WARP» (docs/warp.md)")
@@ -473,12 +473,12 @@ class Progress:
 
 def unit_active(unit: str) -> bool:
     _rc, out = lib.run_cmd(["systemctl", "is-active", unit])
-    return out.strip() == "active"
+    return bool(out.strip() == "active")
 
 
 def unit_known(unit: str) -> bool:
     rc, out = lib.run_cmd(["systemctl", "show", "--property=LoadState", "--value", unit])
-    return rc == 0 and out.strip() == "loaded"
+    return bool(rc == 0 and out.strip() == "loaded")
 
 
 def unit_enabled(unit: str) -> bool:
@@ -558,7 +558,7 @@ def migrate(ctx: Any) -> None:
 
 def schema_of(db: Path) -> int | None:
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+        conn = sqlite3.connect(lib.ro_uri(db), uri=True, timeout=10)
         try:
             row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
         finally:
@@ -595,12 +595,12 @@ def protocol_install(ctx: Any, proto: str, journal: dict[str, Any]) -> None:
 
 def account_exists(login: str) -> bool:
     rc, _ = lib.run_cmd(["getent", "passwd", login])
-    return rc == 0
+    return bool(rc == 0)
 
 
 def group_exists(name: str) -> bool:
     rc, _ = lib.run_cmd(["getent", "group", name])
-    return rc == 0
+    return bool(rc == 0)
 
 
 # The service accounts a restored file may be owned by, created exactly as
@@ -786,8 +786,8 @@ def step_apply(ctx: Any) -> int:
             progress.skip("rst_protocols")
         if snapshot.socks5_accounts(snap.db_image) and engine_status().get("socks5") == "installed":
             with progress.step("rst_accounts"):
-                made = create_accounts(ctx, snap, journal)
-                ctx.say(f"SOCKS5: {made} account(s) created")
+                created = create_accounts(ctx, snap, journal)
+                ctx.say(f"SOCKS5: {created} account(s) created")
         else:
             progress.skip("rst_accounts")
         with progress.step("rst_start"):
@@ -841,7 +841,7 @@ def step_verify(ctx: Any) -> int:
         lib.deadman_arm(ctx.run_id, DEADMAN_VERIFY, HELPER, ctx.params, log=ctx.log)
     except lib.WizardError as exc:
         item(ctx, "yellow", "deadman", f"the dead-man for verify was not armed: {exc}")
-    done = journal.get("steps") if isinstance(journal.get("steps"), dict) else {}
+    done = snapshot.as_dict(journal.get("steps"))
     progress = Progress(ctx, {s: str(done.get(s) or "ok") for s in ORDER[:7]} | {s: "wait" for s in ORDER[7:]})
     red: list[str] = []
     try:

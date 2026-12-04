@@ -35,6 +35,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import select
 import signal
 import subprocess  # noqa: S404 — the fixed argv of vpn-bot-protocol-install, never a shell
 import sys
@@ -78,6 +79,8 @@ STEPS = {
     "socks5": ("socks_pkg", "socks_config", "socks_dropin", "env", "marker", "socks_start"),
 }
 PROGRESS_STATES = {"run", "ok", "fail", "skip"}
+# A "line" of the helper's output longer than this is taken as it is (no newline in sight).
+STREAM_LINE_MAX = 1 << 20
 
 
 def helper_argv(*args: str) -> list[str]:
@@ -86,8 +89,10 @@ def helper_argv(*args: str) -> list[str]:
 
 def stream(ctx: Any, argv: list[str], timeout: int, on_line: Any = None) -> tuple[int, list[dict[str, Any]], str]:
     """*argv* in its own process group, read line by line: every JSON object line is
-    collected (and handed to *on_line* as it comes), the rest is the text. On a timeout
-    the WHOLE group is killed and reaped before this returns."""
+    collected (and handed to *on_line* as it comes), the rest is the text. The deadline
+    holds whether or not the helper writes anything (a select() with the time left, not a
+    blocking readline): on a timeout the WHOLE group is killed and reaped before this
+    returns — a rollback never starts beside an install still holding its lock."""
     exe = lib.tool_allowed(argv[0])
     if exe is None:
         return 127, [], f"{argv[0]}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)"
@@ -96,17 +101,15 @@ def stream(ctx: Any, argv: list[str], timeout: int, on_line: Any = None) -> tupl
     try:
         proc = subprocess.Popen(  # noqa: S603 — argv list, never a shell
             [exe, *argv[1:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            text=True, errors="replace", env=env, start_new_session=True,
+            env=env, start_new_session=True,
         )
     except FileNotFoundError:
         return 127, [], f"{argv[0]}: not found"
     objects: list[dict[str, Any]] = []
     text: list[str] = []
-    deadline = time.monotonic() + timeout
-    timed_out = False
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        line = line.rstrip("\n")
+
+    def take(raw: bytes) -> None:
+        line = raw.decode("utf-8", errors="replace").rstrip("\r")
         obj: Any = None
         if line.startswith("{"):
             with contextlib.suppress(ValueError):
@@ -117,9 +120,33 @@ def stream(ctx: Any, argv: list[str], timeout: int, on_line: Any = None) -> tupl
                 on_line(obj)
         else:
             text.append(line)
-        if time.monotonic() > deadline:
+
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    assert proc.stdout is not None
+    fd = proc.stdout.fileno()
+    pending = b""
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
             timed_out = True
             break
+        ready, _, _ = select.select([fd], [], [], min(left, 5.0))
+        if not ready:
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        pending += chunk
+        *lines, pending = pending.split(b"\n")
+        for raw in lines:
+            take(raw)
+        if len(pending) > STREAM_LINE_MAX:
+            take(pending)
+            pending = b""
+    if pending and not timed_out:
+        take(pending)
+    proc.stdout.close()
     try:
         rc = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:

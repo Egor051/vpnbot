@@ -347,6 +347,37 @@ async def test_a_busy_wizard_is_waited_for(world: World) -> None:
     assert view.child is not None and world.cert.calls, "the cert run starts once the lock is free"
 
 
+async def test_a_launcher_that_cannot_start_fails_the_step_after_a_few_tries(world: World) -> None:
+    """wizard_launch_failed is not «busy»: each try is a failed run of its own (a row, an audit
+    entry, a report), so it is tried LAUNCH_ATTEMPTS times, then the step waits for «Повторить»
+    — not every tick forever (Z05-004)."""
+    from services.first_setup import LAUNCH_ATTEMPTS
+    from services.wizard import WizardError
+
+    world.dns.token = TOKEN
+    world.resolved[DOMAIN] = [HOST_IP]
+    tries: list[str] = []
+
+    async def refuse(*_: Any, **__: Any) -> WizardRun:
+        tries.append("start")
+        raise WizardError("systemd-run failed", key="wizard_launch_failed")
+
+    real_start = world.wizard.start
+    world.wizard.start = refuse  # type: ignore[method-assign]
+    svc = world.service()
+    view = await svc.begin(ADMIN, chat_id=1)
+    view = await svc.submit_domain(ADMIN, view.run_id, DOMAIN)
+    assert view.step == "cert" and view.waiting == "run" and view.child is None
+    for _ in range(10):
+        await svc.tick()
+    view = await svc.current()  # type: ignore[assignment]
+    assert len(tries) == LAUNCH_ATTEMPTS
+    assert view.waiting == "retry" and view.states["cert"] == "fail" and "did not start" in view.note
+    world.wizard.start = real_start  # type: ignore[method-assign]
+    view = await svc.retry(ADMIN, view.run_id)
+    assert view.child is not None and view.waiting == "run" and "launch_failures" not in view.notes
+
+
 async def test_only_a_superadmin_and_only_the_current_step(world: World) -> None:
     svc = world.service()
     with pytest.raises(InvalidOperation):
@@ -389,3 +420,16 @@ async def test_the_next_run_waits_for_the_unit_of_the_one_before(world: World) -
     assert [await tick() for tick in ticks] == [False]
     view = await svc.current()  # type: ignore[assignment]
     assert view.child is not None and [m for m, _, _ in world.wizard.started] == ["protocol", "protocol"]
+
+
+async def test_cancelling_a_finished_setup_says_it_is_finished(world: World) -> None:
+    """cancel ignored finish_setup's answer and reported «cancelled» for a setup that had
+    already ended (Z05-014)."""
+    svc = world.service()
+    view = await svc.begin(ADMIN, chat_id=1)
+    assert (await svc.cancel(ADMIN, view.run_id)).finished == "cancelled"
+    with pytest.raises(SetupError) as err:
+        await svc.cancel(ADMIN, view.run_id)
+    assert err.value.key == "setup_finished"
+    last = await WizardRunRepository(world.db).last_setup()
+    assert last is not None and last.state == "cancelled"
