@@ -153,3 +153,67 @@ def test_the_bot_lists_the_steps_in_the_helpers_order(host: WizardHost, proto: s
     assert list(steps[-1]["steps"]) == sorted(sequence), "the file's own key order is A→Z"
     status = host.file("/var/lib/vpn-bot-wizard/7.status").read_text(encoding="utf-8")
     assert [step.key for step in helper_steps_view(parse_status(status))] == sequence
+
+
+_STREAM_DRIVER = """\
+import importlib.machinery, importlib.util, json, sys, time
+from types import SimpleNamespace
+loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_protocol", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = mod
+loader.exec_module(mod)
+ctx = SimpleNamespace(log=SimpleNamespace(write=lambda text: None))
+seen = []
+started = time.monotonic()
+rc, objects, text = mod.stream(ctx, ["vpn-bot-protocol-install", sys.argv[2]], int(sys.argv[3]), on_line=seen.append)
+print(json.dumps({"rc": rc, "objects": objects, "text": text, "seen": len(seen),
+                  "elapsed": time.monotonic() - started}))
+"""
+
+
+def _stream(tmp_path: Path, body: str, verb: str, timeout: int) -> dict[str, Any]:
+    import os
+
+    stubs = tmp_path / "bin"
+    stubs.mkdir(exist_ok=True)
+    stub = stubs / "vpn-bot-protocol-install"
+    stub.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    stub.chmod(0o755)
+    driver = tmp_path / "driver.py"
+    driver.write_text(_STREAM_DRIVER, encoding="utf-8")
+    env = {**os.environ, "VPN_BOT_WIZARD_SELFTEST": "1", "VPN_BOT_WIZARD_ROOT": str(tmp_path / "root"),
+           "VPN_BOT_WIZARD_SELFTEST_BIN": str(stubs), "PATH": f"{stubs}:{os.environ['PATH']}"}
+    proc = subprocess.run([sys.executable, "-I", str(driver), str(ROOT / "scripts" / "wizard" / "vpn-bot-wizard-protocol"),
+                           verb, str(timeout)], capture_output=True, text=True, env=env, timeout=60, check=False)
+    assert proc.returncode == 0, proc.stderr
+    got: dict[str, Any] = json.loads(proc.stdout.strip().splitlines()[-1])
+    return got
+
+
+def test_a_silent_helper_is_killed_at_its_deadline(tmp_path: Path) -> None:
+    """The deadline holds when the helper writes nothing: it was checked only as a line came,
+    so a silent hang ran past APPLY_TIMEOUT into the launcher's kill — and the rollback then
+    ran beside an install still holding its lock (Z05-007)."""
+    import os
+    import time
+
+    pidfile = tmp_path / "child.pid"
+    got = _stream(tmp_path, f"sleep 30 &\necho $! > {pidfile}\nwait\n", "apply", 2)
+    assert got["rc"] == 124 and "timed out after 2s" in got["text"]
+    assert got["elapsed"] < 10, got
+    child = int(pidfile.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and os.path.exists(f"/proc/{child}"):
+        time.sleep(0.05)
+    assert not os.path.exists(f"/proc/{child}"), "the helper's group survived the timeout"
+
+
+def test_the_stream_takes_json_lines_text_and_a_last_line_without_newline(tmp_path: Path) -> None:
+    body = ("echo '{\"event\": \"step\", \"key\": \"env\", \"state\": \"ok\"}'\n"
+            "echo 'plain text'\n"
+            "printf '{\"ok\": true}'\n")
+    got = _stream(tmp_path, body, "verify", 20)
+    assert got["rc"] == 0 and got["seen"] == 2
+    assert got["objects"] == [{"event": "step", "key": "env", "state": "ok"}, {"ok": True}]
+    assert got["text"] == "plain text"
