@@ -161,7 +161,11 @@ async def admin_module_disable_exec(callback: CallbackQuery, services: Services,
             return
         if not await require_totp(callback, state, services, action="protocol_disable"):
             return
-        await safe_callback_answer(callback, t("module_disabling"))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+        return
+    await safe_callback_answer(callback, t("module_disabling"))
+    try:
         label = PROTOCOL_DISPLAY.get(name, name)
         deleted, failed = await services.modules.disable_protocol(name, callback.from_user.id)
         modules = await services.modules.get_all()
@@ -175,7 +179,24 @@ async def admin_module_disable_exec(callback: CallbackQuery, services: Services,
             reply_markup=_panel_markup(services, modules),
         )
     except Exception as exc:
-        await answer_callback_error(callback, exc)
+        await _failed_after_answer(callback, services, exc, name, "disable")
+
+
+async def _failed_after_answer(callback: CallbackQuery, services: Services, exc: Exception, name: str, verb: str) -> None:
+    """The callback was answered already («⏳ …»): a second answer would be dropped as
+    stale and the error lost — it goes into the message, under the panel's buttons."""
+    if isinstance(exc, ServiceError):
+        text = service_error_text(exc)
+    else:
+        logger.exception("Protocol %s %s crashed", name, verb)
+        text = t("internal_error")
+    markup: InlineKeyboardMarkup | None = None
+    try:
+        markup = _panel_markup(services, await services.modules.get_all())
+    except Exception as panel_exc:
+        logger.warning("Protocol %s %s: the panel could not be read (%s)", name, verb, type(panel_exc).__name__)
+    assert callback.message is not None
+    await safe_edit_message_text(callback.message, text, reply_markup=markup)
 
 
 async def _hub_follows(services: Services, name: str, actor: int) -> str:
@@ -254,7 +275,11 @@ async def admin_module_enable_exec(callback: CallbackQuery, services: Services, 
             return
         if not await require_totp(callback, state, services, action="protocol_enable"):
             return
-        await safe_callback_answer(callback, t("module_enabling"))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+        return
+    await safe_callback_answer(callback, t("module_enabling"))
+    try:
         label = PROTOCOL_DISPLAY.get(name, name)
         firewall = await services.modules.enable_protocol(name, callback.from_user.id)
         modules = await services.modules.get_all()
@@ -269,7 +294,7 @@ async def admin_module_enable_exec(callback: CallbackQuery, services: Services, 
             reply_markup=_panel_markup(services, modules),
         )
     except Exception as exc:
-        await answer_callback_error(callback, exc)
+        await _failed_after_answer(callback, services, exc, name, "enable")
 
 
 @router.callback_query(F.data.regexp(r"^admin:module:envoff:[a-z0-9]+$"))
