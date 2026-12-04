@@ -453,7 +453,7 @@ plan_reset() {
 	F_PATH=(); F_KIND=(); F_STATE=(); F_REASON=(); F_SIZE=(); F_ENTRIES=(); F_STEP=(); F_GROUP=()
 	K_NAME=(); K_STATE=(); K_VER=(); K_REASON=(); K_CONFFILES=()
 	S_NAME=(); S_UID=(); S_STATE=(); S_REASON=(); S_GROUP=()
-	E_KEY=""; E_STATE="none"; E_LINE=""
+	E_KEY=""; E_STATE="none"
 	MARKER_STATE=""
 	BLOCK=(); WARN=(); FP=()
 }
@@ -781,19 +781,21 @@ plan_json() {
 
 manifest_json() {
 	build_manifest
-	local -a u=() uf=() p=() k=() s=() sh=() tp=() i
-	for i in "${!M_UNITS[@]}"; do u+=("$(jobj unit "$(jstr "${M_UNITS[$i]}")" flag "$(jstr "${M_UNIT_FLAGS[$i]}")")"); done
-	for i in "${M_UNIT_FILES[@]}"; do uf+=("$(jstr "$i")"); done
-	for i in "${M_PATHS[@]}"; do p+=("$(jstr "$i")"); done
-	for i in "${M_PKGS[@]}"; do k+=("$(jstr "$i")"); done
-	for i in "${M_USERS[@]}"; do s+=("$(jstr "$i")"); done
-	for i in "${M_SHARED[@]}"; do sh+=("$(jobj what "$(jstr "${i%%|*}")" reason "$(jstr "${i#*|}")")"); done
-	for i in "${M_TEMPLATES[@]}"; do tp+=("$(jstr "$i")"); done
-	jobj protocol "$(jstr "$PROTO")" units "$(jarr "${u[@]}")" templates "$(jarr "${tp[@]}")" \
-		unit_files "$(jarr "${uf[@]}")" paths "$(jarr "${p[@]}")" awg_dir "$(jstr "$M_AWG_DIR")" awg_regex "$(jstr "$M_AWG_RE")" \
-		packages "$(jarr "${k[@]}")" users "$(jarr "${s[@]}")" \
+	# Named j_*: shellcheck takes a name as one variable across functions, and u, p and k
+	# are strings elsewhere in this file.
+	local -a j_units=() j_unit_files=() j_paths=() j_pkgs=() j_users=() j_shared=() j_templates=() i
+	for i in "${!M_UNITS[@]}"; do j_units+=("$(jobj unit "$(jstr "${M_UNITS[$i]}")" flag "$(jstr "${M_UNIT_FLAGS[$i]}")")"); done
+	for i in "${M_UNIT_FILES[@]}"; do j_unit_files+=("$(jstr "$i")"); done
+	for i in "${M_PATHS[@]}"; do j_paths+=("$(jstr "$i")"); done
+	for i in "${M_PKGS[@]}"; do j_pkgs+=("$(jstr "$i")"); done
+	for i in "${M_USERS[@]}"; do j_users+=("$(jstr "$i")"); done
+	for i in "${M_SHARED[@]}"; do j_shared+=("$(jobj what "$(jstr "${i%%|*}")" reason "$(jstr "${i#*|}")")"); done
+	for i in "${M_TEMPLATES[@]}"; do j_templates+=("$(jstr "$i")"); done
+	jobj protocol "$(jstr "$PROTO")" units "$(jarr "${j_units[@]}")" templates "$(jarr "${j_templates[@]}")" \
+		unit_files "$(jarr "${j_unit_files[@]}")" paths "$(jarr "${j_paths[@]}")" awg_dir "$(jstr "$M_AWG_DIR")" awg_regex "$(jstr "$M_AWG_RE")" \
+		packages "$(jarr "${j_pkgs[@]}")" users "$(jarr "${j_users[@]}")" \
 		socks_rule "$(jbool "$M_SOCKS_RULE")" socks_prefix "$(jstr "${SOCKS_PREFIX:-}")" socks_shell "$(jstr "${SOCKS_SHELL:-}")" \
-		env_key "$(jstr "$M_ENV_KEY")" skipped_shared "$(jarr "${sh[@]}")"
+		env_key "$(jstr "$M_ENV_KEY")" skipped_shared "$(jarr "${j_shared[@]}")"
 	printf '\n'
 }
 
@@ -805,7 +807,6 @@ DONE_UNITS=()       # index into U_* of every unit whose state we changed
 MASKED_UNITS=()
 PKG_PURGED=()       # "name|version"
 USERS_DELETED=()    # "passwd-line|group-line|shadow-hash"
-ENV_CHANGED=0
 MARKER_WRITTEN=0
 MARKER_DIR_CREATED=0
 REMOVED=(); ABSENT=(); SKIPPED=(); ERRORS=()
@@ -883,7 +884,7 @@ unit_symlinks() {   # "<unit> <relative link>" for every enable/mask link of a m
 step_backup() {
 	local bdir ts free need i rel listing m
 	bdir="$(hp "$BACKUP_DIR")"
-	mkdir -p -- "$bdir" && chmod 0700 -- "$bdir" || { fail_step backup "cannot create $BACKUP_DIR"; return 1; }
+	{ mkdir -p -- "$bdir" && chmod 0700 -- "$bdir"; } || { fail_step backup "cannot create $BACKUP_DIR"; return 1; }
 	ts="$(date -u +%Y%m%dT%H%M%SZ)"
 	ARCHIVE="${BACKUP_DIR}/${PROTO}-${ts}.tar.gz"
 	STAGE="$(mktemp -d -- "${bdir}/.stage.XXXXXX")" || { fail_step backup "mktemp failed"; return 1; }
@@ -942,7 +943,8 @@ step_backup() {
 	for i in "${K_CONFFILES[@]}"; do
 		[[ -f "$(hp "$i")" && ! -L "$(hp "$i")" ]] && members+=("${i#/}")
 	done
-	local tmp="$(hp "$ARCHIVE").partial"
+	local tmp
+	tmp="$(hp "$ARCHIVE").partial"
 	# Every member is a relative path starting with a letter (no option-like name), so
 	# no `--`: tar would read the second -C after it as a file name.
 	for m in "${members[@]}"; do
@@ -967,7 +969,8 @@ step_backup() {
 
 # --- step 4: units -------------------------------------------------------------
 hy2_mark_value() {   # MARK / HYUID as the installed helper defines them
-	local h="$(hp "$HY2_MARK_HELPER")" v
+	local h v
+	h="$(hp "$HY2_MARK_HELPER")"
 	v="$(sed -n "s/.*\b$1=\([0-9a-fA-Fx]*\).*/\1/p" "$h" 2>/dev/null | head -n1)"
 	printf '%s' "${v:-$2}"
 }
@@ -1154,7 +1157,6 @@ step_env() {
 	chmod --reference="$f" -- "$tmp" || { rm -f -- "$tmp"; fail_step env "cannot keep the mode of .env"; return 1; }
 	TOUCHED_REL+=("${ENV_FILE#/}")
 	mv -f -- "$tmp" "$f" || { rm -f -- "$tmp"; fail_step env "cannot move the edited .env into place"; return 1; }
-	ENV_CHANGED=1
 	REMOVED+=("$(item env "${E_KEY}=false" "$([[ "$E_STATE" == append ]] && echo "line appended" || echo "line ${last} replaced")")")
 	return 0
 }
@@ -1164,12 +1166,12 @@ step_marker() {
 	local d f tmp
 	d="$(hp "$MARKER_DIR")"; f="$d/$PROTO"
 	[[ -d "$d" ]] || MARKER_DIR_CREATED=1
-	mkdir -p -- "$d" && chmod 0755 -- "$d" || { fail_step marker "cannot create $MARKER_DIR"; return 1; }
+	{ mkdir -p -- "$d" && chmod 0755 -- "$d"; } || { fail_step marker "cannot create $MARKER_DIR"; return 1; }
 	tmp="$(mktemp -- "$d/.${PROTO}.XXXXXX")" || { fail_step marker "mktemp in $MARKER_DIR failed"; return 1; }
 	jobj protocol "$(jstr "$PROTO")" ts "$(jstr "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" sha256 "$(jstr "$PLAN_SHA")" \
 		backup "$(jstr "$ARCHIVE")" backup_sha256 "$(jstr "${ARCHIVE_SHA:-}")" helper_version "$(jnum "$HELPER_VERSION")" >"$tmp"
 	printf '\n' >>"$tmp"
-	chmod 0644 -- "$tmp" && mv -f -- "$tmp" "$f" || { rm -f -- "$tmp"; fail_step marker "cannot write $MARKER_DIR/$PROTO"; return 1; }
+	{ chmod 0644 -- "$tmp" && mv -f -- "$tmp" "$f"; } || { rm -f -- "$tmp"; fail_step marker "cannot write $MARKER_DIR/$PROTO"; return 1; }
 	MARKER_WRITTEN=1
 	REMOVED+=("$(item marker "${MARKER_DIR}/${PROTO}" "written")")
 	return 0
