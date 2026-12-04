@@ -142,6 +142,62 @@ def test_the_old_db_only_offsite_backup_is_not_a_full_one() -> None:
     assert err.value.key == "fbk_err_not_full"
 
 
+# The helper-nonroot model: the bot's user owns /run/vpn-bot and full-backup/ in it, so it can
+# swap a name there for a symlink while root writes the snapshot. Driven in a child interpreter
+# (the helper is loaded the way the launcher runs it), with os.fsync hooked to do the swap at the
+# widest moment: the tmp file written, its mode and owner not yet set.
+_SWAP_DRIVER = """\
+import importlib.machinery, importlib.util, os, sys
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_backup", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = mod
+loader.exec_module(mod)
+out_dir, victim = Path(sys.argv[2]), sys.argv[3]
+real_fsync = os.fsync
+def fsync(fd):
+    real_fsync(fd)
+    for tmp in out_dir.glob(".7.tar.gz.*"):
+        if not tmp.is_symlink():
+            tmp.rename(out_dir.parent / "stolen")
+            tmp.symlink_to(victim)
+os.fsync = fsync
+sys.exit(mod.lib.contract_main(mod.MODE, mod.HANDLERS, ["apply", "--run", "7"]))
+"""
+
+
+def test_the_snapshot_is_never_written_through_a_symlink_the_bots_user_swaps_in(tmp_path: Path) -> None:
+    """Root never chmods/chowns a file the bot's user points it at (Z05-001): the mode and
+    the owner are set on the tmp's fd, the names resolved against the directory's fd with
+    O_NOFOLLOW — and verify does not follow the symlink left in place of the snapshot."""
+    source = make_source(tmp_path / "host")
+    victim = source.write("/etc/victim.conf", "secret\n", mode=0o644)
+    out_dir = source.file("/run/vpn-bot/full-backup")
+    out_dir.mkdir(mode=0o700)
+    driver = tmp_path / "driver.py"
+    driver.write_text(_SWAP_DRIVER, encoding="utf-8")
+    from test_wizard_helpers import WIZ
+
+    proc = source.run([str(driver), str(WIZ / "vpn-bot-wizard-backup"), str(out_dir), str(victim)])
+    assert (tmp_path / "host" / "root" / "run" / "vpn-bot" / "stolen").exists(), proc.stdout + proc.stderr
+    assert victim.stat().st_mode & 0o7777 == 0o644, "root changed the mode of the file the symlink points at"
+    assert victim.read_text(encoding="utf-8") == "secret\n"
+    verify = source.wizard("vpn-bot-wizard-backup", "verify", 7)
+    assert verify.returncode == 4 and victim.read_text(encoding="utf-8") == "secret\n"
+
+
+def test_a_full_backup_directory_swapped_for_a_symlink_is_refused(tmp_path: Path) -> None:
+    source = make_source(tmp_path / "host")
+    elsewhere = source.file("/etc/elsewhere")
+    elsewhere.mkdir(mode=0o755)
+    source.file("/run/vpn-bot/full-backup").symlink_to(elsewhere)
+    result = source.wizard("vpn-bot-wizard-backup", "apply", 8)
+    assert result.returncode != 0 and "is not a directory" in result.stderr
+    assert elsewhere.stat().st_mode & 0o7777 == 0o755 and not any(elsewhere.iterdir())
+    assert source.wizard("vpn-bot-wizard-backup", "rollback", 8).returncode == 0
+
+
 # --------------------------------------------------------------------------- #
 # The service
 # --------------------------------------------------------------------------- #

@@ -75,7 +75,10 @@ cut. 8 MiB per file.
 * **«📥 Скачать полный бэкап»** (TOTP `wizard_backup`): a run of `backup`; the snapshot goes into
   the bot's RuntimeDirectory (`/run/vpn-bot/full-backup/<run>.tar.gz`, tmpfs, 0600, the bot's
   user); the bot encrypts it, sends the file into this chat and removes the plaintext — whatever
-  the outcome (an after-finish hook).
+  the outcome (an after-finish hook). The bot's user owns that directory, so root writes there
+  only through directory fds opened with `O_NOFOLLOW` (the tmp file `O_EXCL`, its mode and owner
+  set on its fd, the rename and the verify read relative to the fd): a name swapped for a
+  symlink is never followed.
 * **The offsite channel**: every `OFFSITE_BACKUP_INTERVAL` (`OFFSITE_BACKUP_INCLUDE_FULL=true`, the
   default; needs the key) the wizard's idle loop starts a `backup` run when nothing else runs and
   sends the file to **every superadmin**; a failed attempt waits an hour. `schema_meta`

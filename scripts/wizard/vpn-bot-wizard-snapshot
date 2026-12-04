@@ -749,6 +749,26 @@ def read_file(path: Path) -> Snapshot:
         raise SnapshotError(f"{unroot(path)}: {exc.strerror}") from None
 
 
+def read_file_at(dir_fd: int, name: str) -> Snapshot:
+    """read_file of *name* in the directory open as *dir_fd* — one another user owns (the
+    bot's RuntimeDirectory): never through a symlink (O_NOFOLLOW), a regular file only (a
+    FIFO swapped in does not hang the reader: O_NONBLOCK), at most MAX_ARCHIVE_BYTES."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+    except OSError as exc:
+        raise SnapshotError(f"{name}: {exc.strerror}") from None
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise SnapshotError(f"{name}: not a regular file")
+        try:
+            data = fh.read(MAX_ARCHIVE_BYTES + 1)
+        except OSError as exc:
+            raise SnapshotError(f"{name}: {exc.strerror}") from None
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise SnapshotError(f"{name}: more than {MAX_ARCHIVE_BYTES} bytes")
+    return read(data)
+
+
 # --------------------------------------------------------------------------- #
 # Laying out
 # --------------------------------------------------------------------------- #
@@ -962,8 +982,17 @@ def drop_cron_lines(lines: Sequence[str]) -> None:
     lib.run_cmd(["crontab", "-u", "root", "-"], stdin_text="\n".join(kept) + ("\n" if kept else ""))
 
 
+def _settle(fd: int, mode: int, owner: tuple[int, int] | None) -> None:
+    """*mode* and *owner* of the open file *fd* — on the fd, never through a name another user
+    could swap for a symlink between the write and the chmod/chown."""
+    os.fchmod(fd, mode)
+    if owner is not None and os.geteuid() == 0 and not lib.SELFTEST:
+        os.fchown(fd, *owner)
+
+
 def write_snapshot(path: Path, data: bytes, *, mode: int = 0o600, owner: tuple[int, int] | None = None) -> None:
-    """*data* at *path* atomically (O_NOFOLLOW tmp + rename), *mode*, *owner* (root: 0:0)."""
+    """*data* at *path* atomically (O_EXCL|O_NOFOLLOW tmp + rename), *mode*, *owner* (root: 0:0),
+    both set on the tmp's fd. For a directory root owns; write_snapshot_at for one it does not."""
     lib.fence(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
@@ -971,14 +1000,36 @@ def write_snapshot(path: Path, data: bytes, *, mode: int = 0o600, owner: tuple[i
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
+            _settle(fh.fileno(), mode, owner)
             os.fsync(fh.fileno())
-        os.chmod(tmp, mode)
-        if owner is not None and os.geteuid() == 0 and not lib.SELFTEST:
-            os.chown(tmp, *owner)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
+        raise
+
+
+def write_snapshot_at(dir_fd: int, name: str, data: bytes, *, mode: int = 0o600,
+                      owner: tuple[int, int] | None = None) -> None:
+    """*data* as *name* in the directory open as *dir_fd*, atomically — for a directory another
+    user owns (the bot's RuntimeDirectory, docs/backup-restore.md): every name is resolved
+    against *dir_fd* (O_CREAT|O_EXCL|O_NOFOLLOW tmp, rename between the same fd), mode and owner
+    set on the tmp's fd, so a name swapped for a symlink is never followed by root."""
+    if not name or "/" in name or name in (".", ".."):
+        raise SnapshotError(f"bad file name {name!r}")
+    tmp = f".{name}.{os.urandom(6).hex()}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(tmp, flags, 0o600, dir_fd=dir_fd)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            _settle(fh.fileno(), mode, owner)
+            os.fsync(fh.fileno())
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=dir_fd)
         raise
 
 
