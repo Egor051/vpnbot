@@ -30,7 +30,7 @@ import os
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load(name: str, module: str) -> ModuleType:
@@ -65,7 +65,7 @@ _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def out_path(run_id: int) -> Path:
-    return lib.host_path(f"{OUT_DIR}/{run_id}.tar.gz")
+    return cast(Path, lib.host_path(f"{OUT_DIR}/{run_id}.tar.gz"))
 
 
 def out_name(run_id: int) -> str:

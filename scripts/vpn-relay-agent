@@ -1724,6 +1724,8 @@ def deploy_verdict(output: str, rc: int) -> dict[str, Any]:
         ],
         "log": log.group("log") if log else "",
     }
+
+
 # deploy.sh's DEPLOY_STEPS, in order (the progress of a running deploy).
 DEPLOY_STEPS = ("preflight", "fetch", "tests", "checks", "backup", "install", "restart", "verify")
 _DV_STEP = re.compile(r"\[deploy:step [0-9]+/[0-9]+ ([a-z_]{1,32})\]")

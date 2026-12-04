@@ -90,7 +90,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load_lib() -> ModuleType:
@@ -298,13 +298,18 @@ def merge_env(backup_text: str, current_text: str) -> str:
     return "".join(lines)
 
 
+def as_dict(value: object) -> dict[str, Any]:
+    """*value* when it is a dict (a manifest's or a status's section), else an empty one."""
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
 def bot_id_of(token: str) -> int | None:
     m = re.fullmatch(r"([0-9]{5,12}):[A-Za-z0-9_-]{30,}", token.strip())
     return int(m.group(1)) if m else None
 
 
 def current_env() -> dict[str, str]:
-    return lib.env_file_values(lib.host_path(ENV_FILE))
+    return cast(dict[str, str], lib.env_file_values(lib.host_path(ENV_FILE)))
 
 
 def db_path(env: Mapping[str, str] | None = None) -> str:
@@ -478,7 +483,7 @@ def protocols_now(env: Mapping[str, str]) -> dict[str, Any]:
             if line.startswith("{"):
                 with contextlib.suppress(ValueError):
                     status = json.loads(line)
-    engine = status.get("protocols") if isinstance(status.get("protocols"), dict) else {}
+    engine = as_dict(status.get("protocols"))
     marker_dir = lib.host_path("/etc/vpn-bot/uninstalled")
 
     def enabled(key: str) -> bool:
@@ -492,7 +497,7 @@ def protocols_now(env: Mapping[str, str]) -> dict[str, Any]:
     flags = {"xray": "XRAY_ENABLED", "hysteria2": "HYSTERIA2_ENABLED", "socks5": "SOCKS5_ENABLED",
              "awg": "AWG_ENABLED", "mtproto": "MTPROTO_ENABLED"}
     for proto in ENGINE_PROTOCOLS:
-        info = engine.get(proto) if isinstance(engine.get(proto), dict) else {}
+        info = as_dict(engine.get(proto))
         state = str(info.get("state") or "unknown")
         out[proto] = {"state": state, "version": versions[proto] if state in ("installed", "partial") else "",
                       "enabled": enabled(flags[proto]), "engine": True}
@@ -721,7 +726,7 @@ def read(data: bytes) -> Snapshot:
         raise SnapshotError("the manifest is not JSON") from None
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT_NAME or manifest.get("version") != int(m.group(1)):
         raise SnapshotError("the manifest does not match the FORMAT line")
-    db = manifest.get("db") if isinstance(manifest.get("db"), dict) else {}
+    db = as_dict(manifest.get("db"))
     image = members.get(DB_MEMBER)
     if image is None or sha256(image) != db.get("sha256"):
         raise SnapshotError("the database in the snapshot is missing or its sha256 differs")
@@ -1060,9 +1065,9 @@ def write_snapshot_at(dir_fd: int, name: str, data: bytes, *, mode: int = 0o600,
 
 def summary_lines(manifest: Mapping[str, Any]) -> list[str]:
     """The snapshot in a few lines (paths and counts — never a value of .env)."""
-    db = manifest.get("db") if isinstance(manifest.get("db"), dict) else {}
-    host = manifest.get("host") if isinstance(manifest.get("host"), dict) else {}
-    protos = manifest.get("protocols") if isinstance(manifest.get("protocols"), dict) else {}
+    db = as_dict(manifest.get("db"))
+    host = as_dict(manifest.get("host"))
+    protos = as_dict(manifest.get("protocols"))
     have = [f"{p} {str(v.get('version') or '').split(' (')[0]}".strip() for p, v in sorted(protos.items())
             if isinstance(v, dict) and v.get("state") == "installed"]
     files = [r for r in manifest.get("files") or [] if isinstance(r, dict) and r.get("type") == "file"]

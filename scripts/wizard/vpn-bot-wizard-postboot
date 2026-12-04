@@ -40,7 +40,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 
 def _load(name: str, module_name: str) -> ModuleType:
@@ -82,7 +82,7 @@ FIXED_UNITS = ("vpn-bot.service", "vpn-bot-subscription.service", "awg-quick@awg
 
 def read(path: str) -> str:
     try:
-        return lib.host_path(path).read_text(encoding="utf-8", errors="replace")
+        return cast(str, lib.host_path(path).read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return ""
 

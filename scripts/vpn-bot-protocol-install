@@ -103,7 +103,7 @@ import zipfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 SELFTEST = os.environ.get("VPN_BOT_PROTOCOL_INSTALL_SELFTEST") == "1"
 HELPER_VERSION = 1
@@ -783,7 +783,7 @@ def render_xray_config(skeleton: dict[str, Any], *, domain: str, private_key: st
         for outbound in config.get("outbounds", []):
             if isinstance(outbound, dict) and outbound.get("protocol") == "freedom":
                 outbound["sendThrough"] = send_through
-    return config
+    return cast(dict[str, Any], config)
 
 
 def serialize_config(config: dict[str, Any]) -> bytes:
@@ -1394,13 +1394,13 @@ def plan_socks5(ctx: Ctx, plan: Plan, domain: str) -> None:
     if not external:
         plan.blocking.append("no default route: the WAN device for danted's `external:` is not known")
     conf = ctx.host(SOCKS_CONF)
-    want = socks_conf_text(ctx, port, external or "eth0")
+    want_conf = socks_conf_text(ctx, port, external or "eth0")
     if conf.is_symlink():
         plan.blocking.append(f"{SOCKS_CONF} is a symlink")
     elif not installed or not conf.exists():
         plan.add("socks_config", "file", SOCKS_CONF, "create",
                  f"from {REPO_SOCKS_CONF}: port {port}, external {external or '?'}, socksmethod username")
-    elif conf.read_bytes() == want:
+    elif conf.read_bytes() == want_conf:
         plan.add("socks_config", "file", SOCKS_CONF, "keep", "as the installer writes it")
     elif conf.read_bytes().startswith(SOCKS_HEADER.encode()):
         plan.add("socks_config", "file", SOCKS_CONF, "replace", "ours, another port or external")
@@ -1627,9 +1627,9 @@ def cached(ctx: Ctx, url: str) -> bytes | None:
 
 
 def fetch(ctx: Ctx, url: str) -> bytes:
-    data = cached(ctx, url)
-    if data is not None:
-        return data
+    hit = cached(ctx, url)
+    if hit is not None:
+        return hit
     if SELFTEST:
         path = Path(ctx.releases) / url.rsplit("/", 1)[-1]
         if not ctx.releases or not path.is_file():
@@ -2386,7 +2386,7 @@ def verify_hysteria2(ctx: Ctx, check: Checks, domain: str) -> None:
           f"vpnbot-hy2-auth /healthz → {code or 'no answer'}" + ("" if code == "200" else " (vpn.db not readable?)"))
     try:
         st = cert_status(ctx)
-        reader = next((c for c in st.get("consumers", []) if c.get("name") == "hysteria"), {})
+        reader: dict[str, Any] = next((c for c in st.get("consumers", []) if c.get("name") == "hysteria"), {})
         in_sync = bool(reader.get("installed")) and reader.get("in_sync") is True
     except Cannot:
         in_sync = False

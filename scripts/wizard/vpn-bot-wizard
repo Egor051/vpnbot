@@ -42,6 +42,7 @@ import os
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 PHASES = ("plan", "execute")
 
@@ -154,7 +155,7 @@ def step(mode_name: str, step_name: str, run_id: int, params: dict[str, str], st
     )
     tail = out.strip().splitlines()[-1] if out.strip() else ""
     status.emit("step", step=step_name, state="ok" if rc == 0 else "fail", rc=rc, text=tail[-300:])  # type: ignore[attr-defined]
-    return rc
+    return cast(int, rc)
 
 
 def run(mode_name: str, run_id: int, phase: str, params: dict[str, str]) -> int:
@@ -237,7 +238,7 @@ def main(argv: list[str]) -> int:
         return launch(mode, run_id, phase, params) if verb == "launch" else run(mode, run_id, phase, params)
     except lib.WizardError as exc:
         print(f"vpn-bot-wizard: {exc}", file=sys.stderr)
-        return exc.code
+        return cast(int, exc.code)
 
 
 if __name__ == "__main__":
