@@ -18,6 +18,7 @@ The root helper itself is tests/test_wizard_ipchange_mode.py.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from pathlib import Path
@@ -38,9 +39,11 @@ from services.ip_change import (
     META_NOTICE,
     MODE,
     IpChangeService,
+    NoticeResult,
     WanFacts,
     judge,
 )
+from services.errors import InvalidOperation
 from services.relay import relay_link_host
 from services.relay_ssh import AgentReply
 from services.wizard import parse_status
@@ -483,6 +486,42 @@ async def test_the_tick_hook_answers_into_the_bots_runtime_directory(fb: Fallbac
     assert answer["changes"] == 5
 
 
+def _ask_status(nonce: str) -> str:
+    return "\n".join(json.dumps(r) for r in (
+        {"event": "launched", "phase": "plan"}, {"event": "ask", "what": "plan", "nonce": nonce}))
+
+
+async def test_an_answer_too_large_is_a_refusal_the_helper_can_read(fb: Fallback) -> None:
+    """Z06-001: the bytes were cut at the limit — invalid JSON, maybe half a character."""
+    service = ip_world(fb, wizard=FakeWizard())
+    service._write_answer(4, "00000000000000aa", {"ok": True, "text": "big", "items": ["я" * 100] * 400})
+    answer = json.loads((fb.tmp / "answers" / "4.00000000000000aa.json").read_text(encoding="utf-8"))
+    assert answer["ok"] is False and "over 60000" in answer["text"]
+    assert (answer["run"], answer["nonce"]) == (4, "00000000000000aa")
+
+
+async def test_the_tick_hook_remembers_only_the_pending_ask(fb: Fallback) -> None:
+    """Z06-002: every nonce ever answered stayed in memory for the life of the bot."""
+    wizard = FakeWizard()
+    service = ip_world(fb, wizard=wizard)
+    answered: list[str] = []
+
+    async def answer(run: WizardRun, ask: Any) -> None:
+        answered.append(ask.nonce)
+
+    service._answer = answer  # type: ignore[method-assign]
+    wizard.run = _run(4)
+    for nonce in ("00000000000000aa", "00000000000000bb"):
+        wizard.status = _ask_status(nonce)
+        assert await service.tick() is True
+        await service.wait_answers()
+        assert service._answering == {nonce}
+    assert answered == ["00000000000000aa", "00000000000000bb"]
+    wizard.run = None
+    assert await service.tick() is False
+    assert service._answering == set()
+
+
 # ── links on a DNS name ───────────────────────────────────────────────────────
 
 
@@ -608,3 +647,58 @@ def test_both_tables_type_an_ipv4_alike() -> None:
     for value in ("198.51.100.1", "10.0.0.5", "01.2.3.4", "1.2.3", "256.1.1.1", "127.0.0.1", "0.0.0.0",  # noqa: S104 - a value under test
                   "224.0.0.1", "255.255.255.255", "169.254.1.1", "203.0.113.255", "", " 1.2.3.4"):
         assert ipv4_ok(value) == module.ipv4_ok(value), value
+
+
+async def test_one_broadcast_at_a_time_and_a_failed_user_lookup_does_not_stop_it(fb: Fallback) -> None:
+    """Z06-003: the pending notice was read and cleared without a lock (a double tap sent it
+    twice), and a user lookup that raised ended the broadcast with the notice already gone."""
+    await prod_world(fb)
+    a, f = await _user(fb, 701), await _user(fb, 702)
+    keys = [await _key(fb, a, "xray"), await _key(fb, f, "hysteria2")]
+    service = ip_world(fb)
+    gate, started = asyncio.Event(), asyncio.Event()
+    waiting: list[int] = []
+
+    class SlowBot(FakeBot):
+        async def send_message(self, chat_id: int, text: str, reply_markup: Any = None, **_: Any) -> None:
+            waiting.append(chat_id)
+            started.set()
+            await gate.wait()
+            await super().send_message(chat_id, text, reply_markup)
+
+    async def get_user(user_id: int) -> Any:
+        if user_id == a:
+            raise RuntimeError("database is locked")
+        return None
+
+    bot = SlowBot()
+    service.bot = bot  # type: ignore[assignment]
+    service.get_user = get_user
+    spec = {"reason": "ip", "old": MAIN, "new": NEW, "types": ["xray", "hysteria2"], "key_ids": keys}
+    await fb.db.set_meta(META_NOTICE, json.dumps(spec))
+    first = asyncio.create_task(service.send_notice(ADMIN))
+    await asyncio.wait_for(started.wait(), 10)  # the first broadcast is sending
+    with pytest.raises(InvalidOperation) as busy:
+        await service.send_notice(ADMIN)
+    assert busy.value.key == "ipc_notice_busy"
+    gate.set()
+    result = await first
+    assert (result.owners, result.keys, result.sent, result.failed) == (2, 2, 2, 0)
+    assert sorted(chat for chat, _t, _m in bot.sent) == [a, f], "each owner once, the one not read too"
+    assert await service.send_notice(ADMIN) == NoticeResult(0, 0, 0, 0), "the notice is spent"
+
+
+async def test_a_notice_that_could_not_be_sent_stays_pending(fb: Fallback) -> None:
+    """Z06-003: cleared before the keys were read — a failure there lost the notice."""
+    service = ip_world(fb)
+    service.bot = FakeBot()  # type: ignore[assignment]
+    raw = json.dumps({"reason": "ip", "old": MAIN, "new": NEW, "types": ["xray"]})
+    await fb.db.set_meta(META_NOTICE, raw)
+
+    async def broken(spec: Any) -> list[tuple[int, int, str]]:
+        raise RuntimeError("database is locked")
+
+    service.notice_keys = broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        await service.send_notice(ADMIN)
+    assert await fb.db.get_meta(META_NOTICE) == raw

@@ -1255,3 +1255,48 @@ def test_the_dns_hook_verb_touches_only_its_challenge_in_its_pinned_zone(host: C
     proc = host.cert("dns-hook", "rm", "--zones", pinned, "--", f"_acme-challenge.{DOMAIN}", txt)
     assert proc.returncode == 0 and "nothing to delete" in proc.stdout
     assert {c["token_fp"] for c in cf.calls} == {fp(TOKEN)}
+
+
+def test_an_idn_top_level_domain_in_punycode_is_a_name_and_a_zone(mod: ModuleType) -> None:
+    """Z06-009: the bot accepts vpn.example.xn--p1ai (.рф); the helper refused it as «not a
+    DNS name» only once the run was planned."""
+    assert mod._names("vpn.example.xn--p1ai,*.example.xn--p1ai") == ["vpn.example.xn--p1ai", "*.example.xn--p1ai"]
+    assert mod._zones("example.xn--p1ai") == ["example.xn--p1ai"]
+    for bad in ("vpn.example.xn--", "vpn.example.xn--p1ai-", "vpn.example.123", "vpn.example.x"):
+        with pytest.raises(mod.Refused):
+            mod._names(bad)
+
+
+def test_a_permission_repair_never_follows_a_symlink(mod: ModuleType, tmp_path: Path) -> None:
+    """Z06-010: the permissions-only repair chmod'ed by path (as root) — a reader's file swapped
+    for a symlink after staging had the mode set on whatever it pointed at."""
+    victim = tmp_path / "victim"
+    victim.write_text("secret")
+    victim.chmod(0o600)
+    link = tmp_path / "key.pem"
+    link.symlink_to(victim)
+    with pytest.raises(OSError):
+        mod.chmod_regular(link, 0o644)
+    assert victim.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(OSError):
+        mod.chmod_regular(tmp_path, 0o644)
+    regular = tmp_path / "cert.pem"
+    regular.write_text("pem")
+    regular.chmod(0o600)
+    mod.chmod_regular(regular, 0o644)
+    assert regular.stat().st_mode & 0o777 == 0o644
+
+
+def test_an_unexpected_os_error_is_the_cannot_exit_with_json(
+    mod: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Z06-015: an OSError no step turned into Cannot left a traceback and exit 1 — not a
+    documented exit, and with --json the wizard got no JSON to read."""
+
+    def broken(ctx: object) -> dict[str, object]:
+        raise PermissionError(13, "Permission denied", "/var/lib/vpn-bot-cert/state.json")
+
+    monkeypatch.setattr(mod, "status", broken)
+    assert mod.main(["--root", str(tmp_path), "status", "--json"]) == mod.EXIT_CANNOT
+    out = capsys.readouterr().out.strip().splitlines()
+    assert json.loads(out[-1]) == {"ok": False, "error": "[Errno 13] Permission denied: '/var/lib/vpn-bot-cert/state.json'"}

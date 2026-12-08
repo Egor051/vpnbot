@@ -336,3 +336,26 @@ def test_token_file_that_cannot_be_written_says_so(tmp_path: Path) -> None:
 
 def test_fingerprint_is_short_and_not_the_token() -> None:
     assert len(fingerprint(TOKEN)) == 8 and fingerprint(TOKEN) not in TOKEN
+
+
+async def test_a_zone_without_an_id_is_an_api_error() -> None:
+    """Z06-011: a zone entry without an id was a KeyError, not the API error the bot shows."""
+    transport = FakeTransport({("GET", "/zones"): [{"name": "example.net"}]})
+    with pytest.raises(DnsApiError, match="has no id"):
+        await CloudflareDns(lambda: TOKEN, transport=transport).find_zone("example.net")
+
+
+def test_a_token_that_could_not_be_written_leaves_no_temporary_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Z06-012: a failed write or fsync left the temporary file — with the token — behind."""
+    path = tmp_path / "dns_failover" / "cloudflare_token"
+
+    def broken(fd: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", broken)
+    with pytest.raises(DnsTokenMissing, match="cannot be written"):
+        CloudflareTokenFile(path).save(TOKEN)
+    assert list(path.parent.iterdir()) == []
+    forget_secret(TOKEN)

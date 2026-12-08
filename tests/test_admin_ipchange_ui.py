@@ -160,3 +160,32 @@ def test_the_wizard_shows_the_screen_and_the_report_leads_back_to_it() -> None:
     assert "ipc:menu" in _callbacks(menu_keyboard(active=None, daily=False))
     report = final_keyboard(_run(state="succeeded"))
     assert "ipc:menu" in _callbacks(report)
+
+
+async def test_a_failed_broadcast_is_reported_in_its_own_words_and_never_raises_out_of_the_task() -> None:
+    """Z06-004: the failure report showed only the class name, and a report that could not be
+    sent either raised out of the background task."""
+    from bot.handlers import admin_domain, admin_rotation
+    from services.ip_change import IpChangeError
+
+    class Busy:
+        async def send_notice(self, *_: Any) -> Any:
+            raise IpChangeError("рассылка уже идёт", key="ipc_notice_busy")
+
+    class Unreachable(FakeBot):
+        async def send_message(self, chat_id: int, text: str, reply_markup: Any = None, **_: Any) -> None:
+            raise RuntimeError("Forbidden: bot was blocked by the user")
+
+    async def busy_job() -> str:
+        raise IpChangeError("рассылка уже идёт", key="ipc_notice_busy")
+
+    want = t("ipc_notice_failed", error=t("ipc_notice_busy"))
+    for bot in (FakeBot(), Unreachable()):
+        admin_ipchange._send_in_background(bot, ADMIN, Busy(), ADMIN, None)  # type: ignore[arg-type]
+        admin_domain._send_in_background(bot, ADMIN, Busy(), ADMIN)  # type: ignore[arg-type]
+        admin_rotation._in_background(bot, ADMIN, job=busy_job())  # type: ignore[arg-type]
+        tasks = [*admin_ipchange._SENDING, *admin_domain._SENDING, *admin_rotation._SENDING]
+        done = await asyncio.gather(*tasks, return_exceptions=True)
+        assert done == [None] * 3, "the task ends quietly"
+        if not isinstance(bot, Unreachable):
+            assert [text for _c, text, _m in bot.sent] == [want] * 3

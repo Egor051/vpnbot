@@ -26,7 +26,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.container import Services
 from bot.guards import require_superadmin
-from bot.handlers.common import answer_callback_error
+from bot.handlers.common import answer_callback_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
 from bot.rotation_views import (
@@ -109,6 +109,15 @@ async def _show_run(message: Message, wizard: WizardService, run: WizardRun) -> 
     await safe_edit_message_text(message, text, reply_markup=markup)
 
 
+async def _report_failure(bot: Bot, chat_id: int, exc: Exception) -> None:
+    """The broadcast's failure to the admin — a refusal in its own words; never raised out of
+    the background task (the admin may be unreachable too)."""
+    try:
+        await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))))
+    except Exception as again:
+        logger.warning("Rotation notice failure not reported (%s)", type(again).__name__)
+
+
 def _in_background(bot: Bot, chat_id: int, *, job: Coroutine[Any, Any, str]) -> None:
     """The broadcast runs after the button answered (a few hundred users take a while); its
     summary comes as a message of its own."""
@@ -118,7 +127,7 @@ def _in_background(bot: Bot, chat_id: int, *, job: Coroutine[Any, Any, str]) -> 
             await bot.send_message(chat_id, await job)
         except Exception as exc:
             logger.warning("Rotation notice failed (%s: %s)", type(exc).__name__, exc)
-            await bot.send_message(chat_id, t("ipc_notice_failed", error=h(type(exc).__name__)))
+            await _report_failure(bot, chat_id, exc)
 
     task = asyncio.create_task(run())
     _SENDING.add(task)

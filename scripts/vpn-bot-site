@@ -163,7 +163,8 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._~-]{0,127}$")
 _POOL_PATH_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,255}$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{16}$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-_DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+# The last label: letters, or an IDN TLD in punycode (xn--p1ai = .рф), as the bot accepts.
+_DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
 _ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 
 KEEP_RELEASES = 5
@@ -935,7 +936,13 @@ def _unpack_tar_gz(archive: Path, dest: Path, budget: _Budget) -> int:
             stream = io.BufferedReader(_Limited(gz, limit))  # type: ignore[arg-type]
             with tarfile.open(fileobj=stream, mode="r|") as tar:
                 seen: set[str] = set()
+                entries = 0
                 for member in tar:
+                    # As many entries as a zip may hold: a stream of directory headers alone
+                    # (512 bytes each) would otherwise make ~130 000 directories here.
+                    entries += 1
+                    if entries > MAX_FILES * 2:
+                        raise Refused(f"more than {MAX_FILES * 2} entries in the archive")
                     if member.issym():
                         raise Refused(f"{member.name[:120]!r}: a symlink")
                     if member.islnk():

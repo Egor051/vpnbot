@@ -122,7 +122,8 @@ _ROUTE_RE = re.compile(r"^(?P<dst>[0-9.]+)(?:/32)?(?P<rest>.*)$")
 # Facts
 # --------------------------------------------------------------------------- #
 def env_path() -> Path:
-    return lib.host_path(ENV_FILE)
+    path: Path = lib.host_path(ENV_FILE)  # the lib is loaded at run time: untyped here
+    return path
 
 
 def app_env() -> dict[str, str]:

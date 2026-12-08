@@ -97,7 +97,9 @@ address the screen offers **«📣 Разослать «обновите клю�
 address — direct VLESS/Hysteria2 keys when the links carry the address (with links on a name,
 only the ones issued before the name), AWG configs when `AWG_ENDPOINT_HOST` was the address —
 with a button per key (`key:open:<id>`). A subscription follows by itself; a relay key carries
-the relay's host.
+the relay's host. One broadcast runs at a time (this one, REALITY's and the domain change's): a
+second tap while it runs is refused («Рассылка уже идёт»), and a notice that could not be sent
+(its keys unreadable, another broadcast running) stays pending.
 
 Saved SOCKS5/MTProto links carry `SOCKS5_HOST` / `MTPROTO_HOST`: «Прокси» shows the new address
 after the restart; the users who saved one re-open it.

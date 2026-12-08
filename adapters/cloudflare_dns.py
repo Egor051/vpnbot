@@ -248,7 +248,10 @@ class CloudflareDns:
             if isinstance(result, list):
                 for zone in result:
                     if isinstance(zone, dict) and str(zone.get("name", "")).lower() == candidate:
-                        return DnsZone(id=str(zone["id"]), name=candidate)
+                        zone_id = zone.get("id")
+                        if not isinstance(zone_id, str) or not zone_id:
+                            raise DnsApiError(f"DNS API: the zone {candidate} has no id")
+                        return DnsZone(id=zone_id, name=candidate)
         raise DnsZoneNotFound(f"DNS API: no zone of {name} is visible to the token")
 
     async def records(self, zone_id: str, name: str, rtype: str = "A") -> list[DnsRecord]:
@@ -410,11 +413,26 @@ class CloudflareTokenFile:
                 os.unlink(tmp)
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             try:
-                os.write(fd, token.encode("ascii") + b"\n")
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.replace(tmp, self.path)
+                try:
+                    data = token.encode("ascii") + b"\n"
+                    if os.write(fd, data) != len(data):
+                        raise OSError("a short write")
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                os.replace(tmp, self.path)
+            except BaseException:
+                # Never left behind: it holds (part of) the token.
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+                raise
+            # The rename itself survives a crash: the directory's entry is on disk.
+            with contextlib.suppress(OSError):
+                dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
         except OSError as exc:
             logger.warning("DNS API token %s cannot be written: %s", self.path, type(exc).__name__)
             raise DnsTokenMissing(f"the DNS API token cannot be written: {type(exc).__name__}") from None

@@ -261,7 +261,12 @@ def _send_in_background(bot: Bot, chat_id: int, service: IpChangeService, actor:
                                               failed=result.failed))
         except Exception as exc:
             logger.warning("IP notice failed (%s: %s)", type(exc).__name__, exc)
-            await bot.send_message(chat_id, t("ipc_notice_failed", error=h(type(exc).__name__)))
+            try:
+                # A refusal in its own words; never raised out of the task (the admin may be
+                # unreachable too).
+                await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))))
+            except Exception as again:
+                logger.warning("IP notice failure not reported (%s)", type(again).__name__)
 
     task = asyncio.create_task(run())
     _SENDING.add(task)

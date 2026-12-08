@@ -101,9 +101,13 @@ class FakeBot(threading.Thread):
                 if answer is None:
                     continue
                 out.mkdir(parents=True, exist_ok=True)
+                # Atomically, as the bot does (services/ip_change.py _write_answer): the wizard
+                # polls for the name, and a file it finds before its bytes is refused as not JSON.
                 path = out / f"{self.run_id}.{event['nonce']}.json"
-                path.write_text(json.dumps({"run": self.run_id, "nonce": event["nonce"], **answer}), encoding="utf-8")
-                path.chmod(0o600)
+                tmp = out / f".answer.{event['nonce']}.json"
+                tmp.write_text(json.dumps({"run": self.run_id, "nonce": event["nonce"], **answer}), encoding="utf-8")
+                tmp.chmod(0o600)
+                os.replace(tmp, path)
             time.sleep(0.05)
 
     def __enter__(self) -> FakeBot:

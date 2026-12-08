@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts" / "vpn-bot-domain-stats"
@@ -118,3 +119,56 @@ def test_the_sudoers_grant_is_json_only() -> None:
     assert grants == ["/usr/local/sbin/vpn-bot-domain-stats --json"]
     user_line = next(ln for ln in text.splitlines() if ln.startswith("vpn-bot ALL=(root) NOPASSWD:"))
     assert user_line.rstrip().endswith(", VPN_BOT_DOMAIN_STATS")
+
+
+def _module() -> Any:
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_domain_stats_for_test", str(HELPER))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def test_the_log_is_read_line_by_line_not_whole(tmp_path: Path) -> None:
+    """Z06-013: up to 64 MiB per file was read, decoded and split at once — hundreds of MB in
+    a root process on a small VPS."""
+    import tracemalloc
+
+    mod = _module()
+    log = tmp_path / "error.log"
+    line = "2026/11/30 12:00:01.123456 [Info] [1234567890] proxy/vless/inbound: realName = vpn.example.org\n"
+    log.write_text(line * 80_000, encoding="utf-8")  # ~8 MiB
+    days: dict[str, dict[str, int]] = {}
+    tracemalloc.start()
+    try:
+        mod.count(mod.tail_lines(log), days)
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert days == {"2026-11-30": {"vpn.example.org": 80_000}}
+    assert peak < 2 << 20, f"peak {peak} bytes for an 8 MiB log"
+
+
+def test_a_rotated_copy_removed_while_listed_is_not_a_crash(tmp_path: Path, monkeypatch: Any) -> None:
+    """Z06-013: logrotate removing the copy between the listing and the sort raised
+    FileNotFoundError — a traceback, exit 1, and no counts at all."""
+    mod = _module()
+    root = _host(tmp_path)
+    rotated = root / "var" / "log" / "xray" / "error.log-20261130-1764480000"
+    real_stat = Path.stat
+    seen: dict[str, int] = {}
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == rotated:
+            seen[str(self)] = seen.get(str(self), 0) + 1
+            if seen[str(self)] > 1:  # listed (is_file), then gone
+                raise FileNotFoundError(2, "No such file or directory", str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    files = mod.log_files(str(root), "/var/log/xray/error.log")
+    assert files[0].name == "error.log"

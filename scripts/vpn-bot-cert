@@ -148,7 +148,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -212,8 +212,10 @@ ACME_FILES: Mapping[str, tuple[str, str]] = {
 }
 MAX_DOWNLOAD = 2 << 20
 
-_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+# The last label: letters, or an IDN TLD in punycode (xn--p1ai = .рф) — what the bot
+# accepts (services/relay_pairing.valid_dns_name).
+_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
+_ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
 _ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
 # The helper's own acme.sh DNS hook: a certificate whose names span several zones (DNS HOOK).
@@ -570,6 +572,18 @@ def chown(ctx: Ctx, path: Path, user: str, group: str) -> None:
     import pwd
 
     os.chown(path, pwd.getpwnam(user).pw_uid, grp.getgrnam(group).gr_gid, follow_symlinks=False)
+
+
+def chmod_regular(path: Path, mode: int) -> None:
+    """*mode* on the regular file *path* itself — never through a symlink put there since it
+    was staged (chown above does not follow one either): an OSError instead."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path} is not a regular file")
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
 
 
 def owner_of(ctx: Ctx, path: Path) -> tuple[str, str]:
@@ -987,9 +1001,12 @@ def _one_variant(ctx: Ctx, named: Sequence[AcmeDomain]) -> AcmeDomain:
             if d.dir.resolve() == cwd:
                 return d
     narrowed = list(named)
-    for keep in (lambda ds: [d for d in ds if d.reload_kind == "ours"],
-                 lambda ds: [d for d in ds if candidate_kind(ctx, d) == "setup"],
-                 lambda ds: [d for d in ds if _usable(ctx, d)]):
+    keepers: list[Callable[[list[AcmeDomain]], list[AcmeDomain]]] = [
+        lambda ds: [d for d in ds if d.reload_kind == "ours"],
+        lambda ds: [d for d in ds if candidate_kind(ctx, d) == "setup"],
+        lambda ds: [d for d in ds if _usable(ctx, d)],
+    ]
+    for keep in keepers:
         left = keep(narrowed)
         if len(left) == 1:
             return left[0]
@@ -1105,11 +1122,11 @@ def reads(ctx: Ctx, c: Consumer) -> tuple[bool | None, str, bool | None, bool]:
         ok = got == want
         return ok, f"tls.cert={got['fullchain'] or '—'} tls.key={got['key'] or '—'}", ok, False
     if c.name == "subscription":
-        cert, key = ctx.env("SUBSCRIPTION_TLS_CERT"), ctx.env("SUBSCRIPTION_TLS_KEY")
-        if not cert and not key:
+        env_cert, env_key = ctx.env("SUBSCRIPTION_TLS_CERT"), ctx.env("SUBSCRIPTION_TLS_KEY")
+        if not env_cert and not env_key:
             return None, "SUBSCRIPTION_TLS_CERT/KEY are not set (no public TLS port)", None, False
-        ok = cert == want["fullchain"] and key == want["key"]
-        return ok, f"SUBSCRIPTION_TLS_CERT={cert or '—'} SUBSCRIPTION_TLS_KEY={key or '—'}", ok, False
+        ok = env_cert == want["fullchain"] and env_key == want["key"]
+        return ok, f"SUBSCRIPTION_TLS_CERT={env_cert or '—'} SUBSCRIPTION_TLS_KEY={env_key or '—'}", ok, False
     if c.name == "nginx":
         files, skipped = nginx_config_files(ctx)
         texts = [read_text(f) or "" for f in files]
@@ -1270,7 +1287,8 @@ def status(ctx: Ctx) -> dict[str, Any]:
         with contextlib.suppress(Refused, Cannot):
             src = load_source(ctx, target)
     state = load_state(ctx)
-    taken = state.get("consumers") if isinstance(state.get("consumers"), dict) else {}
+    raw_taken = state.get("consumers")
+    taken: dict[str, Any] = raw_taken if isinstance(raw_taken, dict) else {}
     consumers = []
     for c in CONSUMERS:
         ok, why = installed(ctx, c)
@@ -1503,7 +1521,8 @@ def deploy(ctx: Ctx, domain: AcmeDomain, *, every: bool = False, dry_run: bool =
         raise Refused(f"{domain.name}: acme.sh's certificate changed since the plan ({expect[:16]} → "
                       f"{src.pair_sha[:16]}) — plan again")
     state = load_state(ctx)
-    taken: dict[str, Any] = state.get("consumers") if isinstance(state.get("consumers"), dict) else {}
+    raw_taken = state.get("consumers")
+    taken: dict[str, Any] = raw_taken if isinstance(raw_taken, dict) else {}
     if state.get("domain") not in (None, domain.name):
         taken = {}
     active: list[Consumer] = []
@@ -1603,7 +1622,7 @@ def _deploy_group(ctx: Ctx, group: list[Consumer], src: Source, taken: dict[str,
                 move_owner(ctx, s.new, s.path)
             elif s.perms_change:
                 chown(ctx, s.path, s.owner, s.group)
-                os.chmod(s.path, s.spec.mode)
+                chmod_regular(s.path, s.spec.mode)
     except OSError as exc:
         _restore(ctx, staged)
         out["result"], out["error"] = "failed", f"install: {exc}"
@@ -2599,7 +2618,9 @@ def main(argv: list[str]) -> int:
             print(json.dumps({"ok": False, "refused": message}))
         print(f"vpn-bot-cert: refused: {message}", file=sys.stderr)
         return EXIT_REFUSED
-    except Cannot as exc:
+    except (Cannot, OSError) as exc:
+        # An OSError no step turned into Cannot (a write, the lock file) is still one of the
+        # documented exits — with --json the caller still gets its JSON, not a traceback.
         message = redact(ctx, str(exc))
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "error": message}))

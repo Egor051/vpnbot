@@ -13,6 +13,7 @@ database and the real repositories; the root helpers are tests/test_wizard_*_mod
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 from collections.abc import AsyncIterator
@@ -39,6 +40,8 @@ from services.audit import AuditService
 from services.compromise import META_NOTICE as CMP_NOTICE
 from services.compromise import CompromiseService, notice_keyboard, notice_text
 from services.core_update import META_PINS, CoreUpdateService, version_of
+from services.errors import InvalidOperation
+from services.ip_change import NoticeResult
 from services.reality_rotation import META_GRACE, META_JOURNAL, META_NOTICE, RealityError, RealityRotationService
 from services.totp import TotpKeyFile, TotpService
 from services.wizard import Ask, parse_status
@@ -386,3 +389,99 @@ def test_the_reality_screen_offers_no_second_short_id_rotation_during_a_grace() 
     assert buttons(None)[:3] == ["rea:go:both", "rea:go:sid", "rea:go:key"]
     during = buttons({"old_sid": OLD_SID, "new_sid": NEW_SID})
     assert "rea:go:both" not in during and "rea:go:sid" not in during and "rea:finish" in during
+
+
+async def test_the_reality_notice_is_sent_once_and_kept_when_refused(db: Database, tmp_path: Path) -> None:
+    """Z06-003: read and cleared without a lock (a double tap sent it twice), and cleared
+    before the broadcast — a refusal (another broadcast running) lost it."""
+    svc = reality_service(db, tmp_path)
+    spec = {"reason": "reality", "types": ["xray"]}
+    await db.set_meta(META_NOTICE, json.dumps(spec))
+    gate, started = asyncio.Event(), asyncio.Event()
+    calls: list[Any] = []
+
+    class Ip:
+        refuse = True
+
+        async def send_notice(self, actor: int, sent: Any) -> NoticeResult:
+            calls.append(sent)
+            if self.refuse:
+                raise InvalidOperation("busy", key="ipc_notice_busy")
+            started.set()
+            await gate.wait()
+            return NoticeResult(1, 1, 1, 0)
+
+    ip = Ip()
+    svc.ip_change = ip  # type: ignore[assignment]
+    with pytest.raises(InvalidOperation):
+        await svc.send_notice(ADMIN)
+    assert json.loads(await db.get_meta(META_NOTICE) or "null") == spec, "refused: still pending"
+    ip.refuse = False
+    first = asyncio.create_task(svc.send_notice(ADMIN))
+    await asyncio.wait_for(started.wait(), 10)  # the first broadcast is sending
+    with pytest.raises(InvalidOperation) as busy:
+        await svc.send_notice(ADMIN)
+    assert busy.value.key == "ipc_notice_busy"
+    gate.set()
+    assert (await first).sent == 1
+    assert len(calls) == 2 and not await db.get_meta(META_NOTICE)
+
+
+async def test_one_compromise_broadcast_at_a_time_and_a_failed_lookup_does_not_stop_it(
+    db: Database, tmp_path: Path,
+) -> None:
+    """Z06-003: a double tap sent the notice twice; a user lookup that raised ended the
+    broadcast with the notice already cleared."""
+    gate, started = asyncio.Event(), asyncio.Event()
+    waiting: list[int] = []
+
+    class SlowBot(FakeBot):
+        async def send_message(self, chat_id: int, text: str, reply_markup: Any = None) -> None:
+            waiting.append(chat_id)
+            started.set()
+            await gate.wait()
+            await super().send_message(chat_id, text, reply_markup)
+
+    async def get_user(user_id: int) -> Any:
+        if user_id == ALICE:
+            raise RuntimeError("database is locked")
+        return None
+
+    svc = compromise_service(db, tmp_path)
+    svc.get_user = get_user
+    bot = SlowBot()
+    svc.bot = bot
+    await db.set_meta(CMP_NOTICE, json.dumps({"users": {str(ALICE): {"hy2": [1]}, str(BOB): {"subs": [2]}}}))
+    first = asyncio.create_task(svc.send_notice(ADMIN))
+    await asyncio.wait_for(started.wait(), 10)  # the first broadcast is sending
+    with pytest.raises(InvalidOperation) as busy:
+        await svc.send_notice(ADMIN)
+    assert busy.value.key == "ipc_notice_busy"
+    gate.set()
+    result = await first
+    assert (result.users, result.sent, result.failed) == (2, 2, 0)
+    assert sorted(chat for chat, _t, _m in bot.sent) == [ALICE, BOB]
+
+
+async def test_moving_the_short_id_keeps_a_change_made_after_the_keys_were_listed(db: Database, tmp_path: Path) -> None:
+    """Z06-005: the payload was written whole from the list read before the loop — a change
+    made meanwhile (a fingerprint) was undone."""
+    first = await add_key(db, ALICE, VpnKeyType.XRAY, {"uuid": "u1", "short_id": OLD_SID, "fingerprint": "chrome"})
+    second = await add_key(db, BOB, VpnKeyType.XRAY, {"uuid": "u2", "short_id": OLD_SID, "fingerprint": "chrome"})
+    svc = reality_service(db, tmp_path)
+    repo = VpnKeyRepository(db)
+    listed = await svc._live_xray_keys()
+    stale = await repo.get_by_id(second)
+    assert stale is not None
+    await repo.update_payload(second, {**stale.payload, "fingerprint": "firefox"},
+                              {**stale.public_payload, "fingerprint": "firefox"}, NOW)
+
+    async def snapshot() -> list[Any]:
+        return listed
+
+    svc._live_xray_keys = snapshot  # type: ignore[method-assign]
+    assert await svc.move_short_id(1, OLD_SID, NEW_SID) == 2
+    for key_id, fingerprint in ((first, "chrome"), (second, "firefox")):
+        key = await repo.get_by_id(key_id)
+        assert key is not None and key.payload["short_id"] == NEW_SID
+        assert key.payload["fingerprint"] == fingerprint

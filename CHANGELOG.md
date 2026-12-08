@@ -61,6 +61,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Wizard downloads and artifacts stay where they belong.** Release downloads follow redirects to https
   only, and an artifact name from a status file that is not a plain name is never read. (audit Z05-015,
   Z05-019)
+- **A certificate permission repair never follows a symlink.** When only a reader's file permissions
+  were wrong, `vpn-bot-cert` chmod'ed it by path as root; a file swapped for a link would have had the
+  mode set on the link's target. The mode is now set through an `O_NOFOLLOW` descriptor of a regular
+  file. (audit Z06-010)
+- **A failed Cloudflare token write leaves no copy of the token behind.** The temporary file is removed
+  when the write or fsync fails, and the directory is synced after the rename. (audit Z06-012)
+- **A tar.gz site upload holds at most 2000 entries, like a zip.** An archive of directory headers alone
+  made ~130 000 directories in the staging area before anything refused it. (audit Z06-016)
 
 ### Fixed
 
@@ -168,6 +176,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   big archives of test_site_helper.py are built lazily, and collection fails with a short message when any
   node id is longer than 8192 characters. Peak RSS on Python 3.12, `--collect-only`: 635–647 → 254 MiB;
   the full run: 2139 → 440 MiB.
+- **One «обновите ключ» broadcast at a time, and none lost.** A double tap sent the IP-change, REALITY
+  or compromise notice twice, and a failed user lookup ended the broadcast after the notice was cleared.
+  A second tap is now refused (`ipc_notice_busy`), the notice is claimed under a lock and kept when
+  nothing was sent, and the admin sees the service's own reason. (audit Z06-003, Z06-004)
+- **The IP-change and domain-change wizard answers stay valid JSON.** An answer over 60000 bytes was cut
+  mid-JSON (the helper could not read it); it is now a readable refusal, and the services no longer keep
+  every answered nonce in memory. (audit Z06-001, Z06-002)
+- **The bot's A records are written one at a time.** The failover and a wizard run writing one name at
+  once could both create a record, after which every write was refused for «two A records».
+  (audit Z06-008)
+- **The REALITY shortId rotation keeps changes made to a key while it runs.** Each key is read again
+  right before its payload is rewritten. (audit Z06-005)
+- **The decoy site screens stay responsive and within Telegram's limits.** The uploaded archive (up to
+  20 MB) is written off the event loop, and «📄 Список страниц» cuts a path to 80 characters, so 40 long
+  paths no longer exceed 4096 characters. (audit Z06-006, Z06-007)
+- **The certificate and site helpers accept an IDN top-level domain in punycode.** A name such as
+  `vpn.example.xn--p1ai` (.рф), which the bot accepts, was refused once the run was planned.
+  (audit Z06-009)
+- **The zone's helpers fail in their documented way.** `vpn-bot-cert` turns an unexpected OSError into
+  exit 5 with JSON, `vpn-bot-domain-stats` reads Xray's log line by line and survives logrotate, and a
+  Cloudflare zone without an id is an API error. (audit Z06-011, Z06-013, Z06-015)
+- **The decoy freshener reads a quoted `masquerade.type`.** `type: "proxy"` was taken for a layout to
+  mirror and wrote a stale second copy of the site. (audit Z06-014)
 
 ## [3.4.0](https://github.com/Egor051/vpnbot/releases/tag/v3.4.0) — 2026-12-02
 

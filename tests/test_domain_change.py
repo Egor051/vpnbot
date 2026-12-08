@@ -461,3 +461,35 @@ async def test_the_notice_counts_standalone_keys_issued_before_the_grace_relay_k
                                                                   with_relays=True)) == sorted([direct, relayed])
     without = [k for _o, k, _t in await fb.repo.standalone_keys(["xray", "hysteria2"])]
     assert direct in without and relayed not in without, "without relays: as before («Смена IP»)"
+
+
+async def test_an_answer_too_large_is_a_refusal_the_helper_can_read(fb: Fallback) -> None:
+    """Z06-001: the bytes were cut at the limit — invalid JSON, maybe half a character."""
+    service = world(fb, wizard=FakeWizard())
+    service._write_answer(4, "00000000000000aa", {"ok": True, "text": "big", "items": ["я" * 100] * 400})
+    answer = json.loads((fb.tmp / "answers" / "4.00000000000000aa.json").read_text(encoding="utf-8"))
+    assert answer["ok"] is False and "over 60000" in answer["text"]
+    assert (answer["run"], answer["nonce"]) == (4, "00000000000000aa")
+
+
+async def test_the_tick_hook_remembers_only_the_pending_ask(fb: Fallback) -> None:
+    """Z06-002: every nonce ever answered stayed in memory for the life of the bot."""
+    wizard = FakeWizard()
+    service = world(fb, wizard=wizard)
+    answered: list[str] = []
+
+    async def answer(run: WizardRun, ask: Any) -> None:
+        answered.append(ask.nonce)
+
+    service._answer = answer  # type: ignore[method-assign]
+    wizard.run = _run(4)
+    for nonce in ("00000000000000aa", "00000000000000bb"):
+        wizard.status = "\n".join(json.dumps(r) for r in (
+            {"event": "launched", "phase": "plan"}, {"event": "ask", "what": "plan", "nonce": nonce}))
+        assert await service.tick() is True
+        await service.wait_answers()
+        assert service._answering == {nonce}
+    assert answered == ["00000000000000aa", "00000000000000bb"]
+    wizard.run = None
+    assert await service.tick() is False
+    assert service._answering == set()

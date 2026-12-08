@@ -21,6 +21,7 @@ a grace is recorded (``reality_grace``: old, new, since) — «🏁 Заверш
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -111,6 +112,7 @@ class RealityRotationService:
         self.wizard = wizard
         self.ip_change = ip_change
         self.asks = AskResponder(MODE, wizard, answer_dir)
+        self._notice_lock = asyncio.Lock()  # one «обновите ключ» broadcast at a time
         self.asks.on("plan", self._plan)
         self.asks.on("apply", self._apply)
         self.asks.on("verify", self._verify)
@@ -221,8 +223,13 @@ class RealityRotationService:
         # Written even when no key stores the old shortId: the run's shortIds are on record.
         await self.store.set_meta(META_JOURNAL, json.dumps(journal))
         moved = 0
-        for key in await self._live_xray_keys():
-            if not on_shared(key, old_sid):
+        for listed in await self._live_xray_keys():
+            if not on_shared(listed, old_sid):
+                continue
+            # The row as it is NOW: the list was read before the awaits above, and the payload
+            # is written whole — a change made meanwhile (a fingerprint) must not be undone.
+            key = await self.vpn_keys.get_by_id(listed.id)
+            if key is None or not on_shared(key, old_sid):
                 continue
             journal["keys"].append(key.id)
             await self.store.set_meta(META_JOURNAL, json.dumps(journal))
@@ -314,11 +321,21 @@ class RealityRotationService:
         ended — services/ip_change.py sends it (one message per owner, a button per key)."""
         if self.ip_change is None:
             raise ServiceError("смена IP не подключена", key="ipc_unavailable")
-        spec = await self.pending_notice(actor_user_id)
-        if spec is None:
-            raise RealityError("нечего рассылать", key="rea_err_no_notice")
-        await self.store.set_meta(META_NOTICE, "")
-        result = await self.ip_change.send_notice(actor_user_id, spec)
+        if self._notice_lock.locked():
+            raise RealityError("рассылка уже идёт", key="ipc_notice_busy")
+        async with self._notice_lock:
+            # Read and cleared under the lock: a second tap finds nothing to send.
+            spec = await self.pending_notice(actor_user_id)
+            if spec is None:
+                raise RealityError("нечего рассылать", key="rea_err_no_notice")
+            await self.store.set_meta(META_NOTICE, "")
+            try:
+                result = await self.ip_change.send_notice(actor_user_id, spec)
+            except Exception:
+                # Refused before the first message (another broadcast, the keys unreadable):
+                # the notice stays pending.
+                await self.store.set_meta(META_NOTICE, json.dumps(spec))
+                raise
         await self._audit(actor_user_id, "reality_notice_sent", None, {"owners": result.owners, "keys": result.keys,
                                                                        "sent": result.sent, "failed": result.failed})
         return result
