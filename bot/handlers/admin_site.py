@@ -17,6 +17,7 @@ rollback:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from io import BytesIO
 from typing import cast
@@ -182,7 +183,8 @@ async def site_archive_input(message: Message, state: FSMContext, services: Serv
         await bot.download(document, destination=buffer)
         site = _site(services)
         try:
-            digest = site.stage(buffer.getvalue())
+            # Up to 20 MB written and fsync'ed: off the event loop, which serves every user.
+            digest = await asyncio.to_thread(site.stage, buffer.getvalue())
         except InvalidOperation as exc:
             await message.answer(f"{h(service_error_text(exc))}\n{t('cert_try_again')}", reply_markup=upload_keyboard())
             return

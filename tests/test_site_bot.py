@@ -495,3 +495,32 @@ def test_the_final_report_shows_the_steps_the_checks_and_the_note() -> None:
     text = final_text(run, snap)
     assert "атомарная подмена каталога" in text or "atomic swap of the directory" in text
     assert "all 4 page(s) answer 200" in text and "2 key(s) moved" in text
+
+
+async def test_the_upload_is_staged_off_the_event_loop(tmp_path: Path) -> None:
+    """Z06-006: up to 20 MB were written and fsync'ed on the event loop, stalling the bot."""
+    import threading
+
+    site, _, wizard, _ = make_site(tmp_path)
+    services = _services(site, wizard)
+    state = _fsm()
+    await state.set_state(SiteStates.archive)
+    data = zip_bytes(SITE_V2)
+    msg = FakeMessage()
+    msg.document = SimpleNamespace(file_size=len(data), file_name="site.zip")  # type: ignore[attr-defined]
+    threads: list[threading.Thread] = []
+    stage = site.stage
+
+    def recorded(payload: bytes) -> str:
+        threads.append(threading.current_thread())
+        return stage(payload)
+
+    site.stage = recorded  # type: ignore[method-assign]
+
+    class Bot:
+        async def download(self, document: Any, destination: Any) -> None:
+            destination.write(data)
+
+    await admin_site.site_archive_input(msg, state, services, Bot())  # type: ignore[arg-type]
+    assert site.upload_path.read_bytes() == data
+    assert threads and threads[0] is not threading.main_thread()
