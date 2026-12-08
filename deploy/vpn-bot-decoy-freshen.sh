@@ -155,11 +155,16 @@ if [[ -r "$HYSTERIA_CONF" ]]; then
 	# Deliberately not a YAML parse: this is a shell hook that may run from cron on a
 	# host with no PyYAML. `masquerade:` is top-level and its `type:` is the first
 	# indented key under it, so a two-line window is enough and cannot match the
-	# unrelated `auth.type` or `trafficStats` keys.
+	# unrelated `auth.type` or `trafficStats` keys. A quoted scalar (`type: "proxy"`) is
+	# the same value: the quotes are dropped, or it would read as a layout to mirror.
 	masq_type="$(awk '
 		/^masquerade:/ { inblock = 1; next }
 		inblock && /^[^[:space:]]/ { inblock = 0 }
-		inblock && $1 == "type:" { print $2; exit }
+		inblock && $1 == "type:" {
+			v = $2; q = sprintf("%c", 39)
+			gsub("^[\"" q "]+|[\"" q "]+$", "", v)
+			print v; exit
+		}
 	' "$HYSTERIA_CONF" 2>/dev/null || true)"
 fi
 if [[ ! -d "$masq_parent" ]]; then

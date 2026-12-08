@@ -267,3 +267,30 @@ def test_missing_decoy_root_refuses_before_touching_anything(tmp_path: Path) -> 
     assert result.returncode == 1
     assert "FATAL" in result.stdout, result.stdout
     assert not masq_dir.exists()
+
+
+class TestQuotedLayout:
+    """Z06-014: `type: "proxy"` (a quoted YAML scalar — the same value) was read with its
+    quotes, so the hook took it for a layout to mirror and wrote the stale second copy the
+    guard exists to avoid. These run without rsync: a stub stands in (--dry-run calls none)."""
+
+    @pytest.fixture(autouse=True)
+    def _needs_rsync(self) -> None:
+        return None
+
+    @pytest.mark.parametrize("value", ['"proxy"', "'proxy'", "proxy # the shipped layout"])
+    def test_a_quoted_or_commented_proxy_layout_skips_the_mirror(self, tmp_path: Path, value: str) -> None:
+        _decoy, masq_dir, env = _sandbox(tmp_path, value)
+        stubs = tmp_path / "stubs"
+        stubs.mkdir()
+        rsync = stubs / "rsync"
+        rsync.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        rsync.chmod(0o755)
+        env["PATH"] = f"{stubs}:{env.get('PATH', '/usr/bin:/bin')}"
+
+        result = _run(env, "--dry-run")
+
+        assert result.returncode == 0, result.stderr
+        assert "masquerade.type: proxy" in result.stdout, result.stdout
+        assert "rsync" not in result.stdout, result.stdout
+        assert not masq_dir.exists()
