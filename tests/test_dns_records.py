@@ -324,3 +324,26 @@ async def test_a_zone_looked_up_with_the_old_token_is_not_cached_after_a_rotatio
     world.dns_service.dns = CloudflareDns(world.token_file.load, transport=real)
     await world.dns_service.zone(ZONE)
     assert ZONE in world.dns_service.zone_cache
+
+
+async def test_two_writers_of_one_name_leave_one_record(world: Fallback) -> None:
+    """Z06-008: the failover and a wizard run writing one name at once both saw «no record»
+    and both created one — then every later write was refused (two A records)."""
+    import asyncio
+
+    service = world.dns_service
+    await service.zone("race.example.net")  # cached: the race is on the records
+    listed = service.dns.records
+
+    async def slow_records(zone_id: str, name: str, rtype: str = "A") -> Any:
+        found = await listed(zone_id, name, rtype)
+        await asyncio.sleep(0.01)  # another writer gets in between the read and the write
+        return found
+
+    service.dns.records = slow_records  # type: ignore[method-assign]
+    upserted, written = await asyncio.gather(
+        service.upsert_a(ADMIN, "race.example.net", MAIN, purpose="host"),
+        service.write_a("race.example.net", MAIN),
+    )
+    assert len(world.cf.a("race.example.net")) == 1
+    assert sorted([upserted.change, written[1]]) == ["created", "unchanged"]

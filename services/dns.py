@@ -116,6 +116,10 @@ class DnsService:
         # a new token (or none) must not land in the middle of it — whichever screen it
         # comes from. Never held across an API call of set_token's check.
         self.lock = asyncio.Lock()
+        # The A-record writes, one at a time: two writers of one name (the failover and a
+        # wizard run) would both see «no record» and both create one. Not self.lock — a
+        # token change holds that one, and a write never waits for it.
+        self._write_lock = asyncio.Lock()
 
     # ── the token ─────────────────────────────────────────────────────────────
 
@@ -263,6 +267,10 @@ class DnsService:
         holds *ipv4*, proxied=false, TTL 60. Returns (the record, created | updated |
         unchanged). Refused — nothing written — for several A records, or (with
         *allowed*) one that points at an address that is not allowed."""
+        async with self._write_lock:
+            return await self._write_a(name, ipv4, allowed=allowed)
+
+    async def _write_a(self, name: str, ipv4: str, *, allowed: set[str] | None = None) -> tuple[DnsRecord, str]:
         target = _name(name)
         address = _ipv4(ipv4)
         zone = await self.zone(target)
@@ -301,6 +309,12 @@ class DnsService:
         bot already owns for another purpose is refused (ownership never moves)."""
         if purpose not in PURPOSES:
             raise ValueError(f"unknown purpose {purpose!r}")
+        async with self._write_lock:
+            return await self._upsert_a(actor_user_id, name, ipv4, purpose=purpose, allowed=allowed)
+
+    async def _upsert_a(
+        self, actor_user_id: int | None, name: str, ipv4: str, *, purpose: str, allowed: set[str] | None,
+    ) -> RecordWrite:
         target = _name(name)
         owned = await self.repo.get(target)
         if owned is not None and owned.purpose != purpose:
@@ -311,7 +325,7 @@ class DnsService:
         if owned is not None and owned.content and allowed is not None:
             allowed = {*allowed, owned.content}
         try:
-            record, change = await self.write_a(target, ipv4, allowed=allowed)
+            record, change = await self._write_a(target, ipv4, allowed=allowed)
         except InvalidOperation as exc:
             if owned is not None:
                 await self.repo.record_error(target, str(exc), now=self.clock.now())
@@ -343,6 +357,10 @@ class DnsService:
         an adopted one only loses its ownership. A name the bot does not own is refused.
         True when Cloudflare's record was deleted."""
         await self.users.require_superadmin(actor_user_id)
+        async with self._write_lock:
+            return await self._delete_a(actor_user_id, name)
+
+    async def _delete_a(self, actor_user_id: int, name: str) -> bool:
         target = _name(name)
         owned = await self.repo.get(target)
         if owned is None:
