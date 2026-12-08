@@ -2613,7 +2613,9 @@ def main(argv: list[str]) -> int:
             print(json.dumps({"ok": False, "refused": message}))
         print(f"vpn-bot-cert: refused: {message}", file=sys.stderr)
         return EXIT_REFUSED
-    except Cannot as exc:
+    except (Cannot, OSError) as exc:
+        # An OSError no step turned into Cannot (a write, the lock file) is still one of the
+        # documented exits — with --json the caller still gets its JSON, not a traceback.
         message = redact(ctx, str(exc))
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "error": message}))

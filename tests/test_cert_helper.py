@@ -1285,3 +1285,18 @@ def test_a_permission_repair_never_follows_a_symlink(mod: ModuleType, tmp_path: 
     regular.chmod(0o600)
     mod.chmod_regular(regular, 0o644)
     assert regular.stat().st_mode & 0o777 == 0o644
+
+
+def test_an_unexpected_os_error_is_the_cannot_exit_with_json(
+    mod: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Z06-015: an OSError no step turned into Cannot left a traceback and exit 1 — not a
+    documented exit, and with --json the wizard got no JSON to read."""
+
+    def broken(ctx: object) -> dict[str, object]:
+        raise PermissionError(13, "Permission denied", "/var/lib/vpn-bot-cert/state.json")
+
+    monkeypatch.setattr(mod, "status", broken)
+    assert mod.main(["--root", str(tmp_path), "status", "--json"]) == mod.EXIT_CANNOT
+    out = capsys.readouterr().out.strip().splitlines()
+    assert json.loads(out[-1]) == {"ok": False, "error": "[Errno 13] Permission denied: '/var/lib/vpn-bot-cert/state.json'"}
