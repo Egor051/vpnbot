@@ -353,6 +353,9 @@ class IpChangeService:
         self._streak: tuple[str, int] = ("", 0)
         self._answering: set[str] = set()
         self._tasks: set[asyncio.Task[None]] = set()
+        # One «обновите ключ» broadcast at a time (ipchange, REALITY rotation and the domain
+        # change all send through send_notice): a second tap is refused, not sent twice.
+        self._notice_lock = asyncio.Lock()
         if wizard is not None:
             wizard.register_after_finish(MODE, self.after_finish)
             wizard.add_tick_hook(self.tick)
@@ -1007,12 +1010,27 @@ class IpChangeService:
         of the last run) — one message per owner, a button per key. Only standalone keys:
         a subscription follows by itself, a relay key does not carry main's host."""
         await self.users.require_superadmin(actor_user_id)
+        if self._notice_lock.locked():
+            raise IpChangeError("рассылка уже идёт", key="ipc_notice_busy")
+        async with self._notice_lock:
+            return await self._broadcast(actor_user_id, spec)
+
+    async def _broadcast(self, actor_user_id: int, spec: Mapping[str, Any] | None) -> NoticeResult:
+        claimed: str | None = None
         if spec is None:
-            spec = _load(await self.store.get_meta(META_NOTICE))
+            raw = await self.store.get_meta(META_NOTICE)
+            spec = _load(raw)
             if spec is None:
                 return NoticeResult(0, 0, 0, 0)
+            # Claimed under the lock: a second broadcast finds nothing to send.
             await self.store.set_meta(META_NOTICE, "")
-        keys = await self.notice_keys(spec)
+            claimed = raw
+        try:
+            keys = await self.notice_keys(spec)
+        except Exception:
+            if claimed is not None:
+                await self.store.set_meta(META_NOTICE, claimed)  # nothing was sent: it stays pending
+            raise
         by_owner: dict[int, list[tuple[int, str]]] = {}
         for owner, key_id, key_type in keys:
             by_owner.setdefault(owner, []).append((key_id, key_type))
@@ -1021,7 +1039,7 @@ class IpChangeService:
             if owner <= 0 or self.bot is None:
                 failed += 1
                 continue
-            user = await self.get_user(owner) if self.get_user is not None else None
+            user = await self._recipient(owner)
             with i18n.use_locale(getattr(user, "language", None)):
                 text = notice_text(spec, owned)
                 markup = notice_keyboard(owned)
@@ -1037,6 +1055,17 @@ class IpChangeService:
             "reason": spec.get("reason"), "owners": result.owners, "keys": result.keys, "sent": sent, "failed": failed,
         })
         return result
+
+    async def _recipient(self, owner: int) -> Any:
+        """The owner's user row (for the language) — None when it cannot be read: a lookup
+        that fails must not stop the broadcast half way."""
+        if self.get_user is None:
+            return None
+        try:
+            return await self.get_user(owner)
+        except Exception as exc:
+            logger.info("IP notice: user %d not read (%s) — the default language", owner, type(exc).__name__)
+            return None
 
     async def _audit(self, actor: int | None, action: str, run_id: int | None, details: dict[str, object]) -> None:
         await self.audit.write_best_effort(

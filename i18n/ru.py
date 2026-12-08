@@ -2757,6 +2757,7 @@ STRINGS: dict[str, str] = {
     "ipc_notice_sending": "📣 Рассылка идёт в фоне — по окончании придёт сообщение.",
     "ipc_notice_sent": "📣 «Обновите ключ»: {owners} пользователей, {keys} ключей; доставлено {sent}, не доставлено {failed}.",
     "ipc_notice_failed": "📣 Рассылка владельцам не удалась: {error}",
+    "ipc_notice_busy": "📣 Рассылка уже идёт — дождитесь сообщения о её окончании.",
     "ipc_notice_dropped": "Оповещение отменено: никому не отправлено.",
     # ── «🌐 Смена домена» (bot/handlers/admin_domain.py, docs/domain-change.md) ──
     "wizard_mode_domain": "🌐 Смена домена",

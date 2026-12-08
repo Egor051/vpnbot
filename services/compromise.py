@@ -163,6 +163,7 @@ class CompromiseService:
         self.bot: Any = None
         self.get_user: Callable[[int], Awaitable[Any]] | None = None
         self.asks = AskResponder(MODE, wizard, answer_dir)
+        self._notice_lock = asyncio.Lock()  # one broadcast at a time
         self.asks.on("plan", self._plan)
         self.asks.on("totp", self._totp)
         self.asks.on("apply", self._apply)
@@ -348,17 +349,24 @@ class CompromiseService:
 
     async def send_notice(self, actor_user_id: int) -> NoticeResult:
         """One message per affected user: what changed for them, a button per link."""
-        notice = await self.pending_notice(actor_user_id)
-        if notice is None:
-            raise CompromiseError("нечего рассылать", key="cmp_err_no_notice")
-        await self.store.set_meta(META_NOTICE, "")
+        if self._notice_lock.locked():
+            raise CompromiseError("рассылка уже идёт", key="ipc_notice_busy")
+        async with self._notice_lock:
+            # Read and cleared under the lock: a second tap finds nothing to send.
+            notice = await self.pending_notice(actor_user_id)
+            if notice is None:
+                raise CompromiseError("нечего рассылать", key="cmp_err_no_notice")
+            await self.store.set_meta(META_NOTICE, "")
+            return await self._broadcast(actor_user_id, notice)
+
+    async def _broadcast(self, actor_user_id: int, notice: dict[str, Any]) -> NoticeResult:
         sent = failed = 0
         for raw_owner, what in sorted(notice["users"].items(), key=lambda kv: int(kv[0])):
             owner = int(raw_owner)
             if owner <= 0 or self.bot is None:
                 failed += 1
                 continue
-            user = await self.get_user(owner) if self.get_user is not None else None
+            user = await self._recipient(owner)
             with i18n.use_locale(getattr(user, "language", None)):
                 text, markup = notice_text(what), notice_keyboard(what)
             try:
@@ -371,6 +379,17 @@ class CompromiseService:
         result = NoticeResult(users=len(notice["users"]), sent=sent, failed=failed)
         await self._audit(actor_user_id, "compromise_notice_sent", None, {"users": result.users, "sent": sent, "failed": failed})
         return result
+
+    async def _recipient(self, owner: int) -> Any:
+        """The owner's user row (for the language) — None when it cannot be read: a lookup
+        that fails must not stop the broadcast half way."""
+        if self.get_user is None:
+            return None
+        try:
+            return await self.get_user(owner)
+        except Exception as exc:
+            logger.info("compromise notice: user %d not read (%s) — the default language", owner, type(exc).__name__)
+            return None
 
     async def _audit(self, actor: int | None, action: str, run_id: int | None, details: dict[str, object]) -> None:
         await self.audit.write_best_effort(
