@@ -574,6 +574,18 @@ def chown(ctx: Ctx, path: Path, user: str, group: str) -> None:
     os.chown(path, pwd.getpwnam(user).pw_uid, grp.getgrnam(group).gr_gid, follow_symlinks=False)
 
 
+def chmod_regular(path: Path, mode: int) -> None:
+    """*mode* on the regular file *path* itself — never through a symlink put there since it
+    was staged (chown above does not follow one either): an OSError instead."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path} is not a regular file")
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
 def owner_of(ctx: Ctx, path: Path) -> tuple[str, str]:
     if SELFTEST:
         pair = _sidecar_read(ctx).get(ctx.unroot(path))
@@ -1605,7 +1617,7 @@ def _deploy_group(ctx: Ctx, group: list[Consumer], src: Source, taken: dict[str,
                 move_owner(ctx, s.new, s.path)
             elif s.perms_change:
                 chown(ctx, s.path, s.owner, s.group)
-                os.chmod(s.path, s.spec.mode)
+                chmod_regular(s.path, s.spec.mode)
     except OSError as exc:
         _restore(ctx, staged)
         out["result"], out["error"] = "failed", f"install: {exc}"

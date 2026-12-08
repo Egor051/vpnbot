@@ -1266,3 +1266,22 @@ def test_an_idn_top_level_domain_in_punycode_is_a_name_and_a_zone(mod: ModuleTyp
         with pytest.raises(mod.Refused):
             mod._names(bad)
 
+
+def test_a_permission_repair_never_follows_a_symlink(mod: ModuleType, tmp_path: Path) -> None:
+    """Z06-010: the permissions-only repair chmod'ed by path (as root) — a reader's file swapped
+    for a symlink after staging had the mode set on whatever it pointed at."""
+    victim = tmp_path / "victim"
+    victim.write_text("secret")
+    victim.chmod(0o600)
+    link = tmp_path / "key.pem"
+    link.symlink_to(victim)
+    with pytest.raises(OSError):
+        mod.chmod_regular(link, 0o644)
+    assert victim.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(OSError):
+        mod.chmod_regular(tmp_path, 0o644)
+    regular = tmp_path / "cert.pem"
+    regular.write_text("pem")
+    regular.chmod(0o600)
+    mod.chmod_regular(regular, 0o644)
+    assert regular.stat().st_mode & 0o777 == 0o644
