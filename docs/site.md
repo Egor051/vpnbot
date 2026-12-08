@@ -70,7 +70,7 @@ before **every** entry has passed these checks:
 | a relative path of plain names `[A-Za-z0-9_][A-Za-z0-9._~-]*` | an absolute path, `..`, `.`, a backslash, a NUL, a hidden name (`.htaccess`, `.git/`) |
 | at most 12 levels, 512 characters | deeper or longer |
 | static files only: `.html .htm .css .js .mjs .xml .txt .svg .png .jpg .jpeg .gif .webp .avif .ico .bmp .woff .woff2 .ttf .otf .eot` | anything else (`.php`, `.sh`, a file without an extension) |
-| at most 1000 files, 16 MiB each, 64 MiB unpacked | more. The bytes are counted while they are read, not taken from the headers, so a decompression bomb is cut off |
+| at most 1000 files, 16 MiB each, 64 MiB unpacked; at most 2000 entries (directories included) in a zip or a tar.gz | more. The bytes are counted while they are read, not taken from the headers, so a decompression bomb is cut off |
 | each name once | a name twice, a file and a directory of the same name |
 | `index.html` at the top | missing |
 

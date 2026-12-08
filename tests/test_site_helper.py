@@ -528,3 +528,37 @@ def test_an_idn_top_level_domain_in_punycode_is_the_sites_domain() -> None:
     assert module._DNS_NAME_RE.match("example.net")
     for bad in ("vpn.example.xn--", "vpn.example.xn--p1ai-", "vpn.example.123", "localhost"):
         assert not module._DNS_NAME_RE.match(bad), bad
+
+
+def test_a_tar_of_directories_alone_is_capped_like_a_zip(tmp_path: Path) -> None:
+    """Z06-016: a zip holds MAX_FILES * 2 entries at most; a tar.gz of directory headers alone
+    was capped by its stream size only — ~130 000 directories made in the staging area."""
+    import importlib.machinery
+    import importlib.util
+    import io
+    import sys
+    import tarfile
+
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_site_for_dirs_test", str(HELPER))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.modules.pop(loader.name, None)
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for i in range(module.MAX_FILES * 2 + 1):
+            info = tarfile.TarInfo(f"d{i:05d}")
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            tar.addfile(info)
+    archive = tmp_path / "upload.tar.gz"
+    archive.write_bytes(buffer.getvalue())
+    dest = tmp_path / "raw"
+    dest.mkdir()
+    with pytest.raises(module.Refused, match="entries"):
+        module._unpack_tar_gz(archive, dest, module._Budget())
+    assert len(list(dest.iterdir())) <= module.MAX_FILES * 2

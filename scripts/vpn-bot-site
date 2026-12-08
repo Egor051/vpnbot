@@ -936,7 +936,13 @@ def _unpack_tar_gz(archive: Path, dest: Path, budget: _Budget) -> int:
             stream = io.BufferedReader(_Limited(gz, limit))  # type: ignore[arg-type]
             with tarfile.open(fileobj=stream, mode="r|") as tar:
                 seen: set[str] = set()
+                entries = 0
                 for member in tar:
+                    # As many entries as a zip may hold: a stream of directory headers alone
+                    # (512 bytes each) would otherwise make ~130 000 directories here.
+                    entries += 1
+                    if entries > MAX_FILES * 2:
+                        raise Refused(f"more than {MAX_FILES * 2} entries in the archive")
                     if member.issym():
                         raise Refused(f"{member.name[:120]!r}: a symlink")
                     if member.islnk():
