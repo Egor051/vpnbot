@@ -31,7 +31,7 @@ Buttons:
 |---|---|
 | **⬆️ Загрузить архив** | TOTP, then send the archive as a **document**. The bot stages it for root and starts a run of the wizard's `site` mode. The run's plan unpacks and checks the archive in isolation and shows what changes. **✅ Применить** (TOTP again) deploys it. |
 | **↩️ Откатить на предыдущую** | The same run with the newest kept version instead of an archive. |
-| **📄 Список страниц** | The pages of the live site (`/`, `/about.html`, `/blog/` for `blog/index.html`), 40 per screen. |
+| **📄 Список страниц** | The pages of the live site (`/`, `/about.html`, `/blog/` for `blog/index.html`), 40 per screen; a path longer than 80 characters is shown cut («…»). |
 
 Every run is in «📜 История» with its log. The audit log records `wizard_run_*` (entity
 `wizard`) and `site_spider_x_relayout` (the keys the run re-laid).

@@ -10,6 +10,9 @@ from utils.formatting import code, h
 from utils.redact import redact_value
 
 PAGES_PER_SCREEN = 40
+# A page path is up to 512 characters (vpn-bot-site's MAX_PATH): 40 of them shown whole
+# exceed Telegram's 4096 — each is cut to this many on the list.
+PAGE_SHOWN_CHARS = 80
 _MAX_PROBLEMS = 8
 
 
@@ -138,11 +141,15 @@ def upload_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_cert_cancel"), "site:menu")])
 
 
+def _page(path: str) -> str:
+    return path if len(path) <= PAGE_SHOWN_CHARS else path[: PAGE_SHOWN_CHARS - 1] + "…"
+
+
 def pages_text(status: SiteStatus, page: int) -> str:
     pages = status.pages
     chunk = pages[page * PAGES_PER_SCREEN:(page + 1) * PAGES_PER_SCREEN]
     lines = [t("site_pages_title", total=status.pages_total, domain=code(_shown(status.domain)))]
-    lines += [f"• {code(p)}" for p in chunk]
+    lines += [f"• {code(_page(p))}" for p in chunk]
     if status.pages_total > len(pages) and (page + 1) * PAGES_PER_SCREEN >= len(pages):
         lines.append(t("site_pages_more", n=status.pages_total - len(pages)))
     return "\n".join(lines)

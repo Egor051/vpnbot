@@ -524,3 +524,20 @@ async def test_the_upload_is_staged_off_the_event_loop(tmp_path: Path) -> None:
     await admin_site.site_archive_input(msg, state, services, Bot())  # type: ignore[arg-type]
     assert site.upload_path.read_bytes() == data
     assert threads and threads[0] is not threading.main_thread()
+
+
+async def test_the_page_list_fits_one_telegram_message_with_the_longest_paths(tmp_path: Path) -> None:
+    """Z06-007: 40 paths of up to 512 characters (the helper's MAX_PATH) made ~20 000 — over
+    Telegram's 4096, so the screen failed to open."""
+    import html
+    import re
+
+    pages = [f"/{i:03d}/" + "a" * 500 + ".html" for i in range(100)]
+    site, _, wizard, _ = make_site(tmp_path, report(pages=pages, pages_total=150))
+    for screen in ("site:pages:0", "site:pages:2"):
+        cb = FakeCallback(screen)
+        await admin_site.site_pages(cb, _services(site, wizard))  # type: ignore[arg-type]
+        text, _markup = cb.message.edits[-1]
+        shown = html.unescape(re.sub(r"<[^>]+>", "", text))
+        assert len(shown.encode("utf-16-le")) // 2 <= 4096, len(shown)
+        assert "…" in shown
