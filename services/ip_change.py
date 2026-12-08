@@ -506,10 +506,15 @@ class IpChangeService:
             return False
         run = await self.wizard.active()
         if run is None or run.mode != MODE:
+            self._answering.clear()
             return False
         ask = (await self.wizard.snapshot(run.id)).pending_ask
         if ask is None:
+            self._answering.clear()
             return False
+        # Only the pending ask's nonce is remembered (one ask at a time): the set does not
+        # grow with every ask the bot ever answered.
+        self._answering.intersection_update({ask.nonce})
         if ask.nonce not in self._answering:
             self._answering.add(ask.nonce)
             task = asyncio.create_task(self._answer(run, ask))
@@ -557,7 +562,13 @@ class IpChangeService:
             if isinstance(body.get(key), str):
                 body[key] = redact_text(body[key])
         body.update({"run": run_id, "nonce": nonce})
-        data = json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")[:_ANSWER_MAX]
+        data = json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        if len(data) > _ANSWER_MAX:
+            # Cutting the bytes would leave invalid JSON (the helper reads 64 KiB at most):
+            # an answer too large is a refusal the helper can read.
+            logger.warning("ipchange run %d: the answer is %d bytes (max %d) — refused", run_id, len(data), _ANSWER_MAX)
+            data = json.dumps({"ok": False, "text": f"the bot's answer was {len(data)} bytes, over {_ANSWER_MAX}",
+                               "run": run_id, "nonce": nonce}, sort_keys=True).encode("utf-8")
         fd, tmp = tempfile.mkstemp(dir=str(directory), prefix=".answer.")
         try:
             os.fchmod(fd, 0o600)
