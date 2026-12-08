@@ -506,3 +506,25 @@ def test_the_redaction_is_the_bots() -> None:
     sample = "token=abc secret=x https://u:p@h/ Bearer abcdefghijklmnopqrstu " + "f" * 40
     assert module.redact(sample) == bot_redact.redact_text(sample)
     assert json.dumps(module.pages_of(["index.html", "a/index.html", "b.htm", "c.css"])) == '["/", "/a/", "/b.htm"]'
+
+
+def test_an_idn_top_level_domain_in_punycode_is_the_sites_domain() -> None:
+    """Z06-009: the vhost's server_name vpn.example.xn--p1ai (.рф) — a name the bot accepts —
+    was not taken for the domain."""
+    import importlib.machinery
+    import importlib.util
+    import sys
+
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_site_for_idn_test", str(HELPER))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.modules.pop(loader.name, None)
+    assert module._DNS_NAME_RE.match("vpn.example.xn--p1ai")
+    assert module._DNS_NAME_RE.match("example.net")
+    for bad in ("vpn.example.xn--", "vpn.example.xn--p1ai-", "vpn.example.123", "localhost"):
+        assert not module._DNS_NAME_RE.match(bad), bad

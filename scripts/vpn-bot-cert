@@ -212,8 +212,10 @@ ACME_FILES: Mapping[str, tuple[str, str]] = {
 }
 MAX_DOWNLOAD = 2 << 20
 
-_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+# The last label: letters, or an IDN TLD in punycode (xn--p1ai = .рф) — what the bot
+# accepts (services/relay_pairing.valid_dns_name).
+_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
+_ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
 _ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
 # The helper's own acme.sh DNS hook: a certificate whose names span several zones (DNS HOOK).

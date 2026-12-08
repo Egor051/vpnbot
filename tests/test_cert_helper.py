@@ -1255,3 +1255,14 @@ def test_the_dns_hook_verb_touches_only_its_challenge_in_its_pinned_zone(host: C
     proc = host.cert("dns-hook", "rm", "--zones", pinned, "--", f"_acme-challenge.{DOMAIN}", txt)
     assert proc.returncode == 0 and "nothing to delete" in proc.stdout
     assert {c["token_fp"] for c in cf.calls} == {fp(TOKEN)}
+
+
+def test_an_idn_top_level_domain_in_punycode_is_a_name_and_a_zone(mod: ModuleType) -> None:
+    """Z06-009: the bot accepts vpn.example.xn--p1ai (.рф); the helper refused it as «not a
+    DNS name» only once the run was planned."""
+    assert mod._names("vpn.example.xn--p1ai,*.example.xn--p1ai") == ["vpn.example.xn--p1ai", "*.example.xn--p1ai"]
+    assert mod._zones("example.xn--p1ai") == ["example.xn--p1ai"]
+    for bad in ("vpn.example.xn--", "vpn.example.xn--p1ai-", "vpn.example.123", "vpn.example.x"):
+        with pytest.raises(mod.Refused):
+            mod._names(bad)
+
