@@ -223,8 +223,13 @@ class RealityRotationService:
         # Written even when no key stores the old shortId: the run's shortIds are on record.
         await self.store.set_meta(META_JOURNAL, json.dumps(journal))
         moved = 0
-        for key in await self._live_xray_keys():
-            if not on_shared(key, old_sid):
+        for listed in await self._live_xray_keys():
+            if not on_shared(listed, old_sid):
+                continue
+            # The row as it is NOW: the list was read before the awaits above, and the payload
+            # is written whole — a change made meanwhile (a fingerprint) must not be undone.
+            key = await self.vpn_keys.get_by_id(listed.id)
+            if key is None or not on_shared(key, old_sid):
                 continue
             journal["keys"].append(key.id)
             await self.store.set_meta(META_JOURNAL, json.dumps(journal))

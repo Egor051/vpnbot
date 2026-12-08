@@ -461,3 +461,27 @@ async def test_one_compromise_broadcast_at_a_time_and_a_failed_lookup_does_not_s
     result = await first
     assert (result.users, result.sent, result.failed) == (2, 2, 0)
     assert sorted(chat for chat, _t, _m in bot.sent) == [ALICE, BOB]
+
+
+async def test_moving_the_short_id_keeps_a_change_made_after_the_keys_were_listed(db: Database, tmp_path: Path) -> None:
+    """Z06-005: the payload was written whole from the list read before the loop — a change
+    made meanwhile (a fingerprint) was undone."""
+    first = await add_key(db, ALICE, VpnKeyType.XRAY, {"uuid": "u1", "short_id": OLD_SID, "fingerprint": "chrome"})
+    second = await add_key(db, BOB, VpnKeyType.XRAY, {"uuid": "u2", "short_id": OLD_SID, "fingerprint": "chrome"})
+    svc = reality_service(db, tmp_path)
+    repo = VpnKeyRepository(db)
+    listed = await svc._live_xray_keys()
+    stale = await repo.get_by_id(second)
+    assert stale is not None
+    await repo.update_payload(second, {**stale.payload, "fingerprint": "firefox"},
+                              {**stale.public_payload, "fingerprint": "firefox"}, NOW)
+
+    async def snapshot() -> list[Any]:
+        return listed
+
+    svc._live_xray_keys = snapshot  # type: ignore[method-assign]
+    assert await svc.move_short_id(1, OLD_SID, NEW_SID) == 2
+    for key_id, fingerprint in ((first, "chrome"), (second, "firefox")):
+        key = await repo.get_by_id(key_id)
+        assert key is not None and key.payload["short_id"] == NEW_SID
+        assert key.payload["fingerprint"] == fingerprint
