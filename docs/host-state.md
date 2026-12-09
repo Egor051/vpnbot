@@ -719,7 +719,11 @@ deploy that finds one performs phase 2 itself, with `rollback_now`), at boot and
 `vpn-bot-ssh-port advance`), right after every DEPLOY OK of a host in phase 1 (a relay whose filter
 main's probe just confirmed finishes in the same run), and at once after «Подтвердить». `advance`
 takes the deploy's lock (`/run/vpn-bot-deploy.lock`) or leaves the work to the running deploy; it
-touches only files that are exactly what phase 1 left there.
+touches only files that are exactly what phase 1 left there. Every read-modify-write of the state
+file (`record`, `confirm`, `confirm-session`, `hold`, a noted error) runs under one more lock,
+`/run/vpn-bot-ssh-migration.lock` (after the deploy's, never before it): a «Подтвердить» pressed
+while `advance` finishes the migration reads the finished state (`already finished`, exit 0) and
+never writes phase 1 back.
 
 The bot tells the superadmins once when phase 1 starts (with the button) and once when the
 migration is done (`schema_meta` remembers it across restarts). The deploy prints the state in

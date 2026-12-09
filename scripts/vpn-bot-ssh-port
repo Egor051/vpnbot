@@ -118,6 +118,12 @@ APP_DIR = "/opt/vpn-service"
 STATE_FILE = "/var/lib/vpn-bot/ssh-migration.json"
 # The deploy's lock: `advance` never runs next to a deploy (the deploy decides then).
 DEPLOY_LOCK = "/run/vpn-bot-deploy.lock"
+# Every read-modify-write of STATE_FILE runs under this lock — taken AFTER the deploy's
+# lock where both are held, never the other way round — so the bot's `confirm`, a
+# deploy's `record` and `advance`'s finish cannot overwrite each other (a phase 2
+# written back as phase 1). Held for one load + save only.
+STATE_LOCK = "/run/vpn-bot-ssh-migration.lock"
+STATE_LOCK_WAIT = 30
 SSHD_CONFIG = "/etc/ssh/sshd_config"
 SOCKET_UNIT = "ssh.socket"
 SSH_UNIT = "ssh.service"
@@ -484,6 +490,28 @@ def load_state(ctx: Ctx) -> State | None:
     return State(sorted(set(from_)), to, phase, since, data)
 
 
+@contextlib.contextmanager
+def state_lock(ctx: Ctx) -> Iterator[None]:
+    """STATE_LOCK around one read-modify-write of the state (waits up to STATE_LOCK_WAIT)."""
+    path = ctx.host(STATE_LOCK)
+    fence(ctx, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        deadline = time.monotonic() + STATE_LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise Cannot(f"{STATE_LOCK} is held for more than {STATE_LOCK_WAIT}s — try again") from None
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(fd)
+
+
 def save_state(ctx: Ctx, data: dict[str, Any]) -> None:
     data["version"] = 1
     data["updated_at"] = int(time.time())
@@ -735,6 +763,11 @@ def plan_lines(ctx: Ctx, plan: Plan) -> list[str]:
 # Recording (deploy.sh after its own install, and advance)
 # --------------------------------------------------------------------------- #
 def record(ctx: Ctx, action: str, from_: list[int], to: int, proof: Proof | None) -> str:
+    with state_lock(ctx):
+        return _record(ctx, action, from_, to, proof)
+
+
+def _record(ctx: Ctx, action: str, from_: list[int], to: int, proof: Proof | None) -> str:
     now = int(time.time())
     st = load_state(ctx)
     if action == "start":
@@ -758,12 +791,13 @@ def record(ctx: Ctx, action: str, from_: list[int], to: int, proof: Proof | None
 
 
 def note_error(ctx: Ctx, text: str) -> None:
-    st = load_state(ctx)
-    if st is None:
-        return
-    data = dict(st.raw)
-    data["last_error"] = f"{iso(time.time())} {text}"
-    with contextlib.suppress(OSError, Cannot):
+    """Best effort: a lock that stays held or a failed write loses only the note."""
+    with contextlib.suppress(OSError, Cannot), state_lock(ctx):
+        st = load_state(ctx)
+        if st is None:
+            return
+        data = dict(st.raw)
+        data["last_error"] = f"{iso(time.time())} {text}"
         save_state(ctx, data)
 
 
@@ -1215,14 +1249,20 @@ def main(argv: Sequence[str]) -> int:
 def confirm(ctx: Ctx, port: int, since: int, admin: int) -> int:
     if ctx.role != "main":
         raise Refused("confirm is the bot's proof: main server only")
-    st = load_state(ctx)
-    if st is None or st.phase != 1 or st.to != port or st.since != since:
-        raise Refused(f"no migration to {port} started at {since} is waiting for proof — the button is stale")
     if admin <= 0:
         raise Refused("admin id must be a positive Telegram id")
-    data = dict(st.raw)
-    data["bot_confirm"] = {"port": port, "admin_id": admin, "at": int(time.time())}
-    save_state(ctx, data)
+    with state_lock(ctx):
+        st = load_state(ctx)
+        if st is not None and st.phase == 2 and st.to == port and st.since == since:
+            # Another proof finished THIS migration first (the timer's advance, a deploy):
+            # the old port is closed already — what the button asked for.
+            print(f"vpn-bot-ssh-port: already finished — {csv(st.from_)} -> {port} at {st.raw.get('done_iso')}")
+            return 0
+        if st is None or st.phase != 1 or st.to != port or st.since != since:
+            raise Refused(f"no migration to {port} started at {since} is waiting for proof — the button is stale")
+        data = dict(st.raw)
+        data["bot_confirm"] = {"port": port, "admin_id": admin, "at": int(time.time())}
+        save_state(ctx, data)
     rc, text = run(["systemctl", "start", "--no-block", ADVANCE_UNIT])
     print(f"confirmed: {port} (superadmin {admin}); {ADVANCE_UNIT} "
           + ("started" if rc == 0 else f"could not be started (rc {rc}: {text.strip()}) — the next timer run finishes it"))
@@ -1276,10 +1316,21 @@ def confirm_session(ctx: Ctx, port: int, since: int, local_port: int, addr: str)
     with deploy_lock(ctx) as got:
         if not got:
             raise Refused("a deploy holds the lock — confirm again once it is done")
-        data = dict(st.raw)
-        data["agent_confirm"] = {"port": port, "addr": addr, "at": int(time.time())}
-        data["hold"] = False
-        save_state(ctx, data)
+        with state_lock(ctx):
+            # Read again under the locks: what was read above may be stale by now (the
+            # timer's advance may have finished this very migration in between).
+            now = load_state(ctx)
+            if now is not None and now.phase == 2 and now.since == since and now.to == port:
+                print(f"vpn-bot-ssh-port: already finished — {csv(now.from_)} -> {port} at "
+                      f"{now.raw.get('done_iso')}; this session came in on {port}")
+                return 0
+            st = _relay_phase1(ctx, since)
+            if port != st.to:
+                raise Refused(f"the migration goes to {st.to}, not {port} — the button is stale")
+            data = dict(st.raw)
+            data["agent_confirm"] = {"port": port, "addr": addr, "at": int(time.time())}
+            data["hold"] = False
+            save_state(ctx, data)
         plan = compute_plan(ctx)
         if plan.action != "finish":
             print(plan.status(ctx))
@@ -1297,10 +1348,11 @@ def set_hold(ctx: Ctx, since: int, hold: bool) -> int:
     with deploy_lock(ctx) as got:
         if not got:
             raise Refused("a deploy or the timer's advance holds the lock — try again once it is done")
-        st = _relay_phase1(ctx, since)
-        data = dict(st.raw)
-        data["hold"] = hold
-        save_state(ctx, data)
+        with state_lock(ctx):
+            st = _relay_phase1(ctx, since)
+            data = dict(st.raw)
+            data["hold"] = hold
+            save_state(ctx, data)
     print(f"{ctx.state_path}: {'held — the old port stays open' if hold else 'released — waiting for proof again'} "
           f"({csv(st.from_)} -> {st.to})")
     return 0

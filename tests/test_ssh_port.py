@@ -510,6 +510,75 @@ def test_the_bots_confirmation_is_a_proof_and_a_stale_button_is_refused(tmp_path
     assert plan["action"] == "finish" and plan["proof"] == "bot", plan
 
 
+STATE_LOCK = "/run/vpn-bot-ssh-migration.lock"
+
+
+def _waits_on(proc: subprocess.Popen[str], lock: Path) -> None:
+    """Until *proc* has *lock* open (it is at its flock) — polled, never slept on."""
+    fd_dir = Path(f"/proc/{proc.pid}/fd")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        assert proc.poll() is None, proc.communicate()
+        try:
+            if any(os.readlink(fd) == str(lock) for fd in fd_dir.iterdir()):
+                return
+        except OSError:
+            pass
+        time.sleep(0.02)
+    proc.kill()
+    raise AssertionError(f"the helper never opened {lock}: {proc.communicate()}")
+
+
+def _finished_meanwhile(host: Host, cmd: list[str]) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+    """Audit Z07-003: *cmd* runs while the state lock is held; the migration is finished
+    under it (as `advance`'s `record finish` does), then the lock goes. The state *cmd*
+    then reads is the finished one — it must not write back the phase 1 it saw before."""
+    lock = host.h(STATE_LOCK)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        argv = ["python3", "-I", str(HELPER), "--env", str(host.env_file), "--repo", str(ROOT),
+                "--role", host.role, "--root", str(host.root), *cmd]
+        proc = subprocess.Popen(argv, env=host.env_run(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            _waits_on(proc, lock)
+            st = host.state()
+            assert st is not None
+            st.update({"phase": 2, "done_at": int(time.time()), "done_iso": _iso(time.time()),
+                       "proof": {"kind": "journal", "detail": "x", "at": int(time.time())}})
+            host.put(STATE, json.dumps(st))
+        except BaseException:
+            proc.kill()
+            proc.communicate()
+            raise
+    finally:
+        os.close(fd)
+    out, err = proc.communicate(timeout=60)
+    after = host.state()
+    assert after is not None
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err), after
+
+
+def test_the_bots_confirm_waits_for_the_state_lock_and_never_undoes_a_finish(tmp_path: Path) -> None:
+    host = Host(tmp_path, "main", env="SSH_PORT=60022\n")
+    since = host.phase1((54321,), 60022)
+    proc, after = _finished_meanwhile(host, ["confirm", "--port", "60022", "--since", str(since), "--admin", "77"])
+    assert proc.returncode == 0 and "already finished" in proc.stdout, proc.stdout + proc.stderr
+    assert after["phase"] == 2 and after.get("bot_confirm") is None, after
+    assert not [c for c in host.log("systemctl") if "vpn-bot-ssh-port.service" in c]
+
+
+def test_the_agents_confirm_reads_the_state_again_under_the_lock(tmp_path: Path) -> None:
+    host = Host(tmp_path, "relay")
+    since = host.phase1()
+    proc, after = _finished_meanwhile(host, ["confirm-session", "--port", "54321", "--since", str(since),
+                                             "--local-port", "54321", "--addr", "203.0.113.5", "--listen-wait", "0"])
+    assert proc.returncode == 0 and "already finished" in proc.stdout, proc.stdout + proc.stderr
+    assert after["phase"] == 2 and "agent_confirm" not in after, after
+    assert not host.log("vpn-relay-apply"), "phase 2 did not run a second time"
+
+
 # --------------------------------------------------------------------------- #
 # 3b. A relay without a deploy: the bot's confirmation, the hold, a new port
 # --------------------------------------------------------------------------- #
