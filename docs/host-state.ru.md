@@ -656,7 +656,8 @@ SSH-баннером**: при socket activation один listener ничего 
 **54321**). Проверяется до любых изменений: целое 1..65535 без ведущего нуля; не TCP-порт сервиса
 этой роли — main: `XRAY_PUBLIC_PORT` (443), `XRAY_XHTTP_PORT`, `SUBSCRIPTION_BIND_PORT`,
 `SUBSCRIPTION_PUBLIC_PORT`, `SOCKS5_PORT`, `MTPROTO_PORT`, `MTPROTO_INTERNAL_STATS_PORT`,
-`HEALTH_PORT`; relay: `RELAY_FORWARD_TCP_PORTS` (443), `RELAY_INPUT_EXTRA_TCP`,
+`HEALTH_PORT` и loopback-порты `HYSTERIA2_AUTH_LISTEN` (8444), `HYSTERIA2_STATS_LISTEN` (9999) — заняты и
+при остановленном hy2; relay: `RELAY_FORWARD_TCP_PORTS` (443), `RELAY_INPUT_EXTRA_TCP`,
 `RELAY_INPUT_CLOSED_TCP` — и не порт, который слушает другой процесс (`ss`). Отказ останавливает
 Phase 1: `ssh port: REFUSED — …; nothing was changed`.
 
@@ -711,7 +712,7 @@ LATENT `ssh-port generator`: только `override.conf` держит ssh.socke
 | Доказательство | Роль | Откуда |
 |---|---|---|
 | `relay-probe` | relay | проба с main (`POST /relay/ssh-probe`) подключилась к `SSH_PORT` через входной фильтр: в `/etc/vpn-relay/input.confirmed` `confirmed_by=main-probe`, в наборе `tcp=` есть `SSH_PORT`, `confirmed_at` ≥ `since` |
-| `journal` | обе | sshd записал подключение с **нелокального** адреса на `SSH_PORT` (`journalctl -u ssh.service --since @<since>`). openssh 9.6 пишет `Connection from <raddr> port <rport> on <laddr> port <lport> rdomain ""` **только при `LogLevel VERBOSE`** — проверено бинарником из noble; при `INFO` такой строки нет, отсюда `LogLevel VERBOSE` в Port-drop-in. Loopback, собственные адреса хоста (`ip -o addr`) и `raddr == laddr` ничего не доказывают |
+| `journal` | обе | sshd записал подключение с **нелокального** адреса на `SSH_PORT` (`journalctl -u ssh.service --since @<since> -n 20000`: читаются только последние 20000 записей с начала фазы 1 — ограниченное чтение на хосте с 1 GB, а доказательство — недавнее подключение). openssh 9.6 пишет `Connection from <raddr> port <rport> on <laddr> port <lport> rdomain ""` **только при `LogLevel VERBOSE`** — проверено бинарником из noble; при `INFO` такой строки нет, отсюда `LogLevel VERBOSE` в Port-drop-in. Loopback, собственные адреса хоста (`ip -o addr`) и `raddr == laddr` ничего не доказывают |
 | `agent` | relay | суперадмин нажал **«Подтвердить закрытие <старый>»** под сообщением бота о relay ([ниже](#переезд-relay-из-бота)), и вызов агента ботом пришёл **на `SSH_PORT`** — НОВАЯ ssh-сессия с main (или через hub), которую sshd принял на новом порту: агент (`ssh-port-finish`) передаёт хелперу свой `SSH_CONNECTION` (`vpn-bot-ssh-port confirm-session`), тот отказывает сессии на любом другом порту, пишет доказательство и выполняет фазу 2 в том же вызове |
 | `bot` | main | суперадмин нажал **«Подтвердить»** под сообщением бота «SSH теперь и на порту N — подключись на него и нажми Подтвердить»; бот запускает `vpn-bot-ssh-port confirm --port N --since S --admin ID` (sudo, точный путь в `deploy/sudoers.d/vpn-bot.example`; при `ProtectSystem=strict` бота без root хелпер сначала входит в mount namespace PID 1, как и остальные хелперы) |
 
@@ -721,10 +722,15 @@ LATENT `ssh-port generator`: только `override.conf` держит ssh.socke
 `vpn-bot-ssh-port advance`), сразу после каждого DEPLOY OK хоста в фазе 1 (relay, чей фильтр только
 что подтвердила проба с main, заканчивает в том же прогоне) и сразу после «Подтвердить». `advance`
 берёт lock деплоя (`/run/vpn-bot-deploy.lock`) или оставляет работу идущему деплою; трогает только
-файлы, которые ровно такие, какими их оставила фаза 1.
+файлы, которые ровно такие, какими их оставила фаза 1. Каждое чтение-изменение-запись файла
+состояния (`record`, `confirm`, `confirm-session`, `hold`, запись ошибки) идёт ещё под одним lock,
+`/run/vpn-bot-ssh-migration.lock` (после lock деплоя, никогда до него): «Подтвердить», нажатое,
+пока `advance` завершает переезд, читает уже завершённое состояние (`already finished`, exit 0) и
+никогда не записывает обратно фазу 1.
 
-Бот один раз сообщает суперадминам о старте фазы 1 (с кнопкой) и один раз — о завершении
-(`schema_meta` помнит это через рестарты). Деплой печатает состояние в Phase 1, в отчёте и в
+Бот один раз сообщает суперадминам о старте фазы 1 (с кнопкой) и один раз — о завершении;
+об отмене переезда (`SSH_PORT` вернули назад, фаза 0) — тоже один раз и только если он
+сообщал о старте фазы 1 (`schema_meta` помнит все три сообщения через рестарты). Деплой печатает состояние в Phase 1, в отчёте и в
 DEPLOY OK, например
 
 ```text
@@ -872,7 +878,9 @@ UFW основного сервера **вычисляется**, руками �
 до, transient-таймер (`vpn-bot-ufw-deadman-watch`) раз в минуту запускает
 `vpn-bot-ufw-apply deadman-check`, и смена остаётся только с **доказательством, что ssh отвечает
 снаружи**, — теми же, что у переезда SSH-порта: новое подключение с нелокального адреса на порт ssh
-в журнале sshd (`vpn-bot-ssh-port proof-journal`, `LogLevel VERBOSE`) или «Подтвердить» под
+в журнале sshd **после смены** (`vpn-bot-ssh-port proof-journal --since <changed_at>`, следующая
+целая секунда после смены политики — подключение сканера между взведением и сменой пришло ещё при
+старой политике; `LogLevel VERBOSE`) или «Подтвердить» под
 сообщением бота (`vpn-bot-ufw-apply confirm`, sudo, grant по точному пути). Без доказательства через
 10 минут после смены возвращается прежняя политика incoming (и неактивный ufw) — с проверкой
 результата; неудавшийся откат остаётся pending и повторяется каждую минуту. Перезагрузка

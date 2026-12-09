@@ -1410,6 +1410,27 @@ def test_the_check_writes_nothing_but_its_state_file(tmp_path: Path) -> None:
     assert "REFUSED" not in res.err
 
 
+def test_the_state_file_is_fsynced_before_it_is_renamed(tmp_path: Path) -> None:
+    """Audit Z07-013: tmp -> fsync -> rename. last.json was renamed into place without
+    a sync: a crash right after could leave an empty file the bot cannot read. The temp
+    file is synced while it is still the temp file; a sync that fails writes nothing."""
+    lab = _relay_lab(tmp_path)
+    state = tmp_path / "state" / "last.json"
+    state.parent.mkdir()
+    _stub(lab.stub / "sync", 'for a in "$@"; do [[ "$a" == -- ]] && continue\n'
+          '  echo "sync $a $([[ -s "$a" && ! -e "$(dirname "$a")/last.json" ]] && echo tmp-full)" >> "$LOGS/sync.log"; done\n'
+          '[[ -f "$SD/sync_fail" ]] && exit 1; exit 0\n')
+    assert lab.run(role="relay", state=state).rc in (0, 1)
+    synced = lab.log("sync")
+    assert len(synced) == 1 and re.fullmatch(rf"sync {re.escape(str(state.parent))}/\.last\.json\.\S+ tmp-full", synced[0]), synced
+    assert json.loads(state.read_text(encoding="utf-8"))["version"] == 1
+    state.unlink()
+    (lab.sd / "sync_fail").write_text("", encoding="utf-8")
+    res = lab.run(role="relay", state=state)
+    assert res.rc == 4 and "could not write" in res.err
+    assert list(state.parent.iterdir()) == [], "nothing renamed, no temp file left"
+
+
 def test_no_state_writes_nothing_and_a_failed_write_is_exit_4(tmp_path: Path) -> None:
     lab = _relay_lab(tmp_path)
     lab.run(role="relay")

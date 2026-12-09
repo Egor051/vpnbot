@@ -655,7 +655,8 @@ those files is a drift like any other and needs the knob.
 empty = **54321**). Validated before anything changes: a whole number 1..65535 without a leading
 zero; not a TCP port of a service of this role — main: `XRAY_PUBLIC_PORT` (443), `XRAY_XHTTP_PORT`,
 `SUBSCRIPTION_BIND_PORT`, `SUBSCRIPTION_PUBLIC_PORT`, `SOCKS5_PORT`, `MTPROTO_PORT`,
-`MTPROTO_INTERNAL_STATS_PORT`, `HEALTH_PORT`; relay: `RELAY_FORWARD_TCP_PORTS` (443),
+`MTPROTO_INTERNAL_STATS_PORT`, `HEALTH_PORT` and the loopback `HYSTERIA2_AUTH_LISTEN` (8444),
+`HYSTERIA2_STATS_LISTEN` (9999) — taken while hy2 is stopped too; relay: `RELAY_FORWARD_TCP_PORTS` (443),
 `RELAY_INPUT_EXTRA_TCP`, `RELAY_INPUT_CLOSED_TCP` — and not a port another process listens on
 (`ss`). A refusal stops Phase 1: `ssh port: REFUSED — …; nothing was changed`.
 
@@ -709,7 +710,7 @@ When the port ssh listens on (`systemctl show -p Listen ssh.socket`) is not `SSH
 | Proof | Role | Where it comes from |
 |---|---|---|
 | `relay-probe` | relay | main's probe (`POST /relay/ssh-probe`) connected to `SSH_PORT` through the input filter: `/etc/vpn-relay/input.confirmed` says `confirmed_by=main-probe`, its `tcp=` set holds `SSH_PORT`, `confirmed_at` ≥ `since` |
-| `journal` | both | sshd logged a connection from a **non-local** address on `SSH_PORT` (`journalctl -u ssh.service --since @<since>`). openssh 9.6 writes `Connection from <raddr> port <rport> on <laddr> port <lport> rdomain ""` **only at `LogLevel VERBOSE`** — measured with the noble binary; at `INFO` the line does not exist, hence the `LogLevel VERBOSE` in the Port drop-in. Loopback, the host's own addresses (`ip -o addr`) and `raddr == laddr` prove nothing |
+| `journal` | both | sshd logged a connection from a **non-local** address on `SSH_PORT` (`journalctl -u ssh.service --since @<since> -n 20000`: only the newest 20000 entries since the start of phase 1 are read — a bounded read on a 1 GB host, and a proof is a recent connection). openssh 9.6 writes `Connection from <raddr> port <rport> on <laddr> port <lport> rdomain ""` **only at `LogLevel VERBOSE`** — measured with the noble binary; at `INFO` the line does not exist, hence the `LogLevel VERBOSE` in the Port drop-in. Loopback, the host's own addresses (`ip -o addr`) and `raddr == laddr` prove nothing |
 | `agent` | relay | a superadmin pressed **«Подтвердить закрытие <old>»** under the bot's message about the relay ([below](#a-relays-migration-from-the-bot)), and the bot's agent call came in **on `SSH_PORT`** — a NEW ssh session from main (or through the hub) that sshd accepted on the new port: the agent (`ssh-port-finish`) hands the helper its own `SSH_CONNECTION` (`vpn-bot-ssh-port confirm-session`), which refuses a session on any other port, writes the proof and runs phase 2 in the same call |
 | `bot` | main | a superadmin pressed **«Подтвердить»** under the bot's message «SSH теперь и на порту N — подключись на него и нажми Подтвердить»; the bot runs `vpn-bot-ssh-port confirm --port N --since S --admin ID` (sudo, exact-path grant in `deploy/sudoers.d/vpn-bot.example`; under the non-root bot's `ProtectSystem=strict` the helper re-enters PID 1's mount namespace first, as the other helpers do) |
 
@@ -719,10 +720,16 @@ deploy that finds one performs phase 2 itself, with `rollback_now`), at boot and
 `vpn-bot-ssh-port advance`), right after every DEPLOY OK of a host in phase 1 (a relay whose filter
 main's probe just confirmed finishes in the same run), and at once after «Подтвердить». `advance`
 takes the deploy's lock (`/run/vpn-bot-deploy.lock`) or leaves the work to the running deploy; it
-touches only files that are exactly what phase 1 left there.
+touches only files that are exactly what phase 1 left there. Every read-modify-write of the state
+file (`record`, `confirm`, `confirm-session`, `hold`, a noted error) runs under one more lock,
+`/run/vpn-bot-ssh-migration.lock` (after the deploy's, never before it): a «Подтвердить» pressed
+while `advance` finishes the migration reads the finished state (`already finished`, exit 0) and
+never writes phase 1 back.
 
 The bot tells the superadmins once when phase 1 starts (with the button) and once when the
-migration is done (`schema_meta` remembers it across restarts). The deploy prints the state in
+migration is done; when the migration is called off (`SSH_PORT` set back, phase 0), it says
+so once, and only if it had told them that phase 1 started (`schema_meta` remembers all
+three across restarts). The deploy prints the state in
 Phase 1, in the report and in DEPLOY OK, e.g.
 
 ```text
@@ -869,8 +876,9 @@ Both run under a dead-man, as the relay's input filter does (#328): `/var/lib/vp
 records what was before, a transient timer (`vpn-bot-ufw-deadman-watch`) runs
 `vpn-bot-ufw-apply deadman-check` every minute, and the change stays only with a **proof that ssh
 still answers from outside** — the proofs of the SSH port migration: a new connection from a
-non-local address on an ssh port in the sshd log (`vpn-bot-ssh-port proof-journal`, `LogLevel
-VERBOSE`), or «Подтвердить» under the bot's message (`vpn-bot-ufw-apply confirm`, sudo, exact-path
+non-local address on an ssh port in the sshd log **after the change** (`vpn-bot-ssh-port
+proof-journal --since <changed_at>`, the next whole second after the policy changed — a scanner's
+connection between the arming and the change came in under the old policy; `LogLevel VERBOSE`), or «Подтвердить» under the bot's message (`vpn-bot-ufw-apply confirm`, sudo, exact-path
 grant). Without one, 10 minutes after the change the previous incoming policy (and an inactive
 ufw) comes back — checked afterwards; a revert that failed stays pending and is retried every
 minute. A reboot ends the timer: `vpn-bot-ufw-deadman.service`, pulled in by

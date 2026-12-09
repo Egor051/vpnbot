@@ -821,6 +821,52 @@ def test_a_new_ssh_connection_from_outside_confirms_the_change(tmp_path: Path) -
     assert "ufw default allow incoming" not in host.ufw_mutations()
 
 
+def test_the_proof_window_opens_after_the_change(tmp_path: Path) -> None:
+    """Audit Z07-004: armed_at is written BEFORE `ufw default … incoming` / `ufw enable`;
+    a scanner's connection logged in between came in under the old policy. The journal
+    is read from changed_at — the next whole second after the change."""
+    host = Host(tmp_path, incoming="ACCEPT")
+    assert host.apply().returncode == 0
+    st = _deadman(host)
+    assert st["changed_at"] > st["armed_at"] and st["changed_iso"] == time.strftime(
+        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(st["changed_at"]))
+    host.clear_logs()
+    assert host.helper("deadman-check", ssh_helper=str(SSH_HELPER)).returncode == 0
+    reads = [ln for ln in host.log("journalctl") if "--since" in ln]
+    assert reads and all(f"--since @{st['changed_at']} " in f"{ln} " for ln in reads), reads
+
+
+@pytest.mark.parametrize(("broken", "reverted"), [
+    pytest.param({"armed_at": "x"}, True, id="armed_at_not_a_number"),
+    pytest.param({"deadline": "soon"}, True, id="deadline_not_a_number"),
+    pytest.param({"ssh_ports": 5, "changes": 7}, False, id="lists_not_lists"),
+    pytest.param({"bot_confirm": {"at": "x", "admin_id": 1}}, False, id="bot_confirm_at_not_a_number"),
+])
+def test_a_broken_deadman_state_never_crashes_the_check(tmp_path: Path, broken: dict[str, Any],
+                                                        reverted: bool) -> None:
+    """Audit Z07-005: int() on the state's fields raised ValueError/TypeError, which
+    main() does not catch — a traceback every minute and the revert never ran. A state
+    without a valid arming time or deadline is reverted at once (no proof can be judged
+    against it); junk in the other fields is ignored."""
+    host = Host(tmp_path, incoming="ACCEPT")
+    assert host.apply().returncode == 0
+    st = _deadman(host)
+    st.update(broken)
+    host.put(DEADMAN, json.dumps(st))
+    host.clear_logs()
+    proc = host.helper("deadman-check", ssh_helper=str(SSH_HELPER))
+    assert proc.returncode == 0 and "Traceback" not in proc.stderr, proc.stdout + proc.stderr
+    assert _deadman(host)["state"] == ("reverted" if reverted else "pending")
+    assert ("ufw default allow incoming" in host.ufw_mutations()) is reverted
+    status = host.helper("status")
+    assert status.returncode == 0 and "Traceback" not in status.stderr, status.stderr
+    if not reverted:
+        stale = host.helper("confirm", "--since", "abc", "--admin", "42")
+        assert stale.returncode == 2 and "Traceback" not in stale.stderr
+        ok = host.helper("confirm", "--since", str(st["armed_at"]), "--admin", "42")
+        assert ok.returncode == 0 and _deadman(host)["state"] == "confirmed", ok.stdout + ok.stderr
+
+
 def test_a_local_connection_proves_nothing(tmp_path: Path) -> None:
     host = Host(tmp_path, incoming="ACCEPT")
     assert host.apply().returncode == 0
@@ -898,6 +944,29 @@ def test_save_and_restore_put_the_firewall_back(tmp_path: Path) -> None:
     assert not host.h(DEADMAN).exists(), "the dead-man state this run created is gone"
     assert "systemctl stop vpn-bot-ufw-deadman-watch.timer" in host.log("systemctl")
     assert "ufw reload" in host.ufw_mutations()
+
+
+def test_restore_puts_back_non_utf8_bytes_and_the_saved_mode(tmp_path: Path) -> None:
+    """Audit Z07-012: restore decoded the snapshot with surrogateescape and wrote it as
+    strict UTF-8 — a non-UTF-8 byte (a latin-1 comment in /etc/default/ufw) raised
+    UnicodeEncodeError and deploy.sh's rollback died with a traceback; a file gone since
+    the save came back 0640 whatever it was."""
+    host = Host(tmp_path)
+    defaults = host.h("etc/default/ufw")
+    defaults.write_bytes(b"# caf\xe9 (latin-1)\n" + defaults.read_bytes())
+    defaults.chmod(0o644)
+    before = defaults.read_bytes()
+    snap = tmp_path / "snap"
+    assert host.helper("save", "--dir", str(snap)).returncode == 0
+    for change in ("rewritten", "gone"):
+        if change == "rewritten":
+            defaults.write_bytes(b'DEFAULT_INPUT_POLICY="ACCEPT"\n')
+        else:
+            defaults.unlink()
+        proc = host.helper("restore", "--dir", str(snap))
+        assert proc.returncode == 0 and "Traceback" not in proc.stderr, (change, proc.stdout + proc.stderr)
+        assert defaults.read_bytes() == before, change
+        assert defaults.stat().st_mode & 0o777 == 0o644, change
 
 
 def test_status_is_one_line(tmp_path: Path) -> None:
@@ -1283,6 +1352,76 @@ def test_the_bot_tells_a_pending_change_once_and_confirms_through_the_helper(tmp
         assert len(sent) == 2 and sent[1][1] is None
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("fields", [
+    pytest.param({"changes": 7, "ssh_ports": 5}, id="numbers"),
+    pytest.param({"changes": "incoming", "ssh_ports": "54321"}, id="strings"),
+    pytest.param({"changes": {"what": "x"}, "ssh_ports": [True, 54321, "22"]}, id="dict_and_junk_ports"),
+])
+def test_a_deadman_state_with_junk_lists_is_read_not_raised(tmp_path: Path, fields: dict[str, Any]) -> None:
+    """Audit Z07-008: `changes` / `ssh_ports` that are not lists raised TypeError, which
+    read() does not catch — the monitor failed every 30 s and the button could not be
+    confirmed. They are now shown as unknown."""
+    from services.ufw import UfwDeadmanMonitor, parse_state
+
+    raw = json.dumps({"state": "pending", "armed_at": 1700000000, **fields})
+    s = parse_state(raw)
+    assert s.changes == "?" and s.ssh_ports in ("", "54321"), s
+    state = tmp_path / "ufw-deadman.json"
+    state.write_text(raw, encoding="utf-8")
+    sent: list[str] = []
+
+    async def send(text: str, markup: Any) -> None:
+        sent.append(text)
+
+    mon = UfwDeadmanMonitor(store=_Meta(), admin_ids=frozenset({42}), path=state, send=send)
+    asyncio.run(mon.check_once())
+    assert len(sent) == 1
+
+
+def test_the_deadman_button_works_in_a_private_chat_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z07-006: «Подтвердить» asks for a TOTP code, typed into the chat the button
+    is in — a group, after a forward. The button is refused there before anything else."""
+    from types import SimpleNamespace
+
+    from bot.handlers import ufw as handlers
+    from i18n import t
+
+    calls: list[tuple[Any, ...]] = []
+
+    class _Seen:
+        async def require_superadmin(self, user_id: int) -> None:
+            calls.append(("require_superadmin", user_id))
+
+        async def confirm(self, *args: Any) -> str:
+            calls.append(("confirm", *args))
+            return "confirmed"
+
+    class _Cb:
+        def __init__(self, chat_type: str) -> None:
+            self.data = "ufw:ok:1700000000"
+            self.from_user = SimpleNamespace(id=42)
+            self.message = SimpleNamespace(chat=SimpleNamespace(id=-100, type=chat_type), message_id=1)
+            self.alerts: list[tuple[str | None, bool | None]] = []
+
+        async def answer(self, text: str | None = None, show_alert: bool | None = None, **_: Any) -> None:
+            self.alerts.append((text, show_alert))
+
+    seen = _Seen()
+    services = SimpleNamespace(users=seen, ufw_deadman=seen, totp=None)
+    group = _Cb("group")
+    asyncio.run(handlers.ufw_deadman_confirm(group, services, None))  # type: ignore[arg-type]
+    assert calls == [] and group.alerts == [(t("admin_private_only_text"), True)]
+    checked: list[str] = []
+
+    async def private(callback: Any, text: str | None = None) -> bool:
+        checked.append(callback.message.chat.type)
+        return True
+
+    monkeypatch.setattr(handlers, "ensure_private_callback", private)
+    asyncio.run(handlers.ufw_deadman_confirm(_Cb("private"), services, None))  # type: ignore[arg-type]
+    assert checked == ["private"] and ("confirm", 42, 1700000000) in calls, calls
 
 
 def test_the_sudoers_grant_is_apply_and_confirm_only() -> None:

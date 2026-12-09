@@ -13,5 +13,7 @@ After=network-online.target ssh.socket ssh.service vpn-relay.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/vpn-bot-ssh-port advance
-# A relay re-applies its input filter, which may wait for main's probe (2 x 20 s).
-TimeoutStartSec=300
+# A relay re-applies its input filter, which may wait for main's probe (2 x 20 s); main
+# closes the old port with vpn-bot-ufw-apply apply (up to UFW_APPLY_TIMEOUT = 240 s) after
+# the listen check — a kill half way through phase 2 is what this must never do.
+TimeoutStartSec=420

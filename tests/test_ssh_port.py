@@ -390,6 +390,21 @@ def test_ssh_port_that_is_no_port_or_a_services_port_is_refused(tmp_path: Path, 
     assert "action=refused" in proc.stdout and why in proc.stdout
 
 
+@pytest.mark.parametrize(("env", "why"), [
+    pytest.param("SSH_PORT=8444\n", "HYSTERIA2_AUTH_LISTEN", id="hy2_auth_default"),
+    pytest.param("SSH_PORT=9999\n", "HYSTERIA2_STATS_LISTEN", id="hy2_stats_default"),
+    pytest.param("SSH_PORT=7000\nHYSTERIA2_AUTH_LISTEN=127.0.0.1:7000\n", "HYSTERIA2_AUTH_LISTEN", id="hy2_auth_set"),
+    pytest.param("SSH_PORT=7001\nHYSTERIA2_STATS_LISTEN=[::1]:7001\n", "HYSTERIA2_STATS_LISTEN", id="hy2_stats_v6"),
+])
+def test_the_hy2_loopback_ports_are_taken_while_hy2_is_stopped(tmp_path: Path, env: str, why: str) -> None:
+    """Audit Z07-010: hy2-auth and hy2's stats API listen on loopback (config/settings.py
+    defaults 127.0.0.1:8444 / :9999). Only `ss` guarded them: with hy2 stopped at plan
+    time, SSH_PORT=8444 was accepted and ssh.socket took the port hy2-auth needs."""
+    host = Host(tmp_path, "main", listening=(54321,), env=env)
+    proc = host.helper("plan")
+    assert proc.returncode == 3 and "action=refused" in proc.stdout and why in proc.stdout, proc.stdout
+
+
 def test_a_port_another_process_listens_on_is_refused(tmp_path: Path) -> None:
     host = Host(tmp_path, "main", listening=(22,), env="SSH_PORT=2222\n")
     host.flag("other", "2222 nginx\n")
@@ -449,6 +464,52 @@ def test_a_connection_from_outside_on_the_new_port_in_the_sshd_log_is_a_proof(tm
     assert any("-u ssh.service" in ln and "--since @" in ln for ln in host.log("journalctl"))
 
 
+def test_the_firewall_apply_is_not_killed_half_way() -> None:
+    """Audit Z07-002: firewall-open/-close run `vpn-bot-ufw-apply apply`, which itself
+    waits up to 180 s for its `plan` of the ssh ports. A shorter timeout here killed it
+    half way (its lock released, a ufw child still running), and the unit must outlast
+    the apply plus the listen check of phase 2."""
+    text = HELPER.read_text(encoding="utf-8")
+    m = re.search(r"^UFW_APPLY_TIMEOUT = (\d+)$", text, re.M)
+    assert m is not None
+    timeout = int(m.group(1))
+    calls = re.findall(r'run\(\[str\(ctx\.host\(UFW_APPLY\)\), "apply"\](.*)\)', text)
+    assert calls == [", timeout=UFW_APPLY_TIMEOUT"] * 2, calls
+    ufw_apply = (ROOT / "scripts" / "vpn-bot-ufw-apply").read_text(encoding="utf-8")
+    inner = re.search(r'rc, text = run\(\[\*argv, "plan"\], timeout=(\d+)\)', ufw_apply)
+    assert inner is not None and timeout > int(inner.group(1)) + 30, (timeout, inner)
+    unit = (ROOT / "deploy/host/systemd/vpn-bot-ssh-port.service").read_text(encoding="utf-8")
+    start = re.search(r"^TimeoutStartSec=(\d+)$", unit, re.M)
+    assert start is not None and int(start.group(1)) >= timeout + 120, (start, timeout)
+
+
+def test_the_journal_read_is_bounded(tmp_path: Path) -> None:
+    """Audit Z07-001: every journalctl call carries `-n <bound>` — a phase 1 that waits
+    for days next to a brute force on the old port must not pull the whole sshd log
+    into RAM. The stub here honours -n like journalctl: a connection older than the
+    newest <bound> entries is not read."""
+    host = Host(tmp_path, "relay")
+    host.phase1()
+    _stub(host.stub / "journalctl", 'echo "journalctl $*" >> "$LOGS/journalctl.log"\n'
+          'n=""; while (( $# )); do [[ "$1" == -n ]] && n="$2"; shift; done\n'
+          '[[ -n "$n" ]] || { echo "unbounded journal read" >&2; exit 64; }\n'
+          'tail -n "$n" "$SD/journal" 2>/dev/null; exit 0\n')
+    text = HELPER.read_text(encoding="utf-8")
+    bound = int(re.search(r"^JOURNAL_MAX_LINES = (\d+)$", text, re.M).group(1))  # type: ignore[union-attr]
+    assert 1000 <= bound <= 50000, bound
+    # The only proof is older than the newest <bound> entries: not read, no proof.
+    noise = CONN.format(raddr="203.0.113.7", laddr="198.51.100.7", lport=22)
+    host.flag("journal", CONN.format(raddr="203.0.113.9", laddr="198.51.100.7", lport=54321) + "\n"
+              + (noise + "\n") * bound)
+    plan = host.plan()
+    assert plan["proof"] == "none", plan
+    calls = host.log("journalctl")
+    assert calls and all(f" -n {bound}" in ln for ln in calls), calls
+    # Within the bound it is found.
+    host.flag("journal", (noise + "\n") * 10 + CONN.format(raddr="203.0.113.9", laddr="198.51.100.7", lport=54321) + "\n")
+    assert host.plan()["proof"] == "journal"
+
+
 def test_the_bots_confirmation_is_a_proof_and_a_stale_button_is_refused(tmp_path: Path) -> None:
     host = Host(tmp_path, "main", env="SSH_PORT=60022\n")
     since = host.phase1((54321,), 60022)
@@ -462,6 +523,75 @@ def test_the_bots_confirmation_is_a_proof_and_a_stale_button_is_refused(tmp_path
     assert state is not None and state["bot_confirm"]["admin_id"] == 77
     plan = host.plan()
     assert plan["action"] == "finish" and plan["proof"] == "bot", plan
+
+
+STATE_LOCK = "/run/vpn-bot-ssh-migration.lock"
+
+
+def _waits_on(proc: subprocess.Popen[str], lock: Path) -> None:
+    """Until *proc* has *lock* open (it is at its flock) — polled, never slept on."""
+    fd_dir = Path(f"/proc/{proc.pid}/fd")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        assert proc.poll() is None, proc.communicate()
+        try:
+            if any(os.readlink(fd) == str(lock) for fd in fd_dir.iterdir()):
+                return
+        except OSError:
+            pass
+        time.sleep(0.02)
+    proc.kill()
+    raise AssertionError(f"the helper never opened {lock}: {proc.communicate()}")
+
+
+def _finished_meanwhile(host: Host, cmd: list[str]) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+    """Audit Z07-003: *cmd* runs while the state lock is held; the migration is finished
+    under it (as `advance`'s `record finish` does), then the lock goes. The state *cmd*
+    then reads is the finished one — it must not write back the phase 1 it saw before."""
+    lock = host.h(STATE_LOCK)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        argv = ["python3", "-I", str(HELPER), "--env", str(host.env_file), "--repo", str(ROOT),
+                "--role", host.role, "--root", str(host.root), *cmd]
+        proc = subprocess.Popen(argv, env=host.env_run(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            _waits_on(proc, lock)
+            st = host.state()
+            assert st is not None
+            st.update({"phase": 2, "done_at": int(time.time()), "done_iso": _iso(time.time()),
+                       "proof": {"kind": "journal", "detail": "x", "at": int(time.time())}})
+            host.put(STATE, json.dumps(st))
+        except BaseException:
+            proc.kill()
+            proc.communicate()
+            raise
+    finally:
+        os.close(fd)
+    out, err = proc.communicate(timeout=60)
+    after = host.state()
+    assert after is not None
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err), after
+
+
+def test_the_bots_confirm_waits_for_the_state_lock_and_never_undoes_a_finish(tmp_path: Path) -> None:
+    host = Host(tmp_path, "main", env="SSH_PORT=60022\n")
+    since = host.phase1((54321,), 60022)
+    proc, after = _finished_meanwhile(host, ["confirm", "--port", "60022", "--since", str(since), "--admin", "77"])
+    assert proc.returncode == 0 and "already finished" in proc.stdout, proc.stdout + proc.stderr
+    assert after["phase"] == 2 and after.get("bot_confirm") is None, after
+    assert not [c for c in host.log("systemctl") if "vpn-bot-ssh-port.service" in c]
+
+
+def test_the_agents_confirm_reads_the_state_again_under_the_lock(tmp_path: Path) -> None:
+    host = Host(tmp_path, "relay")
+    since = host.phase1()
+    proc, after = _finished_meanwhile(host, ["confirm-session", "--port", "54321", "--since", str(since),
+                                             "--local-port", "54321", "--addr", "203.0.113.5", "--listen-wait", "0"])
+    assert proc.returncode == 0 and "already finished" in proc.stdout, proc.stdout + proc.stderr
+    assert after["phase"] == 2 and "agent_confirm" not in after, after
+    assert not host.log("vpn-relay-apply"), "phase 2 did not run a second time"
 
 
 # --------------------------------------------------------------------------- #
@@ -1212,6 +1342,144 @@ def test_bot_tells_each_step_once_and_confirms_through_the_helper(tmp_path: Path
     asyncio.run(scenario())
 
 
+
+def test_a_called_off_migration_is_told_once_and_only_if_its_start_was(tmp_path: Path) -> None:
+    """Audit Z07-014: the docs listed the start and done messages only. The "called off"
+    message goes out once, and only for a migration whose start the superadmins were told
+    of; both docs now say so."""
+    from services.ssh_port import SshPortMonitor
+
+    state = tmp_path / "ssh-migration.json"
+    sent: list[str] = []
+
+    async def send(text: str, _markup: Any) -> None:
+        sent.append(text)
+
+    meta = _Meta()
+    mon = SshPortMonitor(store=meta, admin_ids=frozenset({5}), path=state, send=send)
+
+    def phase(n: int, since: int) -> None:
+        state.write_text(json.dumps({"from": [54321], "to": 60022, "phase": n, "since": since}))
+
+    async def scenario() -> None:
+        phase(0, 1700000000)                 # called off before the bot saw phase 1
+        await mon.check_once()
+        assert sent == [], "nothing was started, nothing is called off"
+        phase(1, 1700000100)
+        await mon.check_once()
+        phase(0, 1700000100)
+        await mon.check_once()
+        await SshPortMonitor(store=meta, admin_ids=frozenset({5}), path=state, send=send).check_once()
+        assert len(sent) == 2 and "54321" in sent[1] and "60022" in sent[1], sent
+
+    asyncio.run(scenario())
+    en, ru = (" ".join((ROOT / "docs" / name).read_text(encoding="utf-8").split())
+              for name in ("host-state.md", "host-state.ru.md"))
+    assert "when the migration is called off" in en and "only if it had told them that phase 1 started" in en
+    assert "об отмене переезда" in ru and "только если он сообщал о старте фазы 1" in ru
+
+
+class _Cb:
+    """A callback query from a chat of *chat_type* (a forward into a group keeps the button)."""
+
+    def __init__(self, data: str, chat_type: str) -> None:
+        from types import SimpleNamespace
+
+        self.data = data
+        self.from_user = SimpleNamespace(id=5)
+        self.message = SimpleNamespace(chat=SimpleNamespace(id=-100, type=chat_type), message_id=1)
+        self.alerts: list[tuple[str | None, bool | None]] = []
+
+    async def answer(self, text: str | None = None, show_alert: bool | None = None, **_: Any) -> None:
+        self.alerts.append((text, show_alert))
+
+
+class _Calls:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    async def require_superadmin(self, user_id: int) -> None:
+        self.calls.append(("require_superadmin", user_id))
+
+    async def confirm(self, *args: Any) -> str:
+        self.calls.append(("confirm", *args))
+        return "confirmed"
+
+
+@pytest.mark.parametrize("data", ["sshport:ok:60022:1700000000", "sshport:r:ok:1:54321:1763460000"])
+def test_the_ssh_port_buttons_work_in_a_private_chat_only(data: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z07-006: «Подтвердить» asks for a TOTP code, typed into the chat the button
+    is in — a group, after a forward. The button is refused there before anything else."""
+    from types import SimpleNamespace
+
+    from bot.handlers import ssh_port as handlers
+    from i18n import t
+
+    seen = _Calls()
+    services = SimpleNamespace(users=seen, ssh_port=seen, relays=seen, totp=None)
+    relay = ":r:" in data
+
+    def run(cb: _Cb) -> None:
+        if relay:
+            asyncio.run(handlers.relay_ssh_port_button(cb, None, services))  # type: ignore[arg-type]
+        else:
+            asyncio.run(handlers.ssh_port_confirm(cb, services, None))  # type: ignore[arg-type]
+
+    cb = _Cb(data, "supergroup")
+    run(cb)
+    assert seen.calls == [] and cb.alerts == [(t("admin_private_only_text"), True)]
+    if not relay:
+        checked: list[str] = []
+
+        async def private(callback: Any, text: str | None = None) -> bool:
+            checked.append(callback.message.chat.type)
+            return True
+
+        monkeypatch.setattr(handlers, "ensure_private_callback", private)
+        run(_Cb(data, "private"))
+        assert checked == ["private"] and ("confirm", 5, 60022, 1700000000) in seen.calls, seen.calls
+
+
+def test_a_relay_confirm_that_fails_before_its_steps_still_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z07-009: steps_text was set only in the inner `finally`; a ServiceError
+    before it (the progress message itself) hit an unbound local — a generic error
+    instead of relay_ssh_port_failed with the reason."""
+    from types import SimpleNamespace
+
+    from bot.handlers import ssh_port as handlers
+    from i18n import t
+    from services.errors import ServiceError
+
+    async def ok(*_: Any) -> bool:
+        return True
+
+    class _Broken:
+        def __init__(self, *_: Any, **__: Any) -> None:
+            pass
+
+        async def push(self, *_: Any, **__: Any) -> None:
+            raise ServiceError("the progress message cannot be shown")
+
+    shown: list[str] = []
+
+    async def screen(_services: Any, _actor: int, _relay_id: int, notice: str | None = None) -> tuple[str, None]:
+        return notice or "", None
+
+    async def edit(_message: Any, text: str, **_: Any) -> bool:
+        shown.append(text)
+        return True
+
+    monkeypatch.setattr(handlers, "ensure_private_callback", ok)
+    monkeypatch.setattr(handlers, "ProgressMessage", _Broken)
+    monkeypatch.setattr(handlers, "_relay_screen", screen)
+    monkeypatch.setattr(handlers, "safe_edit_message_text", edit)
+    seen = _Calls()
+    cb = _Cb("sshport:r:ok:1:54321:1763460000", "private")
+    asyncio.run(handlers.relay_ssh_port_button(cb, None, SimpleNamespace(users=seen, relays=seen, totp=None)))  # type: ignore[arg-type]
+    assert len(shown) == 1 and shown[0].startswith(t("relay_ssh_port_failed", error="").split(":")[0]), shown
+    assert "the progress message cannot be shown" in shown[0]
+
+
 def test_the_sudoers_grant_is_the_confirm_verb_only() -> None:
     text = (ROOT / "deploy/sudoers.d/vpn-bot.example").read_text(encoding="utf-8")
     grants = [ln.strip().rstrip(",\\").strip() for ln in text.splitlines() if "vpn-bot-ssh-port" in ln and not ln.lstrip().startswith("#")]
@@ -1264,6 +1532,35 @@ def test_a_relay_in_phase1_is_asked_once_in_bold_with_both_buttons(tmp_path: Pat
     assert len(sent) == 2
 
 
+def test_two_relays_told_together_are_both_remembered(tmp_path: Path) -> None:
+    """Audit Z07-011: relay_status read the map of told relays, awaited the send and wrote
+    the map back — two statuses at once each wrote a map without the other's entry, and
+    the lost relay was asked again on its next status."""
+    from services.ssh_port import SshPortMonitor
+
+    meta = _Meta()
+    sent: list[str] = []
+    release = asyncio.Event()
+
+    async def send(text: str, markup: Any) -> None:
+        sent.append(text)
+        await release.wait()          # both statuses are in flight before either is sent
+
+    monitor = SshPortMonitor(store=meta, admin_ids=frozenset({1}), path=tmp_path / "none.json", send=send)
+
+    async def go() -> None:
+        first = asyncio.create_task(monitor.relay_status(_Relay(7, "ru1"), {"ssh_migration": RELAY_PLAN}))
+        second = asyncio.create_task(monitor.relay_status(_Relay(8, "ru2"), {"ssh_migration": RELAY_PLAN}))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=10)
+
+    asyncio.run(go())
+    assert len(sent) == 2
+    assert json.loads(meta.data["relay_ssh_port_alerted"]) == {"7": 1763460000, "8": 1763460000}
+
+
 @pytest.mark.parametrize(
     "data", ["sshport:r:ok:7:0:1", "sshport:r:ok:7:54321", "sshport:r:drop:7:1", "sshport:r:keep:x:1",
              "sshport:r:ok:7:70000:1", "sshport:ok:54321:1"],
@@ -1272,6 +1569,62 @@ def test_bad_relay_buttons_are_not_parsed(data: str) -> None:
     from services.ssh_port import parse_relay_callback
 
     assert parse_relay_callback(data) is None
+
+
+@pytest.mark.parametrize("data", [
+    pytest.param("sshport:r:ok:7:²:1763460000", id="relay_port_superscript"),
+    pytest.param("sshport:r:keep:\u0667:1763460000", id="relay_id_arabic_indic"),
+    pytest.param("sshport:ok:²:1700000000", id="main_port_superscript"),
+    pytest.param("sshport:ok:60022:\uff11\uff17", id="main_since_fullwidth"),
+    pytest.param("ufw:ok:²", id="ufw_superscript"),
+])
+def test_non_ascii_digits_are_a_stale_button_not_a_crash(data: str) -> None:
+    """Audit Z07-007: str.isdigit() takes «²», Arabic-Indic and fullwidth digits; int() then raised ValueError
+    and the admin saw a generic error instead of «the button is stale»."""
+    from services import ssh_port, ufw
+
+    parse = (ufw.parse_callback_data if data.startswith("ufw:")
+             else ssh_port.parse_relay_callback if ":r:" in data else ssh_port.parse_callback_data)
+    assert parse(data) is None
+
+
+def test_a_relay_port_typed_in_non_ascii_digits_is_refused_as_a_bad_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z07-007: «²» passed isdigit() and int() raised — a generic error instead of
+    relay_ssh_port_bad; nothing reaches the relay."""
+    from types import SimpleNamespace
+
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.base import StorageKey
+    from aiogram.fsm.storage.memory import MemoryStorage
+
+    from bot.handlers import ssh_port as handlers
+    from i18n import t
+
+    async def ok(*_: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(handlers, "ensure_private_message", ok)
+    seen = _Calls()
+    services = SimpleNamespace(users=seen, relays=seen, totp=None)
+    answers: list[str] = []
+
+    class _Msg:
+        text = "²"
+        from_user = SimpleNamespace(id=5)
+        chat = SimpleNamespace(id=5, type="private")
+
+        async def answer(self, text: str, **_: Any) -> None:
+            answers.append(text)
+
+    async def go() -> None:
+        state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=5, user_id=5))
+        await state.set_state(handlers.RelaySshPortStates.port)
+        await state.update_data({"relay_id": 1})
+        await handlers.relay_ssh_port_set_input(_Msg(), state, services)  # type: ignore[arg-type]
+
+    asyncio.run(go())
+    assert answers == [t("relay_ssh_port_bad", value="²")], answers
+    assert seen.calls == [("require_superadmin", 5)]
 
 
 def test_every_sshd_check_of_deploy_sh_has_its_privilege_separation_directory() -> None:
@@ -1292,3 +1645,24 @@ def test_every_sshd_check_of_deploy_sh_has_its_privilege_separation_directory() 
     for i in calls:
         start = max(j for j in range(i + 1) if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\(\) \{", lines[j]))
         assert any("sshd_privsep_dir" in ln for ln in lines[start:i]), f"deploy.sh:{i + 1}: {lines[i].strip()}"
+
+
+def test_the_handlers_nested_callbacks_shadow_no_argument_and_need_no_type_ignore() -> None:
+    """Audit Z07-016: «Подтвердить»'s on_progress(step, state) shadowed the handler's
+    FSMContext `state`, and _progress_edit took `object` behind a type: ignore. Nested
+    callbacks now use their own names and the edit callable is typed as aiogram's."""
+    import ast
+
+    src = (ROOT / "bot" / "handlers" / "ssh_port.py").read_text(encoding="utf-8")
+    assert "type: ignore" not in src
+    funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+    def names(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+        a = fn.args
+        return {x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs)}
+
+    shadowed = [(outer.name, inner.name, sorted(names(outer) & names(inner)))
+                for outer in ast.walk(ast.parse(src)) if isinstance(outer, funcs)
+                for inner in ast.walk(outer) if isinstance(inner, funcs) and inner is not outer
+                and names(outer) & names(inner)]
+    assert shadowed == []

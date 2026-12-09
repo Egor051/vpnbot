@@ -22,7 +22,13 @@ from typing import Any
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InaccessibleMessage,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from bot import nav
 from bot.container import Services
@@ -62,6 +68,9 @@ async def ssh_port_confirm(callback: CallbackQuery, services: Services, state: F
     if callback.from_user is None or callback.data is None:
         return
     try:
+        # Private chats only: the TOTP code the gate asks for is typed into this chat.
+        if not await ensure_private_callback(callback, t("admin_private_only_text")):
+            return
         await require_superadmin(services, callback.from_user.id)
         parsed = parse_callback_data(callback.data)
         if parsed is None or services.ssh_port is None:
@@ -170,8 +179,9 @@ def ssh_port_steps() -> list[tuple[str, str]]:
     return [(key, t(f"relay_ssh_port_step_{key}")) for key in ("probe", "phase2", "jump", "filter")]
 
 
-async def _progress_edit(message: object, text: str, *, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
-    return await safe_edit_message_text(message, text, reply_markup=reply_markup)  # type: ignore[arg-type]
+async def _progress_edit(message: Message | InaccessibleMessage | None, text: str, *,
+                         reply_markup: InlineKeyboardMarkup | None = None) -> bool:
+    return await safe_edit_message_text(message, text, reply_markup=reply_markup)
 
 
 async def _guard(callback: CallbackQuery, services: Services) -> bool:
@@ -247,7 +257,8 @@ async def relay_ssh_port_set_input(message: Message, state: FSMContext, services
             return
         relay_id = int((await state.get_data()).get("relay_id") or 0)
         raw = (message.text or "").strip()
-        if not raw.isdigit() or not 1 <= int(raw) <= 65535:
+        # ASCII digits only: str.isdigit() also takes «²», which int() then refuses.
+        if not (raw.isascii() and raw.isdigit() and len(raw) <= 5) or not 1 <= int(raw) <= 65535:
             await message.answer(t("relay_ssh_port_bad", value=h(raw[:20])))
             return
         await state.clear()
@@ -269,6 +280,9 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
     if callback.from_user is None or callback.data is None:
         return
     try:
+        # Private chats only: the TOTP code the gate asks for is typed into this chat.
+        if not await ensure_private_callback(callback, t("admin_private_only_text")):
+            return
         await require_superadmin(services, callback.from_user.id)
         parsed = parse_relay_callback(callback.data)
         if parsed is None:
@@ -279,14 +293,17 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
         verb, relay_id, port, since = parsed
         actor = callback.from_user.id
         await safe_callback_answer(callback, t("relay_ssh_port_working"))
+        # The steps shown so far; empty when the progress message itself failed.
+        steps_text = ""
         try:
             if verb == "ok":
                 view = ProgressMessage(callback.message, t("relay_ssh_port_progress", port=port),
                                        steps_of(ssh_port_steps()), edit=_progress_edit)
                 await view.push(force=True)
 
-                async def on_progress(step: str, state: str) -> None:
-                    view.set(step, state)
+                # step_state, not state: the handler's FSMContext is `state`.
+                async def on_progress(step: str, step_state: str) -> None:
+                    view.set(step, step_state)
                     await view.push()
 
                 try:
@@ -304,7 +321,7 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
                 notice = t("relay_ssh_port_kept") if verb == "keep" else t("relay_ssh_port_resumed")
         except ServiceError as exc:
             notice = t("relay_ssh_port_failed", error=h(service_error_text(exc)))
-            if verb == "ok":
+            if steps_text:
                 notice = f"{steps_text}\n\n{notice}"
         text, markup = await _relay_screen(services, actor, relay_id, notice)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)

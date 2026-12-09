@@ -271,14 +271,15 @@ def read_text(path: Path) -> str | None:
         return fh.read()
 
 
-def write_atomic(ctx: Ctx, path: Path, data: str, mode: int = 0o644) -> None:
-    """A temporary file in the same directory (never follows a planted link), then rename."""
+def write_atomic(ctx: Ctx, path: Path, data: str | bytes, mode: int = 0o644) -> None:
+    """A temporary file in the same directory (never follows a planted link), then rename.
+    Bytes are written as they are (a restored snapshot need not be UTF-8)."""
     fence(ctx, path)
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(data)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data if isinstance(data, bytes) else data.encode("utf-8"))
             fh.flush()
             os.fsync(fh.fileno())
         os.chmod(tmp, mode)
@@ -1277,6 +1278,18 @@ def load_deadman(ctx: Ctx) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def int_field(value: object) -> int | None:
+    """An integer of the dead-man state as this helper writes it (never a bool or a string)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def ports_field(value: object) -> list[int]:
+    """The ports of a state field, whatever it holds: only the TCP port numbers in a list."""
+    if not isinstance(value, list):
+        return []
+    return [p for p in value if int_field(p) is not None and 1 <= p <= 65535]
+
+
 def deadman_text(ctx: Ctx) -> str:
     st = load_deadman(ctx)
     if st is None:
@@ -1284,7 +1297,7 @@ def deadman_text(ctx: Ctx) -> str:
     state = st.get("state")
     if state == "pending":
         return (f"PENDING CONFIRM (reverts at {st.get('deadline_iso', '?')} unless a new ssh connection from outside "
-                f"on {csv(st.get('ssh_ports') or [])} or «Подтвердить» in the bot) — {describe(st)}")
+                f"on {csv(ports_field(st.get('ssh_ports')))} or «Подтвердить» in the bot) — {describe(st)}")
     if state == "confirmed":
         return f"confirmed {st.get('done_iso', '?')} ({st.get('proof', '?')}) — {describe(st)}"
     if state == "reverted":
@@ -1294,7 +1307,8 @@ def deadman_text(ctx: Ctx) -> str:
 
 def describe(st: dict[str, Any]) -> str:
     parts: list[str] = []
-    for c in st.get("changes") or []:
+    changes = st.get("changes")
+    for c in changes if isinstance(changes, list) else []:
         if isinstance(c, dict):
             parts.append(f"{c.get('what')}: {c.get('from')} -> {c.get('to')}")
     return "; ".join(parts) or "?"
@@ -1383,17 +1397,28 @@ def check_pending(ctx: Ctx) -> int:
         stop_timer()
         print("vpn-bot-ufw-apply: no UFW change waits for a proof")
         return 0
-    armed = int(st.get("armed_at") or 0)
-    deadline = int(st.get("deadline") or 0)
+    armed = int_field(st.get("armed_at")) or 0
+    deadline = int_field(st.get("deadline")) or 0
     proof = ""
-    bc = st.get("bot_confirm")
-    if isinstance(bc, dict) and int(bc.get("at") or 0) >= armed:
-        proof = f"bot: superadmin {bc.get('admin_id')} pressed «Подтвердить» ({iso(int(bc.get('at') or 0))})"
-    if not proof:
-        ports = sorted({*(int(p) for p in st.get("ssh_ports") or []), *live_ssh_ports(ctx, listeners("tcp"))[0]})
-        detail = journal_proof(ctx, ports, armed)
-        if detail:
-            proof = f"journal: {detail}"
+    if armed <= 0 or deadline <= 0:
+        # Not a state this helper wrote: no proof can be judged against it and there is
+        # no deadline to wait for — the change goes back now, as its deadline would do.
+        print("vpn-bot-ufw-apply: the dead-man state has no valid armed_at/deadline — reverting now")
+        deadline = 0
+    else:
+        bc = st.get("bot_confirm")
+        at = int_field(bc.get("at")) if isinstance(bc, dict) else None
+        if isinstance(bc, dict) and at is not None and at >= armed:
+            proof = f"bot: superadmin {bc.get('admin_id')} pressed «Подтвердить» ({iso(at)})"
+        if not proof:
+            # The window opens once the change is made (changed_at): a connection logged
+            # while the old policy still held proves nothing about the new one.
+            changed = int_field(st.get("changed_at"))
+            since = changed if changed is not None and changed >= armed else armed
+            ports = sorted({*ports_field(st.get("ssh_ports")), *live_ssh_ports(ctx, listeners("tcp"))[0]})
+            detail = journal_proof(ctx, ports, since)
+            if detail:
+                proof = f"journal: {detail}"
     if proof:
         finish_deadman(ctx, st, "confirmed", proof)
         print(f"vpn-bot-ufw-apply: UFW change confirmed ({proof}) — {describe(st)}; dead-man stopped")
@@ -1428,7 +1453,7 @@ def confirm(ctx: Ctx, since: int, admin: int) -> int:
         raise Refused("admin id must be a positive Telegram id")
     with lock(ctx):
         st = load_deadman(ctx)
-        if st is None or st.get("state") != "pending" or int(st.get("armed_at") or 0) != since:
+        if st is None or st.get("state") != "pending" or int_field(st.get("armed_at")) != since:
             raise Refused(f"no UFW change armed at {since} is waiting for a proof — the button is stale")
         now = int(time.time())
         st["bot_confirm"] = {"admin_id": admin, "at": now}
@@ -1624,6 +1649,12 @@ def arm_and_change(ctx: Ctx, plan: Plan, risky: list[dict[str, str]], failures: 
             fail(failures, f"ufw --force enable failed (rc {rc}): {one(text.strip())}")
         else:
             say("ufw enabled")
+    # The proof window opens with the next whole second after the change: an ssh
+    # connection logged between the arming and the change (a scanner hits port 22 every
+    # few seconds) came in under the OLD policy and proves nothing about the new one.
+    changed = int(time.time()) + 1
+    st.update({"changed_at": changed, "changed_iso": iso(changed)})
+    write_atomic(ctx, ctx.host(DEADMAN_STATE), json.dumps(st, indent=2, sort_keys=True) + "\n")
     return 0
 
 
@@ -1666,8 +1697,9 @@ def restore(ctx: Ctx, d: Path) -> int:
             if was:
                 old = saved.read_bytes()
                 if not host.is_file() or host.read_bytes() != old:
-                    mode = (host.stat().st_mode & 0o777) if host.is_file() else 0o640
-                    write_atomic(ctx, host, old.decode("utf-8", errors="surrogateescape"), mode)
+                    # The bytes and the mode of the snapshot (shutil.copy2 kept both): a file
+                    # with a non-UTF-8 byte, or one that is gone now, comes back as it was.
+                    write_atomic(ctx, host, old, saved.stat().st_mode & 0o777)
                     changed.append(p)
             elif host.exists():
                 fence(ctx, host)
