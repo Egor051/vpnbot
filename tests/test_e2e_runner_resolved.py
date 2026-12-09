@@ -215,9 +215,10 @@ def test_a_name_that_does_not_resolve_puts_it_back(tmp_path: Path) -> None:
     h = Helper(tmp_path)
     h.dropin.write_text(RUNNER_CONTENT, encoding="utf-8")
     (h.sd / "unresolvable").write_text("files.pythonhosted.org\n", encoding="utf-8")
-    res = h.run('runner_resolved_aside "$STASH"; echo "rc=$?"')
+    # A wait of 0 s: no sleep in the suite (Phase 1 runs it on one CPU, CLAUDE.md).
+    res = h.run('runner_resolved_aside "$STASH"; echo "rc=$?"', wait=0)
     assert "rc=1" in res.out
-    assert "files.pythonhosted.org did not resolve within 1s — put back" in res.err
+    assert "files.pythonhosted.org did not resolve within 0s — put back" in res.err
     assert h.dropin.read_text(encoding="utf-8") == RUNNER_CONTENT
     assert h.resolved() == ["without", "with"]
     assert "getent ahosts github.com" not in h.calls(), "it stops at the first name that fails"
@@ -275,7 +276,7 @@ def test_no_production_file_knows_the_runners_dropin() -> None:
     """The exception lives in tests/e2e only: deploy.sh and the check judge every file alike."""
     hits = [str(p.relative_to(ROOT)) for top in ("scripts", "deploy", "services", "bot", "config")
             for p in (ROOT / top).rglob("*")
-            if p.is_file() and b"egress-proxy" in p.read_bytes()]
+            if p.is_file() and "__pycache__" not in p.parts and b"egress-proxy" in p.read_bytes()]
     assert hits == []
     for name in ("90-egress-proxy", "egress-proxy"):
         assert name not in (ROOT / "deploy/host/accepted-overrides.list").read_text(encoding="utf-8")
