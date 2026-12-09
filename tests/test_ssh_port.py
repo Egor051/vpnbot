@@ -449,6 +449,33 @@ def test_a_connection_from_outside_on_the_new_port_in_the_sshd_log_is_a_proof(tm
     assert any("-u ssh.service" in ln and "--since @" in ln for ln in host.log("journalctl"))
 
 
+def test_the_journal_read_is_bounded(tmp_path: Path) -> None:
+    """Audit Z07-001: every journalctl call carries `-n <bound>` — a phase 1 that waits
+    for days next to a brute force on the old port must not pull the whole sshd log
+    into RAM. The stub here honours -n like journalctl: a connection older than the
+    newest <bound> entries is not read."""
+    host = Host(tmp_path, "relay")
+    host.phase1()
+    _stub(host.stub / "journalctl", 'echo "journalctl $*" >> "$LOGS/journalctl.log"\n'
+          'n=""; while (( $# )); do [[ "$1" == -n ]] && n="$2"; shift; done\n'
+          '[[ -n "$n" ]] || { echo "unbounded journal read" >&2; exit 64; }\n'
+          'tail -n "$n" "$SD/journal" 2>/dev/null; exit 0\n')
+    text = HELPER.read_text(encoding="utf-8")
+    bound = int(re.search(r"^JOURNAL_MAX_LINES = (\d+)$", text, re.M).group(1))  # type: ignore[union-attr]
+    assert 1000 <= bound <= 50000, bound
+    # The only proof is older than the newest <bound> entries: not read, no proof.
+    noise = CONN.format(raddr="203.0.113.7", laddr="198.51.100.7", lport=22)
+    host.flag("journal", CONN.format(raddr="203.0.113.9", laddr="198.51.100.7", lport=54321) + "\n"
+              + (noise + "\n") * bound)
+    plan = host.plan()
+    assert plan["proof"] == "none", plan
+    calls = host.log("journalctl")
+    assert calls and all(f" -n {bound}" in ln for ln in calls), calls
+    # Within the bound it is found.
+    host.flag("journal", (noise + "\n") * 10 + CONN.format(raddr="203.0.113.9", laddr="198.51.100.7", lport=54321) + "\n")
+    assert host.plan()["proof"] == "journal"
+
+
 def test_the_bots_confirmation_is_a_proof_and_a_stale_button_is_refused(tmp_path: Path) -> None:
     host = Host(tmp_path, "main", env="SSH_PORT=60022\n")
     since = host.phase1((54321,), 60022)

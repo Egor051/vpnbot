@@ -161,6 +161,11 @@ EXIT_REFUSED = 3
 EXIT_REVERTED = 4
 EXIT_CANNOT = 5
 COMMAND_TIMEOUT = 60
+# The journal proof reads at most the newest JOURNAL_MAX_LINES entries of ssh.service
+# since the start of phase 1 (journalctl -n): a phase 1 that waits for days next to a
+# brute force on the old port must not pull the whole log into RAM (CLAUDE.md: a 1 GB
+# host). ~20000 lines of `short-iso` are a few MB; a proof is a RECENT connection.
+JOURNAL_MAX_LINES = 20000
 
 SELFTEST = os.environ.get("VPN_BOT_SSH_PORT_SELFTEST") == "1"
 
@@ -571,9 +576,10 @@ def is_local(raddr: str, laddr: str, own: set[str]) -> bool:
 
 def journal_proof(ports: Sequence[int], since: int) -> Proof | None:
     """A connection from a non-local address on one of <ports> in the sshd log since
-    <since>. Also the proof of vpn-bot-ufw-apply's dead-man (`proof-journal`)."""
+    <since> — the newest JOURNAL_MAX_LINES entries of it, never more. Also the proof of
+    vpn-bot-ufw-apply's dead-man (`proof-journal`)."""
     out = out_of(["journalctl", "--no-pager", "-q", "-o", "short-iso", "-u", SSH_UNIT,
-                  "--since", f"@{since}"], timeout=120)
+                  "--since", f"@{since}", "-n", str(JOURNAL_MAX_LINES)], timeout=120)
     if not out:
         return None
     own: set[str] | None = None
