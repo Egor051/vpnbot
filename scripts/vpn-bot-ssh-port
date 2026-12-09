@@ -153,6 +153,12 @@ MAIN_TCP_SERVICES: tuple[tuple[str, str], ...] = (
     ("MTPROTO_INTERNAL_STATS_PORT", "8888"),
     ("HEALTH_PORT", ""),
 )
+# Main's loopback listeners given as host:port (config/settings.py): the port after the
+# last ":". Taken while their service is stopped too — `ss` sees only a running one.
+MAIN_TCP_LISTEN_SERVICES: tuple[tuple[str, str], ...] = (
+    ("HYSTERIA2_AUTH_LISTEN", "127.0.0.1:8444"),
+    ("HYSTERIA2_STATS_LISTEN", "127.0.0.1:9999"),
+)
 RELAY_TCP_SERVICES: tuple[tuple[str, str], ...] = (
     ("RELAY_FORWARD_TCP_PORTS", "443"),
     ("RELAY_INPUT_EXTRA_TCP", ""),
@@ -362,6 +368,9 @@ def service_ports(ctx: Ctx) -> dict[int, str]:
         if key == "XRAY_PUBLIC_PORT" and not raw:
             raw = ctx.env("XRAY_SERVER_PORT")
         for p in parse_ports(raw or default):
+            taken.setdefault(p, key)
+    for key, default in MAIN_TCP_LISTEN_SERVICES:
+        for p in parse_ports((ctx.env(key) or default).rpartition(":")[2]):
             taken.setdefault(p, key)
     return taken
 

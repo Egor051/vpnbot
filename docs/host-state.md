@@ -655,7 +655,8 @@ those files is a drift like any other and needs the knob.
 empty = **54321**). Validated before anything changes: a whole number 1..65535 without a leading
 zero; not a TCP port of a service of this role — main: `XRAY_PUBLIC_PORT` (443), `XRAY_XHTTP_PORT`,
 `SUBSCRIPTION_BIND_PORT`, `SUBSCRIPTION_PUBLIC_PORT`, `SOCKS5_PORT`, `MTPROTO_PORT`,
-`MTPROTO_INTERNAL_STATS_PORT`, `HEALTH_PORT`; relay: `RELAY_FORWARD_TCP_PORTS` (443),
+`MTPROTO_INTERNAL_STATS_PORT`, `HEALTH_PORT` and the loopback `HYSTERIA2_AUTH_LISTEN` (8444),
+`HYSTERIA2_STATS_LISTEN` (9999) — taken while hy2 is stopped too; relay: `RELAY_FORWARD_TCP_PORTS` (443),
 `RELAY_INPUT_EXTRA_TCP`, `RELAY_INPUT_CLOSED_TCP` — and not a port another process listens on
 (`ss`). A refusal stops Phase 1: `ssh port: REFUSED — …; nothing was changed`.
 

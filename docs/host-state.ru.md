@@ -656,7 +656,8 @@ SSH-баннером**: при socket activation один listener ничего 
 **54321**). Проверяется до любых изменений: целое 1..65535 без ведущего нуля; не TCP-порт сервиса
 этой роли — main: `XRAY_PUBLIC_PORT` (443), `XRAY_XHTTP_PORT`, `SUBSCRIPTION_BIND_PORT`,
 `SUBSCRIPTION_PUBLIC_PORT`, `SOCKS5_PORT`, `MTPROTO_PORT`, `MTPROTO_INTERNAL_STATS_PORT`,
-`HEALTH_PORT`; relay: `RELAY_FORWARD_TCP_PORTS` (443), `RELAY_INPUT_EXTRA_TCP`,
+`HEALTH_PORT` и loopback-порты `HYSTERIA2_AUTH_LISTEN` (8444), `HYSTERIA2_STATS_LISTEN` (9999) — заняты и
+при остановленном hy2; relay: `RELAY_FORWARD_TCP_PORTS` (443), `RELAY_INPUT_EXTRA_TCP`,
 `RELAY_INPUT_CLOSED_TCP` — и не порт, который слушает другой процесс (`ss`). Отказ останавливает
 Phase 1: `ssh port: REFUSED — …; nothing was changed`.
 

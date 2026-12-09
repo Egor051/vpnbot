@@ -390,6 +390,21 @@ def test_ssh_port_that_is_no_port_or_a_services_port_is_refused(tmp_path: Path, 
     assert "action=refused" in proc.stdout and why in proc.stdout
 
 
+@pytest.mark.parametrize(("env", "why"), [
+    pytest.param("SSH_PORT=8444\n", "HYSTERIA2_AUTH_LISTEN", id="hy2_auth_default"),
+    pytest.param("SSH_PORT=9999\n", "HYSTERIA2_STATS_LISTEN", id="hy2_stats_default"),
+    pytest.param("SSH_PORT=7000\nHYSTERIA2_AUTH_LISTEN=127.0.0.1:7000\n", "HYSTERIA2_AUTH_LISTEN", id="hy2_auth_set"),
+    pytest.param("SSH_PORT=7001\nHYSTERIA2_STATS_LISTEN=[::1]:7001\n", "HYSTERIA2_STATS_LISTEN", id="hy2_stats_v6"),
+])
+def test_the_hy2_loopback_ports_are_taken_while_hy2_is_stopped(tmp_path: Path, env: str, why: str) -> None:
+    """Audit Z07-010: hy2-auth and hy2's stats API listen on loopback (config/settings.py
+    defaults 127.0.0.1:8444 / :9999). Only `ss` guarded them: with hy2 stopped at plan
+    time, SSH_PORT=8444 was accepted and ssh.socket took the port hy2-auth needs."""
+    host = Host(tmp_path, "main", listening=(54321,), env=env)
+    proc = host.helper("plan")
+    assert proc.returncode == 3 and "action=refused" in proc.stdout and why in proc.stdout, proc.stdout
+
+
 def test_a_port_another_process_listens_on_is_refused(tmp_path: Path) -> None:
     host = Host(tmp_path, "main", listening=(22,), env="SSH_PORT=2222\n")
     host.flag("other", "2222 nginx\n")
