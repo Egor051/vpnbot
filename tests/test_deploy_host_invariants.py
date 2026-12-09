@@ -427,3 +427,18 @@ def test_the_host_like_ci_job_runs_the_whole_suite_from_a_worktree() -> None:
     assert re.findall(r"^def (\w+)", plugin, re.MULTILINE) == ["pytest_runtest_logstart", "pytest_runtest_logreport"], (
         "the plugin selects, skips or reorders nothing: it only records (each test as it starts, each failure)"
     )
+
+
+def test_the_networkd_drop_in_points_at_the_deploy_not_at_a_manual_install() -> None:
+    """Audit Z07-015: the drop-in's comment still told to install it by hand and to restart
+    systemd-networkd. The deploy installs it (MANAGED_HOST_FILES, class networkd, main) and
+    never forces a networkd restart; the comment says that, the settings stay as they were."""
+    text = (ROOT / "deploy" / "networkd" / "10-keep-foreign-rules.conf").read_text(encoding="utf-8")
+    comment = " ".join(ln.lstrip("# ") for ln in text.splitlines() if ln.startswith("#"))
+    assert "systemctl restart systemd-networkd" not in comment and "install -o root" not in comment
+    assert "MANAGED_HOST_FILES, class networkd" in comment and "never restarts networkd" in comment
+    settings = [ln for ln in text.splitlines() if ln and not ln.startswith("#")]
+    assert settings == ["[Network]", "ManageForeignRoutingPolicyRules=no", "ManageForeignRoutes=no"]
+    row = ("deploy/networkd/10-keep-foreign-rules.conf|/etc/systemd/networkd.conf.d/10-keep-foreign-rules.conf"
+           "|0644|root:root|networkd|main")
+    assert f'"{row}"' in DEPLOY_SH.read_text(encoding="utf-8")
