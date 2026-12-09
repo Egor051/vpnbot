@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
+
 ### Changed
 
 - **AWG keys take an MTU of 576–1500.** Values below the IPv4 minimum gave a tunnel that cannot carry
