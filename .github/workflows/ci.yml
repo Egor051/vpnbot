@@ -398,6 +398,21 @@ jobs:
       - name: Put the commit under test on a branch
         run: git branch -f e2e-under-test HEAD
 
+      - name: The resolved drop-in some runners carry, on every runner
+        # Some runners get /etc/systemd/resolved.conf.d/90-egress-proxy.conf (DNS=, Domains=~.) at
+        # job start from their own egress-proxy setup, others do not — and it beats the repo's
+        # 10-vpn-bot.conf. A runner without it gets that file here (resolved is not reloaded), so
+        # every run takes the same path whichever runner it lands on: the drill puts the file
+        # aside, restarts systemd-resolved and checks DNS (tests/e2e/runner_resolved.sh).
+        run: |
+          f=/etc/systemd/resolved.conf.d/90-egress-proxy.conf
+          if [ -e "$f" ]; then
+            echo "this runner has its own $f"
+          else
+            sudo install -d -m 0755 /etc/systemd/resolved.conf.d
+            printf '[Resolve]\nDNS=\nDomains=~.\n' | sudo tee "$f" >/dev/null
+          fi
+
       - name: Run the rollback drill
         run: sudo MOCK_PYTHON="$(command -v python)" bash tests/e2e/run_rollback_drill_e2e.sh
 
