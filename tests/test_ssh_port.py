@@ -1388,6 +1388,46 @@ def test_the_ssh_port_buttons_work_in_a_private_chat_only(data: str, monkeypatch
         assert checked == ["private"] and ("confirm", 5, 60022, 1700000000) in seen.calls, seen.calls
 
 
+def test_a_relay_confirm_that_fails_before_its_steps_still_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z07-009: steps_text was set only in the inner `finally`; a ServiceError
+    before it (the progress message itself) hit an unbound local — a generic error
+    instead of relay_ssh_port_failed with the reason."""
+    from types import SimpleNamespace
+
+    from bot.handlers import ssh_port as handlers
+    from i18n import t
+    from services.errors import ServiceError
+
+    async def ok(*_: Any) -> bool:
+        return True
+
+    class _Broken:
+        def __init__(self, *_: Any, **__: Any) -> None:
+            pass
+
+        async def push(self, *_: Any, **__: Any) -> None:
+            raise ServiceError("the progress message cannot be shown")
+
+    shown: list[str] = []
+
+    async def screen(_services: Any, _actor: int, _relay_id: int, notice: str | None = None) -> tuple[str, None]:
+        return notice or "", None
+
+    async def edit(_message: Any, text: str, **_: Any) -> bool:
+        shown.append(text)
+        return True
+
+    monkeypatch.setattr(handlers, "ensure_private_callback", ok)
+    monkeypatch.setattr(handlers, "ProgressMessage", _Broken)
+    monkeypatch.setattr(handlers, "_relay_screen", screen)
+    monkeypatch.setattr(handlers, "safe_edit_message_text", edit)
+    seen = _Calls()
+    cb = _Cb("sshport:r:ok:1:54321:1763460000", "private")
+    asyncio.run(handlers.relay_ssh_port_button(cb, None, SimpleNamespace(users=seen, relays=seen, totp=None)))  # type: ignore[arg-type]
+    assert len(shown) == 1 and shown[0].startswith(t("relay_ssh_port_failed", error="").split(":")[0]), shown
+    assert "the progress message cannot be shown" in shown[0]
+
+
 def test_the_sudoers_grant_is_the_confirm_verb_only() -> None:
     text = (ROOT / "deploy/sudoers.d/vpn-bot.example").read_text(encoding="utf-8")
     grants = [ln.strip().rstrip(",\\").strip() for ln in text.splitlines() if "vpn-bot-ssh-port" in ln and not ln.lstrip().startswith("#")]

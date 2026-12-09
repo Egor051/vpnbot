@@ -286,6 +286,8 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
         verb, relay_id, port, since = parsed
         actor = callback.from_user.id
         await safe_callback_answer(callback, t("relay_ssh_port_working"))
+        # The steps shown so far; empty when the progress message itself failed.
+        steps_text = ""
         try:
             if verb == "ok":
                 view = ProgressMessage(callback.message, t("relay_ssh_port_progress", port=port),
@@ -311,7 +313,7 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
                 notice = t("relay_ssh_port_kept") if verb == "keep" else t("relay_ssh_port_resumed")
         except ServiceError as exc:
             notice = t("relay_ssh_port_failed", error=h(service_error_text(exc)))
-            if verb == "ok":
+            if steps_text:
                 notice = f"{steps_text}\n\n{notice}"
         text, markup = await _relay_screen(services, actor, relay_id, notice)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
