@@ -502,7 +502,7 @@ def pytest_configure(config: pytest.Config) -> None:
 # The longest node id of a healthy suite is 4,882 characters (the 1,200-byte QUIC datagrams
 # of tests/test_host_like_ports.py, un-id'd); a payload that matters is orders of magnitude
 # past this limit.
-MAX_NODEID_LEN = 10**9  # DO NOT MERGE: the guard off, as on 2026-12-04
+MAX_NODEID_LEN = 8192
 NODEID_PREVIEW_LEN = 200  # how much of an offending node id the message shows — never all of it
 NODEID_SHOWN = 5  # how many offenders the message names
 
