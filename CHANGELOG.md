@@ -13,8 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `python -m pytest -q -p no:cacheprovider`, from a detached worktree) under `scripts/pytest_rss_gate.py`,
   which reads the run's peak RSS (`getrusage(RUSAGE_CHILDREN)`, GNU time's «Maximum resident set size»)
   and fails over `PYTEST_RSS_BUDGET_MB` = 550 MB, kept in the Makefile only; `make test-rss` is the same
-  check locally. The 20 MiB parametrize case of 2026-12-04 brought back: collection alone peaks at
-  616 MB — red.
+  check locally. The 2026-12-04 case, brought back in CI: with the `MAX_NODEID_LEN` guard of
+  `tests/conftest.py` on, collection stops at once on the 80 MB node id (peak 539.7 MB, under the budget:
+  the guard is what stops it); with the guard off, as on 2026-12-04, the whole run goes through and peaks
+  at 9575.8 MB — red.
 - **CLAUDE.md and AGENTS.md**: the target hardware (1 vCPU, ~1 GB RAM + 2 GB swap, the suite run as root
   next to production), the memory rules for runtime code and for tests, the budget and how to measure it.
   CONTRIBUTING.md points there.
