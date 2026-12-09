@@ -1450,6 +1450,62 @@ def test_bad_relay_buttons_are_not_parsed(data: str) -> None:
     assert parse_relay_callback(data) is None
 
 
+@pytest.mark.parametrize("data", [
+    pytest.param("sshport:r:ok:7:²:1763460000", id="relay_port_superscript"),
+    pytest.param("sshport:r:keep:\u0667:1763460000", id="relay_id_arabic_indic"),
+    pytest.param("sshport:ok:²:1700000000", id="main_port_superscript"),
+    pytest.param("sshport:ok:60022:\uff11\uff17", id="main_since_fullwidth"),
+    pytest.param("ufw:ok:²", id="ufw_superscript"),
+])
+def test_non_ascii_digits_are_a_stale_button_not_a_crash(data: str) -> None:
+    """Audit Z07-007: str.isdigit() takes «²», Arabic-Indic and fullwidth digits; int() then raised ValueError
+    and the admin saw a generic error instead of «the button is stale»."""
+    from services import ssh_port, ufw
+
+    parse = (ufw.parse_callback_data if data.startswith("ufw:")
+             else ssh_port.parse_relay_callback if ":r:" in data else ssh_port.parse_callback_data)
+    assert parse(data) is None
+
+
+def test_a_relay_port_typed_in_non_ascii_digits_is_refused_as_a_bad_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z07-007: «²» passed isdigit() and int() raised — a generic error instead of
+    relay_ssh_port_bad; nothing reaches the relay."""
+    from types import SimpleNamespace
+
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.base import StorageKey
+    from aiogram.fsm.storage.memory import MemoryStorage
+
+    from bot.handlers import ssh_port as handlers
+    from i18n import t
+
+    async def ok(*_: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(handlers, "ensure_private_message", ok)
+    seen = _Calls()
+    services = SimpleNamespace(users=seen, relays=seen, totp=None)
+    answers: list[str] = []
+
+    class _Msg:
+        text = "²"
+        from_user = SimpleNamespace(id=5)
+        chat = SimpleNamespace(id=5, type="private")
+
+        async def answer(self, text: str, **_: Any) -> None:
+            answers.append(text)
+
+    async def go() -> None:
+        state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=5, user_id=5))
+        await state.set_state(handlers.RelaySshPortStates.port)
+        await state.update_data({"relay_id": 1})
+        await handlers.relay_ssh_port_set_input(_Msg(), state, services)  # type: ignore[arg-type]
+
+    asyncio.run(go())
+    assert answers == [t("relay_ssh_port_bad", value="²")], answers
+    assert seen.calls == [("require_superadmin", 5)]
+
+
 def test_every_sshd_check_of_deploy_sh_has_its_privilege_separation_directory() -> None:
     """sshd -t / -T refuse to run without /run/sshd, which only ssh.service creates — absent
     under socket activation until the first ssh login (a host rebooted and deployed from the

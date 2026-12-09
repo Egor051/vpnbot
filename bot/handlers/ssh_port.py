@@ -250,7 +250,8 @@ async def relay_ssh_port_set_input(message: Message, state: FSMContext, services
             return
         relay_id = int((await state.get_data()).get("relay_id") or 0)
         raw = (message.text or "").strip()
-        if not raw.isdigit() or not 1 <= int(raw) <= 65535:
+        # ASCII digits only: str.isdigit() also takes «²», which int() then refuses.
+        if not (raw.isascii() and raw.isdigit() and len(raw) <= 5) or not 1 <= int(raw) <= 65535:
             await message.answer(t("relay_ssh_port_bad", value=h(raw[:20])))
             return
         await state.clear()

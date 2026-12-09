@@ -159,7 +159,10 @@ def parse_callback_data(data: str) -> int | None:
     if not data.startswith(CALLBACK_PREFIX):
         return None
     tail = data[len(CALLBACK_PREFIX):]
-    return int(tail) if tail.isdigit() and int(tail) > 0 else None
+    # ASCII digits only: str.isdigit() also takes «²», which int() then refuses.
+    if not (0 < len(tail) <= 12 and tail.isascii() and tail.isdigit()):
+        return None
+    return int(tail) if int(tail) > 0 else None
 
 
 def confirm_keyboard(s: DeadmanState) -> InlineKeyboardMarkup:

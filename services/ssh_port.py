@@ -130,6 +130,12 @@ def parse_state(raw: str) -> Migration:
     )
 
 
+def _digits(text: str, most: int) -> bool:
+    """ASCII digits only, at most *most* of them: str.isdigit() also takes «²», which
+    int() then refuses (a ValueError instead of a stale button)."""
+    return 0 < len(text) <= most and text.isascii() and text.isdigit()
+
+
 def migration_from_plan(plan: object) -> tuple[Migration, bool] | None:
     """A relay's ``ssh_migration`` (``vpn-bot-ssh-port plan`` keys) as a
     :class:`Migration` and whether it is held — None when it is not a migration
@@ -162,7 +168,7 @@ def parse_relay_callback(data: str) -> tuple[str, int, int, int] | None:
     if not data.startswith(RELAY_CALLBACK_PREFIX):
         return None
     parts = data[len(RELAY_CALLBACK_PREFIX):].split(":")
-    if not all(p.isdigit() and len(p) <= 12 for p in parts[1:]):
+    if not all(_digits(p, 12) for p in parts[1:]):
         return None
     if len(parts) == 4 and parts[0] == "ok" and 1 <= int(parts[2]) <= 65535:
         return "ok", int(parts[1]), int(parts[2]), int(parts[3])
@@ -191,7 +197,7 @@ def parse_callback_data(data: str) -> tuple[int, int] | None:
     if not data.startswith(CALLBACK_PREFIX):
         return None
     port_s, _, since_s = data[len(CALLBACK_PREFIX):].partition(":")
-    if not port_s.isdigit() or not since_s.isdigit() or not 1 <= int(port_s) <= 65535:
+    if not _digits(port_s, 5) or not _digits(since_s, 12) or not 1 <= int(port_s) <= 65535:
         return None
     return int(port_s), int(since_s)
 
