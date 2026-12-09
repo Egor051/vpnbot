@@ -22,7 +22,13 @@ from typing import Any
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InaccessibleMessage,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from bot import nav
 from bot.container import Services
@@ -173,8 +179,9 @@ def ssh_port_steps() -> list[tuple[str, str]]:
     return [(key, t(f"relay_ssh_port_step_{key}")) for key in ("probe", "phase2", "jump", "filter")]
 
 
-async def _progress_edit(message: object, text: str, *, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
-    return await safe_edit_message_text(message, text, reply_markup=reply_markup)  # type: ignore[arg-type]
+async def _progress_edit(message: Message | InaccessibleMessage | None, text: str, *,
+                         reply_markup: InlineKeyboardMarkup | None = None) -> bool:
+    return await safe_edit_message_text(message, text, reply_markup=reply_markup)
 
 
 async def _guard(callback: CallbackQuery, services: Services) -> bool:
@@ -294,8 +301,9 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
                                        steps_of(ssh_port_steps()), edit=_progress_edit)
                 await view.push(force=True)
 
-                async def on_progress(step: str, state: str) -> None:
-                    view.set(step, state)
+                # step_state, not state: the handler's FSMContext is `state`.
+                async def on_progress(step: str, step_state: str) -> None:
+                    view.set(step, step_state)
                     await view.push()
 
                 try:

@@ -1645,3 +1645,24 @@ def test_every_sshd_check_of_deploy_sh_has_its_privilege_separation_directory() 
     for i in calls:
         start = max(j for j in range(i + 1) if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\(\) \{", lines[j]))
         assert any("sshd_privsep_dir" in ln for ln in lines[start:i]), f"deploy.sh:{i + 1}: {lines[i].strip()}"
+
+
+def test_the_handlers_nested_callbacks_shadow_no_argument_and_need_no_type_ignore() -> None:
+    """Audit Z07-016: «Подтвердить»'s on_progress(step, state) shadowed the handler's
+    FSMContext `state`, and _progress_edit took `object` behind a type: ignore. Nested
+    callbacks now use their own names and the edit callable is typed as aiogram's."""
+    import ast
+
+    src = (ROOT / "bot" / "handlers" / "ssh_port.py").read_text(encoding="utf-8")
+    assert "type: ignore" not in src
+    funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+    def names(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+        a = fn.args
+        return {x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs)}
+
+    shadowed = [(outer.name, inner.name, sorted(names(outer) & names(inner)))
+                for outer in ast.walk(ast.parse(src)) if isinstance(outer, funcs)
+                for inner in ast.walk(outer) if isinstance(inner, funcs) and inner is not outer
+                and names(outer) & names(inner)]
+    assert shadowed == []
