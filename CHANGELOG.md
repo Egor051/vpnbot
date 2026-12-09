@@ -31,6 +31,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   grew pytest to 2160 MB and the kernel's global OOM killer could have taken the bot or xray.
   ([docs/deployment.md](docs/deployment.md#the-memory-limit-of-the-phase-1-tests))
 
+### Security
+
+- **The SSH port and UFW confirm buttons work in a private chat only.** «Подтвердить» of an SSH port
+  migration (main and relay) and of the UFW dead-man went straight to the superadmin check and the TOTP
+  gate, whose code is typed in the chat of the button: pressed from a group (a forwarded message keeps
+  its buttons) the code would be typed there. They now refuse anything but a private chat. (audit Z07-006)
+- **The SSH port proof no longer reads the whole sshd journal.** `journalctl -u ssh.service --since
+  <phase 1>` had no `-n`: a phase 1 waiting for days next to a brute force on the old port could pull
+  hundreds of MB into the helper on a 1 GB host at every plan, advance and dead-man check. It reads the
+  newest 20000 entries now. (audit Z07-001)
+
 ### Fixed
 
 - **A deploy killed for memory no longer reads «Шаг деплоя: неизвестен».** `redeploy.sh` and the relay
@@ -47,6 +58,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   without it the same file, so every run takes the same path. The host check is unchanged: on a server
   this or any other drop-in that beats `10-vpn-bot.conf` still stops the deploy, and on the runner any
   other drop-in still fails the drill.
+- **A «Подтвердить» pressed while the deploy finishes an SSH port migration no longer undoes it.** Every
+  read-modify-write of `/var/lib/vpn-bot/ssh-migration.json` runs under
+  `/run/vpn-bot-ssh-migration.lock` (taken after the deploy's lock) and reads the state again under it;
+  a migration finished meanwhile is reported as already finished. (audit Z07-003)
+- **The SSH port migration gives the firewall apply time to finish.** `vpn-bot-ufw-apply apply` ran
+  under a 60 s timeout and could be killed half way on a slow host; it gets 240 s, and
+  `vpn-bot-ssh-port.service` `TimeoutStartSec` goes from 300 to 420 s. (audit Z07-002)
+- **The UFW dead-man reads its proof from after the change, and a broken state is reverted.** An ssh
+  login between arming and `ufw default …` no longer confirms the new policy (new state field
+  `changed_at`; older states fall back to `armed_at`). A state with junk fields is reverted at once
+  instead of crashing `deadman-check`, and the bot shows junk lists as unknown. (audit Z07-004, Z07-005, Z07-008)
+- **`vpn-bot-ufw-apply restore` puts a snapshot back byte for byte.** A non-UTF-8 byte in a saved file
+  no longer kills the rollback, and a file gone since the save comes back with its saved mode. (audit Z07-012)
+- **`SSH_PORT` refuses the hysteria2 loopback ports**, `HYSTERIA2_AUTH_LISTEN` (8444) and
+  `HYSTERIA2_STATS_LISTEN` (9999), even while hy2 is stopped. (audit Z07-010)
+- **SSH port buttons and the relay port prompt.** Non-ASCII digits are a stale button or «not a port»,
+  not a generic error; a relay confirm that fails before its steps still says why; two relays' statuses
+  arriving together are both remembered, so neither is asked twice. (audit Z07-007, Z07-009, Z07-011)
+- **The host check fsyncs `last.json` before the rename**, so a crash right after cannot leave an empty
+  state file. (audit Z07-013)
+- **Docs: the «called off» SSH port message and the networkd drop-in.** `docs/host-state*.md` say when the
+  bot reports a cancelled migration; the comment of `deploy/networkd/10-keep-foreign-rules.conf` points at
+  the deploy instead of a manual install and restart. (audit Z07-014, Z07-015)
 
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 
