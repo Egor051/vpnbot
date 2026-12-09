@@ -343,7 +343,9 @@ def _no_systemd_run(box: Box) -> None:
         if not os.path.isdir(directory):
             continue
         for entry in os.scandir(directory):
-            if entry.name != "systemd-run" and not (farm / entry.name).exists():
+            # The first directory wins, as in a PATH lookup. lexists, not exists: a
+            # dangling link (a runner's /usr/bin has some) is still a name taken.
+            if entry.name != "systemd-run" and not os.path.lexists(farm / entry.name):
                 (farm / entry.name).symlink_to(entry.path)
     (box.bin / "systemd-run").unlink()
     box.path = f"{box.bin}:{farm}"
