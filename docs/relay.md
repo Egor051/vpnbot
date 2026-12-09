@@ -470,7 +470,9 @@ poll. The result closes the steps — ✅, or ❌ on the step deploy.sh failed i
   → «проверка после рестарта», …) through ONE table, `REASON_STEPS` of services/deploy_result.py —
   the inverse of deploy.sh's `deploy_fail_reason` (a test runs that function for every step
   against it). Nothing tells it → no ❌ on any step and «шаг неизвестен» — never a guess onto the
-  first step (he2: ❌ landed on «проверки перед деплоем» while pytest had failed).
+  first step (he2: ❌ landed on «проверки перед деплоем» while pytest had failed). A deploy that
+  systemd killed for memory before its result line reads «деплой убит нехваткой памяти (OOM)»
+  instead (`oom_killed`: [deployment.md](deployment.md#the-memory-limit-of-the-phase-1-tests)).
 - **A stop before any change** («stopped before any change … — nothing was changed»): the step and
   the reason come from the «result text → step» table — `TEXT_STEPS` of services/deploy_result.py:
   deploy.sh's own words with the step it dies in (`host invariants:` → checks, `NODE_ROLE` →

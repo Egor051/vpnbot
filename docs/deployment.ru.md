@@ -452,6 +452,66 @@ he2 (1 vCPU, v3.2.1): `1 failed, 5808 passed` — тест прогресса, �
 фейковых часах — `tests/fake_timer.py`). Relay, деплоящий релиз старше этого, запускает
 `deploy.sh` того релиза (handover): без повтора.
 
+### Лимит памяти тестов Phase 1
+
+2026-12-04: nodeid одного теста на 80 MB раздул pytest до 2160 MB на главном сервере с 961 MiB.
+**Глобальный** OOM killer ядра выбирал жертву сам (`CONSTRAINT_NONE`: могли погибнуть бот или
+xray), systemd (`OOMPolicy=stop`, по умолчанию) остановил весь `vpn-bot-deploy.service`, `deploy.sh`
+так и не напечатал строку итога, а бот показал «Шаг деплоя: неизвестен». Теперь каждый pytest
+Phase 1 — сборка, которая считает тесты, полный прогон и единственный повтор — идёт в своём
+временном scope:
+
+```
+systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<random> \
+  -p MemoryMax=640M -p MemorySwapMax=512M -p OOMPolicy=continue -p BindsTo=vpn-bot-deploy.service -- …
+```
+
+- **Числа.** Виртуальной памяти у хоста ~3 GB (961 MiB RAM + 2 GB swap), прод занимает ~1.2 GB;
+  тестам — до 640M + 512M = 1.15 GB. Пик здорового полного прогона ~430–450 MB, а бюджет CI
+  (`PYTEST_RSS_BUDGET_MB` = 550 в Makefile, `make test-rss`, см. [CLAUDE.md](../CLAUDE.md)) ниже
+  этого потолка: растущий тест останавливается в CI раньше, чем доходит до деплоя. Оба лимита —
+  knobs, их пробрасывает `redeploy.sh`: `PHASE1_TEST_MEMORY_MAX` (по умолчанию `640M`),
+  `PHASE1_TEST_SWAP_MAX` (по умолчанию `512M`; `0` — тестам без swap); не размер → значение по
+  умолчанию и `WARN`.
+- **Первым под OOM killer.** pytest идёт с `oom_score_adj` 1000 (с лимитом и без): если памяти
+  всё же не хватит всему хосту, ядро заберёт тесты, а не бота или xray.
+- **Что происходит при превышении.** Ядро убивает pytest внутри его scope (`CONSTRAINT_MEMCG`);
+  `OOMPolicy=continue` сохраняет жизнь маленькому читателю в scope, и он читает собственные
+  `memory.events` (`oom_kill`) и `memory.peak` scope — вердикт никогда не строится на одном exit 137.
+  Phase 1 сразу останавливается, **без flaky-повтора** (тест, съедающий память хоста, — не
+  нестабильный тест), `reason=tests_oom`, ничего не изменено:
+
+  ```
+  [deploy][FAIL] Phase 1 gate: the test that was running (test 2731 of 7203): tests/test_x.py::test_y
+  [deploy][FAIL] Phase 1 gate: pytest went over its memory limit on origin/main at test 2731 of 7203 — MemoryMax=640M MemorySwapMax=512M, peak 640 MiB; killed in its own cgroup (production untouched), no re-run: not a flaky test. Phase 1 stopped, nothing was changed
+  [deploy:result failed step=tests reason=tests_oom]
+  ```
+
+  nodeid — последнего НАЧАТОГО теста (хук плагина Phase 1 пишет каждый при старте), обрезан до
+  200 символов; при превышении во время сборки — «while collecting the tests». Бот показывает:
+  «Причина: тесты: превышен лимит памяти — pytest убит в своём cgroup (прод не затронут), без
+  повтора…», «Шаг деплоя: тесты», «Тесты: превышен лимит памяти на тесте 2731 из 7203:
+  `tests/test_x.py::test_y`», «Лимит: MemoryMax=640M, MemorySwapMax=512M; пик: 640 MiB».
+- **Остановка деплоя по-прежнему останавливает тесты.** Scope вне cgroup юнита деплоя, поэтому
+  он к нему привязан (`BindsTo=`): `systemctl stop vpn-bot-deploy` гасит и тесты. У `deploy.sh`,
+  запущенного руками из shell, юнита для привязки нет.
+- **Fallback.** Нет `systemd-run`, нет cgroup v2 или memory controller, пробный scope не
+  стартует или в нём нет `memory.swap.max` (учёт swap выключен): тесты идут как раньше, без лимита
+  (но с `oom_score_adj` 1000), и деплой из-за этого никогда не падает — `WARN` «tests: running
+  WITHOUT a memory limit — <почему>», строка `tests memory : NOT limited — <почему>` в PHASE 1
+  REPORT и `[deploy:warn tests_unlimited] <почему>`, который бот показывает с итогом («тесты шли
+  без ограничения памяти …»).
+- **Сам юнит деплоя.** `redeploy.sh` (`--pty` и `--pipe`) и юниты агента relay
+  `vpn-relay-update` / `vpn-relay-uninstall` запускаются с `-p OOMPolicy=continue`
+  (`systemd.service(5)`, systemd ≥ 243; в Ubuntu 24.04 — 255): OOM-kill одного процесса больше не
+  заставляет systemd остановить юнит вместе с `deploy.sh`. А если деплой всё же закончился без
+  строки итога, «⬆️ Обновить бота» и «⬆️ Обновить агент» спрашивают systemd (`systemctl show -p
+  LoadState -p Result vpn-bot-deploy.service`, иначе журнал юнита с момента запуска: «Failed with
+  result 'oom-kill'»): тогда бот пишет «деплой убит нехваткой памяти (OOM)» вместо «шаг
+  неизвестен» (`reason=oom_killed`, собственная причина ожидающего, как `timeout`).
+
+Настоящие ядро и systemd — в CI: `tests/e2e/run_phase1_oom_e2e.sh` (джоба `phase1-oom-e2e`).
+
 ### Маркеры шагов и результата
 
 `deploy.sh` печатает машиночитаемые строки, без перевода:
@@ -461,12 +521,13 @@ he2 (1 vCPU, v3.2.1): `1 failed, 5808 passed` — тест прогресса, �
 | `[deploy:step <i>/<n> <name>]` | начался шаг: `preflight`, `fetch`, `tests`, `checks`, `backup`, `install`, `restart`, `verify` (`CHECK=1`: первые четыре) |
 | `[deploy:skip <name>] <why>` | шаг пропущен (тесты — по отметке) |
 | `[deploy:tests total=<N>]` | сколько тестов собрал гейт (`pytest --collect-only`): читающие считают символы результатов pytest против этого числа — «N/M» и проценты в боте |
-| `[deploy:warn <code>] <text>` | находка успешного деплоя (`upstream_preexisting`: [relay.ru.md](relay.ru.md#что-делает-scriptsredeploysh-на-relay); `flaky_tests`: [выше](#нестабильные-тесты-в-phase-1)) |
+| `[deploy:warn <code>] <text>` | находка успешного деплоя (`upstream_preexisting`: [relay.ru.md](relay.ru.md#что-делает-scriptsredeploysh-на-relay); `flaky_tests`: [выше](#нестабильные-тесты-в-phase-1); `tests_unlimited`: [выше](#лимит-памяти-тестов-phase-1)) |
 | `[deploy:result ok]` / `[deploy:result noop]` | зелёный / нечего деплоить |
 | `[deploy:result failed step=<name> reason=<class>]` | почему остановился — на любом выходе: `FAIL`, ошибка под `set -e`, откат |
 
 `<class>` — один из `busy` (lock держит другой деплой), `fetch`, `preflight` (предусловие до
-тестов), `no_venv` (нет ensurepip / test venv не собрать), `tests`, `checks` (гейт Phase 1),
+тестов), `no_venv` (нет ensurepip / test venv не собрать), `tests`, `tests_oom` (pytest превысил
+[лимит памяти](#лимит-памяти-тестов-phase-1)), `checks` (гейт Phase 1),
 `upstream` (relay: после рестарта upstream перестал отвечать), `rolled_back`, `failed`. Handover
 relay запускает `deploy.sh` целевой ревизии, и шаги начинаются заново: читающий берёт последнюю
 строку шага как текущую.

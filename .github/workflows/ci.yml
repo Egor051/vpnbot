@@ -184,11 +184,19 @@ jobs:
           # The relay health probe's control step now gets the answer it gets on the host.
           python -c 'import asyncio, sys; from services.relay_health import quic_probe; sys.exit(0 if asyncio.run(quic_probe("127.0.0.1", 443)) else 1)'
 
-      - name: Run tests (mirror deploy Phase 1 — detached worktree, deterministic, no pytest cache)
+      - name: Run tests (mirror deploy Phase 1 — detached worktree, deterministic, no pytest cache, peak RSS budget)
         # Same invocation as scripts/deploy.sh Phase 1 (`-p no:cacheprovider`, no
         # xdist, no randomly) so CI reproduces that gate 1:1 — now WITH the tunnel
         # interfaces present. If either determinism plugin is ever added it must go
         # to deploy.sh, the `tests` job AND here, or the three stop reproducing.
+        #
+        # And within the memory the host has. Phase 1 runs this suite in ONE process,
+        # as root, on a 1 vCPU / ~1 GB host next to the live bot and xray (CLAUDE.md
+        # «Целевое железо»); a test with a 20 MiB parametrize argument once took it
+        # to 2160 MB and the host into a global OOM. `make test-rss` runs exactly
+        # `python -m pytest -q -p no:cacheprovider` under scripts/pytest_rss_gate.py
+        # and fails when its peak RSS is over PYTEST_RSS_BUDGET_MB — kept in the
+        # Makefile only, never restated here; the gate prints the peak and the budget.
         #
         # And from the same kind of tree: Phase 1 runs pytest in
         # `git worktree add --detach "$WT" origin/main`, where .git is a FILE
@@ -202,7 +210,7 @@ jobs:
           git worktree add --detach "$WT" HEAD
           test -f "$WT/.git"
           cd "$WT"
-          python -m pytest -q -p no:cacheprovider
+          make test-rss
 
       - name: What reached the occupied ports (on failure)
         if: failure()
@@ -417,6 +425,48 @@ jobs:
           # The drill's outputs are root's (0700): the glob is expanded as root.
           sudo bash -c 'for f in /var/tmp/rollback-drill/*.out /var/log/vpn-bot-wizard/*.log; do echo "== $f"; tail -n 400 "$f"; done' || true
           sudo journalctl -u 'vpn-bot-wizard-*' -u vpn-bot-deploy -n 300 --no-pager || true
+
+  phase1-oom-e2e:
+    # deploy.sh Phase 1's pytest in a cgroup of its own with a memory limit, on a REAL
+    # ubuntu-24.04 kernel and systemd (the unit tests stub systemd-run and play the
+    # kernel): the scope and its limits, a test over the limit killed ALONE by the kernel
+    # (CONSTRAINT_MEMCG) while deploy.sh lives on and stops with reason=tests_oom, the
+    # same while collecting, `systemctl stop` of the deploy unit taking the scope down
+    # (BindsTo), and OOMPolicy=stop against continue — the 2026-12-04 mechanism. Every
+    # phase is a hard assertion in tests/e2e/run_phase1_oom_e2e.sh.
+    name: Phase 1 memory limit end-to-end (ubuntu-24.04, systemd, cgroup v2, real OOM)
+    runs-on: ubuntu-24.04
+    needs: [dependency-audit]
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            constraints-hashed.txt
+            constraints-dev-hashed.txt
+
+      - name: Install pytest (hash-pinned)
+        run: |
+          python -m pip install --require-hashes -r constraints-hashed.txt
+          python -m pip install --require-hashes -r constraints-dev-hashed.txt
+
+      - name: Run Phase 1 under its memory limit, against the real kernel
+        run: sudo E2E_PYTHON="$(command -v python)" bash tests/e2e/run_phase1_oom_e2e.sh
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          sudo journalctl -k -n 200 --no-pager | grep -iE 'oom|memory' || true
+          sudo journalctl -u 'vpn-bot-deploy-e2e*' -u 'vpn-bot-deploy-tests-*' -u 'e2e-*' -n 300 --no-pager || true
+          sudo systemctl list-units --all --no-pager 'vpn-bot-deploy-*' || true
+          sudo bash -c 'for f in /var/tmp/phase1-oom-e2e/*.out /var/tmp/phase1-oom-e2e/*/notes; do echo "== $f"; tail -n 200 "$f"; done' || true
 
   relay-installer-e2e:
     # scripts/install.sh in RELAY mode end to end on a REAL ubuntu-24.04 VM (systemd,

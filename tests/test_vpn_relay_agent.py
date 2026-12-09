@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -881,6 +882,10 @@ case "@MODE@" in
     sleep 3
     printf '%s\n' "....." "[deploy:step 8/8 verify]" "===== DEPLOY OK (relay) =====" "[deploy:result ok]"
     exit 0 ;;
+  oomkilled)
+    # systemd killed the deploy unit for memory mid-Phase 1 (2026-12-04): no result line.
+    printf '%s\n' "[deploy:step 1/8 preflight]" "[deploy:step 3/8 tests]" "[deploy:tests total=7203]" "....."
+    exit 1 ;;
   binary)
     # Not UTF-8: the agent must not crash on it (the bot would show a stale line).
     printf 'bad byte \xff\xfe here\n[deploy][FAIL] stopped\n' >&2
@@ -901,6 +906,20 @@ def _run_update(host: Host, mode: str = "ok") -> tuple[int, dict[str, Any]]:
 
     host.stubs = stubs  # type: ignore[method-assign]
     return host.run("update")
+
+
+def _run_update_systemd(host: Host, mode: str, *, show: str, journal: str) -> tuple[int, dict[str, Any]]:
+    """_run_update, with what `systemctl show` and `journalctl` say of the deploy unit."""
+    original = host.stubs
+
+    def stubs() -> None:
+        original()
+        host.stub("systemctl", f'if [[ "$1" == show ]]; then printf "%s\\n" {shlex.quote(show)}; exit 0; fi\n'
+                               'case "$1" in is-active) echo active;; esac\nexit 0\n')
+        host.stub("journalctl", f"printf '%s\\n' {shlex.quote(journal)}\n")
+
+    host.stubs = stubs  # type: ignore[method-assign]
+    return _run_update(host, mode)
 
 
 def _update_state(host: Host) -> dict[str, Any]:
@@ -1071,6 +1090,68 @@ def test_a_rollback_on_the_upstream_reads_as_upstream(repo_host: tuple[Host, Pat
     rc, payload = _run_update(host, "rollback")
     assert rc == 4 and payload["update"]["reason"] == "upstream"
     assert any("vpn-relay-apply check failed after the restart" in line for line in payload["update"]["excerpt"])
+
+
+# systemd stopped vpn-bot-deploy for memory (OOMPolicy=stop, 2026-12-04): deploy.sh printed
+# no result line. The agent asks systemd (dv_unit_oom) and says so — not «шаг неизвестен».
+_OOM_JOURNAL = "vpn-bot-deploy.service: A process of this unit has been killed by the OOM killer.\n" \
+    "vpn-bot-deploy.service: Failed with result 'oom-kill'."
+
+
+@pytest.mark.parametrize(("show", "journal", "evidence"), [
+    pytest.param("LoadState=loaded\nResult=oom-kill", "", "systemctl show vpn-bot-deploy.service: Result=oom-kill",
+                 id="unit-still-loaded"),
+    pytest.param("LoadState=not-found\nResult=success", _OOM_JOURNAL,
+                 "vpn-bot-deploy.service: Failed with result 'oom-kill'.", id="collected-journal-tells"),
+])
+def test_a_deploy_killed_for_memory_reads_as_oom_killed(
+    repo_host: tuple[Host, Path], show: str, journal: str, evidence: str
+) -> None:
+    host, _ = repo_host
+    rc, payload = _run_update_systemd(host, "oomkilled", show=show, journal=journal)
+    assert rc == 4
+    update = payload["update"]
+    assert update["state"] == "failed" and update["reason"] == "oom_killed"
+    assert update["step"] == "tests", "the step it had started last — [deploy:step 3/8 tests]"
+    assert update["excerpt"][-1] == evidence
+    assert "killed for lack of memory (OOM" in update["message"]
+    calls = host.calls()
+    assert "systemctl show -p LoadState -p Result vpn-bot-deploy.service" in calls
+    assert any(c.startswith("journalctl -u vpn-bot-deploy.service --since @") for c in calls)
+
+
+def test_a_failure_without_oom_evidence_stays_failed(repo_host: tuple[Host, Path]) -> None:
+    """No result line and systemd tells nothing of memory: «failed», as before."""
+    host, _ = repo_host
+    rc, payload = _run_update_systemd(host, "oomkilled", show="LoadState=not-found\nResult=success",
+                                      journal="vpn-bot-deploy.service: Failed with result 'exit-code'.")
+    assert rc == 4
+    assert payload["update"]["reason"] == "failed" and payload["update"]["step"] == "tests"
+
+
+def test_a_failure_with_a_result_line_never_asks_systemd(repo_host: tuple[Host, Path]) -> None:
+    host, _ = repo_host
+    rc, payload = _run_update_systemd(host, "tests", show="LoadState=loaded\nResult=oom-kill", journal=_OOM_JOURNAL)
+    assert rc == 4 and payload["update"]["reason"] == "tests"
+    assert not any(c.startswith(("systemctl show", "journalctl")) for c in host.calls())
+
+
+def test_the_transient_units_keep_running_when_one_process_is_oom_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """vpn-relay-update (it runs the deploy) and vpn-relay-uninstall: OOMPolicy=continue —
+    systemd's default, stop, took the whole unit down on 2026-12-04."""
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(args))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(agent, "run", fake_run)
+    agent._transient("vpn-relay-update", "--internal-update", agent.UPDATE_TIMEOUT)
+    assert seen == [[
+        "systemd-run", "--unit=vpn-relay-update", "--collect", "--wait", "--quiet",
+        "-p", f"TimeoutStartSec={agent.UPDATE_TIMEOUT}", "-p", "OOMPolicy=continue", agent.AGENT_PATH,
+        "--internal-update",
+    ]]
 
 
 def test_a_successful_update_carries_the_deploys_warnings(repo_host: tuple[Host, Path]) -> None:

@@ -463,7 +463,9 @@ deploy.sh и тесты — пройдено из `[deploy:tests total=N]`). М�
   через ОДНУ таблицу — `REASON_STEPS` в services/deploy_result.py, обратную `deploy_fail_reason`
   из deploy.sh (тест прогоняет эту функцию для каждого шага). Ничто не называет шаг — ❌ ни на
   одном шаге и «шаг неизвестен», никогда не догадка на первый шаг (на he2 ❌ стоял на «проверки
-  перед деплоем», хотя упал pytest).
+  перед деплоем», хотя упал pytest). Деплой, который systemd убил по нехватке памяти до строки
+  итога, читается как «деплой убит нехваткой памяти (OOM)» (`oom_killed`:
+  [deployment.ru.md](deployment.ru.md#лимит-памяти-тестов-phase-1)).
 - **Остановка до изменений** («stopped before any change … — nothing was changed»): шаг и причину
   даёт таблица «текст итога → шаг» — `TEXT_STEPS` в services/deploy_result.py: собственные слова
   deploy.sh с шагом, на котором он умирает (`host invariants:` → проверки, `NODE_ROLE` → preflight,

@@ -1003,9 +1003,12 @@ def cmd_input_filter(args: dict[str, str]) -> dict[str, Any]:
 def _transient(unit: str, internal: str, timeout: int) -> subprocess.CompletedProcess[str]:
     if SELFTEST:
         return run([AGENT_PATH, internal], timeout=timeout)
+    # OOMPolicy=continue: an OOM kill of one process in the unit (a test of the deploy it
+    # runs, say) must not make systemd stop the whole unit — the default, stop, did exactly
+    # that to vpn-bot-deploy on 2026-12-04 and its waiter never wrote a verdict.
     return run(
         ["systemd-run", f"--unit={unit}", "--collect", "--wait", "--quiet",
-         "-p", f"TimeoutStartSec={timeout}", AGENT_PATH, internal],
+         "-p", f"TimeoutStartSec={timeout}", "-p", "OOMPolicy=continue", AGENT_PATH, internal],
         timeout=timeout + 30,
     )
 
@@ -1595,9 +1598,12 @@ def latest_release(listing: str) -> str | None:
 # against deploy.sh's DEPLOY_FAIL_REASONS and the bot's i18n.
 # --------------------------------------------------------------------------- #
 # deploy.sh's reason=<class> (its DEPLOY_FAIL_REASONS), plus the waiter's own:
-# "timeout" — the deploy did not finish while the caller waited for it.
+# "timeout" — the deploy did not finish while the caller waited for it; "oom_killed" —
+# it printed no result line and systemd says its unit was killed for memory
+# (dv_unit_oom, which the caller asks after a run without a result line).
 DEPLOY_REASONS = (
-    "busy", "fetch", "preflight", "no_venv", "tests", "checks", "upstream", "rolled_back", "failed", "timeout",
+    "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
+    "timeout", "oom_killed",
 )
 _DV_RESULT = re.compile(
     r"\[deploy:result (?:ok|noop|failed step=(?P<step>[a-z_]{1,32}) reason=(?P<reason>[a-z_]{1,32}))\]"
@@ -1770,6 +1776,31 @@ def deploy_progress(output: str) -> dict[str, Any]:
     if totals or done:
         tests = {"done": done, **({"total": int(totals[-1])} if totals else {})}
     return {"step": current, "steps": states, "tests": tests}
+
+
+# A deploy that printed NO result line and failed: was its unit killed for memory? The
+# caller asks systemd — `systemctl show -p LoadState -p Result <unit>` (only while the unit
+# is still loaded: redeploy.sh starts it with --collect, which unloads a failed unit at
+# once) and `journalctl -u <unit> --since @<start> -o cat`, where systemd's own line
+# «<unit>: Failed with result 'oom-kill'.» survives the unit — and hands both texts here.
+DV_DEPLOY_UNIT = "vpn-bot-deploy.service"
+_DV_OOM_LINE = re.compile(r"Failed with result 'oom-kill'")
+
+
+def dv_has_result(output: str) -> bool:
+    """Did deploy.sh print its ``[deploy:result …]`` line?"""
+    return _DV_RESULT.search(output) is not None
+
+
+def dv_unit_oom(show: str, journal: str) -> list[str]:
+    """systemd's evidence that the deploy unit was killed for lack of memory, as excerpt
+    lines ([] when there is none): Result=oom-kill of the loaded unit, else the journal's
+    «Failed with result 'oom-kill'» lines."""
+    props = dict(line.split("=", 1) for line in show.splitlines() if "=" in line)
+    if props.get("LoadState") == "loaded" and props.get("Result") == "oom-kill":
+        return [f"systemctl show {DV_DEPLOY_UNIT}: Result=oom-kill"]
+    found = [ln.strip()[:DV_EXCERPT_CHARS] for ln in journal.splitlines() if _DV_OOM_LINE.search(ln)]
+    return found[-2:]
 # --- DEPLOY VERDICT (end) ---
 
 
@@ -1877,9 +1908,20 @@ def internal_update(rollback: bool = False) -> int:
     # The deploy an operator runs, unattended: redeploy.sh starts the tag's deploy.sh
     # in its own transient unit and, with REDEPLOY_ATTACH=pipe, waits and exits with
     # deploy.sh's code. deploy.sh re-checks forward-only itself and rolls back by itself.
+    since = time.time()
     done = run_streaming(["bash", str(redeploy)], env=env, timeout=UPDATE_TIMEOUT - 120, on_output=progress)
     output = done.stdout + done.stderr
     verdict_of = deploy_verdict(output, done.returncode)
+    if done.returncode not in (0, 124) and not dv_has_result(output):
+        # No result line at all: was the deploy unit killed for memory? (dv_unit_oom)
+        evidence = dv_unit_oom(
+            run(["systemctl", "show", "-p", "LoadState", "-p", "Result", DV_DEPLOY_UNIT], timeout=30).stdout,
+            run(["journalctl", "-u", DV_DEPLOY_UNIT, "--since", f"@{int(since)}", "-o", "cat", "--no-pager",
+                 "-n", "400"], timeout=60).stdout,
+        )
+        if evidence:
+            verdict_of = {**verdict_of, "reason": "oom_killed",
+                          "excerpt": [*verdict_of["excerpt"], *evidence][-DV_EXCERPT_LINES:]}
     where = {"log": verdict_of["log"]} if verdict_of["log"] else {}
     if verdict_of["warnings"]:
         where["warnings"] = verdict_of["warnings"]
@@ -1901,6 +1943,8 @@ def internal_update(rollback: bool = False) -> int:
         return 0
     if done.returncode == 124:
         verdict = f"did not finish within {UPDATE_TIMEOUT - 120}s (it may still run: systemctl status vpn-bot-deploy)"
+    elif verdict_of["reason"] == "oom_killed":
+        verdict = f"was killed for lack of memory (OOM: systemd stopped {DV_DEPLOY_UNIT}, exit {done.returncode})"
     elif ROLLBACK_REPORT in output:
         verdict = f"failed and rolled back (exit {done.returncode})"
     elif DEPLOY_OK in output:

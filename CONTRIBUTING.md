@@ -1,5 +1,10 @@
 # Contributing
 
+**Read [CLAUDE.md](CLAUDE.md) first.** The production hosts are 1 vCPU / ~1 GB RAM, and
+`scripts/deploy.sh` runs this whole test suite on them, in one process, next to the live
+services: CLAUDE.md has the memory rules for runtime code and tests, the peak-RSS budget and
+`make test-rss`, the command that checks it (CI runs it too).
+
 ## Development Environment
 
 ### Prerequisites
@@ -121,6 +126,16 @@ ratchet: when a PR raises a layer's coverage, raise its floor to the new CI valu
 minus one. Tests live in `tests/` and do not require a live VPN server — all
 system-level calls are mocked.
 
+**Peak memory.** The `tests-host-like` CI job runs the suite as deploy.sh Phase 1 does,
+under a peak-RSS budget (`PYTEST_RSS_BUDGET_MB` in the Makefile, the one place it lives):
+
+```bash
+make test-rss
+```
+
+It prints the peak and the budget and fails over it. A PR that noticeably changes memory
+quotes the peak before and after (CLAUDE.md «Бюджет и проверка»).
+
 When adding a feature, add or update tests in `tests/`. Name files after the
 feature area, e.g. `test_<area>.py`.
 
@@ -143,6 +158,7 @@ make lint
 python -m compileall .
 python -m mypy --strict bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ warp/ main.py init_db.py
 python -m pytest --cov=. --cov-fail-under=71
+make test-rss
 make audit
 ```
 
