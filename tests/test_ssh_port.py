@@ -1495,6 +1495,35 @@ def test_a_relay_in_phase1_is_asked_once_in_bold_with_both_buttons(tmp_path: Pat
     assert len(sent) == 2
 
 
+def test_two_relays_told_together_are_both_remembered(tmp_path: Path) -> None:
+    """Audit Z07-011: relay_status read the map of told relays, awaited the send and wrote
+    the map back — two statuses at once each wrote a map without the other's entry, and
+    the lost relay was asked again on its next status."""
+    from services.ssh_port import SshPortMonitor
+
+    meta = _Meta()
+    sent: list[str] = []
+    release = asyncio.Event()
+
+    async def send(text: str, markup: Any) -> None:
+        sent.append(text)
+        await release.wait()          # both statuses are in flight before either is sent
+
+    monitor = SshPortMonitor(store=meta, admin_ids=frozenset({1}), path=tmp_path / "none.json", send=send)
+
+    async def go() -> None:
+        first = asyncio.create_task(monitor.relay_status(_Relay(7, "ru1"), {"ssh_migration": RELAY_PLAN}))
+        second = asyncio.create_task(monitor.relay_status(_Relay(8, "ru2"), {"ssh_migration": RELAY_PLAN}))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=10)
+
+    asyncio.run(go())
+    assert len(sent) == 2
+    assert json.loads(meta.data["relay_ssh_port_alerted"]) == {"7": 1763460000, "8": 1763460000}
+
+
 @pytest.mark.parametrize(
     "data", ["sshport:r:ok:7:0:1", "sshport:r:ok:7:54321", "sshport:r:drop:7:1", "sshport:r:keep:x:1",
              "sshport:r:ok:7:70000:1", "sshport:ok:54321:1"],

@@ -253,6 +253,9 @@ class SshPortMonitor:
         self.bot = bot
         self._send_override = send
         self._last_problem: str | None = None
+        # relay_status reads, sends and writes RELAY_META_KEY: statuses of two relays
+        # arriving together must not each write back a map without the other's entry.
+        self._relay_lock = asyncio.Lock()
 
     async def _send(self, text: str, markup: InlineKeyboardMarkup | None) -> None:
         if self._send_override is not None:
@@ -343,12 +346,13 @@ class SshPortMonitor:
         if not isinstance(relay_id, int) or found is None:
             return
         m, held = found
-        told = await self._relay_told()
-        if held or told.get(str(relay_id)) == m.since:
-            return
-        await self._send(render_relay_started(str(name), m), relay_confirm_keyboard(relay_id, m))
-        told[str(relay_id)] = m.since
-        await self._store.set_meta(RELAY_META_KEY, json.dumps(told, sort_keys=True))
+        async with self._relay_lock:
+            told = await self._relay_told()
+            if held or told.get(str(relay_id)) == m.since:
+                return
+            await self._send(render_relay_started(str(name), m), relay_confirm_keyboard(relay_id, m))
+            told[str(relay_id)] = m.since
+            await self._store.set_meta(RELAY_META_KEY, json.dumps(told, sort_keys=True))
 
     async def confirm(self, admin_id: int, port: int, since: int) -> str:
         """Proof (c): the superadmin connected on the new port. Returns the helper's line."""
