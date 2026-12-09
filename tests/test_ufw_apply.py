@@ -946,6 +946,29 @@ def test_save_and_restore_put_the_firewall_back(tmp_path: Path) -> None:
     assert "ufw reload" in host.ufw_mutations()
 
 
+def test_restore_puts_back_non_utf8_bytes_and_the_saved_mode(tmp_path: Path) -> None:
+    """Audit Z07-012: restore decoded the snapshot with surrogateescape and wrote it as
+    strict UTF-8 — a non-UTF-8 byte (a latin-1 comment in /etc/default/ufw) raised
+    UnicodeEncodeError and deploy.sh's rollback died with a traceback; a file gone since
+    the save came back 0640 whatever it was."""
+    host = Host(tmp_path)
+    defaults = host.h("etc/default/ufw")
+    defaults.write_bytes(b"# caf\xe9 (latin-1)\n" + defaults.read_bytes())
+    defaults.chmod(0o644)
+    before = defaults.read_bytes()
+    snap = tmp_path / "snap"
+    assert host.helper("save", "--dir", str(snap)).returncode == 0
+    for change in ("rewritten", "gone"):
+        if change == "rewritten":
+            defaults.write_bytes(b'DEFAULT_INPUT_POLICY="ACCEPT"\n')
+        else:
+            defaults.unlink()
+        proc = host.helper("restore", "--dir", str(snap))
+        assert proc.returncode == 0 and "Traceback" not in proc.stderr, (change, proc.stdout + proc.stderr)
+        assert defaults.read_bytes() == before, change
+        assert defaults.stat().st_mode & 0o777 == 0o644, change
+
+
 def test_status_is_one_line(tmp_path: Path) -> None:
     host = Host(tmp_path)
     proc = host.helper("status")

@@ -271,14 +271,15 @@ def read_text(path: Path) -> str | None:
         return fh.read()
 
 
-def write_atomic(ctx: Ctx, path: Path, data: str, mode: int = 0o644) -> None:
-    """A temporary file in the same directory (never follows a planted link), then rename."""
+def write_atomic(ctx: Ctx, path: Path, data: str | bytes, mode: int = 0o644) -> None:
+    """A temporary file in the same directory (never follows a planted link), then rename.
+    Bytes are written as they are (a restored snapshot need not be UTF-8)."""
     fence(ctx, path)
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(data)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data if isinstance(data, bytes) else data.encode("utf-8"))
             fh.flush()
             os.fsync(fh.fileno())
         os.chmod(tmp, mode)
@@ -1696,8 +1697,9 @@ def restore(ctx: Ctx, d: Path) -> int:
             if was:
                 old = saved.read_bytes()
                 if not host.is_file() or host.read_bytes() != old:
-                    mode = (host.stat().st_mode & 0o777) if host.is_file() else 0o640
-                    write_atomic(ctx, host, old.decode("utf-8", errors="surrogateescape"), mode)
+                    # The bytes and the mode of the snapshot (shutil.copy2 kept both): a file
+                    # with a non-UTF-8 byte, or one that is gone now, comes back as it was.
+                    write_atomic(ctx, host, old, saved.stat().st_mode & 0o777)
                     changed.append(p)
             elif host.exists():
                 fence(ctx, host)
