@@ -836,6 +836,37 @@ def test_the_proof_window_opens_after_the_change(tmp_path: Path) -> None:
     assert reads and all(f"--since @{st['changed_at']} " in f"{ln} " for ln in reads), reads
 
 
+@pytest.mark.parametrize(("broken", "reverted"), [
+    pytest.param({"armed_at": "x"}, True, id="armed_at_not_a_number"),
+    pytest.param({"deadline": "soon"}, True, id="deadline_not_a_number"),
+    pytest.param({"ssh_ports": 5, "changes": 7}, False, id="lists_not_lists"),
+    pytest.param({"bot_confirm": {"at": "x", "admin_id": 1}}, False, id="bot_confirm_at_not_a_number"),
+])
+def test_a_broken_deadman_state_never_crashes_the_check(tmp_path: Path, broken: dict[str, Any],
+                                                        reverted: bool) -> None:
+    """Audit Z07-005: int() on the state's fields raised ValueError/TypeError, which
+    main() does not catch — a traceback every minute and the revert never ran. A state
+    without a valid arming time or deadline is reverted at once (no proof can be judged
+    against it); junk in the other fields is ignored."""
+    host = Host(tmp_path, incoming="ACCEPT")
+    assert host.apply().returncode == 0
+    st = _deadman(host)
+    st.update(broken)
+    host.put(DEADMAN, json.dumps(st))
+    host.clear_logs()
+    proc = host.helper("deadman-check", ssh_helper=str(SSH_HELPER))
+    assert proc.returncode == 0 and "Traceback" not in proc.stderr, proc.stdout + proc.stderr
+    assert _deadman(host)["state"] == ("reverted" if reverted else "pending")
+    assert ("ufw default allow incoming" in host.ufw_mutations()) is reverted
+    status = host.helper("status")
+    assert status.returncode == 0 and "Traceback" not in status.stderr, status.stderr
+    if not reverted:
+        stale = host.helper("confirm", "--since", "abc", "--admin", "42")
+        assert stale.returncode == 2 and "Traceback" not in stale.stderr
+        ok = host.helper("confirm", "--since", str(st["armed_at"]), "--admin", "42")
+        assert ok.returncode == 0 and _deadman(host)["state"] == "confirmed", ok.stdout + ok.stderr
+
+
 def test_a_local_connection_proves_nothing(tmp_path: Path) -> None:
     host = Host(tmp_path, incoming="ACCEPT")
     assert host.apply().returncode == 0
