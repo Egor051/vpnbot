@@ -6336,9 +6336,9 @@ shift 3
 rc=$?
 oom="" peak=""
 if [ -n "$root" ]; then
-  cg="$(sed -n "s/^0:://p" "$proc" 2>/dev/null | head -n 1)"
+  cg="$(sed -n "s/^0:://p" "$proc" 2>/dev/null | awk "NR==1")"
   if [ -n "$cg" ]; then
-    oom="$(sed -n "s/^oom_kill //p" "${root}${cg}/memory.events" 2>/dev/null | head -n 1)"
+    oom="$(sed -n "s/^oom_kill //p" "${root}${cg}/memory.events" 2>/dev/null | awk "NR==1")"
     peak="$(head -n 1 "${root}${cg}/memory.peak" 2>/dev/null)"
   fi
 fi
@@ -6347,7 +6347,7 @@ exit "$rc"'
 # Runs inside the PROBE scope: $1 the cgroup root, $2 the file with this process's cgroup.
 # One line: «memory.max=<n> memory.swap.max=<n>», or what is missing.
 # shellcheck disable=SC2016  # a script for `bash -c`, expanded where it runs
-PHASE1_PROBE='cg="$(sed -n "s/^0:://p" "$2" 2>/dev/null | head -n 1)"
+PHASE1_PROBE='cg="$(sed -n "s/^0:://p" "$2" 2>/dev/null | awk "NR==1")"
 d="$1$cg"
 if [ -z "$cg" ]; then echo "no cgroup v2 path in $2"
 elif [ ! -r "$d/memory.max" ]; then echo "no memory.max in $d"
@@ -6359,7 +6359,7 @@ fi'
 # run in a .service (by hand from a shell).
 phase1_own_unit() {
   local cg
-  cg="$(sed -n 's/^0:://p' "$PHASE1_PROC_CGROUP" 2>/dev/null | head -n 1)" || true
+  cg="$(sed -n 's/^0:://p' "$PHASE1_PROC_CGROUP" 2>/dev/null | awk 'NR==1')" || true
   cg="${cg##*/}"
   if [[ "$cg" =~ ^[A-Za-z0-9:_.@-]+\.service$ ]]; then printf '%s' "$cg"; fi
   return 0
@@ -6437,7 +6437,7 @@ phase1_mem_report_line() {
 # 0 when the run behind <state file> saw an OOM kill in its scope (oom_kill > 0).
 phase1_oom_seen() {
   local oom
-  oom="$(sed -n 's/^oom_kill=//p' "$1" 2>/dev/null | head -n 1)" || true
+  oom="$(sed -n 's/^oom_kill=//p' "$1" 2>/dev/null | awk 'NR==1')" || true
   [[ "$oom" =~ ^[0-9]{1,9}$ ]] && (( oom > 0 ))
 }
 
@@ -6450,7 +6450,7 @@ phase1_oom_seen() {
 # reads both: MemoryLimitStop).
 phase1_oom_die() {
   local state="$1" started="$2" total="${3:-}" tmp="${4:-}" peak where n last
-  peak="$(sed -n 's/^peak=//p' "$state" 2>/dev/null | head -n 1)" || true
+  peak="$(sed -n 's/^peak=//p' "$state" 2>/dev/null | awk 'NR==1')" || true
   if [[ "$peak" =~ ^[0-9]{1,19}$ ]]; then peak="peak $(( peak / 1048576 )) MiB"; else peak="peak unknown (no memory.peak)"; fi
   if [[ -n "$started" && -s "$started" ]]; then
     n="$(wc -l < "$started")"

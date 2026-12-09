@@ -126,7 +126,7 @@ EOF
 kernel_oom_lines() { journalctl -k --since "@$1" --no-pager -o cat 2>/dev/null | grep -E 'oom-kill:|Out of memory' || true; }
 
 step "0. The host"
-systemctl --version | head -n 1
+systemctl --version | awk 'NR==1'
 uname -r
 echo "cgroup.controllers: $(cat /sys/fs/cgroup/cgroup.controllers)"
 swapon --show || true
@@ -206,7 +206,7 @@ expect_not "$out" "running ONLY them"
 expect_not "$notes" "the hog survived"
 expect_not "$notes" "ran test_c"
 [[ "$(grep -c '^ran test_hog$' "$notes")" -eq 1 ]] || fail "the hog ran more than once"
-peak="$(sed -nE 's/.*MemorySwapMax=128M, peak ([0-9]+) MiB.*/\1/p' "$out" | head -n 1)"
+peak="$(sed -nE 's/.*MemorySwapMax=128M, peak ([0-9]+) MiB.*/\1/p' "$out" | awk 'NR==1')"
 [[ -n "$peak" ]] || fail "no peak in the message (memory.peak missing on this kernel?)"
 echo "peak (memory.peak of the scope): ${peak} MiB"
 (( peak >= 200 && peak <= 320 )) || fail "the peak ${peak} MiB is not near MemoryMax=256M"
@@ -256,7 +256,7 @@ driver bind
 systemd-run --unit="${UNIT}-bind" --collect --quiet -p OOMPolicy=continue bash "${WORK}/bind/driver.sh"
 pid=""
 for _ in $(seq 1 120); do
-  pid="$(sed -n 's/^pid=//p' "${WORK}/bind/notes" | head -n 1)"
+  pid="$(sed -n 's/^pid=//p' "${WORK}/bind/notes" | awk 'NR==1')"
   [[ -z "$pid" ]] || break
   sleep 1
 done
@@ -264,7 +264,7 @@ done
 scope="$(leftover_scopes)"
 echo "running: pytest ${pid} in ${scope}"
 [[ -n "$scope" ]] || fail "no test scope while the test runs"
-systemctl show -p BindsTo "$(awk '{print $1}' <<<"$scope" | head -n 1)"
+systemctl show -p BindsTo "$(awk 'NR==1 {print $1}' <<<"$scope")"
 systemctl stop "${UNIT}-bind.service"
 for _ in $(seq 1 30); do
   kill -0 "$pid" 2>/dev/null || break
