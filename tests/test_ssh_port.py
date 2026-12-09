@@ -449,6 +449,25 @@ def test_a_connection_from_outside_on_the_new_port_in_the_sshd_log_is_a_proof(tm
     assert any("-u ssh.service" in ln and "--since @" in ln for ln in host.log("journalctl"))
 
 
+def test_the_firewall_apply_is_not_killed_half_way() -> None:
+    """Audit Z07-002: firewall-open/-close run `vpn-bot-ufw-apply apply`, which itself
+    waits up to 180 s for its `plan` of the ssh ports. A shorter timeout here killed it
+    half way (its lock released, a ufw child still running), and the unit must outlast
+    the apply plus the listen check of phase 2."""
+    text = HELPER.read_text(encoding="utf-8")
+    m = re.search(r"^UFW_APPLY_TIMEOUT = (\d+)$", text, re.M)
+    assert m is not None
+    timeout = int(m.group(1))
+    calls = re.findall(r'run\(\[str\(ctx\.host\(UFW_APPLY\)\), "apply"\](.*)\)', text)
+    assert calls == [", timeout=UFW_APPLY_TIMEOUT"] * 2, calls
+    ufw_apply = (ROOT / "scripts" / "vpn-bot-ufw-apply").read_text(encoding="utf-8")
+    inner = re.search(r'rc, text = run\(\[\*argv, "plan"\], timeout=(\d+)\)', ufw_apply)
+    assert inner is not None and timeout > int(inner.group(1)) + 30, (timeout, inner)
+    unit = (ROOT / "deploy/host/systemd/vpn-bot-ssh-port.service").read_text(encoding="utf-8")
+    start = re.search(r"^TimeoutStartSec=(\d+)$", unit, re.M)
+    assert start is not None and int(start.group(1)) >= timeout + 120, (start, timeout)
+
+
 def test_the_journal_read_is_bounded(tmp_path: Path) -> None:
     """Audit Z07-001: every journalctl call carries `-n <bound>` — a phase 1 that waits
     for days next to a brute force on the old port must not pull the whole sshd log

@@ -166,6 +166,10 @@ COMMAND_TIMEOUT = 60
 # brute force on the old port must not pull the whole log into RAM (CLAUDE.md: a 1 GB
 # host). ~20000 lines of `short-iso` are a few MB; a proof is a RECENT connection.
 JOURNAL_MAX_LINES = 20000
+# `vpn-bot-ufw-apply apply` waits up to 180 s for its own `plan` of the ssh ports and
+# runs ufw once per rule it changes: 60 s killed it half way (its lock gone, a ufw
+# child still running). vpn-bot-ssh-port.service's TimeoutStartSec leaves room for it.
+UFW_APPLY_TIMEOUT = 240
 
 SELFTEST = os.environ.get("VPN_BOT_SSH_PORT_SELFTEST") == "1"
 
@@ -820,7 +824,7 @@ def firewall_open(ctx: Ctx, port: int) -> tuple[str, bool]:
     if ctx.role == "relay":
         return f"relay: table inet vpnrelay_input takes the ssh ports from the listening sockets — {port} follows by itself", False
     if os.access(ctx.host(UFW_APPLY), os.X_OK):
-        rc, text = run([str(ctx.host(UFW_APPLY)), "apply"])
+        rc, text = run([str(ctx.host(UFW_APPLY)), "apply"], timeout=UFW_APPLY_TIMEOUT)
         if rc != 0:
             raise Cannot(f"{UFW_APPLY} apply failed (rc {rc}): {text.strip()}")
         return f"{UFW_APPLY} apply: the firewall follows the listening ports", False
@@ -859,7 +863,7 @@ def firewall_close(ctx: Ctx, from_: list[int], to: int) -> list[str]:
     if ctx.role == "relay":
         return [f"relay: table inet vpnrelay_input drops {csv(from_)} once nothing listens there"]
     if os.access(ctx.host(UFW_APPLY), os.X_OK):
-        rc, text = run([str(ctx.host(UFW_APPLY)), "apply"])
+        rc, text = run([str(ctx.host(UFW_APPLY)), "apply"], timeout=UFW_APPLY_TIMEOUT)
         return [f"{UFW_APPLY} apply: rc {rc}{' — ' + text.strip() if rc else ''}"]
     rules = ufw_rules(to)
     if rules is None:
