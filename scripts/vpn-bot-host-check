@@ -2018,6 +2018,9 @@ write_state() {
     printf '\n  ]\n}\n'
   } > "$tmp" || { rm -f "$tmp"; return 1; }
   chmod 0644 "$tmp" || { rm -f "$tmp"; return 1; }
+  # tmp -> fsync -> rename: a crash right after the rename must not leave an empty
+  # last.json behind (coreutils sync FILE fsyncs that file only).
+  sync -- "$tmp" || { rm -f "$tmp"; return 1; }
   mv -f "$tmp" "$STATE_FILE" || { rm -f "$tmp"; return 1; }
 }
 
