@@ -1,4 +1,4 @@
-.PHONY: lint lint-venv compile typecheck test audit check update-hashes upgrade-deps sync-constraints
+.PHONY: lint lint-venv compile typecheck test test-rss audit check update-hashes upgrade-deps sync-constraints
 
 # Mirror the checks run in CI (.github/workflows/ci.yml) so `make check` locally
 # matches what the pipeline enforces.
@@ -55,6 +55,18 @@ test:
 	python -m coverage report --include='warp/*' --fail-under=$(FLOOR_WARP) > /dev/null
 	python -m coverage report --include='services/*' --fail-under=$(FLOOR_SERVICES) > /dev/null
 	python -m coverage report --include='adapters/*' --fail-under=$(FLOOR_ADAPTERS) > /dev/null
+
+# Peak RSS budget (MB = kbytes / 1024, as the gate prints it) of deploy.sh Phase 1's pytest — the ONE place it lives
+# (CLAUDE.md «Бюджет и проверка»). Phase 1 runs the WHOLE suite in one process, as
+# root, on a 1 vCPU / ~1 GB host next to the live production services; CI's
+# tests-host-like job runs `make test-rss`, and so does anyone measuring locally.
+# Measured: 432 MB peak on f276748, 451 MB on 777d07e (7203 passed); the budget is that plus headroom.
+# Raise it only for growth that is justified, with the peak BEFORE and AFTER in the
+# PR. The command after `--` is deploy.sh Phase 1's, verbatim (no xdist, no path).
+PYTEST_RSS_BUDGET_MB = 550
+
+test-rss:
+	python scripts/pytest_rss_gate.py --budget-mb $(PYTEST_RSS_BUDGET_MB) -- python -m pytest -q -p no:cacheprovider
 
 audit:
 	python -m pip_audit -r requirements.txt -r constraints.txt

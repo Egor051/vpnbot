@@ -184,11 +184,19 @@ jobs:
           # The relay health probe's control step now gets the answer it gets on the host.
           python -c 'import asyncio, sys; from services.relay_health import quic_probe; sys.exit(0 if asyncio.run(quic_probe("127.0.0.1", 443)) else 1)'
 
-      - name: Run tests (mirror deploy Phase 1 — detached worktree, deterministic, no pytest cache)
+      - name: Run tests (mirror deploy Phase 1 — detached worktree, deterministic, no pytest cache, peak RSS budget)
         # Same invocation as scripts/deploy.sh Phase 1 (`-p no:cacheprovider`, no
         # xdist, no randomly) so CI reproduces that gate 1:1 — now WITH the tunnel
         # interfaces present. If either determinism plugin is ever added it must go
         # to deploy.sh, the `tests` job AND here, or the three stop reproducing.
+        #
+        # And within the memory the host has. Phase 1 runs this suite in ONE process,
+        # as root, on a 1 vCPU / ~1 GB host next to the live bot and xray (CLAUDE.md
+        # «Целевое железо»); a test with a 20 MiB parametrize argument once took it
+        # to 2160 MB and the host into a global OOM. `make test-rss` runs exactly
+        # `python -m pytest -q -p no:cacheprovider` under scripts/pytest_rss_gate.py
+        # and fails when its peak RSS is over PYTEST_RSS_BUDGET_MB — kept in the
+        # Makefile only, never restated here; the gate prints the peak and the budget.
         #
         # And from the same kind of tree: Phase 1 runs pytest in
         # `git worktree add --detach "$WT" origin/main`, where .git is a FILE
@@ -202,7 +210,7 @@ jobs:
           git worktree add --detach "$WT" HEAD
           test -f "$WT/.git"
           cd "$WT"
-          python -m pytest -q -p no:cacheprovider
+          make test-rss
 
       - name: What reached the occupied ports (on failure)
         if: failure()

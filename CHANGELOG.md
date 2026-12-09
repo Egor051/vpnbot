@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **CI fails a change that makes deploy Phase 1's pytest outgrow the production host** (CI only). The
+  `tests-host-like` job runs the suite exactly as `scripts/deploy.sh` Phase 1 does (one process,
+  `python -m pytest -q -p no:cacheprovider`, from a detached worktree) under `scripts/pytest_rss_gate.py`,
+  which reads the run's peak RSS (`getrusage(RUSAGE_CHILDREN)`, GNU time's «Maximum resident set size»)
+  and fails over `PYTEST_RSS_BUDGET_MB` = 550 MB, kept in the Makefile only; `make test-rss` is the same
+  check locally. The 20 MiB parametrize case of 2026-12-04 brought back: collection alone peaks at
+  616 MB — red.
+- **CLAUDE.md and AGENTS.md**: the target hardware (1 vCPU, ~1 GB RAM + 2 GB swap, the suite run as root
+  next to production), the memory rules for runtime code and for tests, the budget and how to measure it.
+  CONTRIBUTING.md points there.
+
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 
 ### Changed
