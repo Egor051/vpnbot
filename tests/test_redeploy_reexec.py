@@ -175,9 +175,10 @@ class Host:
     def expected_argv(self, *deploy_env: str, attach: str = "pty") -> list[str]:
         command = f"bash {self.tmp_deploy} 2>&1 | tee {self.logs}/deploy-{TS}.log"
         if attach == "pipe":
-            return ["--unit=vpn-bot-deploy", "--collect", "--wait", "--pipe", "--quiet",
+            return ["--unit=vpn-bot-deploy", "--collect", "--wait", "--pipe", "--quiet", "-p", "OOMPolicy=continue",
                     "env", *deploy_env, "bash", "-c", f"set -o pipefail; {command}"]
-        return ["--unit=vpn-bot-deploy", "--collect", "--pty", "env", *deploy_env, "bash", "-c", command]
+        return ["--unit=vpn-bot-deploy", "--collect", "--pty", "-p", "OOMPolicy=continue",
+                "env", *deploy_env, "bash", "-c", command]
 
 
 # --------------------------------------------------------------------------- #

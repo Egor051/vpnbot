@@ -407,17 +407,23 @@ def test_the_host_like_ci_job_runs_the_whole_suite_from_a_worktree() -> None:
         '          git worktree add --detach "$WT" HEAD\n'
         '          test -f "$WT/.git"\n'
         '          cd "$WT"\n'
-        "          python -m pytest -q -p no:cacheprovider\n"
+        "          make test-rss\n"
     ), "no path or -k filter: these suites run there — from a worktree, as on the host"
+    make = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "-- python -m pytest -q -p no:cacheprovider\n" in make[make.index("\ntest-rss:\n"):], (
+        "`make test-rss` runs Phase 1's command verbatim, under the peak-RSS gate (tests/test_pytest_rss_gate.py)"
+    )
     deploy = DEPLOY_SH.read_text(encoding="utf-8")
     assert 'git worktree add --detach "$WT" "$DEPLOY_TARGET"' in deploy
     assert 'DEPLOY_TARGET="origin/main"' in deploy, "the main server tests origin/main (a relay: its target)"
     # The same invocation, plus the plugin that only RECORDS the failed node ids for the
     # one re-run (docs/deployment.md#flaky-tests-in-phase-1): no path, no -k on the full run.
     assert '"${TEST_VENV}/bin/python" -m pytest -q -p no:cacheprovider -p "$PHASE1_PLUGIN_NAME" "$@" )' in deploy
-    assert 'phase1_pytest_run "$dir" "${dir}/failed" || rc=$?' in deploy, "the full run passes no test arguments"
+    assert 'phase1_pytest_run "$dir" "${dir}/failed" "${dir}/started" "${dir}/state" || rc=$?' in deploy, (
+        "the full run passes no test arguments"
+    )
     plugin = deploy[deploy.index("PHASE1_FAILED_IDS_PLUGIN='"):]
     plugin = plugin[: plugin.index("\n'\n") + 2]
-    assert re.findall(r"^def (\w+)", plugin, re.MULTILINE) == ["pytest_runtest_logreport"], (
-        "the plugin selects, skips or reorders nothing: one report hook"
+    assert re.findall(r"^def (\w+)", plugin, re.MULTILINE) == ["pytest_runtest_logstart", "pytest_runtest_logreport"], (
+        "the plugin selects, skips or reorders nothing: it only records (each test as it starts, each failure)"
     )

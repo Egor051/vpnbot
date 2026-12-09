@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **CI fails a change that makes deploy Phase 1's pytest outgrow the production host** (CI only). The
+  `tests-host-like` job runs the suite exactly as `scripts/deploy.sh` Phase 1 does (one process,
+  `python -m pytest -q -p no:cacheprovider`, from a detached worktree) under `scripts/pytest_rss_gate.py`,
+  which reads the run's peak RSS (`getrusage(RUSAGE_CHILDREN)`, GNU time's «Maximum resident set size»)
+  and fails over `PYTEST_RSS_BUDGET_MB` = 550 MB, kept in the Makefile only; `make test-rss` is the same
+  check locally. The 2026-12-04 case, brought back in CI: with the `MAX_NODEID_LEN` guard of
+  `tests/conftest.py` on, collection stops at once on the 80 MB node id (peak 539.7 MB, under the budget:
+  the guard is what stops it); with the guard off, as on 2026-12-04, the whole run goes through and peaks
+  at 9575.8 MB — red.
+- **CLAUDE.md and AGENTS.md**: the target hardware (1 vCPU, ~1 GB RAM + 2 GB swap, the suite run as root
+  next to production), the memory rules for runtime code and for tests, the budget and how to measure it.
+  CONTRIBUTING.md points there.
+- **deploy.sh Phase 1 runs pytest in a cgroup of its own with a memory limit.** Each pytest of the gate
+  (the collection, the full run, the re-run) runs in a transient systemd scope with `MemoryMax=640M`,
+  `MemorySwapMax=512M` (knobs `PHASE1_TEST_MEMORY_MAX` / `PHASE1_TEST_SWAP_MAX`, forwarded by
+  `redeploy.sh`), `OOMPolicy=continue`, bound to the deploy unit, at `oom_score_adj` 1000. A test that
+  eats the host's memory is killed alone by the kernel; deploy.sh lives on and stops Phase 1 with the new
+  reason `tests_oom` — no flaky re-run, the test that was running («тест N из M», its node id), the limit
+  and the peak, which the bot shows. Without systemd-run, cgroup v2, the memory controller or swap
+  accounting the tests run as before and `[deploy:warn tests_unlimited]` says why. On 2026-12-04 a test
+  grew pytest to 2160 MB and the kernel's global OOM killer could have taken the bot or xray.
+  ([docs/deployment.md](docs/deployment.md#the-memory-limit-of-the-phase-1-tests))
+
+### Fixed
+
+- **A deploy killed for memory no longer reads «Шаг деплоя: неизвестен».** `redeploy.sh` and the relay
+  agent's transient units start with `-p OOMPolicy=continue`, so an OOM kill of one process no longer
+  makes systemd stop the deploy unit with deploy.sh in it; and when a deploy still ends without a result
+  line, «⬆️ Обновить бота» and «⬆️ Обновить агент» ask systemd (`systemctl show`, the unit's journal) and
+  the bot says «деплой убит нехваткой памяти (OOM)» (`oom_killed`).
+
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 
 ### Changed

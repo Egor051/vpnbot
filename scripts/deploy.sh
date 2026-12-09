@@ -263,6 +263,22 @@
 #             deploy: its tests, backup, helpers and units of the target, verify, and
 #             relay_rollback() on a failure. The relay agent's `rollback` sets it.
 #
+#   PHASE1_TEST_MEMORY_MAX=<size>   (default: 640M)
+#   PHASE1_TEST_SWAP_MAX=<size>     (default: 512M)
+#     What:   The memory limit of Phase 1's pytest (docs/deployment.md «The memory
+#             limit of the Phase 1 tests»): every pytest of Phase 1 runs in a
+#             transient systemd scope of its own with MemoryMax= / MemorySwapMax= set
+#             to these (a number of bytes, or with K/M/G/T: systemd's base-1024 sizes)
+#             and oom_score_adj 1000. A pytest that goes over is killed alone, in its
+#             own cgroup — the bot, xray and deploy.sh live on, and the deploy stops
+#             with reason=tests_oom (no flaky re-run). Without systemd-run, cgroup v2,
+#             its memory controller or swap accounting (memory.swap.max) the tests
+#             run as before, unlimited, with [deploy:warn tests_unlimited].
+#     When:   Only if a justified growth of the suite needs more (raise the CI budget,
+#             PYTEST_RSS_BUDGET_MB in the Makefile, first — it must stay below this).
+#     Risk:   The defaults leave production its ~1.2 GB of the host's ~3 GB (961 MiB
+#             RAM + 2 GB swap); raising them gives that margin back to the tests.
+#
 #   DB_OWNER_USER=<user>   (default: vpn-bot)
 #     What:   The user that must own the data dir, vpn.db and its -wal/-shm
 #             sidecars — i.e. the user the non-root readers (vpnbot-hy2-auth,
@@ -317,6 +333,20 @@ case "${DEPLOY_SELFTEST:-0}" in
   *) PHASE1_STAMP="${PHASE1_STAMP:-/var/lib/vpn-bot-deploy/phase1-ok}" ;;
 esac
 PHASE1_STAMP_TTL="${PHASE1_STAMP_TTL:-7200}"
+# The memory limit of Phase 1's pytest (phase1_limited; see the ENVIRONMENT KNOBS block
+# and «Phase 1's pytest in a cgroup of its own» below for the numbers).
+PHASE1_TEST_MEMORY_MAX="${PHASE1_TEST_MEMORY_MAX:-640M}"
+PHASE1_TEST_SWAP_MAX="${PHASE1_TEST_SWAP_MAX:-512M}"
+# Where the probe and the scope's reader look: the real cgroup v2 tree and this process's
+# place in it. Test fence: under DEPLOY_SELFTEST=1 an unset value never exists (the suite
+# runs as root on the host), so a suite sees no cgroup unless it builds one; outside the
+# selftest both are fixed.
+case "${DEPLOY_SELFTEST:-0}" in
+  1) PHASE1_CGROUP_ROOT="${PHASE1_CGROUP_ROOT:-/nonexistent/vpn-bot-selftest/cgroup}"
+     PHASE1_PROC_CGROUP="${PHASE1_PROC_CGROUP:-/nonexistent/vpn-bot-selftest/proc-self-cgroup}" ;;
+  *) PHASE1_CGROUP_ROOT=/sys/fs/cgroup
+     PHASE1_PROC_CGROUP=/proc/self/cgroup ;;
+esac
 
 ENV_FILE="${ENV_FILE:-${APP_DIR}/.env}"
 XRAY_CONF="${XRAY_CONF:-/usr/local/etc/xray/config.json}"
@@ -986,7 +1016,8 @@ die()  { printf '[deploy][FAIL] %s\n' "$*" >&2; deploy_result_failed >&2; exit 1
 #   [deploy:skip <name>] <why>                           a step is skipped (tests: a stamp)
 #   [deploy:tests total=<N>]                             the tests the gate collected
 #   [deploy:warn <code>] <text>                          DEPLOY OK with a finding to show
-#                                                        (upstream_preexisting, flaky_tests)
+#                                                        (upstream_preexisting, flaky_tests,
+#                                                        tests_unlimited)
 #   [deploy:result ok|noop]                              green / nothing to deploy
 #   [deploy:result failed step=<name> reason=<class>]    why it stopped
 # Readers: the relay agent's `update` (scripts/vpn-relay-agent) and the setup wizard's
@@ -1002,10 +1033,12 @@ DEPLOY_PHASE1_STEPS=4
 #   busy        another deploy holds the lock         fetch     git fetch failed
 #   preflight   a precondition before the tests       no_venv   no ensurepip / test venv
 #   tests       ruff / compileall / pytest failed     checks    a Phase 1 gate stopped it
+#   tests_oom   pytest went over its memory limit and was killed in its own cgroup
+#               (phase1_oom_die: no re-run; the limit, the peak, the test that ran)
 #   upstream    relay: the upstream stopped answering after the restart (rolled back)
 #   rolled_back a Phase 2 step failed, rolled back    failed    anything else
 # shellcheck disable=SC2034  # read by the tests and the readers' parity check, not here
-DEPLOY_FAIL_REASONS=(busy fetch preflight no_venv tests checks upstream rolled_back failed)
+DEPLOY_FAIL_REASONS=(busy fetch preflight no_venv tests tests_oom checks upstream rolled_back failed)
 DEPLOY_STEP=""
 # Set right before a die/rollback_now whose cause the step alone does not tell.
 DEPLOY_FAIL_REASON=""
@@ -1072,6 +1105,17 @@ fi
 if ! [[ "$PHASE1_STAMP_TTL" =~ ^(0|[1-9][0-9]{0,6})$ ]]; then
   warn "PHASE1_STAMP_TTL='${PHASE1_STAMP_TTL}' is not a whole number of seconds — using the default 7200"
   PHASE1_STAMP_TTL=7200
+fi
+# The test memory limit goes to systemd-run as MemoryMax= / MemorySwapMax=: a size in
+# bytes, or with systemd's K/M/G/T. Anything else would fail the scope's probe and send
+# the tests out unlimited — say so once, up front, and use the default instead.
+if ! [[ "$PHASE1_TEST_MEMORY_MAX" =~ ^[1-9][0-9]{0,15}[KMGT]?$ ]]; then
+  warn "PHASE1_TEST_MEMORY_MAX='${PHASE1_TEST_MEMORY_MAX}' is not a size (bytes, or with K/M/G/T) — using the default 640M"
+  PHASE1_TEST_MEMORY_MAX=640M
+fi
+if ! [[ "$PHASE1_TEST_SWAP_MAX" =~ ^(0|[1-9][0-9]{0,15}[KMGT]?)$ ]]; then
+  warn "PHASE1_TEST_SWAP_MAX='${PHASE1_TEST_SWAP_MAX}' is not a size (bytes, or with K/M/G/T) — using the default 512M"
+  PHASE1_TEST_SWAP_MAX=512M
 fi
 
 # --------------------------------------------------------------------------- #
@@ -6221,16 +6265,225 @@ run_checkout_tests() {
   #     invariant above holds; what it buys HERE is that a hung test fails this gate
   #     with a traceback instead of holding the deploy open indefinitely — which is
   #     precisely how an unbounded `journalctl` read once blocked a production run.
+  #   * Every pytest here runs in a cgroup of its own with a memory limit, first in line
+  #     for the OOM killer (phase1_limited, «Phase 1's pytest in a cgroup of its own»):
+  #     a test that eats the host's memory is killed alone, the deploy stops with
+  #     reason=tests_oom, and the bot and xray never notice.
   # How many tests the run will have, for the progress readers ([deploy:tests total=N]:
-  # the bot shows «N of M» from pytest's result characters). Informational: a
-  # collection that fails here fails the run below with its own message.
+  # the bot shows «N of M» from pytest's result characters): phase1_collect_total.
   local total
-  total="$( (cd "$WT" && "${TEST_VENV}/bin/python" -m pytest --collect-only -q -p no:cacheprovider 2>/dev/null) \
-            | sed -nE 's/^([0-9]+) tests? collected.*/\1/p' | tail -n 1 || true)"
+  phase1_collect_total
+  total="$PHASE1_TOTAL"
   [[ -z "$total" ]] || printf '[deploy:tests total=%s]\n' "$total"
   phase1_pytest "$total"
   DEPLOY_FAIL_REASON=""
   TESTS_RAN=1
+}
+
+# --------------------------------------------------------------------------- #
+# Phase 1's pytest in a cgroup of its own (docs/deployment.md «The memory limit of the
+# Phase 1 tests»)
+# --------------------------------------------------------------------------- #
+# The hosts are 1 vCPU / ~1 GB RAM (961 MiB on the main server) + 2 GB swap, and Phase 1
+# runs the WHOLE suite in one process, as root, next to the bot, xray, hysteria2 and
+# nginx. 2026-12-04 a test with a 20 MiB parametrize argument (an 80 MB node id) took
+# pytest to 2160 MB: a GLOBAL OOM (CONSTRAINT_NONE — the bot or xray could have been the
+# one killed), then systemd's OOMPolicy=stop stopped vpn-bot-deploy.service with this
+# script in it, and no result line was printed («Шаг деплоя: неизвестен»).
+#
+# Now every pytest of Phase 1 — the --collect-only count, the full run, the one re-run —
+# goes through phase1_limited, which runs it in a transient scope of its own:
+#
+#   systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<random> \
+#     -p MemoryMax=$PHASE1_TEST_MEMORY_MAX -p MemorySwapMax=$PHASE1_TEST_SWAP_MAX \
+#     -p OOMPolicy=continue [-p BindsTo=<this deploy's own unit>] -- <the reader> <pytest …>
+#
+# * The numbers (640M / 512M). The host has ~3 GB of virtual memory (961 MiB RAM + 2 GB
+#   swap) and production holds ~1.2 GB of it (RAM + swap): the tests may have up to
+#   640M + 512M = 1.15 GB and production keeps its share with room to spare. A healthy
+#   full run peaks at 432 MB, and CI's budget (PYTEST_RSS_BUDGET_MB, 550, the Makefile)
+#   is below this ceiling, so a test that grows is stopped in CI before it reaches a
+#   deploy.
+# * oom_score_adj 1000 for pytest (the reader writes /proc/self/oom_score_adj in the
+#   subshell that then execs it; its subprocesses inherit it): should the HOST still run
+#   out of memory, the kernel's global OOM killer takes the tests first, never the bot or
+#   xray. With the limit and without it (the fallback below).
+# * OOMPolicy=continue on the scope: an OOM kill in it does not stop the scope, so the
+#   reader — a small bash that started pytest as its child and stays at oom_score_adj 0
+#   — outlives it and reads the scope's own memory.events (oom_kill) and memory.peak
+#   into a state file. That is the evidence phase1_oom_seen goes by, never exit 137
+#   alone: `--collect` unloads the scope the moment it is empty, so neither
+#   `systemctl show -p Result` nor the cgroup's files can be read from outside after it.
+# * BindsTo=<this deploy's own unit> (when it runs in a .service, as redeploy.sh starts
+#   it): pytest is outside the deploy unit's cgroup now, and a `systemctl stop
+#   vpn-bot-deploy` must still take it down — bound, the scope stops with the unit.
+#
+# The fallback (phase1_mem_probe): no systemd-run, no cgroup v2, no memory controller,
+# or a probe scope that does not start or shows no numeric memory.max / memory.swap.max
+# (swap accounting off): the tests run as before, without a limit, and a WARN plus
+# `[deploy:warn tests_unlimited] <why>` say so. The deploy is never failed over it.
+PHASE1_MEM_MODE=""             # scope | plain, set once by phase1_mem_probe
+PHASE1_MEM_WHY=""              # why plain
+declare -a PHASE1_SCOPE_PROPS=()
+PHASE1_SCOPE_SEQ=0
+# Runs INSIDE the scope (or bare, in the fallback): $1 the state file, $2 the cgroup root
+# ("" = do not read it), $3 the file with this process's cgroup, then the command. The
+# command runs in a subshell at oom_score_adj 1000; then the scope's oom_kill and peak.
+# shellcheck disable=SC2016  # a script for `bash -c`, expanded where it runs
+PHASE1_READER='state="$1" root="$2" proc="$3"
+shift 3
+( { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; exec "$@" )
+rc=$?
+oom="" peak=""
+if [ -n "$root" ]; then
+  cg="$(sed -n "s/^0:://p" "$proc" 2>/dev/null | awk "NR==1")"
+  if [ -n "$cg" ]; then
+    oom="$(sed -n "s/^oom_kill //p" "${root}${cg}/memory.events" 2>/dev/null | awk "NR==1")"
+    peak="$(head -n 1 "${root}${cg}/memory.peak" 2>/dev/null)"
+  fi
+fi
+printf "rc=%s\noom_kill=%s\npeak=%s\n" "$rc" "$oom" "$peak" > "$state"
+exit "$rc"'
+# Runs inside the PROBE scope: $1 the cgroup root, $2 the file with this process's cgroup.
+# One line: «memory.max=<n> memory.swap.max=<n>», or what is missing.
+# shellcheck disable=SC2016  # a script for `bash -c`, expanded where it runs
+PHASE1_PROBE='cg="$(sed -n "s/^0:://p" "$2" 2>/dev/null | awk "NR==1")"
+d="$1$cg"
+if [ -z "$cg" ]; then echo "no cgroup v2 path in $2"
+elif [ ! -r "$d/memory.max" ]; then echo "no memory.max in $d"
+elif [ ! -r "$d/memory.swap.max" ]; then echo "no memory.swap.max in $d (swap accounting is off)"
+else echo "memory.max=$(cat "$d/memory.max") memory.swap.max=$(cat "$d/memory.swap.max")"
+fi'
+
+# This deploy's own systemd unit (redeploy.sh: vpn-bot-deploy.service), "" when it does not
+# run in a .service (by hand from a shell).
+phase1_own_unit() {
+  local cg
+  cg="$(sed -n 's/^0:://p' "$PHASE1_PROC_CGROUP" 2>/dev/null | awk 'NR==1')" || true
+  cg="${cg##*/}"
+  if [[ "$cg" =~ ^[A-Za-z0-9:_.@-]+\.service$ ]]; then printf '%s' "$cg"; fi
+  return 0
+}
+
+# Once per run: can the tests run in a scope with the limit? Sets PHASE1_MEM_MODE (and
+# PHASE1_SCOPE_PROPS / PHASE1_MEM_WHY), logs the outcome. Never fatal.
+phase1_mem_probe() {
+  [[ -z "$PHASE1_MEM_MODE" ]] || return 0
+  local why="" out="" own controllers
+  PHASE1_SCOPE_PROPS=(-p "MemoryMax=${PHASE1_TEST_MEMORY_MAX}" -p "MemorySwapMax=${PHASE1_TEST_SWAP_MAX}" -p OOMPolicy=continue)
+  own="$(phase1_own_unit)"
+  [[ -z "$own" ]] || PHASE1_SCOPE_PROPS+=(-p "BindsTo=${own}")
+  if ! command -v systemd-run >/dev/null 2>&1; then
+    why="systemd-run is not installed"
+  elif [[ ! -r "${PHASE1_CGROUP_ROOT}/cgroup.controllers" ]]; then
+    why="no cgroup v2 at ${PHASE1_CGROUP_ROOT} (no cgroup.controllers)"
+  elif controllers="$(head -n 1 "${PHASE1_CGROUP_ROOT}/cgroup.controllers" 2>/dev/null)" \
+       && ! [[ " ${controllers} " == *" memory "* ]]; then
+    why="the cgroup v2 memory controller is not available (cgroup.controllers: ${controllers:-empty})"
+  elif ! out="$(systemd-run --scope --quiet --collect --unit="vpn-bot-deploy-tests-probe-${BASHPID}-${RANDOM}" \
+                  "${PHASE1_SCOPE_PROPS[@]}" -- bash -c "$PHASE1_PROBE" phase1-probe \
+                  "$PHASE1_CGROUP_ROOT" "$PHASE1_PROC_CGROUP" 2>&1)"; then
+    out="${out//$'\n'/ }"
+    why="a test scope does not start: ${out:0:240}"
+  elif ! [[ "$out" =~ ^memory\.max=[0-9]+\ memory\.swap\.max=[0-9]+$ ]]; then
+    out="${out//$'\n'/ }"
+    why="the test scope has no memory limit: ${out:0:240}"
+  fi
+  if [[ -z "$why" ]]; then
+    PHASE1_MEM_MODE=scope
+    log "tests: pytest runs in a scope of its own — MemoryMax=${PHASE1_TEST_MEMORY_MAX} MemorySwapMax=${PHASE1_TEST_SWAP_MAX} OOMPolicy=continue${own:+ BindsTo=${own}}, oom_score_adj 1000 (probe: ${out})"
+    return 0
+  fi
+  PHASE1_MEM_MODE=plain
+  PHASE1_MEM_WHY="$why"
+  warn "tests: running WITHOUT a memory limit — ${why}; pytest still goes first to the OOM killer (oom_score_adj 1000)"
+  deploy_warn_marker tests_unlimited "$why"
+  return 0
+}
+
+# phase1_limited <state file> <command…>: the command in a scope with the limit
+# (PHASE1_MEM_MODE=scope) or as before (plain), at oom_score_adj 1000 either way. The
+# reader writes rc= / oom_kill= / peak= into the state file; no state file after a scope
+# run means the scope did not start (systemd-run's own error is above). Returns the
+# command's exit code (systemd-run's when the scope did not start).
+phase1_limited() {
+  local state="$1" unit rc=0
+  shift
+  rm -f "$state"
+  phase1_mem_probe
+  if [[ "$PHASE1_MEM_MODE" != "scope" ]]; then
+    bash -c "$PHASE1_READER" phase1-reader "$state" "" "" "$@" || rc=$?
+    return "$rc"
+  fi
+  PHASE1_SCOPE_SEQ=$(( PHASE1_SCOPE_SEQ + 1 ))
+  unit="vpn-bot-deploy-tests-${BASHPID}-${PHASE1_SCOPE_SEQ}-${RANDOM}"
+  systemd-run --scope --quiet --collect --unit="$unit" "${PHASE1_SCOPE_PROPS[@]}" -- \
+    bash -c "$PHASE1_READER" phase1-reader "$state" "$PHASE1_CGROUP_ROOT" "$PHASE1_PROC_CGROUP" "$@" || rc=$?
+  # Whatever a killed test left behind in the scope goes with it (a no-op once it is gone).
+  systemctl stop "${unit}.scope" >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+# One report line (both roles' PHASE1_ONLY report): how the tests ran, memory-wise.
+phase1_mem_report_line() {
+  case "$PHASE1_MEM_MODE" in
+    scope) printf 'tests memory      : limited — MemoryMax=%s MemorySwapMax=%s, a scope of its own, oom_score_adj 1000' \
+             "$PHASE1_TEST_MEMORY_MAX" "$PHASE1_TEST_SWAP_MAX" ;;
+    plain) printf 'tests memory      : NOT limited — %s (oom_score_adj 1000 only)' "$PHASE1_MEM_WHY" ;;
+    *)     printf 'tests memory      : not probed (no test ran)' ;;
+  esac
+}
+
+# 0 when the run behind <state file> saw an OOM kill in its scope (oom_kill > 0).
+phase1_oom_seen() {
+  local oom
+  oom="$(sed -n 's/^oom_kill=//p' "$1" 2>/dev/null | awk 'NR==1')" || true
+  [[ "$oom" =~ ^[0-9]{1,9}$ ]] && (( oom > 0 ))
+}
+
+# The stop of a pytest that went over its limit: reason=tests_oom, no re-run. $1 the state
+# file, $2 the file of started node ids ("" = collection), $3 how many tests that run
+# had ("" = unknown), $4 a temp dir to remove first (optional). Two FAIL lines: the node
+# id of the test that was running (≤200 characters) on a line of its own, then where
+# (test N of M), the limit and the peak (memory.peak, when the kernel has it) — each
+# within the 300 characters a line keeps in the bot's excerpt (services/deploy_result.py
+# reads both: MemoryLimitStop).
+phase1_oom_die() {
+  local state="$1" started="$2" total="${3:-}" tmp="${4:-}" peak where n last
+  peak="$(sed -n 's/^peak=//p' "$state" 2>/dev/null | awk 'NR==1')" || true
+  if [[ "$peak" =~ ^[0-9]{1,19}$ ]]; then peak="peak $(( peak / 1048576 )) MiB"; else peak="peak unknown (no memory.peak)"; fi
+  if [[ -n "$started" && -s "$started" ]]; then
+    n="$(wc -l < "$started")"
+    n="${n//[^0-9]/}"
+    last="$(tail -n 1 "$started")"
+    where="at test ${n} of ${total:-?}"
+    printf '[deploy][FAIL] %s\n' "Phase 1 gate: the test that was running (test ${n} of ${total:-?}): ${last:0:200}" >&2
+  elif [[ -n "$started" ]]; then
+    where="before its first test started"
+  else
+    where="while collecting the tests"
+  fi
+  [[ -z "$tmp" ]] || rm -rf "$tmp"
+  DEPLOY_FAIL_REASON=tests_oom
+  die "Phase 1 gate: pytest went over its memory limit on ${DEPLOY_TARGET_LABEL} ${where} — MemoryMax=${PHASE1_TEST_MEMORY_MAX} MemorySwapMax=${PHASE1_TEST_SWAP_MAX}, ${peak}; killed in its own cgroup (production untouched), no re-run: not a flaky test. Phase 1 stopped, nothing was changed"
+}
+
+# How many tests the run will have, for the progress readers ([deploy:tests total=N]: the
+# bot shows «N of M» from pytest's result characters). Informational: a collection that
+# fails here fails the run with its own message — unless it went over the memory limit,
+# which stops here (tests_oom). Sets PHASE1_TOTAL ("" when unknown). Called in the main
+# shell, never in $(…): the probe's verdict and a die must reach this process.
+PHASE1_TOTAL=""
+phase1_collect_total() {
+  local dir
+  phase1_mem_probe
+  dir="$(mktemp -d)"
+  PHASE1_TOTAL="$( (cd "$WT" && phase1_limited "${dir}/state" "${TEST_VENV}/bin/python" -m pytest --collect-only -q -p no:cacheprovider 2>/dev/null) \
+                   | sed -nE 's/^([0-9]+) tests? collected.*/\1/p' | tail -n 1 || true)"
+  if phase1_oom_seen "${dir}/state"; then
+    phase1_oom_die "${dir}/state" "" "" "$dir"
+  fi
+  rm -rf "$dir"
 }
 
 # --------------------------------------------------------------------------- #
@@ -6239,8 +6492,10 @@ run_checkout_tests() {
 # A test that fails on the box and passes again by itself used to stop the deploy (he2,
 # v3.2.1, one vCPU: 1 failed, 5808 passed — a progress test racing the real clock). Now:
 #   * the full run is exactly what it always was (-q, -p no:cacheprovider; the cache stays
-#     off, so `--lf` is out — the failed node ids come from a 10-line plugin instead, every
+#     off, so `--lf` is out — the failed node ids come from a small plugin instead, every
 #     failed report's `nodeid`, exact for a parametrized id too: no parsing of pytest's text);
+#   * a run that went over its memory limit (phase1_oom_seen) stops at once with
+#     reason=tests_oom — no re-run: a test that eats the host's memory is no flake;
 #   * it failed with pytest's exit 1 (tests failed — never 2 interrupted / a collection
 #     error, 3 internal, 4 usage, 5 no tests) and at most PHASE1_RERUN_MAX tests failed:
 #     ONLY those run once more. Green -> the gate passed: a loud WARN «flaky: <ids>» now,
@@ -6250,10 +6505,24 @@ run_checkout_tests() {
 #     without a re-run.
 # [deploy:tests total=N] is printed again with the re-run added, so a progress reader's
 # «done of total» never goes past 100%.
+# The plugin also writes the node id of every test AS IT STARTS (pytest_runtest_logstart,
+# ≤200 characters, appended and flushed per test): when the run is killed, the last line
+# is the test that was running, and the line count is its number.
 PHASE1_RERUN_MAX=5
 PHASE1_PLUGIN_NAME="vpnbot_phase1_failed"
-PHASE1_FAILED_IDS_PLUGIN='"""deploy.sh Phase 1: the node id of every failed test report, one per line."""
+PHASE1_FAILED_IDS_PLUGIN='"""deploy.sh Phase 1: the node id of every failed test report, and of every test as it starts."""
 import os
+
+
+def pytest_runtest_logstart(nodeid, location):
+    out = os.environ.get("VPNBOT_PHASE1_STARTED_IDS")
+    if out:
+        line = nodeid[:200].replace("\n", " ").replace("\r", " ") + "\n"
+        fd = os.open(out, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, line.encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
 
 
 def pytest_runtest_logreport(report):
@@ -6263,24 +6532,33 @@ def pytest_runtest_logreport(report):
             fh.write(report.nodeid + "\n")
 '
 
-# pytest in $WT with the plugin from $1 (a directory), the failed ids into $2; then
-# pytest's own arguments.
+# pytest in $WT with the plugin from $1 (a directory), the failed ids into $2, the started
+# ids into $3, through phase1_limited with the state file $4; then pytest's own arguments.
 phase1_pytest_run() {
-  local dir="$1" ids="$2"
-  shift 2
+  local dir="$1" ids="$2" started="$3" state="$4"
+  shift 4
   ( cd "$WT" && PYTHONPATH="${dir}${PYTHONPATH:+:${PYTHONPATH}}" VPNBOT_PHASE1_FAILED_IDS="$ids" \
-      "${TEST_VENV}/bin/python" -m pytest -q -p no:cacheprovider -p "$PHASE1_PLUGIN_NAME" "$@" )
+      VPNBOT_PHASE1_STARTED_IDS="$started" \
+      phase1_limited "$state" "${TEST_VENV}/bin/python" -m pytest -q -p no:cacheprovider -p "$PHASE1_PLUGIN_NAME" "$@" )
 }
 
 phase1_pytest() {   # $1: the collected total ("" when unknown)
   local total="${1:-}" dir rc=0 n
   local -a failed=()
+  phase1_mem_probe   # here, not in phase1_pytest_run's subshell: the verdict must stay
   dir="$(mktemp -d)"
   printf '%s' "$PHASE1_FAILED_IDS_PLUGIN" > "${dir}/${PHASE1_PLUGIN_NAME}.py"
-  phase1_pytest_run "$dir" "${dir}/failed" || rc=$?
+  phase1_pytest_run "$dir" "${dir}/failed" "${dir}/started" "${dir}/state" || rc=$?
+  if phase1_oom_seen "${dir}/state"; then
+    phase1_oom_die "${dir}/state" "${dir}/started" "$total" "$dir"
+  fi
   if (( rc == 0 )); then
     rm -rf "$dir"
     return 0
+  fi
+  if [[ "$PHASE1_MEM_MODE" == "scope" && ! -f "${dir}/state" ]]; then
+    rm -rf "$dir"
+    die "Phase 1 gate: the test scope did not start on ${DEPLOY_TARGET_LABEL} (systemd-run exit ${rc}, above) — nothing was changed"
   fi
   [[ ! -f "${dir}/failed" ]] || mapfile -t failed < <(awk 'NF && !seen[$0]++' "${dir}/failed")
   n=${#failed[@]}
@@ -6295,7 +6573,10 @@ phase1_pytest() {   # $1: the collected total ("" when unknown)
   warn "pytest: ${n} test(s) failed — running ONLY them once more (a flaky test passes; a failure again stops here): ${failed[*]}"
   [[ -z "$total" ]] || printf '[deploy:tests total=%s]\n' "$(( total + n ))"
   rc=0
-  phase1_pytest_run "$dir" "${dir}/failed-again" -- "${failed[@]}" || rc=$?
+  phase1_pytest_run "$dir" "${dir}/failed-again" "${dir}/started-again" "${dir}/state" -- "${failed[@]}" || rc=$?
+  if phase1_oom_seen "${dir}/state"; then
+    phase1_oom_die "${dir}/state" "${dir}/started-again" "$n" "$dir"
+  fi
   rm -rf "$dir"
   (( rc == 0 )) \
     || die "Phase 1 gate: pytest failed on ${DEPLOY_TARGET_LABEL} — the ${n} failed test(s) failed again when re-run alone (above): ${failed[*]}; nothing was changed"
@@ -6874,6 +7155,7 @@ relay_phase1_report() {
   printf '  checkout          : %s -> %s %s%s\n' "$head_sha" "$(relay_target_text)" "$TAG" "$uptodate"
   printf '  %s\n' "$(relay_ref_report_line)"
   printf '  host role         : relay (NODE_ROLE=relay in %s)\n' "$ENV_FILE"
+  printf '  %s\n' "$(phase1_mem_report_line)"
   printf '  not on this host  : vpn-bot, vpn-bot-subscription, hy2_auth, the DB, Xray, AmneziaWG,\n'
   printf '                      WARP, Telegram — main-only checks skipped, none of it is touched\n'
 
@@ -7872,6 +8154,7 @@ phase1_report() {
   [[ "$head_sha" == "$TAG" ]] && uptodate=" (already up to date)"
   printf '  checkout          : %s -> origin/main %s%s\n' "$head_sha" "$TAG" "$uptodate"
   printf '  %s\n' "$(branch_report_line)"
+  printf '  %s\n' "$(phase1_mem_report_line)"
   printf '  ssl/certifi       : live venv (current deps): %s\n' "${SSL_PROBE_PRE:-<not probed>}"
   printf '                      Phase 2 probes the NEW deps right after pip install, before vpn-bot starts;\n'
   printf '                      a failure rolls back (.venv <- .venv.prev, tree -> PREV_SHA)\n'

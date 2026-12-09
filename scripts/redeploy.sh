@@ -74,6 +74,8 @@ REDEPLOY_ATTACH="${REDEPLOY_ATTACH:-pty}"
 #     stamp»): FORCE_TESTS=1 runs the tests although a `CHECK=1` run just passed them.
 #   * ROLLBACK_ARCHIVE: the version rollback of the main server (docs/version-rollback.md),
 #     DEPLOY_ROLLBACK: a relay's way back to an older release (DEPLOY_REF=<tag>).
+#   * PHASE1_TEST_MEMORY_MAX / PHASE1_TEST_SWAP_MAX: the memory limit of Phase 1's
+#     pytest (deploy.sh, «Phase 1's pytest in a cgroup of its own»).
 # An ALLOW_* that is set but NOT listed (a typo, or a new deploy.sh flag nobody
 # added here) used to be dropped silently, and deploy.sh then stopped on the very
 # gate it was meant to open. check_allow_env refuses to run instead.
@@ -88,6 +90,8 @@ DEPLOY_ENV_PASSTHROUGH=(
   DEPLOY_REF
   FORCE_TESTS
   PHASE1_STAMP_TTL
+  PHASE1_TEST_MEMORY_MAX
+  PHASE1_TEST_SWAP_MAX
   ROLLBACK_ARCHIVE
   DEPLOY_ROLLBACK
 )
@@ -136,6 +140,12 @@ build_deploy_env() {
 # deploy_env (PHASE1_ONLY/FORCE and the forwarded knobs); the log file survives
 # for post-mortem. ${deploy_env[@]+...} makes the empty-array expansion safe
 # under `set -u`.
+# -p OOMPolicy=continue (systemd.service(5), systemd >= 243; Ubuntu 24.04 has 255):
+# when the kernel OOM-kills ONE process of the unit — a test of Phase 1, say — systemd
+# leaves the rest of it running. The default (DefaultOOMPolicy=stop) stopped the whole
+# vpn-bot-deploy.service on 2026-12-04, deploy.sh with it, and no result line was
+# ever printed. deploy.sh limits its tests in a scope of their own besides; this is
+# the net under everything else it runs.
 launch_deploy() {
   local ts log_file
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -143,12 +153,12 @@ launch_deploy() {
   echo "redeploy: launching ${DEPLOY_UNIT} (log: ${log_file})"
   echo "redeploy:   deploy.sh env: ${deploy_env[*]:-<none>}"
   if [[ "$REDEPLOY_ATTACH" == "pipe" ]]; then
-    systemd-run --unit="$DEPLOY_UNIT" --collect --wait --pipe --quiet \
+    systemd-run --unit="$DEPLOY_UNIT" --collect --wait --pipe --quiet -p OOMPolicy=continue \
       env ${deploy_env[@]+"${deploy_env[@]}"} \
       bash -c "set -o pipefail; bash ${TMP_DEPLOY} 2>&1 | tee ${log_file}"
     return
   fi
-  systemd-run --unit="$DEPLOY_UNIT" --collect --pty \
+  systemd-run --unit="$DEPLOY_UNIT" --collect --pty -p OOMPolicy=continue \
     env ${deploy_env[@]+"${deploy_env[@]}"} \
     bash -c "bash ${TMP_DEPLOY} 2>&1 | tee ${log_file}"
 }
