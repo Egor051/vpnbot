@@ -10,7 +10,9 @@
 # The code under test (A) is installed by scripts/install.sh; the host then follows a
 # drill origin (a bare repository whose main is A). B = A + a break that fires only while
 # /etc/vpn-bot/rollback-drill-break exists, in main.py's __main__ block (no test imports
-# it, so Phase 1's gate passes on B). Phases, each one a hard assertion:
+# it, so Phase 1's gate passes on B). The runner's own state that a server never has is put
+# aside first and back at exit: its passwordless sudo, and the resolved drop-in some runners
+# carry (tests/e2e/runner_resolved.sh). Phases, each one a hard assertion:
 #   1. CHECK=1 of B: the whole read-only Phase 1, its tests on B — the stamp the deploys use.
 #   2. THE DRILL: the marker set, the deploy of B breaks in the health poll (the bot does
 #      not stay up) → deploy.sh rolls back: ROLLBACK REPORT, the result line, the tree on A
@@ -40,13 +42,19 @@ MOCK_PID=""
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf 'E2E FAILURE: %s\n' "$*" >&2; exit 1; }
 
+# shellcheck source=tests/e2e/runner_resolved.sh
+. "${REPO_ROOT}/tests/e2e/runner_resolved.sh"
+
 SUDOERS_STASH="${WORK}/sudoers.d"
+RESOLVED_STASH="${WORK}/resolved.conf.d"
 cleanup() {
   [[ -n "$MOCK_PID" ]] && kill "$MOCK_PID" 2>/dev/null || true
   # The runner's own sudo grants back (the job's later steps use sudo).
   if [[ -d "$SUDOERS_STASH" ]]; then
     cp -a "$SUDOERS_STASH"/. /etc/sudoers.d/ 2>/dev/null || true
   fi
+  # The runner's own resolved drop-in back, if it had one (runner_resolved.sh).
+  runner_resolved_back "$RESOLVED_STASH" || true
 }
 trap cleanup EXIT
 
@@ -125,6 +133,13 @@ last_event() {  # run event → the last such JSON line
 }
 
 # --------------------------------------------------------------------------- #
+step "setup: the runner's own resolved drop-in put aside (tests/e2e/runner_resolved.sh)"
+# Some runners carry 90-egress-proxy.conf (DNS=), which beats the repo's 10-vpn-bot.conf: Phase 1
+# would rightly stop on «BEATEN resolved Resolve.DNS» on those runners only. That exact file, and
+# nothing else, is put aside first — before apt and pip need DNS — and back at exit (cleanup).
+runner_resolved_aside "$RESOLVED_STASH" \
+  || fail "the runner's ${RUNNER_RESOLVED_DROPIN} could not be put aside with DNS still working (above) — it is in place"
+
 step "setup: the tools deploy.sh needs on a VPS (sqlite3, ufw, sshd), the mock Bot API"
 # The runner VM's own passwordless sudo (cloud-init's 90-cloud-init-users, NOPASSWD: ALL) is
 # what deploy.sh's sudoers audit refuses on a server — rightly. This script runs as root and

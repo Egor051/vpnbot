@@ -107,3 +107,10 @@ on a real ubuntu-24.04 VM: install.sh of the commit under test (A); a deploy of 
 refuses to start breaks in the health poll and deploy.sh rolls back — the tree, the venv and the bot
 are A's again, the bot stays up and answers, the database is the same; then B without the break
 (DEPLOY OK) and «↩️ Откатить версию» through the wizard's launcher back to A, the database kept.
+
+Some GitHub-hosted runners carry `/etc/systemd/resolved.conf.d/90-egress-proxy.conf` from their own
+egress-proxy setup; its `DNS=` beats the repo's `10-vpn-bot.conf`, and Phase 1 rightly reports it
+BEATEN. That is the runner's state, not the bot's: like the runner's sudoers files, the drill puts this
+one file aside first (systemd-resolved restarted, pip's index and `github.com` must still resolve) and
+back at exit — `tests/e2e/runner_resolved.sh`; the job gives a runner without it the same file, so
+every run takes the same path. Nothing changes for a server: the host check knows no such file.

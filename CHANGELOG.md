@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **CI: the rollback drill no longer passes or fails by the runner it lands on.** Some GitHub-hosted
+  runners carry `/etc/systemd/resolved.conf.d/90-egress-proxy.conf` from their own egress-proxy setup;
+  its `DNS=` beats the repo's `10-vpn-bot.conf`, so Phase 1 rightly stopped on «BEATEN resolved
+  Resolve.DNS» and the drill failed on those runners only (run 48310800965). The drill now puts that one
+  file aside before it starts, restarts systemd-resolved, checks that pip's index and deploy.sh's probe
+  host still resolve, and puts it back at exit (`tests/e2e/runner_resolved.sh`); the job gives a runner
+  without it the same file, so every run takes the same path. The host check is unchanged: on a server
+  this or any other drop-in that beats `10-vpn-bot.conf` still stops the deploy, and on the runner any
+  other drop-in still fails the drill.
+
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 
 ### Changed
