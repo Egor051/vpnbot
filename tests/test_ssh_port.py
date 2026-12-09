@@ -1327,6 +1327,67 @@ def test_bot_tells_each_step_once_and_confirms_through_the_helper(tmp_path: Path
     asyncio.run(scenario())
 
 
+class _Cb:
+    """A callback query from a chat of *chat_type* (a forward into a group keeps the button)."""
+
+    def __init__(self, data: str, chat_type: str) -> None:
+        from types import SimpleNamespace
+
+        self.data = data
+        self.from_user = SimpleNamespace(id=5)
+        self.message = SimpleNamespace(chat=SimpleNamespace(id=-100, type=chat_type), message_id=1)
+        self.alerts: list[tuple[str | None, bool | None]] = []
+
+    async def answer(self, text: str | None = None, show_alert: bool | None = None, **_: Any) -> None:
+        self.alerts.append((text, show_alert))
+
+
+class _Calls:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    async def require_superadmin(self, user_id: int) -> None:
+        self.calls.append(("require_superadmin", user_id))
+
+    async def confirm(self, *args: Any) -> str:
+        self.calls.append(("confirm", *args))
+        return "confirmed"
+
+
+@pytest.mark.parametrize("data", ["sshport:ok:60022:1700000000", "sshport:r:ok:1:54321:1763460000"])
+def test_the_ssh_port_buttons_work_in_a_private_chat_only(data: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Audit Z07-006: «Подтвердить» asks for a TOTP code, typed into the chat the button
+    is in — a group, after a forward. The button is refused there before anything else."""
+    from types import SimpleNamespace
+
+    from bot.handlers import ssh_port as handlers
+    from i18n import t
+
+    seen = _Calls()
+    services = SimpleNamespace(users=seen, ssh_port=seen, relays=seen, totp=None)
+    relay = ":r:" in data
+
+    def run(cb: _Cb) -> None:
+        if relay:
+            asyncio.run(handlers.relay_ssh_port_button(cb, None, services))  # type: ignore[arg-type]
+        else:
+            asyncio.run(handlers.ssh_port_confirm(cb, services, None))  # type: ignore[arg-type]
+
+    cb = _Cb(data, "supergroup")
+    run(cb)
+    assert seen.calls == [] and cb.alerts == [(t("admin_private_only_text"), True)]
+    if not relay:
+        checked: list[str] = []
+
+        async def private(callback: Any, text: str | None = None) -> bool:
+            checked.append(callback.message.chat.type)
+            return True
+
+        monkeypatch.setattr(handlers, "ensure_private_callback", private)
+        run(_Cb(data, "private"))
+        assert checked == ["private"] and ("confirm", 5, 60022, 1700000000) in seen.calls, seen.calls
+
+
 def test_the_sudoers_grant_is_the_confirm_verb_only() -> None:
     text = (ROOT / "deploy/sudoers.d/vpn-bot.example").read_text(encoding="utf-8")
     grants = [ln.strip().rstrip(",\\").strip() for ln in text.splitlines() if "vpn-bot-ssh-port" in ln and not ln.lstrip().startswith("#")]

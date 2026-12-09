@@ -1,7 +1,8 @@
 """«Подтвердить» under the UFW dead-man message (services/ufw.py).
 
-SUPERADMIN only: the button is sent to the superadmins, but a callback can be fired
-by anyone who can see the message, so the handler checks it, never the keyboard.
+SUPERADMIN only, in a private chat: the button is sent to the superadmins, but a
+callback can be fired by anyone who can see the message (a forward into a group too), so
+the handler checks both, never the keyboard.
 The change's arming time travels in the callback data; the helper refuses a button
 of any other change (docs/host-state.md#the-firewall-ufw).
 """
@@ -18,6 +19,7 @@ from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error
 from bot.messages import safe_callback_answer
+from bot.private_chat import ensure_private_callback
 from bot.totp_gate import require_totp
 from i18n import t
 from services.ufw import CALLBACK_PREFIX, parse_callback_data
@@ -34,6 +36,9 @@ async def ufw_deadman_confirm(callback: CallbackQuery, services: Services, state
     if callback.from_user is None or callback.data is None:
         return
     try:
+        # Private chats only: the TOTP code the gate asks for is typed into this chat.
+        if not await ensure_private_callback(callback, t("admin_private_only_text")):
+            return
         await require_superadmin(services, callback.from_user.id)
         armed_at = parse_callback_data(callback.data)
         if armed_at is None or services.ufw_deadman is None:

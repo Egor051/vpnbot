@@ -62,6 +62,9 @@ async def ssh_port_confirm(callback: CallbackQuery, services: Services, state: F
     if callback.from_user is None or callback.data is None:
         return
     try:
+        # Private chats only: the TOTP code the gate asks for is typed into this chat.
+        if not await ensure_private_callback(callback, t("admin_private_only_text")):
+            return
         await require_superadmin(services, callback.from_user.id)
         parsed = parse_callback_data(callback.data)
         if parsed is None or services.ssh_port is None:
@@ -269,6 +272,9 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
     if callback.from_user is None or callback.data is None:
         return
     try:
+        # Private chats only: the TOTP code the gate asks for is typed into this chat.
+        if not await ensure_private_callback(callback, t("admin_private_only_text")):
+            return
         await require_superadmin(services, callback.from_user.id)
         parsed = parse_relay_callback(callback.data)
         if parsed is None:
