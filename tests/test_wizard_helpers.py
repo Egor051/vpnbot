@@ -89,9 +89,11 @@ case "$*" in
   "is-enabled warp-routes.service") echo disabled; exit 1 ;;
   "--failed"*) cat "$SD/failed" 2>/dev/null || true ;;
   "is-active vpn-bot.service") cat "$SD/bot-state" 2>/dev/null || echo active ;;
+  "show -p LoadState -p Result vpn-bot-deploy.service") cat "$SD/deploy-show" 2>/dev/null || true ;;
   *) : ;;
 esac
 ''')
+        self.stub("journalctl", 'cat "$SD/deploy-journal" 2>/dev/null || true\n')
         self.stub("systemd-run", 'exit "$(cat "$SD/systemd-run-rc" 2>/dev/null || echo 0)"\n')
         self.stub("vpn-bot-ufw-apply", 'echo "listener=ok|tcp|443|*|xray: allowed"; echo "listeners=ok"\n')
         self.stub("openssl", 'echo "notAfter=Jan  1 00:00:00 2099 GMT"\n')
@@ -856,6 +858,11 @@ def _planned(host: Host, run_id: int, target: str = TIP) -> None:
 def _redeploy_stub(host: Host, outcome: str) -> None:
     host.stub("bash", rf'''
 echo "env: CHECK=${{CHECK:-}} FORCE=${{FORCE:-}} ATTACH=${{REDEPLOY_ATTACH:-}}" >> "$CALLS"
+if [ "{outcome}" = oomkilled ]; then
+  # systemd stopped vpn-bot-deploy for memory mid-Phase 1 (2026-12-04): no result line.
+  printf '%s\n' "[deploy:step 1/8 preflight]" "[deploy:step 3/8 tests]" "[deploy:tests total=7203]" "....."
+  exit 1
+fi
 if [ "${{CHECK:-}}" = 1 ]; then
   echo "===== PHASE 1 REPORT (PHASE1_ONLY=1 — no mutations performed) ====="; exit 0
 fi
@@ -964,6 +971,78 @@ def test_update_failure_carries_the_cause_for_the_bot(host: Host) -> None:
     assert result["reason"] == "checks" and result["fail_step"] == "checks"
     assert result["excerpt"] == ["[deploy][FAIL] unit drift detected (set ALLOW_UNIT_DRIFT=1 ...)"]
     assert result["deploy_log"] == "/root/deploy-20261118T120000Z.log"
+
+
+_OOM_JOURNAL = (
+    "vpn-bot-deploy.service: A process of this unit has been killed by the OOM killer.\n"
+    "vpn-bot-deploy.service: Failed with result 'oom-kill'.\n"
+)
+
+
+def _deploy_unit_oom(host: Host, *, show: str, journal: str = "") -> None:
+    (host.bin.parent / "deploy-show").write_text(show, encoding="utf-8")
+    (host.bin.parent / "deploy-journal").write_text(journal, encoding="utf-8")
+
+
+@pytest.mark.parametrize(("show", "journal", "evidence"), [
+    pytest.param("LoadState=loaded\nResult=oom-kill\n", "", "systemctl show vpn-bot-deploy.service: Result=oom-kill",
+                 id="unit-still-loaded"),
+    pytest.param("LoadState=not-found\nResult=success\n", _OOM_JOURNAL,
+                 "vpn-bot-deploy.service: Failed with result 'oom-kill'.", id="collected-journal-tells"),
+])
+def test_update_killed_for_memory_says_oom_not_step_unknown(host: Host, show: str, journal: str, evidence: str) -> None:
+    """2026-12-04: systemd stopped vpn-bot-deploy for memory, deploy.sh printed no result
+    line and the bot showed «Шаг деплоя: неизвестен». The helper asks systemd now."""
+    _redeploy_stub(host, "oomkilled")
+    _git_stub(host)
+    _planned(host, 31)
+    _deploy_unit_oom(host, show=show, journal=journal)
+    host.launcher("run", "--mode", "update", "--run", "31", "--phase", "execute")
+    events = host.events(31)
+    assert finished(events)["outcome"] == "failed"
+    result = [e for e in events if e["event"] == "result"][0]
+    assert result["reason"] == "oom_killed" and result["fail_step"] == "tests"
+    assert result["excerpt"][-1] == evidence
+    assert host.calls_of("systemctl").count("systemctl show -p LoadState -p Result vpn-bot-deploy.service") == 1
+    (journal_call,) = host.calls_of("journalctl")
+    assert journal_call.startswith("journalctl -u vpn-bot-deploy.service --since @")
+
+
+def test_update_plan_killed_for_memory_says_oom(host: Host) -> None:
+    """The CHECK=1 run of the plan step is a deploy too: the same reading."""
+    _git_stub(host)
+    _redeploy_stub(host, "oomkilled")
+    _deploy_unit_oom(host, show="LoadState=not-found\nResult=success\n", journal=_OOM_JOURNAL)
+    host.launcher("run", "--mode", "update", "--run", "32", "--phase", "plan")
+    events = host.events(32)
+    assert finished(events)["outcome"] == "failed"
+    plan = [e for e in events if e["event"] == "plan"][0]
+    assert plan["check_ok"] is False
+    assert plan["reason"] == "oom_killed" and plan["fail_step"] == "tests"
+    assert plan["excerpt"] == ["vpn-bot-deploy.service: Failed with result 'oom-kill'."]
+
+
+def test_update_failure_without_memory_evidence_is_failed_as_before(host: Host) -> None:
+    _redeploy_stub(host, "oomkilled")
+    _git_stub(host)
+    _planned(host, 33)
+    _deploy_unit_oom(host, show="LoadState=not-found\nResult=success\n",
+                     journal="vpn-bot-deploy.service: Failed with result 'exit-code'.\n")
+    host.launcher("run", "--mode", "update", "--run", "33", "--phase", "execute")
+    result = [e for e in host.events(33) if e["event"] == "result"][0]
+    assert result["reason"] == "failed"
+
+
+def test_update_with_a_result_line_never_asks_systemd(host: Host) -> None:
+    _redeploy_stub(host, "marked")
+    _git_stub(host)
+    _planned(host, 34)
+    _deploy_unit_oom(host, show="LoadState=loaded\nResult=oom-kill\n", journal=_OOM_JOURNAL)
+    host.launcher("run", "--mode", "update", "--run", "34", "--phase", "execute")
+    result = [e for e in host.events(34) if e["event"] == "result"][0]
+    assert result["reason"] == "checks"
+    assert host.calls_of("journalctl") == []
+    assert not [c for c in host.calls_of("systemctl") if c.startswith("systemctl show")]
 
 
 def test_update_streams_the_deploys_progress_into_the_status_file(host: Host) -> None:

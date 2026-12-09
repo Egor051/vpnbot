@@ -419,9 +419,11 @@ def test_the_host_like_ci_job_runs_the_whole_suite_from_a_worktree() -> None:
     # The same invocation, plus the plugin that only RECORDS the failed node ids for the
     # one re-run (docs/deployment.md#flaky-tests-in-phase-1): no path, no -k on the full run.
     assert '"${TEST_VENV}/bin/python" -m pytest -q -p no:cacheprovider -p "$PHASE1_PLUGIN_NAME" "$@" )' in deploy
-    assert 'phase1_pytest_run "$dir" "${dir}/failed" || rc=$?' in deploy, "the full run passes no test arguments"
+    assert 'phase1_pytest_run "$dir" "${dir}/failed" "${dir}/started" "${dir}/state" || rc=$?' in deploy, (
+        "the full run passes no test arguments"
+    )
     plugin = deploy[deploy.index("PHASE1_FAILED_IDS_PLUGIN='"):]
     plugin = plugin[: plugin.index("\n'\n") + 2]
-    assert re.findall(r"^def (\w+)", plugin, re.MULTILINE) == ["pytest_runtest_logreport"], (
-        "the plugin selects, skips or reorders nothing: one report hook"
+    assert re.findall(r"^def (\w+)", plugin, re.MULTILINE) == ["pytest_runtest_logstart", "pytest_runtest_logreport"], (
+        "the plugin selects, skips or reorders nothing: it only records (each test as it starts, each failure)"
     )

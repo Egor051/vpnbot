@@ -82,7 +82,8 @@ def test_both_readers_carry_the_same_block() -> None:
 
 
 def test_reasons_and_steps_are_one_list_everywhere() -> None:
-    assert (*_bash_array("DEPLOY_FAIL_REASONS"), "timeout") == agent.DEPLOY_REASONS == DEPLOY_REASONS
+    # deploy.sh's reasons, then the waiter's own: timeout, oom_killed (dv_unit_oom)
+    assert (*_bash_array("DEPLOY_FAIL_REASONS"), "timeout", "oom_killed") == agent.DEPLOY_REASONS == DEPLOY_REASONS
     assert _bash_array("DEPLOY_STEPS") == DEPLOY_STEPS
 
 
@@ -92,7 +93,8 @@ def test_the_bot_has_a_message_for_every_reason_and_step(locale: str) -> None:
 
     catalog = _CATALOGS[locale]
     keys = [f"deploy_reason_{r}" for r in DEPLOY_REASONS] + [f"deploy_step_{s}" for s in DEPLOY_STEPS]
-    missing = [k for k in [*keys, "deploy_warn_upstream_preexisting"] if k not in catalog]
+    warns = ["deploy_warn_upstream_preexisting", "deploy_warn_tests_unlimited", "deploy_warn_flaky_tests"]
+    missing = [k for k in [*keys, *warns] if k not in catalog]
     assert missing == []
 
 
@@ -256,6 +258,7 @@ _EXPECTED_BY_FUNCTION: dict[str | None, tuple[str, str]] = {
     "ensure_python_venv": ("no_venv", "tests"),
     "run_checkout_tests": ("no_venv", "tests"),
     "phase1_pytest": ("tests", "tests"),
+    "phase1_oom_die": ("tests_oom", "tests"),    # pytest went over its memory limit
     "managed_host_phase1": ("checks", "checks"),
     "ssh_port_phase1": ("checks", "checks"),
     "ufw_phase1": ("checks", "checks"),

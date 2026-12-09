@@ -90,9 +90,12 @@ _SCHEMA_RE = re.compile(r"^CURRENT_SCHEMA_VERSION\s*=\s*(\d+)", re.MULTILINE)
 # against deploy.sh's DEPLOY_FAIL_REASONS and the bot's i18n.
 # --------------------------------------------------------------------------- #
 # deploy.sh's reason=<class> (its DEPLOY_FAIL_REASONS), plus the waiter's own:
-# "timeout" — the deploy did not finish while the caller waited for it.
+# "timeout" — the deploy did not finish while the caller waited for it; "oom_killed" —
+# it printed no result line and systemd says its unit was killed for memory
+# (dv_unit_oom, which the caller asks after a run without a result line).
 DEPLOY_REASONS = (
-    "busy", "fetch", "preflight", "no_venv", "tests", "checks", "upstream", "rolled_back", "failed", "timeout",
+    "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
+    "timeout", "oom_killed",
 )
 _DV_RESULT = re.compile(
     r"\[deploy:result (?:ok|noop|failed step=(?P<step>[a-z_]{1,32}) reason=(?P<reason>[a-z_]{1,32}))\]"
@@ -265,6 +268,31 @@ def deploy_progress(output: str) -> dict[str, Any]:
     if totals or done:
         tests = {"done": done, **({"total": int(totals[-1])} if totals else {})}
     return {"step": current, "steps": states, "tests": tests}
+
+
+# A deploy that printed NO result line and failed: was its unit killed for memory? The
+# caller asks systemd — `systemctl show -p LoadState -p Result <unit>` (only while the unit
+# is still loaded: redeploy.sh starts it with --collect, which unloads a failed unit at
+# once) and `journalctl -u <unit> --since @<start> -o cat`, where systemd's own line
+# «<unit>: Failed with result 'oom-kill'.» survives the unit — and hands both texts here.
+DV_DEPLOY_UNIT = "vpn-bot-deploy.service"
+_DV_OOM_LINE = re.compile(r"Failed with result 'oom-kill'")
+
+
+def dv_has_result(output: str) -> bool:
+    """Did deploy.sh print its ``[deploy:result …]`` line?"""
+    return _DV_RESULT.search(output) is not None
+
+
+def dv_unit_oom(show: str, journal: str) -> list[str]:
+    """systemd's evidence that the deploy unit was killed for lack of memory, as excerpt
+    lines ([] when there is none): Result=oom-kill of the loaded unit, else the journal's
+    «Failed with result 'oom-kill'» lines."""
+    props = dict(line.split("=", 1) for line in show.splitlines() if "=" in line)
+    if props.get("LoadState") == "loaded" and props.get("Result") == "oom-kill":
+        return [f"systemctl show {DV_DEPLOY_UNIT}: Result=oom-kill"]
+    found = [ln.strip()[:DV_EXCERPT_CHARS] for ln in journal.splitlines() if _DV_OOM_LINE.search(ln)]
+    return found[-2:]
 # --- DEPLOY VERDICT (end) ---
 
 
@@ -354,6 +382,29 @@ def run_streaming(ctx: Any, argv: list[str], *, env: dict[str, str], timeout: in
     return rc, out
 
 
+def unit_oom(ctx: Any, since: float) -> list[str]:
+    """dv_unit_oom of the deploy unit, asked of systemd (see the block above it)."""
+    _, show = ctx.run(["systemctl", "show", "-p", "LoadState", "-p", "Result", DV_DEPLOY_UNIT], timeout=30)
+    _, journal = ctx.run(
+        ["journalctl", "-u", DV_DEPLOY_UNIT, "--since", f"@{int(since)}", "-o", "cat", "--no-pager", "-n", "400"],
+        timeout=60,
+    )
+    return dv_unit_oom(show, journal)
+
+
+def run_verdict(ctx: Any, out: str, rc: int, since: float) -> dict[str, Any]:
+    """deploy_verdict of a redeploy run; one that failed WITHOUT a result line and whose unit
+    systemd killed for memory is "oom_killed", with systemd's lines as the evidence — not
+    «шаг неизвестен» (2026-12-04: OOMPolicy=stop took vpn-bot-deploy with deploy.sh in it)."""
+    verdict = deploy_verdict(out, rc)
+    if rc not in (0, 124) and not dv_has_result(out):
+        evidence = unit_oom(ctx, since)
+        if evidence:
+            verdict = {**verdict, "reason": "oom_killed",
+                       "excerpt": [*verdict["excerpt"], *evidence][-DV_EXCERPT_LINES:]}
+    return verdict
+
+
 def redeploy(ctx: Any, *, check: bool, timeout: int) -> tuple[int, str]:
     env = {"REDEPLOY_ATTACH": "pipe"}
     if check:
@@ -430,10 +481,11 @@ def step_plan(ctx: Any) -> int:
         lines.append("already at origin/main — nothing to deploy")
         ctx.event("plan", text="\n".join(lines), noop=True, commits=0, schema_from=schema_head, schema_to=schema_tip)
         return 0
+    since = time.time()
     rc, out = redeploy(ctx, check=True, timeout=lib.mode_of(MODE).timeout("plan") - 120)
     save(ctx, CHECK_LOG, out)
     phase1_ok = rc == 0 and PHASE1_REPORT in out
-    verdict = deploy_verdict(out, rc)
+    verdict = run_verdict(ctx, out, rc, since)
     if phase1_ok:
         lines.append("CHECK (deploy.sh Phase 1): OK — the full report is in the run log")
     else:
@@ -498,9 +550,10 @@ def step_apply(ctx: Any) -> int:
             "start the update again to see the new plan",
             "target_moved",
         )
+    since = time.time()
     rc, out = redeploy(ctx, check=False, timeout=lib.mode_of(MODE).timeout("apply") - 120)
     save(ctx, DEPLOY_LOG, out)
-    save(ctx, VERDICT_FILE, json.dumps(deploy_verdict(out, rc)))
+    save(ctx, VERDICT_FILE, json.dumps(run_verdict(ctx, out, rc, since)))
     if DEPLOY_OK in out or NOTHING_TO_DEPLOY in out:
         return 0
     print(f"redeploy did not report DEPLOY OK (exit {rc})", file=sys.stderr)
