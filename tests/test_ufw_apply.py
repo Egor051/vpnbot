@@ -1331,6 +1331,32 @@ def test_the_bot_tells_a_pending_change_once_and_confirms_through_the_helper(tmp
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("fields", [
+    pytest.param({"changes": 7, "ssh_ports": 5}, id="numbers"),
+    pytest.param({"changes": "incoming", "ssh_ports": "54321"}, id="strings"),
+    pytest.param({"changes": {"what": "x"}, "ssh_ports": [True, 54321, "22"]}, id="dict_and_junk_ports"),
+])
+def test_a_deadman_state_with_junk_lists_is_read_not_raised(tmp_path: Path, fields: dict[str, Any]) -> None:
+    """Audit Z07-008: `changes` / `ssh_ports` that are not lists raised TypeError, which
+    read() does not catch — the monitor failed every 30 s and the button could not be
+    confirmed. They are now shown as unknown."""
+    from services.ufw import UfwDeadmanMonitor, parse_state
+
+    raw = json.dumps({"state": "pending", "armed_at": 1700000000, **fields})
+    s = parse_state(raw)
+    assert s.changes == "?" and s.ssh_ports in ("", "54321"), s
+    state = tmp_path / "ufw-deadman.json"
+    state.write_text(raw, encoding="utf-8")
+    sent: list[str] = []
+
+    async def send(text: str, markup: Any) -> None:
+        sent.append(text)
+
+    mon = UfwDeadmanMonitor(store=_Meta(), admin_ids=frozenset({42}), path=state, send=send)
+    asyncio.run(mon.check_once())
+    assert len(sent) == 1
+
+
 def test_the_deadman_button_works_in_a_private_chat_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """Audit Z07-006: «Подтвердить» asks for a TOTP code, typed into the chat the button
     is in — a group, after a forward. The button is refused there before anything else."""

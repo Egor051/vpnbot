@@ -134,17 +134,20 @@ def parse_state(raw: str) -> DeadmanState:
         raise UfwStateError(f"state {state!r}")
     if not isinstance(armed, int) or isinstance(armed, bool) or armed <= 0:
         raise UfwStateError(f"armed_at {armed!r}")
+    # Lists only: anything else in these fields is shown as unknown, never a TypeError
+    # (which read() does not catch — the monitor would fail every pass).
+    raw_changes, raw_ports = data.get("changes"), data.get("ssh_ports")
     changes = []
-    for c in data.get("changes") or []:
+    for c in raw_changes if isinstance(raw_changes, list) else []:
         if isinstance(c, dict):
             changes.append(f"{c.get('what')}: {c.get('from')} → {c.get('to')}")
-    ports = data.get("ssh_ports") or []
+    ports = [p for p in raw_ports if isinstance(p, int) and not isinstance(p, bool)] if isinstance(raw_ports, list) else []
     return DeadmanState(
         state=str(state),
         armed_at=armed,
         deadline_iso=str(data.get("deadline_iso") or "?"),
         changes="; ".join(changes) or "?",
-        ssh_ports=",".join(str(p) for p in ports if isinstance(p, int)),
+        ssh_ports=",".join(str(p) for p in ports),
         done_iso=str(data.get("done_iso") or "?"),
         proof=str(data.get("proof") or ""),
     )
