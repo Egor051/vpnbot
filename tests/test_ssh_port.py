@@ -1342,6 +1342,43 @@ def test_bot_tells_each_step_once_and_confirms_through_the_helper(tmp_path: Path
     asyncio.run(scenario())
 
 
+
+def test_a_called_off_migration_is_told_once_and_only_if_its_start_was(tmp_path: Path) -> None:
+    """Audit Z07-014: the docs listed the start and done messages only. The "called off"
+    message goes out once, and only for a migration whose start the superadmins were told
+    of; both docs now say so."""
+    from services.ssh_port import SshPortMonitor
+
+    state = tmp_path / "ssh-migration.json"
+    sent: list[str] = []
+
+    async def send(text: str, _markup: Any) -> None:
+        sent.append(text)
+
+    meta = _Meta()
+    mon = SshPortMonitor(store=meta, admin_ids=frozenset({5}), path=state, send=send)
+
+    def phase(n: int, since: int) -> None:
+        state.write_text(json.dumps({"from": [54321], "to": 60022, "phase": n, "since": since}))
+
+    async def scenario() -> None:
+        phase(0, 1700000000)                 # called off before the bot saw phase 1
+        await mon.check_once()
+        assert sent == [], "nothing was started, nothing is called off"
+        phase(1, 1700000100)
+        await mon.check_once()
+        phase(0, 1700000100)
+        await mon.check_once()
+        await SshPortMonitor(store=meta, admin_ids=frozenset({5}), path=state, send=send).check_once()
+        assert len(sent) == 2 and "54321" in sent[1] and "60022" in sent[1], sent
+
+    asyncio.run(scenario())
+    en, ru = (" ".join((ROOT / "docs" / name).read_text(encoding="utf-8").split())
+              for name in ("host-state.md", "host-state.ru.md"))
+    assert "when the migration is called off" in en and "only if it had told them that phase 1 started" in en
+    assert "об отмене переезда" in ru and "только если он сообщал о старте фазы 1" in ru
+
+
 class _Cb:
     """A callback query from a chat of *chat_type* (a forward into a group keeps the button)."""
 

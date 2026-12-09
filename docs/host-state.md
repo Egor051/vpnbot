@@ -727,7 +727,9 @@ while `advance` finishes the migration reads the finished state (`already finish
 never writes phase 1 back.
 
 The bot tells the superadmins once when phase 1 starts (with the button) and once when the
-migration is done (`schema_meta` remembers it across restarts). The deploy prints the state in
+migration is done; when the migration is called off (`SSH_PORT` set back, phase 0), it says
+so once, and only if it had told them that phase 1 started (`schema_meta` remembers all
+three across restarts). The deploy prints the state in
 Phase 1, in the report and in DEPLOY OK, e.g.
 
 ```text
