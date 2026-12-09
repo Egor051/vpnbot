@@ -873,8 +873,9 @@ Both run under a dead-man, as the relay's input filter does (#328): `/var/lib/vp
 records what was before, a transient timer (`vpn-bot-ufw-deadman-watch`) runs
 `vpn-bot-ufw-apply deadman-check` every minute, and the change stays only with a **proof that ssh
 still answers from outside** — the proofs of the SSH port migration: a new connection from a
-non-local address on an ssh port in the sshd log (`vpn-bot-ssh-port proof-journal`, `LogLevel
-VERBOSE`), or «Подтвердить» under the bot's message (`vpn-bot-ufw-apply confirm`, sudo, exact-path
+non-local address on an ssh port in the sshd log **after the change** (`vpn-bot-ssh-port
+proof-journal --since <changed_at>`, the next whole second after the policy changed — a scanner's
+connection between the arming and the change came in under the old policy; `LogLevel VERBOSE`), or «Подтвердить» under the bot's message (`vpn-bot-ufw-apply confirm`, sudo, exact-path
 grant). Without one, 10 minutes after the change the previous incoming policy (and an inactive
 ufw) comes back — checked afterwards; a revert that failed stays pending and is retried every
 minute. A reboot ends the timer: `vpn-bot-ufw-deadman.service`, pulled in by

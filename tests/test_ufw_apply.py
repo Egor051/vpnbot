@@ -821,6 +821,21 @@ def test_a_new_ssh_connection_from_outside_confirms_the_change(tmp_path: Path) -
     assert "ufw default allow incoming" not in host.ufw_mutations()
 
 
+def test_the_proof_window_opens_after_the_change(tmp_path: Path) -> None:
+    """Audit Z07-004: armed_at is written BEFORE `ufw default … incoming` / `ufw enable`;
+    a scanner's connection logged in between came in under the old policy. The journal
+    is read from changed_at — the next whole second after the change."""
+    host = Host(tmp_path, incoming="ACCEPT")
+    assert host.apply().returncode == 0
+    st = _deadman(host)
+    assert st["changed_at"] > st["armed_at"] and st["changed_iso"] == time.strftime(
+        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(st["changed_at"]))
+    host.clear_logs()
+    assert host.helper("deadman-check", ssh_helper=str(SSH_HELPER)).returncode == 0
+    reads = [ln for ln in host.log("journalctl") if "--since" in ln]
+    assert reads and all(f"--since @{st['changed_at']} " in f"{ln} " for ln in reads), reads
+
+
 def test_a_local_connection_proves_nothing(tmp_path: Path) -> None:
     host = Host(tmp_path, incoming="ACCEPT")
     assert host.apply().returncode == 0

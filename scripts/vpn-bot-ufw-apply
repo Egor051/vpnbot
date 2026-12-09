@@ -1390,8 +1390,12 @@ def check_pending(ctx: Ctx) -> int:
     if isinstance(bc, dict) and int(bc.get("at") or 0) >= armed:
         proof = f"bot: superadmin {bc.get('admin_id')} pressed «Подтвердить» ({iso(int(bc.get('at') or 0))})"
     if not proof:
+        # The window opens once the change is made (changed_at): a connection logged
+        # while the old policy still held proves nothing about the new one.
+        changed = st.get("changed_at")
+        since = changed if isinstance(changed, int) and not isinstance(changed, bool) and changed >= armed else armed
         ports = sorted({*(int(p) for p in st.get("ssh_ports") or []), *live_ssh_ports(ctx, listeners("tcp"))[0]})
-        detail = journal_proof(ctx, ports, armed)
+        detail = journal_proof(ctx, ports, since)
         if detail:
             proof = f"journal: {detail}"
     if proof:
@@ -1624,6 +1628,12 @@ def arm_and_change(ctx: Ctx, plan: Plan, risky: list[dict[str, str]], failures: 
             fail(failures, f"ufw --force enable failed (rc {rc}): {one(text.strip())}")
         else:
             say("ufw enabled")
+    # The proof window opens with the next whole second after the change: an ssh
+    # connection logged between the arming and the change (a scanner hits port 22 every
+    # few seconds) came in under the OLD policy and proves nothing about the new one.
+    changed = int(time.time()) + 1
+    st.update({"changed_at": changed, "changed_iso": iso(changed)})
+    write_atomic(ctx, ctx.host(DEADMAN_STATE), json.dumps(st, indent=2, sort_keys=True) + "\n")
     return 0
 
 
