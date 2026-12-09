@@ -2,7 +2,9 @@
 server's «Обновить бота» (setup wizard) show the same block (services/deploy_result.py).
 
 A failure: the cause in plain words (one of deploy.sh's reasons), the step it stopped
-in («шаг неизвестен» when neither the marker nor the text tells it), the host check's
+in («шаг неизвестен» when neither the marker nor the text tells it; «убит нехваткой памяти
+(OOM)» when systemd killed the deploy unit before it could tell), where pytest went over its
+memory limit (test N of M, the limit, the peak), the host check's
 findings that stopped it (the key, file:line, what beat what), the lines that tell it
 (as received, escaped, in <pre>) and where the full log is on that host. A success
 with findings: one line per ``[deploy:warn]``.
@@ -13,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from i18n import t
-from services.deploy_result import DEPLOY_STEPS, DeployFailure, DeployWarning, HostFinding
+from services.deploy_result import DEPLOY_STEPS, DeployFailure, DeployWarning, HostFinding, MemoryLimitStop
 from utils.formatting import code, h
 
 
@@ -39,13 +41,32 @@ def findings_text(findings: Sequence[HostFinding]) -> str:
     return "\n".join([t("deploy_fail_findings"), *(finding_line(f) for f in findings)])
 
 
+def memory_stop_lines(stop: MemoryLimitStop) -> list[str]:
+    """Where pytest went over its memory limit (test N of M and its node id), the limit, the peak."""
+    if stop.test_no is not None:
+        total = str(stop.total) if stop.total is not None else "?"
+        where = t("deploy_tests_oom_at", n=stop.test_no, total=total, nodeid=code(stop.nodeid))
+    elif stop.collecting:
+        where = t("deploy_tests_oom_collecting")
+    else:
+        where = t("deploy_tests_oom_before")
+    peak = f"{stop.peak_mib} MiB" if stop.peak_mib is not None else t("deploy_tests_oom_peak_unknown")
+    return [where, t("deploy_tests_oom_limit", memory_max=code(stop.memory_max), swap_max=code(stop.swap_max),
+                     peak=h(peak))]
+
+
 def deploy_failure_text(failure: DeployFailure) -> str:
     lines = [t("deploy_fail_cause", cause=t(f"deploy_reason_{failure.reason}"))]
     if failure.step:
         lines.append(t("deploy_fail_step", step=h(step_title(failure.step))))
+    elif failure.reason == "oom_killed":
+        # systemd killed the deploy unit for memory before deploy.sh could print its result.
+        lines.append(t("deploy_fail_step_oom_killed"))
     else:
         # Neither deploy.sh's marker nor the result's text tells it: never a guess.
         lines.append(t("deploy_fail_step_unknown"))
+    if failure.memory_stop is not None:
+        lines.extend(memory_stop_lines(failure.memory_stop))
     if failure.findings:
         # What the host check found — the key, file:line, what beat what — not only
         # «2 fatal finding(s)».

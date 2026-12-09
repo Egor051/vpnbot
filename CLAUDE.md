@@ -60,11 +60,18 @@
   `getrusage(RUSAGE_CHILDREN)`) и бюджет и падает, если пик больше бюджета.
 - PR, заметно меняющий память (новые фикстуры, большие данные, новая зависимость), приводит
   в описании пик **ДО и ПОСЛЕ**. Бюджет поднимают только за обоснованный рост, с объяснением.
-- **Жёсткий лимит в Phase 1** (вводится отдельным PR «Phase 1 pytest в cgroup с лимитом
-  памяти»; пока он не слит, лимита на хосте нет — защищает только этот бюджет в CI):
-  pytest запускается во временном systemd scope с `MemoryMax=640M` и `MemorySwapMax=512M`
-  (knobs `PHASE1_TEST_MEMORY_MAX` / `PHASE1_TEST_SWAP_MAX` в ENVIRONMENT KNOBS deploy.sh), с
-  `oom_score_adj=1000`. При превышении ядро убивает только pytest в его cgroup; бот и xray не
-  страдают, deploy.sh жив, flaky-перезапуска нет, причина — `tests_oom` с лимитом, пиком и
-  nodeid последнего начатого теста; Phase 1 остановлен, ничего не изменено. CI-бюджет (550)
-  ниже этого потолка, поэтому рост памяти ловится в CI раньше, чем на деплое.
+- **Жёсткий лимит в Phase 1** (подробно — [docs/deployment.md](docs/deployment.md), «The memory
+  limit of the Phase 1 tests»): каждый pytest Phase 1 (сборка, полный прогон, повтор) идёт во
+  временном systemd scope с `MemoryMax=640M` и `MemorySwapMax=512M` (knobs
+  `PHASE1_TEST_MEMORY_MAX` / `PHASE1_TEST_SWAP_MAX` в ENVIRONMENT KNOBS deploy.sh, их пробрасывает
+  redeploy.sh), `OOMPolicy=continue`, `BindsTo=` юнита деплоя, с `oom_score_adj=1000`.
+  - При превышении ядро убивает только pytest в его cgroup; бот и xray не страдают, deploy.sh
+    жив, flaky-повтора нет. Причина — `tests_oom`; в боте: «Тесты: превышен лимит памяти на тесте
+    N из M: <nodeid последнего начатого теста>», лимит и пик (`memory.peak`); Phase 1 остановлен,
+    ничего не изменено.
+  - Нет systemd-run / cgroup v2 / memory controller / учёта swap — тесты идут без лимита (но с
+    `oom_score_adj=1000`), деплой не падает, бот показывает предупреждение `tests_unlimited`.
+  - Если systemd всё же убил сам юнит деплоя и строки итога нет, бот пишет «деплой убит
+    нехваткой памяти (OOM)», а не «шаг неизвестен» (`oom_killed`).
+  - CI-бюджет (550) ниже потолка (640M + 512M swap), поэтому рост памяти ловится в CI раньше,
+    чем на деплое.

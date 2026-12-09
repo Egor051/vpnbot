@@ -365,6 +365,10 @@ DEPLOY_ENV_KNOBS: tuple[str, ...] = (
     "FORCE_TESTS",
     "PHASE1_STAMP",
     "PHASE1_STAMP_TTL",
+    # The memory limit of Phase 1's pytest: a test that sources deploy.sh must see the
+    # defaults, not the limit of the deploy that runs the suite.
+    "PHASE1_TEST_MEMORY_MAX",
+    "PHASE1_TEST_SWAP_MAX",
     "DEPLOY_REF",
     "DEPLOY_HANDOVER_SHA",
     "ALLOW_MODEL_SWITCH",

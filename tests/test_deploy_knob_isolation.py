@@ -54,6 +54,7 @@ ALLOW_RE = re.compile(r"\bALLOW_[A-Z0-9_]+")
 # first, a relay's handover the second) and the Phase 1 stamp's knobs among them.
 RUN_MODE_KNOBS = (
     "PHASE1_ONLY", "FORCE", "FORCE_TESTS", "PHASE1_STAMP", "PHASE1_STAMP_TTL", "DEPLOY_REF", "DEPLOY_HANDOVER_SHA",
+    "PHASE1_TEST_MEMORY_MAX", "PHASE1_TEST_SWAP_MAX",
 )
 
 # Set in the child's environment, the probe below writes the names it sees there.

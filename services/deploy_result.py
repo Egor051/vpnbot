@@ -32,10 +32,13 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-# deploy.sh's DEPLOY_FAIL_REASONS plus the waiter's "timeout" — the same tuple as
-# DEPLOY_REASONS of the DEPLOY VERDICT block (tests/test_deploy_verdict.py pins all three).
+# deploy.sh's DEPLOY_FAIL_REASONS plus the waiter's own "timeout" and "oom_killed" (systemd
+# killed the deploy unit for memory and no result line was printed: the DEPLOY VERDICT
+# block's dv_unit_oom) — the same tuple as DEPLOY_REASONS of that block
+# (tests/test_deploy_verdict.py pins all three).
 DEPLOY_REASONS: tuple[str, ...] = (
-    "busy", "fetch", "preflight", "no_venv", "tests", "checks", "upstream", "rolled_back", "failed", "timeout",
+    "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
+    "timeout", "oom_killed",
 )
 # deploy.sh's DEPLOY_STEPS, in order.
 DEPLOY_STEPS: tuple[str, ...] = ("preflight", "fetch", "tests", "checks", "backup", "install", "restart", "verify")
@@ -44,20 +47,23 @@ DEPLOY_STEPS: tuple[str, ...] = ("preflight", "fetch", "tests", "checks", "backu
 # reasons are set in the step named here (busy: the lock, before `step fetch`; no_venv:
 # the test venv of the tests step; upstream: the relay's verify after the restart). A
 # rollback without its step is read as the verify after the restart, where a relay's
-# rollbacks happen. "failed" and "timeout" say nothing about the step.
+# rollbacks happen. tests_oom: pytest went over its memory limit in the tests step.
+# "failed", "timeout" and "oom_killed" say nothing about the step.
 REASON_STEPS: dict[str, str] = {
     "busy": "preflight", "preflight": "preflight", "fetch": "fetch", "no_venv": "tests", "tests": "tests",
-    "checks": "checks", "upstream": "verify", "rolled_back": "verify",
+    "tests_oom": "tests", "checks": "checks", "upstream": "verify", "rolled_back": "verify",
 }
 # What a result's TEXT says the reason is (a caller older than the markers), first match
 # wins: the same readings as the DEPLOY VERDICT block's _dv_guess, on deploy.sh's own
 # words as an older agent forwards them (its one line drops the «[deploy][FAIL]» prefix).
 TEXT_REASONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"did not finish within"), "timeout"),
+    (re.compile(r"Failed with result 'oom-kill'|Result=oom-kill|was killed for lack of memory"), "oom_killed"),
     (re.compile(r"another deploy already holds"), "busy"),
     (re.compile(r"ensurepip is not available|\bpython3\.[0-9]+-venv\b|the test venv"), "no_venv"),
     (re.compile(r"vpn-relay-apply check failed after the restart \(exit 1[34]\b"), "upstream"),
     (re.compile(r"ROLLBACK|rolled back"), "rolled_back"),
+    (re.compile(r"Phase 1 gate: pytest went over its memory limit"), "tests_oom"),
     (re.compile(r"Phase 1 gate: (?:ruff check|compileall|pytest) failed|^(?:FAILED|ERROR) tests/"
                 r"|^=+ .*\b[0-9]+ (?:failed|errors?)\b.* in [0-9.]+s", re.MULTILINE), "tests"),
     (re.compile(r"git fetch"), "fetch"),
@@ -93,7 +99,9 @@ TEXT_STEPS: tuple[tuple[re.Pattern[str], str, str], ...] = (
         r"ensurepip is not available|python3 -m ensurepip still fails|the test venv cannot be built"
         r"|the test venv's pip|into the test venv failed"
     ), "no_venv", "tests"),
-    (re.compile(r"Phase 1 gate: (?:ruff check|compileall|pytest) failed"), "tests", "tests"),
+    (re.compile(r"Phase 1 gate: pytest went over its memory limit"), "tests_oom", "tests"),
+    (re.compile(r"Phase 1 gate: (?:ruff check|compileall|pytest) failed|Phase 1 gate: the test scope did not start"),
+     "tests", "tests"),
     # checks: the Phase 1 gates of both roles
     (re.compile(
         r"host invariants: |host files: Phase 1 refused|ssh configuration drift|\bssh port: |\bufw: "
@@ -174,6 +182,53 @@ class HostFinding:
         )
 
 
+# deploy.sh's two FAIL lines of a tests_oom stop (phase1_oom_die): the test that was
+# running, then where, the limit and the peak.
+_OOM_TEST = re.compile(
+    r"Phase 1 gate: the test that was running \(test (?P<n>[0-9]{1,7}) of (?P<total>[0-9]{1,7}|\?)\): "
+    r"(?P<nodeid>\S[^\n]{0,199})"
+)
+_OOM_LIMIT = re.compile(
+    r"Phase 1 gate: pytest went over its memory limit on [^\n]*?"
+    r"(?P<where>at test [0-9]{1,7} of (?:[0-9]{1,7}|\?)|before its first test started|while collecting the tests)"
+    r" — MemoryMax=(?P<max>[0-9]{1,16}[KMGT]?) MemorySwapMax=(?P<swap>[0-9]{1,16}[KMGT]?), "
+    r"peak (?:(?P<peak>[0-9]{1,9}) MiB|unknown)"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryLimitStop:
+    """What deploy.sh told of a pytest that went over its memory limit (reason tests_oom):
+    the limit, the peak (None: the kernel has no memory.peak), the test that was running
+    (number, total, node id — none while collecting or before the first test)."""
+
+    memory_max: str
+    swap_max: str
+    peak_mib: int | None = None
+    test_no: int | None = None
+    total: int | None = None
+    nodeid: str = ""
+    collecting: bool = False
+
+
+def memory_limit_stop_from_text(text: str) -> MemoryLimitStop | None:
+    """The :class:`MemoryLimitStop` in deploy.sh's words, None when they are not there."""
+    limit = _OOM_LIMIT.search(text)
+    if limit is None:
+        return None
+    test = _OOM_TEST.search(text)
+    peak = limit.group("peak")
+    return MemoryLimitStop(
+        memory_max=limit.group("max"),
+        swap_max=limit.group("swap"),
+        peak_mib=int(peak) if peak else None,
+        test_no=int(test.group("n")) if test else None,
+        total=int(test.group("total")) if test and test.group("total").isdigit() else None,
+        nodeid=test.group("nodeid").strip() if test else "",
+        collecting=limit.group("where") == "while collecting the tests",
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class DeployFailure:
     reason: str
@@ -182,6 +237,7 @@ class DeployFailure:
     log: str = ""
     message: str = ""
     findings: tuple[HostFinding, ...] = ()
+    memory_stop: MemoryLimitStop | None = None
 
     @property
     def sshd_overrides(self) -> tuple[str, ...]:
@@ -303,6 +359,7 @@ def deploy_failure_from(
         log=log if isinstance(log, str) and _LOG_PATH.fullmatch(log) else "",
         message=text_message,
         findings=findings,
+        memory_stop=memory_limit_stop_from_text(text) if reason == "tests_oom" else None,
     )
 
 

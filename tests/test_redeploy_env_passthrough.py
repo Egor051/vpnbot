@@ -142,8 +142,13 @@ def _stale(deploy_text: str, allowlist: list[str]) -> set[str]:
 LAUNCH = "check_allow_env\nbuild_deploy_env\nlaunch_deploy\n"
 
 
+# -p OOMPolicy=continue: an OOM kill of one process (a test) must not make systemd stop the
+# whole deploy unit, deploy.sh with it, before it prints its result (2026-12-04).
+OOM_POLICY = ["-p", "OOMPolicy=continue"]
+
+
 def _expected_argv(*deploy_env: str) -> list[str]:
-    return ["--unit=vpn-bot-deploy", "--collect", "--pty", "env", *deploy_env, "bash", "-c", BASH_C]
+    return ["--unit=vpn-bot-deploy", "--collect", "--pty", *OOM_POLICY, "env", *deploy_env, "bash", "-c", BASH_C]
 
 
 def _expected_stdout(env_line: str) -> str:
@@ -295,6 +300,7 @@ def test_attach_pipe_waits_and_keeps_deploy_sh_exit_code(tmp_path: Path) -> None
         "--wait",
         "--pipe",
         "--quiet",
+        *OOM_POLICY,
         "env",
         "PHASE1_ONLY=1",
         "bash",
