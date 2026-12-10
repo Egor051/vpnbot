@@ -249,7 +249,9 @@ async def _subscription_handler(request: web.Request) -> web.Response:
         cooldown = config.settings.subscription_rate_limit_seconds
         if cooldown > 0:
             burst = config.settings.subscription_rate_limit_burst
-            hubs = await request.app[_HUB_NETWORKS_KEY].get(store)
+            # The hubs come from the database, which a switched-off endpoint never
+            # reads (audit Z10-012): while it is off every peer is just a peer.
+            hubs = await request.app[_HUB_NETWORKS_KEY].get(store) if config.enabled else ()
             via_hub = _from_hub(request.remote, hubs)
             bucket = _token_key(request.match_info.get("token", "")) if via_hub else _client_key(request)
             try:

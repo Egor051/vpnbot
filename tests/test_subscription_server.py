@@ -602,6 +602,33 @@ async def test_disabled_flag_answers_404_and_never_reads_the_database(tmp_path: 
         await harness.db.close()
 
 
+async def test_disabled_flag_reads_no_hub_networks_either(tmp_path: Path) -> None:
+    """Z10-012: with the rate limit on, the hub lookup in front of the limiter read
+    the relays table even while SUBSCRIPTION_ENABLED=false."""
+    harness = await _seed(
+        tmp_path, subscription_enabled=False, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=2
+    )
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    reads: list[str] = []
+
+    async def _no_relays() -> object:
+        reads.append("relays")
+        raise AssertionError("a disabled endpoint must not read the relays table")
+
+    store.load_relays = _no_relays  # type: ignore[method-assign]
+    client = TestClient(TestServer(build_app(store, load_config(harness.settings))))
+    await client.start_server()
+    try:
+        statuses = [(await client.get(f"/sub/{harness.token}")).status for _ in range(3)]
+        assert statuses == [404, 404, 429], "still limited per peer, still a bare 404"
+        assert reads == []
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
 # ── fail-closed ───────────────────────────────────────────────────────────────
 
 
