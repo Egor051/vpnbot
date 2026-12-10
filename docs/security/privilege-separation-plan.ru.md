@@ -133,6 +133,7 @@ root-owned точек входа. Включение `NoNewPrivileges` поме�
 Обязательные свойства:
 
 - Принимает кандидатов только из `/run/vpn-bot/mtproxy`.
+- Проверяет каждое значение `mtproxy.env`, которое managed-обёртка превращает в argv прокси, по правилам самой обёртки: allowlist бинарника, абсолютные `_PATH`, порты и `MTPROTO_WORKERS` — простые ASCII-числа в диапазоне, `MTPROTO_RUN_USER`/`MTPROTO_RUN_GROUP` — простые имена и никогда не `root` (и не uid/gid 0 — прокси не сбросил бы привилегии), без управляющих символов.
 - Ставит managed secret и env-файлы атомарно как `root:vpn-bot` mode `0640` в каталоге `0750` `root:vpn-bot` (world-unreadable; group-readable для non-root чтения).
 - Перезапускает `mtproxy`, используя фиксированное имя сервиса.
 - Проверяет active state сервиса и слушающий порт.

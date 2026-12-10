@@ -129,6 +129,7 @@ Path: `/usr/local/sbin/vpn-bot-mtproxy-apply`.
 Required properties:
 
 - Accepts candidates only from `/run/vpn-bot/mtproxy`.
+- Checks every `mtproxy.env` value the managed wrapper turns into the proxy's argv by the wrapper's own rules: the binary allowlist, absolute `_PATH` values, ports and `MTPROTO_WORKERS` as plain ASCII numbers in range, `MTPROTO_RUN_USER`/`MTPROTO_RUN_GROUP` as plain names that are never `root` (nor uid/gid 0 — the proxy would not drop its privileges), no control characters.
 - Installs managed secret and env files atomically as `root:vpn-bot` mode `0640` in a `0750` `root:vpn-bot` directory (world-unreadable; group-readable for non-root reads).
 - Restarts `mtproxy` using a fixed service name.
 - Verifies service active state and listening port.

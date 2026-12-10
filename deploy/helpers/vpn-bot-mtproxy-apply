@@ -44,6 +44,12 @@ LOCK_POLL_SECONDS = 0.2
 ALLOWED_BINARY_PATHS: frozenset[str] = frozenset({
     "/usr/local/bin/mtproto-proxy",
 })
+# The same rules deploy/run-mtproxy-managed applies before it builds the proxy's
+# argv: a value the wrapper would refuse is refused here, before anything is
+# installed, instead of failing the restart and costing a rollback.
+_RUN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}")
+_PORT_KEYS = ("MTPROTO_PORT", "MTPROTO_INTERNAL_STATS_PORT")
+MAX_WORKERS = 1024  # config/settings.py: MTPROTO_WORKERS in 1..1024
 ENV_KEYS = {
     "MTPROTO_BINARY_PATH",
     "MTPROTO_RUN_USER",
@@ -239,6 +245,32 @@ def validate_managed_secrets(path: Path) -> None:
             validate_secret_item(item)
 
 
+def _is_number(raw: str) -> bool:
+    # str.isdigit() alone also takes non-ASCII digits, and int() takes "+1", " 1" and
+    # "1_0": the wrapper passes the original string on, and refuses all of those.
+    return raw.isascii() and raw.isdigit()
+
+
+def _validate_run_identity(key: str, value: str) -> None:
+    """MTPROTO_RUN_USER / MTPROTO_RUN_GROUP: a plain name, and never root.
+
+    The managed wrapper starts mtproto-proxy as root with `-u <MTPROTO_RUN_USER>`
+    so the internet-facing proxy drops its privileges; `root` (or any account with
+    uid/gid 0) would leave it running as root.
+    """
+    import grp
+    import pwd
+
+    if _RUN_NAME_RE.fullmatch(value) is None:
+        raise HelperError(f"{key} is not a valid name", EXIT_VALIDATION)
+    try:
+        privileged = (pwd.getpwnam(value).pw_uid if key == "MTPROTO_RUN_USER" else grp.getgrnam(value).gr_gid) == 0
+    except KeyError:
+        privileged = False  # not created yet: the proxy refuses to start, the apply rolls back
+    if value == "root" or privileged:
+        raise HelperError(f"{key} must not be root", EXIT_VALIDATION)
+
+
 def parse_env(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     # O_NOFOLLOW prevents TOCTOU: if path was swapped to a symlink, open raises OSError
@@ -259,8 +291,14 @@ def parse_env(path: Path) -> dict[str, str]:
         key, value = raw_line.split("=", 1)
         if key not in ENV_KEYS:
             raise HelperError("MTProxy env file has unsupported key", EXIT_VALIDATION)
-        if "\x00" in value:
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):  # NUL, CR, TAB, ESC...
             raise HelperError("MTProxy env file has invalid value", EXIT_VALIDATION)
+        if key in _PORT_KEYS and not (_is_number(value) and 1 <= int(value) <= 65535):
+            raise HelperError("MTProxy port is invalid", EXIT_VALIDATION)
+        if key == "MTPROTO_WORKERS" and not (_is_number(value) and 1 <= int(value) <= MAX_WORKERS):
+            raise HelperError("MTPROTO_WORKERS is invalid", EXIT_VALIDATION)
+        if key in ("MTPROTO_RUN_USER", "MTPROTO_RUN_GROUP"):
+            _validate_run_identity(key, value)
         # Security: allowlist binary path to prevent arbitrary execv RCE
         if key == "MTPROTO_BINARY_PATH" and value not in ALLOWED_BINARY_PATHS:
             raise HelperError("MTPROTO_BINARY_PATH is not in the allowlist", EXIT_VALIDATION)
@@ -274,10 +312,9 @@ def parse_env(path: Path) -> dict[str, str]:
 
 def port_from_env(values: dict[str, str]) -> int:
     raw = values.get("MTPROTO_PORT", str(DEFAULT_PORT))
-    try:
-        port = int(raw)
-    except ValueError as exc:
-        raise HelperError("MTProxy port is invalid", EXIT_VALIDATION) from exc
+    if not _is_number(raw):
+        raise HelperError("MTProxy port is invalid", EXIT_VALIDATION)
+    port = int(raw)
     if not 1 <= port <= 65535:
         raise HelperError("MTProxy port is invalid", EXIT_VALIDATION)
     return port

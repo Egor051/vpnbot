@@ -1898,3 +1898,66 @@ def test_awg_no_hook_without_a_live_config(awg: SimpleNamespace) -> None:
     # Assert
     assert code == EXIT_VALIDATION and "PostUp" in message
     assert not awg.h.CANONICAL_CONFIG.exists()
+
+
+# ── MTProxy env values the managed wrapper acts on (audit Z08-004) ───────────
+
+
+# Invariant: the env values the wrapper turns into the proxy's argv are checked
+# like the wrapper checks them — and the proxy is never told to stay root.
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        pytest.param("MTPROTO_RUN_USER=root", "MTPROTO_RUN_USER must not be root", id="run-user-root"),
+        pytest.param("MTPROTO_RUN_USER=toor", "MTPROTO_RUN_USER must not be root", id="run-user-uid-0"),
+        pytest.param("MTPROTO_RUN_GROUP=root", "MTPROTO_RUN_GROUP must not be root", id="run-group-root"),
+        pytest.param("MTPROTO_RUN_GROUP=wheel0", "MTPROTO_RUN_GROUP must not be root", id="run-group-gid-0"),
+        pytest.param("MTPROTO_RUN_USER=-u0", "MTPROTO_RUN_USER is not a valid name", id="run-user-option"),
+        pytest.param("MTPROTO_RUN_USER=no body", "MTPROTO_RUN_USER is not a valid name", id="run-user-space"),
+        pytest.param("MTPROTO_RUN_USER=nobody\t", "MTProxy env file has invalid value", id="control-char"),
+        pytest.param("MTPROTO_PORT=+8443", "MTProxy port is invalid", id="port-plus"),
+        pytest.param("MTPROTO_PORT=8_443", "MTProxy port is invalid", id="port-underscore"),
+        pytest.param("MTPROTO_PORT=٨٤٤٣", "MTProxy port is invalid", id="port-non-ascii-digits"),
+        pytest.param("MTPROTO_INTERNAL_STATS_PORT=0", "MTProxy port is invalid", id="stats-port-zero"),
+        pytest.param("MTPROTO_INTERNAL_STATS_PORT=70000", "MTProxy port is invalid", id="stats-port-range"),
+        pytest.param("MTPROTO_WORKERS=0", "MTPROTO_WORKERS is invalid", id="workers-zero"),
+        pytest.param("MTPROTO_WORKERS=2 -S x", "MTPROTO_WORKERS is invalid", id="workers-extra-args"),
+        pytest.param("MTPROTO_WORKERS=1025", "MTPROTO_WORKERS is invalid", id="workers-range"),
+    ],
+)
+def test_mtproxy_env_values_are_checked(mtp: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, line: str,
+                                        message: str) -> None:
+    # Arrange
+    monkeypatch.setattr(pwd, "getpwnam", lambda n: SimpleNamespace(pw_uid=0 if n == "toor" else 65534))
+    monkeypatch.setattr(grp, "getgrnam", lambda n: SimpleNamespace(gr_gid=0 if n == "wheel0" else 4242))
+    path = mtp.candidate / "mtproxy.env"
+    path.write_text(VALID_ENV + line + "\n", encoding="utf-8")
+
+    # Act
+    code, got = _code(mtp.h, lambda: mtp.h.parse_env(path))
+
+    # Assert
+    assert (code, got) == (EXIT_VALIDATION, message)
+
+
+# Invariant: the values the bot itself writes (adapters/mtproxy.py _env_content
+# with the settings defaults) pass, and a refused env never reaches the live dir.
+def test_mtproxy_env_bot_defaults_pass_and_refusal_installs_nothing(mtp: SimpleNamespace) -> None:
+    # Arrange
+    good = mtp.candidate / "mtproxy.env"
+    good.write_text(
+        VALID_ENV + "MTPROTO_RUN_USER=mtproxy\nMTPROTO_RUN_GROUP=mtproxy\nMTPROTO_INTERNAL_STATS_PORT=8888\n"
+        "MTPROTO_WORKERS=1\n",
+        encoding="utf-8",
+    )
+    values = mtp.h.parse_env(good)
+    good.write_text(VALID_ENV + "MTPROTO_RUN_USER=root\n", encoding="utf-8")
+
+    # Act
+    rc = mtp.h.main(["apply", str(mtp.candidate)], stdout=io.StringIO(), stderr=io.StringIO())
+
+    # Assert
+    assert values["MTPROTO_RUN_USER"] == "mtproxy" and values["MTPROTO_WORKERS"] == "1"
+    assert rc == EXIT_VALIDATION
+    assert not mtp.h.TARGET_ENV.exists()
+    assert not [c for c in mtp.run.calls if c[:2] == ["systemctl", "restart"]]
