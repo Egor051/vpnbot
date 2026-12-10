@@ -290,7 +290,7 @@ failure.
 
 - `vpn-bot.service` contains `User=vpn-bot`, `Group=vpn-bot`, `RuntimeDirectory=vpn-bot`, `RuntimeDirectoryMode=0700`, `ProtectSystem=strict`
 - `vpn-bot.service` does not contain `User=root`, `Group=root`, `NoNewPrivileges=true`
-- `/etc/sudoers.d/vpn-bot` is root:root 0440, grants the 4 fixed core helpers (and, when the WARP module is enabled, its `vpn-bot-warp-*` / `vpn-bot-warp-split-*` helpers), no broad grants (`NOPASSWD: ALL`, `ALL=(ALL)`)
+- `/etc/sudoers.d/vpn-bot` is root:root 0440, grants the 4 fixed core helpers (and, when the WARP module is enabled, its `vpn-bot-warp-*` / `vpn-bot-warp-split-*` helpers), no broad grants (`NOPASSWD: ALL`, `ALL=(ALL) ALL`, or any `= [(runas)] [TAG:] ALL`, however it is spaced: `NOPASSWD:ALL` counts too)
 - Helper binaries are root:root 0755
 - `/opt/vpn-service`, `.venv`, `deploy` are not writable by `vpn-bot`
 - `/run/vpn-bot` existence and writability (mode-dependent)
@@ -299,7 +299,7 @@ failure.
 - Xray config syntax test (`xray run -test -config`)
 - AWG config strip (`awg-quick strip`)
 - MTProxy managed files readable and structurally valid JSON
-- `sudo -n <helper> status` calls succeed (verifies sudoers grants work end-to-end)
+- `sudo -n <helper> status` calls succeed (verifies sudoers grants work end-to-end). Run as root (the deploy does), the check asks `sudo -n -l -U vpn-bot <helper> status` instead: root may run any helper, so only the bot user's grant tells anything
 - `systemctl is-active` for: `vpn-bot`, `xray`, `awg-quick@awg0`, `danted`, `mtproxy`
 
 **Admin diagnostics in the bot (on-demand):**

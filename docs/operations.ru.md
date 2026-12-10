@@ -282,7 +282,7 @@ failure.
 
 - `vpn-bot.service` содержит `User=vpn-bot`, `Group=vpn-bot`, `RuntimeDirectory=vpn-bot`, `RuntimeDirectoryMode=0700`, `ProtectSystem=strict`
 - `vpn-bot.service` не содержит `User=root`, `Group=root`, `NoNewPrivileges=true`
-- `/etc/sudoers.d/vpn-bot` root:root 0440, права на 4 фиксированных базовых хелпера (и, когда включён модуль WARP, на его хелперы `vpn-bot-warp-*` / `vpn-bot-warp-split-*`), без широких грантов (`NOPASSWD: ALL`, `ALL=(ALL)`)
+- `/etc/sudoers.d/vpn-bot` root:root 0440, права на 4 фиксированных базовых хелпера (и, когда включён модуль WARP, на его хелперы `vpn-bot-warp-*` / `vpn-bot-warp-split-*`), без широких грантов (`NOPASSWD: ALL`, `ALL=(ALL) ALL` или любой `= [(runas)] [TAG:] ALL` при любой расстановке пробелов: `NOPASSWD:ALL` тоже считается)
 - Бинарники хелперов root:root 0755
 - `/opt/vpn-service`, `.venv`, `deploy` не доступны для записи от `vpn-bot`
 - Существование и writability `/run/vpn-bot` (зависит от mode)
@@ -291,7 +291,7 @@ failure.
 - Синтаксическая проверка конфига Xray (`xray run -test -config`)
 - Strip-проверка конфига AWG (`awg-quick strip`)
 - MTProxy managed files читаемы и структурно корректны (JSON)
-- `sudo -n <helper> status` выполняются успешно (sudoers grants работают end-to-end)
+- `sudo -n <helper> status` выполняются успешно (sudoers grants работают end-to-end). Под root (так её запускает деплой) проверка спрашивает `sudo -n -l -U vpn-bot <helper> status`: root может запустить любой хелпер, поэтому о чём-то говорит только грант пользователя бота
 - `systemctl is-active` для: `vpn-bot`, `xray`, `awg-quick@awg0`, `danted`, `mtproxy`
 
 **Диагностика администратора в боте (по запросу):**

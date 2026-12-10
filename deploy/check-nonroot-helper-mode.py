@@ -3,6 +3,7 @@
 import argparse
 import json as _json_mod
 import os
+import re
 import sqlite3
 import stat
 import subprocess
@@ -33,6 +34,18 @@ WARP_HELPERS = (
     # marker). Required when the bot-controlled split toggle is in use.
     Path("/usr/local/sbin/vpn-bot-warp-split-state"),
 )
+# Grants the bot user must never hold. Whitespace inside a sudoers grant is free —
+# `NOPASSWD:ALL` and `ALL = (ALL) ALL` grant exactly what their spaced spellings do —
+# so these are patterns, not substrings. The last one is the general case: any
+# `= [(runas)] [TAG:]... ALL`, i.e. every command, as whoever.
+FORBIDDEN_GRANTS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("NOPASSWD: ALL", re.compile(r"\bNOPASSWD\s*:\s*ALL\b")),
+    ("ALL=(ALL) ALL", re.compile(r"\bALL\s*=\s*\(\s*ALL\s*\)\s*ALL\b")),
+    ("ALL=(ALL:ALL) ALL", re.compile(r"\bALL\s*=\s*\(\s*ALL\s*:\s*ALL\s*\)\s*ALL\b")),
+    ("a grant of every command (= ... ALL)", re.compile(r"=\s*(?:\([^)\n]*\)\s*)?(?:[A-Z_]+\s*:\s*)*ALL\b")),
+)
+# The account the helper-nonroot bot runs as (deploy/vpn-bot.nonroot.example.service).
+BOT_USER = "vpn-bot"
 FORBIDDEN_WRITE_PATHS = (
     "/etc/passwd",
     "/etc/shadow",
@@ -199,9 +212,8 @@ def check_sudoers(path: Path, reporter: Reporter) -> None:
     # satisfy the grant checks — only real Cmnd_Alias/grant lines count.
     active = _active_text(text)
 
-    forbidden = ("NOPASSWD: ALL", "ALL=(ALL) ALL", "ALL=(ALL:ALL) ALL")
-    for item in forbidden:
-        if item in active:
+    for item, pattern in FORBIDDEN_GRANTS:
+        if pattern.search(active):
             reporter.fail(f"{path}: contains forbidden {item}")
         else:
             reporter.ok(f"{path}: does not contain {item}")
@@ -425,8 +437,25 @@ def check_sudo_helpers(reporter: Reporter) -> None:
     if os.name != "posix":
         reporter.warn("sudo helper checks skipped on non-POSIX")
         return
+    # Under root (the deploy runs this check) `sudo -n <helper>` always succeeds and says
+    # nothing about the bot user's grant: ask sudo whether BOT_USER may run it instead.
+    as_root = os.geteuid() == 0
     for helper in HELPERS:
         try:
+            if as_root:
+                result = subprocess.run(
+                    ["sudo", "-n", "-l", "-U", BOT_USER, str(helper), "status"],
+                    capture_output=True,
+                    timeout=10,
+                )
+                if result.returncode == 0:
+                    reporter.ok(f"sudo -l -U {BOT_USER} {helper} status: granted")
+                else:
+                    reporter.warn(
+                        f"sudo -l -U {BOT_USER} {helper} status: not granted "
+                        f"(rc={result.returncode}; check sudoers)"
+                    )
+                continue
             result = subprocess.run(
                 ["sudo", "-n", str(helper), "status"],
                 capture_output=True,

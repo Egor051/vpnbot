@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -705,3 +705,79 @@ def test_mtproxy_adapter_helper_mode_stages_files_and_calls_fixed_helper(
         assert all(call[:4] == ["sudo", "-n", str(helper_path), "apply"] for call in shell.calls)
 
     asyncio.run(run())
+
+
+# --------------------------------------------------------------------------- #
+# check-nonroot-helper-mode.py: no false OK (audit Z08-011)
+# --------------------------------------------------------------------------- #
+SUDOERS_EXAMPLE = ROOT / "deploy" / "sudoers.d" / "vpn-bot.example"
+
+
+def _sudoers_failures(checker: ModuleType, tmp_path: Path, extra: str) -> list[str]:
+    sudoers = tmp_path / "vpn-bot"
+    sudoers.write_text(SUDOERS_EXAMPLE.read_text(encoding="utf-8") + extra, encoding="utf-8")
+    reporter = checker.Reporter()
+    checker.check_sudoers(sudoers, reporter)
+    return [f for f in reporter.failures if ": contains forbidden " in f]
+
+
+@pytest.mark.parametrize(
+    "grant",
+    [
+        "vpn-bot ALL=(ALL) NOPASSWD:ALL",
+        "vpn-bot ALL=(ALL)NOPASSWD:ALL",
+        "vpn-bot ALL = (ALL) ALL",
+        "vpn-bot ALL=(ALL : ALL) ALL",
+        "vpn-bot ALL=(root) ALL",
+        "vpn-bot ALL=(root) NOPASSWD: SETENV: ALL",
+        "vpn-bot ALL=ALL",
+    ],
+)
+def test_checker_finds_a_forbidden_grant_however_it_is_spaced(
+    checker: ModuleType, tmp_path: Path, grant: str
+) -> None:
+    assert _sudoers_failures(checker, tmp_path, f"{grant}\n"), f"{grant!r} passed as allowed"
+
+
+def test_checker_passes_the_shipped_sudoers_example(checker: ModuleType, tmp_path: Path) -> None:
+    assert _sudoers_failures(checker, tmp_path, "") == []
+    # A commented-out grant is not a grant.
+    assert _sudoers_failures(checker, tmp_path, "# vpn-bot ALL=(ALL) NOPASSWD:ALL\n") == []
+
+
+@pytest.mark.parametrize(("rc", "granted"), [(0, True), (1, False)], ids=["granted", "not-granted"])
+def test_checker_as_root_asks_sudo_about_the_bot_user(
+    checker: ModuleType, rc: int, granted: bool
+) -> None:
+    """Under root `sudo -n <helper> status` always works: it proved nothing about vpn-bot."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_kwargs: object) -> SimpleNamespace:
+        calls.append(list(argv))
+        return SimpleNamespace(returncode=rc, stdout=b"", stderr=b"")
+
+    checker.os = SimpleNamespace(name="posix", geteuid=lambda: 0)
+    checker.subprocess = SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)
+    reporter = checker.Reporter()
+    checker.check_sudo_helpers(reporter)
+    assert calls == [["sudo", "-n", "-l", "-U", "vpn-bot", str(h), "status"] for h in checker.HELPERS]
+    if granted:
+        assert reporter.warnings == []
+    else:
+        assert len(reporter.warnings) == len(checker.HELPERS)
+        assert all("not granted" in w for w in reporter.warnings)
+
+
+def test_checker_as_the_bot_user_still_runs_the_helper(checker: ModuleType) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_kwargs: object) -> SimpleNamespace:
+        calls.append(list(argv))
+        return SimpleNamespace(returncode=3, stdout=b"", stderr=b"")
+
+    checker.os = SimpleNamespace(name="posix", geteuid=lambda: 4242)
+    checker.subprocess = SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)
+    reporter = checker.Reporter()
+    checker.check_sudo_helpers(reporter)
+    assert calls == [["sudo", "-n", str(h), "status"] for h in checker.HELPERS]
+    assert reporter.warnings == []
