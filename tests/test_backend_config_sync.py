@@ -32,9 +32,13 @@ failed here before.
 
 from __future__ import annotations
 
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
+import os
+import stat
+import subprocess
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -682,6 +686,90 @@ def test_install_writes_preserves_mode_and_keeps_a_backup(sync, tmp_path: Path) 
 
     backup = live.with_suffix(".json.pre-sync")
     assert backup.read_text(encoding="utf-8") == before, "previous config not kept"
+    assert not list(tmp_path.glob(".backend-config-sync.*")), "left a temp file behind"
+
+
+def _live_with_a_client(tmp_path: Path) -> Path:
+    config = _live_from_skeleton()
+    config["inbounds"][0]["settings"]["clients"] = [{"id": "uuid-1", "email": "key-1"}]
+    return _write(tmp_path / "config.json", config)
+
+
+def _stub(tmp_path: Path, name: str, body: str) -> str:
+    path = tmp_path / name
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    path.chmod(0o700)
+    return str(path)
+
+
+@pytest.mark.parametrize("suffix", [".lock", ".helper.lock"], ids=["bot-lock", "helper-lock"])
+def test_install_refuses_while_another_writer_holds_its_lock(
+    sync, tmp_path: Path, suffix: str
+) -> None:
+    """The bot (api-root: `.config.json.lock`) or vpn-bot-xray-apply (helper-nonroot:
+    `.config.json.helper.lock`) is writing: a merge read before its write and
+    installed after it would drop the key it just issued (audit Z08-010)."""
+    live = _live_with_a_client(tmp_path)
+    before = live.read_text(encoding="utf-8")
+    sync.LOCK_WAIT_SECONDS = 0.2
+    with (tmp_path / f".config.json{suffix}").open("a") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(SystemExit) as exc:
+            sync.install_xray(SKELETON, live, tmp_path / ".env", dry_run=False, xray_bin="/bin/true")
+    assert exc.value.code == EXIT_FAIL_CLOSED
+    assert live.read_text(encoding="utf-8") == before
+    assert not live.with_suffix(".json.pre-sync").exists()
+
+
+def test_install_holds_both_writer_locks_while_it_merges_and_validates(sync, tmp_path: Path) -> None:
+    live = _live_with_a_client(tmp_path)
+    seen: list[str] = []
+
+    def probe(*_args: Any, **_kwargs: Any) -> SimpleNamespace:
+        for suffix in (".lock", ".helper.lock"):
+            with (tmp_path / f".config.json{suffix}").open("a") as other:
+                try:
+                    fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append(f"{suffix} free")
+                except BlockingIOError:
+                    seen.append(f"{suffix} held")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    sync.subprocess = SimpleNamespace(run=probe, TimeoutExpired=subprocess.TimeoutExpired)
+    assert sync.install_xray(SKELETON, live, tmp_path / ".env", dry_run=False, xray_bin="/bin/true") == EXIT_OK
+    assert seen == [".lock held", ".helper.lock held"]
+
+
+def test_install_makes_the_new_config_durable_before_and_after_the_rename(
+    sync, tmp_path: Path, monkeypatch
+) -> None:
+    live = _live_with_a_client(tmp_path)
+    events: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd: int) -> None:
+        events.append("fsync-dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync-file")
+        real_fsync(fd)
+
+    def replace(src: Any, dst: Any) -> None:
+        events.append("replace")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(sync.os, "fsync", fsync)
+    monkeypatch.setattr(sync.os, "replace", replace)
+    assert sync.install_xray(SKELETON, live, tmp_path / ".env", dry_run=False, xray_bin="/bin/true") == EXIT_OK
+    assert events == ["fsync-file", "replace", "fsync-dir"]
+
+
+def test_install_bounds_the_xray_test_run(sync, tmp_path: Path) -> None:
+    live = _live_with_a_client(tmp_path)
+    before = live.read_text(encoding="utf-8")
+    sync.XRAY_TEST_TIMEOUT_SECONDS = 0.5
+    hung = _stub(tmp_path, "xray", "exec sleep 30\n")
+    with pytest.raises(SystemExit) as exc:
+        sync.install_xray(SKELETON, live, tmp_path / ".env", dry_run=False, xray_bin=hung)
+    assert exc.value.code == EXIT_FAIL_CLOSED
+    assert live.read_text(encoding="utf-8") == before
     assert not list(tmp_path.glob(".backend-config-sync.*")), "left a temp file behind"
 
 

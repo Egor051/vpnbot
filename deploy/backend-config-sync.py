@@ -55,6 +55,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -62,6 +64,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +81,19 @@ except ImportError:  # pragma: no cover - exercised by test monkeypatching, not 
     _yaml = None  # type: ignore[assignment]
 
 ME = "backend-config-sync"
+
+# install-xray: the locks every other writer of the live xray config takes, held from
+# the read of the live file to its replacement — otherwise a key the bot issues in
+# between is read before and overwritten after (lost). `.<name>.lock` is the bot's own
+# ConfigFileLock in the api-root model (adapters/file_lock.py, next to the config);
+# `.<name>.helper.lock` is the one vpn-bot-xray-apply holds over an install in the
+# helper-nonroot model (deploy/helpers/README.md). Neither writer ever holds both, so
+# taking both here cannot deadlock.
+XRAY_LOCK_SUFFIXES = (".lock", ".helper.lock")
+LOCK_WAIT_SECONDS = 10.0
+LOCK_POLL_SECONDS = 0.1
+# `xray run -test` parses one file; a minute means it hangs, not that it is slow.
+XRAY_TEST_TIMEOUT_SECONDS = 60.0
 
 # --- the bot-owned region definitions (pinned by tests against adapters/) ---------
 AWG_MANAGED_START_PREFIX = "# vpn-bot peer start key_id="
@@ -143,6 +160,42 @@ def warn(msg: str) -> None:
 def die(msg: str, code: int = 1) -> None:
     print(f"[{ME}] FAIL: {msg}", file=sys.stderr)
     raise SystemExit(code)
+
+
+@contextlib.contextmanager
+def xray_writer_locks(live_path: Path) -> Iterator[None]:
+    """Hold every lock another writer of `live_path` takes, or fail closed."""
+    with contextlib.ExitStack() as stack:
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        for suffix in XRAY_LOCK_SUFFIXES:
+            lock_path = live_path.with_name(f".{live_path.name}{suffix}")
+            try:
+                fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+            except OSError as exc:
+                die(f"cannot open the writer lock {lock_path}: {exc} — nothing written")
+            stack.callback(os.close, fd)
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        die(
+                            f"the bot or a privileged helper is writing {live_path} (holds "
+                            f"{lock_path}) — nothing written. Stop vpn-bot (docs/backend-config-sync.md) "
+                            f"and retry."
+                        )
+                    time.sleep(LOCK_POLL_SECONDS)
+        yield
+
+
+def fsync_dir(path: Path) -> None:
+    """Make a rename in `path` durable (a power cut must not bring back the old name)."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 # --- .env reading -----------------------------------------------------------------
@@ -549,6 +602,22 @@ def resolve_placeholders(
 def install_xray(
     skeleton_path: Path, live_path: Path, env_path: Path, *, dry_run: bool, xray_bin: str | None
 ) -> int:
+    if dry_run:
+        # Reads only; needs no lock (and, unprivileged, could not create one).
+        return _install_xray(skeleton_path, live_path, env_path, dry_run=True, xray_bin=xray_bin)
+    if not live_path.is_file():
+        die(
+            f"{live_path} does not exist. This subcommand MERGES the repo structure into a live "
+            f"config; it cannot bootstrap one, because the REALITY private key exists only there. "
+            f"For a fresh host, install the skeleton by hand and fill in the placeholders."
+        )
+    with xray_writer_locks(live_path):
+        return _install_xray(skeleton_path, live_path, env_path, dry_run=False, xray_bin=xray_bin)
+
+
+def _install_xray(
+    skeleton_path: Path, live_path: Path, env_path: Path, *, dry_run: bool, xray_bin: str | None
+) -> int:
     if not live_path.is_file():
         die(
             f"{live_path} does not exist. This subcommand MERGES the repo structure into a live "
@@ -644,6 +713,10 @@ def install_xray(
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
+            # On disk before the rename: a power cut must leave the old config or the
+            # new one, never an empty file under the live name.
+            handle.flush()
+            os.fsync(handle.fileno())
         os.chmod(tmp_path, stat.st_mode & 0o7777)
         try:
             os.chown(tmp_path, stat.st_uid, stat.st_gid)
@@ -651,10 +724,17 @@ def install_xray(
             warn("could not preserve owner/group (not root?) — check the installed file")
 
         if xray_bin:
-            result = subprocess.run(
-                [xray_bin, "run", "-test", "-config", str(tmp_path)],
-                capture_output=True, text=True, check=False,
-            )
+            try:
+                result = subprocess.run(
+                    [xray_bin, "run", "-test", "-config", str(tmp_path)],
+                    capture_output=True, text=True, check=False,
+                    timeout=XRAY_TEST_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                die(
+                    f"`xray run -test` did not finish in {XRAY_TEST_TIMEOUT_SECONDS:g}s — "
+                    f"nothing written"
+                )
             if result.returncode != 0:
                 die(
                     "xray rejected the merged config — nothing written:\n"
@@ -670,6 +750,7 @@ def install_xray(
         shutil.copy2(live_path, backup)
         os.replace(tmp_path, live_path)
         tmp_path = None  # type: ignore[assignment]
+        fsync_dir(live_path.parent)
     finally:
         if tmp_path is not None and tmp_path.exists():
             tmp_path.unlink()

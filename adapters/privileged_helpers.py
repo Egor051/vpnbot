@@ -25,10 +25,9 @@ class PrivilegedHelperRunner:
     checks are defence-in-depth only: the helper path must be absolute, contain no ``..``
     segment, and not be a symlink.
 
-    Sudo policy template (non-interactive, no-password for specific scripts):
-        vpn-bot ALL=(root) NOPASSWD: /opt/vpn-bot/scripts/awg_apply.sh, \\
-                                    /opt/vpn-bot/scripts/xray_apply.sh, \\
-                                    ...
+    Sudo policy: deploy/sudoers.d/vpn-bot.example (non-interactive, no password, one
+    Cmnd_Alias per helper under /usr/local/sbin, each verb and argument shape spelled
+    out), installed as /etc/sudoers.d/vpn-bot by deploy/setup-nonroot-helper-mode.sh.
 
     To add a new helper: (1) write the script, (2) chmod/chown it, (3) add it to
     the sudoers drop-in, (4) pass its absolute path to `PrivilegedHelperRunner.run`.
@@ -124,11 +123,9 @@ def write_private_staging_file(staging_dir: Path, *, prefix: str, suffix: str, c
 def create_private_staging_dir(staging_root: Path, *, prefix: str) -> Path:
     """Create and return a new private (0700) staging directory under the root."""
     if os.name == "posix":
-        _mkdir_private(staging_root)
+        _mkdir_private(staging_root)  # also re-asserts 0700 on an existing root
     else:
         staging_root.mkdir(parents=True, exist_ok=True)
-    if os.name == "posix":
-        os.chmod(staging_root, 0o700)
     path = staging_root / f"{prefix}{secrets.token_hex(8)}"
     path.mkdir(mode=0o700, exist_ok=False)
     return path

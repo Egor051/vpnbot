@@ -30,7 +30,9 @@ sudo bash scripts/redeploy.sh            # деплой
 `origin/main` в отдельном transient-юните systemd.
 
 **Живой чекаут всегда стоит на локальной ветке `main`.** Phase 2 продвигает дерево командой
-`git checkout -f -B main origin/main`, rollback возвращает его через
+`git checkout -f -B main <sha>`, где `<sha>` — коммит, на который указывал `origin/main` сразу после
+fetch в Phase 1, то есть тот, что Phase 1 протестировала, даже если `origin/main` с тех пор сдвинулся
+(fetch делают и «plan» визарда, и запуск с `CHECK=1`); rollback возвращает его через
 `git checkout -f -B main <PREV_SHA>`. Раньше выполнялся `git reset --hard origin/main`, который
 двигает *ту* ветку, что сейчас checked out: на хосте, оставленном на feature-ветке, каждый деплой
 переписывал эту ветку на вершину `main`, а `git status` показывал ветку, которой на хосте на
@@ -87,6 +89,18 @@ sudo CHECK=1 SCHEMA_WAIT_TIMEOUT=180 bash scripts/redeploy.sh
 ALLOW_BACKEND_CONFIG_DRIFT=1`), так что уже по отчёту `CHECK=1` видно, что флаг дойдёт и до
 Phase 2. `ALLOW_*` вне allowlist (опечатка или новый флаг `deploy.sh`, который забыли добавить)
 останавливает обёртку до fetch и запуска, со списком допустимых имён.
+
+`PHASE1_ONLY` и `ROLLBACK_LIST` — собственные read-only режимы `deploy.sh`, а не ручки обёртки:
+заданные в её командной строке (любым значением, кроме `0`), они так же рано приводят к отказу с
+подсказкой, чем воспользоваться: `CHECK=1` для read-only Phase 1, `sudo ROLLBACK_LIST=1 bash
+scripts/deploy.sh` для списка бэкапов. Раньше они молча отбрасывались, и `PHASE1_ONLY=1 bash
+scripts/redeploy.sh`, задуманный как просмотр, запускал полный деплой прода.
+
+Ещё обёртка отказывается работать, пока `vpn-bot-deploy` активен (или запускается/останавливается):
+второй запуск раньше перезаписывал `deploy.sh`, который ещё читал идущий деплой. `deploy.sh`
+пишется в `/run/vpn-bot-redeploy/deploy.sh` (каталог только для root; раньше — предсказуемый
+`/tmp/deploy.sh`) новым файлом, который переименовывается поверх старого, а не переписывается на
+месте.
 
 ### Какая копия `redeploy.sh` работает
 
@@ -268,7 +282,7 @@ failure.
 
 - `vpn-bot.service` содержит `User=vpn-bot`, `Group=vpn-bot`, `RuntimeDirectory=vpn-bot`, `RuntimeDirectoryMode=0700`, `ProtectSystem=strict`
 - `vpn-bot.service` не содержит `User=root`, `Group=root`, `NoNewPrivileges=true`
-- `/etc/sudoers.d/vpn-bot` root:root 0440, права на 4 фиксированных базовых хелпера (и, когда включён модуль WARP, на его хелперы `vpn-bot-warp-*` / `vpn-bot-warp-split-*`), без широких грантов (`NOPASSWD: ALL`, `ALL=(ALL)`)
+- `/etc/sudoers.d/vpn-bot` root:root 0440, права на 4 фиксированных базовых хелпера (и, когда включён модуль WARP, на его хелперы `vpn-bot-warp-*` / `vpn-bot-warp-split-*`), без широких грантов (`NOPASSWD: ALL`, `ALL=(ALL) ALL` или любой `= [(runas)] [TAG:] ALL` при любой расстановке пробелов: `NOPASSWD:ALL` тоже считается)
 - Бинарники хелперов root:root 0755
 - `/opt/vpn-service`, `.venv`, `deploy` не доступны для записи от `vpn-bot`
 - Существование и writability `/run/vpn-bot` (зависит от mode)
@@ -277,7 +291,7 @@ failure.
 - Синтаксическая проверка конфига Xray (`xray run -test -config`)
 - Strip-проверка конфига AWG (`awg-quick strip`)
 - MTProxy managed files читаемы и структурно корректны (JSON)
-- `sudo -n <helper> status` выполняются успешно (sudoers grants работают end-to-end)
+- `sudo -n <helper> status` выполняются успешно (sudoers grants работают end-to-end). Под root (так её запускает деплой) проверка спрашивает `sudo -n -l -U vpn-bot <helper> status`: root может запустить любой хелпер, поэтому о чём-то говорит только грант пользователя бота
 - `systemctl is-active` для: `vpn-bot`, `xray`, `awg-quick@awg0`, `danted`, `mtproxy`
 
 **Диагностика администратора в боте (по запросу):**
@@ -818,7 +832,7 @@ sudo chmod 600 /root/vpn-service-backups/pre-rollback-*.tar.gz
 cd /opt/vpn-service
 git log --oneline -5
 git checkout -f -B main <previous_commit>
-.venv/bin/pip install -r requirements.txt -c constraints.txt
+.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 ```
 
 `git checkout -f -B main` отбрасывает все локальные изменения кода на сервере, как
@@ -858,7 +872,7 @@ sudo journalctl -u vpn-bot -n 100 --no-pager
 ```bash
 cd /opt/vpn-service
 sudo git pull --ff-only
-sudo /opt/vpn-service/.venv/bin/pip install -r requirements.txt -c constraints.txt
+sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 python deploy/check-nonroot-helper-mode.py
 sudo systemctl restart vpn-bot
 # Sidecar работают на том же дереве из своих юнитов и держат код в памяти.

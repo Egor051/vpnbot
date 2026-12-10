@@ -14,10 +14,36 @@ ENV_FILE="${ENV_FILE:-${APP_DIR}/.env}"
 XRAY_CONFIG_PATH="${XRAY_CONFIG_PATH:-/usr/local/etc/xray/config.json}"
 AWG_CONFIG_PATH="${AWG_CONFIG_PATH:-/etc/amnezia/amneziawg/awg0.conf}"
 MTPROTO_MANAGED_DIR="${MTPROTO_MANAGED_DIR:-/etc/mtproxy/vpn-bot}"
-HELPER_SOURCE_DIR="${HELPER_SOURCE_DIR:-deploy/helpers}"
-WARP_HELPER_SOURCE_DIR="${WARP_HELPER_SOURCE_DIR:-scripts}"
-SUDOERS_SOURCE="${SUDOERS_SOURCE:-deploy/sudoers.d/vpn-bot.example}"
+# The checkout this script belongs to: every repo file below is found from here, so
+# the script works from any cwd (a relative default used to fail halfway through,
+# with the helpers installed and the units not).
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+HELPER_SOURCE_DIR="${HELPER_SOURCE_DIR:-${REPO_ROOT}/deploy/helpers}"
+WARP_HELPER_SOURCE_DIR="${WARP_HELPER_SOURCE_DIR:-${REPO_ROOT}/scripts}"
+SUDOERS_SOURCE="${SUDOERS_SOURCE:-${REPO_ROOT}/deploy/sudoers.d/vpn-bot.example}"
 SUDOERS_TARGET="${SUDOERS_TARGET:-/etc/sudoers.d/vpn-bot}"
+
+# Installs SUDOERS_SOURCE as SUDOERS_TARGET without ever leaving a broken file under
+# the live name: a truncated or invalid /etc/sudoers.d/vpn-bot makes sudo refuse
+# EVERY user, the operator included. The copy goes to an inert name in the same
+# directory first (sudo skips includedir files whose names contain a '.'), is
+# checked there by visudo, then renamed over the target — atomic, one filesystem.
+install_sudoers() {
+  local dir tmp
+  visudo -cf "${SUDOERS_SOURCE}" || return 1
+  dir="$(dirname -- "${SUDOERS_TARGET}")"
+  tmp="$(mktemp "${dir}/.$(basename -- "${SUDOERS_TARGET}").XXXXXXXX")" || return 1
+  if ! install -o root -g root -m 0440 "${SUDOERS_SOURCE}" "${tmp}" || ! visudo -cf "${tmp}"; then
+    rm -f -- "${tmp}"
+    echo "The installed sudoers copy did not pass visudo; ${SUDOERS_TARGET} was left as it was." >&2
+    return 1
+  fi
+  mv -f -- "${tmp}" "${SUDOERS_TARGET}"
+}
+
+# Test seam: the suite sources this file to drive install_sudoers on tmp paths.
+# shellcheck disable=SC2317  # `exit` is reached when the file is executed, not sourced
+if [[ "${SETUP_NONROOT_SELFTEST:-0}" == "1" ]]; then return 0 2>/dev/null || exit 0; fi
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Run this script as root on the VDS." >&2
@@ -94,14 +120,14 @@ install -o root -g root -m 0755 "${WARP_HELPER_SOURCE_DIR}/vpn-bot-warp-split-ap
 # in table T + the root-owned disabled marker (honoured by vpn-bot-warp-split on
 # every boot-apply). Never touches the awg-quick@out-warp interface/process.
 install -o root -g root -m 0755 "${WARP_HELPER_SOURCE_DIR}/vpn-bot-warp-split-state" /usr/local/sbin/vpn-bot-warp-split-state
-install -o root -g root -m 0644 deploy/vpn-bot-warp-split.service /etc/systemd/system/vpn-bot-warp-split.service
-install -o root -g root -m 0644 deploy/warp-failsafe.service /etc/systemd/system/warp-failsafe.service
+install -o root -g root -m 0644 "${REPO_ROOT}/deploy/vpn-bot-warp-split.service" /etc/systemd/system/vpn-bot-warp-split.service
+install -o root -g root -m 0644 "${REPO_ROOT}/deploy/warp-failsafe.service" /etc/systemd/system/warp-failsafe.service
 systemctl daemon-reload
 
 # Danted WARP drop-in: install the current version and remove the legacy
 # 10-after-warp.conf (After=warp-clients.service, now disabled).
 install -d -o root -g root -m 0755 /etc/systemd/system/danted.service.d
-install -o root -g root -m 0644 deploy/danted-warp.conf \
+install -o root -g root -m 0644 "${REPO_ROOT}/deploy/danted-warp.conf" \
   /etc/systemd/system/danted.service.d/vpn-bot-warp.conf
 if [[ -f /etc/systemd/system/danted.service.d/10-after-warp.conf ]]; then
   rm -f /etc/systemd/system/danted.service.d/10-after-warp.conf
@@ -181,8 +207,7 @@ if [[ -d "${MTPROTO_MANAGED_DIR}" ]]; then
   find "${MTPROTO_MANAGED_DIR}" -maxdepth 1 -type f -name 'mtproxy.env' -exec chown root:"${BOT_GROUP}" {} \; -exec chmod 0640 {} \;
 fi
 
-visudo -cf "${SUDOERS_SOURCE}"
-install -o root -g root -m 0440 "${SUDOERS_SOURCE}" "${SUDOERS_TARGET}"
+install_sudoers
 visudo -cf "${SUDOERS_TARGET}"
 
 cat <<EOF
@@ -191,7 +216,7 @@ sudo-helper non-root production preparation is installed.
 
 Next manual steps:
 - set PRIVILEGE_HELPERS_ENABLED=true and helper paths in ${ENV_FILE};
-- run: python3 deploy/check-nonroot-helper-mode.py
+- run: python3 ${REPO_ROOT}/deploy/check-nonroot-helper-mode.py
 - install deploy/vpn-bot.nonroot.example.service as the active unit if it is not already non-root (deploy/vpn-bot.service is the root+api default, not the non-root unit).
 
 This script did not restart vpn-bot or replace the active systemd unit.

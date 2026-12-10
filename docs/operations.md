@@ -35,7 +35,9 @@ deploy](#rollback-after-a-bad-deploy) for why. Details in the [README Deploy
 section](../README.md).
 
 **The live checkout is always on local `main`.** Phase 2 advances the tree with
-`git checkout -f -B main origin/main`, and a rollback puts it back with
+`git checkout -f -B main <sha>`, where `<sha>` is the commit `origin/main` pointed at right after
+Phase 1's fetch — the commit Phase 1 tested, even if `origin/main` has moved since (a wizard «plan»
+or a `CHECK=1` run fetches too) — and a rollback puts it back with
 `git checkout -f -B main <PREV_SHA>`. It used to run `git reset --hard origin/main`, which moves
 *whatever* branch is checked out: a host left on a feature branch had that branch rewritten to
 the tip of `main` on every deploy, and `git status` named a branch the host was not running.
@@ -93,6 +95,17 @@ non-empty — never the whole environment. The
 ALLOW_BACKEND_CONFIG_DRIFT=1`), so the `CHECK=1` report already shows the flag will reach Phase 2
 as well. An `ALLOW_*` outside the allowlist — a typo, or a new `deploy.sh` flag nobody added —
 stops the wrapper before it fetches or launches anything and prints the accepted names.
+
+`PHASE1_ONLY` and `ROLLBACK_LIST` are `deploy.sh`'s own read-only modes, not the wrapper's knobs:
+set on its command line (to anything but `0`) they are refused just as early, with the command
+to use instead — `CHECK=1` for the read-only Phase 1, `sudo ROLLBACK_LIST=1 bash scripts/deploy.sh`
+for the backup list. They used to be dropped without a word, so `PHASE1_ONLY=1 bash
+scripts/redeploy.sh`, meant as a look, ran a full production deploy.
+
+The wrapper also refuses to run while `vpn-bot-deploy` is active (or starting/stopping): a second
+run used to overwrite the `deploy.sh` the running one was still reading. It writes `deploy.sh` to
+`/run/vpn-bot-redeploy/deploy.sh` (a root-only directory; formerly the predictable
+`/tmp/deploy.sh`) as a new file renamed over the old one, never rewritten in place.
 
 ### Which copy of `redeploy.sh` runs
 
@@ -277,7 +290,7 @@ failure.
 
 - `vpn-bot.service` contains `User=vpn-bot`, `Group=vpn-bot`, `RuntimeDirectory=vpn-bot`, `RuntimeDirectoryMode=0700`, `ProtectSystem=strict`
 - `vpn-bot.service` does not contain `User=root`, `Group=root`, `NoNewPrivileges=true`
-- `/etc/sudoers.d/vpn-bot` is root:root 0440, grants the 4 fixed core helpers (and, when the WARP module is enabled, its `vpn-bot-warp-*` / `vpn-bot-warp-split-*` helpers), no broad grants (`NOPASSWD: ALL`, `ALL=(ALL)`)
+- `/etc/sudoers.d/vpn-bot` is root:root 0440, grants the 4 fixed core helpers (and, when the WARP module is enabled, its `vpn-bot-warp-*` / `vpn-bot-warp-split-*` helpers), no broad grants (`NOPASSWD: ALL`, `ALL=(ALL) ALL`, or any `= [(runas)] [TAG:] ALL`, however it is spaced: `NOPASSWD:ALL` counts too)
 - Helper binaries are root:root 0755
 - `/opt/vpn-service`, `.venv`, `deploy` are not writable by `vpn-bot`
 - `/run/vpn-bot` existence and writability (mode-dependent)
@@ -286,7 +299,7 @@ failure.
 - Xray config syntax test (`xray run -test -config`)
 - AWG config strip (`awg-quick strip`)
 - MTProxy managed files readable and structurally valid JSON
-- `sudo -n <helper> status` calls succeed (verifies sudoers grants work end-to-end)
+- `sudo -n <helper> status` calls succeed (verifies sudoers grants work end-to-end). Run as root (the deploy does), the check asks `sudo -n -l -U vpn-bot <helper> status` instead: root may run any helper, so only the bot user's grant tells anything
 - `systemctl is-active` for: `vpn-bot`, `xray`, `awg-quick@awg0`, `danted`, `mtproxy`
 
 **Admin diagnostics in the bot (on-demand):**
@@ -947,7 +960,7 @@ sudo chmod 600 /root/vpn-service-backups/pre-rollback-*.tar.gz
 cd /opt/vpn-service
 git log --oneline -5
 git checkout -f -B main <previous_commit>
-.venv/bin/pip install -r requirements.txt -c constraints.txt
+.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 ```
 
 `git checkout -f -B main` discards all local code changes on the server, like
@@ -987,7 +1000,7 @@ sudo journalctl -u vpn-bot -n 100 --no-pager
 ```bash
 cd /opt/vpn-service
 sudo git pull --ff-only
-sudo /opt/vpn-service/.venv/bin/pip install -r requirements.txt -c constraints.txt
+sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 python deploy/check-nonroot-helper-mode.py
 sudo systemctl restart vpn-bot
 # The sidecars run the same tree from their own units and hold the code in memory.

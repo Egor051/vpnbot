@@ -162,7 +162,7 @@ cd /opt/vpn-service
 
 sudo python3 -m venv .venv
 sudo /opt/vpn-service/.venv/bin/pip install --upgrade pip
-sudo /opt/vpn-service/.venv/bin/pip install -r requirements.txt -c constraints.txt
+sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 
 sudo deploy/create-vpn-bot-user.sh
 sudo install -o vpn-bot -g vpn-bot -m 0700 -d /opt/vpn-service/data /opt/vpn-service/logs
@@ -378,6 +378,10 @@ Xray REALITY.
 
 Обе роли гоняют в Phase 1 один и тот же гейт — ruff, compileall и весь pytest ревизии, которую
 деплоят, в test venv под `/var/lib/vpn-bot-deploy/` (никогда не в prod venv).
+Оба venv собираются с проверкой хэшей из `constraints-hashed.txt` (`pip install --require-hashes`,
+как в `install.sh`): test venv — в Phase 1, prod venv — в Phase 2 и при откате версии. Только
+цель отката старше 2026-11-15, в которой нет `constraints-hashed.txt`, ставится по
+`requirements.txt` + `constraints.txt` с `WARN` (версии закреплены, байты не проверяются).
 
 ### ensurepip
 
@@ -546,7 +550,9 @@ relay запускает `deploy.sh` целевой ревизии, и шаги 
 ### Путь назад: `ROLLBACK_ARCHIVE`, `ROLLBACK_LIST`, `DEPLOY_ROLLBACK`
 
 У каждого бэкапа, который деплой снимает в `/var/backups/vpn-bot`, рядом лежит `.meta` (`prev_sha` —
-версия в архиве, `schema`, `created`), ротируется вместе с ним. На этом бэкапе главный сервер
+версия в архиве, `schema`, `created`), ротируется вместе с ним. Ротация (остаются `BACKUP_KEEP`
+новейших) идёт только под блокировкой деплоя: деплой, отказавшийся как busy, не удаляет ни одного архива,
+даже того, из которого восстанавливает идущий `ROLLBACK_ARCHIVE`. На этом бэкапе главный сервер
 откатывается через `ROLLBACK_ARCHIVE=<бэкап>` (`ROLLBACK_LIST=1` их перечисляет, только чтение), relay —
 через `DEPLOY_ROLLBACK=1 DEPLOY_REF=<тег релиза>`; оба — функциями самого деплоя, их запускают
 «↩️ Откатить версию» мастера и «↩️ Откатить релиз» relay. Всё об этом:

@@ -46,7 +46,10 @@ set -euo pipefail
 # --------------------------------------------------------------------------- #
 APP_DIR="${APP_DIR:-/opt/vpn-service}"          # production checkout
 DEPLOY_UNIT="${DEPLOY_UNIT:-vpn-bot-deploy}"    # transient systemd unit name for the run
-TMP_DEPLOY="${TMP_DEPLOY:-/tmp/deploy.sh}"      # where tip-of-main deploy.sh is written
+# Where tip-of-main deploy.sh is written: a root-only directory (never world-writable
+# /tmp — a local user could pre-create a fixed name there and keep write access to a
+# script root then runs), replaced atomically (write_deploy_sh).
+TMP_DEPLOY="${TMP_DEPLOY:-/run/vpn-bot-redeploy/deploy.sh}"
 LOG_DIR="${REDEPLOY_LOG_DIR:-/root}"            # where the tee'd run log is kept
 CHECK="${CHECK:-0}"                             # 1 => inspection only  (=> PHASE1_ONLY=1)
 FORCE="${FORCE:-0}"                             # 1 => redeploy even if already up to date
@@ -116,6 +119,53 @@ check_allow_env() {
     echo "redeploy:   fix the spelling, or add the new deploy.sh flag to DEPLOY_ENV_PASSTHROUGH in scripts/redeploy.sh"
   } >&2
   return 1
+}
+
+# deploy.sh's read-only modes are NOT this wrapper's knobs: set on its command line
+# they used to be dropped without a word (systemd-run starts deploy.sh in a fresh
+# environment), so `PHASE1_ONLY=1 bash scripts/redeploy.sh`, meant as a look, ran a
+# full production deploy. Refused before anything else, with the right command.
+check_mode_env() {
+  if [[ -n "${PHASE1_ONLY:-}" && "${PHASE1_ONLY}" != "0" ]]; then
+    echo "redeploy: refusing to run — PHASE1_ONLY is deploy.sh's knob and is not forwarded; this wrapper's read-only Phase 1 is CHECK=1 (sudo CHECK=1 bash scripts/redeploy.sh)" >&2
+    return 1
+  fi
+  if [[ -n "${ROLLBACK_LIST:-}" && "${ROLLBACK_LIST}" != "0" ]]; then
+    echo "redeploy: refusing to run — ROLLBACK_LIST is read by deploy.sh itself and is not forwarded; list the backups with: sudo ROLLBACK_LIST=1 bash scripts/deploy.sh" >&2
+    return 1
+  fi
+  return 0
+}
+
+# A second redeploy.sh while a deploy runs would replace the deploy.sh the running
+# bash is reading (bash reads a script as it goes), and only then would systemd-run
+# refuse the duplicate unit. So: nothing is written or launched while the deploy
+# unit is active (or starting/stopping).
+check_no_deploy_running() {
+  local state
+  state="$(systemctl is-active "$DEPLOY_UNIT" 2>/dev/null || true)"
+  case "$state" in
+    active|activating|deactivating|reloading|refreshing)
+      echo "redeploy: refusing to run — ${DEPLOY_UNIT} is ${state}: a deploy is already running (journalctl -u ${DEPLOY_UNIT} -n 50); nothing was changed" >&2
+      return 1 ;;
+  esac
+  return 0
+}
+
+# Write deploy.sh of <rev> to TMP_DEPLOY: into a new file next to it, then rename it
+# over TMP_DEPLOY, so whoever still reads the old file keeps its own inode. The
+# directory is created root-only when missing.
+write_deploy_sh() {
+  local rev="$1" dir tmp
+  dir="$(dirname -- "$TMP_DEPLOY")"
+  [[ -d "$dir" ]] || install -d -m 0700 -- "$dir"
+  tmp="$(mktemp "${TMP_DEPLOY}.XXXXXXXX")"
+  if ! git show "${rev}:scripts/deploy.sh" > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  chmod 0600 -- "$tmp"
+  mv -f -- "$tmp" "$TMP_DEPLOY"
 }
 
 # Translate this wrapper's CHECK/FORCE into deploy.sh's own env knobs, then add
@@ -264,6 +314,7 @@ fi
 #    the gate the flag was meant to open.
 # --------------------------------------------------------------------------- #
 check_allow_env || exit 1
+check_mode_env || exit 1
 check_attach || exit 1
 check_rollback_archive || exit 1
 
@@ -318,12 +369,13 @@ fi
 #    origin/main copy that runs — reading it out of the checkout could execute an
 #    older deploy.sh than the one being deployed.
 # --------------------------------------------------------------------------- #
+check_no_deploy_running || exit 1
 if [[ -n "${ROLLBACK_ARCHIVE:-}" ]]; then
   echo "redeploy: extracting deploy.sh from HEAD -> ${TMP_DEPLOY}"
-  git show HEAD:scripts/deploy.sh > "$TMP_DEPLOY"
+  write_deploy_sh HEAD
 else
   echo "redeploy: extracting deploy.sh from origin/main -> ${TMP_DEPLOY}"
-  git show origin/main:scripts/deploy.sh > "$TMP_DEPLOY"
+  write_deploy_sh origin/main
 fi
 
 # --------------------------------------------------------------------------- #

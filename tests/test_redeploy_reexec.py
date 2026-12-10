@@ -211,7 +211,8 @@ def test_stale_copy_reexecs_from_origin_main_and_forwards_deploy_ref(
     ]
     assert "WARN" not in proc.stderr
     assert host.argv() == host.expected_argv(*deploy_env, attach=attach)
-    assert [c.split()[0] for c in host.calls()] == ["systemctl", "date", "systemd-run"], "one launch"
+    # systemctl twice: is-active (no deploy running) and reset-failed.
+    assert [c.split()[0] for c in host.calls()] == ["systemctl", "systemctl", "date", "systemd-run"], "one launch"
     assert host.tmp_deploy.read_text(encoding="utf-8") == "echo deploy.sh at B\n"
     assert host.leftovers() == [], "the re-executed copy deletes its temp file"
 
@@ -412,3 +413,68 @@ def test_reexec_keeps_argv_and_environment(tmp_path: Path) -> None:
     before, after = environ("env.before"), environ("env.after")
     assert after == {**before, "REDEPLOY_REEXEC": "1", "REDEPLOY_REEXEC_FILE": str(temp)}
     assert before["DEPLOY_REF"] == "main" and "REDEPLOY_SELFTEST" not in after
+
+
+# --------------------------------------------------------------------------- #
+# 4. Never under a running deploy, never in place, never a dropped read-only mode
+#    (audit Z08-007, Z08-008)
+# --------------------------------------------------------------------------- #
+def test_refuses_while_a_deploy_runs_and_leaves_its_deploy_sh_alone(tmp_path: Path) -> None:
+    """A second run used to overwrite the deploy.sh the running bash reads as it goes,
+    and only then did systemd-run refuse the duplicate unit."""
+    host = Host(tmp_path, checkout_copy=_current(), origin_copy=_current())
+    _make_stub(tmp_path / "stub" / "systemctl",
+               CALL_LOGGER + '[[ "$1" == is-active ]] && { echo activating; exit 0; }\nexit 0\n')
+    host.tmp_deploy.write_text("echo the running deploy\n", encoding="utf-8")
+    proc = host.run()
+    assert proc.returncode == 1
+    assert "vpn-bot-deploy is activating: a deploy is already running" in proc.stderr
+    assert host.tmp_deploy.read_text(encoding="utf-8") == "echo the running deploy\n"
+    assert [c.split()[0] for c in host.calls()] == ["systemctl"]
+
+
+def test_deploy_sh_is_replaced_not_rewritten_in_place(tmp_path: Path) -> None:
+    """Whoever still reads the previous deploy.sh keeps reading ITS bytes: the new
+    copy is renamed over the path (a new inode), never truncated into the old one."""
+    host = Host(tmp_path, checkout_copy=_current(), origin_copy=_current())
+    host.tmp_deploy.write_text("echo the previous deploy\n", encoding="utf-8")
+    with host.tmp_deploy.open(encoding="utf-8") as reader:
+        proc = host.run()
+        held = reader.read()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert held == "echo the previous deploy\n"
+    assert host.tmp_deploy.read_text(encoding="utf-8") == "echo deploy.sh at B\n"
+    assert oct(host.tmp_deploy.stat().st_mode & 0o777) == "0o600"
+    assert sorted(p.name for p in host.tmp_deploy.parent.glob("deploy.sh.*")) == []
+
+
+@pytest.mark.parametrize(
+    ("knob", "hint"),
+    [
+        pytest.param({"PHASE1_ONLY": "1"}, "this wrapper's read-only Phase 1 is CHECK=1", id="phase1-only"),
+        pytest.param({"ROLLBACK_LIST": "1"}, "sudo ROLLBACK_LIST=1 bash scripts/deploy.sh", id="rollback-list"),
+    ],
+)
+def test_deploy_sh_read_only_modes_are_refused_not_dropped(tmp_path: Path, knob: dict[str, str], hint: str) -> None:
+    """`PHASE1_ONLY=1 bash scripts/redeploy.sh`, meant as a look, used to run a full
+    production deploy: the name was not forwarded and nothing said so."""
+    host = Host(tmp_path, checkout_copy=_current(), origin_copy=_current())
+    proc = host.run(**knob)
+    assert proc.returncode == 1
+    assert "refusing to run" in proc.stderr and hint in proc.stderr
+    assert proc.stdout == ""
+    assert host.calls() == [] and not host.tmp_deploy.exists()
+
+
+def test_phase1_only_zero_is_the_default_and_is_not_refused(tmp_path: Path) -> None:
+    host = Host(tmp_path, checkout_copy=_current(), origin_copy=_current())
+    proc = host.run(PHASE1_ONLY="0", ROLLBACK_LIST="0")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert host.argv() == host.expected_argv()
+
+
+def test_default_deploy_sh_path_is_root_only_not_tmp() -> None:
+    text = REDEPLOY_SH.read_text(encoding="utf-8")
+    assert 'TMP_DEPLOY="${TMP_DEPLOY:-/run/vpn-bot-redeploy/deploy.sh}"' in text
+    assert "/tmp/deploy.sh" not in text
+    assert 'install -d -m 0700 -- "$dir"' in text

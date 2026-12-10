@@ -190,18 +190,29 @@ The safety properties, in the order they are enforced:
    and the merged client count is asserted equal to the live count. A skeleton that names
    an inbound the host does not have would silently drop that inbound's keys; the
    assertion catches it before anything is written.
-5. **`xray run -test` must accept the merged config.** If the binary is missing or rejects
-   the result, nothing is written — an unvalidated config over a live one takes `:443`
-   down on the next restart, and the bot's own writes then fail on a file it cannot parse.
+5. **`xray run -test` must accept the merged config.** If the binary is missing, rejects
+   the result or does not finish within 60 s, nothing is written — an unvalidated config
+   over a live one takes `:443` down on the next restart, and the bot's own writes then
+   fail on a file it cannot parse.
 6. **Mode and owner are preserved**, the previous config is kept as `config.json.pre-sync`,
-   and the replacement is atomic (`os.replace`).
+   and the replacement is atomic and durable: the new file is `fsync`ed before
+   `os.replace`, the directory after it, so a power cut leaves the old config or the new
+   one, never an empty file.
 7. **Xray is never restarted.** Choosing the window is the operator's call.
 
 At zero drift the merge is *semantically identical* to the live config — it changes
 nothing but formatting. That is the property that makes the installer safe to reach for.
 
 > Run it with the bot stopped, or during Phase 2 of a deploy (deploy.sh stops the bot
-> unit before Phase 2), so the merge cannot race the bot's own `ConfigFileLock`.
+> unit before Phase 2). From the read of the live file to its replacement the installer
+> also holds the locks every other writer takes — `.config.json.lock` (the bot's
+> `ConfigFileLock` in the api-root model) and `.config.json.helper.lock`
+> (`vpn-bot-xray-apply` in the helper-nonroot model) — and refuses, writing nothing, when
+> one of them stays held for 10 s: a key issued in between would otherwise be read before
+> and overwritten after. In the helper-nonroot model the bot prepares its candidate under
+> a lock in its own staging directory, which the installer cannot see: an apply that waited
+> for the installer then installs a candidate built before the merge — the keys survive,
+> the merged operator structure does not. That is why the bot is stopped first.
 
 ### Why AmneziaWG has no installer
 

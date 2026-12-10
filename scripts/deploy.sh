@@ -14,7 +14,7 @@
 #   sudo bash scripts/redeploy.sh            # deploy
 #
 # The wrapper fetches origin/main, extracts THIS file from tip-of-main
-# (`git show origin/main:scripts/deploy.sh > /tmp/deploy.sh`) and runs it detached
+# (`git show origin/main:scripts/deploy.sh` into /run/vpn-bot-redeploy/deploy.sh) and runs it detached
 # under `systemd-run --unit=vpn-bot-deploy` so an ssh disconnect can never strand
 # a half-finished deploy. Running that sequence by hand is the no-wrapper fallback.
 #
@@ -3072,7 +3072,7 @@ ssh_missing_ports() {
   listening="$(ss -tln 2>/dev/null || true)"
   for p in "$@"; do
     # grep reads to EOF (output discarded): no SIGPIPE on the printf under pipefail.
-    if ! printf '%s\n' "$listening" | grep -E "[^0-9]${p}[[:space:]]" >/dev/null; then
+    if ! printf '%s\n' "$listening" | grep -E ":${p}[[:space:]]" >/dev/null; then
       printf ':%s\n' "$p"
     elif ! ssh_banner_ok "$p" "$listening"; then
       printf ':%s (listening, but no SSH banner)\n' "$p"
@@ -3173,7 +3173,7 @@ ssh_port_exact_status() {
     listening="$(ss -tln 2>/dev/null || true)"
     for p in "${removed[@]}"; do
       # grep reads to EOF (output discarded): no SIGPIPE on the printf under pipefail.
-      if printf '%s\n' "$listening" | grep -E "[^0-9]${p}[[:space:]]" >/dev/null; then
+      if printf '%s\n' "$listening" | grep -E ":${p}[[:space:]]" >/dev/null; then
         echo "port ${p} still listens although this step removed it from ${SSH_SOCKET_UNIT}"; return 1
       fi
     done
@@ -3919,7 +3919,7 @@ schema_version() {
 
 # The schema version the DEPLOYED code targets, read from the just-checked-out
 # db/database.py (`CURRENT_SCHEMA_VERSION = N`). MUST be called AFTER Phase 2's
-# `git checkout -f -B main origin/main` so it reflects the incoming SHA, not the
+# `git checkout -f -B main <DEPLOY_SHA>` so it reflects the incoming SHA, not the
 # outgoing tree. The assignment is anchored to the start of line
 # (^CURRENT_SCHEMA_VERSION) and must match EXACTLY once: zero matches (constant renamed/moved) or more than one
 # (ambiguous) is a hard fail, never a silent default — a wrong target would turn
@@ -4441,9 +4441,9 @@ subscription_missing_ports() {
   # grep reads to EOF (output discarded) so an early hit cannot SIGPIPE `ss`
   # under pipefail and make a listening port look absent.
   listening="$(ss -tln 2>/dev/null || true)"
-  printf '%s\n' "$listening" | grep -E "[^0-9]${bind_port}[[:space:]]" >/dev/null || missing+=("${bind_host}:${bind_port} (loopback)")
+  printf '%s\n' "$listening" | grep -E ":${bind_port}[[:space:]]" >/dev/null || missing+=("${bind_host}:${bind_port} (loopback)")
   if [[ "$public_port" != "0" ]]; then
-    printf '%s\n' "$listening" | grep -E "[^0-9]${public_port}[[:space:]]" >/dev/null || missing+=(":${public_port} (public HTTPS)")
+    printf '%s\n' "$listening" | grep -E ":${public_port}[[:space:]]" >/dev/null || missing+=(":${public_port} (public HTTPS)")
   fi
   (( ${#missing[@]} > 0 )) && printf '%s\n' "${missing[@]}"
   return 0
@@ -4549,7 +4549,7 @@ hy2_auth_missing_port() {
   # grep reads to EOF (output discarded) so an early hit cannot SIGPIPE `ss`
   # under pipefail and make a held port look absent.
   listening="$(ss -tln 2>/dev/null || true)"
-  printf '%s\n' "$listening" | grep -E "[^0-9]${port}[[:space:]]" >/dev/null || printf '%s:%s\n' "$host" "$port"
+  printf '%s\n' "$listening" | grep -E ":${port}[[:space:]]" >/dev/null || printf '%s:%s\n' "$host" "$port"
   return 0
 }
 
@@ -5763,7 +5763,8 @@ constraints_stamp() {
 # branch (feat/offsite-system-bundle), so every deploy rewrote that branch to the tip
 # of main and `git status` named a branch the host was not running. The live tree is
 # now always on local `main`, created or reset to the commit it must carry:
-#   Phase 2                  git checkout -f -B main origin/main
+#   Phase 2                  git checkout -f -B main <DEPLOY_SHA> (origin/main as fetched,
+#                            the commit Phase 1 tested)
 #   rollback                 git checkout -f -B main PREV_SHA   (restore_tree_to)
 #   no-op guard              git checkout -B main origin/main   (HEAD is already that
 #                            commit: no file changes, no -f so a local edit stays, the
@@ -5774,10 +5775,16 @@ constraints_stamp() {
 # A RELAY does not use any of this: it deploys a release, detached (the relay block
 # below — relay_resolve_target, pin_tree_detached, restore_tree_detached).
 DEPLOY_BRANCH="main"
-# The revision Phase 1 tests (run_checkout_tests) and its name in the log. Always
-# origin/main on the main server; a relay sets both in relay_resolve_target.
+# The revision Phase 1 tests (run_checkout_tests) and its name in the log. On the main
+# server fetch_origin_main sets DEPLOY_TARGET to DEPLOY_SHA, the commit origin/main
+# pointed at right after the fetch; a relay sets both in relay_resolve_target.
+# DEPLOY_SHA, never the moving ref, is what Phase 2 checks out: origin/main moves with
+# ANY later `git fetch origin main` in this checkout — the wizard's «plan», a CHECK=1
+# redeploy.sh (it fetches before it can see this run's lock) — and the ~15 minutes of
+# Phase 1 used to be a window in which Phase 2 would deploy a commit nobody tested.
 DEPLOY_TARGET="origin/main"
 DEPLOY_TARGET_LABEL="origin/main"
+DEPLOY_SHA=""
 BRANCH_BEFORE=""     # the branch Phase 1 found (empty = detached HEAD)
 BRANCH_BLOCKER=""    # another worktree that has DEPLOY_BRANCH checked out (branch_blocker)
 
@@ -5838,6 +5845,22 @@ branch_report_line() {
 # Phase 2 (the main server): the live tree to <rev> on local DEPLOY_BRANCH, reset --hard style.
 pin_tree_to_main() { git checkout --quiet --force -B "$DEPLOY_BRANCH" "$1"; }
 
+# The production venv, from the tree just checked out (cwd = APP_DIR): the SAME
+# hash-pinned install as install.sh's build_venv and Phase 1's test venv — every
+# artifact pip fetches is checked against constraints-hashed.txt, so a wheel swapped
+# on the index (or on the way) cannot land in the venv the root bot runs from. It used
+# to be `pip install -r requirements.txt -c constraints.txt`: versions pinned, bytes
+# not. A tree from before that file existed (a version rollback to a commit older
+# than 2026-11-15) falls back to that form, with a WARN.
+install_prod_deps() {
+  if [[ -f constraints-hashed.txt ]]; then
+    "${VENV}/bin/pip" install --require-hashes -r constraints-hashed.txt
+  else
+    warn "this tree has no constraints-hashed.txt — prod dependencies installed WITHOUT hash checks (requirements.txt + constraints.txt)"
+    "${VENV}/bin/pip" install -r requirements.txt -c constraints.txt
+  fi
+}
+
 # Rollback (the main server): the tree back to <sha> on local DEPLOY_BRANCH. Should git refuse
 # the branch (a stale refs/heads/main.lock, main taken by another worktree on git >=
 # 2.45), the CODE still comes back: a forced DETACHED checkout of <sha>, which writes no
@@ -5866,7 +5889,7 @@ noop_pin_branch() {
     warn "left on $(branch_text "$BRANCH_BEFORE"): local ${DEPLOY_BRANCH} is checked out in ${BRANCH_BLOCKER}"
     return 0
   fi
-  if git checkout --quiet -B "$DEPLOY_BRANCH" origin/main; then
+  if git checkout --quiet -B "$DEPLOY_BRANCH" "${DEPLOY_SHA:-origin/main}"; then
     log "moved the checkout from $(branch_text "$BRANCH_BEFORE") to local ${DEPLOY_BRANCH} at origin/main (${TAG}) — the same commit: no file changed, vpn-bot not restarted"
   else
     warn "could not move the checkout to local ${DEPLOY_BRANCH} (git checkout -B ${DEPLOY_BRANCH} origin/main failed) — left on $(branch_text "$BRANCH_BEFORE"); nothing else changed"
@@ -6023,10 +6046,14 @@ merged_branches_summary() {
 fetch_origin_main() {
   log "fetching origin/main"
   git fetch origin main || { DEPLOY_FAIL_REASON=fetch; die "git fetch origin main failed (above) — nothing was changed"; }
-  TAG="$(git rev-parse --short origin/main)"
+  # Resolved ONCE: Phase 1 tests this commit and Phase 2 deploys it (DEPLOY_SHA above).
+  DEPLOY_SHA="$(git rev-parse --verify --quiet 'origin/main^{commit}')" \
+    || { DEPLOY_FAIL_REASON=fetch; die "git fetch origin main failed to leave a commit in origin/main — nothing was changed"; }
+  DEPLOY_TARGET="$DEPLOY_SHA"
+  TAG="$(git rev-parse --short "$DEPLOY_SHA")"
   deploy_branch_phase1
 
-  if [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]]; then
+  if [[ "$(git rev-parse HEAD)" == "$DEPLOY_SHA" ]]; then
     if [[ "$PHASE1_ONLY" == "1" ]]; then
       log "HEAD already at origin/main (${TAG}); PHASE1_ONLY=1: running Phase 1 checks anyway (no deploy)."
     elif [[ "$FORCE" != "1" ]]; then
@@ -7655,10 +7682,12 @@ relay_deploy() {
   cd "$APP_DIR" || die "APP_DIR ${APP_DIR} not found"
   git worktree prune >/dev/null 2>&1 || true
   install -d -m700 "$BACKUP_DIR"
-  rotate_backups
 
   exec {LOCK_FD}>"$LOCK" || die "cannot open lock ${LOCK}"
   flock -n "$LOCK_FD" || { DEPLOY_FAIL_REASON=busy; die "another deploy already holds ${LOCK}"; }
+  # Only under the lock: a deploy refused as busy must not delete a backup the running
+  # one has just pushed past BACKUP_KEEP (or is reading).
+  rotate_backups
   log "host role: relay (NODE_ROLE=relay in ${ENV_FILE}) — vpn-bot, its sidecars, the DB, Xray, AmneziaWG and WARP are not part of this deploy"
 
   # The target (DEPLOY_REF, default the newest release; forward only), then the
@@ -7722,11 +7751,14 @@ if [[ "$ROLLBACK_LIST" == "1" ]]; then
   rollback_list
   exit 0
 fi
-rotate_backups   # also rotate at start so a series of failures does not pile up
 
 # Serialize against parallel deploys (lock lives outside the systemd RuntimeDirectory).
 exec {LOCK_FD}>"$LOCK" || die "cannot open lock ${LOCK}"
 flock -n "$LOCK_FD" || { DEPLOY_FAIL_REASON=busy; die "another deploy already holds ${LOCK}"; }
+# Also rotate at start so a series of failures does not pile up — but only under the
+# lock: a deploy refused as busy must not delete the archive a running ROLLBACK_ARCHIVE
+# restores from (its fresh backup has just pushed that archive past BACKUP_KEEP).
+rotate_backups
 
 # =========================================================================== #
 # VERSION ROLLBACK (ROLLBACK_ARCHIVE) — Phase 1 in version_rollback_phase1, Phase 2
@@ -7778,7 +7810,7 @@ if [[ -n "$ROLLBACK_ARCHIVE" ]]; then
   cp -a "$VENV" "$VENV_PREV"
   VENV_SNAPSHOT_DONE=1
   log "installing the target's prod dependencies"
-  "${VENV}/bin/pip" install -r requirements.txt -c constraints.txt
+  install_prod_deps
   "${VENV}/bin/pip" check
   assert_venv_ssl
   rb_xray_before=$(sha256_of "$XRAY_CONF"); rb_awg_before=$(sha256_of "$AWG_CONF")
@@ -8520,16 +8552,17 @@ backup_meta_write "$ARCHIVE" "$PREV_SHA" "${SCHEMA_BEFORE:-}" deploy "$TAG"
 arm_rollback                # from here, any failure triggers full rollback()
 step install
 
-log "advancing working tree to origin/main (${TAG}) on local branch ${DEPLOY_BRANCH}"
-pin_tree_to_main origin/main
+# DEPLOY_SHA, not origin/main: the ref may have moved since Phase 1 tested this commit.
+log "advancing working tree to origin/main as fetched (${TAG}) on local branch ${DEPLOY_BRANCH}"
+pin_tree_to_main "$DEPLOY_SHA"
 
 log "snapshotting venv to ${VENV_PREV} (file-level, for a network-independent rollback)"
 rm -rf "$VENV_PREV"
 cp -a "$VENV" "$VENV_PREV"
 VENV_SNAPSHOT_DONE=1
 
-log "installing prod dependencies"
-"${VENV}/bin/pip" install -r requirements.txt -c constraints.txt
+log "installing prod dependencies (hash-checked: constraints-hashed.txt)"
+install_prod_deps
 "${VENV}/bin/pip" check
 # The TLS context the bot builds on its first request, on the NEW deps — before any
 # other mutation and long before the bot starts. The venv is already replaced here, so
@@ -8586,7 +8619,7 @@ unit_set_regression_check
 nonroot_post_start_check
 
 # Schema migration gate -----------------------------------------------------
-# Read the target from the JUST-CHECKED-OUT code (post `git checkout -f -B main origin/main`), then WAIT for
+# Read the target from the JUST-CHECKED-OUT code (post `git checkout -f -B main <DEPLOY_SHA>`), then WAIT for
 # migrations to actually reach it before deciding. A single read here would race
 # bootstrap(): under Type=simple is-active is true before migrations run, so the
 # old `>= SCHEMA_BEFORE` check read the stale pre-migration value and reported

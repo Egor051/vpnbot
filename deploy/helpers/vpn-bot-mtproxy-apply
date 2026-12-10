@@ -1,14 +1,18 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -22,12 +26,30 @@ DEFAULT_PORT = 8443
 FINAL_GROUP = "vpn-bot"
 FINAL_FILE_MODE = 0o640
 FINAL_DIR_MODE = 0o750
+PRIVATE_TEMP_MODE = 0o600
 EXIT_VALIDATION = 64
 EXIT_COMMAND_FAILED = 70
+# The most a candidate file may hold; the cap bounds what this root process reads
+# from a path the bot controls.
+MAX_CANDIDATE_BYTES = 4 * 1024 * 1024
+# Every external command is bounded: the bot gives up on the helper but, being
+# unprivileged, cannot kill this root process, so a hung command would otherwise
+# hold the apply lock (and the managed files) forever.
+COMMAND_TIMEOUT_SECONDS = 30.0
+QUERY_TIMEOUT_SECONDS = 10.0
+# How long an apply waits for the previous one to finish (apply_lock).
+LOCK_WAIT_SECONDS = 60.0
+LOCK_POLL_SECONDS = 0.2
 # Security: only these binaries may be exec'd via MTPROTO_BINARY_PATH
 ALLOWED_BINARY_PATHS: frozenset[str] = frozenset({
     "/usr/local/bin/mtproto-proxy",
 })
+# The same rules deploy/run-mtproxy-managed applies before it builds the proxy's
+# argv: a value the wrapper would refuse is refused here, before anything is
+# installed, instead of failing the restart and costing a rollback.
+_RUN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}")
+_PORT_KEYS = ("MTPROTO_PORT", "MTPROTO_INTERNAL_STATS_PORT")
+MAX_WORKERS = 1024  # config/settings.py: MTPROTO_WORKERS in 1..1024
 ENV_KEYS = {
     "MTPROTO_BINARY_PATH",
     "MTPROTO_RUN_USER",
@@ -92,6 +114,97 @@ def candidate_file(candidate_dir: Path, name: str) -> Path:
     return resolved
 
 
+def _open_beneath(root: Path, relative: Path) -> int:
+    """Open ``root / relative`` read-only without following a symlink anywhere below root.
+
+    The staging tree belongs to the bot, so every component after ``root`` is opened
+    with openat(O_NOFOLLOW) relative to its parent: a directory renamed or swapped for
+    a symlink after validation fails here instead of redirecting the read. O_NONBLOCK
+    keeps a FIFO planted in the file's place from blocking the open.
+    """
+    base = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    dir_fd = os.open(root, base | os.O_DIRECTORY)
+    try:
+        for part in relative.parts[:-1]:
+            next_fd = os.open(part, base | os.O_DIRECTORY, dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = next_fd
+        return os.open(relative.parts[-1], base | os.O_NONBLOCK, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def read_candidate_file(candidate_dir: Path, name: str) -> bytes:
+    """One candidate file's bytes, read ONCE: what is validated is exactly what is installed.
+
+    The bot owns the staging dir, so it can rewrite a file between two opens; every
+    later step works on a root-private copy of these bytes (write_stage).
+    """
+    path = candidate_file(candidate_dir, name)
+    root = STAGING_ROOT.resolve(strict=False)
+    try:
+        fd = _open_beneath(root, path.relative_to(root))
+    except (OSError, ValueError) as exc:
+        raise HelperError(f"cannot open candidate file: {exc}", EXIT_VALIDATION) from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise HelperError("candidate file must be a regular file", EXIT_VALIDATION)
+        chunks: list[bytes] = []
+        size = 0
+        while size <= MAX_CANDIDATE_BYTES:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    finally:
+        os.close(fd)
+    if size > MAX_CANDIDATE_BYTES:
+        raise HelperError("candidate file is too large", EXIT_VALIDATION)
+    return b"".join(chunks)
+
+
+def write_stage(target: Path, data: bytes) -> Path:
+    """A root-private (0600) copy of a candidate file next to its target. Removed by the caller."""
+    _prepare_target_dir()
+    stage = target.with_name(f".{target.name}.{time.time_ns()}.candidate")
+    fd = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, PRIVATE_TEMP_MODE)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+    except BaseException:
+        stage.unlink(missing_ok=True)
+        raise
+    return stage
+
+
+@contextlib.contextmanager
+def apply_lock() -> Iterator[None]:
+    """One apply at a time, across processes.
+
+    The bot gives up on a helper after its own timeout but cannot kill it (it runs
+    as root), releases its lock and may start the next apply while this one still
+    restarts or rolls back; two interleaved backup/install/restore sequences would
+    put the wrong files back. The lock file is root-only, in the target dir.
+    """
+    _prepare_target_dir()
+    lock_path = TARGET_DIR / ".helper.lock"
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, PRIVATE_TEMP_MODE)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise HelperError("another MTProxy apply is still running") from None
+                time.sleep(LOCK_POLL_SECONDS)
+        yield
+    finally:
+        os.close(fd)
+
+
 def validate_secret_item(item: Any) -> None:
     if not isinstance(item, dict):
         raise HelperError("managed secrets item must be an object", EXIT_VALIDATION)
@@ -116,7 +229,7 @@ def validate_managed_secrets(path: Path) -> None:
     try:
         with os.fdopen(raw_fd, "r", encoding="utf-8") as f:
             data = json.loads(f.read())
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
         raise HelperError("managed secrets JSON is invalid", EXIT_VALIDATION) from exc
     if not isinstance(data, dict):
         raise HelperError("managed secrets JSON must be an object", EXIT_VALIDATION)
@@ -132,6 +245,32 @@ def validate_managed_secrets(path: Path) -> None:
             validate_secret_item(item)
 
 
+def _is_number(raw: str) -> bool:
+    # str.isdigit() alone also takes non-ASCII digits, and int() takes "+1", " 1" and
+    # "1_0": the wrapper passes the original string on, and refuses all of those.
+    return raw.isascii() and raw.isdigit()
+
+
+def _validate_run_identity(key: str, value: str) -> None:
+    """MTPROTO_RUN_USER / MTPROTO_RUN_GROUP: a plain name, and never root.
+
+    The managed wrapper starts mtproto-proxy as root with `-u <MTPROTO_RUN_USER>`
+    so the internet-facing proxy drops its privileges; `root` (or any account with
+    uid/gid 0) would leave it running as root.
+    """
+    import grp
+    import pwd
+
+    if _RUN_NAME_RE.fullmatch(value) is None:
+        raise HelperError(f"{key} is not a valid name", EXIT_VALIDATION)
+    try:
+        privileged = (pwd.getpwnam(value).pw_uid if key == "MTPROTO_RUN_USER" else grp.getgrnam(value).gr_gid) == 0
+    except KeyError:
+        privileged = False  # not created yet: the proxy refuses to start, the apply rolls back
+    if value == "root" or privileged:
+        raise HelperError(f"{key} must not be root", EXIT_VALIDATION)
+
+
 def parse_env(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     # O_NOFOLLOW prevents TOCTOU: if path was swapped to a symlink, open raises OSError
@@ -139,8 +278,11 @@ def parse_env(path: Path) -> dict[str, str]:
         raw_fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as exc:
         raise HelperError(f"cannot open env file: {exc}", EXIT_VALIDATION) from exc
-    with os.fdopen(raw_fd, "r", encoding="utf-8") as f:
-        content = f.read()
+    try:
+        with os.fdopen(raw_fd, "r", encoding="utf-8") as f:
+            content = f.read()
+    except UnicodeDecodeError as exc:
+        raise HelperError("MTProxy env file is not UTF-8", EXIT_VALIDATION) from exc
     for raw_line in content.splitlines():
         if not raw_line:
             continue
@@ -149,8 +291,14 @@ def parse_env(path: Path) -> dict[str, str]:
         key, value = raw_line.split("=", 1)
         if key not in ENV_KEYS:
             raise HelperError("MTProxy env file has unsupported key", EXIT_VALIDATION)
-        if "\x00" in value:
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):  # NUL, CR, TAB, ESC...
             raise HelperError("MTProxy env file has invalid value", EXIT_VALIDATION)
+        if key in _PORT_KEYS and not (_is_number(value) and 1 <= int(value) <= 65535):
+            raise HelperError("MTProxy port is invalid", EXIT_VALIDATION)
+        if key == "MTPROTO_WORKERS" and not (_is_number(value) and 1 <= int(value) <= MAX_WORKERS):
+            raise HelperError("MTPROTO_WORKERS is invalid", EXIT_VALIDATION)
+        if key in ("MTPROTO_RUN_USER", "MTPROTO_RUN_GROUP"):
+            _validate_run_identity(key, value)
         # Security: allowlist binary path to prevent arbitrary execv RCE
         if key == "MTPROTO_BINARY_PATH" and value not in ALLOWED_BINARY_PATHS:
             raise HelperError("MTPROTO_BINARY_PATH is not in the allowlist", EXIT_VALIDATION)
@@ -164,20 +312,23 @@ def parse_env(path: Path) -> dict[str, str]:
 
 def port_from_env(values: dict[str, str]) -> int:
     raw = values.get("MTPROTO_PORT", str(DEFAULT_PORT))
-    try:
-        port = int(raw)
-    except ValueError as exc:
-        raise HelperError("MTProxy port is invalid", EXIT_VALIDATION) from exc
+    if not _is_number(raw):
+        raise HelperError("MTProxy port is invalid", EXIT_VALIDATION)
+    port = int(raw)
     if not 1 <= port <= 65535:
         raise HelperError("MTProxy port is invalid", EXIT_VALIDATION)
     return port
 
 
-def run_command(args: list[str]) -> subprocess.CompletedProcess[str]:
+def run_command(args: list[str], *, timeout: float = COMMAND_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        return subprocess.run(
+            args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=timeout
+        )
     except FileNotFoundError as exc:
         raise HelperError("required command not found") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HelperError(f"{args[0]} timed out after {timeout:g}s") from exc
 
 
 def _fsync_parent(path: Path) -> None:
@@ -335,12 +486,12 @@ def restore_targets(backups: dict[Path, Path | None]) -> None:
 
 
 def service_active() -> bool:
-    result = run_command(["systemctl", "is-active", SERVICE_NAME])
+    result = run_command(["systemctl", "is-active", SERVICE_NAME], timeout=QUERY_TIMEOUT_SECONDS)
     return result.returncode == 0 and result.stdout.strip() == "active"
 
 
 def port_listening(port: int) -> bool:
-    result = run_command(["ss", "-tln"])
+    result = run_command(["ss", "-tln"], timeout=QUERY_TIMEOUT_SECONDS)
     if result.returncode != 0:
         return False
     # ss -tln columns: State Recv-Q Send-Q Local-Address:Port Peer-Address:Port.
@@ -386,27 +537,38 @@ def existing_port() -> int:
 
 def action_apply(raw_path: str, stderr: TextIO | None = None) -> int:
     candidate_dir = validate_candidate_dir(raw_path)
-    secrets_path = candidate_file(candidate_dir, "managed-secrets.json")
-    env_path = candidate_file(candidate_dir, "mtproxy.env")
-    validate_managed_secrets(secrets_path)
-    env_values = parse_env(env_path)
-    new_port = port_from_env(env_values)
-    old_port = existing_port()
-    backups = backup_targets()
-    try:
-        install_file(secrets_path, TARGET_SECRETS)
-        install_file(env_path, TARGET_ENV)
-        restart_and_verify(new_port)
-    except Exception as exc:
+    secrets_data = read_candidate_file(candidate_dir, "managed-secrets.json")
+    env_data = read_candidate_file(candidate_dir, "mtproxy.env")
+    with apply_lock():
+        # From here on only the root-private copies are read: the bot cannot change them.
+        stages: list[Path] = []
         try:
-            restore_targets(backups)
-            restart_and_verify(old_port)
-        except Exception as rollback_exc:
-            raise HelperError("MTProxy apply failed and rollback failed") from rollback_exc
-        raise HelperError("MTProxy apply failed; previous files restored") from exc
-    # Only here, past a successful apply: a failed one returned through the rollback
-    # above, and its backups — the restored files — stay as evidence.
-    prune_after_apply(backups, stderr or sys.stderr)
+            secrets_path = write_stage(TARGET_SECRETS, secrets_data)
+            stages.append(secrets_path)
+            env_path = write_stage(TARGET_ENV, env_data)
+            stages.append(env_path)
+            validate_managed_secrets(secrets_path)
+            env_values = parse_env(env_path)
+            new_port = port_from_env(env_values)
+            old_port = existing_port()
+            backups = backup_targets()
+            try:
+                install_file(secrets_path, TARGET_SECRETS)
+                install_file(env_path, TARGET_ENV)
+                restart_and_verify(new_port)
+            except Exception as exc:
+                try:
+                    restore_targets(backups)
+                    restart_and_verify(old_port)
+                except Exception as rollback_exc:
+                    raise HelperError("MTProxy apply failed and rollback failed") from rollback_exc
+                raise HelperError("MTProxy apply failed; previous files restored") from exc
+            # Only here, past a successful apply: a failed one returned through the rollback
+            # above, and its backups — the restored files — stay as evidence.
+            prune_after_apply(backups, stderr or sys.stderr)
+        finally:
+            for stage in stages:
+                stage.unlink(missing_ok=True)
     return 0
 
 

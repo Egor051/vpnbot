@@ -71,7 +71,7 @@ root-owned точек входа. Включение `NoNewPrivileges` поме�
 | Работа с `.env` | systemd читает `EnvironmentFile=/opt/vpn-service/.env`; файл не должен быть writable для `vpn-bot`. | Root/оператор владеет production-секретами и restart-time конфигом. | Окружение наследуется; прямой записи нет. |
 | Логи и lock-пути | `LOG_DIR=/opt/vpn-service/logs`; `BOT_LOCK_PATH=/run/vpn-bot/vpn-bot.lock`; `RuntimeDirectory=vpn-bot`. | sudoers не нужен. | Да, прямая запись в узкие runtime-пути. |
 | Apply конфига Xray | Бот стейджит кандидата под `/run/vpn-bot/xray`; хелпер валидирует JSON и синтаксис Xray, атомарно ставит канонический конфиг, перезапускает фиксированный сервис `xray`, проверяет active state и откатывается при ошибке. | `/usr/local/sbin/vpn-bot-xray-apply` через sudoers. | Нет прямой записи в канонический конфиг Xray или generic управления сервисом. |
-| Apply конфига/runtime AWG | Бот стейджит кандидата под `/run/vpn-bot/awg`; хелпер валидирует через `awg-quick strip` или совместимый инструмент, ставит `/etc/amnezia/amneziawg/awg0.conf`, применяет fixed-interface runtime sync и проверяет `awg-quick@awg0`. | `/usr/local/sbin/vpn-bot-awg-apply` через sudoers. | Нет прямой записи в канонический конфиг AWG или generic сетевых мутаций. |
+| Apply конфига/runtime AWG | Бот стейджит кандидата под `/run/vpn-bot/awg`; хелпер отказывает при изменённых хуках `[Interface]` (`PreUp`/`PostUp`/`PreDown`/`PostDown`/`SaveConfig` должны совпадать с живым конфигом), валидирует через `awg-quick strip` или совместимый инструмент, ставит `/etc/amnezia/amneziawg/awg0.conf`, применяет fixed-interface runtime sync и проверяет `awg-quick@awg0`. | `/usr/local/sbin/vpn-bot-awg-apply` через sudoers. | Нет прямой записи в канонический конфиг AWG или generic сетевых мутаций. |
 | Чтение статуса/трафика AWG | Хелпер возвращает sanitized status, peer и transfer для фиксированного интерфейса `awg0`. | `/usr/local/sbin/vpn-bot-awg-apply status`, `show-peers`, `show-transfer`. | Нет raw AWG/WG-команд в sudoers. |
 | Жизненный цикл SOCKS5 Linux-пользователей | Хелпер управляет только логинами с configured login prefix, напр. `vpn_socks_`; password remains stdin-only. | `/usr/local/sbin/vpn-bot-socks5-user` действия `exists`, `create`, `set-password`, `lock`, `delete`. | Нет прямой записи в account database или raw `useradd`/`chpasswd`/`passwd`/`userdel`. |
 | Состояние сервиса Dante | Бот предполагает, что Dante установлен и слушает; он не перезапускает Dante. | Жизненный цикл сервиса — работа оператора/root, пока не добавлен фиксированный хелпер. | Нет мутаций сервиса. |
@@ -117,7 +117,8 @@ root-owned точек входа. Включение `NoNewPrivileges` поме�
 
 Обязательные свойства:
 
-- Принимает кандидатов только из `/run/vpn-bot/awg`.
+- Принимает кандидатов только из `/run/vpn-bot/awg`, читает кандидата один раз и проверяет и ставит только root-private копию этих байтов (staging принадлежит боту, и он мог бы переписать файл между двумя открытиями).
+- Отказывает кандидату, у которого строки `PreUp`/`PostUp`/`PreDown`/`PostDown`/`SaveConfig` в `[Interface]` отличаются от живого конфига (разбор — как у awg-quick; без живого конфига они запрещены; NUL-байт — отказ). awg-quick исполняет хуки от root через `eval` при каждом старте `awg-quick@awg0`, поэтому хук, который мог бы записать бот, был бы root-командой; бот переносит операторский `[Interface]` дословно, так что его кандидаты повторяют живые хуки один в один.
 - Валидирует через `awg-quick strip` или настроенный совместимый инструмент.
 - Атомарно ставит `/etc/amnezia/amneziawg/awg0.conf`.
 - Ставит как `root:vpn-bot` mode `0640` (world-unreadable; group-readable, чтобы бот мог читать статус). Замечание: это делает серверный WireGuard `PrivateKey` читаемым для группы `vpn-bot` — принятый trade-off ради non-root чтения статуса; держите процесс бота и членство в группе строго ограниченными.
@@ -132,6 +133,7 @@ root-owned точек входа. Включение `NoNewPrivileges` поме�
 Обязательные свойства:
 
 - Принимает кандидатов только из `/run/vpn-bot/mtproxy`.
+- Проверяет каждое значение `mtproxy.env`, которое managed-обёртка превращает в argv прокси, по правилам самой обёртки: allowlist бинарника, абсолютные `_PATH`, порты и `MTPROTO_WORKERS` — простые ASCII-числа в диапазоне, `MTPROTO_RUN_USER`/`MTPROTO_RUN_GROUP` — простые имена и никогда не `root` (и не uid/gid 0 — прокси не сбросил бы привилегии), без управляющих символов.
 - Ставит managed secret и env-файлы атомарно как `root:vpn-bot` mode `0640` в каталоге `0750` `root:vpn-bot` (world-unreadable; group-readable для non-root чтения).
 - Перезапускает `mtproxy`, используя фиксированное имя сервиса.
 - Проверяет active state сервиса и слушающий порт.

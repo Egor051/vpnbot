@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -37,11 +37,29 @@ HELPERS = (
 
 
 def test_helper_scripts_exist_and_are_intended_executable() -> None:
-    """All helper scripts exist on disk and declare a Python 3 shebang."""
+    """All helper scripts exist on disk and declare the isolated system Python 3,
+    like the root scripts in scripts/ (audit Z08-016)."""
     for name in HELPERS:
         path = ROOT / "deploy" / "helpers" / name
         assert path.exists()
-        assert path.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3")
+        assert path.read_text(encoding="utf-8").startswith("#!/usr/bin/python3 -I\n")
+
+
+@pytest.mark.parametrize("name", HELPERS)
+def test_helper_interpreter_ignores_the_callers_python_environment(name: str, tmp_path: Path) -> None:
+    """A root helper must not load code from PYTHONPATH / the user site: sudo's
+    env_reset is a sudoers default, not something the script can rely on."""
+    path = ROOT / "deploy" / "helpers" / name
+    interpreter, *flags = path.read_text(encoding="utf-8").splitlines()[0][2:].split()
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    marker = tmp_path / "loaded"
+    (planted / "sitecustomize.py").write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    env = dict(os.environ, PYTHONPATH=str(planted), PYTHONSTARTUP=str(planted / "sitecustomize.py"))
+    proc = subprocess.run([interpreter, *flags, str(path), "--help"], env=env, capture_output=True,
+                          text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert not marker.exists(), f"{name} ran code from the caller's PYTHONPATH as root"
 
 
 # NOTE: shell-injection safety is asserted behaviourally, not by grepping source
@@ -124,6 +142,7 @@ def test_socks5_set_password_reads_secret_from_stdin_and_uses_argv(
                 "stdout": subprocess.DEVNULL,
                 "stderr": subprocess.PIPE,
                 "check": False,
+                "timeout": helper.COMMAND_TIMEOUT_SECONDS,
             },
         )
     ]
@@ -389,6 +408,9 @@ def test_awg_helper_redacts_private_config_on_failure(
     helper = load_helper("vpn-bot-awg-apply")  # type: ignore[operator]
     helper.STAGING_ROOT = tmp_path / "staging"
     helper.STAGING_ROOT.mkdir()
+    # The apply stages a root-private copy (and its lock) next to the canonical
+    # config: keep that in tmp_path, never in the host's /etc/amnezia.
+    helper.CANONICAL_CONFIG = tmp_path / "etc" / "awg0.conf"
     secret = "private-key-that-must-not-leak"
     candidate = helper.STAGING_ROOT / "awg0.conf"
     candidate.write_text(f"[Interface]\nPrivateKey = {secret}\n", encoding="utf-8")
@@ -423,6 +445,12 @@ def test_mtproxy_helper_redacts_managed_secret_on_failure(
     """MTProxy helper stderr must not contain managed secrets when restart fails."""
     helper = load_helper("vpn-bot-mtproxy-apply")  # type: ignore[operator]
     helper.STAGING_ROOT = tmp_path / "staging"
+    # The apply stages root-private copies (and its lock) in the target dir: keep
+    # that in tmp_path, never in the host's /etc/mtproxy.
+    helper.TARGET_DIR = tmp_path / "etc" / "mtproxy" / "vpn-bot"
+    helper.TARGET_SECRETS = helper.TARGET_DIR / "managed-secrets.json"
+    helper.TARGET_ENV = helper.TARGET_DIR / "mtproxy.env"
+    monkeypatch.setattr(helper, "_prepare_target_dir", lambda: helper.TARGET_DIR.mkdir(parents=True, exist_ok=True))
     candidate = helper.STAGING_ROOT / "candidate"
     candidate.mkdir(parents=True)
     secret = "a" * 32
@@ -695,3 +723,97 @@ def test_mtproxy_adapter_helper_mode_stages_files_and_calls_fixed_helper(
         assert all(call[:4] == ["sudo", "-n", str(helper_path), "apply"] for call in shell.calls)
 
     asyncio.run(run())
+
+
+# --------------------------------------------------------------------------- #
+# check-nonroot-helper-mode.py: no false OK (audit Z08-011)
+# --------------------------------------------------------------------------- #
+SUDOERS_EXAMPLE = ROOT / "deploy" / "sudoers.d" / "vpn-bot.example"
+
+
+def _sudoers_failures(checker: ModuleType, tmp_path: Path, extra: str) -> list[str]:
+    sudoers = tmp_path / "vpn-bot"
+    sudoers.write_text(SUDOERS_EXAMPLE.read_text(encoding="utf-8") + extra, encoding="utf-8")
+    reporter = checker.Reporter()
+    checker.check_sudoers(sudoers, reporter)
+    return [f for f in reporter.failures if ": contains forbidden " in f]
+
+
+@pytest.mark.parametrize(
+    "grant",
+    [
+        "vpn-bot ALL=(ALL) NOPASSWD:ALL",
+        "vpn-bot ALL=(ALL)NOPASSWD:ALL",
+        "vpn-bot ALL = (ALL) ALL",
+        "vpn-bot ALL=(ALL : ALL) ALL",
+        "vpn-bot ALL=(root) ALL",
+        "vpn-bot ALL=(root) NOPASSWD: SETENV: ALL",
+        "vpn-bot ALL=ALL",
+    ],
+)
+def test_checker_finds_a_forbidden_grant_however_it_is_spaced(
+    checker: ModuleType, tmp_path: Path, grant: str
+) -> None:
+    assert _sudoers_failures(checker, tmp_path, f"{grant}\n"), f"{grant!r} passed as allowed"
+
+
+def test_checker_passes_the_shipped_sudoers_example(checker: ModuleType, tmp_path: Path) -> None:
+    assert _sudoers_failures(checker, tmp_path, "") == []
+    # A commented-out grant is not a grant.
+    assert _sudoers_failures(checker, tmp_path, "# vpn-bot ALL=(ALL) NOPASSWD:ALL\n") == []
+
+
+@pytest.mark.parametrize(("rc", "granted"), [(0, True), (1, False)], ids=["granted", "not-granted"])
+def test_checker_as_root_asks_sudo_about_the_bot_user(
+    checker: ModuleType, rc: int, granted: bool
+) -> None:
+    """Under root `sudo -n <helper> status` always works: it proved nothing about vpn-bot."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_kwargs: object) -> SimpleNamespace:
+        calls.append(list(argv))
+        return SimpleNamespace(returncode=rc, stdout=b"", stderr=b"")
+
+    checker.os = SimpleNamespace(name="posix", geteuid=lambda: 0)
+    checker.subprocess = SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)
+    reporter = checker.Reporter()
+    checker.check_sudo_helpers(reporter)
+    assert calls == [["sudo", "-n", "-l", "-U", "vpn-bot", str(h), "status"] for h in checker.HELPERS]
+    if granted:
+        assert reporter.warnings == []
+    else:
+        assert len(reporter.warnings) == len(checker.HELPERS)
+        assert all("not granted" in w for w in reporter.warnings)
+
+
+def test_checker_as_the_bot_user_still_runs_the_helper(checker: ModuleType) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_kwargs: object) -> SimpleNamespace:
+        calls.append(list(argv))
+        return SimpleNamespace(returncode=3, stdout=b"", stderr=b"")
+
+    checker.os = SimpleNamespace(name="posix", geteuid=lambda: 4242)
+    checker.subprocess = SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)
+    reporter = checker.Reporter()
+    checker.check_sudo_helpers(reporter)
+    assert calls == [["sudo", "-n", str(h), "status"] for h in checker.HELPERS]
+    assert reporter.warnings == []
+
+
+# --------------------------------------------------------------------------- #
+# adapters/privileged_helpers.py: private staging directories
+# --------------------------------------------------------------------------- #
+def test_staging_dir_tightens_a_lax_existing_root_and_creates_a_private_child(tmp_path: Path) -> None:
+    from adapters.privileged_helpers import create_private_staging_dir
+
+    root = tmp_path / "run" / "vpn-bot"
+    root.mkdir(parents=True)
+    root.chmod(0o777)  # noqa: S103 — a test directory under tmp_path
+    child = create_private_staging_dir(root, prefix="xray-")
+    assert root.stat().st_mode & 0o777 == 0o700, "a pre-created lax staging root was trusted"
+    assert child.parent == root and child.name.startswith("xray-")
+    assert child.stat().st_mode & 0o777 == 0o700
+    fresh = create_private_staging_dir(tmp_path / "new" / "root", prefix="awg-")
+    for d in (fresh, fresh.parent, fresh.parent.parent):
+        assert d.stat().st_mode & 0o777 == 0o700, d

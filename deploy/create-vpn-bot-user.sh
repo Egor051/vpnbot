@@ -59,5 +59,6 @@ Required production helper-mode steps:
 - grant vpn-bot write access only to /opt/vpn-service/data, /opt/vpn-service/logs if file logs remain enabled, and /run/vpn-bot;
 - install root-owned helper scripts under /usr/local/sbin;
 - validate a narrow sudoers file with visudo;
-- install deploy/vpn-bot.service only after helper wiring is tested.
+- install deploy/vpn-bot.nonroot.example.service as the active unit only after helper wiring is tested
+  (deploy/vpn-bot.service is the root+api default unit, not the non-root one).
 EOF

@@ -8,8 +8,9 @@
 # different transport and is intentionally ignored — TCP/443 and UDP/443
 # coexist by design.
 #
-# Not a systemd hook (the hysteria-server unit is hand-maintained outside this
-# repo) — run by hand before restarting the service:
+# Not a systemd hook (the hysteria-server unit, deploy/hysteria/hysteria-server.service,
+# is installed verbatim by scripts/vpn-bot-protocol-install) — run by hand before
+# restarting the service:
 #   bash deploy/hysteria/preflight-udp443.sh
 #
 # Exit codes:

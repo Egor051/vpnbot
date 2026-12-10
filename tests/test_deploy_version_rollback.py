@@ -246,6 +246,43 @@ def test_the_meta_is_written_private_and_rotated_with_its_archive(lab: Lab) -> N
     assert "created=20" in text
 
 
+def test_a_deploy_refused_as_busy_rotates_nothing(lab: Lab) -> None:
+    """The rotation runs only under the deploy lock (audit Z08-013).
+
+    A second deploy that dies "busy" used to rotate first — deleting the archive a
+    running ROLLBACK_ARCHIVE restores from, which that rollback's own fresh backup had
+    just pushed past BACKUP_KEEP.
+    """
+    now = time.time()
+    names = ("backup-aaaaaaa-20261101T000000", "backup-bbbbbbb-20261102T000000",
+             "backup-ccccccc-20261103T000000")
+    for i, name in enumerate(names):
+        lab.archive(name, mtime=now - 100 + i)
+    lock = lab.tmp / "deploy.lock"
+    proc = lab.run(
+        "require_tools() { :; }\n"
+        f'APP_DIR="{lab.repo}"; LOCK="{lock}"\n'
+        # The running deploy holds the lock (another open file description: flock(2)
+        # refuses it to this process's second one as it would to another process).
+        'exec 9>"$LOCK"; flock -n 9\n'
+        "relay_deploy\n",
+        BACKUP_KEEP="1",
+    )
+    assert proc.returncode == 1, proc.stderr
+    assert "another deploy already holds" in proc.stderr
+    assert sorted(p.name for p in lab.backups.iterdir()) == sorted(f"{n}.tar.gz" for n in names)
+
+
+def test_the_main_flow_rotates_only_under_the_lock() -> None:
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    main = text[text.index('if [[ "${DEPLOY_SELFTEST:-0}" == "1" ]]; then return 0'):]
+    lock = main.index('flock -n "$LOCK_FD" || { DEPLOY_FAIL_REASON=busy; die "another deploy already holds ${LOCK}"; }')
+    assert main.index("\nrotate_backups\n") > lock, "the start-of-deploy rotation must follow the flock"
+    relay = text[text.index("\nrelay_deploy() {"):]
+    relay = relay[: relay.index("\n}\n")]
+    assert relay.index("  rotate_backups\n") > relay.index('flock -n "$LOCK_FD"')
+
+
 def test_the_deploy_writes_the_meta_of_its_backup() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
     at = text.index('create_backup_archive "$ARCHIVE"\nlog "backup archive ${ARCHIVE}"')
@@ -402,7 +439,7 @@ def test_phase2_is_the_deploys_shape() -> None:
         "  arm_interim", 'systemctl stop "$BOT_UNIT"', "stage_db_snapshot", 'create_backup_archive "$ARCHIVE"',
         'backup_meta_write "$ARCHIVE" "$PREV_SHA" "${SCHEMA_BEFORE:-}" rollback "$TAG"', "  arm_rollback",
         'pin_tree_to_main "$RB_SHA"', 'cp -a "$VENV" "$VENV_PREV"', "VENV_SNAPSHOT_DONE=1",
-        '"${VENV}/bin/pip" install -r requirements.txt -c constraints.txt', "assert_venv_ssl",
+        "install_prod_deps", "assert_venv_ssl",
         "version_rollback_restore", "systemctl daemon-reload", "dataplane_after_restore",
         "bot_start_health_poll", "unit_set_regression_check", "verify_schema_migration", "restart_sidecar_units",
         "post_start_log_scan", 'rm -rf "$VENV_PREV"', "  disarm\n  trap - ERR INT TERM HUP", "===== ROLLBACK OK =====",
@@ -454,4 +491,4 @@ def test_a_version_rollback_runs_heads_deploy_sh_without_a_fetch() -> None:
     text = REDEPLOY_SH.read_text(encoding="utf-8")
     assert 'if [[ -n "${ROLLBACK_ARCHIVE:-}" ]]; then\n  echo "redeploy: version rollback' in text
     assert '[[ -n "${ROLLBACK_ARCHIVE:-}" ]] || reexec_from_origin_main' in text
-    assert 'git show HEAD:scripts/deploy.sh > "$TMP_DEPLOY"' in text
+    assert 'write_deploy_sh HEAD\n' in text and 'git show "${rev}:scripts/deploy.sh"' in text

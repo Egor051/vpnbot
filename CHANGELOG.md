@@ -31,6 +31,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   grew pytest to 2160 MB and the kernel's global OOM killer could have taken the bot or xray.
   ([docs/deployment.md](docs/deployment.md#the-memory-limit-of-the-phase-1-tests))
 
+### Changed
+
+- **`redeploy.sh` refuses the read-only modes it used to drop, and a second deploy.** `PHASE1_ONLY=1` or
+  `ROLLBACK_LIST=1` on its command line was dropped silently and a full deploy of production ran; both are
+  refused now with the read-only route (`CHECK=1`, `sudo ROLLBACK_LIST=1 bash scripts/deploy.sh`). While
+  `vpn-bot-deploy.service` is active it refuses before writing anything. (audit Z08-007, Z08-008)
+
 ### Security
 
 - **The SSH port and UFW confirm buttons work in a private chat only.** «Подтвердить» of an SSH port
@@ -41,6 +48,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   <phase 1>` had no `-n`: a phase 1 waiting for days next to a brute force on the old port could pull
   hundreds of MB into the helper on a 1 GB host at every plan, advance and dead-man check. It reads the
   newest 20000 entries now. (audit Z07-001)
+- **The AWG helper refuses a candidate that changes the `[Interface]` hooks.** In the helper-nonroot model
+  a compromised bot could put a `PostUp` command into its candidate, and `awg-quick` runs it as root on the
+  next start. The candidate's PreUp/PostUp/PreDown/PostDown/SaveConfig lines must equal the live config's
+  (parsed as awg-quick parses them); a NUL byte is refused. (audit Z08-001)
+- **The apply helpers check and install the same bytes, one apply at a time, every command bounded.** The
+  xray, AWG and MTProxy helpers re-opened the bot-owned candidate for each check and for the install, so a
+  rewrite in between installed what was never checked, and a FIFO hung the root helper. They read it once
+  (no symlink, a regular file, capped) into a root-private copy, hold a lock per apply, put a timeout on
+  every command; `vpn-bot-socks5-user set-password` caps its input. (audit Z08-002, Z08-005)
+- **The MTProxy helper checks env values like the managed wrapper.** Run user and group must be names and
+  not root (uid/gid 0), ports and workers ASCII numbers in range, no control characters anywhere: an
+  `MTPROTO_RUN_USER=root` config is refused now. (audit Z08-004)
+- **Deploy and redeploy supply chain.** deploy.sh installs the production venv with
+  `pip install --require-hashes -r constraints-hashed.txt`, like `install.sh` and Phase 1 (an older tree
+  without that file falls back with a warning); redeploy.sh writes deploy.sh to the root-only
+  `/run/vpn-bot-redeploy/deploy.sh` by rename, not to `/tmp/deploy.sh` in place. (audit Z08-007, Z08-009)
+- **The non-root setup cannot lock everyone out of sudo, and its check tells the truth.**
+  `setup-nonroot-helper-mode.sh` checks the sudoers copy with visudo under an inert name, then renames it,
+  and runs from any directory; `check-nonroot-helper-mode.py` finds `NOPASSWD:ALL`-style grants however
+  spaced and, as root, asks `sudo -l -U vpn-bot`; the Python root helpers run under `/usr/bin/python3 -I`.
+  (audit Z08-011, Z08-015, Z08-016)
 
 ### Fixed
 
@@ -81,6 +109,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Docs: the «called off» SSH port message and the networkd drop-in.** `docs/host-state*.md` say when the
   bot reports a cancelled migration; the comment of `deploy/networkd/10-keep-foreign-rules.conf` points at
   the deploy instead of a manual install and restart. (audit Z07-014, Z07-015)
+- **Phase 2 deploys the commit Phase 1 tested.** It re-resolved `origin/main`, so a fetch during the
+  ~15 min Phase 1 (the wizard's plan, `CHECK=1`) shipped an untested commit; `origin/main` is resolved once
+  into a SHA that the worktree, the no-op check and Phase 2 all use. (audit Z08-003)
+- **AWG applies work again in the helper-nonroot model.** The helper fed `awg-quick strip` a file named
+  `.awg0.conf.<n>.strip`, a name awg-quick refuses (it must be `<iface>.conf`), so every apply failed; the
+  xray helper makes every directory it creates 0755, so xray (User=nobody) can reach a config on a fresh
+  host. (audit Z08-014, Z08-024)
+- **A cancelled `ShellRunner.run()` kills its child** and drains its reader tasks instead of leaving the
+  process running and the tasks pending. (audit Z08-006)
+- **deploy.sh: listen probes and backup rotation.** The probes matched a port in `ss`'s Send-Q column too, so
+  a port equal to any socket's backlog (128, 511, 4096) read as bound; they read the Local Address column
+  only. The start-of-deploy rotation runs under the deploy lock, so a deploy refused as busy cannot delete
+  the archive a running `ROLLBACK_ARCHIVE` restores from. (audit Z08-012, Z08-013)
+- **`backend-config-sync.py install-xray` cannot lose a key or the config.** It holds the bot's and the
+  helper's locks from the read to the replace, fsyncs the file and the directory, and bounds
+  `xray run -test` at 60 s. (audit Z08-010)
+- **Docs and comments of the helper mode.** The `PrivilegedHelperRunner` sudoers example, the unit the user
+  script names, the hysteria cert pipeline and unit source, the log-scan allowlist header. (audit Z08-017,
+  Z08-018, Z08-019, Z08-020)
 
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 

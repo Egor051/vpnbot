@@ -174,7 +174,7 @@ cd /opt/vpn-service
 
 sudo python3 -m venv .venv
 sudo /opt/vpn-service/.venv/bin/pip install --upgrade pip
-sudo /opt/vpn-service/.venv/bin/pip install -r requirements.txt -c constraints.txt
+sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 
 sudo deploy/create-vpn-bot-user.sh
 sudo install -o vpn-bot -g vpn-bot -m 0700 -d /opt/vpn-service/data /opt/vpn-service/logs
@@ -389,6 +389,10 @@ the list).
 
 Both roles run the same gate in Phase 1 — ruff, compileall and the whole pytest suite of the
 revision being deployed, in a test venv under `/var/lib/vpn-bot-deploy/` (never the prod venv).
+Both venvs are built hash-checked from `constraints-hashed.txt` (`pip install --require-hashes`,
+like `install.sh`): the test venv in Phase 1, the prod venv in Phase 2 and in a version rollback.
+Only a rollback target from before 2026-11-15, which has no `constraints-hashed.txt`, falls back to
+`requirements.txt` + `constraints.txt` with a `WARN` (versions pinned, bytes not checked).
 
 ### ensurepip
 
@@ -558,7 +562,9 @@ the inverse of `deploy_fail_reason`, pinned by a test); when nothing tells it, t
 ### The way back: `ROLLBACK_ARCHIVE`, `ROLLBACK_LIST`, `DEPLOY_ROLLBACK`
 
 Every backup a deploy takes in `/var/backups/vpn-bot` gets a `.meta` next to it (`prev_sha` — the
-version the archive holds, `schema`, `created`), rotated with it. On top of that backup the main server
+version the archive holds, `schema`, `created`), rotated with it. The rotation (the `BACKUP_KEEP` newest
+stay) runs only under the deploy lock: a deploy refused as busy deletes no archive, not even one a running
+`ROLLBACK_ARCHIVE` restores from. On top of that backup the main server
 goes back with `ROLLBACK_ARCHIVE=<backup>` (`ROLLBACK_LIST=1` lists them, read-only), a relay with
 `DEPLOY_ROLLBACK=1 DEPLOY_REF=<release tag>` — both through the deploy's own functions; the wizard's
 «↩️ Откатить версию» and a relay's «↩️ Откатить релиз» run them. Everything about it:

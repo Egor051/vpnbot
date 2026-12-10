@@ -4,10 +4,11 @@
 # Coexists with Xray REALITY on TCP/443: different transport (UDP vs TCP), same
 # port number is fine.
 #
-# tls.cert/tls.key point at a valid Let's Encrypt cert for the server's domain,
-# issued and renewed by acme.sh (dns_duckdns) outside this repo. `acme.sh
-# --install-cert` writes to these same paths and its reloadcmd restarts
-# hysteria-server, so the process always picks up the current cert/key.
+# tls.cert/tls.key point at a valid Let's Encrypt cert for the server's domain.
+# acme.sh issues and renews it; its reloadcmd is `vpn-bot-cert deploy`
+# (scripts/vpn-bot-cert, docs/certificate.md), which lays the pair out at these
+# paths and restarts hysteria-server, so the process always picks up the
+# current cert/key.
 #
 # !!! DO NOT `cp` THIS FILE TO /etc/hysteria/config.yaml DIRECTLY !!!
 # The secret below is a PLACEHOLDER. A bare cp overwrites the live
@@ -80,7 +81,7 @@ congestion:
 
 tls:
   # Paths are host-local; the cert/key files themselves are never committed to
-  # git. Populated/refreshed by acme.sh --install-cert (see header above).
+  # git. Populated/refreshed by `vpn-bot-cert deploy` (see header above).
   cert: /etc/hysteria/cert.pem
   key: /etc/hysteria/key.pem
 

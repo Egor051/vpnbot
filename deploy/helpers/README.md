@@ -12,9 +12,16 @@ install -o root -g root -m 0755 deploy/helpers/vpn-bot-xray-apply /usr/local/sbi
 install -o root -g root -m 0755 deploy/helpers/vpn-bot-awg-apply /usr/local/sbin/vpn-bot-awg-apply
 install -o root -g root -m 0755 deploy/helpers/vpn-bot-mtproxy-apply /usr/local/sbin/vpn-bot-mtproxy-apply
 install -o root -g root -m 0755 deploy/helpers/vpn-bot-protocol-uninstall /usr/local/sbin/vpn-bot-protocol-uninstall
-install -o root -g root -m 0440 deploy/sudoers.d/vpn-bot.example /etc/sudoers.d/vpn-bot
-visudo -cf /etc/sudoers.d/vpn-bot
+visudo -cf deploy/sudoers.d/vpn-bot.example
+install -o root -g root -m 0440 deploy/sudoers.d/vpn-bot.example /etc/sudoers.d/.vpn-bot.new
+visudo -cf /etc/sudoers.d/.vpn-bot.new && mv -f /etc/sudoers.d/.vpn-bot.new /etc/sudoers.d/vpn-bot
 ```
+
+The sudoers file is never written in place: a truncated or invalid `/etc/sudoers.d/vpn-bot`
+makes `sudo` refuse every user, the operator included. The copy is checked under a name
+with a dot, which sudo ignores in `sudoers.d`, and only then renamed over the live file.
+`deploy/setup-nonroot-helper-mode.sh` installs it the same way and finds the repo files
+from its own location, so it can be run from any directory.
 
 Expected ownership and modes:
 
@@ -79,16 +86,32 @@ AWG:
 - `vpn-bot-awg-apply show-peers`
 - `vpn-bot-awg-apply show-transfer`
 
-Candidates must live under `/run/vpn-bot/awg`. The helper validates with `awg-quick strip` or `wg-quick strip`, installs `/etc/amnezia/amneziawg/awg0.conf` atomically as `root:vpn-bot` mode `0640` (world-unreadable; group-readable for non-root reads — note this exposes the server WireGuard PrivateKey to the `vpn-bot` group, an accepted trade-off), applies runtime with fixed-interface `syncconf` for `awg0`, checks `awg-quick@awg0`, and restores the previous config on failure. Each `apply` first copies the live config to `awg0.conf.<time_ns>.bak` — one more copy of the `[Interface] PrivateKey` — and after a successful apply the helper keeps the newest 10 of those ([Backup retention](#backup-retention)).
+Candidates must live under `/run/vpn-bot/awg`. The helper refuses (exit `64`) a candidate whose `[Interface]` `PreUp`/`PostUp`/`PreDown`/`PostDown`/`SaveConfig` lines differ from those of the live `awg0.conf` — parsed the way awg-quick parses them (case-insensitive, comments and whitespace ignored); with no live config none are allowed, and a NUL byte is refused. awg-quick runs those hooks as root on every start of `awg-quick@awg0`; the bot copies the operator-owned `[Interface]` verbatim, so its candidates always repeat the live hooks, and a hook is changed only by the operator editing `awg0.conf` on the host. The helper then validates with `awg-quick strip` or `wg-quick strip`, installs `/etc/amnezia/amneziawg/awg0.conf` atomically as `root:vpn-bot` mode `0640` (world-unreadable; group-readable for non-root reads — note this exposes the server WireGuard PrivateKey to the `vpn-bot` group, an accepted trade-off), applies runtime with fixed-interface `syncconf` for `awg0`, checks `awg-quick@awg0`, and restores the previous config on failure. Each `apply` first copies the live config to `awg0.conf.<time_ns>.bak` — one more copy of the `[Interface] PrivateKey` — and after a successful apply the helper keeps the newest 10 of those ([Backup retention](#backup-retention)).
 
 MTProxy:
 
 - `vpn-bot-mtproxy-apply apply <candidate_dir>`
 - `vpn-bot-mtproxy-apply status`
 
-The candidate directory must live under `/run/vpn-bot/mtproxy` and contain `managed-secrets.json` plus `mtproxy.env`. The helper validates managed-secrets JSON shape without printing secrets, installs `/etc/mtproxy/vpn-bot/managed-secrets.json` and `/etc/mtproxy/vpn-bot/mtproxy.env` atomically as `root:vpn-bot` mode `0640` in a `0750` `root:vpn-bot` directory (world-unreadable; group-readable for non-root reads), restarts fixed service `mtproxy`, verifies active state and the configured port, and restores previous files on failure. Each `apply` first copies both live files to `<name>.<time_ns>.bak`; after a successful apply the helper keeps the newest 10 of each ([Backup retention](#backup-retention)).
+The candidate directory must live under `/run/vpn-bot/mtproxy` and contain `managed-secrets.json` plus `mtproxy.env`. The helper validates managed-secrets JSON shape without printing secrets, and checks every `mtproxy.env` value by the rules `deploy/run-mtproxy-managed` applies before it builds the proxy's argv (binary allowlist, absolute paths, ASCII ports `1..65535`, `MTPROTO_WORKERS` `1..1024`, `MTPROTO_RUN_USER`/`MTPROTO_RUN_GROUP` plain names and never `root` or uid/gid 0, no control characters) — a value the wrapper would refuse is refused here (exit `64`) before anything is installed; installs `/etc/mtproxy/vpn-bot/managed-secrets.json` and `/etc/mtproxy/vpn-bot/mtproxy.env` atomically as `root:vpn-bot` mode `0640` in a `0750` `root:vpn-bot` directory (world-unreadable; group-readable for non-root reads), restarts fixed service `mtproxy`, verifies active state and the configured port, and restores previous files on failure. Each `apply` first copies both live files to `<name>.<time_ns>.bak`; after a successful apply the helper keeps the newest 10 of each ([Backup retention](#backup-retention)).
 
 These `root:vpn-bot 0640` modes are for the **non-root helper deployment**: they let the unprivileged bot read managed status, and the managed-mode wrapper (which always runs as root — see [Proxy → MTProto managed mode](../../docs/proxy.md)) reads them regardless. The **root+direct manual install** documented in `docs/proxy.md` instead uses `root:root 0600`. Both are correct because the wrapper runs as root and drops the proxy to `MTPROTO_RUN_USER` via `-u`; they are not a contradiction.
+
+## The interpreter
+
+The Python helpers start with `#!/usr/bin/python3 -I`: the system interpreter in isolated mode,
+like the root scripts in `scripts/`. It ignores `PYTHONPATH`, `PYTHONSTARTUP` and the other
+`PYTHON*` variables, the user site directory and the current directory, so a root helper never
+loads code from the caller's environment, even where a sudoers file drops `env_reset`.
+
+## How an apply helper reads the candidate
+
+`vpn-bot-xray-apply`, `vpn-bot-awg-apply` and `vpn-bot-mtproxy-apply` treat the staging tree as hostile: it belongs to the bot, which can rewrite or swap a file at any moment. So:
+
+- **One read.** The candidate is opened **once**, every path component below the staging root with `O_NOFOLLOW` (a directory swapped for a symlink after validation is refused), `O_NONBLOCK` (a FIFO swapped in fails instead of blocking the root process), and only a regular file of at most 16 MiB (4 MiB per MTProxy file) is read. Every later step — JSON/env checks, `xray run -test`, `awg-quick strip`, the install itself — works on a root-private `0600` copy written next to the live file (`.<name>.<time_ns>.candidate…`, removed when the helper exits). What is validated is byte for byte what is installed.
+- **One apply at a time.** An apply takes a root-only `flock` (`.<name>.helper.lock` next to the live config; `.helper.lock` in `/etc/mtproxy/vpn-bot`) and waits up to 60 s for a previous apply. The bot gives up on a helper after its own timeout but cannot kill it (it runs as root), so without the lock its next apply could interleave with a rollback still in progress. A wait that runs out exits `70` with `another … apply is still running`.
+- **Every command is bounded.** `systemctl`, `xray`, `awg`/`wg`, `awg-quick`/`wg-quick`, `ss`, `useradd`/`chpasswd`/`userdel` run with a timeout (30 s; 10 s for status queries). A command that times out fails the step with `<command> timed out after <n>s` (exit `70`) and an apply rolls back as for any other failure. `vpn-bot-socks5-user set-password` reads at most 1024 characters of password from stdin.
+- **`awg-quick strip` gets `awg0.conf`.** awg-quick/wg-quick refuse a config path whose last segment is not an interface name followed by `.conf`, so the strip input is written as `awg0.conf` inside a private `mkdtemp` directory in `/etc/amnezia/amneziawg` (removed right after). The previous `.awg0.conf.<time_ns>.strip` name was refused, so every helper apply of an AWG config failed.
 
 ## Backup retention
 
@@ -96,7 +119,7 @@ These `root:vpn-bot 0640` modes are for the **non-root helper deployment**: they
 
 - **How many:** the newest **10** per target file — `config.json`, `awg0.conf`, and `managed-secrets.json` and `mtproxy.env` each on their own. The number is a constant in the helper (`BACKUP_KEEP`), not a setting: the helpers run through sudo with a fixed argv and do not read `.env`. It equals the default of `XRAY_CONFIG_BACKUP_KEEP`, which bounds the copies the bot writes itself in the root+api model. "Newest" is the `time_ns` in the name, not the mtime (a copy carries the mtime of the config it copied). The copy the current apply just wrote is never deleted.
 - **What:** only regular files whose **whole** name is `<name>.<19 digits>.bak` — the shape `time.time_ns()` has had since 2001. Never touched: a symlink or a directory with such a name, the bot's own `<name>.<stamp>.<ns>.<token>.bak` (root+api model), and an operator's copy such as `config.json.pre-migration.bak`, `config.json.$(date +%s).bak` (10 digits) or `config.json.20261116.bak`.
-- **When:** only after an `apply` that succeeded. A failed apply prunes nothing — its copy is the config that was just restored, and stays as evidence, whether or not the rollback worked. `validate` and `status` write and prune nothing.
+- **When:** only after an `apply` that succeeded. A failed apply prunes nothing — its copy is the config that was just restored, and stays as evidence, whether or not the rollback worked. `validate` and `status` prune nothing (`validate` writes only the temporary copy described above).
 - **On error:** a pruning failure prints `warning: … not pruned: <reason>` to stderr and the exit code stays `0`, because the apply itself succeeded. The bot ignores a helper's stderr when it exits `0`, so you only see that warning when you run the helper by hand.
 
 The deploy does not refresh these helpers (see the registry note below). An installed copy picks this up only when you rerun `deploy/setup-nonroot-helper-mode.sh` or the `install` commands above. The first successful apply after that removes all but the newest 10 copies that have built up.
