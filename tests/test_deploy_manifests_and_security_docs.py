@@ -143,6 +143,9 @@ def test_create_user_script_is_non_destructive_scaffold() -> None:
     assert "useradd" in text
     assert "chown -R /opt/vpn-service" not in text
     assert "systemctl" not in text
+    # The helper-mode unit is the non-root one; deploy/vpn-bot.service is root+api (audit Z08-018).
+    assert "install deploy/vpn-bot.nonroot.example.service as the active unit" in text
+    assert "- install deploy/vpn-bot.service" not in text
 
 
 # NOTE: behavioral validation of the privilege helpers (validate_login rejecting
