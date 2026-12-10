@@ -3210,3 +3210,22 @@ def test_the_host_counter_lives_in_the_units_runtime_directory() -> None:
     assert hosts_file_from_env({}) is None and hosts_file_from_env({"RUNTIME_DIRECTORY": "relative"}) is None
     assert request_host("Edge.Example.org.:443") == "edge.example.org"
     assert request_host("a b") is None and request_host("[::1]") is None and request_host(None) is None
+
+
+def test_one_subscription_cannot_fill_the_days_host_slots(tmp_path: Path) -> None:
+    """Z10-014: the day's MAX_HOSTS slots went to the first names seen, so the holder
+    of one valid token could fill them with junk Host headers and the real old domain
+    was not counted that day — «🌐 Смена домена» would read nobody still on it."""
+    from subscription_server.hosts import MAX_HOSTS, MAX_HOSTS_PER_FINGERPRINT, HostCounter
+
+    counter = HostCounter(tmp_path / "hosts.json", clock=lambda: 1_764_500_000.0, flush_every=3600.0)
+    for n in range(MAX_HOSTS * 2):
+        counter.record(f"junk{n}.example.net", "aaaaaaaaaaaa")
+    counter.record("old.example.net", "bbbbbbbbbbbb")
+    (day,) = counter.days
+    hosts = counter.days[day]
+    assert sum("aaaaaaaaaaaa" in seen for seen in hosts.values()) == MAX_HOSTS_PER_FINGERPRINT
+    assert hosts["old.example.net"] == {"bbbbbbbbbbbb"}
+    # A host already counted still takes the fingerprint: no slot is spent on it.
+    counter.record("old.example.net", "aaaaaaaaaaaa")
+    assert hosts["old.example.net"] == {"aaaaaaaaaaaa", "bbbbbbbbbbbb"}

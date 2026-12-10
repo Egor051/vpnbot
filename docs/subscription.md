@@ -275,7 +275,9 @@ per local day and per request `Host` (port dropped, lower-case; an IPv6 literal 
 counted), the subscriptions it served — the token's log fingerprint (12 hex of SHA-256, never the
 token), each once — in `$RUNTIME_DIRECTORY/hosts.json` (the unit's `RuntimeDirectory=`,
 `/run/vpn-bot-subscription`, 0700, the bot's user), written atomically at most once a minute and
-when the process stops (`subscription_server/hosts.py`). A 404 is never counted. The bot reads it
+when the process stops (`subscription_server/hosts.py`). A 404 is never counted, and one
+subscription is counted under at most 4 hosts a day (it is imported with one), so a token sent
+with junk `Host` headers cannot take the day's 16 host slots from the real ones. The bot reads it
 for the migration counter of «🌐 Смена домена» ([domain-change.md](domain-change.md)) and keeps
 what it saw. Outside the unit (no `RUNTIME_DIRECTORY`) nothing is counted.
 
