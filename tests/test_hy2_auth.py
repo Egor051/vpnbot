@@ -94,6 +94,27 @@ def test_parse_loopback_listen_rejects_non_loopback(listen: str) -> None:
         parse_loopback_listen(listen)
 
 
+def test_main_refuses_a_non_loopback_listen_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z10-009: the bad value used to be parsed inside asyncio.run and leave as a
+    traceback; it is now one «refuses to start» line and exit 1, before the loop."""
+    import hy2_auth.__main__ as main_module
+
+    started: list[object] = []
+
+    async def _never(config: object) -> None:
+        started.append(config)
+
+    monkeypatch.setattr(main_module, "load_config", lambda: load_config({"HYSTERIA2_AUTH_LISTEN": "0.0.0.0:8444"}))
+    monkeypatch.setattr(main_module, "_run", _never)
+    with caplog.at_level(logging.ERROR, logger="hy2_auth"), pytest.raises(SystemExit) as exc:
+        main_module.main()
+    assert exc.value.code == 1
+    assert started == []
+    assert any(r.getMessage().startswith("hy2_auth refuses to start: ") for r in caplog.records)
+
+
 def test_parse_loopback_listen_rejects_bad_format() -> None:
     with pytest.raises(Hy2AuthConfigError):
         parse_loopback_listen("127.0.0.1")

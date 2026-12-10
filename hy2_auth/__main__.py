@@ -5,15 +5,14 @@ import signal
 
 from aiohttp import web
 
-from hy2_auth.config import load_config
+from hy2_auth.config import Hy2AuthConfig, Hy2AuthConfigError, load_config
 from hy2_auth.server import build_app
 from hy2_auth.store import ReadOnlyKeyStore
 
 logger = logging.getLogger("hy2_auth")
 
 
-async def _run() -> None:
-    config = load_config()
+async def _run(config: Hy2AuthConfig) -> None:
     store = ReadOnlyKeyStore(config.db_path)
     await store.connect()
     app = build_app(store)
@@ -47,7 +46,14 @@ async def _run() -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
-        asyncio.run(_run())
+        config = load_config()
+    except Hy2AuthConfigError as exc:
+        # One line naming the bad value (e.g. HYSTERIA2_AUTH_LISTEN off loopback),
+        # not a traceback out of the event loop. (audit Z10-009)
+        logger.error("hy2_auth refuses to start: %s", exc)
+        raise SystemExit(1) from exc
+    try:
+        asyncio.run(_run(config))
     except KeyboardInterrupt:
         pass
 
