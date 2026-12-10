@@ -163,7 +163,9 @@ def test_parse_handshake_zero(text: str) -> None:
     ("text", "expected"),
     [
         ("interface: out-warp\n", None),
-        ("latest handshake: Now", None),
+        # "Now" is NOT here: wireguard-tools' ago() prints it for a handshake
+        # under a second old, so it parses as 0 (test_handshake_edge_phrases).
+        ("latest handshake: soon", None),
         ("latest handshake: 5 fortnights ago", None),
         ("latest handshake: 5 fortnights, 10 seconds ago", 10),
     ],
@@ -176,3 +178,19 @@ def test_parse_handshake_unknown_units(text: str, expected: int | None) -> None:
 
     # Assert
     assert parsed == expected
+
+
+# ── handshake phrases awg prints at the edges (audit Z11-025) ─────────────────
+
+
+@pytest.mark.parametrize(
+    ("phrase", "seconds"),
+    [
+        pytest.param("Now", 0, id="now"),
+        pytest.param("1 year, 2 days, 3 seconds ago", 365 * 86400 + 2 * 86400 + 3, id="year"),
+        pytest.param("2 years ago", 2 * 365 * 86400, id="years"),
+    ],
+)
+def test_handshake_edge_phrases(phrase: str, seconds: int) -> None:
+    text = f"peer: abc=\n  endpoint: 198.51.100.10:2408\n  latest handshake: {phrase}\n"
+    assert parse_handshake_seconds(text) == seconds

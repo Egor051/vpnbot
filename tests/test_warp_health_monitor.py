@@ -895,3 +895,102 @@ async def test_notify_routes_missing_and_restored_broadcast() -> None:
     assert manager.bot.send_message.call_count == 2
     missing_text = manager.bot.send_message.call_args_list[0].args[1]
     assert "пропали" in missing_text or "warp-routes-reassert" in missing_text
+
+
+# ── legacy mode: a route flip that did not take is retried (audit Z11-023) ────
+
+
+class _FlakyRoutes(_Recorder):
+    """Route callbacks that report failure the first ``fail_times`` calls."""
+
+    def __init__(self, ping_results: list[bool], *, fail_times: int, raise_instead: bool = False) -> None:
+        super().__init__(ping_results)
+        self._fail_left = fail_times
+        self._raise = raise_instead
+
+    async def _result(self) -> bool:
+        if self._fail_left > 0:
+            self._fail_left -= 1
+            if self._raise:
+                raise RuntimeError("helper exploded")
+            return False
+        return True
+
+    async def activate(self) -> bool:  # type: ignore[override]
+        self.activations += 1
+        return await self._result()
+
+    async def deactivate(self) -> bool:  # type: ignore[override]
+        self.deactivations += 1
+        return await self._result()
+
+
+async def test_failed_route_restore_is_not_reported_active_and_is_retried() -> None:
+    clk = _Clock()
+    rec = _FlakyRoutes([True, True, True], fail_times=1)
+    monitor = _monitor(rec, initial_routes_active=False, recover_window=3, clock=clk)
+    await _check_at(monitor, clk, 0)
+    snapshot = await _check_at(monitor, clk, 3)  # recovered → activate fails
+    assert rec.activations == 1
+    assert snapshot.routes_active is False and monitor.routes_active is False
+    snapshot = await _check_at(monitor, clk, 4)  # next healthy probe → retried, takes
+    assert rec.activations == 2
+    assert snapshot.routes_active is True
+
+
+async def test_failed_route_removal_is_reported_and_retried() -> None:
+    clk = _Clock()
+    rec = _FlakyRoutes([False, False, False], fail_times=1)
+    monitor = _monitor(rec, fail_window=2, clock=clk)
+    await _check_at(monitor, clk, 0)
+    await _check_at(monitor, clk, 2)  # down → removal fails: routes still in place
+    assert rec.deactivations == 1 and monitor.routes_active is True
+    await _check_at(monitor, clk, 3)  # retried
+    assert rec.deactivations == 2 and monitor.routes_active is False
+
+
+async def test_a_raising_route_restore_still_notifies_and_retries() -> None:
+    clk = _Clock()
+    rec = _FlakyRoutes([True, True, True], fail_times=1, raise_instead=True)
+    monitor = _monitor(rec, initial_routes_active=False, recover_window=3, with_notify_callbacks=True, clock=clk)
+    await _check_at(monitor, clk, 0)
+    await _check_at(monitor, clk, 3)
+    assert rec.tunnel_recovered_calls == 1
+    assert monitor.routes_active is False
+    await _check_at(monitor, clk, 4)
+    assert monitor.routes_active is True
+
+
+async def test_observer_mode_never_retries_routes() -> None:
+    clk = _Clock()
+    rec = _FlakyRoutes([True, True, True], fail_times=5)
+    monitor = _monitor(rec, initial_routes_active=False, observer_mode=True, recover_window=3, clock=clk)
+    for t in (0, 3, 4):
+        await _check_at(monitor, clk, t)
+    assert rec.activations == 0
+
+
+# ── ping: the probe may exit between the timeout and the kill (audit Z11-024) ─
+
+
+async def test_ping_timeout_tolerates_an_already_exited_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    import warp.health as health_module
+
+    class _Process:
+        async def wait(self) -> int:
+            await asyncio.sleep(3600)
+            return 0
+
+        def kill(self) -> None:
+            raise ProcessLookupError
+
+    async def _spawn(*_args: object, **_kwargs: object) -> _Process:
+        return _Process()
+
+    async def _instant_timeout(awaitable: object, timeout: float) -> int:
+        awaitable.close()  # type: ignore[attr-defined]
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(health_module.asyncio, "create_subprocess_exec", _spawn)
+    monkeypatch.setattr(health_module.asyncio, "wait_for", _instant_timeout)
+    assert await health_module.ping_interface() is False

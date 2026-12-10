@@ -436,17 +436,21 @@ class WarpManager:
             )
         return fresh
 
-    async def _activate_routes(self) -> None:
+    async def _activate_routes(self) -> bool:
+        """Install the routes; False when the helper failed (the monitor retries)."""
         async with self._route_lock:
             result = await self._routes.add()
         if not result.ok:
             logger.warning("WARP route restore failed rc=%s: %s", result.returncode, result.stderr)
+        return result.ok
 
-    async def _deactivate_routes(self) -> None:
+    async def _deactivate_routes(self) -> bool:
+        """Remove the routes; False when the helper failed (the monitor retries)."""
         async with self._route_lock:
             result = await self._routes.remove()
         if not result.ok:
             logger.warning("WARP route removal (fallback) failed rc=%s: %s", result.returncode, result.stderr)
+        return result.ok
 
     async def _on_health_update(self, snapshot: HealthSnapshot) -> None:
         handshake = await self._safe_handshake() if snapshot.tunnel_up else 0
