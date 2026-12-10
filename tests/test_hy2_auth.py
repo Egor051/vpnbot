@@ -657,3 +657,23 @@ async def test_a_secret_sharing_the_hash_bucket_is_still_compared_in_full(
     finally:
         await store.close()
         await db.close()
+
+
+def test_the_unit_backs_off_and_talks_to_loopback_only() -> None:
+    """Z10-015: a unit that kept failing restarted every 5 s for ever, and nothing
+    but the process itself kept it off the network."""
+    text = (ROOT / "deploy" / "vpnbot-hy2-auth.service").read_text(encoding="utf-8")
+    lines = {line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")}
+    for directive in (
+        "Restart=on-failure",
+        "RestartSec=5",
+        "RestartSteps=4",
+        "RestartMaxDelaySec=60",
+        "IPAddressDeny=any",
+        "IPAddressAllow=localhost",
+        "User=vpn-bot",
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "RestrictAddressFamilies=AF_INET AF_INET6",
+    ):
+        assert directive in lines, directive

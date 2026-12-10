@@ -29,6 +29,11 @@ EnvironmentFile=/opt/vpn-service/.env
 ExecStart=/opt/vpn-service/.venv/bin/python -m hy2_auth
 Restart=on-failure
 RestartSec=5
+# Back off while it keeps failing (vpn.db missing, a bad HYSTERIA2_AUTH_LISTEN):
+# 5 s growing to 60 s in 4 steps, instead of a restart every 5 s for ever on the
+# 1-vCPU host. systemd >= 254 (Ubuntu 24.04 ships 255).
+RestartSteps=4
+RestartMaxDelaySec=60
 User=vpn-bot
 Group=vpn-bot
 UMask=0077
@@ -57,6 +62,11 @@ RestrictNamespaces=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictAddressFamilies=AF_INET AF_INET6
+# It only ever talks over loopback — hysteria-server's auth requests and the bot's
+# /healthz probe — so nothing else may reach it or be reached from it, whatever
+# HYSTERIA2_AUTH_LISTEN says (the process refuses a non-loopback bind as well).
+IPAddressDeny=any
+IPAddressAllow=localhost
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 
