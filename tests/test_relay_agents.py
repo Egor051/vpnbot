@@ -61,7 +61,7 @@ from services.relay_pairing import (
     parse_ports,
     relay_command,
 )
-from services.relays import PairingCheckFailed, RelayAgentError, RelayService, parse_address
+from services.relays import UNINSTALLED_KEY, PairingCheckFailed, RelayAgentError, RelayService, parse_address
 from services.relay_ssh import AgentReply, RelayAgentClient, RelayHostKeyMismatch, RelayKeyStore, RelaySshError
 
 BLOB = base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(range(32))).decode()
@@ -1083,6 +1083,33 @@ async def test_finish_reaches_the_agent_on_the_new_port_and_moves_the_bot_there(
     status = [c for c in world.client.calls if c["request"] == "status"]
     assert status and status[-1]["port"] == 54321, "every later call goes to the new port"
     assert any(r["action"] == "relay_ssh_port_finished" for r in world.audit.rows)
+    assert relay_id not in world.service._busy
+
+
+async def test_a_finish_whose_progress_fails_does_not_leave_the_relay_busy(world: World) -> None:
+    """The first progress step runs after the claim: when it raises (the progress
+    message, a cancellation) the relay is released all the same (audit Z09-010)."""
+    relay_id = await _paired(world)
+
+    async def broken(step: str, state: str) -> None:
+        raise RuntimeError("the progress message is gone")
+
+    with pytest.raises(RuntimeError):
+        await world.service.finish_ssh_port(ADMIN, relay_id, port=54321, since=1763460000, on_progress=broken)
+    assert relay_id not in world.service._busy
+    assert not [c for c in world.client.calls if c["request"].startswith("ssh-port-finish")]
+
+
+async def test_a_finish_on_an_uninstalled_agent_is_refused_without_ssh(world: World) -> None:
+    """Like every other agent call: a relay whose agent was already removed is not
+    called at all — its key is gone there (audit Z09-010)."""
+    relay_id = await _paired(world)
+    await world.relay_repo.record_agent_status(relay_id, {UNINSTALLED_KEY: "2026-11-19T10:00:00Z"},
+                                               now="2026-11-19T10:00:00Z", agent_version="7")
+    with pytest.raises(RelayAgentError) as caught:
+        await world.service.finish_ssh_port(ADMIN, relay_id, port=54321, since=1763460000)
+    assert caught.value.key == "relay_agent_uninstalled"
+    assert not [c for c in world.client.calls if c["request"].startswith("ssh-port-finish")]
     assert relay_id not in world.service._busy
 
 

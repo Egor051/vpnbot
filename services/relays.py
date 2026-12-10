@@ -2089,8 +2089,12 @@ class RelayService:
         agent = relay.agent
         assert agent is not None
         request = f"ssh-port-finish port={port} since={since}"
-        await step("probe", "run")
+        # Everything after the claim runs inside the try: a progress callback that
+        # raises (or a cancellation) must not leave the relay «busy» for good.
         try:
+            await step("probe", "run")
+            if agent_uninstalled(agent):
+                raise RelayAgentError("relay уже снят с хоста", key="relay_agent_uninstalled")
             client = self._require_client()
             via = None
             if not relay.is_hub and (relay.via_hub or await self.relays.fallback_mode_on()):
