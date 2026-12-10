@@ -189,7 +189,7 @@ class WarpManager:
             await self._stop_locked()
             result = await self._runner.run(self._install_helper, ["remove"])
             if not result.ok:
-                msg = _helper_error_message(result, "Не удалось удалить файлы конфига WARP")
+                msg = _helper_error_message(result, t("warp_err_remove_failed"))
                 self._last_error = msg
                 logger.warning(
                     "WARP config file removal failed rc=%s: %s",
@@ -208,15 +208,12 @@ class WarpManager:
         if self._running:
             return
         if not WarpInterface.awg_quick_available():
-            self._last_error = (
-                "Бинарник awg-quick не найден. Установите AmneziaWG на сервере, "
-                "чтобы использовать WARP-туннель."
-            )
+            self._last_error = t("warp_err_awg_quick_missing")
             logger.warning("WARP start blocked: awg-quick binary not found")
             raise WarpError(self._last_error)
         state = await self._repo.get()
         if not state.config_present:
-            self._last_error = "Конфиг WARP не загружен."
+            self._last_error = t("warp_err_no_config")
             raise WarpError(self._last_error)
         self._kill_switch = state.kill_switch
 
@@ -229,7 +226,7 @@ class WarpManager:
             await self._interface.down()
         up = await self._interface.up()
         if not up.ok:
-            self._last_error = _helper_error_message(up, "Не удалось поднять интерфейс out-warp")
+            self._last_error = _helper_error_message(up, t("warp_err_up_failed"))
             logger.warning("WARP interface up failed rc=%s: %s", up.returncode, up.stderr)
             raise WarpError(self._last_error)
 
@@ -240,9 +237,7 @@ class WarpManager:
             # Surface the half-applied state: the interface is up but no routes were
             # installed, so nothing is being masked. The monitor still starts and
             # will retry via _activate_routes once the tunnel is confirmed healthy.
-            self._last_error = _helper_error_message(
-                added, "Интерфейс out-warp поднят, но маршруты не установлены — маскировка не активна"
-            )
+            self._last_error = _helper_error_message(added, t("warp_err_routes_not_installed"))
         else:
             self._last_error = None
         self._running = True
@@ -409,7 +404,7 @@ class WarpManager:
         finally:
             cleanup_staging_path(staging_file)
         if not result.ok:
-            message = _helper_error_message(result, "Не удалось установить конфиг WARP")
+            message = _helper_error_message(result, t("warp_err_install_failed"))
             self._last_error = message
             logger.warning("WARP config install failed rc=%s: %s", result.returncode, result.stderr)
             raise WarpError(message)
@@ -470,50 +465,26 @@ class WarpManager:
             # Observer mode no longer manages routes, so don't promise anything about
             # them — just report the tunnel state. Routes stay in place (systemd owns
             # them); if the tunnel is truly down, traffic falls back via those rules.
-            text = (
-                "🔴 <b>WARP-туннель недоступен</b>\n"
-                "Монитор не получает ответа от туннеля. Маршрутами управляет systemd "
-                "(<code>warp-routes.service</code>) — проверьте "
-                "<code>awg-quick@out-warp</code>."
-            )
+            text = t("warp_alert_down_observer")
         elif self._kill_switch:
-            text = (
-                "🔴 <b>WARP-туннель недоступен</b>\n"
-                "Kill-switch включён — трафик заблокирован (не уходит напрямую с реальным IP)."
-            )
+            text = t("warp_alert_down_killswitch")
         else:
-            text = (
-                "🔴 <b>WARP-туннель недоступен</b>\n"
-                "Маршруты сняты — трафик идёт напрямую."
-            )
+            text = t("warp_alert_down_direct")
         await self._broadcast_admins(text, "down")
 
     async def _notify_tunnel_recovered(self) -> None:
         if self._observer_mode:
-            text = (
-                "🟢 <b>WARP-туннель восстановлен</b>\n"
-                "Связь с туннелем снова в норме."
-            )
+            text = t("warp_alert_recovered_observer")
         else:
-            text = (
-                "🟢 <b>WARP-туннель восстановлен</b>\n"
-                "Маршруты восстановлены."
-            )
+            text = t("warp_alert_recovered_routes")
         await self._broadcast_admins(text, "recovered")
 
     async def _notify_degraded(self, loss: float) -> None:
-        text = (
-            "🟠 <b>WARP-туннель деградирует</b>\n"
-            f"Потеря проб ≈ {round(loss * 100)}%. Маршруты не тронуты — это только "
-            "предупреждение; проверьте <code>awg-quick@out-warp</code>."
-        )
+        text = t("warp_alert_degraded", loss=round(loss * 100))
         await self._broadcast_admins(text, "degraded")
 
     async def _notify_degraded_cleared(self) -> None:
-        text = (
-            "🟢 <b>WARP-туннель в норме</b>\n"
-            "Деградация прекратилась."
-        )
+        text = t("warp_alert_degraded_cleared")
         await self._broadcast_admins(text, "degraded-cleared")
 
     async def _broadcast_admins(self, text: str, kind: str) -> None:
@@ -554,20 +525,11 @@ class WarpManager:
         return True
 
     async def _notify_routes_missing(self) -> None:
-        text = (
-            "🔴 <b>WARP-правила маршрутизации пропали</b>\n"
-            "Туннель жив, но <code>ip rule from &lt;src&gt;</code> отсутствуют — "
-            "клиентский трафик идёт мимо WARP. Правилами владеет systemd "
-            "(<code>warp-routes-reassert.timer</code> переприменяет их) — проверьте "
-            "<code>systemd-networkd</code> и дроп-ин <code>10-keep-foreign-rules.conf</code>."
-        )
+        text = t("warp_alert_routes_missing")
         await self._broadcast_admins(text, "routes-missing")
 
     async def _notify_routes_restored(self) -> None:
-        text = (
-            "🟢 <b>WARP-правила маршрутизации восстановлены</b>\n"
-            "Source-правила снова на месте — клиентский трафик снова маскируется."
-        )
+        text = t("warp_alert_routes_restored")
         await self._broadcast_admins(text, "routes-restored")
 
     async def _safe_handshake(self) -> int:

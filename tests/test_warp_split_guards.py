@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+import i18n
 from models.dto import ShellResult
 from warp import split_manager as split_module
 from warp.split_manager import (
@@ -32,6 +33,18 @@ from warp.split_manager import (
     WarpSplitError,
     WarpSplitManager,
 )
+
+
+
+@pytest.fixture(autouse=True)
+def _english_refusals() -> None:
+    """The refusals below are matched by their English text (the en catalogue).
+
+    The texts come from i18n (audit Z11-027); tests/conftest.py puts the process
+    locale back after every test.
+    """
+    i18n.configure("en")
+
 
 AWG_NETWORK = "10.0.0.0/24"
 ENDPOINT = "162.159.195.1"
@@ -350,3 +363,33 @@ async def test_one_bad_entry_sinks_the_whole_list(tmp_path: Path) -> None:
     assert shell.list_path.read_text(encoding="utf-8") == before
     # And specifically: the three harmless prefixes did not sneak through.
     assert "149.154.160.0/20" not in before
+
+
+# ── the texts come from i18n (audit Z11-027) ──────────────────────────────────
+
+
+class TestRefusalsFollowTheLocale:
+    async def test_a_refusal_is_worded_in_the_active_locale(self, tmp_path: Path) -> None:
+        """The same refusal reads in Russian under ru and in English under en.
+
+        The guard reasons used to be fixed English strings built at import time,
+        and the per-prefix notes fixed Russian ones, whatever the bot's language.
+        """
+        manager, shell = _manager(tmp_path)
+        with i18n.use_locale("ru"):
+            with pytest.raises(WarpSplitError) as ru:
+                await manager.apply_list([*BASELINE, "172.16.0.0/12"])
+            notes = manager.process_add_tokens(["10.0.0.0/24"], set())[0]
+            expected = i18n.t(
+                "warp_split_err_overlaps",
+                token="172.16.0.0/12",
+                network="172.16.0.0/12",
+                reason=i18n.t("warp_split_guard_warp_tunnel"),
+            )
+        assert str(ru.value) == expected
+        assert "пересекается" in str(ru.value)
+        assert "пересекается" in notes[0].note
+        with i18n.use_locale("en"):
+            with pytest.raises(WarpSplitError, match="overlaps 172.16.0.0/12"):
+                await manager.apply_list([*BASELINE, "172.16.0.0/12"])
+        assert shell.applies == []

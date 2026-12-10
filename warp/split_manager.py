@@ -35,22 +35,25 @@ from typing import Final
 
 from adapters.privileged_helpers import PrivilegedHelperRunner
 from adapters.shell_runner import ShellRunner
+from i18n import t
 from services.errors import InvalidOperation
+from utils.formatting import h
 
 logger = logging.getLogger(__name__)
 
 # Static guard networks that must never appear in the split list.
-# Entries are (network, reason) pairs used to generate user-facing messages.
+# Entries are (network, i18n key of the reason): the reason is rendered when the
+# guards are built, so it follows the locale active at that moment.
 _LOOPBACK: Final = ipaddress.IPv4Network("127.0.0.0/8")
 _LINK_LOCAL: Final = ipaddress.IPv4Network("169.254.0.0/16")
 _MULTICAST: Final = ipaddress.IPv4Network("224.0.0.0/4")
 _WARP_TUNNEL: Final = ipaddress.IPv4Network("172.16.0.0/12")
 
 _STATIC_GUARDS: Final[list[tuple[ipaddress.IPv4Network, str]]] = [
-    (_LOOPBACK, "loopback (127.0.0.0/8)"),
-    (_LINK_LOCAL, "link-local (169.254.0.0/16)"),
-    (_MULTICAST, "multicast (224.0.0.0/4)"),
-    (_WARP_TUNNEL, "WARP tunnel range (172.16.0.0/12) — would break the tunnel"),
+    (_LOOPBACK, "warp_split_guard_loopback"),
+    (_LINK_LOCAL, "warp_split_guard_link_local"),
+    (_MULTICAST, "warp_split_guard_multicast"),
+    (_WARP_TUNNEL, "warp_split_guard_warp_tunnel"),
 ]
 
 
@@ -69,10 +72,7 @@ class WarpSplitCapExceeded(WarpSplitError):
     def __init__(self, *, count: int, limit: int) -> None:
         self.count = count
         self.limit = limit
-        super().__init__(
-            f"{count} prefixes exceeds the limit of {limit} (WARP_SPLIT_MAX_PREFIXES) — "
-            "nothing was applied"
-        )
+        super().__init__(t("warp_split_err_cap", count=count, limit=limit))
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,7 +294,7 @@ class WarpSplitManager:
         async with self._lock:
             current = self.read_list()
             if not current:
-                raise WarpSplitError("list is empty — nothing to re-apply")
+                raise WarpSplitError(t("warp_split_err_nothing_to_reapply"))
             return await self._apply_locked(current, force=True)
 
     async def _apply_locked(
@@ -306,7 +306,7 @@ class WarpSplitManager:
     ) -> ApplyOutcome:
         """Apply *cidr_list*. Caller must already hold ``self._lock``."""
         if not cidr_list:
-            raise WarpSplitError("refusing to write empty list (would blackhole traffic)")
+            raise WarpSplitError(t("warp_split_err_empty_list"))
 
         previous = self.read_list_text()
         previous_entries = set(self.read_list())
@@ -329,7 +329,7 @@ class WarpSplitManager:
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "no output").strip()[:256]
             await self._restore_previous(previous, detail)
-            raise WarpSplitError(f"apply helper failed (rc={result.returncode}): {detail}")
+            raise WarpSplitError(t("warp_split_err_helper_failed", rc=result.returncode, detail=detail))
 
         new_entries = set(cidr_list)
         outcome = ApplyOutcome(
@@ -357,25 +357,23 @@ class WarpSplitManager:
         restarts on the old list.
         """
         if previous is None or not previous.strip():
-            await self._alert(
-                f"WARP split apply failed and there is no previous list to restore: {detail}"
-            )
+            await self._alert(t("warp_split_alert_no_previous", detail=h(detail)))
             return
         try:
             restore = await self._runner.run(
                 self._apply_helper_path, [], input_text=previous, timeout=30.0
             )
         except Exception as exc:
-            await self._alert(f"WARP split rollback itself failed ({exc}) after: {detail}")
+            await self._alert(
+                t("warp_split_alert_rollback_crashed", error=h(exc), detail=h(detail))
+            )
             return
         if restore.returncode != 0:
             await self._alert(
-                "WARP split apply failed AND the rollback failed "
-                f"(rc={restore.returncode}) — the routed list may be inconsistent. "
-                f"Original failure: {detail}"
+                t("warp_split_alert_rollback_failed", rc=restore.returncode, detail=h(detail))
             )
         else:
-            await self._alert(f"WARP split apply failed, previous list restored. Reason: {detail}")
+            await self._alert(t("warp_split_alert_restored", detail=h(detail)))
 
     async def _alert(self, text: str) -> None:
         logger.error("%s", text)
@@ -526,11 +524,7 @@ class WarpSplitManager:
 
         remaining = [c for c in current if c not in to_remove]
         if to_remove and not remaining:
-            raise WarpSplitError(
-                "удаление опустошит список — отказано. "
-                "Для full-tunnel: выключи split (systemctl disable vpn-bot-warp-split). "
-                "Для all-direct: оставь хотя бы один sentinel-префикс."
-            )
+            raise WarpSplitError(t("warp_split_err_del_to_empty"))
         return results, remaining
 
     # ── candidate validation (whole-list, used by every write path) ───────────
@@ -555,21 +549,20 @@ class WarpSplitManager:
             try:
                 net = ipaddress.ip_network(token, strict=False)
             except ValueError as exc:
-                raise WarpSplitError(f"{token}: invalid CIDR ({exc})") from exc
+                raise WarpSplitError(t("warp_split_err_invalid_cidr", token=token, error=exc)) from exc
             if net.version != 4:
-                raise WarpSplitError(f"{token}: only IPv4 is supported")
+                raise WarpSplitError(t("warp_split_err_ipv4_only", token=token))
             if net.prefixlen == 0:
-                raise WarpSplitError(
-                    f"{token}: default route rejected — use the WARP module toggle for full-tunnel"
-                )
+                raise WarpSplitError(t("warp_split_err_default_route", token=token))
             if net.prefixlen < self._min_prefixlen:
                 raise WarpSplitError(
-                    f"{token}: prefix shorter than /{self._min_prefixlen} "
-                    f"(WARP_SPLIT_MIN_PREFIXLEN) — refusing to route that much of the internet"
+                    t("warp_split_err_too_broad", token=token, min_prefixlen=self._min_prefixlen)
                 )
             for guard_net, reason in guards.networks:
                 if net.overlaps(guard_net):
-                    raise WarpSplitError(f"{token}: overlaps {guard_net} ({reason})")
+                    raise WarpSplitError(
+                        t("warp_split_err_overlaps", token=token, network=guard_net, reason=reason)
+                    )
 
     # ── helpers ───────────────────────────────────────────────────────────────
 
@@ -586,18 +579,20 @@ class WarpSplitManager:
         loop the moment the endpoint moves, and "safe only while a /32 elsewhere
         stays alive" is not a property worth depending on.
         """
-        guards = SplitGuards(networks=list(_STATIC_GUARDS))
-        guards.networks.append((self._awg_network, f"AWG client subnet ({self._awg_network})"))
+        guards = SplitGuards(networks=[(net, t(key)) for net, key in _STATIC_GUARDS])
+        guards.networks.append(
+            (self._awg_network, t("warp_split_guard_awg_subnet", network=self._awg_network))
+        )
         wan = _wan_network()
         if wan is not None:
             net, iface = wan
-            guards.networks.append((net, f"server {iface} network ({net}) — would break SSH"))
+            guards.networks.append((net, t("warp_split_guard_wan", iface=iface, network=net)))
         gateway = _default_gateway()
         if gateway is not None:
             guards.networks.append(
                 (
                     ipaddress.IPv4Network(f"{gateway}/32"),
-                    f"default gateway ({gateway}) — would break the host's uplink",
+                    t("warp_split_guard_gateway", gateway=gateway),
                 )
             )
         if self._endpoint_ip is not None:
@@ -605,7 +600,7 @@ class WarpSplitManager:
             guards.networks.append(
                 (
                     ipaddress.IPv4Network(f"{self._endpoint_ip}/32"),
-                    f"WARP endpoint ({self._endpoint_ip}) — would create a routing loop",
+                    t("warp_split_guard_endpoint", endpoint=self._endpoint_ip),
                 )
             )
         return guards
@@ -731,19 +726,19 @@ def _validate_add(
 ) -> None:
     if "/" not in token:
         result.status = "rejected"
-        result.note = f"нет маски — укажи, напр. {token}/32"
+        result.note = t("warp_split_note_no_mask", token=token)
         return
 
     try:
         net = ipaddress.ip_network(token, strict=False)
     except ValueError as exc:
         result.status = "rejected"
-        result.note = f"невалидный CIDR: {exc}"
+        result.note = t("warp_split_note_invalid_cidr", error=exc)
         return
 
     if net.version != 4:
         result.status = "rejected"
-        result.note = "только IPv4 (IPv6 не поддерживается)"
+        result.note = t("warp_split_note_ipv4_only")
         return
 
     canonical = str(net)
@@ -751,22 +746,19 @@ def _validate_add(
 
     # Host-bits correction notice
     if canonical != token:
-        result.note = f"host-биты скорректированы: {token!r} → {canonical}"
+        result.note = t("warp_split_note_host_bits", token=repr(token), canonical=canonical)
 
     # Default-route guard
     if canonical == "0.0.0.0/0":
         result.status = "rejected"
-        result.note = "0.0.0.0/0 отклонён — для full-tunnel используй тумблер WARP-модуля"
+        result.note = t("warp_split_note_default_route")
         return
 
     # Anything shorter than the floor covers a implausible share of the address
     # space for a split rule and is far more likely to be a typo than intent.
     if net.prefixlen < min_prefixlen:
         result.status = "rejected"
-        result.note = (
-            f"маска короче /{min_prefixlen} (WARP_SPLIT_MIN_PREFIXLEN) — "
-            "слишком большой блок для split-правила"
-        )
+        result.note = t("warp_split_note_too_broad", min_prefixlen=min_prefixlen)
         return
 
     # Other static + dynamic guards
@@ -775,7 +767,7 @@ def _validate_add(
             continue  # handled above
         if net.overlaps(guard_net):
             result.status = "rejected"
-            result.note = f"пересекается с {guard_net} ({reason})"
+            result.note = t("warp_split_note_overlaps", network=guard_net, reason=reason)
             return
 
     # Dedup
@@ -789,19 +781,19 @@ def _validate_add(
 def _validate_del(token: str, result: CidrResult, current: set[str]) -> None:
     if "/" not in token:
         result.status = "not_found"
-        result.note = f"нет маски — укажи, напр. {token}/32"
+        result.note = t("warp_split_note_no_mask", token=token)
         return
 
     try:
         net = ipaddress.ip_network(token, strict=False)
     except ValueError as exc:
         result.status = "not_found"
-        result.note = f"невалидный CIDR: {exc}"
+        result.note = t("warp_split_note_invalid_cidr", error=exc)
         return
 
     if net.version != 4:
         result.status = "not_found"
-        result.note = "только IPv4"
+        result.note = t("warp_split_note_ipv4_only")
         return
 
     canonical = str(net)

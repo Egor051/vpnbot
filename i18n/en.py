@@ -1566,6 +1566,98 @@ STRINGS: dict[str, str] = {
     ),
     "warp_config_err_no_allowed_ips": "the config has no non-empty AllowedIPs",
     "warp_config_err_bad_cidr": "AllowedIPs contains invalid CIDRs: {cidrs}",
+    # warp/manager.py: errors and admin alerts of the WARP tunnel (audit Z11-027)
+    "warp_err_remove_failed": "Could not remove the WARP config files",
+    "warp_err_awg_quick_missing": (
+        "The awg-quick binary was not found. Install AmneziaWG on the server "
+        "to use the WARP tunnel."
+    ),
+    "warp_err_no_config": "No WARP config is uploaded.",
+    "warp_err_up_failed": "Could not bring up the out-warp interface",
+    "warp_err_routes_not_installed": (
+        "The out-warp interface is up, but the routes were not installed — masking is not active"
+    ),
+    "warp_err_install_failed": "Could not install the WARP config",
+    "warp_alert_down_observer": (
+        "🔴 <b>WARP tunnel unreachable</b>\n"
+        "The monitor gets no answer from the tunnel. The routes are managed by systemd "
+        "(<code>warp-routes.service</code>) — check "
+        "<code>awg-quick@out-warp</code>."
+    ),
+    "warp_alert_down_killswitch": (
+        "🔴 <b>WARP tunnel unreachable</b>\n"
+        "Kill-switch is on — traffic is blocked (it does not leave directly with the real IP)."
+    ),
+    "warp_alert_down_direct": "🔴 <b>WARP tunnel unreachable</b>\nRoutes removed — traffic goes direct.",
+    "warp_alert_recovered_observer": "🟢 <b>WARP tunnel recovered</b>\nThe tunnel answers again.",
+    "warp_alert_recovered_routes": "🟢 <b>WARP tunnel recovered</b>\nRoutes restored.",
+    "warp_alert_degraded": (
+        "🟠 <b>WARP tunnel degraded</b>\n"
+        "Probe loss ≈ {loss}%. The routes are untouched — this is only a "
+        "warning; check <code>awg-quick@out-warp</code>."
+    ),
+    "warp_alert_degraded_cleared": "🟢 <b>WARP tunnel healthy</b>\nThe degradation is over.",
+    "warp_alert_routes_missing": (
+        "🔴 <b>WARP routing rules are gone</b>\n"
+        "The tunnel is alive, but <code>ip rule from &lt;src&gt;</code> are missing — "
+        "client traffic bypasses WARP. systemd owns the rules "
+        "(<code>warp-routes-reassert.timer</code> re-applies them) — check "
+        "<code>systemd-networkd</code> and the <code>10-keep-foreign-rules.conf</code> drop-in."
+    ),
+    "warp_alert_routes_restored": (
+        "🟢 <b>WARP routing rules restored</b>\n"
+        "The source rules are back — client traffic is masked again."
+    ),
+    # warp/split_manager.py: guards, refusals, rollback alerts, per-prefix notes
+    "warp_split_guard_loopback": "loopback (127.0.0.0/8)",
+    "warp_split_guard_link_local": "link-local (169.254.0.0/16)",
+    "warp_split_guard_multicast": "multicast (224.0.0.0/4)",
+    "warp_split_guard_warp_tunnel": "WARP tunnel range (172.16.0.0/12) — would break the tunnel",
+    "warp_split_guard_awg_subnet": "AWG client subnet ({network})",
+    "warp_split_guard_wan": "server {iface} network ({network}) — would break SSH",
+    "warp_split_guard_gateway": "default gateway ({gateway}) — would break the host's uplink",
+    "warp_split_guard_endpoint": "WARP endpoint ({endpoint}) — would create a routing loop",
+    "warp_split_err_cap": (
+        "{count} prefixes exceeds the limit of {limit} (WARP_SPLIT_MAX_PREFIXES) — nothing was applied"
+    ),
+    "warp_split_err_nothing_to_reapply": "list is empty — nothing to re-apply",
+    "warp_split_err_empty_list": "refusing to write empty list (would blackhole traffic)",
+    "warp_split_err_helper_failed": "apply helper failed (rc={rc}): {detail}",
+    "warp_split_err_del_to_empty": (
+        "the removal would empty the list — refused. "
+        "For full-tunnel: turn split off (systemctl disable vpn-bot-warp-split). "
+        "For all-direct: keep at least one sentinel prefix."
+    ),
+    "warp_split_err_invalid_cidr": "{token}: invalid CIDR ({error})",
+    "warp_split_err_ipv4_only": "{token}: only IPv4 is supported",
+    "warp_split_err_default_route": (
+        "{token}: default route rejected — use the WARP module toggle for full-tunnel"
+    ),
+    "warp_split_err_too_broad": (
+        "{token}: prefix shorter than /{min_prefixlen} "
+        "(WARP_SPLIT_MIN_PREFIXLEN) — refusing to route that much of the internet"
+    ),
+    "warp_split_err_overlaps": "{token}: overlaps {network} ({reason})",
+    "warp_split_alert_no_previous": (
+        "WARP split apply failed and there is no previous list to restore: {detail}"
+    ),
+    "warp_split_alert_rollback_crashed": "WARP split rollback itself failed ({error}) after: {detail}",
+    "warp_split_alert_rollback_failed": (
+        "WARP split apply failed AND the rollback failed "
+        "(rc={rc}) — the routed list may be inconsistent. "
+        "Original failure: {detail}"
+    ),
+    "warp_split_alert_restored": "WARP split apply failed, previous list restored. Reason: {detail}",
+    "warp_split_note_no_mask": "no mask — give one, e.g. {token}/32",
+    "warp_split_note_invalid_cidr": "invalid CIDR: {error}",
+    "warp_split_note_ipv4_only": "IPv4 only (IPv6 is not supported)",
+    "warp_split_note_host_bits": "host bits corrected: {token} → {canonical}",
+    "warp_split_note_default_route": "0.0.0.0/0 rejected — use the WARP module toggle for full-tunnel",
+    "warp_split_note_too_broad": (
+        "mask shorter than /{min_prefixlen} (WARP_SPLIT_MIN_PREFIXLEN) — "
+        "too large a block for a split rule"
+    ),
+    "warp_split_note_overlaps": "overlaps {network} ({reason})",
     "warp_config_installed": "✅ Config installed, routes: {count}",
     "warp_delete_confirm": "Delete the WARP config and disable the module?",
     "warp_deleted": "🗑 Config deleted, module disabled.",

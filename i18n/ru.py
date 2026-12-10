@@ -1574,6 +1574,100 @@ STRINGS: dict[str, str] = {
     ),
     "warp_config_err_no_allowed_ips": "в конфиге отсутствует непустой AllowedIPs",
     "warp_config_err_bad_cidr": "AllowedIPs содержит некорректные CIDR: {cidrs}",
+    # warp/manager.py: errors and admin alerts of the WARP tunnel (audit Z11-027)
+    "warp_err_remove_failed": "Не удалось удалить файлы конфига WARP",
+    "warp_err_awg_quick_missing": (
+        "Бинарник awg-quick не найден. Установите AmneziaWG на сервере, "
+        "чтобы использовать WARP-туннель."
+    ),
+    "warp_err_no_config": "Конфиг WARP не загружен.",
+    "warp_err_up_failed": "Не удалось поднять интерфейс out-warp",
+    "warp_err_routes_not_installed": (
+        "Интерфейс out-warp поднят, но маршруты не установлены — маскировка не активна"
+    ),
+    "warp_err_install_failed": "Не удалось установить конфиг WARP",
+    "warp_alert_down_observer": (
+        "🔴 <b>WARP-туннель недоступен</b>\n"
+        "Монитор не получает ответа от туннеля. Маршрутами управляет systemd "
+        "(<code>warp-routes.service</code>) — проверьте "
+        "<code>awg-quick@out-warp</code>."
+    ),
+    "warp_alert_down_killswitch": (
+        "🔴 <b>WARP-туннель недоступен</b>\n"
+        "Kill-switch включён — трафик заблокирован (не уходит напрямую с реальным IP)."
+    ),
+    "warp_alert_down_direct": "🔴 <b>WARP-туннель недоступен</b>\nМаршруты сняты — трафик идёт напрямую.",
+    "warp_alert_recovered_observer": "🟢 <b>WARP-туннель восстановлен</b>\nСвязь с туннелем снова в норме.",
+    "warp_alert_recovered_routes": "🟢 <b>WARP-туннель восстановлен</b>\nМаршруты восстановлены.",
+    "warp_alert_degraded": (
+        "🟠 <b>WARP-туннель деградирует</b>\n"
+        "Потеря проб ≈ {loss}%. Маршруты не тронуты — это только "
+        "предупреждение; проверьте <code>awg-quick@out-warp</code>."
+    ),
+    "warp_alert_degraded_cleared": "🟢 <b>WARP-туннель в норме</b>\nДеградация прекратилась.",
+    "warp_alert_routes_missing": (
+        "🔴 <b>WARP-правила маршрутизации пропали</b>\n"
+        "Туннель жив, но <code>ip rule from &lt;src&gt;</code> отсутствуют — "
+        "клиентский трафик идёт мимо WARP. Правилами владеет systemd "
+        "(<code>warp-routes-reassert.timer</code> переприменяет их) — проверьте "
+        "<code>systemd-networkd</code> и дроп-ин <code>10-keep-foreign-rules.conf</code>."
+    ),
+    "warp_alert_routes_restored": (
+        "🟢 <b>WARP-правила маршрутизации восстановлены</b>\n"
+        "Source-правила снова на месте — клиентский трафик снова маскируется."
+    ),
+    # warp/split_manager.py: guards, refusals, rollback alerts, per-prefix notes
+    "warp_split_guard_loopback": "loopback (127.0.0.0/8)",
+    "warp_split_guard_link_local": "link-local (169.254.0.0/16)",
+    "warp_split_guard_multicast": "multicast (224.0.0.0/4)",
+    "warp_split_guard_warp_tunnel": "диапазон WARP-туннеля (172.16.0.0/12) — сломает туннель",
+    "warp_split_guard_awg_subnet": "подсеть клиентов AWG ({network})",
+    "warp_split_guard_wan": "сеть сервера на {iface} ({network}) — сломает SSH",
+    "warp_split_guard_gateway": "шлюз по умолчанию ({gateway}) — сломает аплинк сервера",
+    "warp_split_guard_endpoint": "WARP endpoint ({endpoint}) — создаст петлю маршрутизации",
+    "warp_split_err_cap": (
+        "{count} префиксов больше лимита {limit} (WARP_SPLIT_MAX_PREFIXES) — ничего не применено"
+    ),
+    "warp_split_err_nothing_to_reapply": "список пуст — нечего переприменять",
+    "warp_split_err_empty_list": "пустой список не записывается (трафик ушёл бы в никуда)",
+    "warp_split_err_helper_failed": "хелпер применения завершился с ошибкой (rc={rc}): {detail}",
+    "warp_split_err_del_to_empty": (
+        "удаление опустошит список — отказано. "
+        "Для full-tunnel: выключи split (systemctl disable vpn-bot-warp-split). "
+        "Для all-direct: оставь хотя бы один sentinel-префикс."
+    ),
+    "warp_split_err_invalid_cidr": "{token}: невалидный CIDR ({error})",
+    "warp_split_err_ipv4_only": "{token}: поддерживается только IPv4",
+    "warp_split_err_default_route": (
+        "{token}: маршрут по умолчанию отклонён — для full-tunnel используй тумблер WARP-модуля"
+    ),
+    "warp_split_err_too_broad": (
+        "{token}: маска короче /{min_prefixlen} (WARP_SPLIT_MIN_PREFIXLEN) — "
+        "слишком большая часть интернета"
+    ),
+    "warp_split_err_overlaps": "{token}: пересекается с {network} ({reason})",
+    "warp_split_alert_no_previous": (
+        "Применение WARP split не удалось, а прежнего списка для отката нет: {detail}"
+    ),
+    "warp_split_alert_rollback_crashed": "Откат WARP split сам упал ({error}) после ошибки: {detail}",
+    "warp_split_alert_rollback_failed": (
+        "Применение WARP split не удалось И откат не удался "
+        "(rc={rc}) — маршрутизируемый список может быть несогласован. "
+        "Исходная ошибка: {detail}"
+    ),
+    "warp_split_alert_restored": (
+        "Применение WARP split не удалось, прежний список восстановлен. Причина: {detail}"
+    ),
+    "warp_split_note_no_mask": "нет маски — укажи, напр. {token}/32",
+    "warp_split_note_invalid_cidr": "невалидный CIDR: {error}",
+    "warp_split_note_ipv4_only": "только IPv4 (IPv6 не поддерживается)",
+    "warp_split_note_host_bits": "host-биты скорректированы: {token} → {canonical}",
+    "warp_split_note_default_route": "0.0.0.0/0 отклонён — для full-tunnel используй тумблер WARP-модуля",
+    "warp_split_note_too_broad": (
+        "маска короче /{min_prefixlen} (WARP_SPLIT_MIN_PREFIXLEN) — "
+        "слишком большой блок для split-правила"
+    ),
+    "warp_split_note_overlaps": "пересекается с {network} ({reason})",
     "warp_config_installed": "✅ Конфиг установлен, маршрутов: {count}",
     "warp_delete_confirm": "Удалить конфиг WARP и выключить модуль?",
     "warp_deleted": "🗑 Конфиг удалён, модуль выключен.",
