@@ -3919,7 +3919,7 @@ schema_version() {
 
 # The schema version the DEPLOYED code targets, read from the just-checked-out
 # db/database.py (`CURRENT_SCHEMA_VERSION = N`). MUST be called AFTER Phase 2's
-# `git checkout -f -B main origin/main` so it reflects the incoming SHA, not the
+# `git checkout -f -B main <DEPLOY_SHA>` so it reflects the incoming SHA, not the
 # outgoing tree. The assignment is anchored to the start of line
 # (^CURRENT_SCHEMA_VERSION) and must match EXACTLY once: zero matches (constant renamed/moved) or more than one
 # (ambiguous) is a hard fail, never a silent default — a wrong target would turn
@@ -5763,7 +5763,8 @@ constraints_stamp() {
 # branch (feat/offsite-system-bundle), so every deploy rewrote that branch to the tip
 # of main and `git status` named a branch the host was not running. The live tree is
 # now always on local `main`, created or reset to the commit it must carry:
-#   Phase 2                  git checkout -f -B main origin/main
+#   Phase 2                  git checkout -f -B main <DEPLOY_SHA> (origin/main as fetched,
+#                            the commit Phase 1 tested)
 #   rollback                 git checkout -f -B main PREV_SHA   (restore_tree_to)
 #   no-op guard              git checkout -B main origin/main   (HEAD is already that
 #                            commit: no file changes, no -f so a local edit stays, the
@@ -5774,10 +5775,16 @@ constraints_stamp() {
 # A RELAY does not use any of this: it deploys a release, detached (the relay block
 # below — relay_resolve_target, pin_tree_detached, restore_tree_detached).
 DEPLOY_BRANCH="main"
-# The revision Phase 1 tests (run_checkout_tests) and its name in the log. Always
-# origin/main on the main server; a relay sets both in relay_resolve_target.
+# The revision Phase 1 tests (run_checkout_tests) and its name in the log. On the main
+# server fetch_origin_main sets DEPLOY_TARGET to DEPLOY_SHA, the commit origin/main
+# pointed at right after the fetch; a relay sets both in relay_resolve_target.
+# DEPLOY_SHA, never the moving ref, is what Phase 2 checks out: origin/main moves with
+# ANY later `git fetch origin main` in this checkout — the wizard's «plan», a CHECK=1
+# redeploy.sh (it fetches before it can see this run's lock) — and the ~15 minutes of
+# Phase 1 used to be a window in which Phase 2 would deploy a commit nobody tested.
 DEPLOY_TARGET="origin/main"
 DEPLOY_TARGET_LABEL="origin/main"
+DEPLOY_SHA=""
 BRANCH_BEFORE=""     # the branch Phase 1 found (empty = detached HEAD)
 BRANCH_BLOCKER=""    # another worktree that has DEPLOY_BRANCH checked out (branch_blocker)
 
@@ -5866,7 +5873,7 @@ noop_pin_branch() {
     warn "left on $(branch_text "$BRANCH_BEFORE"): local ${DEPLOY_BRANCH} is checked out in ${BRANCH_BLOCKER}"
     return 0
   fi
-  if git checkout --quiet -B "$DEPLOY_BRANCH" origin/main; then
+  if git checkout --quiet -B "$DEPLOY_BRANCH" "${DEPLOY_SHA:-origin/main}"; then
     log "moved the checkout from $(branch_text "$BRANCH_BEFORE") to local ${DEPLOY_BRANCH} at origin/main (${TAG}) — the same commit: no file changed, vpn-bot not restarted"
   else
     warn "could not move the checkout to local ${DEPLOY_BRANCH} (git checkout -B ${DEPLOY_BRANCH} origin/main failed) — left on $(branch_text "$BRANCH_BEFORE"); nothing else changed"
@@ -6023,10 +6030,14 @@ merged_branches_summary() {
 fetch_origin_main() {
   log "fetching origin/main"
   git fetch origin main || { DEPLOY_FAIL_REASON=fetch; die "git fetch origin main failed (above) — nothing was changed"; }
-  TAG="$(git rev-parse --short origin/main)"
+  # Resolved ONCE: Phase 1 tests this commit and Phase 2 deploys it (DEPLOY_SHA above).
+  DEPLOY_SHA="$(git rev-parse --verify --quiet 'origin/main^{commit}')" \
+    || { DEPLOY_FAIL_REASON=fetch; die "git fetch origin main failed to leave a commit in origin/main — nothing was changed"; }
+  DEPLOY_TARGET="$DEPLOY_SHA"
+  TAG="$(git rev-parse --short "$DEPLOY_SHA")"
   deploy_branch_phase1
 
-  if [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]]; then
+  if [[ "$(git rev-parse HEAD)" == "$DEPLOY_SHA" ]]; then
     if [[ "$PHASE1_ONLY" == "1" ]]; then
       log "HEAD already at origin/main (${TAG}); PHASE1_ONLY=1: running Phase 1 checks anyway (no deploy)."
     elif [[ "$FORCE" != "1" ]]; then
@@ -8520,8 +8531,9 @@ backup_meta_write "$ARCHIVE" "$PREV_SHA" "${SCHEMA_BEFORE:-}" deploy "$TAG"
 arm_rollback                # from here, any failure triggers full rollback()
 step install
 
-log "advancing working tree to origin/main (${TAG}) on local branch ${DEPLOY_BRANCH}"
-pin_tree_to_main origin/main
+# DEPLOY_SHA, not origin/main: the ref may have moved since Phase 1 tested this commit.
+log "advancing working tree to origin/main as fetched (${TAG}) on local branch ${DEPLOY_BRANCH}"
+pin_tree_to_main "$DEPLOY_SHA"
 
 log "snapshotting venv to ${VENV_PREV} (file-level, for a network-independent rollback)"
 rm -rf "$VENV_PREV"
@@ -8586,7 +8598,7 @@ unit_set_regression_check
 nonroot_post_start_check
 
 # Schema migration gate -----------------------------------------------------
-# Read the target from the JUST-CHECKED-OUT code (post `git checkout -f -B main origin/main`), then WAIT for
+# Read the target from the JUST-CHECKED-OUT code (post `git checkout -f -B main <DEPLOY_SHA>`), then WAIT for
 # migrations to actually reach it before deciding. A single read here would race
 # bootstrap(): under Type=simple is-active is true before migrations run, so the
 # old `>= SCHEMA_BEFORE` check read the stale pre-migration value and reported

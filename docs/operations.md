@@ -35,7 +35,9 @@ deploy](#rollback-after-a-bad-deploy) for why. Details in the [README Deploy
 section](../README.md).
 
 **The live checkout is always on local `main`.** Phase 2 advances the tree with
-`git checkout -f -B main origin/main`, and a rollback puts it back with
+`git checkout -f -B main <sha>`, where `<sha>` is the commit `origin/main` pointed at right after
+Phase 1's fetch — the commit Phase 1 tested, even if `origin/main` has moved since (a wizard «plan»
+or a `CHECK=1` run fetches too) — and a rollback puts it back with
 `git checkout -f -B main <PREV_SHA>`. It used to run `git reset --hard origin/main`, which moves
 *whatever* branch is checked out: a host left on a feature branch had that branch rewritten to
 the tip of `main` on every deploy, and `git status` named a branch the host was not running.

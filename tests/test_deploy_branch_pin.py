@@ -5,7 +5,8 @@ branch is checked out. Production had been left on ``feat/offsite-system-bundle`
 every deploy rewrote that feature branch to the tip of main and ``git status`` named a
 branch the host was not running. Now:
 
-* Phase 2 (the main server): ``git checkout -f -B main origin/main``;
+* Phase 2 (the main server): ``git checkout -f -B main <DEPLOY_SHA>`` — origin/main as
+  fetched in Phase 1, never the ref re-resolved later (it may have moved);
 * rollback (the main server): ``git checkout -f -B main PREV_SHA``, falling back to
   ``git reset --hard PREV_SHA`` should git refuse the branch — the code comes back
   regardless;
@@ -164,6 +165,34 @@ def test_phase2_puts_the_tree_on_main_and_leaves_the_feature_branch_alone(repo: 
     assert repo.rev(repo.live, FEATURE) == repo.a
 
 
+def test_phase2_deploys_the_commit_phase1_tested_not_a_later_fetch(repo: Repo) -> None:
+    """origin/main is resolved ONCE (audit Z08-003). Somebody merges C while Phase 1
+    runs, and a `git fetch origin main` in the live checkout (the wizard's «plan», a
+    CHECK=1 redeploy.sh) moves origin/main to C; Phase 2 still checks out B, the commit
+    Phase 1 tested."""
+    proc = repo.run(
+        "fetch_origin_main\n"
+        f'printf "C\\n" > "{repo.seed}/app.txt"\n'
+        f'git -C "{repo.seed}" commit -q -am C && git -C "{repo.seed}" push -q "{repo.origin}" main\n'
+        "git fetch -q origin main\n"
+        'echo "ORIGIN=$(git rev-parse origin/main)"\n'
+        'pin_tree_to_main "$DEPLOY_SHA"\n'
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    c = repo.rev(repo.seed, "HEAD")
+    assert c != repo.b and f"ORIGIN={c}" in proc.stdout
+    assert repo.branch() == "main"
+    assert repo.rev(repo.live, "HEAD") == repo.b
+    assert (repo.live / "app.txt").read_text(encoding="utf-8") == "B\n"
+
+
+def test_fetch_origin_main_pins_the_sha_and_its_tag(repo: Repo) -> None:
+    """Phase 1's worktree (run_checkout_tests: `git worktree add "$DEPLOY_TARGET"`) is the sha too."""
+    proc = repo.run('fetch_origin_main\necho "SHA=$DEPLOY_SHA TARGET=$DEPLOY_TARGET TAG=$TAG"\n', PHASE1_ONLY="1")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"SHA={repo.b} TARGET={repo.b} TAG={repo.b[:7]}" in proc.stdout
+
+
 def test_rollback_restores_prev_sha_on_main(repo: Repo) -> None:
     proc = repo.run(
         'PREV_SHA="$(git rev-parse HEAD)"\n'
@@ -294,7 +323,8 @@ def test_no_role_advances_the_tree_with_reset_hard_any_more() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
     code = "\n".join(_code_lines(text))
     assert "git reset --hard" not in code
-    assert code.count("pin_tree_to_main origin/main") == 1, "main Phase 2 only"
+    assert code.count('pin_tree_to_main "$DEPLOY_SHA"') == 1, "main Phase 2 only"
+    assert "pin_tree_to_main origin/main" not in code, "Phase 2 must not re-resolve the moving ref"
     assert code.count('pin_tree_detached "$RELAY_TARGET_SHA"') == 1, "relay_phase2"
     for header, restore in (("\nrollback() {", "restore_tree_to"), ("\nrelay_rollback() {", "restore_tree_detached")):
         start = text.index(header)

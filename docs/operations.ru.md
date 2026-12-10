@@ -30,7 +30,9 @@ sudo bash scripts/redeploy.sh            # деплой
 `origin/main` в отдельном transient-юните systemd.
 
 **Живой чекаут всегда стоит на локальной ветке `main`.** Phase 2 продвигает дерево командой
-`git checkout -f -B main origin/main`, rollback возвращает его через
+`git checkout -f -B main <sha>`, где `<sha>` — коммит, на который указывал `origin/main` сразу после
+fetch в Phase 1, то есть тот, что Phase 1 протестировала, даже если `origin/main` с тех пор сдвинулся
+(fetch делают и «plan» визарда, и запуск с `CHECK=1`); rollback возвращает его через
 `git checkout -f -B main <PREV_SHA>`. Раньше выполнялся `git reset --hard origin/main`, который
 двигает *ту* ветку, что сейчас checked out: на хосте, оставленном на feature-ветке, каждый деплой
 переписывал эту ветку на вершину `main`, а `git status` показывал ветку, которой на хосте на
