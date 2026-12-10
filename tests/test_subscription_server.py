@@ -555,16 +555,41 @@ async def test_malformed_tokens_never_reach_the_database(
 
 
 async def test_only_the_sub_and_the_relay_probe_routes_exist(tmp_path: Path) -> None:
-    """Two routes, one method each. No health endpoint, no listing, no writes."""
+    """Two routes, one method each. No health endpoint, no listing, no writes —
+    and anything else is the same empty 404 as every refusal (Z10-010: aiohttp's
+    "404: Not Found" / "405: Method Not Allowed" + Allow mapped the routes)."""
     harness = await _seed(tmp_path)
     client, store = await _client(harness)
     try:
-        assert (await client.get("/healthz")).status == 404
-        assert (await client.get("/")).status == 404
-        assert (await client.get("/sub/")).status == 404
-        assert (await client.post(f"/sub/{harness.token}")).status == 405
-        assert (await client.get("/relay/ssh-probe")).status == 405
-        assert (await client.post("/relay/ssh-probe/x", data=b"[22]")).status == 404
+        for resp in (
+            await client.get("/healthz"),
+            await client.get("/"),
+            await client.get("/sub/"),
+            await client.post(f"/sub/{harness.token}"),
+            await client.get("/relay/ssh-probe"),
+            await client.post("/relay/ssh-probe/x", data=b"[22]"),
+            await client.request("PUT", "/sub/x"),
+        ):
+            assert resp.status == 404
+            assert await resp.text() == ""
+            assert "Allow" not in resp.headers
+            assert "Server" not in resp.headers
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_no_response_names_the_server_software(tmp_path: Path) -> None:
+    """Z10-010: every response carried `Server: Python/3.x aiohttp/3.y.z`."""
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=1)
+    client, store = await _client(harness)
+    try:
+        ok = await client.get(f"/sub/{harness.token}")
+        throttled = await client.get(f"/sub/{harness.token}")
+        assert (ok.status, throttled.status) == (200, 429)
+        for resp in (ok, throttled):
+            assert "Server" not in resp.headers
     finally:
         await client.close()
         await store.close()

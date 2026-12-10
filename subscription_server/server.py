@@ -9,7 +9,8 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
-from aiohttp import web
+from aiohttp import hdrs, web
+from aiohttp.typedefs import Handler
 
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from models.dto import Relay
@@ -516,6 +517,31 @@ async def _relay_ssh_probe_handler(request: web.Request) -> web.Response:
         return _not_found()
 
 
+@web.middleware
+async def _uniform_refusals(request: web.Request, handler: Handler) -> web.StreamResponse:
+    """Any other path or method gets the same empty 404 as every refusal here.
+
+    aiohttp's own answers — ``404: Not Found``, ``405: Method Not Allowed`` with
+    an ``Allow`` header — would map the two routes and tell this server apart
+    from anything else on the internet. (audit Z10-010)
+    """
+    try:
+        return await handler(request)
+    except (web.HTTPNotFound, web.HTTPMethodNotAllowed):
+        return _not_found()
+
+
+async def _drop_server_header(_request: web.Request, response: web.StreamResponse) -> None:
+    """No ``Server: Python/3.x aiohttp/3.y.z``: the exact versions on the public
+    port are a fingerprint and a CVE lookup, and no client needs them.
+
+    aiohttp sets the header before it fires ``on_response_prepare``, so the pop
+    holds. (A request too malformed to route is answered by aiohttp's parser
+    before any app code runs, header included.)
+    """
+    response.headers.popall(hdrs.SERVER, None)
+
+
 def build_app(
     store: ReadOnlyBundleStore,
     config: SubscriptionConfig,
@@ -533,7 +559,8 @@ def build_app(
     only about their own SSH ports (see :func:`_relay_ssh_probe_handler`).
     """
     install_log_guards()
-    app = web.Application(client_max_size=_MAX_BODY_BYTES)
+    app = web.Application(client_max_size=_MAX_BODY_BYTES, middlewares=[_uniform_refusals])
+    app.on_response_prepare.append(_drop_server_header)
     app[_STORE_KEY] = store
     app[_CONFIG_KEY] = config
     app[_LIMITER_KEY] = RateLimiter()

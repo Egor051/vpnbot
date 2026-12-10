@@ -171,7 +171,9 @@ bundle with no active children, a malformed child row, an unreadable database, a
 flag being off. (A relay member whose relay is off is skipped, not fatal — see above.) A caller therefore cannot tell a token that never existed from one that was
 revoked, and never receives a partial configuration. The endpoint **never** emits a `5xx`: an
 unexpected fault is caught and answered with the same `404`, so no traceback reaches the
-internet. The one other status is `429` (with `Retry-After`, the seconds left in the current
+internet. Any other path or method gets that same empty `404` too (no `405`, no `Allow`), and no
+response names the server software (the `Server` header is dropped); only a request too malformed
+to route is answered by aiohttp's HTTP parser with its own `400`. The one other status is `429` (with `Retry-After`, the seconds left in the current
 window) from the per-client rate limit, which is applied **before the token is looked at** — so a
 throttled request cannot reveal whether the token exists either. The limit is a fixed window:
 `SUBSCRIPTION_RATE_LIMIT_BURST` requests per `SUBSCRIPTION_RATE_LIMIT_SECONDS` per client, where
