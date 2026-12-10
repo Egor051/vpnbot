@@ -1584,8 +1584,8 @@ also brings the hub's proxy ports to what the mode wants whenever it looks —
 - **a failure**: the port is not sent again for an hour (`RECONCILE_BACKOFF_SECONDS`; the button does
   not wait). When the agent's check names the port it could not reach, only that one waits — another
   proxy goes on the next pass without it. The superadmins get ONE message per (port, error), with the
-  agent's own error and a button to the screen; an alert raised before the bot is up is delivered on
-  the next pass. Nothing sent is no failure: the hub not answering its `status`, a «relay busy»
+  agent's own error and a button to the screen (the bot remembers the last 8 errors of a port until it
+  is fixed); an alert raised before the bot is up is delivered on the next pass. Nothing sent is no failure: the hub not answering its `status`, a «relay busy»
   refusal, a stale plan — neither backed off nor told, the next pass asks again.
 
 Never fix it by switching the SOCKS5 module off and on: `disable_protocol` deletes every SOCKS5 access.

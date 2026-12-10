@@ -151,7 +151,7 @@ from models.dto import Relay, RelayAgent  # noqa: E402
 from services.errors import AccessDenied, InvalidOperation  # noqa: E402
 from repositories.dns_records import DnsRecordsRepository  # noqa: E402
 from services.dns import DnsService  # noqa: E402
-from services.fallback import FallbackService, check_reaches, name_settled  # noqa: E402
+from services.fallback import PROXY_TOLD_PER_PORT, FallbackService, check_reaches, name_settled  # noqa: E402
 from services.relay import RelayCatalog, relay_link_host  # noqa: E402
 from services.relay_health import LEVEL_HUB, LEVEL_OK, AgentCheck, RelayHealthSupervisor  # noqa: E402
 from services.relay_ssh import AgentReply  # noqa: E402
@@ -896,3 +896,17 @@ async def test_leaving_the_fallback_mode_unreachable_alerts_down() -> None:
         await supervisor.check_once()
     assert supervisor.level(relay.id) == "down"
     assert len(sent) == 1 and "🔴" in sent[0]
+
+
+async def test_the_told_proxy_errors_of_a_port_stay_bounded(fb: Fallback) -> None:
+    """An agent whose error text changes on every failed pass: each new text is told
+    once, and the bot remembers only the last PROXY_TOLD_PER_PORT of the port — not
+    one more entry per pass for as long as it stays broken (audit Z09-007)."""
+    service = fb.service
+    keep = PROXY_TOLD_PER_PORT
+    assert all(service._first_told(1080, f"timeout after {i}s") for i in range(50))
+    assert not service._first_told(1080, "timeout after 49s"), "a recent error is not told twice"
+    assert len(service._proxy_told) == keep
+    assert service._first_told(8443, "refused") and len(service._proxy_told) == keep + 1, "ports are apart"
+    service._forget_proxy_failure(1080)
+    assert list(service._proxy_told) == [(8443, "refused")]
