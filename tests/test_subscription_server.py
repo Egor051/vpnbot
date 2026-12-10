@@ -1879,34 +1879,50 @@ async def test_runner_binds_loopback_only_while_tls_is_off(tmp_path: Path) -> No
         await harness.db.close()
 
 
-async def test_public_listener_terminates_tls_in_process(tmp_path: Path) -> None:
+def _sites_on_loopback(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str | None, int, bool]]:
+    """Record every site _start_sites asks for, and bind the public one on loopback.
+
+    The public site asks for EVERY interface (host=None); binding that for real
+    would open a TLS port on every address of the machine running pytest — on a
+    deploy (Phase 1) the production server — and depend on that port being free
+    on all of them (audit Z10-016). The request is what the assertions check; the
+    socket goes to 127.0.0.1 on an ephemeral port.
+    """
+    import subscription_server.__main__ as main_module
+
+    requested: list[tuple[str | None, int, bool]] = []
+    real_site = main_module.web.TCPSite
+
+    def _site(runner: web.BaseRunner, host: str | None, port: int, **kwargs: object) -> web.TCPSite:
+        requested.append((host, port, kwargs.get("ssl_context") is not None))
+        if host is None:
+            host, port = "127.0.0.1", 0
+        return real_site(runner, host, port, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(main_module.web, "TCPSite", _site)
+    return requested
+
+
+async def test_public_listener_terminates_tls_in_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """End-to-end proof of the chosen TLS design (option (a)): the endpoint itself
-    speaks HTTPS on the public port — no reverse proxy anywhere — and serves the
-    very same base64 body the loopback socket does."""
+    speaks HTTPS on the public port — no reverse proxy anywhere — on every
+    interface, and serves the very same base64 body the loopback socket does."""
     pytest.importorskip("cryptography")
     import aiohttp
 
     harness = await _seed(tmp_path)
     cert_path, key_path = _self_signed_pair(tmp_path)
-    # public_port=0 means "disabled", so pick a concrete free port for this one.
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        free_port = int(probe.getsockname()[1])
-    config = _config(harness, tmp_path, public_port=free_port, tls_cert=cert_path, tls_key=key_path)
+    requested = _sites_on_loopback(monkeypatch)
+    config = _config(harness, tmp_path, public_port=2096, tls_cert=cert_path, tls_key=key_path)
 
     runner, store, bound = await _run_sites(harness, config)
     try:
-        # The public site binds every interface, so a dual-stack runner reports it
-        # twice (0.0.0.0 + ::) and a v4-only one once: assert on what is actually
-        # promised — a loopback plain socket plus a non-loopback TLS socket.
-        assert any(_is_loopback(host) and port != free_port for host, port in bound), bound
-        public = [(host, port) for host, port in bound if port == free_port]
-        assert public, bound
-        assert any(not _is_loopback(host) for host, _ in public), public
+        # A loopback plain site, then the public TLS site on every interface.
+        assert requested == [("127.0.0.1", 0, False), (None, 2096, True)]
+        assert len(bound) == 2 and all(_is_loopback(host) for host, _ in bound), bound
+        tls_port = bound[1][1]  # runner.addresses lists the sites in start order
         async with aiohttp.ClientSession() as session:
-            async with session.get(
-                f"https://127.0.0.1:{free_port}/sub/{harness.token}", ssl=False
-            ) as resp:
+            async with session.get(f"https://127.0.0.1:{tls_port}/sub/{harness.token}", ssl=False) as resp:
                 assert resp.status == 200
                 assert len(_decode(await resp.text())) == 5
                 assert resp.headers["Profile-Update-Interval"] == "12"
@@ -1916,22 +1932,20 @@ async def test_public_listener_terminates_tls_in_process(tmp_path: Path) -> None
         await harness.db.close()
 
 
-async def test_disabled_feature_holds_no_public_socket(tmp_path: Path) -> None:
+async def test_disabled_feature_holds_no_public_socket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """With SUBSCRIPTION_ENABLED=false the public listener is not started at all:
     a port that could only ever answer 404 is attack surface with no function."""
     pytest.importorskip("cryptography")
     harness = await _seed(tmp_path, subscription_enabled=False)
     cert_path, key_path = _self_signed_pair(tmp_path)
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        free_port = int(probe.getsockname()[1])
-    config = _config(harness, tmp_path, public_port=free_port, tls_cert=cert_path, tls_key=key_path)
+    requested = _sites_on_loopback(monkeypatch)
+    config = _config(harness, tmp_path, public_port=2096, tls_cert=cert_path, tls_key=key_path)
 
     runner, store, bound = await _run_sites(harness, config)
     try:
+        assert requested == [("127.0.0.1", 0, False)], f"public site asked for while disabled: {requested}"
         assert bound, "the loopback site must still be up"
         assert all(_is_loopback(host) for host, _ in bound), bound
-        assert all(port != free_port for _, port in bound), f"public port bound while disabled: {bound}"
     finally:
         await runner.cleanup()  # type: ignore[attr-defined]
         await store.close()
@@ -2828,15 +2842,17 @@ async def test_tcp_connect_reports_an_open_and_a_closed_port() -> None:
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
     open_port = listener.getsockname()[1]
+    # Bound and never listening: refused for sure, and held, so no other process
+    # can take the port between the bind and the connect (audit Z10-017).
     closed = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     closed.bind(("127.0.0.1", 0))
     closed_port = closed.getsockname()[1]
-    closed.close()
     try:
         assert await tcp_connect("127.0.0.1", open_port, 2.0) is True
         assert await tcp_connect("127.0.0.1", closed_port, 2.0) is False
     finally:
         listener.close()
+        closed.close()
 
 
 async def test_tcp_connect_gives_up_at_its_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
