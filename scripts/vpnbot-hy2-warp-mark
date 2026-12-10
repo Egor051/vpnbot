@@ -1,7 +1,9 @@
 #!/bin/bash
-# vpnbot-hy2-warp-mark — hysteria egress подчиняется WARP policy table 51820.
-# Наполнение table 51820 принадлежит vpnbot-warp-split; здесь только fwmark на
-# локально-порождённые пакеты hy2: listed prefixes -> out-warp, остальное -> direct.
+# vpnbot-hy2-warp-mark — hysteria egress follows the WARP policy table 51820.
+# What table 51820 holds belongs to vpn-bot-warp-split; this helper only sets an
+# fwmark on hy2's locally generated packets (and installs the `fwmark lookup 51820`
+# rule): listed prefixes -> out-warp, everything else -> direct. The listener's own
+# replies (--sport HYPORT) are exempted with a RETURN placed above the MARK.
 set -uo pipefail
 MARK=0x3d22; TABLE=51820; HYUID=992
 # HYPORT is derived from HYSTERIA2_PORT (single source of truth) — never hardcoded
@@ -14,14 +16,18 @@ case "$port" in ''|*[!0-9]*) echo "vpnbot-hy2-warp-mark: HYSTERIA2_PORT not reso
 HYPORT="$port"
 apply(){
   ip rule show | grep -q "fwmark $MARK lookup $TABLE" || ip rule add fwmark $MARK lookup $TABLE priority 998
-  iptables -t mangle -C OUTPUT -m owner --uid-owner $HYUID -p udp --sport $HYPORT -j RETURN 2>/dev/null || iptables -t mangle -I OUTPUT 1 -m owner --uid-owner $HYUID -p udp --sport $HYPORT -j RETURN
+  iptables -t mangle -C OUTPUT -m owner --uid-owner $HYUID -p udp --sport "$HYPORT" -j RETURN 2>/dev/null || iptables -t mangle -I OUTPUT 1 -m owner --uid-owner $HYUID -p udp --sport "$HYPORT" -j RETURN
   iptables -t mangle -C OUTPUT -m owner --uid-owner $HYUID -j MARK --set-mark $MARK 2>/dev/null || iptables -t mangle -A OUTPUT -m owner --uid-owner $HYUID -j MARK --set-mark $MARK
   ip rule show | grep -q "fwmark $MARK lookup $TABLE" || { echo "verify: ip rule missing" >&2; exit 1; }
   iptables -t mangle -C OUTPUT -m owner --uid-owner $HYUID -j MARK --set-mark $MARK 2>/dev/null || { echo "verify: mark missing" >&2; exit 1; }
+  # Without the exemption the listener's replies are marked too and leave through
+  # WARP for every client inside a listed prefix — check it like the other two
+  # (the script runs without -e, so a failed insert above would go unnoticed).
+  iptables -t mangle -C OUTPUT -m owner --uid-owner $HYUID -p udp --sport "$HYPORT" -j RETURN 2>/dev/null || { echo "verify: sport exemption missing" >&2; exit 1; }
 }
 flush(){
   iptables -t mangle -D OUTPUT -m owner --uid-owner $HYUID -j MARK --set-mark $MARK 2>/dev/null || true
-  iptables -t mangle -D OUTPUT -m owner --uid-owner $HYUID -p udp --sport $HYPORT -j RETURN 2>/dev/null || true
+  iptables -t mangle -D OUTPUT -m owner --uid-owner $HYUID -p udp --sport "$HYPORT" -j RETURN 2>/dev/null || true
   while ip rule show | grep -q "fwmark $MARK lookup $TABLE"; do ip rule del fwmark $MARK lookup $TABLE 2>/dev/null || break; done
 }
 case "${1:-apply}" in apply) apply;; clear) flush;; *) echo "usage: $0 {apply|clear}"; exit 2;; esac
