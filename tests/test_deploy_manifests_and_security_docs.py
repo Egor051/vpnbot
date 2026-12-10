@@ -10,6 +10,7 @@ test_privileged_helper_scripts.
 
 import os
 import re
+import subprocess
 from pathlib import Path
 
 # The YAML subset the tracked hysteria config is written in; one parser for the
@@ -316,3 +317,105 @@ def test_deploy_sh_checks_networkd_dropin_informationally() -> None:
     # A `die` must not be the handler for a failed networkd check.
     window = text[idx : idx + 1200]
     assert "die " not in window or "warn " in window
+
+
+# --------------------------------------------------------------------------- #
+# setup-nonroot-helper-mode.sh: the sudoers install never leaves a broken live file
+# (audit Z08-015). Driven through its SETUP_NONROOT_SELFTEST seam with `install` and
+# `visudo` stubbed on PATH: nothing outside tmp_path is touched.
+# --------------------------------------------------------------------------- #
+SETUP_NONROOT = ROOT / "deploy" / "setup-nonroot-helper-mode.sh"
+
+INSTALL_STUB = r"""#!/usr/bin/env bash
+# install -o U -g G -m MODE SRC DST, without the chown (non-root CI).
+mode=0644
+while [[ $# -gt 2 ]]; do
+  case "$1" in -m) mode="$2"; shift 2 ;; -o|-g) shift 2 ;; *) shift ;; esac
+done
+cp -- "$1" "$2" && chmod "$mode" "$2"
+"""
+
+VISUDO_STUB = r"""#!/usr/bin/env bash
+# visudo -cf FILE: logs FILE and what the live target held at that moment.
+file="$2"
+printf '%s|%s\n' "$file" "$(cat "$SUDOERS_TARGET" 2>/dev/null)" >> "$VISUDO_LOG"
+if grep -q BROKEN "$file"; then exit 1; fi
+if [[ "${VISUDO_REJECT_COPY:-0}" == "1" && "$file" != "$SUDOERS_SOURCE" ]]; then exit 1; fi
+exit 0
+"""
+
+
+def _setup_nonroot(
+    tmp_path: Path, source_text: str, **env: str
+) -> tuple[subprocess.CompletedProcess[str], Path, Path, list[list[str]]]:
+    text = SETUP_NONROOT.read_text(encoding="utf-8")
+    # Never source a version without the seam: it would run the real setup (as root in Phase 1).
+    assert 'if [[ "${SETUP_NONROOT_SELFTEST:-0}" == "1" ]]; then return 0' in text
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    for name, body in (("install", INSTALL_STUB), ("visudo", VISUDO_STUB)):
+        (stub / name).write_text(body, encoding="utf-8")
+        (stub / name).chmod(0o755)
+    sudoers_dir = tmp_path / "sudoers.d"
+    sudoers_dir.mkdir()
+    target = sudoers_dir / "vpn-bot"
+    target.write_text("old grant\n", encoding="utf-8")
+    source = tmp_path / "vpn-bot.example"
+    source.write_text(source_text, encoding="utf-8")
+    log = tmp_path / "visudo.log"
+    run_env = dict(os.environ, PATH=f"{stub}:{os.environ['PATH']}", SETUP_NONROOT_SELFTEST="1",
+                   SUDOERS_SOURCE=str(source), SUDOERS_TARGET=str(target), VISUDO_LOG=str(log), **env)
+    proc = subprocess.run(
+        ["bash", "-c", f'set -euo pipefail; source "{SETUP_NONROOT}"; '
+                       'if install_sudoers; then echo "RC=0"; else echo "RC=$?"; fi'],
+        cwd=tmp_path, env=run_env, capture_output=True, text=True, timeout=60,
+    )
+    checks = [line.split("|", 1) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    return proc, target, source, checks
+
+
+def test_setup_checks_the_sudoers_copy_under_an_inert_name_then_renames_it(tmp_path: Path) -> None:
+    proc, target, source, checks = _setup_nonroot(tmp_path, "new grant\n")
+    assert "RC=0" in proc.stdout, proc.stderr
+    assert target.read_text(encoding="utf-8") == "new grant\n"
+    assert oct(target.stat().st_mode & 0o777) == "0o440"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["vpn-bot"], "left a temp copy behind"
+    assert [c[0] for c in checks][0] == str(source)
+    copy, live_then = checks[1]
+    assert Path(copy).parent == target.parent and Path(copy) != target
+    assert "." in Path(copy).name, "sudo would read a dot-less file in sudoers.d as a live grant"
+    assert live_then == "old grant", "the live file changed before its replacement passed visudo"
+
+
+def test_setup_leaves_the_live_sudoers_alone_when_the_copy_fails_visudo(tmp_path: Path) -> None:
+    proc, target, _source, _checks = _setup_nonroot(tmp_path, "new grant\n", VISUDO_REJECT_COPY="1")
+    assert "RC=1" in proc.stdout
+    assert target.read_text(encoding="utf-8") == "old grant\n"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["vpn-bot"], "left a temp copy behind"
+
+
+def test_setup_refuses_an_invalid_sudoers_source(tmp_path: Path) -> None:
+    proc, target, _source, checks = _setup_nonroot(tmp_path, "BROKEN\n")
+    assert "RC=1" in proc.stdout
+    assert target.read_text(encoding="utf-8") == "old grant\n"
+    assert len(checks) == 1, "copied an invalid source"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["vpn-bot"]
+
+
+def test_setup_finds_its_repo_files_from_any_cwd(tmp_path: Path) -> None:
+    # Never source a version without the seam: it would run the real setup (as root in Phase 1).
+    assert 'if [[ "${SETUP_NONROOT_SELFTEST:-0}" == "1" ]]; then return 0' in SETUP_NONROOT.read_text(encoding="utf-8")
+    proc = subprocess.run(
+        ["bash", "-c", f'source "{SETUP_NONROOT}"; '
+                       'printf "%s\\n" "$HELPER_SOURCE_DIR" "$WARP_HELPER_SOURCE_DIR" "$SUDOERS_SOURCE"'],
+        cwd=tmp_path, env={k: v for k, v in os.environ.items()
+                           if k not in ("HELPER_SOURCE_DIR", "WARP_HELPER_SOURCE_DIR", "SUDOERS_SOURCE")}
+        | {"SETUP_NONROOT_SELFTEST": "1"},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.stdout.split() == [str(ROOT / "deploy" / "helpers"), str(ROOT / "scripts"),
+                                   str(ROOT / "deploy" / "sudoers.d" / "vpn-bot.example")]
+    # Every repo file an `install` line copies is found from REPO_ROOT, never the cwd.
+    for line in SETUP_NONROOT.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("install ") and " deploy/" in line:
+            raise AssertionError(f"cwd-relative repo path: {line!r}")

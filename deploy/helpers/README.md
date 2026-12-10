@@ -12,9 +12,16 @@ install -o root -g root -m 0755 deploy/helpers/vpn-bot-xray-apply /usr/local/sbi
 install -o root -g root -m 0755 deploy/helpers/vpn-bot-awg-apply /usr/local/sbin/vpn-bot-awg-apply
 install -o root -g root -m 0755 deploy/helpers/vpn-bot-mtproxy-apply /usr/local/sbin/vpn-bot-mtproxy-apply
 install -o root -g root -m 0755 deploy/helpers/vpn-bot-protocol-uninstall /usr/local/sbin/vpn-bot-protocol-uninstall
-install -o root -g root -m 0440 deploy/sudoers.d/vpn-bot.example /etc/sudoers.d/vpn-bot
-visudo -cf /etc/sudoers.d/vpn-bot
+visudo -cf deploy/sudoers.d/vpn-bot.example
+install -o root -g root -m 0440 deploy/sudoers.d/vpn-bot.example /etc/sudoers.d/.vpn-bot.new
+visudo -cf /etc/sudoers.d/.vpn-bot.new && mv -f /etc/sudoers.d/.vpn-bot.new /etc/sudoers.d/vpn-bot
 ```
+
+The sudoers file is never written in place: a truncated or invalid `/etc/sudoers.d/vpn-bot`
+makes `sudo` refuse every user, the operator included. The copy is checked under a name
+with a dot, which sudo ignores in `sudoers.d`, and only then renamed over the live file.
+`deploy/setup-nonroot-helper-mode.sh` installs it the same way and finds the repo files
+from its own location, so it can be run from any directory.
 
 Expected ownership and modes:
 
