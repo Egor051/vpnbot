@@ -322,9 +322,16 @@ is not 1 · `13` the upstream does not answer on a forwarded TCP port · `14` TL
 the input table differs from the render · `18` a port listens but is filtered · `19`
 `input-confirm` refused (nothing pending, too late, or not a new ssh session) · `20`
 `RELAY_UPSTREAM_HOST` does not resolve and there is no last-known address for it (apply/check), or
-`resolve` could not resolve it (the live table stays). `check` runs
+`resolve` could not resolve it (the live table stays) · `21` another run held the lock for longer
+than `RELAY_LOCK_WAIT` seconds (default 60) — nothing done. `check` runs
 table → input table → listening ports → ip_forward → conntrack → TCP → TLS, reports every
 failure and exits with the first one.
+
+One changing run at a time: `apply` (the unit, its reload, the agent), `resolve` (the timer),
+`input-off` (the dead-man) and `input-confirm` take an flock on `/run/vpn-relay/apply.lock`, so the
+timer's re-apply can never stop the dead-man another apply has just armed for a new TCP set. A run
+that does not get the lock in time does nothing (exit `21`), except `input-off`: it removes the
+input table anyway — the safe direction — and leaves the dead-man timer alone.
 
 ### conntrack
 

@@ -46,7 +46,9 @@ environment the suite runs in (deploy.sh's Phase 1 gate, on the relay) reaches a
 
 from __future__ import annotations
 
+import contextlib
 import datetime
+import fcntl
 import hashlib
 import os
 import re
@@ -55,6 +57,7 @@ import ssl
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -298,6 +301,7 @@ class Relay:
         self.modprobe_loads = True         # `modprobe nf_conntrack` creates the keys
         self.nft_rc = 0
         self.systemd_run_rc = 0
+        self.lock_wait = "5"  # RELAY_LOCK_WAIT: seconds a run waits for another's lock
         self.tcp_rc = 0
         self.tls_rc = 0
         # What main's /relay/ssh-probe answers, one (curl rc, http code, body) per
@@ -436,6 +440,7 @@ class Relay:
         env["RELAY_RUN_DIR"] = str(self.run_dir)
         env["RELAY_PROBE_TIMEOUT"] = "5"
         env["RELAY_CONFIRM_RETRY_DELAY"] = "0"
+        env["RELAY_LOCK_WAIT"] = self.lock_wait
         if self.journal_stream:
             env["JOURNAL_STREAM"] = "8:4711"
         return subprocess.run(
@@ -1542,6 +1547,56 @@ def test_check_never_probes(probing: Relay) -> None:
 # --------------------------------------------------------------------------- #
 # input-off (what the dead-man runs)
 # --------------------------------------------------------------------------- #
+@contextlib.contextmanager
+def _another_run_holds_the_lock(relay: Relay) -> Iterator[None]:
+    """What a concurrent run of the helper holds while it works: an flock on
+    ${RELAY_RUN_DIR}/apply.lock (flock(1) and fcntl.flock are the same lock)."""
+    relay.run_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(relay.run_dir / "apply.lock", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.parametrize("command", ["apply", "resolve", "input-confirm"])
+def test_a_changing_command_waits_for_another_run_and_then_does_nothing(relay: Relay, command: str) -> None:
+    """apply, resolve (the timer) and input-confirm share one lock: while another run
+    holds it they wait, and past RELAY_LOCK_WAIT give up with exit 21 having touched
+    nothing — no table, no dead-man, no state file (audit Z09-002)."""
+    relay.write_env(f"NODE_ROLE=relay\nRELAY_UPSTREAM_IPV4={UPSTREAM}\nRELAY_UPSTREAM_HOST=vpn.example.net\n")
+    relay.lock_wait = "1"
+    with _another_run_holds_the_lock(relay):
+        proc = relay.run(command)
+    assert proc.returncode == 21, proc.stdout + proc.stderr
+    assert "apply.lock" in proc.stderr and "nothing was done" in proc.stderr
+    assert relay.applied_files() == []
+    assert not [c for c in relay.calls() if c.split()[0] in ("nft", "systemd-run", "systemctl", "sysctl", "getent")]
+    assert not relay.pending.exists()
+
+
+def test_the_lock_is_free_again_after_a_run(relay: Relay) -> None:
+    assert relay.run("apply").returncode == 0
+    relay.lock_wait = "0"
+    assert relay.run("apply").returncode == 0, "a finished run leaves no lock behind"
+
+
+def test_input_off_never_gives_up_on_the_lock_but_leaves_the_timer_alone(relay: Relay) -> None:
+    """The dead-man's own run must not be lost to a stuck apply: past the wait it
+    removes the input table anyway (the safe direction) and does not stop the timer,
+    which may guard another run's set by now."""
+    assert relay.run("apply").returncode == 0
+    relay.clear_calls()
+    relay.lock_wait = "1"
+    with _another_run_holds_the_lock(relay):
+        proc = relay.run("input-off")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "going on without it" in proc.stderr
+    assert relay.input_live() is None
+    assert f"systemctl stop {DEADMAN_TIMER}" not in relay.calls()
+
+
 def test_input_off_removes_only_the_input_table(relay: Relay) -> None:
     assert relay.run("apply").returncode == 0
     pending = relay.kv(relay.pending)

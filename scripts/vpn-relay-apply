@@ -196,6 +196,10 @@
 #   20  RELAY_UPSTREAM_HOST does not resolve to a unicast IPv4 and there is no last-known
 #       address for that name (apply/check), or `resolve` could not resolve it (the live
 #       table is left as it is)
+#   21  apply / resolve / input-confirm: another run of this helper held the lock
+#       (${RELAY_RUN_DIR}/apply.lock) for longer than RELAY_LOCK_WAIT seconds (default
+#       60) — nothing was done. input-off never gives up: past the wait it removes the
+#       input table anyway (the safe direction) and leaves the dead-man timer alone.
 # `check` runs every step it can, in this order — table (10/11), input filter
 # (16/17), listening ports (18), ip_forward (12), conntrack (15), TCP (13), TLS (14)
 # — and exits with the code of the FIRST failure. A conntrack table more than 80%
@@ -212,6 +216,8 @@ RELAY_STATE_DIR="${RELAY_STATE_DIR:-/etc/vpn-relay}"
 RELAY_RUN_DIR="${RELAY_RUN_DIR:-/run/vpn-relay}"
 # Seconds between the two attempts of the main probe (tests set 0).
 RELAY_CONFIRM_RETRY_DELAY="${RELAY_CONFIRM_RETRY_DELAY:-3}"
+# Seconds a changing command waits for another run's lock (take_lock).
+RELAY_LOCK_WAIT="${RELAY_LOCK_WAIT:-60}"
 TABLE="vpnrelay"
 INPUT_TABLE="vpnrelay_input"
 INPUT_MARKER="${RELAY_STATE_DIR}/input.confirmed"
@@ -246,7 +252,7 @@ readonly PROBE_MAX_BODY=4096
 
 readonly E_USAGE=2 E_CONFIG=3 E_IFACE=4 E_TOOL=5 E_NFT=6 E_SYSCTL=7 E_NOSSH=8 E_DEADMAN=9
 readonly E_ABSENT=10 E_DIFF=11 E_FORWARD=12 E_TCP=13 E_TLS=14 E_CONNTRACK=15
-readonly E_INPUT=16 E_INPUT_DIFF=17 E_FILTERED=18 E_CONFIRM=19 E_RESOLVE=20
+readonly E_INPUT=16 E_INPUT_DIFF=17 E_FILTERED=18 E_CONFIRM=19 E_RESOLVE=20 E_BUSY=21
 
 ME="vpn-relay-apply"
 log()  { printf '%s: %s\n' "$ME" "$*"; }
@@ -1094,6 +1100,35 @@ input_probe_confirm() {
 # Commands
 # --------------------------------------------------------------------------- #
 require_root() { [[ "$(id -u)" == "0" ]] || fail "$E_TOOL" "$1 must run as root"; }
+
+# One changing run at a time. apply (the unit, its reload, the agent), resolve (the
+# timer, every 5 minutes), input-off (the dead-man) and input-confirm all read and
+# write the same state — the live tables, input.pending, the dead-man timer — and
+# unserialized they could interleave: a resolve's apply of the confirmed set stops
+# the dead-man another apply has just armed for a NEW set and removes its
+# input.pending, leaving an unconfirmed drop policy live with nothing to revert it.
+# The lock is an flock on ${RELAY_RUN_DIR}/apply.lock, held until the process exits;
+# a nested call (resolve -> apply) takes it once. $1 = the command; with $2 = soft,
+# a lock not taken in time is a warning and returns 1 (input-off), else exit 21.
+LOCK_FD=""
+take_lock() {
+  local what="$1" mode="${2:-}" lock="${RELAY_RUN_DIR}/apply.lock"
+  [[ -z "$LOCK_FD" ]] || return 0
+  [[ "$RELAY_LOCK_WAIT" =~ ^[0-9]{1,4}$ ]] || fail "$E_USAGE" "RELAY_LOCK_WAIT='${RELAY_LOCK_WAIT}' is not a number of seconds"
+  require_tool flock
+  mkdir -p "$RELAY_RUN_DIR" || fail "$E_TOOL" "cannot create ${RELAY_RUN_DIR}"
+  exec {LOCK_FD}>>"$lock" || fail "$E_TOOL" "cannot open ${lock}"
+  if flock -w "$RELAY_LOCK_WAIT" "$LOCK_FD"; then
+    return 0
+  fi
+  exec {LOCK_FD}>&-
+  LOCK_FD=""
+  if [[ "$mode" == "soft" ]]; then
+    warn "${what}: another ${ME} run has held ${lock} for ${RELAY_LOCK_WAIT}s — going on without it"
+    return 1
+  fi
+  fail "$E_BUSY" "${what}: another ${ME} run (apply, resolve, input-off or input-confirm) has held ${lock} for ${RELAY_LOCK_WAIT}s — nothing was done; try again"
+}
 require_tool() { command -v "$1" >/dev/null 2>&1 || fail "$E_TOOL" "$1 not found"; }
 
 # Read back after the write: procps `sysctl -w` reports a write that fails at
@@ -1118,6 +1153,7 @@ cmd_show() {
 cmd_apply() {
   local tmp cur want out hash="" need_confirm=0 had_pending=0 now reverts
   require_root apply
+  take_lock apply
   require_tool nft
   require_tool sysctl
   load_config
@@ -1397,9 +1433,13 @@ cmd_check() {
 
 # What the dead-man runs; by hand it takes the filter off until the next apply.
 cmd_input_off() {
-  local why="on request (it comes back with the next apply unless RELAY_INPUT_FILTER=off)" tcp applied
+  local why="on request (it comes back with the next apply unless RELAY_INPUT_FILTER=off)" tcp applied locked=1
   require_root input-off
   require_tool nft
+  # The dead-man's own run must not be lost to a stuck apply: past the wait the
+  # input table goes anyway (removing it never costs ssh), only the timer — which
+  # may now guard another run's set — is left alone.
+  take_lock input-off soft || locked=0
   if [[ -f "$INPUT_PENDING" ]]; then
     tcp="$(kv_get "$INPUT_PENDING" tcp)"
     applied="$(kv_get "$INPUT_PENDING" applied_at)"
@@ -1408,13 +1448,14 @@ cmd_input_off() {
   input_remove "$why" || fail "$E_NFT" "nft could not remove table inet ${INPUT_TABLE}"
   # By hand while a timer waits: nothing is left for it to guard. (From the timer
   # itself it has already elapsed; stopping it again is a no-op.)
-  command -v systemctl >/dev/null 2>&1 && disarm_deadman
+  if (( locked )) && command -v systemctl >/dev/null 2>&1; then disarm_deadman; fi
   return 0
 }
 
 cmd_input_confirm() {
   local sha applied reverts reverted_at age now start
   require_root input-confirm
+  take_lock input-confirm
   require_tool nft
   require_tool systemctl
   require_tool ps
@@ -1523,6 +1564,7 @@ cmd_input_status() {
 cmd_resolve() {
   local host resolved live
   require_root resolve
+  take_lock resolve
   require_tool nft
   [[ -r "$RELAY_ENV" ]] || fail "$E_CONFIG" "${RELAY_ENV} is missing or unreadable (template: deploy/relay/relay.env.example)"
   host="$(env_sed_val RELAY_UPSTREAM_HOST)"
