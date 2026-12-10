@@ -133,7 +133,10 @@ def test_routes_endpoint_is_dynamic_not_hardcoded() -> None:
         .replace("::/0", "")
     )
     assert re.search(r"\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}", stripped) is None
-    assert f'CLIENT_SUBNET="{CLIENT_SUBNET}"' in text
+    # The client subnet is read from awg0's connected route; the literal is only
+    # the fallback for a down/absent awg0 (audit Z11-004).
+    assert f'CLIENT_SUBNET_DEFAULT="{CLIENT_SUBNET}"' in text
+    assert 'CLIENT_SUBNET="$(client_subnet)"' in text
 
 
 # ── routes helper: add installs the working recipe ────────────────────────────
@@ -332,6 +335,10 @@ def test_routes_add_applies_proxy_routing_before_self_check() -> None:
 # ── routes helper: reassert (idempotent, non-destructive re-apply) ────────────
 
 
+# The iptables check reassert uses as its "add is in effect" marker.
+_ADD_IN_EFFECT = "-t nat -C POSTROUTING -o out-warp -j MASQUERADE"
+
+
 def _reassert_section() -> str:
     """The ``reassert)`` case body, up to the catch-all usage branch."""
     text = _routes_text()
@@ -421,7 +428,11 @@ def test_functional_reassert_restores_wiped_rules_idempotently(tmp_path: Path) -
     # Start from the fresh post-`awg-quick up` state: host-bypass present, the
     # client + proxy source rules WIPED.
     rc, log, stderr = _run_routes(
-        tmp_path, "reassert", initial_rules=_INITIAL_RULES, warp_config=_WARP_CONFIG
+        tmp_path,
+        "reassert",
+        initial_rules=_INITIAL_RULES,
+        warp_config=_WARP_CONFIG,
+        extra_env={"MOCK_IPT_PRESENT": _ADD_IN_EFFECT},
     )
     assert rc == 0, stderr
     # Host-bypass stripped, narrow client rule re-added, proxy source rule re-added.
@@ -444,6 +455,7 @@ def test_functional_reassert_restores_wiped_rules_idempotently(tmp_path: Path) -
             "MOCK_FWMARK": "0xca6c",
             "MOCK_ENDPOINT": "162.159.195.1",
             "WARP_CONFIG": str(tmp_path / "out-warp.conf"),
+            "MOCK_IPT_PRESENT": _ADD_IN_EFFECT,
         },
         capture_output=True,
         text=True,
@@ -598,7 +610,10 @@ _MOCK_IP = textwrap.dedent(
         sub="${1:-}"; shift || true; rest="$*"
         case "$sub" in
           show)
-            if [[ "$rest" == *"table"* ]]; then echo "default dev out-warp";
+            if [[ "$rest" == "dev awg0 proto kernel scope link" ]]; then
+              # awg0's connected route; empty (awg0 down) unless MOCK_AWG_SUBNET is set.
+              [[ -n "${MOCK_AWG_SUBNET:-}" ]] && echo "${MOCK_AWG_SUBNET} proto kernel scope link src 10.8.0.1";
+            elif [[ "$rest" == *"table"* ]]; then echo "default dev out-warp";
             elif [[ "$rest" == *"default"* ]]; then echo "default via 203.0.113.1 dev eth0"; fi ;;
           get)
             # A conntrack-mark simulation is structurally unreachable — mirror the
@@ -661,7 +676,11 @@ _MOCK_IPTABLES = textwrap.dedent(
     r"""
     #!/bin/bash
     printf 'iptables %s\n' "$*" >> "$CMD_LOG"
-    # -C (check) always reports the rule is absent so the script installs it.
+    # -C (check) reports the rule absent so the script installs it — except the one
+    # rule spec named in MOCK_IPT_PRESENT, which is reported present (reassert uses
+    # `-t nat -C POSTROUTING -o out-warp -j MASQUERADE` as its "add is in effect"
+    # marker).
+    if [[ -n "${MOCK_IPT_PRESENT:-}" && "$*" == "$MOCK_IPT_PRESENT" ]]; then exit 0; fi
     for a in "$@"; do [[ "$a" == "-C" ]] && exit 1; done
     exit 0
     """
@@ -1397,3 +1416,57 @@ def test_install_helper_refuses_an_oversized_source(tmp_path: Path) -> None:
 def test_install_helper_accepts_only_a_direct_child_of_the_staging_dir() -> None:
     text = (SCRIPTS / "vpn-bot-warp-install").read_text(encoding="utf-8")
     assert '[[ "$(dirname "$realpath_source")" == "$ALLOWED_DIR" ]]' in text
+
+
+# ── routes helper: reassert only while add is in effect (audit Z11-002) ───────
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_functional_reassert_does_not_resurrect_rules_after_del(tmp_path: Path) -> None:
+    """After `del` (or a rolled-back `add`, or the legacy fallback) the client NAT is
+    direct again while awg-quick keeps the interface and its table up. Re-adding the
+    client rule then sends clients into the tunnel un-NATed — reassert must leave the
+    deliberately direct routing alone."""
+    rc, log, stderr = _run_routes(tmp_path, "reassert", initial_rules=_INITIAL_RULES, warp_config=_WARP_CONFIG)
+    assert rc == 0, stderr
+    assert "rule add" not in log
+    assert "rule del" not in log
+    assert "iptables -t nat -C POSTROUTING -o out-warp -j MASQUERADE" in log
+
+
+def test_routes_reassert_is_gated_on_the_add_nat_marker() -> None:
+    code = _reassert_code()
+    i_gate = code.index('iptables -t nat -C POSTROUTING -o "$IFACE" -j MASQUERADE')
+    assert i_gate < code.index('strip_host_bypass "$TABLE"')
+
+
+# ── routes helper: client subnet follows awg0 / AWG_NETWORK (audit Z11-004) ───
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_functional_add_diverts_the_awg0_subnet_not_a_hardcoded_one(tmp_path: Path) -> None:
+    rc, log, stderr = _run_routes(
+        tmp_path, "add", initial_rules=_INITIAL_RULES, extra_env={"MOCK_AWG_SUBNET": "10.8.0.0/24"}
+    )
+    assert rc == 0, stderr
+    assert "ip -4 rule add from 10.8.0.0/24 lookup 51820 priority 1000" in log
+    assert "from 10.0.0.0/24" not in log
+
+
+# ── routes helper: tunnel IP is the first IPv4 of Address (audit Z11-004) ─────
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_functional_proxy_rule_uses_the_ipv4_even_when_ipv6_is_listed_first(tmp_path: Path) -> None:
+    config = _WARP_CONFIG.replace(
+        "Address = 172.16.0.2/32", "Address = 2606:4700:110:8a36::1/128, 172.16.0.2/32 # warp"
+    )
+    rc, log, stderr = _run_routes(
+        tmp_path,
+        "reassert",
+        initial_rules=_INITIAL_RULES,
+        warp_config=config,
+        extra_env={"MOCK_IPT_PRESENT": _ADD_IN_EFFECT},
+    )
+    assert rc == 0, stderr
+    assert "ip -4 rule add from 172.16.0.2 lookup 51820 priority 999" in log
