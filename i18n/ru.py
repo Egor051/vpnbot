@@ -1646,6 +1646,7 @@ STRINGS: dict[str, str] = {
     "warp_split_report_removed": "✓ удалён {cidr}",
     "warp_split_report_not_found": "— не найден {cidr}{note}",
     "warp_split_report_from_feed": "— не удалён {cidr}: приходит из фида {origin}. Исключите его кнопкой 🚫 в «Split-маршрутах»",
+    "warp_split_report_more": "… и ещё {count} (отчёт сокращён)",
     "warp_split_report_unchanged": "Список не изменён.",
     "warp_split_report_applied_add": "Применено: +{count} префиксов, маршрутизация WARP-split перезапущена.",
     "warp_split_report_applied_del": "Применено: -{count} префиксов, маршрутизация WARP-split перезапущена.",

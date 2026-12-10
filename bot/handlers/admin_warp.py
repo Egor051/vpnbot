@@ -361,6 +361,10 @@ async def warp_upload_receive(message: Message, state: FSMContext, services: Ser
         upload_keyboard = warp_upload_keyboard(str((await state.get_data()).get("cancel_target") or "admin:warp"))
         document = message.document
         if document is None:
+            # A config pasted as text carries the tunnel's PrivateKey just like the
+            # file does, and must not stay in the chat either.
+            if "privatekey" in (message.text or message.caption or "").lower():
+                await _delete_secret(message)
             await message.answer(t("warp_upload_not_document"), reply_markup=upload_keyboard)
             return
         if (document.file_size or 0) > _MAX_CONFIG_BYTES:

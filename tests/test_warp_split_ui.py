@@ -415,3 +415,62 @@ def test_gate_blocks_non_superadmin_fsm_input(monkeypatch) -> None:
     assert split.apply_calls == []
     assert st.cleared is True
     assert msg.answers  # an error reply was sent
+
+
+# ── report length and truthfulness (audit Z11-018, Z11-019) ──────────────────
+
+
+def test_a_report_for_hundreds_of_tokens_fits_one_telegram_message() -> None:
+    """Up to ~400 tokens fit the 4096-character command input; the report of them
+    used to exceed Telegram's cap and fail after the change was applied."""
+    from bot.handlers.admin_warp_split import _format_add_report, _format_del_report
+
+    results = [
+        CidrResult(raw=f"10.{i // 256}.{i % 256}.0/24", canonical=f"10.{i // 256}.{i % 256}.0/24", status="added")
+        for i in range(300)
+    ]
+    rejected = [
+        CidrResult(raw="x" * 60, status="rejected", note="overlaps 172.16.0.0/12 (WARP tunnel range) " * 3)
+        for _ in range(100)
+    ]
+    for report in (
+        _format_add_report(results, changed=True),
+        _format_add_report(rejected, changed=False),
+        _format_del_report([CidrResult(raw=r.raw, canonical=r.canonical, status="removed") for r in results], changed=True),
+    ):
+        assert len(report) < 4096
+        assert t("warp_split_report_more", count=1).split("1")[0] in report
+
+
+def test_the_panel_report_is_kept_short() -> None:
+    from bot.handlers.admin_warp_split import (
+        PANEL_REPORT_MAX_CHARS,
+        PANEL_REPORT_MAX_LINES,
+        _format_add_report,
+    )
+
+    results = [CidrResult(raw=f"10.0.{i}.0/24", canonical=f"10.0.{i}.0/24", status="added") for i in range(50)]
+    report = _format_add_report(
+        results, changed=True, max_lines=PANEL_REPORT_MAX_LINES, max_chars=PANEL_REPORT_MAX_CHARS
+    )
+    assert len(report) < PANEL_REPORT_MAX_CHARS + 200
+    assert report.count("10.0.") == PANEL_REPORT_MAX_LINES
+
+
+def test_del_execute_reports_what_the_apply_did(monkeypatch) -> None:
+    """A prefix a feed still supplies stays routed after its manual row goes: the
+    report must say "unchanged", not "applied"."""
+    monkeypatch.setattr(mod, "ensure_private_callback", _ok_cb)
+    split = FakeSplit(["1.0.0.0/24", "2.0.0.0/24"])
+    services = _services(split)
+
+    async def remove_manual(prefix: str, *, actor_user_id=None):  # type: ignore[no-untyped-def]
+        return SimpleNamespace(count=2, unchanged=True, changed=False)
+
+    services.warp_split_feeds.remove_manual = remove_manual
+    cb = _Callback("wsplit:delok:1.0.0.0/24")
+    asyncio.run(warp_split_del_execute(cb, services))  # type: ignore[arg-type]
+
+    shown = cb.message.edits[-1][0]
+    assert t("warp_split_report_unchanged") in shown
+    assert t("warp_split_report_applied_del", count=1) not in shown

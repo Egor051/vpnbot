@@ -1638,6 +1638,7 @@ STRINGS: dict[str, str] = {
     "warp_split_report_removed": "✓ removed {cidr}",
     "warp_split_report_not_found": "— not found {cidr}{note}",
     "warp_split_report_from_feed": "— not removed {cidr}: it comes from feed {origin}. Exclude it with 🚫 in «Split routes»",
+    "warp_split_report_more": "… and {count} more (report shortened)",
     "warp_split_report_unchanged": "List unchanged.",
     "warp_split_report_applied_add": "Applied: +{count} prefixes, WARP split routing restarted.",
     "warp_split_report_applied_del": "Applied: -{count} prefixes, WARP split routing restarted.",
