@@ -25,6 +25,10 @@ TIMEOUT_STDERR = "timeout"
 # child from exhausting memory; it is raised to 4 bytes per requested character
 # (the UTF-8 worst case) for callers that ask for very large outputs.
 CAPTURE_CAP_BYTES = 8 * 1024 * 1024
+# How long a CANCELLED run() waits for its killed child to be reaped before it gives
+# up: a sudo-run root helper cannot be signalled by the unprivileged bot, and the
+# cancellation must not hang on it.
+CANCEL_REAP_TIMEOUT_SECONDS = 5.0
 _READ_CHUNK = 64 * 1024
 
 
@@ -92,6 +96,12 @@ class ShellRunner:
             await self._drain_tasks(stdout_task, stderr_task, stdin_task)
             logger.error("Команда превысила timeout: %s", " ".join(safe_args))
             return ShellResult(tuple(safe_args), TIMEOUT_RETURNCODE, "", TIMEOUT_STDERR)
+        except asyncio.CancelledError:
+            # The caller was cancelled (a handler cancelled, shutdown, an outer
+            # wait_for): kill the child's group and stop the readers instead of
+            # leaving both running behind it, then let the cancellation through.
+            await asyncio.shield(self._abandon(process, stdout_task, stderr_task, stdin_task))
+            raise
 
         stdout = self._finalize_output(stdout_raw, stdout_capped, sensitive_values, output_limit)
         stderr = self._finalize_output(stderr_raw, stderr_capped, sensitive_values, output_limit)
@@ -127,6 +137,14 @@ class ShellRunner:
             await process.wait()
         except ProcessLookupError:
             pass
+
+    async def _abandon(self, process: asyncio.subprocess.Process, *tasks: asyncio.Task[object] | None) -> None:
+        """The cancellation path: kill what may be killed, reap briefly, never hang."""
+        try:
+            await asyncio.wait_for(self._terminate(process), timeout=CANCEL_REAP_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("Отменённая команда не завершилась за %ss (pid=%s)", CANCEL_REAP_TIMEOUT_SECONDS, process.pid)
+        await self._drain_tasks(*tasks)
 
     @staticmethod
     def _safe_kill(process: asyncio.subprocess.Process) -> None:

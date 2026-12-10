@@ -770,3 +770,31 @@ async def test_large_output_does_not_deadlock() -> None:
     assert result.ok
     assert result.stdout == "z" * 16 + "...[truncated]"
     assert result.stderr == "e" * 16 + "...[truncated]"
+
+
+# Invariant: a CANCELLED run() (a handler cancelled, shutdown, an outer wait_for)
+# kills its child and stops its reader tasks before the cancellation propagates —
+# it used to leave both running behind it (audit Z08-006).
+async def test_cancelled_run_kills_the_child_and_its_readers(tmp_path: Path) -> None:
+    # Arrange
+    pid_file = tmp_path / "pid"
+    code = f"import os, pathlib, threading; pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); " \
+        "threading.Event().wait()"
+    runner = ShellRunner()
+    before = set(asyncio.all_tasks())
+    task = asyncio.create_task(runner.run([PY, "-c", code], timeout=60))
+    deadline = time.monotonic() + 20
+    while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    pid = int(pid_file.read_text())
+
+    # Act
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    # Assert
+    with pytest.raises(ProcessLookupError):  # killed AND reaped: not even a zombie is left
+        shell_runner_module.os.kill(pid, 0)
+    leftover = [t for t in asyncio.all_tasks() - before if t is not asyncio.current_task() and not t.done()]
+    assert leftover == []
