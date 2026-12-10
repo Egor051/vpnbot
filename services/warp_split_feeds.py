@@ -47,6 +47,7 @@ from adapters.warp_feed_fetcher import FeedFetchError, WarpFeedFetcher
 from db.database import Database
 from i18n import t
 from repositories.warp_split_sources import WarpSplitSourceRepository
+from utils.formatting import h
 from warp.feed_state import PendingCandidate, SplitRun, SplitSource
 from warp.split_analysis import (
     HOLD_EMPTY_SOURCE,
@@ -127,6 +128,11 @@ DECISION_FAILED = "failed"
 # message cap even when a subtraction adds 163 entries at once.
 _CARD_SAMPLE = 10
 _CARD_STORE_SAMPLE = 50
+
+# Upper bound on the alert cooldown ledger (see _prune_alert_ledger). A handful of
+# keys are live at any time — one per source and per open candidate — so this is
+# only ever reached by something going badly wrong, and then it caps the cost.
+_ALERT_LEDGER_MAX = 256
 
 
 class WarpFeedError(WarpSplitError):
@@ -341,8 +347,11 @@ class WarpSplitFeedService:
             if source.mode == "subtract":
                 subtract_pairs.append((source.scope_slug or "all", source.slug))
 
-        report = merge_split_list(
-            manual=manual, sources=contributions, exclusions=exclusions
+        # CPU-bound (address-level subtraction and collapsing over every source),
+        # so it runs in a worker thread: on a one-vCPU host a merge of the Google
+        # feeds held the event loop — and every chat with it — for its duration.
+        report = await asyncio.to_thread(
+            merge_split_list, manual=manual, sources=contributions, exclusions=exclusions
         )
         return MergePlan(
             prefixes=report.prefixes,
@@ -399,8 +408,10 @@ class WarpSplitFeedService:
         """
         await self.ensure_manual_adopted()
         refreshed = await self._refresh_sources(slugs)
+        # Escaped: the sinks send with parse_mode=HTML, and an error quoting a URL
+        # with `&` or a `<` would make Telegram refuse the whole message.
         alerts = [
-            f"WARP split feed '{item.slug}' failed: {item.error}"
+            t("warp_split_alert_feed_failed", slug=h(item.slug), error=h(item.error or ""))
             for item in refreshed
             if not item.ok
         ]
@@ -408,7 +419,7 @@ class WarpSplitFeedService:
         try:
             plan = await self.build_plan()
         except WarpFeedError as exc:
-            alerts.append(str(exc))
+            alerts.append(h(exc))
             await self._send_alerts(alerts)
             return RefreshResult(
                 sources=tuple(refreshed), blocked_reason=str(exc), alerts=tuple(alerts)
@@ -421,7 +432,7 @@ class WarpSplitFeedService:
         try:
             outcome = await self.apply_plan(plan, actor_user_id=actor_user_id)
         except WarpFeedError as exc:
-            alerts.append(str(exc))
+            alerts.append(h(exc))
             await self._send_alerts(alerts)
             return RefreshResult(
                 sources=tuple(refreshed),
@@ -454,7 +465,8 @@ class WarpSplitFeedService:
                 etag=source.last_etag,
                 last_modified=source.last_modified,
             )
-            parsed = parse_feed(source.kind, payload.text)
+            # Up to WARP_SPLIT_FEED_MAX_BYTES of text: parsed in a worker thread.
+            parsed = await asyncio.to_thread(parse_feed, source.kind, payload.text)
         except (FeedFetchError, FeedParseError) as exc:
             # "Published nothing" is recorded as its own status, not folded into
             # "error": the merge still succeeds (from the last good cache), so the
@@ -478,7 +490,7 @@ class WarpSplitFeedService:
             logger.info(
                 "warp-split feed %s: %d unparseable line(s) ignored, first=%r",
                 source.slug,
-                len(parsed.invalid_lines),
+                parsed.invalid_count,
                 parsed.invalid_lines[0],
             )
         return SourceRefresh(
@@ -605,7 +617,7 @@ class WarpSplitFeedService:
             # Keyed by the message, not just by "merge failed": two different
             # operands going missing are two different problems, and the cooldown
             # must not let the second hide behind the first.
-            await self._alert(f"merge:{str(exc)[:80]}", str(exc))
+            await self._alert(f"merge:{str(exc)[:80]}", h(exc))
             return await self._record(
                 CycleResult(
                     mode=self._mode,
@@ -882,7 +894,7 @@ class WarpSplitFeedService:
         detail: str,
     ) -> CycleResult:
         """A guard refused the candidate: alert, record, queue nothing."""
-        await self._alert(f"rejected:{analysis.list_hash[:12]}", f"⛔ {detail}")
+        await self._alert(f"rejected:{analysis.list_hash[:12]}", f"⛔ {h(detail)}")
         logger.warning("warp-split: candidate rejected by a guard: %s", detail)
         return await self._record(
             CycleResult(
@@ -985,11 +997,45 @@ class WarpSplitFeedService:
         results, accepted = self._manager.process_add_tokens(list(tokens), current)
         if not accepted:
             return list(results), None
-        await self._repo.add_manual_prefixes(accepted)
-        outcome = await self._manager.apply_computed(
-            self._recompute_for_apply, actor_user_id=actor_user_id
-        )
+        inserted: list[str] = []
+
+        async def store() -> None:
+            # Only rows that are new NOW, under the list lock, so the rollback
+            # never deletes a row another admin's add stored in between.
+            before = set(await self._repo.manual_prefixes())
+            inserted.extend(prefix for prefix in accepted if prefix not in before)
+            await self._repo.add_manual_prefixes(inserted)
+
+        async def undo() -> None:
+            await self._repo.remove_manual_prefixes(inserted)
+
+        outcome = await self._store_and_apply(store, undo, actor_user_id=actor_user_id)
         return list(results), outcome
+
+    async def _store_and_apply(
+        self,
+        store: Callable[[], Awaitable[None]],
+        undo: Callable[[], Awaitable[None]],
+        *,
+        actor_user_id: int | None,
+    ) -> ApplyOutcome:
+        """Record an admin's change in the database and apply it, or neither.
+
+        *store* runs under the manager's list lock, right before the merge, and
+        *undo* reverses it there if the merge or the apply fails (over the cap, a
+        guard, the helper). Stored first and left in place on failure, a refused
+        prefix stayed in the database: the admin was told nothing was applied,
+        and every scheduled refresh after it re-merged the same refused list and
+        failed on it, blocking the feeds until someone found the row by hand.
+        """
+
+        async def compute() -> Sequence[str]:
+            await store()
+            return await self._recompute_for_apply()
+
+        return await self._manager.apply_computed(
+            compute, actor_user_id=actor_user_id, rollback=undo
+        )
 
     async def remove_manual(self, prefix: str, *, actor_user_id: int | None = None) -> ApplyOutcome:
         """Drop a hand-typed prefix and re-apply."""
@@ -1012,12 +1058,23 @@ class WarpSplitFeedService:
         here now.
         """
         await self.ensure_manual_adopted()
-        drop, add = _manual_rows_without(await self._repo.manual_prefixes(), prefixes)
-        await self._repo.remove_manual_prefixes(drop)
-        await self._repo.add_manual_prefixes(add)
-        return await self._manager.apply_computed(
-            self._recompute_for_apply, actor_user_id=actor_user_id
-        )
+        dropped: list[str] = []
+        added: list[str] = []
+
+        async def store() -> None:
+            manual = await self._repo.manual_prefixes()
+            drop, add = _manual_rows_without(manual, prefixes)
+            present = set(manual)
+            dropped.extend(drop)
+            added.extend(item for item in add if item not in present)
+            await self._repo.remove_manual_prefixes(dropped)
+            await self._repo.add_manual_prefixes(added)
+
+        async def undo() -> None:
+            await self._repo.remove_manual_prefixes(added)
+            await self._repo.add_manual_prefixes(dropped)
+
+        return await self._store_and_apply(store, undo, actor_user_id=actor_user_id)
 
     async def feed_origins(self, prefix: str) -> list[str]:
         """The feeds that would keep *prefix* routed if its manual rows were deleted.
@@ -1032,19 +1089,36 @@ class WarpSplitFeedService:
         The names are the contributing sources that overlap the range; ``feed`` if
         none can be named.
         """
-        target = ipaddress.IPv4Network(prefix, strict=False)
+        return (await self.feed_origins_many([prefix])).get(prefix, [])
+
+    async def feed_origins_many(self, prefixes: Sequence[str]) -> dict[str, list[str]]:
+        """:meth:`feed_origins` for a batch, answered by ONE dry-run merge.
+
+        ``/warp_split_del`` asks about every token it was given and then deletes
+        the manual coverage of all of them together, so the question is the same
+        for the batch: what stays routed once the manual rows of every requested
+        range are gone. One merge instead of one per token — each is a full
+        subtract-and-collapse over every source.
+        """
+        if not prefixes:
+            return {}
         manual = await self._repo.manual_prefixes()
-        drop, add = _manual_rows_without(manual, [prefix])
-        without = [item for item in manual if item not in set(drop)] + add
+        drop, add = _manual_rows_without(manual, list(prefixes))
+        dropped = set(drop)
+        without = [item for item in manual if item not in dropped] + add
         plan = await self.build_plan(manual_override=without)
-        if not any(ipaddress.IPv4Network(item).overlaps(target) for item in plan.prefixes):
-            return []
+        kept = await asyncio.to_thread(_still_routed, prefixes, plan.prefixes)
+        if not kept:
+            return {item: [] for item in prefixes}
         live = {source.slug for source in await self._repo.list_sources() if source.contributes_to_list}
         contributions = {
             origin: items for origin, items in (await self._repo.all_prefixes()).items() if origin in live
         }
-        owners = resolve_origins([prefix], contributions).get(prefix, ())
-        return sorted(owners) or ["feed"]
+        owners = await asyncio.to_thread(resolve_origins, kept, contributions)
+        return {
+            item: (sorted(owners.get(item, ())) or ["feed"]) if item in kept else []
+            for item in prefixes
+        }
 
     async def exclude_prefix(self, prefix: str, *, actor_user_id: int | None = None) -> ApplyOutcome:
         """Veto a feed-supplied prefix and re-apply.
@@ -1055,21 +1129,45 @@ class WarpSplitFeedService:
         future refresh.
         """
         await self.ensure_manual_adopted()
-        await self._repo.add_exclusion(prefix)
-        # A prefix can be both hand-typed and feed-supplied; drop the manual copy
-        # too, or the exclusion would fight it on every merge.
-        await self._repo.remove_manual_prefixes([prefix])
-        return await self._manager.apply_computed(
-            self._recompute_for_apply, actor_user_id=actor_user_id
-        )
+        # The prefix arrives in callback data: stored as given, junk (or a
+        # non-canonical spelling that unexclude would then fail to match) sat in
+        # the exclusion list forever. Validated and canonicalised here instead.
+        try:
+            prefix = str(ipaddress.IPv4Network(prefix.strip(), strict=False))
+        except ValueError as exc:
+            raise WarpSplitError(t("warp_split_exclude_invalid", cidr=prefix[:64])) from exc
+        state: dict[str, bool] = {}
+
+        async def store() -> None:
+            state["excluded"] = prefix in await self._repo.exclusions()
+            state["manual"] = prefix in await self._repo.manual_prefixes()
+            await self._repo.add_exclusion(prefix)
+            # A prefix can be both hand-typed and feed-supplied; drop the manual copy
+            # too, or the exclusion would fight it on every merge.
+            await self._repo.remove_manual_prefixes([prefix])
+
+        async def undo() -> None:
+            if not state.get("excluded", True):
+                await self._repo.remove_exclusion(prefix)
+            if state.get("manual"):
+                await self._repo.add_manual_prefixes([prefix])
+
+        return await self._store_and_apply(store, undo, actor_user_id=actor_user_id)
 
     async def unexclude_prefix(
         self, prefix: str, *, actor_user_id: int | None = None
     ) -> ApplyOutcome:
-        await self._repo.remove_exclusion(prefix)
-        return await self._manager.apply_computed(
-            self._recompute_for_apply, actor_user_id=actor_user_id
-        )
+        state: dict[str, bool] = {}
+
+        async def store() -> None:
+            state["excluded"] = prefix in await self._repo.exclusions()
+            await self._repo.remove_exclusion(prefix)
+
+        async def undo() -> None:
+            if state.get("excluded"):
+                await self._repo.add_exclusion(prefix)
+
+        return await self._store_and_apply(store, undo, actor_user_id=actor_user_id)
 
     async def migrate_manual_into_feeds(
         self, *, actor_user_id: int | None = None
@@ -1182,6 +1280,7 @@ class WarpSplitFeedService:
         surprise.
         """
         now = self._clock()
+        self._prune_alert_ledger(now)
         if cooldown and self._alert_cooldown_sec > 0:
             last = self._alerted_at.get(key)
             if last is not None and now - last < self._alert_cooldown_sec:
@@ -1195,6 +1294,24 @@ class WarpSplitFeedService:
             await sink(text)
         except Exception:
             logger.warning("warp-split: alert delivery failed", exc_info=True)
+
+    def _prune_alert_ledger(self, now: int) -> None:
+        """Keep the cooldown ledger bounded.
+
+        Keys include per-candidate hashes (``rejected:<hash>``), so without this
+        every distinct rejected list stayed in memory for the life of the process.
+        An entry older than the cooldown no longer suppresses anything; past
+        :data:`_ALERT_LEDGER_MAX` live entries the oldest go first.
+        """
+        horizon = max(self._alert_cooldown_sec, 0)
+        stale = [key for key, at in self._alerted_at.items() if now - at >= horizon]
+        for key in stale:
+            del self._alerted_at[key]
+        # Room for the entry the caller is about to record.
+        overflow = len(self._alerted_at) - (_ALERT_LEDGER_MAX - 1)
+        if overflow > 0:
+            for key, _at in sorted(self._alerted_at.items(), key=lambda item: item[1])[:overflow]:
+                del self._alerted_at[key]
 
     async def _alert_source_failures(self, refreshed: Sequence[SourceRefresh]) -> None:
         """Announce feeds that have been failing for a while, or gone stale.
@@ -1219,7 +1336,7 @@ class WarpSplitFeedService:
                         "warp_split_alert_fail_streak",
                         slug=item.slug,
                         count=source.fail_streak,
-                        error=(item.error or "")[:200],
+                        error=h((item.error or "")[:200]),
                     ),
                 )
             age = None if source.last_success_ts <= 0 else now - source.last_success_ts
@@ -1453,6 +1570,16 @@ async def warp_split_feeds_loop(service: WarpSplitFeedService, interval: int) ->
         except Exception:
             logger.warning("WARP split feed refresh failed", exc_info=True)
         await asyncio.sleep(_jittered(interval))
+
+
+def _still_routed(ranges: Sequence[str], routed: Sequence[str]) -> list[str]:
+    """The *ranges* that overlap something in *routed* (worker-thread helper)."""
+    nets = [ipaddress.IPv4Network(item) for item in routed]
+    return [
+        item
+        for item in ranges
+        if any(net.overlaps(ipaddress.IPv4Network(item, strict=False)) for net in nets)
+    ]
 
 
 def _manual_rows_without(manual: Sequence[str], ranges: Sequence[str]) -> tuple[list[str], list[str]]:

@@ -1783,6 +1783,8 @@ STRINGS: dict[str, str] = {
         "режим review: любое изменение применяется руками. Подозрительного в этом не "
         "найдено."
     ),
+    "warp_split_alert_feed_failed": "⚠️ Источник WARP split <code>{slug}</code> не загрузился: {error}",
+    "warp_split_exclude_invalid": "некорректный IPv4 CIDR для исключения: {cidr}",
     "warp_split_alert_fail_streak": (
         "⚠️ Источник <code>{slug}</code> не загружается {count} прогонов подряд: {error}\n"
         "Список продолжает использовать последний удачный вклад."

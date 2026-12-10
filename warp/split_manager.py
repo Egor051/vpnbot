@@ -255,6 +255,7 @@ class WarpSplitManager:
         *,
         force: bool = False,
         actor_user_id: int | None = None,
+        rollback: Callable[[], Awaitable[None]] | None = None,
     ) -> ApplyOutcome:
         """Run *compute* and apply its result, both under the list lock.
 
@@ -266,10 +267,22 @@ class WarpSplitManager:
         the addition would be gone with no error to point at. Handing the
         computation to the manager makes the whole cycle atomic by construction,
         so no caller can forget.
+
+        *rollback* undoes whatever *compute* stored, and runs — still under the
+        lock — when computing or applying fails. A caller that records its change
+        in the database inside *compute* uses it so that a refused change (over
+        the cap, a guard, a helper failure) does not stay in the database for the
+        next merge to pick up; run after the lock is released, a refresh waiting
+        on it could still read the change in between.
         """
         async with self._lock:
-            prefixes = await compute()
-            return await self._apply_locked(prefixes, force=force, actor_user_id=actor_user_id)
+            try:
+                prefixes = await compute()
+                return await self._apply_locked(prefixes, force=force, actor_user_id=actor_user_id)
+            except Exception:
+                if rollback is not None:
+                    await rollback()
+                raise
 
     async def reapply(self) -> ApplyOutcome:
         """Re-run the helper on the current file (recovery after manual edits).

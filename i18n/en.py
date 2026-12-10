@@ -1773,6 +1773,8 @@ STRINGS: dict[str, str] = {
     "warp_split_hold_review": (
         "review mode: every change is applied by hand. Nothing suspicious was found in this one."
     ),
+    "warp_split_alert_feed_failed": "⚠️ WARP split source <code>{slug}</code> failed to load: {error}",
+    "warp_split_exclude_invalid": "not a valid IPv4 CIDR to exclude: {cidr}",
     "warp_split_alert_fail_streak": (
         "⚠️ Split feed <code>{slug}</code> has failed {count} runs in a row: {error}\n"
         "The list keeps using its last good contribution."

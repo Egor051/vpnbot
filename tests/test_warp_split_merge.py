@@ -335,3 +335,48 @@ class TestValidateSlug:
 
     def test_accepts_a_normal_slug(self):
         validate_slug("google-goog")
+
+
+# ── parse bounds (audit Z11-007) ──────────────────────────────────────────────
+
+
+def test_unparseable_lines_are_counted_but_only_sampled() -> None:
+    from warp.split_merge import MAX_INVALID_SAMPLES, parse_cidr_text
+
+    payload = "91.108.4.0/22\n" + "".join(f"junk-{index}\n" for index in range(500))
+    parsed = parse_cidr_text(payload)
+    assert parsed.invalid_count == 500
+    assert len(parsed.invalid_lines) == MAX_INVALID_SAMPLES
+    assert parsed.invalid_lines[0] == "junk-0"
+
+
+def test_google_json_invalid_entries_are_counted_but_only_sampled() -> None:
+    import json
+
+    from warp.split_merge import MAX_INVALID_SAMPLES, parse_google_json
+
+    entries = [{"ipv4Prefix": "8.8.8.0/24"}] + [{"ipv4Prefix": f"bad-{index}"} for index in range(100)]
+    parsed = parse_google_json(json.dumps({"prefixes": entries}))
+    assert parsed.invalid_count == 100
+    assert len(parsed.invalid_lines) == MAX_INVALID_SAMPLES
+
+
+@pytest.mark.parametrize("kind", ["cidr_text", "google_json"])
+def test_a_document_with_more_prefixes_than_the_bound_is_refused(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import warp.split_merge as split_merge
+
+    monkeypatch.setattr(split_merge, "MAX_FEED_NETWORKS", 10)
+    prefixes = [f"10.0.{index}.0/24" for index in range(11)]
+    if kind == "cidr_text":
+        payload = "\n".join(prefixes)
+    else:
+        payload = json.dumps({"prefixes": [{"ipv4Prefix": item} for item in prefixes]})
+    with pytest.raises(split_merge.FeedParseError, match="more than 10"):
+        split_merge.parse_feed(kind, payload)
+    assert len(split_merge.parse_feed(kind, "\n".join(prefixes[:10]) if kind == "cidr_text" else json.dumps(
+        {"prefixes": [{"ipv4Prefix": item} for item in prefixes[:10]]}
+    )).networks) == 10

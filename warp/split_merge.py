@@ -75,6 +75,47 @@ class EmptyFeedError(FeedParseError):
     """
 
 
+# ── parse bounds ──────────────────────────────────────────────────────────────
+
+# A feed body is capped in bytes (WARP_SPLIT_FEED_MAX_BYTES, up to 50 MB), but
+# what it parses INTO is what costs memory on a 1 GB host: every accepted line is
+# an IPv4Network object, every rejected one a kept string. The routed list is
+# capped far lower (WARP_SPLIT_MAX_PREFIXES ≤ 100000) after collapsing, so a
+# single document with more prefixes than this is not a feed this subsystem can
+# use — refusing it (the last good cache stays in use) is cheaper than building
+# it first. The real feeds are two orders of magnitude below: Google ~900,
+# Telegram ~15 (measured 2026-08).
+MAX_FEED_NETWORKS: Final = 200_000
+
+# Unparseable lines are only ever reported (count + first one), so keeping each
+# of them was pure cost — a 50 MB page of junk held millions of strings.
+MAX_INVALID_SAMPLES: Final = 20
+
+
+class _ParseTally:
+    """Accumulates one document's results inside the bounds above."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        self.networks: list[IPv4Net] = []
+        self.invalid: list[str] = []
+        self.invalid_count = 0
+        self.ipv6 = 0
+
+    def add_network(self, network: IPv4Net) -> None:
+        if len(self.networks) >= MAX_FEED_NETWORKS:
+            raise FeedParseError(
+                f"{self.kind}: more than {MAX_FEED_NETWORKS} IPv4 prefixes in one document — "
+                "refused rather than built (the last good copy stays in use)"
+            )
+        self.networks.append(network)
+
+    def add_invalid(self, sample: str) -> None:
+        self.invalid_count += 1
+        if len(self.invalid) < MAX_INVALID_SAMPLES:
+            self.invalid.append(sample[:64])
+
+
 # ── parsed shapes ─────────────────────────────────────────────────────────────
 
 
@@ -85,12 +126,14 @@ class ParsedFeed:
     ``ipv6_skipped`` and ``invalid_lines`` are reported for the panel and the log
     but are never errors on their own: one malformed line must not discard the
     other 98 good ones (that is exactly how a feed provider's stray footer would
-    take the whole split list down).
+    take the whole split list down). ``invalid_lines`` keeps only the first
+    :data:`MAX_INVALID_SAMPLES` of them; ``invalid_count`` counts them all.
     """
 
     networks: tuple[IPv4Net, ...]
     ipv6_skipped: int = 0
     invalid_lines: tuple[str, ...] = ()
+    invalid_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,9 +226,7 @@ def parse_cidr_text(payload: str) -> ParsedFeed:
     text URL an admin adds. IPv6 entries are dropped without complaint (the
     host has no IPv6); unparseable lines are collected, not raised.
     """
-    networks: list[IPv4Net] = []
-    invalid: list[str] = []
-    ipv6 = 0
+    tally = _ParseTally("cidr_text")
     for raw in payload.splitlines():
         line = raw.strip()
         for marker in _COMMENT_CHARS:
@@ -194,12 +235,12 @@ def parse_cidr_text(payload: str) -> ParsedFeed:
             continue
         parsed = _parse_one(line)
         if parsed is None:
-            invalid.append(line[:64])
+            tally.add_invalid(line)
         elif parsed.version != 4:
-            ipv6 += 1
+            tally.ipv6 += 1
         else:
-            networks.append(parsed)
-    return _finish_parse(networks, ipv6, invalid, kind="cidr_text")
+            tally.add_network(parsed)
+    return _finish_parse(tally)
 
 
 def parse_google_json(payload: str) -> ParsedFeed:
@@ -219,27 +260,25 @@ def parse_google_json(payload: str) -> ParsedFeed:
     if not isinstance(entries, list):
         raise FeedParseError("missing or non-list 'prefixes' array")
 
-    networks: list[IPv4Net] = []
-    invalid: list[str] = []
-    ipv6 = 0
+    tally = _ParseTally("google_json")
     for entry in entries:
         if not isinstance(entry, dict):
-            invalid.append(str(entry)[:64])
+            tally.add_invalid(str(entry)[:64])
             continue
         value = entry.get("ipv4Prefix")
         if value is None:
             if entry.get("ipv6Prefix") is not None:
-                ipv6 += 1
+                tally.ipv6 += 1
             continue
         if not isinstance(value, str):
-            invalid.append(str(value)[:64])
+            tally.add_invalid(str(value)[:64])
             continue
         parsed = _parse_one(value)
         if parsed is None or parsed.version != 4:
-            invalid.append(value[:64])
+            tally.add_invalid(value)
         else:
-            networks.append(parsed)
-    return _finish_parse(networks, ipv6, invalid, kind="google_json")
+            tally.add_network(parsed)
+    return _finish_parse(tally)
 
 
 def parse_feed(kind: str, payload: str) -> ParsedFeed:
@@ -258,19 +297,18 @@ def _parse_one(token: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | No
         return None
 
 
-def _finish_parse(
-    networks: list[IPv4Net], ipv6: int, invalid: list[str], *, kind: str
-) -> ParsedFeed:
-    if not networks:
+def _finish_parse(tally: _ParseTally) -> ParsedFeed:
+    if not tally.networks:
         raise EmptyFeedError(
-            f"{kind}: no usable IPv4 prefixes "
-            f"({ipv6} IPv6 skipped, {len(invalid)} unparseable) — "
+            f"{tally.kind}: no usable IPv4 prefixes "
+            f"({tally.ipv6} IPv6 skipped, {tally.invalid_count} unparseable) — "
             "treated as a failed fetch, not as an empty list"
         )
     return ParsedFeed(
-        networks=tuple(sort_networks(networks)),
-        ipv6_skipped=ipv6,
-        invalid_lines=tuple(invalid),
+        networks=tuple(sort_networks(tally.networks)),
+        ipv6_skipped=tally.ipv6,
+        invalid_lines=tuple(tally.invalid),
+        invalid_count=tally.invalid_count,
     )
 
 
