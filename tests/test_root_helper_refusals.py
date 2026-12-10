@@ -710,6 +710,25 @@ def test_xray_apply_success_dir_mode(xray: SimpleNamespace, dir_preexists: bool)
     assert dir_mode == ("0o700" if dir_preexists else "0o755")
 
 
+# Invariant: EVERY directory the helper creates on the way to the config is 0755,
+# not only the leaf — xray (User=nobody) must traverse all of them to open it;
+# an ancestor that already existed keeps its mode (audit Z08-014).
+def test_xray_created_intermediate_dirs_are_traversable(xray: SimpleNamespace) -> None:
+    # Arrange
+    existing = xray.tmp / "usr"
+    existing.mkdir(mode=0o750)
+    os.chmod(existing, 0o750)  # noqa: S103 — a test directory under tmp_path
+
+    # Act
+    rc = xray.h.main(["apply", str(xray.candidate)], stdout=io.StringIO(), stderr=io.StringIO())
+
+    # Assert
+    assert rc == 0
+    created = [xray.tmp / "usr" / "local", xray.tmp / "usr" / "local" / "etc", xray.h.CANONICAL_CONFIG.parent]
+    assert [oct(d.stat().st_mode & 0o777) for d in created] == ["0o755"] * 3
+    assert oct(existing.stat().st_mode & 0o777) == "0o750"
+
+
 # Invariant: status prints the service state and returns systemctl's rc.
 def test_xray_status(xray: SimpleNamespace) -> None:
     # Arrange

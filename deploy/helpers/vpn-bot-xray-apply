@@ -258,17 +258,15 @@ def _prepare_target_dir() -> None:
     while not p.exists():
         to_create.append(p)
         p = p.parent
-    # Create from root to leaf, chmoding each immediately to avoid the world-traversable umask window
+    # Every directory on the way must be traversable by whatever user the xray service
+    # runs as (root, nobody, or a dedicated user) so it can open the 0640 config: a
+    # 0700 intermediate (say a fresh /usr/local/etc) would lock nobody out of the 0755
+    # leaf below it. So each directory WE create is 0755 (standard xray packaging),
+    # set right after mkdir; an operator-provisioned one is never touched. The secret
+    # stays in the 0640 file, which a 0755 directory does not expose.
     for d in reversed(to_create):
         d.mkdir(mode=0o700, exist_ok=True)
-        os.chmod(d, 0o700)
-    # The leaf config dir must be traversable by whatever user the xray service runs
-    # as (root, nobody, or a dedicated user) so it can open the 0640 config. Widen the
-    # leaf to 0755 (standard xray packaging) — only when WE created it, never touching
-    # an operator-provisioned dir. The secret stays in the 0640 file, which a 0755
-    # directory does not expose; freshly-created intermediate dirs stay 0700.
-    if to_create:
-        os.chmod(CANONICAL_CONFIG.parent, 0o755)
+        os.chmod(d, 0o755)  # noqa: S103 — a config directory, see above; the file stays 0640
 
 
 def backup_current() -> Path | None:
