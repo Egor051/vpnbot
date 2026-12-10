@@ -299,6 +299,10 @@ one endpoint.
 - **Cleartext is impossible off-loopback**: a public port without both TLS values makes the
   process refuse to start (`Settings.validate_subscription_ready`), and the loopback bind host is
   validated to be a loopback address.
+- **Idle connections are closed after 15 s** — before the first request as well as between two
+  (`KEEPALIVE_TIMEOUT` in `subscription_server/__main__.py`; aiohttp's own default is an hour), so a
+  client that sends nothing, or a header a byte at a time, cannot pile up connections against the
+  1 GB host. A VPN client fetches one URL and goes.
 - **Which key, read by whom** — the endpoint runs as the unprivileged **`vpn-bot`** user (same as
   `vpnbot-hy2-auth.service`) and reads a **group-readable copy of the already-issued Let's
   Encrypt material** for the server's domain — the same certificate `acme.sh` installs for
