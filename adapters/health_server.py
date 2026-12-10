@@ -37,6 +37,9 @@ def create_health_app(backend_health: BackendHealth) -> web.Application:
             text=json.dumps(body, ensure_ascii=False),
             content_type="application/json",
             status=200 if all_healthy else 503,
+            # A live status: a proxy or a monitor's HTTP cache must not answer
+            # "healthy" for a backend that has degraded since. (audit Z10-024)
+            headers={"Cache-Control": "no-store"},
         )
 
     app.router.add_get("/health", handle_health)

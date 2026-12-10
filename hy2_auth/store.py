@@ -1,11 +1,13 @@
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
 import os
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import quote
 
 import aiosqlite
 
@@ -24,6 +26,19 @@ _ACTIVE_SECRETS_SQL = (
 )
 
 
+def readonly_uri(path: str | Path) -> str:
+    """The ``mode=ro`` SQLite URI of *path*, with the path percent-encoded.
+
+    SQLite parses everything after the first ``?`` as the query and after ``#`` as
+    a fragment, and decodes ``%XX`` in the path: an unescaped ``?`` in the path
+    silently DROPS ``mode=ro`` (a read-write connection, plus an empty file at the
+    truncated path), a ``#`` truncates it, a ``%3F`` opens another file. The
+    absolute path is used so the URI always has an empty authority (``file:///``),
+    whatever the path starts with. (audit Z10-005)
+    """
+    return "file://" + quote(os.path.abspath(path), safe="/") + "?mode=ro"
+
+
 class KeyStoreUnavailable(RuntimeError):
     """The backing DB could not be read (locked, corrupt, missing, disconnected).
 
@@ -37,12 +52,16 @@ class KeyStoreUnavailable(RuntimeError):
 class ReadOnlyKeyStore:
     """Live, read-only view of active Hysteria2 secrets in vpn.db.
 
-    Opens the database with ``mode=ro`` (writes raise) and re-queries on every
-    handshake — there is NO cache, so a revoke (status flip away from 'active')
-    or delete takes effect on the very next authentication. The per-handshake
-    full scan of active keys is deliberate: caching secrets would delay revokes,
-    which is the exact property this module exists to guarantee, so it is kept
-    O(active-keys) per handshake on purpose.
+    Opens the database with ``mode=ro`` (writes raise). A revoke (status flip away
+    from 'active') or delete takes effect on the very next authentication: every
+    handshake asks SQLite for ``PRAGMA data_version``, which changes whenever ANY
+    other connection (the bot) has committed since the last read, and the secrets
+    are re-read whenever it changed. Between two commits nothing in the database
+    can differ, so the handshake is answered from an index of SHA-256(secret) ->
+    secret built from the last read — one dict lookup plus one constant-time
+    compare instead of a full scan, JSON decode and an O(active keys) compare
+    loop per handshake, whose duration also gave the number of keys away.
+    (audit Z10-007)
 
     The connection pins an inode. To keep the revoke guarantee across an operator
     restoring vpn.db by swapping the file (atomic rename), each read checks whether
@@ -58,10 +77,15 @@ class ReadOnlyKeyStore:
         # (st_dev, st_ino) of the file backing the open connection, so a file swap
         # (restore/atomic rename) can be detected and the connection reopened.
         self._file_id: tuple[int, int] | None = None
+        # SHA-256(secret) -> (label, secret) of the last read, valid while the
+        # connection it was read on reports the same data_version.
+        self._index: dict[bytes, tuple[str, bytes]] = {}
+        self._index_conn: aiosqlite.Connection | None = None
+        self._index_version: int | None = None
 
     @property
     def uri(self) -> str:
-        return f"file:{self._db_path}?mode=ro"
+        return readonly_uri(self._db_path)
 
     @property
     def infra_failures(self) -> int:
@@ -79,9 +103,15 @@ class ReadOnlyKeyStore:
 
     async def _open(self) -> None:
         conn = await aiosqlite.connect(self.uri, uri=True)
-        # busy_timeout matters here: the bot is the live writer, so a read that
-        # lands during a checkpoint/commit must wait briefly instead of failing.
-        await conn.execute("PRAGMA busy_timeout = 5000")
+        try:
+            # busy_timeout matters here: the bot is the live writer, so a read that
+            # lands during a checkpoint/commit must wait briefly instead of failing.
+            await conn.execute("PRAGMA busy_timeout = 5000")
+        except BaseException:
+            # Not handed over: close it, or its worker thread outlives the failure.
+            with suppress(Exception):
+                await conn.close()
+            raise
         self._conn = conn
         self._file_id = self._current_file_id()
 
@@ -96,17 +126,24 @@ class ReadOnlyKeyStore:
     async def _reopen_if_replaced(self) -> None:
         """Reopen the connection if vpn.db was swapped on disk (restore/rename).
 
-        A missing/unstatable file leaves the existing connection in place; the
-        query below then fails and surfaces as :class:`KeyStoreUnavailable`
-        (fail-closed), rather than us reopening against a half-written file.
+        A missing/unstatable file leaves an open connection in place: it keeps
+        reading the unlinked inode — the very file the bot's own open connection
+        keeps writing until it restarts, so a revoke still lands in it — rather
+        than us reopening against a half-written file.
+
+        Without a connection (the reopen after a swap failed) every read tries to
+        open again, whatever the file's inode: comparing it with the inode of the
+        file that failed would never reopen once the filesystem hands the fixed
+        file that same, freed, inode number — every handshake rejected until a
+        restart. A missing file then fails the open, i.e. closed. (audit Z10-006)
         """
         current = self._current_file_id()
-        if current is None or current == self._file_id:
+        if self._conn is not None and (current is None or current == self._file_id):
             return
-        logger.warning(
-            "hy2_auth: vpn.db was replaced on disk (inode changed) — reopening read-only connection"
-        )
         if self._conn is not None:
+            logger.warning(
+                "hy2_auth: vpn.db was replaced on disk (inode changed) — reopening read-only connection"
+            )
             with suppress(Exception):
                 await self._conn.close()
             self._conn = None
@@ -118,7 +155,7 @@ class ReadOnlyKeyStore:
             # returns 503 and auth returns ok:false rather than a raw 5xx.
             self._infra_failures += 1
             logger.error(
-                "hy2_auth: reopening vpn.db after a file swap failed (infra failure #%d): %s",
+                "hy2_auth: reopening vpn.db failed (infra failure #%d): %s",
                 self._infra_failures,
                 exc,
             )
@@ -132,24 +169,50 @@ class ReadOnlyKeyStore:
     async def _read_active_rows(self) -> list[aiosqlite.Row]:
         """Run the live SELECT, mapping any DB fault to KeyStoreUnavailable."""
         async with self._lock:
-            await self._reopen_if_replaced()
-            if self._conn is None:
-                raise KeyStoreUnavailable("ReadOnlyKeyStore is not connected")
+            conn = await self._connected()
             try:
-                cursor = await self._conn.execute(
-                    _ACTIVE_SECRETS_SQL, (_KEY_TYPE_HYSTERIA2, _STATUS_ACTIVE)
-                )
+                cursor = await conn.execute(_ACTIVE_SECRETS_SQL, (_KEY_TYPE_HYSTERIA2, _STATUS_ACTIVE))
                 return list(await cursor.fetchall())
             except aiosqlite.Error as exc:
-                self._infra_failures += 1
-                # Loud, distinguishable from a token mismatch: this is the data
-                # plane breaking (DB locked beyond busy_timeout, corrupt, gone).
-                logger.error(
-                    "hy2_auth: live DB read failed (infra failure #%d) — failing closed: %s",
-                    self._infra_failures,
-                    exc,
-                )
-                raise KeyStoreUnavailable(str(exc)) from exc
+                raise self._infra_failure(exc) from exc
+
+    async def _connected(self) -> aiosqlite.Connection:
+        """The live connection (reopened after a swap); the caller holds the lock."""
+        await self._reopen_if_replaced()
+        if self._conn is None:
+            raise KeyStoreUnavailable("ReadOnlyKeyStore is not connected")
+        return self._conn
+
+    def _infra_failure(self, exc: BaseException) -> KeyStoreUnavailable:
+        """Count and log a failed live read; the exception to raise for it."""
+        self._infra_failures += 1
+        # Loud, distinguishable from a token mismatch: this is the data
+        # plane breaking (DB locked beyond busy_timeout, corrupt, gone).
+        logger.error(
+            "hy2_auth: live DB read failed (infra failure #%d) — failing closed: %s",
+            self._infra_failures,
+            exc,
+        )
+        return KeyStoreUnavailable(str(exc))
+
+    async def _data_version(self) -> tuple[aiosqlite.Connection, int]:
+        """The connection and its ``PRAGMA data_version`` — read BEFORE the rows.
+
+        Read first, a commit that lands between the two reads makes the rows newer
+        than the version they are stored under, so the next handshake reads them
+        again; the other order could keep a revoked secret under a version that
+        already contains its revoke.
+        """
+        async with self._lock:
+            conn = await self._connected()
+            try:
+                cursor = await conn.execute("PRAGMA data_version")
+                row = await cursor.fetchone()
+            except aiosqlite.Error as exc:
+                raise self._infra_failure(exc) from exc
+        if row is None:
+            raise self._infra_failure(RuntimeError("PRAGMA data_version returned no row"))
+        return conn, int(row[0])
 
     async def fetch_active_secrets(self) -> list[tuple[str, str]]:
         """Return ``(label, secret)`` for every active Hysteria2 key, read live.
@@ -177,25 +240,45 @@ class ReadOnlyKeyStore:
                 logger.debug("hy2_auth: skipping active key %r — missing/invalid label or secret", label)
         return result
 
+    async def _secret_index(self) -> dict[bytes, tuple[str, bytes]]:
+        """SHA-256(secret) -> (label, secret) of every active key, as of now.
+
+        Rebuilt from a live read whenever the connection changed or another
+        connection committed since the last build (``PRAGMA data_version``).
+        """
+        conn, version = await self._data_version()
+        if conn is self._index_conn and version == self._index_version:
+            return self._index
+        index: dict[bytes, tuple[str, bytes]] = {}
+        for label, secret in await self.fetch_active_secrets():
+            secret_bytes = secret.encode("utf-8")
+            # setdefault: two active keys with one secret keep the first, as the
+            # scan in row order did.
+            index.setdefault(hashlib.sha256(secret_bytes).digest(), (label, secret_bytes))
+        self._index, self._index_conn, self._index_version = index, conn, version
+        return index
+
     async def match(self, incoming_auth: str) -> str | None:
         """Return the stats label of the active key whose secret matches, else None.
 
-        Uses ``hmac.compare_digest`` for a constant-time comparison so the
-        endpoint does not leak secret bytes through response timing. A plain
-        non-match returns ``None`` and is logged only at debug — that is the
-        routine 'wrong token' path and must stay quiet. An infrastructure fault
-        propagates as :class:`KeyStoreUnavailable` (already error-logged + counted).
+        The candidate is found by the SHA-256 of the presented token (a dict
+        lookup: its timing depends on that hash, which says nothing usable about
+        a secret) and then confirmed with ``hmac.compare_digest`` on the secret
+        itself. A plain non-match returns ``None`` and is logged only at debug —
+        that is the routine 'wrong token' path and must stay quiet. An
+        infrastructure fault propagates as :class:`KeyStoreUnavailable` (already
+        error-logged + counted).
         """
         if not isinstance(incoming_auth, str) or not incoming_auth:
             return None
         # Compare on bytes, not str: hmac.compare_digest rejects a non-ASCII str
-        # operand with TypeError, so a weird/non-ASCII client token would blow up
-        # mid-loop. Encoding both sides to UTF-8 first turns that into a clean,
-        # constant-time non-match instead of relying on a broad except upstream.
+        # operand with TypeError. Encoding to UTF-8 first turns a weird/non-ASCII
+        # client token into a clean non-match instead of relying on a broad
+        # except upstream.
         incoming_bytes = incoming_auth.encode("utf-8")
-        for label, secret in await self.fetch_active_secrets():
-            if hmac.compare_digest(secret.encode("utf-8"), incoming_bytes):
-                return label
+        candidate = (await self._secret_index()).get(hashlib.sha256(incoming_bytes).digest())
+        if candidate is not None and hmac.compare_digest(candidate[1], incoming_bytes):
+            return candidate[0]
         logger.debug("hy2_auth: presented token matched no active key")
         return None
 

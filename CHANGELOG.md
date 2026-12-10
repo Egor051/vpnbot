@@ -77,6 +77,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `RELAY_UPSTREAM_HOST` as its DNAT target. (`services/relays.py`, `scripts/vpn-relay-apply`; audit
   Z09-003, Z09-009)
 
+- **The subscription endpoint rate-limits an IPv6 client by its /64.** The bucket of `GET /sub` and
+  `POST /relay/ssh-probe` was the full peer address, and an IPv6 host picks any source in its /64: every
+  request got a fresh bucket and pushed real clients out of the limiter's LRU table. A client is now its
+  IPv4 address or its IPv6 /64 (an IPv4-mapped peer counts as IPv4). (audit Z10-001)
+- **The subscription endpoint closes an idle connection after 15 s.** Its runner kept aiohttp's default
+  keep-alive of 3630 s, armed at accept: a client sending nothing, or a header byte at a time, held a
+  connection of the public TLS port for an hour, enough of them to exhaust the 1 GB host. (audit Z10-002)
+- **The read-only `vpn.db` URI is percent-encoded.** hy2_auth and the subscription endpoint opened
+  `file:{path}?mode=ro`: a `?` in `DB_PATH` dropped `mode=ro` (a read-write connection and a stray empty
+  file), a `#` cut the path, a `%3F` opened another file. Both use `hy2_auth.store.readonly_uri()`, the
+  absolute path percent-encoded behind `file://`. (audit Z10-005)
+- **A Hysteria2 handshake no longer reads every active key.** Each one ran a full SELECT, a `json.loads` per
+  row and an early-return compare loop: on 1 vCPU unauthenticated handshakes cost O(keys) each and their
+  timing told the key count. hy2_auth keeps a SHA-256 index of the secrets, rebuilt only when `PRAGMA
+  data_version` shows a commit (a revoke still applies on the next handshake). (audit Z10-007)
+- **The subscription endpoint gives every other path or method the same empty 404, with no `Server`
+  header.** aiohttp's "404: Not Found", a 405 with `Allow` and `Server: Python/3.12 aiohttp/3.14.5`
+  mapped the endpoint and named exact versions; only a request too malformed to route still gets the
+  parser's 400. (audit Z10-010)
+- **One subscription counts under at most 4 host names a day.** Any valid token sent with 16 junk `Host`
+  headers took all the day's host slots of «🌐 Смена домена», so the old domain read as unused and the
+  domain change could be finished too early. (`subscription_server/hosts.py`; audit Z10-014)
+- **The hy2_auth unit backs off its restarts and talks to loopback only.** It restarted every 5 s for ever;
+  now 5 s to 60 s in 4 steps (`RestartSteps`, `RestartMaxDelaySec`), and `IPAddressDeny=any` with
+  `IPAddressAllow=localhost` (its peers are hysteria-server and the bot's probe). deploy.sh installs the
+  unit as before. (`deploy/vpnbot-hy2-auth.service`; audit Z10-015)
+
 ### Fixed
 
 - **A deploy killed for memory no longer reads «Шаг деплоя: неизвестен».** `redeploy.sh` and the relay
@@ -159,6 +186,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Relay code comments point at the English `docs/relay.md` headings**, the docstring of
   `only_input_filter_failures` says where it differs from the agent's rule, and the agent passes
   `ruff check` again. (audit Z09-011, Z09-012, Z09-014)
+
+- **The sidecars open `vpn.db` again whenever they have no connection.** After a failed reopen they kept
+  comparing inodes: once the fixed file reused the old inode number, hy2_auth refused every handshake until
+  a restart, and the subscription store raised an uncounted `RuntimeError` per request for a missing file.
+  A failed `busy_timeout` no longer leaks the connection; the read-only close skips the WAL checkpoint,
+  which could only fail. (audit Z10-006, Z10-018, Z10-020)
+- **The sidecars refuse a bad configuration in one line and exit 1.** The subscription endpoint read its
+  TLS pair inside the running loop and died on an `EADDRINUSE` traceback for a busy port or a public port
+  equal to the bind port; it now checks all of it before binding. hy2_auth does the same for a listen
+  address off loopback. (audit Z10-008, Z10-009)
+- **Subscription responses stay well-formed.** A header value with a control character (a hub host edited
+  by hand) gives the empty 404 and an error line instead of a dropped connection; `expire=` takes the
+  earliest child expiry by instant, not by text; the «served» line counts the links really served; a
+  switched-off endpoint reads no hub networks. (audit Z10-011, Z10-012, Z10-019, Z10-021)
+- **`GET /health` is `Cache-Control: no-store`** and `tests/test_health_server.py` covers it. (audit
+  Z10-023, Z10-024)
+- **Z10 tests bind nothing off loopback and need no free port**: the public-listener tests started a TLS
+  site on every interface of the host running Phase 1; the closed-port test holds its port; the
+  oversized hy2 body test requires the `200 {"ok": false}` contract. (audit Z10-016, Z10-017, Z10-022)
+- **`docs/subscription*.md` match the code**: the IPv6 /64 client, the per-token bucket through a hub, the
+  15 s idle timeout, the start refusals (the unit is retried, not `failed`) and the Russian «Логирование»
+  section. (audit Z10-025, Z10-013)
 
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 

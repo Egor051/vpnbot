@@ -4,11 +4,13 @@ import logging
 import os
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import aiosqlite
 
 from db.database import Database
+from hy2_auth.store import readonly_uri
 from models.dto import KeyBundle, TrafficScopeTotals, VpnKey
 from models.enums import KeyBundleStatus, VpnKeyStatus
 from repositories.key_bundles import KeyBundleRepository
@@ -52,17 +54,31 @@ class ReadOnlyDatabase(Database):
 
     @property
     def uri(self) -> str:
-        return f"file:{self.path}?mode=ro"
+        # Percent-encoded: a `?`, `#` or `%` in DB_PATH must not drop `mode=ro` or
+        # open another file (hy2_auth.store.readonly_uri, audit Z10-005).
+        return readonly_uri(self.path)
 
     async def connect(self) -> None:
         await self._open_readonly()
 
+    async def close(self) -> None:
+        """Close the connection — no WAL checkpoint: a ``mode=ro`` connection cannot
+        write the database file, so ``Database.close``'s checkpoint only failed."""
+        if self._conn is not None:
+            conn, self._conn = self._conn, None
+            await conn.close()
+
     async def _open_readonly(self) -> None:
         conn = await aiosqlite.connect(self.uri, uri=True)
-        conn.row_factory = aiosqlite.Row
-        # The bot is the live writer and keeps the DB in WAL mode: a read that
-        # lands during a commit/checkpoint must wait briefly rather than fail.
-        await conn.execute("PRAGMA busy_timeout = 5000")
+        try:
+            conn.row_factory = aiosqlite.Row
+            # The bot is the live writer and keeps the DB in WAL mode: a read that
+            # lands during a commit/checkpoint must wait briefly rather than fail.
+            await conn.execute("PRAGMA busy_timeout = 5000")
+        except BaseException:
+            with suppress(Exception):
+                await conn.close()
+            raise
         self._conn = conn
         self._file_id = self._current_file_id()
 
@@ -80,12 +96,18 @@ class ReadOnlyDatabase(Database):
         the database by atomic rename would leave the endpoint serving from the
         old, deleted inode — handing out links for bundles that were revoked in
         the restored file. Same guarantee ``hy2_auth`` makes for handshakes.
+
+        Without a connection (a reopen that failed) every read opens again,
+        whatever the inode — the fixed file may get the freed inode number of the
+        one that failed — and a missing file fails that open with an
+        ``aiosqlite``/OS error, which the callers turn into
+        :class:`BundleStoreUnavailable`. (audit Z10-006)
         """
         current = self._current_file_id()
-        if current is None or current == self._file_id:
+        if self._conn is not None and (current is None or current == self._file_id):
             return
-        logger.warning("subscription: vpn.db was replaced on disk (inode changed) — reopening read-only")
         if self._conn is not None:
+            logger.warning("subscription: vpn.db was replaced on disk (inode changed) — reopening read-only")
             with suppress(Exception):
                 await self._conn.close()
             self._conn = None
@@ -145,10 +167,23 @@ class BundleView:
 
         Children of a bundle are created with one shared ``expires_at``; taking
         the earliest is the truthful answer if that ever stops holding, because
-        that is when the subscription starts losing protocols.
+        that is when the subscription starts losing protocols. Earliest by the
+        instant, not by the string: two offsets (``+03:00`` / ``Z``) do not sort
+        as text (audit Z10-021); an unparseable value sorts last.
         """
-        stamps = sorted(key.expires_at for key in self.keys if key.expires_at)
-        return stamps[0] if stamps else None
+        stamps = [key.expires_at for key in self.keys if key.expires_at]
+        return min(stamps, key=_expiry_sort_key) if stamps else None
+
+
+def _expiry_sort_key(value: str) -> tuple[int, float, str]:
+    """Order ISO expiries by the instant (naive = UTC), unparseable ones last."""
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return (1, 0.0, value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return (0, parsed.timestamp(), value)
 
 
 class ReadOnlyBundleStore:

@@ -35,6 +35,11 @@ FLUSH_EVERY_SECONDS = 60.0
 KEEP_DAYS = 3
 MAX_HOSTS = 16
 MAX_PER_HOST = 20_000
+# A subscription is imported with ONE host (two around a domain change, a hub's in
+# the fallback mode), so this many is plenty — and keeps one token that cycles junk
+# Host headers from taking all MAX_HOSTS slots of the day before the real host is
+# counted (audit Z10-014).
+MAX_HOSTS_PER_FINGERPRINT = 4
 _HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
 
 
@@ -77,7 +82,10 @@ class HostCounter:
             return
         day = time.strftime("%Y-%m-%d", time.localtime(self.clock()))
         per_day = self.days.setdefault(day, {})
-        if name not in per_day and len(per_day) >= MAX_HOSTS:
+        if name not in per_day and (
+            len(per_day) >= MAX_HOSTS
+            or sum(fingerprint in seen for seen in per_day.values()) >= MAX_HOSTS_PER_FINGERPRINT
+        ):
             return
         seen = per_day.setdefault(name, set())
         if fingerprint not in seen and len(seen) < MAX_PER_HOST:

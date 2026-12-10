@@ -9,7 +9,8 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
-from aiohttp import web
+from aiohttp import hdrs, web
+from aiohttp.typedefs import Handler
 
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from models.dto import Relay
@@ -152,10 +153,34 @@ def install_log_guards() -> None:
     logging.getLogger("aiosqlite").setLevel(max(logging.getLogger("aiosqlite").level, logging.INFO))
 
 
+def _client_network(remote: str | None) -> str:
+    """The part of the peer address one client is: an IPv4 address, an IPv6 /64.
+
+    An IPv6 host normally holds a whole /64 and picks source addresses inside it
+    at will (privacy extensions do it on their own), so a bucket per IPv6 address
+    is no limit at all — and every fresh address would also push a real client
+    out of the limiter's bounded table. An IPv4-mapped peer is its IPv4 address.
+    (audit Z10-001)
+    """
+    if not remote:
+        return "unknown"
+    try:
+        address = ipaddress.ip_address(remote)
+    except ValueError:
+        return remote
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        prefix = ipaddress.IPv6Address(int(address) & ~((1 << 64) - 1))
+        return f"{prefix}/64"
+    return str(address)
+
+
 def _client_key(request: web.Request) -> int:
-    """Stable integer bucket for the rate limiter, derived from the peer address."""
-    remote = request.remote or "unknown"
-    return int.from_bytes(hashlib.sha256(remote.encode("utf-8")).digest()[:8], "big")
+    """Stable integer bucket for the rate limiter, derived from the peer address
+    (its /64 for IPv6, see :func:`_client_network`)."""
+    network = _client_network(request.remote)
+    return int.from_bytes(hashlib.sha256(network.encode("utf-8")).digest()[:8], "big")
 
 
 def _token_key(token: str) -> int:
@@ -194,10 +219,15 @@ def _bucket_tag(bucket: int) -> str:
     """The limiter bucket as a short, stable tag for logs.
 
     Hex rather than the raw integer so two lines about the same client are easy
-    to grep together; it is a hash of the peer address, so it identifies the
-    bucket without printing the address itself.
+    to grep together; it is a hash of the peer address (its /64 for IPv6), so it
+    identifies the bucket without printing the address itself.
     """
     return f"{bucket:016x}"
+
+
+def _header_value_ok(value: str) -> bool:
+    """Printable ASCII only: no CR/LF or other control character, nothing to encode."""
+    return value.isascii() and value.isprintable()
 
 
 def _not_found() -> web.Response:
@@ -225,7 +255,9 @@ async def _subscription_handler(request: web.Request) -> web.Response:
         cooldown = config.settings.subscription_rate_limit_seconds
         if cooldown > 0:
             burst = config.settings.subscription_rate_limit_burst
-            hubs = await request.app[_HUB_NETWORKS_KEY].get(store)
+            # The hubs come from the database, which a switched-off endpoint never
+            # reads (audit Z10-012): while it is off every peer is just a peer.
+            hubs = await request.app[_HUB_NETWORKS_KEY].get(store) if config.enabled else ()
             via_hub = _from_hub(request.remote, hubs)
             bucket = _token_key(request.match_info.get("token", "")) if via_hub else _client_key(request)
             try:
@@ -290,6 +322,18 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             return _not_found()
 
         headers = dict(rendered.headers)
+        if not all(_header_value_ok(value) for value in headers.values()):
+            # aiohttp refuses a control character only while it writes the
+            # response, AFTER this handler returned: the connection is dropped
+            # and an "Unhandled exception" logged — not the empty 404 every
+            # refusal of this endpoint is. A value from the database (a relay
+            # host edited by hand) is the only way in. (audit Z10-011)
+            logger.error(
+                "subscription: bundle_id=%s (token %s) — a response header is not printable ASCII; serving 404",
+                view.bundle.id,
+                fingerprint,
+            )
+            return _not_found()
         # The body is a live credential set: never let a proxy or the client
         # store it beyond the request.
         headers["Cache-Control"] = "no-store"
@@ -297,7 +341,7 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             "subscription: served bundle_id=%s (token %s) with %d links",
             view.bundle.id,
             fingerprint,
-            len(view.keys),
+            rendered.link_count,
         )
         counter = request.app[_HOSTS_KEY]
         if counter is not None:
@@ -473,6 +517,31 @@ async def _relay_ssh_probe_handler(request: web.Request) -> web.Response:
         return _not_found()
 
 
+@web.middleware
+async def _uniform_refusals(request: web.Request, handler: Handler) -> web.StreamResponse:
+    """Any other path or method gets the same empty 404 as every refusal here.
+
+    aiohttp's own answers — ``404: Not Found``, ``405: Method Not Allowed`` with
+    an ``Allow`` header — would map the two routes and tell this server apart
+    from anything else on the internet. (audit Z10-010)
+    """
+    try:
+        return await handler(request)
+    except (web.HTTPNotFound, web.HTTPMethodNotAllowed):
+        return _not_found()
+
+
+async def _drop_server_header(_request: web.Request, response: web.StreamResponse) -> None:
+    """No ``Server: Python/3.x aiohttp/3.y.z``: the exact versions on the public
+    port are a fingerprint and a CVE lookup, and no client needs them.
+
+    aiohttp sets the header before it fires ``on_response_prepare``, so the pop
+    holds. (A request too malformed to route is answered by aiohttp's parser
+    before any app code runs, header included.)
+    """
+    response.headers.popall(hdrs.SERVER, None)
+
+
 def build_app(
     store: ReadOnlyBundleStore,
     config: SubscriptionConfig,
@@ -490,7 +559,8 @@ def build_app(
     only about their own SSH ports (see :func:`_relay_ssh_probe_handler`).
     """
     install_log_guards()
-    app = web.Application(client_max_size=_MAX_BODY_BYTES)
+    app = web.Application(client_max_size=_MAX_BODY_BYTES, middlewares=[_uniform_refusals])
+    app.on_response_prepare.append(_drop_server_header)
     app[_STORE_KEY] = store
     app[_CONFIG_KEY] = config
     app[_LIMITER_KEY] = RateLimiter()

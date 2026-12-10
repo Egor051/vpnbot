@@ -171,12 +171,20 @@ bundle with no active children, a malformed child row, an unreadable database, a
 flag being off. (A relay member whose relay is off is skipped, not fatal — see above.) A caller therefore cannot tell a token that never existed from one that was
 revoked, and never receives a partial configuration. The endpoint **never** emits a `5xx`: an
 unexpected fault is caught and answered with the same `404`, so no traceback reaches the
-internet. The one other status is `429` (with `Retry-After`, the seconds left in the current
+internet. Any other path or method gets that same empty `404` too (no `405`, no `Allow`), and no
+response names the server software (the `Server` header is dropped); only a request too malformed
+to route is answered by aiohttp's HTTP parser with its own `400`. The one other status is `429` (with `Retry-After`, the seconds left in the current
 window) from the per-client rate limit, which is applied **before the token is looked at** — so a
 throttled request cannot reveal whether the token exists either. The limit is a fixed window:
 `SUBSCRIPTION_RATE_LIMIT_BURST` requests per `SUBSCRIPTION_RATE_LIMIT_SECONDS` per client, where
-the client is the peer address (a whole NAT shares one bucket, which is why the burst is not 1).
-A refusal never extends the window, and it is logged at `WARNING` with the bucket only.
+the client is the peer address (a whole NAT shares one bucket, which is why the burst is not 1) —
+for an IPv6 peer its **/64**: an IPv6 host normally holds a whole /64 and picks source addresses in
+it at will, so a bucket per address would be no limit at all (an IPv4-mapped peer counts as its IPv4
+address). A peer inside a hub's source IPs (the fallback mode) is limited per **token hash**
+instead, since every client behind the hub shares its address — see
+[relay.md](relay.md#through-the-hub-the-subscription-limit-ssh-probe-health-anomaly-detection),
+residual risk included. A refusal never extends the window, and it is logged at `WARNING` with the
+bucket only.
 
 ### Response headers
 
@@ -196,7 +204,7 @@ The token is a working credential, so it is never logged: aiohttp's access log (
 request line, token included) is switched off in the runner, and every log line refers to a
 bundle by `bundle_id` plus a 12-hex-character SHA-256 fingerprint of the token. A throttled
 request carries neither: the `429` is decided before the token is read, and its `WARNING` line
-names only the limiter bucket (16 hex characters of a SHA-256 of the peer address) and the limit
+names only the limiter bucket (16 hex characters of a SHA-256 of the peer address, its /64 for IPv6) and the limit
 that was hit — enough to see the refusal in `journalctl` and nothing that identifies a token.
 
 ### Relay ssh-probe (`POST /relay/ssh-probe`)
@@ -267,7 +275,9 @@ per local day and per request `Host` (port dropped, lower-case; an IPv6 literal 
 counted), the subscriptions it served — the token's log fingerprint (12 hex of SHA-256, never the
 token), each once — in `$RUNTIME_DIRECTORY/hosts.json` (the unit's `RuntimeDirectory=`,
 `/run/vpn-bot-subscription`, 0700, the bot's user), written atomically at most once a minute and
-when the process stops (`subscription_server/hosts.py`). A 404 is never counted. The bot reads it
+when the process stops (`subscription_server/hosts.py`). A 404 is never counted, and one
+subscription is counted under at most 4 hosts a day (it is imported with one), so a token sent
+with junk `Host` headers cannot take the day's 16 host slots from the real ones. The bot reads it
 for the migration counter of «🌐 Смена домена» ([domain-change.md](domain-change.md)) and keeps
 what it saw. Outside the unit (no `RUNTIME_DIRECTORY`) nothing is counted.
 
@@ -289,6 +299,10 @@ one endpoint.
 - **Cleartext is impossible off-loopback**: a public port without both TLS values makes the
   process refuse to start (`Settings.validate_subscription_ready`), and the loopback bind host is
   validated to be a loopback address.
+- **Idle connections are closed after 15 s** — before the first request as well as between two
+  (`KEEPALIVE_TIMEOUT` in `subscription_server/__main__.py`; aiohttp's own default is an hour), so a
+  client that sends nothing, or a header a byte at a time, cannot pile up connections against the
+  1 GB host. A VPN client fetches one URL and goes.
 - **Which key, read by whom** — the endpoint runs as the unprivileged **`vpn-bot`** user (same as
   `vpnbot-hy2-auth.service`) and reads a **group-readable copy of the already-issued Let's
   Encrypt material** for the server's domain — the same certificate `acme.sh` installs for
@@ -418,11 +432,16 @@ curl -si https://<domain>:2096/sub/definitely-not-a-real-token | head -1   # exp
 Setting `SUBSCRIPTION_PUBLIC_PORT` without **both** `SUBSCRIPTION_TLS_CERT` and
 `SUBSCRIPTION_TLS_KEY` makes the process log `subscription endpoint refuses to start: ...` and
 exit `1` (`Settings.validate_subscription_ready`, called from `subscription_server.config`).
-Under `Restart=on-failure` systemd then retries and the unit ends up `failed`. **This is the
-feature, not a bug**: the response body is a complete set of a user's client links, so the
-only alternative — binding the public port in cleartext — is the one outcome that must not be
-reachable by editing `.env`. If the unit will not come up after a `.env` change, read the
-journal before touching anything else; that line names exactly which value is missing.
+The same one line, with no traceback, ends every other start the endpoint cannot make: a TLS pair
+it cannot read (checked before the database is opened or any port is bound), a
+`SUBSCRIPTION_PUBLIC_PORT` equal to `SUBSCRIPTION_BIND_PORT`, and a port another process holds.
+Under `Restart=on-failure` systemd then retries every 5 s, and every attempt pays the ~20 s import
+of the [start-to-bind delay](#start-to-bind-delay) on the 1-vCPU host, until the configuration is
+fixed — stop the unit while you fix it. **This is the feature, not a bug**: the response body is a
+complete set of a user's client links, so the only alternative — binding the public port in
+cleartext — is the one outcome that must not be reachable by editing `.env`. If the unit will not
+come up after a `.env` change, read the journal before touching anything else; that line names
+exactly which value is missing.
 
 ### Start-to-bind delay
 

@@ -555,16 +555,41 @@ async def test_malformed_tokens_never_reach_the_database(
 
 
 async def test_only_the_sub_and_the_relay_probe_routes_exist(tmp_path: Path) -> None:
-    """Two routes, one method each. No health endpoint, no listing, no writes."""
+    """Two routes, one method each. No health endpoint, no listing, no writes —
+    and anything else is the same empty 404 as every refusal (Z10-010: aiohttp's
+    "404: Not Found" / "405: Method Not Allowed" + Allow mapped the routes)."""
     harness = await _seed(tmp_path)
     client, store = await _client(harness)
     try:
-        assert (await client.get("/healthz")).status == 404
-        assert (await client.get("/")).status == 404
-        assert (await client.get("/sub/")).status == 404
-        assert (await client.post(f"/sub/{harness.token}")).status == 405
-        assert (await client.get("/relay/ssh-probe")).status == 405
-        assert (await client.post("/relay/ssh-probe/x", data=b"[22]")).status == 404
+        for resp in (
+            await client.get("/healthz"),
+            await client.get("/"),
+            await client.get("/sub/"),
+            await client.post(f"/sub/{harness.token}"),
+            await client.get("/relay/ssh-probe"),
+            await client.post("/relay/ssh-probe/x", data=b"[22]"),
+            await client.request("PUT", "/sub/x"),
+        ):
+            assert resp.status == 404
+            assert await resp.text() == ""
+            assert "Allow" not in resp.headers
+            assert "Server" not in resp.headers
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_no_response_names_the_server_software(tmp_path: Path) -> None:
+    """Z10-010: every response carried `Server: Python/3.x aiohttp/3.y.z`."""
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=1)
+    client, store = await _client(harness)
+    try:
+        ok = await client.get(f"/sub/{harness.token}")
+        throttled = await client.get(f"/sub/{harness.token}")
+        assert (ok.status, throttled.status) == (200, 429)
+        for resp in (ok, throttled):
+            assert "Server" not in resp.headers
     finally:
         await client.close()
         await store.close()
@@ -596,6 +621,33 @@ async def test_disabled_flag_answers_404_and_never_reads_the_database(tmp_path: 
         assert resp.status == 404
         assert await resp.text() == ""
         assert reads == 0, "a disabled endpoint must not touch the database"
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_disabled_flag_reads_no_hub_networks_either(tmp_path: Path) -> None:
+    """Z10-012: with the rate limit on, the hub lookup in front of the limiter read
+    the relays table even while SUBSCRIPTION_ENABLED=false."""
+    harness = await _seed(
+        tmp_path, subscription_enabled=False, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=2
+    )
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    reads: list[str] = []
+
+    async def _no_relays() -> object:
+        reads.append("relays")
+        raise AssertionError("a disabled endpoint must not read the relays table")
+
+    store.load_relays = _no_relays  # type: ignore[method-assign]
+    client = TestClient(TestServer(build_app(store, load_config(harness.settings))))
+    await client.start_server()
+    try:
+        statuses = [(await client.get(f"/sub/{harness.token}")).status for _ in range(3)]
+        assert statuses == [404, 404, 429], "still limited per peer, still a bare 404"
+        assert reads == []
     finally:
         await client.close()
         await store.close()
@@ -683,6 +735,36 @@ async def test_unexpected_error_never_surfaces_a_500(tmp_path: Path, monkeypatch
         resp = await client.get(f"/sub/{harness.token}")
         assert resp.status == 404
         assert await resp.text() == ""
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+@pytest.mark.parametrize("bad", ["vpn.example.net\r\nSet-Cookie: x=1", "a\x00b", "хост.example.net"],
+                         ids=["crlf", "nul", "non_ascii"])
+async def test_a_header_that_cannot_be_sent_is_the_empty_404(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    """Z10-011: aiohttp refuses a control character only while writing the response,
+    after the handler returned — the connection was dropped and an "Unhandled
+    exception" logged, not the endpoint's empty 404."""
+    from subscription_server import server as server_module
+
+    real = server_module.render_subscription
+
+    def _with_bad_header(*args: object, **kwargs: object) -> object:
+        rendered = real(*args, **kwargs)  # type: ignore[arg-type]
+        return replace(rendered, headers={**rendered.headers, "fallback-url": bad})
+
+    monkeypatch.setattr(server_module, "render_subscription", _with_bad_header)
+    harness = await _seed(tmp_path)
+    client, store = await _client(harness)
+    try:
+        resp = await client.get(f"/sub/{harness.token}")
+        assert resp.status == 404
+        assert await resp.text() == ""
+        assert "Set-Cookie" not in resp.headers
     finally:
         await client.close()
         await store.close()
@@ -1036,6 +1118,15 @@ def test_expire_uses_the_earliest_child_expiry() -> None:
     )
     assert view.expires_at == EXPIRES_AT
 
+    # Z10-021: earliest by the instant, not by the text. 03:00+03:00 is midnight
+    # UTC, i.e. before 01:00Z, although it sorts after it as a string.
+    mixed = BundleView(
+        bundle=None,  # type: ignore[arg-type]
+        keys=(_key(1, "2030-01-01T01:00:00Z"), _key(2, "2030-01-01T03:00:00+03:00"), _key(3, "garbage")),
+        traffic=(),
+    )
+    assert mixed.expires_at == "2030-01-01T03:00:00+03:00"
+
 
 # ── rate limiting ─────────────────────────────────────────────────────────────
 
@@ -1239,6 +1330,49 @@ def test_client_key_is_derived_from_the_peer_address_alone() -> None:
     assert key(None) == key(None)
 
 
+
+def test_an_ipv6_client_is_its_slash_64() -> None:
+    """Z10-001: an IPv6 host holds a whole /64 and picks source addresses in it at
+    will, so a bucket per address was no limit at all. One /64 is one client; an
+    IPv4-mapped peer is its IPv4 address."""
+    from subscription_server.server import _client_key, _client_network
+
+    def key(remote: str | None) -> int:
+        return _client_key(SimpleNamespace(remote=remote))  # type: ignore[arg-type]
+
+    assert key("2001:db8:1:2::1") == key("2001:db8:1:2:ffff:ffff:ffff:ffff")
+    assert key("2001:db8:1:2::1") == key("2001:db8:1:2:abcd::1%eth0")
+    assert key("2001:db8:1:2::1") != key("2001:db8:1:3::1")
+    assert key("::ffff:203.0.113.7") == key("203.0.113.7")
+    assert _client_network("2001:db8:1:2:3:4:5:6") == "2001:db8:1:2::/64"
+    assert _client_network("203.0.113.7") == "203.0.113.7"
+    assert _client_network(None) == "unknown"
+
+
+async def test_fresh_ipv6_addresses_of_one_host_share_its_limit(tmp_path: Path) -> None:
+    """Through the endpoint: the burst is spent by one /64, whichever address in it asks."""
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=2)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    peers = iter(f"2001:db8:5:6::{n:x}" for n in range(1, 100))
+
+    @web.middleware
+    async def _rotating_peer(request: web.Request, handler: Handler) -> web.StreamResponse:
+        return await handler(request.clone(remote=next(peers)))
+
+    app = build_app(store, load_config(harness.settings))
+    app.middlewares.append(_rotating_peer)
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    try:
+        statuses = [(await client.get(f"/sub/{harness.token}")).status for _ in range(3)]
+        assert statuses == [200, 200, 429]
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
 async def test_one_peer_cannot_throttle_another(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Buckets are per address: a client that burns its allowance must not cost
     an unrelated address a single request."""
@@ -1276,6 +1410,30 @@ async def test_rate_limit_disabled_by_zero(tmp_path: Path) -> None:
     try:
         for _ in range(3):
             assert (await client.get(f"/sub/{harness.token}")).status == 200
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_the_served_line_counts_the_links_actually_served(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z10-019: «served … with N links» counted every active child, also one that
+    was skipped (its relay is gone) and so never reached the body."""
+    harness = await _seed(tmp_path)
+    keys = await harness.bundles.list_keys_of_bundle(harness.bundle_id)
+    await harness.db.conn.execute("UPDATE vpn_keys SET relay = 'gone' WHERE id = ?", (keys[0].id,))
+    await harness.db.conn.commit()
+    client, store = await _client(harness)
+    try:
+        with caplog.at_level(logging.INFO, logger="subscription_server.server"):
+            resp = await client.get(f"/sub/{harness.token}")
+        assert resp.status == 200
+        served = len(_decode(await resp.text()))
+        assert served == len(keys) - 1
+        (line,) = [r.getMessage() for r in caplog.records if "served bundle_id" in r.getMessage()]
+        assert line.endswith(f"with {served} links")
     finally:
         await client.close()
         await store.close()
@@ -1447,6 +1605,103 @@ async def test_store_reopens_after_the_db_file_is_swapped(tmp_path: Path) -> Non
         await store.close()
 
 
+@pytest.mark.parametrize("dirname", ["we?ird", "we#ird", "we%3Fird"], ids=["question", "hash", "percent"])
+async def test_store_uri_keeps_mode_ro_whatever_the_path_holds(tmp_path: Path, dirname: str) -> None:
+    """Z10-005: an unescaped `?` in DB_PATH dropped `mode=ro` (a writable connection
+    plus an empty file at the truncated path); `#` and `%3F` opened another file."""
+    import aiosqlite
+
+    harness = await _seed(tmp_path / dirname)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    try:
+        assert store.uri.startswith("file:///") and store.uri.endswith("?mode=ro")
+        assert await store.load_active_bundle(harness.token) is not None
+        with pytest.raises(aiosqlite.OperationalError, match="readonly"):
+            await store._db.conn.execute("CREATE TABLE evil (x)")
+        assert sorted(p.name for p in tmp_path.iterdir()) == [dirname], "no stray file at a truncated path"
+    finally:
+        await store.close()
+        await harness.db.close()
+
+
+async def test_store_reconnects_after_a_failed_reopen_even_on_a_reused_inode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Z10-006: after a reopen that failed, the next read opens again even when the
+    file has the inode number on record (a freed inode is reused)."""
+    import aiosqlite
+
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    try:
+        real_open = store._db._open_readonly
+
+        async def _broken() -> None:
+            raise aiosqlite.OperationalError("unable to open database file")
+
+        monkeypatch.setattr(store._db, "_open_readonly", _broken)
+        store._db._file_id = (-1, -1)  # an inode change triggers the reopen
+        with pytest.raises(BundleStoreUnavailable):
+            await store.load_active_bundle(harness.token)
+        assert store._db._conn is None
+        monkeypatch.setattr(store._db, "_open_readonly", real_open)
+        store._db._file_id = store._db._current_file_id()
+        assert await store.load_active_bundle(harness.token) is not None
+    finally:
+        await store.close()
+        await harness.db.close()
+
+
+async def test_a_missing_database_without_a_connection_is_an_infra_failure_not_a_crash(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z10-006: with no connection and no file, a read used to raise a bare
+    RuntimeError("Database is not connected") — no infra count, a traceback per
+    request, and a hub cache that never got its expiry set."""
+    harness = await _seed(tmp_path)
+    await harness.db.close()
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    await store.close()
+    harness.db.path.unlink()
+    try:
+        with caplog.at_level(logging.ERROR), pytest.raises(BundleStoreUnavailable):
+            await store.load_active_bundle(harness.token)
+        with pytest.raises(BundleStoreUnavailable):
+            await store.load_relays()
+        assert store.infra_failures == 2
+        assert await store.healthcheck() is False
+        assert not harness.db.path.exists(), "a read-only open must never create the database"
+    finally:
+        await store.close()
+
+
+async def test_closing_the_read_only_store_runs_no_wal_checkpoint(tmp_path: Path) -> None:
+    """Z10-020: Database.close() checkpoints the WAL; on a mode=ro connection that
+    can only fail (disk I/O error), so the read-only database closes plainly."""
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    statements: list[str] = []
+    conn = store._db._conn
+    assert conn is not None
+    real_execute = conn.execute
+
+    def _spy(sql: str, *args: object, **kwargs: object) -> object:
+        statements.append(sql)
+        return real_execute(sql, *args, **kwargs)  # type: ignore[arg-type]
+
+    conn.execute = _spy  # type: ignore[method-assign]
+    try:
+        await store.close()
+        assert store._db._conn is None
+        assert not [sql for sql in statements if "wal_checkpoint" in sql]
+    finally:
+        await harness.db.close()
+
+
 # ── config ────────────────────────────────────────────────────────────────────
 
 
@@ -1575,13 +1830,11 @@ async def _run_sites(
     and `::`) and a v4-only one once, so a count is a property of the runner, not
     of the endpoint.
     """
-    from aiohttp import web
-
-    from subscription_server.__main__ import _start_sites
+    from subscription_server.__main__ import _start_sites, make_runner
 
     store = ReadOnlyBundleStore(harness.db.path)
     await store.connect()
-    runner = web.AppRunner(build_app(store, config), access_log=None)
+    runner = make_runner(build_app(store, config))
     await runner.setup()
     await _start_sites(runner, config)
     bound = [(str(address[0]), int(address[1])) for address in runner.addresses]
@@ -1626,34 +1879,50 @@ async def test_runner_binds_loopback_only_while_tls_is_off(tmp_path: Path) -> No
         await harness.db.close()
 
 
-async def test_public_listener_terminates_tls_in_process(tmp_path: Path) -> None:
+def _sites_on_loopback(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str | None, int, bool]]:
+    """Record every site _start_sites asks for, and bind the public one on loopback.
+
+    The public site asks for EVERY interface (host=None); binding that for real
+    would open a TLS port on every address of the machine running pytest — on a
+    deploy (Phase 1) the production server — and depend on that port being free
+    on all of them (audit Z10-016). The request is what the assertions check; the
+    socket goes to 127.0.0.1 on an ephemeral port.
+    """
+    import subscription_server.__main__ as main_module
+
+    requested: list[tuple[str | None, int, bool]] = []
+    real_site = main_module.web.TCPSite
+
+    def _site(runner: web.BaseRunner, host: str | None, port: int, **kwargs: object) -> web.TCPSite:
+        requested.append((host, port, kwargs.get("ssl_context") is not None))
+        if host is None:
+            host, port = "127.0.0.1", 0
+        return real_site(runner, host, port, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(main_module.web, "TCPSite", _site)
+    return requested
+
+
+async def test_public_listener_terminates_tls_in_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """End-to-end proof of the chosen TLS design (option (a)): the endpoint itself
-    speaks HTTPS on the public port — no reverse proxy anywhere — and serves the
-    very same base64 body the loopback socket does."""
+    speaks HTTPS on the public port — no reverse proxy anywhere — on every
+    interface, and serves the very same base64 body the loopback socket does."""
     pytest.importorskip("cryptography")
     import aiohttp
 
     harness = await _seed(tmp_path)
     cert_path, key_path = _self_signed_pair(tmp_path)
-    # public_port=0 means "disabled", so pick a concrete free port for this one.
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        free_port = int(probe.getsockname()[1])
-    config = _config(harness, tmp_path, public_port=free_port, tls_cert=cert_path, tls_key=key_path)
+    requested = _sites_on_loopback(monkeypatch)
+    config = _config(harness, tmp_path, public_port=2096, tls_cert=cert_path, tls_key=key_path)
 
     runner, store, bound = await _run_sites(harness, config)
     try:
-        # The public site binds every interface, so a dual-stack runner reports it
-        # twice (0.0.0.0 + ::) and a v4-only one once: assert on what is actually
-        # promised — a loopback plain socket plus a non-loopback TLS socket.
-        assert any(_is_loopback(host) and port != free_port for host, port in bound), bound
-        public = [(host, port) for host, port in bound if port == free_port]
-        assert public, bound
-        assert any(not _is_loopback(host) for host, _ in public), public
+        # A loopback plain site, then the public TLS site on every interface.
+        assert requested == [("127.0.0.1", 0, False), (None, 2096, True)]
+        assert len(bound) == 2 and all(_is_loopback(host) for host, _ in bound), bound
+        tls_port = bound[1][1]  # runner.addresses lists the sites in start order
         async with aiohttp.ClientSession() as session:
-            async with session.get(
-                f"https://127.0.0.1:{free_port}/sub/{harness.token}", ssl=False
-            ) as resp:
+            async with session.get(f"https://127.0.0.1:{tls_port}/sub/{harness.token}", ssl=False) as resp:
                 assert resp.status == 200
                 assert len(_decode(await resp.text())) == 5
                 assert resp.headers["Profile-Update-Interval"] == "12"
@@ -1663,24 +1932,50 @@ async def test_public_listener_terminates_tls_in_process(tmp_path: Path) -> None
         await harness.db.close()
 
 
-async def test_disabled_feature_holds_no_public_socket(tmp_path: Path) -> None:
+async def test_disabled_feature_holds_no_public_socket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """With SUBSCRIPTION_ENABLED=false the public listener is not started at all:
     a port that could only ever answer 404 is attack surface with no function."""
     pytest.importorskip("cryptography")
     harness = await _seed(tmp_path, subscription_enabled=False)
     cert_path, key_path = _self_signed_pair(tmp_path)
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        free_port = int(probe.getsockname()[1])
-    config = _config(harness, tmp_path, public_port=free_port, tls_cert=cert_path, tls_key=key_path)
+    requested = _sites_on_loopback(monkeypatch)
+    config = _config(harness, tmp_path, public_port=2096, tls_cert=cert_path, tls_key=key_path)
 
     runner, store, bound = await _run_sites(harness, config)
     try:
+        assert requested == [("127.0.0.1", 0, False)], f"public site asked for while disabled: {requested}"
         assert bound, "the loopback site must still be up"
         assert all(_is_loopback(host) for host, _ in bound), bound
-        assert all(port != free_port for _, port in bound), f"public port bound while disabled: {bound}"
     finally:
         await runner.cleanup()  # type: ignore[attr-defined]
+        await store.close()
+        await harness.db.close()
+
+
+async def test_an_idle_or_dribbling_connection_is_closed_at_the_keepalive_timeout(tmp_path: Path) -> None:
+    """Z10-002: aiohttp's default idle timeout (3630 s, armed at accept) let a client
+    hold a connection of the public port for an hour by sending nothing — or a
+    header byte at a time. The endpoint's runner closes it after KEEPALIVE_TIMEOUT."""
+    from subscription_server.__main__ import KEEPALIVE_TIMEOUT, make_runner
+
+    assert KEEPALIVE_TIMEOUT <= 30
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    runner = make_runner(build_app(store, load_config(harness.settings)), keepalive_timeout=0.3)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = int(runner.addresses[0][1])
+    try:
+        for opening in (b"", b"GET /sub/"):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(opening)
+            await writer.drain()
+            assert await asyncio.wait_for(reader.read(), 5.0) == b"", "the server must close it"
+            writer.close()
+    finally:
+        await runner.cleanup()
         await store.close()
         await harness.db.close()
 
@@ -1697,6 +1992,92 @@ def test_main_exits_instead_of_starting_misconfigured(tmp_path: Path, monkeypatc
     with pytest.raises(SystemExit) as exc:
         main_module.main()
     assert exc.value.code == 1
+
+
+def test_main_reads_the_tls_pair_before_anything_binds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z10-008: an unreadable TLS key used to surface from inside the running loop,
+    after the database was opened and the loopback site bound, as a traceback. It
+    is now the same one-line refusal as every other bad configuration, before
+    anything starts."""
+    import subscription_server.__main__ as main_module
+
+    settings = _settings(
+        tmp_path,
+        subscription_public_port=2096,
+        subscription_tls_cert=tmp_path / "missing-fullchain.pem",
+        subscription_tls_key=tmp_path / "missing-privkey.pem",
+        subscription_lock_path=tmp_path / "sub.lock",
+    )
+    started: list[object] = []
+
+    async def _never(config: SubscriptionConfig) -> None:
+        started.append(config)
+
+    monkeypatch.setattr(main_module, "load_config", lambda: load_config(settings))
+    monkeypatch.setattr(main_module, "_run", _never)
+    with caplog.at_level(logging.ERROR, logger="subscription_server"), pytest.raises(SystemExit) as exc:
+        main_module.main()
+    assert exc.value.code == 1
+    assert started == [], "nothing may start with an unreadable TLS pair"
+    (line,) = [r.getMessage() for r in caplog.records if r.name == "subscription_server"]
+    assert line.startswith("subscription endpoint refuses to start: ") and "TLS" in line
+
+
+def test_main_turns_a_refusal_raised_while_starting_into_exit_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import subscription_server.__main__ as main_module
+
+    settings = _settings(tmp_path, subscription_lock_path=tmp_path / "sub.lock")
+
+    async def _port_taken(config: SubscriptionConfig) -> None:
+        raise SubscriptionConfigError("не удалось занять порт 127.0.0.1:8445: [Errno 98] Address already in use")
+
+    monkeypatch.setattr(main_module, "load_config", lambda: load_config(settings))
+    monkeypatch.setattr(main_module, "_run", _port_taken)
+    with caplog.at_level(logging.ERROR, logger="subscription_server"), pytest.raises(SystemExit) as exc:
+        main_module.main()
+    assert exc.value.code == 1
+    assert any("refuses to start" in r.getMessage() and "8445" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_port_that_cannot_be_bound_is_a_refusal_not_a_traceback(tmp_path: Path) -> None:
+    from subscription_server.__main__ import _start_sites, make_runner
+
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    holder.bind(("127.0.0.1", 0))
+    holder.listen(1)
+    taken = int(holder.getsockname()[1])
+    runner = make_runner(build_app(store, _config(harness, tmp_path, bind_port=taken)))
+    await runner.setup()
+    try:
+        with pytest.raises(SubscriptionConfigError, match=str(taken)):
+            await _start_sites(runner, _config(harness, tmp_path, bind_port=taken))
+    finally:
+        holder.close()
+        await runner.cleanup()
+        await store.close()
+        await harness.db.close()
+
+
+def test_a_public_port_equal_to_the_bind_port_is_refused(tmp_path: Path) -> None:
+    """Z10-008: the public site binds every interface, loopback included, so the same
+    port as the loopback site could only fail with EADDRINUSE after ~20 s of imports."""
+    clash = dict(
+        subscription_bind_port=2096,
+        subscription_public_port=2096,
+        subscription_tls_cert=tmp_path / "c.pem",
+        subscription_tls_key=tmp_path / "k.pem",
+    )
+    with pytest.raises(SubscriptionConfigError, match="SUBSCRIPTION_BIND_PORT"):
+        load_config(_settings(tmp_path, **clash))
+    # While the feature is off no public site is bound, so nothing collides.
+    assert load_config(_settings(tmp_path, subscription_enabled=False, **clash)).public_port == 2096
 
 
 # ── render unit-level guards ──────────────────────────────────────────────────
@@ -2461,15 +2842,17 @@ async def test_tcp_connect_reports_an_open_and_a_closed_port() -> None:
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
     open_port = listener.getsockname()[1]
+    # Bound and never listening: refused for sure, and held, so no other process
+    # can take the port between the bind and the connect (audit Z10-017).
     closed = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     closed.bind(("127.0.0.1", 0))
     closed_port = closed.getsockname()[1]
-    closed.close()
     try:
         assert await tcp_connect("127.0.0.1", open_port, 2.0) is True
         assert await tcp_connect("127.0.0.1", closed_port, 2.0) is False
     finally:
         listener.close()
+        closed.close()
 
 
 async def test_tcp_connect_gives_up_at_its_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2843,3 +3226,22 @@ def test_the_host_counter_lives_in_the_units_runtime_directory() -> None:
     assert hosts_file_from_env({}) is None and hosts_file_from_env({"RUNTIME_DIRECTORY": "relative"}) is None
     assert request_host("Edge.Example.org.:443") == "edge.example.org"
     assert request_host("a b") is None and request_host("[::1]") is None and request_host(None) is None
+
+
+def test_one_subscription_cannot_fill_the_days_host_slots(tmp_path: Path) -> None:
+    """Z10-014: the day's MAX_HOSTS slots went to the first names seen, so the holder
+    of one valid token could fill them with junk Host headers and the real old domain
+    was not counted that day — «🌐 Смена домена» would read nobody still on it."""
+    from subscription_server.hosts import MAX_HOSTS, MAX_HOSTS_PER_FINGERPRINT, HostCounter
+
+    counter = HostCounter(tmp_path / "hosts.json", clock=lambda: 1_764_500_000.0, flush_every=3600.0)
+    for n in range(MAX_HOSTS * 2):
+        counter.record(f"junk{n}.example.net", "aaaaaaaaaaaa")
+    counter.record("old.example.net", "bbbbbbbbbbbb")
+    (day,) = counter.days
+    hosts = counter.days[day]
+    assert sum("aaaaaaaaaaaa" in seen for seen in hosts.values()) == MAX_HOSTS_PER_FINGERPRINT
+    assert hosts["old.example.net"] == {"bbbbbbbbbbbb"}
+    # A host already counted still takes the fingerprint: no slot is spent on it.
+    counter.record("old.example.net", "aaaaaaaaaaaa")
+    assert hosts["old.example.net"] == {"aaaaaaaaaaaa", "bbbbbbbbbbbb"}

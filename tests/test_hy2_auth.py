@@ -94,6 +94,27 @@ def test_parse_loopback_listen_rejects_non_loopback(listen: str) -> None:
         parse_loopback_listen(listen)
 
 
+def test_main_refuses_a_non_loopback_listen_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z10-009: the bad value used to be parsed inside asyncio.run and leave as a
+    traceback; it is now one «refuses to start» line and exit 1, before the loop."""
+    import hy2_auth.__main__ as main_module
+
+    started: list[object] = []
+
+    async def _never(config: object) -> None:
+        started.append(config)
+
+    monkeypatch.setattr(main_module, "load_config", lambda: load_config({"HYSTERIA2_AUTH_LISTEN": "0.0.0.0:8444"}))
+    monkeypatch.setattr(main_module, "_run", _never)
+    with caplog.at_level(logging.ERROR, logger="hy2_auth"), pytest.raises(SystemExit) as exc:
+        main_module.main()
+    assert exc.value.code == 1
+    assert started == []
+    assert any(r.getMessage().startswith("hy2_auth refuses to start: ") for r in caplog.records)
+
+
 def test_parse_loopback_listen_rejects_bad_format() -> None:
     with pytest.raises(Hy2AuthConfigError):
         parse_loopback_listen("127.0.0.1")
@@ -448,11 +469,11 @@ async def test_endpoint_oversized_body_fails_closed(tmp_path: Path) -> None:
         resp = await client.post(
             "/auth", data=oversized, headers={"Content-Type": "application/json"}
         )
-        # Never authenticated, never a 5xx: either the handler catches the
-        # too-large read (200 {ok:false}) or aiohttp rejects it (413).
-        assert resp.status in (200, 413)
-        if resp.status == 200:
-            assert await resp.json() == {"ok": False}
+        # Never authenticated, never a non-200: the handler catches the too-large
+        # read itself, so Hysteria gets the same 200 {ok:false} as for any other
+        # rejection (audit Z10-022: this used to accept a 413 as well).
+        assert resp.status == 200
+        assert await resp.json() == {"ok": False}
     finally:
         await client.close()
         await store.close()
@@ -467,3 +488,192 @@ def test_health_probe_normalises_localhost() -> None:
 
     probe = Hysteria2AuthHealthProbe(auth_listen="localhost:8444")
     assert probe._url == "http://127.0.0.1:8444/healthz"
+
+
+# ── audit Z10: the read-only URI, the reconnect, the secret index ─────────────
+
+
+@pytest.mark.parametrize("dirname", ["we?ird", "we#ird", "we%3Fird"], ids=["question", "hash", "percent"])
+async def test_store_uri_keeps_mode_ro_whatever_the_path_holds(tmp_path: Path, dirname: str) -> None:
+    """Z10-005: the path goes into the SQLite URI percent-encoded. Unescaped, a `?`
+    dropped `mode=ro` (a read-write connection, and an empty file created at the
+    truncated path), a `#` cut the path and a `%3F` opened another file."""
+    base = tmp_path / dirname
+    base.mkdir()
+    db = await _seed_db(base)
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    try:
+        assert store.uri.startswith("file:///") and store.uri.endswith("?mode=ro")
+        assert await store.match(ACTIVE_SECRET) == ACTIVE_LABEL
+        with pytest.raises(aiosqlite.OperationalError, match="readonly"):
+            await store._conn.execute("CREATE TABLE evil (x)")  # type: ignore[union-attr]
+        assert sorted(p.name for p in tmp_path.iterdir()) == [dirname], "no stray file at a truncated path"
+    finally:
+        await store.close()
+        await db.close()
+
+
+async def test_store_reconnects_after_a_failed_reopen_even_on_a_reused_inode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Z10-006: a reopen that fails leaves no connection; the next read must open
+    again even when the fixed file has the inode number the store remembered (a
+    freed inode is reused) — it used to answer "not connected" until a restart."""
+    import os
+
+    db = await _seed_db(tmp_path)
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    try:
+        assert await store.match(ACTIVE_SECRET) == ACTIVE_LABEL
+        replacement = tmp_path / "copy.db"
+        await db.close()
+        os.link(db.path, replacement)
+        os.replace(replacement, db.path)  # same content; the store must reopen
+
+        real_open = store._open
+
+        async def _broken() -> None:
+            raise aiosqlite.OperationalError("unable to open database file")
+
+        monkeypatch.setattr(store, "_open", _broken)
+        store._file_id = (-1, -1)  # an inode change is what triggers the reopen
+        with pytest.raises(KeyStoreUnavailable):
+            await store.match(ACTIVE_SECRET)
+        assert store._conn is None
+        monkeypatch.setattr(store, "_open", real_open)
+        # The file now has exactly the inode the store has on record.
+        store._file_id = store._current_file_id()
+        assert await store.match(ACTIVE_SECRET) == ACTIVE_LABEL
+    finally:
+        await store.close()
+
+
+async def test_store_without_a_connection_and_without_the_file_fails_closed_and_loud(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = await _seed_db(tmp_path)
+    await db.close()
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    await store.close()  # no connection left
+    db.path.unlink()
+    try:
+        with caplog.at_level(logging.ERROR, logger="hy2_auth.store"):
+            with pytest.raises(KeyStoreUnavailable):
+                await store.match(ACTIVE_SECRET)
+        assert store.infra_failures == 1
+        assert [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert not db.path.exists(), "a read-only open must never create the database"
+    finally:
+        await store.close()
+
+
+async def test_store_keeps_reading_an_unlinked_database_the_bot_still_writes(tmp_path: Path) -> None:
+    """Z10-018: the docstring used to claim a missing file fails the read. It does
+    not: the open connection keeps the unlinked inode — and so does the bot's own
+    connection, so a revoke it commits still reaches this store."""
+    db = await _seed_db(tmp_path)
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    try:
+        assert await store.match(ACTIVE_SECRET) == ACTIVE_LABEL
+        db.path.unlink()
+        assert await store.match(ACTIVE_SECRET) == ACTIVE_LABEL
+        repo = VpnKeyRepository(db)
+        active = next(k for k in await repo.list_active_hysteria2() if k.email_label == ACTIVE_LABEL)
+        await repo.mark_revoked(active.id, 100, "now")
+        assert await store.match(ACTIVE_SECRET) is None
+    finally:
+        await store.close()
+        await db.close()
+
+
+async def test_secrets_are_reread_only_when_another_connection_committed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Z10-007: handshakes between two commits are answered from the index of the
+    last read (no scan, no JSON decode per handshake); any commit of the bot makes
+    the very next handshake read again, so a revoke and a new key apply at once."""
+    db = await _seed_db(tmp_path)
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    reads = 0
+    real = store.fetch_active_secrets
+
+    async def _counting() -> list[tuple[str, str]]:
+        nonlocal reads
+        reads += 1
+        return await real()
+
+    monkeypatch.setattr(store, "fetch_active_secrets", _counting)
+    try:
+        for _ in range(5):
+            assert await store.match(ACTIVE_SECRET) == ACTIVE_LABEL
+            assert await store.match("c" * 48) is None
+        assert reads == 1
+
+        repo = VpnKeyRepository(db)
+        new = await repo.create_pending(
+            owner_user_id=100,
+            username="user",
+            key_type=VpnKeyType.HYSTERIA2,
+            note=None,
+            payload={"secret": "d" * 48, "email_label": "hy2_new"},
+            public_payload={"email_label": "hy2_new"},
+            created_by=100,
+            now="now",
+            email_label="hy2_new",
+        )
+        await repo.mark_active(new.id, "now")
+        assert await store.match("d" * 48) == "hy2_new"
+        assert reads == 2
+
+        active = next(k for k in await repo.list_active_hysteria2() if k.email_label == ACTIVE_LABEL)
+        await repo.mark_revoked(active.id, 100, "now")
+        assert await store.match(ACTIVE_SECRET) is None
+        assert reads == 3
+    finally:
+        await store.close()
+        await db.close()
+
+
+async def test_a_secret_sharing_the_hash_bucket_is_still_compared_in_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The index only finds the candidate: the answer is hmac.compare_digest on the
+    secret itself, so a forged index hit cannot authenticate a wrong token."""
+    db = await _seed_db(tmp_path)
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    try:
+        index = await store._secret_index()
+        import hashlib
+
+        forged = hashlib.sha256(b"wrong-token").digest()
+        index[forged] = (ACTIVE_LABEL, ACTIVE_SECRET.encode("utf-8"))
+        assert await store.match("wrong-token") is None
+    finally:
+        await store.close()
+        await db.close()
+
+
+def test_the_unit_backs_off_and_talks_to_loopback_only() -> None:
+    """Z10-015: a unit that kept failing restarted every 5 s for ever, and nothing
+    but the process itself kept it off the network."""
+    text = (ROOT / "deploy" / "vpnbot-hy2-auth.service").read_text(encoding="utf-8")
+    lines = {line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")}
+    for directive in (
+        "Restart=on-failure",
+        "RestartSec=5",
+        "RestartSteps=4",
+        "RestartMaxDelaySec=60",
+        "IPAddressDeny=any",
+        "IPAddressAllow=localhost",
+        "User=vpn-bot",
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "RestrictAddressFamilies=AF_INET AF_INET6",
+    ):
+        assert directive in lines, directive
