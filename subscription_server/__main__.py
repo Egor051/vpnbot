@@ -17,6 +17,24 @@ from utils.single_instance import SingleInstanceLock
 
 logger = logging.getLogger("subscription_server")
 
+# How long a connection may stay idle — before its first request and between two
+# requests — before it is closed. aiohttp's default (3630 s, armed at accept)
+# let anyone hold a connection on the public TLS port for an hour by sending
+# nothing, or a header byte at a time: with LimitNOFILE=65536 that is enough
+# connections to exhaust the memory of the 1 GB host. A VPN client fetches one
+# URL and goes, so 15 s costs it nothing. (audit Z10-002)
+KEEPALIVE_TIMEOUT = 15.0
+
+
+def make_runner(app: web.Application, *, keepalive_timeout: float = KEEPALIVE_TIMEOUT) -> web.AppRunner:
+    """The runner of the endpoint's app: no access log, a short idle timeout.
+
+    access_log=None is a security control, not tidiness: aiohttp's access log
+    prints the request line, and the request line contains the subscription
+    token. It must never reach a log file.
+    """
+    return web.AppRunner(app, access_log=None, keepalive_timeout=keepalive_timeout)
+
 
 async def _start_sites(runner: web.AppRunner, config: SubscriptionConfig) -> None:
     """Bind the loopback plain-HTTP site and, when configured, the public TLS one.
@@ -64,10 +82,7 @@ async def _run(config: SubscriptionConfig) -> None:
     store = ReadOnlyBundleStore(config.db_path)
     await store.connect()
     app = build_app(store, config)
-    # access_log=None is a security control, not tidiness: aiohttp's access log
-    # prints the request line, and the request line contains the subscription
-    # token. It must never reach a log file.
-    runner = web.AppRunner(app, access_log=None)
+    runner = make_runner(app)
     await runner.setup()
     try:
         await _start_sites(runner, config)

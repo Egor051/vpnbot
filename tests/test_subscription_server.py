@@ -1724,13 +1724,11 @@ async def _run_sites(
     and `::`) and a v4-only one once, so a count is a property of the runner, not
     of the endpoint.
     """
-    from aiohttp import web
-
-    from subscription_server.__main__ import _start_sites
+    from subscription_server.__main__ import _start_sites, make_runner
 
     store = ReadOnlyBundleStore(harness.db.path)
     await store.connect()
-    runner = web.AppRunner(build_app(store, config), access_log=None)
+    runner = make_runner(build_app(store, config))
     await runner.setup()
     await _start_sites(runner, config)
     bound = [(str(address[0]), int(address[1])) for address in runner.addresses]
@@ -1830,6 +1828,34 @@ async def test_disabled_feature_holds_no_public_socket(tmp_path: Path) -> None:
         assert all(port != free_port for _, port in bound), f"public port bound while disabled: {bound}"
     finally:
         await runner.cleanup()  # type: ignore[attr-defined]
+        await store.close()
+        await harness.db.close()
+
+
+async def test_an_idle_or_dribbling_connection_is_closed_at_the_keepalive_timeout(tmp_path: Path) -> None:
+    """Z10-002: aiohttp's default idle timeout (3630 s, armed at accept) let a client
+    hold a connection of the public port for an hour by sending nothing — or a
+    header byte at a time. The endpoint's runner closes it after KEEPALIVE_TIMEOUT."""
+    from subscription_server.__main__ import KEEPALIVE_TIMEOUT, make_runner
+
+    assert KEEPALIVE_TIMEOUT <= 30
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    runner = make_runner(build_app(store, load_config(harness.settings)), keepalive_timeout=0.3)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = int(runner.addresses[0][1])
+    try:
+        for opening in (b"", b"GET /sub/"):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(opening)
+            await writer.drain()
+            assert await asyncio.wait_for(reader.read(), 5.0) == b"", "the server must close it"
+            writer.close()
+    finally:
+        await runner.cleanup()
         await store.close()
         await harness.db.close()
 
