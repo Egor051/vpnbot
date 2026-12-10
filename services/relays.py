@@ -1359,6 +1359,7 @@ class RelayService:
         of a completion (it waits for it, then finds nothing pending)."""
         await self.users.require_superadmin(actor_user_id)
         async with self._lock:
+            self._probes.pop(pairing_id, None)
             pairing = await self.relays.get_pairing(pairing_id)
             cancelled = await self.relays.finish_pairing(pairing_id, "cancelled", now=self.clock.now())
         if cancelled:
@@ -2524,6 +2525,12 @@ class RelayService:
 
     async def _expire(self) -> None:
         await self.relays.expire_pairings(before=int(self._now()) - COMPLETION_GRACE_SECONDS, now=self.clock.now())
+        # A learned key waits for the operator only while its pairing is pending: one
+        # left behind by an expired or closed code goes with it (the dict stays bounded).
+        for pairing_id in list(self._probes):
+            pairing = await self.relays.get_pairing(pairing_id)
+            if pairing is None or pairing.state != "pending":
+                self._probes.pop(pairing_id, None)
 
     async def _pending(self, pairing_id: int) -> RelayPairing:
         await self._expire()

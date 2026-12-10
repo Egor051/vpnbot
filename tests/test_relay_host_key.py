@@ -96,6 +96,22 @@ async def test_a_mismatching_fingerprint_pins_no_key(world: World) -> None:
     assert await world.relay_repo.count() == 0 and "hello" not in _requests(world)
 
 
+async def test_a_cancelled_or_expired_code_forgets_its_learned_key(world: World) -> None:
+    """The key learned at step 1 lives in the bot's memory only while its pairing is
+    pending: «Отменить» drops it, and so does the code's expiry (audit Z09-006)."""
+    cancelled = await _issued(world)
+    await world.service.probe_host_key(ADMIN, cancelled.id, RELAY_IP)
+    await world.service.cancel(ADMIN, cancelled.id)
+    assert world.service.host_key_probe(cancelled.id) is None
+
+    expired = (await world.service.issue_new(ADMIN, name="ru3", host=PUBLIC_HOST, target_host=TARGET)).pairing
+    await world.service.probe_host_key(ADMIN, expired.id, RELAY_IP)
+    assert world.service.host_key_probe(expired.id) is not None
+    world.now += 1800 + 900 + 1  # past the expiry and the completion grace
+    await world.service.issue_new(ADMIN, name="ru4", host=PUBLIC_HOST, target_host=TARGET)
+    assert world.service.host_key_probe(expired.id) is None
+
+
 async def test_only_the_fingerprint_that_was_shown_confirms(world: World) -> None:
     pairing = await _issued(world)
     first = await world.service.probe_host_key(ADMIN, pairing.id, RELAY_IP)
