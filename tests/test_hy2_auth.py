@@ -448,11 +448,11 @@ async def test_endpoint_oversized_body_fails_closed(tmp_path: Path) -> None:
         resp = await client.post(
             "/auth", data=oversized, headers={"Content-Type": "application/json"}
         )
-        # Never authenticated, never a 5xx: either the handler catches the
-        # too-large read (200 {ok:false}) or aiohttp rejects it (413).
-        assert resp.status in (200, 413)
-        if resp.status == 200:
-            assert await resp.json() == {"ok": False}
+        # Never authenticated, never a non-200: the handler catches the too-large
+        # read itself, so Hysteria gets the same 200 {ok:false} as for any other
+        # rejection (audit Z10-022: this used to accept a 413 as well).
+        assert resp.status == 200
+        assert await resp.json() == {"ok": False}
     finally:
         await client.close()
         await store.close()
