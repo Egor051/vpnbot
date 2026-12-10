@@ -93,9 +93,15 @@ class ReadOnlyKeyStore:
 
     async def _open(self) -> None:
         conn = await aiosqlite.connect(self.uri, uri=True)
-        # busy_timeout matters here: the bot is the live writer, so a read that
-        # lands during a checkpoint/commit must wait briefly instead of failing.
-        await conn.execute("PRAGMA busy_timeout = 5000")
+        try:
+            # busy_timeout matters here: the bot is the live writer, so a read that
+            # lands during a checkpoint/commit must wait briefly instead of failing.
+            await conn.execute("PRAGMA busy_timeout = 5000")
+        except BaseException:
+            # Not handed over: close it, or its worker thread outlives the failure.
+            with suppress(Exception):
+                await conn.close()
+            raise
         self._conn = conn
         self._file_id = self._current_file_id()
 
@@ -110,17 +116,24 @@ class ReadOnlyKeyStore:
     async def _reopen_if_replaced(self) -> None:
         """Reopen the connection if vpn.db was swapped on disk (restore/rename).
 
-        A missing/unstatable file leaves the existing connection in place; the
-        query below then fails and surfaces as :class:`KeyStoreUnavailable`
-        (fail-closed), rather than us reopening against a half-written file.
+        A missing/unstatable file leaves an open connection in place: it keeps
+        reading the unlinked inode — the very file the bot's own open connection
+        keeps writing until it restarts, so a revoke still lands in it — rather
+        than us reopening against a half-written file.
+
+        Without a connection (the reopen after a swap failed) every read tries to
+        open again, whatever the file's inode: comparing it with the inode of the
+        file that failed would never reopen once the filesystem hands the fixed
+        file that same, freed, inode number — every handshake rejected until a
+        restart. A missing file then fails the open, i.e. closed. (audit Z10-006)
         """
         current = self._current_file_id()
-        if current is None or current == self._file_id:
+        if self._conn is not None and (current is None or current == self._file_id):
             return
-        logger.warning(
-            "hy2_auth: vpn.db was replaced on disk (inode changed) — reopening read-only connection"
-        )
         if self._conn is not None:
+            logger.warning(
+                "hy2_auth: vpn.db was replaced on disk (inode changed) — reopening read-only connection"
+            )
             with suppress(Exception):
                 await self._conn.close()
             self._conn = None
@@ -132,7 +145,7 @@ class ReadOnlyKeyStore:
             # returns 503 and auth returns ok:false rather than a raw 5xx.
             self._infra_failures += 1
             logger.error(
-                "hy2_auth: reopening vpn.db after a file swap failed (infra failure #%d): %s",
+                "hy2_auth: reopening vpn.db failed (infra failure #%d): %s",
                 self._infra_failures,
                 exc,
             )

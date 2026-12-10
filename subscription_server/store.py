@@ -60,12 +60,24 @@ class ReadOnlyDatabase(Database):
     async def connect(self) -> None:
         await self._open_readonly()
 
+    async def close(self) -> None:
+        """Close the connection — no WAL checkpoint: a ``mode=ro`` connection cannot
+        write the database file, so ``Database.close``'s checkpoint only failed."""
+        if self._conn is not None:
+            conn, self._conn = self._conn, None
+            await conn.close()
+
     async def _open_readonly(self) -> None:
         conn = await aiosqlite.connect(self.uri, uri=True)
-        conn.row_factory = aiosqlite.Row
-        # The bot is the live writer and keeps the DB in WAL mode: a read that
-        # lands during a commit/checkpoint must wait briefly rather than fail.
-        await conn.execute("PRAGMA busy_timeout = 5000")
+        try:
+            conn.row_factory = aiosqlite.Row
+            # The bot is the live writer and keeps the DB in WAL mode: a read that
+            # lands during a commit/checkpoint must wait briefly rather than fail.
+            await conn.execute("PRAGMA busy_timeout = 5000")
+        except BaseException:
+            with suppress(Exception):
+                await conn.close()
+            raise
         self._conn = conn
         self._file_id = self._current_file_id()
 
@@ -83,12 +95,18 @@ class ReadOnlyDatabase(Database):
         the database by atomic rename would leave the endpoint serving from the
         old, deleted inode — handing out links for bundles that were revoked in
         the restored file. Same guarantee ``hy2_auth`` makes for handshakes.
+
+        Without a connection (a reopen that failed) every read opens again,
+        whatever the inode — the fixed file may get the freed inode number of the
+        one that failed — and a missing file fails that open with an
+        ``aiosqlite``/OS error, which the callers turn into
+        :class:`BundleStoreUnavailable`. (audit Z10-006)
         """
         current = self._current_file_id()
-        if current is None or current == self._file_id:
+        if self._conn is not None and (current is None or current == self._file_id):
             return
-        logger.warning("subscription: vpn.db was replaced on disk (inode changed) — reopening read-only")
         if self._conn is not None:
+            logger.warning("subscription: vpn.db was replaced on disk (inode changed) — reopening read-only")
             with suppress(Exception):
                 await self._conn.close()
             self._conn = None

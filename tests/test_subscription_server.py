@@ -1467,6 +1467,83 @@ async def test_store_uri_keeps_mode_ro_whatever_the_path_holds(tmp_path: Path, d
         await harness.db.close()
 
 
+async def test_store_reconnects_after_a_failed_reopen_even_on_a_reused_inode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Z10-006: after a reopen that failed, the next read opens again even when the
+    file has the inode number on record (a freed inode is reused)."""
+    import aiosqlite
+
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    try:
+        real_open = store._db._open_readonly
+
+        async def _broken() -> None:
+            raise aiosqlite.OperationalError("unable to open database file")
+
+        monkeypatch.setattr(store._db, "_open_readonly", _broken)
+        store._db._file_id = (-1, -1)  # an inode change triggers the reopen
+        with pytest.raises(BundleStoreUnavailable):
+            await store.load_active_bundle(harness.token)
+        assert store._db._conn is None
+        monkeypatch.setattr(store._db, "_open_readonly", real_open)
+        store._db._file_id = store._db._current_file_id()
+        assert await store.load_active_bundle(harness.token) is not None
+    finally:
+        await store.close()
+        await harness.db.close()
+
+
+async def test_a_missing_database_without_a_connection_is_an_infra_failure_not_a_crash(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z10-006: with no connection and no file, a read used to raise a bare
+    RuntimeError("Database is not connected") — no infra count, a traceback per
+    request, and a hub cache that never got its expiry set."""
+    harness = await _seed(tmp_path)
+    await harness.db.close()
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    await store.close()
+    harness.db.path.unlink()
+    try:
+        with caplog.at_level(logging.ERROR), pytest.raises(BundleStoreUnavailable):
+            await store.load_active_bundle(harness.token)
+        with pytest.raises(BundleStoreUnavailable):
+            await store.load_relays()
+        assert store.infra_failures == 2
+        assert await store.healthcheck() is False
+        assert not harness.db.path.exists(), "a read-only open must never create the database"
+    finally:
+        await store.close()
+
+
+async def test_closing_the_read_only_store_runs_no_wal_checkpoint(tmp_path: Path) -> None:
+    """Z10-020: Database.close() checkpoints the WAL; on a mode=ro connection that
+    can only fail (disk I/O error), so the read-only database closes plainly."""
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    statements: list[str] = []
+    conn = store._db._conn
+    assert conn is not None
+    real_execute = conn.execute
+
+    def _spy(sql: str, *args: object, **kwargs: object) -> object:
+        statements.append(sql)
+        return real_execute(sql, *args, **kwargs)  # type: ignore[arg-type]
+
+    conn.execute = _spy  # type: ignore[method-assign]
+    try:
+        await store.close()
+        assert store._db._conn is None
+        assert not [sql for sql in statements if "wal_checkpoint" in sql]
+    finally:
+        await harness.db.close()
+
+
 # ── config ────────────────────────────────────────────────────────────────────
 
 
