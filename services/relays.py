@@ -210,7 +210,13 @@ def parse_relay_label(value: str) -> str:
 
 
 def parse_relay_host(value: str) -> str:
-    """A relay's public host: a DNS name or an IPv4 address, never empty."""
+    """A relay's public host: a DNS name or an IPv4 address, never empty.
+
+    An address must be one clients can reach (:func:`routable`): every key's link
+    points at it, and the health loop sends its TLS and QUIC probes to it from this
+    server every pass — never to loopback, a private network or link-local (the
+    cloud metadata service), the same rule as the relay's SSH address.
+    """
     try:
         host = validators.dns_name_or_ipv4("host", value or "")
     except validators.InvalidValue as exc:
@@ -219,6 +225,8 @@ def parse_relay_host(value: str) -> str:
         ) from exc
     if not host:
         raise InvalidOperation("host не задан", key="err_relay_host_required")
+    if validators.ipv4_address(host) is not None and not routable(host):
+        raise InvalidOperation("это не публичный адрес", key="relay_pair_private_address", params={"value": host})
     return host
 
 

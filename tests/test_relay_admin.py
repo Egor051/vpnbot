@@ -382,6 +382,13 @@ async def test_create_normalizes_and_audits(world: _World) -> None:
         ("host", "bad host", "err_relay_host_invalid"),
         ("host", "1.2.3.256", "err_relay_host_invalid"),
         ("host", "relay.example.net\n", "err_relay_host_invalid"),
+        # Clients cannot reach these, and the health loop would probe them from main
+        # every pass (audit Z09-003).
+        ("host", "127.0.0.1", "relay_pair_private_address"),
+        ("host", "10.0.0.5", "relay_pair_private_address"),
+        ("host", "192.168.1.10", "relay_pair_private_address"),
+        ("host", "169.254.169.254", "relay_pair_private_address"),
+        ("host", "100.64.0.1", "relay_pair_private_address"),
         ("source_ips", "", "err_relay_source_ips_required"),
         ("source_ips", ",", "err_relay_source_ips_required"),
         ("source_ips", "198.51.100.7,garbage", "err_relay_source_ips_invalid"),
@@ -418,6 +425,7 @@ async def test_edits_are_validated_too(world: _World) -> None:
     relay = await world.add_relay()
     for kwargs, key in (
         ({"host": "::1"}, "err_relay_host_invalid"),
+        ({"host": "169.254.169.254"}, "relay_pair_private_address"),
         ({"source_ips": ""}, "err_relay_source_ips_required"),
         ({"label": "r" * 17}, "err_relay_label_invalid"),
     ):

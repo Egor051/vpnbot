@@ -692,9 +692,11 @@ Not done in this release; what it would take:
 1. the relay's **name** — written into every key of it, never changes (a free `relayN` is offered);
 2. the **public host for links** — what every key's link points at. A DNS name (recommended: a new
    IP of the relay is then an A-record change, no key is re-imported); an IPv4 address is accepted
-   with a warning — a burned IP has to be changed at every client. This is NOT the address the bot
-   manages the relay through: the SSH address is asked separately when the pairing completes and
-   kept apart (the agent's `ssh_host`);
+   with a warning — a burned IP has to be changed at every client — and one clients cannot reach
+   (loopback, a private or CGNAT network, link-local) is refused: the [health monitor](#health-monitor)
+   probes this host from the main server every pass. This is NOT the address the bot manages the
+   relay through: the SSH address is asked separately when the pairing completes and kept apart
+   (the agent's `ssh_host`);
 3. the **main server's DNS name** the relay forwards to (the bot offers `XRAY_PUBLIC_HOST`).
 
 The relay installs itself from the line, and the bot connects to it over SSH and manages it from

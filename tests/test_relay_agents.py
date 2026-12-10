@@ -628,6 +628,16 @@ async def test_issue_refuses_a_target_that_is_not_a_name(world: World, target: s
         await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=target)
 
 
+@pytest.mark.parametrize("host", ["127.0.0.1", "10.1.2.3", "169.254.169.254"])
+async def test_issue_refuses_a_public_host_clients_cannot_reach(world: World, host: str) -> None:
+    """The public host for links is where the health loop probes from main: never
+    loopback, a private network or link-local (audit Z09-003). Nothing is issued."""
+    with pytest.raises(InvalidOperation) as caught:
+        await world.service.issue_new(ADMIN, name="ru2", host=host, target_host=TARGET)
+    assert caught.value.key == "relay_pair_private_address"
+    assert await world.service.relays.list_pending() == []
+
+
 async def test_a_name_can_wait_for_only_one_pairing(world: World) -> None:
     await world.service.issue_new(ADMIN, name="ru2", host=PUBLIC_HOST, target_host=TARGET)
     with pytest.raises(InvalidOperation):
