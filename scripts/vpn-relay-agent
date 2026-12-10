@@ -263,6 +263,11 @@ SSHD_SYNONYMS = {"without-password": "prohibit-password"}
 # only such a file, and at most this much of its end.
 DEPLOY_LOG_RE = re.compile(r"/root/deploy-[A-Za-z0-9_.:-]{1,64}\.log")
 UPDATE_LOG_MAX = 96 * 1024
+# The bot keeps at most 200 000 characters of an answer (services/relay_ssh.py) and
+# json.dumps escapes every non-ASCII or control character to up to six (\uXXXX): the
+# text is also cut to this ENCODED length, or a log heavy with them would reach the
+# bot as truncated, unreadable JSON.
+UPDATE_LOG_JSON_MAX = 150_000
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # `update` runs the whole deploy (the pytest gate included) inside its transient unit;
 # the bot waits this long plus a minute for the answer (services/relays.py).
@@ -287,7 +292,7 @@ E_OK, E_REFUSED, E_DENIED, E_FAILED, E_BUSY = 0, 2, 3, 4, 5
 # --------------------------------------------------------------------------- #
 # The whitelist. Full-string matches; nothing else is ever parsed.
 # --------------------------------------------------------------------------- #
-_TOKEN_RE = r"[A-Za-z0-9_-]{43}"
+_TOKEN_RE = r"[A-Za-z0-9_-]{43}"  # noqa: S105 - the shape of a pairing token, not a secret
 _PORTS = r"[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"
 _HOST = r"[A-Za-z0-9.-]{1,253}"
 # An ed25519 public key's base64 blob ("ssh-ed25519" + 32 bytes): always 68 characters.
@@ -1540,8 +1545,21 @@ def cmd_update_log(_: dict[str, str]) -> dict[str, Any]:
         fh.seek(0, os.SEEK_END)
         size = fh.tell()
         fh.seek(max(0, size - UPDATE_LOG_MAX))
-        data = fh.read().decode("utf-8", errors="replace")
-    return {"update_log": {"log": log, "size": size, "truncated": size > UPDATE_LOG_MAX, "text": data}}
+        data = fh.read(UPDATE_LOG_MAX).decode("utf-8", errors="replace")
+    text = json_tail(data, UPDATE_LOG_JSON_MAX)
+    truncated = size > UPDATE_LOG_MAX or len(text) < len(data)
+    return {"update_log": {"log": log, "size": size, "truncated": truncated, "text": text}}
+
+
+def json_tail(text: str, limit: int) -> str:
+    """The end of *text* whose JSON encoding (as :func:`emit` writes it) is at most
+    *limit* characters. One character encodes to at most six, so each round drops
+    at least as many as the excess needs."""
+    excess = len(json.dumps(text)) - limit
+    while excess > 0 and text:
+        text = text[excess // 6 + 1:]
+        excess = len(json.dumps(text)) - limit
+    return text
 
 
 COMMANDS = {
