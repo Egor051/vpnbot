@@ -1874,6 +1874,92 @@ def test_main_exits_instead_of_starting_misconfigured(tmp_path: Path, monkeypatc
     assert exc.value.code == 1
 
 
+def test_main_reads_the_tls_pair_before_anything_binds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z10-008: an unreadable TLS key used to surface from inside the running loop,
+    after the database was opened and the loopback site bound, as a traceback. It
+    is now the same one-line refusal as every other bad configuration, before
+    anything starts."""
+    import subscription_server.__main__ as main_module
+
+    settings = _settings(
+        tmp_path,
+        subscription_public_port=2096,
+        subscription_tls_cert=tmp_path / "missing-fullchain.pem",
+        subscription_tls_key=tmp_path / "missing-privkey.pem",
+        subscription_lock_path=tmp_path / "sub.lock",
+    )
+    started: list[object] = []
+
+    async def _never(config: SubscriptionConfig) -> None:
+        started.append(config)
+
+    monkeypatch.setattr(main_module, "load_config", lambda: load_config(settings))
+    monkeypatch.setattr(main_module, "_run", _never)
+    with caplog.at_level(logging.ERROR, logger="subscription_server"), pytest.raises(SystemExit) as exc:
+        main_module.main()
+    assert exc.value.code == 1
+    assert started == [], "nothing may start with an unreadable TLS pair"
+    (line,) = [r.getMessage() for r in caplog.records if r.name == "subscription_server"]
+    assert line.startswith("subscription endpoint refuses to start: ") and "TLS" in line
+
+
+def test_main_turns_a_refusal_raised_while_starting_into_exit_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import subscription_server.__main__ as main_module
+
+    settings = _settings(tmp_path, subscription_lock_path=tmp_path / "sub.lock")
+
+    async def _port_taken(config: SubscriptionConfig) -> None:
+        raise SubscriptionConfigError("не удалось занять порт 127.0.0.1:8445: [Errno 98] Address already in use")
+
+    monkeypatch.setattr(main_module, "load_config", lambda: load_config(settings))
+    monkeypatch.setattr(main_module, "_run", _port_taken)
+    with caplog.at_level(logging.ERROR, logger="subscription_server"), pytest.raises(SystemExit) as exc:
+        main_module.main()
+    assert exc.value.code == 1
+    assert any("refuses to start" in r.getMessage() and "8445" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_port_that_cannot_be_bound_is_a_refusal_not_a_traceback(tmp_path: Path) -> None:
+    from subscription_server.__main__ import _start_sites, make_runner
+
+    harness = await _seed(tmp_path)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    holder.bind(("127.0.0.1", 0))
+    holder.listen(1)
+    taken = int(holder.getsockname()[1])
+    runner = make_runner(build_app(store, _config(harness, tmp_path, bind_port=taken)))
+    await runner.setup()
+    try:
+        with pytest.raises(SubscriptionConfigError, match=str(taken)):
+            await _start_sites(runner, _config(harness, tmp_path, bind_port=taken))
+    finally:
+        holder.close()
+        await runner.cleanup()
+        await store.close()
+        await harness.db.close()
+
+
+def test_a_public_port_equal_to_the_bind_port_is_refused(tmp_path: Path) -> None:
+    """Z10-008: the public site binds every interface, loopback included, so the same
+    port as the loopback site could only fail with EADDRINUSE after ~20 s of imports."""
+    clash = dict(
+        subscription_bind_port=2096,
+        subscription_public_port=2096,
+        subscription_tls_cert=tmp_path / "c.pem",
+        subscription_tls_key=tmp_path / "k.pem",
+    )
+    with pytest.raises(SubscriptionConfigError, match="SUBSCRIPTION_BIND_PORT"):
+        load_config(_settings(tmp_path, **clash))
+    # While the feature is off no public site is bound, so nothing collides.
+    assert load_config(_settings(tmp_path, subscription_enabled=False, **clash)).public_port == 2096
+
+
 # ── render unit-level guards ──────────────────────────────────────────────────
 
 

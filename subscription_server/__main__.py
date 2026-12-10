@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import signal
+from typing import NoReturn
 
 from aiohttp import web
 
@@ -36,6 +37,18 @@ def make_runner(app: web.Application, *, keepalive_timeout: float = KEEPALIVE_TI
     return web.AppRunner(app, access_log=None, keepalive_timeout=keepalive_timeout)
 
 
+async def _listen(site: web.TCPSite, where: str) -> None:
+    """Start *site*; a port that cannot be bound is a refusal to start.
+
+    Raised as :class:`SubscriptionConfigError`, so ``main`` logs one «refuses to
+    start» line naming the port instead of an EADDRINUSE traceback.
+    """
+    try:
+        await site.start()
+    except OSError as exc:
+        raise SubscriptionConfigError(f"не удалось занять порт {where}: {exc}") from exc
+
+
 async def _start_sites(runner: web.AppRunner, config: SubscriptionConfig) -> None:
     """Bind the loopback plain-HTTP site and, when configured, the public TLS one.
 
@@ -46,7 +59,7 @@ async def _start_sites(runner: web.AppRunner, config: SubscriptionConfig) -> Non
     switch and a cleartext public port cannot be produced by any configuration.
     """
     site = web.TCPSite(runner, config.bind_host, config.bind_port)
-    await site.start()
+    await _listen(site, f"{config.bind_host}:{config.bind_port}")
     logger.info(
         "subscription endpoint listening on %s:%s (db=%s, read-only, enabled=%s)",
         config.bind_host,
@@ -69,7 +82,7 @@ async def _start_sites(runner: web.AppRunner, config: SubscriptionConfig) -> Non
     # host=None binds every interface (v4 + v6); the deploy opens the port in UFW
     # (scripts/vpn-bot-ufw-apply, module `subscription`).
     public = web.TCPSite(runner, None, config.public_port, ssl_context=ssl_context)
-    await public.start()
+    await _listen(public, f":{config.public_port}")
     logger.info("subscription endpoint listening on :%s (HTTPS, cert=%s)", config.public_port, config.tls_cert)
 
 
@@ -103,21 +116,33 @@ async def _run(config: SubscriptionConfig) -> None:
         await store.close()
 
 
+def _refuse(exc: SubscriptionConfigError) -> NoReturn:
+    # A misconfigured endpoint stops loudly, in one line, instead of starting in
+    # a weaker posture (e.g. a public port without TLS) or dying on a traceback.
+    logger.error("subscription endpoint refuses to start: %s", exc)
+    raise SystemExit(1) from exc
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
         config = load_config()
+        if config.enabled:
+            # The TLS pair is read HERE, before the database is opened or any
+            # socket is bound: an unreadable key used to surface only from inside
+            # the running loop, after the loopback site was up, as a traceback.
+            build_ssl_context(config)
     except SubscriptionConfigError as exc:
-        # A misconfigured endpoint stops HERE, loudly, instead of starting in a
-        # weaker posture (e.g. a public port without TLS).
-        logger.error("subscription endpoint refuses to start: %s", exc)
-        raise SystemExit(1) from exc
+        _refuse(exc)
     try:
         # One endpoint per host: two instances would race for the same loopback
         # port anyway, and the lock turns that into a clear message instead of an
         # EADDRINUSE traceback (and still catches two differently-bound copies).
         with SingleInstanceLock(config.lock_path):
             asyncio.run(_run(config))
+    except SubscriptionConfigError as exc:
+        # A port held by another process, or a TLS file gone since the check above.
+        _refuse(exc)
     except KeyboardInterrupt:
         pass
 

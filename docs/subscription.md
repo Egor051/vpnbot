@@ -424,11 +424,16 @@ curl -si https://<domain>:2096/sub/definitely-not-a-real-token | head -1   # exp
 Setting `SUBSCRIPTION_PUBLIC_PORT` without **both** `SUBSCRIPTION_TLS_CERT` and
 `SUBSCRIPTION_TLS_KEY` makes the process log `subscription endpoint refuses to start: ...` and
 exit `1` (`Settings.validate_subscription_ready`, called from `subscription_server.config`).
-Under `Restart=on-failure` systemd then retries and the unit ends up `failed`. **This is the
-feature, not a bug**: the response body is a complete set of a user's client links, so the
-only alternative — binding the public port in cleartext — is the one outcome that must not be
-reachable by editing `.env`. If the unit will not come up after a `.env` change, read the
-journal before touching anything else; that line names exactly which value is missing.
+The same one line, with no traceback, ends every other start the endpoint cannot make: a TLS pair
+it cannot read (checked before the database is opened or any port is bound), a
+`SUBSCRIPTION_PUBLIC_PORT` equal to `SUBSCRIPTION_BIND_PORT`, and a port another process holds.
+Under `Restart=on-failure` systemd then retries every 5 s, and every attempt pays the ~20 s import
+of the [start-to-bind delay](#start-to-bind-delay) on the 1-vCPU host, until the configuration is
+fixed — stop the unit while you fix it. **This is the feature, not a bug**: the response body is a
+complete set of a user's client links, so the only alternative — binding the public port in
+cleartext — is the one outcome that must not be reachable by editing `.env`. If the unit will not
+come up after a `.env` change, read the journal before touching anything else; that line names
+exactly which value is missing.
 
 ### Start-to-bind delay
 
