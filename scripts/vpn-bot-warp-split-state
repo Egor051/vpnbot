@@ -82,8 +82,10 @@ status)
     # Validate the hex shape before the arithmetic table conversion (parity with
     # vpn-bot-warp-routes); a non-hex value (e.g. "off"/empty) means the tunnel is down.
     fwmark="$(awg show "$IFACE" fwmark 2>/dev/null || true)"
-    case "$fwmark" in
-        0x[0-9a-fA-F]*)
+    # Anchored: the old glob `0x[0-9a-fA-F]*` accepted any suffix into $(( )).
+    if [[ "$fwmark" =~ ^0x[0-9a-fA-F]+$ ]]; then hexmark="$fwmark"; else hexmark=""; fi
+    case "$hexmark" in
+        0x*)
             echo "tunnel_up=1"
             T=$(( fwmark ))
             n="$(ip route show table "$T" 2>/dev/null \

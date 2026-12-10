@@ -9,7 +9,12 @@ IFACE="${WARP_IFACE:-out-warp}"
 WAN_DEV="${WAN_DEV:-$(ip route show default 2>/dev/null | awk '/^default/{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)}"
 WAN_DEV="${WAN_DEV:-eth0}"
 PROXY_SRC="${WARP_PROXY_SRC:-172.16.0.2}"
-CLIENT_NET="${WARP_CLIENT_NET:-10.0.0.0/24}"
+# AWG client subnet: awg0's connected route (== the bot's AWG_NETWORK), the same
+# derivation as vpn-bot-warp-routes, so the direct MASQUERADE restored below is
+# for the subnet the clients actually use. The installer default is the fallback
+# for when awg0 is down or absent.
+CLIENT_NET="${WARP_CLIENT_NET:-$(ip -4 route show dev awg0 proto kernel scope link 2>/dev/null | awk 'NR==1{print $1}' || true)}"
+[[ "$CLIENT_NET" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] || CLIENT_NET="10.0.0.0/24"
 # WARP endpoint: default to the live endpoint from `awg show` (never hardcoded) so a
 # non-Cloudflare / self-hosted endpoint still gets the correct anti-loop /32 pin.
 ENDPOINT_IP="${WARP_ENDPOINT_IP:-$(awg show "$IFACE" endpoints 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n1 || true)}"
@@ -32,15 +37,34 @@ log(){ echo "[warp-split] $*"; }
 fwmark="$(awg show "$IFACE" fwmark 2>/dev/null || true)"
 [ -n "$fwmark" ] && [ "$fwmark" != off ] || { log "no fwmark for $IFACE (tunnel down?) — abort, routing left as-is"; exit 0; }
 # Validate the hex shape before the arithmetic table conversion (parity with
-# vpn-bot-warp-routes) so a malformed fwmark never reaches $(( )).
-case "$fwmark" in
-  0x[0-9a-fA-F]*) : ;;
-  *) log "unexpected fwmark '$fwmark' for $IFACE — abort"; exit 0 ;;
-esac
+# vpn-bot-warp-routes) so a malformed fwmark never reaches $(( )). Anchored on
+# both ends: a case glob `0x[0-9a-fA-F]*` let any suffix through, and bash
+# arithmetic evaluates what it is given.
+[[ "$fwmark" =~ ^0x[0-9a-fA-F]+$ ]] || { log "unexpected fwmark '$fwmark' for $IFACE — abort"; exit 0; }
 T=$(( fwmark ))
-GW="$(ip route show default dev "$WAN_DEV" | awk '/default/{print $3; exit}')"
-[ -n "$GW" ] || { log "no default gw on $WAN_DEV — abort"; exit 0; }
-log "table T=$T iface=$IFACE wan=$WAN_DEV gw=$GW"
+DEFAULT_ROUTE="$(ip route show default dev "$WAN_DEV" | head -n1)"
+[ -n "$DEFAULT_ROUTE" ] || { log "no default route on $WAN_DEV — abort"; exit 0; }
+# Gateway of that route, read from its `via` token: empty for a point-to-point
+# uplink (`default dev ppp0 scope link`), whose third field is "scope", not an
+# address. The anti-loop pin is then `dev $WAN_DEV` alone.
+GW="$(printf '%s\n' "$DEFAULT_ROUTE" | awk '{for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}')"
+if [ -n "$GW" ]; then VIA=(via "$GW"); else VIA=(); fi
+log "table T=$T iface=$IFACE wan=$WAN_DEV gw=${GW:-none (point-to-point)}"
+
+# Direct-WAN NAT and the awg0<->$WAN_DEV FORWARD accepts, idempotent
+# (`-C … || -A/-I`). Both apply branches call this BEFORE touching table T: the
+# moment the table default goes, unlisted client/proxy traffic leaves via
+# $WAN_DEV, and vpn-bot-warp-routes took the direct MASQUERADE away.
+restore_direct_nat() {
+  for SRC in "$CLIENT_NET" "$PROXY_SRC"; do
+    iptables -t nat -C POSTROUTING -s "$SRC" -o "$WAN_DEV" -j MASQUERADE 2>/dev/null \
+      || iptables -t nat -A POSTROUTING -s "$SRC" -o "$WAN_DEV" -j MASQUERADE
+  done
+  iptables -C FORWARD -i awg0 -o "$WAN_DEV" -j ACCEPT 2>/dev/null \
+    || iptables -I FORWARD 1 -i awg0 -o "$WAN_DEV" -j ACCEPT
+  iptables -C FORWARD -i "$WAN_DEV" -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
+    || iptables -I FORWARD 1 -i "$WAN_DEV" -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT
+}
 
 case "${1:-apply}" in
 apply)
@@ -68,14 +92,7 @@ apply)
   # The anti-loop endpoint route, the ip rules, the marker and the saved list file
   # are NOT touched — the list is re-applied verbatim on the next "on".
   if [ -e "$MARKER" ]; then
-    for SRC in "$CLIENT_NET" "$PROXY_SRC"; do
-      iptables -t nat -C POSTROUTING -s "$SRC" -o "$WAN_DEV" -j MASQUERADE 2>/dev/null \
-        || iptables -t nat -A POSTROUTING -s "$SRC" -o "$WAN_DEV" -j MASQUERADE
-    done
-    iptables -C FORWARD -i awg0 -o "$WAN_DEV" -j ACCEPT 2>/dev/null \
-      || iptables -I FORWARD 1 -i awg0 -o "$WAN_DEV" -j ACCEPT
-    iptables -C FORWARD -i "$WAN_DEV" -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
-      || iptables -I FORWARD 1 -i "$WAN_DEV" -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT
+    restore_direct_nat
     ip route show table "$T" 2>/dev/null \
       | awk -v dev="$IFACE" '$1!="default" && $2=="dev" && $3==dev {print $1}' \
       | while read -r old; do
@@ -86,9 +103,15 @@ apply)
     exit 0
   fi
   [ -s "$LIST" ] || { log "empty/missing $LIST — abort (refuse to blackhole)"; exit 0; }
+  # Make-before-break, as in the disabled branch above: the direct NAT/FORWARD go
+  # in BEFORE the table default is removed. Installed last (as they used to be), a
+  # failure in between — the endpoint pin, a rejected `ip -batch` line, all under
+  # `set -e` — left every unlisted client packet leaving $WAN_DEV un-masqueraded
+  # until the next successful apply.
+  restore_direct_nat
   ip route del default dev "$IFACE" table "$T" 2>/dev/null || true
   if [ -n "$ENDPOINT_IP" ]; then
-    ip route replace "$ENDPOINT_IP/32" via "$GW" dev "$WAN_DEV" table "$T"
+    ip route replace "$ENDPOINT_IP/32" "${VIA[@]}" dev "$WAN_DEV" table "$T"
   else
     log "WARNING: no WARP endpoint resolved — skipping anti-loop /32 pin"
   fi
@@ -142,14 +165,6 @@ apply)
     | awk -v dev="$IFACE" -v t="$T" '{ print "route replace " $0 " dev " dev " table " t }' \
     | ip -batch -
   log "table T is now selective ($n_want prefixes)"
-  for SRC in "$CLIENT_NET" "$PROXY_SRC"; do
-    iptables -t nat -C POSTROUTING -s "$SRC" -o "$WAN_DEV" -j MASQUERADE 2>/dev/null \
-      || iptables -t nat -A POSTROUTING -s "$SRC" -o "$WAN_DEV" -j MASQUERADE
-  done
-  iptables -C FORWARD -i awg0 -o "$WAN_DEV" -j ACCEPT 2>/dev/null \
-    || iptables -I FORWARD 1 -i awg0 -o "$WAN_DEV" -j ACCEPT
-  iptables -C FORWARD -i "$WAN_DEV" -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
-    || iptables -I FORWARD 1 -i "$WAN_DEV" -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT
   log "selective WARP applied"
   ;;
 revert)

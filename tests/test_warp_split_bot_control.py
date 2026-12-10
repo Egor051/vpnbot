@@ -674,3 +674,60 @@ class TestSettings:
         from pathlib import Path as P
         assert settings.warp_split_list_path == P(custom_list)
         assert settings.warp_split_apply_helper_path == P(custom_helper)
+
+
+def _run_apply_from_file(path: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """Like _run_apply, but streams stdin from a file on disk (large inputs stay out of RAM)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    _write_stub(bin_dir / "systemctl", "#!/bin/sh\nexit 0\n")
+    _write_stub(bin_dir / "chown", "#!/bin/sh\nexit 0\n")
+    with path.open("rb") as stdin:
+        return subprocess.run(
+            [str(APPLY_SCRIPT)],
+            stdin=stdin,
+            env={
+                "PATH": str(bin_dir) + ":/usr/local/bin:/usr/bin:/bin",
+                "WARP_SPLIT_LIST_PATH": str(tmp_path / "warp-split.list"),
+            },
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+
+@_LINUX_ONLY
+class TestApplyHelperBounds:
+    """Audit Z11-016: the root helper bounds what it reads and refuses /0."""
+
+    def test_default_route_is_refused(self, tmp_path: Path) -> None:
+        result = _run_apply("91.108.4.0/22\n0.0.0.0/0\n", tmp_path)
+        assert result.returncode != 0
+        assert "/0" in result.stderr
+        assert not (tmp_path / "warp-split.list").exists()
+
+    def test_oversized_input_is_refused_not_truncated(self, tmp_path: Path) -> None:
+        source = tmp_path / "big.list"
+        with source.open("wb") as handle:
+            handle.write(b"91.108.4.0/22\n")
+            handle.write(b"#" * (4 * 1024 * 1024))
+            handle.write(b"\n149.154.160.0/20\n")
+        result = _run_apply_from_file(source, tmp_path)
+        assert result.returncode != 0
+        assert "exceeds" in result.stderr
+        assert not (tmp_path / "warp-split.list").exists()
+
+    def test_more_prefixes_than_the_settings_ceiling_is_refused(self, tmp_path: Path) -> None:
+        source = tmp_path / "many.list"
+        with source.open("w", encoding="ascii") as handle:
+            for index in range(100_001):
+                handle.write(f"10.{index >> 16 & 255}.{index >> 8 & 255}.{index & 255}/32\n")
+        result = _run_apply_from_file(source, tmp_path)
+        assert result.returncode != 0
+        assert "more than 100000 prefixes" in result.stderr
+        assert not (tmp_path / "warp-split.list").exists()
+
+    def test_helper_runs_python_isolated(self) -> None:
+        text = APPLY_SCRIPT.read_text(encoding="utf-8")
+        assert "python3 -I -c" in text
+        assert "python3 -c" not in text
