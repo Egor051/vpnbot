@@ -562,7 +562,9 @@ the inverse of `deploy_fail_reason`, pinned by a test); when nothing tells it, t
 ### The way back: `ROLLBACK_ARCHIVE`, `ROLLBACK_LIST`, `DEPLOY_ROLLBACK`
 
 Every backup a deploy takes in `/var/backups/vpn-bot` gets a `.meta` next to it (`prev_sha` — the
-version the archive holds, `schema`, `created`), rotated with it. On top of that backup the main server
+version the archive holds, `schema`, `created`), rotated with it. The rotation (the `BACKUP_KEEP` newest
+stay) runs only under the deploy lock: a deploy refused as busy deletes no archive, not even one a running
+`ROLLBACK_ARCHIVE` restores from. On top of that backup the main server
 goes back with `ROLLBACK_ARCHIVE=<backup>` (`ROLLBACK_LIST=1` lists them, read-only), a relay with
 `DEPLOY_ROLLBACK=1 DEPLOY_REF=<release tag>` — both through the deploy's own functions; the wizard's
 «↩️ Откатить версию» and a relay's «↩️ Откатить релиз» run them. Everything about it:

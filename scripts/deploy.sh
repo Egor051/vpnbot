@@ -7682,10 +7682,12 @@ relay_deploy() {
   cd "$APP_DIR" || die "APP_DIR ${APP_DIR} not found"
   git worktree prune >/dev/null 2>&1 || true
   install -d -m700 "$BACKUP_DIR"
-  rotate_backups
 
   exec {LOCK_FD}>"$LOCK" || die "cannot open lock ${LOCK}"
   flock -n "$LOCK_FD" || { DEPLOY_FAIL_REASON=busy; die "another deploy already holds ${LOCK}"; }
+  # Only under the lock: a deploy refused as busy must not delete a backup the running
+  # one has just pushed past BACKUP_KEEP (or is reading).
+  rotate_backups
   log "host role: relay (NODE_ROLE=relay in ${ENV_FILE}) — vpn-bot, its sidecars, the DB, Xray, AmneziaWG and WARP are not part of this deploy"
 
   # The target (DEPLOY_REF, default the newest release; forward only), then the
@@ -7749,11 +7751,14 @@ if [[ "$ROLLBACK_LIST" == "1" ]]; then
   rollback_list
   exit 0
 fi
-rotate_backups   # also rotate at start so a series of failures does not pile up
 
 # Serialize against parallel deploys (lock lives outside the systemd RuntimeDirectory).
 exec {LOCK_FD}>"$LOCK" || die "cannot open lock ${LOCK}"
 flock -n "$LOCK_FD" || { DEPLOY_FAIL_REASON=busy; die "another deploy already holds ${LOCK}"; }
+# Also rotate at start so a series of failures does not pile up — but only under the
+# lock: a deploy refused as busy must not delete the archive a running ROLLBACK_ARCHIVE
+# restores from (its fresh backup has just pushed that archive past BACKUP_KEEP).
+rotate_backups
 
 # =========================================================================== #
 # VERSION ROLLBACK (ROLLBACK_ARCHIVE) — Phase 1 in version_rollback_phase1, Phase 2
