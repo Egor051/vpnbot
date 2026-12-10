@@ -175,8 +175,14 @@ internet. The one other status is `429` (with `Retry-After`, the seconds left in
 window) from the per-client rate limit, which is applied **before the token is looked at** — so a
 throttled request cannot reveal whether the token exists either. The limit is a fixed window:
 `SUBSCRIPTION_RATE_LIMIT_BURST` requests per `SUBSCRIPTION_RATE_LIMIT_SECONDS` per client, where
-the client is the peer address (a whole NAT shares one bucket, which is why the burst is not 1).
-A refusal never extends the window, and it is logged at `WARNING` with the bucket only.
+the client is the peer address (a whole NAT shares one bucket, which is why the burst is not 1) —
+for an IPv6 peer its **/64**: an IPv6 host normally holds a whole /64 and picks source addresses in
+it at will, so a bucket per address would be no limit at all (an IPv4-mapped peer counts as its IPv4
+address). A peer inside a hub's source IPs (the fallback mode) is limited per **token hash**
+instead, since every client behind the hub shares its address — see
+[relay.md](relay.md#through-the-hub-the-subscription-limit-ssh-probe-health-anomaly-detection),
+residual risk included. A refusal never extends the window, and it is logged at `WARNING` with the
+bucket only.
 
 ### Response headers
 
@@ -196,7 +202,7 @@ The token is a working credential, so it is never logged: aiohttp's access log (
 request line, token included) is switched off in the runner, and every log line refers to a
 bundle by `bundle_id` plus a 12-hex-character SHA-256 fingerprint of the token. A throttled
 request carries neither: the `429` is decided before the token is read, and its `WARNING` line
-names only the limiter bucket (16 hex characters of a SHA-256 of the peer address) and the limit
+names only the limiter bucket (16 hex characters of a SHA-256 of the peer address, its /64 for IPv6) and the limit
 that was hit — enough to see the refusal in `journalctl` and nothing that identifies a token.
 
 ### Relay ssh-probe (`POST /relay/ssh-probe`)

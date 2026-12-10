@@ -152,10 +152,34 @@ def install_log_guards() -> None:
     logging.getLogger("aiosqlite").setLevel(max(logging.getLogger("aiosqlite").level, logging.INFO))
 
 
+def _client_network(remote: str | None) -> str:
+    """The part of the peer address one client is: an IPv4 address, an IPv6 /64.
+
+    An IPv6 host normally holds a whole /64 and picks source addresses inside it
+    at will (privacy extensions do it on their own), so a bucket per IPv6 address
+    is no limit at all — and every fresh address would also push a real client
+    out of the limiter's bounded table. An IPv4-mapped peer is its IPv4 address.
+    (audit Z10-001)
+    """
+    if not remote:
+        return "unknown"
+    try:
+        address = ipaddress.ip_address(remote)
+    except ValueError:
+        return remote
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        prefix = ipaddress.IPv6Address(int(address) & ~((1 << 64) - 1))
+        return f"{prefix}/64"
+    return str(address)
+
+
 def _client_key(request: web.Request) -> int:
-    """Stable integer bucket for the rate limiter, derived from the peer address."""
-    remote = request.remote or "unknown"
-    return int.from_bytes(hashlib.sha256(remote.encode("utf-8")).digest()[:8], "big")
+    """Stable integer bucket for the rate limiter, derived from the peer address
+    (its /64 for IPv6, see :func:`_client_network`)."""
+    network = _client_network(request.remote)
+    return int.from_bytes(hashlib.sha256(network.encode("utf-8")).digest()[:8], "big")
 
 
 def _token_key(token: str) -> int:
@@ -194,8 +218,8 @@ def _bucket_tag(bucket: int) -> str:
     """The limiter bucket as a short, stable tag for logs.
 
     Hex rather than the raw integer so two lines about the same client are easy
-    to grep together; it is a hash of the peer address, so it identifies the
-    bucket without printing the address itself.
+    to grep together; it is a hash of the peer address (its /64 for IPv6), so it
+    identifies the bucket without printing the address itself.
     """
     return f"{bucket:016x}"
 

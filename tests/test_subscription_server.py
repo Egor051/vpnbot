@@ -1248,6 +1248,49 @@ def test_client_key_is_derived_from_the_peer_address_alone() -> None:
     assert key(None) == key(None)
 
 
+
+def test_an_ipv6_client_is_its_slash_64() -> None:
+    """Z10-001: an IPv6 host holds a whole /64 and picks source addresses in it at
+    will, so a bucket per address was no limit at all. One /64 is one client; an
+    IPv4-mapped peer is its IPv4 address."""
+    from subscription_server.server import _client_key, _client_network
+
+    def key(remote: str | None) -> int:
+        return _client_key(SimpleNamespace(remote=remote))  # type: ignore[arg-type]
+
+    assert key("2001:db8:1:2::1") == key("2001:db8:1:2:ffff:ffff:ffff:ffff")
+    assert key("2001:db8:1:2::1") == key("2001:db8:1:2:abcd::1%eth0")
+    assert key("2001:db8:1:2::1") != key("2001:db8:1:3::1")
+    assert key("::ffff:203.0.113.7") == key("203.0.113.7")
+    assert _client_network("2001:db8:1:2:3:4:5:6") == "2001:db8:1:2::/64"
+    assert _client_network("203.0.113.7") == "203.0.113.7"
+    assert _client_network(None) == "unknown"
+
+
+async def test_fresh_ipv6_addresses_of_one_host_share_its_limit(tmp_path: Path) -> None:
+    """Through the endpoint: the burst is spent by one /64, whichever address in it asks."""
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=2)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    peers = iter(f"2001:db8:5:6::{n:x}" for n in range(1, 100))
+
+    @web.middleware
+    async def _rotating_peer(request: web.Request, handler: Handler) -> web.StreamResponse:
+        return await handler(request.clone(remote=next(peers)))
+
+    app = build_app(store, load_config(harness.settings))
+    app.middlewares.append(_rotating_peer)
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    try:
+        statuses = [(await client.get(f"/sub/{harness.token}")).status for _ in range(3)]
+        assert statuses == [200, 200, 429]
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
 async def test_one_peer_cannot_throttle_another(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Buckets are per address: a client that burns its allowance must not cost
     an unrelated address a single request."""
