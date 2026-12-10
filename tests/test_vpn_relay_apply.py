@@ -841,6 +841,7 @@ def test_an_empty_port_value_means_the_default(relay: Relay) -> None:
         "RELAY_UPSTREAM_IPV4=127.0.0.1\n",
         "RELAY_UPSTREAM_IPV4=0.1.2.3\n",
         "RELAY_UPSTREAM_IPV4=224.0.0.1\n",
+        "RELAY_UPSTREAM_IPV4=169.254.169.254\n",  # link-local: the cloud metadata service (audit Z09-009)
         "RELAY_UPSTREAM_IPV4=255.255.255.255\n",
         "RELAY_UPSTREAM_IPV4=2001:db8::1\n",
         "RELAY_UPSTREAM_IPV4=main.example.com\n",

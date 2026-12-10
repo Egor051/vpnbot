@@ -282,7 +282,9 @@ env_sed_val() {
 # Validation
 # --------------------------------------------------------------------------- #
 # A unicast IPv4 a relay can DNAT to: strict dotted quad (no leading zeros), not
-# 0.0.0.0/8, not loopback, not multicast/reserved/broadcast (224.0.0.0 and up).
+# 0.0.0.0/8, not loopback, not link-local (169.254.0.0/16: the cloud metadata service
+# — never a main server, the same rule as the agent's), not multicast/reserved/broadcast
+# (224.0.0.0 and up).
 valid_upstream_ipv4() {
   local ip="$1" o
   local -a octets=()
@@ -294,7 +296,7 @@ valid_upstream_ipv4() {
     (( o <= 255 )) || return 1
   done
   o="${octets[0]}"
-  (( o != 0 && o != 127 && o < 224 ))
+  (( o != 0 && o != 127 && o < 224 )) && ! (( o == 169 && octets[1] == 254 ))
 }
 
 # Comma-separated ports, 1..65535, no leading zeros, no empty items. Prints the
@@ -501,9 +503,9 @@ resolve_name() {
   command -v getent >/dev/null 2>&1 || fail "$E_TOOL" "getent not found — needed to resolve RELAY_UPSTREAM_HOST"
   # getent exits 2 for an unknown name: that is an empty answer, not an error here.
   out="$(getent ahostsv4 "$name" 2>/dev/null || true)"
-  for a in $(awk '{print $1}' <<< "$out"); do
-    if valid_upstream_ipv4 "$a"; then good+=("$a"); fi
-  done
+  while read -r a _; do
+    if [[ -n "$a" ]] && valid_upstream_ipv4 "$a"; then good+=("$a"); fi
+  done <<< "$out"
   (( ${#good[@]} )) || return 0
   printf '%s\n' "${good[@]}" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n -u
 }
