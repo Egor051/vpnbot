@@ -3072,7 +3072,7 @@ ssh_missing_ports() {
   listening="$(ss -tln 2>/dev/null || true)"
   for p in "$@"; do
     # grep reads to EOF (output discarded): no SIGPIPE on the printf under pipefail.
-    if ! printf '%s\n' "$listening" | grep -E "[^0-9]${p}[[:space:]]" >/dev/null; then
+    if ! printf '%s\n' "$listening" | grep -E ":${p}[[:space:]]" >/dev/null; then
       printf ':%s\n' "$p"
     elif ! ssh_banner_ok "$p" "$listening"; then
       printf ':%s (listening, but no SSH banner)\n' "$p"
@@ -3173,7 +3173,7 @@ ssh_port_exact_status() {
     listening="$(ss -tln 2>/dev/null || true)"
     for p in "${removed[@]}"; do
       # grep reads to EOF (output discarded): no SIGPIPE on the printf under pipefail.
-      if printf '%s\n' "$listening" | grep -E "[^0-9]${p}[[:space:]]" >/dev/null; then
+      if printf '%s\n' "$listening" | grep -E ":${p}[[:space:]]" >/dev/null; then
         echo "port ${p} still listens although this step removed it from ${SSH_SOCKET_UNIT}"; return 1
       fi
     done
@@ -4441,9 +4441,9 @@ subscription_missing_ports() {
   # grep reads to EOF (output discarded) so an early hit cannot SIGPIPE `ss`
   # under pipefail and make a listening port look absent.
   listening="$(ss -tln 2>/dev/null || true)"
-  printf '%s\n' "$listening" | grep -E "[^0-9]${bind_port}[[:space:]]" >/dev/null || missing+=("${bind_host}:${bind_port} (loopback)")
+  printf '%s\n' "$listening" | grep -E ":${bind_port}[[:space:]]" >/dev/null || missing+=("${bind_host}:${bind_port} (loopback)")
   if [[ "$public_port" != "0" ]]; then
-    printf '%s\n' "$listening" | grep -E "[^0-9]${public_port}[[:space:]]" >/dev/null || missing+=(":${public_port} (public HTTPS)")
+    printf '%s\n' "$listening" | grep -E ":${public_port}[[:space:]]" >/dev/null || missing+=(":${public_port} (public HTTPS)")
   fi
   (( ${#missing[@]} > 0 )) && printf '%s\n' "${missing[@]}"
   return 0
@@ -4549,7 +4549,7 @@ hy2_auth_missing_port() {
   # grep reads to EOF (output discarded) so an early hit cannot SIGPIPE `ss`
   # under pipefail and make a held port look absent.
   listening="$(ss -tln 2>/dev/null || true)"
-  printf '%s\n' "$listening" | grep -E "[^0-9]${port}[[:space:]]" >/dev/null || printf '%s:%s\n' "$host" "$port"
+  printf '%s\n' "$listening" | grep -E ":${port}[[:space:]]" >/dev/null || printf '%s:%s\n' "$host" "$port"
   return 0
 }
 

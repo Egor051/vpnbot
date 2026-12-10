@@ -299,3 +299,47 @@ def test_feature_off_is_informational_and_instant(tmp_path: Path) -> None:
     assert "RC=[0]" in proc.stdout
     assert "intentionally inert" in proc.stdout
     assert _sleep_count(tmp_path) == 0
+
+
+# --------------------------------------------------------------------------- #
+# A port is matched in the Local Address column only (audit Z08-012)
+# --------------------------------------------------------------------------- #
+# Send-Q of a LISTEN socket is its backlog (128, 511, 4096...): a port number equal
+# to it used to read as "bound" when nothing listened on it at all.
+SS_OTHER_PORTS_BACKLOG_EQUALS = (
+    "State  Recv-Q Send-Q Local Address:Port  Peer Address:Port\n"
+    "LISTEN 0      8445       127.0.0.1:22         0.0.0.0:*\n"
+    "LISTEN 0      2096               *:443              *:*\n"
+)
+
+
+def test_a_backlog_equal_to_the_port_is_not_a_bound_port(tmp_path: Path) -> None:
+    proc = _run(
+        tmp_path,
+        'echo "== sub"; subscription_missing_ports 127.0.0.1 8445 2096\n'
+        'echo "== hy2"; hy2_auth_missing_port 127.0.0.1 8445\n'
+        'echo "== ssh"; ssh_missing_ports 2096\n'
+        'echo "== end"\n',
+        ss_script=f"cat <<'EOF'\n{SS_OTHER_PORTS_BACKLOG_EQUALS}EOF\n",
+    )
+    sections = dict(
+        part.split("\n", 1) for part in proc.stdout.split("== ")[1:]
+    )
+    assert sections["sub"].splitlines() == ["127.0.0.1:8445 (loopback)", ":2096 (public HTTPS)"]
+    assert sections["hy2"].splitlines() == ["127.0.0.1:8445"]
+    assert sections["ssh"].splitlines() == [":2096"]
+
+
+def test_a_bound_port_is_still_found_with_any_address_form(tmp_path: Path) -> None:
+    proc = _run(
+        tmp_path,
+        'subscription_missing_ports 127.0.0.1 8445 2096; echo "DONE"\n',
+        ss_script=(
+            "cat <<'EOF'\n"
+            "State  Recv-Q Send-Q Local Address:Port  Peer Address:Port\n"
+            "LISTEN 0      4096   127.0.0.1%lo:8445          0.0.0.0:*\n"
+            "LISTEN 0      511            [::]:2096             [::]:*\n"
+            "EOF\n"
+        ),
+    )
+    assert proc.stdout.split("DONE", 1)[0].strip() == ""
