@@ -1361,6 +1361,30 @@ async def test_rate_limit_disabled_by_zero(tmp_path: Path) -> None:
         await harness.db.close()
 
 
+async def test_the_served_line_counts_the_links_actually_served(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z10-019: «served … with N links» counted every active child, also one that
+    was skipped (its relay is gone) and so never reached the body."""
+    harness = await _seed(tmp_path)
+    keys = await harness.bundles.list_keys_of_bundle(harness.bundle_id)
+    await harness.db.conn.execute("UPDATE vpn_keys SET relay = 'gone' WHERE id = ?", (keys[0].id,))
+    await harness.db.conn.commit()
+    client, store = await _client(harness)
+    try:
+        with caplog.at_level(logging.INFO, logger="subscription_server.server"):
+            resp = await client.get(f"/sub/{harness.token}")
+        assert resp.status == 200
+        served = len(_decode(await resp.text()))
+        assert served == len(keys) - 1
+        (line,) = [r.getMessage() for r in caplog.records if "served bundle_id" in r.getMessage()]
+        assert line.endswith(f"with {served} links")
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
 # ── the token never reaches a log ─────────────────────────────────────────────
 
 

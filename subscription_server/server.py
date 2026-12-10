@@ -323,7 +323,7 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             "subscription: served bundle_id=%s (token %s) with %d links",
             view.bundle.id,
             fingerprint,
-            len(view.keys),
+            rendered.link_count,
         )
         counter = request.app[_HOSTS_KEY]
         if counter is not None:

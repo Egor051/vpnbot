@@ -113,6 +113,9 @@ class RenderedSubscription:
 
     body: str
     headers: dict[str, str]
+    # How many links the body holds — what the endpoint logs as served (a relay
+    # child skipped or a server hidden «в базовых» is not one of them).
+    link_count: int = 0
 
 
 def render_links(
@@ -209,7 +212,7 @@ def render_subscription(
     if not links:
         raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
     body = base64.b64encode("\n".join(links).encode("utf-8")).decode("ascii")
-    return RenderedSubscription(body=body, headers=_headers(view, settings))
+    return RenderedSubscription(body=body, headers=_headers(view, settings), link_count=len(links))
 
 
 def _headers(view: BundleView, settings: Settings) -> dict[str, str]:
