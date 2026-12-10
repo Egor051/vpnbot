@@ -1036,6 +1036,15 @@ def test_expire_uses_the_earliest_child_expiry() -> None:
     )
     assert view.expires_at == EXPIRES_AT
 
+    # Z10-021: earliest by the instant, not by the text. 03:00+03:00 is midnight
+    # UTC, i.e. before 01:00Z, although it sorts after it as a string.
+    mixed = BundleView(
+        bundle=None,  # type: ignore[arg-type]
+        keys=(_key(1, "2030-01-01T01:00:00Z"), _key(2, "2030-01-01T03:00:00+03:00"), _key(3, "garbage")),
+        traffic=(),
+    )
+    assert mixed.expires_at == "2030-01-01T03:00:00+03:00"
+
 
 # ── rate limiting ─────────────────────────────────────────────────────────────
 

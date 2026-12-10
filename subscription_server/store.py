@@ -4,6 +4,7 @@ import logging
 import os
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import aiosqlite
@@ -166,10 +167,23 @@ class BundleView:
 
         Children of a bundle are created with one shared ``expires_at``; taking
         the earliest is the truthful answer if that ever stops holding, because
-        that is when the subscription starts losing protocols.
+        that is when the subscription starts losing protocols. Earliest by the
+        instant, not by the string: two offsets (``+03:00`` / ``Z``) do not sort
+        as text (audit Z10-021); an unparseable value sorts last.
         """
-        stamps = sorted(key.expires_at for key in self.keys if key.expires_at)
-        return stamps[0] if stamps else None
+        stamps = [key.expires_at for key in self.keys if key.expires_at]
+        return min(stamps, key=_expiry_sort_key) if stamps else None
+
+
+def _expiry_sort_key(value: str) -> tuple[int, float, str]:
+    """Order ISO expiries by the instant (naive = UTC), unparseable ones last."""
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return (1, 0.0, value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return (0, parsed.timestamp(), value)
 
 
 class ReadOnlyBundleStore:
