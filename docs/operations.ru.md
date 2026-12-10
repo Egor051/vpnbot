@@ -832,7 +832,7 @@ sudo chmod 600 /root/vpn-service-backups/pre-rollback-*.tar.gz
 cd /opt/vpn-service
 git log --oneline -5
 git checkout -f -B main <previous_commit>
-.venv/bin/pip install -r requirements.txt -c constraints.txt
+.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 ```
 
 `git checkout -f -B main` отбрасывает все локальные изменения кода на сервере, как
@@ -872,7 +872,7 @@ sudo journalctl -u vpn-bot -n 100 --no-pager
 ```bash
 cd /opt/vpn-service
 sudo git pull --ff-only
-sudo /opt/vpn-service/.venv/bin/pip install -r requirements.txt -c constraints.txt
+sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 python deploy/check-nonroot-helper-mode.py
 sudo systemctl restart vpn-bot
 # Sidecar работают на том же дереве из своих юнитов и держат код в памяти.

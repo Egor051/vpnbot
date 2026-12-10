@@ -402,7 +402,7 @@ def test_phase2_is_the_deploys_shape() -> None:
         "  arm_interim", 'systemctl stop "$BOT_UNIT"', "stage_db_snapshot", 'create_backup_archive "$ARCHIVE"',
         'backup_meta_write "$ARCHIVE" "$PREV_SHA" "${SCHEMA_BEFORE:-}" rollback "$TAG"', "  arm_rollback",
         'pin_tree_to_main "$RB_SHA"', 'cp -a "$VENV" "$VENV_PREV"', "VENV_SNAPSHOT_DONE=1",
-        '"${VENV}/bin/pip" install -r requirements.txt -c constraints.txt', "assert_venv_ssl",
+        "install_prod_deps", "assert_venv_ssl",
         "version_rollback_restore", "systemctl daemon-reload", "dataplane_after_restore",
         "bot_start_health_poll", "unit_set_regression_check", "verify_schema_migration", "restart_sidecar_units",
         "post_start_log_scan", 'rm -rf "$VENV_PREV"', "  disarm\n  trap - ERR INT TERM HUP", "===== ROLLBACK OK =====",

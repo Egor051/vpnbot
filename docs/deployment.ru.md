@@ -162,7 +162,7 @@ cd /opt/vpn-service
 
 sudo python3 -m venv .venv
 sudo /opt/vpn-service/.venv/bin/pip install --upgrade pip
-sudo /opt/vpn-service/.venv/bin/pip install -r requirements.txt -c constraints.txt
+sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 
 sudo deploy/create-vpn-bot-user.sh
 sudo install -o vpn-bot -g vpn-bot -m 0700 -d /opt/vpn-service/data /opt/vpn-service/logs
@@ -378,6 +378,10 @@ Xray REALITY.
 
 Обе роли гоняют в Phase 1 один и тот же гейт — ruff, compileall и весь pytest ревизии, которую
 деплоят, в test venv под `/var/lib/vpn-bot-deploy/` (никогда не в prod venv).
+Оба venv собираются с проверкой хэшей из `constraints-hashed.txt` (`pip install --require-hashes`,
+как в `install.sh`): test venv — в Phase 1, prod venv — в Phase 2 и при откате версии. Только
+цель отката старше 2026-11-15, в которой нет `constraints-hashed.txt`, ставится по
+`requirements.txt` + `constraints.txt` с `WARN` (версии закреплены, байты не проверяются).
 
 ### ensurepip
 

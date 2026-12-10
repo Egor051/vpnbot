@@ -174,7 +174,7 @@ cd /opt/vpn-service
 
 sudo python3 -m venv .venv
 sudo /opt/vpn-service/.venv/bin/pip install --upgrade pip
-sudo /opt/vpn-service/.venv/bin/pip install -r requirements.txt -c constraints.txt
+sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 
 sudo deploy/create-vpn-bot-user.sh
 sudo install -o vpn-bot -g vpn-bot -m 0700 -d /opt/vpn-service/data /opt/vpn-service/logs
@@ -389,6 +389,10 @@ the list).
 
 Both roles run the same gate in Phase 1 — ruff, compileall and the whole pytest suite of the
 revision being deployed, in a test venv under `/var/lib/vpn-bot-deploy/` (never the prod venv).
+Both venvs are built hash-checked from `constraints-hashed.txt` (`pip install --require-hashes`,
+like `install.sh`): the test venv in Phase 1, the prod venv in Phase 2 and in a version rollback.
+Only a rollback target from before 2026-11-15, which has no `constraints-hashed.txt`, falls back to
+`requirements.txt` + `constraints.txt` with a `WARN` (versions pinned, bytes not checked).
 
 ### ensurepip
 

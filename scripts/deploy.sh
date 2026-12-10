@@ -5845,6 +5845,22 @@ branch_report_line() {
 # Phase 2 (the main server): the live tree to <rev> on local DEPLOY_BRANCH, reset --hard style.
 pin_tree_to_main() { git checkout --quiet --force -B "$DEPLOY_BRANCH" "$1"; }
 
+# The production venv, from the tree just checked out (cwd = APP_DIR): the SAME
+# hash-pinned install as install.sh's build_venv and Phase 1's test venv — every
+# artifact pip fetches is checked against constraints-hashed.txt, so a wheel swapped
+# on the index (or on the way) cannot land in the venv the root bot runs from. It used
+# to be `pip install -r requirements.txt -c constraints.txt`: versions pinned, bytes
+# not. A tree from before that file existed (a version rollback to a commit older
+# than 2026-11-15) falls back to that form, with a WARN.
+install_prod_deps() {
+  if [[ -f constraints-hashed.txt ]]; then
+    "${VENV}/bin/pip" install --require-hashes -r constraints-hashed.txt
+  else
+    warn "this tree has no constraints-hashed.txt — prod dependencies installed WITHOUT hash checks (requirements.txt + constraints.txt)"
+    "${VENV}/bin/pip" install -r requirements.txt -c constraints.txt
+  fi
+}
+
 # Rollback (the main server): the tree back to <sha> on local DEPLOY_BRANCH. Should git refuse
 # the branch (a stale refs/heads/main.lock, main taken by another worktree on git >=
 # 2.45), the CODE still comes back: a forced DETACHED checkout of <sha>, which writes no
@@ -7789,7 +7805,7 @@ if [[ -n "$ROLLBACK_ARCHIVE" ]]; then
   cp -a "$VENV" "$VENV_PREV"
   VENV_SNAPSHOT_DONE=1
   log "installing the target's prod dependencies"
-  "${VENV}/bin/pip" install -r requirements.txt -c constraints.txt
+  install_prod_deps
   "${VENV}/bin/pip" check
   assert_venv_ssl
   rb_xray_before=$(sha256_of "$XRAY_CONF"); rb_awg_before=$(sha256_of "$AWG_CONF")
@@ -8540,8 +8556,8 @@ rm -rf "$VENV_PREV"
 cp -a "$VENV" "$VENV_PREV"
 VENV_SNAPSHOT_DONE=1
 
-log "installing prod dependencies"
-"${VENV}/bin/pip" install -r requirements.txt -c constraints.txt
+log "installing prod dependencies (hash-checked: constraints-hashed.txt)"
+install_prod_deps
 "${VENV}/bin/pip" check
 # The TLS context the bot builds on its first request, on the NEW deps — before any
 # other mutation and long before the bot starts. The venv is already replaced here, so

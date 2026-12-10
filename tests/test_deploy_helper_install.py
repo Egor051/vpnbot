@@ -743,3 +743,52 @@ def test_deploy_sh_stamps_constraints_by_content_not_by_sha256sum_output() -> No
     assert "content" in window and "path" in window
     assert "mktemp" in window and "worktree" in window
     assert "dead code" in window
+
+
+# --------------------------------------------------------------------------- #
+# Prod dependencies: hash-checked like install.sh and the test venv (audit Z08-009)
+# --------------------------------------------------------------------------- #
+def _run_install_prod_deps(tmp_path: Path, *, hashed: bool) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    tree = tmp_path / "tree"
+    venv_bin = tmp_path / "venv" / "bin"
+    tree.mkdir()
+    venv_bin.mkdir(parents=True)
+    argv_log = tmp_path / "pip.argv"
+    pip = venv_bin / "pip"
+    pip.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{argv_log}"\n', encoding="utf-8")
+    pip.chmod(0o755)
+    (tree / "requirements.txt").write_text("aiogram==1\n", encoding="utf-8")
+    (tree / "constraints.txt").write_text("aiogram==1\n", encoding="utf-8")
+    if hashed:
+        (tree / "constraints-hashed.txt").write_text("aiogram==1 --hash=sha256:00\n", encoding="utf-8")
+    driver = tmp_path / "driver.sh"
+    driver.write_text(
+        "set -uo pipefail\nexport DEPLOY_SELFTEST=1\n"
+        f'source "{DEPLOY_SH}"\nVENV="{tmp_path / "venv"}"\ninstall_prod_deps\n',
+        encoding="utf-8",
+    )
+    proc = subprocess.run(["bash", str(driver)], cwd=str(tree), capture_output=True, text=True, timeout=60)
+    calls = argv_log.read_text(encoding="utf-8").splitlines() if argv_log.exists() else []
+    return proc, calls
+
+
+def test_prod_dependencies_are_installed_hash_checked(tmp_path: Path) -> None:
+    proc, calls = _run_install_prod_deps(tmp_path, hashed=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert calls == ["install --require-hashes -r constraints-hashed.txt"]
+    assert "WARN" not in proc.stderr
+
+
+def test_a_tree_without_hashed_constraints_falls_back_with_a_warning(tmp_path: Path) -> None:
+    """An old version-rollback target has no constraints-hashed.txt: the install still
+    runs (pinned versions), and the run says it was not hash-checked."""
+    proc, calls = _run_install_prod_deps(tmp_path, hashed=False)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert calls == ["install -r requirements.txt -c constraints.txt"]
+    assert "WITHOUT hash checks" in proc.stderr
+
+
+def test_both_prod_installs_go_through_install_prod_deps() -> None:
+    code = "\n".join(ln for ln in _read(DEPLOY_SH).splitlines() if not ln.lstrip().startswith("#"))
+    assert code.count("\ninstall_prod_deps\n") + code.count("\n  install_prod_deps\n") == 2
+    assert code.count('"${VENV}/bin/pip" install -r requirements.txt -c constraints.txt') == 1, "the fallback only"
