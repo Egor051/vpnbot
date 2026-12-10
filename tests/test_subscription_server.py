@@ -716,6 +716,36 @@ async def test_unexpected_error_never_surfaces_a_500(tmp_path: Path, monkeypatch
         await harness.db.close()
 
 
+@pytest.mark.parametrize("bad", ["vpn.example.net\r\nSet-Cookie: x=1", "a\x00b", "хост.example.net"],
+                         ids=["crlf", "nul", "non_ascii"])
+async def test_a_header_that_cannot_be_sent_is_the_empty_404(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    """Z10-011: aiohttp refuses a control character only while writing the response,
+    after the handler returned — the connection was dropped and an "Unhandled
+    exception" logged, not the endpoint's empty 404."""
+    from subscription_server import server as server_module
+
+    real = server_module.render_subscription
+
+    def _with_bad_header(*args: object, **kwargs: object) -> object:
+        rendered = real(*args, **kwargs)  # type: ignore[arg-type]
+        return replace(rendered, headers={**rendered.headers, "fallback-url": bad})
+
+    monkeypatch.setattr(server_module, "render_subscription", _with_bad_header)
+    harness = await _seed(tmp_path)
+    client, store = await _client(harness)
+    try:
+        resp = await client.get(f"/sub/{harness.token}")
+        assert resp.status == 404
+        assert await resp.text() == ""
+        assert "Set-Cookie" not in resp.headers
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
 # ── headers ───────────────────────────────────────────────────────────────────
 
 

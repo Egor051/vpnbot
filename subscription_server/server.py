@@ -224,6 +224,11 @@ def _bucket_tag(bucket: int) -> str:
     return f"{bucket:016x}"
 
 
+def _header_value_ok(value: str) -> bool:
+    """Printable ASCII only: no CR/LF or other control character, nothing to encode."""
+    return value.isascii() and value.isprintable()
+
+
 def _not_found() -> web.Response:
     """The single negative answer: empty 404, identical in every rejection case.
 
@@ -316,6 +321,18 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             return _not_found()
 
         headers = dict(rendered.headers)
+        if not all(_header_value_ok(value) for value in headers.values()):
+            # aiohttp refuses a control character only while it writes the
+            # response, AFTER this handler returned: the connection is dropped
+            # and an "Unhandled exception" logged — not the empty 404 every
+            # refusal of this endpoint is. A value from the database (a relay
+            # host edited by hand) is the only way in. (audit Z10-011)
+            logger.error(
+                "subscription: bundle_id=%s (token %s) — a response header is not printable ASCII; serving 404",
+                view.bundle.id,
+                fingerprint,
+            )
+            return _not_found()
         # The body is a live credential set: never let a proxy or the client
         # store it beyond the request.
         headers["Cache-Control"] = "no-store"
