@@ -1,4 +1,4 @@
-"""The fallback mode (hub) — docs/relay.md «Режим фолбэка (hub)».
+"""The fallback mode (hub) — docs/relay.md «Fallback mode (hub)».
 
 WHY. The TSPU drops the main server's address at the Russian border in both
 directions: clients in Russia, the RU relays and the main server cannot reach each

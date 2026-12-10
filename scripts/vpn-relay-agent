@@ -61,7 +61,7 @@ other result — the TLS handshake with the new SNI among them — puts the old 
 `tls` says whether the handshake ran (443 forwarded) or was skipped. Nothing is applied: the
 SNI is read by `check` and by the default RELAY_CONFIRM_URL only.
 
-A FOREIGN SSHD OVERRIDE (docs/relay.md «Чужой sshd-override»). A hoster's panel that
+A FOREIGN SSHD OVERRIDE (docs/relay.md «A foreign sshd override»). A hoster's panel that
 «resets the root password» drops a file like /etc/ssh/sshd_config.d/00-password-login.conf
 (PasswordAuthentication yes, PermitRootLogin yes); sorted before the repo's
 00-vpnrelay-keyonly.conf it wins (sshd: the first value wins) and the relay takes
@@ -107,7 +107,7 @@ paired, expired) · 4 failed (the operation itself; the relay is as it was) · 5
 Every call is logged to the journal (logger -t vpn-relay-agent) with the command
 name, the caller's address and the verdict — never the token.
 
-THE JUMP LINE (a hub, docs/relay.md «Управление RU-relay через hub»). In the fallback
+THE JUMP LINE (a hub, docs/relay.md «Managing the RU relays through the hub»). In the fallback
 mode the TSPU cuts SSH from the main server to the RU relays; the bot reaches them
 THROUGH the hub with a second key of its own, the jump key. `jump` keeps exactly ONE
 line for it in root's authorized_keys:
@@ -133,7 +133,7 @@ among its ancestors — the check «the session began after the filter was appli
 the proof. It does not take the agent's lock: the filter waits for its confirmation
 exactly while `update` (the deploy that applied it) holds that lock.
 
-`input-filter on` (docs/relay.md «Входной фильтр relay») turns the filter on WITHOUT a
+`input-filter on` (docs/relay.md «The input filter») turns the filter on WITHOUT a
 moment where the relay's .env says on and the filter is unproven. It applies from a
 STAGED copy of .env with RELAY_INPUT_FILTER=on (/etc/vpn-relay/input-filter.env:
 `RELAY_ENV=<stage> vpn-relay-apply apply`); the live .env is not touched yet. A TCP set

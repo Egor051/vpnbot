@@ -2,7 +2,7 @@
 
 Kept apart from the handlers (bot/handlers/admin_fallback.py) so the screens can be
 rendered and tested without aiogram, the way bot/relays.py does it for relays.
-docs/relay.md «Режим фолбэка (hub)».
+docs/relay.md «Fallback mode (hub)».
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""A foreign sshd override on a relay, as the superadmins see it (docs/relay.md «Чужой sshd-override»).
+"""A foreign sshd override on a relay, as the superadmins see it (docs/relay.md «A foreign sshd override»).
 
 WHAT. A hoster's panel that «resets the root password» drops a file into
 /etc/ssh/sshd_config.d (he2, 2026-11-18: ``00-password-login.conf`` with
