@@ -11,17 +11,32 @@ Both validator styles are implemented because the real feeds disagree (measured
 ``Last-Modified``, while ``gstatic.com/ipranges/*.json`` serves ``Last-Modified``
 only. Sending whichever we hold, and accepting a 304 from either, is what keeps
 the Google feeds from re-downloading 112 KB every six hours.
+
+Only public destinations are fetched. A feed URL is typed by an admin and every
+redirect is chosen by whoever answers it (on a plain-http feed, by anyone on the
+path), so an unchecked fetch was a request primitive into the box itself — the
+hy2 auth and stats listeners on loopback, a cloud metadata address. Each hop is
+checked: an IP-literal host directly, a name through a resolver that drops every
+non-global address before aiohttp can connect to it (so a DNS answer cannot
+smuggle 127.0.0.1 in either). Redirects are followed by hand for the same
+reason, one checked hop at a time.
 """
 from __future__ import annotations
 
 import asyncio
+import errno
+import ipaddress
 import logging
 import os
+import socket
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import aiohttp
+from aiohttp.abc import AbstractResolver, ResolveResult
+from aiohttp.resolver import DefaultResolver
+from yarl import URL
 
 from utils.redact import redact_value
 
@@ -33,6 +48,43 @@ _ALLOWED_SCHEMES = ("http://", "https://")
 
 # A redirect chain longer than this is a misconfigured or hostile endpoint.
 _MAX_REDIRECTS = 5
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def _is_public_address(value: str) -> bool:
+    """True for a globally routable unicast address (IPv4-mapped IPv6 unwrapped)."""
+    try:
+        address = ipaddress.ip_address(value.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_global and not address.is_multicast
+
+
+class _PublicOnlyResolver(AbstractResolver):
+    """Resolve through *inner*, then keep only public addresses.
+
+    Filtering the answer (rather than checking the name beforehand) is what
+    closes the DNS-rebinding gap: aiohttp connects to exactly the addresses
+    returned here, so there is no second lookup to race.
+    """
+
+    def __init__(self, inner: AbstractResolver) -> None:
+        self._inner = inner
+
+    async def resolve(
+        self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET
+    ) -> list[ResolveResult]:
+        answers = await self._inner.resolve(host, port, family)
+        public = [answer for answer in answers if _is_public_address(answer["host"])]
+        if not public:
+            # (errno, strerror): aiohttp quotes strerror in its connector error.
+            raise OSError(errno.EHOSTUNREACH, f"{host} resolves only to non-public addresses")
+        return public
+
+    async def close(self) -> None:
+        await self._inner.close()
 
 
 class FeedFetchError(RuntimeError):
@@ -71,10 +123,19 @@ class FeedPayload:
 class WarpFeedFetcher:
     """Downloads feed documents into ``cache_dir`` and reads them back."""
 
-    def __init__(self, *, cache_dir: Path, timeout: float = 20.0, max_bytes: int = 2_000_000) -> None:
+    def __init__(
+        self,
+        *,
+        cache_dir: Path,
+        timeout: float = 20.0,
+        max_bytes: int = 2_000_000,
+        allow_private_hosts: bool = False,
+    ) -> None:
         self._cache_dir = cache_dir
         self._timeout = timeout
         self._max_bytes = max_bytes
+        # Test seam only: the loopback test servers are, by definition, not public.
+        self._allow_private_hosts = allow_private_hosts
 
     # ── cache ─────────────────────────────────────────────────────────────────
 
@@ -151,31 +212,47 @@ class WarpFeedFetcher:
                 headers["If-Modified-Since"] = last_modified
 
         timeout = aiohttp.ClientTimeout(total=self._timeout)
+        resolver: AbstractResolver = DefaultResolver()
+        if not self._allow_private_hosts:
+            resolver = _PublicOnlyResolver(resolver)
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(
-                    url, headers=headers, allow_redirects=True, max_redirects=_MAX_REDIRECTS
-                ) as response:
-                    if response.status == 304:
-                        if cached is None:
-                            raise FeedFetchError("server answered 304 but no cached body exists")
-                        return FeedPayload(
-                            text=cached,
-                            etag=etag,
-                            last_modified=last_modified,
-                            status="not-modified",
-                        )
-                    if response.status != 200:
-                        raise FeedFetchError(f"HTTP {response.status}")
-                    raw = await self._read_capped(response)
-                    new_etag = response.headers.get("ETag")
-                    new_last_modified = response.headers.get("Last-Modified")
+            connector = aiohttp.TCPConnector(resolver=resolver)
+            async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+                current = URL(url)
+                for _hop in range(_MAX_REDIRECTS + 1):
+                    self._check_destination(current)
+                    async with session.get(current, headers=headers, allow_redirects=False) as response:
+                        if response.status in _REDIRECT_STATUSES:
+                            location = response.headers.get("Location")
+                            if not location:
+                                raise FeedFetchError(f"HTTP {response.status} without a Location")
+                            current = response.url.join(URL(location))
+                            continue
+                        if response.status == 304:
+                            if cached is None:
+                                raise FeedFetchError("server answered 304 but no cached body exists")
+                            return FeedPayload(
+                                text=cached,
+                                etag=etag,
+                                last_modified=last_modified,
+                                status="not-modified",
+                            )
+                        if response.status != 200:
+                            raise FeedFetchError(f"HTTP {response.status}")
+                        raw = await self._read_capped(response)
+                        new_etag = response.headers.get("ETag")
+                        new_last_modified = response.headers.get("Last-Modified")
+                        break
+                else:
+                    raise FeedFetchError(f"more than {_MAX_REDIRECTS} redirects")
         except FeedFetchError:
             raise
         except asyncio.TimeoutError as exc:
             raise FeedFetchError(f"timed out after {self._timeout:g}s") from exc
-        except aiohttp.ClientError as exc:
+        except (aiohttp.ClientError, ValueError) as exc:
             raise FeedFetchError(f"transport error: {exc}") from exc
+        finally:
+            await resolver.close()
 
         try:
             text = raw.decode("utf-8")
@@ -188,6 +265,25 @@ class WarpFeedFetcher:
         return FeedPayload(
             text=text, etag=new_etag, last_modified=new_last_modified, status="ok"
         )
+
+    def _check_destination(self, url: URL) -> None:
+        """Refuse a hop that is not http(s) or names a non-public IP literal.
+
+        Host NAMES are checked by the resolver, on the addresses actually
+        connected to; an IP literal never reaches a resolver, so it is checked
+        here.
+        """
+        if url.scheme not in {"http", "https"}:
+            raise FeedFetchError(f"unsupported URL scheme in {str(url)!r} (http/https only)")
+        if self._allow_private_hosts:
+            return
+        host = url.host or ""
+        try:
+            ipaddress.ip_address(host.split("%", 1)[0])
+        except ValueError:
+            return  # a name: the resolver filters its answers
+        if not _is_public_address(host):
+            raise FeedFetchError(f"refusing to fetch from a non-public address ({host})")
 
     async def _read_capped(self, response: aiohttp.ClientResponse) -> bytes:
         """Stream the body, aborting past ``max_bytes``.

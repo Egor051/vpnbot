@@ -53,6 +53,9 @@ async def _serve(handler) -> TestServer:  # type: ignore[no-untyped-def]
 
 
 def _fetcher(tmp_path: Path, **kwargs) -> WarpFeedFetcher:  # type: ignore[no-untyped-def]
+    # The test servers listen on loopback, which production refuses (see the
+    # "only public destinations" section below), so the seam is opened here.
+    kwargs.setdefault("allow_private_hosts", True)
     return WarpFeedFetcher(cache_dir=tmp_path / "feeds", timeout=5.0, **kwargs)
 
 
@@ -337,3 +340,122 @@ def test_cache_path_refuses_to_escape_the_cache_directory(tmp_path: Path, slug: 
 def test_read_cache_swallows_a_bad_slug_instead_of_raising(tmp_path: Path) -> None:
     """read_cache is called on the failure path; it must never raise there."""
     assert _fetcher(tmp_path).read_cache("../escape") is None
+
+
+# ── only public destinations (audit Z11-006) ──────────────────────────────────
+
+
+async def _serve_routes(routes: dict[str, object]) -> TestServer:
+    app = web.Application()
+    for path, handler in routes.items():
+        app.router.add_route("GET", path, handler)  # type: ignore[arg-type]
+    server = TestServer(app)
+    await server.start_server()
+    return server
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("http://127.0.0.1:{port}/feed", id="loopback"),
+        pytest.param("http://[::ffff:127.0.0.1]:{port}/feed", id="ipv4_mapped_loopback"),
+        pytest.param("http://169.254.169.254/latest/meta-data/", id="cloud_metadata"),
+        pytest.param("http://10.0.0.1/feed", id="private"),
+        pytest.param("http://[::1]:{port}/feed", id="ipv6_loopback"),
+    ],
+)
+async def test_a_non_public_ip_literal_is_refused_before_connecting(tmp_path: Path, url: str) -> None:
+    recorder = Recorder()
+
+    async def handler(request: web.Request) -> web.Response:
+        recorder.note(request)
+        return web.Response(text=BODY)
+
+    server = await _serve(handler)
+    fetcher = WarpFeedFetcher(cache_dir=tmp_path / "feeds", timeout=5.0)
+    try:
+        with pytest.raises(FeedFetchError, match="non-public"):
+            await fetcher.fetch(slug="custom", url=url.format(port=server.port))
+    finally:
+        await server.close()
+    assert recorder.headers == []
+
+
+async def test_a_name_that_resolves_only_to_loopback_is_refused(tmp_path: Path) -> None:
+    recorder = Recorder()
+
+    async def handler(request: web.Request) -> web.Response:
+        recorder.note(request)
+        return web.Response(text=BODY)
+
+    server = await _serve(handler)
+    fetcher = WarpFeedFetcher(cache_dir=tmp_path / "feeds", timeout=5.0)
+    try:
+        with pytest.raises(FeedFetchError, match="non-public"):
+            await fetcher.fetch(slug="custom", url=f"http://localhost:{server.port}/feed")
+    finally:
+        await server.close()
+    assert recorder.headers == []
+
+
+async def test_every_redirect_hop_is_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A public feed that redirects into the box is refused at the hop, before any
+    request reaches the private target. Loopback stands in for "public" here
+    (patched), and 10.0.0.1 for the private target nobody may be sent to."""
+    import adapters.warp_feed_fetcher as module
+
+    monkeypatch.setattr(module, "_is_public_address", lambda value: value.startswith("127."))
+
+    async def redirect(request: web.Request) -> web.Response:
+        raise web.HTTPFound("http://10.0.0.1:8444/auth")
+
+    server = await _serve_routes({"/feed": redirect})
+    fetcher = WarpFeedFetcher(cache_dir=tmp_path / "feeds", timeout=5.0)
+    try:
+        with pytest.raises(FeedFetchError, match="non-public address \\(10.0.0.1\\)"):
+            await fetcher.fetch(slug="custom", url=f"http://127.0.0.1:{server.port}/feed")
+    finally:
+        await server.close()
+
+
+async def test_redirects_are_followed_hop_by_hop(tmp_path: Path) -> None:
+    async def first(request: web.Request) -> web.Response:
+        raise web.HTTPMovedPermanently("/second")
+
+    async def second(request: web.Request) -> web.Response:
+        return web.Response(text=BODY, headers={"ETag": ETAG})
+
+    server = await _serve_routes({"/feed": first, "/second": second})
+    fetcher = _fetcher(tmp_path)
+    try:
+        payload = await fetcher.fetch(slug="custom", url=_url(server))
+    finally:
+        await server.close()
+    assert payload.text == BODY
+    assert payload.etag == ETAG
+
+
+async def test_a_redirect_loop_is_cut_off(tmp_path: Path) -> None:
+    async def loop(request: web.Request) -> web.Response:
+        raise web.HTTPFound("/feed")
+
+    server = await _serve_routes({"/feed": loop})
+    fetcher = _fetcher(tmp_path)
+    try:
+        with pytest.raises(FeedFetchError, match="redirects"):
+            await fetcher.fetch(slug="custom", url=_url(server))
+    finally:
+        await server.close()
+
+
+async def test_a_redirect_to_another_scheme_is_refused(tmp_path: Path) -> None:
+    async def to_file(request: web.Request) -> web.Response:
+        return web.Response(status=302, headers={"Location": "file:///etc/passwd"})
+
+    server = await _serve_routes({"/feed": to_file})
+    fetcher = _fetcher(tmp_path)
+    try:
+        with pytest.raises(FeedFetchError, match="scheme"):
+            await fetcher.fetch(slug="custom", url=_url(server))
+    finally:
+        await server.close()
