@@ -97,6 +97,13 @@ The candidate directory must live under `/run/vpn-bot/mtproxy` and contain `mana
 
 These `root:vpn-bot 0640` modes are for the **non-root helper deployment**: they let the unprivileged bot read managed status, and the managed-mode wrapper (which always runs as root — see [Proxy → MTProto managed mode](../../docs/proxy.md)) reads them regardless. The **root+direct manual install** documented in `docs/proxy.md` instead uses `root:root 0600`. Both are correct because the wrapper runs as root and drops the proxy to `MTPROTO_RUN_USER` via `-u`; they are not a contradiction.
 
+## The interpreter
+
+The Python helpers start with `#!/usr/bin/python3 -I`: the system interpreter in isolated mode,
+like the root scripts in `scripts/`. It ignores `PYTHONPATH`, `PYTHONSTARTUP` and the other
+`PYTHON*` variables, the user site directory and the current directory, so a root helper never
+loads code from the caller's environment, even where a sudoers file drops `env_reset`.
+
 ## How an apply helper reads the candidate
 
 `vpn-bot-xray-apply`, `vpn-bot-awg-apply` and `vpn-bot-mtproxy-apply` treat the staging tree as hostile: it belongs to the bot, which can rewrite or swap a file at any moment. So:

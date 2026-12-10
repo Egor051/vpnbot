@@ -37,11 +37,29 @@ HELPERS = (
 
 
 def test_helper_scripts_exist_and_are_intended_executable() -> None:
-    """All helper scripts exist on disk and declare a Python 3 shebang."""
+    """All helper scripts exist on disk and declare the isolated system Python 3,
+    like the root scripts in scripts/ (audit Z08-016)."""
     for name in HELPERS:
         path = ROOT / "deploy" / "helpers" / name
         assert path.exists()
-        assert path.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3")
+        assert path.read_text(encoding="utf-8").startswith("#!/usr/bin/python3 -I\n")
+
+
+@pytest.mark.parametrize("name", HELPERS)
+def test_helper_interpreter_ignores_the_callers_python_environment(name: str, tmp_path: Path) -> None:
+    """A root helper must not load code from PYTHONPATH / the user site: sudo's
+    env_reset is a sudoers default, not something the script can rely on."""
+    path = ROOT / "deploy" / "helpers" / name
+    interpreter, *flags = path.read_text(encoding="utf-8").splitlines()[0][2:].split()
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    marker = tmp_path / "loaded"
+    (planted / "sitecustomize.py").write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    env = dict(os.environ, PYTHONPATH=str(planted), PYTHONSTARTUP=str(planted / "sitecustomize.py"))
+    proc = subprocess.run([interpreter, *flags, str(path), "--help"], env=env, capture_output=True,
+                          text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert not marker.exists(), f"{name} ran code from the caller's PYTHONPATH as root"
 
 
 # NOTE: shell-injection safety is asserted behaviourally, not by grepping source
