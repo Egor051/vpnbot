@@ -67,7 +67,7 @@ The security boundary is therefore:
 | `.env` handling | systemd reads `EnvironmentFile=/opt/vpn-service/.env`; file must not be writable by `vpn-bot`. | Root/operator owns production secrets and restart-time config. | Environment is inherited; no direct write. |
 | Logs and lock paths | `LOG_DIR=/opt/vpn-service/logs`; `BOT_LOCK_PATH=/run/vpn-bot/vpn-bot.lock`; `RuntimeDirectory=vpn-bot`. | No sudoers needed. | Yes, direct write to narrow runtime paths. |
 | Xray config apply | Bot stages a candidate under `/run/vpn-bot/xray`; helper validates JSON and Xray syntax, installs canonical config atomically, restarts fixed service `xray`, verifies active state, and rolls back on failure. | `/usr/local/sbin/vpn-bot-xray-apply` via sudoers. | No direct write to canonical Xray config or generic service control. |
-| AWG config/runtime apply | Bot stages a candidate under `/run/vpn-bot/awg`; helper validates with `awg-quick strip` or compatible tooling, installs `/etc/amnezia/amneziawg/awg0.conf`, applies fixed-interface runtime sync, and verifies `awg-quick@awg0`. | `/usr/local/sbin/vpn-bot-awg-apply` via sudoers. | No direct write to canonical AWG config or generic network mutation. |
+| AWG config/runtime apply | Bot stages a candidate under `/run/vpn-bot/awg`; helper refuses changed `[Interface]` hooks (`PreUp`/`PostUp`/`PreDown`/`PostDown`/`SaveConfig` must equal the live config's), validates with `awg-quick strip` or compatible tooling, installs `/etc/amnezia/amneziawg/awg0.conf`, applies fixed-interface runtime sync, and verifies `awg-quick@awg0`. | `/usr/local/sbin/vpn-bot-awg-apply` via sudoers. | No direct write to canonical AWG config or generic network mutation. |
 | AWG status/traffic reads | Helper returns sanitized status, peer, and transfer data for fixed interface `awg0`. | `/usr/local/sbin/vpn-bot-awg-apply status`, `show-peers`, and `show-transfer`. | No raw AWG/WG command grant in sudoers. |
 | SOCKS5 Linux user lifecycle | Helper manages only logins with the configured login prefix such as `vpn_socks_`; password remains stdin-only. | `/usr/local/sbin/vpn-bot-socks5-user` actions `exists`, `create`, `set-password`, `lock`, and `delete`. | No direct account database write or raw `useradd`/`chpasswd`/`passwd`/`userdel` grant. |
 | Dante service state | Bot assumes Dante is installed and listening; it does not restart Dante. | Service lifecycle remains operator/root work unless a future fixed helper is added. | No service mutation. |
@@ -113,7 +113,8 @@ Path: `/usr/local/sbin/vpn-bot-awg-apply`.
 
 Required properties:
 
-- Accepts candidates only from `/run/vpn-bot/awg`.
+- Accepts candidates only from `/run/vpn-bot/awg`, reads each candidate once and validates and installs only a root-private copy of those bytes (the bot owns the staging tree and could rewrite the file between two opens).
+- Refuses a candidate whose `[Interface]` `PreUp`/`PostUp`/`PreDown`/`PostDown`/`SaveConfig` lines differ from the live config's (parsed the way awg-quick parses them; with no live config none are allowed; a NUL byte is refused). awg-quick runs the hooks as root through `eval` on every start of `awg-quick@awg0`, so a hook the bot could write would be a root command; the bot carries the operator-owned `[Interface]` over verbatim, so its candidates repeat the live hooks exactly.
 - Validates with `awg-quick strip` or the configured compatible tool.
 - Atomically installs `/etc/amnezia/amneziawg/awg0.conf`.
 - Installs as `root:vpn-bot` mode `0640` (world-unreadable; group-readable so the bot can read status). Note: this makes the server WireGuard `PrivateKey` readable by the `vpn-bot` group — an accepted trade-off for non-root status reads; keep the bot process and group membership tightly scoped.

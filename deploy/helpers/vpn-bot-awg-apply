@@ -146,6 +146,77 @@ def read_candidate(candidate: Path) -> bytes:
         os.close(fd)
 
 
+# [Interface] keys awg-quick acts on as root beyond the WireGuard settings: the
+# four hooks run their value through bash `eval`, SaveConfig makes `down` write the
+# running state back over the file. The bot never sets them; the operator does,
+# by hand, on the host (deploy/awg/awg0.conf.example: the NAT PostUp/PostDown).
+HOOK_KEYS = frozenset({b"preup", b"postup", b"predown", b"postdown", b"saveconfig"})
+# [[:space:]] in the C locale awg-quick runs under (LC_ALL=C).
+_BASH_SPACE = b" \t\n\v\f\r"
+
+
+def interface_hooks(data: bytes) -> list[tuple[bytes, bytes]]:
+    """The hook directives awg-quick would act on, parsed the way awg-quick parses.
+
+    Mirrors parse_options() of wg-quick/awg-quick: lines are what `read -r` returns
+    (split on "\n" only), everything from the first '#' is a comment, the key is what
+    precedes the first '=' and the value what follows it (the whole line when there
+    is none), both trimmed of [[:space:]]; a key starting with '[' leaves the current
+    section and `[Interface]` enters it; keys match case-insensitively (nocasematch)
+    and only inside [Interface]. Returns (lower-cased key, value) in file order.
+    """
+    hooks: list[tuple[bytes, bytes]] = []
+    in_interface = False
+    for raw_line in data.split(b"\n"):
+        stripped = raw_line.split(b"#", 1)[0]
+        key, separator, value = stripped.partition(b"=")
+        if not separator:
+            value = stripped
+        key = key.strip(_BASH_SPACE).lower()
+        if key.startswith(b"["):
+            in_interface = key == b"[interface]"
+            continue
+        if in_interface and key in HOOK_KEYS:
+            hooks.append((key, value.strip(_BASH_SPACE)))
+    return hooks
+
+
+def _live_config_bytes() -> bytes | None:
+    try:
+        fd = os.open(CANONICAL_CONFIG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise HelperError(f"cannot read the live AWG config: {exc}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise HelperError("the live AWG config is not a regular file")
+        return _read_capped(fd, "the live AWG config")
+    finally:
+        os.close(fd)
+
+
+def check_hook_policy(data: bytes) -> None:
+    """Refuse a candidate whose PreUp/PostUp/PreDown/PostDown/SaveConfig differ from the live config's.
+
+    awg-quick runs the hooks as root on every start of awg-quick@awg0, so a hook the
+    bot could write would be a root command. The bot carries the operator-owned
+    [Interface] over verbatim, so its candidates repeat the live hooks exactly; with
+    no live config no hook is allowed. A NUL byte is refused outright: bash drops it
+    while reading, so `Post\0Up` would be a hook to awg-quick and none to this check.
+    """
+    if b"\x00" in data:
+        raise HelperError("candidate contains a NUL byte", EXIT_VALIDATION)
+    live = _live_config_bytes()
+    allowed = interface_hooks(live) if live is not None else []
+    if interface_hooks(data) != allowed:
+        raise HelperError(
+            "candidate changes the [Interface] PreUp/PostUp/PreDown/PostDown/SaveConfig lines; "
+            "only the operator edits those, on the host",
+            EXIT_VALIDATION,
+        )
+
+
 def write_stage(data: bytes) -> Path:
     """A root-private (0600) copy of the candidate next to the canonical config. Removed by the caller."""
     _prepare_target_dir()
@@ -419,6 +490,7 @@ def restore_backup(backup_path: Path | None) -> None:
 
 def action_validate(raw_path: str) -> int:
     data = read_candidate(validate_candidate_path(raw_path))
+    check_hook_policy(data)
     _strip_bytes(data)
     return 0
 
@@ -426,6 +498,8 @@ def action_validate(raw_path: str) -> int:
 def action_apply(raw_path: str, stderr: TextIO | None = None) -> int:
     data = read_candidate(validate_candidate_path(raw_path))
     with apply_lock():
+        # Under the lock: compared with the live config the previous apply left.
+        check_hook_policy(data)
         # From here on only the root-private copy is read: the bot cannot change it.
         stage = write_stage(data)
         try:
