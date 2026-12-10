@@ -14,7 +14,9 @@ All WARP environment variables are documented in
 ## How it works
 
 1. `awg-quick up` brings the `out-warp` interface up from `/etc/amnezia/out-warp.conf`.
-2. System `ip route` entries are added for the CIDRs in the config via `out-warp`.
+2. `vpn-bot-warp-routes add` steers the AmneziaWG client subnet into the tunnel's own
+   routing table (one policy rule `from <client-subnet>`, client NAT swapped to
+   `MASQUERADE -o out-warp`); the host itself stays on the direct path.
 3. An asyncio background task pings the tunnel every 10 s, speeding up to every 3 s the
    moment a probe gets no response. After **60 s** of continuous no-response the routes
    are removed (traffic → direct); after **60 s** of continuous success they are restored.
@@ -40,11 +42,12 @@ All WARP environment variables are documented in
 > raise it.
 
 The bot runs unprivileged: every root action goes through the `vpn-bot-warp-*`
-sudo helpers. The server DNS resolver is never touched. Default routes
-(`0.0.0.0/0`, `::/0`) in `AllowedIPs` are silently skipped by the routes helper
-to prevent accidental host isolation — the helper logs a warning when it skips
-them. If you need full-tunnel routing, configure a separate routing table and
-policy rules outside the bot instead of relying on `AllowedIPs`.
+sudo helpers. The server DNS resolver is never touched (the install helper drops
+any `DNS` line). No route is built from `AllowedIPs` line by line: `Table = auto`
+makes awg-quick put the tunnel's routes, default route included, into the tunnel's
+own table, and only the client subnet (plus, with proxy egress, the proxies) is
+steered into that table by policy rules. A full-tunnel `AllowedIPs = 0.0.0.0/0, ::/0`
+is therefore the expected config and never pulls the host into the tunnel.
 
 ## Config format
 
@@ -52,7 +55,7 @@ Upload an **AmneziaWG** client config (not plain WireGuard) as a `.conf`
 document. It must contain `[Interface]`/`[Peer]`, `PrivateKey`/`PublicKey`/
 `Endpoint`, the AmneziaWG obfuscation fields (`Jc`, `S1`, `S2`, …) and a
 non-empty `AllowedIPs`. The module diverts **every AmneziaWG client**
-(`10.0.0.0/24`) out through the tunnel so the clients' outbound IP is the WARP
+(`AWG_NETWORK`, `10.0.0.0/24` by default) out through the tunnel so the clients' outbound IP is the WARP
 endpoint instead of the real server IP, while the host itself (SSH, the bot,
 updates) always stays on the direct path. Use a full-tunnel `AllowedIPs =
 0.0.0.0/0, ::/0` so `Table = auto` builds the tunnel's default route. `AllowedIPs`
@@ -62,17 +65,33 @@ route count).
 
 > **Note:** the host is protected by design — `vpn-bot-warp-routes` strips the
 > awg-quick host-bypass immediately after the interface comes up and installs a
-> single narrow `from 10.0.0.0/24` policy rule, so a full-tunnel `AllowedIPs`
+> single narrow `from <client-subnet>` policy rule, so a full-tunnel `AllowedIPs`
 > never pulls the host (or your SSH session) into the tunnel. The helper
 > self-checks this — it confirms the host is NOT tunneled and then **observes the
 > `out-warp` byte counters** (real client traffic) rather than simulating the
 > client path with `ip route get`, which cannot see the conntrack-set mark — and
 > rolls back to direct client egress if the host is ever captured.
 
-On install the helper strips any `DNS = …` line, forces `Table = auto` on
-`[Interface]` (mandatory — it sets the WG-socket fwmark and the dynamic routing
-table; the old `Table = off` caused a routing loop) and adds
-`PersistentKeepalive = 25` to `[Peer]` if missing.
+The client subnet is not hardcoded in the helpers: `vpn-bot-warp-routes` and
+`vpn-bot-warp-split` read it from `awg0`'s connected route (the AmneziaWG server's
+`Address`, i.e. `AWG_NETWORK`) and fall back to `10.0.0.0/24` only when `awg0` is
+down, so a non-default `AWG_NETWORK` is diverted too and matches what the bot's
+monitor checks.
+
+On install the helper strips every `DNS` line, removes every `Table` line and puts
+a single `Table = auto` on `[Interface]` (mandatory — it sets the WG-socket fwmark
+and the dynamic routing table; the old `Table = off` caused a routing loop) and adds
+`PersistentKeepalive = 25` to `[Peer]` if missing. It reads keys the way awg-quick
+does — the comment cut at `#`, the key split at the first `=`, surrounding
+whitespace stripped, case ignored — so a key is matched however it is spelled.
+
+A config is **refused** (by the bot on upload and again by the root helper) when it
+carries a `PreUp`/`PostUp`/`PreDown`/`PostDown` hook in any spelling awg-quick would
+run — awg-quick executes them as root — or a control character (NUL, `\v`, `\f`, …:
+bash drops or trims them, so they could hide a hook from a plain text filter), or a
+key with non-ASCII letters. The helper reads the source with `O_NOFOLLOW|O_NONBLOCK`,
+only as a regular file at most 64 KiB, only from directly inside `/run/vpn-bot/warp`,
+and writes the result with `fsync`.
 
 ## Installation
 
@@ -102,6 +121,11 @@ the flapping that occurred when both the boot-time `warp-routes.service` and the
 over the same `ip rule`/`ip route` entries. Enabling/disabling the WARP toggle in the admin
 panel now starts/stops **only** the observer monitor — it no longer drops the tunnel or wipes
 the routes.
+
+Uploading a **new config** in observer mode writes `/etc/amnezia/out-warp.conf`, but the
+running tunnel keeps the old keys and endpoint until systemd restarts it — the bot has no
+sudo right to do that. After replacing the config, run
+`systemctl restart awg-quick@out-warp warp-routes.service` on the server.
 
 Deploy both units (interface first, then the routes that ride on it):
 
@@ -153,6 +177,28 @@ five-minute cycle. `reassert` only re-delivers what is missing and tears nothing
 down. The bot's health monitor also watches for the source rules directly now: if
 they vanish it reports `routes_active=false` and raises a degraded alert (observer
 mode — it reports, systemd owns the repair via the timer).
+
+`reassert` acts **only while `add` is in effect**, recognised by its
+`MASQUERADE -o out-warp`. After `del` (`systemctl stop warp-routes`), after a
+rolled-back `add` and after a legacy fallback, the client NAT is direct; re-adding the
+client rule there would send clients into the tunnel without NAT and cut them off
+every five minutes, so `reassert` exits 0 and re-adds nothing.
+
+`reassert` does **not** re-deliver the hysteria2 fwmark rule of
+`vpnbot-hy2-warp-mark.service` (a oneshot). If networkd flushed the rules, run
+`systemctl restart vpnbot-hy2-warp-mark` as well. (The header comment of
+`warp-routes-reassert.service` still lists that rule; the unit file is left as it is
+so installed hosts do not report unit drift.)
+
+The MTProto step looks for the unit named by `MTPROXY_UNIT` (`mtproxy` in both
+`warp-routes.service` and `warp-routes-reassert.service`). If your MTProto unit has
+another name, set it in a drop-in on **both** units
+(`systemctl edit warp-routes.service`, then the same for the reassert unit):
+
+```ini
+[Service]
+Environment=MTPROXY_UNIT=<your-unit-name>
+```
 
 ## WARP proxy egress (masking the proxies' outbound IP)
 
@@ -324,6 +370,17 @@ again). Screens, previews and `/warp_split_list` need no code.
 - **Enable** — reconcile table `T` back to the saved list (selective).
 - **Restart** — flush then re-apply the list (final state: enabled).
 
+Applying the list is **make-before-break**: the direct NAT and FORWARD accepts are
+restored *before* the table default `default dev out-warp` is removed, so a failure
+half-way (an endpoint pin or a batch that fails under `set -e`) leaves clients on a
+working path, never on an un-NATed one. The endpoint pin uses the WAN gateway from the
+`via` of the default route; on a point-to-point uplink (`default dev ppp0`) it is pinned
+to the device alone.
+
+`vpn-bot-warp-split-apply`, the root helper that writes the list, reads at most 4 MiB
+and 100 000 prefixes from stdin and accepts only strict IPv4 CIDRs, never `/0`; the
+bot's own guards below are the first line, this is the last.
+
 The on/off state is **persistent**: "disable" writes a root-owned marker
 (`/etc/vpn-bot/warp-split.disabled`) that `vpn-bot-warp-split` honours on every
 boot-apply, so an "off" state survives a reboot. All table-`T` mutation goes through
@@ -361,6 +418,12 @@ no SSH required:
   merge keeps the change; `del` leaves a prefix a feed supplies in place and points at
   🚫 instead; `reload` re-runs the helper even when the file is unchanged, exactly like
   🔄 Apply. (Before, the commands wrote the file directly and the next merge undid them.)
+
+A long add/del report is trimmed to whole lines (40 for a command, 10 above the
+panel) and the rest is summarised in one line, so it always fits Telegram's message
+limit; the panel's delete report follows what the apply did. A change the guards or
+the cap refuse is **not stored**: the database row written for it is taken back, so the
+next refresh is not blocked by a prefix the admin was told was refused.
 
 Both paths are pure presentation over `WarpSplitManager`: input is IPv4-only with a
 mandatory mask, host bits are normalised, guard ranges (`0.0.0.0/0`, the AWG client
@@ -455,6 +518,19 @@ subtrahend empty" is precisely how all of GCP would end up in the tunnel.
 Deleting a feed-supplied prefix with 🗑 records an **exclusion** instead of deleting
 it — a plain delete would be undone by the next refresh. Exclusions survive
 refreshes.
+
+**Where a feed may be fetched from.** Only public addresses: a host that resolves to
+loopback, a private, link-local, CGNAT, multicast or other non-global address (an IP
+literal or a DNS answer) is refused, so a feed URL — or a redirect from it — cannot make
+the bot request its own local services (hy2-auth, the stats API, cloud metadata).
+Redirects are followed by hand, at most 5, and every hop is checked again (scheme and
+address). `http://` URLs are still accepted; on such a feed the list rests on the
+guards and the ratchet below, so prefer `https://`.
+
+**Parsing is bounded.** One feed may yield at most 200 000 IPv4 prefixes (more and the
+feed fails like a malformed one); only the first 20 invalid lines are kept as samples,
+with a count of the rest. Parsing and merging run in a worker thread, off the bot's
+event loop.
 
 ### Supervised refresh (review and auto)
 

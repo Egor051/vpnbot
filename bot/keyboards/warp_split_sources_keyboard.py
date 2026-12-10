@@ -4,9 +4,10 @@ Pure presentation, same contract as :mod:`bot.keyboards.warp_split_keyboard`:
 every button maps to a ``wsplit:*`` callback handled in
 ``bot/handlers/admin_warp_split_sources.py``, and no privileged logic lives here.
 
-callback_data budget (Telegram's limit is 64 bytes): the longest form is
-``wsplit:srcrefok:<slug>``, 16 bytes of prefix plus a slug capped at 40 by
-``warp.split_merge.validate_slug`` — 56 bytes worst case.
+callback_data budget (Telegram's limit is 64 bytes): the longest form is the
+delete confirmation ``wsplit:srcdelok:<slug>`` (built by the handler), 16 bytes of
+prefix plus a slug capped at 40 by ``warp.split_merge.validate_slug`` — 56 bytes
+worst case.
 """
 from __future__ import annotations
 

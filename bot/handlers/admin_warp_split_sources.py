@@ -10,8 +10,8 @@ Two interaction rules are deliberate and worth keeping:
 * **A manual refresh previews and asks.** Fetching is separated from applying, so
   the operator sees the delta — including the fragmentation a subtraction causes —
   before the routing policy for every client changes. Only the unattended
-  scheduler applies without asking, and it notifies past
-  ``WARP_SPLIT_FEED_ALERT_DELTA_PCT``.
+  scheduler in ``auto`` mode applies without asking; it announces every change it
+  applies and holds a large one for approval (the ratchet, docs/warp.md).
 * **Every callback is superadmin-gated server-side.** A callback can be fired by
   anyone who can see the message, so the gate never relies on a hidden button.
 * **Every change is a dangerous action** (TOTP, ``warp_split``): a source on / off /
