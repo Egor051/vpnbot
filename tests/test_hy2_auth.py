@@ -467,3 +467,27 @@ def test_health_probe_normalises_localhost() -> None:
 
     probe = Hysteria2AuthHealthProbe(auth_listen="localhost:8444")
     assert probe._url == "http://127.0.0.1:8444/healthz"
+
+
+# ── audit Z10: the read-only URI, the reconnect, the secret index ─────────────
+
+
+@pytest.mark.parametrize("dirname", ["we?ird", "we#ird", "we%3Fird"], ids=["question", "hash", "percent"])
+async def test_store_uri_keeps_mode_ro_whatever_the_path_holds(tmp_path: Path, dirname: str) -> None:
+    """Z10-005: the path goes into the SQLite URI percent-encoded. Unescaped, a `?`
+    dropped `mode=ro` (a read-write connection, and an empty file created at the
+    truncated path), a `#` cut the path and a `%3F` opened another file."""
+    base = tmp_path / dirname
+    base.mkdir()
+    db = await _seed_db(base)
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    try:
+        assert store.uri.startswith("file:///") and store.uri.endswith("?mode=ro")
+        assert await store.match(ACTIVE_SECRET) == ACTIVE_LABEL
+        with pytest.raises(aiosqlite.OperationalError, match="readonly"):
+            await store._conn.execute("CREATE TABLE evil (x)")  # type: ignore[union-attr]
+        assert sorted(p.name for p in tmp_path.iterdir()) == [dirname], "no stray file at a truncated path"
+    finally:
+        await store.close()
+        await db.close()

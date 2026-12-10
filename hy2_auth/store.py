@@ -6,6 +6,7 @@ import logging
 import os
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import quote
 
 import aiosqlite
 
@@ -22,6 +23,19 @@ _ACTIVE_SECRETS_SQL = (
     "SELECT email_label, payload_json FROM vpn_keys "
     "WHERE key_type = ? AND status = ?"
 )
+
+
+def readonly_uri(path: str | Path) -> str:
+    """The ``mode=ro`` SQLite URI of *path*, with the path percent-encoded.
+
+    SQLite parses everything after the first ``?`` as the query and after ``#`` as
+    a fragment, and decodes ``%XX`` in the path: an unescaped ``?`` in the path
+    silently DROPS ``mode=ro`` (a read-write connection, plus an empty file at the
+    truncated path), a ``#`` truncates it, a ``%3F`` opens another file. The
+    absolute path is used so the URI always has an empty authority (``file:///``),
+    whatever the path starts with. (audit Z10-005)
+    """
+    return "file://" + quote(os.path.abspath(path), safe="/") + "?mode=ro"
 
 
 class KeyStoreUnavailable(RuntimeError):
@@ -61,7 +75,7 @@ class ReadOnlyKeyStore:
 
     @property
     def uri(self) -> str:
-        return f"file:{self._db_path}?mode=ro"
+        return readonly_uri(self._db_path)
 
     @property
     def infra_failures(self) -> int:

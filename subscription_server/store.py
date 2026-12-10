@@ -9,6 +9,7 @@ from pathlib import Path
 import aiosqlite
 
 from db.database import Database
+from hy2_auth.store import readonly_uri
 from models.dto import KeyBundle, TrafficScopeTotals, VpnKey
 from models.enums import KeyBundleStatus, VpnKeyStatus
 from repositories.key_bundles import KeyBundleRepository
@@ -52,7 +53,9 @@ class ReadOnlyDatabase(Database):
 
     @property
     def uri(self) -> str:
-        return f"file:{self.path}?mode=ro"
+        # Percent-encoded: a `?`, `#` or `%` in DB_PATH must not drop `mode=ro` or
+        # open another file (hy2_auth.store.readonly_uri, audit Z10-005).
+        return readonly_uri(self.path)
 
     async def connect(self) -> None:
         await self._open_readonly()

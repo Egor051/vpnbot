@@ -1447,6 +1447,26 @@ async def test_store_reopens_after_the_db_file_is_swapped(tmp_path: Path) -> Non
         await store.close()
 
 
+@pytest.mark.parametrize("dirname", ["we?ird", "we#ird", "we%3Fird"], ids=["question", "hash", "percent"])
+async def test_store_uri_keeps_mode_ro_whatever_the_path_holds(tmp_path: Path, dirname: str) -> None:
+    """Z10-005: an unescaped `?` in DB_PATH dropped `mode=ro` (a writable connection
+    plus an empty file at the truncated path); `#` and `%3F` opened another file."""
+    import aiosqlite
+
+    harness = await _seed(tmp_path / dirname)
+    store = ReadOnlyBundleStore(harness.db.path)
+    await store.connect()
+    try:
+        assert store.uri.startswith("file:///") and store.uri.endswith("?mode=ro")
+        assert await store.load_active_bundle(harness.token) is not None
+        with pytest.raises(aiosqlite.OperationalError, match="readonly"):
+            await store._db.conn.execute("CREATE TABLE evil (x)")
+        assert sorted(p.name for p in tmp_path.iterdir()) == [dirname], "no stray file at a truncated path"
+    finally:
+        await store.close()
+        await harness.db.close()
+
+
 # ── config ────────────────────────────────────────────────────────────────────
 
 
