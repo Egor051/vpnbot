@@ -1,4 +1,4 @@
-"""The fallback mode's automatic switch — and its suggestion (docs/relay.md «Автоматика»).
+"""The fallback mode's automatic switch — and its suggestion (docs/relay.md «Automatics»).
 
 The health loop (services/relay_health.py) already sees the RU (edge) relays from the
 main server — directly, and through the hub (the hairpin, the agent called through the
@@ -64,7 +64,10 @@ def relay_cut(probe: ProbeResult | None) -> bool:
     if probe is None:
         return False
     agent = probe.agent
-    if agent is not None and not agent.ok and agent.rc in UPSTREAM_CODES:
+    # Exit 13/14 is judged "ok" for the health verdict (services.relay_health:
+    # AGENT_CHECK_OK_CODES — the hairpin probe decides the relay's level), so the
+    # code alone says the relay cannot reach the upstream, whatever ``ok`` reads.
+    if agent is not None and agent.rc in UPSTREAM_CODES:
         return True
     return not probe.tcp and agent is not None and not agent.ok and bool(agent.error_key)
 
