@@ -224,7 +224,7 @@ def test_redeploy_sh_structure() -> None:
     # shows host HEAD vs origin/main
     assert "rev-parse --short HEAD" in text and "rev-parse --short origin/main" in text
     # takes deploy.sh from tip-of-main, not the working tree
-    assert "git show origin/main:scripts/deploy.sh" in text
+    assert "write_deploy_sh origin/main" in text and 'git show "${rev}:scripts/deploy.sh"' in text
     # clears stale failed state, then launches detached under systemd
     assert "systemctl reset-failed" in text
     assert "systemd-run --unit=\"$DEPLOY_UNIT\"" in text

@@ -14,7 +14,7 @@
 #   sudo bash scripts/redeploy.sh            # deploy
 #
 # The wrapper fetches origin/main, extracts THIS file from tip-of-main
-# (`git show origin/main:scripts/deploy.sh > /tmp/deploy.sh`) and runs it detached
+# (`git show origin/main:scripts/deploy.sh` into /run/vpn-bot-redeploy/deploy.sh) and runs it detached
 # under `systemd-run --unit=vpn-bot-deploy` so an ssh disconnect can never strand
 # a half-finished deploy. Running that sequence by hand is the no-wrapper fallback.
 #

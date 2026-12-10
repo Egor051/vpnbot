@@ -454,4 +454,4 @@ def test_a_version_rollback_runs_heads_deploy_sh_without_a_fetch() -> None:
     text = REDEPLOY_SH.read_text(encoding="utf-8")
     assert 'if [[ -n "${ROLLBACK_ARCHIVE:-}" ]]; then\n  echo "redeploy: version rollback' in text
     assert '[[ -n "${ROLLBACK_ARCHIVE:-}" ]] || reexec_from_origin_main' in text
-    assert 'git show HEAD:scripts/deploy.sh > "$TMP_DEPLOY"' in text
+    assert 'write_deploy_sh HEAD\n' in text and 'git show "${rev}:scripts/deploy.sh"' in text

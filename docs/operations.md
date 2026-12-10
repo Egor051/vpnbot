@@ -96,6 +96,17 @@ ALLOW_BACKEND_CONFIG_DRIFT=1`), so the `CHECK=1` report already shows the flag w
 as well. An `ALLOW_*` outside the allowlist — a typo, or a new `deploy.sh` flag nobody added —
 stops the wrapper before it fetches or launches anything and prints the accepted names.
 
+`PHASE1_ONLY` and `ROLLBACK_LIST` are `deploy.sh`'s own read-only modes, not the wrapper's knobs:
+set on its command line (to anything but `0`) they are refused just as early, with the command
+to use instead — `CHECK=1` for the read-only Phase 1, `sudo ROLLBACK_LIST=1 bash scripts/deploy.sh`
+for the backup list. They used to be dropped without a word, so `PHASE1_ONLY=1 bash
+scripts/redeploy.sh`, meant as a look, ran a full production deploy.
+
+The wrapper also refuses to run while `vpn-bot-deploy` is active (or starting/stopping): a second
+run used to overwrite the `deploy.sh` the running one was still reading. It writes `deploy.sh` to
+`/run/vpn-bot-redeploy/deploy.sh` (a root-only directory; formerly the predictable
+`/tmp/deploy.sh`) as a new file renamed over the old one, never rewritten in place.
+
 ### Which copy of `redeploy.sh` runs
 
 `deploy.sh` has always come from `origin/main`, but the `redeploy.sh` that ran was the copy in
