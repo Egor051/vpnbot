@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
@@ -21,6 +26,17 @@ FINAL_MODE = 0o640
 PRIVATE_TEMP_MODE = 0o600
 EXIT_VALIDATION = 64
 EXIT_COMMAND_FAILED = 70
+# The most a candidate may hold (a peer block is a few hundred bytes); the cap
+# bounds what this root process reads from a path the bot controls.
+MAX_CANDIDATE_BYTES = 16 * 1024 * 1024
+# Every external command is bounded: the bot gives up after 90 s but, being
+# unprivileged, cannot kill this root process, so a hung command would otherwise
+# hold the apply lock (and the config) forever.
+COMMAND_TIMEOUT_SECONDS = 30.0
+QUERY_TIMEOUT_SECONDS = 10.0
+# How long an apply waits for the previous one to finish (apply_lock).
+LOCK_WAIT_SECONDS = 60.0
+LOCK_POLL_SECONDS = 0.2
 
 
 class HelperError(RuntimeError):
@@ -59,49 +75,159 @@ def validate_candidate_path(raw_path: str) -> Path:
     return resolved
 
 
-def run_command(args: list[str]) -> subprocess.CompletedProcess[str]:
+def run_command(args: list[str], *, timeout: float = COMMAND_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        return subprocess.run(
+            args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=timeout
+        )
     except FileNotFoundError:
         return subprocess.CompletedProcess(args, 127, "", "command not found")
+    except subprocess.TimeoutExpired as exc:
+        raise HelperError(f"{args[0]} timed out after {timeout:g}s") from exc
 
 
-def run_awg_or_wg(args: list[str]) -> subprocess.CompletedProcess[str]:
-    result = run_command(["awg", *args])
+def run_awg_or_wg(args: list[str], *, timeout: float = COMMAND_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
+    result = run_command(["awg", *args], timeout=timeout)
     if result.returncode != 127:
         return result
-    return run_command(["wg", *args])
+    return run_command(["wg", *args], timeout=timeout)
 
 
-def quick_strip(path: Path) -> str:
-    # Stage the strip input in the root-owned canonical config directory (created
-    # 0700, root-only), never in the bot-writable staging dir, and create it with
-    # O_CREAT|O_EXCL|O_NOFOLLOW. Writing a fixed-name file into the bot-writable
-    # staging dir would let a pre-planted symlink redirect this root-owned write to
-    # an arbitrary path (arbitrary-write escalation). A unique name in the canonical
-    # dir also guarantees we never alias the canonical config itself (which would
-    # self-truncate it on rollback).
-    _prepare_target_dir()
-    strip_input = CANONICAL_CONFIG.with_name(f".{CANONICAL_CONFIG.name}.{time.time_ns()}.strip")
-    # O_NOFOLLOW prevents TOCTOU: if path was swapped to a symlink, open raises OSError
+def _read_capped(fd: int, what: str) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    while size <= MAX_CANDIDATE_BYTES:
+        chunk = os.read(fd, 1024 * 1024)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    if size > MAX_CANDIDATE_BYTES:
+        raise HelperError(f"{what} is too large", EXIT_VALIDATION)
+    return b"".join(chunks)
+
+
+def _open_beneath(root: Path, relative: Path) -> int:
+    """Open ``root / relative`` read-only without following a symlink anywhere below root.
+
+    The staging tree belongs to the bot, so every component after ``root`` is opened
+    with openat(O_NOFOLLOW) relative to its parent: a directory renamed or swapped for
+    a symlink after validate_candidate_path() fails here instead of redirecting the
+    read. O_NONBLOCK keeps a FIFO planted in the file's place from blocking the open.
+    """
+    base = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    dir_fd = os.open(root, base | os.O_DIRECTORY)
     try:
-        raw_fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError as exc:
+        for part in relative.parts[:-1]:
+            next_fd = os.open(part, base | os.O_DIRECTORY, dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = next_fd
+        return os.open(relative.parts[-1], base | os.O_NONBLOCK, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def read_candidate(candidate: Path) -> bytes:
+    """The candidate's bytes, read ONCE: what is validated is exactly what is installed.
+
+    The bot owns the staging file, so it can rewrite it between two opens; every
+    later step works on these bytes or on a root-private copy of them (write_stage).
+    """
+    root = STAGING_ROOT.resolve(strict=False)
+    try:
+        fd = _open_beneath(root, candidate.relative_to(root))
+    except (OSError, ValueError) as exc:
         raise HelperError(f"cannot open candidate: {exc}", EXIT_VALIDATION) from exc
     try:
-        with os.fdopen(raw_fd, "rb") as src:
-            fd = os.open(strip_input, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, PRIVATE_TEMP_MODE)
-            with os.fdopen(fd, "wb") as dst:
-                shutil.copyfileobj(src, dst)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise HelperError("candidate path must be a file", EXIT_VALIDATION)
+        return _read_capped(fd, "candidate")
+    finally:
+        os.close(fd)
+
+
+def write_stage(data: bytes) -> Path:
+    """A root-private (0600) copy of the candidate next to the canonical config. Removed by the caller."""
+    _prepare_target_dir()
+    stage = CANONICAL_CONFIG.with_name(f".{CANONICAL_CONFIG.name}.{time.time_ns()}.candidate")
+    fd = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, PRIVATE_TEMP_MODE)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+    except BaseException:
+        stage.unlink(missing_ok=True)
+        raise
+    return stage
+
+
+@contextlib.contextmanager
+def apply_lock() -> Iterator[None]:
+    """One apply at a time, across processes.
+
+    The bot gives up on a helper after its own timeout but cannot kill it (it runs
+    as root), releases its lock and may start the next apply while this one still
+    syncs or rolls back; two interleaved backup/install/restore sequences would put
+    the wrong config back. The lock file is root-only, in the canonical dir.
+    """
+    _prepare_target_dir()
+    lock_path = CANONICAL_CONFIG.with_name(f".{CANONICAL_CONFIG.name}.helper.lock")
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, PRIVATE_TEMP_MODE)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise HelperError("another AWG apply is still running") from None
+                time.sleep(LOCK_POLL_SECONDS)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _strip_bytes(data: bytes) -> str:
+    # The strip input is written into a fresh mkdtemp dir (0700) inside the root-owned
+    # canonical config directory, never into the bot-writable staging dir, with
+    # O_CREAT|O_EXCL|O_NOFOLLOW: a fixed-name file in the staging dir would let a
+    # pre-planted symlink redirect this root-owned write to an arbitrary path, and a
+    # private dir can never alias the canonical config itself (which would
+    # self-truncate it on rollback). The file must be named `<iface>.conf`:
+    # awg-quick/wg-quick refuse any path whose last segment is not an interface name
+    # (^[a-zA-Z0-9_=+.-]{1,15}$) followed by .conf — the same rule that made the bot's
+    # own validation fail with `.awg0.conf.<token>.conf` (adapters/awg_config.py).
+    _prepare_target_dir()
+    work_dir = Path(tempfile.mkdtemp(prefix=f".{CANONICAL_CONFIG.name}.strip-", dir=CANONICAL_CONFIG.parent))
+    try:
+        strip_input = work_dir / f"{INTERFACE_NAME}.conf"
+        fd = os.open(strip_input, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, PRIVATE_TEMP_MODE)
+        with os.fdopen(fd, "wb") as dst:
+            dst.write(data)
         _set_private_root(strip_input)
         result = run_command(["awg-quick", "strip", str(strip_input)])
         if result.returncode == 127:
             result = run_command(["wg-quick", "strip", str(strip_input)])
     finally:
-        strip_input.unlink(missing_ok=True)
+        shutil.rmtree(work_dir, ignore_errors=True)
     if result.returncode != 0:
         raise HelperError("AWG config validation failed")
     return result.stdout
+
+
+def quick_strip(path: Path) -> str:
+    # O_NOFOLLOW prevents TOCTOU: if path was swapped to a symlink, open raises OSError
+    try:
+        raw_fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as exc:
+        raise HelperError(f"cannot open candidate: {exc}", EXIT_VALIDATION) from exc
+    try:
+        if not stat.S_ISREG(os.fstat(raw_fd).st_mode):
+            raise HelperError("candidate path must be a file", EXIT_VALIDATION)
+        data = _read_capped(raw_fd, "candidate")
+    finally:
+        os.close(raw_fd)
+    return _strip_bytes(data)
 
 
 def _fsync_parent(path: Path) -> None:
@@ -264,7 +390,7 @@ def write_stripped_config(stripped: str) -> Path:
 
 
 def service_active() -> bool:
-    result = run_command(["systemctl", "is-active", SERVICE_NAME])
+    result = run_command(["systemctl", "is-active", SERVICE_NAME], timeout=QUERY_TIMEOUT_SECONDS)
     return result.returncode == 0 and result.stdout.strip() == "active"
 
 
@@ -292,46 +418,52 @@ def restore_backup(backup_path: Path | None) -> None:
 
 
 def action_validate(raw_path: str) -> int:
-    candidate = validate_candidate_path(raw_path)
-    quick_strip(candidate)
+    data = read_candidate(validate_candidate_path(raw_path))
+    _strip_bytes(data)
     return 0
 
 
 def action_apply(raw_path: str, stderr: TextIO | None = None) -> int:
-    candidate = validate_candidate_path(raw_path)
-    stripped = quick_strip(candidate)
-    backup_path = backup_current()
-    try:
-        install_candidate(candidate)
-        sync_runtime(stripped)
-    except Exception as exc:
+    data = read_candidate(validate_candidate_path(raw_path))
+    with apply_lock():
+        # From here on only the root-private copy is read: the bot cannot change it.
+        stage = write_stage(data)
         try:
-            restore_backup(backup_path)
-        except Exception as rollback_exc:
-            raise HelperError("AWG apply failed and rollback failed") from rollback_exc
-        raise HelperError("AWG apply failed; previous config restored") from exc
-    # Only here, past a successful apply: a failed one returned through the rollback
-    # above, and its backup — the restored config — stays as evidence.
-    prune_after_apply(backup_path, stderr or sys.stderr)
+            stripped = quick_strip(stage)
+            backup_path = backup_current()
+            try:
+                install_candidate(stage)
+                sync_runtime(stripped)
+            except Exception as exc:
+                try:
+                    restore_backup(backup_path)
+                except Exception as rollback_exc:
+                    raise HelperError("AWG apply failed and rollback failed") from rollback_exc
+                raise HelperError("AWG apply failed; previous config restored") from exc
+            # Only here, past a successful apply: a failed one returned through the rollback
+            # above, and its backup — the restored config — stays as evidence.
+            prune_after_apply(backup_path, stderr or sys.stderr)
+        finally:
+            stage.unlink(missing_ok=True)
     return 0
 
 
 def action_status(stdout: TextIO) -> int:
-    result = run_command(["systemctl", "is-active", SERVICE_NAME])
+    result = run_command(["systemctl", "is-active", SERVICE_NAME], timeout=QUERY_TIMEOUT_SECONDS)
     if result.stdout.strip():
         print(result.stdout.strip(), file=stdout)
     return result.returncode
 
 
 def action_show_peers(stdout: TextIO) -> int:
-    result = run_awg_or_wg(["show", INTERFACE_NAME])
+    result = run_awg_or_wg(["show", INTERFACE_NAME], timeout=QUERY_TIMEOUT_SECONDS)
     if result.returncode == 0 and result.stdout:
         print(result.stdout.rstrip(), file=stdout)
     return result.returncode
 
 
 def action_show_transfer(stdout: TextIO) -> int:
-    result = run_awg_or_wg(["show", INTERFACE_NAME, "transfer"])
+    result = run_awg_or_wg(["show", INTERFACE_NAME, "transfer"], timeout=QUERY_TIMEOUT_SECONDS)
     if result.returncode == 0 and result.stdout:
         print(result.stdout.rstrip(), file=stdout)
     return result.returncode

@@ -124,6 +124,7 @@ def test_socks5_set_password_reads_secret_from_stdin_and_uses_argv(
                 "stdout": subprocess.DEVNULL,
                 "stderr": subprocess.PIPE,
                 "check": False,
+                "timeout": helper.COMMAND_TIMEOUT_SECONDS,
             },
         )
     ]
@@ -389,6 +390,9 @@ def test_awg_helper_redacts_private_config_on_failure(
     helper = load_helper("vpn-bot-awg-apply")  # type: ignore[operator]
     helper.STAGING_ROOT = tmp_path / "staging"
     helper.STAGING_ROOT.mkdir()
+    # The apply stages a root-private copy (and its lock) next to the canonical
+    # config: keep that in tmp_path, never in the host's /etc/amnezia.
+    helper.CANONICAL_CONFIG = tmp_path / "etc" / "awg0.conf"
     secret = "private-key-that-must-not-leak"
     candidate = helper.STAGING_ROOT / "awg0.conf"
     candidate.write_text(f"[Interface]\nPrivateKey = {secret}\n", encoding="utf-8")
@@ -423,6 +427,12 @@ def test_mtproxy_helper_redacts_managed_secret_on_failure(
     """MTProxy helper stderr must not contain managed secrets when restart fails."""
     helper = load_helper("vpn-bot-mtproxy-apply")  # type: ignore[operator]
     helper.STAGING_ROOT = tmp_path / "staging"
+    # The apply stages root-private copies (and its lock) in the target dir: keep
+    # that in tmp_path, never in the host's /etc/mtproxy.
+    helper.TARGET_DIR = tmp_path / "etc" / "mtproxy" / "vpn-bot"
+    helper.TARGET_SECRETS = helper.TARGET_DIR / "managed-secrets.json"
+    helper.TARGET_ENV = helper.TARGET_DIR / "mtproxy.env"
+    monkeypatch.setattr(helper, "_prepare_target_dir", lambda: helper.TARGET_DIR.mkdir(parents=True, exist_ok=True))
     candidate = helper.STAGING_ROOT / "candidate"
     candidate.mkdir(parents=True)
     secret = "a" * 32
