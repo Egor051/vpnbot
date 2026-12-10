@@ -1557,6 +1557,23 @@ STRINGS: dict[str, str] = {
     "warp_upload_too_large": "Файл слишком большой для конфигурации.",
     "warp_upload_read_failed": "Не удалось прочитать файл. Попробуйте ещё раз.",
     "warp_config_invalid": "❌ Конфиг отклонён: {error}",
+    "warp_config_err_control_chars": (
+        "конфиг содержит управляющие символы (NUL, \\v, \\f и т. п.) — awg-quick читает "
+        "такие строки иначе, чем проверка, поэтому они запрещены"
+    ),
+    "warp_config_err_non_ascii_key": "в конфиге есть ключ с не-ASCII символами",
+    "warp_config_err_hooks": (
+        "конфиг не должен содержать директивы PreUp/PostUp/PreDown/PostDown "
+        "(они выполняются как root при поднятии интерфейса)"
+    ),
+    "warp_config_err_no_section": "в конфиге отсутствует секция {section}",
+    "warp_config_err_no_field": "в конфиге отсутствует обязательное поле {field}",
+    "warp_config_err_plain_wireguard": (
+        "это обычный WireGuard-конфиг, а не AmneziaWG (нет полей: {fields}). "
+        "Загрузите конфиг в расширенном формате AmneziaWG."
+    ),
+    "warp_config_err_no_allowed_ips": "в конфиге отсутствует непустой AllowedIPs",
+    "warp_config_err_bad_cidr": "AllowedIPs содержит некорректные CIDR: {cidrs}",
     "warp_config_installed": "✅ Конфиг установлен, маршрутов: {count}",
     "warp_delete_confirm": "Удалить конфиг WARP и выключить модуль?",
     "warp_deleted": "🗑 Конфиг удалён, модуль выключен.",

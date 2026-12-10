@@ -1549,6 +1549,23 @@ STRINGS: dict[str, str] = {
     "warp_upload_too_large": "The configuration file is too large.",
     "warp_upload_read_failed": "Could not read the file. Please try again.",
     "warp_config_invalid": "❌ Config rejected: {error}",
+    "warp_config_err_control_chars": (
+        "the config contains control characters (NUL, \\v, \\f and the like) — awg-quick "
+        "reads such lines differently from this check, so they are refused"
+    ),
+    "warp_config_err_non_ascii_key": "the config has a key with non-ASCII characters",
+    "warp_config_err_hooks": (
+        "the config must not contain PreUp/PostUp/PreDown/PostDown directives "
+        "(they run as root when the interface comes up)"
+    ),
+    "warp_config_err_no_section": "the config has no {section} section",
+    "warp_config_err_no_field": "the config is missing the required field {field}",
+    "warp_config_err_plain_wireguard": (
+        "this is a plain WireGuard config, not AmneziaWG (missing fields: {fields}). "
+        "Upload the config in the extended AmneziaWG format."
+    ),
+    "warp_config_err_no_allowed_ips": "the config has no non-empty AllowedIPs",
+    "warp_config_err_bad_cidr": "AllowedIPs contains invalid CIDRs: {cidrs}",
     "warp_config_installed": "✅ Config installed, routes: {count}",
     "warp_delete_confirm": "Delete the WARP config and disable the module?",
     "warp_deleted": "🗑 Config deleted, module disabled.",

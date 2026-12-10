@@ -123,3 +123,64 @@ def test_invalid_cidr_rejected() -> None:
     )
     with pytest.raises(WarpConfigError, match="некорректные CIDR"):
         validate_amnezia_config(config)
+
+
+# ── hook filter: keys read the way awg-quick reads them (audit Z11-001) ───────
+#
+# awg-quick (bash ``read -r``, run as root) drops NUL bytes and trims every
+# ``[[:space:]]`` character around the key, then matches it case-insensitively.
+# Each payload below is a root hook to awg-quick; the old ``^[ \t]*PostUp`` regex
+# let the first four through.
+
+_HOOK_PAYLOADS = [
+    pytest.param("Post\x00Up = touch /tmp/pwned", id="nul_inside_key"),
+    pytest.param("\x0bPostUp = touch /tmp/pwned", id="vertical_tab_prefix"),
+    pytest.param("\x0cPreDown = touch /tmp/pwned", id="form_feed_prefix"),
+    pytest.param(" PostUp = touch /tmp/pwned", id="unicode_space_prefix"),
+    pytest.param("postdown=touch /tmp/pwned", id="lowercase_no_spaces"),
+    pytest.param("PreUp", id="bare_key_without_equals"),
+    pytest.param("PostUp\r= touch /tmp/pwned", id="carriage_return_before_equals"),
+]
+
+
+def _with_interface_line(line: str) -> str:
+    return VALID_AMNEZIA.replace("Jc = 4\n", f"Jc = 4\n{line}\n")
+
+
+@pytest.mark.parametrize("line", _HOOK_PAYLOADS)
+def test_hook_spelled_any_way_awg_quick_accepts_is_rejected(line: str) -> None:
+    with pytest.raises(WarpConfigError):
+        validate_amnezia_config(_with_interface_line(line))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("Jmin = 40\x01", id="soh"),
+        pytest.param("Jmin = 40\x7f", id="del"),
+        pytest.param("Jmin\x1e= 40", id="record_separator"),
+    ],
+)
+def test_control_characters_are_rejected(line: str) -> None:
+    with pytest.raises(WarpConfigError):
+        validate_amnezia_config(_with_interface_line(line))
+
+
+def test_non_ascii_key_is_rejected() -> None:
+    with pytest.raises(WarpConfigError):
+        # "P\u043estup": a Cyrillic "o" — not a hook to awg-quick, but no real key is non-ASCII.
+        validate_amnezia_config(_with_interface_line("P\u043estup = x"))
+
+
+def test_hook_text_in_a_comment_or_value_is_not_a_hook() -> None:
+    config = _with_interface_line("# PostUp = documented, not executed")
+    config = config.replace("Address = 10.0.0.2/32", "Address = 10.0.0.2/32 # PostUp = x")
+    assert validate_amnezia_config(config).allowed_ips
+
+
+def test_every_allowed_ips_line_is_collected_and_indentation_is_fine() -> None:
+    config = VALID_AMNEZIA.replace(
+        "AllowedIPs = 149.154.160.0/20, 91.108.4.0/22, 8.8.8.8/32",
+        "  AllowedIPs = 149.154.160.0/20\nallowedips = 91.108.4.0/22 # telegram",
+    )
+    assert validate_amnezia_config(config).allowed_ips == ("149.154.160.0/20", "91.108.4.0/22")
