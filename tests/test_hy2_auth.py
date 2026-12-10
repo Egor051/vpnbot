@@ -567,3 +567,72 @@ async def test_store_keeps_reading_an_unlinked_database_the_bot_still_writes(tmp
     finally:
         await store.close()
         await db.close()
+
+
+async def test_secrets_are_reread_only_when_another_connection_committed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Z10-007: handshakes between two commits are answered from the index of the
+    last read (no scan, no JSON decode per handshake); any commit of the bot makes
+    the very next handshake read again, so a revoke and a new key apply at once."""
+    db = await _seed_db(tmp_path)
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    reads = 0
+    real = store.fetch_active_secrets
+
+    async def _counting() -> list[tuple[str, str]]:
+        nonlocal reads
+        reads += 1
+        return await real()
+
+    monkeypatch.setattr(store, "fetch_active_secrets", _counting)
+    try:
+        for _ in range(5):
+            assert await store.match(ACTIVE_SECRET) == ACTIVE_LABEL
+            assert await store.match("c" * 48) is None
+        assert reads == 1
+
+        repo = VpnKeyRepository(db)
+        new = await repo.create_pending(
+            owner_user_id=100,
+            username="user",
+            key_type=VpnKeyType.HYSTERIA2,
+            note=None,
+            payload={"secret": "d" * 48, "email_label": "hy2_new"},
+            public_payload={"email_label": "hy2_new"},
+            created_by=100,
+            now="now",
+            email_label="hy2_new",
+        )
+        await repo.mark_active(new.id, "now")
+        assert await store.match("d" * 48) == "hy2_new"
+        assert reads == 2
+
+        active = next(k for k in await repo.list_active_hysteria2() if k.email_label == ACTIVE_LABEL)
+        await repo.mark_revoked(active.id, 100, "now")
+        assert await store.match(ACTIVE_SECRET) is None
+        assert reads == 3
+    finally:
+        await store.close()
+        await db.close()
+
+
+async def test_a_secret_sharing_the_hash_bucket_is_still_compared_in_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The index only finds the candidate: the answer is hmac.compare_digest on the
+    secret itself, so a forged index hit cannot authenticate a wrong token."""
+    db = await _seed_db(tmp_path)
+    store = ReadOnlyKeyStore(db.path)
+    await store.connect()
+    try:
+        index = await store._secret_index()
+        import hashlib
+
+        forged = hashlib.sha256(b"wrong-token").digest()
+        index[forged] = (ACTIVE_LABEL, ACTIVE_SECRET.encode("utf-8"))
+        assert await store.match("wrong-token") is None
+    finally:
+        await store.close()
+        await db.close()
