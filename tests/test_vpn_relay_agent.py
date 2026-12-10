@@ -1643,6 +1643,30 @@ def test_update_log_reads_only_the_deploy_log_update_json_names(host: Host) -> N
     assert rc == 4 and "no deploy log" in payload["error"]
 
 
+def test_update_log_fits_the_bots_answer_limit_whatever_it_holds(host: Host) -> None:
+    """96 KiB of a log heavy with non-ASCII or control characters is up to six times
+    that once JSON-escaped; the bot keeps 200 000 characters of an answer, so the end
+    is cut to fit and the answer stays valid JSON (audit Z09-005)."""
+    host.pair(paired=True)
+    log = host.root / "root/deploy-20261119T100000Z.log"
+    log.write_text("журнал \x1b[1m" * 9000 + "\n[deploy][FAIL] the end\n", encoding="utf-8")
+    (host.root / "var/lib/vpn-relay/update.json").write_text(
+        json.dumps({"log": "/root/deploy-20261119T100000Z.log"}), encoding="utf-8")
+    rc, payload = host.run("update-log")
+    assert rc == 0, payload
+    view = payload["update_log"]
+    assert view["text"].endswith("[deploy][FAIL] the end\n") and view["truncated"] is True
+    assert len(json.dumps(payload, sort_keys=True)) <= 200_000
+    assert len(json.dumps(view["text"])) <= agent.UPDATE_LOG_JSON_MAX
+
+
+def test_json_tail_keeps_a_short_text_whole() -> None:
+    assert agent.json_tail("ok\n", 100) == "ok\n"
+    tail = agent.json_tail("ж" * 50, 20)
+    assert tail and len(json.dumps(tail)) <= 20, "an escaped end that fits, never more"
+    assert agent.json_tail("abc", 1) == ""
+
+
 def test_the_verdict_carries_the_host_check_findings() -> None:
     out = "\n".join([
         "[deploy:step 4/8 checks]",

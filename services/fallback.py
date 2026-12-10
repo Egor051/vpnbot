@@ -1,4 +1,4 @@
-"""The fallback mode (hub) — docs/relay.md «Режим фолбэка (hub)».
+"""The fallback mode (hub) — docs/relay.md «Fallback mode (hub)».
 
 WHY. The TSPU drops the main server's address at the Russian border in both
 directions: clients in Russia, the RU relays and the main server cannot reach each
@@ -147,6 +147,8 @@ META_PROXY_NOTICE = "fallback_proxy_notice"
 # A proxy port whose forward the agent refused is not sent again by the reconcile for
 # this long (module docstring, «RECONCILED»); «🔁 Довести прокси до hub» does not wait.
 RECONCILE_BACKOFF_SECONDS = 3600.0
+# The distinct errors of one proxy port the bot remembers having told (_first_told).
+PROXY_TOLD_PER_PORT = 8
 # Refusals that say nothing about the port: the next pass simply tries again.
 _TRANSIENT_KEYS = frozenset({"relay_busy"})
 # The port a failed `vpn-relay-apply check` names: "FAIL: TCP connect 198.51.100.1:31337 …".
@@ -504,7 +506,8 @@ class FallbackService:
         # error, monotonic time of that try); the (port, error) pairs already told; and
         # the alerts not delivered yet (no one to tell at startup, before the bot is up).
         self._proxy_failed: dict[int, tuple[str, float]] = {}
-        self._proxy_told: set[tuple[int, str]] = set()
+        # (port, error) pairs already told, oldest first; at most PROXY_TOLD_PER_PORT a port.
+        self._proxy_told: dict[tuple[int, str], None] = {}
         self._proxy_unsent: dict[tuple[int, str], ProxyAlert] = {}
         # Tells the superadmins about a proxy port that could not be reconciled (bot.app).
         self.proxy_alert: Callable[[ProxyAlert], Awaitable[None]] | None = None
@@ -791,8 +794,7 @@ class FallbackService:
                 if named and route.port not in named:
                     continue
                 self._proxy_failed[route.port] = (error, plan.at)
-                if (route.port, error) not in self._proxy_told:
-                    self._proxy_told.add((route.port, error))
+                if self._first_told(route.port, error):
                     self._proxy_unsent[route.port, error] = ProxyAlert(
                         route=route, mode_on=plan.mode_on, hub=hub.name, main=main,
                         retry_minutes=int(RECONCILE_BACKOFF_SECONDS // 60),
@@ -825,9 +827,22 @@ class FallbackService:
                 f"udp={format_ports(agent.udp_ports)} -> {agent.target_host}): not overwritten — "
                 f"see «🔍 Проверить»")
 
+    def _first_told(self, port: int, error: str) -> bool:
+        """Remember that the superadmins hear about *error* on *port*; False when they
+        already have. A port keeps its last :data:`PROXY_TOLD_PER_PORT` errors only: an
+        agent whose error text changes on every failed pass must not grow the set for
+        as long as the port stays broken."""
+        if (port, error) in self._proxy_told:
+            return False
+        mine = [told for told in self._proxy_told if told[0] == port]
+        for told in mine[: max(0, len(mine) - PROXY_TOLD_PER_PORT + 1)]:
+            del self._proxy_told[told]
+        self._proxy_told[port, error] = None
+        return True
+
     def _forget_proxy_failure(self, port: int) -> None:
         self._proxy_failed.pop(port, None)
-        self._proxy_told = {told for told in self._proxy_told if told[0] != port}
+        self._proxy_told = {told: None for told in self._proxy_told if told[0] != port}
         self._proxy_unsent = {key: alert for key, alert in self._proxy_unsent.items() if key[0] != port}
 
     def proxy_failure(self, port: int) -> str | None:

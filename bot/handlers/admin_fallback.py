@@ -1,4 +1,4 @@
-"""Admin panel → «🛰 Relay» → «🛟 Режим фолбэка» (docs/relay.md «Режим фолбэка (hub)»).
+"""Admin panel → «🛰 Relay» → «🛟 Режим фолбэка» (docs/relay.md «Fallback mode (hub)»).
 
 The screen of the fallback mode: its state, the hub, the addresses, the DNS API
 token, the failover set and the two settings (direct links' host, the

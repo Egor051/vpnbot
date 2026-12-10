@@ -33,7 +33,7 @@ from i18n import t
 from models.dto import Relay
 from services import fallback as fallback_module
 from services.fallback_auto import FallbackAutoSwitch, relay_cut
-from services.relay_health import AgentCheck, ProbeResult
+from services.relay_health import AgentCheck, ProbeResult, agent_check_from_status
 
 pytestmark = pytest.mark.timeout(60)
 
@@ -206,14 +206,22 @@ async def test_a_token_that_does_not_see_the_zone_says_so(world: Fallback) -> No
 
 
 def _probe(*, tcp: bool = True, rc: int | None = None, error: str | None = None) -> ProbeResult:
+    """A health pass's probe as the supervisor builds it: an agent that answered is
+    judged by :func:`agent_check_from_status` (exit 13/14 read "ok" there), one that
+    did not answer carries its error key."""
     agent = None
-    if rc is not None or error is not None:
-        agent = AgentCheck(ok=False, rc=rc, error_key=error)
-    return ProbeResult(ok=tcp and agent is None, checked_at="x", host="h", tcp=tcp, agent=agent)
+    if rc is not None:
+        agent = agent_check_from_status({"check": {"rc": rc, "lines": []}})
+    elif error is not None:
+        agent = AgentCheck(ok=False, error_key=error)
+    return ProbeResult(ok=tcp and (agent is None or agent.ok), checked_at="x", host="h", tcp=tcp, agent=agent)
 
 
 def test_what_counts_as_cut() -> None:
     assert relay_cut(_probe(rc=13)) and relay_cut(_probe(rc=14))
+    # The TSPU case: main still reaches the agent over SSH, the hairpin fails, the
+    # relay's own check says the upstream does not answer (audit Z09-001).
+    assert relay_cut(_probe(tcp=False, rc=13)) and relay_cut(_probe(tcp=False, rc=14))
     assert relay_cut(_probe(tcp=False, error="relay_ssh_failed"))
     assert not relay_cut(_probe(rc=11)), "a broken table is not the TSPU"
     assert not relay_cut(_probe(tcp=False)), "a relay without an agent proves nothing"

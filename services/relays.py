@@ -45,7 +45,7 @@ to this server is left behind), then removes the row. A relay that still has key
 loses each through the SAME path the key screen uses (backend removal, traffic
 archive, audit), stopping at the first failure; running it again finishes the job.
 
-THROUGH THE HUB (docs/relay.md «Управление RU-relay через hub»). The TSPU cuts SSH
+THROUGH THE HUB (docs/relay.md «Managing the RU relays through the hub»). The TSPU cuts SSH
 from the main server to the RU relays. Every agent call to a relay that is
 **behind the hub** — «через hub» on its card (``relays.via_hub``), or ANY relay but
 a hub while the fallback mode is on — goes through the hub (:meth:`_route`): ssh to
@@ -210,7 +210,13 @@ def parse_relay_label(value: str) -> str:
 
 
 def parse_relay_host(value: str) -> str:
-    """A relay's public host: a DNS name or an IPv4 address, never empty."""
+    """A relay's public host: a DNS name or an IPv4 address, never empty.
+
+    An address must be one clients can reach (:func:`routable`): every key's link
+    points at it, and the health loop sends its TLS and QUIC probes to it from this
+    server every pass — never to loopback, a private network or link-local (the
+    cloud metadata service), the same rule as the relay's SSH address.
+    """
     try:
         host = validators.dns_name_or_ipv4("host", value or "")
     except validators.InvalidValue as exc:
@@ -219,6 +225,8 @@ def parse_relay_host(value: str) -> str:
         ) from exc
     if not host:
         raise InvalidOperation("host не задан", key="err_relay_host_required")
+    if validators.ipv4_address(host) is not None and not routable(host):
+        raise InvalidOperation("это не публичный адрес", key="relay_pair_private_address", params={"value": host})
     return host
 
 
@@ -376,8 +384,8 @@ def agent_release(agent: RelayAgent | None) -> str:
 
 @dataclass(frozen=True, slots=True)
 class SshdOverride:
-    """A FOREIGN SSHD OVERRIDE (scripts/vpn-relay-agent, docs/relay.md «Чужой
-    sshd-override»): a file in sshd_config.d the repo does not install that beats a repo
+    """A FOREIGN SSHD OVERRIDE (scripts/vpn-relay-agent, docs/relay.md «A foreign
+    sshd override»): a file in sshd_config.d the repo does not install that beats a repo
     auth key — the keys it beats, the check's texts, the file's mtime (a file that comes
     back is a new one)."""
 
@@ -531,7 +539,11 @@ def only_input_filter_failures(lines: Iterable[str]) -> bool:
     The check exits with the code of its FIRST failure and runs the input filter's
     steps before ip_forward, conntrack, TCP and TLS, so an exit 16-18 alone does
     not say the forward is fine — the FAIL lines do. The agent's apply uses the
-    same rule (scripts/vpn-relay-agent: only_input_filter_failures).
+    same rule (scripts/vpn-relay-agent: only_input_filter_failures) with one
+    difference: here NO ``FAIL:`` line at all also passes, because a ``status``
+    answer carries only the last 25 lines of the check, and the input filter's
+    FAIL lines — the first ones printed — may be cut off; the agent reads the
+    whole output and demands at least one.
     """
     fails = [line for line in lines if "FAIL: " in line]
     return all("vpnrelay_input" in line or "listening but filtered" in line for line in fails)
@@ -1351,6 +1363,7 @@ class RelayService:
         of a completion (it waits for it, then finds nothing pending)."""
         await self.users.require_superadmin(actor_user_id)
         async with self._lock:
+            self._probes.pop(pairing_id, None)
             pairing = await self.relays.get_pairing(pairing_id)
             cancelled = await self.relays.finish_pairing(pairing_id, "cancelled", now=self.clock.now())
         if cancelled:
@@ -1933,7 +1946,7 @@ class RelayService:
         await step("sshd_check", "ok")
         return bool(check.overrides)
 
-    # ── a foreign sshd override (docs/relay.md «Чужой sshd-override») ─────────
+    # ── a foreign sshd override (docs/relay.md «A foreign sshd override») ─────────
 
     async def sshd_check(self, actor_user_id: int | None, relay_id: int) -> SshdCheck:
         """``sshd-check``: a fresh host check on the relay — the foreign sshd overrides it
@@ -2080,8 +2093,12 @@ class RelayService:
         agent = relay.agent
         assert agent is not None
         request = f"ssh-port-finish port={port} since={since}"
-        await step("probe", "run")
+        # Everything after the claim runs inside the try: a progress callback that
+        # raises (or a cancellation) must not leave the relay «busy» for good.
         try:
+            await step("probe", "run")
+            if agent_uninstalled(agent):
+                raise RelayAgentError("relay уже снят с хоста", key="relay_agent_uninstalled")
             client = self._require_client()
             via = None
             if not relay.is_hub and (relay.via_hub or await self.relays.fallback_mode_on()):
@@ -2516,6 +2533,12 @@ class RelayService:
 
     async def _expire(self) -> None:
         await self.relays.expire_pairings(before=int(self._now()) - COMPLETION_GRACE_SECONDS, now=self.clock.now())
+        # A learned key waits for the operator only while its pairing is pending: one
+        # left behind by an expired or closed code goes with it (the dict stays bounded).
+        for pairing_id in list(self._probes):
+            pairing = await self.relays.get_pairing(pairing_id)
+            if pairing is None or pairing.state != "pending":
+                self._probes.pop(pairing_id, None)
 
     async def _pending(self, pairing_id: int) -> RelayPairing:
         await self._expire()

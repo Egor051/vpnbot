@@ -322,9 +322,16 @@ is not 1 · `13` the upstream does not answer on a forwarded TCP port · `14` TL
 the input table differs from the render · `18` a port listens but is filtered · `19`
 `input-confirm` refused (nothing pending, too late, or not a new ssh session) · `20`
 `RELAY_UPSTREAM_HOST` does not resolve and there is no last-known address for it (apply/check), or
-`resolve` could not resolve it (the live table stays). `check` runs
+`resolve` could not resolve it (the live table stays) · `21` another run held the lock for longer
+than `RELAY_LOCK_WAIT` seconds (default 60) — nothing done. `check` runs
 table → input table → listening ports → ip_forward → conntrack → TCP → TLS, reports every
 failure and exits with the first one.
+
+One changing run at a time: `apply` (the unit, its reload, the agent), `resolve` (the timer),
+`input-off` (the dead-man) and `input-confirm` take an flock on `/run/vpn-relay/apply.lock`, so the
+timer's re-apply can never stop the dead-man another apply has just armed for a new TCP set. A run
+that does not get the lock in time does nothing (exit `21`), except `input-off`: it removes the
+input table anyway — the safe direction — and leaves the dead-man timer alone.
 
 ### conntrack
 
@@ -685,9 +692,11 @@ Not done in this release; what it would take:
 1. the relay's **name** — written into every key of it, never changes (a free `relayN` is offered);
 2. the **public host for links** — what every key's link points at. A DNS name (recommended: a new
    IP of the relay is then an A-record change, no key is re-imported); an IPv4 address is accepted
-   with a warning — a burned IP has to be changed at every client. This is NOT the address the bot
-   manages the relay through: the SSH address is asked separately when the pairing completes and
-   kept apart (the agent's `ssh_host`);
+   with a warning — a burned IP has to be changed at every client — and one clients cannot reach
+   (loopback, a private or CGNAT network, link-local) is refused: the [health monitor](#health-monitor)
+   probes this host from the main server every pass. This is NOT the address the bot manages the
+   relay through: the SSH address is asked separately when the pairing completes and kept apart
+   (the agent's `ssh_host`);
 3. the **main server's DNS name** the relay forwards to (the bot offers `XRAY_PUBLIC_HOST`).
 
 The relay installs itself from the line, and the bot connects to it over SSH and manages it from
@@ -1575,8 +1584,8 @@ also brings the hub's proxy ports to what the mode wants whenever it looks —
 - **a failure**: the port is not sent again for an hour (`RECONCILE_BACKOFF_SECONDS`; the button does
   not wait). When the agent's check names the port it could not reach, only that one waits — another
   proxy goes on the next pass without it. The superadmins get ONE message per (port, error), with the
-  agent's own error and a button to the screen; an alert raised before the bot is up is delivered on
-  the next pass. Nothing sent is no failure: the hub not answering its `status`, a «relay busy»
+  agent's own error and a button to the screen (the bot remembers the last 8 errors of a port until it
+  is fixed); an alert raised before the bot is up is delivered on the next pass. Nothing sent is no failure: the hub not answering its `status`, a «relay busy»
   refusal, a stale plan — neither backed off nor told, the next pass asks again.
 
 Never fix it by switching the SOCKS5 module off and on: `disable_protocol` deletes every SOCKS5 access.

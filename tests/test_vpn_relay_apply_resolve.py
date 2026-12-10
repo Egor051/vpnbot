@@ -19,6 +19,8 @@ tests/test_vpn_relay_apply.py plus a `getent` stub:
 
 from __future__ import annotations
 
+import re
+
 from pathlib import Path
 
 import pytest
@@ -130,7 +132,9 @@ def test_without_a_live_table_the_lowest_address_wins(named: NamedRelay) -> None
 
 def test_non_unicast_answers_are_ignored(named: NamedRelay) -> None:
     named.live_listing = None
-    named.dns[HOST] = ["127.0.0.1", "0.0.0.0", "240.0.0.1", NEW]  # noqa: S104 — a DNS answer, not a bind
+    # 169.254.169.254: link-local, the cloud metadata service — never the main server
+    # (audit Z09-009); it sorts below NEW, so it would win if it were accepted.
+    named.dns[HOST] = ["127.0.0.1", "0.0.0.0", "240.0.0.1", "169.254.169.254", NEW]  # noqa: S104 — a DNS answer, not a bind
     result = named.run("show")
     assert result.returncode == 0, result.stderr
     assert f"dnat to {NEW}:443" in result.stdout
@@ -246,6 +250,9 @@ def test_timer_runs_the_resolve_service_every_five_minutes() -> None:
     assert "WantedBy=timers.target" in timer
     assert "Type=oneshot" in service
     assert "ExecStart=/usr/local/sbin/vpn-relay-apply resolve" in service
+    # A oneshot's start timeout is off by default: one hung run would stop the timer
+    # for good (audit Z09-004).
+    assert re.search(r"^TimeoutStartSec=\S+$", service, re.MULTILINE)
 
 
 def test_env_example_documents_the_name() -> None:

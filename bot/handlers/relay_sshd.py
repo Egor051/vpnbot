@@ -1,4 +1,4 @@
-"""«🧹 Убрать чужой override» (services/relay_sshd_override.py, docs/relay.md «Чужой sshd-override»).
+"""«🧹 Убрать чужой override» (services/relay_sshd_override.py, docs/relay.md «A foreign sshd override»).
 
 * ``rsov:go:<relay>:<tag>`` — under the superadmins' alert and under a failed «Обновить
   агент» whose host check named the file: THIS message becomes the plan (what moves

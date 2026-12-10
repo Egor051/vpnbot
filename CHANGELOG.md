@@ -70,6 +70,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   spaced and, as root, asks `sudo -l -U vpn-bot`; the Python root helpers run under `/usr/bin/python3 -I`.
   (audit Z08-011, Z08-015, Z08-016)
 
+- **A relay's public host and its forward target can no longer be a non-public address.** The public host
+  for links accepted 127.0.0.1, private, CGNAT and link-local IPv4 (169.254.169.254 included): every key
+  pointed there and the health loop probed it from the main server each pass. It is now refused like the
+  relay's SSH address; `vpn-relay-apply` also refuses a link-local `RELAY_UPSTREAM_IPV4` or A record of
+  `RELAY_UPSTREAM_HOST` as its DNAT target. (`services/relays.py`, `scripts/vpn-relay-apply`; audit
+  Z09-003, Z09-009)
+
 ### Fixed
 
 - **A deploy killed for memory no longer reads «Шаг деплоя: неизвестен».** `redeploy.sh` and the relay
@@ -128,6 +135,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Docs and comments of the helper mode.** The `PrivilegedHelperRunner` sudoers example, the unit the user
   script names, the hysteria cert pipeline and unit source, the log-scan allowlist header. (audit Z08-017,
   Z08-018, Z08-019, Z08-020)
+
+- **The fallback mode's automatics see an RU relay cut from main.** `relay_cut()` counted a relay's own
+  check exit 13/14 only when the agent check was not ok, but the health loop judges 13/14 ok, so the main
+  case — main still reaches the agent over SSH, the relay cannot reach main — never counted and neither
+  the automatic switch nor its suggestion fired. The test built that probe by hand and stayed green.
+  (`services/fallback_auto.py`; audit Z09-001)
+- **`vpn-relay-apply` runs one changing command at a time.** `apply`, the timer's `resolve`, the dead-man's
+  `input-off` and `input-confirm` were not serialized: a timer re-apply could stop the dead-man another
+  apply had just armed for a new TCP set. They now share an flock (`/run/vpn-relay/apply.lock`,
+  `RELAY_LOCK_WAIT`); a run that does not get it does nothing and exits 21, `input-off` still removes the
+  input table. `vpn-relay-resolve.service` got `TimeoutStartSec=5min`, so one hung run no longer stops
+  the timer for good. (audit Z09-002, Z09-004)
+- **A relay's «📄 Лог обновления» fits the bot's answer limit.** The agent read 96 KiB of the deploy log,
+  but JSON escaping can make that six times longer than the 200 000 characters the bot keeps, and the
+  answer arrived truncated and unreadable. The text is now cut by its encoded length.
+  (`scripts/vpn-relay-agent`; audit Z09-005)
+- **Relay bookkeeping stays bounded and a failed «Подтвердить» no longer leaves a relay busy.** A host key
+  learned for a pairing is dropped when the code is cancelled or expires; the proxy errors remembered as
+  told keep the last 8 per port; `finish_ssh_port` releases the relay when its first progress step fails
+  and refuses an uninstalled agent like every other call. (`services/relays.py`, `services/fallback.py`;
+  audit Z09-006, Z09-007, Z09-010)
+- **Relay code comments point at the English `docs/relay.md` headings**, the docstring of
+  `only_input_filter_failures` says where it differs from the agent's rule, and the agent passes
+  `ruff check` again. (audit Z09-011, Z09-012, Z09-014)
 
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 
