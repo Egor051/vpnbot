@@ -799,3 +799,21 @@ def test_checker_as_the_bot_user_still_runs_the_helper(checker: ModuleType) -> N
     checker.check_sudo_helpers(reporter)
     assert calls == [["sudo", "-n", str(h), "status"] for h in checker.HELPERS]
     assert reporter.warnings == []
+
+
+# --------------------------------------------------------------------------- #
+# adapters/privileged_helpers.py: private staging directories
+# --------------------------------------------------------------------------- #
+def test_staging_dir_tightens_a_lax_existing_root_and_creates_a_private_child(tmp_path: Path) -> None:
+    from adapters.privileged_helpers import create_private_staging_dir
+
+    root = tmp_path / "run" / "vpn-bot"
+    root.mkdir(parents=True)
+    root.chmod(0o777)  # noqa: S103 — a test directory under tmp_path
+    child = create_private_staging_dir(root, prefix="xray-")
+    assert root.stat().st_mode & 0o777 == 0o700, "a pre-created lax staging root was trusted"
+    assert child.parent == root and child.name.startswith("xray-")
+    assert child.stat().st_mode & 0o777 == 0o700
+    fresh = create_private_staging_dir(tmp_path / "new" / "root", prefix="awg-")
+    for d in (fresh, fresh.parent, fresh.parent.parent):
+        assert d.stat().st_mode & 0o777 == 0o700, d
