@@ -19,6 +19,8 @@ tests/test_vpn_relay_apply.py plus a `getent` stub:
 
 from __future__ import annotations
 
+import re
+
 from pathlib import Path
 
 import pytest
@@ -246,6 +248,9 @@ def test_timer_runs_the_resolve_service_every_five_minutes() -> None:
     assert "WantedBy=timers.target" in timer
     assert "Type=oneshot" in service
     assert "ExecStart=/usr/local/sbin/vpn-relay-apply resolve" in service
+    # A oneshot's start timeout is off by default: one hung run would stop the timer
+    # for good (audit Z09-004).
+    assert re.search(r"^TimeoutStartSec=\S+$", service, re.MULTILINE)
 
 
 def test_env_example_documents_the_name() -> None:

@@ -20,3 +20,7 @@ ConditionPathExists=/usr/local/sbin/vpn-relay-apply
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/vpn-relay-apply resolve
+# A oneshot has no start timeout by default: one hung run (a resolver that never
+# answers) would keep the unit activating and the timer would never start it again.
+# A run takes seconds; the lock wait (60 s) and an apply with main's probe fit well.
+TimeoutStartSec=5min
