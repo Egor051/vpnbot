@@ -12,8 +12,14 @@ with one vCPU).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 from bot.progress import Timer
+
+# Real seconds parked()/advance() wait for the woken waiters to park again: far
+# above what a step takes even on the one-vCPU deploy host, far below the 120 s
+# pytest-timeout that would otherwise end the test with no explanation.
+SETTLE_TIMEOUT = 30.0
 
 
 class FakeTimer(Timer):
@@ -49,21 +55,35 @@ class FakeTimer(Timer):
         """How many waits are parked right now."""
         return len(self._waiters)
 
-    async def parked(self, count: int) -> None:
-        """Until *count* waits have parked in total (event-driven, no polling)."""
+    async def parked(self, count: int, *, timeout: float = SETTLE_TIMEOUT) -> None:
+        """Until *count* waits have parked in total (event-driven, no polling).
+
+        Bounded by *timeout* seconds of REAL time: a woken waiter that finished
+        instead of waiting again never parks, and without the bound the test would
+        hang until pytest-timeout (120 s of the one-vCPU Phase 1 gate) and fail with
+        a bare "Timeout" instead of this message."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
         while self.parks < count:
             self._changed.clear()
-            await self._changed.wait()
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise AssertionError(
+                    f"FakeTimer: {self.parks} of {count} waits parked after {timeout:g} s — a woken waiter "
+                    "finished instead of waiting again (advance(..., settle=False) for a last step?)"
+                )
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._changed.wait(), remaining)
 
-    async def advance(self, seconds: float, *, settle: bool = True) -> int:
+    async def advance(self, seconds: float, *, settle: bool = True, timeout: float = SETTLE_TIMEOUT) -> int:
         """Move time by *seconds*; every waiter whose deadline has come wakes. With
-        *settle*, return once each of them has parked again (it did its step's work).
-        Returns how many woke."""
+        *settle*, return once each of them has parked again (it did its step's work),
+        within *timeout* seconds of real time. Returns how many woke."""
         self.t += seconds
         due = [future for deadline, future in self._waiters if deadline <= self.t and not future.done()]
         target = self.parks + len(due)
         for future in due:
             future.set_result(None)
         if settle:
-            await self.parked(target)
+            await self.parked(target, timeout=timeout)
         return len(due)

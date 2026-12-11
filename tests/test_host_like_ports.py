@@ -24,13 +24,15 @@ def test_it_answers_the_relay_probe_like_quic_go() -> None:
     assert reply is not None and is_version_negotiation(reply, dcid=DCID, scid=SCID)
 
 
+# Explicit ids (CLAUDE.md): without them each 1,200-byte datagram went into the
+# node id through repr() — 4,882 characters, the longest of the suite.
 @pytest.mark.parametrize(
     "datagram",
     [
-        quic_vn_request(DCID, SCID)[:1199],  # quic-go ignores a datagram under 1200 bytes
-        b"\x40" + quic_vn_request(DCID, SCID)[1:],  # short header
-        b"\x80\x00\x00\x00\x00" + bytes(1195),  # a version negotiation itself
-        b"\xc0\x1a\x2a\x3a\x4a\x40" + bytes(1194),  # a connection ID longer than QUIC allows
+        pytest.param(quic_vn_request(DCID, SCID)[:1199], id="under-1200-bytes"),  # quic-go ignores it
+        pytest.param(b"\x40" + quic_vn_request(DCID, SCID)[1:], id="short-header"),
+        pytest.param(b"\x80\x00\x00\x00\x00" + bytes(1195), id="version-negotiation-itself"),
+        pytest.param(b"\xc0\x1a\x2a\x3a\x4a\x40" + bytes(1194), id="connection-id-too-long"),
     ],
 )
 def test_it_does_not_negotiate_what_quic_go_would_not(datagram: bytes) -> None:
@@ -68,13 +70,15 @@ async def test_the_tcp_listener_answers_http_with_503_and_closes_the_rest() -> N
 
 def test_every_port_env_example_defaults_to_is_occupied() -> None:
     """.env.example is what a deploy host is set up from: each service port it names
-    (``*_PORT=<n>``, ``*_LISTEN=127.0.0.1:<n>``) is held in the host-like job."""
+    (``*_PORT=<n>``, ``*_LISTEN=127.0.0.1:<n>``, ``*_SERVER=127.0.0.1:<n>`` — the
+    xray stats API) is held in the host-like job."""
     named: dict[str, int] = {}
     for line in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines():
-        match = re.fullmatch(r"([A-Z0-9_]+_(?:PORT|LISTEN))=(?:127\.0\.0\.1:)?(\d+)", line.strip())
+        match = re.fullmatch(r"([A-Z0-9_]+_(?:PORT|LISTEN|SERVER))=(?:127\.0\.0\.1:)?(\d+)", line.strip())
         if match and int(match.group(2)) > 0:
             named[match.group(1)] = int(match.group(2))
     assert named, "no ports found in .env.example"
+    assert "XRAY_STATS_SERVER" in named, "the *_SERVER form is not read any more"
     assert named.pop("HYSTERIA2_PORT") in UDP_PORTS
     missing = {name: port for name, port in named.items() if port not in TCP_PORTS}
     assert not missing, f"add these to tests/host_like_ports.py TCP_PORTS: {missing}"

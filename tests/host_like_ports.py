@@ -24,7 +24,7 @@ datagram is logged (port, peer, size), so a failing test can be matched to what 
 reached. With ``--ready-file`` the bound sockets are written there once ALL of
 them are up; any bind failure exits non-zero.
 
-The port list follows .env.example and the deploy/ units (tests/test_network_guard.py
+The port list follows .env.example and the deploy/ units (tests/test_host_like_ports.py
 checks .env.example's defaults are all here).
 """
 

@@ -12,7 +12,12 @@ test on teardown. What is pinned here:
   caught: the record, not the exception, is what fails the test;
 * loopback, the unspecified address and AF_UNIX are left alone;
 * end to end, a test that swallows the error fails at teardown, naming the
-  address, the port and the test in the stack.
+  address, the port and the test in the stack;
+* reverse lookups (gethostbyaddr / getnameinfo / getfqdn) are refused too;
+* the system's network clients (ssh, curl, ping, ...) are not started — a stub
+  of the same name is;
+* outside any test (collection, a module fixture) the session guard records the
+  access and the run fails.
 """
 
 from __future__ import annotations
@@ -205,3 +210,129 @@ def test_a_test_that_swallows_the_error_fails_on_teardown(tmp_path: Path) -> Non
     assert "reached the network outside loopback" in out, out
     assert "connect('192.0.2.1', port=9)" in out, out
     assert "in test_swallows_the_error" in out, out
+
+
+def test_reverse_lookups_are_recorded_and_refused(guard: NetworkGuard) -> None:
+    with pytest.raises(socket.gaierror):
+        socket.gethostbyaddr("192.0.2.1")
+    with pytest.raises(socket.gaierror):
+        socket.getnameinfo(("198.51.100.7", 443), 0)
+    assert socket.getfqdn("203.0.113.5") == "203.0.113.5"  # getfqdn swallows the refusal
+    # Numeric conversion asks no DNS server; loopback is the box itself.
+    assert socket.getnameinfo(("192.0.2.1", 443), socket.NI_NUMERICHOST | socket.NI_NUMERICSERV) == ("192.0.2.1", "443")
+    with contextlib.suppress(OSError):
+        socket.gethostbyaddr("127.0.0.1")
+    assert _targets(guard) == [
+        ("gethostbyaddr", "192.0.2.1", None),
+        ("getnameinfo", "198.51.100.7", 443),
+        ("gethostbyaddr", "203.0.113.5", None),
+    ]
+
+
+def test_the_systems_network_clients_are_not_started(guard: NetworkGuard, monkeypatch: pytest.MonkeyPatch) -> None:
+    """relay_ssh runs a real ``ssh``, warp/health a real ``ping``: from a test that
+    forgot its stub they would leave the host. Refused before exec, whether the
+    system copy is named by path or found on the child's PATH. Every argv here only
+    prints a version: should the guard ever let one through, nothing is sent."""
+    for argv in (["/usr/bin/ssh", "-V"], ["/bin/ping", "-V"]):
+        with pytest.raises(PermissionError):
+            subprocess.run(argv, capture_output=True, timeout=5, check=False)  # noqa: S603
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda name, mode=None, path=None: f"/usr/bin/{name}")
+    with pytest.raises(PermissionError):
+        subprocess.run(["curl", "--version"], capture_output=True, timeout=5, check=False)  # noqa: S607
+    with pytest.raises(PermissionError):
+        subprocess.run("wget --version", shell=True, capture_output=True, timeout=5, check=False)  # noqa: S602
+    assert _targets(guard) == [
+        ("exec", "/usr/bin/ssh", None),
+        ("exec", "/bin/ping", None),
+        ("exec", "/usr/bin/curl", None),
+        ("exec", "/usr/bin/wget", None),
+    ]
+
+
+async def test_an_async_subprocess_is_guarded_with_the_callers_stack(guard: NetworkGuard) -> None:
+    with pytest.raises(PermissionError):
+        await asyncio.create_subprocess_exec("/usr/bin/ssh", "-V", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    assert _targets(guard) == [("exec", "/usr/bin/ssh", None)]
+    assert "in test_an_async_subprocess_is_guarded_with_the_callers_stack" in guard.violations[0].stack
+
+
+def test_a_stub_named_like_a_network_client_runs(guard: NetworkGuard, tmp_path: Path) -> None:
+    stub = tmp_path / "ssh"
+    stub.write_text("#!/bin/sh\necho stub-ssh \"$@\"\n", encoding="utf-8")
+    stub.chmod(0o755)
+    by_path = subprocess.run([str(stub), "x"], capture_output=True, text=True, timeout=10, check=True)  # noqa: S603
+    on_path = subprocess.run(  # noqa: S603
+        ["ssh", "y"], capture_output=True, text=True, timeout=10, check=True, env={"PATH": str(tmp_path)},  # noqa: S607
+    )
+    assert (by_path.stdout, on_path.stdout) == ("stub-ssh x\n", "stub-ssh y\n")
+    subprocess.run([sys.executable, "-c", "pass"], timeout=30, check=True)  # noqa: S603 — not a network client
+    assert guard.violations == []
+
+
+def test_network_outside_any_test_fails_the_run(tmp_path: Path) -> None:
+    """End to end, in a child pytest wearing the suite's hooks: a lookup at import
+    time and a connect in a module-scoped fixture pass every test, and fail the run.
+    Both target TEST-NET-1 (no DNS involved): a regression sends one datagram and
+    one SYN into the void."""
+    (tmp_path / "conftest.py").write_text(
+        textwrap.dedent(
+            f"""
+            import importlib.util
+            import sys
+
+            _spec = importlib.util.spec_from_file_location("vpnbot_suite_conftest", {str(CONFTEST)!r})
+            _suite = importlib.util.module_from_spec(_spec)
+            sys.modules[_spec.name] = _suite
+            _spec.loader.exec_module(_suite)
+            _forbid_network = _suite._forbid_network
+            pytest_configure = _suite.pytest_configure
+            pytest_unconfigure = _suite.pytest_unconfigure
+            pytest_sessionfinish = _suite.pytest_sessionfinish
+            pytest_terminal_summary = _suite.pytest_terminal_summary
+            """
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "test_inner.py").write_text(
+        textwrap.dedent(
+            """
+            import socket
+
+            import pytest
+
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as _udp:
+                try:
+                    _udp.sendto(b"x", ("192.0.2.2", 443))
+                except OSError:
+                    pass
+
+            @pytest.fixture(scope="module")
+            def probed():
+                try:
+                    socket.create_connection(("192.0.2.1", 9), timeout=1)
+                except OSError:
+                    pass
+
+            def test_passes(probed):
+                pass
+            """
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(  # noqa: S603 — this interpreter, fixed arguments
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 1, out
+    assert "1 passed" in out, out
+    assert "network outside loopback, outside any test" in out, out
+    assert "sendto('192.0.2.2', port=443)" in out, out
+    assert "connect('192.0.2.1', port=9)" in out, out
