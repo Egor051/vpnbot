@@ -15,15 +15,21 @@ For vulnerabilities that expose secrets, access control bypasses, live configs, 
 ## Security Area
 
 - [ ] Telegram token/config handling
-- [ ] Admin authorization
+- [ ] Admin authorization, the superadmin claim, TOTP
 - [ ] User ownership checks
 - [ ] Access approval
 - [ ] Xray config writes/reload
 - [ ] AmneziaWG config writes/runtime peers
+- [ ] Hysteria2 / hy2_auth, SOCKS5 / MTProto credentials
+- [ ] Subscription endpoint tokens
+- [ ] L4 relay pairing / relay agent
+- [ ] Root helpers, sudoers, setup wizard modes
+- [ ] TLS certificate, Cloudflare token, DNS records
 - [ ] SQLite/database/migrations
 - [ ] Audit logging/secret masking
-- [ ] systemd/deployment permissions
-- [ ] Backup/rollback behavior
+- [ ] systemd/deployment permissions, install/deploy scripts
+- [ ] Backup/restore/rollback behavior
+- [ ] Supply chain: dependencies, CI and release workflows
 - [ ] Documentation
 
 ## Description

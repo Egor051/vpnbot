@@ -2,7 +2,13 @@
 
 ## Supported Versions
 
-Only the `main` branch is supported for security fixes and hardening updates.
+| Version | Supported |
+|---|---|
+| The latest release — what `scripts/install.sh` installs and what a relay deploys | ✅ |
+| `main` — what `scripts/redeploy.sh` deploys to the main server | ✅ |
+| Any older release | ❌ — update first (the setup wizard's update, or `scripts/redeploy.sh`) |
+
+Fixes land on `main` and ship in the next release; older releases get no backports.
 
 ## Sensitive Data
 
@@ -26,7 +32,11 @@ If a vulnerability exposes secrets, live VPN configs, access control bypasses, d
 
 Use responsible disclosure:
 
-1. Open a private report via [GitHub Security Advisories](https://github.com/Egor051/vpnbot/security/advisories/new), or contact the maintainer through another private channel known to you.
+1. Report it privately: on the repository's **Security** tab, use **Report a vulnerability**
+   ([direct link](https://github.com/Egor051/vpnbot/security/advisories/new)). The button is
+   there only while GitHub's private vulnerability reporting is switched on for the repository;
+   if it is not offered, use another private channel to the maintainer you already know, or the
+   fallback below.
 2. Share the minimal technical description needed to confirm the issue.
 3. Redact tokens, keys, client configs, database rows, server IPs, and user identifiers.
 4. Provide safe reproduction steps using placeholders or a local test setup.
@@ -46,15 +56,27 @@ before any public disclosure.
 
 Security-sensitive areas include:
 
-- Telegram authentication and admin checks.
+- Telegram authentication and admin checks, the first superadmin's claim link and the TOTP
+  second factor.
 - User ownership checks for VPN keys and stats.
 - Access approval and user blocking flows.
 - Xray config mutation and service reload.
 - AmneziaWG config mutation and runtime peer changes.
+- Hysteria2, its handshake-auth endpoint (`hy2_auth/`), and the SOCKS5 (Dante) and MTProto
+  proxy credentials.
+- The subscription endpoint (`subscription_server/`) and its per-bundle tokens.
+- L4 relays: pairing, the relay agent and the commands it accepts.
+- The root helpers (`deploy/helpers/`, `scripts/vpn-bot-*`, the setup wizard's modes) and the
+  sudoers rules that reach them; the WARP helpers and the routing they change.
+- The TLS certificate, the bot's Cloudflare API token and the DNS records it owns.
+- The decoy site upload (an archive unpacked on the server).
 - SQLite database migrations and storage.
 - Audit logging and secret masking.
-- systemd deployment permissions.
-- Backup and rollback behavior for VPN configs.
+- systemd deployment permissions, `scripts/install.sh` and `scripts/redeploy.sh` →
+  `scripts/deploy.sh`.
+- Full backups, restore and rollback, of the database and of the VPN configs.
+- The supply chain: hash-pinned dependencies (`constraints*-hashed.txt`), the CI workflows and
+  the release workflow that publishes what `install.sh` installs.
 
 ## Operational Guidance
 

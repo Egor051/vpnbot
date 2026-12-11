@@ -22,9 +22,15 @@
 - [ ] Hysteria2 integration
 - [ ] SOCKS5/MTProto proxy
 - [ ] WARP outbound-IP masking
+- [ ] L4 relay / relay agent
+- [ ] Subscription endpoint
+- [ ] Setup wizard / root helpers
+- [ ] TLS certificate / Cloudflare DNS / decoy site
+- [ ] Backup/restore/rollback
 - [ ] SQLite/database/migrations
 - [ ] Stats/traffic accounting
-- [ ] Systemd/deployment
+- [ ] Install/deploy scripts, systemd
+- [ ] CI/dependencies/tests
 - [ ] Logging/audit
 - [ ] Documentation
 

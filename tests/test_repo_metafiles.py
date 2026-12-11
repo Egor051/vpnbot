@@ -269,3 +269,65 @@ def test_the_release_workflow_publishes_only_a_version_tag() -> None:
     for line in text.splitlines():
         if line.strip().startswith(("run:", "gh ", "if ", "printf ")):
             assert "${{" not in line, f"expression expanded into a shell line: {line.strip()}"
+
+
+# --------------------------------------------------------------------------- #
+# What a reporter or a contributor reads in .github/ and CODE_OF_CONDUCT.md.
+# --------------------------------------------------------------------------- #
+GITHUB = ROOT / ".github"
+
+
+def _checkboxes(path: Path, heading: str) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    assert match, f"{path.name}: no ## {heading}"
+    return re.findall(r"^- \[ \] (.+)$", match.group(1), re.M)
+
+
+def test_the_security_policy_supports_what_install_sh_installs() -> None:
+    """install.sh installs the latest release and a relay deploys it: a policy that
+    supports only `main` leaves every installed host out of it."""
+    policy = (GITHUB / "SECURITY.md").read_text(encoding="utf-8")
+    supported = re.search(r"^## Supported Versions\n(.*?)(?=^## )", policy, re.M | re.S)
+    assert supported
+    assert "latest release" in supported.group(1) and "`main`" in supported.group(1)
+    assert "releases/latest" in (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")
+
+
+def test_the_security_contact_works_while_private_reporting_is_off() -> None:
+    """The advisory form exists only while private vulnerability reporting is on; the
+    contact link and the policy must give a reporter a way in either way."""
+    config = (GITHUB / "ISSUE_TEMPLATE" / "config.yml").read_text(encoding="utf-8")
+    assert re.search(r"url: https://github\.com/Egor051/vpnbot/security/policy$", config, re.M)
+    policy = (GITHUB / "SECURITY.md").read_text(encoding="utf-8")
+    assert "Report a vulnerability" in policy and "if it is not offered" in policy
+    assert "open a minimal public issue asking for a private security contact" in policy
+
+
+def test_the_security_scope_names_the_privileged_surfaces() -> None:
+    scope = re.search(r"^## Scope\n(.*?)(?=^## )", (GITHUB / "SECURITY.md").read_text(encoding="utf-8"), re.M | re.S)
+    assert scope
+    for term in ("TOTP", "hy2_auth/", "subscription_server/", "relay agent", "deploy/helpers/", "Cloudflare", "install.sh", "supply chain"):
+        assert term in scope.group(1), f"SECURITY.md scope omits {term!r}"
+
+
+def test_the_templates_offer_the_same_areas_and_every_subsystem() -> None:
+    areas = _checkboxes(GITHUB / "pull_request_template.md", "Affected Areas")
+    for template in ("bug_report.md", "feature_request.md"):
+        assert _checkboxes(GITHUB / "ISSUE_TEMPLATE" / template, "Affected Area") == areas, template
+    for area in ("L4 relay / relay agent", "Subscription endpoint", "Setup wizard / root helpers", "CI/dependencies/tests"):
+        assert area in areas
+    hardening = " ".join(_checkboxes(GITHUB / "ISSUE_TEMPLATE" / "security_hardening.md", "Security Area"))
+    for term in ("TOTP", "relay", "Root helpers", "Cloudflare", "Supply chain"):
+        assert term in hardening, f"security_hardening.md omits {term!r}"
+
+
+def test_the_code_of_conduct_says_how_to_reach_the_maintainer() -> None:
+    """GitHub has no private messages: "a private contact via GitHub" named no way at all."""
+    enforcement = re.search(
+        r"^## Enforcement\n(.*?)(?=^## )", (ROOT / "CODE_OF_CONDUCT.md").read_text(encoding="utf-8"), re.M | re.S
+    )
+    assert enforcement
+    text = enforcement.group(1)
+    assert "private contact with the maintainer via GitHub" not in text
+    assert "Code of conduct: private contact requested" in text and "Report content" in text

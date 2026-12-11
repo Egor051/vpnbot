@@ -38,9 +38,15 @@ Do not paste Telegram tokens, private keys, `.env` files, full VPN configs, SQLi
 - [ ] Hysteria2 integration
 - [ ] SOCKS5/MTProto proxy
 - [ ] WARP outbound-IP masking
+- [ ] L4 relay / relay agent
+- [ ] Subscription endpoint
+- [ ] Setup wizard / root helpers
+- [ ] TLS certificate / Cloudflare DNS / decoy site
+- [ ] Backup/restore/rollback
 - [ ] SQLite/database/migrations
 - [ ] Stats/traffic accounting
-- [ ] Systemd/deployment
+- [ ] Install/deploy scripts, systemd
+- [ ] CI/dependencies/tests
 - [ ] Logging/audit
 - [ ] Documentation
 
@@ -56,7 +62,8 @@ Do not paste Telegram tokens, private keys, `.env` files, full VPN configs, SQLi
 
 - OS and version:
 - Python version:
-- Bot commit/branch:
+- Bot version (the release tag, or the commit of `main`):
+- Node role (main / relay):
 - Relevant protocol/component: (Xray / AWG / Hysteria2 / SOCKS5 / MTProto / WARP / other)
 - Deployment path:
 - Running under systemd: yes/no

@@ -54,9 +54,20 @@ individual is officially representing the project in public spaces.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported by opening a private contact with the maintainer via GitHub. All
-complaints will be reviewed and investigated promptly and fairly.
+Report abusive, harassing, or otherwise unacceptable behavior to the project
+maintainer, [Egor051](https://github.com/Egor051), privately. GitHub has no direct
+messages, so:
+
+1. Use a contact the maintainer lists on their GitHub profile, if there is one.
+2. Otherwise open a minimal issue titled "Code of conduct: private contact requested",
+   with no names, quotes, links or details. The maintainer answers there with a private
+   channel; the issue is then closed.
+3. For content that breaks GitHub's own rules (harassment, spam, someone's private
+   information), also use **Report content** in the comment's or issue's `…` menu: that
+   reaches GitHub, which can act on any account.
+
+Expect an acknowledgment within 7 days. All complaints will be reviewed and
+investigated promptly and fairly.
 
 Maintainers are obligated to respect the privacy and security of the reporter
 of any incident.
