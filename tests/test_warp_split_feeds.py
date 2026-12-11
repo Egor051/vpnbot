@@ -19,6 +19,7 @@ import pytest
 
 from adapters.warp_feed_fetcher import FeedFetchError, FeedPayload
 from db.database import Database
+from i18n import t
 from models.dto import ShellResult
 from repositories.warp_split_sources import WarpSplitSourceRepository
 from services.warp_split_feeds import WarpFeedError, WarpSplitFeedService
@@ -403,7 +404,7 @@ class TestRollback:
             # Two helper calls: the failed write, then the restore of the old list.
             assert shell.apply_calls == ["1.2.3.0/24\n9.9.9.0/24\n", "1.2.3.0/24\n"]
             assert manager.list_path.read_text(encoding="utf-8") == "1.2.3.0/24\n"
-            assert alerts and "restored" in alerts[-1].lower()
+            assert alerts and alerts[-1] == t("warp_split_alert_restored", detail="validation failed")
         finally:
             await db.close()
 
@@ -593,3 +594,210 @@ def test_fixtures_are_ipv4_only_after_parsing():
         parsed = parser((FIXTURES / name).read_text(encoding="utf-8"))
         assert parsed.networks
         assert all(isinstance(net, ipaddress.IPv4Network) for net in parsed.networks)
+
+
+# ---------------------------------------------------------------------------
+# A refused admin change leaves the database as it was (audit Z11-005, Z11-021)
+# ---------------------------------------------------------------------------
+
+
+async def _only_manual(repo: WarpSplitSourceRepository, service: WarpSplitFeedService) -> None:
+    """No feed enabled: the merge is the manual set, nothing else."""
+    await service.ensure_manual_adopted()
+    for source in await repo.list_sources():
+        await repo.set_enabled(source.slug, False)
+
+
+class TestRefusedChangesAreNotStored:
+    async def test_an_add_over_the_cap_is_not_left_in_the_database(self, tmp_path: Path):
+        from warp.split_manager import WarpSplitCapExceeded
+
+        db, shell, manager, _f, repo, service = await _make(tmp_path, max_prefixes=2)
+        try:
+            manager.list_path.write_text("1.2.3.0/24\n", encoding="utf-8")
+            await _only_manual(repo, service)
+
+            with pytest.raises(WarpSplitCapExceeded):
+                await service.add_manual(["5.6.7.0/24", "8.8.8.0/24"])
+
+            # The admin was told nothing was applied; the next merge must agree.
+            assert await repo.manual_prefixes() == ["1.2.3.0/24"]
+            assert shell.apply_calls == []
+            plan = await service.build_plan()
+            assert list(plan.prefixes) == ["1.2.3.0/24"]
+        finally:
+            await db.close()
+
+    async def test_a_helper_failure_undoes_the_stored_removal(self, tmp_path: Path):
+        from warp.split_manager import WarpSplitError
+
+        db, _shell, manager, _f, repo, service = await _make(tmp_path, fail_first_apply=True)
+        try:
+            manager.list_path.write_text("1.2.3.0/24\n5.6.7.0/24\n", encoding="utf-8")
+            await _only_manual(repo, service)
+
+            with pytest.raises(WarpSplitError):
+                await service.remove_manual_many(["5.6.7.0/24"])
+
+            assert sorted(await repo.manual_prefixes()) == ["1.2.3.0/24", "5.6.7.0/24"]
+        finally:
+            await db.close()
+
+    async def test_a_helper_failure_undoes_the_stored_exclusion(self, tmp_path: Path):
+        from warp.split_manager import WarpSplitError
+
+        db, _shell, manager, _f, repo, service = await _make(tmp_path, fail_first_apply=True)
+        try:
+            manager.list_path.write_text("1.2.3.0/24\n5.6.7.0/24\n", encoding="utf-8")
+            await _only_manual(repo, service)
+
+            with pytest.raises(WarpSplitError):
+                await service.exclude_prefix("5.6.7.0/24")
+
+            assert await repo.exclusions() == []
+            assert sorted(await repo.manual_prefixes()) == ["1.2.3.0/24", "5.6.7.0/24"]
+        finally:
+            await db.close()
+
+    async def test_a_successful_exclusion_is_kept(self, tmp_path: Path):
+        db, _shell, manager, _f, repo, service = await _make(tmp_path)
+        try:
+            manager.list_path.write_text("1.2.3.0/24\n5.6.7.0/24\n", encoding="utf-8")
+            await _only_manual(repo, service)
+            await service.exclude_prefix("5.6.7.0/24")
+            assert await repo.exclusions() == ["5.6.7.0/24"]
+            assert manager.read_list() == ["1.2.3.0/24"]
+        finally:
+            await db.close()
+
+    @pytest.mark.parametrize("prefix", ["not-a-cidr", "2001:db8::/32", "1.2.3.0/33"])
+    async def test_an_invalid_exclusion_is_refused_and_not_stored(self, tmp_path: Path, prefix: str):
+        from warp.split_manager import WarpSplitError
+
+        db, shell, manager, _f, repo, service = await _make(tmp_path)
+        try:
+            manager.list_path.write_text("1.2.3.0/24\n", encoding="utf-8")
+            await _only_manual(repo, service)
+            with pytest.raises(WarpSplitError):
+                await service.exclude_prefix(prefix)
+            assert await repo.exclusions() == []
+            assert shell.apply_calls == []
+        finally:
+            await db.close()
+
+    async def test_an_exclusion_is_stored_canonical(self, tmp_path: Path):
+        db, _shell, manager, _f, repo, service = await _make(tmp_path)
+        try:
+            manager.list_path.write_text("1.2.3.0/24\n5.6.7.0/24\n", encoding="utf-8")
+            await _only_manual(repo, service)
+            await service.exclude_prefix(" 5.6.7.9/24 ")
+            assert await repo.exclusions() == ["5.6.7.0/24"]
+        finally:
+            await db.close()
+
+
+# ---------------------------------------------------------------------------
+# Alert texts survive parse_mode=HTML (audit Z11-009)
+# ---------------------------------------------------------------------------
+
+
+class TestAlertEscaping:
+    _ERROR = "transport error: https://feeds.example.net/x?a=1&b=<2>"
+
+    async def test_refresh_alert_escapes_the_error(self, tmp_path: Path):
+        db, _shell, manager, fetcher, _repo, service = await _make(tmp_path)
+        try:
+            manager.list_path.write_text("1.2.3.0/24\n", encoding="utf-8")
+            await service.ensure_manual_adopted()
+            fetcher.errors["telegram-cidr"] = FeedFetchError(self._ERROR)
+            result = await service.refresh(apply=True)
+            failed = [alert for alert in result.alerts if "telegram-cidr" in alert]
+            assert failed
+            assert "&amp;b=&lt;2&gt;" in failed[0]
+            assert "<2>" not in failed[0]
+        finally:
+            await db.close()
+
+    async def test_fail_streak_alert_escapes_the_error(self, tmp_path: Path):
+        db, _shell, manager, fetcher, _repo, service = await _make(tmp_path)
+        try:
+            sent: list[str] = []
+
+            async def _notify(text: str) -> None:
+                sent.append(text)
+
+            service._notify = _notify  # type: ignore[assignment]
+            manager.list_path.write_text("1.2.3.0/24\n", encoding="utf-8")
+            await service.ensure_manual_adopted()
+            fetcher.payloads["telegram-cidr"] = "1.2.3.0/24\n"
+            await service.run_cycle()
+            fetcher.errors["telegram-cidr"] = FeedFetchError(self._ERROR)
+            for _ in range(3):
+                await service.run_cycle()
+            streak = [text for text in sent if "telegram-cidr" in text]
+            assert streak
+            assert "&lt;2&gt;" in streak[-1] and "<2>" not in streak[-1]
+        finally:
+            await db.close()
+
+    async def test_reject_alert_escapes_the_detail(self, tmp_path: Path):
+        from services.warp_split_feeds import CycleResult
+
+        db, _shell, _manager, _fetcher, _repo, service = await _make(tmp_path)
+        try:
+            sent: list[str] = []
+
+            async def _notify(text: str) -> None:
+                sent.append(text)
+
+            async def _record(result: CycleResult) -> CycleResult:
+                return result
+
+            service._notify = _notify  # type: ignore[assignment]
+            service._record = _record  # type: ignore[method-assign]
+
+            class _Analysis:
+                list_hash = "0123456789abcdef"
+
+            await service._reject((), _Analysis(), "overlaps <AWG> & more")  # type: ignore[arg-type]
+            assert sent == ["⛔ overlaps &lt;AWG&gt; &amp; more"]
+        finally:
+            await db.close()
+
+
+async def test_the_alert_ledger_is_bounded(tmp_path: Path):
+    """Audit Z11-022: per-candidate keys (rejected:<hash>) used to pile up forever."""
+    db, _shell, _manager, _fetcher, _repo, service = await _make(tmp_path)
+    try:
+        clock = {"now": 1_000_000}
+        service._clock = lambda: clock["now"]  # type: ignore[method-assign]
+        for index in range(1000):
+            await service._alert(f"rejected:{index:012d}", "x")
+        assert len(service._alerted_at) <= 256
+        clock["now"] += 10 * 86400
+        await service._alert("fail-streak:telegram-cidr", "x")
+        assert list(service._alerted_at) == ["fail-streak:telegram-cidr"]
+    finally:
+        await db.close()
+
+
+async def test_feed_origins_many_answers_a_batch_with_one_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Audit Z11-007: /warp_split_del asked one full dry-run merge per token."""
+    db, _shell, manager, _f, repo, service = await _make(tmp_path)
+    try:
+        manager.list_path.write_text("1.2.3.0/24\n5.6.7.0/24\n", encoding="utf-8")
+        await _only_manual(repo, service)
+        calls = 0
+        real = service.build_plan
+
+        async def counting(**kwargs):  # type: ignore[no-untyped-def]
+            nonlocal calls
+            calls += 1
+            return await real(**kwargs)
+
+        monkeypatch.setattr(service, "build_plan", counting)
+        answer = await service.feed_origins_many(["1.2.3.0/24", "5.6.7.0/24", "9.9.9.0/24"])
+        assert calls == 1
+        assert answer == {"1.2.3.0/24": [], "5.6.7.0/24": [], "9.9.9.0/24": []}
+    finally:
+        await db.close()

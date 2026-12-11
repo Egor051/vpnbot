@@ -18,6 +18,7 @@ ip/route/iptables/awg-quick — all of that lives in the privileged helpers.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from aiogram import Router
 from aiogram.filters import Command
@@ -32,7 +33,7 @@ from bot.totp_gate import require_totp_message
 from i18n import t
 from services.errors import InvalidOperation
 from utils.formatting import code, h
-from warp.split_manager import WarpSplitError, parse_cidr_tokens
+from warp.split_manager import CidrResult, WarpSplitError, parse_cidr_tokens
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -48,6 +49,18 @@ WARP_SPLIT_LIST_MESSAGE_LIMIT = 3500
 # Filename of the document form. Plain text, one prefix per line, no markup — it
 # is meant to be greppable and to paste straight back into /warp_split_add.
 WARP_SPLIT_LIST_FILENAME = "warp-split-list.txt"
+
+# Budget of the per-prefix part of an add/del report. One command may carry a few
+# hundred tokens (Telegram allows 4096 characters of input), and the report used
+# to list every one of them: past Telegram's 4096-character cap the answer failed
+# with "message is too long" AFTER the change had been applied, so the admin got
+# a generic error for a change that went through. Lines past the budget are
+# summarised in one line; each kept line is whole, so the HTML stays balanced.
+# The panel puts the report above its own paginated list, so it gets less.
+REPORT_MAX_LINES = 40
+REPORT_MAX_CHARS = 3300
+PANEL_REPORT_MAX_LINES = 10
+PANEL_REPORT_MAX_CHARS = 1200
 
 
 # ── /warp_split_list ───────────────────────────────────────────────────────────
@@ -168,11 +181,15 @@ async def warp_split_del_cmd(message: Message, services: Services, state: FSMCon
         # back — so, like the panel (🚫 instead of 🗑), the command leaves it in
         # place and says where it comes from. Only hand-typed prefixes are
         # removed, through the database, so the next merge does not undo it.
+        # One dry-run merge answers for the whole batch (feed_origins_many).
         manual: list[str] = []
+        all_origins = await services.warp_split_feeds.feed_origins_many(
+            [r.canonical for r in results if r.status == "removed"]
+        )
         for r in results:
             if r.status != "removed":
                 continue
-            origins = await services.warp_split_feeds.feed_origins(r.canonical)
+            origins = all_origins.get(r.canonical, [])
             if origins:
                 r.status = "feed"
                 r.note = ", ".join(origins)
@@ -232,7 +249,28 @@ async def warp_split_reload_cmd(message: Message, services: Services, state: FSM
 # ── report formatters ─────────────────────────────────────────────────────────
 
 
-def _format_add_report(results: list, *, changed: bool) -> str:  # type: ignore[type-arg]
+def _fit_report(
+    lines: list[str], *, max_lines: int = REPORT_MAX_LINES, max_chars: int = REPORT_MAX_CHARS
+) -> list[str]:
+    """Keep whole lines within the budget; summarise the rest in one line."""
+    kept: list[str] = []
+    used = 0
+    for index, line in enumerate(lines):
+        if index >= max_lines or used + len(line) + 1 > max_chars:
+            kept.append(t("warp_split_report_more", count=len(lines) - index))
+            break
+        kept.append(line)
+        used += len(line) + 1
+    return kept
+
+
+def _format_add_report(
+    results: Sequence[CidrResult],
+    *,
+    changed: bool,
+    max_lines: int = REPORT_MAX_LINES,
+    max_chars: int = REPORT_MAX_CHARS,
+) -> str:
     lines: list[str] = []
     for r in results:
         if r.status == "added":
@@ -245,6 +283,7 @@ def _format_add_report(results: list, *, changed: bool) -> str:  # type: ignore[
         elif r.status == "rejected":
             lines.append(t("warp_split_report_rejected", cidr=code(r.raw), note=h(r.note)))
 
+    lines = _fit_report(lines, max_lines=max_lines, max_chars=max_chars)
     if not changed:
         lines.append("\n" + t("warp_split_report_unchanged"))
     else:
@@ -254,7 +293,13 @@ def _format_add_report(results: list, *, changed: bool) -> str:  # type: ignore[
     return "\n".join(lines)
 
 
-def _format_del_report(results: list, *, changed: bool) -> str:  # type: ignore[type-arg]
+def _format_del_report(
+    results: Sequence[CidrResult],
+    *,
+    changed: bool,
+    max_lines: int = REPORT_MAX_LINES,
+    max_chars: int = REPORT_MAX_CHARS,
+) -> str:
     lines: list[str] = []
     for r in results:
         if r.status == "removed":
@@ -265,6 +310,7 @@ def _format_del_report(results: list, *, changed: bool) -> str:  # type: ignore[
         elif r.status == "feed":
             lines.append(t("warp_split_report_from_feed", cidr=code(r.canonical), origin=h(r.note)))
 
+    lines = _fit_report(lines, max_lines=max_lines, max_chars=max_chars)
     if not changed:
         lines.append("\n" + t("warp_split_report_unchanged"))
     else:

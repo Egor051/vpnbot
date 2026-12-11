@@ -227,3 +227,62 @@ def test_enable_gate_blocks_non_superadmin(monkeypatch) -> None:
     split, cb = _run_handler(warp_enable, "admin:warp:enable", monkeypatch, superadmin=False)
     assert split.calls == []  # nothing toggled
     assert cb.answers[-1] == ("Нет доступа", True)
+
+
+# ── upload: a config pasted as text leaves the chat ───────────────────────────
+
+
+class _PastedMessage:
+    def __init__(self, text: str | None, caption: str | None = None) -> None:
+        self.from_user = SimpleNamespace(id=1, username="admin", first_name="Admin")
+        self.chat = SimpleNamespace(id=1, type="private")
+        self.message_id = 9
+        self.text = text
+        self.caption = caption
+        self.document = None
+        self.deleted = False
+        self.answers: list[str] = []
+
+    async def delete(self) -> None:
+        self.deleted = True
+
+    async def answer(self, text: str, **kw: object) -> None:
+        self.answers.append(text)
+
+
+class _State:
+    async def get_data(self) -> dict[str, object]:
+        return {}
+
+    async def clear(self) -> None:
+        return None
+
+
+def _paste(message: _PastedMessage, monkeypatch) -> None:
+    async def yes(*_: object, **__: object) -> bool:
+        return True
+
+    monkeypatch.setattr(mod, "ensure_private_message", yes)
+    monkeypatch.setattr(mod, "still_elevated", yes)
+    services = _services(_FakeSplit(_split_status()), _FakeWarp(WarpState()))
+    asyncio.run(mod.warp_upload_receive(message, _State(), services, SimpleNamespace()))  # type: ignore[arg-type]
+
+
+def test_a_config_pasted_as_text_is_deleted(monkeypatch) -> None:
+    message = _PastedMessage("[Interface]\nPrivateKey = c2VjcmV0\nAddress = 192.0.2.2/32\n")
+    _paste(message, monkeypatch)
+    assert message.deleted, "the PrivateKey pasted as text stayed in the chat"
+    assert message.answers == [t("warp_upload_not_document")]
+
+
+def test_a_config_pasted_as_a_caption_is_deleted(monkeypatch) -> None:
+    message = _PastedMessage(None, caption="privatekey=c2VjcmV0")
+    _paste(message, monkeypatch)
+    assert message.deleted
+
+
+def test_an_ordinary_text_reply_is_kept(monkeypatch) -> None:
+    message = _PastedMessage("how do I upload it?")
+    _paste(message, monkeypatch)
+    assert not message.deleted
+    assert message.answers == [t("warp_upload_not_document")]

@@ -4,7 +4,8 @@
 # Reads the desired CIDR list from stdin (one entry per line; blank lines and
 # lines starting with # are allowed and passed through as-is). Any non-blank
 # non-comment line that is not a valid IPv4 CIDR with an explicit prefix length
-# causes the helper to abort with exit status 1 — nothing is written.
+# (a /0 included), more than 100000 prefixes or more than 4 MiB of input causes
+# the helper to abort with exit status 1 — nothing is written.
 #
 # On success: writes SPLIT_LIST atomically (temp rename in the same directory,
 # root:root 0644) then restarts vpn-bot-warp-split via systemctl.
@@ -30,26 +31,46 @@ else
 fi
 ME="vpn-bot-warp-split-apply"
 
-# Read all stdin before doing anything — reject immediately on empty.
-content="$(cat)"
-if [ -z "$content" ]; then
-    echo "${ME}: empty stdin — refusing to write empty list" >&2
-    exit 1
-fi
+# Input bounds. WARP_SPLIT_MAX_PREFIXES tops out at 100000 in the bot's settings,
+# and a list at that size renders to ~2 MB; anything past these limits is not a
+# list the bot could have produced, and reading it unbounded would let a caller
+# make this root process buffer as much as it cares to send.
+MAX_BYTES=4194304
+MAX_PREFIXES=100000
 
-# Validate every non-blank, non-comment line with python3 ipaddress.
-# One python3 invocation for the whole input (fast; no repeated exec overhead).
+# Read (at most MAX_BYTES + 1 bytes of) stdin and validate it in ONE isolated
+# python3 process, which prints the accepted text back. `head -c` bounds what
+# is read at all; Python sees the extra byte and refuses an oversized input
+# rather than a silently truncated one (a cut could turn 1.2.3.0/24 into
+# 1.2.3.0/2). `-I`: the caller's cwd and PYTHON* never reach a root sys.path.
 # The script is in single quotes so bash does not expand anything inside it.
-if ! printf '%s\n' "$content" | python3 -c '
-import sys, ipaddress
+if ! content="$(head -c "$((MAX_BYTES + 1))" | python3 -I -c '
+import ipaddress, sys
+
+MAX_BYTES, MAX_PREFIXES = int(sys.argv[1]), int(sys.argv[2])
+data = sys.stdin.buffer.read()
+if len(data) > MAX_BYTES:
+    print(f"error: input exceeds {MAX_BYTES} bytes", file=sys.stderr)
+    sys.exit(1)
+try:
+    text = data.decode("utf-8")
+except UnicodeDecodeError as exc:
+    print(f"error: input is not valid UTF-8: {exc}", file=sys.stderr)
+    sys.exit(1)
+if not text.strip():
+    print("error: empty stdin — refusing to write empty list", file=sys.stderr)
+    sys.exit(1)
 
 errors = []
 valid_count = 0
-for lineno, raw in enumerate(sys.stdin, 1):
+for lineno, raw in enumerate(text.splitlines(), 1):
     line = raw.split("#", 1)[0].strip()
     if not line:
         continue
     valid_count += 1
+    if valid_count > MAX_PREFIXES:
+        errors.append(f"more than {MAX_PREFIXES} prefixes")
+        break
     # Mask is mandatory — bare IP is rejected so a mistyped /32 cannot silently
     # become a host route in ways that surprise the operator.
     if "/" not in line:
@@ -62,6 +83,11 @@ for lineno, raw in enumerate(sys.stdin, 1):
         continue
     if net.version != 4:
         errors.append(f"line {lineno}: only IPv4 allowed (got version {net.version}): {line!r}")
+    elif net.prefixlen == 0:
+        # The whole internet is the WARP module toggle, never a split entry.
+        errors.append(f"line {lineno}: a /0 default route is not a split prefix: {line!r}")
+    if len(errors) >= 20:
+        break
 
 if errors:
     for e in errors:
@@ -70,7 +96,8 @@ if errors:
 if valid_count == 0:
     print("error: no valid CIDR entries in input (all lines blank/comment)", file=sys.stderr)
     sys.exit(1)
-'; then
+sys.stdout.write(text)
+' "$MAX_BYTES" "$MAX_PREFIXES")"; then
     echo "${ME}: validation failed — nothing written" >&2
     exit 1
 fi

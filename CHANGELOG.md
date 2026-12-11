@@ -37,6 +37,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ROLLBACK_LIST=1` on its command line was dropped silently and a full deploy of production ran; both are
   refused now with the read-only route (`CHECK=1`, `sudo ROLLBACK_LIST=1 bash scripts/deploy.sh`). While
   `vpn-bot-deploy.service` is active it refuses before writing anything. (audit Z08-007, Z08-008)
+- **WARP tunnel and split-list texts follow the bot's language.** The tunnel errors and admin alerts were
+  fixed Russian strings, the split-list guard reasons and refusals fixed English ones; they now come from
+  ru/en i18n keys, rendered in the active locale. (audit Z11-027)
+- **`docs/warp*.md` describe the routing as it is**: the client subnet taken from `awg0`, the reassert gate,
+  make-before-break apply, the refused config keys, public-only feeds, the limits; the Russian page gets
+  the reassert timer / networkd drop-in section. (audit Z11-028)
 
 ### Security
 
@@ -103,6 +109,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   now 5 s to 60 s in 4 steps (`RestartSteps`, `RestartMaxDelaySec`), and `IPAddressDeny=any` with
   `IPAddressAllow=localhost` (its peers are hysteria-server and the bot's probe). deploy.sh installs the
   unit as before. (`deploy/vpnbot-hy2-auth.service`; audit Z10-015)
+- **An uploaded WARP config can no longer smuggle in a root hook.** The bot and the root install helper
+  matched `PreUp/PostUp/PreDown/PostDown` with a regex that `Post\0Up` or `\vPostUp` slipped past, while
+  awg-quick, which runs hooks as root, reads them as `PostUp`. Keys are now read the way awg-quick reads
+  them; control characters and non-ASCII keys are refused. (audit Z11-001)
+- **Prefix feeds are fetched from public addresses only.** A feed URL, or a redirect from it, could make
+  the bot request loopback, private or link-local services (hy2-auth, the stats API, cloud metadata).
+  Every hop's address and scheme is checked; redirects are followed by hand. (audit Z11-006)
+- **Root WARP helpers run their Python with `-I` and bound their input.** The install helper reads a
+  regular file of at most 64 KiB directly in `/run/vpn-bot/warp` without following links; the split-apply
+  helper reads at most 4 MiB and 100 000 strict IPv4 prefixes, never `/0`. (audit Z11-008, Z11-013,
+  Z11-016)
+- **A WARP config pasted as text is deleted from the chat** like an uploaded one: it carries the tunnel's
+  PrivateKey. (audit Z11-020)
 
 ### Fixed
 
@@ -208,6 +227,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`docs/subscription*.md` match the code**: the IPv6 /64 client, the per-token bucket through a hub, the
   15 s idle timeout, the start refusals (the unit is retried, not `failed`) and the Russian «Логирование»
   section. (audit Z10-025, Z10-013)
+- **The WARP reassert timer no longer cuts AWG clients off after a teardown.** It re-added the client
+  rule every 5 minutes after `del`, a rolled-back `add` or a legacy fallback, sending clients into the
+  tunnel without NAT; it now acts only while `add` is in effect. (audit Z11-002)
+- **Split apply restores the direct NAT before it removes the tunnel default**, so a failure half-way no
+  longer leaves clients without NAT; the endpoint pin works on a point-to-point uplink; fwmark values are
+  checked strictly. (audit Z11-003, Z11-014, Z11-015)
+- **A non-default `AWG_NETWORK` is diverted through WARP.** The routes and split helpers hardcoded
+  `10.0.0.0/24`; they read the subnet from `awg0`'s connected route now. (audit Z11-004)
+- **A split-list change the guards refuse is not kept in the database.** Add, delete, exclude and
+  un-exclude wrote first and kept the row after a refusal, so every later refresh hit the cap; the row is
+  now taken back. Exclusions are canonical CIDRs. (audit Z11-005, Z11-021)
+- **Feed parsing is bounded and off the event loop**: at most 200 000 prefixes per feed and 20 invalid
+  samples; parse, merge and the batch feed-origin lookup of `/warp_split_del` run in a thread. (audit
+  Z11-007)
+- **WARP split alerts reach the admins.** Feed errors and helper output went unescaped into HTML messages
+  and Telegram refused them; the refresh alert is translated; the alert ledger is bounded. (audit Z11-009,
+  Z11-022)
+- **The install helper rewrites the config the way awg-quick reads it**: every `DNS` and `Table` line in
+  any case and indentation, one `Table = auto`, every `AllowedIPs` line. (audit Z11-010, Z11-011, Z11-012)
+- **`vpnbot-hy2-warp-mark verify` checks the hysteria listener exemption** (the RETURN rule) too. (audit
+  Z11-017)
+- **`/warp_split_add|del` and the panel keep their report within Telegram's limit**, and the panel's
+  delete report follows what the apply did. (audit Z11-018, Z11-019, Z11-029)
+- **The legacy WARP monitor retries a route flip that failed**, survives a ping that exits during its
+  kill, and reads awg's `Now` and `year` handshake ages. (audit Z11-023, Z11-024, Z11-025)
 
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 

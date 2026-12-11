@@ -110,8 +110,9 @@ async def ping_interface(
     try:
         returncode = await asyncio.wait_for(process.wait(), timeout=timeout + 2)
     except asyncio.TimeoutError:
-        process.kill()
+        # The probe may exit between the timeout and the kill.
         with suppress(ProcessLookupError):
+            process.kill()
             await process.wait()
         return False
     return returncode == 0
@@ -127,8 +128,8 @@ class WarpHealthMonitor:
         self,
         *,
         ping: Callable[[], Awaitable[bool]],
-        activate_routes: Callable[[], Awaitable[None]],
-        deactivate_routes: Callable[[], Awaitable[None]],
+        activate_routes: Callable[[], Awaitable[bool | None]],
+        deactivate_routes: Callable[[], Awaitable[bool | None]],
         on_update: Callable[[HealthSnapshot], Awaitable[None]],
         on_tunnel_down: Callable[[], Awaitable[None]] | None = None,
         on_tunnel_recovered: Callable[[], Awaitable[None]] | None = None,
@@ -194,6 +195,12 @@ class WarpHealthMonitor:
         # it never changes; in legacy mode it tracks the latch.
         self._healthy = initial_routes_active
         self._routes_active = initial_routes_active
+        # Legacy mode: the route state the last latch crossing asked for. When a
+        # flip fails (the route callbacks return False) ``_routes_active`` keeps
+        # the state actually in place and every later probe retries until the two
+        # agree — reporting "routes active" for a failed add, and never trying
+        # again until the next down/up cycle, is what this replaces.
+        self._routes_wanted = initial_routes_active
         # Sliding window of recent (timestamp, ok) probe outcomes, used ONLY for the
         # observability-level degraded detector (never for the route decision).
         self._samples: deque[tuple[float, bool]] = deque()
@@ -223,6 +230,7 @@ class WarpHealthMonitor:
         now = self._clock()
         ok = await self._ping()
         self._last_ok = ok
+        healthy_before = self._healthy
         if ok:
             self._success_streak += 1
             self._fail_streak = 0
@@ -239,6 +247,9 @@ class WarpHealthMonitor:
                 self._fail_since = now
             if self._healthy and (now - self._fail_since) >= self._fail_window:
                 await self._mark_down(now - self._fail_since)
+        if self._healthy == healthy_before:
+            # Not on a crossing tick: the crossing itself just tried the flip.
+            await self._reconcile_routes()
         await self._evaluate_degraded(now, ok)
         rules_present = await self._evaluate_source_rules()
         # The source rules being gone means client traffic is NOT masked even though
@@ -329,11 +340,39 @@ class WarpHealthMonitor:
                 with suppress(Exception):
                     await self._on_degraded_cleared()
 
+    async def _apply_route_state(self, wanted: bool) -> None:
+        """Legacy mode: flip the routes towards *wanted* and record what took.
+
+        A callback returning ``False`` reports a failed helper call; ``None``
+        (the historical no-result signature) and ``True`` mean the flip took. An
+        exception counts as a failure too, so the latch crossing that triggered
+        the flip still completes and its notification still goes out.
+        """
+        self._routes_wanted = wanted
+        operation = self._activate_routes if wanted else self._deactivate_routes
+        try:
+            took = await operation() is not False
+        except Exception:
+            logger.warning("WARP route %s raised", "restore" if wanted else "removal", exc_info=True)
+            took = False
+        if took:
+            self._routes_active = wanted
+
+    async def _reconcile_routes(self) -> None:
+        """Retry a legacy-mode route flip that did not take (no-op otherwise)."""
+        if self._observer_mode or self._routes_active == self._routes_wanted:
+            return
+        logger.info(
+            "WARP routes are %s but should be %s — retrying",
+            "active" if self._routes_active else "inactive",
+            "active" if self._routes_wanted else "inactive",
+        )
+        await self._apply_route_state(self._routes_wanted)
+
     async def _mark_recovered(self, elapsed: float) -> None:
         self._healthy = True
         if not self._observer_mode:
-            await self._activate_routes()
-            self._routes_active = True
+            await self._apply_route_state(True)
         logger.info(
             "WARP tunnel recovered after %.0fs of continuous success%s",
             elapsed,
@@ -355,8 +394,7 @@ class WarpHealthMonitor:
                 # would leak the real server IP. Routes stay "active".
                 suffix = "; kill-switch ON: routes kept, masked traffic blackholed (no direct-IP leak)"
             else:
-                await self._deactivate_routes()
-                self._routes_active = False
+                await self._apply_route_state(False)
                 suffix = "; routes removed (traffic falls back to the direct path)"
         else:
             suffix = ""

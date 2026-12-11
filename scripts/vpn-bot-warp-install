@@ -5,9 +5,11 @@
 #   vpn-bot-warp-install install <staged_config>
 #   vpn-bot-warp-install remove
 #
-# install: validates the AmneziaWG format, strips/normalises the config, writes
-# the canonical config and the routes.list (one CIDR per line, extracted from
-# AllowedIPs — never modified).
+# install: validates the AmneziaWG format, refuses control characters and
+# PreUp/PostUp/PreDown/PostDown hooks (keys read exactly as awg-quick reads them),
+# drops DNS, forces Table = auto, adds PersistentKeepalive, then writes the
+# canonical config and the routes.list (one CIDR per line, extracted from every
+# AllowedIPs line — never modified).
 # remove: deletes the config and routes.list files from disk.
 set -euo pipefail
 
@@ -23,12 +25,13 @@ case "${ACTION}" in
     # staging dir, so a symlinked source must never be followed into a root read.
     [[ -L "$SOURCE" ]] && { echo "Source must not be a symlink: $SOURCE" >&2; exit 1; }
 
-    # Validate that SOURCE resolves within the allowed staging directory. The
-    # comparison uses the literal staging prefix (not a resolved one), so swapping
-    # the staging dir itself for a symlink is also rejected.
+    # Validate that SOURCE resolves to a DIRECT child of the allowed staging
+    # directory (the bot stages exactly one flat file there). The comparison uses
+    # the literal staging prefix (not a resolved one), so swapping the staging dir
+    # itself for a symlink is also rejected.
     ALLOWED_DIR="/run/vpn-bot/warp"
     realpath_source=$(realpath "$SOURCE")
-    [[  "$realpath_source" == "$ALLOWED_DIR/"* ]] || {
+    [[ "$(dirname "$realpath_source")" == "$ALLOWED_DIR" ]] || {
         echo "Source path outside allowed dir: $SOURCE" >&2; exit 1
     }
     # From here on operate on the resolved path only.
@@ -52,87 +55,142 @@ case "${ACTION}" in
     install -m 600 /dev/null "$DEST_TMP"
     install -m 600 /dev/null "$ROUTES_TMP"
 
-    # Preprocess and write routes.list via Python
-    SOURCE="$SRC" DEST_TMP="$DEST_TMP" ROUTES_TMP="$ROUTES_TMP" python3 - <<'PYEOF'
-import ipaddress, os, re, sys
+    # Preprocess and write routes.list via Python. `-I` (isolated mode): the
+    # caller's working directory and PYTHON* variables never reach sys.path, so a
+    # module planted next to the bot cannot shadow `re`/`os` in this root process.
+    SOURCE="$SRC" DEST_TMP="$DEST_TMP" ROUTES_TMP="$ROUTES_TMP" python3 -I - <<'PYEOF'
+import ipaddress, os, re, stat, sys
 
 src = os.environ["SOURCE"]
 dest = os.environ["DEST_TMP"]
 routes_list = os.environ["ROUTES_TMP"]
 
+# A WARP client config is well under 4 KiB; the bot refuses uploads over 64 KiB.
+MAX_BYTES = 64 * 1024
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
 # O_NOFOLLOW guards against a TOCTOU swap of the validated source to a symlink
-# between the shell-side realpath check and this read. Every check below runs on
-# THIS single read (never a separate pre-read grep pass), so a racing writer in
-# the bot-owned staging dir cannot slip a hook-free config past validation while a
-# hook-bearing one is what actually gets written.
-fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
-with os.fdopen(fd, "r", encoding="utf-8") as f:
-    content = f.read()
+# between the shell-side realpath check and this read; O_NONBLOCK plus the
+# S_ISREG check on the OPEN descriptor keep a FIFO or device swapped in after the
+# shell's `-f` test from hanging (or feeding) this root process. Every check below
+# runs on THIS single read (never a separate pre-read grep pass), so a racing
+# writer in the bot-owned staging dir cannot slip a hook-free config past
+# validation while a hook-bearing one is what actually gets written.
+fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+try:
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        fail("Source is not a regular file")
+    raw = os.read(fd, MAX_BYTES + 1)
+finally:
+    os.close(fd)
+if len(raw) > MAX_BYTES:
+    fail(f"Source is larger than {MAX_BYTES} bytes")
+try:
+    text = raw.decode("utf-8")
+except UnicodeDecodeError:
+    fail("Source is not valid UTF-8")
+
+# Security: awg-quick (bash `read -r`, run as root) drops NUL bytes and trims every
+# [[:space:]] character (\v and \f included) around the key, so `Post\0Up = cmd`
+# and `\vPostUp = cmd` are hooks to it while a `^[ \t]*PostUp` regex misses them.
+# Control characters are refused outright, and every key is read the way
+# awg-quick reads it. Mirrors warp/config_validator.py (the bot-side copy).
+if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text):
+    fail("Config must not contain control characters")
+lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
+def key_of(line):
+    """Lower-cased key of *line* as awg-quick parses it ('' for none)."""
+    return line.split("#", 1)[0].partition("=")[0].strip().lower()
+
+
+def value_of(line):
+    stripped = line.split("#", 1)[0]
+    _key, sep, value = stripped.partition("=")
+    return (value if sep else stripped).strip()
+
+
+HOOKS = {"preup", "postup", "predown", "postdown"}
+keys = [key_of(line) for line in lines]
+for key in keys:
+    if not key.isascii():
+        fail("Config must not contain non-ASCII keys")
+    # Security: reject script-execution hooks. awg-quick/wg-quick run PreUp/PostUp/
+    # PreDown/PostDown as root when the interface is brought up or down — a config
+    # must never smuggle commands across the privilege boundary.
+    if key in HOOKS:
+        fail("Config must not contain PreUp/PostUp/PreDown/PostDown directives")
 
 # Validate the AmneziaWG format markers on the exact bytes about to be installed.
 _required = (
-    (r'^[ \t]*\[Interface\]', "Missing [Interface] section"),
-    (r'^[ \t]*\[Peer\]', "Missing [Peer] section"),
-    (r'^[ \t]*Jc[ \t]*=', "Not AmneziaWG format (missing Jc)"),
-    (r'^[ \t]*S1[ \t]*=', "Not AmneziaWG format (missing S1)"),
-    (r'^[ \t]*S2[ \t]*=', "Not AmneziaWG format (missing S2)"),
-    (r'^[ \t]*AllowedIPs[ \t]*=', "Missing AllowedIPs"),
+    ("[interface]", "Missing [Interface] section"),
+    ("[peer]", "Missing [Peer] section"),
+    ("jc", "Not AmneziaWG format (missing Jc)"),
+    ("s1", "Not AmneziaWG format (missing S1)"),
+    ("s2", "Not AmneziaWG format (missing S2)"),
+    ("allowedips", "Missing AllowedIPs"),
 )
-for pattern, message in _required:
-    if not re.search(pattern, content, re.MULTILINE):
-        print(message, file=sys.stderr)
-        sys.exit(1)
+for key, message in _required:
+    if key not in keys:
+        fail(message)
 
-# Security: reject script-execution hooks. awg-quick/wg-quick run PreUp/PostUp/
-# PreDown/PostDown as root when the interface is brought up or down — a config must
-# never smuggle commands across the privilege boundary. Checked (case-insensitively)
-# on the same read that is written, so there is no revalidation window to race.
-if re.search(r'^[ \t]*(Pre|Post)(Up|Down)[ \t]*=', content, re.MULTILINE | re.IGNORECASE):
-    print("Config must not contain PreUp/PostUp/PreDown/PostDown directives", file=sys.stderr)
-    sys.exit(1)
+out = []
+interface_done = False
+has_keepalive = "persistentkeepalive" in keys
+for line, key in zip(lines, keys):
+    # Drop DNS (do not touch the server resolver: awg-quick would call resolvconf).
+    # Matched on the normalised key, so `dns =` and an indented `DNS =` go too.
+    if key == "dns":
+        continue
+    # Force "Table = auto" in [Interface]: every Table line is dropped and exactly
+    # one is written after the [Interface] header below. awg-quick applies the LAST
+    # value it reads, so rewriting only the first match left a later "off" value
+    # in force. Table=auto makes awg-quick put an fwmark on the WireGuard socket
+    # (loop protection) and create a dedicated routing table with a default route
+    # via the tunnel; vpn-bot-warp-routes then strips the host-bypass and diverts
+    # only the client subnet. A disabled table is what broke the previous
+    # routing-loop implementation.
+    if key == "table":
+        continue
+    out.append(line)
+    if key == "[interface]" and not interface_done:
+        out.append("Table = auto")
+        interface_done = True
+    # Add PersistentKeepalive to [Peer] if absent.
+    if key == "[peer]" and not has_keepalive:
+        out.append("PersistentKeepalive = 25")
+content = "\n".join(out)
+if not content.endswith("\n"):
+    content += "\n"
 
-# Drop DNS (do not touch the server resolver)
-content = re.sub(r'^DNS\s*=.*\n?', '', content, flags=re.MULTILINE)
 
-# Force "Table = auto" in [Interface]. Table=auto makes awg-quick put an fwmark on
-# the WireGuard socket (loop protection) and create a dedicated routing table with
-# a default route via the tunnel; vpn-bot-warp-routes then strips the host-bypass
-# and diverts only the client subnet. Any stale value is rewritten — a disabled
-# table is what broke the previous routing-loop implementation.
-if re.search(r'^[ \t]*Table\s*=', content, re.MULTILINE):
-    content = re.sub(
-        r'^[ \t]*Table\s*=.*$',
-        'Table = auto',
-        content,
-        count=1,
-        flags=re.MULTILINE,
-    )
-else:
-    content = re.sub(
-        r'(\[Interface\])',
-        r'\1\nTable = auto',
-        content
-    )
+def write_durably(path, data):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
 
-# Add PersistentKeepalive to [Peer] if absent
-if not re.search(r'^PersistentKeepalive\s*=', content, re.MULTILINE):
-    content = re.sub(
-        r'(\[Peer\])',
-        r'\1\nPersistentKeepalive = 25',
-        content
-    )
 
 # Write the processed config to the temp file (already mode 600)
-with open(dest, 'w') as f:
-    f.write(content)
+write_durably(dest, content)
 
-# Extract AllowedIPs and write routes.list (AllowedIPs itself is not modified)
-match = re.search(r'^AllowedIPs\s*=\s*(.+)$', content, re.MULTILINE)
-if not match:
-    print("AllowedIPs not found after processing", file=sys.stderr)
-    sys.exit(1)
-
-routes = [ip.strip() for ip in match.group(1).split(',') if ip.strip()]
+# Extract AllowedIPs from EVERY line (WireGuard accumulates them) and write
+# routes.list. AllowedIPs itself is not modified.
+routes = [
+    token.strip()
+    for line, key in zip(out, (key_of(line) for line in out))
+    if key == "allowedips"
+    for token in value_of(line).split(",")
+    if token.strip()
+]
+if not routes:
+    fail("AllowedIPs not found after processing")
 
 # Validate every token as a real CIDR here, at the root boundary, instead of
 # trusting the bot-side validator. This rejects "default" and any malformed entry
@@ -141,11 +199,9 @@ for token in routes:
     try:
         ipaddress.ip_network(token, strict=False)
     except ValueError:
-        print(f"Invalid CIDR in AllowedIPs: {token}", file=sys.stderr)
-        sys.exit(1)
+        fail(f"Invalid CIDR in AllowedIPs: {token}")
 
-with open(routes_list, 'w') as f:
-    f.write('\n'.join(routes) + '\n')
+write_durably(routes_list, "\n".join(routes) + "\n")
 
 print(f"Installed: {len(routes)} routes")
 PYEOF

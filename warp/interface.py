@@ -22,7 +22,10 @@ logger = logging.getLogger(__name__)
 AWG_QUICK_BINARY = Path("/usr/bin/awg-quick")
 
 _HANDSHAKE_RE = re.compile(r"latest handshake:\s*(.+)")
+# wireguard-tools' ago() (which awg inherits) counts a year as 365 days.
 _DURATION_UNITS = {
+    "year": 365 * 86400,
+    "years": 365 * 86400,
     "day": 86400,
     "days": 86400,
     "hour": 3600,
@@ -81,13 +84,14 @@ def parse_handshake_seconds(awg_show_output: str) -> int | None:
     """Parse ``awg show`` output into "seconds since latest handshake".
 
     Handles the human-readable form, e.g. ``latest handshake: 1 minute, 5
-    seconds ago``. Returns ``None`` when no handshake line is present.
+    seconds ago``, ``Now`` (what awg prints for a handshake under a second old)
+    and a ``year`` unit. Returns ``None`` when no handshake line is present.
     """
     match = _HANDSHAKE_RE.search(awg_show_output)
     if match is None:
         return None
     phrase = match.group(1).strip()
-    if not phrase or phrase.lower().startswith("0 second"):
+    if not phrase or phrase.lower() == "now" or phrase.lower().startswith("0 second"):
         return 0
     total = 0
     found = False

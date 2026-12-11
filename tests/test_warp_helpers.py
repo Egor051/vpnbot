@@ -133,7 +133,10 @@ def test_routes_endpoint_is_dynamic_not_hardcoded() -> None:
         .replace("::/0", "")
     )
     assert re.search(r"\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}", stripped) is None
-    assert f'CLIENT_SUBNET="{CLIENT_SUBNET}"' in text
+    # The client subnet is read from awg0's connected route; the literal is only
+    # the fallback for a down/absent awg0 (audit Z11-004).
+    assert f'CLIENT_SUBNET_DEFAULT="{CLIENT_SUBNET}"' in text
+    assert 'CLIENT_SUBNET="$(client_subnet)"' in text
 
 
 # ── routes helper: add installs the working recipe ────────────────────────────
@@ -332,6 +335,10 @@ def test_routes_add_applies_proxy_routing_before_self_check() -> None:
 # ── routes helper: reassert (idempotent, non-destructive re-apply) ────────────
 
 
+# The iptables check reassert uses as its "add is in effect" marker.
+_ADD_IN_EFFECT = "-t nat -C POSTROUTING -o out-warp -j MASQUERADE"
+
+
 def _reassert_section() -> str:
     """The ``reassert)`` case body, up to the catch-all usage branch."""
     text = _routes_text()
@@ -421,7 +428,11 @@ def test_functional_reassert_restores_wiped_rules_idempotently(tmp_path: Path) -
     # Start from the fresh post-`awg-quick up` state: host-bypass present, the
     # client + proxy source rules WIPED.
     rc, log, stderr = _run_routes(
-        tmp_path, "reassert", initial_rules=_INITIAL_RULES, warp_config=_WARP_CONFIG
+        tmp_path,
+        "reassert",
+        initial_rules=_INITIAL_RULES,
+        warp_config=_WARP_CONFIG,
+        extra_env={"MOCK_IPT_PRESENT": _ADD_IN_EFFECT},
     )
     assert rc == 0, stderr
     # Host-bypass stripped, narrow client rule re-added, proxy source rule re-added.
@@ -444,6 +455,7 @@ def test_functional_reassert_restores_wiped_rules_idempotently(tmp_path: Path) -
             "MOCK_FWMARK": "0xca6c",
             "MOCK_ENDPOINT": "162.159.195.1",
             "WARP_CONFIG": str(tmp_path / "out-warp.conf"),
+            "MOCK_IPT_PRESENT": _ADD_IN_EFFECT,
         },
         capture_output=True,
         text=True,
@@ -598,7 +610,10 @@ _MOCK_IP = textwrap.dedent(
         sub="${1:-}"; shift || true; rest="$*"
         case "$sub" in
           show)
-            if [[ "$rest" == *"table"* ]]; then echo "default dev out-warp";
+            if [[ "$rest" == "dev awg0 proto kernel scope link" ]]; then
+              # awg0's connected route; empty (awg0 down) unless MOCK_AWG_SUBNET is set.
+              [[ -n "${MOCK_AWG_SUBNET:-}" ]] && echo "${MOCK_AWG_SUBNET} proto kernel scope link src 10.8.0.1";
+            elif [[ "$rest" == *"table"* ]]; then echo "default dev out-warp";
             elif [[ "$rest" == *"default"* ]]; then echo "default via 203.0.113.1 dev eth0"; fi ;;
           get)
             # A conntrack-mark simulation is structurally unreachable — mirror the
@@ -661,7 +676,11 @@ _MOCK_IPTABLES = textwrap.dedent(
     r"""
     #!/bin/bash
     printf 'iptables %s\n' "$*" >> "$CMD_LOG"
-    # -C (check) always reports the rule is absent so the script installs it.
+    # -C (check) reports the rule absent so the script installs it — except the one
+    # rule spec named in MOCK_IPT_PRESENT, which is reported present (reassert uses
+    # `-t nat -C POSTROUTING -o out-warp -j MASQUERADE` as its "add is in effect"
+    # marker).
+    if [[ -n "${MOCK_IPT_PRESENT:-}" && "$*" == "$MOCK_IPT_PRESENT" ]]; then exit 0; fi
     for a in "$@"; do [[ "$a" == "-C" ]] && exit 1; done
     exit 0
     """
@@ -1253,3 +1272,201 @@ async def test_xray_adapter_writes_send_through_only_when_provider_set(tmp_path:
     )
     written_off = json.loads(config_path.read_text(encoding="utf-8"))
     assert "sendThrough" not in written_off["outbounds"][0]
+
+
+# ── install helper: the embedded Python, run on crafted configs ───────────────
+#
+# The helper's Python block is what decides, as root, what awg-quick will read.
+# It is run here on its own (the shell part needs root paths), fed through the
+# same three environment variables the helper exports. Audit Z11-001/-010/-011/
+# -012/-013.
+
+_INSTALL_CONFIG = """\
+[Interface]
+PrivateKey = aGVsbG8gd29ybGQgcHJpdmF0ZSBrZXkgYmFzZTY0AA=
+Address = 172.16.0.2/32
+DNS = 1.1.1.1
+Jc = 4
+S1 = 50
+S2 = 100
+
+[Peer]
+PublicKey = cHVibGljIGtleSBiYXNlNjQgZW5jb2RlZCB2YWx1ZQA=
+AllowedIPs = 0.0.0.0/0
+Endpoint = 198.51.100.10:2408
+"""
+
+
+def _install_python() -> str:
+    text = (SCRIPTS / "vpn-bot-warp-install").read_text(encoding="utf-8")
+    start = text.index("<<'PYEOF'\n") + len("<<'PYEOF'\n")
+    return text[start : text.index("\nPYEOF\n", start)]
+
+
+def _run_install_python(tmp_path: Path, source: Path) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    dest = tmp_path / "out-warp.conf.tmp"
+    routes = tmp_path / "routes.list.tmp"
+    dest.write_text("", encoding="utf-8")
+    routes.write_text("", encoding="utf-8")
+    proc = subprocess.run(
+        ["python3", "-I", "-"],
+        input=_install_python(),
+        env={
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "SOURCE": str(source),
+            "DEST_TMP": str(dest),
+            "ROUTES_TMP": str(routes),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    return proc, dest, routes
+
+
+def _install_bytes(tmp_path: Path, payload: bytes) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    source = tmp_path / "warp-upload.conf"
+    source.write_bytes(payload)
+    return _run_install_python(tmp_path, source)
+
+
+def test_install_helper_runs_python_isolated() -> None:
+    """`-I`: the caller's cwd (the bot's directory) never lands on a root sys.path."""
+    text = (SCRIPTS / "vpn-bot-warp-install").read_text(encoding="utf-8")
+    assert "python3 -I - <<'PYEOF'" in text
+    assert re.search(r"python3 -(?!I)", text) is None
+
+
+def test_install_helper_accepts_a_clean_config(tmp_path: Path) -> None:
+    proc, dest, routes = _install_bytes(tmp_path, _INSTALL_CONFIG.encode())
+    assert proc.returncode == 0, proc.stderr
+    written = dest.read_text(encoding="utf-8")
+    assert "[Interface]\nTable = auto\n" in written
+    assert "[Peer]\nPersistentKeepalive = 25\n" in written
+    assert "DNS" not in written
+    assert routes.read_text(encoding="utf-8") == "0.0.0.0/0\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param(b"Post\x00Up = touch /tmp/pwned", id="nul_inside_key"),
+        pytest.param(b"\x0bPostUp = touch /tmp/pwned", id="vertical_tab_prefix"),
+        pytest.param(b"\x0cPreDown = touch /tmp/pwned", id="form_feed_prefix"),
+        pytest.param(" PostUp = touch /tmp/pwned".encode(), id="unicode_space_prefix"),
+        pytest.param(b"PreUp", id="bare_key_without_equals"),
+    ],
+)
+def test_install_helper_refuses_every_hook_spelling(tmp_path: Path, line: bytes) -> None:
+    payload = _INSTALL_CONFIG.encode().replace(b"Jc = 4\n", b"Jc = 4\n" + line + b"\n")
+    proc, dest, routes = _install_bytes(tmp_path, payload)
+    assert proc.returncode == 1
+    assert dest.read_text(encoding="utf-8") == ""
+    assert routes.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(
+    "dns_line",
+    [pytest.param("dns = 1.1.1.1", id="lowercase"), pytest.param("  DNS = 1.1.1.1", id="indented")],
+)
+def test_install_helper_drops_dns_in_any_spelling(tmp_path: Path, dns_line: str) -> None:
+    payload = _INSTALL_CONFIG.replace("DNS = 1.1.1.1", dns_line).encode()
+    proc, dest, _routes = _install_bytes(tmp_path, payload)
+    assert proc.returncode == 0, proc.stderr
+    assert "1.1.1.1" not in dest.read_text(encoding="utf-8")
+
+
+def test_install_helper_forces_a_single_table_auto(tmp_path: Path) -> None:
+    payload = _INSTALL_CONFIG.replace(
+        "DNS = 1.1.1.1", "Table = 51820\ntable = off # comment [Interface]"
+    ).encode()
+    proc, dest, _routes = _install_bytes(tmp_path, payload)
+    assert proc.returncode == 0, proc.stderr
+    lines = dest.read_text(encoding="utf-8").splitlines()
+    assert [ln for ln in lines if ln.lower().lstrip().startswith("table")] == ["Table = auto"]
+    assert lines[lines.index("[Interface]") + 1] == "Table = auto"
+
+
+def test_install_helper_collects_every_allowed_ips_line(tmp_path: Path) -> None:
+    payload = _INSTALL_CONFIG.replace(
+        "AllowedIPs = 0.0.0.0/0", "  AllowedIPs = 149.154.160.0/20\nallowedips = 91.108.4.0/22 # tg"
+    ).encode()
+    proc, _dest, routes = _install_bytes(tmp_path, payload)
+    assert proc.returncode == 0, proc.stderr
+    assert routes.read_text(encoding="utf-8") == "149.154.160.0/20\n91.108.4.0/22\n"
+
+
+def test_install_helper_refuses_a_fifo_without_blocking(tmp_path: Path) -> None:
+    fifo = tmp_path / "warp-upload.conf"
+    os.mkfifo(fifo)
+    proc, dest, _routes = _run_install_python(tmp_path, fifo)
+    assert proc.returncode == 1
+    assert "regular file" in proc.stderr
+    assert dest.read_text(encoding="utf-8") == ""
+
+
+def test_install_helper_refuses_an_oversized_source(tmp_path: Path) -> None:
+    payload = _INSTALL_CONFIG.encode() + b"#" * (64 * 1024)
+    proc, dest, _routes = _install_bytes(tmp_path, payload)
+    assert proc.returncode == 1
+    assert dest.read_text(encoding="utf-8") == ""
+
+
+def test_install_helper_accepts_only_a_direct_child_of_the_staging_dir() -> None:
+    text = (SCRIPTS / "vpn-bot-warp-install").read_text(encoding="utf-8")
+    assert '[[ "$(dirname "$realpath_source")" == "$ALLOWED_DIR" ]]' in text
+
+
+# ── routes helper: reassert only while add is in effect (audit Z11-002) ───────
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_functional_reassert_does_not_resurrect_rules_after_del(tmp_path: Path) -> None:
+    """After `del` (or a rolled-back `add`, or the legacy fallback) the client NAT is
+    direct again while awg-quick keeps the interface and its table up. Re-adding the
+    client rule then sends clients into the tunnel un-NATed — reassert must leave the
+    deliberately direct routing alone."""
+    rc, log, stderr = _run_routes(tmp_path, "reassert", initial_rules=_INITIAL_RULES, warp_config=_WARP_CONFIG)
+    assert rc == 0, stderr
+    assert "rule add" not in log
+    assert "rule del" not in log
+    assert "iptables -t nat -C POSTROUTING -o out-warp -j MASQUERADE" in log
+
+
+def test_routes_reassert_is_gated_on_the_add_nat_marker() -> None:
+    code = _reassert_code()
+    i_gate = code.index('iptables -t nat -C POSTROUTING -o "$IFACE" -j MASQUERADE')
+    assert i_gate < code.index('strip_host_bypass "$TABLE"')
+
+
+# ── routes helper: client subnet follows awg0 / AWG_NETWORK (audit Z11-004) ───
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_functional_add_diverts_the_awg0_subnet_not_a_hardcoded_one(tmp_path: Path) -> None:
+    rc, log, stderr = _run_routes(
+        tmp_path, "add", initial_rules=_INITIAL_RULES, extra_env={"MOCK_AWG_SUBNET": "10.8.0.0/24"}
+    )
+    assert rc == 0, stderr
+    assert "ip -4 rule add from 10.8.0.0/24 lookup 51820 priority 1000" in log
+    assert "from 10.0.0.0/24" not in log
+
+
+# ── routes helper: tunnel IP is the first IPv4 of Address (audit Z11-004) ─────
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_functional_proxy_rule_uses_the_ipv4_even_when_ipv6_is_listed_first(tmp_path: Path) -> None:
+    config = _WARP_CONFIG.replace(
+        "Address = 172.16.0.2/32", "Address = 2606:4700:110:8a36::1/128, 172.16.0.2/32 # warp"
+    )
+    rc, log, stderr = _run_routes(
+        tmp_path,
+        "reassert",
+        initial_rules=_INITIAL_RULES,
+        warp_config=config,
+        extra_env={"MOCK_IPT_PRESENT": _ADD_IN_EFFECT},
+    )
+    assert rc == 0, stderr
+    assert "ip -4 rule add from 172.16.0.2 lookup 51820 priority 999" in log

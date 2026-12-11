@@ -26,7 +26,12 @@ from aiogram.types import CallbackQuery, Message
 from bot.container import Services
 from bot.fsm.states import WarpSplitStates
 from bot.guards import require_superadmin
-from bot.handlers.admin_warp_split import _format_add_report, _format_del_report
+from bot.handlers.admin_warp_split import (
+    PANEL_REPORT_MAX_CHARS,
+    PANEL_REPORT_MAX_LINES,
+    _format_add_report,
+    _format_del_report,
+)
 from bot.handlers.common import answer_callback_error, answer_message_error
 from bot.keyboards.warp_split_keyboard import (
     split_clamp_page,
@@ -186,7 +191,10 @@ async def warp_split_add_receive(message: Message, state: FSMContext, services: 
         changed = outcome is not None and outcome.changed
 
         await state.clear()
-        await _answer_panel(message, services, prefix=_format_add_report(results, changed=changed))
+        report = _format_add_report(
+            results, changed=changed, max_lines=PANEL_REPORT_MAX_LINES, max_chars=PANEL_REPORT_MAX_CHARS
+        )
+        await _answer_panel(message, services, prefix=report)
     except InvalidOperation as exc:
         await state.clear()
         await _answer_panel(message, services, prefix=t("warp_split_reject", error=h(exc)))
@@ -214,15 +222,18 @@ async def warp_split_del_execute(callback: CallbackQuery, services: Services, st
         mgr = services.warp_split
         # process_del_tokens raises (del-to-empty) before returning — surfaced below.
         results, _remaining = mgr.process_del_tokens([cidr], mgr.read_list())
-        changed = any(r.status == "removed" for r in results)
-        if changed:
+        changed = False
+        if any(r.status == "removed" for r in results):
             # Drop the manual row and re-merge, rather than writing the remaining
             # list directly: a prefix also supplied by a feed must come back on
             # the next refresh, and only the merge knows that. Feed-only prefixes
             # never reach this handler — the panel routes them to 🚫 (exclude).
-            await services.warp_split_feeds.remove_manual(
+            # The report follows what the apply did: a prefix a feed still
+            # supplies stays routed, and "applied" would be a false report.
+            outcome = await services.warp_split_feeds.remove_manual(
                 cidr, actor_user_id=callback.from_user.id
             )
+            changed = outcome.changed
         await _render_panel(callback, services, 0, prefix=_format_del_report(results, changed=changed))
     except InvalidOperation as exc:
         # guard-reject / del-to-empty / helper failure — show it, don't crash.

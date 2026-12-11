@@ -8,6 +8,9 @@
 # foreign process may have flushed — e.g. systemd-networkd starting with the default
 # ManageForeignRoutingPolicyRules=yes. It never tears anything down and never runs a
 # destructive self-check; it is safe to run on a short timer against live clients.
+# It acts only while `add` is in effect (its `MASQUERADE -o <iface>` is present):
+# after `del`, a rolled-back `add` or a legacy fallback the client NAT is direct, and
+# re-adding the client rule then would send clients into the tunnel un-NATed.
 #
 # This is the production-proven recipe. The tunnel itself is brought up by
 # awg-quick@out-warp with `Table = auto` in /etc/amnezia/out-warp.conf, which:
@@ -24,11 +27,12 @@
 #      (never hardcoded — awg-quick picks the first free one);
 #   2. removes the host-bypass rules immediately so the host (SSH, the bot, apt)
 #      keeps egressing directly — this is the critical safety step;
-#   3. installs ONE narrow rule `from 10.0.0.0/24 lookup T` so only the AWG
-#      client subnet uses the tunnel table;
+#   3. installs ONE narrow rule `from <client-subnet> lookup T` so only the AWG
+#      client subnet uses the tunnel table (the subnet is awg0's connected route,
+#      i.e. AWG_NETWORK; 10.0.0.0/24 when awg0 is down);
 #   4. pins the WARP endpoint to the real WAN gateway in BOTH the main and the
 #      tunnel table (anti-loop; endpoint read at runtime, never hardcoded);
-#   5. swaps the NAT — drops any direct `MASQUERADE -s 10.0.0.0/24 -o <wan>` and
+#   5. swaps the NAT — drops any direct `MASQUERADE -s <client-subnet> -o <wan>` and
 #      adds `MASQUERADE -o out-warp`;
 #   6. inserts the FORWARD accepts ABOVE UFW (`-I FORWARD 1`, both directions),
 #      since UFW's FORWARD policy is DROP;
@@ -56,13 +60,29 @@ set -euo pipefail
 ACTION="${1:-}"; IFACE="${2:-out-warp}"
 
 # AmneziaWG client-facing interface and its subnet. The subnet is a SOURCE
-# selector (which clients to divert), not a routing destination, and is the only
-# literal CIDR baked in. Priority 1000 sits above the kernel's main-table rule so
-# client packets reach the tunnel table, but it is a single narrow selector — the
-# host's own (unmarked) traffic never matches it.
+# selector (which clients to divert), not a routing destination. It is read from
+# awg0's connected (proto kernel) route — the server config's Address, i.e. the
+# bot's AWG_NETWORK — so a non-default AWG_NETWORK is diverted too instead of the
+# helper silently matching nobody while the bot's monitor checks the real subnet.
+# The installer default is the fallback for when awg0 is down or absent, and the
+# only literal CIDR baked in. Priority 1000 sits above the kernel's main-table rule
+# so client packets reach the tunnel table, but it is a single narrow selector —
+# the host's own (unmarked) traffic never matches it.
 CLIENT_IFACE="awg0"
-CLIENT_SUBNET="10.0.0.0/24"
+CLIENT_SUBNET_DEFAULT="10.0.0.0/24"
 CLIENT_RULE_PRIO=1000
+
+client_subnet() {
+    local s
+    s="$(ip -4 route show dev "$CLIENT_IFACE" proto kernel scope link 2>/dev/null \
+        | awk 'NR==1{print $1}' || true)"
+    if [[ "$s" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]]; then
+        printf '%s\n' "$s"
+    else
+        printf '%s\n' "$CLIENT_SUBNET_DEFAULT"
+    fi
+}
+CLIENT_SUBNET="$(client_subnet)"
 
 # ── local-proxy egress through WARP ───────────────────────────────────────────
 # Local egress proxies (Dante SOCKS5, Xray VLESS, MTProto) must ALSO leave through
@@ -117,18 +137,29 @@ wan_gw() {
 }
 
 # Tunnel IPv4 — the inner WARP address that proxy egress must be sourced from. Read
-# from the config's [Interface] Address (first comma token, mask stripped); never
-# hardcoded. Empty when the config is unreadable or carries no IPv4 Address.
+# from the config's [Interface] Address: the first IPv4 among ALL its comma tokens
+# (WARP configs often list the IPv6 address first), mask stripped — the same rule
+# as warp/proxy_egress.read_tunnel_address, so the bot's sendThrough and this
+# rule agree. Never hardcoded; empty when the config is unreadable or carries no
+# IPv4 Address.
 tunnel_ip() {
-    local line addr
+    local line value addr
     [[ -r "$WARP_CONFIG" ]] || return 0
     line="$(grep -iE '^[[:space:]]*Address[[:space:]]*=' "$WARP_CONFIG" 2>/dev/null | head -n1)"
     [[ -n "$line" ]] || return 0
-    addr="${line#*=}"          # value after '='
-    addr="${addr%%,*}"         # first comma-separated token (drop any IPv6)
-    addr="${addr//[[:space:]]/}"  # trim whitespace
-    addr="${addr%%/*}"         # strip the CIDR mask
-    [[ "$addr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && printf '%s\n' "$addr"
+    value="${line#*=}"         # value after '='
+    value="${value%%#*}"       # drop a trailing comment
+    local -a tokens=()
+    IFS=',' read -r -a tokens <<<"$value"
+    for addr in "${tokens[@]}"; do
+        addr="${addr//[[:space:]]/}"  # trim whitespace
+        addr="${addr%%/*}"            # strip the CIDR mask
+        if [[ "$addr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            printf '%s\n' "$addr"
+            return 0
+        fi
+    done
+    return 0
 }
 
 # systemd unit name of the MTProto proxy (mtg). Defaults to "mtproxy"; override via
@@ -450,7 +481,7 @@ case "$ACTION" in
         #    tunnel (a dropped SSH session here would mean a reboot).
         strip_host_bypass "$TABLE"
 
-        # 3. Narrow client rule: only 10.0.0.0/24 uses the tunnel table.
+        # 3. Narrow client rule: only the AWG client subnet uses the tunnel table.
         ip -4 rule show | grep -q "from $CLIENT_SUBNET lookup $TABLE" \
             || ip -4 rule add from "$CLIENT_SUBNET" lookup "$TABLE" priority "$CLIENT_RULE_PRIO"
 
@@ -540,6 +571,17 @@ case "$ACTION" in
         # building blocks, never `add`'s verification path.
         TABLE="$(warp_table || true)"
         if [[ -z "$TABLE" ]]; then
+            exit 0
+        fi
+
+        # Only while `add` is in effect. Its NAT swap (`MASQUERADE -o $IFACE`) is the
+        # marker: `del`, a rolled-back `add` and the legacy fallback all remove it
+        # and restore the direct client NAT, while awg-quick keeps the interface
+        # (and so the auto table) up. Re-adding the client rule then would route
+        # clients into the tunnel table without the out-warp NAT/FORWARD — a
+        # blackhole for every AWG client, repeated every five minutes. Quiet exit 0:
+        # routing deliberately left direct is a normal state, not an error.
+        if ! iptables -t nat -C POSTROUTING -o "$IFACE" -j MASQUERADE 2>/dev/null; then
             exit 0
         fi
 

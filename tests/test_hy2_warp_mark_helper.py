@@ -154,3 +154,35 @@ def test_helper_clear_also_fails_closed_on_bad_port(tmp_path: Path) -> None:
     rc, ipt, ips = _run(tmp_path, "HYSTERIA2_PORT=notaport\n", arg="clear")
     assert rc == 3
     assert ipt == [] and ips == []
+
+
+# --------------------------------------------------------------------------- #
+# (d) verify covers the listener exemption too (audit Z11-017)
+# --------------------------------------------------------------------------- #
+def test_apply_fails_when_the_sport_exemption_did_not_land(tmp_path: Path) -> None:
+    """The helper runs without `set -e`: a failed RETURN insert used to pass verify,
+    leaving hysteria's own replies marked into WARP."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    # The policy rule and the MARK are reported present; anything about the RETURN
+    # exemption (its -C check and its -I insert) fails.
+    (stub / "ip").write_text(
+        '#!/bin/bash\n[[ "$*" == "rule show" ]] && echo "998: from all fwmark 0x3d22 lookup 51820"\nexit 0\n',
+        encoding="utf-8",
+    )
+    (stub / "iptables").write_text('#!/bin/bash\n[[ "$*" == *RETURN* ]] && exit 1\nexit 0\n', encoding="utf-8")
+    for f in (stub / "ip", stub / "iptables"):
+        f.chmod(0o755)
+    env_path = tmp_path / "test.env"
+    env_path.write_text("HYSTERIA2_PORT=443\n", encoding="utf-8")
+    env = dict(os.environ)
+    env["PATH"] = f"{stub}:{env['PATH']}"
+    env["HY2_ENV"] = str(env_path)
+    proc = subprocess.run(["bash", str(HELPER), "apply"], env=env, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 1
+    assert "sport exemption missing" in proc.stderr
+
+
+def test_helper_keeps_the_hyuid_line_the_uninstaller_parses() -> None:
+    """deploy/helpers/vpn-bot-protocol-uninstall reads MARK/HYUID from this line."""
+    assert "MARK=0x3d22; TABLE=51820; HYUID=992" in _read()

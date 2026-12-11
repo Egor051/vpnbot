@@ -700,6 +700,17 @@ class TestSplitApplyEnabledBranchPinned:
         assert _log_lines(log_file) == [
             f"awg show {WARP_IFACE} fwmark",
             f"ip route show default dev {WAN_DEV}",
+            # Make-before-break (audit Z11-003): the direct NAT/FORWARD go in BEFORE
+            # the table default is removed, so a failure further down can no longer
+            # leave unlisted client traffic leaving the WAN un-masqueraded.
+            f"iptables -t nat -C POSTROUTING -s {CLIENT_NET} -o {WAN_DEV} -j MASQUERADE",
+            f"iptables -t nat -A POSTROUTING -s {CLIENT_NET} -o {WAN_DEV} -j MASQUERADE",
+            f"iptables -t nat -C POSTROUTING -s {PROXY_SRC} -o {WAN_DEV} -j MASQUERADE",
+            f"iptables -t nat -A POSTROUTING -s {PROXY_SRC} -o {WAN_DEV} -j MASQUERADE",
+            f"iptables -C FORWARD -i awg0 -o {WAN_DEV} -j ACCEPT",
+            f"iptables -I FORWARD 1 -i awg0 -o {WAN_DEV} -j ACCEPT",
+            f"iptables -C FORWARD -i {WAN_DEV} -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT",
+            f"iptables -I FORWARD 1 -i {WAN_DEV} -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT",
             f"ip route del default dev {WARP_IFACE} table {FWMARK_DEC}",
             f"ip route replace {ENDPOINT_IP}/32 via {WAN_GW} dev {WAN_DEV} table {FWMARK_DEC}",
             f"ip route show table {FWMARK_DEC}",
@@ -711,14 +722,6 @@ class TestSplitApplyEnabledBranchPinned:
             f"ip route del 198.51.100.0/24 dev {WARP_IFACE} table {FWMARK_DEC}",
             "ip -batch -",
             f"ip route replace 10.10.0.0/16 dev {WARP_IFACE} table {FWMARK_DEC}",
-            f"iptables -t nat -C POSTROUTING -s {CLIENT_NET} -o {WAN_DEV} -j MASQUERADE",
-            f"iptables -t nat -A POSTROUTING -s {CLIENT_NET} -o {WAN_DEV} -j MASQUERADE",
-            f"iptables -t nat -C POSTROUTING -s {PROXY_SRC} -o {WAN_DEV} -j MASQUERADE",
-            f"iptables -t nat -A POSTROUTING -s {PROXY_SRC} -o {WAN_DEV} -j MASQUERADE",
-            f"iptables -C FORWARD -i awg0 -o {WAN_DEV} -j ACCEPT",
-            f"iptables -I FORWARD 1 -i awg0 -o {WAN_DEV} -j ACCEPT",
-            f"iptables -C FORWARD -i {WAN_DEV} -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT",
-            f"iptables -I FORWARD 1 -i {WAN_DEV} -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT",
         ]
 
 
@@ -748,3 +751,111 @@ class TestStateHelperDeployWiring:
         text = (ROOT / "deploy" / "setup-nonroot-helper-mode.sh").read_text(encoding="utf-8")
         assert "/usr/local/sbin/vpn-bot-warp-split-state" in text
         assert "vpn-bot-warp-split-state" in text
+
+
+# ---------------------------------------------------------------------------
+# vpn-bot-warp-split apply — failure safety and uplink discovery (audit Z11-003,
+# Z11-004, Z11-014, Z11-015)
+# ---------------------------------------------------------------------------
+
+
+def _split_env(tmp_path: Path, **extra: str) -> tuple[Path, Path, dict[str, str]]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    log_file = tmp_path / "calls.log"
+    split_list = tmp_path / "warp-split.list"
+    split_list.write_text("10.10.0.0/16\n", encoding="utf-8")
+    _make_split_stubs(bin_dir, log_file)
+    env = {
+        "PATH": str(bin_dir) + ":/usr/bin:/bin",
+        "WARP_IFACE": WARP_IFACE,
+        "WAN_DEV": WAN_DEV,
+        "WARP_ENDPOINT_IP": ENDPOINT_IP,
+        "WARP_CLIENT_NET": CLIENT_NET,
+        "WARP_PROXY_SRC": PROXY_SRC,
+        "WARP_SPLIT_LIST": str(split_list),
+        "WARP_SPLIT_DISABLED_MARKER": str(tmp_path / "warp-split.disabled"),
+    }
+    env.update(extra)
+    return bin_dir, log_file, env
+
+
+@_LINUX_ONLY
+class TestSplitApplyFailureSafety:
+    def test_a_failing_route_batch_leaves_the_direct_nat_in_place(self, tmp_path: Path) -> None:
+        """`set -e` aborts at a rejected `ip -batch` line. The table default is gone by
+        then, so unlisted client traffic already leaves the WAN — the direct NAT must
+        have been installed before, not after, the point of failure."""
+        bin_dir, log_file, env = _split_env(tmp_path)
+        _write_stub(bin_dir / "ip", f"""\
+        #!/bin/sh
+        echo "ip $@" >> {log_file}
+        if [ "$1" = "-batch" ]; then cat >/dev/null; exit 2; fi
+        if [ "$1" = "route" ] && [ "$2" = "show" ] && [ "$3" = "default" ]; then
+            echo "default via {WAN_GW} dev {WAN_DEV}"
+        fi
+        exit 0
+        """)
+        result = subprocess.run([str(SPLIT_SCRIPT), "apply"], env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0
+        lines = _log_lines(log_file)
+        masq = f"iptables -t nat -A POSTROUTING -s {CLIENT_NET} -o {WAN_DEV} -j MASQUERADE"
+        assert masq in lines
+        assert lines.index(masq) < lines.index(f"ip route del default dev {WARP_IFACE} table {FWMARK_DEC}")
+
+    def test_point_to_point_uplink_pins_the_endpoint_by_device(self, tmp_path: Path) -> None:
+        bin_dir, log_file, env = _split_env(tmp_path, WAN_DEV="ppp0")
+        _write_stub(bin_dir / "ip", f"""\
+        #!/bin/sh
+        echo "ip $@" >> {log_file}
+        if [ "$1" = "-batch" ] || [ "$2" = "-batch" ]; then cat >/dev/null; exit 0; fi
+        if [ "$1" = "route" ] && [ "$2" = "show" ] && [ "$3" = "default" ]; then
+            echo "default dev ppp0 scope link"
+        fi
+        exit 0
+        """)
+        result = subprocess.run([str(SPLIT_SCRIPT), "apply"], env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        lines = _log_lines(log_file)
+        assert f"ip route replace {ENDPOINT_IP}/32 dev ppp0 table {FWMARK_DEC}" in lines
+        assert not any("via scope" in line for line in lines)
+
+    @pytest.mark.parametrize("fwmark", ["0x1zz", "0x", "0x12 34"])
+    def test_a_malformed_fwmark_aborts_before_any_change(self, tmp_path: Path, fwmark: str) -> None:
+        bin_dir, log_file, env = _split_env(tmp_path)
+        _make_split_stubs(bin_dir, log_file, fwmark=fwmark)
+        result = subprocess.run([str(SPLIT_SCRIPT), "apply"], env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0
+        assert "unexpected fwmark" in result.stdout
+        assert [line for line in _log_lines(log_file) if not line.startswith("awg ")] == []
+
+    def test_the_client_subnet_follows_awg0(self, tmp_path: Path) -> None:
+        """No WARP_CLIENT_NET override (the systemd unit): the direct NAT is restored for
+        the subnet awg0 actually serves, i.e. AWG_NETWORK, not a hardcoded default."""
+        bin_dir, log_file, env = _split_env(tmp_path)
+        del env["WARP_CLIENT_NET"]
+        _write_stub(bin_dir / "ip", f"""\
+        #!/bin/sh
+        echo "ip $@" >> {log_file}
+        if [ "$1" = "-batch" ] || [ "$2" = "-batch" ]; then cat >/dev/null; exit 0; fi
+        if [ "$1" = "-4" ] && [ "$2" = "route" ] && [ "$4" = "dev" ] && [ "$5" = "awg0" ]; then
+            echo "10.8.0.0/24 proto kernel scope link src 10.8.0.1"
+        fi
+        if [ "$1" = "route" ] && [ "$2" = "show" ] && [ "$3" = "default" ]; then
+            echo "default via {WAN_GW} dev {WAN_DEV}"
+        fi
+        exit 0
+        """)
+        result = subprocess.run([str(SPLIT_SCRIPT), "apply"], env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        lines = _log_lines(log_file)
+        assert f"iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o {WAN_DEV} -j MASQUERADE" in lines
+        assert not any(f"-s {CLIENT_NET}" in line for line in lines)
+
+
+@_LINUX_ONLY
+def test_state_status_rejects_a_malformed_fwmark(tmp_path: Path) -> None:
+    env = _state_env(tmp_path, fwmark="0x1zz")
+    result = _run_state("status", env)
+    assert result.returncode == 0, result.stderr
+    assert "tunnel_up=0" in result.stdout

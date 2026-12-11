@@ -1,9 +1,11 @@
-"""Management of the system ``ip route`` entries for the WARP tunnel.
+"""Triggers the WARP routes helper (legacy, non-observer mode).
 
-The CIDRs themselves are never hardcoded here: the routes helper reads them from
-``/etc/amnezia/out-warp-routes.list`` (written by the install helper from the
-user's ``AllowedIPs``). This wrapper only triggers the add/del helper actions and
-never touches the default route or the DNS resolver.
+``vpn-bot-warp-routes add`` steers the AWG client subnet into the tunnel's own
+routing table (``Table = auto``) with one policy rule and swaps the client NAT to
+the tunnel; ``del`` reverses it. No CIDR is hardcoded here and no route is built
+from ``AllowedIPs``: ``/etc/amnezia/out-warp-routes.list`` (written by the install
+helper) is only read for the admin panel's route count. This wrapper never touches
+the host's default route or the DNS resolver.
 """
 
 from __future__ import annotations
