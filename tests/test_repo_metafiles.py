@@ -383,3 +383,25 @@ def test_gitignore_hides_secrets_anywhere() -> None:
     secrets = [".env", "deploy/.env.relay", "id_ed25519", "deploy/relay/id_rsa", "x.pem", "x.key", "x.ppk", "data/vpn.db"]
     shown = sorted(path for path, ignored in _ignored(secrets).items() if not ignored)
     assert not shown, f".gitignore lets secrets through: {shown}"
+
+
+def test_mypy_ignores_missing_imports_only_of_untyped_packages() -> None:
+    """aiogram, aiosqlite, aiohttp and magic_filter ship py.typed; listing them under
+    ignore_missing_imports did nothing but would hide the day one stops being typed."""
+    import importlib.util
+
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    ignored = [
+        module.removesuffix(".*")
+        for override in config["tool"]["mypy"].get("overrides", [])
+        if override.get("ignore_missing_imports")
+        for module in ([override["module"]] if isinstance(override["module"], str) else override["module"])
+    ]
+    assert ignored, "no ignore_missing_imports override: drop this test with the last one"
+    for module in ignored:
+        spec = importlib.util.find_spec(module)
+        if spec is None or spec.origin is None:
+            pytest.skip(f"{module} is not installed here")
+        assert not (Path(spec.origin).parent / "py.typed").exists(), (
+            f"{module} is typed (py.typed): take it out of ignore_missing_imports in pyproject.toml"
+        )

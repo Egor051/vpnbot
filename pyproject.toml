@@ -47,12 +47,11 @@ python_version = "3.12"
 strict = true
 warn_unused_configs = true
 
+# Only for a dependency with neither py.typed nor stubs: on a typed package this
+# override does nothing today, and the day it loses its py.typed it would turn the
+# package into Any without a word (tests/test_repo_metafiles.py keeps the list honest).
 [[tool.mypy.overrides]]
 module = [
-    "aiogram.*",
-    "aiosqlite.*",
-    "aiohttp.*",
-    "magic_filter.*",
     # qrcode ships no py.typed / stubs (Pillow does). Only utils/qr.py touches it,
     # and its own surface is fully annotated.
     "qrcode.*",
