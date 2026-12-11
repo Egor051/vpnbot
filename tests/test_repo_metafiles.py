@@ -216,3 +216,56 @@ def test_the_dev_set_pins_a_pip_its_pip_compile_runs_with() -> None:
         assert req.specifier.contains(pins["pip"], prereleases=True), (
             f"pip-tools {installed} requires {req}, the dev set pins pip=={pins['pip']}"
         )
+
+
+# ── workflows ─────────────────────────────────────────────────────────────────
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+
+
+def _steps(text: str) -> list[str]:
+    """The workflow split into its steps (each from `- name:`/`- uses:` to the next)."""
+    return re.split(r"\n(?=\s+- (?:name|uses):)", text)
+
+
+def test_every_action_is_pinned_by_commit_sha_with_its_version() -> None:
+    for workflow in WORKFLOWS:
+        for line in workflow.read_text(encoding="utf-8").splitlines():
+            if "uses:" not in line or line.lstrip().startswith("#"):
+                continue
+            assert re.search(r"uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(?:\.\d+)*\s*$", line), f"{workflow.name}: {line.strip()}"
+
+
+def test_no_checkout_leaves_the_token_in_git_config() -> None:
+    """actions/checkout keeps GITHUB_TOKEN in .git/config unless told not to; no
+    step after it needs it (the release job's gh reads GH_TOKEN from its env)."""
+    for workflow in WORKFLOWS:
+        for step in _steps(workflow.read_text(encoding="utf-8")):
+            if "uses: actions/checkout@" in step:
+                assert "persist-credentials: false" in step, f"{workflow.name}: {step.strip()[:120]}"
+
+
+def test_no_workflow_installs_anything_unhashed_before_the_hashed_sets() -> None:
+    for workflow in WORKFLOWS:
+        text = workflow.read_text(encoding="utf-8")
+        assert "pip install --upgrade pip" not in text, workflow.name
+        for command in re.findall(r"pip install [^\n]*", text):
+            assert "--require-hashes" in command, f"{workflow.name}: {command}"
+
+
+def test_a_push_to_main_never_cancels_the_run_of_the_commit_before() -> None:
+    text = CI.read_text(encoding="utf-8")
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in text
+
+
+def test_the_release_workflow_publishes_only_a_version_tag() -> None:
+    """install.sh installs GitHub's "latest" release, which this workflow creates."""
+    text = (ROOT / ".github" / "workflows" / "release-installer.yml").read_text(encoding="utf-8")
+    assert re.search(r"^permissions:\n  contents: read$", text, re.M)
+    assert text.count("contents: write") == 1
+    assert r"^v[0-9]+\.[0-9]+\.[0-9]+$" in text
+    assert "ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}" in text
+    validate = text.index("Refuse anything but a vMAJOR.MINOR.PATCH tag")
+    assert validate < text.index("uses: actions/checkout@") < text.index("gh release create")
+    for line in text.splitlines():
+        if line.strip().startswith(("run:", "gh ", "if ", "printf ")):
+            assert "${{" not in line, f"expression expanded into a shell line: {line.strip()}"

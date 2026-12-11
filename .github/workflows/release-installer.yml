@@ -36,10 +36,25 @@ jobs:
       contents: write
 
     steps:
+      # A release made here is published at once, and install.sh installs GitHub's
+      # "latest" release: a stray tag (`v.3.1.0` exists, any `v*` triggers this)
+      # must not become what new servers install. Only vMAJOR.MINOR.PATCH passes,
+      # and the checkout names refs/tags/ explicitly, so a branch called like the
+      # tag cannot be what gets attached.
+      - name: Refuse anything but a vMAJOR.MINOR.PATCH tag
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf 'refusing tag %q: a release tag is vMAJOR.MINOR.PATCH\n' "$TAG" >&2
+            exit 1
+          fi
+
       - name: Check out the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
+          persist-credentials: false
 
       - name: Check the installer
         run: |
