@@ -298,7 +298,7 @@ def test_readme_uses_env_example_as_canonical_source() -> None:
 
     # README still points at .env.example as the copy-paste template.
     assert ".env.example" in readme
-    assert "pip install -r requirements.txt -c constraints.txt" in readme
+    assert "pip install --require-hashes -r constraints-hashed.txt" in readme
 
     # Configuration reference owns the variable docs and legacy-alias guidance.
     assert "AWG_DNS" in configuration
