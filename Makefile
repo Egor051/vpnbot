@@ -1,8 +1,19 @@
-.PHONY: lint lint-venv compile typecheck test test-rss audit check update-hashes upgrade-deps sync-constraints
+.PHONY: lint lint-venv compile typecheck typecheck-scripts shellcheck test test-rss audit check update-hashes upgrade-deps sync-constraints
 
 # Mirror the checks run in CI (.github/workflows/ci.yml) so `make check` locally
 # matches what the pipeline enforces.
 MYPY_PATHS = bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ subscription_server/ warp/ main.py init_db.py
+
+# The root helpers written in Python have no .py extension, so neither `ruff
+# check .` nor MYPY_PATHS reached them. The one list of them is
+# [tool.ruff] extend-include in pyproject.toml (ruff reads it itself); mypy gets
+# the same list from here.
+PY_SCRIPTS = $(shell python -c 'import tomllib; print(" ".join(tomllib.load(open("pyproject.toml", "rb"))["tool"]["ruff"]["extend-include"]))')
+
+# Every tracked bash script: *.sh plus the extensionless helpers whose shebang
+# names bash/sh. Found by shebang, so a new helper is checked without a list edit.
+# The case patterns are written `(pat)` so make's $(shell) sees balanced parentheses.
+SH_SCRIPTS = $(shell for f in $$(git ls-files -- scripts deploy tests/e2e); do case "$$f" in (*.sh) echo "$$f" ;; (*.*) ;; (*) head -n 1 "$$f" | grep -qE '^\#!.*(/|env )(ba)?sh( |$$)' && echo "$$f" ;; esac; done)
 
 # Linting runs out of a dedicated tooling venv, never out of the ambient
 # interpreter and never out of the production venv. `python -m ruff` lints with
@@ -42,6 +53,22 @@ compile:
 typecheck:
 	python -m mypy --strict $(MYPY_PATHS)
 
+# --scripts-are-modules: each helper is its own module (named after its file), so
+# one mypy run checks them all instead of tripping over 32 "__main__" modules.
+# --no-warn-unused-configs: the [[tool.mypy.overrides]] for aiogram & co. are
+# unused here by design (the helpers are stdlib-only), not a config mistake.
+typecheck-scripts:
+	@test -n "$(PY_SCRIPTS)" || { echo "make: no helpers in [tool.ruff] extend-include of pyproject.toml" >&2; exit 1; }
+	python -m mypy --strict --scripts-are-modules --no-warn-unused-configs $(PY_SCRIPTS)
+
+# Severity warning and up. SC2317 ("unreachable") is excluded: it fires on every
+# function that only a trap or an indirect call runs, which is how the deploy and
+# installer scripts are built.
+shellcheck:
+	@command -v shellcheck >/dev/null 2>&1 || { echo "make: shellcheck not found (apt-get install shellcheck, or pip install shellcheck-py into a venv of your own)" >&2; exit 1; }
+	@test -n "$(SH_SCRIPTS)" || { echo "make: no bash scripts found (is this a git checkout?)" >&2; exit 1; }
+	shellcheck -x -S warning -e SC2317 $(SH_SCRIPTS)
+
 # Per-layer coverage floors: the same numbers CI enforces in the "Coverage floor"
 # steps of .github/workflows/ci.yml. Raise them there and here together.
 FLOOR_REPOSITORIES = 88
@@ -71,7 +98,7 @@ test-rss:
 audit:
 	python -m pip_audit -r requirements.txt -r constraints.txt
 
-check: lint compile typecheck test audit
+check: lint compile typecheck typecheck-scripts shellcheck test audit
 
 # Stamped into the header of both hashed files in place of the raw pip-compile
 # invocation, so the header names the command a human should actually re-run and

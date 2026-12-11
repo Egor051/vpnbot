@@ -59,6 +59,50 @@ module = [
 ]
 ignore_missing_imports = true
 
+[tool.ruff]
+# The root helpers are Python files without a .py extension, so `ruff check .`
+# never found them: ~30k lines that run as root were in no lint gate (CI, `make
+# lint`, deploy.sh Phase 1 — all run `ruff check .`). Listed one by one, never by
+# glob: scripts/ and deploy/ also hold bash helpers with the same name prefixes,
+# which ruff would fail to parse. `make typecheck-scripts` reads this same list
+# for mypy, and tests/test_repo_metafiles.py fails when a tracked file under
+# scripts/ or deploy/ with a python shebang is missing here (or a listed one is
+# not Python).
+extend-include = [
+    "deploy/helpers/vpn-bot-awg-apply",
+    "deploy/helpers/vpn-bot-mtproxy-apply",
+    "deploy/helpers/vpn-bot-socks5-user",
+    "deploy/helpers/vpn-bot-xray-apply",
+    "deploy/run-mtproxy-managed",
+    "scripts/vpn-bot-cert",
+    "scripts/vpn-bot-domain-stats",
+    "scripts/vpn-bot-protocol-install",
+    "scripts/vpn-bot-site",
+    "scripts/vpn-bot-ssh-port",
+    "scripts/vpn-bot-totp-reset",
+    "scripts/vpn-bot-ufw-apply",
+    "scripts/vpn-relay-agent",
+    "scripts/wizard/vpn-bot-wizard",
+    "scripts/wizard/vpn-bot-wizard-backup",
+    "scripts/wizard/vpn-bot-wizard-cert",
+    "scripts/wizard/vpn-bot-wizard-compromise",
+    "scripts/wizard/vpn-bot-wizard-core",
+    "scripts/wizard/vpn-bot-wizard-domain",
+    "scripts/wizard/vpn-bot-wizard-dump",
+    "scripts/wizard/vpn-bot-wizard-ipchange",
+    "scripts/wizard/vpn-bot-wizard-lib",
+    "scripts/wizard/vpn-bot-wizard-postboot",
+    "scripts/wizard/vpn-bot-wizard-protocol",
+    "scripts/wizard/vpn-bot-wizard-reality",
+    "scripts/wizard/vpn-bot-wizard-reboot",
+    "scripts/wizard/vpn-bot-wizard-restore",
+    "scripts/wizard/vpn-bot-wizard-rollback",
+    "scripts/wizard/vpn-bot-wizard-selfcheck",
+    "scripts/wizard/vpn-bot-wizard-site",
+    "scripts/wizard/vpn-bot-wizard-snapshot",
+    "scripts/wizard/vpn-bot-wizard-update",
+]
+
 [tool.ruff.lint]
 select = ["E", "F", "S", "B", "RUF"]
 preview = true

@@ -85,7 +85,21 @@ jobs:
         run: python -m compileall .
 
       - name: Type check with mypy (strict)
-        run: python -m mypy --strict bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ subscription_server/ warp/ main.py init_db.py
+        # MYPY_PATHS lives in the Makefile only, so CI and `make check` cannot drift.
+        run: make typecheck
+
+      - name: Type check the Python root helpers (strict)
+        # The helpers have no .py extension, so MYPY_PATHS does not reach them;
+        # the list is [tool.ruff] extend-include in pyproject.toml, which also
+        # puts them under `make lint` above.
+        run: make typecheck-scripts
+
+      - name: Shellcheck the bash scripts
+        # Every tracked *.sh and extensionless bash helper (found by shebang), at
+        # severity warning, SC2317 excluded (trap handlers) — see the Makefile.
+        run: |
+          shellcheck --version
+          make shellcheck
 
       - name: Run tests with coverage
         # Branch coverage comes from [tool.coverage.run] branch = true. -rs prints
@@ -99,8 +113,9 @@ jobs:
       # measured by this job, minus 1 (CI run 42525873156: repositories 89%, warp
       # 90%, services 83%, adapters 77%; services 84% since the relay «в подписках»
       # / «в базовых» change). When a PR raises a layer, raise its N to
-      # the new CI value minus 1; never lower one to get green. Keep
-      # COVERAGE_FLOORS in the Makefile in step with these.
+      # the new CI value minus 1; never lower one to get green. Keep the
+      # FLOOR_* values in the Makefile in step with these
+      # (tests/test_repo_metafiles.py fails when they differ).
       - name: Coverage floor — repositories (>= 88%)
         run: python -m coverage report --include='repositories/*' --fail-under=88
 
@@ -202,7 +217,7 @@ jobs:
         # `git worktree add --detach "$WT" origin/main`, where .git is a FILE
         # (`gitdir: <repo>/.git/worktrees/<name>`), not the directory of a plain
         # checkout. Code that reads .git and does not understand a worktree
-        # (services/relay_agents.py::installer_source did) passed here and failed on
+        # (services/relay_pairing.py::installer_source did) passed here and failed on
         # the host; run from a worktree, it fails here, before merge. HEAD is the
         # commit under test (deploy.sh tests origin/main).
         run: |

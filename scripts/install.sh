@@ -1044,6 +1044,7 @@ preflight_relay() {
 # is asked for (hidden). The token itself never leaves python: only its sha256.
 read_pairing_code() {
   local code="" attempt parsed
+  # shellcheck disable=SC2034  # a retry counter: three tries, its value is not used
   for attempt in 1 2 3; do
     if [[ -t 0 ]]; then
       printf 'Pairing-код из бота (Мастер настройки → Relay → Добавить; ввод скрыт): ' >&2
