@@ -26,22 +26,34 @@ SH_SCRIPTS = $(shell for f in $$(git ls-files -- scripts deploy tests/e2e); do c
 #
 # RUFF_PIN is READ from the dev pin file below, never restated here. There is
 # exactly one place to change the ruff version — requirements-dev.txt — and this
-# target, CI and the hashed constraints all follow it.
-LINT_VENV     = .venv-lint
-LINT_RUFF     = $(LINT_VENV)/bin/ruff
-LINT_PIN_FILE = requirements-dev.txt
-RUFF_PIN      = $(shell sed -n 's/^ruff==\([^[:space:]#]*\).*/\1/p' $(LINT_PIN_FILE))
+# target, CI and the hashed constraints all follow it. The wheel itself is
+# installed with --require-hashes from ruff's entry in constraints-dev-hashed.txt,
+# like every other package CI installs (tests/test_repo_metafiles.py keeps the
+# two pins equal).
+LINT_VENV        = .venv-lint
+LINT_RUFF        = $(LINT_VENV)/bin/ruff
+LINT_PIN_FILE    = requirements-dev.txt
+LINT_HASHED_FILE = constraints-dev-hashed.txt
+RUFF_PIN         = $(shell sed -n 's/^ruff==\([^[:space:]#]*\).*/\1/p' $(LINT_PIN_FILE))
 
 # Rebuild only when the venv is missing or its ruff does not match the pin, so a
-# repeat `make lint` costs one `ruff --version` call and no network.
+# repeat `make lint` costs one `ruff --version` call and no network. The rebuild
+# deletes LINT_VENV first: it must therefore be a path inside the checkout (no
+# absolute path, no `..`) and, when it exists, a venv (pyvenv.cfg) — so that
+# `make lint LINT_VENV=bot` cannot delete bot/.
 lint-venv:
-	@test -n "$(LINT_VENV)" || { echo "make: LINT_VENV must not be empty" >&2; exit 1; }
+	@case "$(LINT_VENV)" in ("" | . | /* | *..*) echo "make: LINT_VENV must be a relative path inside the checkout, got '$(LINT_VENV)'" >&2; exit 1 ;; esac
 	@test -n "$(RUFF_PIN)" || { echo "make: no 'ruff==' pin found in $(LINT_PIN_FILE)" >&2; exit 1; }
 	@if [ "$$($(LINT_RUFF) --version 2>/dev/null)" != "ruff $(RUFF_PIN)" ]; then \
-	  echo "bootstrapping $(LINT_VENV) with ruff==$(RUFF_PIN) (pinned in $(LINT_PIN_FILE))"; \
+	  if [ -e "$(LINT_VENV)" ] && [ ! -f "$(LINT_VENV)/pyvenv.cfg" ]; then \
+	    echo "make: $(LINT_VENV) exists and is not a venv (no pyvenv.cfg) — refusing to delete it" >&2; exit 1; \
+	  fi; \
+	  grep -q '^ruff==$(RUFF_PIN) ' $(LINT_HASHED_FILE) || { echo "make: $(LINT_HASHED_FILE) does not pin ruff==$(RUFF_PIN) — run make update-hashes" >&2; exit 1; }; \
+	  echo "bootstrapping $(LINT_VENV) with ruff==$(RUFF_PIN) (pinned in $(LINT_PIN_FILE), hashes from $(LINT_HASHED_FILE))"; \
 	  rm -rf "$(LINT_VENV)"; \
-	  python3 -m venv "$(LINT_VENV)"; \
-	  "$(LINT_VENV)/bin/pip" install -q --disable-pip-version-check -c $(LINT_PIN_FILE) ruff; \
+	  python3 -m venv "$(LINT_VENV)" || exit 1; \
+	  awk '/^ruff==/ { p = 1; print; next } p && /^ +--hash=/ { print; next } p { exit }' $(LINT_HASHED_FILE) > "$(LINT_VENV)/ruff-hashed.txt"; \
+	  "$(LINT_VENV)/bin/pip" install -q --disable-pip-version-check --require-hashes --no-deps -r "$(LINT_VENV)/ruff-hashed.txt" || exit 1; \
 	fi
 
 lint: lint-venv

@@ -8,9 +8,14 @@ checking less than it claims.
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 import tomllib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -87,3 +92,45 @@ def test_coverage_floors_are_the_same_in_ci_and_the_makefile() -> None:
     total_make = re.findall(r"--cov-fail-under=(\d+)", makefile)
     total_ci = re.findall(r"--cov-fail-under=(\d+)", workflow)
     assert total_make and set(total_make) == set(total_ci), (total_make, total_ci)
+
+
+def _lint_venv_recipe() -> str:
+    makefile = MAKEFILE.read_text(encoding="utf-8")
+    match = re.search(r"^lint-venv:\n((?:\t.*\n)+)", makefile, re.M)
+    assert match is not None, "no lint-venv target in the Makefile"
+    return match.group(1)
+
+
+def test_the_lint_venv_installs_ruff_by_hash() -> None:
+    """CI lints through `make lint`; its ruff wheel is checked like every other
+    package CI installs, against constraints-dev-hashed.txt."""
+    recipe = _lint_venv_recipe()
+    assert "--require-hashes" in recipe and "--no-deps" in recipe
+    assert "-c $(LINT_PIN_FILE) ruff" not in recipe, "ruff installed by name, without a hash"
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed on this host")
+def test_the_lint_venv_never_deletes_what_is_not_its_venv(tmp_path: Path) -> None:
+    """The rebuild starts with rm -rf "$(LINT_VENV)": `make lint LINT_VENV=bot`
+    (or an absolute path, or one with ..) must refuse instead. Run in a copy of the
+    Makefile under tmp_path, with python3 stubbed, so a regression can delete only
+    the sandbox and never reaches PyPI."""
+    for name in ("Makefile", "requirements-dev.txt", "constraints-dev-hashed.txt"):
+        shutil.copy(ROOT / name, tmp_path / name)
+    keep = tmp_path / "bot" / "keep.py"
+    keep.parent.mkdir()
+    keep.write_text("x = 1\n", encoding="utf-8")
+    stub = tmp_path / "stub-bin"
+    stub.mkdir()
+    for tool in ("python3", "python"):
+        (stub / tool).write_text("#!/bin/sh\nexit 97\n", encoding="utf-8")
+        (stub / tool).chmod(0o755)
+    env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ.get('PATH', '')}"}
+    for venv in ("bot", "/nonexistent/vpn-bot-test/venv", "../outside", "."):
+        proc = subprocess.run(  # noqa: S603 — fixed argv, sandboxed in tmp_path
+            ["make", "-s", "-C", str(tmp_path), "lint-venv", f"LINT_VENV={venv}"],  # noqa: S607
+            env=env, capture_output=True, text=True, timeout=60, check=False,
+        )
+        assert proc.returncode != 0, (venv, proc.stdout, proc.stderr)
+        assert "LINT_VENV" in proc.stderr or "not a venv" in proc.stderr, (venv, proc.stderr)
+    assert keep.read_text(encoding="utf-8") == "x = 1\n"
