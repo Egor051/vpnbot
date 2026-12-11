@@ -405,3 +405,11 @@ def test_mypy_ignores_missing_imports_only_of_untyped_packages() -> None:
         assert not (Path(spec.origin).parent / "py.typed").exists(), (
             f"{module} is typed (py.typed): take it out of ignore_missing_imports in pyproject.toml"
         )
+
+
+def test_the_timeout_comment_names_no_test_that_is_no_longer_slow() -> None:
+    """The comment sized the 120 s ceiling on a "~30s dead-port poll" that a stubbed
+    sleep has since made instant; it now says how to measure instead of a number."""
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "~30s dead-port poll" not in text
+    assert "--durations" in text

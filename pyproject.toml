@@ -14,8 +14,10 @@ pythonpath = ["."]
 # blocks the deploy it was supposed to protect (a `journalctl` read with no `-n`
 # did exactly that). A bounded FAILED is diagnosable; an open-ended hang is not.
 #
-# 120s is ~4x the slowest legitimate test (the ~30s dead-port poll in
-# test_subscription_server.py) — wide enough that a slow runner never trips it.
+# 120s stays far above the slowest legitimate test — wide enough that a slow
+# runner never trips it. Measure before moving it (`python -m pytest --durations=10`);
+# a test that needs a long wait stubs its sleep instead (as the dead-port poll of
+# test_subscription_server.py does).
 # Suites that shell out to deploy.sh set a much tighter per-module limit of their
 # own, since a healthy run there is milliseconds.
 #
