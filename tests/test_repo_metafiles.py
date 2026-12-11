@@ -331,3 +331,55 @@ def test_the_code_of_conduct_says_how_to_reach_the_maintainer() -> None:
     text = enforcement.group(1)
     assert "private contact with the maintainer via GitHub" not in text
     assert "Code of conduct: private contact requested" in text and "Report content" in text
+
+
+def _ignored(paths: list[str]) -> dict[str, bool]:
+    """Whether .gitignore ignores each path (tracked or not, existing or not)."""
+    git = shutil.which("git")
+    if git is None or not (ROOT / ".git").exists():
+        pytest.skip("needs git and a checkout")
+    result = subprocess.run(
+        [git, "-C", str(ROOT), "check-ignore", "--no-index", "-v", "-n", "--", *paths],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert result.returncode in (0, 1), result.stderr
+    verdict: dict[str, bool] = {}
+    for line in result.stdout.splitlines():
+        source, _, path = line.partition("\t")
+        pattern = source.split(":", 2)[2] if source.count(":") >= 2 else ""
+        verdict[path] = bool(pattern) and not pattern.startswith("!")
+    assert set(verdict) == set(paths), result.stdout
+    return verdict
+
+
+def test_gitignore_keeps_data_gitkeep_and_ignores_the_runtime_data() -> None:
+    verdict = _ignored(["data/.gitkeep", "data/vpn.db", "data/vpn.db-wal", "data/backup/x.tar", "logs/bot.log"])
+    assert verdict == {
+        "data/.gitkeep": False,
+        "data/vpn.db": True,
+        "data/vpn.db-wal": True,
+        "data/backup/x.tar": True,
+        "logs/bot.log": True,
+    }
+
+
+def test_gitignore_hides_no_source_directory_below_the_root() -> None:
+    sources = [
+        "tests/data/fixture.json",
+        "services/backups/__init__.py",
+        "deploy/host/lib/helper.sh",
+        "bot/logs/view.py",
+        "deploy/relay/tmp/notes.md",
+        "scripts/build/step.sh",
+        "docs/cover/page.md",
+        "deploy/env/units.list",
+        "adapters/target/x.py",
+    ]
+    hidden = sorted(path for path, ignored in _ignored(sources).items() if ignored)
+    assert not hidden, f".gitignore hides sources: {hidden}"
+
+
+def test_gitignore_hides_secrets_anywhere() -> None:
+    secrets = [".env", "deploy/.env.relay", "id_ed25519", "deploy/relay/id_rsa", "x.pem", "x.key", "x.ppk", "data/vpn.db"]
+    shown = sorted(path for path, ignored in _ignored(secrets).items() if not ignored)
+    assert not shown, f".gitignore lets secrets through: {shown}"
