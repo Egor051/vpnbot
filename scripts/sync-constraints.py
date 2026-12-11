@@ -36,7 +36,11 @@ HEADER = """\
 # cryptography pin must match requirements.txt and constraints-hashed.txt.
 """
 
-_PIN = re.compile(r"^([A-Za-z0-9._-]+)==([^\s\\]+)")
+# `name==version`, also `name[extra,...]==version` (pip-compile keeps the extras
+# of a requirement in its pin line). Without the optional [..] such a package was
+# silently left out of constraints.txt, so pip-audit never checked it. The marker
+# after `;` and the line continuation are not part of the version.
+_PIN = re.compile(r"^([A-Za-z0-9._-]+)(?:\[[^\]]*\])?==([^\s\\;]+)")
 
 
 def parse_pins(text: str) -> dict[str, str]:
@@ -57,15 +61,15 @@ def main() -> int:
     if not HASHED.exists():
         print(f"error: {HASHED} not found", file=sys.stderr)
         return 1
-    pins = parse_pins(HASHED.read_text())
+    pins = parse_pins(HASHED.read_text(encoding="utf-8"))
     if not pins:
         print(f"error: no pinned requirements found in {HASHED}", file=sys.stderr)
         return 1
     new = render(pins)
-    if OUT.exists() and OUT.read_text() == new:
+    if OUT.exists() and OUT.read_text(encoding="utf-8") == new:
         print(f"constraints.txt already in sync ({len(pins)} packages)")
         return 0
-    OUT.write_text(new)
+    OUT.write_text(new, encoding="utf-8")
     print(f"constraints.txt synced from constraints-hashed.txt ({len(pins)} packages)")
     return 0
 

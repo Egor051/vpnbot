@@ -43,6 +43,11 @@ jobs:
         # no --ignore-vuln exceptions (see Makefile).
         run: make audit
 
+      - name: Audit pinned dev/test dependency set
+        # constraints-dev-hashed.txt is installed here and, as root, into deploy.sh
+        # Phase 1's test venv on the production host: audited the same way.
+        run: make audit-dev
+
   tests:
     name: Tests Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
