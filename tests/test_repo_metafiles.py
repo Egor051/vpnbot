@@ -385,6 +385,34 @@ def test_gitignore_hides_secrets_anywhere() -> None:
     assert not shown, f".gitignore lets secrets through: {shown}"
 
 
+def _changelog_sections() -> list[tuple[str, list[str]]]:
+    sections: list[tuple[str, list[str]]] = []
+    for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            sections.append((line, []))
+        elif line.startswith("### ") and sections:
+            sections[-1][1].append(line[4:].strip())
+    return sections
+
+
+def test_each_changelog_release_has_each_subsection_once() -> None:
+    sections = _changelog_sections()
+    assert sections[0][0] == "## [Unreleased]"
+    for heading, subsections in sections:
+        repeated = sorted({name for name in subsections if subsections.count(name) > 1})
+        assert not repeated, f"{heading}: repeated subsections {repeated}"
+    order = ["Added", "Changed", "Deprecated", "Removed", "Security", "Fixed"]
+    unreleased = sections[0][1]
+    assert unreleased == sorted(unreleased, key=order.index), f"[Unreleased] order: {unreleased}"
+
+
+def test_the_unreleased_heading_links_the_changes_since_the_last_release() -> None:
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    latest = re.search(r"^## \[(\d+\.\d+\.\d+)\]", text, re.M)
+    assert latest
+    assert f"[Unreleased]: https://github.com/Egor051/vpnbot/compare/v{latest.group(1)}...HEAD" in text
+
+
 def test_mypy_ignores_missing_imports_only_of_untyped_packages() -> None:
     """aiogram, aiosqlite, aiohttp and magic_filter ship py.typed; listing them under
     ignore_missing_imports did nothing but would hide the day one stops being typed."""
