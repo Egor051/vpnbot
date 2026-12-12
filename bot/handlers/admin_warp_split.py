@@ -33,7 +33,7 @@ from bot.totp_gate import require_totp_message
 from i18n import t
 from services.errors import InvalidOperation
 from utils.formatting import code, h
-from warp.split_manager import CidrResult, WarpSplitError, parse_cidr_tokens
+from warp.split_manager import CidrResult, WarpSplitError, filtered_note, parse_cidr_tokens
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -237,8 +237,11 @@ async def warp_split_reload_cmd(message: Message, services: Services, state: FSM
         # reapply() forces the helper even on an unchanged file — the same call as
         # the panel's «🔄 Применить». apply_list() short-circuits on a byte-identical
         # file, so this command used to report a reload that never ran.
-        await mgr.reapply()
-        await message.answer(t("warp_split_reloaded", count=len(current_list)))
+        outcome = await mgr.reapply()
+        note = t("warp_split_reloaded", count=outcome.count)
+        if outcome.filtered:
+            note += "\n" + filtered_note(outcome.filtered)
+        await message.answer(note)
 
     except WarpSplitError as exc:
         await message.answer(t("warp_split_reload_error", error=h(exc)))

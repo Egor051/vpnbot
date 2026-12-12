@@ -80,6 +80,7 @@ case "$*" in
   "is-active vpn-bot-wizard-"*"-reboot.timer") cat "$SD/timer" 2>/dev/null || echo inactive ;;
   "is-active vpn-bot.service") echo active ;;
   "is-enabled warp-routes.service") echo disabled; exit 1 ;;
+  "is-enabled warp-failsafe.timer") cat "$SD/failsafe-timer-enabled" 2>/dev/null || echo disabled ;;
   "is-enabled warp-failsafe.service") cat "$SD/failsafe-enabled" 2>/dev/null || echo disabled ;;
   "--failed"*) cat "$SD/failed" 2>/dev/null || true ;;
   "show -p LoadState -p NRestarts "*) unit="${@: -1}"; cat "$SD/nrestarts.$unit" 2>/dev/null || printf 'LoadState=not-found\nNRestarts=0\n' ;;
@@ -417,6 +418,18 @@ def test_a_failsafe_that_has_not_run_yet_is_yellow(host: RebootHost) -> None:
     host.stub("awg", "exit 1\n")
     host.set("failsafe-enabled", "enabled\n")
     item = _postboot(host, 42)["failsafe"]
+    assert item["level"] == "yellow" and "it waits 75 s" in item["text"]
+
+
+def test_a_failsafe_timer_counts_as_enabled(host: RebootHost) -> None:
+    """Z11-030: the timer is what is enabled; the service itself reads "static"."""
+    _healthy(host)
+    host.write("/etc/amnezia/out-warp.conf", "[Interface]\n")
+    host.write("/proc/uptime", "60.00 100.00\n")
+    host.stub("awg", "exit 1\n")
+    host.set("failsafe-timer-enabled", "enabled\n")
+    host.set("failsafe-enabled", "static\n")
+    item = _postboot(host, 44)["failsafe"]
     assert item["level"] == "yellow" and "it waits 75 s" in item["text"]
 
 

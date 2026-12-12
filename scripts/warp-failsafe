@@ -6,9 +6,11 @@
 set +e
 WARP_IFACE="${WARP_IFACE:-out-warp}"
 WAN_DEV="${WAN_DEV:-eth0}"
-WARP_FAILSAFE_DELAY="${WARP_FAILSAFE_DELAY:-75}"
+# warp-failsafe.timer starts it 75 s after the boot, once awg-quick@out-warp and
+# warp-routes have settled (Z11-030); a delay here is only for a by-hand run.
+WARP_FAILSAFE_DELAY="${WARP_FAILSAFE_DELAY:-0}"
 
-sleep "$WARP_FAILSAFE_DELAY"   # let awg-quick@out-warp + warp-routes settle
+if [[ "$WARP_FAILSAFE_DELAY" =~ ^[0-9]+$ ]] && (( WARP_FAILSAFE_DELAY > 0 )); then sleep "$WARP_FAILSAFE_DELAY"; fi
 route="$(ip route get 1.1.1.1 2>/dev/null)"
 # Broken iff the host's own egress goes THROUGH the WARP tunnel. Testing for the
 # tunnel interface (not a specific WAN device name) keeps the check correct on hosts

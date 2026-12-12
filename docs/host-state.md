@@ -46,7 +46,7 @@ bundle also carries state that is not a deployed file and so is not listed here:
 |---|---|---|---|---|
 | `/etc/logrotate.d/xray` | repo-managed (`logrotate`) | deploy.sh | `/etc/logrotate.d` | `copytruncate`: xray cannot reopen its logs, and writes them `O_APPEND` |
 | `/etc/systemd/system/even-day-reboot.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | reboots the host — the deploy **never** starts it |
-| `/etc/systemd/system/even-day-reboot.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | days 5,10,…,30 at 01:00 UTC (04:00 MSK); `enable --now` only if it was enabled or did not exist |
+| `/etc/systemd/system/even-day-reboot.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | days 5,10,…,30 at 01:00 UTC (04:00 MSK) — every 5th day, the name is historical; a run missed while the host was off is skipped, not made up after the boot (`Persistent=false`); `enable --now` only if it was enabled or did not exist |
 | `/etc/sysctl.d/90-no-mptcp.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | MPTCP off until the kernel carries the fix for CVE-2026-98432; byte-identical to the host copy, so the reason lives here, not in the file |
 | `/etc/sysctl.d/99-bbr.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | `fq` + BBR |
 | `/etc/sysctl.d/99-network-buffers.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | socket buffers, backlog, dirty ratios |
@@ -99,6 +99,7 @@ bundle also carries state that is not a deployed file and so is not listed here:
 | `/usr/local/sbin/site-freshen.py` | backup-only (`deployment-local`) | the operator | `/usr/local/sbin` | the decoy rewriter — by [design](hysteria.md#keeping-the-decoy-in-step-vpn-bot-decoy-freshensh) never in the repo, so the offsite system bundle is its only off-box copy |
 | `/etc/sysctl.d/99-amneziawg.conf` | retired | — | — | a duplicate `ip_forward=1` |
 | `/etc/systemd/system/warp-sample.timer` | retired | — | — | `disable --now`, then removed |
+| `/etc/systemd/system/multi-user.target.wants/warp-failsafe.service` | retired | — | — | the failsafe's old boot link: it runs from `warp-failsafe.timer` now, 75 s after the boot (no `sleep` in the service) |
 | `/etc/systemd/system/warp-sample.service` | retired | — | — | `disable --now`, then removed |
 | `/usr/local/sbin/site-freshen.sh` | retired | — | — | its job is `deploy/vpn-bot-decoy-freshen.sh` now |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf` | retired | — | — | cloud-init's `PasswordAuthentication yes`; removed by hand first, the entry keeps it from coming back (a removal reloads ssh) |
@@ -113,7 +114,7 @@ bundle also carries state that is not a deployed file and so is not listed here:
 | `/etc/vpn-bot/env/ip2asn.env` | repo-managed (`plain`, `render=service-env`) | deploy.sh, from `.env` and `deploy/service-env/ip2asn.keys` | — (generated from `.env`) | where the ip2asn timer is installed; the `IP2ASN_*` knobs and the proxy variables (Z04-037) |
 | `/etc/systemd/system/vpn-bot-subscription.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | `gate=SUBSCRIPTION;enable=new`: installed while `SUBSCRIPTION_ENABLED` is true, enabled and started the first time — [Units of optional features](#units-of-optional-features) |
 | `/etc/systemd/system/vpn-bot-ip2asn.service`, `/etc/systemd/system/vpn-bot-ip2asn.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | where the operator installed the timer ([ip2asn](ip2asn.md)) |
-| `/etc/systemd/system/warp-routes.service`, `/etc/systemd/system/warp-routes-reassert.service`, `/etc/systemd/system/warp-routes-reassert.timer`, `/etc/systemd/system/warp-failsafe.service`, `/etc/systemd/system/vpn-bot-warp-split.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | where `warp-routes.service` is installed (WARP set up, [WARP](warp.md)); the reassert timer is enabled the first time |
+| `/etc/systemd/system/warp-routes.service`, `/etc/systemd/system/warp-routes-reassert.service`, `/etc/systemd/system/warp-routes-reassert.timer`, `/etc/systemd/system/warp-failsafe.service`, `/etc/systemd/system/warp-failsafe.timer`, `/etc/systemd/system/vpn-bot-warp-split.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | where `warp-routes.service` is installed (WARP set up, [WARP](warp.md)); the reassert and failsafe timers are enabled the first time |
 | `/etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | `gate=MTPROTO` on a WARP host; effective at mtproxy's next restart |
 | `/etc/systemd/system/vpnbot-hy2-warp-mark.service` | repo-managed (`unit`) | deploy.sh (first copy: the protocol installer) | `/etc/systemd` | `gate=HYSTERIA2` where its helper `/usr/local/sbin/vpnbot-hy2-warp-mark` is installed |
 | `/etc/systemd/system/hysteria-server.service.d/10-vpnbot-restart.conf`, `/etc/systemd/system/hysteria-server@.service.d/10-vpnbot-restart.conf` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | `Restart=on-failure` next to each hysteria unit file that is there (Z08-022); the units stay upstream's |
@@ -216,7 +217,7 @@ back and the unit is restarted again). The unit drift check of Phase 1 covers on
 |---|---|---|
 | subscription endpoint | `SUBSCRIPTION_ENABLED` is true in `.env` (`gate=SUBSCRIPTION`) | `vpn-bot-subscription.service` — `enable=new`: the first install enables and starts it; if it does not come up it is disabled again with a WARNING and the deploy goes on (it never ran on the host) |
 | ip2asn refresh | `/etc/systemd/system/vpn-bot-ip2asn.timer` exists (the operator's opt-in) | `vpn-bot-ip2asn.service`, `.timer` |
-| WARP | `/etc/systemd/system/warp-routes.service` exists | `warp-routes.service`, `warp-routes-reassert.service` + `.timer` (enabled the first time — the step [WARP](warp.md) asked for by hand), `warp-failsafe.service`, `vpn-bot-warp-split.service`, mtproxy's `vpn-bot-warp.conf` (also `gate=MTPROTO`) |
+| WARP | `/etc/systemd/system/warp-routes.service` exists | `warp-routes.service`, `warp-routes-reassert.service` + `.timer` (enabled the first time — the step [WARP](warp.md) asked for by hand), `warp-failsafe.service` + `.timer` (the timer enabled the first time; the service's old boot link removed), `vpn-bot-warp-split.service`, mtproxy's `vpn-bot-warp.conf` (also `gate=MTPROTO`) |
 | Hysteria2 WARP mark | `HYSTERIA2_ENABLED` and `/usr/local/sbin/vpnbot-hy2-warp-mark` (the protocol installer puts it there on a WARP host) | `vpnbot-hy2-warp-mark.service` |
 | Hysteria2 restart policy | the hysteria unit file exists (`hysteria-server.service`, `hysteria-server@.service`) | `10-vpnbot-restart.conf` drop-ins (`Restart=on-failure`, Z08-022) |
 

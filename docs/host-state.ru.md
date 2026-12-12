@@ -46,7 +46,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 |---|---|---|---|---|
 | `/etc/logrotate.d/xray` | repo-managed (`logrotate`) | deploy.sh | `/etc/logrotate.d` | `copytruncate`: xray не умеет переоткрывать логи, а пишет их с `O_APPEND` |
 | `/etc/systemd/system/even-day-reboot.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | перезагружает хост — деплой его **никогда** не запускает |
-| `/etc/systemd/system/even-day-reboot.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | дни 5,10,…,30 в 01:00 UTC (04:00 MSK); `enable --now` только если он был enabled или файла не было |
+| `/etc/systemd/system/even-day-reboot.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | дни 5,10,…,30 в 01:00 UTC (04:00 MSK) — каждый 5-й день, имя историческое; прогон, пропущенный, пока хост был выключен, не догоняется после загрузки (`Persistent=false`); `enable --now` только если он был enabled или файла не было |
 | `/etc/sysctl.d/90-no-mptcp.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | MPTCP выключен до ядра с исправлением CVE-2026-98432; файл побайтно равен копии хоста, поэтому причина записана здесь, а не в нём |
 | `/etc/sysctl.d/99-bbr.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | `fq` + BBR |
 | `/etc/sysctl.d/99-network-buffers.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | буферы сокетов, backlog, dirty ratios |
@@ -99,6 +99,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/usr/local/sbin/site-freshen.py` | backup-only (`deployment-local`) | оператор | `/usr/local/sbin` | перезаписыватель decoy — [по замыслу](hysteria.ru.md) никогда не в репо, поэтому offsite system-бандл — его единственная копия вне хоста |
 | `/etc/sysctl.d/99-amneziawg.conf` | retired | — | — | дубль `ip_forward=1` |
 | `/etc/systemd/system/warp-sample.timer` | retired | — | — | `disable --now`, затем удаляется |
+| `/etc/systemd/system/multi-user.target.wants/warp-failsafe.service` | retired | — | — | старая boot-ссылка failsafe: теперь его запускает `warp-failsafe.timer`, через 75 с после загрузки (без `sleep` в сервисе) |
 | `/etc/systemd/system/warp-sample.service` | retired | — | — | `disable --now`, затем удаляется |
 | `/usr/local/sbin/site-freshen.sh` | retired | — | — | его работу теперь делает `deploy/vpn-bot-decoy-freshen.sh` |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf` | retired | — | — | `PasswordAuthentication yes` от cloud-init; сначала удалён руками, запись не даёт ему вернуться (удаление перезагружает ssh) |
@@ -113,7 +114,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/vpn-bot/env/ip2asn.env` | из репо (`plain`, `render=service-env`) | deploy.sh, из `.env` и `deploy/service-env/ip2asn.keys` | — (генерируется из `.env`) | там, где стоит таймер ip2asn; ключи `IP2ASN_*` и переменные прокси (Z04-037) |
 | `/etc/systemd/system/vpn-bot-subscription.service` | из репо (`unit`) | deploy.sh | `/etc/systemd` | `gate=SUBSCRIPTION;enable=new`: ставится, пока `SUBSCRIPTION_ENABLED` включён; в первый раз включается и стартует — [Юниты опциональных фич](#юниты-опциональных-фич) |
 | `/etc/systemd/system/vpn-bot-ip2asn.service`, `/etc/systemd/system/vpn-bot-ip2asn.timer` | из репо (`unit`) | deploy.sh | `/etc/systemd` | там, где оператор поставил таймер |
-| `/etc/systemd/system/warp-routes.service`, `/etc/systemd/system/warp-routes-reassert.service`, `/etc/systemd/system/warp-routes-reassert.timer`, `/etc/systemd/system/warp-failsafe.service`, `/etc/systemd/system/vpn-bot-warp-split.service` | из репо (`unit`) | deploy.sh | `/etc/systemd` | там, где стоит `warp-routes.service` (WARP настроен, [WARP](warp.ru.md)); таймер reassert включается в первый раз |
+| `/etc/systemd/system/warp-routes.service`, `/etc/systemd/system/warp-routes-reassert.service`, `/etc/systemd/system/warp-routes-reassert.timer`, `/etc/systemd/system/warp-failsafe.service`, `/etc/systemd/system/warp-failsafe.timer`, `/etc/systemd/system/vpn-bot-warp-split.service` | из репо (`unit`) | deploy.sh | `/etc/systemd` | там, где стоит `warp-routes.service` (WARP настроен, [WARP](warp.ru.md)); таймеры reassert и failsafe включаются в первый раз |
 | `/etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf` | из репо (`unit`) | deploy.sh | `/etc/systemd` | `gate=MTPROTO` на хосте с WARP; действует со следующего рестарта mtproxy |
 | `/etc/systemd/system/vpnbot-hy2-warp-mark.service` | из репо (`unit`) | deploy.sh (первую копию ставит установщик протокола) | `/etc/systemd` | `gate=HYSTERIA2` там, где стоит его хелпер `/usr/local/sbin/vpnbot-hy2-warp-mark` |
 | `/etc/systemd/system/hysteria-server.service.d/10-vpnbot-restart.conf`, `/etc/systemd/system/hysteria-server@.service.d/10-vpnbot-restart.conf` | из репо (`unit`) | deploy.sh | `/etc/systemd` | `Restart=on-failure` рядом с каждым файлом юнита hysteria, который есть на хосте (Z08-022); сами юниты остаются upstream |
@@ -217,7 +218,7 @@ journald, ssh — и снова перезапускает каждый юнит
 |---|---|---|
 | эндпоинт подписки | `SUBSCRIPTION_ENABLED` в `.env` истинен (`gate=SUBSCRIPTION`) | `vpn-bot-subscription.service` — `enable=new`: при первой установке включается и стартует; если не поднялся — снова выключается с WARNING, деплой идёт дальше (на хосте он и не работал) |
 | обновление ip2asn | есть `/etc/systemd/system/vpn-bot-ip2asn.timer` (оператор включил) | `vpn-bot-ip2asn.service`, `.timer` |
-| WARP | есть `/etc/systemd/system/warp-routes.service` | `warp-routes.service`, `warp-routes-reassert.service` + `.timer` (включается в первый раз — шаг, который [WARP](warp.ru.md) просил делать руками), `warp-failsafe.service`, `vpn-bot-warp-split.service`, `vpn-bot-warp.conf` для mtproxy (ещё и `gate=MTPROTO`) |
+| WARP | есть `/etc/systemd/system/warp-routes.service` | `warp-routes.service`, `warp-routes-reassert.service` + `.timer` (включается в первый раз — шаг, который [WARP](warp.ru.md) просил делать руками), `warp-failsafe.service` + `.timer` (таймер включается в первый раз, старая boot-ссылка сервиса удаляется), `vpn-bot-warp-split.service`, `vpn-bot-warp.conf` для mtproxy (ещё и `gate=MTPROTO`) |
 | WARP-метка Hysteria2 | `HYSTERIA2_ENABLED` и есть `/usr/local/sbin/vpnbot-hy2-warp-mark` (его ставит установщик протокола на хосте с WARP) | `vpnbot-hy2-warp-mark.service` |
 | политика рестарта Hysteria2 | есть файл юнита hysteria (`hysteria-server.service`, `hysteria-server@.service`) | drop-in'ы `10-vpnbot-restart.conf` (`Restart=on-failure`, Z08-022) |
 

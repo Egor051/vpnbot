@@ -901,6 +901,10 @@ MANAGED_HOST_FILES=(
   # operator's (install_out_of_repo_helpers, "EXPLICIT EXCEPTION"), and the failsafe
   # is a boot watchdog. A changed file takes effect at their next start.
   "deploy/warp-failsafe.service|/etc/systemd/system/warp-failsafe.service|0644|root:root|unit|main|when=/etc/systemd/system/warp-routes.service;restart=-"
+  # The failsafe runs from its timer, 75 s after the boot (Z11-030): installed and
+  # enabled like every managed timer; the service's old boot link is retired below.
+  "deploy/warp-failsafe.timer|/etc/systemd/system/warp-failsafe.timer|0644|root:root|unit|main|when=/etc/systemd/system/warp-routes.service"
+  "-|/etc/systemd/system/multi-user.target.wants/warp-failsafe.service|-|-|absent|main"
   "deploy/vpn-bot-warp-split.service|/etc/systemd/system/vpn-bot-warp-split.service|0644|root:root|unit|main|when=/etc/systemd/system/warp-routes.service;restart=-"
   "deploy/mtproxy-warp.conf|/etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf|0644|root:root|unit|main|gate=MTPROTO;when=/etc/systemd/system/warp-routes.service"
   # Hysteria2's WARP mark: where the protocol installer put its helper (it installs the
@@ -964,7 +968,7 @@ SSH_PLAN_ACTION=""; SSH_PLAN_PORT=""; SSH_PLAN_CURRENT=""; SSH_PLAN_LISTEN=""; S
 SSH_PLAN_TO=""; SSH_PLAN_PROOF=""; SSH_PLAN_PROOF_DETAIL=""; SSH_PLAN_STATUS=""; SSH_PLAN_ERROR=""
 SSH_FW_OPENED=0                        # Phase 2 opened SSH_PLAN_TO in UFW (rollback undoes it)
 SSH_FINAL_STATUS=""
-declare -A MH_SSH_STEP=()              # dst -> 1: an ssh drift that is a migration step
+declare -A MH_SSH_STEP=()              # dst -> 1: an ssh drift that is a migration step; "comments": only comments differ
 # --------------------------------------------------------------------------- #
 # UFW — the main server's firewall, computed (docs/host-state.md#the-firewall-ufw)
 # --------------------------------------------------------------------------- #
@@ -1606,10 +1610,10 @@ install_out_of_repo_helpers() {
   #     re-activates what an operator took down); for the split layer the intent
   #     signal is the marker, not the unit's pre-state, so the correct expression
   #     of that same policy is to touch nothing at all.
-  #   warp-failsafe: a boot watchdog that sleeps ${WARP_FAILSAFE_DELAY:-75}s and
-  #     then tears WARP routing down if the HOST's own egress ended up inside the
-  #     tunnel. Re-running it mid-deploy would burn that sleep in the deploy's
-  #     critical path and could revert live WARP routing on a healthy host.
+  #   warp-failsafe: a boot watchdog (warp-failsafe.timer, 75 s after the boot) that
+  #     tears WARP routing down if the HOST's own egress ended up inside the
+  #     tunnel. Re-running it mid-deploy would judge a host whose routing the
+  #     deploy may be changing, and could revert live WARP routing.
   #
   # Both take effect on the next boot / next operator action, which is exactly
   # when their input is meaningful. If you are adding a helper here and reaching
@@ -1794,6 +1798,9 @@ mh_entry_state() {
     if [[ -n "${MH_SSH_STEP[$MH_DST]:-}" ]]; then
       MH_DETAIL+=" — a migration step from ${SSH_PLAN_CURRENT} (no ALLOW_SSH_CHANGE needed)"
     fi
+  fi
+  if [[ "$MH_STATE" == "drift" && "${MH_SSH_STEP[$MH_DST]:-}" == "comments" && -z "$MH_DETAIL" ]]; then
+    MH_DETAIL="only comment lines differ — no sshd setting changes (no ALLOW_SSH_CHANGE needed)"
   fi
   MH_LEGACY="$(mh_opt "$MH_OPTS" legacy)"
   if [[ -n "$MH_LEGACY" ]] && [[ -e "$MH_LEGACY" || -L "$MH_LEGACY" ]]; then
@@ -2457,7 +2464,9 @@ mh_action_text() {   # $1 class, $2 state, $3 dst
             *)        echo "Phase 2 restores the package default (effect proven unchanged; nothing to apply)" ;;
           esac ;;
         ssh)
-          if [[ "$2" == "drift" && -n "${MH_SSH_STEP[$3]:-}" ]]; then
+          if [[ "$2" == "drift" && "${MH_SSH_STEP[$3]:-}" == "comments" ]]; then
+            echo "Phase 2 installs it (only comment lines differ — no sshd setting changes; no ALLOW_SSH_CHANGE), then sshd -t, reloads ssh and checks it listens"
+          elif [[ "$2" == "drift" && -n "${MH_SSH_STEP[$3]:-}" ]]; then
             echo "Phase 2 renders the SSH port step (${SSH_PLAN_CURRENT} -> ${SSH_PLAN_LISTEN}; no ALLOW_SSH_CHANGE), then sshd -t, restarts the socket and requires exactly ${SSH_PLAN_LISTEN}"
           elif [[ "$2" == "drift" && "$ALLOW_SSH_CHANGE" != "1" ]]; then
             echo "DIFFERS (diff above) — refused without ALLOW_SSH_CHANGE=1"
@@ -2875,6 +2884,31 @@ ssh_port_phase1() {
     tpl="$MH_SRC"
     planned="$(mh_render_src "$root" "$tpl" "$SSH_PLAN_LISTEN")" || continue
     if ! cmp -s "$planned" "$MH_DST" && mh_ssh_port_step "$root" "$MH_DST"; then MH_SSH_STEP["$MH_DST"]=1; fi
+  done
+  return 0
+}
+
+# The setting lines of an sshd_config fragment: no full-line comment, no blank line,
+# no trailing blank (sshd has no inline comments — "#" later in a line is a value).
+mh_ssh_settings() { sed -e 's/[[:space:]]*$//' -e '/^[[:space:]]*#/d' -e '/^$/d' "$1"; }
+
+# An ssh file whose host copy differs from the repo ONLY in comment and blank lines
+# (a translated comment, Z07-018) changes no sshd setting: it is no hand edit, and
+# reinstalling it needs no ALLOW_SSH_CHANGE. Marked as such in MH_SSH_STEP (value
+# "comments"); Phase 2 still runs sshd -t, reloads ssh and checks it listens. Both
+# roles, after ssh_port_phase1 (which resets MH_SSH_STEP).
+mh_ssh_comment_steps() {
+  local root="${1%/}" entry
+  for entry in "${MANAGED_HOST_FILES[@]}"; do
+    mh_parse "$entry"
+    [[ "$MH_ROLE" == "${NODE_ROLE:-main}" && "$MH_CLASS" == "ssh" ]] || continue
+    [[ -z "$(mh_opt "$MH_OPTS" render)" ]] || continue
+    [[ -f "$MH_DST" && ! -L "$MH_DST" && -f "${root}/${MH_SRC}" ]] || continue
+    cmp -s "${root}/${MH_SRC}" "$MH_DST" && continue
+    if [[ "$(mh_ssh_settings "${root}/${MH_SRC}")" == "$(mh_ssh_settings "$MH_DST")" ]]; then
+      MH_SSH_STEP["$MH_DST"]="comments"
+      log "ssh: ${MH_DST} differs from the repo only in comment lines — reinstalled without ALLOW_SSH_CHANGE"
+    fi
   done
   return 0
 }
@@ -8520,6 +8554,7 @@ fi
 # The SSH port (SSH_PORT in .env): the plan the two render=ssh-port host files are
 # rendered from — before the host-file scan. A refusal stops here, nothing changed.
 ssh_port_phase1 "$WT"
+mh_ssh_comment_steps "$WT"
 host_state_phase1 "$WT"
 
 # Host invariants: would the repo's host state be IN EFFECT once Phase 2 is done? A

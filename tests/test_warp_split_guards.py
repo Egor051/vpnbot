@@ -5,6 +5,13 @@ guard rejection fails the **entire** operation. There is no "drop the bad prefix
 and apply the other 107" — a half-applied routing policy looks healthy from the
 panel and is only discovered when traffic goes the wrong way.
 
+The one deliberate exception is the special-purpose ranges (0/8, 100.64/10,
+192.168/16, 198.18/15, 240/4, audit Z11-031): they are not guards but a filter.
+An entry in one is left out of what is applied, with a WARNING and a count, so a
+list that already holds one keeps applying after the upgrade. The guards still
+see the whole list first, so an entry that breaks a guard sinks the apply even
+when it also lies in a special range.
+
 The most important entry here is the WARP endpoint. ``vpn-bot-warp-split`` pins
 ``<endpoint>/32 via <gw> dev <wan>`` in table T *before* installing the
 per-prefix routes, and installs them with ``ip route replace`` — so an exact
@@ -32,6 +39,7 @@ from warp.split_manager import (
     WarpSplitCapExceeded,
     WarpSplitError,
     WarpSplitManager,
+    filter_special_ranges,
 )
 
 
@@ -393,3 +401,135 @@ class TestRefusalsFollowTheLocale:
             with pytest.raises(WarpSplitError, match="overlaps 172.16.0.0/12"):
                 await manager.apply_list([*BASELINE, "172.16.0.0/12"])
         assert shell.applies == []
+
+
+# ── special-purpose ranges: a filter, not a guard (audit Z11-031) ─────────────
+
+
+SPECIAL = [
+    pytest.param("0.1.2.0/24", id="this-network"),
+    pytest.param("100.64.0.0/10", id="cgnat-whole"),
+    pytest.param("100.100.100.0/24", id="cgnat-inside"),
+    pytest.param("192.168.1.0/24", id="private-192"),
+    pytest.param("198.18.0.0/15", id="benchmark"),
+    pytest.param("198.19.255.0/24", id="benchmark-inside"),
+    pytest.param("240.0.0.0/8", id="class-e"),
+    pytest.param("255.255.255.255/32", id="broadcast"),
+]
+
+
+class TestSpecialRanges:
+    @pytest.mark.parametrize("prefix", SPECIAL)
+    async def test_an_entry_in_one_is_left_out_and_the_rest_applies(
+        self, tmp_path: Path, prefix: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        manager, shell = _manager(tmp_path)
+        candidate = [*BASELINE, "149.154.160.0/20", prefix]
+
+        with caplog.at_level("WARNING", logger="warp.split_manager"):
+            outcome = await manager.apply_list(candidate)
+
+        assert shell.applies[-1].splitlines() == [*BASELINE, "149.154.160.0/20"]
+        assert outcome.filtered == (prefix,)
+        assert outcome.count == 3
+        assert outcome.added == ("149.154.160.0/20",)
+        assert any(
+            "special-purpose" in r.getMessage() and prefix in r.getMessage()
+            for r in caplog.records
+        )
+
+    async def test_a_supernet_that_covers_one_is_left_out_whole(self, tmp_path: Path) -> None:
+        """Overlap, as with the guards: nothing in the ranges reaches the tunnel."""
+        manager, shell = _manager(tmp_path)
+        outcome = await manager.apply_list([*BASELINE, "198.0.0.0/8", "100.0.0.0/9"])
+        assert outcome.filtered == ("198.0.0.0/8", "100.0.0.0/9")
+        # Left with the baseline, which is what is on disk: nothing to write.
+        assert outcome.unchanged
+        assert shell.applies == []
+
+    async def test_an_old_list_that_holds_one_heals_on_the_next_apply(
+        self, tmp_path: Path
+    ) -> None:
+        """The file on disk predates the filter; the reapply drops the entry."""
+        manager, shell = _manager(tmp_path)
+        shell.list_path.write_text("\n".join([*BASELINE, "192.168.5.0/24"]) + "\n", encoding="utf-8")
+
+        outcome = await manager.reapply()
+
+        assert outcome.filtered == ("192.168.5.0/24",)
+        assert outcome.removed == ("192.168.5.0/24",)
+        assert shell.list_path.read_text(encoding="utf-8").splitlines() == BASELINE
+
+    async def test_a_list_of_nothing_else_is_refused_not_emptied(self, tmp_path: Path) -> None:
+        manager, shell = _manager(tmp_path)
+        await _expect_refusal(
+            manager, shell, ["192.168.1.0/24", "100.64.0.0/10"], "special-purpose range"
+        )
+
+    async def test_unchanged_after_the_filter_is_still_a_no_op(self, tmp_path: Path) -> None:
+        """A feed that keeps publishing a special entry must not restart the unit."""
+        manager, shell = _manager(tmp_path)
+        outcome = await manager.apply_list([*BASELINE, "198.18.0.0/15"])
+        assert outcome.unchanged
+        assert outcome.filtered == ("198.18.0.0/15",)
+        assert shell.applies == []
+
+    async def test_a_guard_still_sinks_the_list_before_the_filter(self, tmp_path: Path) -> None:
+        """The WAN here is 192.168.99.0/24: inside 192.168/16, refused as the WAN."""
+        manager, shell = _manager(tmp_path)
+        await _expect_refusal(manager, shell, [*BASELINE, "192.168.99.0/24"], "would break SSH")
+
+    async def test_the_default_route_is_still_refused_as_the_default_route(
+        self, tmp_path: Path
+    ) -> None:
+        """0.0.0.0/0 overlaps 0.0.0.0/8 but is broader than the floor: the old refusal."""
+        manager, shell = _manager(tmp_path)
+        with pytest.raises(WarpSplitError) as excinfo:
+            await manager.apply_list([*BASELINE, "0.0.0.0/0"])
+        assert "special-purpose" not in str(excinfo.value)
+        assert shell.applies == []
+
+    async def test_the_cap_counts_only_what_would_be_written(self, tmp_path: Path) -> None:
+        manager, shell = _manager(tmp_path, max_prefixes=3)
+        outcome = await manager.apply_list(
+            ["8.8.8.0/24", "91.108.4.0/22", "149.154.160.0/20", "192.168.1.0/24"]
+        )
+        assert outcome.count == 3
+        assert len(shell.applies[-1].splitlines()) == 3
+
+    @pytest.mark.parametrize("prefix", SPECIAL)
+    def test_a_new_manual_entry_in_one_is_refused(self, tmp_path: Path, prefix: str) -> None:
+        manager, _shell = _manager(tmp_path)
+        results, accepted = manager.process_add_tokens([prefix, "149.154.160.0/20"], set())
+        assert accepted == ["149.154.160.0/20"]
+        assert results[0].status == "rejected"
+        assert "overlaps" in results[0].note
+
+    def test_a_manual_entry_in_the_wan_names_the_wan(self, tmp_path: Path) -> None:
+        manager, _shell = _manager(tmp_path)
+        results, _ = manager.process_add_tokens(["192.168.99.0/24"], set())
+        assert results[0].status == "rejected"
+        assert "SSH" in results[0].note
+
+    def test_what_is_kept_keeps_its_order_and_bad_tokens_stay_for_the_guards(self) -> None:
+        kept, dropped = filter_special_ranges(
+            ["9.9.9.0/24", "192.168.1.0/24", "junk", "2001:db8::/32", "0.0.0.0/0", "1.1.1.0/24"],
+            min_prefixlen=8,
+        )
+        assert kept == ["9.9.9.0/24", "junk", "2001:db8::/32", "0.0.0.0/0", "1.1.1.0/24"]
+        assert dropped == ["192.168.1.0/24"]
+
+    def test_both_locales_name_the_filter(self) -> None:
+        for locale in ("en", "ru"):
+            with i18n.use_locale(locale):
+                text = i18n.t("warp_split_filtered_special", count=2, sample="x")
+                assert "2" in text and "192.168/16" in text
+                for key in (
+                    "warp_split_special_this_network",
+                    "warp_split_special_cgnat",
+                    "warp_split_special_private",
+                    "warp_split_special_benchmark",
+                    "warp_split_special_reserved",
+                    "warp_split_err_only_special",
+                ):
+                    assert i18n.t(key, count=1) != key

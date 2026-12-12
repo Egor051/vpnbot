@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Observer mode: apply a new WARP config from the bot** (audit Z11-033). With systemd owning the
+  tunnel, a new config is written but `awg-quick@out-warp` keeps the old one until it restarts, so
+  the bot now says «Config saved» and why, not «installed». When the bot runs as root (the default)
+  the message carries «🔁 Apply the config (restart the tunnel)»: confirmation and TOTP, then
+  `systemctl restart awg-quick@out-warp.service` (the routes and the split follow it, `PartOf=`) and
+  an immediate `warp-routes-reassert.service` for the hysteria fwmark rule. In the sudo helper mode
+  the message names the command instead (no new sudoers grant).
+- **`warp-failsafe.timer`** (audit Z11-030): the boot failsafe runs from a timer, 75 s after the
+  boot, as a oneshot without `sleep`; installed and enabled by the deploy wherever
+  `warp-routes.service` is, and the service's old `multi-user.target.wants` link is retired.
+- `tests/test_warp_table_parity.py`: every script that routes through table T reads it from
+  `awg show <iface> fwmark`; the `MARK=…; TABLE=51820; HYUID=992` fallback line is pinned against the
+  uninstaller's own parser and the installer's preferred uid.
 - **The deploy installs every repo unit, drop-in and helper the host runs** (`scripts/deploy.sh`,
   `MANAGED_HOST_FILES` / `OUT_OF_REPO_HELPERS`). New entries: `vpn-bot-subscription.service`
   (`gate=SUBSCRIPTION;enable=new`: installed while `SUBSCRIPTION_ENABLED=true` and started the first
@@ -64,6 +77,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Special-purpose ranges in the WARP split list are filtered** (audit Z11-031). `0.0.0.0/8`,
+  `100.64.0.0/10`, `192.168.0.0/16`, `198.18.0.0/15` and `240.0.0.0/4` are left out of whatever is
+  applied — feeds, approvals, manual changes, «🔄 Apply» — with a WARNING, a count and a sample in
+  the bot, and the entries in the audit row; a new manual entry in one is refused. The guards still
+  see the whole list first, the cap counts only what is written, and a list made of nothing else is
+  refused rather than written empty.
+- **A new split list is applied in place** (audit Z11-034). `vpn-bot-warp-split-apply` asks for
+  `systemctl reload-or-restart` and the unit has `ExecReload=… apply`: a restart ran
+  `ExecStop=revert` first, a full-tunnel window on every list change. The apply is make-before-break:
+  the wanted routes go in first, the table default and the stale prefixes leave after, so a failing
+  add leaves the table as it was.
+- `vpnbot-hy2-warp-mark` reads table T from the WARP interface's fwmark and the hysteria uid by name
+  at run time; `TABLE=51820` / `HYUID=992` stay only as fallbacks (audit Z11-032). The protocol
+  installer no longer blocks Hysteria2 on a WARP host when uid 992 is taken. Its unit header now says
+  the helper installs the `fwmark lookup T` rule itself (Z11-028).
+- `even-day-reboot.timer`: `Persistent=false` — a run missed while the host was off is skipped, not
+  made up right after the boot (audit Z07-017; the name stays, the docs give the schedule).
+- The comments of `deploy/host/` are in English (audit Z07-018); a test keeps them so. An ssh-class
+  host file whose copy differs only in comment lines is reinstalled without `ALLOW_SSH_CHANGE`, still
+  followed by `sshd -t`, the reload and the listening check.
 - **Sudoers audit: `NOPASSWD: ALL` is fatal only for the project's service accounts** (Z08-021).
   `check_sudoers_dir` stops the deploy when such a grant reaches `vpn-bot`, `hysteria`, `mtproxy` or
   the bot unit's `User=` (by name, group, `ALL` or a `User_Alias`); for any other account it is a
@@ -97,6 +130,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **New WARP split feeds must be `https://`** (audit Z11-035): a plain-http feed can be rewritten on
+  the path. A source stored before the rule keeps working, with a WARNING on every refresh and ⚠️ in
+  the sources panel.
 - **The SSH port and UFW confirm buttons work in a private chat only.** «Подтвердить» of an SSH port
   migration (main and relay) and of the UFW dead-man went straight to the superadmin check and the TOTP
   gate, whose code is typed in the chat of the button: pressed from a group (a forwarded message keeps
@@ -189,6 +225,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `warp-routes-reassert.service` puts back the hysteria fwmark rule too (`ExecStartPost=` re-runs
+  `vpnbot-hy2-warp-mark apply` while its unit is active): awg-quick's teardown deletes every rule
+  that points at table T, the hysteria one included (audit Z11-026).
+- `XRAY_APPLY_MODE=api`: a client write that also changes the WARP `sendThrough` of the freedom
+  outbound is applied by a restart of Xray. The API path re-creates only the inbound, so the new
+  egress address sat in config.json while the running outbound kept the old one; a reload does not
+  rebuild an outbound either. A write that does not change it keeps the API path.
 - **`vpn-bot-subscription.service` named the old `vpn-bot-hy2-auth` unit** in its comments and now
   reads only its own environment file; shellcheck findings SC2015 (`scripts/install.sh`) and
   SC2012/SC2016 (`tests/e2e/run_relay_install_e2e.sh`) are fixed.

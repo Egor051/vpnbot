@@ -1231,6 +1231,11 @@ async def test_xray_adapter_writes_send_through_only_when_provider_set(tmp_path:
         async def reload(self, service_name: str) -> ShellResult:
             return ShellResult(("systemctl", "reload", service_name), 0, "", "")
 
+        async def restart(self, service_name: str) -> ShellResult:
+            # A write that changes sendThrough applies by a restart: a reload does
+            # not rebuild an outbound (tests/test_xray_send_through_apply.py).
+            return ShellResult(("systemctl", "restart", service_name), 0, "", "")
+
         async def is_active(self, service_name: str) -> ShellResult:
             return ShellResult(("systemctl", "is-active", service_name), 0, "active", "")
 
