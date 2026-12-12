@@ -346,7 +346,7 @@ hex-значения не показываются — только безопа
 
   ```
       vpn-bot: vpn-bot ALL=(ALL) NOPASSWD: ALL
-  [deploy][FAIL] /etc/sudoers.d/<file> gives a project service user (vpn-bot hysteria mtproxy) NOPASSWD: ALL (above) — remove that grant; nothing was changed
+  [deploy][FAIL] /etc/sudoers.d/<file> gives a project service user (vpn-bot hysteria mtproxy) NOPASSWD: ALL (above) — remove that grant
   ```
 
 - такой же грант любому другому аккаунту (собственному админу оператора, `ubuntu` от

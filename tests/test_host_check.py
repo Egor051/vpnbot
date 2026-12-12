@@ -1512,7 +1512,7 @@ def test_gate_evaluation_matches_deploy_sh(tmp_path: Path, env: str, opts: str, 
          f'mh_gate_open "{deploy_opts}" && echo OPEN || echo SHUT'],
         capture_output=True, text=True, check=False)
     check_text = CHECK.read_text(encoding="utf-8")
-    funcs = "".join(_function(check_text, f) for f in ("fs", "env_val", "gate_open"))
+    funcs = "".join(_function(check_text, f) for f in ("fs", "env_val", "is_true", "gate_open"))
     checker = subprocess.run(
         ["bash", "-c",
          f'set -uo pipefail\n{funcs}\nROOT="{root}"; ENV_FILE="{envf}"; '

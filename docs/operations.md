@@ -366,7 +366,7 @@ If rollback is needed, see [Rollback after a bad deploy](#rollback-after-a-bad-d
 
   ```
       vpn-bot: vpn-bot ALL=(ALL) NOPASSWD: ALL
-  [deploy][FAIL] /etc/sudoers.d/<file> gives a project service user (vpn-bot hysteria mtproxy) NOPASSWD: ALL (above) — remove that grant; nothing was changed
+  [deploy][FAIL] /etc/sudoers.d/<file> gives a project service user (vpn-bot hysteria mtproxy) NOPASSWD: ALL (above) — remove that grant
   ```
 
 - the same grant to any other account (an operator's own admin user, cloud-init's

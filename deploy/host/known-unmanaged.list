@@ -30,13 +30,6 @@
 /usr/local/bin/wgcf  # installer — бинарник wgcf (регистрация аккаунта WARP), переустанавливается, в репо не хранится
 /usr/local/bin/qr  # installer — сторонняя утилита, ставится вручную своим установщиком; деплой её не трогает
 
-# --- Backend helpers (deploy/helpers/, installed by setup-nonroot-helper-mode.sh)
-/usr/local/sbin/vpn-bot-xray-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-awg-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-mtproxy-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-socks5-user  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-protocol-uninstall  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-
 # --- Provider / backup-only / deployment-local ---------------------------------
 /etc/netplan/*  # provider — сетевая конфигурация образа VPS; /etc/netplan не сканируется, запись для таблицы docs/host-state.md
 /etc/ssh/sshd_config.d/60-cloudimg-settings.conf  # provider — образ провайдера; PasswordAuthentication no совпадает с политикой репо, а наши 00-* читаются раньше (first match wins)

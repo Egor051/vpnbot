@@ -70,7 +70,6 @@ def test_a_grant_that_reaches_a_service_user_is_fatal(tmp_path: Path, grant: str
     assert proc.returncode != 0, proc.stdout + proc.stderr
     assert "AUDIT-PASSED" not in proc.stdout
     assert "gives a project service user" in proc.stderr
-    assert "nothing was changed" in proc.stderr
 
 
 @pytest.mark.parametrize(

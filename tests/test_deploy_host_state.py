@@ -977,7 +977,10 @@ def test_registry_entries_are_well_formed() -> None:
                         assert re.fullmatch(r"deploy/service-env/[a-z0-9-]+\.keys", src), e
                         assert (mode, owner) == ("0640", "root:vpn-bot"), e
                 elif key == "restart":
-                    assert all(re.fullmatch(r"[A-Za-z0-9._-]+\.service", u) for u in value.split(",")), e
+                    # "-": never restarted by the deploy (scripts/deploy.sh, MANAGED_HOST_FILES opts).
+                    assert value == "-" or all(
+                        re.fullmatch(r"[A-Za-z0-9._-]+\.service", u) for u in value.split(",")
+                    ), e
                 elif key == "enable":
                     # Only a top-level service: a timer is enabled by its own rule.
                     assert value == "new" and cls == "unit" and re.fullmatch(
@@ -1076,6 +1079,14 @@ def test_known_unmanaged_list_never_silences_a_deployed_file() -> None:
     for e in _registry():
         for g in globs:
             assert not fnmatch.fnmatchcase(e[1], g), f"{e[1]} is deployed, but {g} would hide it"
+    # The OUT_OF_REPO_HELPERS destinations are deployed too (the deploy/helpers/ backends
+    # were listed here as "installer" until the deploy took them over).
+    block = _read(DEPLOY_SH).split("OUT_OF_REPO_HELPERS=(", 1)[1].split("\n)\n", 1)[0]
+    helper_dsts = re.findall(r'^\s*"[^|"]+\|(/[^|"]+)', block, re.M)
+    assert "/usr/local/sbin/vpn-bot-xray-apply" in helper_dsts
+    for dst in helper_dsts:
+        for g in globs:
+            assert not fnmatch.fnmatchcase(dst, g), f"{dst} is deployed, but {g} would hide it"
 
 
 def test_docs_list_every_host_file_and_the_ssh_knob() -> None:

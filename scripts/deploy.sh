@@ -4688,7 +4688,7 @@ check_sudoers_dir() {
         warn "${f} contains a NOPASSWD: ALL grant (currently inert)"
       elif [[ -n "$hits" ]]; then
         printf '%s\n' "$hits" | sed 's/^/    /' >&2
-        die "${f} gives a project service user (${SUDOERS_SERVICE_USERS[*]}) NOPASSWD: ALL (above) — remove that grant; nothing was changed"
+        die "${f} gives a project service user (${SUDOERS_SERVICE_USERS[*]}) NOPASSWD: ALL (above) — remove that grant"
       else
         warn "${f} contains a NOPASSWD: ALL grant for an account that is not a service user of the project — the operator's decision, not fatal (Z08-021)"
       fi
