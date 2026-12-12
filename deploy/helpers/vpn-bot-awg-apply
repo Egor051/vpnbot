@@ -181,6 +181,73 @@ def interface_hooks(data: bytes) -> list[tuple[bytes, bytes]]:
     return hooks
 
 
+# The keys a candidate may carry, per section, lower-cased (awg-quick and awg setconf
+# match keys case-insensitively). Collected from what writes awg0.conf, not from the
+# full awg-quick vocabulary:
+#   [Interface] — the operator's section, which the bot carries through verbatim:
+#     deploy/awg/awg0.conf.example (PrivateKey, Address, ListenPort, H1-H4, S1-S4,
+#     Jc/Jmin/Jmax, I1-I5, PostUp/PostDown) and the keys the bot reads from it
+#     (adapters/awg_config.py: _CRITICAL_INTERFACE_KEYS, _CLIENT_INTERFACE_KEYS adds
+#     DNS and MTU). The hooks are in the set because the operator's NAT lines are, but
+#     check_hook_policy() still requires them to equal the live config's.
+#   [Peer] — what AwgConfigAdapter._peer_block writes: PublicKey, PresharedKey,
+#     AllowedIPs.
+# Anything else — FwMark, Table, Endpoint, the AWG 2 tuning keys, a typo — is refused:
+# the bot never writes it, so a candidate carrying it did not come from the bot.
+INTERFACE_KEYS = frozenset(
+    {
+        b"privatekey", b"address", b"listenport", b"dns", b"mtu",
+        b"jc", b"jmin", b"jmax",
+        b"s1", b"s2", b"s3", b"s4",
+        b"h1", b"h2", b"h3", b"h4",
+        b"i1", b"i2", b"i3", b"i4", b"i5",
+    }
+) | HOOK_KEYS
+PEER_KEYS = frozenset({b"publickey", b"presharedkey", b"allowedips"})
+SECTION_KEYS = {b"[interface]": INTERFACE_KEYS, b"[peer]": PEER_KEYS}
+
+
+def check_key_policy(data: bytes) -> None:
+    """Refuse a candidate with any line outside the per-section key allowlist.
+
+    Lines are read the way awg-quick reads them (interface_hooks): split on "\n",
+    comment from the first '#', key before the first '=', trimmed of [[:space:]],
+    compared case-insensitively. A blank or comment-only line is skipped. Refused:
+    a NUL byte; any content before the first section header; a header other than
+    [Interface] or [Peer] (or one with a '=' on its line); a second [Interface] or
+    none at all; a line without '='; a key not in its section's allowlist.
+    """
+    if b"\x00" in data:
+        raise HelperError("candidate contains a NUL byte", EXIT_VALIDATION)
+    allowed: frozenset[bytes] | None = None
+    interfaces = 0
+    for number, raw_line in enumerate(data.split(b"\n"), start=1):
+        stripped = raw_line.split(b"#", 1)[0]
+        if not stripped.strip(_BASH_SPACE):
+            continue
+        key, separator, _value = stripped.partition(b"=")
+        key = key.strip(_BASH_SPACE).lower()
+        if key.startswith(b"["):
+            section = SECTION_KEYS.get(key)
+            if section is None or separator:
+                raise HelperError(f"line {number}: unknown section header", EXIT_VALIDATION)
+            if key == b"[interface]":
+                interfaces += 1
+                if interfaces > 1:
+                    raise HelperError(f"line {number}: a second [Interface] section", EXIT_VALIDATION)
+            allowed = section
+            continue
+        if allowed is None:
+            raise HelperError(f"line {number}: content before the first section", EXIT_VALIDATION)
+        if not separator:
+            raise HelperError(f"line {number}: not a key = value line", EXIT_VALIDATION)
+        if key not in allowed:
+            shown = key.decode("ascii", "replace")[:40]
+            raise HelperError(f"line {number}: key {shown!r} is not allowed in this section", EXIT_VALIDATION)
+    if interfaces != 1:
+        raise HelperError("candidate has no [Interface] section", EXIT_VALIDATION)
+
+
 def _live_config_bytes() -> bytes | None:
     try:
         fd = os.open(CANONICAL_CONFIG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -490,6 +557,7 @@ def restore_backup(backup_path: Path | None) -> None:
 
 def action_validate(raw_path: str) -> int:
     data = read_candidate(validate_candidate_path(raw_path))
+    check_key_policy(data)
     check_hook_policy(data)
     _strip_bytes(data)
     return 0
@@ -497,6 +565,7 @@ def action_validate(raw_path: str) -> int:
 
 def action_apply(raw_path: str, stderr: TextIO | None = None) -> int:
     data = read_candidate(validate_candidate_path(raw_path))
+    check_key_policy(data)
     with apply_lock():
         # Under the lock: compared with the live config the previous apply left.
         check_hook_policy(data)
@@ -519,6 +588,23 @@ def action_apply(raw_path: str, stderr: TextIO | None = None) -> int:
             prune_after_apply(backup_path, stderr or sys.stderr)
         finally:
             stage.unlink(missing_ok=True)
+    return 0
+
+
+def action_check_live(stdout: TextIO) -> int:
+    """Would the bot's next apply pass check_key_policy()? Root-only, run by deploy.sh Phase 1.
+
+    The bot copies the live [Interface] and every peer it did not write verbatim into
+    its candidates, so a live awg0.conf carrying a key outside the allowlist makes
+    every later apply fail. Phase 1 asks this before it installs the helper, so the
+    operator hears it from the deploy, not from a refused key issue. Not in sudoers.
+    """
+    live = _live_config_bytes()
+    if live is None:
+        print("no live config", file=stdout)
+        return 0
+    check_key_policy(live)
+    print("ok", file=stdout)
     return 0
 
 
@@ -550,6 +636,7 @@ def build_parser() -> argparse.ArgumentParser:
         subparser = subparsers.add_parser(action)
         subparser.add_argument("candidate_config_path")
     subparsers.add_parser("status")
+    subparsers.add_parser("check-live")
     subparsers.add_parser("show-peers")
     subparsers.add_parser("show-transfer")
     return parser
@@ -572,6 +659,8 @@ def main(
             return action_validate(args.candidate_config_path)
         if args.action == "status":
             return action_status(stdout)
+        if args.action == "check-live":
+            return action_check_live(stdout)
         if args.action == "show-peers":
             return action_show_peers(stdout)
         if args.action == "show-transfer":

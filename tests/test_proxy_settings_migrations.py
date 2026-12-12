@@ -400,3 +400,46 @@ def test_proxy_access_unique_live_migration_fails_on_existing_duplicates(tmp_pat
             await db.close()
 
     asyncio.run(run())
+
+
+# Invariant (cross-zone Z04/Z08): MTPROTO_RUN_USER / MTPROTO_RUN_GROUP never name
+# root (by name, as "0", or as a uid/gid-0 alias) and are never empty — such a
+# value is replaced by the dedicated "mtproxy" account with a WARNING, and the
+# bot still starts (the .env carried it before), in managed mode too.
+@pytest.mark.parametrize(
+    ("user", "group", "want_user", "want_group"),
+    [
+        pytest.param("nobody", "nogroup", "nobody", "nogroup", id="unprivileged-kept"),
+        pytest.param("root", "root", "mtproxy", "mtproxy", id="root"),
+        pytest.param("0", "0", "mtproxy", "mtproxy", id="numeric-zero"),
+        pytest.param("", "", "mtproxy", "mtproxy", id="empty"),
+        pytest.param("  ", "\t", "mtproxy", "mtproxy", id="blank"),
+    ],
+)
+def test_mtproto_run_account_is_never_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    user: str, group: str, want_user: str, want_group: str,
+) -> None:
+    _base_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MTPROTO_ENABLED", "true")
+    monkeypatch.setenv("MTPROTO_MODE", "managed")
+    monkeypatch.setenv("MTPROTO_HOST", "proxy.example.net")
+    monkeypatch.setenv("MTPROTO_RUN_USER", user)
+    monkeypatch.setenv("MTPROTO_RUN_GROUP", group)
+
+    with caplog.at_level("WARNING", logger="config.settings"):
+        settings = load_settings()
+
+    assert (settings.mtproto_run_user, settings.mtproto_run_group) == (want_user, want_group)
+    assert ("dedicated 'mtproxy' account" in caplog.text) is (want_user != user)
+
+
+def test_mtproto_run_account_uid_zero_alias_is_replaced(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pwd
+    import types
+
+    from config import settings as settings_module
+
+    monkeypatch.setattr(pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=0 if name == "toor" else 991))
+    assert settings_module._mtproto_run_account("MTPROTO_RUN_USER", "toor", group=False) == "mtproxy"
+    assert settings_module._mtproto_run_account("MTPROTO_RUN_USER", "svc", group=False) == "svc"

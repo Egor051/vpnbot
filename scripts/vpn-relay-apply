@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 #
 # vpn-relay-apply — the data plane of an L4 relay host (NODE_ROLE=relay).
 #

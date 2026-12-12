@@ -173,6 +173,9 @@ AGENT_SSHD_OVERRIDE = 5
 AGENT_CHECK_SNI = 6
 # 7 — rollback: back to the previous release (deploy.sh DEPLOY_ROLLBACK=1, docs/relay.md).
 AGENT_ROLLBACK = 7
+# 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
+# the host-key probe (no secret) tells the version before the hello (audit Z09-008).
+AGENT_HELLO_STDIN = 8
 # «Довести relay до нормы» (docs/relay.md#bringing-a-relay-to-the-defaults): the defaults a
 # relay is brought to — SSH_PORT's default (DEFAULT_PORT of scripts/vpn-bot-ssh-port,
 # deploy/relay/relay.env.example) away from 22, and RELAY_INPUT_FILTER=on.
@@ -357,11 +360,15 @@ def _audit_view(relay: Relay) -> dict[str, object]:
     return view
 
 
+def _version_number(raw: str) -> int | None:
+    raw = raw.strip()
+    return int(raw) if raw.isdigit() and len(raw) <= 6 else None
+
+
 def agent_version_number(agent: RelayAgent | None) -> int | None:
     """The agent's AGENT_VERSION (scripts/vpn-relay-agent) as its last answer said it,
     None when it is not known (no answer kept yet, not a number)."""
-    raw = agent.agent_version.strip() if agent is not None else ""
-    return int(raw) if raw.isdigit() and len(raw) <= 6 else None
+    return _version_number(agent.agent_version) if agent is not None else None
 
 
 def agent_older_than(agent: RelayAgent | None, version: int) -> bool:
@@ -576,14 +583,38 @@ async def _agent_call(
     timeout: float = 60.0,
     sensitive: tuple[str, ...] = (),
     via: JumpHost | None = None,
+    stdin: str | None = None,
 ) -> AgentReply:
-    """One agent call; ``via=`` only for a call through the hub (a direct call is
-    exactly the call it always was)."""
-    if via is None:
-        return await client.call(host, port, request, alias=alias, host_key=host_key, timeout=timeout,
-                                 sensitive=sensitive)
+    """One agent call; ``via=`` only for a call through the hub and ``stdin=`` only for
+    a pairing's bare ``hello`` (any other call is exactly the call it always was)."""
+    extra: dict[str, Any] = {}
+    if via is not None:
+        extra["via"] = via
+    if stdin is not None:
+        extra["stdin"] = stdin
     return await client.call(host, port, request, alias=alias, host_key=host_key, timeout=timeout,
-                             sensitive=sensitive, via=via)
+                             sensitive=sensitive, **extra)
+
+
+def hello_request(token: str, agent_version: str) -> tuple[str, str | None]:
+    """A pairing's ``hello`` for an agent that said *agent_version* at the host-key
+    probe: the request and what goes on the agent's stdin.
+
+    From AGENT_HELLO_STDIN on, the token goes on stdin and the request is a bare
+    ``hello``, so the token is never in ssh's argv on this host (``ps``, audit Z09-008).
+    An older agent (its refusal carries no version) only knows ``hello <token>``.
+    """
+    number = _version_number(agent_version)
+    if number is not None and number >= AGENT_HELLO_STDIN:
+        return "hello", token + "\n"
+    # DEPRECATED: the token in ssh's argv, for agents before v8 only. Remove this path
+    # (and `hello <token>` from both whitelists) once every agent is >= v8.
+    logger.warning(
+        "relay-агент %s не читает токен из stdin: токен спаривания уйдёт в argv ssh (виден в ps "
+        "на этом сервере). Обновите relay до агента v%d (scripts/install.sh с новым кодом)",
+        f"v{number}" if number is not None else "старой версии", AGENT_HELLO_STDIN,
+    )
+    return f"hello {token}", None
 
 
 def warn_legacy_relay_env(settings: Settings) -> bool:
@@ -710,7 +741,7 @@ class IssuedPairing:
 # The request of the host-key probe (step 1 of completing a pairing): before its
 # ``hello`` the agent refuses everything else at once (exit 3, scripts/vpn-relay-agent),
 # but the ssh handshake — and with it the host key — is done by then. Nothing secret
-# is in it.
+# is in it. From agent v8 on, its refusal says the agent's version (hello_request).
 HOST_KEY_PROBE_REQUEST = "status"
 
 
@@ -725,6 +756,9 @@ class HostKeyProbe:
     host_key: str
     # ``SHA256:<base64> (ED25519)``, as scripts/install.sh prints it on the relay.
     fingerprint: str
+    # The agent's AGENT_VERSION from the probe's answer ("" from an agent before v8,
+    # whose refusal carries none): how the hello passes the token (hello_request).
+    agent_version: str = ""
 
     @property
     def tag(self) -> str:
@@ -1447,6 +1481,7 @@ class RelayService:
             probe = HostKeyProbe(
                 pairing_id=pairing.id, ssh_host=ssh_host, ssh_port=ssh_port, host_key=reply.learned_host_key,
                 fingerprint=host_key_fingerprint(reply.learned_host_key),
+                agent_version=str(reply.payload.get("agent", ""))[:16],
             )
             self._probes[pairing.id] = probe
         await self._audit(
@@ -1496,15 +1531,17 @@ class RelayService:
             target = await self._pairing_target(actor_user_id, pairing, ssh_host)
             async with self._pairing_route(ssh_host, ssh_port, target) as via:
                 alias = f"vpn-relay-pairing-{pairing.id}"
+                request, stdin = hello_request(pairing.token, probe.agent_version)
                 reply = await _agent_call(
                     client,
                     ssh_host,
                     ssh_port,
-                    f"hello {pairing.token}",
+                    request,
                     alias=alias,
                     host_key=host_key,
                     sensitive=(pairing.token,),
                     via=via,
+                    stdin=stdin,
                 )
                 if not reply.ok:
                     raise RelayAgentError(

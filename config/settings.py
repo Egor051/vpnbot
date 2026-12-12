@@ -147,6 +147,50 @@ def _hysteria2_obfs_password_deprecated() -> str:
     return value
 
 
+# The dedicated system account the MTProto proxy drops to (mtproto-proxy -u). The
+# deploy creates it where MTProxy is enabled (scripts/deploy.sh
+# ensure_mtproxy_run_user); deploy/run-mtproxy-managed falls back to it too.
+MTPROTO_DEFAULT_RUN_ACCOUNT = "mtproxy"
+
+
+def _mtproto_run_account(name: str, value: str, *, group: bool) -> str:
+    """MTPROTO_RUN_USER / MTPROTO_RUN_GROUP: never root, never empty.
+
+    The proxy is internet-facing and must drop its privileges, so root — by name or
+    as uid/gid 0 under any name — is replaced by the dedicated account, and so is an
+    empty value, with a WARNING instead of a refusal: a .env that carries either has
+    been starting the bot until now and must keep doing so (the root helper refuses
+    root in the env it installs; the wrapper refuses to start the proxy as root).
+    """
+    raw = value.strip()
+    if raw and raw != "root" and not _names_id_zero(raw, group=group):
+        return raw
+    logger.warning(
+        "%s=%r would run the MTProto proxy %s; using the dedicated %r account instead",
+        name,
+        raw,
+        "as root" if raw else "with no account",
+        MTPROTO_DEFAULT_RUN_ACCOUNT,
+    )
+    return MTPROTO_DEFAULT_RUN_ACCOUNT
+
+
+def _names_id_zero(account: str, *, group: bool) -> bool:
+    """Is *account* a numeric 0 or a local user/group whose id is 0?"""
+    if account.isascii() and account.isdigit():
+        return int(account) == 0
+    try:
+        if group:
+            import grp
+
+            return grp.getgrnam(account).gr_gid == 0
+        import pwd
+
+        return pwd.getpwnam(account).pw_uid == 0
+    except (KeyError, ImportError):
+        return False
+
+
 _SOCKS5_FORBIDDEN_PREFIXES = frozenset({"", "root", "admin", "user", "test", "ubuntu", "www", "daemon"})
 
 
@@ -1090,8 +1134,12 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
     )
     mtproto_service_name = _optional("MTPROTO_SERVICE_NAME", "mtproxy")
     mtproto_binary_path = _optional("MTPROTO_BINARY_PATH", "/usr/local/bin/mtproto-proxy")
-    mtproto_run_user = _optional("MTPROTO_RUN_USER", "mtproxy")
-    mtproto_run_group = _optional("MTPROTO_RUN_GROUP", "mtproxy")
+    mtproto_run_user = _mtproto_run_account(
+        "MTPROTO_RUN_USER", _optional("MTPROTO_RUN_USER", MTPROTO_DEFAULT_RUN_ACCOUNT), group=False
+    )
+    mtproto_run_group = _mtproto_run_account(
+        "MTPROTO_RUN_GROUP", _optional("MTPROTO_RUN_GROUP", MTPROTO_DEFAULT_RUN_ACCOUNT), group=True
+    )
     mtproto_config_dir = _optional("MTPROTO_CONFIG_DIR", "/etc/mtproxy")
     # The upstream mtproxy files and the bot's managed subtree default under
     # MTPROTO_CONFIG_DIR so relocating it moves them together (each path can still be
@@ -1267,12 +1315,8 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         mtproto_stats_url=_optional("MTPROTO_STATS_URL"),
         mtproto_service_name=mtproto_service_name,
         mtproto_binary_path=Path(mtproto_binary_path),
-        mtproto_run_user=_non_empty("MTPROTO_RUN_USER", mtproto_run_user)
-        if mtproto_enabled and mtproto_mode == "managed"
-        else mtproto_run_user,
-        mtproto_run_group=_non_empty("MTPROTO_RUN_GROUP", mtproto_run_group)
-        if mtproto_enabled and mtproto_mode == "managed"
-        else mtproto_run_group,
+        mtproto_run_user=mtproto_run_user,
+        mtproto_run_group=mtproto_run_group,
         mtproto_config_dir=Path(_non_empty("MTPROTO_CONFIG_DIR", mtproto_config_dir))
         if mtproto_enabled and mtproto_mode == "managed"
         else Path(mtproto_config_dir),

@@ -388,8 +388,10 @@ while i < len(args):
     else:
         i += 1
 state = json.load(open(os.environ["FAKE_SSH_STATE"]))
+# A bare `hello` (agent 8) takes the token on stdin; nothing else reads it.
+stdin = sys.stdin.readline(128) if request == "hello" else None
 with open(os.environ["FAKE_SSH_LOG"], "a") as log:
-    log.write(json.dumps({"argv": sys.argv[1:], "opts": opts}) + "\n")
+    log.write(json.dumps({"argv": sys.argv[1:], "opts": opts, "stdin": stdin}) + "\n")
 known = open(opts["UserKnownHostsFile"]).read()
 alias = opts["HostKeyAlias"]
 lines = [l.split() for l in known.splitlines() if l.strip()]
@@ -500,6 +502,20 @@ async def test_hosts_that_ssh_could_misread_are_refused(tmp_path: Path, fake_ssh
     assert fake_ssh.calls() == []
 
 
+async def test_a_bare_hello_sends_the_token_on_stdin_not_in_argv(tmp_path: Path, fake_ssh: FakeSsh) -> None:
+    """Agent 8 (audit Z09-008): the command ssh runs on THIS host has no token."""
+    token = new_token()
+    fake_ssh.reply("hello", {"ok": True, "agent": "8"})
+    client = _client(tmp_path, fake_ssh)
+    reply = await client.call(RELAY_IP, 22, "hello", alias="vpn-relay-pairing-1", host_key=HOST_KEY,
+                              sensitive=(token,), stdin=token + "\n")
+    assert reply.ok
+    call = fake_ssh.calls()[-1]
+    assert call["argv"][-3:] == ["--", RELAY_IP, "hello"]
+    assert not any(token in word for word in call["argv"]), "the token is not in ssh's argv"
+    assert call["stdin"] == token + "\n"
+
+
 async def test_the_token_is_redacted_from_the_runner_log(tmp_path: Path, fake_ssh: FakeSsh, caplog: pytest.LogCaptureFixture) -> None:
     token = new_token()
     fake_ssh.state["rc"] = 3
@@ -529,8 +545,11 @@ class FakeClient:
         self.strict_keys = False
 
     async def call(self, host: str, port: int, request: str, *, alias: str, host_key: str | None,
-                   timeout: float = 60.0, sensitive: Any = ()) -> AgentReply:
-        self.calls.append({"host": host, "port": port, "request": request, "alias": alias, "host_key": host_key})
+                   timeout: float = 60.0, sensitive: Any = (), stdin: str | None = None) -> AgentReply:
+        call: dict[str, Any] = {"host": host, "port": port, "request": request, "alias": alias, "host_key": host_key}
+        if request.startswith("hello"):  # how the pairing token went (audit Z09-008)
+            call.update(stdin=stdin, sensitive=tuple(sensitive))
+        self.calls.append(call)
         if self.strict_keys and host_key is not None and host_key != self.host_key:
             raise RelayHostKeyMismatch("ключ хоста relay не совпадает с закреплённым", key="relay_ssh_host_key_changed")
         default = (AgentReply(3, {"ok": False, "error": "not paired yet: hello first"}) if request == "status"

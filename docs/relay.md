@@ -821,11 +821,16 @@ A relay that was set up by hand — `/etc/vpn-relay.nft`, a `vpn-relay.service` 
 
 1. connects as `root` with its key — **trust on first use, confirmed by you**: one ssh with an
    empty known_hosts learns the relay's host key. Its request is a `status` the unpaired agent
-   refuses — **the pairing token is not sent yet**. Nothing is stored: the bot shows the key's
+   refuses — **the pairing token is not sent yet**. From agent 8 on, that refusal names the agent's
+   version. Nothing is stored: the bot shows the key's
    fingerprint ([below](#the-relays-host-key-fingerprint)) with «✅ Совпадает» / «❌ Нет»;
 2. on «✅ Совпадает» (TOTP: `relay_connect`, asked again when the code is no longer fresh) it runs
-   `hello <token>` **pinned to that key** (`StrictHostKeyChecking=yes`: a host that shows another
-   key now is refused); the agent compares the sha256 in constant time, within the expiry, and
+   `hello` **pinned to that key** (`StrictHostKeyChecking=yes`: a host that shows another
+   key now is refused). To agent 8 and later the token goes **on ssh's stdin**, never in the
+   command line of the ssh process on this server, which any local user sees in `ps`. An older
+   agent, whose refusal named no version, still gets `hello <token>`. The bot logs a WARNING
+   then: re-run the relay's installer with a new code to get agent 8. This path is deprecated
+   and goes once every agent is 8 or later. The agent compares the sha256 in constant time, within the expiry, and
    marks itself paired. A repeated `hello` with the same token answers again (the bot may retry
    its checks), any other token is refused. The key is pinned in `relays.host_key`; every later
    call runs with `StrictHostKeyChecking=yes` under `HostKeyAlias=vpn-relay-<id>`, and a relay that
@@ -901,7 +906,8 @@ line, extra words, an argv, an interactive login — is refused with exit 2 befo
 
 | Request | Does |
 |---|---|
-| `hello <token>` | Complete the pairing; answers the relay's facts. The only request before pairing. |
+| `hello` | Complete the pairing; the token is one line on stdin (agent 8). Answers the relay's facts. The only request before pairing. Every answer, a refusal too, carries `agent` (the agent's version) from agent 8 on. |
+| `hello <token>` | The same with the token in the request. **Deprecated**: kept for bots that predate agent 8; it goes once every agent is 8 or later. |
 | `status` | Facts: target, ports, the live DNAT target, what the name resolves to now, `ip_forward`, the units (`vpn-relay.service` and every timer of the set below), the ssh ports, the egress source address, the checkout, the last update, `vpn-relay-apply check`, `vpn-relay-apply input-status` (`input_status`), on a hub its jump line (`jump`: the relays it opens, the key's fingerprint), and from agent 5 `sshd_drift` (the login keys whose `sshd -T` value is not the repo's; cheap, every call) and `sshd_overrides` / `host_check_at` (what the host check's last run named — its `last.json`), [a foreign sshd override](#a-foreign-sshd-override). |
 | `apply target=<dns name> tcp=<ports> udp=<ports>` | Re-point / re-port: refused for a name that is not a name or does not resolve on the relay, a port outside 1..65535, more than 8, a TCP port sshd listens on. Rewrites only `RELAY_UPSTREAM_HOST` / `RELAY_FORWARD_*`, applies, checks; puts `.env` back and re-applies when the ruleset or the check (table, sysctls, the upstream not answering) fails. |
 | `update` | In a transient unit (`systemd-run --wait`): fetch the release tags, pick the newest release ([the same rule as the deploy](#which-revision-a-relay-deploys)) — only forward, never backwards or sideways — and run the relay's deploy for it: `scripts/redeploy.sh` with `DEPLOY_REF=<tag>` (that tag's `deploy.sh`, in its own transient unit, log `/root/deploy-<ts>.log`): the pytest gate, helpers, units and host files, the reload of vpn-relay, the checks; `deploy.sh` rolls back by itself. The agent never checks anything out. The result (`running` / `noop` / `failed` / `succeeded`, `from_commit`, `to_commit`, `release`, `log`; for a failure `reason`, `step`, `excerpt` — the cause deploy.sh reported in its [result line](deployment.md#step-and-result-markers), its step and the lines that tell it; for a success `warnings`) is in `/var/lib/vpn-relay/update.json` and in `status`; a failed `update` answers with the whole result, and the bot shows the cause, the step, those lines and the log path instead of «the relay refused». Minutes: the agent waits up to 45 minutes. |

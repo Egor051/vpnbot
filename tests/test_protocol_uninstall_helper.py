@@ -636,7 +636,8 @@ def test_the_seam_needs_the_stub_dir(host: Host) -> None:
 
 def test_the_helper_is_executable_bash() -> None:
     assert os.access(HELPER, os.X_OK)
-    assert HELPER.read_text(encoding="utf-8").startswith("#!/usr/bin/env bash\n")
+    # A root helper: an absolute interpreter, no PATH lookup (audit Z08).
+    assert HELPER.read_text(encoding="utf-8").startswith("#!/bin/bash\n")
 
 
 # --------------------------------------------------------------------------- #

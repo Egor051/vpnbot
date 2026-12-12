@@ -772,7 +772,8 @@ class TestScriptMetadata:
         assert SPLIT_SCRIPT.exists(), f"{SPLIT_SCRIPT} not found"
         assert os.access(SPLIT_SCRIPT, os.X_OK) or True  # executable bit may not be set in repo
         text = SPLIT_SCRIPT.read_text(encoding="utf-8")
-        assert text.startswith("#!/usr/bin/env bash")
+        # Absolute interpreter: a root helper must not resolve bash through PATH.
+        assert text.startswith("#!/bin/bash\n")
 
     def test_warp_failsafe_script_exists_and_is_executable(self):
         assert FAILSAFE_SCRIPT.exists(), f"{FAILSAFE_SCRIPT} not found"

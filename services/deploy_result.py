@@ -107,6 +107,7 @@ TEXT_STEPS: tuple[tuple[re.Pattern[str], str, str], ...] = (
         r"host invariants: |host files: Phase 1 refused|ssh configuration drift|\bssh port: |\bufw: "
         r"|cannot copy \S+/scripts/vpn-bot-(?:ssh-port|ufw-apply) into|cannot create a temporary file"
         r"|hy2-auth unit|relay: the ruleset does not render|relay: the checkout has no |relay: the unit set is not known"
+        r"|refuse to start under python -O / PYTHONOPTIMIZE"
     ), "checks", "checks"),
     # backup: a relay's Phase 2 backup, before the rollback is armed
     (re.compile(r"was present in Phase 1 but cannot be listed now|backup archive"), "failed", "backup"),

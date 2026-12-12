@@ -3,6 +3,7 @@ import asyncio
 
 from config.settings import Settings, SettingsError, load_settings
 from db.database import Database
+from utils.optimize_guard import refuse_optimized
 from utils.single_instance import SingleInstanceError, SingleInstanceLock
 
 
@@ -25,6 +26,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    refuse_optimized("init_db")
     try:
         asyncio.run(main())
     except SingleInstanceError as exc:

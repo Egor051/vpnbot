@@ -89,7 +89,7 @@ _JUMP_OPEN = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}"
 # The whitelist of scripts/vpn-relay-agent, again: nothing else is ever sent.
 # tests/test_relay_jump.py runs both on the same requests.
 _REQUEST = re.compile(
-    r"hello [A-Za-z0-9_-]{43}|status|update|update-status|rollback|uninstall|input-confirm|input-filter (?:on|off)|jump-off"
+    r"hello(?: [A-Za-z0-9_-]{43})?|status|update|update-status|rollback|uninstall|input-confirm|input-filter (?:on|off)|jump-off"
     r"|ssh-port-finish port=[0-9]{1,5} since=[0-9]{1,12}|ssh-port-keep since=[0-9]{1,12}"
     r"|ssh-port-resume since=[0-9]{1,12}|ssh-port-set port=[0-9]{1,5}|sshd-check|update-log"
     r"|check-sni sni=[A-Za-z0-9.-]{1,253}"
@@ -422,9 +422,11 @@ class RelayAgentClient:
         timeout: float = 60.0,
         sensitive: Sequence[str] = (),
         via: JumpHost | None = None,
+        stdin: str | None = None,
     ) -> AgentReply:
         """Run *request*; ``host_key=None`` = the trust-on-first-use call of a pairing
-        (the relay's hop only: a hub's hop is always pinned)."""
+        (the relay's hop only: a hub's hop is always pinned). *stdin* goes to the agent's
+        stdin (a pairing's bare ``hello``: the token, never in this host's argv)."""
         self.keys.public_key()  # fails early, with a clear reason, without a usable key
         if via is not None:
             if self.jump_keys is None:
@@ -446,13 +448,14 @@ class RelayAgentClient:
                 host, port, request, alias=alias, known_hosts=known_hosts, pinned=host_key is not None,
                 jump=via, jump_known_hosts=jump_known,
             )
-            if via is None:
-                result = await self.runner.run(argv, timeout=timeout, sensitive_values=sensitive, max_output_chars=200_000)
-            else:
-                result = await self.runner.run(
-                    argv, timeout=timeout, sensitive_values=sensitive, max_output_chars=200_000,
-                    env={**os.environ, "SHELL": PROXY_SHELL},
-                )
+            extra: dict[str, Any] = {}
+            if via is not None:
+                extra["env"] = {**os.environ, "SHELL": PROXY_SHELL}
+            if stdin is not None:
+                extra["input_text"] = stdin
+            result = await self.runner.run(
+                argv, timeout=timeout, sensitive_values=sensitive, max_output_chars=200_000, **extra
+            )
             learned = None
             if host_key is None:
                 learned = _learned_key(known_hosts.read_text(encoding="utf-8"), alias)
