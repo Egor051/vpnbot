@@ -362,8 +362,13 @@ AWG_UNIT="${AWG_UNIT:-awg-quick@awg0.service}"
 WARP_IFACE="${WARP_IFACE:-out-warp}"
 # WARP source selectors to verify. The host carries more than one `ip rule`
 # (the AWG client subnet AND the Hysteria2 source address), so this is a list.
-# Override with a space-separated WARP_SRCS env value.
-read -r -a WARP_SRCS <<< "${WARP_SRCS:-10.0.0.0/24 172.16.0.2}"
+# Override with a space-separated WARP_SRCS env value. Without one, the client subnet
+# is AWG_NETWORK of .env (resolve_warp_srcs, once .env is read) — the subnet
+# scripts/vpn-bot-warp-routes diverts (awg0's connected route) — not a literal.
+WARP_SRCS_OVERRIDE="${WARP_SRCS:-}"
+WARP_CLIENT_SUBNET_DEFAULT="10.0.0.0/24"   # == config/settings.py AWG_NETWORK default
+WARP_PROXY_SRC_DEFAULT="172.16.0.2"        # == scripts/vpn-bot-warp-split PROXY_SRC default
+read -r -a WARP_SRCS <<< "${WARP_SRCS:-${WARP_CLIENT_SUBNET_DEFAULT} ${WARP_PROXY_SRC_DEFAULT}}"
 # WARP data-plane oneshots to reapply after an AWG restart, in dependency order
 # (per each unit's After=/Requires=, NOT alphabetical). Host-verify the names.
 WARP_ONESHOTS=(warp-routes.service vpn-bot-warp-split.service vpnbot-hy2-warp-mark.service warp-failsafe.service)
@@ -494,8 +499,10 @@ RELAY_LIVE_RC=""
 # from scripts/ by deploy/setup-nonroot-helper-mode.sh L82-92), vpnbot-hy2-warp-mark
 # (the Hysteria2 -> WARP fwmark tagger, previously hand-maintained on the box) and
 # vpn-bot-db-perms (the vpn.db ownership helper vpn-bot.service runs as
-# ExecStartPre); the backend helpers under deploy/helpers/ are installed by
-# deploy/setup-nonroot-helper-mode.sh and are out of scope here.
+# ExecStartPre); the backend helpers under deploy/helpers/ (helper-nonroot mode:
+# deploy/setup-nonroot-helper-mode.sh installs them once, every deploy keeps them
+# current — Z08-023) and the MTProxy managed-mode wrapper (deploy/run-mtproxy-managed,
+# whose host copy is /opt/vpn-service/scripts/run-mtproxy-managed).
 #
 # THIS LIST MUST COVER EVERY scripts/ FILE THAT IS INSTALLED TO /usr/local/sbin.
 # A helper that is installed on the host but missing here is invisible to the
@@ -512,7 +519,8 @@ RELAY_LIVE_RC=""
 # That second scan is anchored at the install site, so it still fires for a helper
 # whose source is not (or is no longer) a scripts/ file.
 # Format per entry:
-#   "<checkout-relative-source>|<installed-absolute-path>[|<policy>[|<role>[|<absent-reason>]]]"
+#   "<checkout-relative-source>|<installed-absolute-path>[|<policy>[|<role>[|<absent-reason>[|<mode>]]]]"
+# mode (default 0755): the mode an install gives the copy (root:root always).
 # policy (default absent-ok when the field is omitted):
 #   absent-ok  an ABSENT installed copy means the piece it belongs to is not on this
 #              host (WARP not deployed; the relay agent before pairing), so installing
@@ -543,6 +551,18 @@ OUT_OF_REPO_HELPERS=(
   "scripts/warp-failsafe|/usr/local/sbin/warp-failsafe|absent-ok|main|WARP not deployed here"
   "scripts/vpnbot-hy2-warp-mark|/usr/local/sbin/vpnbot-hy2-warp-mark|absent-ok|main|WARP not deployed here"
   "scripts/vpn-bot-db-perms|/usr/local/sbin/vpn-bot-db-perms|required"
+  # The backend helpers of the helper-nonroot mode (deploy/helpers/README.md). A root-model
+  # host has none (the bot runs them from the checkout), so absent-ok; where the mode is set
+  # up a redeploy keeps them current instead of a rerun of the setup script (Z08-023).
+  "deploy/helpers/vpn-bot-socks5-user|/usr/local/sbin/vpn-bot-socks5-user|absent-ok|main|the helper-nonroot mode is not set up on this host (deploy/setup-nonroot-helper-mode.sh)"
+  "deploy/helpers/vpn-bot-xray-apply|/usr/local/sbin/vpn-bot-xray-apply|absent-ok|main|the helper-nonroot mode is not set up on this host (deploy/setup-nonroot-helper-mode.sh)"
+  "deploy/helpers/vpn-bot-awg-apply|/usr/local/sbin/vpn-bot-awg-apply|absent-ok|main|the helper-nonroot mode is not set up on this host (deploy/setup-nonroot-helper-mode.sh)"
+  "deploy/helpers/vpn-bot-mtproxy-apply|/usr/local/sbin/vpn-bot-mtproxy-apply|absent-ok|main|the helper-nonroot mode is not set up on this host (deploy/setup-nonroot-helper-mode.sh)"
+  "deploy/helpers/vpn-bot-protocol-uninstall|/usr/local/sbin/vpn-bot-protocol-uninstall|absent-ok|main|the helper-nonroot mode is not set up on this host (deploy/setup-nonroot-helper-mode.sh)"
+  # The MTProxy managed-mode wrapper: mtproxy.service's ExecStart= (the vpn-bot-managed.conf
+  # drop-in). Installed where managed mode is set up (docs/proxy.md); a changed copy
+  # restarts mtproxy if it was active (install_out_of_repo_helpers). 0700 as the docs set it.
+  "deploy/run-mtproxy-managed|/opt/vpn-service/scripts/run-mtproxy-managed|absent-ok|main|MTProxy managed mode is not set up on this host (docs/proxy.md)|0700"
   # L4 relay data plane: executed by deploy/relay/vpn-relay.service (ExecStart=),
   # so `required` on every relay host; invisible on a main server.
   "scripts/vpn-relay-apply|/usr/local/sbin/vpn-relay-apply|required|relay"
@@ -642,6 +662,8 @@ OUT_OF_REPO_HELPERS=(
 # daemon-reload + `systemctl restart warp-routes` (guarded on pre-state below).
 WARP_ROUTES_HELPER="/usr/local/sbin/vpn-bot-warp-routes"
 WARP_ROUTES_UNIT="warp-routes.service"
+# The MTProxy managed-mode wrapper's host copy (OUT_OF_REPO_HELPERS; mtproxy's ExecStart=).
+MTPROXY_WRAPPER_DST="/opt/vpn-service/scripts/run-mtproxy-managed"
 # The Hysteria2 fwmark helper is ALSO executed by a systemd oneshot
 # (vpnbot-hy2-warp-mark.service). Unlike warp-routes it is re-applied on a
 # was-active basis rather than only on a file change — see the rationale in
@@ -734,6 +756,22 @@ HY2_MARK_UNIT="vpnbot-hy2-warp-mark.service"
 #     gate=<PROTO>    the entry exists only while <PROTO>_ON=yes (resolve_backend_units,
 #                     i.e. <PROTO>_ENABLED in .env); closed = not installed, not checked
 #     when=<path>     the entry exists only on a host where <path> exists (same effect)
+#     restart=-       a change restarts nothing, not even the unit itself (an operator-
+#                     owned state the deploy must not re-apply: the WARP split layer)
+#     restart=<u>[,<u>]  more units a change of this file restarts (a top-level
+#                     *.service of class unit restarts itself; a template never does) —
+#                     each only if it was active before the deploy, waited for like a
+#                     sidecar (mh_restart_changed_units), restarted again on a rollback
+#     render=service-env  src is deploy/service-env/<name>.keys, an allowlist: the
+#                     candidate is the .env entries of those keys, copied verbatim, under
+#                     a generated header with VPNBOT_SERVICE_ENV=<name>
+#                     (deploy/service-env.py render). It is the EnvironmentFile= of the
+#                     unit that runs <name>, so .env (BOT_TOKEN, ...) stays out of that
+#                     process. Phase 1 names the keys that change, never a value.
+#     enable=new      a *.service installed where it did not exist before is enabled
+#                     and started (the gate says the feature is on); one that fails to
+#                     start is disabled again with a WARNING — the feature never ran,
+#                     so the deploy goes on. Without it a service is never enabled.
 #     legacy=<path>   an older name of the same file: a byte-identical legacy copy is
 #                     renamed to <dst> (no restart), a different one stops Phase 1
 #     render=ssh-port src is a TEMPLATE: every line with @SSH_PORT@ is written once
@@ -837,6 +875,42 @@ MANAGED_HOST_FILES=(
   # for snapd: it cannot activate the service between the two.
   "-|/etc/systemd/system/multipathd.socket|-|-|masked|main"
   "-|/etc/systemd/system/multipathd.service|-|-|masked|main"
+  # Repo units of optional features (docs/host-state.md#units-of-optional-features).
+  # A feature is "on" by a signal that already exists; where it is off, its units are
+  # neither installed nor enabled (gated-off), and a service is never enabled by the
+  # deploy except with enable=new. A changed *.service that was active is restarted.
+  # Per-service environment files (render=service-env): each sidecar reads only its
+  # allowlisted keys, never the whole .env (no BOT_TOKEN). Before the units that name
+  # them, so a unit is never installed ahead of its EnvironmentFile=.
+  "deploy/service-env/subscription.keys|/etc/vpn-bot/env/subscription.env|0640|root:vpn-bot|plain|main|gate=SUBSCRIPTION;render=service-env"
+  "deploy/service-env/hy2-auth.keys|/etc/vpn-bot/env/hy2-auth.env|0640|root:vpn-bot|plain|main|gate=HYSTERIA2;render=service-env"
+  "deploy/service-env/ip2asn.keys|/etc/vpn-bot/env/ip2asn.env|0640|root:vpn-bot|plain|main|when=/etc/systemd/system/vpn-bot-ip2asn.timer;render=service-env"
+  # The subscription endpoint: on = SUBSCRIPTION_ENABLED in .env. The first install
+  # enables and starts it (enable=new); later a sidecar restart picks up changes.
+  "deploy/vpn-bot-subscription.service|/etc/systemd/system/vpn-bot-subscription.service|0644|root:root|unit|main|gate=SUBSCRIPTION;enable=new"
+  # ip2asn refresh: on = its timer is installed (the operator's opt-in, docs/operations.md#anomaly-detection-ip-to-asn-database).
+  "deploy/vpn-bot-ip2asn.service|/etc/systemd/system/vpn-bot-ip2asn.service|0644|root:root|unit|main|when=/etc/systemd/system/vpn-bot-ip2asn.timer"
+  "deploy/vpn-bot-ip2asn.timer|/etc/systemd/system/vpn-bot-ip2asn.timer|0644|root:root|unit|main|when=/etc/systemd/system/vpn-bot-ip2asn.timer"
+  # WARP: on = warp-routes.service is installed (docs/warp.md sets it up). The other
+  # WARP units follow it; the reassert timer is enabled where it was not installed yet
+  # (the docs' step), the services keep their enable state.
+  "deploy/warp-routes.service|/etc/systemd/system/warp-routes.service|0644|root:root|unit|main|when=/etc/systemd/system/warp-routes.service"
+  "deploy/warp-routes-reassert.service|/etc/systemd/system/warp-routes-reassert.service|0644|root:root|unit|main|when=/etc/systemd/system/warp-routes.service"
+  "deploy/warp-routes-reassert.timer|/etc/systemd/system/warp-routes-reassert.timer|0644|root:root|unit|main|when=/etc/systemd/system/warp-routes.service"
+  # Never restarted by the deploy (restart=-): the split layer's on/off state is the
+  # operator's (install_out_of_repo_helpers, "EXPLICIT EXCEPTION"), and the failsafe
+  # is a boot watchdog. A changed file takes effect at their next start.
+  "deploy/warp-failsafe.service|/etc/systemd/system/warp-failsafe.service|0644|root:root|unit|main|when=/etc/systemd/system/warp-routes.service;restart=-"
+  "deploy/vpn-bot-warp-split.service|/etc/systemd/system/vpn-bot-warp-split.service|0644|root:root|unit|main|when=/etc/systemd/system/warp-routes.service;restart=-"
+  "deploy/mtproxy-warp.conf|/etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf|0644|root:root|unit|main|gate=MTPROTO;when=/etc/systemd/system/warp-routes.service"
+  # Hysteria2's WARP mark: where the protocol installer put its helper (it installs the
+  # helper and this unit together, only on a WARP host).
+  "deploy/vpnbot-hy2-warp-mark.service|/etc/systemd/system/vpnbot-hy2-warp-mark.service|0644|root:root|unit|main|gate=HYSTERIA2;when=/usr/local/sbin/vpnbot-hy2-warp-mark"
+  # Hysteria2 restarts after a crash (Z08-022). The units themselves stay upstream's
+  # (the protocol installer keeps a differing one); a drop-in per unit file that is
+  # there, the template included. No gate: the drop-in follows the unit file.
+  "deploy/hysteria/10-vpnbot-restart.conf|/etc/systemd/system/hysteria-server.service.d/10-vpnbot-restart.conf|0644|root:root|unit|main|when=/etc/systemd/system/hysteria-server.service"
+  "deploy/hysteria/10-vpnbot-restart.conf|/etc/systemd/system/hysteria-server@.service.d/10-vpnbot-restart.conf|0644|root:root|unit|main|when=/etc/systemd/system/hysteria-server@.service"
   # --- relay -----------------------------------------------------------------
   "deploy/host/ssh/00-vpnrelay-keyonly.conf|/etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf|0644|root:root|ssh|relay"
   # Local forwarding only: a hub forwards the bot's jump key to the relays behind it,
@@ -1203,8 +1277,12 @@ declare -A MH_PRISTINE_COPY=() MH_PRISTINE_HOW=() MH_PRISTINE_WHY=()
 declare -a MH_RETIRED_PRESENT=()
 declare -A HOST_STAGED=()
 declare -a HOST_STAGED_ORDER=()
+declare -a MH_ENABLE_FAILED=()
 declare -a MH_CHANGED=() MH_UNITS_TOUCHED=() MH_ENABLED_BY_US=() MH_SYSCTL_ORDER=() MH_CREATED_DIRS=()
 declare -A MH_UNIT_PRE_ENABLED=() MH_UNIT_PRE_ACTIVE=() MH_SYSCTL_PRE=()
+# The units Phase 2 restarted because their file changed (mh_restart_changed_units), in
+# order: the rollback restarts them again on the restored file (host_files_rollback).
+declare -a MH_RESTARTED=()
 # Host invariants: the rows of the last scripts/vpn-bot-host-check run, its SUMMARY
 # line, which phase ran it and its exit code (empty = not run).
 declare -a HC_ROWS=()
@@ -1329,6 +1407,7 @@ unit_uninstalled_owner() {
 # The removed protocol an OUT_OF_REPO_HELPERS destination belongs to, or nothing.
 helper_uninstalled_owner() {
   if [[ "$1" == /usr/local/sbin/vpnbot-hy2-warp-mark ]] && proto_uninstalled hysteria2; then printf hysteria2; fi
+  if [[ "$1" == "$MTPROXY_WRAPPER_DST" ]] && proto_uninstalled mtproto; then printf mtproto; fi
   return 0
 }
 
@@ -1367,29 +1446,31 @@ helper_absent_reason() {
 # helper absent IS actionable (a unit's Exec*= names it). Only a present-but-
 # different copy is drift, under either policy.
 scan_out_of_repo_helpers() {
-  local root="${1%/}" entry src_rel dst policy role base src
+  local root="${1%/}" entry src_rel dst policy role base src mode
   for entry in "${OUT_OF_REPO_HELPERS[@]}"; do
     # Read the fields positionally: the policy field is OPTIONAL and defaults to
     # absent-ok, so a two-field entry stays valid; the role field is OPTIONAL too
     # and defaults to main. Entries of another role are not this host's helpers.
     # The fifth field (<absent-reason>) is helper_absent_reason's, not this scan's.
-    IFS='|' read -r src_rel dst policy role _ <<< "$entry"
+    IFS='|' read -r src_rel dst policy role _ mode <<< "$entry"
     policy="${policy:-absent-ok}"
+    # The mode field only when the entry sets one (install_out_of_repo_helpers: 0755).
+    [[ "$mode" =~ ^0[0-7]{3}$ ]] && mode="|${mode}" || mode=""
     [[ "${role:-main}" == "${NODE_ROLE:-main}" ]] || continue
     base="$(basename "$dst")"
     src="${root}/${src_rel}"
     # The protocol it serves was removed from the host: neither drift nor absent.
     if [[ -n "$(helper_uninstalled_owner "$dst")" ]]; then
-      printf '%s|%s|%s|uninstalled|%s\n' "$base" "$src" "$dst" "$policy"; continue
+      printf '%s|%s|%s|uninstalled|%s%s\n' "$base" "$src" "$dst" "$policy" "$mode"; continue
     fi
     # Not in this checkout (a relay going back to a release older than the helper,
     # DEPLOY_ROLLBACK=1): nothing to install from — the installed copy stays.
     if [[ ! -e "$src" ]]; then
-      printf '%s|%s|%s|nosource|%s\n' "$base" "$src" "$dst" "$policy"; continue
+      printf '%s|%s|%s|nosource|%s%s\n' "$base" "$src" "$dst" "$policy" "$mode"; continue
     fi
-    if   [[ ! -e "$dst" ]];    then printf '%s|%s|%s|absent|%s\n' "$base" "$src" "$dst" "$policy"
-    elif cmp -s "$src" "$dst"; then printf '%s|%s|%s|synced|%s\n' "$base" "$src" "$dst" "$policy"
-    else                            printf '%s|%s|%s|drift|%s\n'  "$base" "$src" "$dst" "$policy"; fi
+    if   [[ ! -e "$dst" ]];    then printf '%s|%s|%s|absent|%s%s\n' "$base" "$src" "$dst" "$policy" "$mode"
+    elif cmp -s "$src" "$dst"; then printf '%s|%s|%s|synced|%s%s\n' "$base" "$src" "$dst" "$policy" "$mode"
+    else                            printf '%s|%s|%s|drift|%s%s\n'  "$base" "$src" "$dst" "$policy" "$mode"; fi
   done
 }
 
@@ -1409,20 +1490,21 @@ role_helper_dsts() {
 # it was active pre-deploy, then verifies no drift remains. Runs while traps are
 # armed, so a failure routes through rollback_now (bot never left stopped).
 install_out_of_repo_helpers() {
-  local base src dst state policy changed=0 routes_changed=0
+  local base src dst state policy mode changed=0 routes_changed=0 wrapper_changed=0
   log "refreshing out-of-repo privileged helpers from the checkout (closes helper drift)"
   # Process substitution (not a pipe) keeps the loop in this shell so changed /
   # routes_changed survive it.
-  while IFS='|' read -r base src dst state policy; do
+  while IFS='|' read -r base src dst state policy mode; do
     [[ -n "$base" ]] || continue
     policy="${policy:-absent-ok}"
+    mode="${mode:-0755}"
     case "$state" in
       absent)
         if [[ "$policy" == "required" ]]; then
           # A unit names this helper in Exec*=, so an absent copy is not "subsystem
           # not deployed" — it is a unit that would fail 203/EXEC. Install it.
           log "  ${base}: required helper missing on this host — installing"
-          install -o root -g root -m 0755 "$src" "$dst" \
+          mh_install_atomic "$src" "$dst" "$mode" root:root \
             || rollback_now "failed to install required helper ${base} from ${src} to ${dst}"
           changed=1
         else
@@ -1434,10 +1516,11 @@ install_out_of_repo_helpers() {
       nosource) log "  ${base}: not in this checkout (an older release) — the installed copy is left as it is" ;;
       drift)
         log "  ${base}: installed copy drifted from the checkout — reinstalling"
-        install -o root -g root -m 0755 "$src" "$dst" \
+        mh_install_atomic "$src" "$dst" "$mode" root:root \
           || rollback_now "failed to install ${base} from ${src} to ${dst}"
         changed=1
         [[ "$dst" == "$WARP_ROUTES_HELPER" ]] && routes_changed=1
+        [[ "$dst" == "$MTPROXY_WRAPPER_DST" ]] && wrapper_changed=1
         ;;
     esac
   done < <(scan_out_of_repo_helpers "$APP_DIR")
@@ -1455,10 +1538,30 @@ install_out_of_repo_helpers() {
       # client the data-plane probe SKIPS and the helper still exits 0, so a skip
       # can never fail this restart — we deliberately do NOT fail the deploy on a
       # skipped data-plane check. A non-zero exit here is a REAL routing failure.
+      # The rollback restores the old helper and restarts the unit again (MH_RESTARTED).
+      MH_RESTARTED+=("$WARP_ROUTES_UNIT")
       systemctl restart "$WARP_ROUTES_UNIT" \
         || rollback_now "${WARP_ROUTES_UNIT} restart failed after the helper refresh (real routing failure — an idle-client data-plane SKIP would have exited 0)"
     else
       warn "  ${WARP_ROUTES_UNIT} pre-state=${pre:-<none>} (not active) — fresh helper installed but NOT restarted (respecting operator intent)"
+    fi
+  fi
+
+  # The MTProxy wrapper is mtproxy's ExecStart=: a new copy runs from the next start.
+  # Restart mtproxy only when the wrapper changed AND mtproxy was active before the
+  # deploy (an operator who stopped it keeps it stopped); the rollback restores the old
+  # wrapper and restarts it again (MH_RESTARTED).
+  if [[ "$wrapper_changed" == "1" ]]; then
+    local mt_unit="${MTPROTO_SERVICE_NAME_V:-mtproxy}.service" mt_pre mt_post
+    mt_pre="${U_PRE_ACTIVE[$mt_unit]:-$(systemctl is-active "$mt_unit" 2>/dev/null || true)}"
+    if [[ "$mt_pre" == "active" ]]; then
+      log "  ${mt_unit} was active pre-deploy — restarting it on the new wrapper"
+      MH_RESTARTED+=("$mt_unit")
+      systemctl restart "$mt_unit" || true
+      mt_post="$(wait_unit_active "$mt_unit" "$SIDECAR_ACTIVE_WAIT")" \
+        || rollback_now "${mt_unit} did not come back on the new ${MTPROXY_WRAPPER_DST}: active before, ${mt_post} after ${SIDECAR_ACTIVE_WAIT}s"
+    else
+      log "  ${mt_unit} pre-state=${mt_pre:-<none>} (not active) — new wrapper installed, not started (it runs from the next start)"
     fi
   fi
 
@@ -1517,7 +1620,7 @@ install_out_of_repo_helpers() {
   # `required` helper may still be absent. This is the hard gate the task requires —
   # the repo copy and the installed copy MUST match.
   local bad=()
-  while IFS='|' read -r base src dst state policy; do
+  while IFS='|' read -r base src dst state policy _; do
     [[ "$state" == "drift" ]] && bad+=("${base} (drift)")
     [[ "$state" == "absent" && "${policy:-absent-ok}" == "required" ]] && bad+=("${base} (still absent)")
   done < <(scan_out_of_repo_helpers "$APP_DIR")
@@ -1645,6 +1748,12 @@ mh_entry_state() {
     if ! MH_SRCPATH="$(mh_render_src "$root" "$MH_SRC" "$SSH_PLAN_LISTEN")"; then
       MH_SRCPATH="-"; MH_STATE="cannot-render"
       MH_DETAIL="no SSH port plan to render ${MH_SRC} from (SSH PORT above) — left as it is"
+      return 0
+    fi
+  elif [[ "$(mh_opt "$MH_OPTS" render)" == "service-env" ]] && mh_gate_open "$MH_OPTS"; then
+    if ! MH_SRCPATH="$(mh_render_service_env "$root" "$MH_SRC")"; then
+      MH_SRCPATH="-"; MH_STATE="cannot-render"
+      MH_DETAIL="deploy/service-env.py refused ${MH_SRC} or ${ENV_FILE} (the line above) — left as it is"
       return 0
     fi
   else
@@ -1812,6 +1921,32 @@ mh_render_src() {
     fi
   fi
   printf '%s' "$out"
+}
+
+# --- render=service-env: per-service environment files ------------------------------
+# <root>/<src> (deploy/service-env/<name>.keys) applied to .env by <root>'s
+# deploy/service-env.py, under MH_CAND_DIR; prints the path. One rendering per <root>
+# and run: Phase 1 and Phase 2 compare and install the same bytes.
+mh_render_service_env() {
+  local root="${1%/}" src="$2" name out
+  name="$(basename "$src" .keys)"
+  mh_candidate_dir_init
+  out="${MH_CAND_DIR}/service-env${root}/${name}.env"
+  if [[ ! -f "$out" ]]; then
+    mkdir -p "$(dirname "$out")" || return 1
+    if ! python3 -I "${root}/deploy/service-env.py" render "$name" "${root}/${src}" "$ENV_FILE" > "$out"; then
+      rm -f "$out"; return 1
+    fi
+  fi
+  printf '%s' "$out"
+}
+
+# The keys whose entries differ between the host copy and the candidate — Phase 1
+# prints these instead of a diff: the file carries .env values (secrets among them).
+mh_show_env_keys() {   # $1 host copy, $2 candidate
+  local out
+  out="$(python3 -I "${WT:-$APP_DIR}/deploy/service-env.py" keys-changed "$1" "$2" 2>&1 || true)"
+  printf '%s\n' "${out:-(the generated header only)}" | sed 's/^/      key /'
 }
 
 # The template (checkout-relative src) of this role's render=ssh-port entry for <dst>.
@@ -2276,6 +2411,25 @@ mh_show_diff() {   # $1 host copy, $2 repo copy (or the package default: $3 = it
   printf '%s\n' "$out" | sed 's/^/      /'
 }
 
+# One phrase for Phase 1's «would install/update» line: what Phase 2 changes in <dst>
+# (the whole diff is printed above it).
+mh_short_diff() {   # $1 state, $2 host copy, $3 candidate
+  local plus minus
+  case "$1" in
+    absent) printf 'new file, %s lines' "$(wc -l < "$3" 2>/dev/null | tr -d ' ')" ;;
+    rename) printf 'renamed from its legacy name, same content' ;;
+    drift)
+      if command -v diff >/dev/null 2>&1; then
+        read -r plus minus < <(diff -U0 -- "$2" "$3" 2>/dev/null \
+          | awk 'NR > 2 && /^\+/ { p++ } NR > 2 && /^-/ { m++ } END { print p + 0, m + 0 }')
+        printf '+%s -%s lines' "${plus:-0}" "${minus:-0}"
+      else
+        printf 'content differs'
+      fi ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 mh_action_text() {   # $1 class, $2 state, $3 dst
   local verb="installs"
   [[ "$2" == "drift" ]] && verb="reinstalls (diff above)"
@@ -2311,7 +2465,7 @@ mh_action_text() {   # $1 class, $2 state, $3 dst
             echo "Phase 2 ${verb}, then reloads ssh and checks it listens"
           fi ;;
         sysctl)   echo "Phase 2 ${verb}, then sysctl -e -p" ;;
-        unit)     echo "Phase 2 ${verb}, then daemon-reload$([[ "$3" == *.timer ]] && printf ' + enable --now')" ;;
+        unit)     echo "Phase 2 ${verb}, then daemon-reload$([[ "$3" == *.timer ]] && printf ' + enable --now')$([[ "$2" == absent && "$3" == *.service && "$(mh_opt "$(mh_entry_opts "$3")" enable)" == new ]] && printf ' + enable --now (enable=new; a failed start is disabled again with a WARNING)')$([[ "$2" == drift && -n "$(mh_restart_units unit "$3" "$(mh_entry_opts "$3")")" ]] && printf ' + restart %s if it was active' "$(mh_restart_units unit "$3" "$(mh_entry_opts "$3")" | paste -sd, -)")" ;;
         journald) echo "Phase 2 ${verb}, then restarts systemd-journald" ;;
         networkd) echo "Phase 2 ${verb} (effective at the next systemd-networkd restart)" ;;
         plain)    echo "Phase 2 ${verb} (nothing is reloaded)" ;;
@@ -2376,7 +2530,10 @@ managed_host_phase1() {
         mh_show_diff "$t" "$src" ;;
       absent|drift|rename)
         if [[ "$state" == "drift" && "$class" == "pristine" ]]; then mh_show_diff "$dst" "$src" "package default"
+        elif [[ "$state" == "drift" && "$(mh_opt "$(mh_entry_opts "$dst")" render)" == "service-env" ]]; then
+          mh_show_env_keys "$dst" "$src"
         elif [[ "$state" == "drift" ]]; then mh_show_diff "$dst" "$src"; fi
+        log "  would install/update: ${dst} ($(mh_short_diff "$state" "$dst" "$src"))"
         # A migration step of a render=ssh-port file is not a hand edit: no knob.
         if [[ "$class" == "ssh" && "$state" == "drift" && -z "${MH_SSH_STEP[$dst]:-}" ]]; then ssh_drift+=("$dst"); fi
         if cand="$(mh_candidate "$src" "$dst" "$mode")"; then
@@ -2436,6 +2593,18 @@ managed_host_phase1() {
 }
 
 # The opts field of the entry for <dst> (this role), for the report helpers.
+# Is <src> (a repo path, e.g. deploy/warp-routes.service) the source of a
+# MANAGED_HOST_FILES entry of this role? Such a file is installed and kept in sync by
+# Phase 2 (where its gate is open), so the report-only unit drift gate skips it.
+mh_registry_src() {
+  local entry
+  for entry in "${MANAGED_HOST_FILES[@]}"; do
+    mh_parse "$entry"
+    if [[ "$MH_SRC" == "$1" && "$MH_ROLE" == "${NODE_ROLE:-main}" ]]; then return 0; fi
+  done
+  return 1
+}
+
 mh_entry_opts() {
   local entry
   for entry in "${MANAGED_HOST_FILES[@]}"; do
@@ -2992,6 +3161,18 @@ restore_host_paths() {
   done
 }
 
+# Install <src> as <dst> atomically: a hidden temporary next to <dst> (same file
+# system; a name no reader picks up — not *.conf, *.service, ...) gets the mode and
+# owner first, then one rename replaces <dst>. A reader (systemd, sshd, logrotate)
+# sees the old file or the new one, never a half-written or wrong-mode one.
+mh_install_atomic() {   # $1 src, $2 dst, $3 mode, $4 owner:group
+  local tmp
+  tmp="$(dirname "$2")/.$(basename "$2").vpnbot-new.$$"
+  rm -f "$tmp"
+  if ! install -o "${4%%:*}" -g "${4#*:}" -m "$3" "$1" "$tmp"; then rm -f "$tmp"; return 1; fi
+  if ! mv -f "$tmp" "$2"; then rm -f "$tmp"; return 1; fi
+}
+
 # Did <path> exist when Phase 2 staged it?
 mh_existed_before() { [[ -e "${STAGE}${1}" || -L "${STAGE}${1}" ]]; }
 
@@ -3014,6 +3195,106 @@ mh_masked_by_us() {
 }
 
 mh_is_unit_file() { [[ "$1" == "${SYSTEMD_UNIT_DIR}/"* && "$1" =~ \.(service|timer|socket|path)$ ]]; }
+
+# The units a change of the entry <dst> restarts, one per line — Phase 2 restarts those
+# that were ACTIVE before the deploy (mh_restart_changed_units). A *.service file of
+# class unit restarts itself; opts restart=<unit>[,<unit>] names more (the unit an
+# environment file feeds, a drop-in whose change needs a restart). A timer, a drop-in
+# without the opt and every other class restart nothing.
+mh_restart_units() {   # $1 class, $2 dst, $3 opts
+  local extra u
+  local -a list=() more=()
+  if [[ "$1" == "unit" && "$2" == "${SYSTEMD_UNIT_DIR}/"*.service && "$(dirname "$2")" == "$SYSTEMD_UNIT_DIR" \
+        && "$2" != *@.service ]]; then
+    list+=("$(basename "$2")")
+  fi
+  extra="$(mh_opt "$3" restart)"
+  # restart=- : a change restarts nothing (the unit reads the file at its next start).
+  if [[ "$extra" == "-" ]]; then return 0; fi
+  if [[ -n "$extra" ]]; then IFS=',' read -r -a more <<< "$extra"; list+=("${more[@]}"); fi
+  for u in "${list[@]}"; do [[ -n "$u" ]] && printf '%s\n' "$u"; done
+  return 0
+}
+
+# Is <unit> one of the sidecars restart_sidecar_units restarts after vpn-bot anyway?
+mh_is_sidecar() {
+  local s
+  local -a list=("${SIDECAR_UNITS[@]}")
+  (( ${#list[@]} > 0 )) || readarray -t list < <(sidecar_units)
+  for s in "${list[@]}"; do [[ "$s" == "$1" ]] && return 0; done
+  return 1
+}
+
+# Phase 2, once the changed unit files are loaded (daemon-reload): restart every unit a
+# changed entry names (mh_restart_units) that was active before the deploy — once, with
+# the sidecars' wait (wait_unit_active: active within SIDECAR_ACTIVE_WAIT). A unit that
+# was not active is left so: the deploy never starts what was not running. The sidecars
+# are left to restart_sidecar_units, which restarts them after vpn-bot and the
+# shared-WAL gate anyway. A unit that does not come back is rollback_now: the rollback
+# puts its old file back and restarts it on that (host_files_rollback).
+mh_restart_changed_units() {
+  local row class dst how u post rc opts
+  local -A seen=()
+  for row in "${MH_CHANGED[@]}"; do
+    IFS='|' read -r class dst how <<< "$row"
+    case "$how" in absent|drift|rename) ;; *) continue ;; esac
+    opts="$(mh_entry_opts "$dst")"
+    # A first install with enable=new is started by mh_enable_new_services instead.
+    if [[ "$how" == "absent" && "$(mh_opt "$opts" enable)" == "new" ]]; then continue; fi
+    while IFS= read -r u; do
+      [[ -n "$u" && -z "${seen[$u]:-}" ]] || continue
+      seen[$u]=1
+      if [[ "${MH_UNIT_PRE_ACTIVE[$u]:-}" != "active" ]]; then
+        log "  ${u}: ${dst} changed; ${u} was ${MH_UNIT_PRE_ACTIVE[$u]:-not active} before the deploy — not started"
+        continue
+      fi
+      if mh_is_sidecar "$u"; then
+        log "  ${u}: ${dst} changed; restarted with the sidecars once vpn-bot is up (restart_sidecar_units)"
+        continue
+      fi
+      log "  restarting ${u} (active before the deploy; ${dst} changed)"
+      MH_RESTARTED+=("$u")
+      systemctl restart "$u" && rc=0 || rc=$?
+      if ! post="$(wait_unit_active "$u" "$SIDECAR_ACTIVE_WAIT")"; then
+        rollback_now "${u} did not come back after ${dst} changed: active before, ${post} after ${SIDECAR_ACTIVE_WAIT}s (systemctl restart rc=${rc})"
+        # shellcheck disable=SC2317  # reached when a test replaces rollback_now
+        return 1
+      fi
+      log "  ${u}: restarted — active"
+    done < <(mh_restart_units "$class" "$dst" "$opts")
+  done
+  return 0
+}
+
+# Phase 2, after restart_sidecar_units (a new sidecar opens vpn.db too, so only once
+# vpn-bot is up and the shared-WAL ownership gate passed): opts enable=new — a *.service this run installed where
+# none existed before is enabled and started (its gate says the feature is on). One
+# that does not come up is disabled again with a WARNING and the deploy goes on: the
+# feature never ran on this host, so nothing that worked is broken. The rollback
+# disables what this enabled (MH_ENABLED_BY_US).
+mh_enable_new_services() {
+  local row class dst how u post opts
+  for row in "${MH_CHANGED[@]}"; do
+    IFS='|' read -r class dst how <<< "$row"
+    [[ "$class" == "unit" && "$how" == "absent" && "$dst" == *.service ]] || continue
+    [[ "$(dirname "$dst")" == "$SYSTEMD_UNIT_DIR" && "$dst" != *@.service ]] || continue
+    opts="$(mh_entry_opts "$dst")"
+    [[ "$(mh_opt "$opts" enable)" == "new" ]] || continue
+    mh_existed_before "$dst" && continue
+    u="$(basename "$dst")"
+    mh_note_unit "$u"
+    MH_ENABLED_BY_US+=("$u")
+    post="enable failed"
+    if systemctl enable --now --quiet "$u" && post="$(wait_unit_active "$u" "$SIDECAR_ACTIVE_WAIT")"; then
+      log "  ${u}: new — enabled + started (a first install; its feature is on)"
+    else
+      systemctl disable --now --quiet "$u" >/dev/null 2>&1 || true
+      MH_ENABLE_FAILED+=("$u")
+      warn "  ${u}: installed but did not start (${post}) — disabled again, the deploy goes on (it never ran on this host); see journalctl -u ${u}"
+    fi
+  done
+  return 0
+}
 
 # A drop-in of the sshd_config next to SSHD_CONFIG (a retired one needs an ssh reload).
 mh_is_sshd_dropin() { [[ "$1" == "$(dirname "$SSHD_CONFIG")/sshd_config.d/"* ]]; }
@@ -3279,8 +3560,10 @@ install_managed_host_files() {
           MH_CREATED_DIRS+=("$dir")
         fi
         if [[ "$MH_CLASS" == "unit" && "$MH_DST" == *.timer ]]; then mh_note_unit "$(basename "$MH_DST")"; fi
+        # The pre-deploy state of every unit this change may restart (mh_restart_changed_units).
+        while IFS= read -r u; do mh_note_unit "$u"; done < <(mh_restart_units "$MH_CLASS" "$MH_DST" "$MH_OPTS")
         if [[ "$MH_CLASS" == "sysctl" ]]; then mh_note_sysctl "$MH_SRCPATH"; fi
-        install -o "${MH_OWNER%%:*}" -g "${MH_OWNER#*:}" -m "$MH_MODE" "$MH_SRCPATH" "$MH_DST" \
+        mh_install_atomic "$MH_SRCPATH" "$MH_DST" "$MH_MODE" "$MH_OWNER" \
           || rollback_now "failed to install ${MH_SRCPATH} to ${MH_DST}"
         MH_CHANGED+=("${MH_CLASS}|${MH_DST}|${MH_STATE}")
         log "  ${MH_DST}: ${MH_STATE} -> installed from ${MH_SRC} (${MH_MODE} ${MH_OWNER})" ;;
@@ -3351,6 +3634,7 @@ install_managed_host_files() {
       log "  ${u}: was ${MH_UNIT_PRE_ENABLED[$u]:-not enabled} before — left so"
     fi
   done
+  mh_restart_changed_units
   for t in "${sysctl_files[@]}"; do
     out="$(sysctl -e -p "$t" 2>&1)" || rollback_now "sysctl -e -p ${t} failed: ${out}"
     log "  sysctl -e -p ${t}: applied"
@@ -3402,6 +3686,24 @@ host_files_summary() {
 #      enable/active state of every unit touched, the pre-deploy runtime value of
 #      every sysctl key applied, journald, and ssh — sshd -t on the RESTORED config
 #      first; if that fails ssh is NOT reloaded or restarted (loud FAIL instead).
+# Rollback: a unit the deploy restarted on a changed file (mh_restart_changed_units) or
+# on a refreshed helper (install_out_of_repo_helpers) still runs the new one — restart it
+# on the restored file, once the restore and the daemon-reload are done.
+mh_rollback_restart() {
+  local u
+  local -A done_=()
+  for u in "${MH_RESTARTED[@]}"; do
+    [[ -z "${done_[$u]:-}" ]] || continue
+    done_[$u]=1
+    if [[ "$(systemctl is-active "$u" 2>/dev/null || true)" == "active" ]]; then
+      systemctl restart "$u"; echo "restart ${u} (the deploy restarted it on its new file; now on the restored one): rc=$?"
+    else
+      systemctl start "$u"; echo "start ${u} (the deploy restarted it on its new file; active before the deploy): rc=$?"
+    fi
+  done
+  return 0
+}
+
 host_files_rollback() {
   local u row class dst how reload=0 journald=0 resolved=0 sock=0 conf=0 k now out rc d
   for u in "${MH_ENABLED_BY_US[@]}"; do
@@ -3411,7 +3713,8 @@ host_files_rollback() {
   restore_host_paths
   ssh_port_rollback
   ufw_rollback
-  (( ${#MH_CHANGED[@]} > 0 )) || return 0
+  # Only helpers changed (install_out_of_repo_helpers): restore done, restart what ran them.
+  if (( ${#MH_CHANGED[@]} == 0 )); then mh_rollback_restart; return 0; fi
   for row in "${MH_CHANGED[@]}"; do
     IFS='|' read -r class dst how <<< "$row"
     [[ "$how" == "meta" ]] && continue
@@ -3451,6 +3754,7 @@ host_files_rollback() {
       systemctl stop "$u"; echo "stop ${u} (${MH_UNIT_PRE_ACTIVE[$u]:-inactive} before the deploy): rc=$?"
     fi
   done
+  mh_rollback_restart
   for k in "${MH_SYSCTL_ORDER[@]}"; do
     if [[ -n "${MH_SYSCTL_PRE[$k]}" ]]; then
       relay_restore_sysctl "$k" "${MH_SYSCTL_PRE[$k]}"
@@ -3506,6 +3810,9 @@ hc_registry_lines() {
     if [[ "$MH_CLASS" != "absent" ]] && ! mh_gate_open "$MH_OPTS"; then continue; fi
     if [[ "$(mh_opt "$MH_OPTS" render)" == "ssh-port" ]] \
        && rendered="$(mh_render_src "${1:-$APP_DIR}" "$MH_SRC" "$SSH_PLAN_LISTEN")"; then
+      entry="${rendered}|${MH_DST}|${MH_MODE}|${MH_OWNER}|${MH_CLASS}|${MH_ROLE}|${MH_OPTS}"
+    elif [[ "$(mh_opt "$MH_OPTS" render)" == "service-env" ]] \
+         && rendered="$(mh_render_service_env "${1:-$APP_DIR}" "$MH_SRC")"; then
       entry="${rendered}|${MH_DST}|${MH_MODE}|${MH_OWNER}|${MH_CLASS}|${MH_ROLE}|${MH_OPTS}"
     fi
     printf '%s\n' "$entry"
@@ -3838,7 +4145,14 @@ env_val() {
                                   -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")"
   printf '%s' "$val"
 }
-is_true() { case "${1,,}" in true|1|yes|on) return 0;; *) return 1;; esac; }
+# The true values of config/settings.py _bool (case-insensitive, surrounding blanks
+# ignored); scripts/vpn-bot-host-check gate_open is the same table
+# (tests/test_bool_parity.py runs all three).
+is_true() {
+  local v="${1,,}"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in true|1|yes|y|on) return 0;; *) return 1;; esac
+}
 
 # The stricter .env reader for NODE_ROLE (and nothing on the main path): the sed
 # pipeline of scripts/vpnbot-hy2-warp-mark (HYSTERIA2_PORT), which on top of
@@ -4298,15 +4612,64 @@ check_hardening_regression() {
 
 # --------------------------------------------------------------------------- #
 # Sudoers audit across the WHOLE /etc/sudoers.d/ directory, not just $SUDOERS_FILE.
-# A dangerous grant (NOPASSWD: ALL, or a generic shell/interpreter) in ANY active
-# file is fatal. sudo ignores filenames containing a '.' or ending in '~', so
+# A generic shell/interpreter grant in ANY active file is fatal. A NOPASSWD: ALL
+# grant is fatal when it can reach one of the project's service users
+# (SUDOERS_SERVICE_USERS: the bot's, Hysteria2's, MTProxy's) — by name, by one of
+# their groups, through ALL or through a User_Alias — and a WARNING for anyone else
+# (an operator's own admin account is the operator's call, Z08-021). sudo ignores filenames containing a '.' or ending in '~', so
 # such a file is inert TODAY but one rename from live — flag it (WARN), don't
 # ignore it. (The host carries vpnbot.bak-pr118 exactly like this.)
+SUDOERS_D="/etc/sudoers.d"
+SUDOERS_SERVICE_USERS=(vpn-bot hysteria mtproxy)
+
+# The NOPASSWD: ALL lines of sudoers text $1 whose user list can reach a project
+# service user, one per line ("<user spec>: <line>"); nothing when none can.
+sudoers_service_grants() {
+  local users
+  users="$(printf '%s ' "${SUDOERS_SERVICE_USERS[@]}" "${INCOMING_USER:-}")"
+  printf '%s\n' "$1" | awk -v users="$users" '
+    function reaches(spec,   n, i, item, a, m, j) {
+      n = split(spec, a, ",")
+      for (i = 1; i <= n; i++) {
+        item = a[i]; gsub(/^[[:space:]!]+|[[:space:]]+$/, "", item)
+        if (item == "ALL") return 1
+        if (item ~ /^%/) { sub(/^%:?/, "", item); if (item in svc) return 1; continue }
+        if (item in svc) return 1
+        if (item ~ /^[A-Z][A-Z0-9_]*$/) {
+          # A User_Alias: its members, or (not defined here) assume it may reach one.
+          if (!(item in alias)) return 1
+          if (reaches(alias[item])) return 1
+        }
+      }
+      return 0
+    }
+    BEGIN { m = split(users, u, " "); for (j = 1; j <= m; j++) if (u[j] != "" && u[j] != "root") svc[u[j]] = 1 }
+    /^[[:space:]]*(#|;|$)/ { next }
+    { lines[++nl] = $0 }
+    $1 == "User_Alias" {
+      s = $0; sub(/^[[:space:]]*User_Alias[[:space:]]+/, "", s)
+      name = s; sub(/[[:space:]]*=.*/, "", name); val = s; sub(/^[^=]*=[[:space:]]*/, "", val)
+      # "User_Alias A = x : B = y" defines two: the first one keeps only its own members.
+      sub(/[[:space:]]*:.*/, "", val)
+      alias[name] = val
+    }
+    END {
+      for (k = 1; k <= nl; k++) {
+        if (lines[k] !~ /NOPASSWD:[[:space:]]*ALL/) continue
+        # "alice, bob ALL=..." is one user list: join the commas before taking it.
+        l = lines[k]; gsub(/[[:space:]]*,[[:space:]]*/, ",", l)
+        split(l, f, /[[:space:]]+/); spec = (f[1] == "" ? f[2] : f[1])
+        if (spec ~ /^(Defaults|User_Alias|Runas_Alias|Host_Alias|Cmnd_Alias)/) continue
+        if (reaches(spec)) print spec ": " lines[k]
+      }
+    }'
+}
+
 check_sudoers_dir() {
   shopt -s nullglob
-  local f base inert active
+  local f base inert active hits
   local shell_re='/(sh|bash|dash|zsh|su|env|python[0-9.]*|perl|ruby|tee|find|vi|vim|less|more|awk|nmap|man)([[:space:]]|,|$)'
-  for f in /etc/sudoers.d/*; do
+  for f in "${SUDOERS_D}"/*; do
     [[ -f "$f" ]] || continue
     base="$(basename "$f")"
     inert="no"
@@ -4320,8 +4683,15 @@ check_sudoers_dir() {
     # grep reads to EOF (no `-q`, output discarded): a match on an early line of a
     # multi-line $active must not SIGPIPE the printf and hide the grant under pipefail.
     if printf '%s\n' "$active" | grep -E 'NOPASSWD:[[:space:]]*ALL' >/dev/null; then
-      if [[ "$inert" == "no" ]]; then die "${f} contains a NOPASSWD: ALL grant"
-      else warn "${f} contains a NOPASSWD: ALL grant (currently inert)"; fi
+      hits="$(sudoers_service_grants "$active")"
+      if [[ "$inert" == "yes" ]]; then
+        warn "${f} contains a NOPASSWD: ALL grant (currently inert)"
+      elif [[ -n "$hits" ]]; then
+        printf '%s\n' "$hits" | sed 's/^/    /' >&2
+        die "${f} gives a project service user (${SUDOERS_SERVICE_USERS[*]}) NOPASSWD: ALL (above) — remove that grant; nothing was changed"
+      else
+        warn "${f} contains a NOPASSWD: ALL grant for an account that is not a service user of the project — the operator's decision, not fatal (Z08-021)"
+      fi
     fi
     if printf '%s\n' "$active" | grep -E "$shell_re" >/dev/null; then
       if [[ "$inert" == "no" ]]; then die "${f} grants a generic shell / interpreter command"
@@ -4337,6 +4707,24 @@ check_sudoers_dir() {
 # --------------------------------------------------------------------------- #
 # WARP data-plane fact check (used after an AWG restart during rollback)
 # --------------------------------------------------------------------------- #
+# The AWG client subnet the check looks for: AWG_NETWORK of .env as `ip rule` prints
+# it (the network address: 10.8.0.1/24 -> 10.8.0.0/24), the settings default when it is
+# unset. A value that is not an IPv4 network leaves the default (the bot refuses such a
+# .env anyway). An explicit WARP_SRCS from the caller wins.
+resolve_warp_srcs() {
+  local raw net
+  [[ -z "$WARP_SRCS_OVERRIDE" ]] || return 0
+  raw="$(env_val AWG_NETWORK)"
+  net="$WARP_CLIENT_SUBNET_DEFAULT"
+  if [[ -n "$raw" ]]; then
+    net="$(python3 -I -c 'import ipaddress, sys
+n = ipaddress.ip_network(sys.argv[1], strict=False)
+print(n if n.version == 4 else "")' "$raw" 2>/dev/null || true)"
+    [[ -n "$net" ]] || { warn "AWG_NETWORK=${raw} is not an IPv4 network — the WARP check looks for ${WARP_CLIENT_SUBNET_DEFAULT}"; net="$WARP_CLIENT_SUBNET_DEFAULT"; }
+  fi
+  WARP_SRCS=("$net" "$WARP_PROXY_SRC_DEFAULT")
+}
+
 warp_dataplane_ok() {
   local fwmark tbl src rules missing=()
   rules="$(ip rule show 2>/dev/null || true)"
@@ -4451,8 +4839,8 @@ subscription_missing_ports() {
 
 # Reports whether the endpoint unit is installed/active and whether the ports it
 # is configured to bind are actually listening. NEVER fatal: the feature is gated
-# by SUBSCRIPTION_ENABLED, the unit is drift-installed by hand, and a host that
-# has not deployed it at all is a normal, expected state. Echoes one status phrase
+# by SUBSCRIPTION_ENABLED (MANAGED_HOST_FILES installs the unit while it is on), and a
+# host that does not run it at all is a normal, expected state. Echoes one status phrase
 # and returns 0 (nothing to flag) / 1 (worth an operator's eye).
 #
 # A non-zero return is a `warn` line and nothing else: both call sites use
@@ -4470,7 +4858,7 @@ subscription_endpoint_status() {
   public_port="$(env_or SUBSCRIPTION_PUBLIC_PORT 0)"
   states="$(unit_states "$SUBSCRIPTION_UNIT")"
   if ! unit_exists "$SUBSCRIPTION_UNIT"; then
-    echo "SUBSCRIPTION_ENABLED=true but ${SUBSCRIPTION_UNIT} is not installed (${states}) — install it by hand (see the unit header)"
+    echo "SUBSCRIPTION_ENABLED=true but ${SUBSCRIPTION_UNIT} is not installed (${states}) — Phase 2 installs it and starts it the first time (MANAGED_HOST_FILES, enable=new)"
     return 1
   fi
   if ! command -v ss >/dev/null 2>&1; then
@@ -4517,8 +4905,9 @@ subscription_endpoint_status() {
 # The names come from the variables that ALREADY carry them ($SUBSCRIPTION_UNIT and
 # the .env-derived $HY2_AUTH_SERVICE_NAME_V), never from a literal, so a host that
 # renamed either unit in .env stays covered. An ABSENT unit is a normal host, not a
-# fault: protocols are modular and BOTH units are drift-installed by hand — deploy.sh
-# still does not install, enable or start either of them.
+# fault: both features are optional. restart_sidecar_units never installs, enables or
+# starts either of them (the units come from MANAGED_HOST_FILES and hy2_auth_unit_install;
+# only a first install with enable=new is started, by mh_enable_new_services).
 sidecar_units() {
   local hy2_auth="${HY2_AUTH_SERVICE_NAME_V:-}"
   # Phase 1 resolves this from .env (resolve_backend_units) long before the
@@ -5595,6 +5984,11 @@ resolve_backend_units() {
   SOCKS5_ON="$(yesno "$(env_val SOCKS5_ENABLED)")"
   MTPROTO_ON="$(yesno "$(env_val MTPROTO_ENABLED)")"
   HYSTERIA2_ON="$(yesno "$(env_val HYSTERIA2_ENABLED)")"
+  # Not a protocol (no uninstall marker, not in PROTO_*): only the MANAGED_HOST_FILES
+  # gate of the subscription endpoint's unit (gate=SUBSCRIPTION).
+  # Read by mh_gate_open through ${gate}_ON (gate=SUBSCRIPTION), not by name.
+  # shellcheck disable=SC2034
+  SUBSCRIPTION_ON="$(yesno "$(env_val SUBSCRIPTION_ENABLED)")"
   # Removed from the host (uninstall marker): off, whatever .env says. Xray has no
   # *_ENABLED flag at all, so the marker is its only "off".
   XRAY_ON="yes"
@@ -7127,7 +7521,7 @@ relay_phase1() {
 
   # The same registry scan as the main role, filtered to this role's entries.
   helper_drift=()
-  while IFS='|' read -r hd_base hd_src hd_dst hd_state hd_policy; do
+  while IFS='|' read -r hd_base hd_src hd_dst hd_state hd_policy _; do
     hd_policy="${hd_policy:-absent-ok}"
     if [[ "$hd_state" == "drift" ]] || [[ "$hd_state" == "absent" && "$hd_policy" == "required" ]]; then
       helper_drift+=("${hd_base}|${hd_src}|${hd_dst}|${hd_state}")
@@ -7913,6 +8307,7 @@ log ".env: XRAY_APPLY_MODE=${XRAY_APPLY_MODE:-<unset>} PRIVILEGE_HELPERS_ENABLED
 # Resolve backend unit names + modular-protocol gates from .env, and locate the
 # MTProxy managed drop-in (see resolve_backend_units in the definitions above).
 resolve_backend_units
+resolve_warp_srcs
 
 # Pre-flight compatibility matrix (incoming unit vs .env) --------------------
 api="no";     [[ "$XRAY_APPLY_MODE" == "api" ]] && api="yes"
@@ -7976,7 +8371,8 @@ else
 fi
 
 # Unit drift check (R3): other units are asserted but never installed here ---
-# (vpn-bot.service and the hy2-auth unit are installed by this deploy: not compared.)
+# (vpn-bot.service and the hy2-auth unit are installed by this deploy: not compared;
+# neither is a MANAGED_HOST_FILES source — Phase 2 installs those, gated.)
 # DRIFT (a unit that exists on BOTH sides with different content) is a real
 # divergence and fails at ALLOW_UNIT_DRIFT=0. A unit shipped in the repo whose
 # installed file is ABSENT is NOT drift — most often it is a rename, and
@@ -7991,6 +8387,9 @@ for f in "$WT"/deploy/*.service; do
   [[ "$base" == "$BOT_UNIT" ]] && continue
   # Installed by this deploy, under the .env name (hy2_auth_unit_phase1 below).
   [[ "$base" == "${HY2_AUTH_UNIT_SRC##*/}" ]] && continue
+  # A registry unit: installed, kept in sync and restarted by Phase 2 where its feature
+  # is on (MANAGED_HOST_FILES above; "would install/update" in the host-files scan).
+  mh_registry_src "deploy/${base}" && continue
   # A unit of a protocol removed from the host is absent on purpose: not drift, not INFO.
   if [[ -n "$(unit_uninstalled_owner "$base")" ]]; then
     log "  ${base}: its protocol was removed from this host (uninstall marker) — not compared"
@@ -8099,7 +8498,7 @@ fi
 # too: Phase 2 installs it, and seeing it in the report is how an operator knows a
 # clean host is about to gain the helper its unit needs.
 helper_drift=()
-while IFS='|' read -r hd_base hd_src hd_dst hd_state hd_policy; do
+while IFS='|' read -r hd_base hd_src hd_dst hd_state hd_policy _; do
   hd_policy="${hd_policy:-absent-ok}"
   if [[ "$hd_state" == "drift" ]] || [[ "$hd_state" == "absent" && "$hd_policy" == "required" ]]; then
     helper_drift+=("${hd_base}|${hd_src}|${hd_dst}|${hd_state}")
@@ -8146,15 +8545,16 @@ else
   warn "  ${NETWORKD_DROPIN_DST} from the registry (see the host files above) — effective at networkd's next start"
 fi
 
-# All-in-one subscription endpoint (informational, never fatal). The unit is
-# drift-installed by hand, so this only tells the operator what the host is
+# All-in-one subscription endpoint (informational, never fatal). The unit is a
+# MANAGED_HOST_FILES entry (gate=SUBSCRIPTION;enable=new): Phase 2 installs a missing
+# one and starts it the first time. This only tells the operator what the host is
 # actually running; a missing unit or a closed port never blocks a deploy.
 SUB_LIVE_MSG="$(subscription_endpoint_status)" && SUB_LIVE_RC=0 || SUB_LIVE_RC=$?
 if (( SUB_LIVE_RC == 0 )); then
   log "subscription endpoint: ${SUB_LIVE_MSG}"
 else
   warn "subscription endpoint: ${SUB_LIVE_MSG}"
-  warn "  install -m0644 deploy/${SUBSCRIPTION_UNIT} /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now ${SUBSCRIPTION_UNIT%.service}"
+  warn "  a missing unit: Phase 2 installs and starts it (enable=new); one installed but stopped stays stopped (systemctl enable --now ${SUBSCRIPTION_UNIT%.service} starts it)"
 fi
 
 # UNIT_SET assembly + classification + pre-state snapshot (see assemble_unit_set).
@@ -8301,11 +8701,11 @@ phase1_report() {
   done
 
   # --- All-in-one subscription endpoint (drift-installed, gated by .env) ---
-  printf '\n  --- Subscription endpoint (%s — drift-installed by hand) ---\n' "$SUBSCRIPTION_UNIT"
+  printf '\n  --- Subscription endpoint (%s — MANAGED_HOST_FILES, gate=SUBSCRIPTION;enable=new) ---\n' "$SUBSCRIPTION_UNIT"
   printf '    %s\n' "${SUB_LIVE_MSG:-<not checked>}"
   if (( ${SUB_LIVE_RC:-0} != 0 )); then
-    printf '      install -m0644 deploy/%s /etc/systemd/system/ && systemctl daemon-reload\n' "$SUBSCRIPTION_UNIT"
-    printf '      systemctl enable --now %s   # its public port is in the UFW set (SUBSCRIPTION_PUBLIC_PORT)\n' "${SUBSCRIPTION_UNIT%.service}"
+    printf '      a missing unit: Phase 2 installs and starts it; installed but stopped: left so\n'
+    printf '      (systemctl enable --now %s; its public port is in the UFW set)\n' "${SUBSCRIPTION_UNIT%.service}"
   fi
 
   # --- Sidecars: units running the same code, restarted by Phase 2 ---
@@ -8530,8 +8930,11 @@ stage_path "$MTPROXY_DIR"
 # Every host file Phase 2 may create, change or remove (MANAGED_HOST_FILES): staged
 # into the same archive, and put back — or removed again — by host_files_rollback.
 readarray -t _mh_paths < <(managed_host_stage_paths)
-stage_host_paths "${_mh_paths[@]}" "$(ssh_port_state_path)"
-unset _mh_paths
+# Every helper of this role too: install_out_of_repo_helpers replaces them, and the
+# rollback puts the old copies back (or removes one that was not there).
+readarray -t _helper_paths < <(role_helper_dsts)
+stage_host_paths "${_mh_paths[@]}" "${_helper_paths[@]}" "$(ssh_port_state_path)"
+unset _mh_paths _helper_paths
 
 ARCHIVE="${BACKUP_DIR}/backup-${TAG}-$(date +%Y%m%dT%H%M%S).tar.gz"
 create_backup_archive "$ARCHIVE"
@@ -8663,6 +9066,8 @@ fi
 # that turns that latent fault into "unable to open database file".
 log "restarting sidecar units that were active before the deploy"
 restart_sidecar_units
+# A unit of an optional feature this run installed for the first time (opts enable=new).
+mh_enable_new_services
 
 # Log scan for this run only — post_start_log_scan, shared with the version rollback.
 post_start_log_scan

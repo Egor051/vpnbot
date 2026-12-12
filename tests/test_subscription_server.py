@@ -2384,8 +2384,9 @@ def test_subscription_unit_grants_write_only_to_the_wal_sidecars() -> None:
     assert read_write == ["ReadWritePaths=/opt/vpn-service/data"]
     for forbidden in ("/etc/systemd/system", "/usr/local/etc/xray", "/etc/hysteria", "/etc/passwd"):
         assert forbidden not in "\n".join(read_write)
-    # The unit does not install itself: it documents the manual (drift) install.
-    assert "systemctl enable --now vpn-bot-subscription" in text
+    # deploy.sh installs it (MANAGED_HOST_FILES, gate=SUBSCRIPTION) — no manual step.
+    assert "MANAGED_HOST_FILES, gate=SUBSCRIPTION" in text
+    assert "sudo install" not in text
 
 
 def test_phase1_sees_the_unit_through_the_shipped_service_glob() -> None:
@@ -2411,7 +2412,7 @@ def test_deploy_sh_checks_the_endpoint_informationally() -> None:
     assert "die " not in body, "the subscription check must never be fatal"
     # Wired into both the live path (warn) and the PHASE1_ONLY report.
     assert 'warn "subscription endpoint:' in text
-    assert "Subscription endpoint (%s — drift-installed by hand)" in text
+    assert "Subscription endpoint (%s — MANAGED_HOST_FILES, gate=SUBSCRIPTION;enable=new)" in text
 
 
 def _run_endpoint_check(env_lines: str, *, unit_loaded: bool, listening_ports: list[str], tmp_path: Path) -> tuple[int, str]:
@@ -2505,8 +2506,8 @@ def test_the_public_port_is_a_row_of_the_ufw_module_table_not_a_script() -> None
         r'Module\("subscription", "SUBSCRIPTION_ENABLED", "", "tcp", \("SUBSCRIPTION_PUBLIC_PORT",\), "0"\)', helper
     )
     assert not (ROOT / "deploy" / "ufw-subscription.sh").exists()
-    # deploy/vpn-bot-subscription.service is not in the list on purpose: it is installed
-    # by hand, and any byte of it changed is unit drift that stops the next deploy.
+    # deploy/vpn-bot-subscription.service is not in the list on purpose: deploy.sh installs
+    # it from MANAGED_HOST_FILES (gate=SUBSCRIPTION), not through managed-units.list.
     for rel in ("scripts/deploy.sh", ".env.example",
                 "subscription_server/__main__.py", "docs/subscription.md", "docs/subscription.ru.md",
                 "docs/configuration.md", "docs/configuration.ru.md", "docs/relay.md", "docs/relay.ru.md"):

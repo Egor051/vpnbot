@@ -158,7 +158,7 @@ sudo CHECK=1 DEPLOY_REF=main bash /root/redeploy-main.sh
 с `origin/main`, поэтому работает как есть; в `APP_DIR` она переходит сама.
 
 Последнее средство, если флаг не может пробросить ни одна копия обёртки: запустить `deploy.sh`
-руками, указав флаг в строке `systemd-run … env ALLOW_X=1 bash -c "bash /tmp/deploy.sh …"`
+руками, указав флаг в строке `systemd-run … env ALLOW_X=1 bash -c "bash $DEPLOY_SH …"`
 (README, блок «no-wrapper fallback»).
 
 ## Деплой перезапускает и sidecar-юниты
@@ -336,21 +336,34 @@ hex-значения не показываются — только безопа
 ## Аудит sudoers в deploy-гейте: артефакты cloud-init `NOPASSWD: ALL`
 
 `scripts/deploy.sh` в Phase 1 (`check_sudoers_dir`) проверяет **весь** каталог
-`/etc/sudoers.d/`, а не только `/etc/sudoers.d/vpn-bot`. Любой *активный* файл с грантом
-`NOPASSWD: ALL` (или с обобщённым shell/интерпретатором) — это hard-fail, который прерывает
-деплой:
+`/etc/sudoers.d/`, а не только `/etc/sudoers.d/vpn-bot`, до любых изменений:
 
-```
-[deploy][FAIL] /etc/sudoers.d/<file> contains a NOPASSWD: ALL grant
-```
+- грант на обобщённый shell/интерпретатор в любом *активном* файле — hard-fail;
+- грант `NOPASSWD: ALL` — hard-fail, если он достаёт до сервисного пользователя проекта —
+  `vpn-bot`, `hysteria`, `mtproxy` или `User=` юнита бота — по имени, через их группу
+  (`%vpn-bot`), через `ALL` или через `User_Alias` (alias, не определённый в том же файле,
+  считается достающим):
+
+  ```
+      vpn-bot: vpn-bot ALL=(ALL) NOPASSWD: ALL
+  [deploy][FAIL] /etc/sudoers.d/<file> gives a project service user (vpn-bot hysteria mtproxy) NOPASSWD: ALL (above) — remove that grant; nothing was changed
+  ```
+
+- такой же грант любому другому аккаунту (собственному админу оператора, `ubuntu` от
+  cloud-init) — решение оператора: `WARN`, деплой идёт дальше:
+
+  ```
+  [deploy][WARN] /etc/sudoers.d/<file> contains a NOPASSWD: ALL grant for an account that is not a service user of the project — the operator's decision, not fatal (Z08-021)
+  ```
 
 Файлы, в имени которых есть `.` или которые заканчиваются на `~`, инертны (sudo их игнорирует)
 и понижаются до `WARN` — но одно переименование делает их активными, поэтому их всё равно
 помечают. Запустить аудит read-only, без мутаций, можно так:
-`PHASE1_ONLY=1 sudo scripts/deploy.sh`.
+`PHASE1_ONLY=1 sudo scripts/deploy.sh`. `scripts/vpn-bot-host-check` тоже показывает каждую
+строку `NOPASSWD: ALL` как `WARN`.
 
-**Это корректное срабатывание, а не ложное. Не ослабляйте проверку и не добавляйте
-проблемный файл в allowlist по имени.**
+Шаги ниже убирают грант cloud-init. Деплой на нём больше не останавливается, но root без
+пароля для аккаунта, который может войти, всё равно стоит убрать.
 
 ### cloud-init пишет `90-cloud-init-users`
 
@@ -438,13 +451,10 @@ EOF
 После любого из изменений перезапустите `PHASE1_ONLY=1 sudo scripts/deploy.sh` и, если возможно,
 разово перезагрузитесь, чтобы убедиться, что файл не вернулся.
 
-> **Планируемое улучшение deploy-гейта (отдельная работа).** В будущем аудит можно сделать
-> *семантическим*, а не только по шаблону: грант `NOPASSWD: ALL` считается безопасным **только
-> если** целевой пользователь доказуемо не может войти интерактивно (nologin/false shell **или**
-> заблокированный пароль **и** пустой/отсутствующий `authorized_keys` **и** выключенный password
-> auth); любой такой грант для пользователя, который *может* войти, остаётся hard-fail. Это
-> намеренно отдельный, осознанный PR, а не костыль ради разблокировки одного деплоя. Пока он не
-> сделан — убирайте грант на хосте, как описано выше.
+> **Почему фатально только для сервисных пользователей.** Сервисный аккаунт (`vpn-bot`,
+> `hysteria`, `mtproxy`) исполняет код, смотрящий в сеть: грант `NOPASSWD: ALL` превращает любую
+> ошибку в нём в root. Собственный админский аккаунт оператора с тем же грантом — вопрос политики,
+> который деплой оценить не может, поэтому он показывается и остаётся на решение оператора.
 
 ## Режим обслуживания (блокировка бота)
 
@@ -887,14 +897,14 @@ python deploy/check-nonroot-helper-mode.py
 [sidecar-юнит](#деплой-перезапускает-и-sidecar-юниты) — ручной путь выше не делает ничего из
 этого.
 
-**Managed MTProto: обновляйте wrapper после каждого апдейта.** `git pull` выше обновляет
-tracked-источник `deploy/run-mtproxy-managed`, но systemd реально запускает установленную
-runtime-копию по пути `/opt/vpn-service/scripts/run-mtproxy-managed`
-(`MTPROTO_MANAGED_WRAPPER_PATH`). Этот путь — gitignore-артефакт установки: его не обновляют
-ни `git pull`/`git reset`, ни `scripts/deploy.sh` (который ставит только `vpn-bot.service`),
-поэтому обновлённый wrapper — включая security-фиксы вроде allowlist ключей env и валидации
-портов — не попадёт в работающий прокси, пока вы не переустановите его явно. Пропустите этот
-шаг — и прокси продолжит работать на устаревшем wrapper'е.
+**Managed MTProto: wrapper на ручном пути.** `git pull` выше обновляет tracked-источник
+`deploy/run-mtproxy-managed`, но systemd реально запускает установленную runtime-копию по пути
+`/opt/vpn-service/scripts/run-mtproxy-managed` (`MTPROTO_MANAGED_WRAPPER_PATH`) —
+gitignore-артефакт установки, который `git pull`/`git reset` не трогают. `scripts/deploy.sh` его
+обновляет (запись `OUT_OF_REPO_HELPERS`: атомарная установка, рестарт `mtproxy`, если тот
+работал, возврат старой копии при откате), так что с `scripts/redeploy.sh` делать ничего не
+нужно. Только на этом ручном пути переустановите его сами, иначе прокси продолжит работать на
+устаревшем wrapper'е:
 
 ```bash
 # Переустановить managed-MTProto wrapper из обновлённого tracked-источника (root:root 0700).

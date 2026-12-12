@@ -22,7 +22,8 @@
 
 # --- Hysteria2 (get.hy2.sh, or scripts/vpn-bot-protocol-install from deploy/hysteria/) ---
 /etc/systemd/system/hysteria-server*.service  # installer — get.hy2.sh ставит hysteria-server.service и hysteria-server@.service вместе с бинарником
-/etc/systemd/system/hysteria-server*.service.d/*  # installer — drop-in'ы к юнитам get.hy2.sh, живут вместе с установщиком
+# Their drop-in directories are not listed: 10-vpnbot-restart.conf there is a MANAGED_HOST_FILES
+# entry (Z08-022), and any other drop-in on those units is reported.
 /usr/local/bin/hysteria  # installer — бинарник get.hy2.sh / vpn-bot-protocol-install; обновляет его режим мастера «⬆️ Xray / Hysteria2» (docs/core-update.md)
 
 # --- Other third-party binaries -----------------------------------------------

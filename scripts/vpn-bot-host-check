@@ -291,6 +291,8 @@ gate_open() {
   done
   if [[ -n "$when" && ! -e "$(fs "$when")" ]]; then return 1; fi
   [[ -n "$gate" ]] || return 0
+  # Not a protocol: no uninstall marker, only SUBSCRIPTION_ENABLED.
+  if [[ "$gate" == SUBSCRIPTION ]]; then is_true "$(env_val SUBSCRIPTION_ENABLED)"; return; fi
   case "$gate" in
     XRAY) proto=xray ;; SOCKS5) proto=socks5 ;; MTPROTO) proto=mtproto ;; HYSTERIA2) proto=hysteria2 ;;
     *) return 1 ;;
@@ -298,7 +300,15 @@ gate_open() {
   [[ -f "$(fs "${UNINSTALL_MARKER_DIR}/${proto}")" ]] && return 1
   [[ "$gate" == XRAY ]] && return 0
   val="$(env_val "${gate}_ENABLED")"
-  case "${val,,}" in true|1|yes|on) return 0 ;; *) return 1 ;; esac
+  is_true "$val"
+}
+
+# The true values of config/settings.py _bool and of deploy.sh is_true
+# (tests/test_bool_parity.py runs all three).
+is_true() {
+  local v="${1,,}"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in true|1|yes|y|on) return 0 ;; *) return 1 ;; esac
 }
 
 resolve_role() {
@@ -324,6 +334,21 @@ declare -A PRISTINE_SRC=()   # class pristine dst -> its source (dpkg:<pkg> | uc
 declare -A PRISTINE_COPY=()  # --pristine: dst -> the package default Phase 2 restores
 declare -a UNITS_DEPLOY=()   # "src|dst": unit files deploy.sh installs verbatim
 declare -a UNITS_SHIPPED=()  # "src|dst": deploy/*.service|*.timer the operator installs
+
+# opts render=service-env without --registry (the timer): the file deploy.sh would
+# write, rendered from the checkout's allowlist and .env by the checkout's
+# deploy/service-env.py into a private directory (SVC_TMP, made by the caller: this
+# runs in a command substitution); prints its path.
+SVC_TMP=""
+render_service_env() {   # $1 checkout-relative allowlist (deploy/service-env/<name>.keys)
+  local name out
+  name="$(basename "$1" .keys)"
+  [[ -n "$SVC_TMP" && -d "$SVC_TMP" ]] || return 1
+  out="${SVC_TMP}/${name}.env"
+  python3 -I "${APP_DIR}/deploy/service-env.py" render "$name" "${APP_DIR}/${1}" "$ENV_FILE" > "$out" 2>/dev/null \
+    || { rm -f "$out"; return 1; }
+  printf '%s' "$out"
+}
 
 registry_lines() {
   if [[ -n "$REGISTRY_FILE" ]]; then
@@ -360,6 +385,15 @@ load_registry() {
     # An absolute src is a copy deploy.sh rendered (opts render=ssh-port) for this run;
     # without --registry the template itself stands in (its @SSH_PORT@ lines carry
     # only Port, a multi-value keyword this check never judges).
+    if [[ "$src" != /* && "$(opt_of "${opts:-}" render)" == service-env ]]; then
+      if [[ -z "$SVC_TMP" ]]; then
+        SVC_TMP="$(mktemp -d "${TMPDIR:-/tmp}/vpn-bot-host-check-env.XXXXXX" 2>/dev/null)" || SVC_TMP=""
+      fi
+      if ! src="$(render_service_env "$src")"; then
+        row WARN registry "${APP_DIR}/${line%%|*}" "$dst" "deploy/service-env.py could not render ${dst} from ${ENV_FILE} — ${dst} is not judged"
+        continue
+      fi
+    fi
     if [[ "$src" != /* ]]; then src="${APP_DIR}/${src}"; fi
     if [[ ! -f "$src" ]]; then
       row WARN registry "$src" "$dst" "the repo source ${src} is not there — ${dst} is not judged"
@@ -1177,6 +1211,7 @@ declare -a SSHD_LISTEN_SRC=()   # "file:line keyword value" — Port/ListenAddre
 # shellcheck disable=SC2329  # invoked by `trap gen_cleanup EXIT` in main
 gen_cleanup() {
   if [[ -n "$GEN_TMP" && "$GEN_TMP" == */vpn-bot-host-check.* && -d "$GEN_TMP" ]]; then rm -rf -- "$GEN_TMP"; fi
+  if [[ -n "$SVC_TMP" && "$SVC_TMP" == */vpn-bot-host-check-env.* && -d "$SVC_TMP" ]]; then rm -rf -- "$SVC_TMP"; fi
 }
 
 # The generator systemd runs under <name>: the first entry of GENERATOR_DIRS that has it.
@@ -1911,6 +1946,23 @@ warn_sudoers() {
   done
 }
 
+# MTProxy's managed mode passes the client secrets as `-S <secret>` arguments of
+# mtproto-proxy (Z04-040: kept, with /proc hidden instead). Without hidepid=2 on /proc
+# any local account reads them from /proc/<pid>/cmdline. Only when MTProto is on: the
+# secrets are not on the command line otherwise.
+warn_proc_hidepid() {
+  local mounts opts
+  gate_open "gate=MTPROTO" || return 0
+  mounts="$(fs /proc/self/mounts)"
+  [[ -r "$mounts" ]] || return 0
+  opts="$(awk '$2 == "/proc" && $3 == "proc" { o = $4 } END { print o }' "$mounts")"
+  [[ -n "$opts" ]] || return 0
+  case ",${opts}," in
+    *,hidepid=2,*|*,hidepid=invisible,*) return 0 ;;
+  esac
+  row WARN proc "hidepid" /proc "/proc is mounted without hidepid=2 (${opts}) and MTProto is on — every local account can read the MTProxy client secrets from the mtproto-proxy command line (docs/proxy.md)"
+}
+
 warn_accounts() {
   local name uid shell home pw status keys
   local -A shells=() shadow=()
@@ -2069,6 +2121,7 @@ main() {
   warn_cloud_init
   warn_logrotate
   warn_sudoers
+  warn_proc_hidepid
   warn_accounts
   warn_conffiles
   for k in "${!ACCEPT[@]}"; do

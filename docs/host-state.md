@@ -108,6 +108,15 @@ bundle also carries state that is not a deployed file and so is not listed here:
 | `/etc/systemd/system/udisks2.service` | masked unit | deploy.sh | — (in the repo) | desktop disk automounter; mask, not purge |
 | `/etc/systemd/system/snapd.socket`, `/etc/systemd/system/snapd.service`, `/etc/systemd/system/snapd.seeded.service` | masked unit | deploy.sh | — (in the repo) | nothing in the repo uses a snap; mask, not purge — [Host hygiene](#host-hygiene) |
 | `/etc/systemd/system/multipathd.socket`, `/etc/systemd/system/multipathd.service` | masked unit | deploy.sh | — (in the repo) | the root is a plain disk, no multipath device; mask, not purge — [Host hygiene](#host-hygiene) |
+| `/etc/vpn-bot/env/subscription.env` | repo-managed (`plain`, `render=service-env`) | deploy.sh, from `.env` and `deploy/service-env/subscription.keys` | — (generated from `.env`) | `gate=SUBSCRIPTION`; the subscription endpoint's environment, no `BOT_TOKEN` — [Per-service environment files](#per-service-environment-files) |
+| `/etc/vpn-bot/env/hy2-auth.env` | repo-managed (`plain`, `render=service-env`) | deploy.sh, from `.env` and `deploy/service-env/hy2-auth.keys` | — (generated from `.env`) | `gate=HYSTERIA2`; `DB_PATH` and `HYSTERIA2_AUTH_LISTEN` only |
+| `/etc/vpn-bot/env/ip2asn.env` | repo-managed (`plain`, `render=service-env`) | deploy.sh, from `.env` and `deploy/service-env/ip2asn.keys` | — (generated from `.env`) | where the ip2asn timer is installed; the `IP2ASN_*` knobs and the proxy variables (Z04-037) |
+| `/etc/systemd/system/vpn-bot-subscription.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | `gate=SUBSCRIPTION;enable=new`: installed while `SUBSCRIPTION_ENABLED` is true, enabled and started the first time — [Units of optional features](#units-of-optional-features) |
+| `/etc/systemd/system/vpn-bot-ip2asn.service`, `/etc/systemd/system/vpn-bot-ip2asn.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | where the operator installed the timer ([ip2asn](ip2asn.md)) |
+| `/etc/systemd/system/warp-routes.service`, `/etc/systemd/system/warp-routes-reassert.service`, `/etc/systemd/system/warp-routes-reassert.timer`, `/etc/systemd/system/warp-failsafe.service`, `/etc/systemd/system/vpn-bot-warp-split.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | where `warp-routes.service` is installed (WARP set up, [WARP](warp.md)); the reassert timer is enabled the first time |
+| `/etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | `gate=MTPROTO` on a WARP host; effective at mtproxy's next restart |
+| `/etc/systemd/system/vpnbot-hy2-warp-mark.service` | repo-managed (`unit`) | deploy.sh (first copy: the protocol installer) | `/etc/systemd` | `gate=HYSTERIA2` where its helper `/usr/local/sbin/vpnbot-hy2-warp-mark` is installed |
+| `/etc/systemd/system/hysteria-server.service.d/10-vpnbot-restart.conf`, `/etc/systemd/system/hysteria-server@.service.d/10-vpnbot-restart.conf` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | `Restart=on-failure` next to each hysteria unit file that is there (Z08-022); the units stay upstream's |
 
 ### relay
 
@@ -149,7 +158,10 @@ The registry is `MANAGED_HOST_FILES` in `scripts/deploy.sh`, one entry per file:
 `dpkg:<package>` or `ucf:<template>`. `opts` is
 optional: `gate=<PROTO>` makes the entry exist only while `<PROTO>_ENABLED` is on in `.env`,
 `when=<path>` only on a host where `<path>` exists, and `legacy=<path>` names an older name of the
-same file. A closed gate means the entry is neither installed nor checked. `render=ssh-port` makes
+same file. A closed gate means the entry is neither installed nor checked. `restart=<unit>[,…]`
+names more units a change restarts (a top-level `*.service` restarts itself, if it was active),
+`enable=new` enables and starts a service installed for the first time, and
+`render=service-env` builds a [per-service environment file](#per-service-environment-files). `render=ssh-port` makes
 `src` a template: every line with `@SSH_PORT@` is written once per port the SSH port plan decided
 ([The SSH port](#the-ssh-port)), and the rendered copy is compared, validated and installed like
 any repo file.
@@ -158,7 +170,7 @@ any repo file.
 |---|---|---|
 | `logrotate` | `logrotate -d` — no `^error` line | — |
 | `sysctl` | every key exists under `/proc/sys` (an nf_conntrack / mptcp key whose module is not loaded only warns) | `sysctl -e -p <file>` |
-| `unit` | `systemd-analyze verify` (advisory, same fatal patterns as for `vpn-bot.service`); a drop-in: `[Section]` structure | `daemon-reload`; a `*.timer` is `enable --now`'ed if it was enabled or did not exist. Services are never started or restarted |
+| `unit` | `systemd-analyze verify` (advisory, same fatal patterns as for `vpn-bot.service`); a drop-in: `[Section]` structure | `daemon-reload`; a `*.timer` is `enable --now`'ed if it was enabled or did not exist; a changed `*.service` (or a `restart=` unit) that was active is restarted and waited for; `enable=new` starts a first install. Nothing else is started |
 | `journald` | a `[Journal]` section | `systemctl restart systemd-journald` |
 | `networkd` | a `[Network]` section | — (takes effect at networkd's next start) |
 | `hook` | `<candidate> --dry-run` exits 0 | — |
@@ -180,11 +192,49 @@ legacy-named file differs from the repo, when an ssh file differs without `ALLOW
 when something else sits where a mask goes, or when restoring a package default would change
 the effective configuration.
 
+Every file is installed atomically: a hidden temporary next to it gets the mode and owner,
+then one rename replaces the old file.
+
 **Phase 2** stages every path it may touch into the backup archive first, then installs,
 repairs and removes, runs each class's post-action once for what actually changed, and rescans:
 nothing may still be absent, drifted or present. Any failure takes the normal rollback, which
 puts every staged file back — or removes it again when it did not exist — and re-applies the
-restored state: unit enablement, the previous runtime sysctl values, journald, ssh.
+restored state: unit enablement, the previous runtime sysctl values, journald, ssh — and
+restarts again every unit the deploy restarted, so it runs the restored file.
+
+### Units of optional features
+
+A repo unit of a feature the host may not run is a registry entry too, gated on a signal
+that already exists. Where the feature is off the entry is `gated-off`: nothing is installed,
+enabled or checked. Where it is on, Phase 1 prints `would install/update: <path> (<short
+diff>)` and Phase 2 installs the file, `daemon-reload`s and restarts a changed `*.service`
+that was active before the deploy (waited for like a sidecar; on a rollback the old file comes
+back and the unit is restarted again). The unit drift check of Phase 1 covers only the
+`deploy/*.service` files that are not registry sources.
+
+| Feature | "On" when | Units |
+|---|---|---|
+| subscription endpoint | `SUBSCRIPTION_ENABLED` is true in `.env` (`gate=SUBSCRIPTION`) | `vpn-bot-subscription.service` — `enable=new`: the first install enables and starts it; if it does not come up it is disabled again with a WARNING and the deploy goes on (it never ran on the host) |
+| ip2asn refresh | `/etc/systemd/system/vpn-bot-ip2asn.timer` exists (the operator's opt-in) | `vpn-bot-ip2asn.service`, `.timer` |
+| WARP | `/etc/systemd/system/warp-routes.service` exists | `warp-routes.service`, `warp-routes-reassert.service` + `.timer` (enabled the first time — the step [WARP](warp.md) asked for by hand), `warp-failsafe.service`, `vpn-bot-warp-split.service`, mtproxy's `vpn-bot-warp.conf` (also `gate=MTPROTO`) |
+| Hysteria2 WARP mark | `HYSTERIA2_ENABLED` and `/usr/local/sbin/vpnbot-hy2-warp-mark` (the protocol installer puts it there on a WARP host) | `vpnbot-hy2-warp-mark.service` |
+| Hysteria2 restart policy | the hysteria unit file exists (`hysteria-server.service`, `hysteria-server@.service`) | `10-vpnbot-restart.conf` drop-ins (`Restart=on-failure`, Z08-022) |
+
+A service is never enabled by the deploy except with `enable=new`; a timer is enabled when
+it was enabled or did not exist. The hysteria units themselves are not registry entries:
+they are upstream's (get.hy2.sh), and the protocol installer keeps a differing copy.
+
+### Per-service environment files
+
+The sidecars do not read `.env`. Each reads `/etc/vpn-bot/env/<name>.env` (`root:vpn-bot`
+`0640`), which the deploy cuts from `.env` with the allowlist `deploy/service-env/<name>.keys`
+(`opts render=service-env`, `deploy/service-env.py`): the entries of those keys, copied
+verbatim in `.env` order, after the line `VPNBOT_SERVICE_ENV=<name>`. With that marker the
+process reads nothing else — no `.env`, no `BOT_TOKEN` (`load_settings(service_env=True)`).
+`BOT_TOKEN` is in no allowlist; `tests/test_service_env.py` keeps each allowlist equal to
+what its process reads. Phase 1 names the keys that change, never a value. Change `.env`,
+not the file: the next deploy rewrites it. The bot itself (`vpn-bot.service`) keeps the
+whole `.env`.
 
 ## Package defaults (class pristine)
 

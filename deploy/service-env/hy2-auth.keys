@@ -1,0 +1,7 @@
+# The keys deploy.sh copies from .env into /etc/vpn-bot/env/hy2-auth.env, the
+# EnvironmentFile= of the hy2-auth unit (vpnbot-hy2-auth.service) (docs/host-state.md#per-service-environment-files).
+# One key per line; the single source of the allowlist. hy2_auth/config.py reads
+# these two and nothing else.
+# tests/test_service_env.py keeps it equal to what the process reads.
+DB_PATH
+HYSTERIA2_AUTH_LISTEN

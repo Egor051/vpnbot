@@ -161,7 +161,6 @@ sudo git clone https://github.com/Egor051/vpnbot.git /opt/vpn-service
 cd /opt/vpn-service
 
 sudo python3 -m venv .venv
-sudo /opt/vpn-service/.venv/bin/pip install --upgrade pip
 sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 
 sudo deploy/create-vpn-bot-user.sh

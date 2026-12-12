@@ -1587,3 +1587,38 @@ def test_the_invariant_probe_sees_the_accumulated_list(tmp_path: Path) -> None:
     lab.host("etc/systemd/resolved.conf", "[Resolve]\nDNS=1.1.1.1\n")
     lab.host("etc/systemd/resolved.conf.d/10-x.conf", "[Resolve]\nDNS=8.8.8.8\n")
     assert lab.run().find("OK", "invariant", "systemd-conf:resolved Resolve.DNS")
+
+
+# ── /proc hidepid (Z04-040) ─────────────────────────────────────────────────────
+
+
+_PROC_LINE = "proc /proc proc {opts} 0 0\n"
+
+
+@pytest.mark.parametrize(
+    ("env", "opts", "warned"),
+    [
+        pytest.param("MTPROTO_ENABLED=true\n", "rw,nosuid,nodev,noexec,relatime", True, id="mtproto-no-hidepid"),
+        pytest.param("MTPROTO_ENABLED=true\n", "rw,nosuid,hidepid=1", True, id="mtproto-hidepid-1"),
+        pytest.param("MTPROTO_ENABLED=true\n", "rw,nosuid,hidepid=2,gid=27", False, id="mtproto-hidepid-2"),
+        pytest.param("MTPROTO_ENABLED=y\n", "rw,relatime,hidepid=invisible", False, id="mtproto-invisible"),
+        pytest.param("MTPROTO_ENABLED=false\n", "rw,relatime", False, id="mtproto-off"),
+        pytest.param("", "rw,relatime", False, id="mtproto-unset"),
+    ],
+)
+def test_proc_without_hidepid_is_a_warn_when_mtproto_is_on(tmp_path: Path, env: str, opts: str, warned: bool) -> None:
+    lab = HostLab(tmp_path)
+    lab.env.write_text(env, encoding="utf-8")
+    lab.host("proc/self/mounts", "sysfs /sys sysfs rw 0 0\n" + _PROC_LINE.format(opts=opts))
+    res = lab.run()
+    rows = res.find("WARN", "proc", "hidepid")
+    assert bool(rows) == warned, res.out
+    if warned:
+        assert opts in rows[0][4] and "mtproto-proxy" in rows[0][4]
+    assert res.rc == 0
+
+
+def test_no_proc_mounts_no_row(tmp_path: Path) -> None:
+    lab = HostLab(tmp_path)
+    lab.env.write_text("MTPROTO_ENABLED=true\n", encoding="utf-8")
+    assert not [r for r in lab.run().rows if r[1] == "proc"]

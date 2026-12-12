@@ -162,7 +162,7 @@ Put the knobs on the last line as you would for `scripts/redeploy.sh`. That copy
 `origin/main`, so it runs as it is; it changes into `APP_DIR` itself.
 
 The last resort, when no copy of the wrapper can forward a flag: run `deploy.sh` by hand with the
-flag on the `systemd-run … env ALLOW_X=1 bash -c "bash /tmp/deploy.sh …"` line (README,
+flag on the `systemd-run … env ALLOW_X=1 bash -c "bash $DEPLOY_SH …"` line (README,
 "no-wrapper fallback").
 
 ### The deploy restarts the sidecar units too
@@ -356,19 +356,33 @@ If rollback is needed, see [Rollback after a bad deploy](#rollback-after-a-bad-d
 ## Deploy-gate sudoers audit: cloud-init `NOPASSWD: ALL` artifacts
 
 `scripts/deploy.sh` audits the **whole** `/etc/sudoers.d/` directory during Phase 1
-(`check_sudoers_dir`), not just `/etc/sudoers.d/vpn-bot`. Any *active* file that grants
-`NOPASSWD: ALL` (or a generic shell/interpreter) is a hard failure that aborts the deploy:
+(`check_sudoers_dir`), not just `/etc/sudoers.d/vpn-bot`, before it changes anything:
 
-```
-[deploy][FAIL] /etc/sudoers.d/<file> contains a NOPASSWD: ALL grant
-```
+- a generic shell/interpreter grant in any *active* file is a hard failure;
+- a `NOPASSWD: ALL` grant is a hard failure when it can reach one of the project's
+  service users — `vpn-bot`, `hysteria`, `mtproxy` or the `User=` of the bot unit — by
+  name, through one of their groups (`%vpn-bot`), through `ALL`, or through a
+  `User_Alias` (an alias that is not defined in the same file counts as reaching one):
+
+  ```
+      vpn-bot: vpn-bot ALL=(ALL) NOPASSWD: ALL
+  [deploy][FAIL] /etc/sudoers.d/<file> gives a project service user (vpn-bot hysteria mtproxy) NOPASSWD: ALL (above) — remove that grant; nothing was changed
+  ```
+
+- the same grant to any other account (an operator's own admin user, cloud-init's
+  `ubuntu`) is the operator's decision: a `WARN`, and the deploy goes on:
+
+  ```
+  [deploy][WARN] /etc/sudoers.d/<file> contains a NOPASSWD: ALL grant for an account that is not a service user of the project — the operator's decision, not fatal (Z08-021)
+  ```
 
 Files whose name contains a `.` or ends in `~` are inert (sudo ignores them) and downgrade to
 a `WARN` instead — but one rename makes them live, so they are still flagged. Run the audit
 read-only, without mutating anything, with `PHASE1_ONLY=1 sudo scripts/deploy.sh`.
+`scripts/vpn-bot-host-check` reports every `NOPASSWD: ALL` line as a `WARN` too.
 
-**This is a correct finding, not a false positive. Do not relax the audit and do not
-allowlist the offending file by name.**
+The steps below remove cloud-init's grant. The deploy no longer stops on it, but a
+password-less root for an account that can log in is still worth removing.
 
 ### cloud-init writes `90-cloud-init-users`
 
@@ -454,12 +468,10 @@ cloud-init seeding SSH keys for cloud users — fine on a hand-managed host.) Re
 `PHASE1_ONLY=1 sudo scripts/deploy.sh` after either change and, if practical, reboot once to
 confirm the file does not come back.
 
-> **Planned deploy-gate improvement (separate work).** A future change may make the audit
-> *semantic* rather than pattern-only: a `NOPASSWD: ALL` grant is treated as safe **only** when
-> the target user provably cannot log in interactively (nologin/false shell, **or** locked
-> password **and** empty/absent `authorized_keys` **and** password auth off); any such grant for
-> a user who *can* log in stays a hard failure. That is intentionally a deliberate, separate PR —
-> not a shortcut to unblock a single deploy. Until it lands, remove the grant on the host as above.
+> **Why only the service users are fatal.** A service account (`vpn-bot`, `hysteria`,
+> `mtproxy`) runs network-facing code: a `NOPASSWD: ALL` grant there turns any bug in it into
+> root. An operator's own admin account with the same grant is a policy choice the deploy
+> cannot judge, so it is reported and left to the operator.
 
 ## Maintenance mode (bot lockdown)
 
@@ -495,6 +507,10 @@ systemctl enable --now vpn-bot-ip2asn.timer
 systemctl list-timers vpn-bot-ip2asn.timer   # confirm the next run
 ```
 
+Installing the timer is the opt-in. From then on every deploy keeps both units and their
+environment file `/etc/vpn-bot/env/ip2asn.env` (the `IP2ASN_*` keys and the proxy variables of
+`.env`, nothing else) current — `MANAGED_HOST_FILES`, `when=/etc/systemd/system/vpn-bot-ip2asn.timer`.
+
 ## WARP routing-rule guard (reassert timer + networkd drop-in)
 
 `warp-routes.service` installs WARP's `ip rule` source rules once at boot. If a
@@ -502,25 +518,18 @@ foreign process flushes them later, the tunnel and its table stay healthy while
 client traffic silently egresses direct. The 2026-07-24 incident was
 **systemd-networkd**, which defaults to `ManageForeignRoutingPolicyRules=yes` and
 removes every `ip rule` it did not create on any restart (an unattended `libpam`
-upgrade cascaded that restart). Two additive safeguards ship in the repo; **deploy.sh
-does not auto-install them** (it installs only `vpn-bot.service`) — Phase 1 reports
-them and the informational networkd check runs each deploy, but you apply them by
-hand. Full rationale and the exact commands are in
-[`../docs/warp.md`](warp.md#keep-the-routing-rules-alive-reassert-timer--networkd-drop-in):
+upgrade cascaded that restart). Two additive safeguards ship in the repo and **the deploy
+installs both** (`MANAGED_HOST_FILES`): the networkd drop-in on every main server, the
+reassert units — with the timer enabled — once `warp-routes.service` is on the host. The
+deploy does not restart systemd-networkd, so the drop-in takes effect at its next restart.
+Full rationale in
+[`../docs/warp.md`](warp.md#keep-the-routing-rules-alive-reassert-timer--networkd-drop-in);
+to apply the drop-in at once and verify:
 
 ```bash
-# 1. networkd drop-in (primary fix): stop networkd flushing WARP's foreign ip rules.
-install -o root -g root -m 0644 /opt/vpn-service/deploy/networkd/10-keep-foreign-rules.conf \
-    /etc/systemd/networkd.conf.d/10-keep-foreign-rules.conf
 systemctl restart systemd-networkd
 systemd-analyze cat-config systemd/networkd.conf | grep -i ManageForeign  # verify
-
-# 2. reassert timer (belt-and-braces): idempotent, add-only re-apply every 5 minutes.
-install -m 0644 /opt/vpn-service/deploy/warp-routes-reassert.service /etc/systemd/system/
-install -m 0644 /opt/vpn-service/deploy/warp-routes-reassert.timer   /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now warp-routes-reassert.timer
-systemctl list-timers warp-routes-reassert.timer   # confirm the next run
+systemctl list-timers warp-routes-reassert.timer   # the reassert timer's next run
 ```
 
 A restart of `warp-routes.service` is **not** a substitute: its `ExecStop` runs
@@ -1014,14 +1023,14 @@ python deploy/check-nonroot-helper-mode.py
 assertion, and restarts every [sidecar unit](#the-deploy-restarts-the-sidecar-units-too) that
 was active — the hand path above does none of that.
 
-**Managed MTProto: refresh the wrapper after every update.** The pull above updates
-the tracked source `deploy/run-mtproxy-managed`, but the wrapper that systemd actually
-runs is the installed runtime copy at `/opt/vpn-service/scripts/run-mtproxy-managed`
-(`MTPROTO_MANAGED_WRAPPER_PATH`). That path is a gitignored install artifact: neither
-`git pull`/`git reset` nor `scripts/deploy.sh` (which installs only `vpn-bot.service`)
-refreshes it, so an updated wrapper — including security fixes such as the env-key
-allowlist and port validation — does not reach the running proxy until you re-install
-it explicitly. Skip this step and the proxy keeps running a stale wrapper.
+**Managed MTProto: the wrapper on the hand path.** The pull above updates the tracked
+source `deploy/run-mtproxy-managed`, but the wrapper that systemd actually runs is the
+installed runtime copy at `/opt/vpn-service/scripts/run-mtproxy-managed`
+(`MTPROTO_MANAGED_WRAPPER_PATH`), a gitignored install artifact `git pull`/`git reset` leave
+alone. `scripts/deploy.sh` refreshes it (an `OUT_OF_REPO_HELPERS` entry: installed atomically,
+`mtproxy` restarted when it was running, the old copy restored on a rollback) — so with
+`scripts/redeploy.sh` there is nothing to do. Only on this hand path re-install it yourself,
+or the proxy keeps running a stale wrapper:
 
 ```bash
 # Refresh the managed-MTProto wrapper from its updated tracked source (root:root 0700).

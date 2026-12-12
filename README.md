@@ -273,10 +273,13 @@ those itself in Phase 2 (see below), so a plain redeploy keeps them in sync with
 ```bash
 git -C /opt/vpn-service fetch origin main
 # (here it re-executes as origin/main's scripts/redeploy.sh if the checkout's copy differs)
-git -C /opt/vpn-service show origin/main:scripts/deploy.sh > /tmp/deploy.sh
+# A fresh root-only file with an unpredictable name — never a fixed path in /tmp, where
+# another local account could have created it first and kept write access to what root runs.
+DEPLOY_SH="$(sudo mktemp -p /root deploy.XXXXXXXX.sh)"
+git -C /opt/vpn-service show origin/main:scripts/deploy.sh | sudo tee "$DEPLOY_SH" >/dev/null
 sudo systemctl reset-failed vpn-bot-deploy 2>/dev/null || true
 sudo systemd-run --unit=vpn-bot-deploy --collect --pty \
-  env bash -c "bash /tmp/deploy.sh 2>&1 | tee /root/deploy-$(date -u +%Y%m%dT%H%M%SZ).log"
+  env bash -c "bash $DEPLOY_SH 2>&1 | tee /root/deploy-$(date -u +%Y%m%dT%H%M%SZ).log"
 ```
 
 For the inspection/force variants and any `deploy.sh` knob, put the assignments right after
@@ -284,7 +287,7 @@ For the inspection/force variants and any `deploy.sh` knob, put the assignments 
 
 ```bash
 sudo systemd-run --unit=vpn-bot-deploy --collect --pty \
-  env ALLOW_BACKEND_CONFIG_DRIFT=1 bash -c "bash /tmp/deploy.sh 2>&1 | tee /root/deploy-$(date -u +%Y%m%dT%H%M%SZ).log"
+  env ALLOW_BACKEND_CONFIG_DRIFT=1 bash -c "bash $DEPLOY_SH 2>&1 | tee /root/deploy-$(date -u +%Y%m%dT%H%M%SZ).log"
 ```
 
 This is also the last resort when the wrapper cannot forward a flag. The `redeploy.sh` that runs

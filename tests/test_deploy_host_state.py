@@ -934,7 +934,8 @@ def test_a_relay_installs_only_the_relay_entry(tmp_path: Path) -> None:
 VALID_CLASSES = {"logrotate", "sysctl", "unit", "journald", "networkd", "hook", "ssh", "plain", "resolved", "absent",
                  "pristine", "masked"}
 PRISTINE_SOURCE_RE = re.compile(r"dpkg:[a-z0-9][a-z0-9+.-]+|ucf:/[^\s|]+")
-VALID_GATES = {"MTPROTO", "SOCKS5", "HYSTERIA2"}
+# SUBSCRIPTION is not a protocol: SUBSCRIPTION_ENABLED, no uninstall marker.
+VALID_GATES = {"MTPROTO", "SOCKS5", "HYSTERIA2", "SUBSCRIPTION"}
 
 
 def test_registry_entries_are_well_formed() -> None:
@@ -967,10 +968,20 @@ def test_registry_entries_are_well_formed() -> None:
         if len(e) == 7:
             for kv in e[6].split(";"):
                 key, _, value = kv.partition("=")
-                assert key in {"gate", "legacy", "when", "render"}, e
+                assert key in {"gate", "legacy", "when", "render", "restart", "enable"}, e
                 if key == "render":
-                    # The SSH port templates only (tests/test_ssh_port.py), class ssh.
-                    assert value == "ssh-port" and cls == "ssh", e
+                    # The SSH port templates (tests/test_ssh_port.py), class ssh; the
+                    # per-service environment files (tests/test_service_env.py), class plain.
+                    assert (value, cls) in {("ssh-port", "ssh"), ("service-env", "plain")}, e
+                    if value == "service-env":
+                        assert re.fullmatch(r"deploy/service-env/[a-z0-9-]+\.keys", src), e
+                        assert (mode, owner) == ("0640", "root:vpn-bot"), e
+                elif key == "restart":
+                    assert all(re.fullmatch(r"[A-Za-z0-9._-]+\.service", u) for u in value.split(",")), e
+                elif key == "enable":
+                    # Only a top-level service: a timer is enabled by its own rule.
+                    assert value == "new" and cls == "unit" and re.fullmatch(
+                        r"/etc/systemd/system/[A-Za-z0-9._-]+\.service", dst), e
                 elif key == "gate":
                     assert value in VALID_GATES, e
                 elif key == "when":
