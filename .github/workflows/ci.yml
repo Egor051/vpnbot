@@ -5,9 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to a PR cancels its older run. A push to main never cancels: each
+# main commit is what scripts/redeploy.sh may deploy, and keeps its own result.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -20,6 +22,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -34,7 +38,6 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           python -m pip install --require-hashes -r constraints-hashed.txt
           python -m pip install --require-hashes -r constraints-dev-hashed.txt
 
@@ -42,6 +45,11 @@ jobs:
         # `make audit` runs pip-audit over requirements.txt + constraints.txt with
         # no --ignore-vuln exceptions (see Makefile).
         run: make audit
+
+      - name: Audit pinned dev/test dependency set
+        # constraints-dev-hashed.txt is installed here and, as root, into deploy.sh
+        # Phase 1's test venv on the production host: audited the same way.
+        run: make audit-dev
 
   tests:
     name: Tests Python ${{ matrix.python-version }}
@@ -55,6 +63,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -69,7 +79,6 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           python -m pip install --require-hashes -r constraints-hashed.txt
           python -m pip install --require-hashes -r constraints-dev-hashed.txt
 
@@ -85,7 +94,21 @@ jobs:
         run: python -m compileall .
 
       - name: Type check with mypy (strict)
-        run: python -m mypy --strict bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ subscription_server/ warp/ main.py init_db.py
+        # MYPY_PATHS lives in the Makefile only, so CI and `make check` cannot drift.
+        run: make typecheck
+
+      - name: Type check the Python root helpers (strict)
+        # The helpers have no .py extension, so MYPY_PATHS does not reach them;
+        # the list is [tool.ruff] extend-include in pyproject.toml, which also
+        # puts them under `make lint` above.
+        run: make typecheck-scripts
+
+      - name: Shellcheck the bash scripts
+        # Every tracked *.sh and extensionless bash helper (found by shebang), at
+        # severity warning, SC2317 excluded (trap handlers) — see the Makefile.
+        run: |
+          shellcheck --version
+          make shellcheck
 
       - name: Run tests with coverage
         # Branch coverage comes from [tool.coverage.run] branch = true. -rs prints
@@ -99,8 +122,9 @@ jobs:
       # measured by this job, minus 1 (CI run 42525873156: repositories 89%, warp
       # 90%, services 83%, adapters 77%; services 84% since the relay «в подписках»
       # / «в базовых» change). When a PR raises a layer, raise its N to
-      # the new CI value minus 1; never lower one to get green. Keep
-      # COVERAGE_FLOORS in the Makefile in step with these.
+      # the new CI value minus 1; never lower one to get green. Keep the
+      # FLOOR_* values in the Makefile in step with these
+      # (tests/test_repo_metafiles.py fails when they differ).
       - name: Coverage floor — repositories (>= 88%)
         run: python -m coverage report --include='repositories/*' --fail-under=88
 
@@ -133,6 +157,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -147,7 +173,6 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           python -m pip install --require-hashes -r constraints-hashed.txt
           python -m pip install --require-hashes -r constraints-dev-hashed.txt
 
@@ -202,7 +227,7 @@ jobs:
         # `git worktree add --detach "$WT" origin/main`, where .git is a FILE
         # (`gitdir: <repo>/.git/worktrees/<name>`), not the directory of a plain
         # checkout. Code that reads .git and does not understand a worktree
-        # (services/relay_agents.py::installer_source did) passed here and failed on
+        # (services/relay_pairing.py::installer_source did) passed here and failed on
         # the host; run from a worktree, it fails here, before merge. HEAD is the
         # commit under test (deploy.sh tests origin/main).
         run: |
@@ -235,6 +260,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # The installer clones this checkout (file://); full history and a
           # branch at HEAD make the commit under test fetchable by its SHA.
           fetch-depth: 0
@@ -279,6 +305,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python (for the mocks only)
@@ -333,6 +360,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python (for the mocks only)
@@ -383,6 +411,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python (for the mock Bot API only)
@@ -442,6 +471,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -488,6 +519,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # The installer clones this checkout (file://) and checks out the commit
           # under test by its SHA.
           fetch-depth: 0

@@ -64,7 +64,7 @@ the installer's claim link instead):
 git clone https://github.com/Egor051/vpnbot.git
 cd vpnbot
 python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt -c constraints.txt
+pip install --require-hashes -r constraints-hashed.txt
 cp .env.example .env
 # Edit .env: set BOT_TOKEN (from BotFather) and ADMIN_IDS (your numeric Telegram ID).
 python main.py
@@ -142,23 +142,30 @@ Xray VLESS Reality · AmneziaWG / WireGuard-compatible tooling · Hysteria2 (ape
 ```text
 main.py                    # Bot entry point
 init_db.py                 # SQLite schema bootstrap/migration entry point
-requirements.txt           # Runtime dependencies
-constraints.txt            # Pinned production dependency constraints
+requirements.txt           # Runtime dependencies (direct pins)
+requirements-dev.txt       # Dev/test tools (ruff, mypy, pytest, pip-audit, pip-tools)
+constraints-hashed.txt     # Hash-pinned runtime set: what every venv installs (make update-hashes)
+constraints-dev-hashed.txt # Hash-pinned dev/test set: the runtime set plus the tools
+constraints.txt            # The runtime pins without hashes, generated from constraints-hashed.txt
+Makefile                   # The local gates, the same as CI's (make check, make test-rss, …)
 .env.example               # Environment variable template
-db/schema.sql              # Baseline tables + seed rows (runs before the migrations)
-db/indexes.sql             # Every index (runs after the migrations)
-deploy/vpn-bot.service     # vpn-bot systemd unit template
-deploy/run-mtproxy-managed # MTProxy managed-mode wrapper installed during deploy
 bot/                       # Telegram handlers, keyboards, FSM, formatting
+i18n/                      # Interface strings (ru, en)
 services/                  # Business workflows and permissions
 repositories/              # SQLite access layer
-adapters/                  # Xray, AWG, systemctl, backups, shell adapters
+models/                    # DTOs and enums shared by the layers
+db/                        # Connection and migrations; schema.sql (baseline) and indexes.sql
+adapters/                  # Xray, AWG, Hysteria2, MTProxy, Dante, Cloudflare DNS, systemctl, shell adapters
 warp/                      # WARP outbound-IP masking module (tunnel, routes, health monitor)
 hy2_auth/                  # Standalone Hysteria2 handshake-auth HTTP endpoint (separate process)
-scripts/                   # WARP sudo helpers (vpn-bot-warp-*) and the warp-failsafe watchdog
-config/settings.py         # Environment parsing and validation
-tests/                     # Regression and hardening tests
-docs/                      # Configuration, deployment, operations, WARP, proxy docs
+subscription_server/       # Standalone subscription endpoint, GET /sub/{token} (separate process)
+config/                    # Environment parsing and validation (settings.py)
+utils/                     # Formatting, logging, secret redaction, QR, TOTP
+deploy/                    # systemd units, sudoers, root helpers (deploy/helpers/), nginx, relay and host files
+scripts/                   # install.sh, redeploy.sh → deploy.sh, root helpers (vpn-bot-*, wizard/), WARP helpers
+tests/                     # Regression and hardening tests (deploy.sh Phase 1 runs all of them)
+docs/                      # Guides, as bilingual pairs (<name>.md + <name>.ru.md)
+data/                      # The SQLite database's directory (/opt/vpn-service/data); ignored by git
 ```
 
 ## Security Warning
@@ -244,10 +251,13 @@ sudo ALLOW_BACKEND_CONFIG_DRIFT=1 bash scripts/redeploy.sh
 
 `CHECK=1` maps to `deploy.sh`'s `PHASE1_ONLY=1`; `FORCE=1` is passed through. `deploy.sh` runs
 under `systemd-run`, which does not inherit the caller's environment, so the wrapper forwards
-an explicit allowlist (`DEPLOY_ENV_PASSTHROUGH` in `scripts/redeploy.sh`): every `ALLOW_*` gate
-bypass `deploy.sh` reads (`ALLOW_MODEL_SWITCH`, `ALLOW_UNIT_DRIFT`, `ALLOW_BACKEND_CONFIG_DRIFT`,
-`ALLOW_SCHEMA_DOWNGRADE`) plus `SCHEMA_WAIT_TIMEOUT` and `HY2_AUTH_BIND_TIMEOUT`, each only when
-it is set and non-empty. An `ALLOW_*` the wrapper does not know — a typo, or a new flag missing
+an explicit allowlist (`DEPLOY_ENV_PASSTHROUGH` in `scripts/redeploy.sh`, the authority), each
+name only when it is set and non-empty: every `ALLOW_*` gate bypass `deploy.sh` reads
+(`ALLOW_MODEL_SWITCH`, `ALLOW_UNIT_DRIFT`, `ALLOW_BACKEND_CONFIG_DRIFT`, `ALLOW_SCHEMA_DOWNGRADE`,
+`ALLOW_SSH_CHANGE`), the timeouts `SCHEMA_WAIT_TIMEOUT` and `HY2_AUTH_BIND_TIMEOUT`, the Phase 1
+test knobs `FORCE_TESTS`, `PHASE1_STAMP_TTL`, `PHASE1_TEST_MEMORY_MAX` and `PHASE1_TEST_SWAP_MAX`,
+`DEPLOY_REF` (the revision a relay deploys) and `ROLLBACK_ARCHIVE` / `DEPLOY_ROLLBACK` (a version
+rollback, [docs/version-rollback.md](docs/version-rollback.md)). An `ALLOW_*` the wrapper does not know — a typo, or a new flag missing
 from the list — stops it before it does anything, with the accepted names. The `deploy.sh env:`
 line of its output names every forwarded variable, so a `CHECK=1` run already shows whether a
 flag will reach the real deploy too. Put the variables after `sudo`: in `ALLOW_X=1 sudo bash …`
@@ -376,14 +386,19 @@ non-secret reason. Recovery procedures for each backend are in
 Install runtime and dev dependencies, then run the same gates as CI:
 
 ```bash
-python -m pip install -r requirements.txt -c constraints.txt
-python -m pip install -r requirements-dev.txt
+python -m pip install --require-hashes -r constraints-hashed.txt
+python -m pip install --require-hashes -r constraints-dev-hashed.txt
 
-make audit                 # pip-audit over requirements + constraints
+make check                 # every gate below but test-rss, in one run
 make lint                  # ruff, from the pinned .venv-lint/ (never PATH's ruff)
-python -m compileall .
-python -m mypy --strict bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ warp/ main.py init_db.py
-python -m pytest --cov=. --cov-report=term-missing --cov-fail-under=71
+make compile               # python -m compileall .
+make typecheck             # mypy --strict over MYPY_PATHS, the Makefile's one list
+make typecheck-scripts     # mypy --strict over the extensionless Python helpers
+make shellcheck            # the bash scripts (needs shellcheck on PATH)
+make test                  # pytest, >= 71% coverage plus the per-layer floors
+make audit                 # pip-audit over requirements + constraints
+make audit-dev             # pip-audit over the dev/test set
+make test-rss              # the suite as deploy.sh Phase 1 runs it, under the peak-RSS budget
 ```
 
 GitHub Actions runs these gates without production secrets or live services. Contribution
@@ -396,11 +411,18 @@ SQLite is the local storage backend; the default path is `/opt/vpn-service/data/
 `init_db.py` applies schema bootstrap/migrations, and the bot also bootstraps the database on
 startup. Current tables:
 
-`users`, `access_requests`, `vpn_keys`, `trial_key_requests`, `proxy_entries`,
-`proxy_accesses`, `audit_log`, `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`,
-`announcement_batches`, `announcement_deliveries`, `protocol_modules`, `warp_settings`,
-`server_status_settings`, `maintenance_settings` (`schema_meta` tracks the applied
-schema version internally).
+- users and access: `users`, `access_requests`, `claimed_superadmins`, `totp_credentials`,
+  `totp_backup_codes`;
+- keys and proxies: `vpn_keys`, `key_bundles`, `trial_key_requests`, `proxy_entries`,
+  `proxy_accesses`;
+- traffic: `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`;
+- relays and DNS: `relays`, `relay_pairings`, `dns_records`, `failover_names`;
+- WARP: `warp_settings`, `warp_split_sources`, `warp_split_prefixes`, `warp_split_exclusions`,
+  `warp_split_baseline`, `warp_split_pending`, `warp_split_runs`;
+- the bot and the server: `audit_log`, `announcement_batches`, `announcement_deliveries`,
+  `protocol_modules`, `server_status_settings`, `maintenance_settings`, `wizard_runs`.
+
+`schema_meta` tracks the applied schema version internally.
 
 ## Documentation
 
@@ -409,9 +431,21 @@ schema version internally).
 | [docs/configuration.md](docs/configuration.md) | Complete environment-variable reference (all backends, WARP, legacy aliases). |
 | [docs/deployment.md](docs/deployment.md) | Install steps for both models, Xray API mode, one-time server setup, smoke checklist. |
 | [docs/operations.md](docs/operations.md) | Production runbook: health checks, backup/restore, degraded recovery, rollback, manual verification. |
+| [docs/install.md](docs/install.md) | The one-command installer (`scripts/install.sh`) and the first superadmin's claim link. |
+| [docs/first-setup.md](docs/first-setup.md) | «🧭 Первичная настройка»: from a fresh install with no protocol to a working server, step by step in Telegram. |
+| [docs/protocol-install.md](docs/protocol-install.md) | Installing a protocol from the bot («📦 Установить» in the protocol modules): the wizard's `protocol` mode, its plan, verify and rollback. |
+| [docs/protocol-uninstall.md](docs/protocol-uninstall.md) | Switching a protocol off in the bot versus removing it from the server. |
+| [docs/subscription.md](docs/subscription.md) | The all-in-one subscription endpoint (`python -m subscription_server`, `GET /sub/{token}`): a bundle's keys as one base64 subscription. |
 | [docs/wizard.md](docs/wizard.md) | The setup wizard (fixed root helper modes in their own systemd unit: plan → apply → verify → rollback; self-check, diagnostic dump, update) and the superadmins' TOTP second factor, its emergency reset. |
 | [docs/certificate.md](docs/certificate.md) | The TLS certificate: `vpn-bot-cert` (the registry of readers, atomic deploy with a rollback per group, issue / renew / adopt), «🔐 Сертификат и DNS», the bot's one Cloudflare token and the DNS records it owns (always `proxied=false`). |
 | [docs/site.md](docs/site.md) | The decoy site: `vpn-bot-site` (an archive unpacked and checked in isolation, one atomic swap of the docroot, the last five versions kept, verify of every page over h2 with a rollback), «🌐 Сайт», `XRAY_SPIDER_X_POOL` following the site's pages. |
+| [docs/backup-restore.md](docs/backup-restore.md) | A full backup, a restore, and moving the bot to a new server with one `install.sh` run. |
+| [docs/version-rollback.md](docs/version-rollback.md) | Rolling the main server back to a deploy backup's version, and a relay back to its previous release. |
+| [docs/core-update.md](docs/core-update.md) | Updating Xray / Hysteria2 to the latest release: the live config tested with the new binary first, an atomic swap, verify, rollback. |
+| [docs/reality-rotation.md](docs/reality-rotation.md) | A new REALITY X25519 key and/or shortId, with a plan of what breaks before anything changes. |
+| [docs/compromise.md](docs/compromise.md) | After a leak: one run rotates everything that may have leaked, one broadcast tells each affected user what to import again. |
+| [docs/reboot.md](docs/reboot.md) | The safe reboot of the main server and the bot's report after every boot. |
+| [docs/domain-change.md](docs/domain-change.md) | Moving the server to another domain: the wizard's `domain` mode, its plan, verify and rollback. |
 | [docs/ip-change.md](docs/ip-change.md) | The main server's IP change: what depends on the address, the drift detector (`IP_DRIFT_CHECK_INTERVAL`), the `ipchange` mode (`.env`, the WARP anti-loop route, the bot's A records and failover set, the outside check through a relay's agent, the rollback), «🔗 Ссылки на DNS-имя» and «обновите ключ», a static netplan. |
 | [docs/host-state.md](docs/host-state.md) | Host files outside the checkout: what deploy.sh installs, repairs and retires, what it only reports, `ALLOW_SSH_CHANGE`; whether they are in effect (host invariants: BEATEN / MISMATCH / LATENT, at deploy, at boot and daily). |
 | [docs/hysteria.md](docs/hysteria.md) | Hysteria2 (apernet v2): data plane, `hy2_auth` endpoint, Traffic Stats API, health & recovery. |
@@ -435,4 +469,4 @@ discipline, and hardening of the surrounding Xray/AWG/server setup.
 MIT License. See [LICENSE](LICENSE).
 
 Third-party runtime dependencies retain their own licenses (all permissive —
-MIT / Apache-2.0 / BSD / MPL-2.0 / PSF — and compatible with MIT distribution).
+MIT / MIT-CMU / MIT-0 / Apache-2.0 / BSD / MPL-2.0 / PSF — and compatible with MIT distribution).

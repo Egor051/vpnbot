@@ -10,7 +10,10 @@ import io
 import ipaddress
 import os
 import re
+import shlex
+import shutil
 import socket
+import subprocess
 import sys
 import sysconfig
 import threading
@@ -46,8 +49,25 @@ ROOT = Path(__file__).resolve().parents[1]
 # teardown, with the address, the port and the stack): the probes swallow every
 # exception by design, so an exception alone would only make the test pass
 # silently with another result.
+#
+# Three doors the sockets do not cover are guarded too: reverse lookups
+# (gethostbyaddr / getnameinfo, and getfqdn through them); starting a network
+# client of the system (the code runs a real ``ssh`` for relays and ``ping`` for
+# WARP health — a test that forgets the stub would send them from the host); and
+# everything outside a test function — collection, module/session fixtures, a
+# thread a test left behind — which a session-wide guard records and turns into a
+# failed run (pytest_sessionfinish). A child process's OWN sockets stay out of
+# reach: a script a test runs must get its network tools stubbed on its PATH.
 # --------------------------------------------------------------------------- #
 _LOOPBACK_NAMES = frozenset({"localhost", "localhost."})
+# Programs that talk to the network by design. Starting the system's copy of one
+# from a test is refused; a stub of the same name (a test's tmp_path on PATH, or
+# an explicit path to it) is what a test runs instead.
+NETWORK_CLIENTS = frozenset({
+    "curl", "dig", "ftp", "host", "mtr", "nc", "ncat", "netcat", "nslookup", "ping", "ping4", "ping6",
+    "rsync", "scp", "sftp", "socat", "ssh", "telnet", "tracepath", "traceroute", "wget", "whois",
+})
+SYSTEM_BIN_DIRS = frozenset({"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin", "/snap/bin"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +105,37 @@ def _is_local_destination(host: str) -> bool:
     if loopback is not None:
         return loopback
     return host.lower() in _LOOPBACK_NAMES
+
+
+def _is_local_reverse(host: object) -> bool:
+    """A reverse lookup that never leaves the box: of a loopback address,
+    ``localhost`` or this host's own name (an empty host)."""
+    text = _host_text(host)
+    return not text or _is_local_destination(text)
+
+
+def _system_network_client(args: Any, executable: Any, shell: Any, env: Any) -> str | None:
+    """The system network client a ``Popen(args, ...)`` would start, or None.
+
+    A program named like a network client counts when it is the system's copy: an
+    absolute path in a system bin directory, or a bare name the child's PATH
+    resolves there. A stub elsewhere (a test's tmp_path) is what tests are meant to
+    run; a name the child's PATH does not resolve at all cannot start anything."""
+    try:
+        if isinstance(args, (str, bytes, os.PathLike)):
+            argv = shlex.split(os.fsdecode(args)) if shell else [os.fsdecode(args)]
+        else:
+            argv = [os.fsdecode(a) for a in list(args)[:1]]
+    except (TypeError, ValueError):
+        return None
+    program = os.fsdecode(executable) if executable is not None and not shell else (argv[0] if argv else "")
+    if os.path.basename(program) not in NETWORK_CLIENTS:
+        return None
+    if os.sep in program:
+        found: str | None = os.path.abspath(program)
+    else:
+        found = shutil.which(program, path=os.pathsep.join(os.get_exec_path(env)))
+    return found if found is not None and os.path.dirname(found) in SYSTEM_BIN_DIRS else None
 
 
 def _is_local_lookup(host: object) -> bool:
@@ -163,6 +214,9 @@ class NetworkGuard:
         real_connect_ex = socket.socket.connect_ex
         real_sendto = socket.socket.sendto
         real_sendmsg = socket.socket.sendmsg
+        real_gethostbyaddr = socket.gethostbyaddr
+        real_getnameinfo = socket.getnameinfo
+        real_popen_init = subprocess.Popen.__init__
 
         async def loop_getaddrinfo(loop: Any, host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
             # asyncio resolves in an executor thread, whose stack shows nothing of
@@ -185,6 +239,26 @@ class NetworkGuard:
             if not _is_local_lookup(host):
                 guard._refuse_lookup("gethostbyname_ex", host, None)
             return real_gethostbyname_ex(host)
+
+        def gethostbyaddr(host: str) -> tuple[str, list[str], list[str]]:
+            if not _is_local_reverse(host):
+                guard._refuse_lookup("gethostbyaddr", host, None)
+            return real_gethostbyaddr(host)
+
+        def getnameinfo(sockaddr: Any, flags: int) -> tuple[str, str]:
+            if isinstance(sockaddr, tuple) and sockaddr and not _is_local_reverse(sockaddr[0]):
+                numeric = bool(flags & socket.NI_NUMERICHOST) and _is_loopback_ip(str(_host_text(sockaddr[0]))) is not None
+                if not numeric:
+                    guard._refuse_lookup("getnameinfo", sockaddr[0], sockaddr[1] if len(sockaddr) > 1 else None)
+            return real_getnameinfo(sockaddr, flags)
+
+        def popen_init(self: subprocess.Popen[Any], args: Any, *rest: Any, **kwargs: Any) -> None:
+            executable = kwargs.get("executable", rest[1] if len(rest) > 1 else None)
+            client = _system_network_client(args, executable, kwargs.get("shell", False), kwargs.get("env"))
+            if client is not None:
+                guard._record("exec", client, None)
+                raise PermissionError(errno.EACCES, f"starting {client} refused: no network clients in tests (tests/conftest.py)")
+            real_popen_init(self, args, *rest, **kwargs)
 
         def connect(self: socket.socket, address: Any) -> None:
             target = guard._outside(self, address)
@@ -221,6 +295,9 @@ class NetworkGuard:
         self._patch.setattr(socket.socket, "connect_ex", connect_ex)
         self._patch.setattr(socket.socket, "sendto", sendto)
         self._patch.setattr(socket.socket, "sendmsg", sendmsg)
+        self._patch.setattr(socket, "gethostbyaddr", gethostbyaddr)
+        self._patch.setattr(socket, "getnameinfo", getnameinfo)
+        self._patch.setattr(subprocess.Popen, "__init__", popen_init)
 
     def uninstall(self) -> None:
         self._patch.undo()
@@ -476,7 +553,32 @@ def _isolate_i18n_locale() -> Generator[None, None, None]:
         i18n._current_locale.set(None)
 
 
+# The per-test guard above sees only what runs inside a test function. This one is
+# installed for the whole session, outside it: what the per-test guard refuses
+# never reaches it (the inner guard refuses first), so it records exactly what
+# happened elsewhere — at collection (a test module's import), in a module- or
+# session-scoped fixture, or in a thread a test left running — and fails the run.
+SESSION_NETWORK_GUARD = NetworkGuard()
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if SESSION_NETWORK_GUARD.violations and exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    if not SESSION_NETWORK_GUARD.violations:
+        return
+    terminalreporter.write_sep("=", "network outside loopback, outside any test", red=True)
+    terminalreporter.write_line(SESSION_NETWORK_GUARD.report("the session (collection, a module/session fixture or a leftover thread)"))
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    SESSION_NETWORK_GUARD.uninstall()
+
+
 def pytest_configure(config: pytest.Config) -> None:
+    SESSION_NETWORK_GUARD.install()
     config.addinivalue_line(
         "markers",
         "scrypt_production_cost: keep utils.totp's real scrypt cost (see _cheap_scrypt)",
@@ -503,9 +605,9 @@ def pytest_configure(config: pytest.Config) -> None:
 # (``pytest.param(..., id="name")``), or parametrize by a short case name and build the
 # payload inside the test.
 # --------------------------------------------------------------------------- #
-# The longest node id of a healthy suite is 4,882 characters (the 1,200-byte QUIC datagrams
-# of tests/test_host_like_ports.py, un-id'd); a payload that matters is orders of magnitude
-# past this limit.
+# The longest node id of a healthy suite is 3,600 characters (the 3,500-character banner
+# strings of tests/test_maintenance_service.py, un-id'd); a payload that matters is orders
+# of magnitude past this limit.
 MAX_NODEID_LEN = 8192
 NODEID_PREVIEW_LEN = 200  # how much of an offending node id the message shows — never all of it
 NODEID_SHOWN = 5  # how many offenders the message names

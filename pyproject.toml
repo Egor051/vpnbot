@@ -14,8 +14,10 @@ pythonpath = ["."]
 # blocks the deploy it was supposed to protect (a `journalctl` read with no `-n`
 # did exactly that). A bounded FAILED is diagnosable; an open-ended hang is not.
 #
-# 120s is ~4x the slowest legitimate test (the ~30s dead-port poll in
-# test_subscription_server.py) — wide enough that a slow runner never trips it.
+# 120s stays far above the slowest legitimate test — wide enough that a slow
+# runner never trips it. Measure before moving it (`python -m pytest --durations=10`);
+# a test that needs a long wait stubs its sleep instead (as the dead-port poll of
+# test_subscription_server.py does).
 # Suites that shell out to deploy.sh set a much tighter per-module limit of their
 # own, since a healthy run there is milliseconds.
 #
@@ -47,17 +49,60 @@ python_version = "3.12"
 strict = true
 warn_unused_configs = true
 
+# Only for a dependency with neither py.typed nor stubs: on a typed package this
+# override does nothing today, and the day it loses its py.typed it would turn the
+# package into Any without a word (tests/test_repo_metafiles.py keeps the list honest).
 [[tool.mypy.overrides]]
 module = [
-    "aiogram.*",
-    "aiosqlite.*",
-    "aiohttp.*",
-    "magic_filter.*",
     # qrcode ships no py.typed / stubs (Pillow does). Only utils/qr.py touches it,
     # and its own surface is fully annotated.
     "qrcode.*",
 ]
 ignore_missing_imports = true
+
+[tool.ruff]
+# The root helpers are Python files without a .py extension, so `ruff check .`
+# never found them: ~30k lines that run as root were in no lint gate (CI, `make
+# lint`, deploy.sh Phase 1 — all run `ruff check .`). Listed one by one, never by
+# glob: scripts/ and deploy/ also hold bash helpers with the same name prefixes,
+# which ruff would fail to parse. `make typecheck-scripts` reads this same list
+# for mypy, and tests/test_repo_metafiles.py fails when a tracked file under
+# scripts/ or deploy/ with a python shebang is missing here (or a listed one is
+# not Python).
+extend-include = [
+    "deploy/helpers/vpn-bot-awg-apply",
+    "deploy/helpers/vpn-bot-mtproxy-apply",
+    "deploy/helpers/vpn-bot-socks5-user",
+    "deploy/helpers/vpn-bot-xray-apply",
+    "deploy/run-mtproxy-managed",
+    "scripts/vpn-bot-cert",
+    "scripts/vpn-bot-domain-stats",
+    "scripts/vpn-bot-protocol-install",
+    "scripts/vpn-bot-site",
+    "scripts/vpn-bot-ssh-port",
+    "scripts/vpn-bot-totp-reset",
+    "scripts/vpn-bot-ufw-apply",
+    "scripts/vpn-relay-agent",
+    "scripts/wizard/vpn-bot-wizard",
+    "scripts/wizard/vpn-bot-wizard-backup",
+    "scripts/wizard/vpn-bot-wizard-cert",
+    "scripts/wizard/vpn-bot-wizard-compromise",
+    "scripts/wizard/vpn-bot-wizard-core",
+    "scripts/wizard/vpn-bot-wizard-domain",
+    "scripts/wizard/vpn-bot-wizard-dump",
+    "scripts/wizard/vpn-bot-wizard-ipchange",
+    "scripts/wizard/vpn-bot-wizard-lib",
+    "scripts/wizard/vpn-bot-wizard-postboot",
+    "scripts/wizard/vpn-bot-wizard-protocol",
+    "scripts/wizard/vpn-bot-wizard-reality",
+    "scripts/wizard/vpn-bot-wizard-reboot",
+    "scripts/wizard/vpn-bot-wizard-restore",
+    "scripts/wizard/vpn-bot-wizard-rollback",
+    "scripts/wizard/vpn-bot-wizard-selfcheck",
+    "scripts/wizard/vpn-bot-wizard-site",
+    "scripts/wizard/vpn-bot-wizard-snapshot",
+    "scripts/wizard/vpn-bot-wizard-update",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "S", "B", "RUF"]

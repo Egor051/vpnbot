@@ -30,6 +30,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   accounting the tests run as before and `[deploy:warn tests_unlimited]` says why. On 2026-12-04 a test
   grew pytest to 2160 MB and the kernel's global OOM killer could have taken the bot or xray.
   ([docs/deployment.md](docs/deployment.md#the-memory-limit-of-the-phase-1-tests))
+- **CI lints, type-checks and shellchecks what runs as root.** The 32 root helpers written in Python have
+  no `.py` extension, so `ruff check .` and mypy never reached them; they are listed in `[tool.ruff]
+  extend-include` (ruff, and so deploy.sh Phase 1) and checked by `make typecheck-scripts`. `make shellcheck`
+  covers the bash scripts. CI calls `make typecheck` instead of restating the mypy paths, and
+  `tests/test_repo_metafiles.py` pins the helper list, the gates and the coverage floors to one source.
+  (audit Z12-001, Z12-009, Z12-026, Z12-034, Z12-041)
 
 ### Changed
 
@@ -43,6 +49,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`docs/warp*.md` describe the routing as it is**: the client subnet taken from `awg0`, the reassert gate,
   make-before-break apply, the refused config keys, public-only feeds, the limits; the Russian page gets
   the reassert timer / networkd drop-in section. (audit Z11-028)
+- **README, README_RU and CONTRIBUTING match the code**: hashed installs, `make` targets instead of
+  spelled-out commands (the mypy one skipped `subscription_server/`), an empty `ADMIN_IDS` allowed, the
+  layout, all 31 tables, every guide, the Russian deploy section, the 15 names `redeploy.sh` forwards, the
+  runtime licenses. `tests/test_documentation_content.py` checks each list against its source. (audit
+  Z12-010, Z12-011, Z12-012, Z12-013, Z12-014, Z12-015, Z12-016, Z12-017, Z12-037, Z12-040)
+- **SECURITY.md supports the latest release and `main`** and names a reporting route that works while
+  GitHub's private reporting is off; the issue/PR templates offer relays, the subscription endpoint, the
+  wizard and CI; the code of conduct gives a contact procedure. (audit Z12-018, Z12-019, Z12-020, Z12-038)
 
 ### Security
 
@@ -122,6 +136,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Z11-016)
 - **A WARP config pasted as text is deleted from the chat** like an uploaded one: it carries the tunnel's
   PrivateKey. (audit Z11-020)
+- **The dev/test set has no known vulnerabilities and is audited.** It is installed as root into Phase 1's
+  test venv on the production host and carried 44 advisories (filelock, urllib3, msgpack, setuptools);
+  they move to patched versions and `make audit-dev` runs in CI. (audit Z12-003, Z12-023)
+- **CI keeps no token after checkout, and the release workflow publishes only a version tag.** Checkouts
+  pass `persist-credentials: false`; the unhashed pip upgrade is gone; a push to `main` no longer cancels
+  the previous main run; `release-installer.yml` refuses anything but `vMAJOR.MINOR.PATCH` (the stray
+  `v.3.1.0` would have become what `install.sh` installs) and checks out `refs/tags/<tag>`. (audit
+  Z12-005, Z12-006, Z12-007, Z12-008)
+- **`make lint` installs ruff by hash and never deletes a directory that is not its venv**: `make lint
+  LINT_VENV=bot` deleted `bot/`. (audit Z12-004, Z12-025)
+- **The tests' network guard covers reverse DNS, the system's network clients and the whole session.**
+  `gethostbyaddr`/`getnameinfo`, starting the system's ssh/ping/curl, and anything at collection, in a
+  module fixture or a leftover thread could reach the network from the deploy host unseen. (audit Z12-027)
 
 ### Fixed
 
@@ -252,6 +279,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   delete report follows what the apply did. (audit Z11-018, Z11-019, Z11-029)
 - **The legacy WARP monitor retries a route flip that failed**, survives a ping that exits during its
   kill, and reads awg's `Now` and `year` handshake ages. (audit Z11-023, Z11-024, Z11-025)
+- **`make update-hashes` runs again**: pip-tools 7.6.0 crashed under the pinned pip; 7.7.0 with pip 26.3
+  works, and `UPGRADE_PACKAGES="…"` moves named packages only. `scripts/sync-constraints.py` keeps
+  `pkg[extra]==ver` pins. (audit Z12-002, Z12-024, Z12-032)
+- **Test helpers**: `FakeTimer.parked()`/`advance()` fail after 30 s instead of hanging to the 120 s
+  timeout; the QUIC datagram cases get ids (a 4,882-character node id); the `.env.example` port check
+  reads `*_SERVER`. (audit Z12-028, Z12-029, Z12-030, Z12-031)
+- **`.gitignore` keeps `data/.gitkeep`, no longer hides source directories such as `tests/data/` or
+  `services/backups/`, and ignores SSH private keys.** (audit Z12-021, Z12-022)
+- **CHANGELOG and configuration notes**: 3.0.0 had two `### Changed`; `[Unreleased]` links its changes;
+  mypy ignores missing imports of qrcode only (the four other packages listed ship `py.typed`); the
+  pytest-timeout comment no longer sizes the ceiling on a test that is no longer slow. (audit Z12-033,
+  Z12-036, Z12-039)
 
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 
@@ -2732,42 +2771,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [3.0.0](https://github.com/Egor051/vpnbot/releases/tag/v3.0.0) — 2026-08-12
 
-### Changed
-
-- **Key and subscription screens brought to one standard.** Every manageable entity — a
-  single key and an all-in-one subscription alike — now offers the same actions in the
-  same order: **Конфиг · Редактировать заметку · Fingerprint (where it applies) · Отозвать
-  · Удалить**. The «Статистика» button is gone from both: the traffic it used to hide is
-  printed on the screen itself, sampled live on open with a short per-viewer cooldown that
-  falls back to the cached counters instead of refusing to open the screen. An admin
-  reading another user's traffic is still recorded in the audit trail; an owner reading
-  their own counters no longer writes a row per navigation tap.
-  - «Мои ключи» shows **three entries per page** (the cards grew a traffic block) and puts
-    each entry's status **behind a dot in its heading**, matching its own button, instead
-    of spending a line on it.
-  - The create menu is ordered **VLESS · Hysteria2 · AmneziaWG 2.0 · All-in-One**.
-
-- **All-in-one subscription: ordering, preference marks and a fingerprint you can change.**
-  - The subscription is served **best-connection-first** — VLESS (TCP), Hysteria2, then the
-    VLESS (HTTP) profiles from fastest to slowest — and every entry's display name carries a
-    **preference mark** (`🟢` / `🟡` / `🟠` / `🔴`) after an underscore, so the profile list a
-    client imports reads as the order to try them in. The mark rides the link's `#fragment`
-    only: stored labels, standalone-key links, stats and reconciliation are untouched. The
-    order comes from the composition seam rather than child `id`, so subscriptions created
-    earlier are served in the current order too, and «Состав» lists the same sequence.
-  - The bundle screens explain the colours above the AmneziaWG notice, whose first word is
-    now «набор».
-  - **The fingerprint of an existing subscription can be changed**, through the same wizard
-    and the same per-key service call a standalone key uses; it re-stamps every active VLESS
-    child at once. The row is absent when the bundle holds no VLESS child.
-  - Choosing «All-in-One» now shows the AmneziaWG notice **before** the wizard starts,
-    behind a single «✅ Понятно» button, rather than at the end.
-
-- **XHTTP transport profiles reordered and reworded.** «Мультиподключение» is offered before
-  «Антисибирский» everywhere (creation menus, admin issue flow, subscription composition,
-  docs). The base profile's button icon is now 📄, and the multi/anti-blocking descriptions
-  shown above the preset menu were rewritten to say what each one is actually for.
-
 ### Added
 
 - **Hysteria2: a per-client bandwidth ceiling in the tracked server config.** `deploy/hysteria/config.yaml`
@@ -2980,6 +2983,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   backfilled to installed. Documented in `docs/warp.md` (Kill-switch).
 
 ### Changed
+
+- **Key and subscription screens brought to one standard.** Every manageable entity — a
+  single key and an all-in-one subscription alike — now offers the same actions in the
+  same order: **Конфиг · Редактировать заметку · Fingerprint (where it applies) · Отозвать
+  · Удалить**. The «Статистика» button is gone from both: the traffic it used to hide is
+  printed on the screen itself, sampled live on open with a short per-viewer cooldown that
+  falls back to the cached counters instead of refusing to open the screen. An admin
+  reading another user's traffic is still recorded in the audit trail; an owner reading
+  their own counters no longer writes a row per navigation tap.
+  - «Мои ключи» shows **three entries per page** (the cards grew a traffic block) and puts
+    each entry's status **behind a dot in its heading**, matching its own button, instead
+    of spending a line on it.
+  - The create menu is ordered **VLESS · Hysteria2 · AmneziaWG 2.0 · All-in-One**.
+
+- **All-in-one subscription: ordering, preference marks and a fingerprint you can change.**
+  - The subscription is served **best-connection-first** — VLESS (TCP), Hysteria2, then the
+    VLESS (HTTP) profiles from fastest to slowest — and every entry's display name carries a
+    **preference mark** (`🟢` / `🟡` / `🟠` / `🔴`) after an underscore, so the profile list a
+    client imports reads as the order to try them in. The mark rides the link's `#fragment`
+    only: stored labels, standalone-key links, stats and reconciliation are untouched. The
+    order comes from the composition seam rather than child `id`, so subscriptions created
+    earlier are served in the current order too, and «Состав» lists the same sequence.
+  - The bundle screens explain the colours above the AmneziaWG notice, whose first word is
+    now «набор».
+  - **The fingerprint of an existing subscription can be changed**, through the same wizard
+    and the same per-key service call a standalone key uses; it re-stamps every active VLESS
+    child at once. The row is absent when the bundle holds no VLESS child.
+  - Choosing «All-in-One» now shows the AmneziaWG notice **before** the wizard starts,
+    behind a single «✅ Понятно» button, rather than at the end.
+
+- **XHTTP transport profiles reordered and reworded.** «Мультиподключение» is offered before
+  «Антисибирский» everywhere (creation menus, admin issue flow, subscription composition,
+  docs). The base profile's button icon is now 📄, and the multi/anti-blocking descriptions
+  shown above the preset menu were rewritten to say what each one is actually for.
 
 - **Per-test wall-clock ceilings (`pytest-timeout`), so a hung test fails instead of
   stalling the deploy.** Insurance, not a fix — a test that trips a ceiling is
@@ -4343,6 +4380,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Managed MTProto secrets and env files are `root:root 0600`; backup directories are `root:root 0700`.
 - `XRAY_APPLY_MODE=api` + `PRIVILEGE_HELPERS_ENABLED=true` combination rejected at startup.
 
+[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.4.1...HEAD
 [2.1.0]: https://github.com/Egor051/vpnbot/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Egor051/vpnbot/compare/v1.3.0...v2.0.0
 [1.3.0]: https://github.com/Egor051/vpnbot/compare/v1.2.0...v1.3.0

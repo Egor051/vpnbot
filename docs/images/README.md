@@ -1,7 +1,8 @@
 # Screenshots
 
-The project README references the screenshots below. Drop the image files into this
-directory with **exactly these names** and they will render automatically.
+The project README shows the screenshots below (README.md and README_RU.md, «Screenshots»).
+To replace one, overwrite the file under **exactly the same name**; a new name also needs
+the `docs/images/<name>.png` link added to both READMEs.
 
 | Filename | What to capture |
 |---|---|

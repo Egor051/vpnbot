@@ -6652,6 +6652,7 @@ phase1_pytest() {   # $1: the collected total ("" when unknown)
 # newer registry code (MANAGED_HOST_FILES, OUT_OF_REPO_HELPERS) against an older tree.
 # A target whose deploy.sh predates this block would follow origin/main instead — it
 # lacks RELAY_REF_PROTOCOL, and the handover refuses it.
+# shellcheck disable=SC2034  # read by grep (relay_handover), never by bash; the line must stay exact
 RELAY_REF_PROTOCOL=1
 DEPLOY_REF="${DEPLOY_REF:-}"
 # Set by relay_handover for the copy it starts: the commit that copy must deploy.

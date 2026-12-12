@@ -20,15 +20,21 @@ git clone https://github.com/Egor051/vpnbot.git
 cd vpnbot
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt -c constraints.txt
-pip install -r requirements-dev.txt
+pip install --require-hashes -r constraints-hashed.txt
+pip install --require-hashes -r constraints-dev-hashed.txt
 ```
+
+Both files are hash-pinned, the same sets CI and the deploy hosts install: the first is the
+runtime set, the second the dev/test set (the runtime packages at their production versions
+plus pytest, mypy, ruff, pip-audit and pip-tools). Do not `pip install --upgrade pip`: pip is
+pinned in the dev set too.
 
 ### Environment file
 
-Copy `.env.example` to `.env` and fill in the required values. `BOT_TOKEN` and `ADMIN_IDS`
-are required for startup. VPN backend values (`XRAY_*`, `AWG_*`, etc.) are only needed when
+Copy `.env.example` to `.env` and fill in the required values. Only `BOT_TOKEN` is required
+for startup; `ADMIN_IDS` may stay empty, and the first superadmin then claims the bot with the
+installer's one-time link ([docs/install.md](docs/install.md)) — for a local run, put your own
+Telegram ID in it. VPN backend values (`XRAY_*`, `AWG_*`, etc.) are only needed when
 testing that specific key type. Never commit your `.env`.
 
 ```bash
@@ -87,14 +93,28 @@ python -m compileall .
 
 ### Type checking
 
-CI runs strict mypy over the source packages plus the entry points:
+CI runs strict mypy over the source packages plus the entry points, and over the root
+helpers written in Python without a `.py` extension:
 
 ```bash
-python -m mypy --strict bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ warp/ main.py init_db.py
+make typecheck             # mypy --strict $(MYPY_PATHS): the Makefile holds the one list
+make typecheck-scripts     # the helpers listed in [tool.ruff] extend-include of pyproject.toml
 ```
 
 All modules under those packages require full type annotations
-(`strict = true` in `pyproject.toml`).
+(`strict = true` in `pyproject.toml`). A new package goes into `MYPY_PATHS`; a new
+extensionless Python helper goes into `extend-include` (`tests/test_repo_metafiles.py`
+fails until it is there), which also makes `ruff check .` lint it.
+
+### Shell scripts
+
+```bash
+make shellcheck
+```
+
+Runs `shellcheck -x -S warning` over every tracked bash script under `scripts/`, `deploy/`
+and `tests/e2e/` (it needs `shellcheck` on PATH). Silence a finding only with a
+`# shellcheck disable=SCxxxx  # why` directive on the line above it.
 
 ### Dependency audit
 
@@ -105,7 +125,9 @@ make audit
 This runs `pip_audit` over `requirements.txt` + `constraints.txt` with no
 ignored advisories (`make audit` carries no `--ignore-vuln` exceptions). Run it
 before adding or upgrading a dependency; a clean run must report no known
-vulnerabilities.
+vulnerabilities. `make audit-dev` does the same for the dev/test set
+(`constraints-dev-hashed.txt`), which the deploy host installs for Phase 1 and runs as
+root.
 
 ## Running Tests
 
@@ -154,15 +176,13 @@ data — `*.example.net` (RFC 2606) and the TEST-NET ranges `192.0.2.0/24`,
 ## All Local Gates at Once
 
 ```bash
-make lint
-python -m compileall .
-python -m mypy --strict bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ warp/ main.py init_db.py
-python -m pytest --cov=. --cov-fail-under=71
+make check
 make test-rss
-make audit
 ```
 
-(`make check` runs the ruff/compile/mypy/pytest/audit gates in one shot.)
+`make check` runs `lint`, `compile`, `typecheck`, `typecheck-scripts`, `shellcheck`, `test`
+(pytest with ≥ 71% coverage, then the per-layer floors) and `audit` and `audit-dev`, in that
+order; `make test-rss` is the peak-memory gate of the `tests-host-like` job.
 
 ## Code Standards
 
@@ -249,13 +269,15 @@ When adding features, observe these requirements:
   pattern in `adapters/xray_config.py` and `adapters/awg_config.py`.
 - **New environment variables**: Add to `.env.example` (empty value) and
   `config/settings.py`, and document the variable (valid range, security impact)
-  in `docs/configuration.md` — the canonical reference the drift-guard test checks.
+  in `docs/configuration.md` — the canonical reference the drift-guard test checks — and
+  in its mirror `docs/configuration.ru.md`.
 - **Documentation**: User-facing docs live in `docs/` as bilingual pairs
   (`<name>.md` + `<name>.ru.md`). When you change one language, mirror the change in
   the other; `README.md` and `README_RU.md` stay short and link into `docs/`.
 - **New dependencies**: Add the pin to `requirements.txt` (or
   `requirements-dev.txt`), run `make update-hashes` (under Python 3.12) to
-  regenerate the constraints files, and run `pip_audit` before committing. Never
+  regenerate the constraints files, and run `make audit` and `make audit-dev` before
+  committing. Never
   hand-edit `constraints.txt` — it is generated from `constraints-hashed.txt`.
 
 ## Pull Request Process
@@ -263,7 +285,9 @@ When adding features, observe these requirements:
 1. Open a PR against `main` with a descriptive title following the commit format.
 2. Fill in the PR template: summary, change type, affected areas, testing steps,
    and security checklist.
-3. All CI gates must pass (ruff, compileall, mypy, pytest ≥ 71% coverage plus per-layer floors, pip_audit).
+3. All CI gates must pass (ruff, compileall, mypy over the packages and the helpers,
+   shellcheck, pytest ≥ 71% coverage plus per-layer floors, the peak-RSS budget, pip_audit
+   over both dependency sets).
 4. A reviewer will check security implications, code clarity, test coverage, and
    adherence to project conventions.
 5. Address review comments.
