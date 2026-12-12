@@ -25,7 +25,7 @@ Before=hysteria-server.service
 [Service]
 Type=simple
 WorkingDirectory=/opt/vpn-service
-EnvironmentFile=/opt/vpn-service/.env
+EnvironmentFile=-/etc/vpn-bot/env/hy2-auth.env
 ExecStart=/opt/vpn-service/.venv/bin/python -m hy2_auth
 Restart=on-failure
 RestartSec=5

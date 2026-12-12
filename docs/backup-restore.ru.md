@@ -51,7 +51,8 @@ registry --json` его печатает):
 
 **Никогда** не попадают в снимок (`NOT_STATE`, у каждого — причина): `/etc/vpn-bot/claim.json`, приватные
 ключи хоста SSH, собственное состояние мастера и хелперов ЭТОГО хоста (`/var/lib/vpn-bot-wizard`,
-`-deploy`, `-host-check`, `-protocol-install`, переезд SSH-порта, dead-man UFW). SSH, UFW и сетевая
+`-deploy`, `-host-check`, `-protocol-install`, переезд SSH-порта, dead-man UFW), env-файлы сервисов
+`/etc/vpn-bot/env` (каждый деплой собирает их из `.env`). SSH, UFW и сетевая
 конфигурация не восстанавливаются никогда. `tests/test_full_backup_registry.py` падает, если код
 называет путь состояния под `/etc/vpn-bot` или `/var/lib/vpn-bot*` либо путь конфига протокола по
 умолчанию, которого нет ни в одном из списков.

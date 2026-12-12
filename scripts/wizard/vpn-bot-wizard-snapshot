@@ -178,6 +178,7 @@ NOT_STATE: dict[str, str] = {
     "/var/lib/vpn-bot/ssh-migration.json": "THIS host's SSH port migration (SSH is never restored)",
     "/var/lib/vpn-bot/ufw-deadman.json": "THIS host's UFW dead-man (UFW is computed, never restored)",
     "/var/lib/vpn-bot/warp-feeds": "a cache of downloaded WARP split feeds (fetched again)",
+    "/etc/vpn-bot/env": "the per-service environment files — every deploy renders them from .env",
 }
 ACME_CRON_RE = re.compile(r"acme\.sh.*--cron")
 # The line `acme.sh --install-cronjob` writes for the home the registry backs up — the only

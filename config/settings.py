@@ -1055,8 +1055,26 @@ def _offsite_env_path(env_path: str | Path | None) -> Path | None:
     return Path(found) if found else None
 
 
-def load_settings(env_path: str | Path | None = None) -> Settings:
-    load_dotenv(env_path)
+# deploy.sh writes this into a per-service environment file (deploy/service-env.py):
+# the process got exactly the keys of deploy/service-env/<name>.keys from systemd.
+# hy2_auth/config.py mirrors the name (it cannot import this module).
+SERVICE_ENV_MARKER = "VPNBOT_SERVICE_ENV"
+
+
+def service_env_name() -> str:
+    """The service a per-service environment file was written for, or "" (a full .env)."""
+    return os.environ.get(SERVICE_ENV_MARKER, "").strip()
+
+
+def load_settings(env_path: str | Path | None = None, *, service_env: bool = False) -> Settings:
+    """Settings from the environment (and .env).
+
+    ``service_env=True`` is a sidecar under its per-service environment file: .env is
+    not read at all (the file is all this process may know) and BOT_TOKEN is not
+    required — a sidecar never talks to Telegram, and the file never carries it.
+    """
+    if not service_env:
+        load_dotenv(env_path)
     helper_staging_root = Path(_optional("HELPER_STAGING_ROOT", "/run/vpn-bot"))
     # OFFSITE_BACKUP_SYSTEM_PATHS replaces the shipped default set; _EXTRA_PATHS
     # appends to whichever of the two is in effect, which is where host-specific
@@ -1178,7 +1196,7 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
     # the bot); see LEGACY_RELAY_ENV_VARS.
     relay_env_vars = tuple(name for name in LEGACY_RELAY_ENV_VARS if name in os.environ)
     return Settings(
-        bot_token=_required("BOT_TOKEN"),
+        bot_token="" if service_env else _required("BOT_TOKEN"),
         admin_ids=_admin_ids(_optional("ADMIN_IDS")),
         db_path=Path(_optional("DB_PATH", "/opt/vpn-service/data/vpn.db")),
         sqlite_synchronous=_choice("SQLITE_SYNCHRONOUS", "FULL", {"full", "normal", "extra"}).upper(),

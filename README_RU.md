@@ -276,10 +276,13 @@ sudo ALLOW_BACKEND_CONFIG_DRIFT=1 bash scripts/redeploy.sh
 ```bash
 git -C /opt/vpn-service fetch origin main
 # (здесь он перезапускает себя как scripts/redeploy.sh из origin/main, если копия в checkout отличается)
-git -C /opt/vpn-service show origin/main:scripts/deploy.sh > /tmp/deploy.sh
+# Новый файл только для root с непредсказуемым именем — не фиксированный путь в /tmp, где
+# другой локальный аккаунт мог создать его заранее и сохранить запись в то, что запустит root.
+DEPLOY_SH="$(sudo mktemp -p /root deploy.XXXXXXXX.sh)"
+git -C /opt/vpn-service show origin/main:scripts/deploy.sh | sudo tee "$DEPLOY_SH" >/dev/null
 sudo systemctl reset-failed vpn-bot-deploy 2>/dev/null || true
 sudo systemd-run --unit=vpn-bot-deploy --collect --pty \
-  env bash -c "bash /tmp/deploy.sh 2>&1 | tee /root/deploy-$(date -u +%Y%m%dT%H%M%SZ).log"
+  env bash -c "bash $DEPLOY_SH 2>&1 | tee /root/deploy-$(date -u +%Y%m%dT%H%M%SZ).log"
 ```
 
 Для вариантов с проверкой и FORCE и для любой настройки `deploy.sh` пишите присваивания сразу
@@ -287,7 +290,7 @@ sudo systemd-run --unit=vpn-bot-deploy --collect --pty \
 
 ```bash
 sudo systemd-run --unit=vpn-bot-deploy --collect --pty \
-  env ALLOW_BACKEND_CONFIG_DRIFT=1 bash -c "bash /tmp/deploy.sh 2>&1 | tee /root/deploy-$(date -u +%Y%m%dT%H%M%SZ).log"
+  env ALLOW_BACKEND_CONFIG_DRIFT=1 bash -c "bash $DEPLOY_SH 2>&1 | tee /root/deploy-$(date -u +%Y%m%dT%H%M%SZ).log"
 ```
 
 Это и последнее средство, когда обёртка не может передать флаг. Работает `redeploy.sh` из

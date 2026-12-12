@@ -22,19 +22,13 @@
 
 # --- Hysteria2 (get.hy2.sh, or scripts/vpn-bot-protocol-install from deploy/hysteria/) ---
 /etc/systemd/system/hysteria-server*.service  # installer — get.hy2.sh ставит hysteria-server.service и hysteria-server@.service вместе с бинарником
-/etc/systemd/system/hysteria-server*.service.d/*  # installer — drop-in'ы к юнитам get.hy2.sh, живут вместе с установщиком
+# Their drop-in directories are not listed: 10-vpnbot-restart.conf there is a MANAGED_HOST_FILES
+# entry (Z08-022), and any other drop-in on those units is reported.
 /usr/local/bin/hysteria  # installer — бинарник get.hy2.sh / vpn-bot-protocol-install; обновляет его режим мастера «⬆️ Xray / Hysteria2» (docs/core-update.md)
 
 # --- Other third-party binaries -----------------------------------------------
 /usr/local/bin/wgcf  # installer — бинарник wgcf (регистрация аккаунта WARP), переустанавливается, в репо не хранится
 /usr/local/bin/qr  # installer — сторонняя утилита, ставится вручную своим установщиком; деплой её не трогает
-
-# --- Backend helpers (deploy/helpers/, installed by setup-nonroot-helper-mode.sh)
-/usr/local/sbin/vpn-bot-xray-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-awg-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-mtproxy-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-socks5-user  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-protocol-uninstall  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
 
 # --- Provider / backup-only / deployment-local ---------------------------------
 /etc/netplan/*  # provider — сетевая конфигурация образа VPS; /etc/netplan не сканируется, запись для таблицы docs/host-state.md

@@ -136,25 +136,20 @@ systemctl enable --now warp-routes.service
 которые создал не он, — в том числе правила WARP `from <клиентская-подсеть>` /
 `from <tunnel-ip>`. Эту дыру закрывают две аддитивные, неразрушающие меры.
 
-> **deploy.sh их не ставит автоматически** (он ставит только сам `vpn-bot.service`; любой
-> другой юнит сообщается как drift для осознанного `install`). Phase 1 их *видит* — оба есть
-> в `deploy/managed-units.list`, а информационная проверка networkd идёт на каждом деплое, —
-> но применяются они руками:
+> **Оба ставит деплой** (`MANAGED_HOST_FILES`, docs/host-state.ru.md): drop-in networkd — на
+> каждом главном сервере, юниты reassert (с включённым таймером) — как только на хосте есть
+> `warp-routes.service` (`when=`). systemd-networkd деплой не перезапускает: drop-in вступает в
+> силу при его следующем рестарте (или перезагрузке). Руками ставить ничего не нужно; применить
+> drop-in сразу и проверить:
 
 ```bash
-# 1. Запретить networkd сбрасывать чужие ip rule WARP (основной фикс).
-install -o root -g root -m 0644 deploy/networkd/10-keep-foreign-rules.conf \
-    /etc/systemd/networkd.conf.d/10-keep-foreign-rules.conf
+# 1. networkd не трогает чужие ip rule WARP (основной фикс): применить сейчас и проверить.
 systemctl restart systemd-networkd
-# проверить, что он попал в итоговый конфиг:
 systemd-analyze cat-config systemd/networkd.conf | grep -i ManageForeign
 
-# 2. Страховка: переприменять source-правила каждые 5 минут. `reassert` идемпотентен
+# 2. Страховка: source-правила переприменяются каждые 5 минут. `reassert` идемпотентен
 #    и только ДОБАВЛЯЕТ (никакого teardown), поэтому безопасен при живых клиентах.
-install -o root -g root -m 0644 deploy/warp-routes-reassert.service /etc/systemd/system/warp-routes-reassert.service
-install -o root -g root -m 0644 deploy/warp-routes-reassert.timer   /etc/systemd/system/warp-routes-reassert.timer
-systemctl daemon-reload
-systemctl enable --now warp-routes-reassert.timer
+systemctl list-timers warp-routes-reassert.timer
 ```
 
 Почему отдельный verb `reassert`, а не `systemctl restart warp-routes.service`? У
@@ -223,6 +218,8 @@ IP туннеля нигде не хардкодится — и `vpn-bot-warp-ro
 >    install -m 644 deploy/mtproxy-warp.conf /etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf
 >    systemctl daemon-reload
 >    ```
+>    Дальше оба drop-in держит актуальными деплой (`MANAGED_HOST_FILES`; drop-in MTProxy —
+>    пока MTProto включён и установлен `warp-routes.service`).
 > 6. `systemctl disable --now warp-clients.service` (старая схема), затем `systemctl enable --now awg-quick@out-warp warp-routes.service`.
 > 7. **Reboot** (не live-restart — флип host-routing может разорвать SSH-окно), затем проверьте: хост сообщает `warp=off` и SSH жив, а AWG / Dante / Xray (и MTProto, если включён) сообщают `warp=on` (`curl -s https://www.cloudflare.com/cdn-cgi/trace`).
 > 8. **Откат:** заново включите `warp-clients.service`, восстановите снимок `.WORKING` и перезагрузитесь.

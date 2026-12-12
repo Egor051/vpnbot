@@ -80,9 +80,9 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/systemd/system/danted.service.d/vpn-bot-warp.conf` | repo-managed (`unit`) | deploy.sh, из `deploy/danted-warp.conf` | `/etc/systemd` | порядок запуска после интерфейса WARP |
 | `/etc/systemd/system/mtproxy.service.d/vpn-bot-managed.conf` | repo-managed (`unit`, `gate=MTPROTO`) | deploy.sh, из `deploy/mtproxy-vpn-bot-managed.conf` | `/etc/systemd` | только пока `MTPROTO_ENABLED=true`; побайтно равный файл со старым именем `vpnbot-managed.conf` переименовывается. При выключенном MTProxy оставшийся drop-in показывается как сирота |
 | `/etc/systemd/system/vpn-bot.service` | repo-managed | deploy.sh, как есть | `/etc/systemd` | действуют гейты модели привилегий |
-| `/etc/systemd/system/<deploy/*.service, *.timer>` | repo-managed | оператор, руками | `/etc/systemd` | drift-гейт юнитов в Phase 1 печатает команды установки |
+| `/etc/systemd/system/<deploy/*.service, *.timer>` | repo-managed (`unit`) | deploy.sh — каждый есть в `MANAGED_HOST_FILES` (строки выше) | `/etc/systemd` | drift-гейт юнитов в Phase 1 смотрит только юниты вне реестра; `tests/test_deploy_managed_units.py` падает на репо-юните, которого в нём нет |
 | `/usr/local/sbin/vpn-bot-warp-*`, `warp-failsafe`, `vpnbot-hy2-warp-mark`, `vpn-bot-db-perms`, `vpn-bot-host-check`, `vpn-bot-ssh-port`, `vpn-bot-ufw-apply` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | `/usr/local/sbin` | из `scripts/` |
-| `/usr/local/sbin/vpn-bot-{xray,awg,mtproxy}-apply`, `vpn-bot-socks5-user` | backup-only (`installer`) | `deploy/setup-nonroot-helper-mode.sh` | `/usr/local/sbin` | исходники в `deploy/helpers/` |
+| `/usr/local/sbin/vpn-bot-{xray,awg,mtproxy}-apply`, `vpn-bot-socks5-user`, `vpn-bot-protocol-uninstall` | repo-managed (`OUT_OF_REPO_HELPERS`, `absent-ok`) | ставит `deploy/setup-nonroot-helper-mode.sh`; установленную копию держит актуальной deploy.sh | `/usr/local/sbin` | исходники в `deploy/helpers/`; хост без helper-nonroot ничего не получает |
 | `/usr/local/etc/xray/config.json` | шаблон + значения хоста | бот (клиенты) / оператор; `serverNames` REALITY — ещё и запуск «🌐 Смена домена» (`vpn-bot-wizard-domain`, под `ConfigFileLock` бота) | бандл восстановления | структуру проверяет `deploy/backend-config-sync.py` (`serverNames`: любой список имён — [domain-change.ru.md](domain-change.ru.md)) |
 | `/etc/amnezia/amneziawg/awg0.conf` | шаблон + значения хоста | бот (peers) / оператор | бандл восстановления; `/etc/amnezia` | тот же гейт |
 | `/etc/hysteria/config.yaml` | шаблон + значения хоста | `deploy/hysteria/install-config.sh` | бандл восстановления (при включённом Hysteria2); `/etc/hysteria` | тот же гейт |
@@ -108,6 +108,15 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/systemd/system/udisks2.service` | замаскированный юнит | deploy.sh | — (в репо) | десктопный автомонтировщик дисков; mask, не purge |
 | `/etc/systemd/system/snapd.socket`, `/etc/systemd/system/snapd.service`, `/etc/systemd/system/snapd.seeded.service` | замаскированный юнит | deploy.sh | — (в репо) | ничто в репо не использует snap; mask, не purge — [Гигиена хоста](#гигиена-хоста) |
 | `/etc/systemd/system/multipathd.socket`, `/etc/systemd/system/multipathd.service` | замаскированный юнит | deploy.sh | — (в репо) | корень — обычный диск, multipath-устройств нет; mask, не purge — [Гигиена хоста](#гигиена-хоста) |
+| `/etc/vpn-bot/env/subscription.env` | из репо (`plain`, `render=service-env`) | deploy.sh, из `.env` и `deploy/service-env/subscription.keys` | — (генерируется из `.env`) | `gate=SUBSCRIPTION`; окружение эндпоинта подписки, без `BOT_TOKEN` — [Env-файлы сервисов](#env-файлы-сервисов) |
+| `/etc/vpn-bot/env/hy2-auth.env` | из репо (`plain`, `render=service-env`) | deploy.sh, из `.env` и `deploy/service-env/hy2-auth.keys` | — (генерируется из `.env`) | `gate=HYSTERIA2`; только `DB_PATH` и `HYSTERIA2_AUTH_LISTEN` |
+| `/etc/vpn-bot/env/ip2asn.env` | из репо (`plain`, `render=service-env`) | deploy.sh, из `.env` и `deploy/service-env/ip2asn.keys` | — (генерируется из `.env`) | там, где стоит таймер ip2asn; ключи `IP2ASN_*` и переменные прокси (Z04-037) |
+| `/etc/systemd/system/vpn-bot-subscription.service` | из репо (`unit`) | deploy.sh | `/etc/systemd` | `gate=SUBSCRIPTION;enable=new`: ставится, пока `SUBSCRIPTION_ENABLED` включён; в первый раз включается и стартует — [Юниты опциональных фич](#юниты-опциональных-фич) |
+| `/etc/systemd/system/vpn-bot-ip2asn.service`, `/etc/systemd/system/vpn-bot-ip2asn.timer` | из репо (`unit`) | deploy.sh | `/etc/systemd` | там, где оператор поставил таймер |
+| `/etc/systemd/system/warp-routes.service`, `/etc/systemd/system/warp-routes-reassert.service`, `/etc/systemd/system/warp-routes-reassert.timer`, `/etc/systemd/system/warp-failsafe.service`, `/etc/systemd/system/vpn-bot-warp-split.service` | из репо (`unit`) | deploy.sh | `/etc/systemd` | там, где стоит `warp-routes.service` (WARP настроен, [WARP](warp.ru.md)); таймер reassert включается в первый раз |
+| `/etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf` | из репо (`unit`) | deploy.sh | `/etc/systemd` | `gate=MTPROTO` на хосте с WARP; действует со следующего рестарта mtproxy |
+| `/etc/systemd/system/vpnbot-hy2-warp-mark.service` | из репо (`unit`) | deploy.sh (первую копию ставит установщик протокола) | `/etc/systemd` | `gate=HYSTERIA2` там, где стоит его хелпер `/usr/local/sbin/vpnbot-hy2-warp-mark` |
+| `/etc/systemd/system/hysteria-server.service.d/10-vpnbot-restart.conf`, `/etc/systemd/system/hysteria-server@.service.d/10-vpnbot-restart.conf` | из репо (`unit`) | deploy.sh | `/etc/systemd` | `Restart=on-failure` рядом с каждым файлом юнита hysteria, который есть на хосте (Z08-022); сами юниты остаются upstream |
 
 ### relay
 
@@ -149,7 +158,10 @@ drift, удаляет выведенные из оборота — а в Phase 1
 необязателен:
 `gate=<PROTO>` делает запись существующей только при включённом `<PROTO>_ENABLED` в `.env`,
 `when=<path>` — только на хосте, где есть `<path>`, а `legacy=<path>` называет старое имя того же
-файла. Закрытый gate означает, что запись не ставится и не проверяется. `render=ssh-port` делает
+файла. Закрытый gate означает, что запись не ставится и не проверяется. `restart=<unit>[,…]`
+называет ещё юниты, которые перезапускает изменение (верхнеуровневый `*.service` перезапускает
+сам себя, если был активен), `enable=new` включает и стартует сервис, поставленный впервые, а
+`render=service-env` строит [env-файл сервиса](#env-файлы-сервисов). `render=ssh-port` делает
 `src` шаблоном: каждая строка с `@SSH_PORT@` пишется по разу на каждый порт, который решил план
 SSH-порта ([SSH-порт](#ssh-порт)), а отрендеренная копия сравнивается, проверяется и ставится как
 любой файл репо.
@@ -158,7 +170,7 @@ SSH-порта ([SSH-порт](#ssh-порт)), а отрендеренная к
 |---|---|---|
 | `logrotate` | `logrotate -d` — ни одной строки `^error` | — |
 | `sysctl` | каждый ключ есть под `/proc/sys` (ключ nf_conntrack / mptcp при незагруженном модуле — только предупреждение) | `sysctl -e -p <file>` |
-| `unit` | `systemd-analyze verify` (advisory, те же фатальные шаблоны, что для `vpn-bot.service`); drop-in — структура `[Section]` | `daemon-reload`; `*.timer` получает `enable --now`, если был enabled или файла не было. Сервисы никогда не запускаются и не перезапускаются |
+| `unit` | `systemd-analyze verify` (advisory, те же фатальные шаблоны, что для `vpn-bot.service`); drop-in — структура `[Section]` | `daemon-reload`; `*.timer` получает `enable --now`, если был enabled или файла не было; изменённый `*.service` (или юнит из `restart=`), который был активен, перезапускается с ожиданием; `enable=new` стартует первую установку. Больше ничего не запускается |
 | `journald` | секция `[Journal]` | `systemctl restart systemd-journald` |
 | `networkd` | секция `[Network]` | — (действует со следующего старта networkd) |
 | `hook` | `<кандидат> --dry-run` выходит с 0 | — |
@@ -180,12 +192,50 @@ SSH-порта ([SSH-порт](#ssh-порт)), а отрендеренная к
 отличается без `ALLOW_SSH_CHANGE=1`, если на месте маски лежит что-то другое или если возврат
 дефолта пакета изменил бы эффективную конфигурацию.
 
+Каждый файл ставится атомарно: скрытый временный файл рядом получает режим и владельца, затем
+одно переименование заменяет старый файл.
+
 **Phase 2** сначала кладёт каждый путь, который может тронуть, в архив бэкапа, затем ставит, чинит
 и удаляет, выполняет post-action каждого класса один раз для того, что реально изменилось, и
 сканирует заново: ничего не должно остаться absent, в drift или present. Любой сбой идёт обычным
 rollback, который возвращает каждый сохранённый файл — или снова удаляет его, если его не было, —
 и заново применяет восстановленное состояние: enable юнитов, прежние значения sysctl в рантайме,
-journald, ssh.
+journald, ssh — и снова перезапускает каждый юнит, который перезапустил деплой, чтобы он работал
+на восстановленном файле.
+
+### Юниты опциональных фич
+
+Юнит из репо для фичи, которой на хосте может не быть, — тоже запись реестра, с гейтом по уже
+существующему признаку. Где фича выключена, запись `gated-off`: ничего не ставится, не
+включается и не проверяется. Где включена, Phase 1 печатает `would install/update: <путь>
+(<краткий diff>)`, а Phase 2 ставит файл, делает `daemon-reload` и перезапускает изменённый
+`*.service`, если он был активен до деплоя (с ожиданием, как у sidecar; при откате старый файл
+возвращается, и юнит перезапускается снова). Проверка drift юнитов в Phase 1 смотрит только на
+`deploy/*.service`, которые не являются источниками реестра.
+
+| Фича | «Включена», когда | Юниты |
+|---|---|---|
+| эндпоинт подписки | `SUBSCRIPTION_ENABLED` в `.env` истинен (`gate=SUBSCRIPTION`) | `vpn-bot-subscription.service` — `enable=new`: при первой установке включается и стартует; если не поднялся — снова выключается с WARNING, деплой идёт дальше (на хосте он и не работал) |
+| обновление ip2asn | есть `/etc/systemd/system/vpn-bot-ip2asn.timer` (оператор включил) | `vpn-bot-ip2asn.service`, `.timer` |
+| WARP | есть `/etc/systemd/system/warp-routes.service` | `warp-routes.service`, `warp-routes-reassert.service` + `.timer` (включается в первый раз — шаг, который [WARP](warp.ru.md) просил делать руками), `warp-failsafe.service`, `vpn-bot-warp-split.service`, `vpn-bot-warp.conf` для mtproxy (ещё и `gate=MTPROTO`) |
+| WARP-метка Hysteria2 | `HYSTERIA2_ENABLED` и есть `/usr/local/sbin/vpnbot-hy2-warp-mark` (его ставит установщик протокола на хосте с WARP) | `vpnbot-hy2-warp-mark.service` |
+| политика рестарта Hysteria2 | есть файл юнита hysteria (`hysteria-server.service`, `hysteria-server@.service`) | drop-in'ы `10-vpnbot-restart.conf` (`Restart=on-failure`, Z08-022) |
+
+Сервис деплой не включает никогда, кроме `enable=new`; таймер включается, если был включён
+или его не было. Сами юниты hysteria — не записи реестра: они upstream (get.hy2.sh), а
+установщик протокола оставляет отличающуюся копию как есть.
+
+### Env-файлы сервисов
+
+Sidecar-ы не читают `.env`. Каждый читает `/etc/vpn-bot/env/<name>.env` (`root:vpn-bot`
+`0640`), который деплой вырезает из `.env` по allowlist `deploy/service-env/<name>.keys`
+(`opts render=service-env`, `deploy/service-env.py`): записи этих ключей дословно, в порядке
+`.env`, после строки `VPNBOT_SERVICE_ENV=<name>`. С этим маркером процесс больше ничего не
+читает — ни `.env`, ни `BOT_TOKEN` (`load_settings(service_env=True)`). `BOT_TOKEN` нет ни в
+одном allowlist; `tests/test_service_env.py` держит каждый allowlist равным тому, что читает
+его процесс. Phase 1 называет изменившиеся ключи, но не значения. Менять нужно `.env`, а не
+файл: следующий деплой его перезапишет. Сам бот (`vpn-bot.service`) по-прежнему читает весь
+`.env`.
 
 ## Дефолты пакетов (class pristine)
 

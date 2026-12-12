@@ -148,25 +148,20 @@ defaults to `ManageForeignRoutingPolicyRules=yes` and, on any (re)start, removes
 `ip rule` it did not create — including WARP's `from <client-subnet>` /
 `from <tunnel-ip>` rules. Two additive, non-destructive safeguards close that gap.
 
-> **deploy.sh does not auto-install these** (it only installs `vpn-bot.service`
-> itself; every other unit is reported as drift for a conscious `install`). Phase 1
-> *sees* them — both are in `deploy/managed-units.list` and the informational
-> networkd check runs on every deploy — but you apply them by hand:
+> **The deploy installs both** (`MANAGED_HOST_FILES`, docs/host-state.md): the networkd
+> drop-in on every main server, the reassert units — with the timer enabled — once
+> `warp-routes.service` is on the host (`when=`). The deploy does not restart
+> systemd-networkd: the drop-in takes effect at its next restart (or reboot). Nothing to
+> install by hand; to apply the drop-in at once and verify:
 
 ```bash
-# 1. Stop networkd from flushing WARP's foreign ip rules (primary fix).
-install -o root -g root -m 0644 deploy/networkd/10-keep-foreign-rules.conf \
-    /etc/systemd/networkd.conf.d/10-keep-foreign-rules.conf
+# 1. networkd keeps WARP's foreign ip rules (primary fix): apply now and verify it merged.
 systemctl restart systemd-networkd
-# verify it merged into the effective config:
 systemd-analyze cat-config systemd/networkd.conf | grep -i ManageForeign
 
-# 2. Belt-and-braces: reassert the source rules every 5 minutes. `reassert` is
+# 2. Belt-and-braces: the source rules are reasserted every 5 minutes. `reassert` is
 #    idempotent and ADD-ONLY (never a teardown), so it is safe against live clients.
-install -o root -g root -m 0644 deploy/warp-routes-reassert.service /etc/systemd/system/warp-routes-reassert.service
-install -o root -g root -m 0644 deploy/warp-routes-reassert.timer   /etc/systemd/system/warp-routes-reassert.timer
-systemctl daemon-reload
-systemctl enable --now warp-routes-reassert.timer
+systemctl list-timers warp-routes-reassert.timer
 ```
 
 Why a separate `reassert` verb instead of `systemctl restart warp-routes.service`?
@@ -252,6 +247,8 @@ safe when a proxy daemon is absent.
 >    install -m 644 deploy/mtproxy-warp.conf /etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf
 >    systemctl daemon-reload
 >    ```
+>    From then on the deploy keeps both drop-ins current (`MANAGED_HOST_FILES`; the MTProxy
+>    one while MTProto is on and `warp-routes.service` is installed).
 > 6. `systemctl disable --now warp-clients.service` (the legacy schema), then
 >    `systemctl enable --now awg-quick@out-warp warp-routes.service`.
 > 7. **Reboot** (do not live-restart — the host-routing flip can drop the SSH window),

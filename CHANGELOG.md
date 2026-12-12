@@ -8,6 +8,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The deploy installs every repo unit, drop-in and helper the host runs** (`scripts/deploy.sh`,
+  `MANAGED_HOST_FILES` / `OUT_OF_REPO_HELPERS`). New entries: `vpn-bot-subscription.service`
+  (`gate=SUBSCRIPTION;enable=new`: installed while `SUBSCRIPTION_ENABLED=true` and started the first
+  time — a start that fails is disabled again with a WARNING), the ip2asn service and timer (once the
+  timer is installed), the WARP units — `warp-routes`, the reassert service and timer,
+  `warp-failsafe`, `vpn-bot-warp-split` and the MTProxy ordering drop-in — once `warp-routes.service`
+  is installed, `vpnbot-hy2-warp-mark.service` once its helper is, the Hysteria restart drop-in
+  `10-vpnbot-restart.conf` (`Restart=on-failure`, for `hysteria-server.service` and the
+  `hysteria-server@.service` template, upstream units untouched, Z08-022), the five
+  `deploy/helpers/*` backends of the helper-nonroot mode (Z08-023) and the managed-MTProto wrapper
+  `run-mtproxy-managed` (0700; `mtproxy` restarted when it was running). A feature that is off gets
+  nothing installed or enabled (docs/host-state.md, «Units of optional features»). Every file is
+  installed atomically (a temp file in the same directory, then `mv`), a changed unit that was
+  active is restarted (the sidecar wait, as before), the files are in the backup and restored on a
+  rollback, which also restarts again whatever the deploy restarted. Phase 1 prints
+  `would install/update: <path> (<short diff>)`. The unit drift gate now covers only units outside
+  the registry.
+- **Per-service environment files** (`deploy/service-env.py`, `deploy/service-env/*.keys`). The
+  subscription endpoint, `vpnbot-hy2-auth` and the ip2asn refresh read
+  `/etc/vpn-bot/env/<service>.env` (root:vpn-bot 0640, written atomically by the deploy) holding only
+  the keys of their allowlist in the repo — never `BOT_TOKEN`; `tests/test_service_env.py` fails when
+  the code reads a key its allowlist lacks. Phase 1 names the keys that would change, never a value.
+- **`vpn-bot-host-check` warns about `/proc` without `hidepid=2`** while MTProto is on: the MTProxy
+  client secrets are `mtproto-proxy` arguments (Z04-040).
+
 - **CI fails a change that makes deploy Phase 1's pytest outgrow the production host** (CI only). The
   `tests-host-like` job runs the suite exactly as `scripts/deploy.sh` Phase 1 does (one process,
   `python -m pytest -q -p no:cacheprovider`, from a detached worktree) under `scripts/pytest_rss_gate.py`,
@@ -39,6 +64,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Sudoers audit: `NOPASSWD: ALL` is fatal only for the project's service accounts** (Z08-021).
+  `check_sudoers_dir` stops the deploy when such a grant reaches `vpn-bot`, `hysteria`, `mtproxy` or
+  the bot unit's `User=` (by name, group, `ALL` or a `User_Alias`); for any other account it is a
+  WARNING and the deploy goes on.
+- **`claim.json` belongs to the account the bot runs as** (`scripts/install.sh`): `User=`/`Group=` of
+  `vpn-bot.service` (root by default), set with `chown -h`; a symlinked `/etc/vpn-bot` is refused.
+- **deploy.sh and `vpn-bot-host-check` read booleans like the settings do** (`y` counts as true;
+  `tests/test_bool_parity.py`), and the WARP data-plane check derives its client subnet from
+  `AWG_NETWORK`.
+- **Docs**: the README's no-wrapper fallback writes `deploy.sh` to a root-only `mktemp` file instead of
+  `/tmp/deploy.sh`; the unpinned `pip install --upgrade pip` is gone from the install outline; the
+  manual install steps for the units above are replaced by what the deploy does.
 - **`redeploy.sh` refuses the read-only modes it used to drop, and a second deploy.** `PHASE1_ONLY=1` or
   `ROLLBACK_LIST=1` on its command line was dropped silently and a full deploy of production ran; both are
   refused now with the read-only route (`CHECK=1`, `sudo ROLLBACK_LIST=1 bash scripts/deploy.sh`). While
@@ -152,6 +189,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`vpn-bot-subscription.service` named the old `vpn-bot-hy2-auth` unit** in its comments and now
+  reads only its own environment file; shellcheck findings SC2015 (`scripts/install.sh`) and
+  SC2012/SC2016 (`tests/e2e/run_relay_install_e2e.sh`) are fixed.
 - **A deploy killed for memory no longer reads «Шаг деплоя: неизвестен».** `redeploy.sh` and the relay
   agent's transient units start with `-p OOMPolicy=continue`, so an OOM kill of one process no longer
   makes systemd stop the deploy unit with deploy.sh in it; and when a deploy still ends without a result

@@ -1,17 +1,17 @@
 # All-in-one subscription endpoint (GET /sub/{token}).
 #
-# Independent process, like vpn-bot-hy2-auth.service: it serves subscription
+# Independent process, like vpnbot-hy2-auth.service: it serves subscription
 # URLs straight from vpn.db (read-only) and must keep working while the bot
 # (vpn-bot.service) is down. It binds plain HTTP on loopback and, when
 # SUBSCRIPTION_PUBLIC_PORT + SUBSCRIPTION_TLS_* are set, terminates TLS itself
 # on the public port — there is no reverse proxy in this stack.
 #
-# deploy.sh does NOT install this unit (it only auto-installs vpn-bot.service);
-# it reports it as drift. Operator install:
-#   sudo install -m0644 deploy/vpn-bot-subscription.service /etc/systemd/system/
-#   sudo systemctl daemon-reload
-#   sudo systemctl enable --now vpn-bot-subscription
-#   sudo bash deploy/ufw-subscription.sh          # only when the public port is on
+# scripts/deploy.sh installs this file (MANAGED_HOST_FILES, gate=SUBSCRIPTION) while
+# SUBSCRIPTION_ENABLED is true: the first time it enables and starts it, later a
+# changed file is picked up by the sidecar restart. Its environment is
+# /etc/vpn-bot/env/subscription.env, which the deploy cuts from .env with the keys of
+# deploy/service-env/subscription.keys only — no BOT_TOKEN in this process.
+# (public port: the UFW module opens it, docs/subscription.md)
 # Full runbook (incl. the TLS material this reads): docs/subscription.md
 #
 # START-TO-BIND: expect ~20 SECONDS between `systemctl start` and the sockets
@@ -41,10 +41,14 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/vpn-service
-EnvironmentFile=/opt/vpn-service/.env
+EnvironmentFile=/etc/vpn-bot/env/subscription.env
 ExecStart=/opt/vpn-service/.venv/bin/python -m subscription_server
 Restart=on-failure
 RestartSec=5
+# Back off while it keeps failing: every start costs ~20 s of CPU on the imports
+# (START-TO-BIND above), so a config error must not turn into a constant load.
+RestartSteps=4
+RestartMaxDelaySec=60
 User=vpn-bot
 Group=vpn-bot
 UMask=0077
@@ -61,10 +65,15 @@ LimitNOFILE=65536
 RuntimeDirectory=vpn-bot-subscription
 RuntimeDirectoryMode=0700
 
-# Hardening. Like vpn-bot-hy2-auth this unit runs no sudo helpers, so it locks
+# Hardening. Like vpnbot-hy2-auth this unit runs no sudo helpers, so it locks
 # down fully — including NoNewPrivileges.
 NoNewPrivileges=yes
 PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+# No capability at all: it runs as vpn-bot and binds unprivileged ports.
+CapabilityBoundingSet=
+SystemCallArchitectures=native
 ProtectHome=true
 ProtectSystem=strict
 ProtectKernelTunables=true
@@ -92,8 +101,8 @@ ReadWritePaths=/opt/vpn-service/data
 
 # TLS material for the public listener needs NO directive here: ProtectSystem=strict
 # makes /etc read-only, not invisible, so /etc/vpn-bot/tls stays readable and the
-# file permissions are what actually gate access — the directory is root:vpn-bot
-# 0750 with the key at 0640, so this process reads it as the unprivileged vpn-bot
+# file permissions are what actually gate access — the directory is root:root
+# 0755 with the key root:vpn-bot 0640, so this process reads it as the unprivileged vpn-bot
 # user and never as root (docs/subscription.md). The key is read ONCE at startup,
 # so an acme.sh renewal is picked up by restarting this unit from its --reloadcmd.
 

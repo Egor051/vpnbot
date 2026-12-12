@@ -356,21 +356,24 @@ sudo /usr/local/sbin/acme-reload.sh --dry-run
 > If that is not `/usr/local/sbin/acme-reload.sh`, re-run the `--install-cert` command above (it
 > rewrites the stored value) — before the next renewal, not after.
 
-## Go-live (drift install, by hand)
+## Go-live (the deploy installs the unit)
 
-`scripts/deploy.sh` auto-installs **only** `vpn-bot.service`; like every other unit in `deploy/`,
-this one is reported as drift and installed by the operator. Phase 1 also prints an
+`scripts/deploy.sh` installs `deploy/vpn-bot-subscription.service` and its env file
+`/etc/vpn-bot/env/subscription.env` from `MANAGED_HOST_FILES` (`gate=SUBSCRIPTION`): while
+`SUBSCRIPTION_ENABLED=true` it keeps both current, and the first time it starts the endpoint
+itself (`enable=new`; a start that fails is disabled again with a WARNING and the deploy goes
+on). With `SUBSCRIPTION_ENABLED=false` nothing is installed. Phase 1 also prints an
 informational line telling you whether the unit is installed/active and whether the configured
 ports are listening — it is never fatal, since a host that has not deployed the endpoint is a
 normal state, and it tolerates a unit that is up but has not finished binding yet (see
 [Start-to-bind delay](#start-to-bind-delay)).
 
-**Installing is by hand; restarting is not — the deploy does it.** Once the unit exists and is
+**The deploy restarts it too.** Once the unit exists and is
 active, `scripts/deploy.sh` Phase 2 **restarts it on every deploy**, so a change to
 `subscription_server/`, `services/key_bundles.py` or the shared link formatters actually reaches
 the running endpoint. There is no hand-restart step after a deploy. A unit that is absent, or
-that was inactive when the deploy started, is skipped and left exactly as it was — the deploy
-never installs, enables or starts it. Details and the failure policy: [the
+that was inactive when the deploy started, is not restarted; only the first install above
+starts it. Details and the failure policy: [the
 runbook](operations.md#the-deploy-restarts-the-sidecar-units-too).
 
 **The order below is the order.** The TLS material must exist before the `.env` names it, and the
@@ -401,21 +404,18 @@ ls -l /etc/vpn-bot/tls          # expect fullchain.pem + privkey.pem root:vpn-bo
 #    Without a deploy:
 sudo /usr/local/sbin/vpn-bot-ufw-apply apply
 
-# 4. Unit — drift-installed by hand; deploy.sh never installs it
-sudo install -m0644 deploy/vpn-bot-subscription.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable vpn-bot-subscription
+# 4. Deploy. While SUBSCRIPTION_ENABLED=true it installs the unit and its env file
+#    /etc/vpn-bot/env/subscription.env (MANAGED_HOST_FILES, gate=SUBSCRIPTION) and starts
+#    the endpoint the first time (enable=new); the bot restarts with the deploy and reads
+#    the new .env. From here on every deploy keeps the unit current and restarts the
+#    endpoint (see the paragraph above). Nothing to install by hand.
+sudo bash /opt/vpn-service/scripts/redeploy.sh
 
-# 5. Restart BOTH processes — each reads .env once, at startup.
-#    This is the one-time go-live restart; from here on `scripts/deploy.sh`
-#    restarts the endpoint on every deploy (see the paragraph above).
-sudo systemctl restart vpn-bot-subscription vpn-bot
-
-# 6. Wait ~20s. The endpoint imports the link renderers before it binds, so the
+# 5. Wait ~20s. The endpoint imports the link renderers before it binds, so the
 #    sockets do not exist for roughly 20 seconds after the restart (see below).
 sleep 25
 
-# 7. Verify: sockets, then the journal
+# 6. Verify: sockets, then the journal
 sudo ss -tlnp | grep -E '8445|2096'         # expect BOTH: loopback 8445 + public 2096
 sudo journalctl -u vpn-bot-subscription -n 30 --no-pager
 #    expect: "subscription endpoint listening on 127.0.0.1:8445 ..."

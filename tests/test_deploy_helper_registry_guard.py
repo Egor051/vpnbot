@@ -111,12 +111,16 @@ def _backend_helper_reason(name: str) -> str:
 # by test_sbin_exemptions_are_well_formed, which fails on a stub justification, on a
 # name that is ALSO registered (contradictory), and on a name nothing references any
 # more (a stale entry that would hide a future re-introduction).
-EXEC_SBIN_EXEMPTIONS: Mapping[str, str] = {
-    "vpn-bot-socks5-user": _backend_helper_reason("vpn-bot-socks5-user"),
-    "vpn-bot-xray-apply": _backend_helper_reason("vpn-bot-xray-apply"),
-    "vpn-bot-awg-apply": _backend_helper_reason("vpn-bot-awg-apply"),
-    "vpn-bot-mtproxy-apply": _backend_helper_reason("vpn-bot-mtproxy-apply"),
-    "vpn-bot-protocol-uninstall": _backend_helper_reason("vpn-bot-protocol-uninstall"),
+# Empty since the backend helpers (deploy/helpers/) became OUT_OF_REPO_HELPERS entries
+# (Z08-023): every deploy keeps them current where the helper-nonroot mode is set up.
+EXEC_SBIN_EXEMPTIONS: Mapping[str, str] = {}
+
+# The backend helpers of the helper-nonroot mode, registered absent-ok from deploy/helpers/.
+BACKEND_HELPERS = ("vpn-bot-socks5-user", "vpn-bot-xray-apply", "vpn-bot-awg-apply", "vpn-bot-mtproxy-apply",
+                   "vpn-bot-protocol-uninstall")
+# Registered helpers outside /usr/local/sbin, with why.
+NON_SBIN_HELPERS = {
+    "run-mtproxy-managed": "/opt/vpn-service/scripts/run-mtproxy-managed",  # mtproxy's ExecStart= (docs/proxy.md)
 }
 
 # Shortest justification that can be a reason rather than a shrug ("n/a", "later",
@@ -149,11 +153,13 @@ SBIN_COMMAND_RE = re.compile(r"^/usr/local/sbin/([A-Za-z0-9][A-Za-z0-9._-]*)$")
 # what a shell function actually re-applies instead of grepping for unit names —
 # `systemctl restart "$SOME_NEW_UNIT"` must be as visible as a literal.
 SYSTEMCTL_CALL_RE = re.compile(r"\bsystemctl\s+([a-z][a-z-]*)(?:\s+(\S+))?")
-# One OUT_OF_REPO_HELPERS entry: "<src>|<dst>[|<policy>[|<role>[|<absent-reason>]]]" —
+# One OUT_OF_REPO_HELPERS entry: "<src>|<dst>[|<policy>[|<role>[|<absent-reason>[|<mode>]]]]" —
 # policy and role optional (absent-ok / main when omitted, exactly as
 # scan_out_of_repo_helpers reads it); the absent-reason is what deploy.sh prints when it
 # leaves an absent absent-ok helper absent (helper_absent_reason).
-REGISTRY_ENTRY_RE = re.compile(r'^\s*"([^"|]+)\|([^"|]+?)(?:\|([^"|]+)(?:\|([^"|]+)(?:\|([^"|]+))?)?)?"\s*$')
+REGISTRY_ENTRY_RE = re.compile(
+    r'^\s*"([^"|]+)\|([^"|]+?)(?:\|([^"|]+)(?:\|([^"|]+)(?:\|([^"|]+)(?:\|(0[0-7]{3}))?)?)?)?"\s*$'
+)
 
 VALID_POLICIES = frozenset({"absent-ok", "required"})
 # Host roles (NODE_ROLE). An entry is scanned/installed only on a host of its role.
@@ -447,6 +453,19 @@ def test_split_helpers_are_registered() -> None:
         assert policy == "absent-ok", "the split layer is not deployed on every host"
 
 
+def test_backend_helpers_and_the_mtproxy_wrapper_are_registered() -> None:
+    """Z08-023: the helper-nonroot backend helpers and the managed-mode wrapper are kept
+    current by every deploy where they are installed (absent-ok where they are not)."""
+    registry = parse_registry(_read(DEPLOY_SH))
+    for name in BACKEND_HELPERS:
+        assert registry[name] == (f"deploy/helpers/{name}", f"/usr/local/sbin/{name}", "absent-ok", "main"), name
+    assert registry["run-mtproxy-managed"] == ("deploy/run-mtproxy-managed", NON_SBIN_HELPERS["run-mtproxy-managed"],
+                                               "absent-ok", "main")
+    text = _read(DEPLOY_SH)
+    line = next(ln for ln in text.splitlines() if ln.strip().startswith('"deploy/run-mtproxy-managed|'))
+    assert line.strip().endswith('|0700"'), "the wrapper keeps the 0700 the docs set"
+
+
 def test_warp_failsafe_is_registered() -> None:
     """Same class as the split helpers: installed from scripts/ by
     deploy/setup-nonroot-helper-mode.sh and executed by warp-failsafe.service."""
@@ -465,7 +484,10 @@ def test_registry_sources_exist_in_the_checkout() -> None:
 def test_registry_entries_are_well_formed() -> None:
     registry = parse_registry(_read(DEPLOY_SH))
     for name, (src, dst, policy, role) in registry.items():
-        assert dst.startswith("/usr/local/sbin/"), f"{name}: unexpected install dir {dst}"
+        if name in NON_SBIN_HELPERS:
+            assert dst == NON_SBIN_HELPERS[name], f"{name}: unexpected install path {dst}"
+        else:
+            assert dst.startswith("/usr/local/sbin/"), f"{name}: unexpected install dir {dst}"
         assert src.rsplit("/", 1)[-1] == name, (
             f"{name}: source basename {src} differs from the installed name — "
             "scan_out_of_repo_helpers keys drift reports on the installed basename"
@@ -816,8 +838,10 @@ def test_helper_refresh_reapplies_only_the_two_git_derived_units() -> None:
     """
     body = shell_function_body(_read(DEPLOY_SH), "install_out_of_repo_helpers")
     restarted = {arg for verb, arg in systemctl_calls(body) if verb in ("restart", "start", "stop")}
-    assert restarted == {"$WARP_ROUTES_UNIT", "$HY2_MARK_UNIT"}, (
-        "install_out_of_repo_helpers may only re-apply the two units whose input is "
+    # The third: mtproxy, whose ExecStart= IS the refreshed wrapper (run-mtproxy-managed),
+    # gated like warp-routes on "the wrapper changed" and a was-active pre-state.
+    assert restarted == {"$WARP_ROUTES_UNIT", "$HY2_MARK_UNIT", "$mt_unit"}, (
+        "install_out_of_repo_helpers may only re-apply the units whose input is "
         f"git-derived, but it acts on {sorted(restarted)}. If a split/failsafe restart was "
         "added here 'for symmetry', remove it: their state belongs to the operator "
         "(/etc/vpn-bot/warp-split.disabled), and a refreshed helper takes effect on the "
@@ -1039,7 +1063,14 @@ def test_every_absent_ok_entry_says_why_it_may_stay_absent() -> None:
         else:
             assert (name, role) not in reasons, f"{name} ({role}): a required helper is never left absent"
     assert reasons["vpn-relay-agent", "relay"] == "installed at pairing from the bot — there is none before pairing"
-    assert all(why == "WARP not deployed here" for (name, role), why in reasons.items() if role == "main")
+    main_reasons = {
+        "WARP not deployed here",
+        "the helper-nonroot mode is not set up on this host (deploy/setup-nonroot-helper-mode.sh)",
+        "MTProxy managed mode is not set up on this host (docs/proxy.md)",
+    }
+    assert all(why in main_reasons for (name, role), why in reasons.items() if role == "main")
+    assert all(reasons[name, "main"] == "the helper-nonroot mode is not set up on this host "
+               "(deploy/setup-nonroot-helper-mode.sh)" for name in BACKEND_HELPERS)
 
 
 def test_registry_parser_reads_the_real_array_whole() -> None:

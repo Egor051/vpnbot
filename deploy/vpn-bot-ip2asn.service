@@ -10,7 +10,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/vpn-service
-EnvironmentFile=-/opt/vpn-service/.env
+EnvironmentFile=-/etc/vpn-bot/env/ip2asn.env
 ExecStart=/opt/vpn-service/deploy/update-ip2asn.sh
 User=vpn-bot
 Group=vpn-bot

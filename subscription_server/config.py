@@ -4,7 +4,7 @@ import ssl
 from dataclasses import dataclass
 from pathlib import Path
 
-from config.settings import Settings, SettingsError, load_settings
+from config.settings import Settings, SettingsError, load_settings, service_env_name
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,9 @@ def load_config(settings: Settings | None = None) -> SubscriptionConfig:
     parsing: it needs the full Xray/Hysteria2 link settings anyway, so parsing
     them a second time would be a source of drift rather than of isolation.
     """
-    resolved = settings if settings is not None else load_settings()
+    # Under its per-service environment file (deploy/service-env/subscription.keys) the
+    # process reads neither .env nor BOT_TOKEN; run by hand it reads .env as before.
+    resolved = settings if settings is not None else load_settings(service_env=bool(service_env_name()))
     try:
         resolved.validate_subscription_ready()
     except SettingsError as exc:

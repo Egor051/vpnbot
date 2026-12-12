@@ -17,8 +17,8 @@ The properties asserted here, all by driving the real bash through the documente
    the `.env` key `HYSTERIA2_AUTH_SERVICE_NAME`, so a renamed unit stays covered.
 2. **Pre-state decides.** A sidecar that was ACTIVE before the deploy is
    restarted; one that was inactive/failed is left alone, and one that is not
-   installed is skipped. The deploy never installs, enables or starts either unit
-   — both are drift-installed by hand and that policy is unchanged.
+   installed is skipped. The sidecar restart never installs, enables or starts
+   either unit (their files come from MANAGED_HOST_FILES / hy2_auth_unit_install).
 3. **Fatal in exactly one case.** Active before and not back to active after our
    restart is a regression this deploy caused, and goes through `rollback_now`.
    An absent unit, an inactive unit, or a port that does not answer while the
