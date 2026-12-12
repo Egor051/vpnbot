@@ -1980,3 +1980,144 @@ def test_mtproxy_env_bot_defaults_pass_and_refusal_installs_nothing(mtp: SimpleN
     assert rc == EXIT_VALIDATION
     assert not mtp.h.TARGET_ENV.exists()
     assert not [c for c in mtp.run.calls if c[:2] == ["systemctl", "restart"]]
+
+
+# ── AWG candidate key allowlist (cross-zone follow-up to Z08-001) ────────────
+
+
+EXAMPLE_AWG = Path(__file__).resolve().parents[1] / "deploy" / "awg" / "awg0.conf.example"
+
+
+# Invariant: a candidate line outside the per-section allowlist is refused (exit
+# 64) by apply AND validate, before anything is run or installed — whatever the
+# key's case and spacing, wherever the junk sits (before the first section, in a
+# second [Interface], under a header awg-quick does not know).
+@pytest.mark.parametrize("action", ["apply", "validate"])
+@pytest.mark.parametrize(
+    ("candidate", "message"),
+    [
+        pytest.param("[Interface]\nPrivateKey = NEW\nSaveConfig = true\n", "PostUp", id="saveconfig"),
+        pytest.param("[Interface]\nPrivateKey = NEW\nsAvEcOnFiG=true\n", "PostUp", id="saveconfig-mixed-case"),
+        pytest.param("[Interface]\nPrivateKey = NEW\n\tPreDown\t=\tid\n", "PostUp", id="predown-tabs"),
+        pytest.param("[Interface]\nPrivateKey = NEW\nPOSTDOWN = id\n", "PostUp", id="postdown-upper"),
+        pytest.param("[Interface]\nPrivateKey = NEW\nFwMark = 0x1\n", "'fwmark' is not allowed", id="fwmark"),
+        pytest.param("[Interface]\nPrivateKey = NEW\nTable = off\n", "'table' is not allowed", id="table"),
+        pytest.param("[Interface]\nPrivateKey = NEW\nPost Up = id\n", "'post up' is not allowed", id="split-key"),
+        pytest.param("[Interface]\nPrivateKey = NEW\n[Peer]\nPublicKey = P\nPostUp = id\n", "'postup' is not allowed",
+                     id="hook-in-peer"),
+        pytest.param("[Interface]\nPrivateKey = NEW\n[Peer]\nPublicKey = P\nEndpoint = 192.0.2.1:1\n",
+                     "'endpoint' is not allowed", id="peer-endpoint"),
+        pytest.param("[Interface]\nPrivateKey = NEW\n[Peer]\nPublicKey = P\nPersistentKeepalive = 25\n",
+                     "'persistentkeepalive' is not allowed", id="peer-keepalive"),
+        pytest.param("PostUp = id\n[Interface]\nPrivateKey = NEW\n", "before the first section", id="junk-before-section"),
+        pytest.param("garbage\n[Interface]\nPrivateKey = NEW\n", "before the first section", id="text-before-section"),
+        pytest.param("[Interface]\nPrivateKey = NEW\n[Interface]\nListenPort = 1\n", "a second [Interface]",
+                     id="duplicate-interface"),
+        pytest.param("[Interface]\nPrivateKey = NEW\n[ Interface ]\nListenPort = 1\n", "unknown section header",
+                     id="spaced-header"),
+        pytest.param("[Interface]\nPrivateKey = NEW\n[Peers]\nPublicKey = P\n", "unknown section header",
+                     id="unknown-header"),
+        pytest.param("[Interface] = x\nPrivateKey = NEW\n", "unknown section header", id="header-with-value"),
+        pytest.param("[Interface]\nPrivateKey = NEW\nPostUp\n", "not a key = value line", id="bare-key"),
+        pytest.param("[Peer]\nPublicKey = P\n", "no [Interface] section", id="no-interface"),
+    ],
+)
+def test_awg_refuses_a_key_outside_the_allowlist(awg: SimpleNamespace, candidate: str, message: str,
+                                                  action: str) -> None:
+    # Arrange
+    _awg_live(awg, "[Interface]\nPrivateKey = OLD\n")
+    awg.candidate.write_text(candidate, encoding="utf-8")
+    err = io.StringIO()
+
+    # Act
+    rc = awg.h.main([action, str(awg.candidate)], stdout=io.StringIO(), stderr=err)
+
+    # Assert
+    assert rc == EXIT_VALIDATION
+    assert message in err.getvalue()
+    assert awg.h.CANONICAL_CONFIG.read_text(encoding="utf-8") == "[Interface]\nPrivateKey = OLD\n"
+    assert not awg.run.calls
+
+
+def _example_interface() -> str:
+    """The example's [Interface], placeholders filled in: what an operator's live config holds."""
+    text = EXAMPLE_AWG.read_text(encoding="utf-8")
+    body = text[text.index("\n[Interface]\n") + 1:]
+    return re.sub(r"<[A-Z0-9_]+>", "1", body)
+
+
+# Invariant: what the bot really writes passes — the operator's example
+# [Interface] carried verbatim plus peer blocks from AwgConfigAdapter._peer_block,
+# with and without a preshared key — and is installed.
+def test_awg_allowlist_passes_what_the_generator_writes(awg: SimpleNamespace, tmp_path: Path) -> None:
+    # Arrange
+    from adapters.awg_config import AwgConfigAdapter
+    from adapters.backup import BackupAdapter
+    from adapters.shell_runner import ShellRunner
+
+    adapter = AwgConfigAdapter(config_path=tmp_path / "awg0.conf", interface="awg0",
+                               backup=BackupAdapter.__new__(BackupAdapter), shell=ShellRunner(),
+                               persistent_keepalive=25)
+    interface = _example_interface()
+    _awg_live(awg, interface)
+    peers = adapter._peer_block(7, 42, "P" * 43 + "=", "S" * 43 + "=", "10.8.0.2", label="phone")
+    peers += adapter._peer_block(8, 42, "Q" * 43 + "=", None, "10.8.0.3")
+    candidate = interface.rstrip("\n") + "\n\n" + peers
+    awg.candidate.write_text(candidate, encoding="utf-8")
+
+    # Act
+    rc = awg.h.main(["apply", str(awg.candidate)], stdout=io.StringIO(), stderr=io.StringIO())
+
+    # Assert
+    assert rc == 0
+    assert awg.h.CANONICAL_CONFIG.read_text(encoding="utf-8") == candidate
+
+
+# Invariant: the allowlist covers every key the example and the adapter put in
+# [Interface] and in [Peer] — a key the bot starts writing is added here first.
+def test_awg_allowlist_covers_the_example_and_the_adapter(awg: SimpleNamespace) -> None:
+    # Arrange
+    from adapters.awg_config import AwgConfigAdapter
+
+    example_keys = {
+        line.split("=", 1)[0].strip().lower().encode()
+        for line in _example_interface().splitlines()
+        if "=" in line.split("#", 1)[0]
+    }
+    adapter_keys = {
+        key.lower().encode()
+        for key in AwgConfigAdapter._CRITICAL_INTERFACE_KEYS | AwgConfigAdapter._CLIENT_INTERFACE_KEYS
+    }
+
+    # Act
+    missing = (example_keys | adapter_keys) - awg.h.INTERFACE_KEYS
+
+    # Assert
+    assert not missing
+    assert awg.h.PEER_KEYS == {key.lower().encode() for key in AwgConfigAdapter._CRITICAL_PEER_KEYS}
+
+
+# Invariant: check-live (deploy Phase 1) passes a live config the bot can keep
+# applying, passes a host with no live config, and refuses one carrying a key the
+# bot's candidates would then be refused for.
+@pytest.mark.parametrize(
+    ("live", "rc", "out"),
+    [
+        pytest.param(None, 0, "no live config", id="absent"),
+        pytest.param(LIVE_AWG + "\n[Peer]\nPublicKey = P\nAllowedIPs = 198.51.100.2/32\n", 0, "ok", id="ok"),
+        pytest.param("[Interface]\nPrivateKey = OLD\nTable = off\n", EXIT_VALIDATION, "'table' is not allowed",
+                     id="refused"),
+    ],
+)
+def test_awg_check_live(awg: SimpleNamespace, live: str | None, rc: int, out: str) -> None:
+    # Arrange
+    if live is not None:
+        _awg_live(awg, live)
+    stdout, stderr = io.StringIO(), io.StringIO()
+
+    # Act
+    got = awg.h.main(["check-live"], stdout=stdout, stderr=stderr)
+
+    # Assert
+    assert got == rc
+    assert out in stdout.getvalue() + stderr.getvalue()

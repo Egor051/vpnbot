@@ -1574,6 +1574,14 @@ STRINGS: dict[str, str] = {
     ),
     "warp_config_err_no_allowed_ips": "в конфиге отсутствует непустой AllowedIPs",
     "warp_config_err_bad_cidr": "AllowedIPs содержит некорректные CIDR: {cidrs}",
+    "warp_config_err_before_section": "строка {line}: текст до первой секции конфига",
+    "warp_config_err_unknown_section": "строка {line}: неизвестный заголовок секции (допустимы [Interface] и [Peer])",
+    "warp_config_err_duplicate_interface": "строка {line}: вторая секция [Interface]",
+    "warp_config_err_not_key_value": "строка {line}: ожидается строка вида «ключ = значение»",
+    "warp_config_err_unknown_key": (
+        "строка {line}: ключ {name} не разрешён в этой секции — в конфиге WARP допустимы только "
+        "ключи клиента AmneziaWG"
+    ),
     # warp/manager.py: errors and admin alerts of the WARP tunnel (audit Z11-027)
     "warp_err_remove_failed": "Не удалось удалить файлы конфига WARP",
     "warp_err_awg_quick_missing": (

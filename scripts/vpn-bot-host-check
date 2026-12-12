@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 #
 # vpn-bot-host-check — is the EFFECTIVE host state what the repo says it is?
 #

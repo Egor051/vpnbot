@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # vpn-bot-warp-split-state — privileged on/off/restart/status for WARP split ROUTING.
 #
 # This helper manages ONLY the selective-split routing in the dynamic tunnel

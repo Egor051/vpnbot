@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
 import sys
 
@@ -36,6 +37,48 @@ _PORT_KEYS = ("MTPROTO_PORT", "MTPROTO_INTERNAL_STATS_PORT")
 _SECRET_RE = re.compile(r"[0-9a-fA-F]{32}")
 # The account the proxy drops to with -u: a plain user name, never an option.
 _RUN_USER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}")
+# The dedicated system account (config/settings.py MTPROTO_DEFAULT_RUN_ACCOUNT; the
+# deploy creates it where MTProxy is enabled). Used when the env names no account
+# or root: the internet-facing proxy never keeps uid 0.
+DEFAULT_RUN_USER = "mtproxy"
+
+
+def _uid_of(name: str) -> int | None:
+    try:
+        return pwd.getpwnam(name).pw_uid
+    except KeyError:
+        return None
+
+
+def resolve_run_user(raw: str) -> str:
+    """The account for `-u`: *raw*, or DEFAULT_RUN_USER when *raw* is empty or root.
+
+    Root is refused under any name (uid 0): an env written before the bot stopped
+    accepting MTPROTO_RUN_USER=root keeps the proxy running, as the dedicated
+    account, with a warning. A name that is not a plain user name, an account that
+    does not exist, or a fallback that is missing or uid 0 itself stop the start.
+    """
+    if raw and _RUN_USER_RE.fullmatch(raw) is None:
+        print(f"error: MTPROTO_RUN_USER is not a user name: {raw!r}", file=sys.stderr)
+        raise SystemExit(1)
+    if raw and _uid_of(raw) not in (None, 0):
+        return raw
+    if raw and _uid_of(raw) is None:
+        print(f"error: MTPROTO_RUN_USER {raw!r} does not exist", file=sys.stderr)
+        raise SystemExit(1)
+    fallback_uid = _uid_of(DEFAULT_RUN_USER)
+    if fallback_uid is None or fallback_uid == 0:
+        print(
+            f"error: MTPROTO_RUN_USER={raw!r} would run the proxy as root and the fallback "
+            f"account {DEFAULT_RUN_USER!r} is {'missing' if fallback_uid is None else 'uid 0'}",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    print(
+        f"warning: MTPROTO_RUN_USER={raw!r} would run the proxy as root; running it as {DEFAULT_RUN_USER!r}",
+        file=sys.stderr,
+    )
+    return DEFAULT_RUN_USER
 
 
 def _is_number(raw: str) -> bool:
@@ -95,9 +138,7 @@ def main() -> None:
     if not _is_number(env["MTPROTO_WORKERS"]):
         print(f"error: MTPROTO_WORKERS is not numeric: {env['MTPROTO_WORKERS']!r}", file=sys.stderr)
         raise SystemExit(1)
-    if _RUN_USER_RE.fullmatch(env["MTPROTO_RUN_USER"]) is None:
-        print(f"error: MTPROTO_RUN_USER is not a user name: {env['MTPROTO_RUN_USER']!r}", file=sys.stderr)
-        raise SystemExit(1)
+    run_user = resolve_run_user(env["MTPROTO_RUN_USER"].strip())
     with open(env["MTPROTO_MANAGED_SECRETS_PATH"], "r", encoding="utf-8") as file:
         document = json.load(file)
     if not isinstance(document, dict):
@@ -110,7 +151,7 @@ def main() -> None:
     args = [
         binary_path,
         "-u",
-        env["MTPROTO_RUN_USER"],
+        run_user,
         "-p",
         env["MTPROTO_INTERNAL_STATS_PORT"],
         "-H",

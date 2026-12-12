@@ -14,6 +14,7 @@ from subscription_server.config import (
 )
 from subscription_server.server import build_app
 from subscription_server.store import ReadOnlyBundleStore
+from utils.optimize_guard import refuse_optimized
 from utils.single_instance import SingleInstanceLock
 
 logger = logging.getLogger("subscription_server")
@@ -148,4 +149,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    refuse_optimized("subscription_server")
     main()

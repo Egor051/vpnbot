@@ -26,6 +26,11 @@
 - CPU-тяжёлую работу (сжатие, шифрование, хэши больших файлов) — не в event loop
   (`asyncio.to_thread` / отдельный процесс).
 - Новая runtime-зависимость — только с обоснованием её веса (RSS при импорте) в описании PR.
+- Не запускать с `-O` / `PYTHONOPTIMIZE`: `assert` в рантайм-коде — инварианты, `-O` их
+  вырезает. Точки входа (`main.py`, `init_db.py`, `python -m subscription_server`,
+  `python -m hy2_auth`) отказываются стартовать под ними (`utils/optimize_guard.py`), Phase 1
+  deploy.sh отклоняет `PYTHONOPTIMIZE` в `.env`. Недоверенный ввод (callback_data, аргументы
+  хелперов, IPC, данные из сети) проверяется явным `raise`, а не `assert`.
 
 ## Правила для тестов
 

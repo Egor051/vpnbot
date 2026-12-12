@@ -264,6 +264,7 @@ _EXPECTED_BY_FUNCTION: dict[str | None, tuple[str, str]] = {
     "ufw_phase1": ("checks", "checks"),
     "host_invariants_phase1": ("checks", "checks"),
     "hy2_auth_unit_phase1": ("checks", "checks"),
+    "python_optimize_check": ("checks", "checks"),   # PYTHONOPTIMIZE in .env (audit Z12-035)
     "relay_phase1": ("checks", "checks"),
     "relay_phase2": ("failed", "backup"),
     "relay_deploy": ("preflight", "preflight"),

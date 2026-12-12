@@ -1,6 +1,8 @@
 """Unit tests for the AmneziaWG config validator used by the WARP module."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from warp.config_validator import (
@@ -184,3 +186,25 @@ def test_every_allowed_ips_line_is_collected_and_indentation_is_fine() -> None:
         "  AllowedIPs = 149.154.160.0/20\nallowedips = 91.108.4.0/22 # telegram",
     )
     assert validate_amnezia_config(config).allowed_ips == ("149.154.160.0/20", "91.108.4.0/22")
+
+
+# Invariant (cross-zone follow-up to Z08-001): a line outside the per-section key
+# allowlist is refused on upload with a message naming the line — the same rule
+# the root install helper applies.
+@pytest.mark.parametrize(
+    ("old", "new", "fragment"),
+    [
+        pytest.param("Jc = 4\n", "Jc = 4\nSaveConfig = true\n", "saveconfig", id="saveconfig"),
+        pytest.param("Jc = 4\n", "Jc = 4\nFWMARK = 1\n", "fwmark", id="fwmark-upper"),
+        pytest.param("Endpoint = ", "Address = 10.0.0.9/32\nEndpoint = ", "address", id="interface-key-in-peer"),
+        pytest.param("[Interface]\n", "Jc = 4\n[Interface]\n", "1:", id="before-first-section"),
+        pytest.param("[Peer]\n", "[Interface]\n[Peer]\n", "[Interface]", id="duplicate-interface"),
+        pytest.param("[Peer]\n", "[Peer] = x\n", "[Peer]", id="header-with-value"),
+        pytest.param("Jc = 4\n", "Jc = 4\nJmin\n", "6:", id="bare-key"),
+    ],
+)
+def test_key_outside_the_allowlist_is_rejected(old: str, new: str, fragment: str) -> None:
+    config = VALID_AMNEZIA.replace(old, new, 1)
+    assert config != VALID_AMNEZIA
+    with pytest.raises(WarpConfigError, match=re.escape(fragment)):
+        validate_amnezia_config(config)

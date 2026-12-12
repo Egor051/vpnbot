@@ -130,6 +130,14 @@ def step_apply(ctx: Any) -> int:
             os.close(out_fd)
     finally:
         os.close(runtime_fd)
+    # Root keeps its own copy (by sha256, in a store only root can write): the restore
+    # lays over this host only what root made or staged itself (audit Z05-008). A failure
+    # here does not fail the backup — the offsite copy still goes out; only a restore of
+    # this snapshot in the helper-nonroot model will then be refused.
+    try:
+        snapshot.store_put(built.data)
+    except (OSError, snapshot.SnapshotError, lib.WizardError) as exc:
+        ctx.log.write(f"warning: the snapshot was not kept in {snapshot.STORE_DIR}: {exc}")
     text = "\n".join([*snapshot.summary_lines(built.manifest),
                       f"size: {len(built.data)} bytes (before encryption)"])
     ctx.event("result", text=text, verdict="ok", bytes=len(built.data))

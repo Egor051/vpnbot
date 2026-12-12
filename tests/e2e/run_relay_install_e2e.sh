@@ -221,6 +221,13 @@ step "R3. the agent over ssh"
 [[ "$(json_field ok)" == True ]] || fail "hello not ok"
 [[ "$(json_field target_host)" == "$TARGET" ]] || fail "hello: target_host"
 [[ "$(agent "hello ${TOKEN}")" == 0 ]] || fail "a repeated hello with the same token failed"
+# Agent 8: a bare hello takes the token on stdin (it is never in ssh's argv, audit Z09-008).
+set +e
+printf '%s\n' "$TOKEN" | ssh_main -- hello >"${WORK}/out.json" 2>"${WORK}/out.err"
+rc=$?
+set -e
+[[ "$rc" == 0 ]] || fail "hello with the token on stdin failed: $(cat "${WORK}/out.json" "${WORK}/out.err")"
+[[ "$(json_field agent)" == 8 ]] || fail "hello on stdin: the agent's version"
 [[ "$(agent status)" == 0 ]] || fail "status failed: $(cat "${WORK}/out.json")"
 [[ "$(json_field live_target)" == "$MAIN_A" ]] || fail "status: live_target"
 for bad in "status; id" "status && id" 'status $(id)' "id" "sh -c id" "uninstall now" "--internal-uninstall" \

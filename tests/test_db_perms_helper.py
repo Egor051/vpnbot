@@ -213,8 +213,13 @@ def test_deploy_sh_fix_db_perms_targets_the_reader_user_and_the_sidecars() -> No
     assert "db_target_owner" in window
     owner_fn = text[text.index("db_target_owner() {") :][:600]
     assert 'id -u "$DB_OWNER_USER"' in owner_fn
-    assert '${DB_PATH}-wal' in window and '${DB_PATH}-shm' in window
-    assert 'chmod "$DB_DIR_MODE"' in window and 'chmod "$DB_FILE_MODE"' in window
+    # The targets and the modes are the helper's: fix_db_perms runs it (with
+    # DB_PERMS_OWNER from db_target_owner) instead of a root chown/chmod of its own,
+    # which would follow a symlink planted in the reader-owned data dir.
+    assert "db_perms_helper" in window and 'DB_PERMS_OWNER="$owner"' in window
+    helper = _read(HELPER)
+    assert '"${db}-wal"' in helper and '"${db}-shm"' in helper
+    assert "chown -h" in helper and "setpriv" in helper
     assert 'DB_DIR_MODE="0700"' in text and 'DB_FILE_MODE="0600"' in text
     # Same empty/"/" guard as the helper — deploy.sh must not chown "/" either.
     assert "db_path_is_sane" in window
@@ -655,6 +660,13 @@ def _deploy_driver(
         ))
     for tool in ("chown", "chmod"):
         _make_stub(stub / tool, f'echo "{tool} $*" >> "{log}"\nexit 0\n')
+    # fix_db_perms runs vpn-bot-db-perms, which changes modes as the owner: setpriv
+    # runs the wrapped (stubbed) chmod.
+    _make_stub(stub / "setpriv", (
+        'while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done\n'
+        'shift\n'
+        'exec "$@"\n'
+    ))
     _make_stub(stub / "systemctl", "exit 0\n")
     _make_stub(stub / "install", (
         'args=()\n'
@@ -847,12 +859,13 @@ def test_fix_db_perms_hands_the_tree_to_the_reader_user(tmp_path: Path) -> None:
     )
     assert rc == 0, out
     joined = "\n".join(calls)
-    assert f"chown vpn-bot:vpn-bot {data}" in joined
+    # Through vpn-bot-db-perms: owners with `chown -h`, never through a symlink.
+    assert f"chown -h vpn-bot:vpn-bot -- {data}" in joined
     for name in ("vpn.db", "vpn.db-wal", "vpn.db-shm"):
-        assert f"chown vpn-bot:vpn-bot {data / name}" in joined
+        assert f"chown -h vpn-bot:vpn-bot -- {data / name}" in joined
     assert "root:root" not in joined
-    assert f"chmod 0700 {data}" in joined
-    assert f"chmod 0600 {data / 'vpn.db'}" in joined
+    assert f"chmod 0700 -- {data}" in joined
+    assert f"chmod 0600 -- {data / 'vpn.db'}" in joined
 
 
 def test_fix_db_perms_refuses_an_insane_db_path(tmp_path: Path) -> None:

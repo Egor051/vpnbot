@@ -489,3 +489,86 @@ def test_canary_expectation_follows_the_reader_user(tmp_path: Path) -> None:
     ))
     assert "RC=0" in proc.stdout, proc.stdout + proc.stderr
     assert "root:root" in proc.stdout
+
+
+# --------------------------------------------------------------------------- #
+# fix_db_perms never chowns/chmods through a symlink (cross-zone Z08 finding)
+# --------------------------------------------------------------------------- #
+def _db_perms_stubs(tmp_path: Path) -> tuple[Path, Path]:
+    stub, log = _stubs(tmp_path)
+    # chown is stubbed by _stubs (logged, never real); setpriv likewise: the helper
+    # changes modes as the owner through it.
+    _make_stub(stub / "setpriv", f'echo "setpriv $*" >> "{log}"\nexit 0\n')
+    return stub, log
+
+
+@pytest.mark.parametrize("linked", ["vpn.db-wal", "vpn.db", "vpn.db-shm"])
+def test_fix_db_perms_refuses_a_symlink_and_leaves_its_target_alone(tmp_path: Path, linked: str) -> None:
+    """The data dir belongs to vpn-bot, so vpn-bot can plant `vpn.db-wal -> <root
+    file>`. fix_db_perms must refuse (non-zero, the rollback then fails safely)
+    before any chown/chmod, and the link's target keeps its owner and mode."""
+    stub, log = _db_perms_stubs(tmp_path)
+    data = tmp_path / "opt" / "vpn-service" / "data"
+    data.mkdir(parents=True)
+    data.chmod(0o700)
+    for name in ("vpn.db", "vpn.db-wal", "vpn.db-shm"):
+        if name != linked:
+            (data / name).write_bytes(b"x")
+    outside = tmp_path / "etc" / "sudoers.d" / "x"
+    outside.parent.mkdir(parents=True)
+    outside.write_text("root-only\n", encoding="utf-8")
+    outside.chmod(0o440)
+    (data / linked).symlink_to(outside)
+
+    proc = _run_driver(tmp_path, stub, f'DB_PATH="{data}/vpn.db"\nfix_db_perms; echo "RC=$?"')
+
+    assert "RC=0" not in proc.stdout, proc.stdout + proc.stderr
+    assert "symlink" in proc.stderr
+    assert not log.exists() or log.read_text(encoding="utf-8") == ""
+    assert oct(outside.stat().st_mode & 0o777) == "0o440"
+    assert outside.read_text(encoding="utf-8") == "root-only\n"
+
+
+def test_fix_db_perms_refuses_a_symlinked_data_dir(tmp_path: Path) -> None:
+    stub, log = _db_perms_stubs(tmp_path)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "vpn.db").write_bytes(b"x")
+    data = tmp_path / "opt" / "vpn-service" / "data"
+    data.parent.mkdir(parents=True)
+    data.symlink_to(real)
+
+    proc = _run_driver(tmp_path, stub, f'DB_PATH="{data}/vpn.db"\nfix_db_perms; echo "RC=$?"')
+
+    assert "RC=0" not in proc.stdout, proc.stdout + proc.stderr
+    assert not log.exists() or log.read_text(encoding="utf-8") == ""
+
+
+def test_fix_db_perms_goes_through_the_helper_with_chown_h_and_setpriv(tmp_path: Path) -> None:
+    """No symlink: the same targets get the reader owner with `chown -h` and their
+    modes as the owner (setpriv) — the helper's rules, not a root chmod."""
+    stub, log = _db_perms_stubs(tmp_path)
+    data = tmp_path / "opt" / "vpn-service" / "data"
+    data.mkdir(parents=True)
+    data.chmod(0o755)
+    (data / "vpn.db").write_bytes(b"x")
+    (data / "vpn.db").chmod(0o644)
+
+    proc = _run_driver(tmp_path, stub, f'DB_PATH="{data}/vpn.db"\nfix_db_perms; echo "RC=$?"')
+
+    assert "RC=0" in proc.stdout, proc.stdout + proc.stderr
+    mutations = log.read_text(encoding="utf-8").splitlines()
+    assert f"chown -h vpn-bot:vpn-bot -- {data}" in mutations
+    assert f"chown -h vpn-bot:vpn-bot -- {data}/vpn.db" in mutations
+    assert any(m.startswith("setpriv --reuid=vpn-bot") and m.endswith(f"chmod 0700 -- {data}") for m in mutations)
+    assert any(m.startswith("setpriv --reuid=vpn-bot") and m.endswith(f"chmod 0600 -- {data}/vpn.db")
+               for m in mutations)
+    assert not any(m.startswith("chown vpn-bot") for m in mutations)
+
+
+def test_fix_db_perms_has_no_chown_or_chmod_of_its_own() -> None:
+    text = _read(DEPLOY_SH)
+    body = text[text.index("fix_db_perms() {"):]
+    body = body[: body.index("\n}\n")]
+    assert "vpn-bot-db-perms" in text[text.index("db_perms_helper() {"):text.index("fix_db_perms() {")]
+    assert not re.search(r"\b(chown|chmod)\b", body), body
