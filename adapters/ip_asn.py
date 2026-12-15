@@ -62,9 +62,29 @@ _EMPTY: Final = _Snapshot(None, [], [], [])
 _LOCK = threading.Lock()
 _STATE: _Snapshot | None = None
 _MISSING_LOGGED = False
+# The path Settings.ip2asn_db_path names, set by the bot at start-up (configure).
+# None: not configured — a script or a test — so IP2ASN_DB_PATH, then the default.
+_CONFIGURED_PATH: str | None = None
+
+
+def configure(path: str | os.PathLike[str] | None) -> None:
+    """Read the database from *path* (``Settings.ip2asn_db_path``) from now on.
+
+    A different path drops the loaded table, so the next lookup loads the new one.
+    ``None`` goes back to the environment / default.
+    """
+    global _CONFIGURED_PATH, _STATE, _MISSING_LOGGED
+    new = None if path is None else os.fspath(path)
+    with _LOCK:
+        if new != _CONFIGURED_PATH:
+            _CONFIGURED_PATH = new
+            _STATE = None
+            _MISSING_LOGGED = False
 
 
 def _db_path() -> str:
+    if _CONFIGURED_PATH is not None:
+        return _CONFIGURED_PATH
     return os.environ.get(_DB_PATH_ENV, DEFAULT_DB_PATH)
 
 

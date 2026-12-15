@@ -423,3 +423,79 @@ def test_settings_accepts_valid_pool(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setenv("XRAY_SPIDER_X_POOL", "/, /api ,/blog/")
     settings = load_settings()
     assert settings.xray_spider_x_pool == ("/", "/api", "/blog/")
+
+
+# --- the pool comes from Settings, not the environment (audit Z01-022) -------
+
+
+async def _one_xray_key(db: Database, uuid_value: str) -> VpnKeyRepository:
+    repo = VpnKeyRepository(db)
+    await db.conn.execute(
+        "INSERT INTO users (telegram_user_id, username, first_name, role, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (100, "user", "User", UserRole.APPROVED_USER.value, "now", "now"),
+    )
+    await db.commit()
+    await repo.create_pending(
+        owner_user_id=100, username="user", key_type=VpnKeyType.XRAY, note=None,
+        payload={"uuid": uuid_value}, public_payload={}, created_by=100, now="now",
+        uuid=uuid_value,
+    )
+    return repo
+
+
+@pytest.mark.parametrize(
+    ("given", "env", "expected_pool"),
+    [
+        pytest.param(("/a", "/b"), None, ("/a", "/b"), id="given-pool-env-unset"),
+        pytest.param(("/a", "/b"), "/env-only", ("/a", "/b"), id="given-pool-beats-env"),
+        pytest.param((), "/env-only", (), id="given-empty-pool-ignores-env"),
+        pytest.param(None, "/env-a,/env-b", ("/env-a", "/env-b"), id="no-pool-reads-env-compat"),
+    ],
+)
+def test_the_backfill_uses_the_pool_it_was_given(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    given: tuple[str, ...] | None,
+    env: str | None,
+    expected_pool: tuple[str, ...],
+) -> None:
+    uuid_value = "dddd4444-0000-4000-8000-000000000004"
+    if env is None:
+        monkeypatch.delenv("XRAY_SPIDER_X_POOL", raising=False)
+    else:
+        monkeypatch.setenv("XRAY_SPIDER_X_POOL", env)
+
+    async def run() -> None:
+        db = Database(tmp_path / "vpn.db", spider_x_pool=given)
+        await db.connect()
+        try:
+            await db.bootstrap()
+            repo = await _one_xray_key(db, uuid_value)
+            await db._ensure_spider_x_backfill()
+            await db.commit()
+            key = await repo.find_by_uuid(uuid_value)
+            assert key is not None
+            want = pick_spider_x(uuid_value, expected_pool) if expected_pool else None
+            assert key.spider_x == want
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_the_entry_points_hand_the_settings_pool_to_the_database() -> None:
+    root = Path(__file__).resolve().parents[1]
+    for rel in ("bot/app.py", "init_db.py"):
+        text = (root / rel).read_text(encoding="utf-8")
+        assert "spider_x_pool=settings.xray_spider_x_pool" in text, rel
+
+
+def test_the_pool_argument_leaves_the_conftest_defaults_patch_alone() -> None:
+    """Keyword-only: tests/conftest.py patches Database.__init__.__defaults__ with
+    one value (synchronous); a positional default would shift under it."""
+    import inspect
+
+    params = inspect.signature(Database.__init__).parameters
+    assert params["spider_x_pool"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert len(Database.__init__.__defaults__ or ()) == 1

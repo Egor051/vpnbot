@@ -12,6 +12,10 @@ from urllib.parse import urlsplit
 
 from dotenv import find_dotenv, load_dotenv
 
+from utils.mtproto_secret import DD as MTPROTO_SECRET_DD
+from utils.mtproto_secret import INVALID as MTPROTO_SECRET_INVALID
+from utils.mtproto_secret import MtprotoSecret
+from utils.mtproto_secret import classify as classify_mtproto_secret
 from utils.spider_x import parse_spider_x_pool
 
 logger = logging.getLogger(__name__)
@@ -129,6 +133,74 @@ def _no_control_chars(name: str, value: str) -> str:
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
         raise SettingsError(f"{name} содержит недопустимые управляющие символы")
     return value
+
+
+# The MTU an AWG interface or client config may carry: AWG_MTU here, a key's own MTU
+# in services/awg.py and the bot's MTU prompts — one source. Below 576 an IPv4 tunnel
+# is broken, and Linux refuses an interface MTU under 68 outright.
+AWG_MTU_MIN = 576
+AWG_MTU_MAX = 1500
+
+IP2ASN_DB_PATH_DEFAULT = Path("/opt/vpn-service/data/ip2asn-v4.tsv")
+
+
+def _ip2asn_db_path() -> Path:
+    """IP2ASN_DB_PATH, or the default path.
+
+    Never fatal: the anomaly detector already degrades to /24 networks without the
+    database, so a value that cannot be a path (control characters) falls back to
+    the default with a WARNING instead of stopping a bot that ran with it before.
+    """
+    value = _optional("IP2ASN_DB_PATH")
+    if not value:
+        return IP2ASN_DB_PATH_DEFAULT
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        logger.warning(
+            "IP2ASN_DB_PATH contains control characters — using the default %s",
+            IP2ASN_DB_PATH_DEFAULT,
+        )
+        return IP2ASN_DB_PATH_DEFAULT
+    return Path(value)
+
+
+IP_DRIFT_CHECK_INTERVAL_MIN = 60
+
+
+def _ip_drift_check_interval() -> int:
+    """IP_DRIFT_CHECK_INTERVAL: 0 (off) or 60 to 86400 seconds.
+
+    Every check asks Cloudflare's /cdn-cgi/trace for the egress address, so a few
+    seconds would hammer it on a 1-vCPU host. Never fatal: 1 to 59 is raised to 60
+    with a WARNING — a bot that ran with it before still starts.
+    """
+    value = _int_range("IP_DRIFT_CHECK_INTERVAL", 600, 0, 86400)
+    if 0 < value < IP_DRIFT_CHECK_INTERVAL_MIN:
+        logger.warning(
+            "IP_DRIFT_CHECK_INTERVAL=%d is below the minimum: using %d s (0 turns the check off)",
+            value,
+            IP_DRIFT_CHECK_INTERVAL_MIN,
+        )
+        return IP_DRIFT_CHECK_INTERVAL_MIN
+    return value
+
+
+def _mtproto_secret(value: str) -> MtprotoSecret:
+    """MTPROTO_SECRET in its normal form (audit Z04-039).
+
+    Never fatal: a ``dd``-prefixed or base64 secret is normalised, and one in no
+    known format turns MTProto's static links off with a WARNING — the bot starts,
+    the admin panel shows the class, and an issue answers "not configured". The
+    WARNING names the class only, never the value.
+    """
+    info = classify_mtproto_secret(value)
+    if info.kind == MTPROTO_SECRET_INVALID:
+        logger.warning(
+            "MTPROTO_SECRET is in no known format (32 hex digits, dd + 32 hex, ee fake-TLS, "
+            "or their base64): static MTProto links are off until it is fixed"
+        )
+    elif info.kind == MTPROTO_SECRET_DD:
+        logger.info("MTPROTO_SECRET has the dd prefix: links use the key without it (option 2 adds it back)")
+    return info
 
 
 def _hysteria2_obfs_password_deprecated() -> str:
@@ -485,6 +557,10 @@ class Settings:
     mtproto_host: str = ""
     mtproto_port: int = 8443
     mtproto_secret: str = field(default="", repr=False)
+    # The format MTPROTO_SECRET was given in (utils/mtproto_secret.py: plain, dd, ee,
+    # invalid, or "" when unset). mtproto_secret holds its normal form; an invalid
+    # one leaves it empty, which turns the static links off (audit Z04-039).
+    mtproto_secret_class: str = ""
     mtproto_public_name: str = "Telegram MTProto Proxy"
     mtproto_note: str = "MTProto proxy for Telegram"
     mtproto_stats_url: str = ""
@@ -651,6 +727,9 @@ class Settings:
     # window. Replaces the raw-IP count so carrier IP rotation / mobile↔Wi-Fi
     # switching for one user no longer trips a false positive.
     anomaly_unique_nets: int = 3
+    # The local iptoasn IPv4 table the detector groups source IPs by
+    # (adapters/ip_asn.py); kept fresh by deploy/vpn-bot-ip2asn.timer.
+    ip2asn_db_path: Path = Path("/opt/vpn-service/data/ip2asn-v4.tsv")
     anomaly_auto_revoke: bool = False
     anomaly_cooldown_seconds: int = 7200
     anomaly_concurrent_window_seconds: int = 600
@@ -884,10 +963,19 @@ class Settings:
         not take the bot down with it. The one invariant worth refusing to start
         over is a public listener without TLS material — the response body is every
         client link of a bundle, so serving it in cleartext off-loopback would leak
-        the whole subscription to any on-path observer.
+        the whole subscription to any on-path observer. The other: a public port
+        that is the loopback site's own, which could only fail to bind.
         """
         if self.subscription_public_port == 0:
             return
+        if self.subscription_enabled and self.subscription_public_port == self.subscription_bind_port:
+            # The public site binds every interface, loopback included: on the
+            # loopback site's port it could only fail with EADDRINUSE (Z10-008).
+            # Phase 1 of the deploy refuses the same .env (settings_env_phase1).
+            raise SettingsError(
+                "SUBSCRIPTION_PUBLIC_PORT совпадает с SUBSCRIPTION_BIND_PORT "
+                f"({self.subscription_bind_port}): публичный порт должен быть другим"
+            )
         missing = [
             name
             for name, value in {
@@ -1084,9 +1172,11 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
     mtproto_enabled = _bool("MTPROTO_ENABLED", False)
     mtproto_mode = _choice("MTPROTO_MODE", "static", {"static", "managed"})
     mtproto_host = _required("MTPROTO_HOST") if mtproto_enabled else _optional("MTPROTO_HOST")
-    mtproto_secret = _no_control_chars(
-        "MTPROTO_SECRET",
-        _required("MTPROTO_SECRET") if mtproto_enabled and mtproto_mode == "static" else _optional("MTPROTO_SECRET"),
+    mtproto_secret_info = _mtproto_secret(
+        _no_control_chars(
+            "MTPROTO_SECRET",
+            _required("MTPROTO_SECRET") if mtproto_enabled and mtproto_mode == "static" else _optional("MTPROTO_SECRET"),
+        )
     )
     mtproto_service_name = _optional("MTPROTO_SERVICE_NAME", "mtproxy")
     mtproto_binary_path = _optional("MTPROTO_BINARY_PATH", "/usr/local/bin/mtproto-proxy")
@@ -1234,7 +1324,7 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         # (python-dotenv expands \n inside double quotes) would add lines to it.
         awg_server_public_key=_no_control_chars("AWG_SERVER_PUBLIC_KEY", _optional("AWG_SERVER_PUBLIC_KEY")),
         awg_client_dns=_no_control_chars("AWG_DNS", awg_dns),
-        awg_mtu=_optional_int_range("AWG_MTU", 576, 1500),
+        awg_mtu=_optional_int_range("AWG_MTU", AWG_MTU_MIN, AWG_MTU_MAX),
         awg_allowed_ips=_no_control_chars("AWG_ALLOWED_IPS", _optional("AWG_ALLOWED_IPS", "0.0.0.0/0, ::/0")),
         awg_persistent_keepalive=_int_range("AWG_PERSISTENT_KEEPALIVE", 25, 0, 86400),
         awg_use_preshared_key=_bool("AWG_USE_PRESHARED_KEY", True),
@@ -1261,7 +1351,8 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         mtproto_mode=mtproto_mode,
         mtproto_host=_no_control_chars("MTPROTO_HOST", mtproto_host),
         mtproto_port=_int_range("MTPROTO_PORT", 8443, 1, 65535),
-        mtproto_secret=mtproto_secret,
+        mtproto_secret=mtproto_secret_info.value,
+        mtproto_secret_class=mtproto_secret_info.kind,
         mtproto_public_name=_optional("MTPROTO_PUBLIC_NAME", "Telegram MTProto Proxy"),
         mtproto_note=_optional("MTPROTO_NOTE", "MTProto proxy for Telegram"),
         mtproto_stats_url=_optional("MTPROTO_STATS_URL"),
@@ -1307,6 +1398,7 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         anomaly_window_seconds=_int_range("ANOMALY_WINDOW_SECONDS", 3600, 60, 86400),
         anomaly_min_unique_ips=anomaly_min_unique_ips,
         anomaly_unique_nets=_int_range("ANOMALY_UNIQUE_NETS", anomaly_min_unique_ips, 1, 1000),
+        ip2asn_db_path=_ip2asn_db_path(),
         anomaly_auto_revoke=_bool("ANOMALY_AUTO_REVOKE", False),
         anomaly_cooldown_seconds=_int_range("ANOMALY_COOLDOWN_SECONDS", 7200, 0, 86400),
         anomaly_concurrent_window_seconds=_int_range("ANOMALY_CONCURRENT_WINDOW_SECONDS", 600, 0, 86400),
@@ -1409,7 +1501,7 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         relay_env_vars=relay_env_vars,
         relay_health_interval=_int_range("RELAY_HEALTH_INTERVAL", 300, 0, 86400),
         host_check_interval=_int_range("HOST_CHECK_INTERVAL", 300, 0, 86400),
-        ip_drift_check_interval=_int_range("IP_DRIFT_CHECK_INTERVAL", 600, 0, 86400),
+        ip_drift_check_interval=_ip_drift_check_interval(),
         ssh_port=_int_range("SSH_PORT", 54321, 1, 65535),
         server_flag_emoji=server_flag_emoji,
         telegram_api_base=_telegram_api_base("TELEGRAM_API_BASE", _optional("TELEGRAM_API_BASE")),

@@ -7,7 +7,11 @@ from utils.single_instance import SingleInstanceError, SingleInstanceLock
 
 
 async def _bootstrap(settings: Settings) -> None:
-    db = Database(settings.db_path, synchronous=settings.sqlite_synchronous)
+    db = Database(
+        settings.db_path,
+        synchronous=settings.sqlite_synchronous,
+        spider_x_pool=settings.xray_spider_x_pool,
+    )
     await db.connect()
     try:
         await db.bootstrap()

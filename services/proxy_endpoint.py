@@ -36,6 +36,9 @@ from urllib.parse import quote, urlencode
 from config.settings import Settings
 from models.dto import ProxyAccess
 from models.enums import ProxyAccessType
+from utils.mtproto_secret import DD as MTPROTO_SECRET_DD
+from utils.mtproto_secret import PLAIN as MTPROTO_SECRET_PLAIN
+from utils.mtproto_secret import classify as classify_mtproto_secret
 
 SOCKS5 = "socks5"
 MTPROTO = "mtproto"
@@ -72,12 +75,21 @@ def socks5_tg_link(endpoint: ProxyEndpoint, login: str, password: str) -> str:
 
 
 def mtproto_links(endpoint: ProxyEndpoint, secret: str) -> tuple[str, str]:
-    """The two t.me/proxy links of an MTProto secret (plain and «dd»)."""
+    """The t.me/proxy links of an MTProto secret: as is and with «dd» in front.
+
+    The secret is normalised first (utils/mtproto_secret.py, audit Z04-039): a key
+    stored with its ``dd`` prefix gives the plain link and ONE ``dd`` — never
+    ``dddd…``. A fake-TLS (``ee``) secret has no ``dd`` variant, and neither has a
+    value in no known format: the second link is "" for both.
+    """
     # Encoded like socks5_tg_link, so a host never breaks out of its parameter.
     def link(value: str) -> str:
         return "https://t.me/proxy?" + urlencode({"server": endpoint.host, "port": endpoint.port, "secret": value})
 
-    return link(secret), link(f"dd{secret}")
+    info = classify_mtproto_secret(secret)
+    if info.kind in {MTPROTO_SECRET_PLAIN, MTPROTO_SECRET_DD}:
+        return link(info.value), link(f"dd{info.value}")
+    return link(info.value if info.usable else secret), ""
 
 
 class ProxyEndpoints:

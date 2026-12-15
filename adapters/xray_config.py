@@ -41,6 +41,10 @@ class XrayClientApplyResult:
     short_id_inserted: bool = False
 
 
+class _XrayApiApplyError(XrayApplyError):
+    """The rmi/adi step of an ``api``-mode apply failed (config.json already restored)."""
+
+
 def _vless_inbound_present(config_path: Path, inbound_tag: str, *, require_reality: bool) -> bool:
     """Return True if *config_path* has a VLESS inbound tagged *inbound_tag*.
 
@@ -235,9 +239,11 @@ class XrayConfigAdapter:
 
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
-                if not self._using_helper() and self.apply_mode == "api" and not short_id_inserted:
-                    # Pure client add: reload the inbound via the API. A shortId insert
-                    # instead takes the systemctl path (below), so it is excluded here.
+                if not self._using_helper() and self.apply_mode == "api" and short_id_inserted:
+                    # A shortId insert: rmi + adi too (audit Z03-007, option b).
+                    await self._install_short_id_change_api(config, temp_path, snapshot, backup_path, action="add")
+                elif not self._using_helper() and self.apply_mode == "api":
+                    # Pure client add: reload the inbound via the API.
                     await self._install_candidate_api(temp_path, snapshot, backup_path, action="add")
                 else:
                     await self._install_candidate(temp_path, snapshot, backup_path)
@@ -281,9 +287,11 @@ class XrayConfigAdapter:
 
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
-                if not self._using_helper() and self.apply_mode == "api" and not short_id_removed:
-                    # Pure client remove: reload the inbound via the API. A shortId removal
-                    # instead takes the systemctl path (below).
+                if not self._using_helper() and self.apply_mode == "api" and short_id_removed:
+                    # A shortId removal: rmi + adi too (audit Z03-007, option b).
+                    await self._install_short_id_change_api(config, temp_path, snapshot, backup_path, action="remove")
+                elif not self._using_helper() and self.apply_mode == "api":
+                    # Pure client remove: reload the inbound via the API.
                     await self._install_candidate_api(temp_path, snapshot, backup_path, action="remove")
                 else:
                     await self._install_candidate(temp_path, snapshot, backup_path)
@@ -381,7 +389,11 @@ class XrayConfigAdapter:
 
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
-                await self._install_candidate(temp_path, snapshot, backup_path)
+                if not self._using_helper() and self.apply_mode == "api":
+                    # api mode: the inbound is rebuilt via the API (audit Z03-007).
+                    await self._install_short_id_change_api(config, temp_path, snapshot, backup_path, action="short-id")
+                else:
+                    await self._install_candidate(temp_path, snapshot, backup_path)
                 return True
             finally:
                 self._cleanup_temp(temp_path)
@@ -761,13 +773,16 @@ class XrayConfigAdapter:
         *,
         action: str,
     ) -> None:
-        """Apply a pure client add/remove in ``api`` mode by rebuilding the inbound.
+        """Apply a client add/remove or a shortId change in ``api`` mode by rebuilding
+        the inbound.
 
-        Only client-list edits reach here: shortId changes and renames deliberately take
-        the ``systemctl`` reload/restart path (see the call sites), because a live
-        ``rmi`` + ``adi`` would disrupt REALITY state for what are rare structural edits.
-        So this just replaces config.json and reloads the inbound via ``_api_reload_inbound``
-        (rmi + adi). ``action`` ("add"/"remove") only labels the error on failure.
+        The inbound is removed and added back from the new config.json (``rmi`` +
+        ``adi`` via ``_api_reload_inbound``), its ``realitySettings.shortIds``
+        included: since audit Z03-007 (option b) a shortId insert or removal takes
+        this path too (``_install_short_id_change_api``, which falls back to the
+        restart path). Renames still take the reload/restart path (see the call
+        sites). A failed rebuild restores the backup and rebuilds again from it;
+        ``action`` ("add", "remove", "short-id") only labels the error.
         """
         if backup_path is None:
             raise XrayApplyError("Xray backup is not available for API apply")
@@ -790,8 +805,47 @@ class XrayConfigAdapter:
                         await self.systemctl.restart(self.service_name)
                     except Exception:
                         logger.error("Xray restart after API rollback also failed", exc_info=True)
-            raise XrayApplyError(f"xray api {action} failed, config restored from backup") from exc
+            raise _XrayApiApplyError(f"xray api {action} failed, config restored from backup") from exc
         await self._prune_backups()
+
+    async def _install_short_id_change_api(
+        self,
+        config: dict[str, Any],
+        temp_path: Path,
+        snapshot: tuple[int, int, bytes],
+        backup_path: Path | None,
+        *,
+        action: str,
+    ) -> None:
+        """A shortId change in ``api`` mode: rmi + adi, else the restart path (Z03-007).
+
+        Before audit Z03-007 a shortId change took ``systemctl reload``, which the
+        shipped xray.service (deploy/xray/) cannot do — it has no ``ExecReload=`` —
+        so the change was rolled back and the key issue failed. Now the inbound is
+        rebuilt through the API like a client add/remove. If the API refuses
+        (``_install_candidate_api`` has put config.json and the inbound back), the
+        same config is staged again and applied through the existing restart path,
+        with a WARNING: the shortId still goes live, at the cost of the connections.
+        """
+        try:
+            await self._install_candidate_api(temp_path, snapshot, backup_path, action=action)
+            return
+        except _XrayApiApplyError:
+            # Only the API step itself: a candidate that fails `xray -test`, a missing
+            # backup or a concurrent edit of config.json still fails the operation.
+            logger.warning(
+                "Xray API could not apply the shortId change (%s): applying it through systemctl restart %s",
+                action,
+                self.service_name,
+                exc_info=True,
+            )
+        # config.json is the backup again: the fresh snapshot guards the retry, under
+        # the same adapter lock.
+        retry_path = await self._write_temp_config(config, self.config_path)
+        try:
+            await self._install_candidate(retry_path, await self._snapshot_config(), backup_path, prefer_restart=True)
+        finally:
+            self._cleanup_temp(retry_path)
 
     async def _backup_before_change(self, snapshot: tuple[int, int, bytes]) -> Path | None:
         """The pre-change copy of config.json — taken only once a change is known to be needed.

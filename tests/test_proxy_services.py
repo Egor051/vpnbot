@@ -1723,3 +1723,80 @@ def test_proxy_mark_active_without_payload_preserves_corrupt_payload_json(tmp_pa
             await db.close()
 
     asyncio.run(run())
+
+
+def test_mtproto_static_access_stored_with_a_dd_prefix_gets_fixed_links(tmp_path: Path) -> None:
+    """Z04-039: an access issued while MTPROTO_SECRET carried its dd prefix stored the
+    secret with it, so option 2 was a broken «dddd…» link. It is shown in the normal
+    form now — no migration — and its stored fingerprint is left alone."""
+
+    async def run() -> None:
+        db, repo = await _repo(tmp_path)
+        key = "0123456789abcdef0123456789abcdef"
+        try:
+            service = MtProtoService(
+                accesses=repo,
+                users=_Users(),  # type: ignore[arg-type]
+                settings=_settings(mtproto_mode="static", mtproto_secret=key),
+                clock=ClockProvider(),
+                audit=_Audit(),  # type: ignore[arg-type]
+            )
+            created = await repo.create(
+                owner_user_id=100,
+                username="user",
+                access_type=ProxyAccessType.MTPROTO,
+                status=ProxyAccessStatus.ACTIVE,
+                payload={"type": "mtproto", "mode": "static", "secret": f"dd{key}"},
+                public_payload={"type": "mtproto", "mode": "static"},
+                created_by=100,
+                now="now",
+                secret_fingerprint=mtproto_secret_fingerprint(f"dd{key}"),
+            )
+
+            access = await service.get_mtproto_proxy_config(100)
+
+            assert access.payload["secret"] == key
+            assert access.payload["secret_dd"] == f"dd{key}"
+            assert f"secret=dd{key}" in str(access.payload["link_dd"])
+            assert "dddd" not in str(access.payload["link"]) + str(access.payload["link_dd"])
+            stored = await repo.get_by_id(created.id)
+            assert stored is not None
+            assert stored.secret_fingerprint == mtproto_secret_fingerprint(f"dd{key}")
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_mtproto_managed_secret_is_never_rewritten(tmp_path: Path) -> None:
+    """The normal form is for static accesses only: a managed secret is checked
+    against its fingerprint, so a «dd…»-looking one is returned exactly as stored."""
+
+    async def run() -> None:
+        db, repo = await _repo(tmp_path)
+        odd = "dd" + "0" * 32
+        try:
+            service = MtProtoService(
+                accesses=repo,
+                users=_Users(),  # type: ignore[arg-type]
+                settings=_settings(mtproto_mode="managed", mtproto_secret=""),
+                clock=ClockProvider(),
+                audit=_Audit(),  # type: ignore[arg-type]
+                adapter=_MtProxyAdapter(),  # type: ignore[arg-type]
+            )
+            access = await repo.create(
+                owner_user_id=100,
+                username="user",
+                access_type=ProxyAccessType.MTPROTO,
+                status=ProxyAccessStatus.ACTIVE,
+                payload={"type": "mtproto", "mode": "managed", "secret": odd},
+                public_payload={"type": "mtproto", "mode": "managed"},
+                created_by=100,
+                now="now",
+                secret_fingerprint=mtproto_secret_fingerprint(odd),
+            )
+            assert service._access_secret(access) == odd
+        finally:
+            await db.close()
+
+    asyncio.run(run())

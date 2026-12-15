@@ -282,3 +282,48 @@ def test_update_script_installs_where_the_bot_reads_the_database(tmp_path: Path)
     assert db_path.read_bytes() == table
     assert stat.S_IMODE(db_path.stat().st_mode) == 0o644
     assert sorted(p.name for p in custom.iterdir()) == ["asn.tsv"]
+
+
+# --- the path comes from Settings (IP2ASN_DB_PATH in config/settings.py) ------
+
+
+def test_a_configured_path_wins_over_the_environment(tmp_path, monkeypatch) -> None:
+    good = tmp_path / "configured.tsv"
+    good.write_text("1.0.0.0\t1.0.0.255\t13335\tUS\tCLOUDFLARENET\n", encoding="utf-8")
+    monkeypatch.setenv("IP2ASN_DB_PATH", str(tmp_path / "env-path-missing.tsv"))
+    ip_asn.reset_cache()
+    try:
+        assert ip_asn.normalize_ip("1.0.0.7") == "1.0.0.0/24"  # env path: missing -> /24
+        ip_asn.configure(good)
+        assert ip_asn.normalize_ip("1.0.0.7") == "AS13335"
+        ip_asn.configure(None)
+        assert ip_asn.normalize_ip("1.0.0.7") == "1.0.0.0/24"  # back on the env path
+    finally:
+        ip_asn.configure(None)
+        ip_asn.reset_cache()
+
+
+def test_settings_carry_the_path_and_never_refuse_it(monkeypatch, tmp_path, caplog) -> None:
+    from config.settings import IP2ASN_DB_PATH_DEFAULT, load_settings
+
+    for key, value in {
+        "BOT_TOKEN": "token", "ADMIN_IDS": "1", "DB_PATH": str(tmp_path / "vpn.db"),
+        "XRAY_PUBLIC_HOST": "vpn.example.com", "XRAY_REALITY_PUBLIC_KEY": "public",
+        "XRAY_SNI": "example.com", "XRAY_SHORT_ID": "abcd",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("IP2ASN_DB_PATH", raising=False)
+    assert load_settings().ip2asn_db_path == IP2ASN_DB_PATH_DEFAULT
+    monkeypatch.setenv("IP2ASN_DB_PATH", "/srv/geo/ip2asn.tsv")
+    assert str(load_settings().ip2asn_db_path) == "/srv/geo/ip2asn.tsv"
+    monkeypatch.setenv("IP2ASN_DB_PATH", "/srv/geo\x07.tsv")
+    with caplog.at_level("WARNING"):
+        assert load_settings().ip2asn_db_path == IP2ASN_DB_PATH_DEFAULT
+    assert any("IP2ASN_DB_PATH" in r.getMessage() for r in caplog.records)
+
+
+def test_the_bot_configures_the_adapter_from_settings() -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "bot" / "app.py").read_text(encoding="utf-8")
+    assert "ip_asn.configure(settings.ip2asn_db_path)" in text
