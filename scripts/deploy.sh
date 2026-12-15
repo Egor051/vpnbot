@@ -7577,6 +7577,7 @@ relay_phase1() {
     log "host files and host invariants: left as they are (DEPLOY_ROLLBACK=1 — a release rollback restores code, helpers and units)"
   else
     ssh_port_phase1 "$WT"
+    mh_ssh_comment_steps "$WT"
     host_state_phase1 "$WT"
     host_invariants_phase1 "$WT"
   fi

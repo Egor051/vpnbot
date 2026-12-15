@@ -632,6 +632,12 @@ def test_a_setting_change_beside_a_comment_change_is_still_refused(tmp_path: Pat
 def test_the_deploy_checks_comment_only_ssh_drift_after_the_port_plan() -> None:
     text = _read(DEPLOY_SH)
     assert '\nssh_port_phase1 "$WT"\nmh_ssh_comment_steps "$WT"\nhost_state_phase1 "$WT"\n' in text
+    # The relay ships a translated ssh file too (00-vpnrelay-keyonly.conf): the same
+    # step in its host-file block, or an old relay copy is refused for its comments.
+    assert (
+        '\n    ssh_port_phase1 "$WT"\n    mh_ssh_comment_steps "$WT"\n    host_state_phase1 "$WT"\n'
+        in text
+    )
 
 
 def test_ssh_drift_with_the_knob_is_applied_and_checked(tmp_path: Path) -> None:
