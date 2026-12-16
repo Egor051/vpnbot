@@ -457,6 +457,16 @@ DEPLOY_ENV_KNOBS: tuple[str, ...] = (
 
 
 @pytest.fixture(autouse=True)
+def _isolate_ip_asn_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that builds the bot points adapters.ip_asn at Settings.ip2asn_db_path
+    (ip_asn.configure, module state); put it back after every test, so a later
+    test's IP2ASN_DB_PATH is what the lookups read."""
+    from adapters import ip_asn
+
+    monkeypatch.setattr(ip_asn, "_CONFIGURED_PATH", None)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_deploy_knobs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Strip deploy.sh's operator knobs from every test's environment.
 

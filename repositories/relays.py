@@ -576,6 +576,28 @@ class RelayRepository:
         await self.db.commit()
         return cursor.rowcount == 1
 
+    async def prune_final_pairings(self, *, before: str, limit: int = 500) -> int:
+        """Delete up to *limit* pairings in a final state that ended before *before*.
+
+        Retention (audit Z01-024): a completed, cancelled or expired pairing has
+        its token cleared and no other row points at it; a pending one is never
+        touched. One short transaction per call, the caller loops.
+        """
+        cursor = await self.db.conn.execute(
+            """
+            DELETE FROM relay_pairings WHERE id IN (
+              SELECT id FROM relay_pairings
+              WHERE state IN ('completed', 'cancelled', 'expired')
+                AND COALESCE(completed_at, created_at) < ?
+              ORDER BY id
+              LIMIT ?
+            )
+            """,
+            (before, max(0, min(limit, 500))),
+        )
+        await self.db.commit()
+        return int(cursor.rowcount or 0)
+
     async def expire_pairings(self, *, before: int, now: str) -> int:
         """Every pending pairing whose window closed before *before*: expired, token cleared."""
         cursor = await self.db.conn.execute(

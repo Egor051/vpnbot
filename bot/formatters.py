@@ -725,6 +725,17 @@ def socks5_proxy_text(payload: dict[str, object]) -> str:
     return "\n".join(lines)
 
 
+def mtproto_secret_class_line(secret_class: str) -> str:
+    """The admin's view of MTPROTO_SECRET: its format, never the secret (Z04-039)."""
+    key = {
+        "plain": "mtproto_secret_class_plain",
+        "dd": "mtproto_secret_class_dd",
+        "ee": "mtproto_secret_class_ee",
+        "invalid": "mtproto_secret_class_invalid",
+    }.get(secret_class, "mtproto_secret_class_empty")
+    return t("mtproto_secret_class_line", value=t(key))
+
+
 def mtproto_proxy_text(payload: dict[str, object]) -> str:
     mode = str(payload.get("mode") or "static")
     mode_note = (
@@ -732,21 +743,31 @@ def mtproto_proxy_text(payload: dict[str, object]) -> str:
         if mode == "managed"
         else t("mtproto_static_note")
     )
-    return "\n".join(
-        [
-            "<b>Telegram MTProto Proxy</b>",
-            "",
+    link_dd = str(payload.get("link_dd") or "")
+    if link_dd:
+        links = [
             t("mtproto_variant1"),
             code(payload.get("link") or ""),
             "",
             t("mtproto_variant2"),
-            code(payload.get("link_dd") or ""),
+            code(link_dd),
+        ]
+        notes = [t("mtproto_try_note"), mode_note]
+    else:
+        # A fake-TLS (ee) secret has no «dd» spelling: one link, no «try option 2»
+        # (audit Z04-039).
+        links = [t("mtproto_single_link"), code(payload.get("link") or "")]
+        notes = [mode_note]
+    return "\n".join(
+        [
+            "<b>Telegram MTProto Proxy</b>",
+            "",
+            *links,
             "",
             f"Server: {code(payload.get('host') or '')}",
             f"Port: {code(payload.get('port') or '')}",
             "",
-            t("mtproto_try_note"),
-            mode_note,
+            *notes,
         ]
     )
 
@@ -882,6 +903,8 @@ def admin_proxy_stats_text(stats: ProxyAdminStats) -> str:
                 f"• runtime managed secrets: {h(_count_or_unavailable(runtime.mtproto_runtime_secret_count))}",
             ]
         )
+        if runtime.mtproto_mode == "static":
+            lines.append(mtproto_secret_class_line(runtime.mtproto_secret_class))
 
     lines.extend(["", "<b>Users</b>"])
     if not stats.users:
@@ -1076,6 +1099,8 @@ def proxy_admin_combined_text(
         lines.append(f"• enabled: {h(_yes_no(runtime.mtproto_enabled))}")
         if runtime.mtproto_enabled:
             lines.append(f"• mode: {h(runtime.mtproto_mode)}")
+            if runtime.mtproto_mode == "static":
+                lines.append(mtproto_secret_class_line(runtime.mtproto_secret_class))
             lines.append(
                 f"• host: {code(runtime.mtproto_host or t('not_set'))}"
                 f" | port: {code(runtime.mtproto_port if runtime.mtproto_port is not None else t('not_set'))}"

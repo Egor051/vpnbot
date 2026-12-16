@@ -78,9 +78,25 @@ def _normalize_synchronous(value: str) -> str:
 
 
 class Database:
-    def __init__(self, path: Path, synchronous: str = "FULL") -> None:
+    def __init__(
+        self,
+        path: Path,
+        synchronous: str = "FULL",
+        *,
+        spider_x_pool: tuple[str, ...] | None = None,
+    ) -> None:
         self.path = path
         self.synchronous = _normalize_synchronous(synchronous)
+        # The REALITY spiderX pool for the bootstrap backfill, from Settings
+        # (XRAY_SPIDER_X_POOL, validated there). Keyword-only, so the test suite's
+        # __init__.__defaults__ patch (tests/conftest.py, synchronous) is unaffected.
+        # None reads the raw environment instead: the compatibility path for tests
+        # that set XRAY_SPIDER_X_POOL and build a Database without the argument,
+        # including conftest's bootstrap-template wrapper (audit Z01-022).
+        # TODO: remove the None/env path once no test sets XRAY_SPIDER_X_POOL for a
+        # Database it builds without spider_x_pool= (grep tests/ for the variable)
+        # and the conftest wrapper passes the pool it means; then make it required.
+        self._spider_x_pool = spider_x_pool
         self._conn: aiosqlite.Connection | None = None
         self._conn_proxy = _ConnectionProxy(self)
         self._transaction_lock = asyncio.Lock()
@@ -2216,9 +2232,14 @@ class Database:
             # test); the v31 migration adds it, so there is nothing to fill.
             return
         # Defensive: settings already rejects any pool entry not starting with '/',
-        # but this re-reads the raw env, so filter here too so a malformed value can
-        # never reach a stored link.
-        pool = tuple(p for p in parse_spider_x_pool(os.getenv("XRAY_SPIDER_X_POOL")) if p.startswith("/"))
+        # but the env fallback (spider_x_pool=None) reads the raw variable, so filter
+        # here too so a malformed value can never reach a stored link.
+        raw_pool = (
+            self._spider_x_pool
+            if self._spider_x_pool is not None
+            else parse_spider_x_pool(os.getenv("XRAY_SPIDER_X_POOL"))
+        )
+        pool = tuple(p for p in raw_pool if p.startswith("/"))
         if not pool:
             return
         cursor = await self.conn.execute(

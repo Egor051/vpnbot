@@ -81,6 +81,7 @@ class ProxyService:
             mtproto_port=self.settings.mtproto_port,
             mtproto_mode=self.settings.mtproto_mode,
             mtproto_service_name=self.settings.mtproto_service_name,
+            mtproto_secret_class=self.settings.mtproto_secret_class,
         )
 
     def service_status(self) -> ProxyServiceStatus:

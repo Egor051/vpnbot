@@ -583,6 +583,8 @@ class ProxyRuntimeStats:
     mtproto_systemd_active: bool | None = None
     mtproto_port_listening: bool | None = None
     mtproto_runtime_secret_count: int | None = None
+    # The format of MTPROTO_SECRET (utils/mtproto_secret.py); "" when unset.
+    mtproto_secret_class: str = ""
 
 
 @dataclass(frozen=True, slots=True)

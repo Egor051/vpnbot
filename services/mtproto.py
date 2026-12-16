@@ -16,6 +16,7 @@ from services.audit import AuditService
 from services.backend_health import BackendHealth
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.proxy_endpoint import ProxyEndpoints, mtproto_links
+from utils.mtproto_secret import normalized as normalized_mtproto_secret
 from utils.redact import redact_value
 from services.user_locks import UserLockManager
 from services.users import UserService
@@ -772,6 +773,8 @@ class MtProtoService:
 
     def _payload(self, *, secret: str, mode: str) -> dict[str, object]:
         link, link_dd = self._links(secret)
+        # Only a key has a «dd» spelling: a fake-TLS (ee) secret has none (Z04-039).
+        secret_dd = f"dd{secret}" if link_dd else ""
         return {
             "type": ProxyAccessType.MTPROTO.value,
             "mode": mode,
@@ -779,7 +782,7 @@ class MtProtoService:
             "host": self.endpoints.mtproto().host,
             "port": self.endpoints.mtproto().port,
             "secret": secret,
-            "secret_dd": f"dd{secret}",
+            "secret_dd": secret_dd,
             "fingerprint": mtproto_secret_fingerprint(secret),
             "link": link,
             "link_dd": link_dd,
@@ -849,6 +852,13 @@ class MtProtoService:
 
     def _access_secret(self, access: ProxyAccess) -> str:
         secret = str(access.payload.get("secret") or "")
+        if secret and self._access_mode(access) == "static":
+            # A static access stores the MTPROTO_SECRET it was issued with: one
+            # issued while it carried a dd prefix is shown in the normal form, so
+            # its links are fixed without a migration (audit Z04-039). Managed
+            # secrets are the bot's own 32 hex and their fingerprints are checked
+            # against the secret: never rewritten.
+            return normalized_mtproto_secret(secret)
         if secret:
             return secret
         if self._access_mode(access) == "static":
