@@ -1,0 +1,22 @@
+# The keys deploy.sh copies from .env into /etc/vpn-bot/env/ip2asn.env, the
+# EnvironmentFile= of vpn-bot-ip2asn.service (docs/host-state.md#per-service-environment-files).
+# One key per line; the single source of the allowlist. deploy/update-ip2asn.sh reads the IP2ASN_*
+# knobs; curl reads the proxy variables (a host that reaches iptoasn.com through a
+# proxy keeps doing so).
+# tests/test_service_env.py keeps it equal to what the process reads.
+IP2ASN_CURL_MAX_TIME
+IP2ASN_DATA_DIR
+IP2ASN_DB_PATH
+IP2ASN_DEST
+IP2ASN_MAX_BYTES
+IP2ASN_MIN_FREE_KB
+IP2ASN_MIN_LINES
+IP2ASN_URL
+ALL_PROXY
+HTTPS_PROXY
+HTTP_PROXY
+NO_PROXY
+all_proxy
+http_proxy
+https_proxy
+no_proxy

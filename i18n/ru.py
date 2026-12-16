@@ -1508,6 +1508,7 @@ STRINGS: dict[str, str] = {
     "btn_warp_enable": "🟢 Включить",
     "btn_warp_disable": "🔴 Выключить",
     "btn_warp_restart": "🔄 Перезапустить",
+    "btn_warp_iface_restart": "🔁 Применить конфиг (перезапуск туннеля)",
     "btn_warp_settings": "⚙️ Настройки",
     "btn_warp_split": "🌐 Split-маршруты",
     "btn_warp_killswitch_enable": "🛡 Включить kill-switch",
@@ -1642,11 +1643,24 @@ STRINGS: dict[str, str] = {
     "warp_split_guard_wan": "сеть сервера на {iface} ({network}) — сломает SSH",
     "warp_split_guard_gateway": "шлюз по умолчанию ({gateway}) — сломает аплинк сервера",
     "warp_split_guard_endpoint": "WARP endpoint ({endpoint}) — создаст петлю маршрутизации",
+    "warp_split_special_this_network": "«эта сеть» (0.0.0.0/8)",
+    "warp_split_special_cgnat": "общее пространство CGNAT (100.64.0.0/10)",
+    "warp_split_special_private": "частная сеть (192.168.0.0/16)",
+    "warp_split_special_benchmark": "диапазон для бенчмарков (198.18.0.0/15)",
+    "warp_split_special_reserved": "зарезервированный класс E (240.0.0.0/4)",
+    "warp_split_filtered_special": (
+        "⚠️ Не вошли в список: {count} префикс(ов) из специальных диапазонов "
+        "(0/8, 100.64/10, 192.168/16, 198.18/15, 240/4): {sample}"
+    ),
     "warp_split_err_cap": (
         "{count} префиксов больше лимита {limit} (WARP_SPLIT_MAX_PREFIXES) — ничего не применено"
     ),
     "warp_split_err_nothing_to_reapply": "список пуст — нечего переприменять",
     "warp_split_err_empty_list": "пустой список не записывается (трафик ушёл бы в никуда)",
+    "warp_split_err_only_special": (
+        "все записи ({count}) — из специальных диапазонов, "
+        "а пустой список не записывается"
+    ),
     "warp_split_err_helper_failed": "хелпер применения завершился с ошибкой (rc={rc}): {detail}",
     "warp_split_err_del_to_empty": (
         "удаление опустошит список — отказано. "
@@ -1686,6 +1700,24 @@ STRINGS: dict[str, str] = {
     ),
     "warp_split_note_overlaps": "пересекается с {network} ({reason})",
     "warp_config_installed": "✅ Конфиг установлен, маршрутов: {count}",
+    "warp_config_saved_observer_button": (
+        "✅ Конфиг сохранён, маршрутов: {count}.\n"
+        "⚠️ Туннель пока работает на прежнем конфиге: им управляет systemd (observer-режим), "
+        "новый начнёт действовать после перезапуска <code>{unit}</code>. "
+        "Кнопка ниже перезапустит его — трафик WARP ненадолго прервётся."
+    ),
+    "warp_config_saved_observer_manual": (
+        "✅ Конфиг сохранён, маршрутов: {count}.\n"
+        "⚠️ Туннель пока работает на прежнем конфиге: им управляет systemd (observer-режим), "
+        "новый начнёт действовать после перезапуска <code>{unit}</code>. "
+        "В этом режиме у бота нет права на перезапуск; на сервере: "
+        "<code>sudo systemctl restart {unit}</code>."
+    ),
+    "warp_iface_restarted": "✅ <code>{unit}</code> перезапущен: туннель работает на новом конфиге.",
+    "warp_err_iface_restart_unavailable": (
+        "бот не может перезапустить {unit} (не observer-режим или бот запущен не от root)"
+    ),
+    "warp_err_iface_restart_failed": "не удалось перезапустить {unit}: {detail}",
     "warp_delete_confirm": "Удалить конфиг WARP и выключить модуль?",
     "warp_deleted": "🗑 Конфиг удалён, модуль выключен.",
     "warp_enabled_ok": "✅ Модуль WARP включён.",
@@ -1831,6 +1863,14 @@ STRINGS: dict[str, str] = {
         "«🔄 Обновить сейчас», чтобы увидеть дельту."
     ),
     "warp_split_source_add_error": "Источник не добавлен: {error}",
+    "warp_split_source_https_only": (
+        "адрес должен начинаться с https:// — фид по обычному http может подменить любой "
+        "по дороге"
+    ),
+    "warp_split_source_http_warning": (
+        "  ⚠️ загружается по обычному http: его может подменить любой по дороге. Добавьте тот же "
+        "фид по https и удалите этот."
+    ),
     "warp_split_exclude_confirm": (
         "Префикс {cidr} пришёл из источника <code>{origin}</code>.\n\n"
         "Простое удаление ничего не даст — следующее обновление вернёт его обратно. "
@@ -2057,6 +2097,10 @@ STRINGS: dict[str, str] = {
     "module_env_off_alert": "{label} выключен в .env ({flag}=false). Переключатель модуля его не включит: измените .env и перезапустите бота.",
     "warp_disable_confirm": "Выключить маршрутизацию WARP? Весь трафик пойдёт напрямую, список split сохранится.",
     "warp_restart_confirm": "Перезапустить маршрутизацию WARP? Маршруты будут сброшены и применены заново — короткий разрыв возможен.",
+    "warp_iface_restart_confirm": (
+        "Перезапустить юнит туннеля WARP, чтобы начал действовать новый конфиг? "
+        "Трафик WARP прервётся на несколько секунд, пока интерфейс поднимается."
+    ),
     "warp_restart_routes_off": "Маршруты WARP выключены — перезапускать нечего. Используйте «Включить».",
     "warp_killswitch_on_confirm": "Включить kill-switch? При падении тоннеля трафик WARP-маршрутов будет блокироваться, а не уходить напрямую.",
     "warp_killswitch_off_confirm": "Выключить kill-switch? При падении тоннеля трафик пойдёт напрямую с реального IP сервера.",

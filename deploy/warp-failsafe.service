@@ -1,3 +1,5 @@
+# Started by warp-failsafe.timer 75 s after the boot (Z11-030): judges at once, no
+# sleep in the boot transaction. No install section: the timer is what is enabled.
 [Unit]
 Description=WARP boot failsafe — restore direct host egress if the flip broke SSH
 After=warp-routes.service network-online.target
@@ -7,8 +9,5 @@ Wants=network-online.target
 Type=oneshot
 Environment=WARP_IFACE=out-warp
 Environment=WAN_DEV=eth0
-Environment=WARP_FAILSAFE_DELAY=75
+Environment=WARP_FAILSAFE_DELAY=0
 ExecStart=/usr/local/sbin/warp-failsafe
-
-[Install]
-WantedBy=multi-user.target

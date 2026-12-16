@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 from contextlib import suppress
@@ -44,6 +45,16 @@ _INSTALLED_ROUTES_RE = re.compile(r"Installed:\s*(\d+)\s+routes")
 
 class WarpError(ServiceError):
     """User-facing WARP failure (shown verbatim in the admin panel)."""
+
+
+# The unit that re-installs the WARP policy rules, the hysteria fwmark rule
+# included, after something removed them (deploy/warp-routes-reassert.service).
+_REASSERT_UNIT = "warp-routes-reassert.service"
+
+
+def _bot_is_root() -> bool:
+    """Whether the bot may restart systemd units itself (module-level for tests)."""
+    return os.geteuid() == 0
 
 
 class WarpManager:
@@ -138,6 +149,61 @@ class WarpManager:
         async with self._lock:
             await self._stop_locked()
             await self._start_locked()
+
+    # ── the tunnel unit (observer mode) ────────────────────────────────────
+
+    @property
+    def observer_mode(self) -> bool:
+        """systemd owns the interface and the routes; the bot only watches."""
+        return self._observer_mode
+
+    @property
+    def interface_unit(self) -> str:
+        """The systemd unit that brings the tunnel up in observer mode."""
+        return f"awg-quick@{self._interface_name}.service"
+
+    def can_restart_interface(self) -> bool:
+        """Whether the bot can apply a new config to a systemd-owned tunnel.
+
+        Observer mode only: there systemd owns ``awg-quick@<iface>``, so a new
+        config takes effect when that unit restarts, not when the bot writes
+        the file. The bot can do the restart only when it runs as root (the
+        default deploy). The sudo helper mode grants no unit restart, and adding
+        one would be a manual sudoers step on the host, so there the panel says
+        what to run instead of offering a button (audit Z11-033).
+        """
+        return self._observer_mode and _bot_is_root()
+
+    async def restart_interface(self) -> None:
+        """Restart ``awg-quick@<iface>`` so the installed config takes effect.
+
+        ``warp-routes.service`` is ``PartOf=`` that unit and the split service is
+        ``PartOf=`` warp-routes, so systemd re-applies both. awg-quick's own
+        teardown deletes every rule that points at its table, the hysteria
+        fwmark rule too; the reassert unit puts it back now rather than at its
+        next tick. Raises ``WarpError`` when the restart is unavailable or fails.
+        """
+        if not self.can_restart_interface():
+            raise WarpError(t("warp_err_iface_restart_unavailable", unit=self.interface_unit))
+        async with self._lock:
+            result = await self._shell.run(
+                ["systemctl", "restart", "--", self.interface_unit], timeout=60
+            )
+            if not result.ok:
+                detail = (result.stderr or result.stdout or "no output").strip()[:200]
+                msg = t("warp_err_iface_restart_failed", unit=self.interface_unit, detail=detail)
+                self._last_error = msg
+                logger.warning("WARP: restart of %s failed rc=%s: %s", self.interface_unit, result.returncode, detail)
+                raise WarpError(msg)
+            self._last_error = None
+            logger.info("WARP: %s restarted from the bot", self.interface_unit)
+            reassert = await self._shell.run(
+                ["systemctl", "start", "--no-block", "--", _REASSERT_UNIT], timeout=20
+            )
+            if not reassert.ok:
+                # Not installed on this host, or not startable: its timer, where
+                # there is one, gets to it on the next tick.
+                logger.info("WARP: %s not started (rc=%s)", _REASSERT_UNIT, reassert.returncode)
 
     async def set_kill_switch(self, enabled: bool) -> None:
         """Persist the kill-switch flag and apply it to a running monitor live.

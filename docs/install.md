@@ -81,8 +81,10 @@ plus the same link as a QR code. Open it in Telegram **from the account that sho
 the superadmin** and press Start. That account is now the superadmin; continue in the admin
 panel (`/admin`).
 
-- `/etc/vpn-bot/claim.json` (root, `0600`) holds only `sha256(code)` and an expiry —
-  **30 minutes**. The code itself is shown once on your terminal and stored nowhere.
+- `/etc/vpn-bot/claim.json` (`0600`, owned by the account the bot runs as — `User=` of
+  `vpn-bot.service`, root by default; written without following a symlink) holds only
+  `sha256(code)` and an expiry — **30 minutes**. The code itself is shown once on your
+  terminal and stored nowhere.
 - The link works once, in a private chat, and only while the bot has **no superadmin at
   all** — none in `ADMIN_IDS`, none claimed, no user with the SUPERADMIN role. On a server
   with `ADMIN_IDS` set the claim is completely inert, `claim.json` or not.

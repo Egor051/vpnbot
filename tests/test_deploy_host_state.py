@@ -60,14 +60,19 @@ OWNER = f"{pwd.getpwuid(os.getuid()).pw_name}:{grp.getgrgid(os.getgid()).gr_name
 
 # sha256 of the host copies, measured on 2026-11-04. The repo copies must be
 # byte-identical: an ssh file that differs is refused without ALLOW_SSH_CHANGE=1,
-# and these sysctl files are meant to read "synced" on the first deploy.
+# and these sysctl files are meant to read "synced" on the first deploy. Two files
+# had their comments translated (Z07-018) and differ from the hosts in comment lines
+# only: their entry here is the new repo copy, and HOST_SETTINGS_SHA256 pins the
+# setting lines the hosts have (comments and blank lines dropped) — so only comments
+# changed (an ssh file then needs no ALLOW_SSH_CHANGE, a sysctl file is reinstalled
+# and re-applied with the same values).
 HOST_SHA256 = {
     "deploy/host/ssh/00-root-key-only.conf": "69ef0a66254cbbe22c0d5e9b98f030410ab27b3e3ca87961347b6f5ed11a73a6",
     "deploy/host/ssh/ssh.socket-override.conf": "0a66a1fd2b14fca1ece3e0f48be3cf1a6ed149de26571891d021c28933896e6b",
-    "deploy/host/ssh/00-vpnrelay-keyonly.conf": "118292b73f50c9a063ba73828fae66a8a30835ff89c4c98e814963e1d533b309",
+    "deploy/host/ssh/00-vpnrelay-keyonly.conf": "8611c307adb76111baad613ddf81ecb62fa9f3faa8d27603cb007be1e3ca61fd",
     "deploy/host/sysctl/90-no-mptcp.conf": "9434089e550fa95e2794830827154512eac9c7b09d81bf4865eb9a07e25c36de",
     "deploy/host/sysctl/99-bbr.conf": "ed6843d5835be86035d56196c7b1ef8b5d3f07558ebff6d17ff4cf5bec7b2a07",
-    "deploy/host/sysctl/99-network-buffers.conf": "735896de105ea0f5d3defda9a4cea1b3090d0611f0581155dfd43ab2ae286996",
+    "deploy/host/sysctl/99-network-buffers.conf": "d130e6bfec35c426871b09533bd7889ce4311abec6705b5f45a5f1fd7a1083dd",
     "deploy/host/sysctl/99-swap-tuning.conf": "4afe1c8fd814e15718256ff5796866f25a083d8eabb5f63cd1967fb4637fd2a8",
     "deploy/host/sysctl/99-vpn-forwarding.conf": "7de9e61bfd3ef0b34bcacfba0fcbd0896611812ed74015f2dac1446c3bacd743",
     # `sha256sum /etc/resolv.conf` on the main server, 2026-11-11 (a plain file there,
@@ -577,6 +582,64 @@ def test_ssh_drift_is_only_reported_in_inspection_mode(tmp_path: Path) -> None:
     assert _read(dst) == "PasswordAuthentication yes\n"
 
 
+def test_a_comment_only_ssh_drift_needs_no_knob(tmp_path: Path) -> None:
+    """Z07-018: a host copy that differs only in comment lines (a translated comment)
+    sets no sshd option differently — reinstalled without ALLOW_SSH_CHANGE, and still
+    followed by sshd -t, the reload and the listening check."""
+    lab = Lab(tmp_path)
+    dst = lab.add("ssh", "etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf",
+                  "# managed by relay-sshkey.sh — key-only login\nPasswordAuthentication no\n")
+    lab.put("etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf",
+            "# managed by relay-sshkey.sh — вход только по ключу\nPasswordAuthentication no  \n\n")
+    lab.ssh_up("22")
+    proc = lab.run('mh_ssh_comment_steps "$APP_DIR"\n' + BOTH)
+    assert proc.returncode == 0, proc.stdout
+    assert "only comment lines differ" in proc.stdout
+    assert "ALLOW_SSH_CHANGE=1" not in proc.stdout.split("--STDERR--")[0].replace("no ALLOW_SSH_CHANGE", "")
+    assert _read(dst).startswith("# managed by relay-sshkey.sh — key-only login\n")
+    assert lab.mutating_systemctl() == ["systemctl reload ssh.service"]
+    assert "ssh.service active, listening on :22" in proc.stdout
+
+
+def test_a_comment_only_change_is_not_reloaded_when_sshd_t_fails(tmp_path: Path) -> None:
+    """Z07-018: the comment-only path still runs sshd -t before the reload — a
+    failing check rolls the file back and never reaches `systemctl reload`."""
+    lab = Lab(tmp_path)
+    dst = lab.add("ssh", "etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf",
+                  "# managed by relay-sshkey.sh — key-only login\nPasswordAuthentication no\n")
+    old = "# managed by relay-sshkey.sh — вход только по ключу\nPasswordAuthentication no\n"
+    lab.put("etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf", old)
+    lab.ssh_up("22")
+    lab.flag("sshd_live_fail")
+    proc = lab.run('mh_ssh_comment_steps "$APP_DIR"\n' + BOTH)
+    assert proc.returncode == 42, proc.stdout
+    assert "sshd -t fails on the installed ssh configuration" in proc.stdout
+    assert not any("reload" in ln for ln in lab.mutating_systemctl())
+    assert _read(dst) == old
+
+
+def test_a_setting_change_beside_a_comment_change_is_still_refused(tmp_path: Path) -> None:
+    lab = Lab(tmp_path)
+    dst = lab.add("ssh", "etc/ssh/sshd_config.d/00-root-key-only.conf", "# new comment\nPasswordAuthentication no\n")
+    lab.put("etc/ssh/sshd_config.d/00-root-key-only.conf", "# old comment\nPasswordAuthentication yes\n")
+    lab.ssh_up("22")
+    proc = lab.run('mh_ssh_comment_steps "$APP_DIR"\n' + BOTH)
+    assert proc.returncode == 1, proc.stdout
+    assert "refusing to deploy without ALLOW_SSH_CHANGE=1; nothing was changed" in proc.stdout
+    assert _read(dst) == "# old comment\nPasswordAuthentication yes\n"
+
+
+def test_the_deploy_checks_comment_only_ssh_drift_after_the_port_plan() -> None:
+    text = _read(DEPLOY_SH)
+    assert '\nssh_port_phase1 "$WT"\nmh_ssh_comment_steps "$WT"\nhost_state_phase1 "$WT"\n' in text
+    # The relay ships a translated ssh file too (00-vpnrelay-keyonly.conf): the same
+    # step in its host-file block, or an old relay copy is refused for its comments.
+    assert (
+        '\n    ssh_port_phase1 "$WT"\n    mh_ssh_comment_steps "$WT"\n    host_state_phase1 "$WT"\n'
+        in text
+    )
+
+
 def test_ssh_drift_with_the_knob_is_applied_and_checked(tmp_path: Path) -> None:
     lab, dst = _ssh_lab(tmp_path)
     proc = lab.run(BOTH, ALLOW_SSH_CHANGE="1")
@@ -934,7 +997,8 @@ def test_a_relay_installs_only_the_relay_entry(tmp_path: Path) -> None:
 VALID_CLASSES = {"logrotate", "sysctl", "unit", "journald", "networkd", "hook", "ssh", "plain", "resolved", "absent",
                  "pristine", "masked"}
 PRISTINE_SOURCE_RE = re.compile(r"dpkg:[a-z0-9][a-z0-9+.-]+|ucf:/[^\s|]+")
-VALID_GATES = {"MTPROTO", "SOCKS5", "HYSTERIA2"}
+# SUBSCRIPTION is not a protocol: SUBSCRIPTION_ENABLED, no uninstall marker.
+VALID_GATES = {"MTPROTO", "SOCKS5", "HYSTERIA2", "SUBSCRIPTION"}
 
 
 def test_registry_entries_are_well_formed() -> None:
@@ -967,10 +1031,23 @@ def test_registry_entries_are_well_formed() -> None:
         if len(e) == 7:
             for kv in e[6].split(";"):
                 key, _, value = kv.partition("=")
-                assert key in {"gate", "legacy", "when", "render"}, e
+                assert key in {"gate", "legacy", "when", "render", "restart", "enable"}, e
                 if key == "render":
-                    # The SSH port templates only (tests/test_ssh_port.py), class ssh.
-                    assert value == "ssh-port" and cls == "ssh", e
+                    # The SSH port templates (tests/test_ssh_port.py), class ssh; the
+                    # per-service environment files (tests/test_service_env.py), class plain.
+                    assert (value, cls) in {("ssh-port", "ssh"), ("service-env", "plain")}, e
+                    if value == "service-env":
+                        assert re.fullmatch(r"deploy/service-env/[a-z0-9-]+\.keys", src), e
+                        assert (mode, owner) == ("0640", "root:vpn-bot"), e
+                elif key == "restart":
+                    # "-": never restarted by the deploy (scripts/deploy.sh, MANAGED_HOST_FILES opts).
+                    assert value == "-" or all(
+                        re.fullmatch(r"[A-Za-z0-9._-]+\.service", u) for u in value.split(",")
+                    ), e
+                elif key == "enable":
+                    # Only a top-level service: a timer is enabled by its own rule.
+                    assert value == "new" and cls == "unit" and re.fullmatch(
+                        r"/etc/systemd/system/[A-Za-z0-9._-]+\.service", dst), e
                 elif key == "gate":
                     assert value in VALID_GATES, e
                 elif key == "when":
@@ -1036,6 +1113,35 @@ def test_repo_copy_is_byte_identical_to_the_host(rel: str) -> None:
     )
 
 
+# sha256 of the setting lines of the host copies (comments, blank lines and trailing
+# blanks dropped — deploy.sh mh_ssh_settings), from the files as measured on 2026-11-04.
+HOST_SETTINGS_SHA256 = {
+    "deploy/host/ssh/00-vpnrelay-keyonly.conf": "017720cc4bd031a1172e688f09abaad89f4a86415d919a0d3bf2cd73644217b2",
+    "deploy/host/sysctl/99-network-buffers.conf": "0c931ad011df0ba9f6302326ced8c8430b2ad477f8b33ee4f01d38b26c59d55d",
+}
+
+
+@pytest.mark.parametrize("rel", sorted(HOST_SETTINGS_SHA256))
+def test_a_translated_host_file_changed_only_its_comments(rel: str) -> None:
+    lines = [ln.rstrip() for ln in (ROOT / rel).read_text(encoding="utf-8").splitlines()]
+    settings = "".join(f"{ln}\n" for ln in lines if ln and not ln.lstrip().startswith("#"))
+    assert hashlib.sha256(settings.encode()).hexdigest() == HOST_SETTINGS_SHA256[rel]
+    assert not re.search(r"[А-Яа-яЁё]", (ROOT / rel).read_text(encoding="utf-8")), f"{rel}: comments in English"
+
+
+def test_every_host_file_is_commented_in_english() -> None:
+    """Z07-018: deploy/host/ is read on the host by whoever is fixing it. A quoted
+    «…» is a button of the Russian bot UI and stays as the operator sees it."""
+    offenders = []
+    for path in sorted((ROOT / "deploy" / "host").rglob("*")):
+        if not path.is_file():
+            continue
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if re.search(r"[А-Яа-яЁё]", re.sub(r"«[^»]*»", "", line)):
+                offenders.append(f"{path.relative_to(ROOT)}:{n}: {line.strip()}")
+    assert offenders == [], "\n".join(offenders)
+
+
 def test_every_pinned_file_is_in_the_registry() -> None:
     sources = {e[0] for e in _registry()}
     assert set(HOST_SHA256) <= sources
@@ -1065,6 +1171,14 @@ def test_known_unmanaged_list_never_silences_a_deployed_file() -> None:
     for e in _registry():
         for g in globs:
             assert not fnmatch.fnmatchcase(e[1], g), f"{e[1]} is deployed, but {g} would hide it"
+    # The OUT_OF_REPO_HELPERS destinations are deployed too (the deploy/helpers/ backends
+    # were listed here as "installer" until the deploy took them over).
+    block = _read(DEPLOY_SH).split("OUT_OF_REPO_HELPERS=(", 1)[1].split("\n)\n", 1)[0]
+    helper_dsts = re.findall(r'^\s*"[^|"]+\|(/[^|"]+)', block, re.M)
+    assert "/usr/local/sbin/vpn-bot-xray-apply" in helper_dsts
+    for dst in helper_dsts:
+        for g in globs:
+            assert not fnmatch.fnmatchcase(dst, g), f"{dst} is deployed, but {g} would hide it"
 
 
 def test_docs_list_every_host_file_and_the_ssh_knob() -> None:

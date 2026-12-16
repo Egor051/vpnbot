@@ -12,6 +12,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   commands to that chat (`BotCommandScopeChat`, ru and en); taking it away, or blocking the user, removes
   them. At start the bot publishes them to every current moderator in pages of 50, pausing between chats
   and waiting out one flood limit (`bot/commands.py`); a failure is logged, never fatal.
+- **Observer mode: apply a new WARP config from the bot** (audit Z11-033). With systemd owning the
+  tunnel, a new config is written but `awg-quick@out-warp` keeps the old one until it restarts, so
+  the bot now says «Config saved» and why, not «installed». When the bot runs as root (the default)
+  the message carries «🔁 Apply the config (restart the tunnel)»: confirmation and TOTP, then
+  `systemctl restart awg-quick@out-warp.service` (the routes and the split follow it, `PartOf=`) and
+  an immediate `warp-routes-reassert.service` for the hysteria fwmark rule. In the sudo helper mode
+  the message names the command instead (no new sudoers grant).
+- **`warp-failsafe.timer`** (audit Z11-030): the boot failsafe runs from a timer, 75 s after the
+  boot, as a oneshot without `sleep`; installed and enabled by the deploy wherever
+  `warp-routes.service` is, and the service's old `multi-user.target.wants` link is retired.
+- `tests/test_warp_table_parity.py`: every script that routes through table T reads it from
+  `awg show <iface> fwmark`; the `MARK=…; TABLE=51820; HYUID=992` fallback line is pinned against the
+  uninstaller's own parser and the installer's preferred uid.
+- **The deploy installs every repo unit, drop-in and helper the host runs** (`scripts/deploy.sh`,
+  `MANAGED_HOST_FILES` / `OUT_OF_REPO_HELPERS`). New entries: `vpn-bot-subscription.service`
+  (`gate=SUBSCRIPTION;enable=new`: installed while `SUBSCRIPTION_ENABLED=true` and started the first
+  time — a start that fails is disabled again with a WARNING), the ip2asn service and timer (once the
+  timer is installed), the WARP units — `warp-routes`, the reassert service and timer,
+  `warp-failsafe`, `vpn-bot-warp-split` and the MTProxy ordering drop-in — once `warp-routes.service`
+  is installed, `vpnbot-hy2-warp-mark.service` once its helper is, the Hysteria restart drop-in
+  `10-vpnbot-restart.conf` (`Restart=on-failure`, for `hysteria-server.service` and the
+  `hysteria-server@.service` template, upstream units untouched, Z08-022), the five
+  `deploy/helpers/*` backends of the helper-nonroot mode (Z08-023) and the managed-MTProto wrapper
+  `run-mtproxy-managed` (0700; `mtproxy` restarted when it was running). A feature that is off gets
+  nothing installed or enabled (docs/host-state.md, «Units of optional features»). Every file is
+  installed atomically (a temp file in the same directory, then `mv`), a changed unit that was
+  active is restarted (the sidecar wait, as before), the files are in the backup and restored on a
+  rollback, which also restarts again whatever the deploy restarted. Phase 1 prints
+  `would install/update: <path> (<short diff>)`. The unit drift gate now covers only units outside
+  the registry.
+- **Per-service environment files** (`deploy/service-env.py`, `deploy/service-env/*.keys`). The
+  subscription endpoint, `vpnbot-hy2-auth` and the ip2asn refresh read
+  `/etc/vpn-bot/env/<service>.env` (root:vpn-bot 0640, written atomically by the deploy) holding only
+  the keys of their allowlist in the repo — never `BOT_TOKEN`; `tests/test_service_env.py` fails when
+  the code reads a key its allowlist lacks. Phase 1 names the keys that would change, never a value.
+- **`vpn-bot-host-check` warns about `/proc` without `hidepid=2`** while MTProto is on: the MTProxy
+  client secrets are `mtproto-proxy` arguments (Z04-040).
+
 - **CI fails a change that makes deploy Phase 1's pytest outgrow the production host** (CI only). The
   `tests-host-like` job runs the suite exactly as `scripts/deploy.sh` Phase 1 does (one process,
   `python -m pytest -q -p no:cacheprovider`, from a detached worktree) under `scripts/pytest_rss_gate.py`,
@@ -58,6 +96,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Times on the dashboard and the server status carry their zone** («обновлено 12:34:56 МСК»; audit
   044), in the bot's display zone.
 - **The broadcast card is translated** and the hysteria2 config card title follows the user's language.
+- **Special-purpose ranges in the WARP split list are filtered** (audit Z11-031). `0.0.0.0/8`,
+  `100.64.0.0/10`, `192.168.0.0/16`, `198.18.0.0/15` and `240.0.0.0/4` are left out of whatever is
+  applied — feeds, approvals, manual changes, «🔄 Apply» — with a WARNING, a count and a sample in
+  the bot, and the entries in the audit row; a new manual entry in one is refused. The guards still
+  see the whole list first, the cap counts only what is written, and a list made of nothing else is
+  refused rather than written empty.
+- **A new split list is applied in place** (audit Z11-034). `vpn-bot-warp-split-apply` asks for
+  `systemctl reload-or-restart` and the unit has `ExecReload=… apply`: a restart ran
+  `ExecStop=revert` first, a full-tunnel window on every list change. The apply is make-before-break:
+  the wanted routes go in first, the table default and the stale prefixes leave after, so a failing
+  add leaves the table as it was.
+- `vpnbot-hy2-warp-mark` reads table T from the WARP interface's fwmark and the hysteria uid by name
+  at run time; `TABLE=51820` / `HYUID=992` stay only as fallbacks (audit Z11-032). The protocol
+  installer no longer blocks Hysteria2 on a WARP host when uid 992 is taken. Its unit header now says
+  the helper installs the `fwmark lookup T` rule itself (Z11-028).
+- `even-day-reboot.timer`: `Persistent=false` — a run missed while the host was off is skipped, not
+  made up right after the boot (audit Z07-017; the name stays, the docs give the schedule).
+- The comments of `deploy/host/` are in English (audit Z07-018); a test keeps them so. An ssh-class
+  host file whose copy differs only in comment lines is reinstalled without `ALLOW_SSH_CHANGE`, still
+  followed by `sshd -t`, the reload and the listening check.
+- **Sudoers audit: `NOPASSWD: ALL` is fatal only for the project's service accounts** (Z08-021).
+  `check_sudoers_dir` stops the deploy when such a grant reaches `vpn-bot`, `hysteria`, `mtproxy` or
+  the bot unit's `User=` (by name, group, `ALL` or a `User_Alias`); for any other account it is a
+  WARNING and the deploy goes on.
+- **`claim.json` belongs to the account the bot runs as** (`scripts/install.sh`): `User=`/`Group=` of
+  `vpn-bot.service` (root by default), set with `chown -h`; a symlinked `/etc/vpn-bot` is refused.
+- **deploy.sh and `vpn-bot-host-check` read booleans like the settings do** (`y` counts as true;
+  `tests/test_bool_parity.py`), and the WARP data-plane check derives its client subnet from
+  `AWG_NETWORK`.
+- **Docs**: the README's no-wrapper fallback writes `deploy.sh` to a root-only `mktemp` file instead of
+  `/tmp/deploy.sh`; the unpinned `pip install --upgrade pip` is gone from the install outline; the
+  manual install steps for the units above are replaced by what the deploy does.
 - **`redeploy.sh` refuses the read-only modes it used to drop, and a second deploy.** `PHASE1_ONLY=1` or
   `ROLLBACK_LIST=1` on its command line was dropped silently and a full deploy of production ran; both are
   refused now with the read-only route (`CHECK=1`, `sudo ROLLBACK_LIST=1 bash scripts/deploy.sh`). While
@@ -84,6 +154,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (default 60, `0` = off) such misses a minute through all hubs together; beyond it a token the endpoint
   has not served since its start gets `429` before it is looked up, and a served token keeps working.
   ([docs/subscription.md](docs/subscription.md#fail-closed-behaviour))
+- **New WARP split feeds must be `https://`** (audit Z11-035): a plain-http feed can be rewritten on
+  the path. A source stored before the rule keeps working, with a WARNING on every refresh and ⚠️ in
+  the sources panel.
 - **`vpn-bot-awg-apply` takes a key allowlist, not a hook blocklist.** The root helper accepted any key
   the hook policy did not name, so a candidate could carry `SaveConfig` or a hook spelled in a way awg-quick
   still reads. Now every `[Interface]`/`[Peer]` key must be one the bot's generator writes (AWG `Jc`…`I5`
@@ -229,6 +302,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A WARP split alert that Telegram cannot parse as HTML is resent as plain text** (Z11 → Z02).
 - **The health server no longer writes an access-log line per probe** (Z10 → Z02).
 - **Links to the fallback mode point at `docs/relay.md#fallback-mode-hub`** (Z09 → Z02).
+- `warp-routes-reassert.service` puts back the hysteria fwmark rule too (`ExecStartPost=` re-runs
+  `vpnbot-hy2-warp-mark apply` while its unit is active): awg-quick's teardown deletes every rule
+  that points at table T, the hysteria one included (audit Z11-026).
+- `XRAY_APPLY_MODE=api`: a client write that also changes the WARP `sendThrough` of the freedom
+  outbound is applied by a restart of Xray. The API path re-creates only the inbound, so the new
+  egress address sat in config.json while the running outbound kept the old one; a reload does not
+  rebuild an outbound either. A write that does not change it keeps the API path.
+- **`vpn-bot-subscription.service` named the old `vpn-bot-hy2-auth` unit** in its comments and now
+  reads only its own environment file; shellcheck findings SC2015 (`scripts/install.sh`) and
+  SC2012/SC2016 (`tests/e2e/run_relay_install_e2e.sh`) are fixed.
 - **A deploy killed for memory no longer reads «Шаг деплоя: неизвестен».** `redeploy.sh` and the relay
   agent's transient units start with `-p OOMPolicy=continue`, so an OOM kill of one process no longer
   makes systemd stop the deploy unit with deploy.sh in it; and when a deploy still ends without a result

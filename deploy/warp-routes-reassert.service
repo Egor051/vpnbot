@@ -20,6 +20,13 @@
 #
 # There is deliberately NO ExecStop: this unit installs rules idempotently and must
 # never remove them on stop.
+#
+# THE HY2 FWMARK RULE (Z11-026): `reassert` restores the source rules only. The
+# `fwmark 0x3d22 lookup T` rule belongs to vpnbot-hy2-warp-mark, so the same flush
+# would leave Hysteria2 egress direct until that unit restarts. ExecStartPost re-runs
+# its `apply` — idempotent and add-only like `reassert` — while that unit is active;
+# where it is not (no Hysteria2, no WARP mark) the step does nothing. The "-" keeps a
+# failure of the mark from failing the source-rule reassert.
 [Unit]
 Description=Reassert WARP source routing-policy rules (idempotent, non-destructive)
 Documentation=https://github.com/Egor051/vpnbot/blob/main/docs/warp.md
@@ -32,3 +39,4 @@ Environment=MTPROXY_UNIT=mtproxy
 Environment=WARP_CONFIG=/etc/amnezia/out-warp.conf
 # No ExecStop: reassert is add-only. `del` would drop live clients' routing.
 ExecStart=/usr/local/sbin/vpn-bot-warp-routes reassert out-warp
+ExecStartPost=-/bin/sh -c 'if systemctl -q is-active vpnbot-hy2-warp-mark.service; then exec /usr/local/sbin/vpnbot-hy2-warp-mark apply; fi'

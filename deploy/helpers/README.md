@@ -122,7 +122,7 @@ loads code from the caller's environment, even where a sudoers file drops `env_r
 - **When:** only after an `apply` that succeeded. A failed apply prunes nothing — its copy is the config that was just restored, and stays as evidence, whether or not the rollback worked. `validate` and `status` prune nothing (`validate` writes only the temporary copy described above).
 - **On error:** a pruning failure prints `warning: … not pruned: <reason>` to stderr and the exit code stays `0`, because the apply itself succeeded. The bot ignores a helper's stderr when it exits `0`, so you only see that warning when you run the helper by hand.
 
-The deploy does not refresh these helpers (see the registry note below). An installed copy picks this up only when you rerun `deploy/setup-nonroot-helper-mode.sh` or the `install` commands above. The first successful apply after that removes all but the newest 10 copies that have built up.
+The deploy refreshes these helpers too (see the registry note below): an installed copy picks this up with the next `scripts/redeploy.sh`, and the first successful apply after that removes all but the newest 10 copies that have built up.
 
 ## WARP outbound-IP masking helpers
 
@@ -194,10 +194,11 @@ family) and every one a `deploy/sudoers.d/*` fragment grants must be registered,
 carry an explicit justified exemption in `EXEC_SBIN_EXEMPTIONS`. The sudoers source
 is not decorative: `vpn-bot-warp-split-state` and `vpn-bot-warp-split-apply` are
 executed by no unit at all, so units alone would cover only one of the three split
-helpers the incident was about. The `deploy/helpers/` backends are the standing
-exemption — this registry is scoped to `scripts/` files, and that layer is owned by
-`deploy/setup-nonroot-helper-mode.sh`, so refreshing it means rerunning that script,
-not deploying.
+helpers the incident was about. The `deploy/helpers/` backends used to be the standing
+exemption, refreshed only by rerunning `deploy/setup-nonroot-helper-mode.sh`; they are
+`OUT_OF_REPO_HELPERS` entries now too (`absent-ok`: a host without the helper-nonroot mode
+gets none of them), so every deploy keeps an installed copy current and a rollback puts the
+old one back. `deploy/setup-nonroot-helper-mode.sh` still installs them the first time.
 
 Unlike `warp-routes` and `vpnbot-hy2-warp-mark`, these four are **refreshed on
 disk but never re-applied by the deploy**, and that asymmetry is deliberate:
@@ -244,14 +245,12 @@ so on an unchanged port this re-apply is a no-op.
 used to exist only on the host: the helper was registered and refreshed, the unit
 was listed in `deploy/managed-units.list` and re-applied by Phase 2, but there was
 no file in `deploy/` to compare it against, so the unit-drift scan had nothing to
-report and a rebuilt host had nothing to restore. `deploy.sh` does **not** auto-install
-it (only `vpn-bot.service` is auto-installed); install by hand, as with every other
-unit in `deploy/`:
+report and a rebuilt host had nothing to restore. Now `deploy.sh` installs and refreshes it
+(`MANAGED_HOST_FILES`, `gate=HYSTERIA2;when=/usr/local/sbin/vpnbot-hy2-warp-mark`): once the
+helper is on the host and Hysteria2 is on, the unit file follows the repo, and a changed
+file is restarted when it was active. Enabling it the first time is the opt-in:
 
 ```bash
-sudo install -o root -g root -m 0644 deploy/vpnbot-hy2-warp-mark.service \
-    /etc/systemd/system/vpnbot-hy2-warp-mark.service
-sudo systemctl daemon-reload
 sudo systemctl enable --now vpnbot-hy2-warp-mark
 ```
 
@@ -286,6 +285,10 @@ routes.
 canonical config to `/etc/amnezia/out-warp.conf`. Do **not** duplicate the file —
 point the name awg-quick expects at the canonical one with a symlink, so there is
 still a single source of truth (and the bot's pinned sudoers paths stay valid):
+
+Installing `warp-routes.service` is the opt-in to WARP: from then on every deploy keeps it,
+the reassert units, `warp-failsafe.service`, `vpn-bot-warp-split.service` and the MTProxy
+ordering drop-in current (`MANAGED_HOST_FILES`, `when=/etc/systemd/system/warp-routes.service`).
 
 ```bash
 install -o root -g root -m 0644 deploy/warp-routes.service /etc/systemd/system/warp-routes.service

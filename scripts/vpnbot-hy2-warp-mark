@@ -1,11 +1,23 @@
 #!/bin/bash
-# vpnbot-hy2-warp-mark — hysteria egress follows the WARP policy table 51820.
-# What table 51820 holds belongs to vpn-bot-warp-split; this helper only sets an
-# fwmark on hy2's locally generated packets (and installs the `fwmark lookup 51820`
-# rule): listed prefixes -> out-warp, everything else -> direct. The listener's own
-# replies (--sport HYPORT) are exempted with a RETURN placed above the MARK.
+# vpnbot-hy2-warp-mark — hysteria egress follows the WARP policy table T.
+# What table T holds belongs to vpn-bot-warp-split; this helper only sets an fwmark
+# on hy2's locally generated packets (and installs the `fwmark lookup T` rule itself):
+# listed prefixes -> out-warp, everything else -> direct. The listener's own replies
+# (--sport HYPORT) are exempted with a RETURN placed above the MARK.
 set -uo pipefail
+# Fallbacks only. TABLE=51820 is awg-quick's first Table=auto choice, used when awg
+# cannot name the table; HYUID=992 is the protocol installer's preferred uid
+# (scripts/vpn-bot-protocol-install HY2_UID), used when there is no hysteria account.
+# deploy/helpers/vpn-bot-protocol-uninstall reads this line (tests/test_warp_table_parity.py).
 MARK=0x3d22; TABLE=51820; HYUID=992
+# T as vpn-bot-warp-routes and vpn-bot-warp-split read it: the fwmark awg-quick gave
+# the WARP interface for Table=auto (Z11-032).
+fw="$(awg show "${WARP_IFACE:-out-warp}" fwmark 2>/dev/null || true)"
+if [[ "$fw" =~ ^0x[0-9a-fA-F]+$ ]] && (( fw > 0 )); then TABLE=$(( fw )); fi
+# The hysteria account's uid by name, at run time: the installer creates it with
+# another uid when 992 is taken (Z11-032).
+uid="$(id -u "${HY2_USER:-hysteria}" 2>/dev/null || true)"
+if [[ "$uid" =~ ^[0-9]+$ ]]; then HYUID="$uid"; fi
 # HYPORT is derived from HYSTERIA2_PORT (single source of truth) — never hardcoded
 # — resolved + range-checked BEFORE the first iptables touch, fails closed.
 HY2_ENV="${HY2_ENV:-/opt/vpn-service/.env}"
@@ -28,6 +40,11 @@ apply(){
 flush(){
   iptables -t mangle -D OUTPUT -m owner --uid-owner $HYUID -j MARK --set-mark $MARK 2>/dev/null || true
   iptables -t mangle -D OUTPUT -m owner --uid-owner $HYUID -p udp --sport "$HYPORT" -j RETURN 2>/dev/null || true
-  while ip rule show | grep -q "fwmark $MARK lookup $TABLE"; do ip rule del fwmark $MARK lookup $TABLE 2>/dev/null || break; done
+  # Every `fwmark MARK lookup <n>` rule, whatever table it was added for (T can change
+  # with the tunnel between an apply and a clear).
+  local n
+  while n="$(ip rule show | sed -n "s/.*fwmark $MARK lookup \([^ ]*\).*/\1/p" | head -n1)" && [[ -n "$n" ]]; do
+    ip rule del fwmark $MARK lookup "$n" 2>/dev/null || break
+  done
 }
 case "${1:-apply}" in apply) apply;; clear) flush;; *) echo "usage: $0 {apply|clear}"; exit 2;; esac

@@ -133,9 +133,16 @@ panel now starts/stops **only** the observer monitor — it no longer drops the 
 the routes.
 
 Uploading a **new config** in observer mode writes `/etc/amnezia/out-warp.conf`, but the
-running tunnel keeps the old keys and endpoint until systemd restarts it — the bot has no
-sudo right to do that. After replacing the config, run
-`systemctl restart awg-quick@out-warp warp-routes.service` on the server.
+running tunnel keeps the old keys and endpoint until systemd restarts
+`awg-quick@out-warp`, so the bot says «Config saved», not «installed», and says why. When
+the bot runs as root (the default deploy) the message carries a button, «🔁 Apply the
+config (restart the tunnel)»: after a confirmation and the TOTP code it restarts
+`awg-quick@out-warp.service` (`warp-routes.service` and the split service follow it, being
+`PartOf=` it) and starts `warp-routes-reassert.service` at once, which puts the hysteria
+fwmark rule back that awg-quick's teardown removes. In the sudo helper mode the bot has
+no right to restart a unit, and granting one would be a manual sudoers step, so the
+message names the command to run on the server instead:
+`sudo systemctl restart awg-quick@out-warp.service`.
 
 Deploy both units (interface first, then the routes that ride on it):
 
@@ -158,25 +165,20 @@ defaults to `ManageForeignRoutingPolicyRules=yes` and, on any (re)start, removes
 `ip rule` it did not create — including WARP's `from <client-subnet>` /
 `from <tunnel-ip>` rules. Two additive, non-destructive safeguards close that gap.
 
-> **deploy.sh does not auto-install these** (it only installs `vpn-bot.service`
-> itself; every other unit is reported as drift for a conscious `install`). Phase 1
-> *sees* them — both are in `deploy/managed-units.list` and the informational
-> networkd check runs on every deploy — but you apply them by hand:
+> **The deploy installs both** (`MANAGED_HOST_FILES`, docs/host-state.md): the networkd
+> drop-in on every main server, the reassert units — with the timer enabled — once
+> `warp-routes.service` is on the host (`when=`). The deploy does not restart
+> systemd-networkd: the drop-in takes effect at its next restart (or reboot). Nothing to
+> install by hand; to apply the drop-in at once and verify:
 
 ```bash
-# 1. Stop networkd from flushing WARP's foreign ip rules (primary fix).
-install -o root -g root -m 0644 deploy/networkd/10-keep-foreign-rules.conf \
-    /etc/systemd/networkd.conf.d/10-keep-foreign-rules.conf
+# 1. networkd keeps WARP's foreign ip rules (primary fix): apply now and verify it merged.
 systemctl restart systemd-networkd
-# verify it merged into the effective config:
 systemd-analyze cat-config systemd/networkd.conf | grep -i ManageForeign
 
-# 2. Belt-and-braces: reassert the source rules every 5 minutes. `reassert` is
+# 2. Belt-and-braces: the source rules are reasserted every 5 minutes. `reassert` is
 #    idempotent and ADD-ONLY (never a teardown), so it is safe against live clients.
-install -o root -g root -m 0644 deploy/warp-routes-reassert.service /etc/systemd/system/warp-routes-reassert.service
-install -o root -g root -m 0644 deploy/warp-routes-reassert.timer   /etc/systemd/system/warp-routes-reassert.timer
-systemctl daemon-reload
-systemctl enable --now warp-routes-reassert.timer
+systemctl list-timers warp-routes-reassert.timer
 ```
 
 Why a separate `reassert` verb instead of `systemctl restart warp-routes.service`?
@@ -262,6 +264,8 @@ safe when a proxy daemon is absent.
 >    install -m 644 deploy/mtproxy-warp.conf /etc/systemd/system/mtproxy.service.d/vpn-bot-warp.conf
 >    systemctl daemon-reload
 >    ```
+>    From then on the deploy keeps both drop-ins current (`MANAGED_HOST_FILES`; the MTProxy
+>    one while MTProto is on and `warp-routes.service` is installed).
 > 6. `systemctl disable --now warp-clients.service` (the legacy schema), then
 >    `systemctl enable --now awg-quick@out-warp warp-routes.service`.
 > 7. **Reboot** (do not live-restart — the host-routing flip can drop the SSH window),
@@ -310,11 +314,12 @@ tested (full-tunnel working).
    sudo systemctl enable --now vpn-bot-warp-split
    ```
 
-4. **Enable the boot-failsafe** (always recommended):
-
-   ```bash
-   sudo systemctl enable warp-failsafe
-   ```
+4. **The boot-failsafe** needs no step: the deploy installs and enables
+   `warp-failsafe.timer` wherever `warp-routes.service` is installed. The timer
+   runs the check 75 s after every boot, once `awg-quick@out-warp` and the routes
+   have settled (the service no longer sleeps in a boot transaction of its own).
+   A host that enabled `warp-failsafe.service` by hand loses that boot link at the
+   same deploy; the timer replaces it. Check: `systemctl is-enabled warp-failsafe.timer`.
 
 5. **Reboot** and verify:
 
@@ -442,6 +447,24 @@ subnet, its default gateway, and **the live WARP endpoint**) are rejected,
 duplicates are skipped, and emptying the list is refused. The bot never calls
 `ip`/`iptables` — writes go only through the privileged helper.
 
+**Special-purpose ranges are filtered, not refused.** `0.0.0.0/8`, `100.64.0.0/10`
+(carrier-grade NAT), `192.168.0.0/16`, `198.18.0.0/15` (benchmarking) and `240.0.0.0/4`
+(class E) have no business in the tunnel, but a list or a feed that already holds one
+must keep applying after an upgrade. So an entry that overlaps one of them is left out
+of whatever is applied — the feed refresh, an approval, a manual change, «🔄 Apply» —
+with a `WARNING` in the log, a line «Left out of the list: N prefix(es) …» in the bot
+and the entries in the audit row. A new hand-typed entry in one is refused like a guard
+hit. The guards above still see the whole list first, so an entry that breaks one (the
+server's WAN inside `192.168.0.0/16`, say) still sinks the apply with its own reason. A
+list made of nothing else is refused rather than written empty.
+
+**A new list is applied in place.** The helper asks systemd for a *reload* of
+`vpn-bot-warp-split` (`ExecReload=` re-runs the apply), not a restart: a restart ran
+`ExecStop=revert` first and sent everything through the tunnel until the apply
+finished. The apply itself is make-before-break: the wanted routes go in first, and only
+then do the table default and the prefixes no longer listed leave, so a failing add
+leaves the table as it was.
+
 The endpoint guard is the one worth understanding. `vpn-bot-warp-split` pins
 `<endpoint>/32 via <gw> dev <wan>` into table T *before* it installs the per-prefix
 routes, and it installs them with `ip route replace` — so an exact `<endpoint>/32`
@@ -534,8 +557,11 @@ loopback, a private, link-local, CGNAT, multicast or other non-global address (a
 literal or a DNS answer) is refused, so a feed URL — or a redirect from it — cannot make
 the bot request its own local services (hy2-auth, the stats API, cloud metadata).
 Redirects are followed by hand, at most 5, and every hop is checked again (scheme and
-address). `http://` URLs are still accepted; on such a feed the list rests on the
-guards and the ratchet below, so prefer `https://`.
+address). A new source must be `https://`: on a plain-`http://` feed anyone on the path
+can rewrite the list, and only the guards and the ratchet below would stand in the way.
+A source stored before this rule keeps working, so an update breaks nothing: each
+refresh logs a `WARNING` for it, and the sources panel marks it with ⚠️ until it is
+replaced by an `https://` one.
 
 **Parsing is bounded.** One feed may yield at most 200 000 IPv4 prefixes (more and the
 feed fails like a malformed one); only the first 20 invalid lines are kept as samples,

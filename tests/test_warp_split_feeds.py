@@ -344,6 +344,42 @@ class TestCap:
 # ---------------------------------------------------------------------------
 
 
+class TestSpecialRangesInFeeds:
+    async def test_a_feed_entry_in_a_special_range_is_left_out_and_counted(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        """Z11-031: the feed keeps applying; the entry never reaches the file.
+
+        Class E (240/4) and the benchmarking block are used because no test
+        host has its uplink there, so the real WAN guard cannot interfere.
+        """
+        from bot.handlers.admin_warp_split_sources import _plan_text
+
+        db, _shell, manager, fetcher, _repo, service = await _make(tmp_path)
+        try:
+            manager.list_path.write_text("1.2.3.0/24\n", encoding="utf-8")
+            fetcher.payloads["telegram-cidr"] = "91.108.4.0/22\n240.1.0.0/16\n198.18.4.0/24\n"
+            await service.refresh(apply=False)
+
+            plan = await service.preview()
+            assert plan.filtered == ("198.18.4.0/24", "240.1.0.0/16")
+            assert "240.1.0.0/16" not in plan.prefixes
+            assert set(plan.candidate) == set(plan.prefixes) | set(plan.filtered)
+            text = _plan_text(plan)
+            assert t("warp_split_filtered_special", count=2, sample="198.18.4.0/24, 240.1.0.0/16") in text
+
+            with caplog.at_level("WARNING", logger="warp.split_manager"):
+                outcome = await service.apply_plan(plan)
+            assert outcome.filtered == ("198.18.4.0/24", "240.1.0.0/16")
+            assert outcome.count == len(plan.prefixes)
+            written = manager.read_list()
+            assert "91.108.4.0/22" in written
+            assert "240.1.0.0/16" not in written and "198.18.4.0/24" not in written
+            assert any("special-purpose" in r.getMessage() for r in caplog.records)
+        finally:
+            await db.close()
+
+
 class TestExclusions:
     async def test_exclusion_survives_a_feed_refresh(self, tmp_path: Path):
         """A plain delete would be undone by the next refresh; an exclusion is not."""
@@ -468,6 +504,51 @@ class TestSourceManagement:
                     url="https://example.test/x.txt",
                     kind="cidr_text",
                 )
+        finally:
+            await db.close()
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            pytest.param("http://example.test/x.txt", id="http"),
+            pytest.param("HTTP://example.test/x.txt", id="http-upper"),
+            pytest.param("ftp://example.test/x.txt", id="ftp"),
+            pytest.param("example.test/x.txt", id="no-scheme"),
+        ],
+    )
+    async def test_a_new_source_must_be_https(self, tmp_path: Path, url: str):
+        """Z11-035: a plain-http feed can be rewritten on the path."""
+        db, _shell, _mgr, _f, repo, service = await _make(tmp_path)
+        try:
+            with pytest.raises(WarpFeedError, match="https://"):
+                await service.add_source(slug="plain", title="Plain", url=url, kind="cidr_text")
+            assert await repo.get_source("plain") is None
+            await service.add_source(slug="tls", title="TLS", url="https://example.test/x.txt", kind="cidr_text")
+            assert await repo.get_source("tls") is not None
+        finally:
+            await db.close()
+
+    async def test_an_existing_http_source_is_still_fetched_with_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        """A source stored before the rule keeps working (nothing breaks on the
+        update); the refresh logs a WARNING and the panel shows one."""
+        from bot.handlers.admin_warp_split_sources import _source_lines
+        from services.warp_split_feeds import is_plain_http
+
+        db, _shell, _mgr, fetcher, repo, service = await _make(tmp_path)
+        try:
+            fetcher.payloads["legacy"] = "198.51.100.0/24\n"
+            await repo.add_source(slug="legacy", title="Legacy", url="http://example.test/x.txt",
+                                  kind="cidr_text", mode="add", scope_slug=None, enabled=True,
+                                  include_in_list=True)
+            source = await repo.get_source("legacy")
+            assert source is not None and is_plain_http(source.url)
+            with caplog.at_level("WARNING"):
+                await service._refresh_one(source)
+            assert any("plain http" in r.getMessage() and "legacy" in r.getMessage() for r in caplog.records)
+            lines = _source_lines([source])
+            assert any("http" in line and "⚠️" in line for line in lines)
         finally:
             await db.close()
 

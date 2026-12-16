@@ -9,6 +9,11 @@ ConditionPathExists=/etc/vpn-bot/warp-split.list
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/vpn-bot-warp-split apply
+# A new list is applied in place: vpn-bot-warp-split-apply asks for a reload,
+# which re-runs the (diff-based, make-before-break) apply. A restart would run
+# ExecStop=revert first and send all traffic through the tunnel until the
+# apply finished (audit Z11-034).
+ExecReload=/usr/local/sbin/vpn-bot-warp-split apply
 ExecStop=/usr/local/sbin/vpn-bot-warp-split revert
 
 [Install]

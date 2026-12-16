@@ -1249,11 +1249,11 @@ def plan_users(ctx: Ctx, plan: Plan, *, bot_user: bool, hysteria: bool) -> None:
         if user_exists(ctx, HY2_USER):
             plan.add("users", "user", HY2_USER, "keep", "the account is there")
         elif uid_taken(ctx, HY2_UID):
-            plan.add("users", "user", HY2_USER, "create", f"system user (uid {HY2_UID} is taken: another uid)")
+            # Not a blocker any more: vpnbot-hy2-warp-mark looks the account's uid up
+            # by name when it runs (Z11-032), so another uid is tagged just the same.
+            plan.add("users", "user", HY2_USER, "create",
+                     f"system user (uid {HY2_UID} is taken: another uid; vpnbot-hy2-warp-mark finds it by name)")
             plan.facts["hy2_uid"] = ""
-            if warp_deployed(ctx):
-                plan.blocking.append(f"uid {HY2_UID} is taken, and vpnbot-hy2-warp-mark tags hysteria's packets by it "
-                                     "(WARP is deployed here): free the uid or change HYUID first")
         else:
             plan.add("users", "user", HY2_USER, "create", f"system user uid {HY2_UID} (vpnbot-hy2-warp-mark's HYUID), "
                      f"no home, {NOLOGIN}")

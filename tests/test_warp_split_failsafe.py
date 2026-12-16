@@ -758,9 +758,8 @@ class TestWarpFailsafe:
         # sleep stub records "sleep 0"; confirm it was called with 0, not 75
         lines = _log_lines(log_file)
         sleep_calls = [ln for ln in lines if ln.startswith("sleep")]
-        assert sleep_calls, "expected at least one sleep call"
-        assert all("75" not in ln for ln in sleep_calls), \
-            "delay should be 0 in tests, not 75"
+        # Z11-030: with no delay the oneshot does not sleep at all (its timer waits).
+        assert sleep_calls == [], sleep_calls
 
 
 # ---------------------------------------------------------------------------
@@ -838,7 +837,16 @@ class TestScriptMetadata:
         text = svc.read_text(encoding="utf-8")
         assert "Type=oneshot" in text
         assert "After=warp-routes.service" in text
-        assert "WARP_FAILSAFE_DELAY" in text
+        assert "WARP_FAILSAFE_DELAY=0" in text
+        # Z11-030: no [Install] — the timer starts it 75 s after the boot.
+        assert "[Install]" not in text and "WantedBy=" not in text
+
+    def test_failsafe_timer_waits_for_the_boot_not_the_service(self):
+        text = (ROOT / "deploy" / "warp-failsafe.timer").read_text(encoding="utf-8")
+        assert "OnBootSec=75s" in text and "Unit=warp-failsafe.service" in text
+        assert "WantedBy=timers.target" in text
+        script = (ROOT / "scripts" / "warp-failsafe").read_text(encoding="utf-8")
+        assert 'WARP_FAILSAFE_DELAY="${WARP_FAILSAFE_DELAY:-0}"' in script
 
     def test_example_list_does_not_contain_endpoint_ip(self):
         example = ROOT / "deploy" / "warp-split.list.example"
