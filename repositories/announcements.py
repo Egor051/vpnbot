@@ -9,6 +9,19 @@ from repositories._helpers import _clamp_limit
 from services.errors import InvalidTransition
 
 
+# error_text of a delivery skipped because the user blocked the bot (Telegram's
+# 403 Forbidden). The delivery is final ("skipped"), so «Повторить» never sends
+# to it again; the batch card counts these apart from the other skips (Z02-023).
+BLOCKED_BY_USER_ERROR = "blocked the bot"
+
+# Each batch SELECT adds the blocked-the-bot skips as a computed column, read
+# through idx_announcement_deliveries_status (no stored counter, no migration).
+_BATCH_COLUMNS = (
+    "b.*, (SELECT COUNT(*) FROM announcement_deliveries d WHERE d.announcement_id = b.id "
+    "AND d.status = 'skipped' AND d.error_text = ?) AS blocked_count"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class AnnouncementBatch:
     id: int
@@ -26,6 +39,8 @@ class AnnouncementBatch:
     scheduled_at: str | None = None
     # Segmentation filter for targeted broadcasts; None for an unsegmented batch.
     recipient_filter: RecipientFilter | None = None
+    # Of skipped_count: the recipients who blocked the bot (BLOCKED_BY_USER_ERROR).
+    blocked_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +70,7 @@ def _row_to_batch(row: Row | None) -> AnnouncementBatch | None:
         updated_at=str(row["updated_at"]),
         completed_at=row["completed_at"],
         scheduled_at=row["scheduled_at"] if "scheduled_at" in row.keys() else None,
+        blocked_count=int(row["blocked_count"]) if "blocked_count" in row.keys() else 0,
         recipient_filter=(
             RecipientFilter.from_json(row["recipient_filter_json"])
             if "recipient_filter_json" in row.keys()
@@ -164,20 +180,36 @@ class AnnouncementRepository:
 
     async def get_batch(self, announcement_id: int) -> AnnouncementBatch | None:
         """Return an announcement batch by id, or None if not found."""
-        cursor = await self.db.conn.execute("SELECT * FROM announcement_batches WHERE id = ?", (announcement_id,))
+        cursor = await self.db.conn.execute(
+            f"SELECT {_BATCH_COLUMNS} FROM announcement_batches b WHERE b.id = ?",
+            (BLOCKED_BY_USER_ERROR, announcement_id),
+        )
         return _row_to_batch(await cursor.fetchone())
+
+    async def get_batch_status(self, announcement_id: int) -> str | None:
+        """Return only the status of a batch, or None if not found.
+
+        The send loop asks this before every recipient, so it leaves out the
+        ``blocked_count`` aggregate of :meth:`get_batch`: a count over the batch's
+        skipped deliveries, repeated per recipient, would make a broadcast quadratic.
+        """
+        cursor = await self.db.conn.execute(
+            "SELECT status FROM announcement_batches WHERE id = ?", (announcement_id,)
+        )
+        row = await cursor.fetchone()
+        return None if row is None else str(row["status"])
 
     async def list_incomplete_batches(self, *, limit: int = 10) -> list[AnnouncementBatch]:
         """Return batches that are not yet completed, most recently updated first."""
         cursor = await self.db.conn.execute(
-            """
-            SELECT * FROM announcement_batches
-            WHERE completed_at IS NULL
-              AND status IN ('pending', 'sending', 'failed', 'scheduled')
-            ORDER BY updated_at DESC, id DESC
+            f"""
+            SELECT {_BATCH_COLUMNS} FROM announcement_batches b
+            WHERE b.completed_at IS NULL
+              AND b.status IN ('pending', 'sending', 'failed', 'scheduled')
+            ORDER BY b.updated_at DESC, b.id DESC
             LIMIT ?
             """,
-            (_clamp_limit(limit),),
+            (BLOCKED_BY_USER_ERROR, _clamp_limit(limit)),
         )
         rows = await cursor.fetchall()
         return [batch for row in rows if (batch := _row_to_batch(row)) is not None]
@@ -185,14 +217,14 @@ class AnnouncementRepository:
     async def list_due_scheduled_batches(self, now: str, *, limit: int = 10) -> list[AnnouncementBatch]:
         """Return scheduled batches whose scheduled time is now due, earliest first."""
         cursor = await self.db.conn.execute(
-            """
-            SELECT * FROM announcement_batches
-            WHERE status = 'scheduled'
-              AND scheduled_at <= ?
-            ORDER BY scheduled_at ASC, id ASC
+            f"""
+            SELECT {_BATCH_COLUMNS} FROM announcement_batches b
+            WHERE b.status = 'scheduled'
+              AND b.scheduled_at <= ?
+            ORDER BY b.scheduled_at ASC, b.id ASC
             LIMIT ?
             """,
-            (now, _clamp_limit(limit)),
+            (BLOCKED_BY_USER_ERROR, now, _clamp_limit(limit)),
         )
         rows = await cursor.fetchall()
         return [batch for row in rows if (batch := _row_to_batch(row)) is not None]
@@ -287,10 +319,14 @@ class AnnouncementRepository:
     async def delivery_user_ids_grouped(
         self, announcement_id: int
     ) -> dict[str, tuple[int, ...]]:
-        """Return delivery user ids for a batch grouped by delivery status."""
+        """Return delivery user ids for a batch grouped by delivery status.
+
+        A skip because the user blocked the bot (``BLOCKED_BY_USER_ERROR``) is
+        grouped under ``"blocked"``, apart from the other ``"skipped"`` ones.
+        """
         cursor = await self.db.conn.execute(
             """
-            SELECT user_id, status FROM announcement_deliveries
+            SELECT user_id, status, error_text FROM announcement_deliveries
             WHERE announcement_id = ?
             ORDER BY user_id ASC
             """,
@@ -299,7 +335,10 @@ class AnnouncementRepository:
         rows = await cursor.fetchall()
         grouped: dict[str, list[int]] = {}
         for row in rows:
-            grouped.setdefault(str(row["status"]), []).append(int(row["user_id"]))
+            status = str(row["status"])
+            if status == "skipped" and row["error_text"] == BLOCKED_BY_USER_ERROR:
+                status = "blocked"
+            grouped.setdefault(status, []).append(int(row["user_id"]))
         return {status: tuple(ids) for status, ids in grouped.items()}
 
 

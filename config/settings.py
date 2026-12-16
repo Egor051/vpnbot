@@ -885,6 +885,12 @@ class Settings:
     # single client: with a burst of 1 two devices refreshing at once throttle
     # each other, which is what this exists to prevent.
     subscription_rate_limit_burst: int = 5
+    # Requests through a hub (the fallback mode) are limited per token, so tokens that
+    # resolve to nothing were not limited at all (audit Z10-013). This many such misses
+    # per minute through all hubs together; beyond it a token the endpoint has not
+    # served yet gets 429 before it is looked up. Tokens it served keep working.
+    # 0 disables the budget. Applies only while subscription_rate_limit_seconds > 0.
+    subscription_hub_miss_per_minute: int = 60
     # Single-instance lock of the endpoint process (mirrors BOT_LOCK_PATH). Its
     # own file, never the bot's: the two are independent processes and either
     # must be able to run while the other is down.
@@ -1557,6 +1563,7 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         subscription_update_interval_hours=_int_range("SUBSCRIPTION_UPDATE_INTERVAL_HOURS", 12, 1, 168),
         subscription_rate_limit_seconds=_int_range("SUBSCRIPTION_RATE_LIMIT_SECONDS", 5, 0, 3600),
         subscription_rate_limit_burst=_int_range("SUBSCRIPTION_RATE_LIMIT_BURST", 5, 1, 100),
+        subscription_hub_miss_per_minute=_int_range("SUBSCRIPTION_HUB_MISS_PER_MINUTE", 60, 0, 6000),
         subscription_lock_path=Path(
             _optional("SUBSCRIPTION_LOCK_PATH", "/run/vpn-bot-subscription/subscription.lock")
         ),

@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from services.errors import InvalidOperation
+from utils.dns_names import is_dns_name
 
 
 class WizardParamError(InvalidOperation):
@@ -28,8 +29,6 @@ class WizardParamError(InvalidOperation):
 # lowercase DNS names (at most MAX_NAMES, distinct), a Cloudflare zone's NAME (not its id:
 # 32 hex look like a secret to utils/redact and would be masked in the run's params) and a
 # comma list of zone names ("zones": a certificate whose names span zones); "" = not given.
-_DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 MAX_NAMES = 10
 # "digest": the first 16 hex of a sha256 (the archive «🌐 Сайт» deploys) or "" — 16, not 64:
 # a longer hex run is masked as a secret by utils/redact (the run's stored params, the log).
@@ -88,17 +87,17 @@ class ParamSpec:
                 raw = ",".join(value)
             names = [n.strip() for n in raw.split(",") if n.strip()] if raw is not None else None
             if (names is None or len(names) > MAX_NAMES or len(set(names)) != len(names)
-                    or not all(_DNS_NAME_RE.match(n) for n in names)):
+                    or not all(is_dns_name(n, wildcard=True) for n in names)):
                 raise WizardParamError(f"{name}: не DNS-имена", key="wizard_param_invalid", params={"name": name})
             return ",".join(names)
         if self.kind == "zone":
-            if not isinstance(value, str) or (value and not _ZONE_RE.match(value)):
+            if not isinstance(value, str) or (value and not is_dns_name(value)):
                 raise WizardParamError(f"{name}: не имя зоны", key="wizard_param_invalid", params={"name": name})
             return value
         if self.kind == "zones":
             zones = value.split(",") if isinstance(value, str) and value else []
             if (not isinstance(value, str) or len(zones) > MAX_NAMES or len(set(zones)) != len(zones)
-                    or not all(_ZONE_RE.match(z) for z in zones)):
+                    or not all(is_dns_name(z) for z in zones)):
                 raise WizardParamError(f"{name}: не имена зон", key="wizard_param_invalid", params={"name": name})
             return value
         if self.kind == "digest":
@@ -111,7 +110,7 @@ class ParamSpec:
             return value
         if self.kind == "name":
             # ONE lowercase DNS name, no wildcard (the lib's "name": its zone regex) — or "".
-            if not isinstance(value, str) or (value and not _ZONE_RE.match(value)):
+            if not isinstance(value, str) or (value and not is_dns_name(value)):
                 raise WizardParamError(f"{name}: не DNS-имя", key="wizard_param_invalid", params={"name": name})
             return value
         if self.kind == "backup":

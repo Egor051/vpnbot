@@ -158,3 +158,47 @@ async def test_the_counter_lines_say_when_xray_logs_no_sni() -> None:
     assert t("dom_counter_empty") in lines and t("dom_counter_loglevel", level=f"<code>{'warning'}</code>") in lines
     overview = SimpleNamespace(state={"old": OLD, "new": NEW}, counter=None)
     assert "dom_finish" not in finish_confirm_text(overview)  # type: ignore[arg-type]
+
+
+async def test_the_menu_and_finish_answer_the_callback_before_the_slow_overview(ui: Any) -> None:
+    """Z06-017 (a): the overview refreshes the old-domain counters, which can take
+    longer than Telegram waits for the answer; the answer goes first."""
+    await _grace(ui)
+    order: list[str] = []
+    real_overview = ui.service.overview
+
+    async def slow_overview(*args: Any, **kwargs: Any) -> Any:
+        order.append("overview")
+        return await real_overview(*args, **kwargs)
+
+    ui.service.overview = slow_overview
+    for data, handler in (("dom:menu", admin_domain.domain_menu), ("dom:finish", admin_domain.domain_finish)):
+        order.clear()
+        callback = FakeCallback(data)
+        real_answer = callback.answer
+
+        async def answer(*args: Any, _real: Any = real_answer, **kwargs: Any) -> None:
+            order.append("answer")
+            await _real(*args, **kwargs)
+
+        callback.answer = answer  # type: ignore[method-assign]
+        if handler is admin_domain.domain_menu:
+            await handler(callback, _fsm(), ui.services)  # type: ignore[operator]
+        else:
+            await handler(callback, ui.services)  # type: ignore[operator]
+        assert order[:2] == ["answer", "overview"], data
+        assert callback.message.edits, data
+
+
+async def test_finish_without_a_grace_alerts_before_any_overview(ui: Any) -> None:
+    calls: list[str] = []
+
+    async def overview(*args: Any, **kwargs: Any) -> Any:
+        calls.append("overview")
+        raise AssertionError("no overview without a grace")
+
+    ui.service.overview = overview
+    callback = FakeCallback("dom:finish")
+    await admin_domain.domain_finish(callback, ui.services)  # type: ignore[arg-type]
+    assert callback.alerts == [(t("dom_err_no_grace"), True)]
+    assert calls == []

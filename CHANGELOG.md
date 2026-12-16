@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Moderators get their own command menu** (audit Z02-024). Granting the role publishes the moderator
+  commands to that chat (`BotCommandScopeChat`, ru and en); taking it away, or blocking the user, removes
+  them. At start the bot publishes them to every current moderator in pages of 50, pausing between chats
+  and waiting out one flood limit (`bot/commands.py`); a failure is logged, never fatal.
 - **Observer mode: apply a new WARP config from the bot** (audit Z11-033). With systemd owning the
   tunnel, a new config is written but `awg-quick@out-warp` keeps the old one until it restarts, so
   the bot now says «Config saved» and why, not «installed». When the bot runs as root (the default)
@@ -90,6 +94,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The first setup points the domain at main's public address** (audit Z05-006). The A record takes
+  what the address drift check would store first (`IpChangeService.public_ipv4`): `XRAY_PUBLIC_HOST` /
+  `HYSTERIA2_HOST` when an IPv4, else the address the internet sees; the interface address only when
+  neither is known, so a host behind 1:1 NAT no longer gets its private address and still gets a record
+  when nothing public is known (the case revert 58136b3 kept). The setup e2e mocks the public address
+  instead of reading the runner's interface. ([docs/first-setup.md](docs/first-setup.md))
+- **A rejected access request waits 24 hours** (audit Z02-022). During the cooldown `/start` answers with
+  the time left and the admins are not notified again.
+- **The global superadmin-claim limit is 200 attempts an hour** (was 20; audit Z02-021): twenty throwaway
+  accounts no longer lock the operator out. The per-account limit is unchanged.
+- **The server-status network chart has one shared sampler** (audit Z04-035). The sampler closes a column
+  every three ticks into a bounded ring buffer; opening or redrawing the panel only reads it.
+- **Times on the dashboard and the server status carry their zone** («обновлено 12:34:56 МСК»; audit
+  044), in the bot's display zone.
+- **The broadcast card is translated** and the hysteria2 config card title follows the user's language.
 - **Special-purpose ranges in the WARP split list are filtered** (audit Z11-031). `0.0.0.0/8`,
   `100.64.0.0/10`, `192.168.0.0/16`, `198.18.0.0/15` and `240.0.0.0/4` are left out of whatever is
   applied — feeds, approvals, manual changes, «🔄 Apply» — with a WARNING, a count and a sample in
@@ -168,6 +187,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **Unknown subscription tokens through a hub have one budget** (audit Z10-013). Through a hub the limit
+  is per token, so tokens that resolve to nothing were not limited at all. `SUBSCRIPTION_HUB_MISS_PER_MINUTE`
+  (default 60, `0` = off) such misses a minute through all hubs together; beyond it a token the endpoint
+  has not served since its start gets `429` before it is looked up, and a served token keeps working.
+  ([docs/subscription.md](docs/subscription.md#fail-closed-behaviour))
 - **New WARP split feeds must be `https://`** (audit Z11-035): a plain-http feed can be rewritten on
   the path. A source stored before the rule keeps working, with a WARNING on every refresh and ⚠️ in
   the sources panel.
@@ -298,6 +322,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A trial AmneziaWG key arrives as a real `.conf`** (Z02). The file held the HTML key card; the card is
+  now its own message and the file is the client config the generator wrote.
+- **A broadcast to a user who blocked the bot counts as skipped** (audit Z02-023): «Повторить» does not
+  try them again and the card shows them apart («заблокировали бота»).
+- **IDN domains (`.рф`, punycode TLDs) pass the wizard, the first setup and the protocol installer**, as
+  they already passed the certificate helper: one pattern in `utils/dns_names.py`, mirrored by the
+  helpers and pinned by a parity test.
+- **`hosts.json` of the subscription endpoint stays within the size the bot reads** (4 MiB,
+  `utils/hosts_file.py`): the writer drops the oldest day first and never writes more; a larger file is
+  refused whole, not cut into invalid JSON.
+- **The server-status «detailed» toggle carries its target state**, so a double tap does not flip it back
+  (audit 036).
+- **Shutdown waits for the auto-refresh tasks** (5 s at most) instead of only cancelling them (audit 043).
+- **QR rendering and the MTProxy file writes run off the event loop** (Z02, Z04).
+- **The domain-change screens answer the button first** (audit Z06-017), then draw.
+- **A WARP split alert that Telegram cannot parse as HTML is resent as plain text** (Z11 → Z02).
+- **The health server no longer writes an access-log line per probe** (Z10 → Z02).
+- **Links to the fallback mode point at `docs/relay.md#fallback-mode-hub`** (Z09 → Z02).
 - `warp-routes-reassert.service` puts back the hysteria fwmark rule too (`ExecStartPost=` re-runs
   `vpnbot-hy2-warp-mark apply` while its unit is active): awg-quick's teardown deletes every rule
   that points at table T, the hysteria one included (audit Z11-026).

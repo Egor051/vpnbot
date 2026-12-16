@@ -160,17 +160,26 @@ class World:
         self.totp = FakeTotp()
         self.resolved: dict[str, list[str]] = {}
         self.shown: list[tuple[str, bool]] = []
+        self.host_ips: list[str] = [HOST_IP]
+        # Main's public address as IpChangeService.public_ipv4 would tell it (None: unknown).
+        self.public: str | None = None
+        self.public_asked = 0
 
     def service(self) -> FirstSetupService:
         async def resolve(name: str) -> list[str]:
             return self.resolved.get(name, [])
 
         async def host() -> list[str]:
-            return [HOST_IP]
+            return list(self.host_ips)
+
+        async def public() -> str | None:
+            self.public_asked += 1
+            return self.public
 
         svc = FirstSetupService(repo=WizardRunRepository(self.db), clock=ClockProvider(), users=FakeUsers(),
                                 wizard=self.wizard, dns=self.dns, cert=self.cert, install=self.install,  # type: ignore[arg-type]
-                                firewall=self.firewall, totp=self.totp, resolve=resolve, host_addresses=host)
+                                firewall=self.firewall, totp=self.totp, resolve=resolve, host_addresses=host,
+                                public_address=public)
 
         async def notify(view: Any, fresh: bool) -> None:
             self.shown.append((view.step, fresh))
@@ -433,3 +442,94 @@ async def test_cancelling_a_finished_setup_says_it_is_finished(world: World) -> 
     assert err.value.key == "setup_finished"
     last = await WizardRunRepository(world.db).last_setup()
     assert last is not None and last.state == "cancelled"
+
+
+# --------------------------------------------------------------------------- #
+# The domain's A record: the public address first (audit Z05-006)
+# --------------------------------------------------------------------------- #
+NAT_IP = "10.0.0.5"
+PUBLIC_IP = "198.51.100.20"
+
+
+def _dns_view() -> Any:
+    from services.first_setup import SetupView
+
+    return SetupView(run_id=1, started_by=ADMIN, chat_id=ADMIN, message_id=None, step="dns", states={},
+                     domain=DOMAIN)
+
+
+async def _run_dns_step(world: World) -> tuple[FirstSetupService, Any]:
+    svc = world.service()
+    world.dns.token = "cfTOKEN"
+    return svc, await svc._step_dns(_dns_view(), ADMIN)
+
+
+async def test_behind_a_nat_the_record_gets_the_public_address(world: World) -> None:
+    world.host_ips = [NAT_IP]
+    world.public = PUBLIC_IP
+    _, done = await _run_dns_step(world)
+    assert done is True
+    assert world.dns.records == {DOMAIN: PUBLIC_IP}
+
+
+async def test_a_record_left_on_the_private_address_is_moved_to_the_public_one(world: World) -> None:
+    world.host_ips = [NAT_IP]
+    world.public = PUBLIC_IP
+    world.resolved[DOMAIN] = [NAT_IP]
+    await _run_dns_step(world)
+    assert world.dns.records == {DOMAIN: PUBLIC_IP}
+
+
+async def test_a_domain_already_on_the_public_address_is_left_alone(world: World) -> None:
+    world.host_ips = [NAT_IP]
+    world.public = PUBLIC_IP
+    world.resolved[DOMAIN] = [PUBLIC_IP]
+    await _run_dns_step(world)
+    assert world.dns.records == {}
+
+
+async def test_without_a_public_address_the_interface_address_is_the_fallback(world: World) -> None:
+    """Revert 58136b3: a host behind 1:1 NAT whose public address is not known still gets
+    its record (the interface address), never setup_no_host_address."""
+    world.host_ips = [NAT_IP]
+    world.public = None
+    _, done = await _run_dns_step(world)
+    assert done is True
+    assert world.dns.records == {DOMAIN: NAT_IP}
+    world.dns.records.clear()
+    world.resolved[DOMAIN] = [NAT_IP]
+    await _run_dns_step(world)
+    assert world.dns.records == {}
+
+
+async def test_a_public_address_that_cannot_be_read_is_the_fallback_too(world: World) -> None:
+    world.host_ips = [NAT_IP]
+    svc = world.service()
+
+    async def _broken() -> str | None:
+        raise OSError("no route")
+
+    svc.public_address = _broken
+    world.dns.token = "cfTOKEN"
+    assert await svc._step_dns(_dns_view(), ADMIN) is True
+    assert world.dns.records == {DOMAIN: NAT_IP}
+
+
+async def test_a_domain_on_a_public_interface_address_needs_no_egress_probe(world: World) -> None:
+    world.host_ips = ["5.6.7.8"]
+    world.public = PUBLIC_IP
+    world.resolved[DOMAIN] = ["5.6.7.8"]
+    await _run_dns_step(world)
+    assert world.dns.records == {}
+    assert world.public_asked == 0
+
+
+async def test_no_address_at_all_is_still_refused(world: World) -> None:
+    from services.first_setup import SetupError
+
+    world.host_ips = []
+    world.public = None
+    with pytest.raises(SetupError) as err:
+        await _run_dns_step(world)
+    assert err.value.key == "setup_no_host_address"
+

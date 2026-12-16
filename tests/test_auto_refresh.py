@@ -377,3 +377,62 @@ def test_default_interval_is_three_seconds() -> None:
     # a human while staying well clear of the flood zone.
     assert DEFAULT_INTERVAL_SECONDS == pytest.approx(3.0)
     assert LiveRefreshManager()._interval == pytest.approx(3.0)
+
+
+# ── shutdown (audit Z04-043) ──────────────────────────────────────────────────
+
+
+async def test_shutdown_waits_for_the_loops_to_finish() -> None:
+    """cancel_all only asked; shutdown also waits, so no loop edits a message while
+    the bot session and the database close under it."""
+    async def sleep(_seconds: float) -> None:
+        await asyncio.sleep(0)
+
+    async def refresh() -> bool:
+        await asyncio.sleep(0)
+        return True
+
+    mgr = LiveRefreshManager(sleep=sleep)
+    mgr.start("a", refresh=refresh, owner=1)
+    mgr.start("b", refresh=refresh, owner=2)
+    await _settle()
+    tasks = list(mgr._tasks.values())
+    assert len(tasks) == 2 and not any(task.done() for task in tasks)
+
+    await mgr.shutdown(timeout=5)
+
+    # Finished when shutdown returns, not merely asked to stop.
+    assert all(task.done() for task in tasks)
+    assert mgr.active_keys() == []
+
+
+async def test_shutdown_gives_up_after_the_timeout(caplog: pytest.LogCaptureFixture) -> None:
+    release = asyncio.Event()
+
+    async def stubborn_sleep(_seconds: float) -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            await release.wait()  # ignores the first cancel, like a stuck edit
+
+    async def refresh() -> bool:
+        return True
+
+    mgr = LiveRefreshManager(sleep=stubborn_sleep)
+    mgr.start("stuck", refresh=refresh, owner=1)
+    await _settle()
+    tasks = list(mgr._tasks.values())
+
+    with caplog.at_level("WARNING", logger="services.auto_refresh"):
+        await mgr.shutdown(timeout=0.01)
+
+    assert any("still running" in r.getMessage() for r in caplog.records)
+    # Free what the test made.
+    release.set()
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_shutdown_with_no_loop_returns_at_once() -> None:
+    await LiveRefreshManager().shutdown(timeout=0)

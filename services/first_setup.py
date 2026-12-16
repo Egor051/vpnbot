@@ -43,6 +43,7 @@ from models.dto import WizardRun
 from repositories.wizard_runs import WizardRunRepository
 from services.errors import InvalidOperation, ServiceError
 from services.wizard_modes import MODES
+from utils.dns_names import is_dns_name
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,6 @@ DNS_PURPOSE = "host"
 # row, then the step fails and waits for «Повторить» (each try is a failed run of its own).
 LAUNCH_ATTEMPTS = 3
 LAUNCH_FAILURES_NOTE = "launch_failures"
-_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
 class SetupError(InvalidOperation):
@@ -114,6 +114,9 @@ class _Totp(Protocol):
 
 Resolver = Callable[[str], Awaitable[list[str]]]
 HostAddresses = Callable[[], Awaitable[list[str]]]
+# Main's public IPv4 as the bot knows it (IpChangeService.public_ipv4): XRAY_PUBLIC_HOST or
+# the address the internet sees; None when nothing public is known.
+PublicAddress = Callable[[], Awaitable[str | None]]
 Notify = Callable[["SetupView", bool], Awaitable[None]]
 
 
@@ -194,6 +197,7 @@ class FirstSetupService:
         totp: _Totp | None,
         resolve: Resolver,
         host_addresses: HostAddresses,
+        public_address: PublicAddress | None = None,
     ) -> None:
         self.repo = repo
         self.clock = clock
@@ -206,6 +210,7 @@ class FirstSetupService:
         self.totp = totp
         self.resolve = resolve
         self.host_addresses = host_addresses
+        self.public_address = public_address
         self.notify: Notify | None = None
         if wizard is not None:
             wizard.add_finish_listener(self.on_run_finished)
@@ -296,7 +301,7 @@ class FirstSetupService:
         await self.users.require_superadmin(actor)
         view = await self._at(run_id, "domain")
         domain = (text or "").strip().lower().rstrip(".")
-        if not _DOMAIN_RE.match(domain):
+        if not is_dns_name(domain):
             raise SetupError("не доменное имя", key="setup_bad_domain", params={"value": domain[:80]})
         view.domain = domain
         self._mark(view, "domain", "ok", domain)
@@ -529,23 +534,43 @@ class FirstSetupService:
         view.waiting = "input"
         return False
 
-    async def _resolves_here(self, domain: str) -> tuple[bool, list[str], list[str]]:
+    async def _public_address(self) -> str | None:
+        if self.public_address is None:
+            return None
+        try:
+            return await self.public_address()
+        except Exception as exc:
+            logger.info("first setup: main's public address is not known (%s)", type(exc).__name__)
+            return None
+
+    async def _resolves_here(self, domain: str) -> tuple[bool, list[str], str | None]:
+        """Does *domain* point here, what it resolves to, and the address its A record takes.
+
+        The public address first (audit Z05-006): behind a 1:1 NAT the interface holds only
+        a private address, which an A record must not get while XRAY_PUBLIC_HOST or the
+        address the internet sees is known. The interface address only when nothing public
+        is (revert 58136b3: refusing then would stop the setup on such a host)."""
         resolved = await self.resolve(domain)
         mine = await self.host_addresses()
-        return bool(set(resolved) & set(mine)), resolved, mine
+        if set(resolved) & {a for a in mine if _is_public_ipv4(a)}:
+            return True, resolved, None
+        public = await self._public_address()
+        if public is not None:
+            return public in resolved, resolved, public
+        return bool(set(resolved) & set(mine)), resolved, (mine[0] if mine else None)
 
     async def _step_dns(self, view: SetupView, actor: int) -> bool:
         assert self.dns is not None
-        here, resolved, mine = await self._resolves_here(view.domain)
+        here, resolved, target = await self._resolves_here(view.domain)
         if here:
             self._mark(view, "dns", "ok" if view.states.get("dns") == "ok" else "skip",
                        f"{view.domain} → {', '.join(resolved)} (this host)")
             return True
-        if not mine:
+        if target is None:
             raise SetupError("адрес сервера не найден", key="setup_no_host_address")
-        result = await self.dns.upsert_a(actor, view.domain, mine[0], purpose=DNS_PURPOSE)
+        result = await self.dns.upsert_a(actor, view.domain, target, purpose=DNS_PURPOSE)
         change = getattr(result, "change", "written")
-        self._mark(view, "dns", "ok", f"{view.domain} → {mine[0]} ({change}; was {', '.join(resolved) or 'none'})")
+        self._mark(view, "dns", "ok", f"{view.domain} → {target} ({change}; was {', '.join(resolved) or 'none'})")
         return True
 
     async def _step_cert(self, view: SetupView, actor: int) -> bool:
@@ -674,6 +699,15 @@ def _cert_covers(status: Any, domain: str) -> bool:
                                and domain.split(".", 1)[1] == entry[2:]):
             return True
     return False
+
+
+def _is_public_ipv4(address: str) -> bool:
+    import ipaddress
+
+    try:
+        return ipaddress.IPv4Address(address).is_global
+    except ValueError:
+        return False
 
 
 async def host_ipv4s(shell: Any) -> list[str]:

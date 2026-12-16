@@ -21,7 +21,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage,
 from models.dto import VpnKey
 from i18n import t
 from services.auto_refresh import RefreshBackoff
-from utils.formatting import h, pre
+from utils.formatting import h, html_to_plain_text, pre
 from utils.qr import QrPayloadTooLarge, render_config_qr
 
 logger = logging.getLogger(__name__)
@@ -197,7 +197,8 @@ async def send_config_with_qr(
         sent = await message.answer_document(document)
         sent_ids.append(sent.message_id)
     try:
-        png = render_config_qr(qr_content)
+        # Encoding and PNG compression are CPU work: off the event loop.
+        png = await asyncio.to_thread(render_config_qr, qr_content)
     except (QrPayloadTooLarge, ValueError):
         # Never log ``qr_content`` — every payload here is a live credential.
         logger.warning(
@@ -413,6 +414,25 @@ async def send_awg_config(
         disable_content_type_detection=False,
         reply_markup=document_reply_markup,
     )
+
+
+async def send_html_or_plain(
+    bot: Bot, chat_id: int, text: str, *, reply_markup: InlineKeyboardMarkup | None = None
+) -> None:
+    """Send an HTML message; if Telegram cannot parse its HTML, send it again as
+    plain text (tags dropped, entities decoded) so it still arrives.
+
+    For messages that carry text from outside (list and feed names, fetch
+    errors): one stray ``<`` or ``&`` the formatter missed made Telegram refuse
+    the whole message. Any other error is raised as before.
+    """
+    try:
+        await bot.send_message(chat_id, text, reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        if "can't parse entities" not in str(exc).lower():
+            raise
+        logger.warning("Message to chat %d had broken HTML; resending it as plain text", chat_id)
+        await bot.send_message(chat_id, html_to_plain_text(text), parse_mode=None, reply_markup=reply_markup)
 
 
 def awg_config_filename(key: VpnKey) -> str:

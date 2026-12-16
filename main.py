@@ -50,7 +50,7 @@ async def main() -> None:
         _xray_stats_loop,
         create_app,
     )
-    from bot.commands import setup_bot_commands
+    from bot.commands import publish_moderator_menus, setup_bot_commands
     from bot.fsm.ttl_storage import TTLMemoryStorage, fsm_cleanup_loop
     from bot.handlers.admin_bundles import runner as bundle_reconcile_runner
     from services.anomaly_detection import anomaly_detection_loop
@@ -83,6 +83,7 @@ async def main() -> None:
         scheduled_announcements_task: asyncio.Task[None] | None = None
         fsm_cleanup_task: asyncio.Task[None] | None = None
         server_status_task: asyncio.Task[None] | None = None
+        moderator_menus_task: asyncio.Task[int] | None = None
         warp_split_feeds_task: asyncio.Task[None] | None = None
         relay_health_task: asyncio.Task[None] | None = None
         host_check_task: asyncio.Task[None] | None = None
@@ -253,7 +254,9 @@ async def main() -> None:
                         settings.health_host,
                     )
                 health_app = create_health_app(backend_health)
-                runner = web.AppRunner(health_app)
+                # No access log: a monitor polling /health wrote a line per probe
+                # into the bot's log (the endpoint logs its own failures).
+                runner = web.AppRunner(health_app, access_log=None)
                 await runner.setup()
                 site = web.TCPSite(runner, settings.health_host, settings.health_port)
                 await site.start()
@@ -267,6 +270,12 @@ async def main() -> None:
                     logger.warning("WARP routing module autostart failed; continuing", exc_info=True)
             await bot.delete_webhook(drop_pending_updates=settings.bot_drop_pending_updates)
             await setup_bot_commands(bot, settings)
+            # The moderators' /moderator menus, paced for Telegram's flood limits,
+            # without holding up polling (one pass, not a loop).
+            moderator_menus_task = asyncio.create_task(
+                publish_moderator_menus(bot, settings, services.users.users.list_moderator_ids_after),
+                name="moderator-menus",
+            )
             logger.info("VPN bot started")
             await dp.start_polling(bot)
         finally:
@@ -279,7 +288,7 @@ async def main() -> None:
                 logger.warning("All-in-One bulk reconcile shutdown failed", exc_info=True)
             # The live panels' refresh loops (they have no timer of their own).
             try:
-                services.auto_refresh.cancel_all()
+                await services.auto_refresh.shutdown()
             except Exception:
                 logger.warning("Live refresh loops shutdown failed", exc_info=True)
             # The startup reconcile of the hub's proxy ports, if it is still running.
@@ -363,6 +372,9 @@ async def main() -> None:
             if server_status_task is not None:
                 server_status_task.cancel()
                 await asyncio.gather(server_status_task, return_exceptions=True)
+            if moderator_menus_task is not None:
+                moderator_menus_task.cancel()
+                await asyncio.gather(moderator_menus_task, return_exceptions=True)
             try:
                 await services.warp.stop()
             except Exception:

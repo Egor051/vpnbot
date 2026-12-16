@@ -299,8 +299,8 @@ def test_server_status_text_shows_updated_at() -> None:
         sampled_at=datetime(2026, 6, 21, 12, 34, 56, tzinfo=timezone.utc),
     )
     text = server_status_text(status, _ONLINE_COLLECTING)
-    assert "12:34:56" in text
-    assert "обновлено" in text
+    # 12:34:56 UTC, shown in the display zone with its label (Z04-044).
+    assert "обновлено 15:34:56 МСК" in text
 
 
 def test_server_status_text_omits_updated_at_without_timestamp() -> None:
@@ -533,18 +533,19 @@ def test_detailed_mode_collects_history_loadavg_and_uptime(monkeypatch: pytest.M
     assert status.load1 == approx(0.1) and status.load15 == approx(0.3)
     assert status.uptime_seconds == approx(12345.0)
     assert status.cpu_count is not None
-    # _sample_once no longer derives the net avg/peak/sparkline — those are built
-    # per render by snapshot_averaged from the accumulated bucket samples, so the
-    # raw sample carries them as "no data" while the accumulator fills.
+    # The raw sample never carries the net avg/peak/sparkline: renders derive them
+    # from the sampler's column window. Eight ticks closed two columns (one per
+    # _BUCKET_TICKS ticks) and left two seconds in the column in progress.
     assert status.net_in_avg is None and status.net_in_peak is None
     assert status.net_sparkline is None
-    assert len(service._bucket_in_samples) > 0 and len(service._bucket_out_samples) > 0
+    assert ss._BUCKET_TICKS == 3
+    assert len(service._net_in_buckets) == 2
+    assert len(service._bucket_in_samples) == 2 and service._bucket_ticks == 2
     avg = asyncio.run(service.snapshot_averaged())
-    # The render flushes the accumulator into one column and derives every net
-    # figure from that same window, so avg/peak/sparkline appear together.
-    assert avg.net_sparkline is not None
+    assert avg.net_sparkline is not None and len(avg.net_sparkline) == 2
     assert avg.net_in_avg is not None and avg.net_in_peak is not None
-    assert service._bucket_in_samples == [] and service._bucket_out_samples == []
+    # The render only read (Z04-035): the window and the column in progress stay.
+    assert len(service._net_in_buckets) == 2 and len(service._bucket_in_samples) == 2
 
 
 def test_detailed_disabled_skips_history_and_loadavg(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -880,87 +881,110 @@ def test_snapshot_returns_latest_not_averaged() -> None:
     assert avg.cpu_percent == approx(30.0)  # (10 + 50) / 2
 
 
-# --- sparkline buckets: one column per render -------------------------------
+# --- sparkline buckets: the sampler's ring buffer, renders only read (Z04-035) --
 
 
-def test_snapshot_averaged_flushes_one_sparkline_bucket_per_render() -> None:
-    """In detailed mode each render averages the samples gathered since the
-    previous render into a single column (per direction), then resets the
-    accumulator — so a sampled second feeds exactly one column and never
-    re-buckets. The sparkline column is the per-column in+out total."""
+@pytest.fixture
+def _no_proc(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ss, "_read_loadavg", lambda: (0.1, 0.2, 0.3))
+    monkeypatch.setattr(ss, "_read_uptime", lambda: 100.0)
+
+
+def _ticks(service: ServerStatusService, values: list[float], out: float = 0.0) -> None:
+    """Feed one sampler tick per value (the path _sample_once takes)."""
+    for value in values:
+        service._detailed_fields(value, out, True)
+
+
+def _detailed_service() -> ServerStatusService:
     service = ServerStatusService()
     service.set_detailed(True)
     service._recent.append(_base_status(detailed_enabled=True))
+    return service
 
-    # Three ticks accumulate before the first render (out stays 0 here, so the
-    # sparkline column equals the in-direction mean).
-    service._bucket_in_samples.extend([1.0, 2.0, 3.0])
-    service._bucket_out_samples.extend([0.0, 0.0, 0.0])
+
+@pytest.mark.usefixtures("_no_proc")
+def test_the_sampler_closes_one_column_every_bucket_ticks() -> None:
+    """The sampler, not the render, closes a column: every _BUCKET_TICKS ticks the
+    seconds gathered are averaged into one column per direction and the
+    accumulator resets — a sampled second feeds exactly one column."""
+    service = _detailed_service()
+    _ticks(service, [1.0, 2.0, 3.0])
     first = asyncio.run(service.snapshot_averaged())
-    assert first.net_sparkline is not None and len(first.net_sparkline) == 1
-    assert first.net_sparkline[0] == approx(2.0)  # mean(1, 2, 3) + mean(0, 0, 0)
+    assert first.net_sparkline == approx((2.0,))  # mean(1, 2, 3) + mean(0, 0, 0)
     assert first.net_in_avg == approx(2.0) and first.net_in_peak == approx(2.0)
-    assert service._bucket_in_samples == []  # accumulator reset by the flush
-    assert service._bucket_out_samples == []
+    assert service._bucket_in_samples == [] and service._bucket_ticks == 0
 
-    # A second render with a fresh batch appends a second column; the first
-    # column is untouched (already-consumed seconds are never re-bucketed).
-    service._bucket_in_samples.extend([4.0, 8.0])
-    service._bucket_out_samples.extend([1.0, 1.0])
+    # Two ticks: the column is still open, a render shows the closed one only.
+    _ticks(service, [4.0, 8.0], out=1.0)
+    assert asyncio.run(service.snapshot_averaged()).net_sparkline == approx((2.0,))
+    _ticks(service, [9.0], out=1.0)
     second = asyncio.run(service.snapshot_averaged())
-    assert second.net_sparkline is not None and len(second.net_sparkline) == 2
-    assert second.net_sparkline[0] == approx(2.0)
-    assert second.net_sparkline[1] == approx(7.0)  # mean(4, 8) + mean(1, 1)
-    # Avg/peak track the same two columns: in-avg = mean(2, 6), in-peak = 6.
-    assert second.net_in_avg == approx(4.0) and second.net_in_peak == approx(6.0)
-
-    # An empty accumulator (no tick since the last render) emits no new column.
-    third = asyncio.run(service.snapshot_averaged())
-    assert third.net_sparkline is not None and len(third.net_sparkline) == 2
+    assert second.net_sparkline == approx((2.0, 8.0))  # mean(4, 8, 9) + mean(1, 1, 1)
+    assert second.net_in_avg == approx(4.5) and second.net_in_peak == approx(7.0)
 
 
+@pytest.mark.usefixtures("_no_proc")
+def test_renders_only_read_the_window_however_many_viewers() -> None:
+    """Z04-035 (b): two admins' cards refreshing every 3 s used to close two
+    columns per 3 s (and each newly opened card wiped the window for both).
+    Now any number of renders leaves the window exactly as the sampler made it."""
+    service = _detailed_service()
+    _ticks(service, [1.0, 1.0, 1.0, 5.0, 5.0, 5.0, 2.0])
+    before = (list(service._net_in_buckets), list(service._bucket_in_samples), service._bucket_ticks)
+    views = [asyncio.run(service.snapshot_averaged()) for _ in range(10)]
+    assert {v.net_sparkline for v in views} == {(1.0, 5.0)}
+    assert (list(service._net_in_buckets), list(service._bucket_in_samples), service._bucket_ticks) == before
+
+
+@pytest.mark.usefixtures("_no_proc")
+def test_a_column_without_network_data_is_skipped() -> None:
+    service = _detailed_service()
+    for _ in range(ss._BUCKET_TICKS):
+        service._detailed_fields(0.0, 0.0, False)
+    assert list(service._net_in_buckets) == [] and service._bucket_ticks == 0
+
+
+@pytest.mark.usefixtures("_no_proc")
 def test_sparkline_buckets_cap_at_sparkline_width() -> None:
-    """The bucket window holds at most _SPARKLINE_POINTS columns (oldest drop)."""
-    service = ServerStatusService()
-    service.set_detailed(True)
-    service._recent.append(_base_status(detailed_enabled=True))
-    avg = None
+    """The ring buffer holds at most _SPARKLINE_POINTS columns (oldest drop)."""
+    service = _detailed_service()
     for i in range(ss._SPARKLINE_POINTS + 5):
-        service._bucket_in_samples.append(float(i))
-        service._bucket_out_samples.append(0.0)
-        avg = asyncio.run(service.snapshot_averaged())
-    assert avg is not None and avg.net_sparkline is not None
+        _ticks(service, [float(i)] * ss._BUCKET_TICKS)
+    avg = asyncio.run(service.snapshot_averaged())
+    assert avg.net_sparkline is not None
     assert len(avg.net_sparkline) == ss._SPARKLINE_POINTS
+    assert avg.net_sparkline[0] == approx(5.0)  # the five oldest dropped
     # The avg/peak windows are capped to the very same columns as the sparkline.
     assert len(service._net_in_buckets) == ss._SPARKLINE_POINTS
     assert len(service._net_out_buckets) == ss._SPARKLINE_POINTS
 
 
+@pytest.mark.usefixtures("_no_proc")
 def test_snapshot_averaged_net_avg_peak_trend_track_sparkline_window() -> None:
-    """avg/peak/trend are derived from the same render buckets as the sparkline,
-    split per direction — so they describe the identical window and move with it
-    on every render, rather than from a separate per-second history."""
-    service = ServerStatusService()
-    service.set_detailed(True)
-    service._recent.append(_base_status(detailed_enabled=True))
-
-    # Freeze six columns, one per render, with rising in-throughput and flat out.
+    """avg/peak/trend are derived from the same columns as the sparkline, split
+    per direction — so they describe the identical window."""
+    service = _detailed_service()
     in_cols = [1.0, 2.0, 3.0, 4.0, 5.0, 9.0]
-    avg = None
     for value in in_cols:
-        service._bucket_in_samples.append(value)
-        service._bucket_out_samples.append(2.0)
-        avg = asyncio.run(service.snapshot_averaged())
+        _ticks(service, [value] * ss._BUCKET_TICKS, out=2.0)
+    avg = asyncio.run(service.snapshot_averaged())
 
-    assert avg is not None and avg.net_sparkline is not None
-    # Each sparkline column is the per-column in+out total.
     assert avg.net_sparkline == approx(tuple(v + 2.0 for v in in_cols))
-    # Avg/peak read off those very columns, per direction — in lock-step with the
-    # sparkline window above.
     assert avg.net_in_avg == approx(sum(in_cols) / len(in_cols))
     assert avg.net_in_peak == approx(9.0)
     assert avg.net_out_avg == approx(2.0)
     assert avg.net_out_peak == approx(2.0)
-    # Rising in-direction reads as an upward trend; flat out reads as flat.
     assert avg.net_in_trend == "up"
     assert avg.net_out_trend == "flat"
+
+
+def test_the_updated_mark_carries_the_zone_label_in_english() -> None:
+    """Z04-044: the mark is in the display zone and says so, in the viewer's language."""
+    import i18n
+    from utils.formatting import format_msk_time
+
+    with i18n.use_locale("en"):
+        assert format_msk_time(datetime(2026, 6, 21, 21, 0, 0, tzinfo=timezone.utc)) == "00:00:00 MSK"
+        # A naive value is UTC, like every stored timestamp.
+        assert format_msk_time(datetime(2026, 6, 21, 21, 0, 0)) == "00:00:00 MSK"

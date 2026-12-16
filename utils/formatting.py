@@ -1,6 +1,7 @@
 
 from datetime import datetime, timezone
-from html import escape
+import re
+from html import escape, unescape
 from zoneinfo import ZoneInfo
 
 from i18n import t
@@ -57,6 +58,27 @@ def format_expiry_date(value: str | None) -> str:
     except ValueError:
         return str(value)
     return t("fmt_expiry_date", day=dt_msk.day, month=t(f"fmt_month_{dt_msk.month}"), year=dt_msk.year)
+
+
+_HTML_TAG = re.compile(r"<[^<>]*>")
+
+
+def html_to_plain_text(text: str) -> str:
+    """The text of a Telegram-HTML message without its markup: tags dropped,
+    entities decoded. For the plain-text resend of a message Telegram refused
+    to parse."""
+    return unescape(_HTML_TAG.sub("", text))
+
+
+def format_msk_time(value: datetime) -> str:
+    """A wall-clock time (HH:MM:SS) in the display zone, with its zone label.
+
+    For the «обновлено …» marks of the dashboard and the server status (audit
+    Z04-044): they printed a bare UTC time while every other screen shows Moscow
+    time. A naive datetime is read as UTC, like _from_iso_utc.
+    """
+    aware = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return t("fmt_msk_datetime", value=aware.astimezone(MSK_TZ).strftime("%H:%M:%S"))
 
 
 def format_msk_datetime(value: str | None) -> str:

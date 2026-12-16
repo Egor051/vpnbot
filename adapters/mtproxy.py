@@ -153,8 +153,9 @@ class MtProxyAdapter:
         if self._using_helper():
             await self._apply_document_via_helper(document)
             return MtProxyApplyResult(changed=True, generation=generation)
-        self._write_runtime_files(document)
-        self.ensure_managed_permissions()
+        # fsync'd writes and chmods: off the event loop (they wait on the disk).
+        await asyncio.to_thread(self._write_runtime_files, document)
+        await asyncio.to_thread(self.ensure_managed_permissions)
         restart = await self.restart_mtproxy()
         if not restart.ok:
             raise MtProxyApplyError("MTProxy baseline restart failed")
@@ -264,9 +265,10 @@ class MtProxyAdapter:
                 raise MtProxyApplyError(self._redact(f"MTProxy helper apply failed: {exc}", desired)) from exc
             return MtProxyApplyResult(changed=True, generation=next_generation)
 
-        backup_id = self.backup_managed_files()
+        # The backup copy and the fsync'd writes wait on the disk: off the event loop.
+        backup_id = await asyncio.to_thread(self.backup_managed_files)
         try:
-            self._write_runtime_files(desired_document)
+            await asyncio.to_thread(self._write_runtime_files, desired_document)
             restart = await self.restart_mtproxy()
             if not restart.ok:
                 raise MtProxyApplyError("MTProxy restart failed")
@@ -280,7 +282,7 @@ class MtProxyAdapter:
                 raise MtProxyApplyError(self._redact(f"MTProxy apply failed: {exc}", desired)) from exc
             rollback_error: Exception | None = None
             try:
-                self.restore_backup(backup_id)
+                await asyncio.to_thread(self.restore_backup, backup_id)
                 await self.restart_mtproxy()
                 if not await self.check_mtproxy_active():
                     raise MtProxyRollbackError("MTProxy rollback restart did not become active")
@@ -442,10 +444,10 @@ class MtProxyAdapter:
         self._atomic_write_text(self.managed_env_path, self._env_content(), mode=0o600)
         self.ensure_managed_permissions()
 
-    async def _apply_document_via_helper(self, document: dict[str, Any]) -> None:
-        staging_dir: Path | None = None
+    def _stage_document(self, document: dict[str, Any]) -> Path:
+        """Write the helper's staging dir (fsync'd files); blocking, run in a thread."""
+        staging_dir = create_private_staging_dir(self.helper_staging_dir, prefix="apply-")
         try:
-            staging_dir = create_private_staging_dir(self.helper_staging_dir, prefix="apply-")
             write_private_staging_file(
                 staging_dir,
                 prefix="",
@@ -458,6 +460,15 @@ class MtProxyAdapter:
                 suffix="mtproxy.env",
                 content=self._env_content(),
             ).rename(staging_dir / "mtproxy.env")
+        except BaseException:
+            cleanup_staging_path(staging_dir)
+            raise
+        return staging_dir
+
+    async def _apply_document_via_helper(self, document: dict[str, Any]) -> None:
+        staging_dir: Path | None = None
+        try:
+            staging_dir = await asyncio.to_thread(self._stage_document, document)
             result = await self._run_helper(["apply", str(staging_dir)], timeout=self.apply_timeout_seconds + 30)
             if not result.ok:
                 raise MtProxyApplyError(f"MTProxy helper apply failed: rc={result.returncode}")

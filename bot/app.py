@@ -38,6 +38,7 @@ from bot.handlers import admin, admin_backup, admin_bundles, admin_cert, admin_d
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
+from bot.messages import send_html_or_plain
 from bot.wizard_notifier import TelegramWizardNotifier
 from bot.middlewares.access import BlockedUserMiddleware
 from bot.middlewares.config_cleanup import ConfigDocumentCleanupMiddleware
@@ -792,7 +793,7 @@ async def _build_app(
     # ONE health verdict per relay: traffic through it (TLS, QUIC) and, for a relay
     # with an agent, the agent's own status — one latch, one alert per change.
     relay_health_supervisor = build_relay_health_supervisor(settings, relays_repo.list_all, relay_service.poll_agent)
-    # The fallback mode (services/fallback.py, docs/relay.md «Режим фолбэка»): the
+    # The fallback mode (services/fallback.py, docs/relay.md#fallback-mode-hub): the
     # hub, the DNS failover set and the switch, through the DNS API with a token
     # the admin enters in the panel (adapters/cloudflare_dns.py). The health loop
     # asks it which relays are behind the hub right now (no alert storm).
@@ -882,7 +883,8 @@ async def _build_app(
         """
         for admin_id in settings.admin_ids:
             try:
-                await bot.send_message(admin_id, text)
+                # Names and errors from outside: a broken HTML falls back to plain text.
+                await send_html_or_plain(bot, admin_id, text)
             except Exception:
                 logger.warning("Failed to send WARP split alert to admin %d", admin_id, exc_info=True)
 
@@ -898,7 +900,7 @@ async def _build_app(
         keyboard = warp_split_pending_keyboard()
         for admin_id in settings.admin_ids:
             try:
-                await bot.send_message(admin_id, text, reply_markup=keyboard)
+                await send_html_or_plain(bot, admin_id, text, reply_markup=keyboard)
             except Exception:
                 logger.warning(
                     "Failed to send WARP split approval card to admin %d", admin_id, exc_info=True
@@ -1185,6 +1187,7 @@ async def _build_app(
         totp=totp_service,
         resolve=resolve_ipv4,
         host_addresses=lambda: host_ipv4s(shell),
+        public_address=ip_change_service.public_ipv4,
     )
 
     services = Services(

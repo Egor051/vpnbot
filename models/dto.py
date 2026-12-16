@@ -157,6 +157,9 @@ class AccessRequestResult:
     user: User
     request: AccessRequest | None
     created: bool
+    # Seconds until a new request may be filed, while the last one was rejected
+    # less than ACCESS_REQUEST_COOLDOWN ago (Z02-022); None otherwise.
+    retry_after_seconds: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,7 +250,7 @@ class Relay:
     basic_visible: bool = True
     # 'edge' (an ordinary relay) or 'hub': the relay outside the blocked region
     # that, in the fallback mode, alone reaches the main server and receives every
-    # failover name (services/fallback.py, docs/relay.md «Режим фолбэка»).
+    # failover name (services/fallback.py, docs/relay.md#fallback-mode-hub).
     role: str = "edge"
     # The bot reaches this relay's agent THROUGH the hub, always (in the fallback
     # mode every relay but a hub does anyway). Ignored for a hub.

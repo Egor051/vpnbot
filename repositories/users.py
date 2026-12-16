@@ -264,6 +264,19 @@ class UserRepository:
         rows = await cursor.fetchall()
         return [user for row in rows if (user := _row_to_user(row)) is not None]
 
+    async def list_moderator_ids_after(self, last_seen_id: int, limit: int = 50) -> list[int]:
+        """Ids of the unblocked moderators after *last_seen_id*, ascending (keyset)."""
+        cursor = await self.db.conn.execute(
+            """
+            SELECT telegram_user_id FROM users
+            WHERE role = ? AND blocked_at IS NULL AND telegram_user_id > ?
+            ORDER BY telegram_user_id ASC
+            LIMIT ?
+            """,
+            (UserRole.MODERATOR.value, last_seen_id, _clamp_limit(limit)),
+        )
+        return [int(row["telegram_user_id"]) for row in await cursor.fetchall()]
+
     async def is_announcement_recipient(self, telegram_user_id: int) -> bool:
         """Return whether the user is currently eligible to receive announcements."""
         cursor = await self.db.conn.execute(

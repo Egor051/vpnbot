@@ -1,5 +1,6 @@
 
 import logging
+import re
 
 from aiogram import F, Router
 from aiogram.types import CallbackQuery, InaccessibleMessage, Message
@@ -122,38 +123,50 @@ async def admin_server_status(callback: CallbackQuery, services: Services) -> No
         return
     if callback.from_user is None:
         return
-    # Enforce the superadmin gate before any side-effect: reset_network_history()
-    # mutates the shared sampler and the auto-refresh loop touches the host, so a
-    # forged callback must not reach them just because it renders nothing.
+    # Enforce the superadmin gate before any side-effect: the auto-refresh loop
+    # touches the host, so a forged callback must not reach it just because it
+    # renders nothing.
     try:
         await require_superadmin(services, callback.from_user.id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
         return
     await safe_callback_answer(callback, t("updating_server_status"))
-    # Start each freshly opened panel from an empty sparkline window so columns
-    # left over from a previous viewing don't mislead.
-    services.server_status.reset_network_history()
+    # The network window is the shared sampler's (Z04-035, option b): opening the
+    # panel only reads it, so another admin's card keeps its minute.
     await _render_server_status(callback, services)
     _start_server_status_auto_refresh(callback, services)
 
 
-@router.callback_query(F.data == "admin:server_status:toggle_detailed")
-async def admin_server_status_toggle_detailed(callback: CallbackQuery, services: Services) -> None:
-    """Toggle detailed-metrics collection (load average, uptime, network history).
+# "detailed:on" / "detailed:off" set that state; "toggle_detailed" is the button of
+# panels rendered before the target went into the data: it re-renders, changes nothing.
+_DETAILED_CALLBACK = re.compile(r"^admin:server_status:(?:detailed:(on|off)|toggle_detailed)$")
 
-    Persists the new state to the DB and flips the sampler's in-memory flag so
-    background collection starts/stops immediately, then re-renders the panel.
+
+@router.callback_query(F.data.regexp(_DETAILED_CALLBACK))
+async def admin_server_status_toggle_detailed(callback: CallbackQuery, services: Services) -> None:
+    """Set detailed-metrics collection (load average, uptime, network history).
+
+    The button names the state it sets (Z04-036), so a double tap or a stale
+    button is idempotent. Persists the state to the DB and sets the sampler's
+    in-memory flag so background collection starts/stops immediately, then
+    re-renders the panel.
     """
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
     if callback.from_user is None:
         return
+    match = _DETAILED_CALLBACK.fullmatch(callback.data or "")
+    if match is None:
+        await safe_callback_answer(callback, t("invalid_callback_btn"), show_alert=True)
+        return
     try:
         await require_superadmin(services, callback.from_user.id)
-        new_state = not services.server_status.detailed
-        await services.server_status_settings.set_detailed(new_state)
-        services.server_status.set_detailed(new_state)
+        target = match.group(1)
+        new_state = target == "on"
+        if target is not None and new_state != services.server_status.detailed:
+            await services.server_status_settings.set_detailed(new_state)
+            services.server_status.set_detailed(new_state)
     except Exception as exc:
         await answer_callback_error(callback, exc)
         return

@@ -548,7 +548,7 @@ def test_admin_screens_in_english_have_no_cyrillic() -> None:
 def test_admin_screens_in_russian_are_unchanged_where_they_were_russian() -> None:
     with use_locale("ru"):
         screens = _admin_screens()
-    assert screens["dashboard"].startswith("<b>📊 Дашборд</b>  <i>обновлено 12:34:56</i>")
+    assert screens["dashboard"].startswith("<b>📊 Дашборд</b>  <i>обновлено 12:34:56 МСК</i>")
     assert "<b>👥 Пользователи</b>" in screens["dashboard"]
     assert screens["proxy"].startswith("<b>Прокси — статус и статистика</b>")
     assert "<b>Отключённые модули:</b>" in screens["diagnostics"]

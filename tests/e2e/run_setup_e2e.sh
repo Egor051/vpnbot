@@ -23,6 +23,7 @@ CF="http://127.0.0.1:8082"
 TOKEN="7000000001:AAE2e$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)"
 CF_TOKEN="cfE2E_$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)"
 DOMAIN="vpn.e2e.test"
+PUBLIC_IP="203.0.113.10"
 ZONE="e2e.test"
 OPERATOR=424242
 APP_DIR=/opt/vpn-service
@@ -71,9 +72,14 @@ wait_http "${CF}/_control/health"
 step "fixtures (network still open): release cache, the acme.sh home of a test CA, /etc/hosts, .debs"
 python3 "${REPO_ROOT}/tests/e2e/setup_e2e_fixtures.py" releases
 python3 "${REPO_ROOT}/tests/e2e/setup_e2e_fixtures.py" acme
-HOST_IP="$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -n1)"
-[[ -n "$HOST_IP" ]] || fail "no global IPv4 on this VM"
-python3 "${REPO_ROOT}/tests/e2e/setup_e2e_fixtures.py" hosts "$HOST_IP"
+# The domain's A record takes main's PUBLIC address first — XRAY_PUBLIC_HOST, else the address
+# the internet sees — and the interface address only when neither is known (audit Z05-006).
+# Mocked here, whatever the runner's interface holds: XRAY_PUBLIC_HOST is a documentation
+# address (set after install.sh, below), the egress probe cannot leave (root's network is
+# closed) and the name resolves to loopback, which is neither — so the DNS step writes the
+# record at the mock Cloudflare API, and it must be PUBLIC_IP. The interface fallback is
+# covered on mocks in tests/test_first_setup.py.
+python3 "${REPO_ROOT}/tests/e2e/setup_e2e_fixtures.py" hosts 127.0.0.1
 apt-get update -q >/dev/null
 # A fresh VPS has no nginx; the runner image ships one (disabled, its default site on :80).
 # Purged, so the bot installs it as on a VPS: from the .debs downloaded here, network closed,
@@ -106,6 +112,9 @@ for helper in vpn-bot-protocol-install vpn-bot-wizard-protocol vpn-bot-ufw-apply
 done
 # The bot talks to the mock Cloudflare API (loopback http only — config/settings.py).
 printf 'CLOUDFLARE_API_BASE=%s/client/v4\n' "$CF" >>"$APP_DIR/.env"
+# Main's public address, known before the setup (in place: the protocol install rewrites the line).
+grep -q '^XRAY_PUBLIC_HOST=' "$APP_DIR/.env" || fail ".env has no XRAY_PUBLIC_HOST line"
+sed -i "s/^XRAY_PUBLIC_HOST=.*/XRAY_PUBLIC_HOST=${PUBLIC_IP}/" "$APP_DIR/.env"
 # The restore job's input (E2E_FULL_BACKUP_OUT, CI job setup-e2e): the offsite key, so «📥 Скачать
 # полный бэкап» can encrypt; no schedule (the run is pressed, never started by the loop).
 KEY=""
@@ -147,7 +156,15 @@ grep -q '^HYSTERIA2_ENABLED=true$' "$APP_DIR/.env" || fail "HYSTERIA2_ENABLED is
 openssl s_client -connect 127.0.0.1:8443 -servername "$DOMAIN" -alpn h2 -verify_hostname "$DOMAIN" \
   -verify_return_error </dev/null 2>&1 | grep -q '^ALPN protocol: h2' || fail "the self-steal does not serve h2"
 records="$(curl -fsS "${CF}/_control/records")"
-[[ "$records" == "[]" ]] || fail "the token check left records at Cloudflare: ${records}"
+# Exactly the domain's A record, on the public address (not the interface's); the token
+# check's TXT probe left nothing.
+DOMAIN="$DOMAIN" PUBLIC_IP="$PUBLIC_IP" python3 -c '
+import json, os, sys
+records = json.loads(sys.argv[1])
+want = [{"type": "A", "name": os.environ["DOMAIN"], "content": os.environ["PUBLIC_IP"]}]
+got = [{k: r.get(k) for k in ("type", "name", "content")} for r in records]
+sys.exit(0 if got == want else f"records at Cloudflare: {got}, expected {want}")
+' "$records" || fail "the A record is not the public address alone: ${records}"
 python3 - <<'PY' || fail "the self-check was not green"
 import sqlite3
 conn = sqlite3.connect("file:/opt/vpn-service/data/vpn.db?mode=ro", uri=True)

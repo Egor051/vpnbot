@@ -51,6 +51,14 @@ async def start_command(
             await _claim_superadmin(message, services, bot, profile, claim_code)
             return
         result = await services.access.create_or_get_request(profile)
+        if result.retry_after_seconds is not None:
+            # A rejection less than ACCESS_REQUEST_COOLDOWN ago: no new request,
+            # no admin ping, only a neutral note with the time left (Z02-022).
+            minutes_left = -(-result.retry_after_seconds // 60)
+            await message.answer(
+                t("request_cooldown", hours=minutes_left // 60, minutes=minutes_left % 60)
+            )
+            return
         if is_blocked_user(result.user):
             if result.request is None:
                 await message.answer(t("blocked_no_request"))
