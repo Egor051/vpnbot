@@ -876,7 +876,7 @@ def test_announcement_double_confirm_sends_once(monkeypatch: pytest.MonkeyPatch)
             # Yield once so the second concurrent send interleaves here and hits the
             # already-sent guard — a deterministic hand-off, not a wall-clock delay.
             await asyncio.sleep(0)
-            return SimpleNamespace(total=1, success=1, failed=0)
+            return SimpleNamespace(total=1, success=1, failed=0, blocked=0)
 
     async def run() -> None:
         state = State()

@@ -147,9 +147,10 @@ def test_auto_refresh_tick_uses_snapshot_averaged(monkeypatch: pytest.MonkeyPatc
     assert srv.reset_calls == 0
 
 
-def test_open_panel_resets_sparkline_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Opening the panel clears stale sparkline columns from a previous viewing
-    before the first render, so the window starts empty."""
+def test_open_panel_leaves_the_shared_window_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Z04-035 (b): the network window is the shared sampler's ring buffer. Opening
+    the panel used to wipe it — for every admin watching another card too; now
+    the render only reads it."""
     srv = _RecordingServerStatus()
     services = _services(srv)
 
@@ -173,5 +174,84 @@ def test_open_panel_resets_sparkline_window(monkeypatch: pytest.MonkeyPatch) -> 
     callback = SimpleNamespace(from_user=SimpleNamespace(id=7), message=_Msg())
     asyncio.run(dash.admin_server_status(callback, services))  # type: ignore[arg-type]
 
-    assert srv.reset_calls == 1
+    assert srv.reset_calls == 0
     assert srv.snapshot_averaged_calls == 1
+
+
+class _DetailedSettings:
+    def __init__(self) -> None:
+        self.writes: list[bool] = []
+
+    async def set_detailed(self, value: bool) -> None:
+        self.writes.append(value)
+
+
+class _DetailedStatus(_RecordingServerStatus):
+    def set_detailed(self, value: bool) -> None:
+        self.detailed = value
+
+
+class _ToggleCallback:
+    def __init__(self, data: str) -> None:
+        self.data = data
+        self.from_user = SimpleNamespace(id=1)
+        self.message = _Msg()
+        self.answers: list[tuple[str | None, bool | None]] = []
+
+    async def answer(self, text: str | None = None, show_alert: bool | None = None, **kwargs: object) -> None:
+        self.answers.append((text, show_alert))
+
+
+def _toggle_world(monkeypatch: pytest.MonkeyPatch) -> tuple[_DetailedStatus, _DetailedSettings, SimpleNamespace]:
+    async def allow(*args: object, **kwargs: object) -> object:
+        return True
+
+    monkeypatch.setattr(dash, "ensure_private_callback", allow)
+    monkeypatch.setattr(dash, "require_superadmin", allow)
+    status, settings = _DetailedStatus(), _DetailedSettings()
+    services = _services(status)
+    services.server_status_settings = settings
+    return status, settings, services
+
+
+def test_the_detailed_button_names_the_state_it_sets() -> None:
+    """Z04-036: «…:detailed:on» when off, «…:detailed:off» when on — never «flip»."""
+    from bot.keyboards.admin import server_status_keyboard
+
+    def data(enabled: bool) -> str:
+        return str(server_status_keyboard(enabled).inline_keyboard[0][0].callback_data)
+
+    assert data(False) == "admin:server_status:detailed:on"
+    assert data(True) == "admin:server_status:detailed:off"
+
+
+def test_a_double_tap_sets_the_state_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, settings, services = _toggle_world(monkeypatch)
+
+    async def run() -> None:
+        await dash.admin_server_status_toggle_detailed(_ToggleCallback("admin:server_status:detailed:on"), services)  # type: ignore[arg-type]
+        await dash.admin_server_status_toggle_detailed(_ToggleCallback("admin:server_status:detailed:on"), services)  # type: ignore[arg-type]
+
+    asyncio.run(run())
+    assert status.detailed is True
+    assert settings.writes == [True]
+
+
+def test_a_stale_legacy_button_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A panel rendered before the deploy still has «toggle_detailed»: it only re-renders."""
+    status, settings, services = _toggle_world(monkeypatch)
+    asyncio.run(dash.admin_server_status_toggle_detailed(_ToggleCallback("admin:server_status:toggle_detailed"), services))  # type: ignore[arg-type]
+    assert status.detailed is False and settings.writes == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    ["admin:server_status:detailed:maybe", "admin:server_status:detailed:on:x", "admin:server_status:detailed:"],
+    ids=["bad_state", "trailing", "empty"],
+)
+def test_a_crafted_callback_is_refused(monkeypatch: pytest.MonkeyPatch, data: str) -> None:
+    status, settings, services = _toggle_world(monkeypatch)
+    callback = _ToggleCallback(data)
+    asyncio.run(dash.admin_server_status_toggle_detailed(callback, services))  # type: ignore[arg-type]
+    assert settings.writes == [] and status.detailed is False
+    assert callback.answers and callback.answers[-1][1] is True

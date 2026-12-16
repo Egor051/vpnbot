@@ -2102,7 +2102,7 @@ class Database:
             await self.conn.execute("ALTER TABLE relays ADD COLUMN basic_visible INTEGER NOT NULL DEFAULT 1")
 
     async def _migrate_v46(self) -> None:
-        # The fallback mode (hub) — docs/relay.md «Режим фолбэка». Both steps are
+        # The fallback mode (hub) — docs/relay.md#fallback-mode-hub. Both steps are
         # idempotent and additive, mirrored in schema.sql:
         #
         #  1) relays.role — 'edge' | 'hub'. NOT NULL DEFAULT 'edge', so every

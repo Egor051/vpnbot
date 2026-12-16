@@ -97,9 +97,11 @@ async def domain_menu(callback: CallbackQuery, state: FSMContext, services: Serv
         if not await _guard(callback, services):
             return
         assert callback.from_user is not None
+        # Answer first (Z06-017): the overview refreshes the old-domain counters,
+        # which can take longer than Telegram waits for the answer.
+        await safe_callback_answer(callback)
         await state.clear()
         text, markup = await domain_view(services, callback.from_user.id)
-        await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -170,11 +172,19 @@ async def domain_finish(callback: CallbackQuery, services: Services) -> None:
         if not await _guard(callback, services):
             return
         assert callback.from_user is not None
-        overview = await _service(services).overview(callback.from_user.id)
-        if overview.state is None:
+        service = _service(services)
+        # Answer first (Z06-017): whether a grace runs is one database read; the
+        # overview behind the confirmation refreshes the counters, which is slow.
+        if await service.state() is None:
             await safe_callback_answer(callback, t("dom_err_no_grace"), show_alert=True)
             return
         await safe_callback_answer(callback)
+        overview = await service.overview(callback.from_user.id)
+        if overview.state is None:
+            # Finished in between: the screen says so, the answer is spent.
+            text, markup = await domain_view(services, callback.from_user.id, notice=t("dom_err_no_grace"))
+            await safe_edit_message_text(callback.message, text, reply_markup=markup)
+            return
         await safe_edit_message_text(callback.message, finish_confirm_text(overview), reply_markup=finish_confirm_keyboard())
     except Exception as exc:
         await answer_callback_error(callback, exc)

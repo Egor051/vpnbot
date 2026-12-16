@@ -332,7 +332,7 @@ async def test_the_broadcast_keeps_its_dialog_across_the_code(monkeypatch: pytes
     class Announcements:
         async def send_to_all(self, **kwargs: Any) -> Any:
             sent.append(kwargs)
-            return SimpleNamespace(total=3, success=3, failed=0)
+            return SimpleNamespace(total=3, success=3, failed=0, blocked=0)
 
     async def edit(*_: Any, **__: Any) -> bool:
         return True

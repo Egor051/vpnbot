@@ -1,4 +1,7 @@
 
+import logging
+from datetime import datetime, timedelta
+
 from adapters.clock import ClockProvider
 from models.access import is_blocked_user
 from models.dto import AccessRequest, AccessRequestResult, TelegramUserProfile
@@ -7,6 +10,29 @@ from repositories.access_requests import AccessRequestRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, NotFound
 from services.users import UserService
+
+
+logger = logging.getLogger(__name__)
+
+# After a rejection, /start files no new access request (and pings no admin) for
+# this long (Z02-022): the user sees a neutral text with the time left.
+ACCESS_REQUEST_COOLDOWN = timedelta(hours=24)
+
+
+def _cooldown_left(request: AccessRequest | None, now: str) -> int | None:
+    """Seconds left of the rejection cooldown of *request*, or None if none applies."""
+    if request is None or request.status != AccessRequestStatus.REJECTED or not request.decided_at:
+        return None
+    try:
+        decided = datetime.fromisoformat(request.decided_at)
+        current = datetime.fromisoformat(now)
+        left = decided + ACCESS_REQUEST_COOLDOWN - current
+    except (TypeError, ValueError):
+        # A malformed timestamp must not lock the user out: no cooldown.
+        logger.warning("Access request %s has an unreadable decided_at; no cooldown applied", request.id)
+        return None
+    seconds = int(left.total_seconds())
+    return seconds if seconds > 0 else None
 
 
 class AccessApprovalService:
@@ -41,6 +67,11 @@ class AccessApprovalService:
             pending = await self.requests.get_pending_for_user(profile.telegram_user_id)
             if pending is not None:
                 return AccessRequestResult(user=user, request=pending, created=False)
+
+            latest = await self.requests.get_latest_for_user(profile.telegram_user_id)
+            retry_after = _cooldown_left(latest, self.clock.now())
+            if retry_after is not None:
+                return AccessRequestResult(user=user, request=None, created=False, retry_after_seconds=retry_after)
 
             request, created = await self.requests.create_pending_idempotent(
                 profile.telegram_user_id,

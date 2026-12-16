@@ -91,10 +91,31 @@ class LiveRefreshManager:
             self.cancel(key)
         return len(keys)
 
-    def cancel_all(self) -> None:
-        """Stop every loop (the process is shutting down)."""
+    def cancel_all(self) -> list[asyncio.Task[None]]:
+        """Stop every loop (the process is shutting down); the tasks that were cancelled."""
+        tasks = [task for task in self._tasks.values() if not task.done()]
         for key in list(self._tasks):
             self.cancel(key)
+        return tasks
+
+    async def shutdown(self, timeout: float = 5.0) -> None:
+        """Cancel every loop and wait for them to finish, at most *timeout* seconds.
+
+        ``cancel_all`` alone only requested the cancellation (audit Z04-043): the
+        loops could still be editing a message while the bot session and the
+        database closed under them. A loop still running after *timeout* is
+        logged and left; shutdown goes on.
+        """
+        tasks = self.cancel_all()
+        if not tasks:
+            return
+        try:
+            await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout)
+        except TimeoutError:
+            logger.warning(
+                "Live refresh: %d of %d loop(s) still running %.0fs after cancel",
+                sum(1 for task in tasks if not task.done()), len(tasks), timeout,
+            )
 
     def active(self, key: Hashable) -> bool:
         """Return whether a refresh loop is currently running for ``key``."""

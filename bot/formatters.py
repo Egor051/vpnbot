@@ -57,6 +57,7 @@ from utils.formatting import (
     format_expiry_date,
     format_greeting_name,
     format_msk_datetime,
+    format_msk_time,
     format_user_display,
     h,
 )
@@ -1212,20 +1213,24 @@ def announcement_batches_text(batches: list[AnnouncementBatch]) -> str:
     lines = [t("announce_batches_title")]
     for batch in batches:
         pending = max(batch.total_count - batch.success_count - batch.failed_count - batch.skipped_count, 0)
+        # skipped_count includes the recipients who blocked the bot; they get their
+        # own line (Z02-023), the other skips stay under «Пропущено».
+        blocked = min(batch.blocked_count, batch.skipped_count)
         entry = [
             "",
-            f"<b>Batch #{h(batch.id)}</b>",
-            f"Status: {h(batch.status)}",
-            f"Total: {h(batch.total_count)}",
-            f"Sent: {h(batch.success_count)}",
-            f"Failed: {h(batch.failed_count)}",
-            f"Skipped: {h(batch.skipped_count)}",
-            f"Pending: {h(pending)}",
-            f"Created: {h(format_msk_datetime(batch.created_at))}",
-            f"Updated: {h(format_msk_datetime(batch.updated_at))}",
+            t("announce_batch_title", id=h(batch.id)),
+            f"{t('field_status')}: {h(batch.status)}",
+            f"{t('announce_batch_total')}: {h(batch.total_count)}",
+            f"{t('announce_batch_sent')}: {h(batch.success_count)}",
+            f"{t('announce_batch_failed')}: {h(batch.failed_count)}",
+            f"{t('announce_batch_skipped')}: {h(batch.skipped_count - blocked)}",
+            f"{t('announce_batch_blocked')}: {h(blocked)}",
+            f"{t('announce_batch_pending')}: {h(pending)}",
+            f"{t('field_created')}: {h(format_msk_datetime(batch.created_at))}",
+            f"{t('field_updated')}: {h(format_msk_datetime(batch.updated_at))}",
         ]
         if batch.scheduled_at:
-            entry.append(f"Scheduled: {h(format_msk_datetime(batch.scheduled_at))}")
+            entry.append(f"{t('announce_batch_scheduled')}: {h(format_msk_datetime(batch.scheduled_at))}")
         lines.extend(entry)
     return "\n".join(lines)
 
@@ -1480,7 +1485,8 @@ def dashboard_traffic_lines(snap: DashboardSnapshot) -> list[str]:
 
 
 def dashboard_text(snap: DashboardSnapshot) -> str:
-    lines: list[str] = [t("dashboard_title", time=h(snap.refreshed_at)), ""]
+    # refreshed_at is already in the display zone; the label says which (Z04-044).
+    lines: list[str] = [t("dashboard_title", time=h(t("fmt_msk_datetime", value=snap.refreshed_at))), ""]
 
     # Users
     approved = snap.users_by_role.get("APPROVED_USER", 0)
@@ -1713,7 +1719,7 @@ def server_status_text(status: ServerStatus, online: OnlineClients) -> str:
     # cold cache or a status built without a time renders no mark at all.
     title = f"<b>📊 {t('server_status_title')}</b>"
     if status.sampled_at is not None:
-        updated = t("server_status_updated_at", time=h(status.sampled_at.strftime("%H:%M:%S")))
+        updated = t("server_status_updated_at", time=h(format_msk_time(status.sampled_at)))
         title = f"{title}  <i>{updated}</i>"
 
     cpu_line = f"⚙️ CPU: {h(cpu)}"

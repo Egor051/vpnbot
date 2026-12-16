@@ -87,7 +87,7 @@ panel (`/admin`).
   all** — none in `ADMIN_IDS`, none claimed, no user with the SUPERADMIN role. On a server
   with `ADMIN_IDS` set the claim is completely inert, `claim.json` or not.
 - A wrong, expired or used link gets one generic answer, with no reason. Attempts are rate
-  limited (5 per user per hour, 20 per hour overall). The code never reaches a log.
+  limited (5 per user per hour, 200 per hour overall). The code never reaches a log.
 - The effective superadmins are `ADMIN_IDS` ∪ the claimed users (table
   `claimed_superadmins`). The claimed superadmin gets every alert at once, without a
   restart.

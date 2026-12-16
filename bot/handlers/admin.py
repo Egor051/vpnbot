@@ -10,6 +10,7 @@ from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from bot.commands import clear_moderator_commands, publish_moderator_commands
 from bot.container import Services
 from bot.formatters import (
     access_request_text,
@@ -644,7 +645,7 @@ async def admin_announcement_send(
             )
         await safe_edit_message_text(
             callback.message,
-            t("announce_sent", total=result.total, success=result.success, failed=result.failed),
+            t("announce_sent", total=result.total, success=result.success, failed=result.failed, blocked=result.blocked),
             reply_markup=admin_group_keyboard("comms"),
         )
     except RateLimitExceeded as exc:
@@ -824,6 +825,7 @@ async def admin_announcement_batch_action(
                 total=resume_result.total,
                 success=resume_result.success,
                 failed=resume_result.failed,
+                blocked=resume_result.blocked,
             )
         await _show_announcement_batches(callback, services, prefix=prefix)
     except Exception as exc:
@@ -1174,7 +1176,7 @@ async def admin_set_moderator_confirm(callback: CallbackQuery, services: Service
 @router.callback_query(F.data.regexp(r"^admin:setmoderator:\d+:ok$"))
 async def admin_set_moderator(
     callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
-    state: FSMContext | None = None,
+    state: FSMContext | None = None, bot: Bot | None = None,
 ) -> None:
     """Toggle the moderator role for the selected user (confirmed). Dangerous (TOTP):
     a moderator decides access requests and blocks users."""
@@ -1207,6 +1209,12 @@ async def admin_set_moderator(
             await _show_role_changed_card(callback, services, actor, target)
             return
         await services.users.set_role(callback.from_user.id, user_id, new_role)
+        # The moderator's own command menu follows the role (Z02-024).
+        if bot is not None:
+            if new_role == UserRole.MODERATOR:
+                await publish_moderator_commands(bot, services.settings, user_id)
+            else:
+                await clear_moderator_commands(bot, services.settings, user_id)
         if callback.message:
             user = await services.users.get_user(user_id)
             has_used_trial = not await services.trial_access.can_request_trial(user_id)
@@ -1269,6 +1277,9 @@ async def admin_block_user_confirm(
                 await safe_edit_message_text(callback.message, t("user_already_blocked"), reply_markup=user_actions_keyboard(current, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id))
             return
         result = await services.users.block_user(callback.from_user.id, user_id, revoke_active_keys=True)
+        if current.role == UserRole.MODERATOR:
+            # A blocked moderator is no moderator: the /moderator menu goes too.
+            await clear_moderator_commands(bot, services.settings, user_id)
         await _safe_notify(bot, services, user_id, "notify_user_blocked")
         if callback.message:
             user = await services.users.get_user(user_id)

@@ -2895,7 +2895,7 @@ async def test_relay_probe_connects_to_every_port_at_once(tmp_path: Path) -> Non
 
 # ── the fallback mode (hub): rate limit, ssh-probe, fallback-url ──────────────
 #
-# docs/relay.md «Режим фолбэка». In the fallback mode every client — and every RU
+# docs/relay.md#fallback-mode-hub. In the fallback mode every client — and every RU
 # relay — reaches this server from the hub's address (the hub masquerades), so a
 # limit per peer would be one bucket for everybody and the ssh-probe would connect
 # back to the hub instead of the relay that asked.
@@ -2967,6 +2967,133 @@ async def test_a_hub_rate_limit_refusal_logs_no_token(tmp_path: Path, caplog: py
         await client.close()
         await store.close()
         await harness.db.close()
+
+
+def _unknown(i: int) -> str:
+    """A well-formed token that resolves to nothing."""
+    return f"{i:043d}".replace("0", "U")
+
+
+async def test_unknown_tokens_through_a_hub_share_one_miss_budget(tmp_path: Path, limiter_clock: _FakeClock) -> None:
+    """Z10-013: misses through the hubs have one budget a minute; a served token is not touched."""
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=5,
+                          subscription_hub_miss_per_minute=3)
+    await _make_hub(harness)
+    client, store, _ = await _probe_client(harness)
+    via_hub = {"X-Test-Peer": HUB_PEER}
+    try:
+        assert (await client.get(f"/sub/{harness.token}", headers=via_hub)).status == 200
+        for i in range(3):
+            assert (await client.get(f"/sub/{_unknown(i)}", headers=via_hub)).status == 404
+        spent = await client.get(f"/sub/{_unknown(3)}", headers=via_hub)
+        assert spent.status == 429
+        assert 1 <= int(spent.headers["Retry-After"]) <= 60
+        assert await spent.text() == ""
+        # The subscriber the endpoint already served keeps working.
+        assert (await client.get(f"/sub/{harness.token}", headers=via_hub)).status == 200
+        # Outside the hubs nothing changes: a peer is its own bucket, misses are free.
+        direct = {"X-Test-Peer": "198.51.100.9"}
+        assert (await client.get(f"/sub/{_unknown(4)}", headers=direct)).status == 404
+        # The next minute the budget is back.
+        limiter_clock.advance(61)
+        assert (await client.get(f"/sub/{_unknown(5)}", headers=via_hub)).status == 404
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_a_spent_hub_miss_budget_refuses_before_the_lookup(tmp_path: Path, limiter_clock: _FakeClock) -> None:
+    """While the budget is spent a real token not served yet is refused like an unknown
+    one: the 429 comes before the lookup and tells nothing about the token."""
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=5,
+                          subscription_hub_miss_per_minute=2)
+    await _make_hub(harness)
+    client, store, _ = await _probe_client(harness)
+    via_hub = {"X-Test-Peer": HUB_PEER}
+    lookups: list[str] = []
+    real_load = store.load_active_bundle
+
+    async def _counting(token: str) -> object:
+        lookups.append(token)
+        return await real_load(token)
+
+    store.load_active_bundle = _counting  # type: ignore[method-assign]
+    try:
+        for i in range(2):
+            assert (await client.get(f"/sub/{_unknown(i)}", headers=via_hub)).status == 404
+        assert len(lookups) == 2
+        real = await client.get(f"/sub/{harness.token}", headers=via_hub)
+        unknown = await client.get(f"/sub/{_unknown(2)}", headers=via_hub)
+        assert (real.status, unknown.status) == (429, 429)
+        assert await real.text() == await unknown.text() == ""
+        assert len(lookups) == 2, "a refused token must not be looked up"
+        limiter_clock.advance(61)
+        assert (await client.get(f"/sub/{harness.token}", headers=via_hub)).status == 200
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_a_zero_hub_miss_budget_is_off(tmp_path: Path) -> None:
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=5,
+                          subscription_hub_miss_per_minute=0)
+    await _make_hub(harness)
+    client, store, _ = await _probe_client(harness)
+    try:
+        for i in range(70):
+            assert (await client.get(f"/sub/{_unknown(i)}", headers={"X-Test-Peer": HUB_PEER})).status == 404
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_a_spent_hub_miss_budget_is_logged_once_a_window(
+    tmp_path: Path, limiter_clock: _FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=5,
+                          subscription_hub_miss_per_minute=1)
+    await _make_hub(harness)
+    client, store, _ = await _probe_client(harness)
+    try:
+        with caplog.at_level(logging.WARNING, logger="subscription_server.server"):
+            assert (await client.get(f"/sub/{_unknown(0)}", headers={"X-Test-Peer": HUB_PEER})).status == 404
+            for i in range(1, 6):
+                assert (await client.get(f"/sub/{_unknown(i)}", headers={"X-Test-Peer": HUB_PEER})).status == 429
+        lines = [r.getMessage() for r in caplog.records if "hub miss budget" in r.getMessage()]
+        assert len(lines) == 1
+        assert _unknown(3) not in caplog.text
+        assert HUB_PEER not in caplog.text
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+def test_a_revoked_token_leaves_the_served_set() -> None:
+    from subscription_server.server import _HubMissBudget
+
+    budget = _HubMissBudget()
+    budget.served(7)
+    assert budget.refused(7, 1) == 0
+    budget.missed(7, 1)  # the token stopped resolving: one miss, and it is no longer "served"
+    assert budget.refused(7, 1) > 0
+    for key in range(_HubMissBudget.KNOWN_MAX + 10):
+        budget.served(key + 100)
+    assert len(budget._known) == _HubMissBudget.KNOWN_MAX
+
+
+def test_the_limiter_can_say_when_without_counting() -> None:
+    limiter = RateLimiter()
+    assert limiter.retry_after(1, "a", 60, burst=2) == 0
+    limiter.check(1, "a", 60, burst=2)
+    assert limiter.retry_after(1, "a", 60, burst=2) == 0
+    limiter.check(1, "a", 60, burst=2)
+    assert limiter.retry_after(1, "a", 60, burst=2) >= 1
+    # Asking consumed nothing: the window still holds exactly two calls.
+    assert limiter._windows[1, "a"][1] == 2
 
 
 def test_the_token_bucket_is_not_the_token_or_its_fingerprint() -> None:

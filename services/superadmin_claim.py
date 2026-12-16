@@ -67,7 +67,11 @@ _MAX_CLAIM_FILE_BYTES = 4096
 CLAIM_FILE_VERSION = 1
 
 PER_USER_ATTEMPTS = 5
-GLOBAL_ATTEMPTS = 20
+# The overall cap is not what keeps the 128-bit code safe (guessing it is hopeless
+# either way); it only bounds the work. At 20 an hour, a few throwaway accounts
+# could lock the operator out of their own install link for the hour (audit
+# Z02-021), so it is 200 — 40 accounts' worth of the per-user limit.
+GLOBAL_ATTEMPTS = 200
 ATTEMPT_WINDOW_SECONDS = 3600
 # Telegram user ids are positive, so 0 can never collide with a real user's
 # rate-limit window.

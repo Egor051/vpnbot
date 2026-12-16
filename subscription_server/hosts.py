@@ -13,7 +13,9 @@ The counts go to ``$RUNTIME_DIRECTORY/hosts.json`` (systemd sets the variable fo
 reads the file and keeps what it saw in its database, so a restart of the endpoint (which
 empties the directory) loses at most what the bot has not read yet. Written atomically, at
 most once a minute and when the process stops. Without the variable (a test, a run by hand)
-nothing is counted.
+nothing is counted. The file never exceeds :data:`utils.hosts_file.HOSTS_FILE_MAX_BYTES`, the
+limit the bot reads it with: the oldest days go first, and a day that alone would not fit
+stops counting new subscriptions (the file written before stays).
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from utils.hosts_file import HOSTS_FILE_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -67,13 +71,18 @@ class HostCounter:
         *,
         clock: Callable[[], float] = time.time,
         flush_every: float = FLUSH_EVERY_SECONDS,
+        max_bytes: int = HOSTS_FILE_MAX_BYTES,
     ) -> None:
         self.path = path
         self.clock = clock
         self.flush_every = flush_every
+        self.max_bytes = max_bytes
         self.days: dict[str, dict[str, set[str]]] = {}
         self._last_flush = 0.0
         self._dirty = False
+        # The day whose counts alone would not fit in max_bytes: it counts no new
+        # subscription (a new day counts again).
+        self._full_day: str | None = None
 
     def record(self, host: str | None, fingerprint: str) -> None:
         """One served subscription: *fingerprint* fetched through *host* today."""
@@ -88,7 +97,7 @@ class HostCounter:
         ):
             return
         seen = per_day.setdefault(name, set())
-        if fingerprint not in seen and len(seen) < MAX_PER_HOST:
+        if fingerprint not in seen and len(seen) < MAX_PER_HOST and day != self._full_day:
             seen.add(fingerprint)
             self._dirty = True
         for old in sorted(self.days)[:-KEEP_DAYS]:
@@ -108,8 +117,11 @@ class HostCounter:
         """Write the file (atomically, 0600). Never raises: counting must not cost a
         subscription its answer."""
         self._last_flush = self.clock()
+        data = self._encode_within_limit()
+        if data is None:
+            self._dirty = False
+            return
         try:
-            data = json.dumps(self.snapshot(), sort_keys=True).encode("utf-8")
             fd, tmp = tempfile.mkstemp(dir=str(self.path.parent), prefix=f".{self.path.name}.")
             try:
                 os.fchmod(fd, 0o600)
@@ -123,3 +135,21 @@ class HostCounter:
             self._dirty = False
         except OSError as exc:
             logger.warning("subscription: the host counter could not be written (%s)", type(exc).__name__)
+
+    def _encode_within_limit(self) -> bytes | None:
+        """The file's bytes, never over max_bytes: the oldest days are dropped first; when
+        today alone would not fit, None (nothing written, today counts no more)."""
+        data = json.dumps(self.snapshot(), sort_keys=True).encode("utf-8")
+        while len(data) > self.max_bytes and len(self.days) > 1:
+            oldest = min(self.days)
+            del self.days[oldest]
+            logger.warning("subscription: hosts.json over %d bytes, day %s dropped", self.max_bytes, oldest)
+            data = json.dumps(self.snapshot(), sort_keys=True).encode("utf-8")
+        if len(data) <= self.max_bytes:
+            return data
+        self._full_day = max(self.days) if self.days else None
+        logger.warning(
+            "subscription: hosts.json would be %d bytes (max %d): not written, no more subscriptions counted today",
+            len(data), self.max_bytes,
+        )
+        return None

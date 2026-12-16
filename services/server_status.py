@@ -23,13 +23,14 @@ _PROC_NET_DEV = "/proc/net/dev"
 # WARP, bridges, veth, docker, …) have their device node here; NICs do not.
 _SYS_VIRTUAL_NET = "/sys/devices/virtual/net"
 
-# Number of columns (buckets) in the network history. One bucket is emitted per
-# Telegram render (see :meth:`ServerStatusService.snapshot_averaged`), each
-# averaging the ~render-interval worth of one-second samples gathered since the
-# previous render. At the panel's 3s cadence 20 columns span ≈ the last minute.
-# This single window feeds the sparkline *and* the avg/peak/trend figures, so all
-# four always describe the identical render-synchronized minute.
+# Number of columns (buckets) in the network history: a ring buffer the one
+# shared sampler fills (audit Z04-035, option b) and every render only reads.
+# The sampler closes a column every _BUCKET_TICKS ticks (≈3 s at its 1 s cadence,
+# the panel's refresh interval), so 20 columns span ≈ the last minute however
+# many admins watch. This single window feeds the sparkline *and* the
+# avg/peak/trend figures, so all four always describe the identical minute.
 _SPARKLINE_POINTS = 20
+_BUCKET_TICKS = 3
 # Number of most-recent samples averaged for the panel's head-line rate metrics
 # (CPU%, network in/out). At the sampler's 1s cadence this smooths roughly the
 # last 3 seconds — matching the panel's render interval — so the figures stop
@@ -355,19 +356,21 @@ class ServerStatusService:
         # :meth:`snapshot_averaged` to smooth the head-line rate metrics. Filled
         # in every :meth:`_sample_once` regardless of detailed mode.
         self._recent: deque[ServerStatus] = deque(maxlen=_AVERAGING_SAMPLES)
-        # Finished network columns, one per Telegram render, flushed by
-        # :meth:`snapshot_averaged` and kept split by direction. This single
-        # window backs both the sparkline (the per-column in+out total) and the
-        # avg/peak/trend figures (per direction), so the two never drift apart.
-        # Bounded to the sparkline width so it holds exactly the visible window.
+        # Finished network columns, closed by the sampler every _BUCKET_TICKS
+        # ticks and kept split by direction: a ring buffer (bounded to the
+        # sparkline width) that renders only read, so two admins watching the
+        # card see the same minute and opening it resets nothing (Z04-035). This
+        # single window backs both the sparkline (the per-column in+out total) and
+        # the avg/peak/trend figures (per direction), so the two never drift apart.
         self._net_in_buckets: deque[float] = deque(maxlen=_SPARKLINE_POINTS)
         self._net_out_buckets: deque[float] = deque(maxlen=_SPARKLINE_POINTS)
-        # Per-second throughput accumulated since the previous render, split by
-        # direction. The next render averages each into a single bucket and clears
-        # the lists, so every sampled second feeds exactly one column — it can
-        # never bleed across columns the way a sliding-window downsample did.
+        # Per-second throughput of the column in progress, split by direction,
+        # and how many sampler ticks it has run. At _BUCKET_TICKS the sampler
+        # averages each list into one column and clears them, so every sampled
+        # second feeds exactly one column — at most _BUCKET_TICKS floats each.
         self._bucket_in_samples: list[float] = []
         self._bucket_out_samples: list[float] = []
+        self._bucket_ticks = 0
 
     @property
     def detailed(self) -> bool:
@@ -410,15 +413,15 @@ class ServerStatusService:
     def reset_network_history(self) -> None:
         """Drop the accumulated network-history window.
 
-        Called when the status panel is freshly opened so the sparkline — and the
-        avg/peak/trend figures derived from the same window — start empty instead
-        of showing stale columns left over from a previous viewing, which would
-        otherwise misrepresent the current moment.
+        Called when the detailed mode is switched off, so a later re-enable
+        starts from a clean window. Opening the panel no longer calls it: the
+        window is the sampler's, shared by every viewer (Z04-035).
         """
         self._net_in_buckets.clear()
         self._net_out_buckets.clear()
         self._bucket_in_samples.clear()
         self._bucket_out_samples.clear()
+        self._bucket_ticks = 0
 
     async def run(self) -> None:
         """Continuously sample host metrics until cancelled.
@@ -463,17 +466,11 @@ class ServerStatusService:
         detailed avg/peak/trend stats are all point-in-time or already
         aggregated, so re-averaging them here would be wrong.
 
-        The detailed network figures are the exception: this method is the render
-        path (one call per Telegram update), so it doubles as the network
-        history's clock. On each call, in detailed mode, the per-second samples
-        gathered since the previous render are averaged into one column (per
-        direction), appended to the rolling bucket window and the accumulators
-        reset. Driving the buckets off the render — rather than re-downsampling a
-        sliding history every tick — means a sampled second lands in exactly one
-        column and never shifts between columns over time. The ``net_sparkline``,
-        the avg/peak figures and the up/down trends are then all derived from that
-        same window, so they stay in lock-step with one another and with the
-        render that produced them.
+        The detailed network figures (``net_sparkline``, avg/peak, up/down
+        trends) are read off the sampler's column window, which this method only
+        reads (Z04-035, option b): any number of viewers and renders see the same
+        minute, and none of them changes it. They are all derived from that one
+        window, so they stay in lock-step with one another.
 
         Availability mirrors :meth:`_sample_once`: a metric is reported available
         (with the window mean) when at least one sample in the window had it, and
@@ -508,18 +505,9 @@ class ServerStatusService:
             net_out = 0.0
             net_available = False
 
-        # Flush the in-progress bucket in lock-step with this render: average the
-        # samples gathered since the previous render into one column per direction,
-        # freeze them into the rolling window and reset the accumulators. Skip an
-        # empty accumulator so back-to-back renders don't emit a spurious zero
-        # column. In base mode there are no buckets — keep whatever the latest
-        # sample carried (all ``None``).
+        # Read-only: the sampler closes the columns. In base mode there are no
+        # columns — keep whatever the latest sample carried (all ``None``).
         if latest.detailed_enabled:
-            if self._bucket_in_samples:
-                self._net_in_buckets.append(_mean(self._bucket_in_samples))
-                self._net_out_buckets.append(_mean(self._bucket_out_samples))
-                self._bucket_in_samples.clear()
-                self._bucket_out_samples.clear()
             net_detail = self._net_bucket_stats()
         else:
             net_detail = {
@@ -544,7 +532,7 @@ class ServerStatusService:
         )
 
     def _net_bucket_stats(self) -> dict[str, Any]:
-        """Derive the detailed network figures from the render-driven buckets.
+        """Derive the detailed network figures from the sampler's column window.
 
         The sparkline (per-column in+out total), the avg/peak and the up/down
         trends are all read off the same per-direction bucket window, so they
@@ -644,18 +632,26 @@ class ServerStatusService:
         off so the sampler does no extra ``/proc`` reads in the base view.
 
         The network avg/peak/trend are deliberately *not* computed here: they are
-        derived per render by :meth:`snapshot_averaged` from the same buckets that
+        derived per render by :meth:`snapshot_averaged` from the same columns that
         build the sparkline, so all four describe one identical window. This method
-        only accumulates each second's throughput into the in-progress bucket.
+        accumulates each second's throughput into the column in progress and,
+        every _BUCKET_TICKS ticks, closes it into the ring buffer (Z04-035).
         """
         if not self._detailed:
             return {}
         if net_available:
-            # Feed this second's throughput into the in-progress bucket (per
-            # direction); the next render (snapshot_averaged) averages and freezes
-            # it into one column. The sparkline and avg/peak are built there.
             self._bucket_in_samples.append(net_in)
             self._bucket_out_samples.append(net_out)
+        self._bucket_ticks += 1
+        if self._bucket_ticks >= _BUCKET_TICKS:
+            # Close the column on the sampler's clock. A column with no
+            # net-available second is skipped rather than drawn as zero.
+            if self._bucket_in_samples:
+                self._net_in_buckets.append(_mean(self._bucket_in_samples))
+                self._net_out_buckets.append(_mean(self._bucket_out_samples))
+            self._bucket_in_samples.clear()
+            self._bucket_out_samples.clear()
+            self._bucket_ticks = 0
         loadavg = _read_loadavg()
         return {
             "load1": loadavg[0] if loadavg else None,

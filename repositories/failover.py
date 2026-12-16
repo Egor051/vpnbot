@@ -1,4 +1,4 @@
-"""Persistence of the fallback mode (docs/relay.md «Режим фолбэка», services/fallback.py).
+"""Persistence of the fallback mode (docs/relay.md#fallback-mode-hub, services/fallback.py).
 
 * ``failover_names`` — the DNS failover set: the names whose A record the bot
   switches between the main server's IPv4 and the hub's, with what the last write

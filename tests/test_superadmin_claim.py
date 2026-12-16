@@ -267,6 +267,16 @@ async def test_global_rate_limit_caps_all_users_together(world: World) -> None:
     assert world.claim_path.exists()
 
 
+async def test_twenty_throwaway_accounts_no_longer_lock_the_operator_out(world: World) -> None:
+    """Z02-021: the overall cap is 200 an hour (it was 20); the per-user one stays 5."""
+    assert (GLOBAL_ATTEMPTS, PER_USER_ATTEMPTS) == (200, 5)
+    _write_claim(world.claim_path)
+    for attempt in range(20):
+        assert await world.claim("D" * 22, user_id=2000 + attempt) is ClaimOutcome.REJECTED
+
+    assert await world.claim(CODE, user_id=9999) is ClaimOutcome.CLAIMED
+
+
 # ── atomicity ─────────────────────────────────────────────────────────────────
 
 

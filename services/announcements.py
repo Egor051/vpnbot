@@ -5,11 +5,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 
 from models.dto import RecipientFilter, User
 from models.enums import AuditEntityType
-from repositories.announcements import AnnouncementBatch, AnnouncementRepository
+from repositories.announcements import BLOCKED_BY_USER_ERROR, AnnouncementBatch, AnnouncementRepository
 from repositories.users import UserRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, InvalidTransition, NotFound
@@ -38,6 +38,13 @@ class AnnouncementResult:
     failed_user_ids: tuple[int, ...] = ()
     skipped_user_ids: tuple[int, ...] = ()
     cancelled: bool = False
+    # Recipients who blocked the bot (Telegram 403): skipped for good, never retried,
+    # and not counted in ``failed`` (Z02-023).
+    blocked_user_ids: tuple[int, ...] = ()
+
+    @property
+    def blocked(self) -> int:
+        return len(self.blocked_user_ids)
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +153,7 @@ class AnnouncementService:
         delivered_user_ids: list[int] = []
         failed_user_ids: list[int] = []
         skipped_user_ids: list[int] = []
+        blocked_user_ids: list[int] = []
         while True:
             recipients = await self.users_repo.list_announcement_recipients_after(last_seen_id=last_seen_id, limit=self.batch_size)
             if not recipients:
@@ -159,10 +167,12 @@ class AnnouncementService:
                     skipped_user_ids.append(target_id)
                     logger.warning("Skipping broadcast recipient with non-private chat id=%s", target_id)
                     continue
-                sent, _error = await self._send_text(bot, target_id, text)
+                sent, error = await self._send_text(bot, target_id, text)
                 if sent:
                     success += 1
                     delivered_user_ids.append(target_id)
+                elif error == BLOCKED_BY_USER_ERROR:
+                    blocked_user_ids.append(target_id)
                 else:
                     failed += 1
                     failed_user_ids.append(target_id)
@@ -178,6 +188,7 @@ class AnnouncementService:
             delivered_user_ids=tuple(delivered_user_ids),
             failed_user_ids=tuple(failed_user_ids),
             skipped_user_ids=tuple(skipped_user_ids),
+            blocked_user_ids=tuple(blocked_user_ids),
         )
         logger.info(
             "Text broadcast completed: total=%s success=%s failed=%s",
@@ -294,6 +305,7 @@ class AnnouncementService:
         delivered_user_ids: list[int] = []
         failed_user_ids: list[int] = []
         skipped_user_ids: list[int] = []
+        blocked_user_ids: list[int] = []
         while True:
             recipients = await self._fetch_recipient_page(recipient_filter, last_seen_id)
             if not recipients:
@@ -307,10 +319,12 @@ class AnnouncementService:
                     skipped_user_ids.append(target_id)
                     logger.warning("Skipping announcement recipient with non-private chat id=%s", target_id)
                     continue
-                sent, _error = await self._copy_message(bot, target_id, from_chat_id, message_id)
+                sent, error = await self._copy_message(bot, target_id, from_chat_id, message_id)
                 if sent:
                     success += 1
                     delivered_user_ids.append(target_id)
+                elif error == BLOCKED_BY_USER_ERROR:
+                    blocked_user_ids.append(target_id)
                 else:
                     failed += 1
                     failed_user_ids.append(target_id)
@@ -326,6 +340,7 @@ class AnnouncementService:
             delivered_user_ids=tuple(delivered_user_ids),
             failed_user_ids=tuple(failed_user_ids),
             skipped_user_ids=tuple(skipped_user_ids),
+            blocked_user_ids=tuple(blocked_user_ids),
         )
         logger.info(
             "Announcement completed: total=%s success=%s failed=%s last_seen_id=%s failed_user_ids=%s skipped_user_ids=%s",
@@ -416,6 +431,9 @@ class AnnouncementService:
                     sent, error = await self._copy_message(bot, delivery.user_id, batch.from_chat_id, batch.message_id)
                     if sent:
                         await self._mark_delivery_safe(batch.id, delivery.user_id, "sent", now)
+                    elif error == BLOCKED_BY_USER_ERROR:
+                        # Final: «Повторить» re-sends failed deliveries only.
+                        await self._mark_delivery_safe(batch.id, delivery.user_id, "skipped", now, BLOCKED_BY_USER_ERROR)
                     else:
                         await self._mark_delivery_safe(batch.id, delivery.user_id, "failed", now, error or "send failed")
                     if self.delay_seconds > 0:
@@ -488,6 +506,7 @@ class AnnouncementService:
             failed_user_ids=result.failed_user_ids,
             skipped_user_ids=result.skipped_user_ids,
             cancelled=True,
+            blocked_user_ids=result.blocked_user_ids,
         )
 
     async def _ledger_result(self, announcement_id: int, *, last_seen_id: int | None) -> AnnouncementResult:
@@ -501,15 +520,19 @@ class AnnouncementService:
         delivered = grouped.get("sent", ())
         failed = grouped.get("failed", ())
         skipped = grouped.get("skipped", ())
+        blocked = grouped.get("blocked", ())
         return AnnouncementResult(
             announcement_id=announcement_id,
             total=batch.total_count,
             success=len(delivered),
+            # The other skips (no longer eligible, a non-private id) still count as
+            # failed; the blocked-the-bot ones have their own counter.
             failed=len(failed) + len(skipped),
             last_seen_id=last_seen_id,
             delivered_user_ids=delivered,
             failed_user_ids=failed,
             skipped_user_ids=skipped,
+            blocked_user_ids=blocked,
         )
 
     async def _fetch_recipient_page(self, recipient_filter: RecipientFilter | None, last_seen_id: int | None) -> list[User]:
@@ -558,13 +581,20 @@ class AnnouncementService:
     ) -> tuple[bool, str | None]:
         """Run ``send`` with bounded retries that honour Telegram flood-control.
 
-        A ``TelegramRetryAfter`` is retried (after sleeping the requested back-off)
-        up to :data:`_MAX_SEND_ATTEMPTS` times; any other error fails immediately.
+        Returns ``(sent, error)``. A ``TelegramRetryAfter`` is retried (after
+        sleeping the requested back-off) up to :data:`_MAX_SEND_ATTEMPTS` times;
+        ``TelegramForbiddenError`` (the user blocked the bot or deleted the
+        account) returns ``(False, BLOCKED_BY_USER_ERROR)`` at once — no retry will
+        reach them, and the callers skip them for good; any other error fails
+        immediately.
         """
         for attempt in range(1, _MAX_SEND_ATTEMPTS + 1):
             try:
                 await send()
                 return True, None
+            except TelegramForbiddenError:
+                logger.info("%s skipped: user_id=%s blocked the bot", what, target_id)
+                return False, BLOCKED_BY_USER_ERROR
             except TelegramRetryAfter as exc:
                 if attempt < _MAX_SEND_ATTEMPTS and exc.retry_after <= _MAX_RETRY_AFTER_SECONDS:
                     await asyncio.sleep(max(exc.retry_after, 0))

@@ -277,12 +277,25 @@ class TrialAccessService:
 
                     from bot.messages import awg_config_filename
 
-                    # The AWG config goes as a document.
-                    config_bytes = result.config_text.encode("utf-8")
-                    filename = awg_config_filename(result.key)
+                    # Two messages: the key card (HTML, like the other protocols), then
+                    # the .conf with the client config itself — the file AmneziaWG
+                    # imports. result.config_text is the card, never the file body.
+                    await self.bot.send_message(
+                        user_id,
+                        i18n.t(
+                            "trial_key_delivered",
+                            label="AmneziaWG",
+                            id=result.key.id,
+                            days=TRIAL_DAYS,
+                            config_text=result.config_text,
+                        ),
+                    )
+                    config_plain = await self.awg.get_awg_client_config_for_owner(  # type: ignore[attr-defined]
+                        user_id, result.key.id
+                    )
                     await self.bot.send_document(
                         user_id,
-                        document=BufferedInputFile(config_bytes, filename=filename),
+                        document=BufferedInputFile(config_plain.encode("utf-8"), filename=awg_config_filename(result.key)),
                         caption=i18n.t("trial_key_delivered_awg", id=result.key.id, days=TRIAL_DAYS),
                     )
                 else:

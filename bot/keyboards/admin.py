@@ -142,9 +142,12 @@ def server_status_keyboard(detailed_enabled: bool = False) -> InlineKeyboardMark
     button is needed because the panel auto-refreshes.
     """
     toggle_text = t("btn_server_status_detailed_on" if detailed_enabled else "btn_server_status_detailed_off")
+    # The button carries the state it sets, not «flip»: a double tap or a stale
+    # button sets the same state again instead of undoing it (audit Z04-036).
+    target = "off" if detailed_enabled else "on"
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=toggle_text, callback_data="admin:server_status:toggle_detailed")],
+            [InlineKeyboardButton(text=toggle_text, callback_data=f"admin:server_status:detailed:{target}")],
             [InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:mon")],
         ]
     )

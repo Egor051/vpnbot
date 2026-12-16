@@ -156,6 +156,7 @@ def test_start_command_sends_inline_main_menu_for_approved_users() -> None:
                 user=User(100, "user", "User", UserRole.APPROVED_USER, "now", "now", None),
                 request=None,
                 created=False,
+                retry_after_seconds=None,
             )
 
     class Users:
@@ -850,6 +851,7 @@ def test_pending_user_with_null_request_still_sees_trial_button() -> None:
                 user=User(200, "user", "User", UserRole.PENDING_USER, "now", "now", None),
                 request=None,
                 created=False,
+                retry_after_seconds=None,
             )
 
     class VpnKeys:
@@ -919,6 +921,7 @@ def test_pending_user_with_null_request_and_active_trial_shows_key() -> None:
                 user=User(200, "user", "User", UserRole.PENDING_USER, "now", "now", None),
                 request=None,
                 created=False,
+                retry_after_seconds=None,
             )
 
     class VpnKeys:
