@@ -43,7 +43,7 @@ class ShellRunner:
         args: Sequence[str],
         *,
         input_text: str | None = None,
-        timeout: float = 15.0,
+        timeout: float | None = 15.0,
         sensitive_values: Sequence[str] = (),
         max_output_chars: int | None = None,
         env: Mapping[str, str] | None = None,
@@ -58,6 +58,8 @@ class ShellRunner:
         (``wg genkey``) does not list it there. stdout is never logged.
 
         *env* replaces the child's whole environment (None: the caller's, as before).
+        *timeout* None: no limit — the child ends the run (a caller that has its own
+        guard, such as the relay agent's long ``update``).
         """
         if not args:
             raise ValueError("args must not be empty")

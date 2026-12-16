@@ -203,7 +203,7 @@ def step_plan(ctx: Any) -> int:
         ctx.event("plan", text=f"{archive}: cannot be taken — {why}", reason="refused", refused=why)
         return 1
     path = archive_path(archive)
-    rc, check = redeploy(ctx, archive, check=True, timeout=lib.mode_of(MODE).timeout("plan") - 60)
+    rc, check = redeploy(ctx, archive, check=True, timeout=lib.mode_of(MODE).budget("plan") - 60)
     update.save(ctx, CHECK_LOG, check)
     block = update.report_block(check, ROLLBACK_PLAN)
     if rc != 0 or not block:
@@ -244,7 +244,7 @@ def step_apply(ctx: Any) -> int:
     _, head = git(ctx, "rev-parse", "HEAD")
     if head.strip() != plan.get("head"):
         return refuse(ctx, "the checkout moved since the plan (a deploy?) — nothing was rolled back; start the rollback again")
-    rc, out = redeploy(ctx, archive, check=False, timeout=lib.mode_of(MODE).timeout("apply") - 120)
+    rc, out = redeploy(ctx, archive, check=False, timeout=lib.mode_of(MODE).budget("apply") - 120)
     update.save(ctx, DEPLOY_LOG, out)
     update.save(ctx, VERDICT_FILE, json.dumps(update.deploy_verdict(out, rc)))
     if ROLLBACK_OK in out:

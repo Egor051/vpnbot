@@ -416,7 +416,7 @@ it). Now:
 
 ### The Phase 1 stamp
 
-On a relay with one vCPU the gate takes ~13 minutes, and the recommended flow ran it twice:
+On a relay with one vCPU the gate takes over 40 minutes (he2, 2026-12-16; ~13 when the stamp came in), and the recommended flow ran it twice:
 `CHECK=1`, then the deploy. A **fully green** `CHECK=1` run — the tests passed and nothing a real
 deploy stops on was reported (unit or backend drift, host files, ssh, ufw, host invariants, …) —
 writes `/var/lib/vpn-bot-deploy/phase1-ok` (root, 0600, written atomically):
@@ -528,7 +528,14 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
   line, «⬆️ Обновить бота» and «⬆️ Обновить агент» ask systemd (`systemctl show -p LoadState -p
   Result vpn-bot-deploy.service`, else the unit's journal since the start: «Failed with result
   'oom-kill'»): the bot then says «деплой убит нехваткой памяти (OOM)» instead of «шаг
-  неизвестен» (`reason=oom_killed`, the waiter's own, like `timeout`).
+  неизвестен» (`reason=oom_killed`, the waiter's own, like `timeout` and `stalled`).
+- **No total limit on the wait.** «⬆️ Обновить бота» (plan's `CHECK=1` and apply) and «⬆️ Обновить
+  агент» wait for the deploy for as long as it runs: on these 1 vCPU hosts Phase 1 alone runs over
+  40 minutes, and a total limit only reported a slow deploy as failed while it went on (he2,
+  2026-12-16: the relay agent's 2580 s ran out at test 7909 of 8167). The wait stops when the
+  deploy prints nothing for 30 minutes (`DEPLOY_QUIET_LIMIT` / `UPDATE_QUIET_LIMIT`: pytest prints a
+  character per test, and every test has its own limit) — `reason=stalled`, the deploy itself left
+  running (`systemctl status vpn-bot-deploy`).
 
 The real kernel and systemd run in CI: `tests/e2e/run_phase1_oom_e2e.sh` (job `phase1-oom-e2e`).
 

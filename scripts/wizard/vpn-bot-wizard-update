@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import collections
 import contextlib
 import json
 import os
@@ -90,12 +91,16 @@ _SCHEMA_RE = re.compile(r"^CURRENT_SCHEMA_VERSION\s*=\s*(\d+)", re.MULTILINE)
 # against deploy.sh's DEPLOY_FAIL_REASONS and the bot's i18n.
 # --------------------------------------------------------------------------- #
 # deploy.sh's reason=<class> (its DEPLOY_FAIL_REASONS), plus the waiter's own:
-# "timeout" — the deploy did not finish while the caller waited for it; "oom_killed" —
-# it printed no result line and systemd says its unit was killed for memory
-# (dv_unit_oom, which the caller asks after a run without a result line).
+# "timeout" — the deploy did not finish within the waiter's TOTAL limit (exit 124: the
+# version rollback's wait; a relay agent older than the quiet limit answers it for
+# `update` too); "oom_killed" — it printed no result line and systemd says its unit was
+# killed for memory (dv_unit_oom, which the caller asks after a run without a result
+# line); "stalled" — the deploy printed nothing for the waiter's QUIET limit and the
+# waiter stopped waiting (the deploy waits of `update`: no total limit — the caller sets
+# it over the "timeout" this function reads from exit 124).
 DEPLOY_REASONS = (
     "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
-    "timeout", "oom_killed",
+    "timeout", "oom_killed", "stalled",
 )
 _DV_RESULT = re.compile(
     r"\[deploy:result (?:ok|noop|failed step=(?P<step>[a-z_]{1,32}) reason=(?P<reason>[a-z_]{1,32}))\]"
@@ -325,13 +330,31 @@ def live_schema() -> str:
 
 
 PROGRESS_EVERY = 2.0
+# The update's deploy waits (plan's CHECK=1, apply) have NO total limit (lib MODES["update"]:
+# a slow 1 vCPU host is not a failure); a deploy that prints nothing for this long is hung —
+# pytest prints a character per test and every test has its own limit (pytest-timeout) —
+# and the wait stops: reason «stalled», the deploy itself is left alone. The relay agent's
+# UPDATE_QUIET_LIMIT is the same number.
+DEPLOY_QUIET_LIMIT = 1800
+if lib.SELFTEST and os.environ.get("VPN_BOT_WIZARD_SELFTEST_QUIET", "").isdigit():
+    DEPLOY_QUIET_LIMIT = int(os.environ["VPN_BOT_WIZARD_SELFTEST_QUIET"])
+# What run_streaming keeps of a deploy's output (the deploy log on disk has all of it): the
+# head — redeploy.sh's «launching … (log: …)» line — and the newest part; a deploy prints a
+# few hundred KB, this bounds a runaway one now that the wait has no total limit.
+STREAM_HEAD_MAX = 64 * 1024
+STREAM_TAIL_MAX = 2 * 1024 * 1024
 
 
-def run_streaming(ctx: Any, argv: list[str], *, env: dict[str, str], timeout: int) -> tuple[int, str]:
+def run_streaming(
+    ctx: Any, argv: list[str], *, env: dict[str, str], timeout: int | None = None, quiet: int | None = None,
+) -> tuple[int, str]:
     """ctx.run for redeploy.sh, reading its output WHILE it runs: every PROGRESS_EVERY
     seconds a ``deploy`` event carries deploy_progress of the output so far — the
     steps and the tests the bot shows (bot/wizard_views.py). The same tool fence and
-    environment as the library's run_cmd; (exit code, output), 124 on a timeout."""
+    environment as the library's run_cmd; (exit code, output), 124 when *timeout*
+    seconds pass in all (the version rollback) or — *quiet* — when it prints nothing for
+    that long (the update: no total limit); the last line of the output says which. The
+    text kept is bounded (STREAM_HEAD_MAX + STREAM_TAIL_MAX, the middle dropped)."""
     exe = lib.tool_allowed(argv[0])
     if exe is None:
         return 127, f"{argv[0]}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)"
@@ -346,28 +369,57 @@ def run_streaming(ctx: Any, argv: list[str], *, env: dict[str, str], timeout: in
         return 127, f"{argv[0]}: not found"
     assert proc.stdout is not None
     fd = proc.stdout.fileno()
-    chunks: list[bytes] = []
-    deadline = time.monotonic() + timeout
+    head = bytearray()
+    tail: collections.deque[bytes] = collections.deque()
+    kept = dropped = 0
+    start = time.monotonic()
+    deadline = None if timeout is None else start + timeout
+    silent_until = None if quiet is None else start + quiet
     told, last = 0.0, None
     rc: int | None = None
+    why = ""
+
+    def keep(data: bytes) -> None:
+        nonlocal kept, dropped
+        room = STREAM_HEAD_MAX - len(head)
+        if room > 0:
+            head.extend(data[:room])
+            data = data[room:]
+        if not data:
+            return
+        tail.append(data)
+        kept += len(data)
+        while kept > STREAM_TAIL_MAX and len(tail) > 1:
+            gone = tail.popleft()
+            kept -= len(gone)
+            dropped += len(gone)
 
     def text() -> str:
-        return b"".join(chunks).decode("utf-8", errors="replace")
+        cut = f"\n[… {dropped} bytes of output not kept …]\n".encode() if dropped else b""
+        return (bytes(head) + cut + b"".join(tail)).decode("utf-8", errors="replace")
 
     while rc is None:
-        left = deadline - time.monotonic()
-        if left <= 0:
+        now = time.monotonic()
+        if deadline is not None and now >= deadline:
+            why = f"timed out after {timeout}s"
+        elif silent_until is not None and now >= silent_until:
+            why = f"printed nothing for {quiet}s — stopped waiting"
+        if why:
             proc.kill()
             proc.wait()
             rc = 124
             break
-        ready, _, _ = select.select([fd], [], [], min(left, PROGRESS_EVERY))
+        ends = [t for t in (deadline, silent_until) if t is not None]
+        wait = min([PROGRESS_EVERY, *(t - now for t in ends)])
+        ready, _, _ = select.select([fd], [], [], wait)
         if ready:
             data = os.read(fd, 65536)
             if not data:
                 rc = proc.wait()
                 break
-            chunks.append(data)
+            keep(data)
+            if quiet is not None:
+                silent_until = time.monotonic() + quiet
         if time.monotonic() - told >= PROGRESS_EVERY:
             told = time.monotonic()
             progress = deploy_progress(text())
@@ -375,7 +427,7 @@ def run_streaming(ctx: Any, argv: list[str], *, env: dict[str, str], timeout: in
                 last = progress
                 with contextlib.suppress(Exception):
                     ctx.event("deploy", progress=progress)
-    out = text() + (f"\n{argv[0]}: timed out after {timeout}s" if rc == 124 else "")
+    out = text() + (f"\n{argv[0]}: {why}" if why else "")
     with contextlib.suppress(Exception):
         ctx.event("deploy", progress=deploy_progress(out))
     ctx.log.write(f"$ {' '.join(argv)}  (exit {rc})\n{out.rstrip()}")
@@ -395,8 +447,13 @@ def unit_oom(ctx: Any, since: float) -> list[str]:
 def run_verdict(ctx: Any, out: str, rc: int, since: float) -> dict[str, Any]:
     """deploy_verdict of a redeploy run; one that failed WITHOUT a result line and whose unit
     systemd killed for memory is "oom_killed", with systemd's lines as the evidence — not
-    «шаг неизвестен» (2026-12-04: OOMPolicy=stop took vpn-bot-deploy with deploy.sh in it)."""
+    «шаг неизвестен» (2026-12-04: OOMPolicy=stop took vpn-bot-deploy with deploy.sh in it).
+    The update's redeploy waits with no total limit: its 124 is DEPLOY_QUIET_LIMIT — "stalled"."""
     verdict = deploy_verdict(out, rc)
+    if rc == 124:
+        # Where it went quiet: the deploy's last lines and the wait's own (as the relay agent shows it).
+        lines = [ln.strip()[:DV_EXCERPT_CHARS] for ln in out.splitlines() if ln.strip()]
+        verdict = {**verdict, "reason": "stalled", "excerpt": verdict["excerpt"] or lines[-4:]}
     if rc not in (0, 124) and not dv_has_result(out):
         evidence = unit_oom(ctx, since)
         if evidence:
@@ -405,14 +462,14 @@ def run_verdict(ctx: Any, out: str, rc: int, since: float) -> dict[str, Any]:
     return verdict
 
 
-def redeploy(ctx: Any, *, check: bool, timeout: int) -> tuple[int, str]:
+def redeploy(ctx: Any, *, check: bool) -> tuple[int, str]:
     env = {"REDEPLOY_ATTACH": "pipe"}
     if check:
         env["CHECK"] = "1"
     if ctx.params.get("force") == "1":
         env["FORCE"] = "1"
     ctx.say("CHECK=1 redeploy (Phase 1, read-only)" if check else "redeploy: deploy.sh restarts the bot; the run continues in its own unit")
-    return run_streaming(ctx, ["bash", f"{app()}/scripts/redeploy.sh"], env=env, timeout=timeout)
+    return run_streaming(ctx, ["bash", f"{app()}/scripts/redeploy.sh"], env=env, quiet=DEPLOY_QUIET_LIMIT)
 
 
 def save(ctx: Any, name: str, text: str) -> None:
@@ -482,7 +539,7 @@ def step_plan(ctx: Any) -> int:
         ctx.event("plan", text="\n".join(lines), noop=True, commits=0, schema_from=schema_head, schema_to=schema_tip)
         return 0
     since = time.time()
-    rc, out = redeploy(ctx, check=True, timeout=lib.mode_of(MODE).timeout("plan") - 120)
+    rc, out = redeploy(ctx, check=True)
     save(ctx, CHECK_LOG, out)
     phase1_ok = rc == 0 and PHASE1_REPORT in out
     verdict = run_verdict(ctx, out, rc, since)
@@ -551,7 +608,7 @@ def step_apply(ctx: Any) -> int:
             "target_moved",
         )
     since = time.time()
-    rc, out = redeploy(ctx, check=False, timeout=lib.mode_of(MODE).timeout("apply") - 120)
+    rc, out = redeploy(ctx, check=False)
     save(ctx, DEPLOY_LOG, out)
     save(ctx, VERDICT_FILE, json.dumps(run_verdict(ctx, out, rc, since)))
     if DEPLOY_OK in out or NOTHING_TO_DEPLOY in out:

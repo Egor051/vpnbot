@@ -41,7 +41,9 @@ TEST SEAM: VPN_BOT_WIZARD_SELFTEST=1 re-roots every host path under
 VPN_BOT_WIZARD_ROOT, refuses any command that is not a stub in
 VPN_BOT_WIZARD_SELFTEST_BIN (or a helper next to this file), refuses to write
 outside the root, and reads every URL of fetch_url from a FILE of
-VPN_BOT_WIZARD_SELFTEST_RELEASES (a missing one is "offline": no test reaches the network). deploy.sh runs the test suite AS ROOT on the production host, so
+VPN_BOT_WIZARD_SELFTEST_RELEASES (a missing one is "offline": no test reaches the network);
+VPN_BOT_WIZARD_SELFTEST_QUIET is the update's deploy quiet limit in seconds
+(vpn-bot-wizard-update DEPLOY_QUIET_LIMIT). deploy.sh runs the test suite AS ROOT on the production host, so
 the seam must hold even there. sudo (env_reset) and systemd-run give the helpers a
 clean environment: production never sees these variables.
 """
@@ -208,10 +210,20 @@ class Mode:
     read_only: bool
     params: Mapping[str, Param] = field(default_factory=dict)
     # Seconds per step; the runner kills a step that overruns and treats it as failed.
-    timeouts: Mapping[str, int] = field(default_factory=dict)
+    # None: the step has NO total limit — its helper guards its own long wait (the update's
+    # deploy: vpn-bot-wizard-update DEPLOY_QUIET_LIMIT).
+    timeouts: Mapping[str, int | None] = field(default_factory=dict)
 
-    def timeout(self, step: str) -> int:
-        return int(self.timeouts.get(step, 300))
+    def timeout(self, step: str) -> int | None:
+        limit = self.timeouts.get(step, 300)
+        return None if limit is None else int(limit)
+
+    def budget(self, step: str) -> int:
+        """timeout() of a step that has one — a helper sizing its own wait to end inside it."""
+        limit = self.timeout(step)
+        if limit is None:
+            raise WizardError(f"{self.helper}: the {step} step has no total limit to size a wait in", 3)
+        return limit
 
 
 MODES: dict[str, Mode] = {
@@ -230,8 +242,13 @@ MODES: dict[str, Mode] = {
         helper="vpn-bot-wizard-update",
         read_only=False,
         params={"force": Param("bool", "0")},
-        # plan = CHECK=1 redeploy (Phase 1 runs the test suite), apply = the deploy.
-        timeouts={"plan": 3600, "apply": 5400, "verify": 300, "rollback": 300},
+        # plan = CHECK=1 redeploy (Phase 1 runs the test suite), apply = the deploy: NO total
+        # limit. On a 1 vCPU host a deploy with its tests runs well over 40 minutes (a relay,
+        # he2, 2026-12-16: a 43-minute limit ran out at test 7909 of 8167 while the deploy went
+        # on and finished); a limit only reported a slow deploy as failed. A HUNG deploy is told
+        # by its silence: the helper stops waiting when it prints nothing for
+        # DEPLOY_QUIET_LIMIT (reason «stalled»), and the step ends with it.
+        timeouts={"plan": None, "apply": None, "verify": 300, "rollback": 300},
     ),
     # «Сертификат и DNS» (docs/certificate.md): vpn-bot-cert issue | renew | adopt | deploy.
     # apply waits for acme.sh's DNS-01 (Cloudflare propagation) — up to 15 minutes.
@@ -639,12 +656,13 @@ def tool_allowed(name: str) -> str | None:
 def run_cmd(
     argv: Sequence[str],
     *,
-    timeout: int = COMMAND_TIMEOUT,
+    timeout: int | None = COMMAND_TIMEOUT,
     env: Mapping[str, str] | None = None,
     log: RunLog | None = None,
     stdin_text: str | None = None,
 ) -> tuple[int, str]:
-    """(exit code, stdout+stderr). 127 = not found / refused, 124 = timed out."""
+    """(exit code, stdout+stderr). 127 = not found / refused, 124 = timed out (*timeout*
+    None: no limit — a step whose helper guards itself, Mode.timeouts)."""
     args = list(argv)
     exe = tool_allowed(args[0])
     if exe is None:

@@ -168,7 +168,8 @@ the result lands in /var/lib/vpn-relay/update.json.
 
 TEST SEAM: VPN_RELAY_AGENT_SELFTEST=1 (ignored inside an SSH session) re-roots every
 path under VPN_RELAY_AGENT_ROOT and runs external commands only from
-VPN_RELAY_AGENT_SELFTEST_BIN. sshd passes no such variable (AcceptEnv is LANG LC_*
+VPN_RELAY_AGENT_SELFTEST_BIN (VPN_RELAY_AGENT_SELFTEST_QUIET: the update's quiet limit
+in seconds, not half an hour). sshd passes no such variable (AcceptEnv is LANG LC_*
 at most, PermitUserEnvironment is off), and the seam is off whenever SSH_CONNECTION
 is set.
 """
@@ -177,6 +178,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import collections
 import contextlib
 import fcntl
 import hashlib
@@ -279,9 +281,25 @@ UPDATE_LOG_MAX = 96 * 1024
 # bot as truncated, unreadable JSON.
 UPDATE_LOG_JSON_MAX = 150_000
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-# `update` runs the whole deploy (the pytest gate included) inside its transient unit;
-# the bot waits this long plus a minute for the answer (services/relays.py).
-UPDATE_TIMEOUT = 2700
+# `update` / `rollback` run the whole deploy (the pytest gate included) inside their
+# transient unit and wait for it with NO total limit. A total limit only ever reported a
+# slow deploy as failed: he2 (1 vCPU), 2026-12-16 — the old 2580 s ran out at test 7909 of
+# 8167, the deploy went on in its own unit (vpn-bot-deploy) and finished; the bot said
+# «не встало». A deploy that HANGS shows by its silence instead: pytest prints a
+# character per test and every test has its own limit (pytest-timeout, pyproject.toml),
+# the other steps print as they go or are bounded themselves. So the agent stops waiting
+# only when the deploy prints nothing for UPDATE_QUIET_LIMIT seconds (reason «stalled»;
+# the deploy itself is left alone). The bot's ssh call has no total limit either
+# (services/relays.py: a dead connection ends it through ServerAlive*).
+UPDATE_QUIET_LIMIT = 1800
+if SELFTEST and os.environ.get("VPN_RELAY_AGENT_SELFTEST_QUIET", "").isdigit():
+    UPDATE_QUIET_LIMIT = int(os.environ["VPN_RELAY_AGENT_SELFTEST_QUIET"])
+# What run_streaming keeps of a deploy's output while it waits (the deploy log on disk has
+# all of it): the head — redeploy.sh's «launching … (log: …)» line — and the newest part.
+# A deploy prints a few hundred KB; this only bounds a runaway one, now that the wait has
+# no total limit (CLAUDE.md: every read of outside data has an upper bound).
+STREAM_HEAD_MAX = 64 * 1024
+STREAM_TAIL_MAX = 2 * 1024 * 1024
 # What redeploy.sh prints when it starts deploy.sh, and the reports deploy.sh ends with.
 REDEPLOY = "scripts/redeploy.sh"
 # (redeploy.sh's "launching ... (log: <path>)" line: _DV_LOG of the DEPLOY VERDICT block.)
@@ -452,12 +470,13 @@ def command_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {"PATH": path, "LC_ALL": "C", "LANG": "C", **(extra or {})}
     if SELFTEST:
         # The whole seam, or a nested agent (update/uninstall) would run on the host.
-        env.update(VPN_RELAY_AGENT_SELFTEST="1", VPN_RELAY_AGENT_ROOT=_ROOT, VPN_RELAY_AGENT_SELFTEST_BIN=_BIN)
+        env.update(VPN_RELAY_AGENT_SELFTEST="1", VPN_RELAY_AGENT_ROOT=_ROOT, VPN_RELAY_AGENT_SELFTEST_BIN=_BIN,
+                   VPN_RELAY_AGENT_SELFTEST_QUIET=str(UPDATE_QUIET_LIMIT))
     return env
 
 
 def run(
-    args: Sequence[str], *, timeout: float = 60, check: bool = False, env: dict[str, str] | None = None
+    args: Sequence[str], *, timeout: float | None = 60, check: bool = False, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
     if _BIN:
         exe = Path(_BIN) / Path(args[0]).name
@@ -487,12 +506,15 @@ def run(
 
 
 def run_streaming(
-    args: Sequence[str], *, timeout: float, env: dict[str, str] | None = None,
+    args: Sequence[str], *, quiet: float, env: dict[str, str] | None = None,
     on_output: Any = None, every: float = 2.0,
 ) -> subprocess.CompletedProcess[str]:
     """:func:`run` for a long command whose output is read WHILE it runs: stdout and
     stderr as one stream, *on_output(text_so_far)* at most every *every* seconds
-    (the progress of `update`). 124 on a timeout (the process is killed)."""
+    (the progress of `update`). No total limit: the command is killed only when it
+    prints nothing for *quiet* seconds — 124, its stderr says so. The text kept is
+    bounded (STREAM_HEAD_MAX + STREAM_TAIL_MAX, the middle dropped)."""
+    name = args[0]
     if _BIN:
         exe = Path(_BIN) / Path(args[0]).name
         if not exe.exists():
@@ -507,25 +529,47 @@ def run_streaming(
         return subprocess.CompletedProcess(list(args), 127, "", f"{args[0]}: not found")
     assert proc.stdout is not None
     fd = proc.stdout.fileno()
-    chunks: list[bytes] = []
-    deadline = time.monotonic() + timeout
+    head = bytearray()
+    tail: collections.deque[bytes] = collections.deque()
+    kept = 0
+    dropped = 0
+    deadline = time.monotonic() + quiet
     told = 0.0
 
+    def keep(data: bytes) -> None:
+        nonlocal kept, dropped
+        room = STREAM_HEAD_MAX - len(head)
+        if room > 0:
+            head.extend(data[:room])
+            data = data[room:]
+        if not data:
+            return
+        tail.append(data)
+        kept += len(data)
+        while kept > STREAM_TAIL_MAX and len(tail) > 1:
+            gone = tail.popleft()
+            kept -= len(gone)
+            dropped += len(gone)
+
     def text() -> str:
-        return b"".join(chunks).decode("utf-8", errors="replace")
+        cut = f"\n[… {dropped} bytes of output not kept …]\n".encode() if dropped else b""
+        return (bytes(head) + cut + b"".join(tail)).decode("utf-8", errors="replace")
 
     while True:
         left = deadline - time.monotonic()
         if left <= 0:
             proc.kill()
             proc.wait()
-            return subprocess.CompletedProcess(list(args), 124, text(), f"{args[0]}: timeout after {timeout}s")
+            return subprocess.CompletedProcess(
+                list(args), 124, text(), f"{name}: printed nothing for {quiet:g}s — stopped waiting"
+            )
         ready, _, _ = select.select([fd], [], [], min(left, every))
         if ready:
             data = os.read(fd, 65536)
             if not data:
                 break
-            chunks.append(data)
+            keep(data)
+            deadline = time.monotonic() + quiet
         if on_output is not None and time.monotonic() - told >= every:
             told = time.monotonic()
             with contextlib.suppress(Exception):
@@ -1028,23 +1072,27 @@ def cmd_input_filter(args: dict[str, str]) -> dict[str, Any]:
         return {"input_filter": {"state": "on", "committed": committed, "lines": lines}, "input_status": status}
 
 
-def _transient(unit: str, internal: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def _transient(unit: str, internal: str, timeout: int | None) -> subprocess.CompletedProcess[str]:
+    """*internal* in a transient unit of its own, waited for: at most *timeout* seconds,
+    or — None — for as long as it runs (`update` / `rollback`: their deploy's wait has
+    its own guard, UPDATE_QUIET_LIMIT)."""
     if SELFTEST:
         return run([AGENT_PATH, internal], timeout=timeout)
+    limit = [] if timeout is None else ["-p", f"TimeoutStartSec={timeout}"]
     # OOMPolicy=continue: an OOM kill of one process in the unit (a test of the deploy it
     # runs, say) must not make systemd stop the whole unit — the default, stop, did exactly
     # that to vpn-bot-deploy on 2026-12-04 and its waiter never wrote a verdict.
     return run(
         ["systemd-run", f"--unit={unit}", "--collect", "--wait", "--quiet",
-         "-p", f"TimeoutStartSec={timeout}", "-p", "OOMPolicy=continue", AGENT_PATH, internal],
-        timeout=timeout + 30,
+         *limit, "-p", "OOMPolicy=continue", AGENT_PATH, internal],
+        timeout=None if timeout is None else timeout + 30,
     )
 
 
 def cmd_update(_: dict[str, str]) -> dict[str, Any]:
     with exclusive():
         require_paired()
-        done = _transient("vpn-relay-update", "--internal-update", UPDATE_TIMEOUT)
+        done = _transient("vpn-relay-update", "--internal-update", None)
     result = read_json(UPDATE_FILE) or {}
     if done.returncode != 0 or result.get("state") == "failed":
         if result.get("state") != "failed":
@@ -1061,7 +1109,7 @@ def cmd_rollback(_: dict[str, str]) -> dict[str, Any]:
     """`rollback`: `update`'s machinery to the previous release (internal_update(rollback=True))."""
     with exclusive():
         require_paired()
-        done = _transient("vpn-relay-update", "--internal-rollback", UPDATE_TIMEOUT)
+        done = _transient("vpn-relay-update", "--internal-rollback", None)
     result = read_json(UPDATE_FILE) or {}
     if done.returncode != 0 or result.get("state") == "failed":
         if result.get("state") != "failed":
@@ -1639,12 +1687,16 @@ def latest_release(listing: str) -> str | None:
 # against deploy.sh's DEPLOY_FAIL_REASONS and the bot's i18n.
 # --------------------------------------------------------------------------- #
 # deploy.sh's reason=<class> (its DEPLOY_FAIL_REASONS), plus the waiter's own:
-# "timeout" — the deploy did not finish while the caller waited for it; "oom_killed" —
-# it printed no result line and systemd says its unit was killed for memory
-# (dv_unit_oom, which the caller asks after a run without a result line).
+# "timeout" — the deploy did not finish within the waiter's TOTAL limit (exit 124: the
+# version rollback's wait; a relay agent older than the quiet limit answers it for
+# `update` too); "oom_killed" — it printed no result line and systemd says its unit was
+# killed for memory (dv_unit_oom, which the caller asks after a run without a result
+# line); "stalled" — the deploy printed nothing for the waiter's QUIET limit and the
+# waiter stopped waiting (the deploy waits of `update`: no total limit — the caller sets
+# it over the "timeout" this function reads from exit 124).
 DEPLOY_REASONS = (
     "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
-    "timeout", "oom_killed",
+    "timeout", "oom_killed", "stalled",
 )
 _DV_RESULT = re.compile(
     r"\[deploy:result (?:ok|noop|failed step=(?P<step>[a-z_]{1,32}) reason=(?P<reason>[a-z_]{1,32}))\]"
@@ -1950,9 +2002,15 @@ def internal_update(rollback: bool = False) -> int:
     # in its own transient unit and, with REDEPLOY_ATTACH=pipe, waits and exits with
     # deploy.sh's code. deploy.sh re-checks forward-only itself and rolls back by itself.
     since = time.time()
-    done = run_streaming(["bash", str(redeploy)], env=env, timeout=UPDATE_TIMEOUT - 120, on_output=progress)
-    output = done.stdout + done.stderr
+    done = run_streaming(["bash", str(redeploy)], env=env, quiet=UPDATE_QUIET_LIMIT, on_output=progress)
+    # The waiter's own line (run_streaming's stderr) on a line of its own: glued to the
+    # deploy's last line (pytest's «.......» without its newline) it hid the cause.
+    glue = "\n" if done.stdout and done.stderr and not done.stdout.endswith("\n") else ""
+    output = done.stdout + glue + done.stderr
     verdict_of = deploy_verdict(output, done.returncode)
+    if done.returncode == 124:
+        # run_streaming has no total limit: its 124 is the quiet limit (UPDATE_QUIET_LIMIT).
+        verdict_of = {**verdict_of, "reason": "stalled"}
     if done.returncode not in (0, 124) and not dv_has_result(output):
         # No result line at all: was the deploy unit killed for memory? (dv_unit_oom)
         evidence = dv_unit_oom(
@@ -1983,7 +2041,9 @@ def internal_update(rollback: bool = False) -> int:
              from_commit=old, release=latest, **where)
         return 0
     if done.returncode == 124:
-        verdict = f"did not finish within {UPDATE_TIMEOUT - 120}s (it may still run: systemctl status vpn-bot-deploy)"
+        quiet = f"{UPDATE_QUIET_LIMIT // 60} min" if UPDATE_QUIET_LIMIT >= 60 else f"{UPDATE_QUIET_LIMIT} s"
+        verdict = (f"printed nothing for {quiet} — it looks hung, the agent stopped waiting "
+                   "(it may still run: systemctl status vpn-bot-deploy)")
     elif verdict_of["reason"] == "oom_killed":
         verdict = f"was killed for lack of memory (OOM: systemd stopped {DV_DEPLOY_UNIT}, exit {done.returncode})"
     elif ROLLBACK_REPORT in output:
