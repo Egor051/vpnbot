@@ -42,7 +42,7 @@
 
 ### DNS — указывайте имя, а не адрес
 
-Заведите DNS-имя на relay — например, `relay.anycastedge.net` — в Cloudflare **без
+Заведите DNS-имя на relay — например, `relay.example.net` — в Cloudflare **без
 проксирования** (DNS only, серое облако): HTTP-прокси Cloudflare не пропускает ни
 REALITY, ни QUIC. Это имя и указывайте как **host** relay.
 
@@ -642,7 +642,7 @@ vpn-relay-apply input-confirm
 
 На **основном сервере**:
 
-1. A-запись DNS для relay — например, `relay2.anycastedge.net` → IPv4 relay — в Cloudflare
+1. A-запись DNS для relay — например, `relay2.example.net` → IPv4 relay — в Cloudflare
    **без проксирования** (см. [DNS](#dns--указывайте-имя-а-не-адрес)).
 2. До первого деплоя relay должен быть строкой `relays` (probe main отвечает только адресу
    включённого relay). Панель создаёт relay только через pairing-код: НОВЫЙ relay —
@@ -1321,8 +1321,8 @@ RU-relay и основной сервер друг до друга не дост
 
 клиент ─▶ RU-relay ─▶ main              клиент ─▶ RU-relay ─▶ hub ─▶ main
 клиент ─────────────▶ main              клиент ─────────────▶ hub ─▶ main
-          (A: anycastedge.net → main)             (A: anycastedge.net → hub)
-                                         hub → origin.anycastedge.net → IPv4 main (всегда)
+          (A: vpn.example.net → main)             (A: vpn.example.net → hub)
+                                         hub → origin.example.net → IPv4 main (всегда)
 ```
 
 **RU-relay переключать не нужно** — и невозможно: в этот момент основной сервер до них не
@@ -1349,7 +1349,7 @@ RU-relay и основной сервер друг до друга не дост
 
 ### Origin-имя: почему без него петля
 
-Hub форвардит на **origin** — отдельное имя (например, `origin.anycastedge.net`), которое
+Hub форвардит на **origin** — отдельное имя (например, `origin.example.net`), которое
 **всегда** указывает на IPv4 основного сервера и **никогда** не входит в failover-набор. Если бы
 hub форвардил на имя из набора, то после переключения это имя указало бы на сам hub — hub делал
 бы DNAT сам на себя, и **все** клиенты потеряли бы связь. Поэтому:

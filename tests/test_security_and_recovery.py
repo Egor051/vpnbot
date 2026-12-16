@@ -320,8 +320,33 @@ def test_readme_uses_env_example_as_canonical_source() -> None:
     assert "Never expose the Xray stats API to the internet" in operations
 
 
+# ``name[extra,...]==version`` with an optional environment marker or comment after it. The
+# old pattern stopped at "[" and dropped such a line whole, so a dependency declared with
+# extras (``uvicorn[standard]==…``) escaped the pin checks below without a word.
+_PIN_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([^\s;#\\]+)", re.M)
+
+
 def _pins(text: str) -> dict[str, str]:
-    return dict(re.findall(r"^([A-Za-z0-9._-]+)==([^\s\\]+)", text, re.M))
+    """``{normalised name: version}`` of every ``==`` pin (PEP 503 names: extras are not
+    part of the name, constraints files cannot carry them)."""
+    return {re.sub(r"[-_.]+", "-", name).lower(): version for name, version in _PIN_RE.findall(text)}
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("aiohttp==3.14.5", {"aiohttp": "3.14.5"}, id="plain"),
+        pytest.param("uvicorn[standard]==0.30.1", {"uvicorn": "0.30.1"}, id="extras"),
+        pytest.param("pydantic[email,timezone] == 2.9.2", {"pydantic": "2.9.2"}, id="extras_spaces"),
+        pytest.param('tomli==2.0.1 ; python_version < "3.11"', {"tomli": "2.0.1"}, id="marker"),
+        pytest.param("typing_extensions==4.12.2  # via aiogram", {"typing-extensions": "4.12.2"}, id="comment"),
+        pytest.param("Foo.Bar==1.0 \\", {"foo-bar": "1.0"}, id="continuation"),
+        pytest.param("# aiohttp==3.0", {}, id="commented_out"),
+        pytest.param("aiohttp>=3.0", {}, id="not_a_pin"),
+    ],
+)
+def test_pins_reads_every_pin_shape(line: str, expected: dict[str, str]) -> None:
+    assert _pins(line) == expected
 
 
 def test_constraints_file_pins_runtime_dependency_tree() -> None:

@@ -101,7 +101,7 @@ the repository.
 | What | Why |
 |---|---|
 | user `nobody` | owns the Xray config and logs, but is a shared system account |
-| nginx, `/etc/nginx`, `/var/www/anycastedge`, `/var/www/selfsteal` | the REALITY self-steal / decoy site, shared with the host ([protocol-install.md](protocol-install.md) puts it in place, never removes it) |
+| nginx, `/etc/nginx`, `/var/www/selfsteal`, the decoy site under `/var/www` | the REALITY self-steal / decoy site, shared with the host ([protocol-install.md](protocol-install.md) puts it in place, never removes it) |
 | `/etc/vpn-bot/tls`, `/root/.acme.sh`, `/usr/local/sbin/acme-reload.sh` | certificates and acme.sh also serve the subscription endpoint; the hook already skips the Hysteria2 copy without `/etc/hysteria` and the restart without the unit (pinned by `tests/test_deploy_uninstall_markers.py`) |
 | `/etc/logrotate.d/xray` | installed by deploy.sh (`MANAGED_HOST_FILES`); `missingok`, inert without `/var/log/xray` |
 | `/etc/amnezia`, `/etc/amnezia/amneziawg` (the directories) | they hold the WARP egress (`out-warp`) config too |

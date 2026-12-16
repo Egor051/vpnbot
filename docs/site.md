@@ -43,7 +43,7 @@ The docroot is not hard-coded. It is the `root` of the nginx vhost that listens 
 
 * `/var/www/selfsteal` on a host where the bot installed Xray
   ([protocol-install.md](protocol-install.md), `deploy/nginx/selfsteal.conf`);
-* `/var/www/anycastedge` (or whatever its vhost names) on a host set up by hand. The
+* `/var/www/decoy` (or whatever its vhost names) on a host set up by hand. The
   protocol install keeps such a vhost.
 
 The domain is the vhost's `server_name`, or `HYSTERIA2_SNI` when the vhost has none. It is

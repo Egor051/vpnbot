@@ -191,12 +191,13 @@ def test_alert_is_the_unescaped_custom_message(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("text", "ok"),
     [
-        (None, False),  # a sticker / photo: no text
-        ("   ", False),
-        ("/oops", False),  # an unknown command would be broadcast to everyone
-        ("x" * 3501, False),
-        ("Работы до 18:00", True),
-        ("x" * 3500, True),
+        pytest.param(None, False, id="no_text"),  # a sticker / photo: no text
+        pytest.param("   ", False, id="blank"),
+        pytest.param("/oops", False, id="command"),  # an unknown command would be broadcast to everyone
+        # Explicit ids: without them the 3500-character text went into the node id.
+        pytest.param("x" * 3501, False, id="over_limit"),
+        pytest.param("Работы до 18:00", True, id="text"),
+        pytest.param("x" * 3500, True, id="at_limit"),
     ],
 )
 def test_banner_input_is_text_not_a_command_within_the_limit(text: str | None, ok: bool) -> None:

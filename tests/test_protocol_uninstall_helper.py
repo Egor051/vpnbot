@@ -750,9 +750,9 @@ def test_the_xray_plan_lists_units_files_sizes_rules_and_skips(host: Host) -> No
     assert plan["users"] == [] and plan["packages"] == []
     assert plan["marker"] == {"path": "/etc/vpn-bot/uninstalled/xray", "state": "create"}
     shared = " ".join(s["what"] for s in plan["skipped_shared"])
-    # "/var/www/anycastedge" is the helper's own fixed wording (deploy/helpers/
+    # "the decoy site under /var/www" is the helper's own fixed wording (deploy/helpers/
     # vpn-bot-protocol-uninstall, man_shared) — matched as text, never resolved.
-    for what in ("nobody", "/etc/nginx", "/var/www/anycastedge", "/etc/vpn-bot/tls", "/root/.acme.sh"):
+    for what in ("nobody", "/etc/nginx", "the decoy site under /var/www", "/etc/vpn-bot/tls", "/root/.acme.sh"):
         assert what in shared
     assert plan["backup_dir"] == "/var/backups/vpn-bot/uninstall"
 
