@@ -384,10 +384,10 @@ async def test_a_move_into_another_zone_needs_the_token_to_edit_it_and_to_see_th
     assert exc.value.key == "dns_err_token_no_edit" and exc.value.params["zone"] == OTHER_ZONE
     assert wizard.run is None, "refused before a plan"
     # The old domain at another DNS provider: its names cannot be validated with this token.
-    service.cert = FakeCert(["vpn.duckdns.org"])  # type: ignore[assignment]
+    service.cert = FakeCert(["vpn.dyndns.example"])  # type: ignore[assignment]
     with pytest.raises(DomainChangeError) as dexc:
         await service.start(ADMIN, "add", NEW)
-    assert dexc.value.key == "dom_err_other_zone" and dexc.value.params["old"] == "vpn.duckdns.org"
+    assert dexc.value.key == "dom_err_other_zone" and dexc.value.params["old"] == "vpn.dyndns.example"
     assert wizard.run is None
     # A name in no zone of the token at all is still refused by the zone lookup.
     with pytest.raises(InvalidOperation) as nexc:

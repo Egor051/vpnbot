@@ -49,8 +49,8 @@ POOL_AFTER = ["/", "/docs/", "/docs/api.html", "/status.html"]
 def report(**over: Any) -> dict[str, Any]:
     """What vpn-bot-site status says about the production host after one deploy."""
     base: dict[str, Any] = {
-        "version": 1, "ok": True, "problems": [], "docroot": "/var/www/anycastedge", "domain": "site.example.com",
-        "vhost": "/etc/nginx/conf.d/anycastedge.conf", "exists": True,
+        "version": 1, "ok": True, "problems": [], "docroot": "/var/www/decoy", "domain": "site.example.com",
+        "vhost": "/etc/nginx/conf.d/decoy.conf", "exists": True,
         "current": {"tree": "b0b36c6f88b8" + "0" * 52, "files": 6, "bytes": 165, "pages": 4, "symlinks": 0,
                     "complete": True, "deployed_at": "2026-11-26T11:38:26Z", "run": 7, "source": "upload",
                     "archive": "472285b41cbf" + "0" * 52, "modified": False, "newest_mtime": "2026-11-26T11:38:26Z"},
@@ -221,7 +221,7 @@ def test_stage_does_not_write_through_a_symlinked_directory(tmp_path: Path) -> N
 async def test_status_reads_the_helper_and_survives_a_refusal_report(tmp_path: Path) -> None:
     site, runner, *_ = make_site(tmp_path)
     status = await site.status(ADMIN)
-    assert status.docroot == "/var/www/anycastedge" and status.pool == tuple(POOL_AFTER) and status.ok
+    assert status.docroot == "/var/www/decoy" and status.pool == tuple(POOL_AFTER) and status.ok
     assert runner.calls == [(str(site.helper), ["status", "--json"])]
     runner.data, runner.rc = report(ok=False, problems=["no nginx vhost listens on 127.0.0.1:8443"]), 3
     status = await site.status(ADMIN)
@@ -369,7 +369,7 @@ async def test_the_screen_shows_the_version_the_kept_ones_and_the_pool(tmp_path:
     cb = FakeCallback("site:menu")
     await admin_site.site_menu(cb, _fsm(), _services(site, wizard))  # type: ignore[arg-type]
     text, markup = cb.message.edits[-1]
-    assert "/var/www/anycastedge" in text and "site.example.com" in text and "b0b36c6f88b8" in text
+    assert "/var/www/decoy" in text and "site.example.com" in text and "b0b36c6f88b8" in text
     assert "#7" in text and "20261126T113826Z-fba40f8635ee" in text and "4" in text
     assert "***" not in text
     assert _callbacks(markup) == ["site:upload", "site:revert", "site:pages:0", "site:menu", "wiz:menu"]

@@ -39,7 +39,7 @@ the certificate are read, never written.
 
 WHERE THE SITE IS. Not a constant: the docroot is the `root` of the nginx vhost that listens
 on 127.0.0.1:8443 (/etc/nginx/conf.d/*.conf, /etc/nginx/sites-enabled/*) — /var/www/selfsteal
-on a host the bot installed (vpn-bot-protocol-install), /var/www/anycastedge on a host set up
+on a host the bot installed (vpn-bot-protocol-install), /var/www/decoy on a host set up
 by hand. It must be one literal path below /var/www (no variable, not a symlink, a parent
 owned by root and writable by nobody else); anything else is refused, the site untouched.
 

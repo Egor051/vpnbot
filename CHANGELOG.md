@@ -94,6 +94,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The project's own domain is gone from the docs, tests and examples** (audit Z12-044): `*.example.net`
+  names and a `/var/www/decoy` docroot instead; the uninstall's list of what it keeps says «the decoy site
+  under /var/www» (its deny-list already covered all of `/var/www`). Git history is not rewritten.
+- **docs/operations.md, the IP-to-ASN table**: an IPv6 client counts as its `/64`, the download is HTTPS
+  only with redirects included, and `IP2ASN_MAX_BYTES` (200 MiB) caps the download and the table.
 - **The first setup points the domain at main's public address** (audit Z05-006). The A record takes
   what the address drift check would store first (`IpChangeService.public_ipv4`): `XRAY_PUBLIC_HOST` /
   `HYSTERIA2_HOST` when an IPv4, else the address the internet sees; the interface address only when
@@ -322,6 +327,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The protocol installer's log is redacted as the bot redacts** (Z05). Its redaction table was an old
+  copy of `utils/redact.py`: a secret named with a prefix or quoted (`api_key=`, `"secret": "…"`), a
+  bare credential in a URL (`vless://<uuid>@`), a padded URL-safe key and a subscription path were not
+  masked in `/var/log/vpn-bot-protocol-install.log`. It now holds every pattern of the bot's, pinned by a
+  parity test.
+- **Tests**: the root helpers' hardcoded names (`LOGIN_PREFIX` of `vpn-bot-socks5-user`, `TARGET_DIR` and
+  `SERVICE_NAME` of `vpn-bot-mtproxy-apply`) are pinned to the bot's defaults and `.env.example`; the
+  requirements pin parser reads `name[extras]==version` (such a line was skipped whole); the maintenance
+  banner test no longer puts 3500 characters into its node id.
 - **A trial AmneziaWG key arrives as a real `.conf`** (Z02). The file held the HTML key card; the card is
   now its own message and the file is the client config the generator wrote.
 - **A broadcast to a user who blocked the bot counts as skipped** (audit Z02-023): «Повторить» does not
@@ -846,7 +860,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     failure).
 
 - **«🧙 Мастер настройки → 🌐 Смена домена»: the server's domain moves from the bot** (docs/domain-change.md) —
-  the repeatable version of the move duckdns → anycastedge.net made by hand (vless-selfsteal d1-d3). The new
+  the repeatable version of the move duckdns → vpn.example.net made by hand (vless-selfsteal d1-d3). The new
   wizard mode `domain` (`scripts/wizard/vpn-bot-wizard-domain`, parameters `stage` = `add` | `finish`, `old` /
   `new` of the new kind `name` — ONE DNS name — and `zone`, in both mode tables; `OUT_OF_REPO_HELPERS`
   required on main, `INSTALL_HELPERS`). Each stage is plan → apply → verify → rollback, dangerous (TOTP
@@ -951,7 +965,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `INSTALL_HELPERS`; the sudoers example grants the bot exactly `status --json`) has the verbs
     `status | plan deploy|revert | apply --expect-plan | verify | commit | rollback | recover`. The
     docroot is the `root` of the nginx vhost that listens on 127.0.0.1:8443 (`/var/www/selfsteal`
-    from the protocol install, `/var/www/anycastedge` on a host set up by hand). It must be one
+    from the protocol install, `/var/www/decoy` on a host set up by hand). It must be one
     literal directory below `/var/www/` with a root-owned parent; anything else is refused. The
     nginx configuration and the certificate are only read; nginx is not reloaded.
   - **The archive is unpacked as root in isolation** (`/var/lib/vpn-bot-site/work/<run>/`, 0700),

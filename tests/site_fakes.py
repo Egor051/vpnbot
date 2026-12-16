@@ -29,7 +29,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts" / "vpn-bot-site"
 DOMAIN = "site.example.com"
-DOCROOT = "/var/www/anycastedge"
+DOCROOT = "/var/www/decoy"
 TOOLS = ("systemctl", "openssl", "curl")
 
 VHOST = f"""# a hand-made self-steal vhost, as on the production host
@@ -161,7 +161,7 @@ class SiteHost:
             p = self.bin / tool
             p.write_text(STUB, encoding="utf-8")
             p.chmod(0o755)
-        self.write("/etc/nginx/conf.d/anycastedge.conf", VHOST)
+        self.write("/etc/nginx/conf.d/decoy.conf", VHOST)
         self.write("/etc/hysteria/config.yaml", HY2_CONFIG)
         self.write("/opt/vpn-service/.env", f"BOT_TOKEN=1\nHYSTERIA2_SNI={DOMAIN}\nXRAY_SPIDER_X_POOL={pool}\nOTHER=x\n")
         self.file("/opt/vpn-service/.env").chmod(0o640)

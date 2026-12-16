@@ -56,7 +56,7 @@ def test_status_finds_the_hand_made_site_from_the_nginx_vhost(host: SiteHost) ->
     rc, status, _ = host.helper("status")
     assert rc == 0, status
     assert status["docroot"] == DOCROOT and status["domain"] == DOMAIN
-    assert status["vhost"] == "/etc/nginx/conf.d/anycastedge.conf"
+    assert status["vhost"] == "/etc/nginx/conf.d/decoy.conf"
     cur = status["current"]
     assert cur["tree"] == tree_digest(SITE_V1) and cur["pages"] == 3 and cur["files"] == 5
     assert cur["source"] == "host" and cur["deployed_at"] is None
@@ -69,7 +69,7 @@ def test_status_finds_the_hand_made_site_from_the_nginx_vhost(host: SiteHost) ->
 
 
 def test_the_bot_installed_self_steal_is_found_too(host: SiteHost) -> None:
-    host.file("/etc/nginx/conf.d/anycastedge.conf").unlink()
+    host.file("/etc/nginx/conf.d/decoy.conf").unlink()
     host.write("/etc/nginx/conf.d/selfsteal.conf", (Path(__file__).resolve().parents[1] / "deploy/nginx/selfsteal.conf")
                .read_text().replace("@DOMAIN@", DOMAIN).replace("@SITE_ROOT@", "/var/www/selfsteal"))
     host.put_tree("/var/www/selfsteal", INDEX)
@@ -90,7 +90,7 @@ def test_the_bot_installed_self_steal_is_found_too(host: SiteHost) -> None:
      "expects the PROXY protocol"),
 ])
 def test_a_site_the_helper_cannot_tell_or_must_not_touch_is_refused(host: SiteHost, vhost: str, why: str) -> None:
-    host.write("/etc/nginx/conf.d/anycastedge.conf", vhost)
+    host.write("/etc/nginx/conf.d/decoy.conf", vhost)
     rc, status, _ = host.helper("status")
     assert rc == 3 and any(why in p for p in status["problems"]), status
     rc, plan, _ = plan_deploy(host, zip_bytes(SITE_V2))
@@ -297,7 +297,7 @@ def test_a_deploy_swaps_the_site_keeps_the_old_one_and_follows_with_the_pool(hos
     (kept,) = state["releases"]
     assert kept["kind"] == "previous" and kept["tree"] == tree_digest(SITE_V1) and kept["source"] == "host"
     assert host.tree(f"/var/lib/vpn-bot-site/releases/{kept['id']}") == SITE_V1
-    assert sorted(p.name for p in host.file("/var/www").iterdir()) == ["anycastedge"], "no stage left behind"
+    assert sorted(p.name for p in host.file("/var/www").iterdir()) == ["decoy"], "no stage left behind"
     assert not host.file("/var/lib/vpn-bot-site/work/1").exists()
     for path in host.file(DOCROOT).rglob("*"):
         assert stat.S_IMODE(path.stat().st_mode) == (0o755 if path.is_dir() else 0o644), path
@@ -351,7 +351,7 @@ def test_without_rename_exchange_two_renames_do_it(host: SiteHost) -> None:
     rc, result = host.deploy(zip_bytes(SITE_V2), 1, VPN_BOT_SITE_SELFTEST_NO_EXCHANGE="1")
     assert rc == 0, result
     assert host.tree() == SITE_V2 and len(host.state()["releases"]) == 1
-    assert sorted(p.name for p in host.file("/var/www").iterdir()) == ["anycastedge"]
+    assert sorted(p.name for p in host.file("/var/www").iterdir()) == ["decoy"]
 
 
 # --------------------------------------------------------------------------- #

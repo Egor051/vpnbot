@@ -43,7 +43,7 @@
 
 * `/var/www/selfsteal` — на хосте, где Xray поставил бот
   ([protocol-install.ru.md](protocol-install.ru.md), `deploy/nginx/selfsteal.conf`);
-* `/var/www/anycastedge` (или что указано в его vhost) — на хосте, настроенном руками.
+* `/var/www/decoy` (или что указано в его vhost) — на хосте, настроенном руками.
   Установка протокола такой vhost сохраняет.
 
 Домен — `server_name` vhost'а, а если его нет — `HYSTERIA2_SNI`. Это SNI всех проверок.

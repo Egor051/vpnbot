@@ -1,7 +1,7 @@
 # Changing the server's domain
 
-The domain the server is known by may have to move — the move `anycastedge.duckdns.org` →
-`anycastedge.net` was made by hand once (vless-selfsteal d1–d3). **🧙 Setup wizard → 🌐 Domain
+The domain the server is known by may have to move — the move `old.example.net` →
+`vpn.example.net` was made by hand once (vless-selfsteal d1–d3). **🧙 Setup wizard → 🌐 Domain
 change** makes it repeatable: two runs of the wizard's `domain` mode, each a plan with the diff,
 apply → verify → rollback, behind TOTP. Between them is the **grace**: the old and the new names
 both work, so links and subscriptions imported with the old name keep working while their users

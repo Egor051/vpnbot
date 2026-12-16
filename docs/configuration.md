@@ -219,7 +219,7 @@ dropped; `HYSTERIA2_OBFS_PASSWORD` is deprecated and ignored.
 | `HYSTERIA2_ENABLED` | No | `false` | Enable Hysteria2 key issuance in the bot. The data plane runs regardless. | `true` |
 | `HYSTERIA2_HOST` | No* | — | Public hostname/IP clients connect to. Required to issue keys. | `vpn.example.com` |
 | `HYSTERIA2_PORT` | No | `443` | Public UDP port of the Hysteria2 server (1–65535). Coexists with Xray REALITY on TCP/443. | `443` |
-| `HYSTERIA2_SNI` | No* | — | TLS SNI used in the client link. Must match the CN/SAN of the server's cert. Required to issue keys. | `anycastedge.duckdns.org` |
+| `HYSTERIA2_SNI` | No* | — | TLS SNI used in the client link. Must match the CN/SAN of the server's cert. Required to issue keys. | `vpn.example.net` |
 | `HYSTERIA2_OBFS_PASSWORD` | No | — | **Deprecated** — salamander obfuscation was dropped; the value is parsed (so an existing `.env` doesn't fail startup) but no longer used. 🔒 | _(unset)_ |
 | `HYSTERIA2_INSECURE` | No | `false` | Set `insecure=1` in the link (skip TLS cert validation on the client). See below. | `false` |
 | `HYSTERIA2_AUTH_LISTEN` | No | `127.0.0.1:8444` | Loopback `host:port` the `hy2_auth` endpoint binds. Host must be loopback. | `127.0.0.1:8444` |

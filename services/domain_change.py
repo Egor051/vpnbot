@@ -1,7 +1,7 @@
 """«🌐 Смена домена» — the server's domain seen from the bot (docs/domain-change.md).
 
 WHY. The domain the server is known by may have to move (the manual move duckdns →
-anycastedge.net was vless-selfsteal d1-d3). Everything that names it must follow: the
+vpn.example.net was vless-selfsteal d1-d3). Everything that names it must follow: the
 certificate's SAN, REALITY's serverNames, nginx's server_name, XRAY_SNI / HYSTERIA2_SNI (the
 subscription's host follows HYSTERIA2_SNI), the bot's A records, the failover set, the direct
 links' name, the relays' TLS check. Clients that imported a link or a subscription keep the old

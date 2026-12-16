@@ -652,3 +652,39 @@ def test_a_release_cache_replaces_the_download_and_the_pin_still_decides(host: I
     (cache / ASSET).write_bytes(b"not the pinned zip")
     rc, res = other.install()
     assert rc == EXIT_ROLLED_BACK and "pinned" in res["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# The log's redaction: every pattern of the bot's (utils/redact.py), extras allowed
+# --------------------------------------------------------------------------- #
+def test_the_redaction_table_holds_every_pattern_of_the_bot() -> None:
+    import utils.redact as bot_redact
+
+    ours = {(p.pattern, p.flags) for p, _ in PI._REDACT}
+    theirs = {
+        (getattr(bot_redact, name).pattern, getattr(bot_redact, name).flags)
+        for name in dir(bot_redact) if name.endswith("_RE")
+    }
+    assert theirs, "utils/redact.py has no *_RE pattern"
+    missing = sorted(pattern for pattern, _flags in theirs - ours)
+    assert not missing, f"vpn-bot-protocol-install's _REDACT lacks the bot's patterns: {missing}"
+
+
+@pytest.mark.parametrize(
+    "sample",
+    [
+        pytest.param("token=abc password: hunter2 api_key=k1", id="assignments"),
+        pytest.param('{"secret": "x1", "privateKey": "y2"}', id="quoted"),
+        pytest.param("https://example.net/proxy?secret=dd" + "a" * 32, id="query"),
+        pytest.param("bot1234567890:" + "A" * 35 + "/getMe", id="bot_token"),
+        pytest.param("Authorization: Bearer abcdefghijklmnopqrstu", id="bearer"),
+        pytest.param("vless://" + "0" * 8 + "-uuid@vpn.example.net:443", id="url_userinfo"),
+        pytest.param("PrivateKey = " + "B" * 43 + "=", id="wg_key"),
+        pytest.param("key " + "C" * 43 + "= end", id="urlsafe_key"),
+        pytest.param("https://sub.example.net/sub/" + "D" * 43, id="sub_path"),
+    ],
+)
+def test_the_log_is_redacted_as_the_bot_redacts(sample: str) -> None:
+    import utils.redact as bot_redact
+
+    assert PI.redact(sample) == bot_redact.redact_text(sample)

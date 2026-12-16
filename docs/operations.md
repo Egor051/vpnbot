@@ -493,6 +493,8 @@ Telegram's flood control (429) is waited out for the `retry_after` it names, and
 
 The anomaly detector flags a key when it sees too many **distinct networks** in the window (`ANOMALY_UNIQUE_NETS`). To turn a source IP into a network it uses a local copy of the iptoasn IPv4→ASN table at `/opt/vpn-service/data/ip2asn-v4.tsv` (override with `IP2ASN_DB_PATH`). Lookups are an in-memory `bisect`, so the detector never makes a network call. If the file is missing the detector still works — it falls back to `/24` grouping — but ASN grouping is more precise, so keep the file present and fresh.
 
+The table is IPv4-only. An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`, as a dual-stack listener logs it) counts as its IPv4 address; any other IPv6 address collapses to its **`/64`** — the prefix one subscriber line gets, inside which a client picks addresses at will — so a client hopping addresses inside its `/64` is one network, not many (`adapters/ip_asn.py`).
+
 Refresh it with the shipped units (runs unprivileged as `vpn-bot`, writes only `/opt/vpn-service/data`):
 
 ```bash
@@ -536,7 +538,7 @@ A restart of `warp-routes.service` is **not** a substitute: its `ExecStop` runs
 `vpn-bot-warp-routes del`, briefly dropping live clients' routing. The `reassert`
 verb only re-delivers missing rules and never tears anything down.
 
-`update-ip2asn.sh` downloads to a temp file, validates it (≥100k rows, first/last row parse), and only then atomically renames it into place — any failure leaves the existing database untouched. The cache picks up the new file automatically (it watches the file's mtime/size), so no bot restart is needed.
+`update-ip2asn.sh` downloads to a temp file, validates it (≥100k rows, first/last row parse), and only then atomically renames it into place — any failure leaves the existing database untouched. The download is **HTTPS only, redirects included** (`curl --proto '=https' --proto-redir '=https' --tlsv1.2`): a redirect to plain `http`, where the table could be swapped on the way, fails the run. Both the download and the decompressed table are capped at **`IP2ASN_MAX_BYTES`** (an environment variable of the script; a positive number of bytes, default `209715200` = 200 MiB — the real dump is a few tens of MiB): a broken or hostile answer, a gzip bomb included, cannot fill the filesystem the bot's database lives on; over the cap the run fails and the current table stays. The cache picks up the new file automatically (it watches the file's mtime/size), so no bot restart is needed.
 
 ## Backup
 

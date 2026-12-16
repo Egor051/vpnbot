@@ -42,7 +42,7 @@ client ──TCP+UDP/443──▶ relay (RU VPS)
 
 ### DNS — use a name, not an address
 
-Point a DNS name at the relay — e.g. `relay.anycastedge.net` — in Cloudflare with
+Point a DNS name at the relay — e.g. `relay.example.net` — in Cloudflare with
 **proxying off** (DNS only, grey cloud): Cloudflare's HTTP proxy cannot carry
 REALITY or QUIC. Use that name as the relay's **host**.
 
@@ -647,7 +647,7 @@ Check it: `systemctl status vpn-relay`, `nft list table ip vpnrelay`,
 
 On the **main server**:
 
-1. A DNS A record for the relay — e.g. `relay2.anycastedge.net` → the relay's IPv4 — with
+1. A DNS A record for the relay — e.g. `relay2.example.net` → the relay's IPv4 — with
    Cloudflare proxying **off** (see [DNS](#dns--use-a-name-not-an-address)).
 2. The relay must be a row of `relays` before its first deploy (main's probe answers only the
    address of an enabled relay). The panel creates relays only through a pairing code: for a NEW
@@ -1342,8 +1342,8 @@ normal mode:                            fallback mode:
 
 client ─▶ RU relay ─▶ main              client ─▶ RU relay ─▶ hub ─▶ main
 client ─────────────▶ main              client ─────────────▶ hub ─▶ main
-          (A: anycastedge.net → main)             (A: anycastedge.net → hub)
-                                         hub → origin.anycastedge.net → main's IPv4 (always)
+          (A: vpn.example.net → main)             (A: vpn.example.net → hub)
+                                         hub → origin.example.net → main's IPv4 (always)
 ```
 
 **The RU relays need no switching** — nor could they get it: the main server cannot reach them
@@ -1372,7 +1372,7 @@ Screen: **🛰 Relay → 🛟 Fallback mode**. The relay list carries one line w
 
 ### The origin name: why there is a loop without it
 
-The hub forwards to the **origin** — a separate name (e.g. `origin.anycastedge.net`) that
+The hub forwards to the **origin** — a separate name (e.g. `origin.example.net`) that
 **always** points at the main server's IPv4 and is **never** in the failover set. If the hub
 forwarded to a name of the set, that name would point at the hub itself after the switch — the
 hub would DNAT into itself and **every** client would lose the connection. Hence:
