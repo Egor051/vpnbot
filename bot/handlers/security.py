@@ -12,6 +12,7 @@ as soon as it is read.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -131,7 +132,7 @@ async def totp_enable_start(callback: CallbackQuery, state: FSMContext, services
     chat_id = callback.message.chat.id
     sent: list[int] = []
     try:
-        png = render_config_qr(enrollment.uri)
+        png = await asyncio.to_thread(render_config_qr, enrollment.uri)
         photo = await bot.send_photo(chat_id, BufferedInputFile(png, filename="totp.png"), caption=t("totp_qr_caption"))
         sent.append(photo.message_id)
     except Exception:

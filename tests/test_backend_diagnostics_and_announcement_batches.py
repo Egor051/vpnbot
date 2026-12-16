@@ -268,7 +268,7 @@ def test_admin_announcement_batches_handler_lists_actions(monkeypatch: pytest.Mo
         text, markup = callback.message.edits[-1]
         callbacks = _callbacks(markup)
         assert "Незавершённые объявления" in text
-        assert "Batch #7" in text
+        assert "Рассылка #7" in text
         assert "admin:announce:retry:7" in callbacks
         assert "admin:announce:cancelbatch:7" in callbacks
 

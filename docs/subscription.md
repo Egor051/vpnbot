@@ -182,8 +182,10 @@ for an IPv6 peer its **/64**: an IPv6 host normally holds a whole /64 and picks 
 it at will, so a bucket per address would be no limit at all (an IPv4-mapped peer counts as its IPv4
 address). A peer inside a hub's source IPs (the fallback mode) is limited per **token hash**
 instead, since every client behind the hub shares its address — see
-[relay.md](relay.md#through-the-hub-the-subscription-limit-ssh-probe-health-anomaly-detection),
-residual risk included. A refusal never extends the window, and it is logged at `WARNING` with the
+[relay.md](relay.md#through-the-hub-the-subscription-limit-ssh-probe-health-anomaly-detection) —
+and the tokens that resolve to nothing through the hubs share one budget,
+`SUBSCRIPTION_HUB_MISS_PER_MINUTE` misses a minute: while it is spent, a token not served since the
+start gets `429` before it is looked up, a token already served is not affected. A refusal never extends the window, and it is logged at `WARNING` with the
 bucket only.
 
 ### Response headers
@@ -279,7 +281,10 @@ when the process stops (`subscription_server/hosts.py`). A 404 is never counted,
 subscription is counted under at most 4 hosts a day (it is imported with one), so a token sent
 with junk `Host` headers cannot take the day's 16 host slots from the real ones. The bot reads it
 for the migration counter of «🌐 Смена домена» ([domain-change.md](domain-change.md)) and keeps
-what it saw. Outside the unit (no `RUNTIME_DIRECTORY`) nothing is counted.
+what it saw. The file is never larger than `HOSTS_FILE_MAX_BYTES` (`utils/hosts_file.py`, 4 MiB),
+the same limit the bot reads it with: the oldest day is dropped first, and a day that alone would
+not fit counts no new subscription (the last file written stays). Outside the unit (no
+`RUNTIME_DIRECTORY`) nothing is counted.
 
 ## TLS termination
 

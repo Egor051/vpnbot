@@ -1,4 +1,4 @@
-"""The fallback mode (hub) — docs/relay.md «Режим фолбэка».
+"""The fallback mode (hub) — docs/relay.md#fallback-mode-hub.
 
 Schema v46 (relays.role, failover_names) and the failover repository. The service,
 the DNS adapter and the screens have their own sections below / files.

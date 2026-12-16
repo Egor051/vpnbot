@@ -89,6 +89,7 @@ from services.ip_change import IpChangeService, NoticeResult
 from services.relay_pairing import format_ports, valid_dns_name
 from services.relays import AGENT_CHECK_SNI, RelayService, agent_uninstalled, only_input_filter_failures
 from services.wizard import Ask, WizardError, WizardService
+from utils.hosts_file import HOSTS_FILE_MAX_BYTES
 from utils.redact import redact_text
 
 logger = logging.getLogger(__name__)
@@ -312,11 +313,18 @@ def subs_union(subs: Mapping[str, Any], domain: str, *, last: int = WARN_DAYS) -
     return len(fps)
 
 
-def read_sub_hosts(path: Path) -> dict[str, Any] | None:
-    """The endpoint's hosts.json (subscription_server/hosts.py), None when absent/unreadable."""
+def read_sub_hosts(path: Path, *, max_bytes: int = HOSTS_FILE_MAX_BYTES) -> dict[str, Any] | None:
+    """The endpoint's hosts.json (subscription_server/hosts.py), None when absent/unreadable.
+
+    The writer never writes more than *max_bytes* (the same constant), so a larger file is
+    not the endpoint's: it is refused whole rather than cut into invalid JSON."""
     try:
         with path.open("rb") as fh:
-            data = json.loads(fh.read(4 * 1024 * 1024).decode("utf-8"))
+            raw = fh.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            logger.warning("%s is over %d bytes: not read", path, max_bytes)
+            return None
+        data = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
         return None
     days = data.get("days") if isinstance(data, dict) else None

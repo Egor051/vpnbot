@@ -394,6 +394,28 @@ class IpChangeService:
             return public[0], "observed"
         return None
 
+    async def public_ipv4(self) -> str | None:
+        """Main's public IPv4 for a new A record of the domain (first setup, audit Z05-006).
+
+        What the first check would store (:meth:`_seed`): the address the fallback mode
+        knows, XRAY_PUBLIC_HOST / HYSTERIA2_HOST when an IPv4, the egress the WAN interface
+        agrees with (the egress alone behind a NAT), the interface's public address. None
+        when nothing public is known — the caller falls back to the interface address."""
+        try:
+            wan = await read_wan(self.shell)
+        except Exception as exc:
+            logger.info("public IPv4: the WAN could not be read (%s)", type(exc).__name__)
+            wan = None
+        egress: str | None = None
+        if self._settings_ipv4() is None:
+            # The configured address wins anyway: no request leaves for nothing.
+            try:
+                egress = await self.egress()
+            except Exception as exc:
+                logger.info("public IPv4: the egress probe failed (%s)", type(exc).__name__)
+        seeded = await self._seed(wan, egress)
+        return seeded[0] if seeded is not None else None
+
     async def accept_observed(self, actor_user_id: int, address: str) -> None:
         """«✅ Это ожидаемый адрес»: the drift was intended, nothing names the old address."""
         await self.users.require_superadmin(actor_user_id)

@@ -182,7 +182,7 @@ class HysteriaService:
                     config_text = self._format_config(active_key, viewer_user_id=actor_user_id)
                 except RelayUnavailable as exc:
                     config_text = relay_unavailable_config_text(
-                        relay_label(f"Hysteria2-ключ #{active_key.id}", active_key.relay), exc
+                        relay_label(t("config_card_title_hy2", id=active_key.id), active_key.relay), exc
                     )
                 return VpnKeyCreateResult(key=active_key, config_text=config_text)
 

@@ -374,7 +374,7 @@ def test_moderator_start_shows_the_main_menu(monkeypatch: pytest.MonkeyPatch) ->
 
     class Access:
         async def create_or_get_request(self, profile: object) -> object:
-            return SimpleNamespace(user=_user(200, UserRole.MODERATOR), request=None, created=False)
+            return SimpleNamespace(user=_user(200, UserRole.MODERATOR), request=None, created=False, retry_after_seconds=None)
 
     message = _Message("/start", user_id=200)
     services = SimpleNamespace(access=Access(), users=_RoleUsers(UserRole.MODERATOR))

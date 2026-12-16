@@ -1307,7 +1307,7 @@ def test_announcement_confirm_keeps_fsm_data_when_rate_limited(monkeypatch: pyte
 
         async def send_to_all(self, **kwargs: object) -> SimpleNamespace:
             self.calls += 1
-            return SimpleNamespace(total=1, success=1, failed=0)
+            return SimpleNamespace(total=1, success=1, failed=0, blocked=0)
 
     async def fake_edit(message: object, text: str, reply_markup: object = None, **kwargs: object) -> bool:
         message.text = text

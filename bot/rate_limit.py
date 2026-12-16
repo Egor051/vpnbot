@@ -50,6 +50,20 @@ class RateLimiter:
         self._windows[key] = (now, 1)
         self._trim()
 
+    def retry_after(self, user_id: int, action: str, cooldown_seconds: float, burst: int = 1) -> int:
+        """Seconds until a call of *(user_id, action)* would pass; 0 when it would pass now.
+
+        Consumes nothing: for a caller that decides first and counts later (the
+        subscription endpoint's hub miss budget counts only the lookups that missed)."""
+        window = self._windows.get((user_id, action))
+        if window is None:
+            return 0
+        started, used = window
+        left = cooldown_seconds - (time.monotonic() - started)
+        if left > 0 and used >= max(1, int(burst)):
+            return max(1, int(left))
+        return 0
+
     def _trim(self) -> None:
         while len(self._windows) > self.max_entries:
             self._windows.popitem(last=False)

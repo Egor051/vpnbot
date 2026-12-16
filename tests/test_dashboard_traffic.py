@@ -161,6 +161,7 @@ def test_dashboard_snapshot_counts_failed_deletes_uses_the_clock_and_the_wal(tmp
     snapshot = asyncio.run(service.build_snapshot())
 
     assert snapshot.stuck_proxies == 4
-    assert snapshot.refreshed_at == "03:04:05"
+    # 03:04:05 UTC is 06:04:05 in the display zone (Moscow, UTC+3); Z04-044.
+    assert snapshot.refreshed_at == "06:04:05"
     repo.count_audit_since.assert_any_await("2020-01-01T03:04:05+00:00")
     assert snapshot.db_size_bytes == 150

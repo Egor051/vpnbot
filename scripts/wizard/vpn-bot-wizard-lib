@@ -95,8 +95,10 @@ _PARAM_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 # id would look like a secret to every redaction and is asked by vpn-bot-cert) and a
 # comma-separated list of zone names ("zones": names spanning zones of the token). An empty
 # value is the default ("not given"); services/wizard_modes.py types them the same way.
-_DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+# The last label: letters, or an IDN TLD in punycode (xn--p1ai = .рф). A mirror of
+# utils/dns_names.py (this helper cannot import it); tests/test_dns_name_patterns.py.
+_DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
+_ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
 MAX_NAMES = 10
 # Parameter kind "digest": the first 16 hex of a sha256 (the archive «🌐 Сайт» deploys) or ""
 # — 16, not 64: a longer hex run looks like a secret to every redaction (utils/redact.py).

@@ -239,7 +239,9 @@ SOCKS_HEADER = "# managed by vpn-bot-protocol-install (deploy/danted.conf.exampl
 # warp-failsafe) own it and are never re-implemented here.
 WARP_DEFAULT_CONFIG = "/etc/amnezia/out-warp.conf"
 
-_DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+# The last label: letters, or an IDN TLD in punycode (xn--p1ai = .рф). A mirror of
+# utils/dns_names.py (this helper cannot import it); tests/test_dns_name_patterns.py.
+_DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _KEY_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")

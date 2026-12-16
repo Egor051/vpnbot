@@ -1629,9 +1629,13 @@ ready link is in «Прокси».
   can be recovered from the bucket; the token is never logged). The 429 still comes **before** the
   token is looked up. The hubs' networks are cached in the subscription process for 30 s (an
   expired cache is re-read by one request, the others wait for it) so the limiter does not read
-  the database per request. Residual risk: through the hub, cycling random
-  tokens is not held back by the per-peer limit — malformed tokens never reach the database,
-  well-formed ones cost one indexed lookup.
+  the database per request. Cycling random tokens through the hub is not held back by the
+  per-token limit, so the misses have **one budget for all hubs**: `SUBSCRIPTION_HUB_MISS_PER_MINUTE`
+  (default 60) well-formed tokens a minute that resolve to nothing (malformed tokens never reach
+  the database and cost nothing). While it is spent, a token the endpoint has not served since its
+  start gets the same `429` **before** the lookup (so the refusal says nothing about the token),
+  and the endpoint logs it once per window; a token it has served is looked up as before, so the
+  subscribers that work keep working. `0` turns the budget off.
 - **`POST /relay/ssh-probe`** ([above](#main-confirms-the-filter-post-relayssh-probe)) answers
   **404** when the caller's IP is inside the source IPs of **any** hub (enabled or not), even when
   an ordinary relay covers that address too. A hub masquerades the subscription port: in the

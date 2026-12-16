@@ -289,6 +289,58 @@ async def test_without_any_ipv4_in_settings_the_host_seeds_the_expected_address(
         await world.close()
 
 
+# ── main's public IPv4 for the first setup's A record (audit Z05-006) ────────────
+
+
+async def test_the_public_ipv4_is_the_configured_one_and_asks_nobody(fb: Fallback) -> None:
+    asked: list[str] = []
+    service = ip_world(fb, shell=FakeShell(addresses=("10.0.0.5",)))
+
+    async def _egress() -> str | None:
+        asked.append("egress")
+        return NEW
+
+    service.egress = _egress
+    assert await service.public_ipv4() == MAIN  # XRAY_PUBLIC_HOST of the world
+    assert asked == []
+
+
+async def test_behind_a_nat_the_public_ipv4_is_what_the_internet_sees(tmp_path: Path) -> None:
+    world = await Fallback(tmp_path).start(xray_public_host="vpn.example.net", hysteria2_host="vpn.example.net")
+    try:
+        service = ip_world(world, shell=FakeShell(addresses=("10.0.0.5",)), egress=[NEW])
+        assert await service.public_ipv4() == NEW
+    finally:
+        await world.close()
+
+
+async def test_an_egress_the_public_interface_does_not_hold_loses_to_the_interface(tmp_path: Path) -> None:
+    """The same rule as the first check: an egress through a tunnel is not main's address."""
+    world = await Fallback(tmp_path).start(xray_public_host="vpn.example.net", hysteria2_host="vpn.example.net")
+    try:
+        service = ip_world(world, shell=FakeShell(addresses=(NEW,)), egress=["192.0.2.99"])
+        assert await service.public_ipv4() == NEW
+    finally:
+        await world.close()
+
+
+async def test_nothing_public_known_is_none(tmp_path: Path) -> None:
+    world = await Fallback(tmp_path).start(xray_public_host="vpn.example.net", hysteria2_host="vpn.example.net")
+    try:
+        shell = FakeShell(addresses=("10.0.0.5",))
+        service = ip_world(world, shell=shell, egress=[None])
+        assert await service.public_ipv4() is None
+
+        async def _boom() -> str | None:
+            raise OSError("network closed")
+
+        service.egress = _boom
+        shell.fail = True
+        assert await service.public_ipv4() is None
+    finally:
+        await world.close()
+
+
 # ── the mode: the bot's part on a production-like configuration ───────────────
 
 
