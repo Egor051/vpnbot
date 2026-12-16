@@ -912,17 +912,22 @@ async def _build_app(
         """
         if outcome.unchanged:
             return
+        details: dict[str, object] = {
+            "count": outcome.count,
+            "delta": outcome.delta_text,
+            "added": list(outcome.added[:20]),
+            "removed": list(outcome.removed[:20]),
+        }
+        if outcome.filtered:
+            # Special-purpose ranges the apply left out (Z11-031).
+            details["filtered"] = list(outcome.filtered[:20])
+            details["filtered_count"] = len(outcome.filtered)
         await audit_service.write(
             actor_user_id=outcome.actor_user_id,
             action="warp_split_applied",
             entity_type=AuditEntityType.SYSTEM,
             entity_id="warp-split",
-            details={
-                "count": outcome.count,
-                "delta": outcome.delta_text,
-                "added": list(outcome.added[:20]),
-                "removed": list(outcome.removed[:20]),
-            },
+            details=details,
         )
 
     warp_split_manager = WarpSplitManager(

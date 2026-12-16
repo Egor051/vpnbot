@@ -173,7 +173,6 @@ sudo git clone https://github.com/Egor051/vpnbot.git /opt/vpn-service
 cd /opt/vpn-service
 
 sudo python3 -m venv .venv
-sudo /opt/vpn-service/.venv/bin/pip install --upgrade pip
 sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 
 sudo deploy/create-vpn-bot-user.sh
@@ -393,6 +392,11 @@ Both venvs are built hash-checked from `constraints-hashed.txt` (`pip install --
 like `install.sh`): the test venv in Phase 1, the prod venv in Phase 2 and in a version rollback.
 Only a rollback target from before 2026-11-15, which has no `constraints-hashed.txt`, falls back to
 `requirements.txt` + `constraints.txt` with a `WARN` (versions pinned, bytes not checked).
+
+Phase 1 also refuses a `PYTHONOPTIMIZE` in `.env` (any value but empty or `0`) before it
+changes anything. The bot, `vpn-bot-subscription` and `hy2-auth` read `.env` and refuse to start
+under `python -O` / `PYTHONOPTIMIZE` (`utils/optimize_guard.py`, exit 78), because `-O` strips
+the asserts that check their invariants.
 
 ### ensurepip
 

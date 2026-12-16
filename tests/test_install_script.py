@@ -316,6 +316,69 @@ def test_issue_claim_stores_only_the_hash_in_the_bots_format(tmp_path: Path) -> 
     assert [p.name for p in claim_file.parent.iterdir()] == ["claim.json"]
 
 
+@pytest.mark.parametrize(
+    ("show", "expected"),
+    [
+        pytest.param("", "root:root", id="unit-names-none"),
+        pytest.param('*"-p User"*) echo nobody;; *"-p Group"*) echo nogroup;;', "nobody:nogroup", id="user-and-group"),
+        pytest.param('*"-p User"*) echo nobody;;', "nobody:", id="user-only"),
+    ],
+)
+def test_issue_claim_gives_the_file_to_the_bot_process_user(tmp_path: Path, show: str, expected: str) -> None:
+    """services/superadmin_claim.py reads claim.json only when the process euid owns it."""
+    systemctl = f'case "$*" in {show} *) ;; esac\nexit 0\n'
+    result = _ok(_run(
+        tmp_path,
+        'chown() { printf "%s\\n" "$*" >> "$T/chown.args"; }\n'
+        "open_log; BOT_USERNAME=my_vpn_bot; issue_claim",
+        systemctl=systemctl,
+    ))
+    calls = (tmp_path / "chown.args").read_text().splitlines()
+    assert len(calls) == 1
+    flag, owner, target = calls[0].split(" ", 2)
+    assert flag == "-h"  # never through a symlink
+    if expected.endswith(":"):
+        assert owner.startswith(expected) and len(owner) > len(expected)  # the user's primary group
+    else:
+        assert owner == expected
+    assert "/.claim.json." in target
+    assert ("ВНИМАНИЕ" in result.stdout + result.stderr) == (not expected.startswith("root:"))
+
+
+def test_issue_claim_refuses_a_symlinked_claim_dir(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc/vpn-bot").symlink_to(elsewhere)
+    result = _run(tmp_path, "open_log; BOT_USERNAME=my_vpn_bot; issue_claim")
+    assert result.returncode != 0
+    assert "symlink" in result.stderr
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_issue_claim_replaces_a_planted_link_without_following_it(tmp_path: Path) -> None:
+    victim = tmp_path / "victim"
+    victim.write_text("untouched\n")
+    (tmp_path / "etc/vpn-bot").mkdir(parents=True)
+    (tmp_path / "etc/vpn-bot/claim.json").symlink_to(victim)
+    _ok(_run(tmp_path, "open_log; BOT_USERNAME=my_vpn_bot; issue_claim"))
+    claim = tmp_path / "etc/vpn-bot/claim.json"
+    assert not claim.is_symlink()
+    assert victim.read_text() == "untouched\n"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [pytest.param("../root", id="path"), pytest.param("Root;x", id="metachar")],
+)
+def test_issue_claim_refuses_a_bad_unit_user(tmp_path: Path, value: str) -> None:
+    systemctl = f'case "$*" in *"-p User"*) echo "{value}";; esac\nexit 0\n'
+    result = _run(tmp_path, "open_log; BOT_USERNAME=my_vpn_bot; issue_claim", systemctl=systemctl)
+    assert result.returncode != 0
+    assert "User=" in result.stderr
+    assert not (tmp_path / "etc/vpn-bot/claim.json").exists()
+
+
 def test_two_claims_never_share_a_code(tmp_path: Path) -> None:
     result = _ok(
         _run(tmp_path, 'open_log; BOT_USERNAME=my_vpn_bot; issue_claim; a=$CLAIM_LINK; issue_claim; [[ "$a" != "$CLAIM_LINK" ]] && echo distinct')

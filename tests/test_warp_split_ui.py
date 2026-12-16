@@ -29,7 +29,7 @@ from bot.handlers.admin_warp_split_ui import (
 )
 from i18n import t
 from services.errors import AccessDenied
-from warp.split_manager import CidrResult, WarpSplitError
+from warp.split_manager import ApplyOutcome, CidrResult, WarpSplitError
 
 
 # ── manager + aiogram mocks ──────────────────────────────────────────────────
@@ -44,6 +44,8 @@ class FakeSplit:
         self.del_calls: list[tuple[list[str], list[str]]] = []
         self.apply_calls: list[list[str]] = []
         self._del_error = del_error
+        # What the special-range filter leaves out on reapply (Z11-031).
+        self.filtered: tuple[str, ...] = ()
 
     def read_list(self) -> list[str]:
         return list(self._entries)
@@ -65,10 +67,11 @@ class FakeSplit:
     async def apply_list(self, cidr_list: list[str]) -> None:
         self.apply_calls.append(list(cidr_list))
 
-    async def reapply(self) -> object:
+    async def reapply(self) -> ApplyOutcome:
         """Force a helper re-run on the unchanged file (the 🔄 Apply button)."""
         self.apply_calls.append(list(self._entries))
-        return SimpleNamespace(count=len(self._entries), unchanged=False, changed=True)
+        kept = [c for c in self._entries if c not in self.filtered]
+        return ApplyOutcome(count=len(kept), filtered=tuple(self.filtered))
 
 
 class FakeFeeds:
@@ -363,6 +366,20 @@ def test_apply_reloads_current_list(monkeypatch) -> None:
 
     assert split.apply_calls == [["1.0.0.0/24", "2.0.0.0/24"]]
     assert "перезапущен" in cb.message.edits[-1][0]
+
+
+def test_apply_reports_what_the_special_range_filter_left_out(monkeypatch) -> None:
+    """Z11-031: the count is what was written, and the panel names what was not."""
+    monkeypatch.setattr(mod, "ensure_private_callback", _ok_cb)
+    split = FakeSplit(["1.0.0.0/24", "2.0.0.0/24", "192.168.1.0/24"])
+    split.filtered = ("192.168.1.0/24",)
+    cb = _Callback("wsplit:apply")
+
+    asyncio.run(warp_split_apply(cb, _services(split)))  # type: ignore[arg-type]
+
+    text = cb.message.edits[-1][0]
+    assert t("warp_split_applied", count=2) in text
+    assert t("warp_split_filtered_special", count=1, sample="192.168.1.0/24") in text
 
 
 def test_apply_empty_list_is_noop(monkeypatch) -> None:

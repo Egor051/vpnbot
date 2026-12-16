@@ -1498,6 +1498,7 @@ STRINGS: dict[str, str] = {
     "btn_warp_enable": "🟢 Enable",
     "btn_warp_disable": "🔴 Disable",
     "btn_warp_restart": "🔄 Restart",
+    "btn_warp_iface_restart": "🔁 Apply the config (restart the tunnel)",
     "btn_warp_settings": "⚙️ Settings",
     "btn_warp_split": "🌐 Split routes",
     "btn_warp_killswitch_enable": "🛡 Enable kill-switch",
@@ -1573,6 +1574,14 @@ STRINGS: dict[str, str] = {
     ),
     "warp_config_err_no_allowed_ips": "the config has no non-empty AllowedIPs",
     "warp_config_err_bad_cidr": "AllowedIPs contains invalid CIDRs: {cidrs}",
+    "warp_config_err_before_section": "line {line}: text before the first section of the config",
+    "warp_config_err_unknown_section": "line {line}: unknown section header (only [Interface] and [Peer] are allowed)",
+    "warp_config_err_duplicate_interface": "line {line}: a second [Interface] section",
+    "warp_config_err_not_key_value": "line {line}: expected a “key = value” line",
+    "warp_config_err_unknown_key": (
+        "line {line}: the key {name} is not allowed in this section — a WARP config may carry only "
+        "AmneziaWG client keys"
+    ),
     # warp/manager.py: errors and admin alerts of the WARP tunnel (audit Z11-027)
     "warp_err_remove_failed": "Could not remove the WARP config files",
     "warp_err_awg_quick_missing": (
@@ -1624,11 +1633,24 @@ STRINGS: dict[str, str] = {
     "warp_split_guard_wan": "server {iface} network ({network}) — would break SSH",
     "warp_split_guard_gateway": "default gateway ({gateway}) — would break the host's uplink",
     "warp_split_guard_endpoint": "WARP endpoint ({endpoint}) — would create a routing loop",
+    "warp_split_special_this_network": "\"this network\" (0.0.0.0/8)",
+    "warp_split_special_cgnat": "carrier-grade NAT shared space (100.64.0.0/10)",
+    "warp_split_special_private": "private network (192.168.0.0/16)",
+    "warp_split_special_benchmark": "benchmarking range (198.18.0.0/15)",
+    "warp_split_special_reserved": "reserved class E (240.0.0.0/4)",
+    "warp_split_filtered_special": (
+        "⚠️ Left out of the list: {count} prefix(es) in special-purpose ranges "
+        "(0/8, 100.64/10, 192.168/16, 198.18/15, 240/4): {sample}"
+    ),
     "warp_split_err_cap": (
         "{count} prefixes exceeds the limit of {limit} (WARP_SPLIT_MAX_PREFIXES) — nothing was applied"
     ),
     "warp_split_err_nothing_to_reapply": "list is empty — nothing to re-apply",
     "warp_split_err_empty_list": "refusing to write empty list (would blackhole traffic)",
+    "warp_split_err_only_special": (
+        "every entry ({count}) is in a special-purpose range — "
+        "an empty list is not written"
+    ),
     "warp_split_err_helper_failed": "apply helper failed (rc={rc}): {detail}",
     "warp_split_err_del_to_empty": (
         "the removal would empty the list — refused. "
@@ -1666,6 +1688,24 @@ STRINGS: dict[str, str] = {
     ),
     "warp_split_note_overlaps": "overlaps {network} ({reason})",
     "warp_config_installed": "✅ Config installed, routes: {count}",
+    "warp_config_saved_observer_button": (
+        "✅ Config saved, routes: {count}.\n"
+        "⚠️ The tunnel still runs the previous config: systemd owns it (observer mode), "
+        "so the new one takes effect when <code>{unit}</code> restarts. "
+        "The button below restarts it — a brief interruption of WARP traffic."
+    ),
+    "warp_config_saved_observer_manual": (
+        "✅ Config saved, routes: {count}.\n"
+        "⚠️ The tunnel still runs the previous config: systemd owns it (observer mode), "
+        "so the new one takes effect when <code>{unit}</code> restarts. "
+        "The bot has no right to restart it in this mode; on the server: "
+        "<code>sudo systemctl restart {unit}</code>."
+    ),
+    "warp_iface_restarted": "✅ <code>{unit}</code> restarted: the tunnel runs the new config.",
+    "warp_err_iface_restart_unavailable": (
+        "the bot cannot restart {unit} here (not observer mode, or not running as root)"
+    ),
+    "warp_err_iface_restart_failed": "restarting {unit} failed: {detail}",
     "warp_delete_confirm": "Delete the WARP config and disable the module?",
     "warp_deleted": "🗑 Config deleted, module disabled.",
     "warp_enabled_ok": "✅ WARP module enabled.",
@@ -1811,6 +1851,14 @@ STRINGS: dict[str, str] = {
         "«🔄 Refresh now» to see the delta."
     ),
     "warp_split_source_add_error": "Source not added: {error}",
+    "warp_split_source_https_only": (
+        "the URL must start with https:// — a feed over plain http can be rewritten by anyone "
+        "on the way"
+    ),
+    "warp_split_source_http_warning": (
+        "  ⚠️ fetched over plain http: anyone on the way can change it. Add the same feed over "
+        "https and delete this one."
+    ),
     "warp_split_exclude_confirm": (
         "Prefix {cidr} came from source <code>{origin}</code>.\n\n"
         "Deleting it would achieve nothing — the next refresh brings it straight back. "
@@ -2033,6 +2081,10 @@ STRINGS: dict[str, str] = {
     "module_env_off_alert": "{label} is switched off in .env ({flag}=false). The module toggle cannot turn it on: change .env and restart the bot.",
     "warp_disable_confirm": "Turn WARP routing off? All traffic goes direct; the split list is kept.",
     "warp_restart_confirm": "Restart WARP routing? The routes are flushed and re-applied — a short interruption is possible.",
+    "warp_iface_restart_confirm": (
+        "Restart the WARP tunnel unit so the new config takes effect? "
+        "WARP traffic stops for a few seconds while the interface comes back up."
+    ),
     "warp_restart_routes_off": "WARP routes are off — nothing to restart. Use «Enable».",
     "warp_killswitch_on_confirm": "Turn the kill-switch on? When the tunnel is down, WARP-routed traffic is blocked instead of going direct.",
     "warp_killswitch_off_confirm": "Turn the kill-switch off? When the tunnel is down, traffic goes direct from the server's real IP.",

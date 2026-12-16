@@ -474,7 +474,8 @@ def confirmed(relay: Relay) -> Relay:
 def test_helper_is_executable_strict_bash() -> None:
     assert os.access(HELPER, os.X_OK), "git mode must be 0755 (it is installed with 0755)"
     text = HELPER.read_text(encoding="utf-8")
-    assert text.startswith("#!/usr/bin/env bash\n")
+    # Absolute interpreter: a root helper must not resolve bash through PATH.
+    assert text.startswith("#!/bin/bash\n")
     assert "set -euo pipefail" in text
     subprocess.run(["bash", "-n", str(HELPER)], check=True)
 

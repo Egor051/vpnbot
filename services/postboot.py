@@ -7,7 +7,7 @@ what warp-failsafe did, the restarts). This service decides WHEN and for WHOM:
 * once per boot: the kernel's boot id (``/proc/sys/kernel/random/boot_id``) against the one
   the last report was made for (``schema_meta`` ``wizard_postboot_boot_id``). The very first
   pass only records it (nothing to compare with). The run starts when the host has been up
-  :data:`MIN_UPTIME` — warp-failsafe sleeps 75 s before it judges — and nothing else runs;
+  :data:`MIN_UPTIME` — warp-failsafe judges 75 s after the boot (its timer) — and nothing else runs;
 * after «🔁 Безопасный ребут» (its run succeeded: ``wizard_reboot_pending``) the report is
   ALWAYS sent; after any other boot — the scheduled ``even-day-reboot.timer``, a crash, the
   hoster — only on a deviation, or always, as «📨 Отчёт после загрузки» says

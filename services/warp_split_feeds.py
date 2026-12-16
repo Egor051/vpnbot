@@ -73,6 +73,8 @@ from warp.split_manager import (
     WarpSplitCapExceeded,
     WarpSplitError,
     WarpSplitManager,
+    filter_special_ranges,
+    filtered_note,
 )
 from warp.split_merge import (
     LIST_SCOPE,
@@ -135,6 +137,11 @@ _CARD_STORE_SAMPLE = 50
 _ALERT_LEDGER_MAX = 256
 
 
+def is_plain_http(url: str) -> bool:
+    """A source URL over plain http (stored before new sources had to be https)."""
+    return url.strip().lower().startswith("http://")
+
+
 class WarpFeedError(WarpSplitError):
     """A feed-level failure that is safe to show to the admin verbatim."""
 
@@ -176,6 +183,15 @@ class MergePlan:
     report: MergeReport
     current: tuple[str, ...]
     subtract_pairs: tuple[tuple[str, str], ...] = ()
+    # Merged entries in a special-purpose range, left out of ``prefixes`` the
+    # way the apply leaves them out (Z11-031), so the preview counts match it.
+    filtered: tuple[str, ...] = ()
+
+    @property
+    def candidate(self) -> tuple[str, ...]:
+        """The merged list before the special-range filter: what the manager is
+        handed, so its guards see every entry and refuse as they always did."""
+        return self.prefixes + self.filtered
 
     @property
     def added(self) -> tuple[str, ...]:
@@ -353,11 +369,15 @@ class WarpSplitFeedService:
         report = await asyncio.to_thread(
             merge_split_list, manual=manual, sources=contributions, exclusions=exclusions
         )
+        kept, dropped = filter_special_ranges(
+            report.prefixes, min_prefixlen=self._manager.min_prefixlen
+        )
         return MergePlan(
-            prefixes=report.prefixes,
+            prefixes=tuple(kept),
             report=report,
             current=tuple(self._manager.read_list()),
             subtract_pairs=tuple(subtract_pairs),
+            filtered=tuple(dropped),
         )
 
     async def preview(self) -> MergePlan:
@@ -365,7 +385,7 @@ class WarpSplitFeedService:
         same verdict the apply would produce."""
         plan = await self.build_plan()
         try:
-            await self._manager.check_candidate(plan.prefixes)
+            await self._manager.check_candidate(plan.candidate)
         except WarpSplitCapExceeded as exc:
             raise WarpFeedError(self._cap_message(exc, plan)) from exc
         return plan
@@ -458,6 +478,12 @@ class WarpSplitFeedService:
 
     async def _refresh_one(self, source: SplitSource) -> SourceRefresh:
         await self._repo.record_attempt(source.slug)
+        if is_plain_http(source.url):
+            logger.warning(
+                "warp-split feed %s is fetched over plain http — anyone on the path can change it; "
+                "replace it with an https source (Z11-035)",
+                source.slug,
+            )
         try:
             payload = await self._fetcher.fetch(
                 slug=source.slug,
@@ -518,7 +544,7 @@ class WarpSplitFeedService:
         return outcome
 
     async def _recompute_for_apply(self) -> Sequence[str]:
-        return (await self.build_plan()).prefixes
+        return (await self.build_plan()).candidate
 
     async def _apply_and_record(self, *, actor_user_id: int | None = None) -> ApplyOutcome:
         """Apply the current merge and move the baseline to what was applied.
@@ -650,7 +676,7 @@ class WarpSplitFeedService:
             )
 
         try:
-            await self._manager.check_candidate(plan.prefixes)
+            await self._manager.check_candidate(plan.candidate)
         except WarpSplitCapExceeded as exc:
             return await self._reject(refreshed, analysis, self._cap_message(exc, plan))
         except WarpSplitError as exc:
@@ -812,13 +838,13 @@ class WarpSplitFeedService:
         expected = pending.list_hash
 
         async def _compute() -> Sequence[str]:
-            prefixes = (await self.build_plan()).prefixes
-            if list_hash(prefixes) != expected:
+            current_plan = await self.build_plan()
+            if list_hash(current_plan.prefixes) != expected:
                 raise WarpFeedStaleCandidate(
                     "the merge changed while the approval was being applied — "
                     "nothing was written; refresh the sources and decide again"
                 )
-            return prefixes
+            return current_plan.candidate
 
         try:
             outcome = await self._manager.apply_computed(
@@ -1218,6 +1244,11 @@ class WarpSplitFeedService:
             validate_slug(slug)
         except ValueError as exc:
             raise WarpFeedError(str(exc)) from exc
+        # Z11-035: a feed over plain http can be rewritten by anyone on the path (only
+        # the guards and the ratchet would limit it), so a new source must be https.
+        # A source stored before this rule keeps working, shown with a warning.
+        if not url.strip().lower().startswith("https://"):
+            raise WarpFeedError(t("warp_split_source_https_only"))
         if await self._repo.get_source(slug) is not None:
             raise WarpFeedError(f"a source with slug '{slug}' already exists")
         existing = {source.slug: source.mode for source in await self._repo.list_sources()}
@@ -1356,6 +1387,8 @@ class WarpSplitFeedService:
             t("warp_split_applied_approved" if approved else "warp_split_applied_auto"),
             _counts_text(analysis, delta=outcome.delta_text),
         ]
+        if outcome.filtered:
+            lines.append(filtered_note(outcome.filtered))
         lines.extend(_source_lines(analysis))
         return "\n".join(lines)
 

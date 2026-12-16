@@ -173,7 +173,8 @@ class TestSplitStateHelper:
 
     def test_state_script_has_shebang_and_pins_verbs(self) -> None:
         text = STATE_SCRIPT.read_text(encoding="utf-8")
-        assert text.startswith("#!/usr/bin/env bash")
+        # Absolute interpreter: a root helper must not resolve bash through PATH.
+        assert text.startswith("#!/bin/bash\n")
         for verb in ("on)", "off)", "restart)", "status)"):
             assert verb in text
 
@@ -711,17 +712,20 @@ class TestSplitApplyEnabledBranchPinned:
             f"iptables -I FORWARD 1 -i awg0 -o {WAN_DEV} -j ACCEPT",
             f"iptables -C FORWARD -i {WAN_DEV} -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT",
             f"iptables -I FORWARD 1 -i {WAN_DEV} -o awg0 -m state --state RELATED,ESTABLISHED -j ACCEPT",
-            f"ip route del default dev {WARP_IFACE} table {FWMARK_DEC}",
             f"ip route replace {ENDPOINT_IP}/32 via {WAN_GW} dev {WAN_DEV} table {FWMARK_DEC}",
-            f"ip route show table {FWMARK_DEC}",
             # Both route phases are batched now (one `ip` process instead of one per
             # prefix — 4.275s → 0.096s at the 1500-prefix cap). The stub expands each
             # batch back into the single commands that follow it, so what is pinned
             # below is still the exact privileged operations, in order.
-            "ip -force -batch -",
-            f"ip route del 198.51.100.0/24 dev {WARP_IFACE} table {FWMARK_DEC}",
+            #
+            # Make-before-break (audit Z11-034): the wanted routes go in first, and
+            # only then do the table default and the stale prefixes leave.
             "ip -batch -",
             f"ip route replace 10.10.0.0/16 dev {WARP_IFACE} table {FWMARK_DEC}",
+            f"ip route del default dev {WARP_IFACE} table {FWMARK_DEC}",
+            f"ip route show table {FWMARK_DEC}",
+            "ip -force -batch -",
+            f"ip route del 198.51.100.0/24 dev {WARP_IFACE} table {FWMARK_DEC}",
         ]
 
 
@@ -783,9 +787,10 @@ def _split_env(tmp_path: Path, **extra: str) -> tuple[Path, Path, dict[str, str]
 @_LINUX_ONLY
 class TestSplitApplyFailureSafety:
     def test_a_failing_route_batch_leaves_the_direct_nat_in_place(self, tmp_path: Path) -> None:
-        """`set -e` aborts at a rejected `ip -batch` line. The table default is gone by
-        then, so unlisted client traffic already leaves the WAN — the direct NAT must
-        have been installed before, not after, the point of failure."""
+        """`set -e` aborts at a rejected `ip -batch` line. The direct NAT must have been
+        installed before, not after, the point of failure; and since the wanted routes
+        now go in before the table default leaves (Z11-034), the default is still
+        there: nothing has switched to the WAN yet."""
         bin_dir, log_file, env = _split_env(tmp_path)
         _write_stub(bin_dir / "ip", f"""\
         #!/bin/sh
@@ -801,7 +806,8 @@ class TestSplitApplyFailureSafety:
         lines = _log_lines(log_file)
         masq = f"iptables -t nat -A POSTROUTING -s {CLIENT_NET} -o {WAN_DEV} -j MASQUERADE"
         assert masq in lines
-        assert lines.index(masq) < lines.index(f"ip route del default dev {WARP_IFACE} table {FWMARK_DEC}")
+        assert lines.index(masq) < lines.index("ip -batch -")
+        assert f"ip route del default dev {WARP_IFACE} table {FWMARK_DEC}" not in lines
 
     def test_point_to_point_uplink_pins_the_endpoint_by_device(self, tmp_path: Path) -> None:
         bin_dir, log_file, env = _split_env(tmp_path, WAN_DEV="ppp0")
@@ -859,3 +865,117 @@ def test_state_status_rejects_a_malformed_fwmark(tmp_path: Path) -> None:
     result = _run_state("status", env)
     assert result.returncode == 0, result.stderr
     assert "tunnel_up=0" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# Make-before-break on a list change (audit Z11-034)
+# ---------------------------------------------------------------------------
+
+
+@_LINUX_ONLY
+class TestSplitApplyMakeBeforeBreak:
+    """A new list is applied in place, routes first, removals last.
+
+    The apply helper used to `systemctl restart` the unit: ExecStop=revert put
+    the table default back (everything through the tunnel) until ExecStart had
+    run. It now asks for a reload, and the apply itself adds the wanted routes
+    before it removes the table default and the stale prefixes.
+    """
+
+    ANTI_LOOP = f"{ENDPOINT_IP} via {WAN_GW} dev {WAN_DEV}"
+
+    def _env(self, tmp_path: Path, table: list[str], wanted: list[str]) -> tuple[Path, Path, dict[str, str]]:
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        log_file = tmp_path / "calls.log"
+        table_state = tmp_path / "table_t"
+        split_list = tmp_path / "warp-split.list"
+        _make_stateful_split_stubs(bin_dir, log_file)
+        table_state.write_text("".join(f"{line}\n" for line in table), encoding="utf-8")
+        split_list.write_text("".join(f"{p}\n" for p in wanted), encoding="utf-8")
+        env = {
+            "PATH": str(bin_dir) + ":/usr/bin:/bin",
+            "WARP_IFACE": WARP_IFACE,
+            "WAN_DEV": WAN_DEV,
+            "WARP_ENDPOINT_IP": ENDPOINT_IP,
+            "WARP_CLIENT_NET": CLIENT_NET,
+            "WARP_PROXY_SRC": PROXY_SRC,
+            "WARP_SPLIT_LIST": str(split_list),
+            "WARP_SPLIT_DISABLED_MARKER": str(tmp_path / "warp-split.disabled"),
+            "WARP_TABLE_STATE": str(table_state),
+            "WARP_IPTABLES_STATE": str(tmp_path / "iptables_rules"),
+        }
+        return log_file, table_state, env
+
+    @staticmethod
+    def _index(lines: list[str], wanted: str) -> int:
+        matches = [i for i, line in enumerate(lines) if line == wanted]
+        assert len(matches) == 1, (wanted, lines)
+        return matches[0]
+
+    def test_the_default_leaves_only_after_every_listed_prefix_is_in(self, tmp_path: Path) -> None:
+        """The boot path: removed first, the default sent the whole list direct."""
+        log_file, table_state, env = self._env(
+            tmp_path, [f"default dev {WARP_IFACE}", self.ANTI_LOOP], ["10.10.0.0/16", "10.20.0.0/16"]
+        )
+        result = subprocess.run([str(SPLIT_SCRIPT), "apply"], env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+
+        log = _log_lines(log_file)
+        drop_default = self._index(log, f"ip route del default dev {WARP_IFACE} table {FWMARK_DEC}")
+        for prefix in ("10.10.0.0/16", "10.20.0.0/16"):
+            assert self._index(log, f"ip route replace {prefix} dev {WARP_IFACE} table {FWMARK_DEC}") < drop_default
+        assert sorted(_state_lines(table_state)) == sorted(
+            [self.ANTI_LOOP, f"10.10.0.0/16 dev {WARP_IFACE}", f"10.20.0.0/16 dev {WARP_IFACE}"]
+        )
+
+    def test_a_narrowed_prefix_is_added_before_the_wide_one_goes(self, tmp_path: Path) -> None:
+        log_file, table_state, env = self._env(
+            tmp_path, [self.ANTI_LOOP, f"8.8.0.0/16 dev {WARP_IFACE}"], ["8.8.8.0/24"]
+        )
+        result = subprocess.run([str(SPLIT_SCRIPT), "apply"], env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+
+        log = _log_lines(log_file)
+        added = self._index(log, f"ip route replace 8.8.8.0/24 dev {WARP_IFACE} table {FWMARK_DEC}")
+        dropped = self._index(log, f"ip route del 8.8.0.0/16 dev {WARP_IFACE} table {FWMARK_DEC}")
+        assert added < dropped
+        assert sorted(_state_lines(table_state)) == sorted([self.ANTI_LOOP, f"8.8.8.0/24 dev {WARP_IFACE}"])
+
+    def test_a_failing_add_leaves_the_table_as_it_was(self, tmp_path: Path) -> None:
+        """`set -e` stops at the rejected add: the default and the old prefix stay."""
+        log_file, table_state, env = self._env(
+            tmp_path,
+            [f"default dev {WARP_IFACE}", self.ANTI_LOOP, f"9.9.9.0/24 dev {WARP_IFACE}"],
+            ["10.10.0.0/16", "10.20.0.0/16"],
+        )
+        bin_dir = tmp_path / "bin"
+        (bin_dir / "ip").rename(bin_dir / "ip.real")
+        _write_stub(bin_dir / "ip", f"""\
+        #!/bin/sh
+        if [ "$1" = "-batch" ]; then
+            while IFS= read -r __line; do
+                [ -n "$__line" ] || continue
+                "$0" $__line || exit $?
+            done
+            exit 0
+        fi
+        if [ "$1 $2 $3" = "route replace 10.20.0.0/16" ]; then echo "ip $@" >> {log_file}; exit 2; fi
+        exec "{bin_dir}/ip.real" "$@"
+        """)
+        result = subprocess.run([str(SPLIT_SCRIPT), "apply"], env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0
+
+        state = _state_lines(table_state)
+        assert f"default dev {WARP_IFACE}" in state, "the default must stay until every add succeeded"
+        assert f"9.9.9.0/24 dev {WARP_IFACE}" in state, "no stale prefix is dropped after a failed add"
+        assert not any("route del" in line and "9.9.9.0/24" in line for line in _log_lines(log_file))
+
+    def test_the_unit_reloads_in_place_and_the_helper_asks_for_a_reload(self) -> None:
+        unit = (ROOT / "deploy" / "vpn-bot-warp-split.service").read_text(encoding="utf-8")
+        assert "ExecReload=/usr/local/sbin/vpn-bot-warp-split apply" in unit.splitlines()
+        assert "ExecStop=/usr/local/sbin/vpn-bot-warp-split revert" in unit.splitlines()
+        helper = (ROOT / "scripts" / "vpn-bot-warp-split-apply").read_text(encoding="utf-8")
+        code = [ln for ln in helper.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+        assert "systemctl reload-or-restart vpn-bot-warp-split" in code
+        assert not any(ln.strip().startswith("systemctl restart") for ln in code)

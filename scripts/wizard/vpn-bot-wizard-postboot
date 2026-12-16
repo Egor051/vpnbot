@@ -2,7 +2,7 @@
 """vpn-bot-wizard-postboot — the report after a boot (docs/reboot.md).
 
 STRICTLY READ-ONLY. The bot starts it once per boot id, a couple of minutes after the boot
-(warp-failsafe sleeps 75 s first): after «🔁 Безопасный ребут», after the scheduled
+(warp-failsafe judges 75 s after the boot, from its timer): after «🔁 Безопасный ребут», after the scheduled
 even-day-reboot.timer, after any boot. One item per check, as the self-check's:
 
   boot         the boot id, the running kernel against the one the reboot's gate expected
@@ -66,6 +66,9 @@ REBOOT_STATE = "reboot.json"
 AWG_CONFS = ("/etc/amnezia/amneziawg/awg0.conf", "/etc/amnezia/out-warp.conf", "/etc/amnezia/amneziawg/out-warp.conf")
 AWG_MODULE = "/sys/module/amneziawg"
 FAILSAFE_UNIT = "warp-failsafe.service"
+# What is enabled since Z11-030; a host the deploy has not reached yet still has the
+# service enabled directly.
+FAILSAFE_TIMER = "warp-failsafe.timer"
 FAILSAFE_TAG = "warp-failsafe"
 EGRESS_PROBE = "1.1.1.1"
 RESTARTS_RED = 3
@@ -153,7 +156,9 @@ def check_failsafe(ctx: Any, items: Any) -> None:
     if not selfcheck.warp_deployed(ctx):
         items.add("green", "failsafe", "WARP is not deployed — warp-failsafe has nothing to guard")
         return
-    _, enabled = ctx.run(["systemctl", "is-enabled", FAILSAFE_UNIT])
+    _, enabled = ctx.run(["systemctl", "is-enabled", FAILSAFE_TIMER])
+    if enabled.strip() != "enabled":
+        _, enabled = ctx.run(["systemctl", "is-enabled", FAILSAFE_UNIT])
     rc, out = ctx.run(["journalctl", "-b", "-t", FAILSAFE_TAG, "-o", "cat", "--no-pager"], timeout=60)
     lines = [ln.strip() for ln in out.splitlines() if ln.strip()] if rc == 0 else []
     if any("reverting" in ln or "revert complete" in ln for ln in lines):

@@ -562,8 +562,9 @@ preflight() {
     || die "поддерживается только Ubuntu 24.04 (найдено: ${id:-?} ${version:-?})"
   arch="$(uname -m)"
   [[ "$arch" == x86_64 || "$arch" == aarch64 ]] || die "архитектура ${arch} не поддерживается (нужна x86_64 или aarch64)"
-  [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null \
-    || die "нужен systemd как init (контейнеры без systemd не поддерживаются)"
+  if [[ ! -d /run/systemd/system ]] || ! command -v systemctl >/dev/null; then
+    die "нужен systemd как init (контейнеры без systemd не поддерживаются)"
+  fi
   local tool
   for tool in curl python3 sha256sum flock install mktemp tac cmp sed; do
     command -v "$tool" >/dev/null || die "нет команды ${tool} (apt-get install -y ${tool})"
@@ -828,13 +829,40 @@ install_unit() {
   fi
 }
 
-# claim.json: only sha256(code) and the expiry, root 0600, replaced atomically.
-# The code itself lives in this process and on the operator's terminal only.
+# The account the bot process runs as: User=/Group= of its unit (drop-ins included,
+# so systemctl rather than the file), root when the unit names none. The bot reads
+# claim.json only when it is owned by its own euid (services/superadmin_claim.py).
+claim_owner() {
+  local user group
+  user="$(systemctl show -p User --value "$UNIT_NAME" 2>/dev/null || true)"
+  group="$(systemctl show -p Group --value "$UNIT_NAME" 2>/dev/null || true)"
+  [[ -n "$user" ]] || user="root"
+  [[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "недопустимый User= в ${UNIT_NAME}: ${user}"
+  id -u "$user" >/dev/null 2>&1 || die "пользователь ${user} из ${UNIT_NAME} не существует"
+  [[ -n "$group" ]] || group="$(id -gn "$user")"
+  [[ "$group" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "недопустимый Group= в ${UNIT_NAME}: ${group}"
+  printf '%s:%s\n' "$user" "$group"
+}
+
+# claim.json: only sha256(code) and the expiry, 0600 and owned by the bot process
+# user, replaced atomically. The code itself lives in this process and on the
+# operator's terminal only. Never through a symlink: the directory must be a real
+# root-owned one, the temp file is a fresh mktemp in it, its owner is set with
+# `chown -h`, and `mv -f` replaces whatever entry claim.json is (rename(2) does not
+# follow a link at the destination).
 issue_claim() {
-  local code digest expires tmp
+  local code digest expires tmp owner
+  [[ ! -L "$CLAIM_DIR" ]] || die "${CLAIM_DIR} — symlink; claim не выпущен"
   if [[ ! -d "$CLAIM_DIR" ]]; then
     manifest_add dir "$CLAIM_DIR"
     install -d -o root -g root -m 0755 "$CLAIM_DIR"
+  fi
+  owner="$(claim_owner)"
+  if [[ "${owner%%:*}" != "root" ]]; then
+    # Taking the claim renames the file inside CLAIM_DIR (the atomic "consumed"
+    # step); a root-owned CLAIM_DIR does not let another account do that, and the
+    # bot then refuses the claim. Said here, before the link is printed.
+    warn "бот работает от ${owner%%:*}: ссылка-claim сработает, только если ${CLAIM_DIR} доступен ему на запись; иначе задайте ADMIN_IDS в .env"
   fi
   code="$(python3 -c 'import secrets; print(secrets.token_urlsafe(16))')"
   [[ "$code" =~ ^[A-Za-z0-9_-]{22}$ ]] || die "internal: bad claim code"
@@ -844,8 +872,8 @@ issue_claim() {
   tmp="$(mktemp "${CLAIM_DIR}/.claim.json.XXXXXX")"
   manifest_add file "$tmp"
   printf '{"version": 1, "code_sha256": "%s", "expires_at": %d}\n' "$digest" "$expires" >"$tmp"
-  chown root:root "$tmp"
   chmod 0600 "$tmp"
+  chown -h "$owner" "$tmp"
   mv -f -- "$tmp" "$CLAIM_FILE"
   CLAIM_LINK="https://t.me/${BOT_USERNAME}?start=claim_${code}"
   log "claim issued: expires $(date -u -d "@${expires}" +%Y-%m-%dT%H:%M:%SZ) (the code is not logged)"
@@ -1026,8 +1054,9 @@ preflight_relay() {
     || die "поддерживается только Ubuntu 24.04 (найдено: ${id:-?} ${version:-?})"
   arch="$(uname -m)"
   [[ "$arch" == x86_64 || "$arch" == aarch64 ]] || die "архитектура ${arch} не поддерживается (нужна x86_64 или aarch64)"
-  [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null \
-    || die "нужен systemd как init (контейнеры без systemd не поддерживаются)"
+  if [[ ! -d /run/systemd/system ]] || ! command -v systemctl >/dev/null; then
+    die "нужен systemd как init (контейнеры без systemd не поддерживаются)"
+  fi
   for tool in curl python3 sha256sum flock install mktemp tac cmp sed ip ss getent sshd sysctl; do
     command -v "$tool" >/dev/null || die "нет команды ${tool}"
   done

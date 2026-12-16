@@ -5,7 +5,7 @@ from io import BytesIO
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.container import Services
 from bot.fsm.states import WarpConfigStates
@@ -17,6 +17,7 @@ from bot.keyboards.warp_keyboard import (
     warp_main_keyboard,
     warp_settings_keyboard,
     warp_upload_keyboard,
+    with_iface_restart,
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
@@ -25,6 +26,7 @@ from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from utils.formatting import code, h
 from warp.config_validator import WarpConfigError, validate_amnezia_config
+from warp.manager import WarpManager
 from warp.split_manager import SplitStatus
 from warp.state import WarpState
 
@@ -161,7 +163,11 @@ async def warp_settings(callback: CallbackQuery, state: FSMContext, services: Se
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.in_({"admin:warp:killswitch:toggle", "admin:warp:disable", "admin:warp:restart"}))
+@router.callback_query(
+    F.data.in_(
+        {"admin:warp:killswitch:toggle", "admin:warp:disable", "admin:warp:restart", "admin:warp:iface_restart"}
+    )
+)
 async def warp_action_confirm(callback: CallbackQuery, services: Services) -> None:
     """Ask before a WARP action that changes where traffic goes.
 
@@ -306,6 +312,37 @@ async def warp_restart(
         await answer_callback_error(callback, exc)
 
 
+@router.callback_query(F.data == "admin:warp:iface_restart:ok")
+async def warp_iface_restart(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None,
+    state: FSMContext | None = None,
+) -> None:
+    """Restart the systemd unit of the tunnel so a new config takes effect (observer mode)."""
+    if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        return
+    if callback.from_user is None or callback.message is None:
+        return
+    try:
+        await require_superadmin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="warp_config"):
+            return
+        if rate_limiter is not None:
+            rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
+        await safe_callback_answer(callback, t("warp_processing"))
+        await services.warp.restart_interface()
+        warp_state = await services.warp.get_state()
+        split_status = await services.warp_split.status()
+        await safe_edit_message_text(
+            callback.message,
+            f"{t('warp_iface_restarted', unit=services.warp.interface_unit)}\n\n"
+            f"{warp_main_text(warp_state, split_status, last_error=services.warp.last_error)}",
+            reply_markup=warp_main_keyboard(warp_state, split_status),
+        )
+    except Exception as exc:
+        await _safe_render_after_error(callback, services)
+        await answer_callback_error(callback, exc)
+
+
 # ── config upload ──────────────────────────────────────────────────────────
 
 
@@ -401,10 +438,13 @@ async def warp_upload_receive(message: Message, state: FSMContext, services: Ser
                 await bot.delete_message(chat_id=message.chat.id, message_id=upload_prompt_msg_id)
         new_state = await services.warp.get_state()
         split_status = await services.warp_split.status()
+        installed, keyboard = installed_report(
+            services.warp, count, warp_main_keyboard(new_state, split_status)
+        )
         await message.answer(
-            f"{t('warp_config_installed', count=count)}\n\n"
+            f"{installed}\n\n"
             f"{warp_main_text(new_state, split_status, last_error=services.warp.last_error)}",
-            reply_markup=warp_main_keyboard(new_state, split_status),
+            reply_markup=keyboard,
         )
     except Exception as exc:
         await state.clear()
@@ -460,6 +500,24 @@ async def warp_delete(
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+def installed_report(
+    warp: WarpManager, count: int, keyboard: InlineKeyboardMarkup
+) -> tuple[str, InlineKeyboardMarkup]:
+    """The line that reports an installed config, and the keyboard to go with it.
+
+    In observer mode systemd owns the tunnel: the file is written, but the
+    interface keeps the old config until its unit restarts, so «installed»
+    would be untrue (audit Z11-033). The panel says so and offers the restart
+    when the bot may do it, or names the command when it may not.
+    """
+    if not warp.observer_mode:
+        return t("warp_config_installed", count=count), keyboard
+    if warp.can_restart_interface():
+        text = t("warp_config_saved_observer_button", count=count, unit=warp.interface_unit)
+        return text, with_iface_restart(keyboard)
+    return t("warp_config_saved_observer_manual", count=count, unit=warp.interface_unit), keyboard
 
 
 async def _delete_secret(message: Message) -> None:

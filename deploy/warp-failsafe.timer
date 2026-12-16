@@ -1,0 +1,18 @@
+# WARP boot failsafe — runs warp-failsafe.service 75 s after the boot.
+#
+# The judgement waits until awg-quick@out-warp and warp-routes have settled. It used
+# to be a `sleep 75` inside a oneshot WantedBy=multi-user.target, which held the boot
+# transaction for those 75 s (Z11-030); the timer waits instead and the service
+# judges at once. deploy.sh installs and enables this timer where WARP is set up
+# (MANAGED_HOST_FILES, when=/etc/systemd/system/warp-routes.service) and retires the
+# old multi-user.target.wants link of the service.
+[Unit]
+Description=WARP boot failsafe, 75 s after the boot
+
+[Timer]
+OnBootSec=75s
+AccuracySec=1s
+Unit=warp-failsafe.service
+
+[Install]
+WantedBy=timers.target

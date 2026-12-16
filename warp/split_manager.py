@@ -56,6 +56,79 @@ _STATIC_GUARDS: Final[list[tuple[ipaddress.IPv4Network, str]]] = [
     (_WARP_TUNNEL, "warp_split_guard_warp_tunnel"),
 ]
 
+# Special-purpose ranges that have no business being routed through WARP
+# (Z11-031): "this network", the shared address space of carrier-grade NAT,
+# private 192.168/16, the benchmarking block and the reserved class E block.
+# They are not guards. A guard sinks the whole apply, and a list that already
+# holds one of these ranges (a feed that publishes it, an old manual entry) has
+# to keep applying after an upgrade. So an entry that overlaps one is dropped
+# from whatever is applied, with a WARNING in the log and a count in the bot,
+# and a new manual entry in one is refused. Overlap, as with the guards: a
+# supernet that covers one is dropped whole rather than carved, so nothing in
+# these ranges is ever routed through the tunnel.
+_SPECIAL_RANGES: Final[tuple[tuple[ipaddress.IPv4Network, str], ...]] = (
+    (ipaddress.IPv4Network("0.0.0.0/8"), "warp_split_special_this_network"),
+    (ipaddress.IPv4Network("100.64.0.0/10"), "warp_split_special_cgnat"),
+    (ipaddress.IPv4Network("192.168.0.0/16"), "warp_split_special_private"),
+    (ipaddress.IPv4Network("198.18.0.0/15"), "warp_split_special_benchmark"),
+    (ipaddress.IPv4Network("240.0.0.0/4"), "warp_split_special_reserved"),
+)
+
+# How many dropped entries a log line or a bot message names; the count is
+# always given in full.
+FILTERED_SAMPLE: Final = 5
+
+
+def special_range_of(net: ipaddress.IPv4Network) -> tuple[ipaddress.IPv4Network, str] | None:
+    """The special-purpose range *net* overlaps, with its i18n reason key."""
+    for special, key in _SPECIAL_RANGES:
+        if net.overlaps(special):
+            return special, key
+    return None
+
+
+def filter_special_ranges(
+    cidr_list: Sequence[str], *, min_prefixlen: int
+) -> tuple[list[str], list[str]]:
+    """Split *cidr_list* into (kept, dropped) by the special-purpose ranges.
+
+    Only an entry that would otherwise pass is dropped. Anything that does not
+    parse, is not IPv4, or is broader than the prefix-length floor is kept, so
+    that :meth:`WarpSplitManager.check_candidate` refuses it with the reason
+    it always gave: ``0.0.0.0/0`` must stay "the default route", not quietly
+    vanish because it also overlaps ``0.0.0.0/8``.
+    """
+    kept: list[str] = []
+    dropped: list[str] = []
+    floor = max(min_prefixlen, 1)
+    for raw in cidr_list:
+        try:
+            net = ipaddress.ip_network(raw.strip(), strict=False)
+        except ValueError:
+            kept.append(raw)
+            continue
+        if (
+            isinstance(net, ipaddress.IPv4Network)
+            and net.prefixlen >= floor
+            and special_range_of(net) is not None
+        ):
+            dropped.append(raw)
+        else:
+            kept.append(raw)
+    return kept, dropped
+
+
+def sample_text(entries: Sequence[str], limit: int = FILTERED_SAMPLE) -> str:
+    """A short comma-separated sample of *entries*, with an ellipsis if cut."""
+    return ", ".join(entries[:limit]) + ("…" if len(entries) > limit else "")
+
+
+def filtered_note(filtered: Sequence[str]) -> str:
+    """The bot's line about special-range entries left out, or "" if none (HTML)."""
+    if not filtered:
+        return ""
+    return t("warp_split_filtered_special", count=len(filtered), sample=h(sample_text(filtered)))
+
 
 class WarpSplitError(InvalidOperation):
     """User-facing failure from the split-list helper."""
@@ -120,6 +193,9 @@ class ApplyOutcome:
     removed: tuple[str, ...] = ()
     unchanged: bool = False
     actor_user_id: int | None = None
+    # Entries of the requested list that lie in a special-purpose range and
+    # were left out of what was applied (Z11-031).
+    filtered: tuple[str, ...] = ()
 
     @property
     def changed(self) -> bool:
@@ -147,7 +223,7 @@ class WarpSplitManager:
 
     The manager is the single point that validates CIDR input (bot-side policy)
     and calls the privileged helper (which does syntax-safety + file write +
-    systemctl restart). It never calls ip/route/iptables itself.
+    an in-place re-apply of the unit). It never calls ip/route/iptables itself.
     """
 
     def __init__(
@@ -235,6 +311,11 @@ class WarpSplitManager:
         except OSError:
             return None
 
+    @property
+    def min_prefixlen(self) -> int:
+        """The prefix-length floor of the split list (``WARP_SPLIT_MIN_PREFIXLEN``)."""
+        return self._min_prefixlen
+
     # ── apply ─────────────────────────────────────────────────────────────────
 
     async def apply_list(
@@ -243,7 +324,7 @@ class WarpSplitManager:
         """Validate and write *cidr_list* via the privileged helper, under the lock.
 
         The helper validates every entry again (defence-in-depth), writes
-        atomically, and restarts vpn-bot-warp-split. Raises WarpSplitError on any
+        atomically, and re-applies vpn-bot-warp-split. Raises WarpSplitError on any
         guard rejection or helper failure — never writes a partial list.
         """
         async with self._lock:
@@ -307,18 +388,37 @@ class WarpSplitManager:
         """Apply *cidr_list*. Caller must already hold ``self._lock``."""
         if not cidr_list:
             raise WarpSplitError(t("warp_split_err_empty_list"))
+        # The guards see the whole requested list first: an entry that breaks
+        # one still sinks the apply, whether or not the filter below would have
+        # left it out.
+        await self.check_candidate(cidr_list)
+        kept, dropped = filter_special_ranges(cidr_list, min_prefixlen=self._min_prefixlen)
+        filtered = tuple(dropped)
+        if filtered:
+            logger.warning(
+                "warp-split: %d prefix(es) in special-purpose ranges left out of the list: %s",
+                len(filtered),
+                sample_text(filtered),
+            )
+            if not kept:
+                raise WarpSplitError(t("warp_split_err_only_special", count=len(filtered)))
+            cidr_list = kept
 
         previous = self.read_list_text()
         previous_entries = set(self.read_list())
-        await self.check_candidate(cidr_list)
 
         content = _render_list(cidr_list)
         if not force and previous is not None and content == previous:
-            # Byte-for-byte identical: no helper call, no systemctl restart, no
+            # Byte-for-byte identical: no helper call, no re-apply of the unit, no
             # audit noise. This is what guarantees that deploying the feed
             # subsystem without enabling a feed touches nothing at all.
             logger.debug("warp-split: rendered list identical to %s — skipping apply", self._list_path)
-            return ApplyOutcome(count=len(cidr_list), unchanged=True, actor_user_id=actor_user_id)
+            return ApplyOutcome(
+                count=len(cidr_list),
+                unchanged=True,
+                actor_user_id=actor_user_id,
+                filtered=filtered,
+            )
 
         result = await self._runner.run(
             self._apply_helper_path,
@@ -337,6 +437,7 @@ class WarpSplitManager:
             added=tuple(sorted(new_entries - previous_entries)),
             removed=tuple(sorted(previous_entries - new_entries)),
             actor_user_id=actor_user_id,
+            filtered=filtered,
         )
         if self._on_applied is not None:
             try:
@@ -351,10 +452,10 @@ class WarpSplitManager:
         """Put the previous list back after a failed apply, and alert either way.
 
         A non-zero rc does not say whether the helper failed before the atomic
-        rename (nothing written) or after it (written, but the systemctl restart
-        failed). Re-applying the previous content is correct for both: in the
-        first case it is a no-op rewrite, in the second it undoes the write and
-        restarts on the old list.
+        rename (nothing written) or after it (written, but the re-apply of the
+        unit failed). Re-applying the previous content is correct for both: in
+        the first case it is a no-op rewrite, in the second it undoes the write
+        and re-applies the old list.
         """
         if previous is None or not previous.strip():
             await self._alert(t("warp_split_alert_no_previous", detail=h(detail)))
@@ -539,8 +640,11 @@ class WarpSplitManager:
         await self.refresh_endpoint()
         guards = self.build_guards()
 
-        if len(cidr_list) > self._max_prefixes:
-            raise WarpSplitCapExceeded(count=len(cidr_list), limit=self._max_prefixes)
+        # The cap counts what would be written: entries in a special-purpose
+        # range are left out by the apply, so they do not count against it.
+        applied, _ = filter_special_ranges(cidr_list, min_prefixlen=self._min_prefixlen)
+        if len(applied) > self._max_prefixes:
+            raise WarpSplitCapExceeded(count=len(applied), limit=self._max_prefixes)
 
         for raw in cidr_list:
             token = raw.strip()
@@ -768,6 +872,16 @@ def _validate_add(
         if net.overlaps(guard_net):
             result.status = "rejected"
             result.note = t("warp_split_note_overlaps", network=guard_net, reason=reason)
+            return
+
+    # Special-purpose ranges, after the guards (whose reason is the stronger
+    # one). The apply leaves them out of any list, so a new entry in one is
+    # refused outright instead of being stored and then dropped.
+    if isinstance(net, ipaddress.IPv4Network):
+        special = special_range_of(net)
+        if special is not None:
+            result.status = "rejected"
+            result.note = t("warp_split_note_overlaps", network=special[0], reason=t(special[1]))
             return
 
     # Dedup

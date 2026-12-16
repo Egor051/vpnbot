@@ -61,7 +61,18 @@ def test_helper_derives_hyport_from_hysteria2_port() -> None:
 # --------------------------------------------------------------------------- #
 # Test harness: run the real helper under logging ip/iptables stubs
 # --------------------------------------------------------------------------- #
-def _run(tmp_path: Path, env_content: str | None, arg: str = "apply") -> tuple[int, list[str], list[str]]:
+def _stub_identity(stub: Path, *, fwmark: str = "", uid: str = "") -> None:
+    """`awg show <if> fwmark` and `id -u hysteria` as the host would answer them —
+    never the real ones: Phase 1 runs this suite on a host with a live tunnel."""
+    (stub / "awg").write_text(f'#!/bin/bash\n[[ -n "{fwmark}" ]] && echo "{fwmark}" && exit 0\nexit 1\n',
+                              encoding="utf-8")
+    (stub / "id").write_text(f'#!/bin/bash\n[[ -n "{uid}" ]] && echo "{uid}" && exit 0\nexit 1\n', encoding="utf-8")
+    for f in (stub / "awg", stub / "id"):
+        f.chmod(0o755)
+
+
+def _run(tmp_path: Path, env_content: str | None, arg: str = "apply", *, fwmark: str = "",
+         uid: str = "") -> tuple[int, list[str], list[str]]:
     """Run the shipped helper with a temp HY2_ENV and stubbed network tools.
 
     env_content=None => point HY2_ENV at a path that does not exist.
@@ -82,6 +93,7 @@ def _run(tmp_path: Path, env_content: str | None, arg: str = "apply") -> tuple[i
     )
     for f in (stub / "iptables", stub / "ip"):
         f.chmod(0o755)
+    _stub_identity(stub, fwmark=fwmark, uid=uid)
 
     if env_content is None:
         env_path = tmp_path / "does-not-exist.env"
@@ -173,6 +185,7 @@ def test_apply_fails_when_the_sport_exemption_did_not_land(tmp_path: Path) -> No
     (stub / "iptables").write_text('#!/bin/bash\n[[ "$*" == *RETURN* ]] && exit 1\nexit 0\n', encoding="utf-8")
     for f in (stub / "ip", stub / "iptables"):
         f.chmod(0o755)
+    _stub_identity(stub)
     env_path = tmp_path / "test.env"
     env_path.write_text("HYSTERIA2_PORT=443\n", encoding="utf-8")
     env = dict(os.environ)
@@ -186,3 +199,49 @@ def test_apply_fails_when_the_sport_exemption_did_not_land(tmp_path: Path) -> No
 def test_helper_keeps_the_hyuid_line_the_uninstaller_parses() -> None:
     """deploy/helpers/vpn-bot-protocol-uninstall reads MARK/HYUID from this line."""
     assert "MARK=0x3d22; TABLE=51820; HYUID=992" in _read()
+
+
+# --------------------------------------------------------------------------- #
+# (e) the table and the uid are read at run time (audit Z11-032)
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    ("fwmark", "uid", "table", "owner"),
+    [
+        pytest.param("", "", "51820", "992", id="fallbacks"),
+        pytest.param("0xca6d", "", "51821", "992", id="awg-table"),
+        pytest.param("off", "", "51820", "992", id="awg-off"),
+        pytest.param("", "987", "51820", "987", id="hysteria-uid"),
+        pytest.param("0xca6e", "990", "51822", "990", id="both"),
+    ],
+)
+def test_the_table_and_the_uid_come_from_the_host(tmp_path: Path, fwmark: str, uid: str, table: str,
+                                                  owner: str) -> None:
+    _, ipt, ips = _run(tmp_path, "HYSTERIA2_PORT=443\n", fwmark=fwmark, uid=uid)
+    assert f"rule add fwmark 0x3d22 lookup {table} priority 998" in ips
+    assert all(f"--uid-owner {owner} " in call for call in ipt if "--uid-owner" in call), ipt
+    assert any(f"--uid-owner {owner} " in call for call in ipt)
+
+
+def test_clear_removes_the_rule_for_whatever_table_it_was_added_for(tmp_path: Path) -> None:
+    """T may change with the tunnel between an apply and a clear: clear deletes every
+    `fwmark MARK lookup <n>` rule, not only the one for the current T."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    state = tmp_path / "rules"
+    state.write_text("998:\tfrom all fwmark 0x3d22 lookup 51999\n", encoding="utf-8")
+    (stub / "ip").write_text(
+        f'#!/bin/bash\nif [[ "$*" == "rule show" ]]; then cat "{state}"; exit 0; fi\n'
+        f'if [[ "$1 $2" == "rule del" ]]; then echo "$*" >> "{tmp_path}/del.log"; : > "{state}"; fi\nexit 0\n',
+        encoding="utf-8")
+    (stub / "iptables").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    for f in (stub / "ip", stub / "iptables"):
+        f.chmod(0o755)
+    _stub_identity(stub, fwmark="0xca6c")
+    env_path = tmp_path / "test.env"
+    env_path.write_text("HYSTERIA2_PORT=443\n", encoding="utf-8")
+    env = dict(os.environ)
+    env["PATH"] = f"{stub}:{env['PATH']}"
+    env["HY2_ENV"] = str(env_path)
+    proc = subprocess.run(["bash", str(HELPER), "clear"], env=env, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "del.log").read_text().splitlines() == ["rule del fwmark 0x3d22 lookup 51999"]

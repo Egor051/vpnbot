@@ -161,7 +161,6 @@ sudo git clone https://github.com/Egor051/vpnbot.git /opt/vpn-service
 cd /opt/vpn-service
 
 sudo python3 -m venv .venv
-sudo /opt/vpn-service/.venv/bin/pip install --upgrade pip
 sudo /opt/vpn-service/.venv/bin/pip install --require-hashes -r constraints-hashed.txt
 
 sudo deploy/create-vpn-bot-user.sh
@@ -382,6 +381,11 @@ Xray REALITY.
 как в `install.sh`): test venv — в Phase 1, prod venv — в Phase 2 и при откате версии. Только
 цель отката старше 2026-11-15, в которой нет `constraints-hashed.txt`, ставится по
 `requirements.txt` + `constraints.txt` с `WARN` (версии закреплены, байты не проверяются).
+
+Ещё Phase 1 до любых изменений отклоняет `PYTHONOPTIMIZE` в `.env` (любое значение, кроме
+пустого или `0`). Бот, `vpn-bot-subscription` и `hy2-auth` читают `.env` и не стартуют под
+`python -O` / `PYTHONOPTIMIZE` (`utils/optimize_guard.py`, exit 78): `-O` вырезает assert'ы,
+которые проверяют их инварианты.
 
 ### ensurepip
 

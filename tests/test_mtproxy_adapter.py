@@ -472,6 +472,7 @@ def test_wrapper_passes_only_well_formed_secrets(
         encoding="utf-8",
     )
     wrapper = _load_wrapper(monkeypatch, _wrapper_env(tmp_path))
+    monkeypatch.setattr(wrapper, "_uid_of", lambda name: 991)
     executed: list[list[str]] = []
     monkeypatch.setattr(wrapper.os, "execv", lambda path, args: executed.append(list(args)))
 
@@ -518,3 +519,43 @@ def test_proxy_docs_follow_the_apply_helper_backups_and_modes(doc: str) -> None:
     assert "setup-nonroot-helper-mode.sh" in text
     # The checkout's scripts/ directory is never re-created with another mode.
     assert "install -m 700 -d /opt/vpn-service/scripts" not in text
+
+
+# Invariant (cross-zone Z04/Z08): the internet-facing proxy never keeps uid 0 —
+# an env naming root (by name or as any uid-0 account) or no account at all runs
+# it as the dedicated "mtproxy" account with a warning; with no usable fallback,
+# or for an account that does not exist, the wrapper refuses to start it.
+@pytest.mark.parametrize(
+    ("run_user", "uids", "expected"),
+    [
+        pytest.param("mtproxy", {"mtproxy": 991}, "mtproxy", id="dedicated"),
+        pytest.param("nobody", {"nobody": 65534, "mtproxy": 991}, "nobody", id="other-unprivileged"),
+        pytest.param("root", {"root": 0, "mtproxy": 991}, "mtproxy", id="root"),
+        pytest.param("toor", {"toor": 0, "mtproxy": 991}, "mtproxy", id="uid-0-alias"),
+        pytest.param("", {"mtproxy": 991}, "mtproxy", id="empty"),
+        pytest.param("root", {"root": 0}, None, id="root-no-fallback"),
+        pytest.param("root", {"root": 0, "mtproxy": 0}, None, id="fallback-is-uid-0"),
+        pytest.param("ghost", {"mtproxy": 991}, None, id="missing-account"),
+    ],
+)
+def test_wrapper_never_runs_the_proxy_as_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    run_user: str, uids: dict[str, int], expected: str | None,
+) -> None:
+    (tmp_path / "managed-secrets.json").write_text(json.dumps({"runtime_secrets": []}), encoding="utf-8")
+    wrapper = _load_wrapper(monkeypatch, _wrapper_env(tmp_path, MTPROTO_RUN_USER=run_user))
+    monkeypatch.setattr(wrapper, "_uid_of", uids.get)
+    executed: list[list[str]] = []
+    monkeypatch.setattr(wrapper.os, "execv", lambda path, args: executed.append(list(args)))
+
+    if expected is None:
+        with pytest.raises(SystemExit):
+            wrapper.main()
+        assert not executed
+        return
+    wrapper.main()
+
+    (args,) = executed
+    assert args[args.index("-u") + 1] == expected
+    if expected != run_user:
+        assert "running it as 'mtproxy'" in capsys.readouterr().err

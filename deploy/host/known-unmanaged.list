@@ -16,30 +16,24 @@
 # tests/test_deploy_host_state.py checks every line (class, reason length, absolute glob).
 
 # --- Xray (XTLS/Xray-install, or scripts/vpn-bot-protocol-install with the same layout) ---
-/etc/systemd/system/xray*.service  # installer — Xray-install ставит xray.service и xray@.service и переписывает их при обновлении
-/etc/systemd/system/xray*.service.d/*  # installer — drop-in'ы Xray-install (10-donot_touch_single_conf.conf), обновляются им же
-/usr/local/bin/xray  # installer — бинарник Xray-install / vpn-bot-protocol-install; обновляет его режим мастера «⬆️ Xray / Hysteria2» (docs/core-update.md)
+/etc/systemd/system/xray*.service  # installer — Xray-install puts xray.service and xray@.service in place and rewrites them on every update
+/etc/systemd/system/xray*.service.d/*  # installer — Xray-install's drop-ins (10-donot_touch_single_conf.conf), updated by it as well
+/usr/local/bin/xray  # installer — the Xray-install / vpn-bot-protocol-install binary; the wizard mode «⬆️ Xray / Hysteria2» updates it (docs/core-update.md)
 
 # --- Hysteria2 (get.hy2.sh, or scripts/vpn-bot-protocol-install from deploy/hysteria/) ---
-/etc/systemd/system/hysteria-server*.service  # installer — get.hy2.sh ставит hysteria-server.service и hysteria-server@.service вместе с бинарником
-/etc/systemd/system/hysteria-server*.service.d/*  # installer — drop-in'ы к юнитам get.hy2.sh, живут вместе с установщиком
-/usr/local/bin/hysteria  # installer — бинарник get.hy2.sh / vpn-bot-protocol-install; обновляет его режим мастера «⬆️ Xray / Hysteria2» (docs/core-update.md)
+/etc/systemd/system/hysteria-server*.service  # installer — get.hy2.sh puts hysteria-server.service and hysteria-server@.service in place with the binary
+# Their drop-in directories are not listed: 10-vpnbot-restart.conf there is a MANAGED_HOST_FILES
+# entry (Z08-022), and any other drop-in on those units is reported.
+/usr/local/bin/hysteria  # installer — the get.hy2.sh / vpn-bot-protocol-install binary; the wizard mode «⬆️ Xray / Hysteria2» updates it (docs/core-update.md)
 
 # --- Other third-party binaries -----------------------------------------------
-/usr/local/bin/wgcf  # installer — бинарник wgcf (регистрация аккаунта WARP), переустанавливается, в репо не хранится
-/usr/local/bin/qr  # installer — сторонняя утилита, ставится вручную своим установщиком; деплой её не трогает
-
-# --- Backend helpers (deploy/helpers/, installed by setup-nonroot-helper-mode.sh)
-/usr/local/sbin/vpn-bot-xray-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-awg-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-mtproxy-apply  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-socks5-user  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
-/usr/local/sbin/vpn-bot-protocol-uninstall  # installer — ставит deploy/setup-nonroot-helper-mode.sh из deploy/helpers/, вне OUT_OF_REPO_HELPERS по замыслу
+/usr/local/bin/wgcf  # installer — the wgcf binary (WARP account registration); reinstalled when needed, not kept in the repo
+/usr/local/bin/qr  # installer — a third-party tool put in place by its own installer; the deploy never touches it
 
 # --- Provider / backup-only / deployment-local ---------------------------------
-/etc/netplan/*  # provider — сетевая конфигурация образа VPS; /etc/netplan не сканируется, запись для таблицы docs/host-state.md
-/etc/ssh/sshd_config.d/60-cloudimg-settings.conf  # provider — образ провайдера; PasswordAuthentication no совпадает с политикой репо, а наши 00-* читаются раньше (first match wins)
-/etc/sysctl.d/99-cloudimg-ipv6.conf  # provider — образ провайдера; use_tempaddr=0, на хостах без IPv6 ни на что не влияет
-/var/spool/cron/crontabs/root  # backup-only — строку acme.sh --cron пишет acme.sh; файл держится в offsite system-бэкапе
-/etc/nginx/conf.d/*.conf  # backup-only — vhost decoy/self-steal с доменом хоста; перевод в шаблон репо — отдельная задача
-/usr/local/sbin/site-freshen.py  # deployment-local — rewriter decoy-сайта, по docs/hysteria.md в репо не хранится; держится в system-бэкапе
+/etc/netplan/*  # provider — the VPS image's network configuration; /etc/netplan is not scanned, the entry is for the table in docs/host-state.md
+/etc/ssh/sshd_config.d/60-cloudimg-settings.conf  # provider — the provider's image; its PasswordAuthentication no matches the repo's policy, and our 00-* files are read first (first match wins)
+/etc/sysctl.d/99-cloudimg-ipv6.conf  # provider — the provider's image; use_tempaddr=0, which changes nothing on a host without IPv6
+/var/spool/cron/crontabs/root  # backup-only — acme.sh writes its own acme.sh --cron line; the file is kept by the offsite system backup
+/etc/nginx/conf.d/*.conf  # backup-only — the decoy/self-steal vhost with the host's domain; turning it into a repo template is a separate task
+/usr/local/sbin/site-freshen.py  # deployment-local — the decoy site's rewriter, not kept in the repo by design (docs/hysteria.md); kept by the system backup

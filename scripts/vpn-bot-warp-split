@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # vpn-bot-warp-split — selective WARP: listed prefixes via out-warp, rest direct via eth0.
 # Runs AFTER vpn-bot-warp-routes (full-tunnel setup). Host stays direct — never touches main/SSH.
 set -euo pipefail
@@ -104,12 +104,11 @@ apply)
   fi
   [ -s "$LIST" ] || { log "empty/missing $LIST — abort (refuse to blackhole)"; exit 0; }
   # Make-before-break, as in the disabled branch above: the direct NAT/FORWARD go
-  # in BEFORE the table default is removed. Installed last (as they used to be), a
-  # failure in between — the endpoint pin, a rejected `ip -batch` line, all under
-  # `set -e` — left every unlisted client packet leaving $WAN_DEV un-masqueraded
-  # until the next successful apply.
+  # in BEFORE the table default is removed (below, after the wanted routes).
+  # Installed last (as they used to be), a failure in between — the endpoint pin,
+  # a rejected `ip -batch` line, all under `set -e` — left every unlisted client
+  # packet leaving $WAN_DEV un-masqueraded until the next successful apply.
   restore_direct_nat
-  ip route del default dev "$IFACE" table "$T" 2>/dev/null || true
   if [ -n "$ENDPOINT_IP" ]; then
     ip route replace "$ENDPOINT_IP/32" "${VIA[@]}" dev "$WAN_DEV" table "$T"
   else
@@ -139,11 +138,23 @@ apply)
   #   * adds ran under `set -e`, aborting at the first failure with the earlier
   #     ones applied, which is exactly what plain `-batch` does.
   #
+  # Make-before-break for the routes too (audit Z11-034). The wanted routes are
+  # added/refreshed FIRST (`replace` is idempotent — no dups on re-apply); only
+  # then do the table default and the stale prefixes go. Removed first, the
+  # default sent every listed prefix direct until its add ran (on boot, the whole
+  # list), and a prefix narrowed from 8.8.0.0/16 to 8.8.8.0/24 left 8.8.8.0/24
+  # direct the same way. A failing add (`set -e`) now leaves the table as it was
+  # — full tunnel on boot, the previous selective set on a re-apply — instead of
+  # half-emptied.
+  want_list \
+    | awk -v dev="$IFACE" -v t="$T" '{ print "route replace " $0 " dev " dev " table " t }' \
+    | ip -batch -
+  ip route del default dev "$IFACE" table "$T" 2>/dev/null || true
   # Reconcile: drop script-managed per-prefix routes (`<prefix> dev $IFACE`) in
   # table T that are no longer listed, so a removed prefix stops using WARP after
-  # restart instead of lingering until reboot. Only `dev $IFACE` routes are touched
-  # — the anti-loop (`$ENDPOINT_IP/32 via $GW dev $WAN_DEV`) is `dev $WAN_DEV`, never
-  # matched; the table default was already removed above.
+  # the apply instead of lingering until reboot. Only `dev $IFACE` routes are
+  # touched — the anti-loop (`$ENDPOINT_IP/32 via $GW dev $WAN_DEV`) is
+  # `dev $WAN_DEV`, never matched; the table default was removed just above.
   #
   # Collected into a variable first rather than piped straight into `ip`: the
   # reading and the writing `ip` would otherwise be concurrent processes in one
@@ -160,10 +171,6 @@ apply)
   if [ -n "$stale" ]; then
     printf '%s\n' "$stale" | ip -force -batch - 2>/dev/null || true
   fi
-  # Add/refresh the wanted prefixes (`replace` is idempotent — no dups on re-apply).
-  want_list \
-    | awk -v dev="$IFACE" -v t="$T" '{ print "route replace " $0 " dev " dev " table " t }' \
-    | ip -batch -
   log "table T is now selective ($n_want prefixes)"
   log "selective WARP applied"
   ;;

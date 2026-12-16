@@ -187,7 +187,9 @@ tail -n1 "$(newest manifest)" | grep -q '^# committed' || fail "manifest not com
 nft list table ip vpnrelay | grep -q "dnat to ${MAIN_A}:443" || fail "the DNAT does not point at ${TARGET} (${MAIN_A})"
 if nft list ruleset | grep -q "$OLD_UPSTREAM"; then fail "the old upstream is still in the ruleset"; fi
 [[ ! -e /etc/vpn-relay.nft ]] || fail "/etc/vpn-relay.nft is still there (it would be loaded again)"
-backup="$(ls -d /var/backups/vpn-relay/adopt-* | tail -n1)"
+backups=(/var/backups/vpn-relay/adopt-*)   # a glob sorts like `ls`: the newest stamp last
+[[ -d "${backups[-1]}" ]] || fail "no adoption backup under /var/backups/vpn-relay"
+backup="${backups[-1]}"
 [[ "$(sha "${backup}/files/etc/vpn-relay.nft")" == "$nft_file_before" ]] || fail "the hand-made file is not in the backup"
 ls "${backup}"/ip-vpnrelay.*.nft >/dev/null 2>&1 || fail "no dump of the old table in ${backup}"
 systemctl is-active --quiet vpn-relay.service || fail "vpn-relay.service not active"
@@ -221,8 +223,18 @@ step "R3. the agent over ssh"
 [[ "$(json_field ok)" == True ]] || fail "hello not ok"
 [[ "$(json_field target_host)" == "$TARGET" ]] || fail "hello: target_host"
 [[ "$(agent "hello ${TOKEN}")" == 0 ]] || fail "a repeated hello with the same token failed"
+# Agent 8: a bare hello takes the token on stdin (it is never in ssh's argv, audit Z09-008).
+set +e
+printf '%s\n' "$TOKEN" | ssh_main -- hello >"${WORK}/out.json" 2>"${WORK}/out.err"
+rc=$?
+set -e
+[[ "$rc" == 0 ]] || fail "hello with the token on stdin failed: $(cat "${WORK}/out.json" "${WORK}/out.err")"
+[[ "$(json_field agent)" == 8 ]] || fail "hello on stdin: the agent's version"
 [[ "$(agent status)" == 0 ]] || fail "status failed: $(cat "${WORK}/out.json")"
 [[ "$(json_field live_target)" == "$MAIN_A" ]] || fail "status: live_target"
+# SC2016 is a false positive here: '$(id)' is the LITERAL request an attacker would
+# send, and it must reach the agent unexpanded for the test to mean anything.
+# shellcheck disable=SC2016
 for bad in "status; id" "status && id" 'status $(id)' "id" "sh -c id" "uninstall now" "--internal-uninstall" \
   "apply target=${ALT};id tcp=443 udp=443"; do
   rc="$(agent "$bad")"
