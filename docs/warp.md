@@ -89,9 +89,19 @@ A config is **refused** (by the bot on upload and again by the root helper) when
 carries a `PreUp`/`PostUp`/`PreDown`/`PostDown` hook in any spelling awg-quick would
 run — awg-quick executes them as root — or a control character (NUL, `\v`, `\f`, …:
 bash drops or trims them, so they could hide a hook from a plain text filter), or a
-key with non-ASCII letters. The helper reads the source with `O_NOFOLLOW|O_NONBLOCK`,
+key with non-ASCII letters. It is refused too when any line falls outside the
+per-section key allowlist: `[Interface]` may carry only `PrivateKey`, `Address`, `DNS`,
+`MTU`, `Table`, `Jc`/`Jmin`/`Jmax`, `S1`–`S4`, `H1`–`H4` and `I1`–`I5`; `[Peer]` only
+`PublicKey`, `PresharedKey`, `AllowedIPs`, `Endpoint` and `PersistentKeepalive`. So
+`SaveConfig`, `FwMark` (it would override the loop-protection mark `Table = auto` sets),
+`ListenPort`, an unknown key, text before the first section, a header other than
+`[Interface]`/`[Peer]`, a second `[Interface]` and a line without `=` are refused, with
+the line number. The helper reads the source with `O_NOFOLLOW|O_NONBLOCK`,
 only as a regular file at most 64 KiB, only from directly inside `/run/vpn-bot/warp`,
-and writes the result with `fsync`.
+and writes the result with `fsync`. `vpn-bot-warp-iface` checks the installed config
+again right before `awg-quick up`/`down` (which run hooks as root on both): it must be a
+regular file owned by root that no group or other user can write, in a directory no
+group or other user can write, with no hook in it.
 
 ## Installation
 

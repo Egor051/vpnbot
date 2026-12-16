@@ -7,7 +7,8 @@ over this main server — a fresh install after its claim, or a working one. Par
 offsite key) and staged the plaintext in its RuntimeDirectory
 (/run/vpn-bot/restore/upload.tar.gz, tmpfs).
 
-  plan      the upload taken (O_NOFOLLOW, a regular file, the digest it announced) into the
+  plan      the snapshot taken — root's own copy by ID from its store when this host made
+            it, else the upload only if root staged it (take_snapshot, audit Z05-008) — into the
             run's directory (/var/lib/vpn-bot-wizard/backups/<run>/, root 0700 — the bot's
             RuntimeDirectory goes away when the bot stops) and verified (format, version,
             every sha256, the database's quick_check). Refused: a snapshot of ANOTHER bot
@@ -175,9 +176,50 @@ def item(ctx: Any, level: str, key: str, text: str) -> None:
 # --------------------------------------------------------------------------- #
 # The upload
 # --------------------------------------------------------------------------- #
+def trusted_uid() -> int:
+    """The only owner an upload this helper restores may have: root — the user it runs as
+    (the bot staged it as root: the api-root model). The test seam may name another."""
+    if lib.SELFTEST and os.environ.get("VPN_BOT_WIZARD_TRUSTED_UID", "").isdigit():
+        return int(os.environ["VPN_BOT_WIZARD_TRUSTED_UID"])
+    return os.geteuid()
+
+
+def discard_upload() -> None:
+    """The bot's staged plaintext removed (never through a symlink); best effort."""
+    updir = lib.host_path(UPLOAD_DIR)
+    with contextlib.suppress(OSError):
+        dfd = os.open(updir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            lib.fence(updir / UPLOAD_FILE.rsplit("/", 1)[1])
+            os.unlink(UPLOAD_FILE.rsplit("/", 1)[1], dir_fd=dfd)
+        finally:
+            os.close(dfd)
+
+
+def take_snapshot(digest: str) -> bytes:
+    """The snapshot to restore (audit Z05-008): only one root made or staged itself.
+
+    First root's own store, by ID (vpn-bot-wizard-snapshot.store_get: a snapshot the
+    «backup» mode made on this host, checked against root's manifest); the bot's upload is
+    then only discarded. Otherwise the bot's upload — accepted only when it and its
+    directory belong to root, i.e. the bot itself runs as root (api-root, the default and
+    the move to a new server). In the helper-nonroot model the bot's user owns the upload:
+    a snapshot this host did not make is refused there, so the bot's user can never have
+    root lay its own content over the host.
+    """
+    try:
+        stored = snapshot.store_get(digest)
+    except snapshot.SnapshotError as exc:
+        raise Failed(str(exc)) from None
+    if stored is not None:
+        discard_upload()
+        return cast(bytes, stored)
+    return take_upload(digest)
+
+
 def take_upload(digest: str) -> bytes:
-    """The bot's upload, read once (O_NOFOLLOW, a regular file of root or the bot's user,
-    not writable by others, the digest it announced) and removed."""
+    """The bot's upload, read once (O_NOFOLLOW, a regular file of root in a directory of
+    root, not writable by others, the digest it announced) and removed."""
     updir = lib.host_path(UPLOAD_DIR)
     name = UPLOAD_FILE.rsplit("/", 1)[1]
     try:
@@ -195,6 +237,12 @@ def take_upload(digest: str) -> bytes:
                 raise Failed(f"{UPLOAD_FILE} is not a regular file")
             if st.st_mode & 0o022 and not lib.SELFTEST:
                 raise Failed(f"{UPLOAD_FILE} is writable by others — refused")
+            if st.st_uid != trusted_uid() or os.fstat(dfd).st_uid != trusted_uid():
+                raise Failed(
+                    "this backup was not made on this host (or is no longer among the snapshots it keeps), "
+                    "and the bot does not run as root: in the helper-nonroot model only this host's own "
+                    "snapshots are restored (docs/backup-restore.md, Limits)"
+                )
             data = fh.read(snapshot.MAX_ARCHIVE_BYTES + 1)
         if len(data) > snapshot.MAX_ARCHIVE_BYTES or not data:
             raise Failed(f"{UPLOAD_FILE}: {len(data)} bytes (1..{snapshot.MAX_ARCHIVE_BYTES})")
@@ -429,7 +477,7 @@ def step_plan(ctx: Any) -> int:
         ctx.event("plan", text="BLOCKING: no backup was given (digest is empty)", noop=False)
         return 3
     try:
-        data = take_upload(digest)
+        data = take_snapshot(digest)
         snapshot.write_snapshot(source_path(ctx.run_id), data, mode=0o600)
         snap = snapshot.read(data)
     except (Failed, snapshot.SnapshotError) as exc:

@@ -8,6 +8,7 @@ from aiohttp import web
 from hy2_auth.config import Hy2AuthConfig, Hy2AuthConfigError, load_config
 from hy2_auth.server import build_app
 from hy2_auth.store import ReadOnlyKeyStore
+from utils.optimize_guard import refuse_optimized
 
 logger = logging.getLogger("hy2_auth")
 
@@ -59,4 +60,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    refuse_optimized("hy2_auth")
     main()
