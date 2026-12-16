@@ -173,7 +173,8 @@ class TestSplitStateHelper:
 
     def test_state_script_has_shebang_and_pins_verbs(self) -> None:
         text = STATE_SCRIPT.read_text(encoding="utf-8")
-        assert text.startswith("#!/usr/bin/env bash")
+        # Absolute interpreter: a root helper must not resolve bash through PATH.
+        assert text.startswith("#!/bin/bash\n")
         for verb in ("on)", "off)", "restart)", "status)"):
             assert verb in text
 

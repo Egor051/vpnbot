@@ -1470,3 +1470,109 @@ def test_functional_proxy_rule_uses_the_ipv4_even_when_ipv6_is_listed_first(tmp_
     )
     assert rc == 0, stderr
     assert "ip -4 rule add from 172.16.0.2 lookup 51820 priority 999" in log
+
+
+# ── per-section key allowlist (cross-zone follow-up to Z08-001) ──────────────
+
+
+# Invariant: the install helper refuses (exit 1, nothing written) any line
+# outside its per-section allowlist, however the key is cased or spaced.
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        pytest.param("Jc = 4\n", "Jc = 4\nSaveConfig = true\n", "'saveconfig' is not allowed", id="saveconfig"),
+        pytest.param("Jc = 4\n", "Jc = 4\n  sAvEcOnFiG\t=\ttrue\n", "'saveconfig' is not allowed", id="saveconfig-case"),
+        pytest.param("Jc = 4\n", "Jc = 4\nFwMark = 0x1\n", "'fwmark' is not allowed", id="fwmark"),
+        pytest.param("Jc = 4\n", "Jc = 4\nListenPort = 1\n", "'listenport' is not allowed", id="listenport"),
+        pytest.param("AllowedIPs = 0.0.0.0/0\n", "AllowedIPs = 0.0.0.0/0\nAddress = 10.0.0.9/32\n",
+                     "'address' is not allowed", id="interface-key-in-peer"),
+        pytest.param("[Interface]\n", "Jc = 4\n[Interface]\n", "before the first section", id="junk-before-section"),
+        pytest.param("[Peer]\n", "[Interface]\nJc = 4\n[Peer]\n", "a second [Interface]", id="duplicate-interface"),
+        pytest.param("[Peer]\n", "[Peers]\n[Peer]\n", "unknown section header", id="unknown-header"),
+        pytest.param("[Peer]\n", "[Peer] = x\n", "unknown section header", id="header-with-value"),
+        pytest.param("Jc = 4\n", "Jc = 4\nJmin\n", "not a key = value line", id="bare-key"),
+    ],
+)
+def test_install_helper_refuses_a_key_outside_the_allowlist(tmp_path: Path, old: str, new: str,
+                                                            message: str) -> None:
+    payload = _INSTALL_CONFIG.replace(old, new, 1).encode()
+    assert payload != _INSTALL_CONFIG.encode()
+    proc, dest, routes = _install_bytes(tmp_path, payload)
+    assert proc.returncode == 1
+    assert message in proc.stderr
+    assert dest.read_text(encoding="utf-8") == ""
+    assert routes.read_text(encoding="utf-8") == ""
+
+
+def _install_key_sets() -> dict[str, set[str]]:
+    text = _install_python()
+    sets: dict[str, set[str]] = {}
+    for name in ("INTERFACE_KEYS", "PEER_KEYS"):
+        match = re.search(rf"^{name} = \{{(.*?)\}}$", text, re.MULTILINE | re.DOTALL)
+        assert match is not None, name
+        sets[name] = set(re.findall(r'"([a-z0-9]+)"', match.group(1)))
+    return sets
+
+
+# Invariant: the helper's allowlist is the bot-side validator's, key for key —
+# the bot refuses on upload exactly what the root helper would refuse.
+def test_install_helper_allowlist_equals_the_bot_validator() -> None:
+    from warp import config_validator
+
+    sets = _install_key_sets()
+    assert sets["INTERFACE_KEYS"] == set(config_validator.INTERFACE_KEYS)
+    assert sets["PEER_KEYS"] == set(config_validator.PEER_KEYS)
+
+
+def _iface_check_python() -> str:
+    text = (SCRIPTS / "vpn-bot-warp-iface").read_text(encoding="utf-8")
+    start = text.index("<<'PYEOF'\n") + len("<<'PYEOF'\n")
+    return text[start : text.index("\nPYEOF\n", start)]
+
+
+def _run_iface_check(config: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["python3", "-I", "-"],
+        input=_iface_check_python(),
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CONFIG": str(config)},
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+
+
+# Invariant: warp-iface hands awg-quick (which runs hooks as root on up AND down)
+# only a config that only its own user can have written and that carries no hook —
+# the hook check reads keys the way awg-quick does.
+@pytest.mark.parametrize(
+    ("extra", "file_mode", "dir_mode", "message"),
+    [
+        pytest.param("", 0o600, 0o700, None, id="clean"),
+        pytest.param("Post\x00Up = id\n", 0o600, 0o700, "hook", id="nul-hook"),
+        pytest.param("  predown=id\n", 0o600, 0o700, "hook", id="predown-lower"),
+        pytest.param("", 0o620, 0o700, "writable by group", id="group-writable-file"),
+        pytest.param("", 0o600, 0o777, "writable by group", id="world-writable-dir"),
+    ],
+)
+def test_iface_helper_checks_the_config_before_awg_quick(tmp_path: Path, extra: str, file_mode: int,
+                                                         dir_mode: int, message: str | None) -> None:
+    conf_dir = tmp_path / "amnezia"
+    conf_dir.mkdir()
+    config = conf_dir / "out-warp.conf"
+    config.write_text(_INSTALL_CONFIG.replace("Jc = 4\n", "Jc = 4\n" + extra), encoding="utf-8")
+    config.chmod(file_mode)
+    conf_dir.chmod(dir_mode)
+    try:
+        proc = _run_iface_check(config)
+    finally:
+        conf_dir.chmod(0o700)
+    if message is None:
+        assert proc.returncode == 0, proc.stderr
+    else:
+        assert proc.returncode == 1
+        assert message in proc.stderr
+
+
+def test_iface_helper_runs_the_check_before_both_actions() -> None:
+    text = (SCRIPTS / "vpn-bot-warp-iface").read_text(encoding="utf-8")
+    for action in ("up", "down"):
+        block = text[text.index(f"    {action})\n"):]
+        assert block.index('check_config "$CONFIG"') < block.index(f"awg-quick {action}")

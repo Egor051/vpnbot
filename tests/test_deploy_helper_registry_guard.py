@@ -1054,3 +1054,50 @@ def test_registry_parser_reads_the_real_array_whole() -> None:
     names = {REGISTRY_ENTRY_RE.match(ln).group(2).rsplit("/", 1)[-1] for ln in quoted}  # type: ignore[union-attr]
     assert len(registry) == len(names), "parse_registry dropped entries the array declares"
     assert registry["vpn-bot-db-perms"][2] == "required"
+
+
+# --------------------------------------------------------------------------- #
+# Every root helper names its interpreter by absolute path; Python ones run -I
+# --------------------------------------------------------------------------- #
+# A root helper found through `env` runs whichever python3/bash the caller's PATH
+# resolves first, and a Python one without -I puts its own directory on sys.path
+# and honours PYTHON*/the user site. sudo resets most of that (env_reset,
+# secure_path), but these files also run from root units, root shells and
+# deploy.sh, so the shebang itself carries the guarantee.
+ROOT_PYTHON_SHEBANG = "#!/usr/bin/python3 -I"
+ROOT_SHELL_SHEBANGS = ("#!/bin/bash", "#!/bin/sh")
+# Root helpers outside OUT_OF_REPO_HELPERS: the helper-nonroot backend set
+# (deploy/helpers/, installed by setup-nonroot-helper-mode.sh), the MTProxy launcher
+# the managed unit runs, and the two checks deploy.sh runs as root from the tree.
+EXTRA_ROOT_HELPERS = (
+    "deploy/run-mtproxy-managed",
+    "deploy/backend-config-sync.py",
+    "deploy/check-nonroot-helper-mode.py",
+)
+
+
+def _root_helper_sources() -> list[str]:
+    sources = {src for src, _dst, _policy, _role in parse_registry(_read(DEPLOY_SH)).values()}
+    sources.update(
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "deploy" / "helpers").iterdir()
+        if path.is_file() and path.name.startswith("vpn-bot-")
+    )
+    sources.update(EXTRA_ROOT_HELPERS)
+    return sorted(sources)
+
+
+@pytest.mark.parametrize("source", _root_helper_sources())
+def test_root_helper_shebang_is_absolute_and_isolated(source: str) -> None:
+    first = (ROOT / source).read_text(encoding="utf-8").splitlines()[0]
+    if "python" in first:
+        assert first == ROOT_PYTHON_SHEBANG, f"{source}: {first!r}"
+    else:
+        assert first in ROOT_SHELL_SHEBANGS, f"{source}: {first!r}"
+
+
+def test_deploy_runs_its_root_python_checks_isolated() -> None:
+    text = _read(DEPLOY_SH)
+    for script in ("check-nonroot-helper-mode.py", "backend-config-sync.py"):
+        calls = re.findall(rf"python3( -I)? \S*{re.escape(script)}", text)
+        assert calls and all(flag == " -I" for flag in calls), (script, calls)

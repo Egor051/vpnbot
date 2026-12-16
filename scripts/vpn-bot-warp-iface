@@ -1,13 +1,65 @@
 #!/bin/bash
 # vpn-bot-warp-iface — bring the WARP AmneziaWG interface up or down.
+#
+# awg-quick runs the config's PreUp/PostUp/PreDown/PostDown as root on `up` AND on
+# `down`, so before either this helper checks the config it is about to hand over:
+# a regular file owned by the user running the helper (root, under sudo) that no
+# group or other user can write, in a directory no group or other user can write
+# (only root, i.e. vpn-bot-warp-install, can have written it), carrying no hook in
+# any spelling awg-quick would act on. vpn-bot-warp-install refuses hooks on upload;
+# this is the same rule at the moment the file is used.
 set -euo pipefail
 ACTION="${1:-}"; CONFIG="${2:-}"
+
+check_config() {
+    CONFIG="$1" python3 -I - <<'PYEOF'
+import os, stat, sys
+
+path = os.path.realpath(os.environ["CONFIG"])
+owner = os.geteuid()
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+def check_owner(target, what):
+    info = os.stat(target)
+    if info.st_uid != owner:
+        fail(f"{what} is not owned by uid {owner}: {target}")
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        fail(f"{what} is writable by group or others: {target}")
+    return info
+
+
+info = check_owner(path, "config")
+if not stat.S_ISREG(info.st_mode):
+    fail(f"config is not a regular file: {path}")
+check_owner(os.path.dirname(path), "config directory")
+# A WARP config is a few KiB; vpn-bot-warp-install caps uploads at 64 KiB.
+with open(path, "rb") as source:
+    raw = source.read(64 * 1024 + 1)
+if len(raw) > 64 * 1024:
+    fail("config is larger than 64 KiB")
+# Keys read the way awg-quick reads them (bash `read -r` drops NUL; [[:space:]]
+# trimmed; case ignored) — mirrors warp/config_validator.py.
+text = raw.replace(b"\x00", b"").decode("utf-8", "replace")
+for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    key = line.split("#", 1)[0].partition("=")[0].strip().lower()
+    if key in ("preup", "postup", "predown", "postdown"):
+        fail("config carries a PreUp/PostUp/PreDown/PostDown hook; refusing to run awg-quick on it")
+PYEOF
+}
+
 case "$ACTION" in
     up)
         [[ -f "$CONFIG" ]] || { echo "Config not found: $CONFIG" >&2; exit 1; }
+        check_config "$CONFIG"
         exec /usr/bin/awg-quick up "$CONFIG" ;;
     down)
         [[ -f "$CONFIG" ]] || { echo "Config not found: $CONFIG" >&2; exit 1; }
+        check_config "$CONFIG"
         exec /usr/bin/awg-quick down "$CONFIG" ;;
     *)
         echo "Usage: $0 {up|down} <config_path>" >&2; exit 1 ;;

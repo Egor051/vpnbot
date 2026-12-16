@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 #
 # backend-config-sync.py — reconcile the two CO-OWNED backend configs with the repo.
 #

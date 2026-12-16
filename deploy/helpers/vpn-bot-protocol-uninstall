@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # vpn-bot-protocol-uninstall — remove ONE protocol from this host, strictly by the
 # manifest compiled into this file (the MANIFEST block below). Nothing that is not
 # named there is ever deleted. The bot passes a protocol name and a plan hash —

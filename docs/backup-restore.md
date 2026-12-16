@@ -183,10 +183,18 @@ migration of an older schema), `tests/test_full_backup_service.py` (the bot's pa
 * The installed protocol versions are the installer's pins, not the backup's (the plan warns when
   they differ).
 * A backup of another bot is refused; moving users to a new bot is not a restore.
-* **Trust model (helper-nonroot).** A restore runs as root and lays out what the snapshot holds,
-  including what root later executes (`/root/.acme.sh`, its cron line, `.env`). The bot's user holds
-  `OFFSITE_BACKUP_ENCRYPTION_KEY` and may launch any wizard mode (`vpn-bot-wizard launch *` in
-  sudoers), so a compromised bot process can stage a snapshot of its own and restore it: in this
-  model the bot's user is root-equivalent through the restore. TOTP gates the bot's button, not the
-  sudo grant. Keep that in mind when choosing the model; whether to narrow the restore (no
-  executable content) or sign snapshots with a root-only key is an open decision (audit Z05-008).
+* **Trust model: only a snapshot root made or staged itself is restored (audit Z05-008).** A
+  restore runs as root and lays out what the snapshot holds, including what root later executes
+  (`/root/.acme.sh`, its cron line, `.env`). The «💾 Полный бэкап» mode (root) keeps its own copy of
+  every snapshot it makes in `/var/lib/vpn-bot-wizard/snapshots/` (root `0700`, each copy `0600`,
+  named by its sha256) and records the sha256 in `manifest.json` there (root `0600`); the newest 3
+  are kept. The restore takes the snapshot **by ID** — the digest the bot announces — from that
+  store and checks it against the manifest; the bot's decrypted upload is then only removed, never
+  read. A snapshot the store does not hold (made on another host, or older than the newest 3) is
+  restored from the bot's upload **only when root staged it**: the upload and
+  `/run/vpn-bot/restore` must belong to root, which they do exactly when the bot itself runs as
+  root (the api-root model, the default — there the bot already is root, and the move to a new
+  server works as above). In the helper-nonroot model the bot's user owns the upload, so such a
+  snapshot is refused ("only this host's own snapshots are restored") and the bot's user can never
+  have root lay content it crafted over the host. To move a helper-nonroot server, restore on a host
+  installed in the default model, or run the restore there as root.

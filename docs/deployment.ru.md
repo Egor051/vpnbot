@@ -383,6 +383,11 @@ Xray REALITY.
 цель отката старше 2026-11-15, в которой нет `constraints-hashed.txt`, ставится по
 `requirements.txt` + `constraints.txt` с `WARN` (версии закреплены, байты не проверяются).
 
+Ещё Phase 1 до любых изменений отклоняет `PYTHONOPTIMIZE` в `.env` (любое значение, кроме
+пустого или `0`). Бот, `vpn-bot-subscription` и `hy2-auth` читают `.env` и не стартуют под
+`python -O` / `PYTHONOPTIMIZE` (`utils/optimize_guard.py`, exit 78): `-O` вырезает assert'ы,
+которые проверяют их инварианты.
+
 ### ensurepip
 
 `python3 -m venv` нужен `ensurepip`, который Debian и Ubuntu поставляют отдельно от `python3`, в

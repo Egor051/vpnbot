@@ -57,12 +57,39 @@ HOOK_KEYS = frozenset({"preup", "postup", "predown", "postdown"})
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
+# The keys a WARP client config may carry, per section, lower-cased (awg-quick
+# compares keys case-insensitively). Collected from what such a config holds
+# (docs/warp.md: the client key and address, the AmneziaWG obfuscation set, the
+# peer's key, endpoint and AllowedIPs) and from what the install helper itself
+# rewrites (DNS is dropped, Table forced to auto, PersistentKeepalive added).
+# Anything else is refused — SaveConfig, FwMark (it would override the mark
+# Table = auto puts on the WireGuard socket, the loop protection), a typo.
+# scripts/vpn-bot-warp-install repeats both sets on the bytes it installs; a
+# parity test keeps the copies equal.
+INTERFACE_KEYS = frozenset(
+    {
+        "privatekey", "address", "dns", "mtu", "table",
+        "jc", "jmin", "jmax",
+        "s1", "s2", "s3", "s4",
+        "h1", "h2", "h3", "h4",
+        "i1", "i2", "i3", "i4", "i5",
+    }
+)
+PEER_KEYS = frozenset({"publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"})
+_SECTION_KEYS = {"[interface]": INTERFACE_KEYS, "[peer]": PEER_KEYS}
+
+
 @dataclass(frozen=True, slots=True)
 class ConfigLine:
-    """One config line as awg-quick sees it: lower-cased key and raw value."""
+    """One config line as awg-quick sees it: lower-cased key and raw value.
+
+    ``has_separator`` is False for a line without ``=`` (awg-quick then reads the
+    whole line as both key and value).
+    """
 
     key: str
     value: str
+    has_separator: bool = True
 
 
 def config_lines(text: str) -> Iterator[ConfigLine]:
@@ -78,7 +105,7 @@ def config_lines(text: str) -> Iterator[ConfigLine]:
     for raw in normalised.split("\n"):
         stripped = raw.split("#", 1)[0]
         key, sep, value = stripped.partition("=")
-        yield ConfigLine(key=key.strip().lower(), value=(value if sep else key).strip())
+        yield ConfigLine(key=key.strip().lower(), value=(value if sep else key).strip(), has_separator=bool(sep))
 
 
 def unsafe_config_reason(text: str) -> str | None:
@@ -94,6 +121,38 @@ def unsafe_config_reason(text: str) -> str | None:
             return t("warp_config_err_non_ascii_key")
         if line.key in HOOK_KEYS:
             return t("warp_config_err_hooks")
+    return None
+
+
+def disallowed_line_reason(text: str) -> str | None:
+    """Return why a line of *text* is outside the per-section key allowlist, or None.
+
+    Refuses content before the first section header, a header other than
+    ``[Interface]``/``[Peer]`` (or one with ``=`` on its line), a second
+    ``[Interface]``, a line without ``=`` and a key outside its section's set.
+    Blank and comment-only lines are skipped.
+    """
+    allowed: frozenset[str] | None = None
+    interfaces = 0
+    for number, line in enumerate(config_lines(text), start=1):
+        if not line.key and not line.has_separator:
+            continue
+        if line.key.startswith("["):
+            section = _SECTION_KEYS.get(line.key)
+            if section is None or line.has_separator:
+                return t("warp_config_err_unknown_section", line=number)
+            if line.key == "[interface]":
+                interfaces += 1
+                if interfaces > 1:
+                    return t("warp_config_err_duplicate_interface", line=number)
+            allowed = section
+            continue
+        if allowed is None:
+            return t("warp_config_err_before_section", line=number)
+        if not line.has_separator:
+            return t("warp_config_err_not_key_value", line=number)
+        if line.key not in allowed:
+            return t("warp_config_err_unknown_key", line=number, name=line.key[:40])
     return None
 
 
@@ -141,6 +200,10 @@ def validate_amnezia_config(text: str) -> WarpConfig:
     missing_markers = [marker for marker in _AMNEZIA_MARKERS if not _has_field(text, marker)]
     if missing_markers:
         raise WarpConfigError(t("warp_config_err_plain_wireguard", fields=", ".join(missing_markers)))
+
+    disallowed = disallowed_line_reason(text)
+    if disallowed is not None:
+        raise WarpConfigError(disallowed)
 
     allowed_ips = extract_allowed_ips(text)
     if not allowed_ips:
