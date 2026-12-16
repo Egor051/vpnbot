@@ -157,10 +157,13 @@ KeyDeleter = Callable[[int, int], Awaitable[None]]
 
 PROTOCOL = 1
 DEFAULT_SSH_PORT = 22
-# `update` runs a whole relay deploy, its pytest gate included, in the agent's transient
-# unit (UPDATE_TIMEOUT = 2700 s in scripts/vpn-relay-agent); the answer may take that
-# long, plus a minute for SSH and the agent itself.
-AGENT_UPDATE_TIMEOUT = 2760.0
+# `update` / `rollback` run a whole relay deploy, its pytest gate included, in the agent's
+# transient unit — on a 1 vCPU relay well over 40 minutes, and more as the suite grows. The
+# call has NO total limit (None): the agent ends it — with the deploy's result, or with
+# «stalled» when the deploy printed nothing for its quiet limit (UPDATE_QUIET_LIMIT in
+# scripts/vpn-relay-agent; an older agent with its own total limit) — and a connection
+# that dies ends it through ssh's ServerAlive* (services/relay_ssh.py) within ~30 s.
+AGENT_UPDATE_TIMEOUT: float | None = None
 UNINSTALLED_KEY = AGENT_UNINSTALLED_KEY
 # The agent's AGENT_VERSION from which it knows a request (scripts/vpn-relay-agent:
 # 3 — update-status and the progress of an update; 4 — input-filter on|off).
@@ -580,7 +583,7 @@ async def _agent_call(
     *,
     alias: str,
     host_key: str | None,
-    timeout: float = 60.0,
+    timeout: float | None = 60.0,
     sensitive: tuple[str, ...] = (),
     via: JumpHost | None = None,
     stdin: str | None = None,
@@ -2295,7 +2298,7 @@ class RelayService:
                           {"name": claimed.name, "ok": reply.ok, **({} if reply.ok else {"error": reply.error[:300]})})
         self._require_ok(reply)
 
-    async def _call(self, relay: Relay, request: str, *, timeout: float = 120.0) -> AgentReply:
+    async def _call(self, relay: Relay, request: str, *, timeout: float | None = 120.0) -> AgentReply:
         agent = relay.agent
         if agent is None:
             raise NotFound("у relay нет агента", key="relay_agent_not_managed")

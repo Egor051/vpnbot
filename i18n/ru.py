@@ -938,6 +938,7 @@ STRINGS: dict[str, str] = {
     "deploy_reason_timeout": "деплой не закончился за отведённое время (он может ещё идти: systemctl status vpn-bot-deploy)",
     "deploy_reason_tests_oom": "тесты: превышен лимит памяти — pytest убит в своём cgroup (прод не затронут), без повтора: это не flaky-тест; Phase 1 остановлен, ничего не изменено",
     "deploy_reason_oom_killed": "деплой убит нехваткой памяти (OOM): systemd остановил vpn-bot-deploy, и итог деплоя не напечатан",
+    "deploy_reason_stalled": "деплой слишком долго ничего не выводил — похоже, завис; ожидание прервано, сам деплой не остановлен (systemctl status vpn-bot-deploy)",
     "deploy_fail_step_oom_killed": "Шаг деплоя: деплой убит нехваткой памяти (OOM), до маркера итога он не дошёл (journalctl -u vpn-bot-deploy)",
     "deploy_tests_oom_at": "Тесты: превышен лимит памяти на тесте {n} из {total}: {nodeid}",
     "deploy_tests_oom_collecting": "Тесты: превышен лимит памяти ещё при сборке тестов (collection)",

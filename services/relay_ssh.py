@@ -419,14 +419,16 @@ class RelayAgentClient:
         *,
         alias: str,
         host_key: str | None,
-        timeout: float = 60.0,
+        timeout: float | None = 60.0,
         sensitive: Sequence[str] = (),
         via: JumpHost | None = None,
         stdin: str | None = None,
     ) -> AgentReply:
         """Run *request*; ``host_key=None`` = the trust-on-first-use call of a pairing
         (the relay's hop only: a hub's hop is always pinned). *stdin* goes to the agent's
-        stdin (a pairing's bare ``hello``: the token, never in this host's argv)."""
+        stdin (a pairing's bare ``hello``: the token, never in this host's argv).
+        ``timeout=None``: no total limit — the agent ends the call, and a connection that
+        dies ends it through ServerAlive* (the long ``update``, services/relays.py)."""
         self.keys.public_key()  # fails early, with a clear reason, without a usable key
         if via is not None:
             if self.jump_keys is None:

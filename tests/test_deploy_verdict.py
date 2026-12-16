@@ -82,8 +82,9 @@ def test_both_readers_carry_the_same_block() -> None:
 
 
 def test_reasons_and_steps_are_one_list_everywhere() -> None:
-    # deploy.sh's reasons, then the waiter's own: timeout, oom_killed (dv_unit_oom)
-    assert (*_bash_array("DEPLOY_FAIL_REASONS"), "timeout", "oom_killed") == agent.DEPLOY_REASONS == DEPLOY_REASONS
+    # deploy.sh's reasons, then the waiter's own: timeout, oom_killed (dv_unit_oom), stalled
+    expected = (*_bash_array("DEPLOY_FAIL_REASONS"), "timeout", "oom_killed", "stalled")
+    assert expected == agent.DEPLOY_REASONS == DEPLOY_REASONS
     assert _bash_array("DEPLOY_STEPS") == DEPLOY_STEPS
 
 

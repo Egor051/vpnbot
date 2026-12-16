@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -298,6 +299,8 @@ class Host:
         self.undeletable: set[str] = set()
         self.dns = {"vpn.example.com": "203.0.113.10", "new.example.com": "198.51.100.20"}
         self.sshd_ports = [22]
+        # More of the agent's test seam for a run (VPN_RELAY_AGENT_SELFTEST_QUIET, say).
+        self.seam: dict[str, str] = {}
         self.stubs()
 
     def pair(self, *, exp: int | None = None, paired: bool = False, token: str = TOKEN) -> None:
@@ -370,6 +373,7 @@ class Host:
             "VPN_RELAY_AGENT_SELFTEST": "1",
             "VPN_RELAY_AGENT_ROOT": str(self.root),
             "VPN_RELAY_AGENT_SELFTEST_BIN": str(self.bin),
+            **self.seam,
         }
         if conn is not None:
             env["VPN_RELAY_AGENT_SELFTEST_CONN"] = conn
@@ -947,6 +951,11 @@ case "@MODE@" in
     # systemd killed the deploy unit for memory mid-Phase 1 (2026-12-04): no result line.
     printf '%s\n' "[deploy:step 1/8 preflight]" "[deploy:step 3/8 tests]" "[deploy:tests total=7203]" "....."
     exit 1 ;;
+  stalled)
+    # Goes silent in the tests (pytest's dots without their newline), and stays so.
+    printf '%s\n' "[deploy:step 1/8 preflight]" "[deploy:step 3/8 tests]" "[deploy:tests total=8167]"
+    printf '.....'
+    exec sleep 30 ;;
   binary)
     # Not UTF-8: the agent must not crash on it (the bot would show a stale line).
     printf 'bad byte \xff\xfe here\n[deploy][FAIL] stopped\n' >&2
@@ -1107,16 +1116,57 @@ def test_a_checkout_whose_redeploy_predates_deploy_ref_is_refused(repo_host: tup
     assert _deploys(host) == []
 
 
-def test_update_unit_and_bot_wait_long_enough_for_a_deploy() -> None:
-    """The deploy runs the pytest gate on the relay: the transient unit, the deploy's own
-    wait and the bot's SSH call are sized for it, each inside the next."""
+def test_update_and_the_bot_wait_for_a_deploy_without_a_total_limit() -> None:
+    """The deploy runs the pytest gate on a 1 vCPU relay — he2, 2026-12-16: the old 2580 s
+    ran out at test 7909 of 8167 and the deploy went on and finished. Neither the transient
+    unit, nor the deploy's wait, nor the bot's ssh call has a total limit; only silence
+    (UPDATE_QUIET_LIMIT) ends the wait — far above one test's own limit (pytest-timeout)."""
+    import tomllib
+
     from services.relays import AGENT_UPDATE_TIMEOUT
 
     text = AGENT.read_text(encoding="utf-8")
-    assert '_transient("vpn-relay-update", "--internal-update", UPDATE_TIMEOUT)' in text
-    assert "timeout=UPDATE_TIMEOUT - 120" in text
-    assert agent.UPDATE_TIMEOUT >= 2400
-    assert AGENT_UPDATE_TIMEOUT == agent.UPDATE_TIMEOUT + 60
+    assert '_transient("vpn-relay-update", "--internal-update", None)' in text
+    assert '_transient("vpn-relay-update", "--internal-rollback", None)' in text
+    assert "quiet=UPDATE_QUIET_LIMIT" in text
+    assert "UPDATE_TIMEOUT" not in text
+    per_test = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]
+    assert agent.UPDATE_QUIET_LIMIT >= 10 * int(per_test["timeout"])
+    assert AGENT_UPDATE_TIMEOUT is None
+
+
+def test_the_deploy_wait_has_no_total_limit_only_a_quiet_one() -> None:
+    """run_streaming: a command that keeps printing runs past many quiet limits; one that
+    goes silent is killed after the quiet limit — 124, its stderr says why."""
+    script = "for i in 1 2 3 4 5 6; do echo tick $i; sleep 0.3; done"
+    done = agent.run_streaming(["/bin/sh", "-c", script], quiet=1.0, every=0.1)
+    assert done.returncode == 0 and done.stdout.count("tick") == 6, "1.8 s of output past a 1 s quiet limit"
+    started = time.monotonic()
+    done = agent.run_streaming(["/bin/sh", "-c", "echo started; exec sleep 30"], quiet=1.0, every=0.1)
+    assert time.monotonic() - started < 10
+    assert done.returncode == 124 and done.stdout == "started\n"
+    assert done.stderr == "/bin/sh: printed nothing for 1s — stopped waiting"
+
+
+@pytest.mark.parametrize("script", [
+    pytest.param("i=0; while [ $i -lt 400 ]; do echo line-$i; i=$((i+1)); done; echo LAST", id="many-writes"),
+    # One write: it may arrive in ONE read, larger than the whole tail — cut all the same.
+    pytest.param("printf '%3500s\\n' LAST", id="one-write"),
+])
+def test_the_deploy_wait_keeps_a_bounded_head_and_tail(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
+    """No total limit — so what it keeps is bounded, exactly, wherever the reads fall: the
+    head (redeploy.sh's log line) and the newest output; the middle is dropped and the
+    text says so."""
+    monkeypatch.setattr(agent, "STREAM_HEAD_MAX", 64)
+    monkeypatch.setattr(agent, "STREAM_TAIL_MAX", 1024)
+    launch = "echo 'redeploy: launching vpn-bot-deploy (log: /root/deploy-x.log)'; "
+    done = agent.run_streaming(["/bin/sh", "-c", launch + script], quiet=10.0)
+    assert done.returncode == 0
+    assert done.stdout.startswith("redeploy: launching vpn-bot-deploy (log: /root/deploy-x.log)")
+    assert "bytes of output not kept" in done.stdout and done.stdout.endswith("LAST\n")
+    marker = re.search(r"\n\[… [0-9]+ bytes of output not kept …\]\n", done.stdout)
+    assert marker is not None
+    assert len(done.stdout.encode()) == 64 + len(marker.group(0).encode()) + 1024
 
 
 # --------------------------------------------------------------------------- #
@@ -1207,12 +1257,31 @@ def test_the_transient_units_keep_running_when_one_process_is_oom_killed(monkeyp
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(agent, "run", fake_run)
-    agent._transient("vpn-relay-update", "--internal-update", agent.UPDATE_TIMEOUT)
-    assert seen == [[
-        "systemd-run", "--unit=vpn-relay-update", "--collect", "--wait", "--quiet",
-        "-p", f"TimeoutStartSec={agent.UPDATE_TIMEOUT}", "-p", "OOMPolicy=continue", agent.AGENT_PATH,
-        "--internal-update",
-    ]]
+    agent._transient("vpn-relay-update", "--internal-update", None)
+    agent._transient("vpn-relay-uninstall", "--internal-uninstall", 300)
+    assert seen == [
+        ["systemd-run", "--unit=vpn-relay-update", "--collect", "--wait", "--quiet",
+         "-p", "OOMPolicy=continue", agent.AGENT_PATH, "--internal-update"],
+        ["systemd-run", "--unit=vpn-relay-uninstall", "--collect", "--wait", "--quiet",
+         "-p", "TimeoutStartSec=300", "-p", "OOMPolicy=continue", agent.AGENT_PATH, "--internal-uninstall"],
+    ]
+
+
+def test_a_deploy_that_goes_silent_reads_as_stalled_not_as_a_timeout(repo_host: tuple[Host, Path]) -> None:
+    """The wait has no total limit; a deploy that prints nothing for the quiet limit is
+    reported «stalled», at its step, with its last lines — the wait's own line on a line of
+    its own, not glued to pytest's dots (he2, 2026-12-16: «.....bash: timeout after 2580s»)."""
+    host, _ = repo_host
+    host.seam["VPN_RELAY_AGENT_SELFTEST_QUIET"] = "1"
+    started = time.monotonic()
+    rc, payload = _run_update(host, "stalled")
+    assert time.monotonic() - started < 25, "stopped by the quiet limit, not by the stub's end"
+    assert rc == 4
+    update = payload["update"]
+    assert update["state"] == "failed" and update["reason"] == "stalled" and update["step"] == "tests"
+    assert "printed nothing for 1 s — it looks hung, the agent stopped waiting" in update["message"]
+    assert update["excerpt"][-2:] == [".....", "bash: printed nothing for 1s — stopped waiting"]
+    assert update["log"] == "/root/deploy-20261116T000000Z.log"
 
 
 def test_a_successful_update_carries_the_deploys_warnings(repo_host: tuple[Host, Path]) -> None:

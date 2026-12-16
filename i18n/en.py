@@ -928,6 +928,7 @@ STRINGS: dict[str, str] = {
     "deploy_reason_timeout": "the deploy did not finish in time (it may still run: systemctl status vpn-bot-deploy)",
     "deploy_reason_tests_oom": "tests: the memory limit was exceeded — pytest was killed in its own cgroup (production untouched), no re-run: not a flaky test; Phase 1 stopped, nothing changed",
     "deploy_reason_oom_killed": "the deploy was killed for lack of memory (OOM): systemd stopped vpn-bot-deploy and no deploy result was printed",
+    "deploy_reason_stalled": "the deploy printed nothing for too long — it looks hung; stopped waiting, the deploy itself was not stopped (systemctl status vpn-bot-deploy)",
     "deploy_fail_step_oom_killed": "Deploy step: the deploy was killed for lack of memory (OOM) before its result marker (journalctl -u vpn-bot-deploy)",
     "deploy_tests_oom_at": "Tests: memory limit exceeded at test {n} of {total}: {nodeid}",
     "deploy_tests_oom_collecting": "Tests: memory limit exceeded while collecting the tests",

@@ -32,13 +32,16 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-# deploy.sh's DEPLOY_FAIL_REASONS plus the waiter's own "timeout" and "oom_killed" (systemd
+# deploy.sh's DEPLOY_FAIL_REASONS plus the waiter's own "timeout" (a total limit ran out:
+# the version rollback, a relay agent older than the quiet limit), "oom_killed" (systemd
 # killed the deploy unit for memory and no result line was printed: the DEPLOY VERDICT
-# block's dv_unit_oom) — the same tuple as DEPLOY_REASONS of that block
-# (tests/test_deploy_verdict.py pins all three).
+# block's dv_unit_oom) and "stalled" (the deploy printed nothing for the waiter's quiet
+# limit — the deploy waits of «Обновить бота» and a relay's update have no total limit)
+# — the same tuple as DEPLOY_REASONS of that block (tests/test_deploy_verdict.py pins all
+# three).
 DEPLOY_REASONS: tuple[str, ...] = (
     "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
-    "timeout", "oom_killed",
+    "timeout", "oom_killed", "stalled",
 )
 # deploy.sh's DEPLOY_STEPS, in order.
 DEPLOY_STEPS: tuple[str, ...] = ("preflight", "fetch", "tests", "checks", "backup", "install", "restart", "verify")
@@ -48,7 +51,7 @@ DEPLOY_STEPS: tuple[str, ...] = ("preflight", "fetch", "tests", "checks", "backu
 # the test venv of the tests step; upstream: the relay's verify after the restart). A
 # rollback without its step is read as the verify after the restart, where a relay's
 # rollbacks happen. tests_oom: pytest went over its memory limit in the tests step.
-# "failed", "timeout" and "oom_killed" say nothing about the step.
+# "failed", "timeout", "oom_killed" and "stalled" say nothing about the step.
 REASON_STEPS: dict[str, str] = {
     "busy": "preflight", "preflight": "preflight", "fetch": "fetch", "no_venv": "tests", "tests": "tests",
     "tests_oom": "tests", "checks": "checks", "upstream": "verify", "rolled_back": "verify",

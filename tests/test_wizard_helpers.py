@@ -858,6 +858,12 @@ def _planned(host: Host, run_id: int, target: str = TIP) -> None:
 def _redeploy_stub(host: Host, outcome: str) -> None:
     host.stub("bash", rf'''
 echo "env: CHECK=${{CHECK:-}} FORCE=${{FORCE:-}} ATTACH=${{REDEPLOY_ATTACH:-}}" >> "$CALLS"
+if [ "{outcome}" = stalled ]; then
+  # Goes silent in the tests (pytest's dots without their newline), and stays so.
+  printf '%s\n' "[deploy:step 1/8 preflight]" "[deploy:step 3/8 tests]" "[deploy:tests total=8167]"
+  printf '.....'
+  exec sleep 30
+fi
 if [ "{outcome}" = oomkilled ]; then
   # systemd stopped vpn-bot-deploy for memory mid-Phase 1 (2026-12-04): no result line.
   printf '%s\n' "[deploy:step 1/8 preflight]" "[deploy:step 3/8 tests]" "[deploy:tests total=7203]" "....."
@@ -1008,6 +1014,22 @@ def test_update_killed_for_memory_says_oom_not_step_unknown(host: Host, show: st
     assert journal_call.startswith("journalctl -u vpn-bot-deploy.service --since @")
 
 
+def test_update_plan_that_goes_silent_is_stalled_not_timed_out(host: Host) -> None:
+    """The update's deploy waits have no total limit; a CHECK=1 run that prints nothing for
+    the quiet limit is «stalled», at its step, with its last lines and the wait's own."""
+    _git_stub(host)
+    _redeploy_stub(host, "stalled")
+    proc = host.run([str(LAUNCHER), "run", "--mode", "update", "--run", "35", "--phase", "plan"],
+                    VPN_BOT_WIZARD_SELFTEST_QUIET="1")
+    assert proc.returncode == 1, proc.stderr
+    events = host.events(35)
+    assert finished(events)["outcome"] == "failed"
+    plan = [e for e in events if e["event"] == "plan"][0]
+    assert plan["check_ok"] is False
+    assert plan["reason"] == "stalled" and plan["fail_step"] == "tests"
+    assert plan["excerpt"][-2:] == [".....", "bash: printed nothing for 1s — stopped waiting"]
+
+
 def test_update_plan_killed_for_memory_says_oom(host: Host) -> None:
     """The CHECK=1 run of the plan step is a deploy too: the same reading."""
     _git_stub(host)
@@ -1093,6 +1115,68 @@ def lib(host: Host, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         yield module
     finally:
         sys.modules.pop(loader.name, None)
+
+
+@pytest.fixture
+def update_helper(host: Host, lib: ModuleType) -> ModuleType:
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_update_under_test", str(WIZ / "vpn-bot-wizard-update"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    try:
+        loader.exec_module(module)
+        yield module
+    finally:
+        sys.modules.pop("vpn_bot_wizard_lib", None)
+
+
+def test_the_update_steps_have_no_total_limit_only_the_deploys_quiet_one(lib: ModuleType, update_helper: ModuleType) -> None:
+    """«Обновить бота»: plan (CHECK=1, the whole suite) and apply have no total limit — a
+    slow 1 vCPU host is not a failure (he2, 2026-12-16: a 43-minute limit ran out at test
+    7909 of 8167). Only silence ends the wait, as on a relay (UPDATE_QUIET_LIMIT)."""
+    update = lib.MODES["update"]
+    assert update.timeout("plan") is None and update.timeout("apply") is None
+    assert update.timeout("verify") == 300 and update.timeout("rollback") == 300
+    with pytest.raises(lib.WizardError, match="no total limit"):
+        update.budget("plan")
+    assert lib.MODES["rollback"].budget("apply") == lib.MODES["rollback"].timeout("apply") == 2700
+    agent = (ROOT / "scripts" / "vpn-relay-agent").read_text(encoding="utf-8")
+    m = re.search(r"^UPDATE_QUIET_LIMIT = ([0-9]+)$", agent, re.MULTILINE)
+    assert m and update_helper.DEPLOY_QUIET_LIMIT == int(m.group(1)) == 1800
+
+
+def test_the_deploy_wait_stops_on_silence_or_on_a_total_limit(host: Host, update_helper: ModuleType) -> None:
+    """run_streaming: *quiet* (the update) kills a command only when it goes silent — one
+    that keeps printing runs past it; *timeout* (the version rollback) is a total limit."""
+    from types import SimpleNamespace
+
+    host.stub("ticker", "for i in 1 2 3 4 5 6; do echo tick $i; sleep 0.3; done\n")
+    host.stub("silent", "echo started; exec sleep 30\n")
+    ctx = SimpleNamespace(event=lambda *_a, **_k: None, log=SimpleNamespace(write=lambda _text: None))
+    rc, out = update_helper.run_streaming(ctx, ["ticker"], env={}, quiet=1)
+    assert rc == 0 and out.count("tick") == 6, "1.8 s of output past a 1 s quiet limit"
+    rc, out = update_helper.run_streaming(ctx, ["silent"], env={}, quiet=1)
+    assert rc == 124 and out == "started\n\nsilent: printed nothing for 1s — stopped waiting"
+    rc, out = update_helper.run_streaming(ctx, ["ticker"], env={}, timeout=1)
+    assert rc == 124 and out.endswith("\nticker: timed out after 1s") and out.count("tick") < 6
+
+
+def test_the_deploy_wait_keeps_a_bounded_head_and_tail(
+    host: Host, update_helper: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The update's wait has no total limit, so what it keeps is bounded exactly — even
+    when one read brings more than the whole tail."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(update_helper, "STREAM_HEAD_MAX", 64)
+    monkeypatch.setattr(update_helper, "STREAM_TAIL_MAX", 1024)
+    host.stub("loud", "echo 'redeploy: launching vpn-bot-deploy (log: /root/deploy-x.log)'; printf '%3500s\\n' LAST\n")
+    ctx = SimpleNamespace(event=lambda *_a, **_k: None, log=SimpleNamespace(write=lambda _text: None))
+    rc, out = update_helper.run_streaming(ctx, ["loud"], env={}, quiet=10)
+    assert rc == 0 and out.startswith("redeploy: launching vpn-bot-deploy") and out.endswith("LAST\n")
+    marker = re.search(r"\n\[… [0-9]+ bytes of output not kept …\]\n", out)
+    assert marker is not None
+    assert len(out.encode()) == 64 + len(marker.group(0).encode()) + 1024
 
 
 def test_redaction_patterns_match_utils_redact(lib: ModuleType) -> None:

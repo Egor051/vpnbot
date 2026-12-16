@@ -273,6 +273,12 @@ instead of `--pty` (there is no terminal) under `set -o pipefail`, so the wrappe
 and exits with deploy.sh's code. The verdict is still read from the report text, as an
 operator reads it. Parameter `force` (`0`/`1`) is `FORCE=1`.
 
+**No total limit.** plan and apply have none (`MODES["update"]`: `None`): on a 1 vCPU host the
+suite alone runs over 40 minutes, more as it grows. The helper stops waiting for `redeploy.sh`
+only when it prints nothing for `DEPLOY_QUIET_LIMIT` (30 minutes) — the failure's reason is then
+`stalled` («деплой слишком долго ничего не выводил — похоже, завис»), with the step and the last
+lines, and the deploy itself is left running ([deployment.md](deployment.md#the-memory-limit-of-the-phase-1-tests)).
+
 ### 🔐 Сертификат и DNS
 
 The mode `cert` (helper `vpn-bot-wizard-cert`, parameters `action` = `issue` | `renew` | `adopt`

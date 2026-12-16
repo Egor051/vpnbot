@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A slow deploy is no longer reported as failed** (he2, 2026-12-16: «Обновление relay не встало …
+  деплой не закончился за отведённое время» at test 7909 of 8167, while the deploy went on in its
+  own unit and finished). The relay agent's `update` / `rollback` waited at most 2580 s for
+  `redeploy.sh` and the bot's ssh call 2760 s; «⬆️ Обновить бота» gave plan (`CHECK=1`, the whole
+  suite) 3600 s and apply 5400 s. On a 1 vCPU host Phase 1 alone now runs over 40 minutes and
+  grows with the suite, and killing the waiter never stopped the deploy — it only produced a false
+  failure. These waits have **no total limit** now (`scripts/vpn-relay-agent`, `vpn-relay-update`
+  unit, `services/relays.py` `AGENT_UPDATE_TIMEOUT = None`, wizard `MODES["update"]` plan/apply
+  `None`); a **hung** deploy is told by its silence instead: no output for 30 minutes
+  (`UPDATE_QUIET_LIMIT` / `DEPLOY_QUIET_LIMIT`; pytest prints a character per test, each test has
+  its own 120 s limit) ends the wait with the new reason `stalled` («деплой слишком долго ничего
+  не выводил — похоже, завис; ожидание прервано, сам деплой не остановлен»), its step and its last
+  lines. A dead ssh connection still ends the bot's call through `ServerAlive*`. What the waiters
+  keep of the output is bounded (64 KiB head + 2 MiB tail). The wait's own line no longer sticks to
+  pytest's last dots («.....bash: timeout after 2580s»). A relay updates under the agent it
+  already has: the update that brings this one may still stop at the old limit once.
+
 ## [3.5.0](https://github.com/Egor051/vpnbot/releases/tag/v3.5.0) — 2026-12-16
 
 ### Added
