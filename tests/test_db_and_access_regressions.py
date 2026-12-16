@@ -15,6 +15,7 @@ dedicated transaction-gating module) is a reasonable future cleanup.
 import asyncio
 import base64
 import json
+import logging
 import os
 import stat
 from datetime import datetime, timezone
@@ -2635,59 +2636,91 @@ def test_xray_api_mode_constructor_rejects_helper_runner(tmp_path: Path) -> None
         )
 
 
-def test_xray_api_mode_add_client_uses_systemctl_when_short_id_inserted(tmp_path: Path) -> None:
-    """When manage_short_id=True and a new short_id is inserted, api mode falls back to systemctl."""
+class _ApiShell:
+    """xray api rmi/adi recorder: keeps each adi payload (the file is removed after)."""
 
-    class FakeShell:
-        def __init__(self) -> None:
-            self.calls: list[list[str]] = []
+    def __init__(self, *, fail_adi: int = 0) -> None:
+        self.calls: list[list[str]] = []
+        self.adi_payloads: list[dict[str, object]] = []
+        self.fail_adi = fail_adi
 
-        async def run(self, args: list[str], **kwargs: object) -> ShellResult:
-            self.calls.append(list(args))
-            return ShellResult(tuple(args), 0, "", "")
+    async def run(self, args: list[str], **kwargs: object) -> ShellResult:
+        self.calls.append(list(args))
+        if args[:3] == ["xray", "api", "adi"]:
+            self.adi_payloads.append(json.loads(Path(args[-1]).read_text(encoding="utf-8")))
+            if self.fail_adi:
+                self.fail_adi -= 1
+                return ShellResult(tuple(args), 1, "", "adi failed")
+        return ShellResult(tuple(args), 0, "", "")
 
-    class FakeSystemctl:
-        def __init__(self) -> None:
-            self.reload_called = False
 
-        async def xray_test_config(self, path: Path) -> ShellResult:
-            json.loads(path.read_text(encoding="utf-8"))
-            return ShellResult(("xray",), 0, "", "")
+class _ApiSystemctl:
+    """systemctl stub: records reload/restart; each restart notes the live shortIds."""
 
-        async def reload(self, service_name: str) -> ShellResult:
-            self.reload_called = True
-            return ShellResult(("systemctl",), 0, "", "")
+    def __init__(self, config_path: Path | None = None, *, test_ok: bool = True) -> None:
+        self.reload_called = False
+        self.restarts: list[list[str]] = []
+        self.config_path = config_path
+        self.test_ok = test_ok
 
-        async def is_active(self, service_name: str) -> ShellResult:
-            return ShellResult(("systemctl",), 0, "active", "")
+    async def xray_test_config(self, path: Path) -> ShellResult:
+        json.loads(path.read_text(encoding="utf-8"))
+        return ShellResult(("xray",), 0 if self.test_ok else 1, "", "")
+
+    async def reload(self, service_name: str) -> ShellResult:
+        self.reload_called = True
+        return ShellResult(("systemctl",), 0, "", "")
+
+    async def restart(self, service_name: str) -> ShellResult:
+        assert self.config_path is not None
+        self.restarts.append(_short_ids_of(json.loads(self.config_path.read_text(encoding="utf-8"))))
+        return ShellResult(("systemctl",), 0, "", "")
+
+    async def is_active(self, service_name: str) -> ShellResult:
+        return ShellResult(("systemctl",), 0, "active", "")
+
+
+def _api_adapter(tmp_path: Path, clients: list[dict[str, str]], short_ids: list[str],
+                 shell: _ApiShell, systemctl: _ApiSystemctl) -> tuple[XrayConfigAdapter, Path]:
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps({
+            "inbounds": [{
+                "tag": "vless-in",
+                "protocol": "vless",
+                "settings": {"clients": clients},
+                "streamSettings": {"security": "reality", "realitySettings": {"shortIds": short_ids}},
+            }]
+        }),
+        encoding="utf-8",
+    )
+    adapter = XrayConfigAdapter(
+        config_path=config_path,
+        service_name="xray",
+        apply_mode="api",
+        inbound_tag="vless-in",
+        allow_restart_on_rollback=False,
+        backup=BackupAdapter(ClockProvider()),
+        systemctl=systemctl,  # type: ignore[arg-type]
+        shell=shell,  # type: ignore[arg-type]
+        stats_server="127.0.0.1:10085",
+    )
+    systemctl.config_path = config_path
+    return adapter, config_path
+
+
+def _short_ids_of(payload: dict[str, object]) -> list[str]:
+    inbound = payload["inbounds"][0]  # type: ignore[index]
+    return list(inbound["streamSettings"]["realitySettings"]["shortIds"])  # type: ignore[index]
+
+
+def test_xray_api_mode_add_client_inserts_its_short_id_through_rmi_adi(tmp_path: Path) -> None:
+    """Z03-007 (b): a key whose shortId is new goes live through rmi + adi of the
+    inbound — its realitySettings carry the shortId — not a reload of the whole Xray."""
+    shell, systemctl = _ApiShell(), _ApiSystemctl()
 
     async def run() -> None:
-        config_path = tmp_path / "config.json"
-        config_path.write_text(
-            json.dumps({
-                "inbounds": [{
-                    "tag": "vless-in",
-                    "protocol": "vless",
-                    "settings": {"clients": []},
-                    "streamSettings": {"security": "reality", "realitySettings": {"shortIds": []}},
-                }]
-            }),
-            encoding="utf-8",
-        )
-        shell = FakeShell()
-        systemctl = FakeSystemctl()
-        adapter = XrayConfigAdapter(
-            config_path=config_path,
-            service_name="xray",
-            apply_mode="api",
-            inbound_tag="vless-in",
-            allow_restart_on_rollback=False,
-            backup=BackupAdapter(ClockProvider()),
-            systemctl=systemctl,  # type: ignore[arg-type]
-            shell=shell,  # type: ignore[arg-type]
-            stats_server="127.0.0.1:10085",
-        )
-
+        adapter, _ = _api_adapter(tmp_path, [], [], shell, systemctl)
         result = await adapter.add_client(
             uuid_value="00000000-0000-4000-8000-000000000000",
             email_label="user",
@@ -2695,78 +2728,150 @@ def test_xray_api_mode_add_client_uses_systemctl_when_short_id_inserted(tmp_path
             flow="",
             manage_short_id=True,
         )
-
         assert result.short_id_inserted is True
-        assert systemctl.reload_called, "systemctl reload должен вызываться когда вставлен short_id"
-        assert not any(c[:3] in [["xray", "api", "rmi"], ["xray", "api", "adi"]] for c in shell.calls), "xray api rmi/adi не должны вызываться при short_id fallback"
 
     asyncio.run(run())
+    assert [c[:3] for c in shell.calls] == [["xray", "api", "rmi"], ["xray", "api", "adi"]]
+    assert _short_ids_of(shell.adi_payloads[0]) == ["abcd"]
+    assert not systemctl.reload_called
+    assert systemctl.restarts == []
 
 
-def test_xray_api_mode_remove_client_uses_systemctl_when_short_id_removed(tmp_path: Path) -> None:
-    """When remove_short_id=True removes an entry, api mode falls back to systemctl."""
-
-    class FakeShell:
-        def __init__(self) -> None:
-            self.calls: list[list[str]] = []
-
-        async def run(self, args: list[str], **kwargs: object) -> ShellResult:
-            self.calls.append(list(args))
-            return ShellResult(tuple(args), 0, "", "")
-
-    class FakeSystemctl:
-        def __init__(self) -> None:
-            self.reload_called = False
-
-        async def xray_test_config(self, path: Path) -> ShellResult:
-            json.loads(path.read_text(encoding="utf-8"))
-            return ShellResult(("xray",), 0, "", "")
-
-        async def reload(self, service_name: str) -> ShellResult:
-            self.reload_called = True
-            return ShellResult(("systemctl",), 0, "", "")
-
-        async def is_active(self, service_name: str) -> ShellResult:
-            return ShellResult(("systemctl",), 0, "active", "")
+def test_xray_api_mode_remove_client_removes_its_short_id_through_rmi_adi(tmp_path: Path) -> None:
+    """Z03-007 (b): removing a key and its shortId rebuilds the inbound via the API."""
+    shell, systemctl = _ApiShell(), _ApiSystemctl()
 
     async def run() -> None:
-        config_path = tmp_path / "config.json"
-        config_path.write_text(
-            json.dumps({
-                "inbounds": [{
-                    "tag": "vless-in",
-                    "protocol": "vless",
-                    "settings": {"clients": [{"id": "00000000-0000-4000-8000-000000000000", "email": "user@example"}]},
-                    "streamSettings": {"security": "reality", "realitySettings": {"shortIds": ["abcd1234"]}},
-                }]
-            }),
-            encoding="utf-8",
+        adapter, config_path = _api_adapter(
+            tmp_path, [{"id": "00000000-0000-4000-8000-000000000000", "email": "user@example"}],
+            ["abcd1234", "keep"], shell, systemctl,
         )
-        shell = FakeShell()
-        systemctl = FakeSystemctl()
-        adapter = XrayConfigAdapter(
-            config_path=config_path,
-            service_name="xray",
-            apply_mode="api",
-            inbound_tag="vless-in",
-            allow_restart_on_rollback=False,
-            backup=BackupAdapter(ClockProvider()),
-            systemctl=systemctl,  # type: ignore[arg-type]
-            shell=shell,  # type: ignore[arg-type]
-            stats_server="127.0.0.1:10085",
-        )
-
         await adapter.remove_client(
             uuid_value="00000000-0000-4000-8000-000000000000",
             email_label=None,
             short_id="abcd1234",
             remove_short_id=True,
         )
-
-        assert systemctl.reload_called, "systemctl reload должен вызываться когда удаляется short_id"
-        assert not any(c[:3] in [["xray", "api", "rmi"], ["xray", "api", "adi"]] for c in shell.calls), "xray api rmi/adi не должны вызываться при short_id fallback"
+        on_disk = json.loads(config_path.read_text(encoding="utf-8"))
+        assert _short_ids_of(on_disk) == ["keep"]
 
     asyncio.run(run())
+    assert [c[:3] for c in shell.calls] == [["xray", "api", "rmi"], ["xray", "api", "adi"]]
+    assert _short_ids_of(shell.adi_payloads[0]) == ["keep"]
+    assert not systemctl.reload_called
+    assert systemctl.restarts == []
+
+
+def test_xray_api_mode_ensure_short_id_goes_through_rmi_adi(tmp_path: Path) -> None:
+    shell, systemctl = _ApiShell(), _ApiSystemctl()
+
+    async def run() -> None:
+        adapter, _ = _api_adapter(tmp_path, [], ["old"], shell, systemctl)
+        assert await adapter.ensure_short_id("fresh") is True
+        # Already there: nothing is written or applied.
+        assert await adapter.ensure_short_id("fresh") is False
+
+    asyncio.run(run())
+    assert [c[:3] for c in shell.calls] == [["xray", "api", "rmi"], ["xray", "api", "adi"]]
+    assert _short_ids_of(shell.adi_payloads[0]) == ["old", "fresh"]
+    assert not systemctl.reload_called
+    assert systemctl.restarts == []
+
+
+def test_xray_api_mode_short_id_api_failure_falls_back_to_a_logged_restart(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Z03-007: when adi fails, config.json and the inbound are put back from the
+    backup, then the same change goes through the restart path with a WARNING:
+    the shortId is live after the restart, and the operation succeeds."""
+    shell, systemctl = _ApiShell(fail_adi=1), _ApiSystemctl()
+
+    async def run() -> None:
+        adapter, config_path = _api_adapter(tmp_path, [], ["old"], shell, systemctl)
+        with caplog.at_level(logging.WARNING, logger="adapters.xray_config"):
+            assert await adapter.ensure_short_id("fresh") is True
+        assert _short_ids_of(json.loads(config_path.read_text(encoding="utf-8"))) == ["old", "fresh"]
+
+    asyncio.run(run())
+    # The failed adi, then the rollback adi from the restored backup.
+    assert [_short_ids_of(p) for p in shell.adi_payloads] == [["old", "fresh"], ["old"]]
+    # One restart, with the new shortId already on disk; no reload (no ExecReload).
+    assert systemctl.restarts == [["old", "fresh"]]
+    assert not systemctl.reload_called
+    assert any(
+        r.levelno == logging.WARNING and "systemctl restart" in r.getMessage() and "short-id" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_xray_api_mode_new_short_id_key_survives_an_api_failure(tmp_path: Path) -> None:
+    """The key issue path (add_client with a new shortId) takes the same fallback."""
+    shell, systemctl = _ApiShell(fail_adi=1), _ApiSystemctl()
+
+    async def run() -> None:
+        adapter, config_path = _api_adapter(tmp_path, [], [], shell, systemctl)
+        result = await adapter.add_client(
+            uuid_value="00000000-0000-4000-8000-000000000000",
+            email_label="user",
+            short_id="abcd",
+            flow="",
+            manage_short_id=True,
+        )
+        assert result.short_id_inserted is True
+        on_disk = json.loads(config_path.read_text(encoding="utf-8"))
+        assert _short_ids_of(on_disk) == ["abcd"]
+        assert on_disk["inbounds"][0]["settings"]["clients"][0]["email"] == "user"
+
+    asyncio.run(run())
+    assert systemctl.restarts == [["abcd"]]
+
+
+def test_xray_api_mode_pure_client_add_still_raises_on_an_api_failure(tmp_path: Path) -> None:
+    """No shortId change: the API path keeps its old contract (restore and raise)."""
+    shell, systemctl = _ApiShell(fail_adi=1), _ApiSystemctl()
+
+    async def run() -> None:
+        adapter, config_path = _api_adapter(tmp_path, [], ["abcd"], shell, systemctl)
+        with pytest.raises(XrayApplyError, match="xray api add failed"):
+            await adapter.add_client(
+                uuid_value="00000000-0000-4000-8000-000000000000",
+                email_label="user",
+                short_id="abcd",
+                flow="",
+                manage_short_id=True,
+            )
+        on_disk = json.loads(config_path.read_text(encoding="utf-8"))
+        assert on_disk["inbounds"][0]["settings"]["clients"] == []
+
+    asyncio.run(run())
+    assert systemctl.restarts == []
+
+
+def test_xray_api_mode_short_id_candidate_failing_the_test_never_restarts(tmp_path: Path) -> None:
+    """Only the API step falls back: a candidate that fails `xray -test` stops the
+    operation before any write, with no rmi/adi and no restart."""
+    shell, systemctl = _ApiShell(), _ApiSystemctl(test_ok=False)
+
+    async def run() -> None:
+        adapter, config_path = _api_adapter(tmp_path, [], ["old"], shell, systemctl)
+        # The current config is checked first: let that pass, fail the candidate.
+        checked: list[Path] = []
+        real_test = systemctl.xray_test_config
+
+        async def test_config(path: Path) -> ShellResult:
+            checked.append(path)
+            if path == config_path:
+                return ShellResult(("xray",), 0, "", "")
+            return await real_test(path)
+
+        systemctl.xray_test_config = test_config  # type: ignore[method-assign]
+        with pytest.raises(XrayApplyError, match="не прошёл проверку"):
+            await adapter.ensure_short_id("fresh")
+        assert _short_ids_of(json.loads(config_path.read_text(encoding="utf-8"))) == ["old"]
+
+    asyncio.run(run())
+    assert shell.calls == []
+    assert systemctl.restarts == []
 
 
 # --------------------------------------------------------------------------- #

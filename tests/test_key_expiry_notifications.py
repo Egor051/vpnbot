@@ -372,3 +372,98 @@ def test_failing_expired_keys_do_not_starve_later_ones(tmp_path: Path) -> None:
             await db.close()
 
     asyncio.run(run())
+
+
+async def _clone_active_xray_keys(repo: VpnKeyRepository, template_id: int, count: int) -> None:
+    """*count* copies of an active XRAY key in ONE transaction (each create_pending +
+    mark_active pair is two commits: too slow for hundreds of keys on the deploy host)."""
+    conn = repo.db.conn
+    cursor = await conn.execute("PRAGMA table_info(vpn_keys)")
+    columns = [str(row["name"]) for row in await cursor.fetchall() if row["name"] != "id"]
+    select = ", ".join("?" if name in {"uuid", "email_label"} else name for name in columns)
+    sql = f"INSERT INTO vpn_keys ({', '.join(columns)}) SELECT {select} FROM vpn_keys WHERE id = ?"  # noqa: S608
+    rows = []
+    for index in range(count):
+        values = []
+        for name in columns:
+            if name == "uuid":
+                values.append(f"00000000-0000-4000-9000-{index:012d}")
+            elif name == "email_label":
+                values.append(f"clone-{index}")
+        rows.append((*values, template_id))
+    await conn.executemany(sql, rows)
+    await conn.commit()
+
+
+def test_more_failing_keys_than_one_read_can_hold_do_not_starve_later_ones(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The window that grew past each failure stopped at the repository's 500-row cap:
+    with 520 failing Xray keys the AWG key behind them was never reached. The keyset
+    walk tries every expired key once per run, and no key is read twice."""
+
+    async def run() -> None:
+        db, repo = await _setup_db(tmp_path)
+        try:
+            template = await _make_active_key(repo, "2026-01-02T00:00:00+00:00", uid="99")
+            await _clone_active_xray_keys(repo, template, 519)
+            awg_key = await repo.create_pending(
+                owner_user_id=100,
+                username="user",
+                key_type=VpnKeyType.AWG,
+                note=None,
+                payload={},
+                public_payload={},
+                created_by=100,
+                now="2026-01-01T00:00:00",
+                client_ip="10.8.0.2",
+                expires_at="2026-01-05T00:00:00+00:00",
+            )
+            await repo.mark_active(awg_key.id, "2026-01-01T00:01:00")
+
+            xray = MagicMock()
+            xray.revoke_xray_key_system = AsyncMock(side_effect=RuntimeError("Xray degraded"))
+            awg = MagicMock()
+            awg.revoke_awg_key_system = AsyncMock()
+            clock = MagicMock()
+            clock.now.return_value = "2026-01-10T00:00:00+00:00"
+            service = KeyExpiryService(
+                vpn_keys=repo, users=UserRepository(repo.db), xray=xray, awg=awg,
+                audit=MagicMock(), clock=clock, bot=None,
+            )
+
+            assert await service.revoke_expired_keys() == 1
+            awg.revoke_awg_key_system.assert_awaited_once_with(awg_key.id)
+            tried = [call.args[0] for call in xray.revoke_xray_key_system.await_args_list]
+            assert len(tried) == 520 and len(set(tried)) == 520
+            # One traceback per run, a line per later key, and the run's total.
+            failures = [r for r in caplog.records if r.name == "services.key_expiry" and r.levelname == "WARNING"]
+            assert sum(1 for r in failures if r.exc_info) == 1
+            assert any("520" in r.getMessage() for r in failures)
+        finally:
+            await db.close()
+
+    asyncio.run(run())
+
+
+def test_the_expired_key_pages_follow_expires_at_then_id(tmp_path: Path) -> None:
+    async def run() -> None:
+        db, repo = await _setup_db(tmp_path)
+        try:
+            same = [await _make_active_key(repo, "2026-01-02T00:00:00+00:00", uid=f"{i:02d}") for i in range(3)]
+            later = await _make_active_key(repo, "2026-01-03T00:00:00+00:00", uid="50")
+            await _make_active_key(repo, "2026-02-01T00:00:00+00:00", uid="60")  # not expired yet
+            now = "2026-01-10T00:00:00+00:00"
+
+            first, after = await repo.list_expired_active_page(now, 2)
+            assert [k.id for k in first] == same[:2] and after == ("2026-01-02T00:00:00+00:00", same[1])
+            second, after = await repo.list_expired_active_page(now, 2, after=after)
+            assert [k.id for k in second] == [same[2], later] and after is not None
+            third, after = await repo.list_expired_active_page(now, 2, after=after)
+            assert third == [] and after is None
+            # The old call keeps working (first page only).
+            assert [k.id for k in await repo.list_expired_active(now, limit=10)] == [*same, later]
+        finally:
+            await db.close()
+
+    asyncio.run(run())

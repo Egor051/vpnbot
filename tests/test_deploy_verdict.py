@@ -260,6 +260,7 @@ _EXPECTED_BY_FUNCTION: dict[str | None, tuple[str, str]] = {
     "phase1_pytest": ("tests", "tests"),
     "phase1_oom_die": ("tests_oom", "tests"),    # pytest went over its memory limit
     "managed_host_phase1": ("checks", "checks"),
+    "settings_env_phase1": ("checks", "checks"),   # .env: the subscription port clash
     "ssh_port_phase1": ("checks", "checks"),
     "ufw_phase1": ("checks", "checks"),
     "host_invariants_phase1": ("checks", "checks"),

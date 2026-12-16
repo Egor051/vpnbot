@@ -6029,6 +6029,41 @@ env_or() { local v; v="$(env_val "$1")"; [[ -n "$v" ]] && printf '%s' "$v" || pr
 yesno()  { is_true "$1" && echo yes || echo no; }
 proto_add() { PROTO_LABEL+=("$1"); PROTO_GATE+=("$2"); PROTO_ON+=("$3"); PROTO_UNIT+=("$4"); }
 
+# .env values the bot normalises or refuses (config/settings.py), checked in Phase 1
+# before anything changes. $1 = the checkout. Needs resolve_backend_units (MTPROTO_ON).
+#   MTPROTO_SECRET (static mode): its FORMAT, through the checkout's own classifier
+#     (utils/mtproto_secret.py — the secret on stdin, never in argv), printed as a
+#     class and never as the value (audit Z04-039). A dd prefix or base64 is
+#     normalised by the bot; a value in no known format turns the static links off
+#     (the bot starts, the admin panel shows it): a WARNING here, never fatal.
+#   SUBSCRIPTION_PUBLIC_PORT == SUBSCRIPTION_BIND_PORT with the subscription on:
+#     vpn-bot-subscription refuses to start on it (subscription_server/config.py) —
+#     refused here, before a restart of the endpoint could fail.
+settings_env_phase1() {
+  local root="${1%/}" mode cls pub bind
+  if [[ "${MTPROTO_ON:-no}" == "yes" ]]; then
+    mode="$(env_val MTPROTO_MODE)"
+    if [[ -z "$mode" || "${mode,,}" == "static" ]]; then
+      cls="$(env_val MTPROTO_SECRET | python3 -I "${root}/utils/mtproto_secret.py" 2>/dev/null)" || cls=""
+      case "$cls" in
+        plain|ee) log "MTProto: MTPROTO_SECRET format: ${cls}" ;;
+        dd)       log "MTProto: MTPROTO_SECRET format: dd — the bot builds the links from the key without the prefix" ;;
+        invalid)  warn "MTProto: MTPROTO_SECRET is in no known format (32 hex digits, dd + 32 hex, ee fake-TLS or their base64): the bot starts with the static MTProto links off and shows it in the proxy panel. Fix ${ENV_FILE} to turn them back on." ;;
+        empty)    warn "MTProto: MTPROTO_SECRET is not set while MTPROTO_ENABLED=true in static mode: the bot refuses to start without it." ;;
+        *)        warn "MTProto: could not classify MTPROTO_SECRET (python3 ${root}/utils/mtproto_secret.py failed); the bot checks it at start." ;;
+      esac
+    fi
+  fi
+  if is_true "$(env_val SUBSCRIPTION_ENABLED)"; then
+    pub="$(env_val SUBSCRIPTION_PUBLIC_PORT)"
+    bind="$(env_or SUBSCRIPTION_BIND_PORT 8445)"
+    if [[ "$pub" =~ ^[0-9]{1,5}$ && "$bind" =~ ^[0-9]{1,5}$ ]] && (( 10#$pub != 0 && 10#$pub == 10#$bind )); then
+      die "${ENV_FILE}: SUBSCRIPTION_PUBLIC_PORT=${pub} is also SUBSCRIPTION_BIND_PORT: vpn-bot-subscription refuses to start on it (its public listener binds every interface, loopback included). Give the public listener another port (or 0 to turn it off) and re-run; nothing was changed."
+    fi
+  fi
+  return 0
+}
+
 # MTProxy managed drop-in: directory derived from ${MTPROTO_SERVICE_NAME}; probe
 # BOTH the new (vpn-bot-managed.conf) and legacy (vpnbot-managed.conf) spellings.
 resolve_mtproxy_dropin() {
@@ -8467,6 +8502,9 @@ fi
 if [[ "$helpers" == "yes" && "$INCOMING_USER" == "root" ]]; then
   die "the PR unit runs as User=root but ${ENV_FILE} has PRIVILEGE_HELPERS_ENABLED=true (requires non-root). Update .env or the unit so they agree, then re-run."
 fi
+# .env values the bot normalises or refuses: MTPROTO_SECRET's format, the
+# subscription's two ports (settings_env_phase1 above).
+settings_env_phase1 "$WT"
 
 # Model-switch gate ---------------------------------------------------------
 if [[ -n "$INSTALLED_USER" && "$INSTALLED_USER" != "$INCOMING_USER" ]]; then

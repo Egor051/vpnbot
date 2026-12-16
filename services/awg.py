@@ -14,7 +14,7 @@ from adapters.awg_config import AwgConfigAdapter
 from adapters.clock import ClockProvider
 from adapters.id_generator import IdGenerator
 from adapters.ip_allocator import IpAllocator
-from config.settings import Settings
+from config.settings import AWG_MTU_MAX, AWG_MTU_MIN, Settings
 from i18n import t
 from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
 from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
@@ -31,11 +31,8 @@ from utils.redact import redact_value
 
 logger = logging.getLogger(__name__)
 
-# The per-key MTU a client config may carry: the bounds AWG_MTU itself is held to
-# (config/settings.py). Below 576 an IPv4 tunnel is broken, and Linux refuses an
-# interface MTU under 68 outright, so the client could not even bring it up.
-AWG_MTU_MIN = 576
-AWG_MTU_MAX = 1500
+# The per-key MTU a client config may carry: the bounds AWG_MTU itself is held to,
+# AWG_MTU_MIN / AWG_MTU_MAX of config/settings.py (one source; re-exported here).
 
 
 def is_valid_awg_mtu(value: int) -> bool:
@@ -121,7 +118,11 @@ class AwgService:
         """Provision a new AWG peer and persist its key, returning the client config."""
         self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
         if mtu is not None and not is_valid_awg_mtu(mtu):
-            raise InvalidOperation(f"Недопустимое значение MTU: {AWG_MTU_MIN}–{AWG_MTU_MAX}", key="mtu_invalid")
+            raise InvalidOperation(
+                f"Недопустимое значение MTU: {AWG_MTU_MIN}–{AWG_MTU_MAX}",
+                key="mtu_invalid",
+                params={"min": AWG_MTU_MIN, "max": AWG_MTU_MAX},
+            )
         if self.modules is not None and not await self.modules.is_enabled("awg"):
             raise InvalidOperation("Протокол сейчас отключён", key="protocol_unavailable")
         self.settings.validate_awg_ready()

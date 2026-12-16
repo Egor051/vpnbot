@@ -83,6 +83,7 @@ from i18n import t
 from models.access import is_blocked_user
 from models.dto import KeyBundle, TelegramUserProfile, TrafficStats, VpnKey
 from models.enums import AuditEntityType, KeyBundleKind, VpnKeyType
+from config.settings import AWG_MTU_MAX, AWG_MTU_MIN
 from services.awg import is_valid_awg_mtu
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_bundles import KeyBundleCreateResult
@@ -551,7 +552,7 @@ async def create_key_mtu(callback: CallbackQuery, state: FSMContext, services: S
         raw = callback.data.split(":", 1)[1]
         mtu = int(raw)
         if not is_valid_awg_mtu(mtu):
-            await safe_callback_answer(callback, t("mtu_invalid"), show_alert=True)
+            await safe_callback_answer(callback, t("mtu_invalid", min=AWG_MTU_MIN, max=AWG_MTU_MAX), show_alert=True)
             return
         await state.update_data(mtu=mtu)
         await state.set_state(CreateKeyStates.waiting_expiry)
@@ -575,7 +576,7 @@ async def create_key_mtu_custom_request(callback: CallbackQuery, state: FSMConte
     await safe_callback_answer(callback)
     await state.set_state(CreateKeyStates.waiting_mtu_custom)
     await state.update_data(mtu_prompt_msg_id=callback.message.message_id)
-    await safe_edit_message_text(callback.message, t("mtu_custom_prompt"), reply_markup=cancel_keyboard())
+    await safe_edit_message_text(callback.message, t("mtu_custom_prompt", min=AWG_MTU_MIN, max=AWG_MTU_MAX), reply_markup=cancel_keyboard())
 
 
 @router.message(CreateKeyStates.waiting_mtu_custom)
@@ -589,7 +590,7 @@ async def create_key_mtu_custom(message: Message, state: FSMContext, services: S
         await _ensure_can_enter_create(message.from_user.id, services)
         mtu = _parse_mtu(message.text or "")
         if mtu is None:
-            await message.answer(t("mtu_enter_integer"))
+            await message.answer(t("mtu_enter_integer", min=AWG_MTU_MIN, max=AWG_MTU_MAX))
             return
         data = await state.get_data()
         mtu_prompt_msg_id = data.get("mtu_prompt_msg_id")

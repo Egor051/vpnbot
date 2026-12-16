@@ -54,19 +54,9 @@ def load_config(settings: Settings | None = None) -> SubscriptionConfig:
     try:
         resolved.validate_subscription_ready()
     except SettingsError as exc:
-        # Fail closed at startup rather than binding a cleartext public port.
+        # Fail closed at startup rather than binding a cleartext public port, or a
+        # public port that is the loopback site's own (both refused by the settings).
         raise SubscriptionConfigError(str(exc)) from exc
-    if (
-        resolved.subscription_enabled
-        and resolved.subscription_public_port
-        and resolved.subscription_public_port == resolved.subscription_bind_port
-    ):
-        # The public site binds every interface, loopback included, on that port:
-        # it would collide with the loopback site bound a moment earlier.
-        raise SubscriptionConfigError(
-            "SUBSCRIPTION_PUBLIC_PORT совпадает с SUBSCRIPTION_BIND_PORT "
-            f"({resolved.subscription_bind_port}): публичный порт должен быть другим"
-        )
     return SubscriptionConfig(
         settings=resolved,
         db_path=resolved.db_path,

@@ -894,19 +894,45 @@ class VpnKeyRepository:
                 (new_value, key_id),
             )
 
-    async def list_expired_active(self, now: str, limit: int = 100) -> list[VpnKey]:
+    async def list_expired_active(
+        self, now: str, limit: int = 100, *, after: tuple[str, int] | None = None
+    ) -> list[VpnKey]:
         """Return active keys whose expiry time has passed, earliest expiring first."""
+        keys, _ = await self.list_expired_active_page(now, limit, after=after)
+        return keys
+
+    async def list_expired_active_page(
+        self, now: str, limit: int = 100, *, after: tuple[str, int] | None = None
+    ) -> tuple[list[VpnKey], tuple[str, int] | None]:
+        """One page of the expired active keys, in (expires_at, id) order, after *after*.
+
+        Keyset pagination: the next page starts after the last row of this one, so a
+        key whose revoke failed (it stays ACTIVE, at the head of the order) is not read
+        again and no window has to grow past it. Returns the keys and the cursor of
+        the next page — the last ROW's, so a row that does not parse cannot end the
+        walk early — or None when this page was the last.
+        """
+        page = _clamp_limit(limit)
+        # `where` is one of two fixed strings; every value is a bound parameter.
+        params: tuple[str | int, ...] = ()
+        if after is None:
+            where = ""
+        else:
+            where = "AND (expires_at > ? OR (expires_at = ? AND id > ?))"
+            params = (after[0], after[0], after[1])
         cursor = await self.db.conn.execute(
-            """
+            f"""
             SELECT * FROM vpn_keys
-            WHERE status = ? AND expires_at IS NOT NULL AND expires_at <= ?
+            WHERE status = ? AND expires_at IS NOT NULL AND expires_at <= ? {where}
             ORDER BY expires_at ASC, id ASC
             LIMIT ?
             """,
-            (VpnKeyStatus.ACTIVE.value, now, _clamp_limit(limit)),
+            (VpnKeyStatus.ACTIVE.value, now, *params, page),
         )
-        rows = await cursor.fetchall()
-        return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
+        rows = list(await cursor.fetchall())
+        keys = [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
+        next_after = (str(rows[-1]["expires_at"]), int(rows[-1]["id"])) if page and len(rows) == page else None
+        return keys, next_after
 
     async def list_active_trial_by_owner(self, owner_user_id: int) -> list[VpnKey]:
         """Return an owner's active keys that came from approved trial requests, newest first."""
