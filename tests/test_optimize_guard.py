@@ -123,7 +123,9 @@ def test_phase1_refuses_pythonoptimize_in_env(tmp_path: Path, line: str, refused
 
 def test_phase1_checks_before_any_mutation() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
-    flow = text[text.index("\nresolve_backend_units\nmtproxy_run_user_plan\n"):]
+    # The main flow, from the call of resolve_backend_units on (resolve_warp_srcs and the
+    # mtproxy plan follow it).
+    flow = text[text.index("\nresolve_backend_units\n"):]
     check = flow.index("\npython_optimize_check\n")
     assert check < flow.index("\n# Model-switch gate ")
     assert check < flow.index("ensure_mtproxy_run_user\n")
