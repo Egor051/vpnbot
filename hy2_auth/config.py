@@ -16,6 +16,9 @@ from dotenv import load_dotenv
 # test), so it cannot share settings.py. Both enforce the same invariant — the
 # auth endpoint must never bind off-loopback — and must be changed together.
 DEFAULT_DB_PATH = "/opt/vpn-service/data/vpn.db"
+# == config.settings.SERVICE_ENV_MARKER (tests/test_service_env.py): set by the
+# per-service environment file deploy.sh writes (deploy/service-env/hy2-auth.keys).
+SERVICE_ENV_MARKER = "VPNBOT_SERVICE_ENV"
 DEFAULT_AUTH_LISTEN = "127.0.0.1:8444"
 
 
@@ -66,11 +69,15 @@ def load_config(environ: dict[str, str] | None = None) -> Hy2AuthConfig:
     install.sh host, where the bot runs as root: that is no error, the environment
     stands; python-dotenv would raise PermissionError and the endpoint never came up.
     """
-    try:
-        load_dotenv()
-    except OSError:
-        pass
     env = environ if environ is not None else dict(os.environ)
+    # Under its per-service environment file the process reads nothing else: .env
+    # (BOT_TOKEN and the rest) never enters it.
+    if not (env.get(SERVICE_ENV_MARKER) or "").strip():
+        try:
+            load_dotenv()
+        except OSError:
+            pass
+        env = environ if environ is not None else dict(os.environ)
     db_path = (env.get("DB_PATH") or "").strip() or DEFAULT_DB_PATH
     listen = (env.get("HYSTERIA2_AUTH_LISTEN") or "").strip() or DEFAULT_AUTH_LISTEN
     host, port = parse_loopback_listen(listen)

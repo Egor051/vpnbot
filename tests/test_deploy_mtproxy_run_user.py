@@ -114,7 +114,10 @@ def test_phase2_leaves_an_existing_account_alone(tmp_path: Path) -> None:
 
 def test_the_deploy_creates_the_account_before_the_host_files_and_reports_it() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
-    main = text[text.index("\nresolve_backend_units\nmtproxy_run_user_plan\n"):]
+    # The main flow: from the call of resolve_backend_units on, which the plan follows
+    # (resolve_warp_srcs may sit between them).
+    main = text[text.index("\nresolve_backend_units\n"):]
+    assert main.index("\nmtproxy_run_user_plan\n") < main.index("ensure_mtproxy_run_user\n")
     assert main.index("ensure_mtproxy_run_user\n") < main.index("\ninstall_managed_host_files\n")
     assert "mtproxy_run_user_report_line" in text[text.index("phase1_report() {"):]
     assert "mtproxy_run_user_rollback" in text[text.index("\nrollback() {"):text.index("\ndataplane_after_restore() {")]
