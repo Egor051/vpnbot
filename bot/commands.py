@@ -17,7 +17,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
 
 from config.settings import Settings
@@ -191,18 +191,26 @@ async def publish_moderator_menus(
                 if user_id in settings.admin_ids:
                     continue
                 try:
-                    await _publish_moderator_scope(bot, settings.bot_language, user_id)
+                    try:
+                        await _publish_moderator_scope(bot, settings.bot_language, user_id)
+                    except TelegramRetryAfter as exc:
+                        if waited or exc.retry_after > _MAX_FLOOD_WAIT_SECONDS:
+                            raise
+                        waited = True
+                        await asyncio.sleep(exc.retry_after)
+                        await _publish_moderator_scope(bot, settings.bot_language, user_id)
                 except TelegramRetryAfter as exc:
-                    if waited or exc.retry_after > _MAX_FLOOD_WAIT_SECONDS:
-                        logger.warning(
-                            "Moderator menus: flood control (retry_after=%ss); %d published, the rest at the next start",
-                            exc.retry_after, published,
-                        )
-                        return published
-                    waited = True
-                    await asyncio.sleep(exc.retry_after)
-                    await _publish_moderator_scope(bot, settings.bot_language, user_id)
-                published += 1
+                    logger.warning(
+                        "Moderator menus: flood control (retry_after=%ss); %d published, the rest at the next start",
+                        exc.retry_after, published,
+                    )
+                    return published
+                except (TelegramBadRequest, TelegramForbiddenError):
+                    # This chat alone (e.g. a moderator who never opened the bot): the
+                    # others still get their menu, and so does this one at its next role change.
+                    logger.warning("Moderator menu not published for user %s; going on", user_id, exc_info=True)
+                else:
+                    published += 1
                 await asyncio.sleep(_MODERATOR_PAUSE_SECONDS)
     except asyncio.CancelledError:
         raise

@@ -186,3 +186,33 @@ async def test_a_403_is_not_retried(world: tuple[Database, AnnouncementRepositor
 
     assert (sent, error) == (False, BLOCKED_BY_USER_ERROR)
     assert bot.copies == [BLOCKER]
+
+
+async def test_the_cancellation_check_reads_the_status_alone(
+    world: tuple[Database, AnnouncementRepository, AnnouncementService], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The send loop checks for a cancel before every recipient; that check must not load the
+    batch with its ``blocked_count`` (a count over the skipped deliveries), or a broadcast with
+    many blocked recipients does work quadratic in their number."""
+    db, repo, service = world
+    users_repo = UserRepository(db)
+    extra = list(range(100, 130))
+    for user_id in extra:
+        await users_repo.upsert_profile(TelegramUserProfile(user_id, f"u{user_id}", "U"), UserRole.APPROVED_USER, "now")
+    loads: list[int] = []
+    real_get_batch = repo.get_batch
+
+    async def counting_get_batch(announcement_id: int) -> object:
+        loads.append(announcement_id)
+        return await real_get_batch(announcement_id)
+
+    monkeypatch.setattr(repo, "get_batch", counting_get_batch)
+
+    result = await service.send_to_all(actor_user_id=ADMIN, bot=_Bot(flaky_failures=0), from_chat_id=ADMIN, message_id=77)  # type: ignore[arg-type]
+
+    assert result.announcement_id is not None
+    assert len(result.delivered_user_ids) > len(extra)
+    # A handful of loads for the whole broadcast, not one per recipient.
+    assert len(loads) < 5, loads
+    assert await repo.get_batch_status(result.announcement_id) == "completed"
+    assert await repo.get_batch_status(10_000) is None

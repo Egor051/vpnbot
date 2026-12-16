@@ -483,8 +483,8 @@ class AnnouncementService:
     async def _batch_cancelled(self, announcement_id: int) -> bool:
         if self.announcements is None:
             raise RuntimeError("Announcement ledger is not configured")
-        batch = await self.announcements.get_batch(announcement_id)
-        return batch is not None and batch.status == "cancelled"
+        # Status only: this runs before every recipient (get_batch counts the blocked).
+        return await self.announcements.get_batch_status(announcement_id) == "cancelled"
 
     async def _cancelled_ledger_result(self, announcement_id: int, *, last_seen_id: int | None) -> AnnouncementResult:
         result = await self._ledger_result(announcement_id, last_seen_id=last_seen_id)

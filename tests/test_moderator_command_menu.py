@@ -177,3 +177,23 @@ def test_the_role_toggle_moves_the_menu(monkeypatch: pytest.MonkeyPatch, role: U
     asyncio.run(admin_set_moderator(Callback(), services, bot=bot))  # type: ignore[arg-type]
     assert bool(bot.set_calls) is published
     assert bool(bot.delete_calls) is cleared
+
+
+async def test_startup_goes_on_after_one_chat_fails(moderators: UserRepository, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A chat-specific refusal (a moderator who never opened the bot) skips that moderator only."""
+    from aiogram.exceptions import TelegramBadRequest
+
+    async def fake_sleep(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(commands.asyncio, "sleep", fake_sleep)
+
+    class OneChatGone(_Bot):
+        async def set_my_commands(self, commands: list[Any], scope: Any, language_code: str | None = None) -> None:
+            if scope.chat_id == 200:
+                raise TelegramBadRequest(method=SimpleNamespace(), message="Bad Request: chat not found")  # type: ignore[arg-type]
+            await super().set_my_commands(commands, scope, language_code)
+
+    bot = OneChatGone()
+    assert await publish_moderator_menus(bot, _settings(), moderators.list_moderator_ids_after) == 1  # type: ignore[arg-type]
+    assert sorted({chat for chat, _lang, _names in bot.set_calls}) == [400]

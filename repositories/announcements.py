@@ -162,6 +162,19 @@ class AnnouncementRepository:
         )
         return _row_to_batch(await cursor.fetchone())
 
+    async def get_batch_status(self, announcement_id: int) -> str | None:
+        """Return only the status of a batch, or None if not found.
+
+        The send loop asks this before every recipient, so it leaves out the
+        ``blocked_count`` aggregate of :meth:`get_batch`: a count over the batch's
+        skipped deliveries, repeated per recipient, would make a broadcast quadratic.
+        """
+        cursor = await self.db.conn.execute(
+            "SELECT status FROM announcement_batches WHERE id = ?", (announcement_id,)
+        )
+        row = await cursor.fetchone()
+        return None if row is None else str(row["status"])
+
     async def list_incomplete_batches(self, *, limit: int = 10) -> list[AnnouncementBatch]:
         """Return batches that are not yet completed, most recently updated first."""
         cursor = await self.db.conn.execute(
