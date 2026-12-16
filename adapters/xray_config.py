@@ -192,6 +192,9 @@ class XrayConfigAdapter:
         # None the field is stripped. Left None on non-WARP deploys (outbounds are
         # then never touched). See ``apply_warp_send_through``.
         self._warp_send_through = warp_send_through
+        # Set by every _write_temp_config: whether that write changed a freedom
+        # outbound's sendThrough. Read right after it, under the config lock.
+        self._egress_changed = False
         if self.apply_mode == "restart":
             logger.warning("XRAY_APPLY_MODE=restart: Xray config changes will restart service %s", self.service_name)
 
@@ -235,12 +238,18 @@ class XrayConfigAdapter:
 
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
-                if not self._using_helper() and self.apply_mode == "api" and not short_id_inserted:
+                if (
+                    not self._using_helper()
+                    and self.apply_mode == "api"
+                    and not short_id_inserted
+                    and not self._egress_changed
+                ):
                     # Pure client add: reload the inbound via the API. A shortId insert
-                    # instead takes the systemctl path (below), so it is excluded here.
+                    # instead takes the systemctl path (below), so it is excluded here,
+                    # and so is a changed sendThrough (_install_with_egress).
                     await self._install_candidate_api(temp_path, snapshot, backup_path, action="add")
                 else:
-                    await self._install_candidate(temp_path, snapshot, backup_path)
+                    await self._install_with_egress(temp_path, snapshot, backup_path)
                 return XrayClientApplyResult(short_id_inserted=short_id_inserted)
             finally:
                 self._cleanup_temp(temp_path)
@@ -281,12 +290,18 @@ class XrayConfigAdapter:
 
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
-                if not self._using_helper() and self.apply_mode == "api" and not short_id_removed:
+                if (
+                    not self._using_helper()
+                    and self.apply_mode == "api"
+                    and not short_id_removed
+                    and not self._egress_changed
+                ):
                     # Pure client remove: reload the inbound via the API. A shortId removal
-                    # instead takes the systemctl path (below).
+                    # instead takes the systemctl path (below), and so does a changed
+                    # sendThrough (_install_with_egress).
                     await self._install_candidate_api(temp_path, snapshot, backup_path, action="remove")
                 else:
-                    await self._install_candidate(temp_path, snapshot, backup_path)
+                    await self._install_with_egress(temp_path, snapshot, backup_path)
             finally:
                 self._cleanup_temp(temp_path)
 
@@ -353,7 +368,10 @@ class XrayConfigAdapter:
 
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
-                await self._install_candidate(temp_path, snapshot, backup_path, prefer_restart=prefer_restart)
+                # A changed sendThrough needs the restart too (_install_with_egress).
+                await self._install_candidate(
+                    temp_path, snapshot, backup_path, prefer_restart=prefer_restart or self._egress_changed
+                )
                 if prefer_restart:
                     await self._verify_runtime_labels(present_labels)
                 return renamed
@@ -381,7 +399,7 @@ class XrayConfigAdapter:
 
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
-                await self._install_candidate(temp_path, snapshot, backup_path)
+                await self._install_with_egress(temp_path, snapshot, backup_path)
                 return True
             finally:
                 self._cleanup_temp(temp_path)
@@ -555,6 +573,7 @@ class XrayConfigAdapter:
     async def _write_temp_config(self, config: dict[str, Any], mode_from: Path) -> Path:
         # Re-assert (or strip) the WARP egress source-bind on the freedom outbound so
         # it survives the bot's config rewrites. No-op on non-WARP deploys.
+        self._egress_changed = False
         if self._warp_send_through is not None:
             try:
                 tunnel_ip = self._warp_send_through()
@@ -564,7 +583,7 @@ class XrayConfigAdapter:
                     exc_info=True,
                 )
             else:
-                apply_warp_send_through(config, tunnel_ip)
+                self._egress_changed = apply_warp_send_through(config, tunnel_ip)
         content = json.dumps(config, ensure_ascii=False, indent=2) + "\n"
         json.loads(content)
         if self._using_helper():
@@ -615,6 +634,30 @@ class XrayConfigAdapter:
         await self._replace_main_config(temp_path, self.config_path)
         await self._apply_or_restore(backup_path, prefer_restart=prefer_restart)
         await self._prune_backups()
+
+    async def _install_with_egress(
+        self,
+        temp_path: Path,
+        snapshot: tuple[int, int, bytes],
+        backup_path: Path | None,
+    ) -> None:
+        """Install through systemctl, by a restart when sendThrough changed.
+
+        The ``api`` path re-creates only the inbound (``rmi`` + ``adi``), so a new
+        ``sendThrough`` on the freedom outbound would sit in config.json while the
+        running Xray kept the old egress address until something restarted it. A
+        reload is no better for an outbound. So a write that changes it takes the
+        restart path, whatever the apply mode, and says so in the log.
+        """
+        if self._egress_changed and not self._using_helper():
+            logger.info(
+                "WARP sendThrough of the freedom outbound changed: applying via restart of %s "
+                "(the api/reload path would leave the running outbound on the old address)",
+                self.service_name,
+            )
+        await self._install_candidate(
+            temp_path, snapshot, backup_path, prefer_restart=self._egress_changed
+        )
 
     async def _apply_helper(self, candidate_path: Path, snapshot: tuple[int, int, bytes]) -> None:
         if self.helper_runner is None:

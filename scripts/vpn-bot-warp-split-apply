@@ -8,7 +8,7 @@
 # the helper to abort with exit status 1 — nothing is written.
 #
 # On success: writes SPLIT_LIST atomically (temp rename in the same directory,
-# root:root 0644) then restarts vpn-bot-warp-split via systemctl.
+# root:root 0644) then re-applies vpn-bot-warp-split via `systemctl reload-or-restart`.
 #
 # Defence-in-depth: this helper provides syntactic safety only. The calling bot
 # is responsible for policy decisions (which prefixes are allowed, dedup, etc.).
@@ -119,5 +119,9 @@ trap - EXIT
 n_prefixes="$(printf '%s\n' "$content" | grep -cvE '^\s*(#|$)' || true)"
 echo "${ME}: wrote ${n_prefixes} prefix(es) to ${SPLIT_LIST}"
 
-systemctl restart vpn-bot-warp-split
-echo "${ME}: vpn-bot-warp-split restarted"
+# reload, not restart (audit Z11-034): the unit's ExecReload re-runs the
+# diff-based apply in place. A restart ran ExecStop=revert first, a full-tunnel
+# window on every list change. reload-or-restart still starts a unit that is not
+# running, and restarts one whose unit file predates ExecReload.
+systemctl reload-or-restart vpn-bot-warp-split
+echo "${ME}: vpn-bot-warp-split re-applied"

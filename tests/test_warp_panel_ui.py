@@ -286,3 +286,88 @@ def test_an_ordinary_text_reply_is_kept(monkeypatch) -> None:
     _paste(message, monkeypatch)
     assert not message.deleted
     assert message.answers == [t("warp_upload_not_document")]
+
+
+# ── observer mode: an installed config is not in effect yet (audit Z11-033) ───
+
+
+class _ObserverWarp(_FakeWarp):
+    def __init__(self, *, observer: bool, can_restart: bool, fail: Exception | None = None) -> None:
+        super().__init__(WarpState(enabled=True, routes_count=2, config_installed=True))
+        self.observer_mode = observer
+        self._can_restart = can_restart
+        self._fail = fail
+        self.interface_unit = "awg-quick@out-warp.service"
+        self.restarts = 0
+
+    def can_restart_interface(self) -> bool:
+        return self._can_restart
+
+    async def restart_interface(self) -> None:
+        if self._fail is not None:
+            raise self._fail
+        self.restarts += 1
+
+
+def _panel_keyboard() -> object:
+    return mod.warp_main_keyboard(WarpState(config_installed=True), _split_status())
+
+
+def test_legacy_mode_still_says_installed() -> None:
+    text, keyboard = mod.installed_report(_ObserverWarp(observer=False, can_restart=False), 3, _panel_keyboard())  # type: ignore[arg-type]
+    assert text == t("warp_config_installed", count=3)
+    assert ("admin:warp:iface_restart" not in [data for _, data in _buttons(keyboard)])
+
+
+def test_observer_mode_says_saved_and_offers_the_restart() -> None:
+    warp = _ObserverWarp(observer=True, can_restart=True)
+    text, keyboard = mod.installed_report(warp, 3, _panel_keyboard())  # type: ignore[arg-type]
+    assert text == t("warp_config_saved_observer_button", count=3, unit="awg-quick@out-warp.service")
+    assert _buttons(keyboard)[0] == (t("btn_warp_iface_restart"), "admin:warp:iface_restart")
+    # The rest of the panel is still there under it.
+    assert _buttons(keyboard)[1:] == _buttons(_panel_keyboard())
+
+
+def test_observer_mode_without_the_right_names_the_command() -> None:
+    warp = _ObserverWarp(observer=True, can_restart=False)
+    text, keyboard = mod.installed_report(warp, 3, _panel_keyboard())  # type: ignore[arg-type]
+    assert "systemctl restart awg-quick@out-warp.service" in text
+    assert "admin:warp:iface_restart" not in [data for _, data in _buttons(keyboard)]
+
+
+def test_the_restart_button_asks_first(monkeypatch) -> None:
+    monkeypatch.setattr(mod, "ensure_private_callback", _ok_cb)
+    warp = _ObserverWarp(observer=True, can_restart=True)
+    cb = _Callback("admin:warp:iface_restart")
+    asyncio.run(mod.warp_action_confirm(cb, _services(_FakeSplit(_split_status()), warp)))  # type: ignore[arg-type]
+    assert warp.restarts == 0
+    text, markup = cb.message.edits[-1]
+    assert text == t("warp_iface_restart_confirm")
+    assert ("admin:warp:iface_restart:ok" in [data for _, data in _buttons(markup)])
+
+
+def test_the_confirmed_restart_restarts_the_unit(monkeypatch) -> None:
+    monkeypatch.setattr(mod, "ensure_private_callback", _ok_cb)
+    warp = _ObserverWarp(observer=True, can_restart=True)
+    cb = _Callback("admin:warp:iface_restart:ok")
+    asyncio.run(mod.warp_iface_restart(cb, _services(_FakeSplit(_split_status()), warp)))  # type: ignore[arg-type]
+    assert warp.restarts == 1
+    assert cb.message.edits[-1][0].startswith(t("warp_iface_restarted", unit="awg-quick@out-warp.service"))
+
+
+def test_a_failed_restart_is_shown(monkeypatch) -> None:
+    from warp.manager import WarpError
+
+    monkeypatch.setattr(mod, "ensure_private_callback", _ok_cb)
+    warp = _ObserverWarp(observer=True, can_restart=True, fail=WarpError("restarting failed: boom"))
+    cb = _Callback("admin:warp:iface_restart:ok")
+    asyncio.run(mod.warp_iface_restart(cb, _services(_FakeSplit(_split_status()), warp)))  # type: ignore[arg-type]
+    assert any("boom" in (text or "") for text, _ in cb.answers)
+
+
+def test_the_restart_is_superadmin_only(monkeypatch) -> None:
+    monkeypatch.setattr(mod, "ensure_private_callback", _ok_cb)
+    warp = _ObserverWarp(observer=True, can_restart=True)
+    cb = _Callback("admin:warp:iface_restart:ok")
+    asyncio.run(mod.warp_iface_restart(cb, _services(_FakeSplit(_split_status()), warp, superadmin=False)))  # type: ignore[arg-type]
+    assert warp.restarts == 0

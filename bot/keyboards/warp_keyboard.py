@@ -69,6 +69,12 @@ def warp_upload_keyboard(back_data: str = "admin:warp") -> InlineKeyboardMarkup:
     )
 
 
+def with_iface_restart(markup: InlineKeyboardMarkup) -> InlineKeyboardMarkup:
+    """*markup* with «restart the tunnel unit» on top (observer mode, Z11-033)."""
+    row = [InlineKeyboardButton(text=t("btn_warp_iface_restart"), callback_data="admin:warp:iface_restart")]
+    return InlineKeyboardMarkup(inline_keyboard=[row, *markup.inline_keyboard])
+
+
 def warp_action_confirm_keyboard(action: str) -> InlineKeyboardMarkup:
     """Confirm ``admin:warp:<action>`` (disable / restart / killswitch:toggle)."""
     cancel = "admin:warp:settings" if action == "killswitch:toggle" else "admin:warp"

@@ -615,7 +615,8 @@ def test_install_site_scan_sees_the_helpers_the_2026_08_01_bug_was_about() -> No
     sudo_refs = sudoers_sbin_refs(_sudoers_files())
 
     split_sites = unit_refs["vpn-bot-warp-split"]
-    assert len(split_sites) == 2, f"expected ExecStart + ExecStop, got {split_sites}"
+    # ExecReload re-runs the apply in place on a list change (audit Z11-034).
+    assert len(split_sites) == 3, f"expected ExecStart + ExecReload + ExecStop, got {split_sites}"
     assert all(s.startswith("deploy/vpn-bot-warp-split.service:") for s in split_sites)
     # The helper the drift gate must never lose again, and its two neighbours.
     assert "warp-failsafe" in unit_refs
