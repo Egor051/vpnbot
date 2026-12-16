@@ -61,7 +61,14 @@ out as `SOCKS5_HOST:SOCKS5_PORT` is dead for users in Russia. So, while the mode
 - Install the managed wrapper/drop-in once during deploy. The default model is the
   **root-wrapper** model: the wrapper runs as root. systemd starts the wrapper as root, the
   wrapper reads root-only managed env/secrets, and it starts `mtproto-proxy` with `-u mtproxy`
-  from `MTPROTO_RUN_USER` so the proxy process drops privileges internally.
+  from `MTPROTO_RUN_USER` so the proxy process drops privileges internally. The proxy binds its
+  port as root before it drops them, so a port below 1024 needs no extra capability. The
+  account is never root: an empty `MTPROTO_RUN_USER`, `root` or any uid-0 account makes both
+  the bot (settings, with a WARNING) and the wrapper (with a warning in the journal) use the
+  dedicated `mtproxy` system account instead, and the wrapper refuses to start the proxy if
+  that account is missing or uid 0. `scripts/deploy.sh` creates `mtproxy` (`useradd --system`)
+  where MTProxy is enabled and the account is missing, and Phase 1 prints which account the
+  proxy will run as.
   ```bash
   # /opt/vpn-service/scripts is the checkout's own (root-owned) scripts/ directory:
   # install the wrapper into it, do not re-create it with another mode.

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # vpn-bot-warp-split-apply — privileged helper: validate + atomically write warp-split.list.
 #
 # Reads the desired CIDR list from stdin (one entry per line; blank lines and

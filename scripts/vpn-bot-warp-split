@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # vpn-bot-warp-split — selective WARP: listed prefixes via out-warp, rest direct via eth0.
 # Runs AFTER vpn-bot-warp-routes (full-tunnel setup). Host stays direct — never touches main/SSH.
 set -euo pipefail

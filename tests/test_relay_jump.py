@@ -109,6 +109,12 @@ SAME_REQUESTS = [
     ("input-confirm", True),
     ("jump-off", True),
     (f"hello {'A' * 43}", True),
+    # Agent 8: a bare `hello`, the token on stdin (audit Z09-008).
+    ("hello", True),
+    ("hello ", False),
+    (f"hello  {'A' * 43}", False),
+    (f"hello {'A' * 42}", False),
+    ("hello;id", False),
     ("apply target=vpn.example.com tcp=443,2096 udp=443", True),
     (f"jump key={BLOB} open={RU_IP}:22", True),
     (f"jump key={BLOB} open=ru1.example.net:2222,{RU_IP}:22", True),

@@ -404,3 +404,81 @@ def test_restore_migrates_a_backup_of_an_older_schema(source: FbHost, target: Fb
     # The run that does the restore is in the migrated database (the bot reports it after its restart).
     assert target.sql("SELECT id, mode, active FROM wizard_runs WHERE id = 7") == [(7, "restore", 1)]
     assert target.wizard("vpn-bot-wizard-restore", "verify", RUN, f"digest={digest}").returncode == 0
+
+
+# --------------------------------------------------------------------------- #
+# Only a snapshot root made or staged itself is restored (audit Z05-008)
+# --------------------------------------------------------------------------- #
+STORE = "/var/lib/vpn-bot-wizard/snapshots"
+# A uid the test's files never have: the helper-nonroot model, where the bot's user (not
+# root) owns /run/vpn-bot and so the upload.
+OTHER_UID = "4242424"
+
+
+def _store_manifest(host: FbHost) -> list[dict[str, Any]]:
+    return list(json.loads(host.file(f"{STORE}/manifest.json").read_text())["snapshots"])
+
+
+# Invariant: the «backup» mode keeps root's own copy — a private 0700 directory, the copy
+# 0600, its sha256 in the manifest — and keeps only the newest few.
+def test_backup_keeps_roots_own_copy_in_the_store(source: FbHost) -> None:
+    import hashlib
+
+    datas = [take_backup(source, run_id) for run_id in (1, 2, 3, 4)]
+
+    entries = _store_manifest(source)
+    # Two backups of the same second can be the same bytes: one entry, moved to the end.
+    order: list[str] = []
+    for digest in (hashlib.sha256(d).hexdigest() for d in datas):
+        order = [o for o in order if o != digest] + [digest]
+    assert [e["sha256"] for e in entries] == order[-3:]
+    store = source.file(STORE)
+    assert oct(store.stat().st_mode & 0o777) == "0o700"
+    kept = sorted(p.name for p in store.iterdir())
+    assert kept == sorted(["manifest.json", *(f"{e['sha256']}.tar.gz" for e in entries)])
+    for name in kept:
+        assert oct((store / name).stat().st_mode & 0o777) == "0o600"
+
+
+# Invariant: in the helper-nonroot model (the upload is the bot's user's), a snapshot this
+# host did not make is refused — nothing is planned, nothing is laid over the host.
+def test_helper_nonroot_refuses_a_snapshot_this_host_did_not_make(source: FbHost, target: FbHost) -> None:
+    digest = stage(target, take_backup(source))
+
+    plan = target.wizard("vpn-bot-wizard-restore", "plan", RUN, f"digest={digest}",
+                         VPN_BOT_WIZARD_TRUSTED_UID=OTHER_UID)
+
+    assert plan.returncode == 3
+    assert "only this host's own snapshots are restored" in plan_text(target)
+    assert not target.file(f"/var/lib/vpn-bot-wizard/backups/{RUN}").exists() or not any(
+        target.file(f"/var/lib/vpn-bot-wizard/backups/{RUN}").iterdir())
+
+
+# Invariant: in the same model, this host's OWN snapshot is restored by ID from root's
+# store — the bot's upload is never read, only removed.
+def test_helper_nonroot_restores_its_own_snapshot_from_the_store(source: FbHost) -> None:
+    data = take_backup(source)
+    forged = data[:-1] + bytes([data[-1] ^ 1])
+    digest = stage(source, data)
+    # The bot's user swaps the staged plaintext after announcing the digest: irrelevant.
+    source.file("/run/vpn-bot/restore/upload.tar.gz").write_bytes(forged)
+
+    plan = source.wizard("vpn-bot-wizard-restore", "plan", RUN, f"digest={digest}",
+                         VPN_BOT_WIZARD_TRUSTED_UID=OTHER_UID)
+
+    assert plan.returncode == 0, plan.stdout + plan.stderr
+    assert not source.file("/run/vpn-bot/restore/upload.tar.gz").exists()
+
+
+# Invariant: a stored copy that no longer matches root's manifest is refused.
+def test_a_store_copy_that_does_not_match_its_manifest_is_refused(source: FbHost) -> None:
+    data = take_backup(source)
+    entry = _store_manifest(source)[-1]
+    copy = source.file(f"{STORE}/{entry['sha256']}.tar.gz")
+    copy.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    digest = stage(source, data)
+
+    plan = source.wizard("vpn-bot-wizard-restore", "plan", RUN, f"digest={digest}")
+
+    assert plan.returncode == 3
+    assert "does not match its manifest" in plan_text(source)

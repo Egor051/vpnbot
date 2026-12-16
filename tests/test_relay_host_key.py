@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -26,8 +27,8 @@ from test_relay_unified import Callback, Env, Msg, _buttons, _patch, _services, 
 from bot.handlers import admin_relays as ui
 from i18n import t
 from services.errors import InvalidOperation, NotFound
-from services.relay_ssh import RelayHostKeyMismatch, host_key_fingerprint
-from services.relays import HOST_KEY_PROBE_REQUEST
+from services.relay_ssh import AgentReply, RelayHostKeyMismatch, host_key_fingerprint
+from services.relays import AGENT_HELLO_STDIN, HOST_KEY_PROBE_REQUEST, hello_request
 
 pytestmark = pytest.mark.timeout(60)
 
@@ -178,3 +179,49 @@ async def test_the_screen_shows_the_fingerprint_and_no_cancels(screen: Any) -> N
     await ui.relay_host_key_confirm(late, fsm(), services)  # type: ignore[arg-type]
     assert late.alerts[-1] == (t("relay_host_key_stale"), True)
     assert await env.repo.list_all() == []
+
+
+# ── the token of the hello: on stdin for agent 8, in argv before (audit Z09-008) ──
+
+TOKEN = "T" * 43
+
+
+@pytest.mark.parametrize(
+    ("version", "on_stdin"),
+    [("8", True), ("9", True), ("12", True), (" 8 ", True), ("7", False), ("1", False), ("", False),
+     ("8a", False), ("v8", False), ("9" * 7, False)],
+)
+def test_hello_request_puts_the_token_on_stdin_from_agent_8(version: str, on_stdin: bool) -> None:
+    assert AGENT_HELLO_STDIN == 8
+    request, stdin = hello_request(TOKEN, version)
+    if on_stdin:
+        assert (request, stdin) == ("hello", TOKEN + "\n")
+    else:
+        assert (request, stdin) == (f"hello {TOKEN}", None)
+
+
+async def test_an_agent_8_gets_the_token_on_stdin(world: World) -> None:
+    """The probe (no secret) learns the version; the hello's request has no token."""
+    world.client.replies["status"] = AgentReply(3, {"ok": False, "error": "not paired yet: hello first", "agent": "8"})
+    pairing = await _issued(world)
+    probe = await world.service.probe_host_key(ADMIN, pairing.id, RELAY_IP)
+    assert probe.agent_version == "8"
+    await world.service.complete(ADMIN, pairing.id, confirmed=probe.tag)
+    hello = next(c for c in world.client.calls if str(c["request"]).startswith("hello"))
+    assert hello["request"] == "hello" and hello["stdin"] == pairing.token + "\n"
+    assert all(pairing.token not in str(call["request"]) for call in world.client.calls)
+    assert pairing.token in hello["sensitive"], "redacted from whatever the runner logs"
+
+
+async def test_an_older_agent_gets_the_token_in_the_request_with_a_warning(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """DEPRECATED path (agents before 8): their refusal carries no version."""
+    pairing = await _issued(world)
+    probe = await world.service.probe_host_key(ADMIN, pairing.id, RELAY_IP)
+    assert probe.agent_version == ""
+    with caplog.at_level(logging.WARNING, logger="services.relays"):
+        await world.service.complete(ADMIN, pairing.id, confirmed=probe.tag)
+    hello = next(c for c in world.client.calls if str(c["request"]).startswith("hello"))
+    assert hello["request"] == f"hello {pairing.token}" and hello["stdin"] is None
+    assert "не читает токен из stdin" in caplog.text and pairing.token not in caplog.text
