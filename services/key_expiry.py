@@ -12,6 +12,7 @@ from models.enums import VpnKeyType
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
+from services.retention import DataRetentionService
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +42,12 @@ class KeyExpiryService:
         bot: Bot | None = None,
         notify_days: tuple[int, ...] = (),
         backend_health: object | None = None,
+        retention: DataRetentionService | None = None,
     ) -> None:
         self.vpn_keys = vpn_keys
+        # Old broadcast deliveries and relay pairings (audit Z01-024): no loop of
+        # their own, this job runs them once a day (key_expiry_loop).
+        self.retention = retention
         self.users = users
         self.xray = xray
         self.awg = awg
@@ -58,29 +63,32 @@ class KeyExpiryService:
 
         A key whose revoke fails stays ACTIVE and keeps its place at the head of the
         expiry order, so a single fixed-size batch would let a degraded backend's
-        keys starve every later one. The window therefore grows past each failure
-        until a read brings no key this run has not tried yet.
+        keys starve every later one. The walk is keyset-paginated: each page starts
+        after the last row of the one before, so every expired key is tried once per
+        run however many fail, and no read covers a key twice (the window that grew
+        past each failure stopped at the repository's 500-row cap).
         """
         now = self.clock.now()
         count = 0
-        attempted: set[int] = set()
         failed = 0
+        after: tuple[str, int] | None = None
         while True:
-            limit = failed + _EXPIRY_BATCH
-            batch = await self.vpn_keys.list_expired_active(now, limit=limit)
-            fresh = [key for key in batch if key.id not in attempted]
-            if not fresh:
-                return count
-            for key in fresh:
-                attempted.add(key.id)
-                if await self._revoke_expired_key(key):
+            batch, after = await self.vpn_keys.list_expired_active_page(now, _EXPIRY_BATCH, after=after)
+            for key in batch:
+                # A degraded backend fails every key alike: one traceback per run,
+                # one line for each later key (hundreds of tracebacks every run
+                # cost seconds of CPU on a 1-vCPU host).
+                if await self._revoke_expired_key(key, with_traceback=failed == 0):
                     count += 1
                 else:
                     failed += 1
-            if len(batch) < limit:
-                return count
+            if after is None:
+                break
+        if failed > 1:
+            logger.warning("Истёкшие ключи: не удалось отозвать %d за этот проход (повтор в следующем)", failed)
+        return count
 
-    async def _revoke_expired_key(self, key: VpnKey) -> bool:
+    async def _revoke_expired_key(self, key: VpnKey, *, with_traceback: bool = True) -> bool:
         """Revoke one expired key and notify its owner; False when the revoke failed."""
         try:
             if key.key_type == VpnKeyType.XRAY:
@@ -98,7 +106,7 @@ class KeyExpiryService:
                 key.owner_user_id,
                 key.key_type.value,
                 exc,
-                exc_info=True,
+                exc_info=with_traceback,
             )
             if self._backend_health is not None:
                 record = getattr(self._backend_health, "record_skipped_revocation", None)
@@ -228,4 +236,9 @@ async def key_expiry_loop(service: KeyExpiryService, interval: int) -> None:
                 logger.info("Key expiry job: отозвано %d истёкших ключей", count)
         except Exception:
             logger.warning("Key expiry job упал с ошибкой", exc_info=True)
+        if service.retention is not None:
+            try:
+                await service.retention.prune_if_due()
+            except Exception:
+                logger.warning("data retention failed", exc_info=True)
         await asyncio.sleep(interval)

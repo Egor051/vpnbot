@@ -16,6 +16,7 @@ from aiogram.enums import ParseMode
 from bot.handlers.first_setup import SetupNotifier
 from bot.fsm.ttl_storage import TTLMemoryStorage
 
+from adapters import ip_asn
 from adapters.awg_config import AwgConfigAdapter
 from adapters.backup import BackupAdapter
 from adapters.clock import ClockProvider
@@ -85,6 +86,7 @@ from services.key_bundle_views import KeyBundleViewService
 from services.key_bundles import KeyBundleService
 from services.key_expiry import KeyExpiryService
 from services.maintenance import MaintenanceService
+from services.retention import DataRetentionService
 from services.offsite_backup import OffsiteBackupService
 from services.notes import NotesService
 from services.online_clients import OnlineClientsService
@@ -245,7 +247,11 @@ async def _hysteria_health_loop(
 
 
 async def create_app(settings: Settings) -> tuple[Bot, Dispatcher, Database, BackendHealth, Services]:
-    db = Database(settings.db_path, synchronous=settings.sqlite_synchronous)
+    db = Database(
+        settings.db_path,
+        synchronous=settings.sqlite_synchronous,
+        spider_x_pool=settings.xray_spider_x_pool,
+    )
     await db.connect()
     try:
         return await _build_app(settings, db)
@@ -680,6 +686,7 @@ async def _build_app(
         audit=audit_service,
         clock=clock,
         notify_days=settings.key_expiry_notify_days,
+        retention=DataRetentionService(announcements=announcement_repo, relays=relays_repo, clock=clock),
     )
     # All-in-one subscription bundles. Built on top of the per-protocol services
     # (it never re-implements their create/revoke/delete paths) and inert until
@@ -755,6 +762,9 @@ async def _build_app(
         system_exclude=settings.offsite_backup_system_exclude,
     )
 
+    # The detector and the fallback country lookups read the IP-to-ASN table from
+    # the path Settings names (IP2ASN_DB_PATH), not from the raw environment.
+    ip_asn.configure(settings.ip2asn_db_path)
     anomaly_detection_service = AnomalyDetectionService(
         vpn_keys=vpn_keys_repo,
         awg=awg_adapter,

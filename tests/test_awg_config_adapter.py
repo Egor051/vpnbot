@@ -574,13 +574,50 @@ def test_create_awg_key_refuses_an_mtu_below_the_ipv4_minimum(tmp_path: Path) ->
             service.create_awg_key(100, TelegramUserProfile(100, "user", "User"), None, mtu=575)
         )
     assert excinfo.value.key == "mtu_invalid"
+    assert excinfo.value.params == {"min": 576, "max": 1500}
 
 
+@pytest.mark.parametrize("module", ["bot.handlers.keys", "bot.handlers.admin"])
 @pytest.mark.parametrize("text,expected", [("575", None), ("1", None), ("576", 576), ("1500", 1500), ("1501", None)])
-def test_mtu_wizard_accepts_only_the_awg_mtu_range(text: str, expected: int | None) -> None:
-    from bot.handlers.keys import _parse_mtu
+def test_mtu_wizard_accepts_only_the_awg_mtu_range(module: str, text: str, expected: int | None) -> None:
+    """The user's and the admin's wizard alike (the admin's took 1 to 1500)."""
+    import importlib
 
-    assert _parse_mtu(text) == expected
+    assert importlib.import_module(module)._parse_mtu(text) == expected
+
+
+def test_the_mtu_bounds_have_one_source() -> None:
+    """AWG_MTU (settings), a key's MTU (services/awg.py) and the prompts read the
+    same AWG_MTU_MIN / AWG_MTU_MAX; no handler keeps its own literal range."""
+    import re
+    from pathlib import Path as _Path
+
+    import config.settings as settings_module
+    import services.awg as awg_module
+    from i18n import t
+
+    assert (awg_module.AWG_MTU_MIN, awg_module.AWG_MTU_MAX) == (settings_module.AWG_MTU_MIN, settings_module.AWG_MTU_MAX)
+    root = _Path(__file__).resolve().parents[1]
+    assert '_optional_int_range("AWG_MTU", AWG_MTU_MIN, AWG_MTU_MAX)' in (root / "config" / "settings.py").read_text(encoding="utf-8")
+    for handler in ("bot/handlers/admin.py", "bot/handlers/keys.py"):
+        text = (root / handler).read_text(encoding="utf-8")
+        assert not re.search(r"\b1500\b|\b576\b", text), handler
+    for key in ("mtu_invalid", "mtu_custom_prompt", "mtu_enter_integer"):
+        rendered = t(key, min=settings_module.AWG_MTU_MIN, max=settings_module.AWG_MTU_MAX)
+        assert "576" in rendered and "1500" in rendered and "{" not in rendered
+
+
+def test_awg_mtu_setting_keeps_its_range(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from config.settings import SettingsError, load_settings
+
+    monkeypatch.setenv("BOT_TOKEN", "token")
+    monkeypatch.setenv("ADMIN_IDS", "1")
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "vpn.db"))
+    monkeypatch.setenv("AWG_MTU", "576")
+    assert load_settings(tmp_path / "missing.env").awg_mtu == 576
+    monkeypatch.setenv("AWG_MTU", "575")
+    with pytest.raises(SettingsError, match="AWG_MTU"):
+        load_settings(tmp_path / "missing.env")
 
 
 def test_corrupted_stored_mtu_is_reported_as_corrupted_payload(tmp_path: Path) -> None:

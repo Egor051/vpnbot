@@ -78,6 +78,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   covers the bash scripts. CI calls `make typecheck` instead of restating the mypy paths, and
   `tests/test_repo_metafiles.py` pins the helper list, the gates and the coverage floors to one source.
   (audit Z12-001, Z12-009, Z12-026, Z12-034, Z12-041)
+- **Retention of old broadcast deliveries and relay pairings** (audit Z01-024). Once a day the key-expiry
+  job deletes the per-recipient rows (`announcement_deliveries`) of broadcasts that finished (completed,
+  cancelled) more than 90 days ago — the batch and its totals stay — and `relay_pairings` in a final
+  state (completed, cancelled, expired) older than 30 days. A failed broadcast (resumable by «Повторить»),
+  pending, sending and scheduled broadcasts,
+  pending pairings and every request table are untouched. Batches of 500 rows, each its own short
+  transaction; no VACUUM; no new background loop.
+- **The proxy panel shows the format of `MTPROTO_SECRET`** («static secret: 32 hex / with the dd prefix /
+  fake-TLS (ee) / in no known format»), never the secret; deploy Phase 1 prints the same class (Z04-039).
+- **Deploy Phase 1 checks two `.env` values before any change** (`settings_env_phase1`): the format of
+  `MTPROTO_SECRET` (through the checkout's own `utils/mtproto_secret.py`, the secret on stdin — a WARNING
+  for an unknown format, never fatal) and `SUBSCRIPTION_PUBLIC_PORT` equal to `SUBSCRIPTION_BIND_PORT` with
+  the subscription on, which vpn-bot-subscription cannot start with — refused, nothing changed.
 
 ### Changed
 
@@ -146,6 +159,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **SECURITY.md supports the latest release and `main`** and names a reporting route that works while
   GitHub's private reporting is off; the issue/PR templates offer relays, the subscription endpoint, the
   wizard and CI; the code of conduct gives a contact procedure. (audit Z12-018, Z12-019, Z12-020, Z12-038)
+- **`MTPROTO_SECRET` is normalised** (Z04-039, option a): 32 hex digits, `dd` + the key, an `ee` fake-TLS
+  secret or the base64 of any of them. The `dd` prefix is taken off (option 2 adds it back), a fake-TLS secret
+  gives one link (it has no `dd` variant). A value in no known format turns the static links off with a
+  WARNING (`err_mtproto_not_configured` on issue) — the bot still starts. Static accesses stored with a `dd`
+  prefix show the fixed links without a migration; managed secrets are never rewritten.
+- **In `XRAY_APPLY_MODE=api` a shortId change goes through `rmi` + `adi`** (Z03-007, option b): a key's new
+  or removed shortId (`XRAY_MANAGE_SHORT_IDS`) and `ensure_short_id` rebuild the inbound through the API like
+  a client add/remove, instead of a `systemctl reload` of the whole Xray. That reload never worked with the
+  shipped unit (`deploy/xray/xray.service` has no `ExecReload=`): the change was rolled back and the key
+  issue failed. If the API step fails, config.json and the inbound are put back from the backup and the same
+  change is applied through the existing `systemctl restart` path, with a WARNING in the log; a candidate
+  that fails `xray -test` still stops the operation.
+- **`IP_DRIFT_CHECK_INTERVAL` has a floor of 60 s**: 1–59 is raised to 60 with a WARNING (`0` still turns
+  the check off); each check asks Cloudflare's `/cdn-cgi/trace`.
+- **One source for the AWG MTU range**: `AWG_MTU_MIN` / `AWG_MTU_MAX` (config/settings.py) bound `AWG_MTU`, a
+  key's own MTU, the admin's and the user's MTU prompts and their texts (`{min}`–`{max}`).
+- **`IP2ASN_DB_PATH` is a setting** (`Settings.ip2asn_db_path`, default `/opt/vpn-service/data/ip2asn-v4.tsv`)
+  the bot hands to `adapters/ip_asn.py` at start; a value with control characters falls back to the default
+  with a WARNING.
+- **The spiderX pool reaches the database from Settings** (Z01-022, option A): `Database(...,
+  spider_x_pool=...)` from `init_db.py` and `bot/app.py`; without it the environment is read as before (the
+  test wrapper only — see the TODO in `db/database.py`).
+- **The key-expiry job walks expired keys by keyset** (`list_expired_active_page`): each page starts after
+  the last row of the one before; a run logs one traceback for the first failed revoke and a line for each
+  later one, then the run's count (hundreds of tracebacks cost seconds of CPU on a 1-vCPU host).
 
 ### Security
 
@@ -451,6 +489,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   mypy ignores missing imports of qrcode only (the four other packages listed ship `py.typed`); the
   pytest-timeout comment no longer sizes the ceiling on a test that is no longer slow. (audit Z12-033,
   Z12-036, Z12-039)
+- **The second MTProto link of a `dd`-prefixed secret was `dddd…`** (Z04-039): links are built from the
+  normalised key.
+- **The admin's MTU step accepted 1–575**, which the service then refused at the end of the wizard: it
+  takes 576–1500 like the user's.
+- **More than 400 failing expired keys starved every later one**: the window that grew past each failure
+  stopped at the repository's 500-row cap, so the keys behind it were never reached.
+- **`validate_subscription_ready` refuses `SUBSCRIPTION_PUBLIC_PORT` = `SUBSCRIPTION_BIND_PORT`** with the
+  subscription on (the check lived only in `subscription_server/config.py`).
 
 ## [3.4.1](https://github.com/Egor051/vpnbot/releases/tag/v3.4.1) — 2026-12-09
 

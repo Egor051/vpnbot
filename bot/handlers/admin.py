@@ -31,6 +31,8 @@ from bot.formatters import (
     user_card_text,
     users_page_text,
 )
+from config.settings import AWG_MTU_MAX, AWG_MTU_MIN
+from services.awg import is_valid_awg_mtu
 from services.health import run_bot_health
 from bot.availability import current_availability
 from bot.fsm.states import AdminCreateKeyStates, AdminAnnouncementStates, AdminEditUserNoteStates, AdminUserSearchStates
@@ -1935,8 +1937,8 @@ async def admin_issue_mtu(callback: CallbackQuery, state: FSMContext, services: 
         await require_superadmin(services, callback.from_user.id)
         raw = callback.data.split(":", 1)[1]
         mtu = int(raw)
-        if mtu < 1 or mtu > 1500:
-            await safe_callback_answer(callback, t("mtu_invalid"), show_alert=True)
+        if not is_valid_awg_mtu(mtu):
+            await safe_callback_answer(callback, t("mtu_invalid", min=AWG_MTU_MIN, max=AWG_MTU_MAX), show_alert=True)
             return
         await state.update_data(mtu=mtu)
         await state.set_state(AdminCreateKeyStates.waiting_expiry)
@@ -1967,7 +1969,7 @@ async def admin_issue_mtu_custom_request(callback: CallbackQuery, state: FSMCont
     await state.update_data(mtu_prompt_msg_id=callback.message.message_id)
     # A typed value is expected, but the step keeps a way out (it used to have
     # none but the /cancel command).
-    await safe_edit_message_text(callback.message, t("mtu_custom_prompt"), reply_markup=cancel_keyboard())
+    await safe_edit_message_text(callback.message, t("mtu_custom_prompt", min=AWG_MTU_MIN, max=AWG_MTU_MAX), reply_markup=cancel_keyboard())
 
 
 @router.message(AdminCreateKeyStates.waiting_mtu_custom)
@@ -1981,7 +1983,7 @@ async def admin_issue_mtu_custom(message: Message, state: FSMContext, services: 
         await require_superadmin(services, message.from_user.id)
         mtu = _parse_mtu(message.text or "")
         if mtu is None:
-            await message.answer(t("mtu_enter_integer"))
+            await message.answer(t("mtu_enter_integer", min=AWG_MTU_MIN, max=AWG_MTU_MAX))
             return
         data = await state.get_data()
         mtu_prompt_msg_id = data.get("mtu_prompt_msg_id")
@@ -2528,7 +2530,8 @@ def _parse_mtu(text: str) -> int | None:
     if not text.isdigit():
         return None
     value = int(text)
-    return value if 1 <= value <= 1500 else None
+    # The same bounds as the user wizard and create_awg_key (AWG_MTU_MIN, Z03-011).
+    return value if is_valid_awg_mtu(value) else None
 
 
 async def _show_announcement_batches(callback: CallbackQuery, services: Services, *, prefix: str | None = None) -> None:

@@ -86,6 +86,8 @@ TEXT_STEPS: tuple[tuple[re.Pattern[str], str, str], ...] = (
         r"|not a deploy backup of this host|although the DB must go back|the rollback cannot put the live tree on it"
     ), "preflight", "fetch"),
     (re.compile(r"cannot read the unit from the backup|a model switch is not a rollback"), "checks", "checks"),
+    # checks: the .env values the bot refuses (settings_env_phase1)
+    (re.compile(r"SUBSCRIPTION_PUBLIC_PORT=\S* is also SUBSCRIPTION_BIND_PORT"), "checks", "checks"),
     # fetch: the fetch itself, then a relay's target and its handover
     (re.compile(r"git fetch origin main failed|relay: git fetch failed"), "fetch", "fetch"),
     (re.compile(
