@@ -936,3 +936,67 @@ async def test_get_state_returns_warpstate(world: World) -> None:
 
     # Assert
     assert isinstance(state, WarpState)
+
+
+# ── observer mode: restarting the tunnel unit (audit Z11-033) ─────────────────
+
+
+async def test_the_legacy_mode_has_no_interface_restart(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Legacy mode: the bot brings the interface up itself; no unit to restart."""
+    monkeypatch.setattr(manager_module, "_bot_is_root", lambda: True)
+    assert not world.manager.can_restart_interface()
+    with pytest.raises(WarpError):
+        await world.manager.restart_interface()
+    assert world.shell.calls == []
+
+
+async def test_the_interface_restart_needs_observer_mode_and_root(
+    observer_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(manager_module, "_bot_is_root", lambda: True)
+    assert observer_world.manager.can_restart_interface()
+    monkeypatch.setattr(manager_module, "_bot_is_root", lambda: False)
+    assert not observer_world.manager.can_restart_interface(), "sudo helper mode has no unit restart"
+
+    with pytest.raises(WarpError, match="awg-quick@out-warp.service"):
+        await observer_world.manager.restart_interface()
+    assert observer_world.shell.calls == []
+
+
+async def test_the_interface_restart_restarts_the_unit_then_reasserts(
+    observer_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(manager_module, "_bot_is_root", lambda: True)
+    await observer_world.manager.restart_interface()
+    assert observer_world.shell.calls == [
+        ("systemctl", "restart", "--", "awg-quick@out-warp.service"),
+        ("systemctl", "start", "--no-block", "--", "warp-routes-reassert.service"),
+    ]
+    assert observer_world.manager.last_error is None
+
+
+async def test_a_missing_reassert_unit_does_not_fail_the_restart(
+    observer_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(manager_module, "_bot_is_root", lambda: True)
+    observer_world.shell.results["systemctl", "start --no-block -- warp-routes-reassert.service"] = _fail(
+        "Unit warp-routes-reassert.service not found."
+    )
+    await observer_world.manager.restart_interface()
+    assert observer_world.manager.last_error is None
+
+
+async def test_a_failed_interface_restart_is_reported(
+    observer_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(manager_module, "_bot_is_root", lambda: True)
+    observer_world.shell.results["systemctl", "restart -- awg-quick@out-warp.service"] = _fail(
+        "Job for awg-quick@out-warp.service failed."
+    )
+    with pytest.raises(WarpError, match="Job for awg-quick@out-warp.service failed"):
+        await observer_world.manager.restart_interface()
+    assert observer_world.manager.last_error is not None
+    # No reassert after a failed restart: nothing to put back on top of.
+    assert len(observer_world.shell.calls) == 1

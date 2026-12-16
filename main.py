@@ -10,6 +10,7 @@ import i18n
 from bot.app import StartupReconcileError
 from config.settings import SettingsError, load_settings
 from utils.logging import setup_logging
+from utils.optimize_guard import refuse_optimized
 from utils.single_instance import SingleInstanceError, SingleInstanceLock
 
 logger = logging.getLogger(__name__)
@@ -382,6 +383,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    refuse_optimized("vpn-bot (main.py)")
     try:
         asyncio.run(main())
     except SingleInstanceError as exc:

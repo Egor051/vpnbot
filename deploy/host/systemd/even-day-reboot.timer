@@ -3,7 +3,11 @@ Description=Scheduled reboot timer: days 5,10,15,20,25,30 at 01:00 UTC (04:00 MS
 
 [Timer]
 OnCalendar=*-*-05,10,15,20,25,30 01:00:00
-Persistent=true
+# A missed run is skipped, not made up for: a reboot right after the host comes back
+# (it was off at 01:00) would only cut into whatever the boot is for — a restore, a
+# deploy, the operator's own work (Z07-017). The name stays (registry, host-check),
+# though the schedule is every 5th day, not every even one.
+Persistent=false
 Unit=even-day-reboot.service
 
 [Install]

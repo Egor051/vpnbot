@@ -11,7 +11,11 @@ SSH_ORIGINAL_COMMAND. Nothing of it reaches a shell. The request must match one 
 of the whitelist EXACTLY (full-string regular expressions, length-capped, ASCII only);
 everything else is refused with exit 2 before anything is read or changed:
 
-    hello <token>                         complete the pairing (43-char base64url token)
+    hello                                 complete the pairing: the 43-char base64url
+                                          token is ONE line on stdin (v8), so it is never
+                                          in the main server's ssh argv (`ps` there)
+    hello <token>                         DEPRECATED (bots before agent v8): the token in
+                                          the request; kept while older bots pair
     status                                facts about the relay, read-only
     apply target=<dns name> tcp=<ports> udp=<ports>
                                           re-point / re-port the forward; rolled back
@@ -199,7 +203,11 @@ from typing import Any
 # is unchanged.
 # 6: check-sni; check_sni in the facts.
 # 7: rollback — back to the previous release (deploy.sh DEPLOY_ROLLBACK=1).
-AGENT_VERSION = "7"
+# 8: a bare `hello` reads the pairing token from stdin (audit Z09-008: in the request it
+# is in ssh's argv on the main server, which any local user sees in `ps`); every answer,
+# a refusal included, carries `agent`, so the bot learns this version from its host-key
+# probe — a request with no secret — before it says hello. `hello <token>` still works.
+AGENT_VERSION = "8"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -207,6 +215,8 @@ MAX_JUMP_OPEN = 32
 # Accepted `hello` after the code's expiry (clock skew between the two hosts).
 HELLO_GRACE_SECONDS = 900
 MAX_PORTS = 8
+# What a bare `hello` reads from stdin at most: the 43-char token and its line end.
+MAX_HELLO_STDIN = 64
 
 SELFTEST = os.environ.get("VPN_RELAY_AGENT_SELFTEST") == "1" and "SSH_CONNECTION" not in os.environ
 _ROOT = os.environ.get("VPN_RELAY_AGENT_ROOT", "") if SELFTEST else ""
@@ -302,7 +312,8 @@ _OPEN = rf"{_HOST}:[0-9]{{1,5}}"
 _SSHD_DROPIN = r"/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
 # services/relay_ssh.py _REQUEST is the same list (tests/test_relay_jump.py runs both).
 WHITELIST: dict[str, re.Pattern[str]] = {
-    "hello": re.compile(rf"hello (?P<token>{_TOKEN_RE})"),
+    # A bare `hello`: the token on stdin (v8). With the token: deprecated, older bots.
+    "hello": re.compile(rf"hello(?: (?P<token>{_TOKEN_RE}))?"),
     "status": re.compile(r"status"),
     "apply": re.compile(rf"apply target=(?P<target>{_HOST}) tcp=(?P<tcp>{_PORTS}) udp=(?P<udp>{_PORTS})"),
     "update": re.compile(r"update"),
@@ -825,8 +836,20 @@ def require_paired() -> dict[str, Any]:
     return data
 
 
+def stdin_token() -> str:
+    """The token of a bare `hello`: ONE line on stdin, read with a bound, before any
+    lock is taken. Anything but a token's shape is refused."""
+    stream = getattr(sys.stdin, "buffer", None)
+    raw = stream.readline(MAX_HELLO_STDIN + 1) if stream is not None else b""
+    line = raw[:-1] if raw.endswith(b"\n") else raw
+    line = line[:-1] if line.endswith(b"\r") else line
+    if len(raw) > MAX_HELLO_STDIN or re.fullmatch(_TOKEN_RE.encode("ascii"), line) is None:
+        raise Refused("hello: no pairing token on stdin")
+    return line.decode("ascii")
+
+
 def cmd_hello(args: dict[str, str]) -> dict[str, Any]:
-    token = args["token"]
+    token = args.get("token") or stdin_token()
     with exclusive():
         data = pairing()
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
@@ -2104,6 +2127,9 @@ def main(argv: Sequence[str]) -> int:
     else:
         rc, payload = E_OK, {"ok": True, **payload}
     payload["cmd"] = name
+    # Every answer says the agent's version, a refusal too: the bot's host-key probe
+    # (refused before the pairing) tells it whether this agent reads `hello` on stdin.
+    payload.setdefault("agent", AGENT_VERSION)
     journal(f"{name} from {caller}: {'ok' if rc == 0 else 'rc ' + str(rc)}")
     emit(payload)
     return rc

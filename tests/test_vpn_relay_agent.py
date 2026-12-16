@@ -77,6 +77,7 @@ agent = _load()
         ("update", "update", {}),
         ("uninstall", "uninstall", {}),
         (f"hello {TOKEN}", "hello", {"token": TOKEN}),
+        ("hello", "hello", {}),
         ("apply target=vpn.example.com tcp=443 udp=443", "apply", {"target": "vpn.example.com", "tcp": "443", "udp": "443"}),
         ("apply target=a-b.example.org tcp=443,8443 udp=443", "apply", {"target": "a-b.example.org", "tcp": "443,8443", "udp": "443"}),
     ],
@@ -104,7 +105,9 @@ INJECTIONS = [
     "uninstall now",
     "--internal-update",
     "--internal-uninstall",
-    "hello",
+    "hello ",
+    " hello",
+    "hello\n",
     f"hello {TOKEN} extra",
     f"hello {TOKEN[:-1]}",
     f"hello {TOKEN}x",
@@ -359,7 +362,8 @@ class Host:
         )
         (self.bin / "vpn-relay-agent").chmod(0o755)
 
-    def run(self, request: str | None, *argv: str, ssh: bool = False, conn: str | None = None) -> tuple[int, dict[str, Any]]:
+    def run(self, request: str | None, *argv: str, ssh: bool = False, conn: str | None = None,
+            stdin: str | None = None) -> tuple[int, dict[str, Any]]:
         self.stubs()
         env = {
             "PATH": os.environ["PATH"],
@@ -374,7 +378,8 @@ class Host:
         if ssh:
             env["SSH_CONNECTION"] = "192.0.2.1 50000 192.0.2.50 22"
         result = subprocess.run(
-            [sys.executable, "-I", str(AGENT), *argv], env=env, capture_output=True, text=True, check=False, timeout=50
+            [sys.executable, "-I", str(AGENT), *argv], env=env, capture_output=True, text=True, check=False, timeout=50,
+            input=stdin if stdin is not None else "",
         )
         try:
             payload = json.loads(result.stdout) if result.stdout.strip() else {}
@@ -489,6 +494,62 @@ def test_within_the_grace_it_still_pairs(host: Host) -> None:
 def test_without_a_pairing_file(host: Host) -> None:
     rc, payload = host.run(f"hello {TOKEN}")
     assert rc == 3 and "no pairing" in payload["error"]
+
+
+# Agent 8 (audit Z09-008): a bare `hello` takes the token from stdin, so the main
+# server's ssh argv never holds it; the refusal before the pairing says the version.
+def test_a_bare_hello_pairs_with_the_token_on_stdin(host: Host) -> None:
+    host.pair()
+    rc, payload = host.run("hello", stdin=TOKEN + "\n")
+    assert rc == 0, payload
+    assert payload["cmd"] == "hello" and payload["agent"] == agent.AGENT_VERSION
+    stored = json.loads(host.pairing_path.read_text(encoding="utf-8"))
+    assert stored["paired_at"] == payload["paired_at"]
+    # CRLF and no line end at all are the same token.
+    assert host.run("hello", stdin=TOKEN + "\r\n")[0] == 0
+    assert host.run("hello", stdin=TOKEN)[0] == 0
+
+
+@pytest.mark.parametrize(
+    "stdin",
+    [
+        pytest.param("", id="nothing"),
+        pytest.param("\n", id="empty_line"),
+        pytest.param(TOKEN[:-1] + "\n", id="short"),
+        pytest.param(TOKEN + "x\n", id="long"),
+        pytest.param(" " + TOKEN + "\n", id="leading_space"),
+        pytest.param(TOKEN + " \n", id="trailing_space"),
+        pytest.param(TOKEN + "\n" + TOKEN + "\n", id="two_lines_cut_at_the_first"),
+        pytest.param("A" * 5000, id="oversized"),
+        pytest.param("../../etc/shadow\n", id="path"),
+    ],
+)
+def test_a_bare_hello_refuses_anything_but_a_token_on_stdin(host: Host, stdin: str) -> None:
+    host.pair()
+    rc, payload = host.run("hello", stdin=stdin)
+    if stdin.startswith(TOKEN + "\n"):
+        # Only the first line is read: the token on it pairs.
+        assert rc == 0, payload
+        return
+    assert rc == 2 and "no pairing token on stdin" in payload["error"], payload
+    assert json.loads(host.pairing_path.read_text(encoding="utf-8"))["paired_at"] is None
+
+
+def test_a_bare_hello_with_another_token_on_stdin_does_not_pair(host: Host) -> None:
+    host.pair()
+    rc, payload = host.run("hello", stdin=OTHER + "\n")
+    assert rc == 3 and "does not match" in payload["error"]
+    assert json.loads(host.pairing_path.read_text(encoding="utf-8"))["paired_at"] is None
+
+
+def test_the_refusal_before_the_pairing_says_the_version(host: Host) -> None:
+    """The bot's host-key probe (`status`, no secret) learns from it whether the
+    hello may put the token on stdin."""
+    host.pair()
+    rc, payload = host.run("status")
+    assert rc == 3 and payload["ok"] is False and payload["agent"] == agent.AGENT_VERSION
+    rc, payload = host.run("not a request")
+    assert rc == 2 and payload["agent"] == agent.AGENT_VERSION
 
 
 # --------------------------------------------------------------------------- #
@@ -1401,8 +1462,8 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
     assert rc == 3 and not [c for c in host.calls() if c.startswith("vpn-relay-apply")]
 
 
-def test_the_agent_says_version_7() -> None:
-    assert agent.AGENT_VERSION == "7" and "input-filter" in agent.COMMANDS
+def test_the_agent_says_version_8() -> None:
+    assert agent.AGENT_VERSION == "8" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback"} <= set(agent.COMMANDS)
 
 

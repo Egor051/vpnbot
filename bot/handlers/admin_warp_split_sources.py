@@ -49,9 +49,11 @@ from services.warp_split_feeds import (
     MergePlan,
     WarpFeedStaleCandidate,
     WarpSplitFeedService,
+    is_plain_http,
 )
 from utils.formatting import code, h
 from warp.feed_state import PendingCandidate, SplitRun, SplitSource
+from warp.split_manager import filtered_note
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -100,6 +102,8 @@ def _source_lines(sources: list[SplitSource]) -> list[str]:
         )
         if source.last_error:
             lines.append(t("warp_split_source_error_line", error=h(source.last_error[:160])))
+        if is_plain_http(source.url):
+            lines.append(t("warp_split_source_http_warning"))
     return lines
 
 
@@ -201,6 +205,8 @@ def _plan_text(plan: MergePlan) -> str:
                 sample=", ".join(plan.added[:_PREVIEW_SAMPLE]) + ("…" if len(plan.added) > _PREVIEW_SAMPLE else ""),
             )
         )
+    if plan.filtered:
+        lines.append(filtered_note(plan.filtered))
     if plan.removed:
         lines.append(
             t(
@@ -355,6 +361,8 @@ async def warp_split_sources_apply(callback: CallbackQuery, services: Services, 
             if outcome.unchanged
             else t("warp_split_refresh_done", delta=outcome.delta_text, count=outcome.count)
         )
+        if outcome.filtered:
+            note += "\n" + filtered_note(outcome.filtered)
         await _render_sources(callback, services, prefix=note)
     except InvalidOperation as exc:
         await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(exc)))
@@ -604,6 +612,8 @@ async def warp_split_pending_apply(callback: CallbackQuery, services: Services, 
             if outcome.unchanged
             else t("warp_split_pending_applied", delta=outcome.delta_text, count=outcome.count)
         )
+        if outcome.filtered:
+            note += "\n" + filtered_note(outcome.filtered)
         await safe_edit_message_text(callback.message, note)
     except WarpFeedStaleCandidate as exc:
         await safe_edit_message_text(callback.message, t("warp_split_pending_stale", error=h(exc)))

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # vpn-bot-protocol-uninstall — remove ONE protocol from this host, strictly by the
 # manifest compiled into this file (the MANIFEST block below). Nothing that is not
 # named there is ever deleted. The bot passes a protocol name and a plan hash —
@@ -979,6 +979,9 @@ hy2_clear_marks() {
 	local helper mark hyuid rules
 	helper="$(hp "$HY2_MARK_HELPER")"
 	mark="$(hy2_mark_value MARK 0x3d22)"; hyuid="$(hy2_mark_value HYUID 992)"
+	# The helper marks by the hysteria account's uid at run time (Z11-032); HYUID of
+	# its file is only the fallback when there is no such account.
+	if id -u hysteria >/dev/null 2>&1; then hyuid="$(id -u hysteria)"; fi
 	# The unit's ExecStop already ran `clear`; run it once more (idempotent) in case
 	# the unit was not active and the rules were left behind by hand.
 	if [[ -x "$helper" ]]; then

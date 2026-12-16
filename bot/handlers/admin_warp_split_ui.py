@@ -46,7 +46,7 @@ from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation
 from utils.formatting import code, h
-from warp.split_manager import parse_cidr_tokens
+from warp.split_manager import filtered_note, parse_cidr_tokens
 from warp.split_merge import resolve_origins
 
 router = Router()
@@ -286,8 +286,11 @@ async def warp_split_apply(callback: CallbackQuery, services: Services, state: F
         # button exists precisely to re-run it after a manual edit or a restart
         # and let it reconcile table T, so the byte-identity short-circuit that
         # protects the automatic paths must not apply here.
-        await mgr.reapply()
-        await _render_panel(callback, services, 0, prefix=t("warp_split_applied", count=len(current)))
+        outcome = await mgr.reapply()
+        note = t("warp_split_applied", count=outcome.count)
+        if outcome.filtered:
+            note += "\n" + filtered_note(outcome.filtered)
+        await _render_panel(callback, services, 0, prefix=note)
     except InvalidOperation as exc:
         await _render_panel(callback, services, 0, prefix=t("warp_split_apply_error", error=h(exc)))
     except Exception as exc:

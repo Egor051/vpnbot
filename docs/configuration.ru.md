@@ -190,8 +190,8 @@ _Legacy-alias: `AWG_CLIENT_DNS` (= `AWG_DNS`)._
 | `MTPROTO_STATS_URL` | Нет | _(пусто)_ | URL эндпоинта статистики MTProto. |
 | `MTPROTO_SERVICE_NAME` | Нет | `mtproxy` | Имя systemd-сервиса MTProxy. |
 | `MTPROTO_BINARY_PATH` | Нет | `/usr/local/bin/mtproto-proxy` | Путь к бинарнику MTProto proxy. |
-| `MTPROTO_RUN_USER` | Нет | `mtproxy` | Пользователь, под которым работает процесс MTProto proxy. |
-| `MTPROTO_RUN_GROUP` | Нет | `mtproxy` | Группа процесса MTProto proxy. |
+| `MTPROTO_RUN_USER` | Нет | `mtproxy` | Пользователь, под которым работает процесс MTProto proxy. Никогда не root: пустое значение, `root`, `0` или любой аккаунт с uid 0 заменяются выделенным системным пользователем `mtproxy` (с WARNING; deploy создаёт его там, где MTProxy включён). |
+| `MTPROTO_RUN_GROUP` | Нет | `mtproxy` | Группа процесса MTProto proxy. Никогда не root: пустое значение, `root`, `0` или группа с gid 0 становятся `mtproxy`, с WARNING. |
 | `MTPROTO_CONFIG_DIR` | Нет | `/etc/mtproxy` | Каталог базовых конфигов MTProxy. |
 | `MTPROTO_PROXY_SECRET_PATH` | Нет | `/etc/mtproxy/proxy-secret` | Путь к файлу `proxy-secret` MTProxy. |
 | `MTPROTO_PROXY_MULTI_CONF_PATH` | Нет | `/etc/mtproxy/proxy-multi.conf` | Путь к файлу `proxy-multi.conf` MTProxy. |

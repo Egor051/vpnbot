@@ -473,10 +473,13 @@ def test_hysteria2_with_warp_marks_its_traffic(host: InstallHost) -> None:
     assert any(c["key"] == f"unit:{PI.HY2_MARK_UNIT}" and c["ok"] for c in checks)
 
 
-def test_hysteria_uid_taken_with_warp_blocks(host: InstallHost) -> None:
+def test_hysteria_uid_taken_with_warp_is_no_longer_a_blocker(host: InstallHost) -> None:
+    """Z11-032: the mark helper finds hysteria's uid by name, so 992 need not be free."""
     host.warp()
     host.file("/etc/passwd").write_text(host.file("/etc/passwd").read_text() + "someone:x:992:992::/:/bin/false\n")
-    assert any("uid 992 is taken" in b for b in host.plan("hysteria2")["blocking"])
+    plan = host.plan("hysteria2")
+    assert not any("uid 992" in b for b in plan["blocking"]), plan["blocking"]
+    assert any("finds it by name" in str(change) for change in plan["changes"]), plan["changes"]
 
 
 def test_hysteria_release_must_match_its_hashes(host: InstallHost) -> None:

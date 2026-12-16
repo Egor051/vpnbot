@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # acme.sh --reloadcmd hook: fan a renewed certificate out to every consumer.
 #
 # WHY THIS FILE EXISTS
