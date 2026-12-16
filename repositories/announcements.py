@@ -83,18 +83,19 @@ class AnnouncementRepository:
     async def prune_finished_deliveries(self, *, before: str, limit: int = 500) -> int:
         """Delete up to *limit* delivery rows of broadcasts that finished before *before*.
 
-        Retention (audit Z01-024): a finished broadcast (completed, failed or
-        cancelled) keeps its batch row with the totals; its per-recipient rows go
-        once it is older than the window. Pending, sending and scheduled ones are
-        never touched. One short transaction per call, the caller loops.
+        Retention (audit Z01-024): a finished broadcast — one with ``completed_at``,
+        i.e. completed or cancelled — keeps its batch row with the totals; its
+        per-recipient rows go once it finished before the window. A ``failed`` one has
+        no ``completed_at``: «Повторить» resumes it from these rows, so they stay, as do
+        pending, sending and scheduled ones. One short transaction per call, the
+        caller loops.
         """
         cursor = await self.db.conn.execute(
             """
             DELETE FROM announcement_deliveries WHERE rowid IN (
               SELECT d.rowid FROM announcement_deliveries d
               JOIN announcement_batches b ON b.id = d.announcement_id
-              WHERE b.status IN ('completed', 'failed', 'cancelled')
-                AND COALESCE(b.completed_at, b.updated_at) < ?
+              WHERE b.completed_at IS NOT NULL AND b.completed_at < ?
               LIMIT ?
             )
             """,

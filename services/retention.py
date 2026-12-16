@@ -1,7 +1,7 @@
 """Retention of rows nobody reads once they are old (audit Z01-024).
 
-* ``announcement_deliveries`` of a FINISHED broadcast (completed, failed or
-  cancelled) older than :data:`DELIVERY_RETENTION_DAYS`: one row per recipient
+* ``announcement_deliveries`` of a FINISHED broadcast (completed or cancelled;
+  a failed one can still be resumed) older than :data:`DELIVERY_RETENTION_DAYS`: one row per recipient
   per broadcast is the database's fastest-growing table. The batch row and its
   totals stay; a pending, sending or scheduled broadcast is never touched.
 * ``relay_pairings`` in a final state (completed, cancelled, expired) older than

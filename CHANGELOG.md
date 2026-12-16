@@ -38,8 +38,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (audit Z12-001, Z12-009, Z12-026, Z12-034, Z12-041)
 - **Retention of old broadcast deliveries and relay pairings** (audit Z01-024). Once a day the key-expiry
   job deletes the per-recipient rows (`announcement_deliveries`) of broadcasts that finished (completed,
-  failed, cancelled) more than 90 days ago — the batch and its totals stay — and `relay_pairings` in a final
-  state (completed, cancelled, expired) older than 30 days. Pending, sending and scheduled broadcasts,
+  cancelled) more than 90 days ago — the batch and its totals stay — and `relay_pairings` in a final
+  state (completed, cancelled, expired) older than 30 days. A failed broadcast (resumable by «Повторить»),
+  pending, sending and scheduled broadcasts,
   pending pairings and every request table are untouched. Batches of 500 rows, each its own short
   transaction; no VACUUM; no new background loop.
 - **The proxy panel shows the format of `MTPROTO_SECRET`** («static secret: 32 hex / with the dd prefix /

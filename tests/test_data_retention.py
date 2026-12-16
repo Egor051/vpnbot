@@ -83,8 +83,11 @@ def test_only_old_finished_rows_go(tmp_path: Path) -> None:
     async def run() -> None:
         db = await _db(tmp_path)
         try:
-            gone = [await _batch(db, status, OLD, [1, 2, 3]) for status in ("completed", "failed", "cancelled")]
+            gone = [await _batch(db, status, OLD, [1, 2, 3]) for status in ("completed", "cancelled", "completed")]
             kept = [
+                # A failed broadcast has no completed_at: «Повторить» resumes it from its
+                # deliveries, however old (Codex review of PR 403).
+                await _batch(db, "failed", None, [1, 2]),
                 await _batch(db, "completed", RECENT, [1, 2]),
                 await _batch(db, "completed", MID, [1, 2]),       # 47 days: inside the 90-day window
                 await _batch(db, "sending", None, [1, 2]),
@@ -100,10 +103,10 @@ def test_only_old_finished_rows_go(tmp_path: Path) -> None:
 
             assert removed == {"announcement_deliveries": 9, "relay_pairings": 4}
             assert [await _deliveries(db, b) for b in gone] == [0, 0, 0]
-            assert [await _deliveries(db, b) for b in kept] == [2, 2, 2, 2, 2]
+            assert [await _deliveries(db, b) for b in kept] == [2, 2, 2, 2, 2, 2]
             # The batches themselves (with their totals) stay.
             row = await db.conn.execute_fetchone("SELECT COUNT(*) AS n FROM announcement_batches")
-            assert row is not None and row["n"] == 8
+            assert row is not None and row["n"] == 9
             relays = RelayRepository(db)
             assert [await relays.get_pairing(p) for p in (*old_final, mid_final)] == [None] * 4
             assert await relays.get_pairing(recent_final) is not None
