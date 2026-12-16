@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -1147,18 +1148,25 @@ def test_the_deploy_wait_has_no_total_limit_only_a_quiet_one() -> None:
     assert done.stderr == "/bin/sh: printed nothing for 1s — stopped waiting"
 
 
-def test_the_deploy_wait_keeps_a_bounded_head_and_tail(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No total limit — so what it keeps is bounded: the head (redeploy.sh's log line) and
-    the newest output; the middle is dropped and the text says so."""
+@pytest.mark.parametrize("script", [
+    pytest.param("i=0; while [ $i -lt 400 ]; do echo line-$i; i=$((i+1)); done; echo LAST", id="many-writes"),
+    # One write: it may arrive in ONE read, larger than the whole tail — cut all the same.
+    pytest.param("printf '%3500s\\n' LAST", id="one-write"),
+])
+def test_the_deploy_wait_keeps_a_bounded_head_and_tail(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
+    """No total limit — so what it keeps is bounded, exactly, wherever the reads fall: the
+    head (redeploy.sh's log line) and the newest output; the middle is dropped and the
+    text says so."""
     monkeypatch.setattr(agent, "STREAM_HEAD_MAX", 64)
     monkeypatch.setattr(agent, "STREAM_TAIL_MAX", 1024)
-    script = "echo 'redeploy: launching vpn-bot-deploy (log: /root/deploy-x.log)'; " \
-             "i=0; while [ $i -lt 400 ]; do echo line-$i; i=$((i+1)); done; echo LAST"
-    done = agent.run_streaming(["/bin/sh", "-c", script], quiet=10.0)
+    launch = "echo 'redeploy: launching vpn-bot-deploy (log: /root/deploy-x.log)'; "
+    done = agent.run_streaming(["/bin/sh", "-c", launch + script], quiet=10.0)
     assert done.returncode == 0
     assert done.stdout.startswith("redeploy: launching vpn-bot-deploy (log: /root/deploy-x.log)")
     assert "bytes of output not kept" in done.stdout and done.stdout.endswith("LAST\n")
-    assert len(done.stdout.encode()) < 64 + 1024 + 65536 + 100
+    marker = re.search(r"\n\[… [0-9]+ bytes of output not kept …\]\n", done.stdout)
+    assert marker is not None
+    assert len(done.stdout.encode()) == 64 + len(marker.group(0).encode()) + 1024
 
 
 # --------------------------------------------------------------------------- #

@@ -1161,6 +1161,24 @@ def test_the_deploy_wait_stops_on_silence_or_on_a_total_limit(host: Host, update
     assert rc == 124 and out.endswith("\nticker: timed out after 1s") and out.count("tick") < 6
 
 
+def test_the_deploy_wait_keeps_a_bounded_head_and_tail(
+    host: Host, update_helper: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The update's wait has no total limit, so what it keeps is bounded exactly — even
+    when one read brings more than the whole tail."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(update_helper, "STREAM_HEAD_MAX", 64)
+    monkeypatch.setattr(update_helper, "STREAM_TAIL_MAX", 1024)
+    host.stub("loud", "echo 'redeploy: launching vpn-bot-deploy (log: /root/deploy-x.log)'; printf '%3500s\\n' LAST\n")
+    ctx = SimpleNamespace(event=lambda *_a, **_k: None, log=SimpleNamespace(write=lambda _text: None))
+    rc, out = update_helper.run_streaming(ctx, ["loud"], env={}, quiet=10)
+    assert rc == 0 and out.startswith("redeploy: launching vpn-bot-deploy") and out.endswith("LAST\n")
+    marker = re.search(r"\n\[… [0-9]+ bytes of output not kept …\]\n", out)
+    assert marker is not None
+    assert len(out.encode()) == 64 + len(marker.group(0).encode()) + 1024
+
+
 def test_redaction_patterns_match_utils_redact(lib: ModuleType) -> None:
     names = [n for n in dir(bot_redact) if n.endswith("_RE") and isinstance(getattr(bot_redact, n), re.Pattern)]
     assert names

@@ -546,10 +546,18 @@ def run_streaming(
             return
         tail.append(data)
         kept += len(data)
-        while kept > STREAM_TAIL_MAX and len(tail) > 1:
-            gone = tail.popleft()
-            kept -= len(gone)
-            dropped += len(gone)
+        # Exactly STREAM_TAIL_MAX at most, wherever the reads fell (one read can bring more).
+        while kept > STREAM_TAIL_MAX:
+            over = kept - STREAM_TAIL_MAX
+            first = tail[0]
+            if len(first) <= over:
+                tail.popleft()
+                cut = len(first)
+            else:
+                tail[0] = first[over:]
+                cut = over
+            kept -= cut
+            dropped += cut
 
     def text() -> str:
         cut = f"\n[… {dropped} bytes of output not kept …]\n".encode() if dropped else b""
