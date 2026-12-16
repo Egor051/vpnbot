@@ -182,7 +182,9 @@ import sys
 from pathlib import Path
 path = Path(sys.argv[1])
 text = path.read_text(encoding="utf-8")
-anchor = 'if __name__ == "__main__":\n'
+# After the -O guard: tests/test_optimize_guard.py requires refuse_optimized to be the
+# first statement of the block, and B's Phase 1 runs that test.
+anchor = 'if __name__ == "__main__":\n    refuse_optimized("vpn-bot (main.py)")\n'
 assert text.count(anchor) == 1
 drill = ('    if __import__("os").path.exists("/etc/vpn-bot/rollback-drill-break"):  # the CI rollback drill\n'
          '        raise SystemExit("rollback drill: this build refuses to start")\n')

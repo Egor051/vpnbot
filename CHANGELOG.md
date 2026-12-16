@@ -60,6 +60,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **`vpn-bot-awg-apply` takes a key allowlist, not a hook blocklist.** The root helper accepted any key
+  the hook policy did not name, so a candidate could carry `SaveConfig` or a hook spelled in a way awg-quick
+  still reads. Now every `[Interface]`/`[Peer]` key must be one the bot's generator writes (AWG `Jc`…`I5`
+  included). The same structural rules apply: one `[Interface]`, nothing before the first section, no
+  unknown section, no line without `=`, no NUL. Anything else is refused (exit 64) and nothing is applied.
+  `check-live` (root-only) checks the live config against the same rule. `vpn-bot-warp-install` and the
+  bot's WARP validator use the same allowlist. `vpn-bot-warp-iface` refuses a config that is not root's
+  own regular file or that carries a hook, before `awg-quick up`/`down`. (audit Z08)
+- **deploy.sh no longer chowns the shared WAL database by itself.** `fix_db_perms` ran `chown`/`chmod` as
+  root, without `-h` and without a symlink check, in a directory `vpn-bot` owns. It now calls
+  `vpn-bot-db-perms`, which refuses a symlink, uses `chown -h` and runs `chmod` through `setpriv`. A
+  refusal stops the step safely and leaves the target untouched. (audit Z08)
+- **Every root helper runs with an absolute interpreter and `-I`.** The bash helpers moved from
+  `#!/usr/bin/env bash` to `#!/bin/bash`; `deploy/backend-config-sync.py` and
+  `deploy/check-nonroot-helper-mode.py` (and deploy.sh's own calls of them) to `/usr/bin/python3 -I`. A
+  parity test pins the shebang of every file installed as a root helper. (audit Z08)
+- **MTProxy never runs as root.** `run-mtproxy-managed` and the settings refuse root (UID 0 under any
+  name) in every mode. An empty `MTPROTO_RUN_USER`/`MTPROTO_RUN_GROUP`, or a root value, is replaced by
+  the dedicated `mtproxy` system account with a WARNING, so `.env` needs no edit. deploy.sh creates that
+  account idempotently when MTProxy is on and removes it on rollback if it made it. Phase 1 prints which
+  account mtproxy will run as. (audit Z04/Z08)
+- **helper-nonroot restores only snapshots root made itself.** `vpn-bot-wizard-backup` keeps a copy of
+  each snapshot in a root-only 0700 store, with its sha256 in a root-owned manifest. `vpn-bot-wizard-restore`
+  takes the snapshot by its digest from that store and checks the sha256. An upload the bot's user wrote is
+  refused unless root owns the file and its directory. (audit Z05-008)
+- **The relay pairing token is no longer in ssh's argv on the main server.** Agent v8 reads the token of a
+  bare `hello` from stdin, and every answer, a refusal included, carries the agent's version. The bot learns
+  the version from its host-key probe, which carries no secret, and sends the token on stdin to agent ≥ 8.
+  An older agent still gets `hello <token>`, with a WARNING. That path is deprecated and goes once every
+  agent is ≥ 8. ([docs/relay.md](docs/relay.md)) (audit Z09-008)
+- **Nothing runs under `python -O` / `PYTHONOPTIMIZE`.** `main.py`, `init_db.py`, `python -m
+  subscription_server` and `python -m hy2_auth` refuse to start under it (exit 78) because `-O` strips their
+  asserts. Phase 1 of deploy.sh refuses a `PYTHONOPTIMIZE` in `.env` before it changes anything. A test
+  keeps every runtime `assert` to an invariant (`is not None`, `isinstance`), so untrusted input is always
+  checked by an explicit raise. (audit Z12-035)
 - **The SSH port and UFW confirm buttons work in a private chat only.** «Подтвердить» of an SSH port
   migration (main and relay) and of the UFW dead-man went straight to the superadmin check and the TOTP
   gate, whose code is typed in the chat of the button: pressed from a group (a forwarded message keeps

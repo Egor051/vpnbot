@@ -3840,6 +3840,17 @@ env_val() {
 }
 is_true() { case "${1,,}" in true|1|yes|on) return 0;; *) return 1;; esac; }
 
+# PYTHONOPTIMIZE in .env reaches the bot, vpn-bot-subscription and hy2-auth (their
+# units read .env), and they refuse to start under it: -O strips the asserts that check
+# their invariants (utils/optimize_guard.py, audit Z12-035). Phase 1 refuses it here,
+# before anything changes. Empty and "0" are CPython's "not optimized".
+python_optimize_check() {
+  local value
+  value="$(env_val PYTHONOPTIMIZE)"
+  [[ -z "$value" || "$value" =~ ^0+$ ]] && return 0
+  die "${ENV_FILE} has PYTHONOPTIMIZE=${value}: the bot, vpn-bot-subscription and hy2-auth refuse to start under python -O / PYTHONOPTIMIZE (asserts check their invariants, utils/optimize_guard.py). Remove that line from ${ENV_FILE} and re-run; nothing was changed."
+}
+
 # The stricter .env reader for NODE_ROLE (and nothing on the main path): the sed
 # pipeline of scripts/vpnbot-hy2-warp-mark (HYSTERIA2_PORT), which on top of
 # env_val's quotes/whitespace/last-wins also takes an `export ` prefix, spaces
@@ -4911,6 +4922,7 @@ rollback() {
   # restored state (unit enablement, sysctl values, journald, ssh).
   while IFS= read -r line; do [[ -n "$line" ]] && report+=("$line"); done < <(host_files_rollback)
   systemctl daemon-reload; report+=("daemon-reload: rc=$?")
+  while IFS= read -r line; do [[ -n "$line" ]] && report+=("$line"); done < <(mtproxy_run_user_rollback)
 
   # Data-plane: restart a service only if its config actually changed (R1).
   dataplane_after_restore "$xray_before" "$awg_before"
@@ -5092,7 +5104,7 @@ unit_set_regression_check() {
 # helper-nonroot: live post-start validation (run dir writable, sudo reachable).
 nonroot_post_start_check() {
   [[ "$MODE" == "helper-nonroot" ]] || return 0
-  python3 "deploy/check-nonroot-helper-mode.py" --mode post-start --repo "$APP_DIR" \
+  python3 -I "deploy/check-nonroot-helper-mode.py" --mode post-start --repo "$APP_DIR" \
     --unit "$SYSTEM_UNIT" --sudoers "$SUDOERS_FILE" --db "$DB_PATH" \
     || { rollback_now "helper-nonroot post-start validation failed"; return 1; }
   return 0
@@ -5357,16 +5369,38 @@ db_path_is_sane() {
   return 0
 }
 
+# The vpn-bot-db-perms copy fix_db_perms runs: the one next to this deploy.sh in
+# its own checkout (what a test or a deploy run from the tree sources), else the
+# installed `required` helper (a deploy.sh copied to /run by redeploy.sh has no
+# sibling), else the live checkout's.
+db_perms_helper() {
+  local here candidate
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || here=""
+  for candidate in "${here:+${here}/vpn-bot-db-perms}" /usr/local/sbin/vpn-bot-db-perms \
+                   "${APP_DIR}/scripts/vpn-bot-db-perms"; do
+    [[ -n "$candidate" && -f "$candidate" ]] && { printf '%s' "$candidate"; return 0; }
+  done
+  return 1
+}
+
+# The data dir belongs to the reader user, so anything running as it (the
+# internet-facing subscription endpoint among them) can swap vpn.db, a sidecar or
+# the dir itself for a symlink — `vpn.db-wal -> /etc/sudoers.d/x`. A root
+# `chown`/`chmod` without -h follows it and hands the target to vpn-bot. So this
+# never chowns or chmods itself: it runs scripts/vpn-bot-db-perms, the helper
+# vpn-bot.service already runs as ExecStartPre, which refuses a symlink anywhere
+# among the targets before the first change (exit 2, nothing touched), changes
+# owners with `chown -h` and modes as the owner (setpriv). Same targets, owner
+# (db_target_owner) and modes (DB_DIR_MODE/DB_FILE_MODE = its DIR_MODE/FILE_MODE)
+# as before; DB_PATH comes from here, not from its .env lookup.
 fix_db_perms() {
   db_path_is_sane || { warn "DB_PATH='${DB_PATH:-}' is not a sane absolute DB path — NOT touching ownership"; return 1; }
-  local owner p
+  local owner helper
   owner="$(db_target_owner)"
-  [[ -d "$(dirname "$DB_PATH")" ]] && { chown "$owner" "$(dirname "$DB_PATH")" 2>/dev/null; chmod "$DB_DIR_MODE" "$(dirname "$DB_PATH")" 2>/dev/null; }
-  for p in "$DB_PATH" "${DB_PATH}-wal" "${DB_PATH}-shm"; do
-    [[ -e "$p" ]] || continue
-    chown "$owner" "$p" 2>/dev/null
-    chmod "$DB_FILE_MODE" "$p" 2>/dev/null
-  done
+  helper="$(db_perms_helper)" || { warn "vpn-bot-db-perms not found — NOT touching ownership"; return 1; }
+  DB_PATH="$DB_PATH" DB_PERMS_OWNER="$owner" DB_PERMS_DATA_ROOT="$(dirname "$DB_PATH")" \
+    DB_PERMS_ENV_FILE=/dev/null bash "$helper" \
+    || { warn "vpn-bot-db-perms refused or failed (rc=$?) — DB ownership NOT changed (a symlink among $(dirname "$DB_PATH"), vpn.db, -wal, -shm?)"; return 1; }
   return 0
 }
 
@@ -5579,6 +5613,79 @@ resolve_mtproxy_dropin() {
   MTPROXY_DROPIN_FOUND=""
   if   [[ -f "${dir}/vpn-bot-managed.conf" ]]; then MTPROXY_DROPIN_FOUND="${dir}/vpn-bot-managed.conf"
   elif [[ -f "${dir}/vpnbot-managed.conf"  ]]; then MTPROXY_DROPIN_FOUND="${dir}/vpnbot-managed.conf"; fi
+}
+
+# --------------------------------------------------------------------------- #
+# The account the MTProto proxy runs as (cross-zone Z04/Z08)
+# --------------------------------------------------------------------------- #
+# deploy/run-mtproxy-managed starts mtproto-proxy as root with `-u <account>`: the
+# proxy binds its port (443 included) as root, then drops to the account, so no
+# CAP_NET_BIND_SERVICE is needed. The account is never root: MTPROTO_RUN_USER empty,
+# "root", "0" or a uid-0 alias means the dedicated system account (the same rule as
+# config/settings.py _mtproto_run_account and the wrapper's resolve_run_user). The
+# deploy creates that account where MTProxy is enabled and it is missing — like the
+# installer creates vpn-bot and hysteria — and the rollback removes what it created.
+MTPROXY_DEFAULT_RUN_USER="mtproxy"
+MTPROXY_RUN_USER_V=""        # the account mtproxy will run as (Phase 1)
+MTPROXY_RUN_USER_NOTE=""     # why, when it is not .env's MTPROTO_RUN_USER verbatim
+MTPROXY_USER_CREATE=0        # Phase 1: the dedicated account is missing and is needed
+MTPROXY_USER_CREATED=0       # Phase 2 created it (the rollback removes it)
+
+mtproxy_account_is_root() {
+  local a="$1"
+  [[ -z "$a" || "$a" == "root" || "$a" =~ ^0+$ ]] && return 0
+  [[ "$(id -u "$a" 2>/dev/null)" == "0" ]]
+}
+
+# Phase 1 (read-only): MTPROXY_RUN_USER_V / _NOTE / MTPROXY_USER_CREATE.
+mtproxy_run_user_plan() {
+  local raw
+  MTPROXY_RUN_USER_V=""; MTPROXY_RUN_USER_NOTE=""; MTPROXY_USER_CREATE=0
+  [[ "${MTPROTO_ON:-no}" == "yes" ]] || return 0
+  raw="$(env_val MTPROTO_RUN_USER)"
+  raw="${raw:-$MTPROXY_DEFAULT_RUN_USER}"
+  if mtproxy_account_is_root "$raw"; then
+    MTPROXY_RUN_USER_V="$MTPROXY_DEFAULT_RUN_USER"
+    MTPROXY_RUN_USER_NOTE="MTPROTO_RUN_USER='${raw}' names root — the bot and the wrapper use '${MTPROXY_DEFAULT_RUN_USER}' instead"
+  else
+    MTPROXY_RUN_USER_V="$raw"
+  fi
+  if [[ "$MTPROXY_RUN_USER_V" == "$MTPROXY_DEFAULT_RUN_USER" ]] && ! id -u "$MTPROXY_DEFAULT_RUN_USER" >/dev/null 2>&1; then
+    MTPROXY_USER_CREATE=1
+  fi
+  return 0
+}
+
+mtproxy_run_user_report_line() {
+  if [[ "${MTPROTO_ON:-no}" != "yes" ]]; then printf 'mtproxy run user  : n/a (MTProxy not enabled here)'; return 0; fi
+  printf 'mtproxy run user  : %s' "$MTPROXY_RUN_USER_V"
+  (( MTPROXY_USER_CREATE )) && printf ' (system account missing — Phase 2 creates it)'
+  [[ -n "$MTPROXY_RUN_USER_NOTE" ]] && printf '; %s' "$MTPROXY_RUN_USER_NOTE"
+  return 0
+}
+
+# Phase 2 (armed): create the dedicated account when Phase 1 found it missing.
+# Idempotent: re-checks before the mutation; a failure rolls back.
+ensure_mtproxy_run_user() {
+  (( MTPROXY_USER_CREATE )) || return 0
+  if id -u "$MTPROXY_DEFAULT_RUN_USER" >/dev/null 2>&1; then return 0; fi
+  log "creating the system account '${MTPROXY_DEFAULT_RUN_USER}' the MTProto proxy runs as"
+  useradd --system --user-group --no-create-home --home-dir /nonexistent \
+    --shell /usr/sbin/nologin "$MTPROXY_DEFAULT_RUN_USER" \
+    || rollback_now "useradd ${MTPROXY_DEFAULT_RUN_USER} failed"
+  MTPROXY_USER_CREATED=1
+}
+
+# Rollback: remove the account this deploy created (nothing runs as it yet — the
+# proxy picks it up on its next start, which a rolled-back deploy never reaches).
+mtproxy_run_user_rollback() {
+  (( MTPROXY_USER_CREATED )) || return 0
+  if pgrep -u "$MTPROXY_DEFAULT_RUN_USER" >/dev/null 2>&1; then
+    echo "account ${MTPROXY_DEFAULT_RUN_USER} created by this deploy is in use — kept"
+    return 0
+  fi
+  userdel "$MTPROXY_DEFAULT_RUN_USER" >/dev/null 2>&1
+  echo "removed the account ${MTPROXY_DEFAULT_RUN_USER} this deploy created: rc=$?"
 }
 
 # Backend unit names + which protocols are enabled come from .env (the single
@@ -7184,6 +7291,7 @@ relay_phase1_report() {
   printf '  %s\n' "$(relay_ref_report_line)"
   printf '  host role         : relay (NODE_ROLE=relay in %s)\n' "$ENV_FILE"
   printf '  %s\n' "$(phase1_mem_report_line)"
+  printf '  %s\n' "$(mtproxy_run_user_report_line)"
   printf '  not on this host  : vpn-bot, vpn-bot-subscription, hy2_auth, the DB, Xray, AmneziaWG,\n'
   printf '                      WARP, Telegram — main-only checks skipped, none of it is touched\n'
 
@@ -7913,8 +8021,11 @@ log ".env: XRAY_APPLY_MODE=${XRAY_APPLY_MODE:-<unset>} PRIVILEGE_HELPERS_ENABLED
 # Resolve backend unit names + modular-protocol gates from .env, and locate the
 # MTProxy managed drop-in (see resolve_backend_units in the definitions above).
 resolve_backend_units
+mtproxy_run_user_plan
+log "$(mtproxy_run_user_report_line)"
 
 # Pre-flight compatibility matrix (incoming unit vs .env) --------------------
+python_optimize_check
 api="no";     [[ "$XRAY_APPLY_MODE" == "api" ]] && api="yes"
 helpers="no"; is_true "$PRIV_HELPERS" && helpers="yes"
 if [[ "$api" == "yes" && "$helpers" == "yes" ]]; then
@@ -7934,7 +8045,7 @@ if [[ -n "$INSTALLED_USER" && "$INSTALLED_USER" != "$INCOMING_USER" ]]; then
   fi
   warn "ALLOW_MODEL_SWITCH=1: verifying target-model preconditions before stopping the bot"
   if [[ "$MODE" == "helper-nonroot" ]]; then
-    python3 "$WT/deploy/check-nonroot-helper-mode.py" --mode pre-start --repo "$APP_DIR" \
+    python3 -I "$WT/deploy/check-nonroot-helper-mode.py" --mode pre-start --repo "$APP_DIR" \
       --unit "$WT/deploy/vpn-bot.service" --sudoers "$SUDOERS_FILE" --db "$DB_PATH" \
       || die "target helper-nonroot preconditions are not met — run deploy/setup-nonroot-helper-mode.sh first"
   else
@@ -7968,7 +8079,7 @@ check_sudoers_dir
 # Mode-dependent asserts ----------------------------------------------------
 if [[ "$MODE" == "helper-nonroot" ]]; then
   log "helper-nonroot pre-start validation (deploy/check-nonroot-helper-mode.py)"
-  python3 "$WT/deploy/check-nonroot-helper-mode.py" --mode pre-start --repo "$APP_DIR" \
+  python3 -I "$WT/deploy/check-nonroot-helper-mode.py" --mode pre-start --repo "$APP_DIR" \
     --unit "$WT/deploy/vpn-bot.service" --sudoers "$SUDOERS_FILE" --db "$DB_PATH" \
     || die "helper-nonroot preconditions failed"
 else
@@ -8051,7 +8162,7 @@ BACKEND_CONFIG_RC=0
 BACKEND_CONFIG_OUT=""
 if [[ -f "$WT/deploy/backend-config-sync.py" ]]; then
   log "backend config drift (deploy/backend-config-sync.py check)"
-  BACKEND_CONFIG_OUT="$(python3 "$WT/deploy/backend-config-sync.py" check \
+  BACKEND_CONFIG_OUT="$(python3 -I "$WT/deploy/backend-config-sync.py" check \
     --repo-root "$WT" --xray-config "$XRAY_CONF" --awg-config "$AWG_CONF" \
     --hysteria-config "$HYSTERIA_CONF" 2>&1)" \
     || BACKEND_CONFIG_RC=$?
@@ -8062,7 +8173,7 @@ if [[ -f "$WT/deploy/backend-config-sync.py" ]]; then
       warn "the live backend configs diverge STRUCTURALLY from the skeletons in this PR."
       warn "  decide which side is wrong — the checker cannot know — then:"
       warn "    host is wrong (repo is the intent):"
-      warn "      python3 deploy/backend-config-sync.py install-xray --dry-run   # review, then drop --dry-run"
+      warn "      python3 -I deploy/backend-config-sync.py install-xray --dry-run   # review, then drop --dry-run"
       warn "      systemctl restart ${XRAY_UNIT}                                 # pick the window yourself"
       warn "      # AWG has no installer: [Interface] is operator-owned, edit awg0.conf by hand"
       warn "      bash deploy/hysteria/install-config.sh                          # hy2: whole-file install"
@@ -8237,7 +8348,7 @@ phase1_report() {
   if [[ -n "$BACKEND_CONFIG_OUT" ]]; then
     printf '%s\n' "$BACKEND_CONFIG_OUT" | sed 's/^/    /'
     if [[ "$BACKEND_CONFIG_RC" == "3" ]]; then
-      printf '    host is wrong -> python3 deploy/backend-config-sync.py install-xray --dry-run  (then without)\n'
+      printf '    host is wrong -> python3 -I deploy/backend-config-sync.py install-xray --dry-run  (then without)\n'
       printf '                     bash deploy/hysteria/install-config.sh                        (hy2, whole file)\n'
       printf '    repo is wrong -> update deploy/xray/config.skeleton.json, deploy/awg/awg0.conf.example\n'
       printf '                     or deploy/hysteria/config.yaml (a full config, not a skeleton)\n'
@@ -8583,6 +8694,10 @@ assert_venv_ssl
 # deploy/vpn-bot.service names in ExecStartPre=. Installing it after the start
 # would fail the unit with 203/EXEC on any host that does not already have it.
 install_out_of_repo_helpers
+
+# The account mtproxy runs as (Phase 1 printed it): created before the managed
+# drop-in below can restart the proxy onto it.
+ensure_mtproxy_run_user
 
 # UFW: the state a rollback restores — saved before anything below may touch the
 # firewall (the SSH port opens its new port first).

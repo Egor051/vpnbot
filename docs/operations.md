@@ -646,6 +646,20 @@ Guards in place:
 - `scripts/deploy.sh` asserts the resulting ownership after every deploy **and** after the
   rollback branch unpacks a backup; a mismatch is a hard failure through the normal
   rollback path, naming the file, its actual owner and the expected one.
+- The data dir belongs to `vpn-bot`, so anything running as `vpn-bot` (the internet-facing
+  subscription endpoint among them) can swap `vpn.db`, a sidecar or the dir itself for a
+  symlink (`vpn.db-wal -> /etc/sudoers.d/x`). A root `chown`/`chmod` follows such a link
+  and would hand its target to `vpn-bot`. So neither the helper nor `scripts/deploy.sh`
+  ever does that: the deploy's `fix_db_perms` (the rollback's ownership repair) runs this
+  same helper, which checks **every** target first and **refuses with exit 2, changing
+  nothing**, when any of them is a symlink; it changes owners with `chown -h` (a link
+  swapped in after the check is itself re-owned, never its target) and modes **as the
+  owner** through `setpriv` (util-linux, present on every supported Ubuntu/Debian; a host
+  without it fails the step instead of chmod'ing as root). On a refusal the deploy's
+  rollback stops at the ownership step with `vpn-bot-db-perms refused or failed` and the
+  link's target is untouched: remove the link (`sudo find /opt/vpn-service/data -type l
+  -ls`, then `sudo rm` it — the real file is restored by the next deploy or from a
+  backup), then rerun the deploy.
 
 After any manual restore or `cp` of the DB, run it by hand and restart the readers:
 

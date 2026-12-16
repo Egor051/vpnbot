@@ -190,8 +190,8 @@ _Legacy alias: `AWG_CLIENT_DNS` (= `AWG_DNS`)._
 | `MTPROTO_STATS_URL` | No | _(empty)_ | URL for MTProto statistics endpoint. | `http://127.0.0.1:8888/stats` |
 | `MTPROTO_SERVICE_NAME` | No | `mtproxy` | systemd service name for MTProxy. | `mtproxy` |
 | `MTPROTO_BINARY_PATH` | No | `/usr/local/bin/mtproto-proxy` | Path to the MTProto proxy binary. | `/usr/local/bin/mtproto-proxy` |
-| `MTPROTO_RUN_USER` | No | `mtproxy` | User to run the MTProto proxy process as. | `mtproxy` |
-| `MTPROTO_RUN_GROUP` | No | `mtproxy` | Group to run the MTProto proxy process as. | `mtproxy` |
+| `MTPROTO_RUN_USER` | No | `mtproxy` | User to run the MTProto proxy process as. Never root: an empty value, `root`, `0` or any uid-0 account is replaced by the dedicated `mtproxy` system account (with a WARNING; the deploy creates that account where MTProxy is enabled). | `mtproxy` |
+| `MTPROTO_RUN_GROUP` | No | `mtproxy` | Group to run the MTProto proxy process as. Never root: an empty value, `root`, `0` or a gid-0 group becomes `mtproxy`, with a WARNING. | `mtproxy` |
 | `MTPROTO_CONFIG_DIR` | No | `/etc/mtproxy` | Directory containing MTProxy base config files. | `/etc/mtproxy` |
 | `MTPROTO_PROXY_SECRET_PATH` | No | `/etc/mtproxy/proxy-secret` | Path to the MTProxy `proxy-secret` file. | `/etc/mtproxy/proxy-secret` |
 | `MTPROTO_PROXY_MULTI_CONF_PATH` | No | `/etc/mtproxy/proxy-multi.conf` | Path to the MTProxy `proxy-multi.conf` file. | `/etc/mtproxy/proxy-multi.conf` |

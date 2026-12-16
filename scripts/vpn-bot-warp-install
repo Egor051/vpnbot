@@ -5,8 +5,9 @@
 #   vpn-bot-warp-install install <staged_config>
 #   vpn-bot-warp-install remove
 #
-# install: validates the AmneziaWG format, refuses control characters and
-# PreUp/PostUp/PreDown/PostDown hooks (keys read exactly as awg-quick reads them),
+# install: validates the AmneziaWG format, refuses control characters,
+# PreUp/PostUp/PreDown/PostDown hooks and any key outside the per-section allowlist
+# (keys read exactly as awg-quick reads them),
 # drops DNS, forces Table = auto, adds PersistentKeepalive, then writes the
 # canonical config and the routes.list (one CIDR per line, extracted from every
 # AllowedIPs line — never modified).
@@ -126,6 +127,43 @@ for key in keys:
     # must never smuggle commands across the privilege boundary.
     if key in HOOKS:
         fail("Config must not contain PreUp/PostUp/PreDown/PostDown directives")
+
+# Security: a per-section key allowlist on the same bytes. Mirrors INTERFACE_KEYS /
+# PEER_KEYS of warp/config_validator.py (a parity test keeps them equal): what a WARP
+# AmneziaWG client config holds plus what this helper rewrites (DNS, Table,
+# PersistentKeepalive). SaveConfig, FwMark (it would override Table=auto's
+# loop-protection mark), any other key, content before the first section, an unknown
+# header, a second [Interface] and a line without "=" are refused.
+INTERFACE_KEYS = {
+    "privatekey", "address", "dns", "mtu", "table",
+    "jc", "jmin", "jmax",
+    "s1", "s2", "s3", "s4",
+    "h1", "h2", "h3", "h4",
+    "i1", "i2", "i3", "i4", "i5",
+}
+PEER_KEYS = {"publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"}
+SECTION_KEYS = {"[interface]": INTERFACE_KEYS, "[peer]": PEER_KEYS}
+allowed = None
+interfaces = 0
+for number, (line, key) in enumerate(zip(lines, keys), start=1):
+    has_separator = "=" in line.split("#", 1)[0]
+    if not key and not has_separator:
+        continue
+    if key.startswith("["):
+        if key not in SECTION_KEYS or has_separator:
+            fail(f"line {number}: unknown section header")
+        if key == "[interface]":
+            interfaces += 1
+            if interfaces > 1:
+                fail(f"line {number}: a second [Interface] section")
+        allowed = SECTION_KEYS[key]
+        continue
+    if allowed is None:
+        fail(f"line {number}: content before the first section")
+    if not has_separator:
+        fail(f"line {number}: not a key = value line")
+    if key not in allowed:
+        fail(f"line {number}: key {key[:40]!r} is not allowed in this section")
 
 # Validate the AmneziaWG format markers on the exact bytes about to be installed.
 _required = (
