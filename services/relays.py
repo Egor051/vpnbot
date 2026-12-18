@@ -126,7 +126,14 @@ from services.notes import MAX_NOTE_LENGTH, normalize_note
 from services.relay import RelayCatalog, RelaySnapshot, basic_has_visible_server, select_hub
 from services.relay_health import AgentCheck, agent_check_from_status, tls_probe, udp_relay_probe
 from services.relay_operator_keys import KEY_REASONS, RSA_MIN_BITS, OperatorKey, kept_keys, with_key
-from services.relay_reboot import REBOOT_OFFSET_MAX, RebootStatus, pairing_slot, reboot_slots, reboot_status_of
+from services.relay_reboot import (
+    REBOOT_OFFSET_MAX,
+    RebootStatus,
+    hub_slots,
+    pairing_slot,
+    reboot_slots,
+    reboot_status_of,
+)
 from services.relay_pairing import (
     COMPLETION_GRACE_SECONDS,
     PAIRING_TTL_SECONDS,
@@ -2285,18 +2292,23 @@ class RelayService:
         return pushes
 
     async def _push_reboot_slots(self, actor_user_id: int, relay: Relay) -> dict[str, Any] | None:
-        """At the pairing: the new relay's slot (and a hub's, when the new edge would
-        otherwise reboot after it). The new relay's ``reboot`` facts after the call,
+        """At the pairing: the new relay's slot (:func:`pairing_slot`) and a hub's, after
+        every edge as they run (:func:`hub_slots`). The new relay's ``reboot`` facts after the call,
         None when nothing went (an older agent, a failure — logged and audited, the
         pairing stands)."""
         relays = await self.managed(actor_user_id)
         slots = reboot_slots(relays)
         # An edge removed since the others were set leaves their timers where they are:
         # the new relay takes a slot none of them has (the hub still goes last).
-        running = (reboot_status_of(r.agent.last_status) if r.agent is not None else None
-                   for r in relays if r.id != relay.id and not r.is_hub)
-        slots[relay.id] = pairing_slot(relays, relay.id,
-                                       [s.offset_min for s in running if s is not None and s.offset_min is not None])
+        statuses = (reboot_status_of(r.agent.last_status) if r.agent is not None else None
+                    for r in relays if r.id != relay.id and not r.is_hub)
+        running = [s.offset_min for s in statuses if s is not None and s.offset_min is not None]
+        if not relay.is_hub:
+            slots[relay.id] = pairing_slot(relays, relay.id, running)
+            running.append(slots[relay.id])
+        # The hub(s) after every edge as it runs, not only after the places: an edge left
+        # on a later slot by a removal would otherwise reboot together with the hub.
+        slots.update(hub_slots(relays, slots, running))
         fresh: dict[str, Any] | None = None
         done: dict[str, int] = {}
         failed: dict[str, str] = {}

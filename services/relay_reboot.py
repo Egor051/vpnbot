@@ -54,10 +54,13 @@ def reboot_slots(relays: Iterable[Relay]) -> dict[int, int]:
     More relays than REBOOT_OFFSET_MAX // REBOOT_STEP share the six hours evenly (a
     smaller step) instead of piling up on the last slot."""
     ordered = [r.id for r in sorted(relays, key=lambda r: (r.is_hub, r.id))]
-    if not ordered:
-        return {}
-    step = REBOOT_STEP if len(ordered) <= REBOOT_OFFSET_MAX // REBOOT_STEP else max(1, REBOOT_OFFSET_MAX // len(ordered))
+    step = reboot_step(len(ordered))
     return {relay_id: step * (place + 1) for place, relay_id in enumerate(ordered)}
+
+
+def reboot_step(count: int) -> int:
+    """The minutes between two places of the order for *count* relays."""
+    return REBOOT_STEP if count <= REBOOT_OFFSET_MAX // REBOOT_STEP else max(1, REBOOT_OFFSET_MAX // count)
 
 
 def pairing_slot(relays: Iterable[Relay], new_id: int, taken: Iterable[int]) -> int:
@@ -66,7 +69,7 @@ def pairing_slot(relays: Iterable[Relay], new_id: int, taken: Iterable[int]) -> 
     the places, not their timers — then the earliest slot of the order nobody has.
 
     *taken*: the offsets the OTHER edges run now (as their agents last said). A hub's own
-    place counts as taken too: the pairing moves the hub there."""
+    place counts as taken too: the pairing moves the hub there or later (:func:`hub_slots`)."""
     relays = list(relays)
     slots = reboot_slots(relays)
     busy = set(taken) | {slots[r.id] for r in relays if r.is_hub and r.id != new_id}
@@ -76,6 +79,24 @@ def pairing_slot(relays: Iterable[Relay], new_id: int, taken: Iterable[int]) -> 
     free = [value for value in sorted(slots.values()) if value not in busy]
     # Every slot taken (offsets set by hand): the place's own, as `auto` would give.
     return free[0] if free else own
+
+
+def hub_slots(relays: Iterable[Relay], slots: Mapping[int, int], edge_offsets: Iterable[int]) -> dict[int, int]:
+    """{hub id: its slot} at a pairing: its place's from *slots*, unless an edge runs at or
+    after it — a removed edge moves the places, not the other edges' timers — then a step
+    after the latest edge (hubs by id, each a step after the one before; 360 at most).
+
+    *edge_offsets*: what the edges run once the pairing is done (the new edge's slot
+    included), as their agents last said."""
+    relays = list(relays)
+    hubs = sorted((r for r in relays if r.is_hub), key=lambda r: r.id)
+    step = reboot_step(len(relays))
+    before = max(edge_offsets, default=0)
+    placed: dict[int, int] = {}
+    for hub in hubs:
+        placed[hub.id] = min(max(slots[hub.id], before + step), REBOOT_OFFSET_MAX)
+        before = placed[hub.id]
+    return placed
 
 
 def next_slot(offset: int, now: datetime) -> datetime:

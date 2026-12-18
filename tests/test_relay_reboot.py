@@ -39,6 +39,7 @@ from services.relay_reboot import (
     REBOOT_DAYS,
     REBOOT_OFFSET_DEFAULT,
     REBOOT_OFFSET_MAX,
+    hub_slots,
     next_slot,
     pairing_slot,
     parse_offset,
@@ -554,6 +555,23 @@ def test_the_pairing_slot_is_one_nobody_runs() -> None:
     assert pairing_slot([_r(1)], 1, []) == 30
 
 
+def test_the_hub_goes_after_every_edge_as_it_runs() -> None:
+    # Edges at 30, 60, 90, 120 and the hub at 150; the middle two go, an edge comes and
+    # takes 90. The places say hub 120 — where the surviving edge still runs: the hub goes
+    # a step after the latest edge instead (150, where it is).
+    relays = [_r(1), _r(4), _r(5), _r(9, hub=True)]
+    slots = reboot_slots(relays)
+    assert slots[9] == 120
+    assert hub_slots(relays, slots, [30, 120, 90]) == {9: 150}
+    # The edges all before its place: the place's own slot.
+    assert hub_slots(relays, slots, [30, 60, 90]) == {9: 120}
+    # Two hubs: each a step after the one before; never past 360.
+    two = [_r(1), _r(8, hub=True), _r(9, hub=True)]
+    assert hub_slots(two, reboot_slots(two), [120]) == {8: 150, 9: 180}
+    assert hub_slots(two, reboot_slots(two), [350]) == {8: REBOOT_OFFSET_MAX, 9: REBOOT_OFFSET_MAX}
+    assert hub_slots([_r(1)], {1: 30}, [30]) == {}
+
+
 @pytest.mark.parametrize(("text", "minutes"), [("0", 0), (" 90 ", 90), ("360", 360)])
 def test_parse_offset(text: str, minutes: int) -> None:
     assert parse_offset(text) == minutes
@@ -668,6 +686,24 @@ async def test_a_pairing_after_a_removal_takes_a_slot_nobody_runs(world: Any) ->
     assert [r for r in world.sent if r.startswith("reboot-offset-set")] == ["reboot-offset-set minutes=60"]
     stored = reboot_status_of((await world.relay_repo.get_by_id(fourth.id)).agent.last_status)
     assert stored is not None and stored.offset_min == 60
+
+
+async def test_a_pairing_after_removals_keeps_the_hub_after_every_edge(world: Any) -> None:
+    hub = await _paired(world, "hub")
+    await world.relay_repo.set_role(hub.id, "hub", now="now", updated_by=None)
+    edges = [await _paired(world, f"ru{n}") for n in range(2, 6)]  # 30, 60, 90, 120; the hub 150
+    hub_now = reboot_status_of((await world.relay_repo.get_by_id(hub.id)).agent.last_status)
+    assert hub_now is not None and hub_now.offset_min == 150
+    world.client.replies["uninstall"] = AgentReply(0, {"ok": True, "uninstall": {"ok": True}})
+    for gone in edges[1:3]:
+        await world.service.delete(ADMIN, gone.id, with_keys=False)
+    world.sent.clear()
+    await _paired(world, "ru6")
+    # The new edge takes 90 (its place, nobody runs it); the places would put the hub on
+    # 120, where ru5 still runs: the hub stays at 150, after every edge, and is not called.
+    assert [r for r in world.sent if r.startswith("reboot-offset-set")] == ["reboot-offset-set minutes=90"]
+    hub_now = reboot_status_of((await world.relay_repo.get_by_id(hub.id)).agent.last_status)
+    assert hub_now is not None and hub_now.offset_min == 150
 
 
 async def test_an_older_agent_gets_no_slot_and_the_pairing_stands(world: Any) -> None:

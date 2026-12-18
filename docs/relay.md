@@ -1212,7 +1212,9 @@ offset**, so main, the hub and the edges never go down together: 01:00 UTC +
   at its pairing (and moves the hub when a new edge would otherwise reboot after it). A relay
   removed since moves the places but not the others' timers: when another edge already runs
   the new relay's slot, it takes the earliest slot of the order nobody runs, and no other edge
-  is touched («⚙️ Авто для всех relay» puts every relay back on its place).
+  is touched. The hub goes after every edge as they run: its place's slot, or a step after the
+  latest edge when one still runs at or after that place (360 at most). «⚙️ Авто для всех relay»
+  puts every relay back on its place.
 - **In the admin panel.** The card shows the slot, where it comes from and the next run as
   systemd has it, with a warning when the timer is not enabled/active, when `.env` holds an
   invalid value, or when systemd still runs an older slot (the next update applies it); `status`
