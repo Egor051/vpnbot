@@ -126,6 +126,7 @@ from services.notes import MAX_NOTE_LENGTH, normalize_note
 from services.relay import RelayCatalog, RelaySnapshot, basic_has_visible_server, select_hub
 from services.relay_health import AgentCheck, agent_check_from_status, tls_probe, udp_relay_probe
 from services.relay_operator_keys import KEY_REASONS, RSA_MIN_BITS, OperatorKey, kept_keys, with_key
+from services.relay_reboot import REBOOT_OFFSET_MAX, RebootStatus, reboot_slots, reboot_status_of
 from services.relay_pairing import (
     COMPLETION_GRACE_SECONDS,
     PAIRING_TTL_SECONDS,
@@ -183,6 +184,8 @@ AGENT_HELLO_STDIN = 8
 # 10 — authorized-key-add: an operator's public key (ONE line on stdin) into root's
 # authorized_keys (services/relay_operator_keys.py, docs/relay.md «Adding your SSH key»).
 AGENT_AUTHORIZED_KEY = 10
+# `reboot-offset-set` and `reboot` in the facts (docs/relay.md «Scheduled reboot»).
+AGENT_REBOOT_OFFSET = 11
 # «Довести relay до нормы» (docs/relay.md#bringing-a-relay-to-the-defaults): the defaults a
 # relay is brought to — SSH_PORT's default (DEFAULT_PORT of scripts/vpn-bot-ssh-port,
 # deploy/relay/relay.env.example) away from 22, and RELAY_INPUT_FILTER=on.
@@ -565,7 +568,8 @@ def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
     """What is kept of a status answer (no unbounded fields)."""
     keep = ("agent", "protocol", "target_host", "tcp", "udp", "live_target", "resolved", "ip_forward",
             "units", "ssh_ports", "egress", "checkout", "update", "check", "paired_at", "input_status", "jump",
-            "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys")
+            "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys",
+            "reboot")
     return {k: payload[k] for k in keep if k in payload}
 
 
@@ -869,6 +873,29 @@ class AuthorizedKeyPush:
 
     relay: Relay
     outcome: AuthorizedKeyOutcome | None = None
+    error: ServiceError | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RebootOutcome:
+    """What ``reboot-offset-set`` did on one relay."""
+
+    relay: Relay
+    minutes: int
+    # False: the relay's release has no timer yet — .env only, the next update installs it.
+    applied: bool
+    reboot: RebootStatus | None
+
+
+@dataclass(frozen=True, slots=True)
+class RebootPush:
+    """One relay of «Авто для всех relay»: its slot and what became of it."""
+
+    relay: Relay
+    minutes: int
+    outcome: RebootOutcome | None = None
+    # The relay already had this slot: nothing sent.
+    unchanged: bool = False
     error: ServiceError | None = None
 
 
@@ -1658,7 +1685,12 @@ class RelayService:
         first_status: Mapping[str, Any] = reply.payload
         pushed = await self._push_operator_keys(actor_user_id, relay)
         if pushed is not None:
-            first_status = {**reply.payload, "personal_keys": pushed}
+            first_status = {**first_status, "personal_keys": pushed}
+        # Its slot of the scheduled reboot (agent 11+): the bot's order, the hub last.
+        reboot = await self._push_reboot_slots(actor_user_id, relay)
+        if reboot is not None:
+            first_status = {**first_status, "reboot": reboot}
+        if first_status is not reply.payload:
             await self._record_answer(relay, replace(reply, payload=dict(first_status)))
         # The pairing's hello is the relay's first status: the listeners hear it too
         # (a relay the installer left on SSH 22 without the input filter is told now).
@@ -2192,6 +2224,104 @@ class RelayService:
         await self._audit(actor_user_id, "relay_operator_keys_pushed", relay.id,
                           {"name": relay.name, "pushed": pushed, "failed": failed})
         return personal if pushed else None
+
+    # ── the scheduled reboot (docs/relay.md «Scheduled reboot») ──────────────────
+
+    async def reboot_slots(self, actor_user_id: int) -> dict[int, int]:
+        """The bot's proposal for every managed relay (services.relay_reboot.reboot_slots)."""
+        return reboot_slots(await self.managed(actor_user_id))
+
+    async def set_reboot_offset(self, actor_user_id: int, relay_id: int, minutes: int) -> RebootOutcome:
+        """``reboot-offset-set``: RELAY_REBOOT_OFFSET_MIN on the relay, and the timer moved
+        where its release installed it. The answer's ``reboot`` replaces the stored one."""
+        await self.users.require_superadmin(actor_user_id)
+        if not 0 <= minutes <= REBOOT_OFFSET_MAX:
+            raise InvalidOperation("сдвиг 0..360", key="relay_reboot_bad_offset",
+                                   params={"value": str(minutes), "max": REBOOT_OFFSET_MAX})
+        relay = await self._require_managed(relay_id)
+        if agent_older_than(relay.agent, AGENT_REBOOT_OFFSET):
+            raise RelayAgentError("агент relay устарел", key="relay_reboot_agent_old",
+                                  params={"name": relay.name, "version": agent_release(relay.agent)})
+        relay = await self._claim(relay_id)
+        try:
+            reply = await self._call(relay, f"reboot-offset-set minutes={minutes}", timeout=90.0)
+            if reply.ok and isinstance(reply.payload.get("reboot"), Mapping):
+                async with self._lock:
+                    await self.relays.patch_agent_status(relay.id, "reboot", dict(reply.payload["reboot"]))
+        finally:
+            self._busy.discard(relay.id)
+        applied = reply.payload.get("reboot_applied") is True
+        await self._audit(actor_user_id, "relay_reboot_offset_set", relay.id,
+                          {"name": relay.name, "minutes": minutes, "ok": reply.ok,
+                           **({"applied": applied} if reply.ok else {"error": reply.error[:300]})})
+        if not reply.ok:
+            if unknown_request(reply):
+                raise RelayAgentError("агент relay устарел", key="relay_reboot_agent_old",
+                                      params={"name": relay.name, "version": agent_release(relay.agent)})
+            self._require_ok(reply, relay)
+        return RebootOutcome(relay=relay, minutes=minutes, applied=applied, reboot=reboot_status_of(reply.payload))
+
+    async def auto_reboot_offsets(self, actor_user_id: int) -> list[RebootPush]:
+        """«Авто для всех relay»: every managed relay to the bot's slot (reboot_slots),
+        one after another; a relay already there is left alone, one with an older agent
+        is reported (RelayAgentError relay_reboot_agent_old)."""
+        relays = await self.managed(actor_user_id)
+        slots = reboot_slots(relays)
+        pushes: list[RebootPush] = []
+        for relay in sorted(relays, key=lambda r: slots[r.id]):
+            minutes = slots[relay.id]
+            current = reboot_status_of(relay.agent.last_status if relay.agent is not None else None)
+            if current is not None and current.offset_min == minutes and current.source == "env" and not current.pending:
+                pushes.append(RebootPush(relay, minutes, unchanged=True))
+                continue
+            try:
+                pushes.append(RebootPush(relay, minutes,
+                                         outcome=await self.set_reboot_offset(actor_user_id, relay.id, minutes)))
+            except ServiceError as exc:
+                pushes.append(RebootPush(relay, minutes, error=exc))
+        return pushes
+
+    async def _push_reboot_slots(self, actor_user_id: int, relay: Relay) -> dict[str, Any] | None:
+        """At the pairing: the new relay's slot (and a hub's, when the new edge would
+        otherwise reboot after it). The new relay's ``reboot`` facts after the call,
+        None when nothing went (an older agent, a failure — logged and audited, the
+        pairing stands)."""
+        relays = await self.managed(actor_user_id)
+        slots = reboot_slots(relays)
+        fresh: dict[str, Any] | None = None
+        done: dict[str, int] = {}
+        failed: dict[str, str] = {}
+        for other in sorted(relays, key=lambda r: slots[r.id]):
+            if other.id != relay.id and not other.is_hub:
+                continue
+            if other.agent is None or agent_older_than(other.agent, AGENT_REBOOT_OFFSET):
+                continue
+            minutes = slots[other.id]
+            current = reboot_status_of(other.agent.last_status)
+            if other.id != relay.id and current is not None and current.offset_min == minutes \
+                    and current.source == "env":
+                continue
+            try:
+                reply = await self._call(other, f"reboot-offset-set minutes={minutes}", timeout=90.0)
+            except ServiceError as exc:
+                logger.warning("Relay %s: reboot slot %s not set: %s", other.name, minutes, exc)
+                failed[other.name] = str(exc)[:200]
+                continue
+            reboot = reply.payload.get("reboot")
+            if not reply.ok or not isinstance(reboot, Mapping):
+                logger.warning("Relay %s: reboot slot %s refused: %s", other.name, minutes, reply.error)
+                failed[other.name] = reply.error[:200]
+                continue
+            done[other.name] = minutes
+            if other.id == relay.id:
+                fresh = dict(reboot)
+            else:
+                async with self._lock:
+                    await self.relays.patch_agent_status(other.id, "reboot", dict(reboot))
+        if done or failed:
+            await self._audit(actor_user_id, "relay_reboot_slots_pushed", relay.id,
+                              {"name": relay.name, "set": done, "failed": failed})
+        return fresh
 
     async def update_log(self, actor_user_id: int, relay_id: int) -> tuple[str, str] | None:
         """``update-log``: (the deploy log's path on the relay, its end) — None from an

@@ -1036,15 +1036,21 @@ def test_registry_entries_are_well_formed() -> None:
                 assert key in {"gate", "legacy", "when", "render", "restart", "enable"}, e
                 if key == "render":
                     # The SSH port templates (tests/test_ssh_port.py), class ssh; the
-                    # per-service environment files (tests/test_service_env.py), class plain.
-                    assert (value, cls) in {("ssh-port", "ssh"), ("service-env", "plain")}, e
+                    # per-service environment files (tests/test_service_env.py), class plain;
+                    # the relay's reboot slot (tests/test_relay_reboot.py), a unit drop-in.
+                    assert (value, cls, role) in {("ssh-port", "ssh", "main"), ("ssh-port", "ssh", "relay"),
+                                                  ("service-env", "plain", "main"),
+                                                  ("reboot-offset", "unit", "relay")}, e
                     if value == "service-env":
                         assert re.fullmatch(r"deploy/service-env/[a-z0-9-]+\.keys", src), e
                         assert (mode, owner) == ("0640", "root:vpn-bot"), e
                 elif key == "restart":
                     # "-": never restarted by the deploy (scripts/deploy.sh, MANAGED_HOST_FILES opts).
+                    # A timer only for its own drop-in: a restart re-arms it, nothing runs.
                     assert value == "-" or all(
-                        re.fullmatch(r"[A-Za-z0-9._-]+\.service", u) for u in value.split(",")
+                        re.fullmatch(r"[A-Za-z0-9._-]+\.service", u)
+                        or (u.endswith(".timer") and dst.startswith(f"/etc/systemd/system/{u}.d/"))
+                        for u in value.split(",")
                     ), e
                 elif key == "enable":
                     # Only a top-level service: a timer is enabled by its own rule.

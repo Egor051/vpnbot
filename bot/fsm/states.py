@@ -98,6 +98,8 @@ class AdminRelayStates(StatesGroup):
     forward = State()
     # «🔑 Добавить мой SSH-ключ»: one public key line.
     ssh_key = State()
+    # The relay's reboot offset (minutes after 01:00 UTC), typed.
+    reboot_offset = State()
     edit_host = State()
     edit_source_ips = State()
     edit_label = State()

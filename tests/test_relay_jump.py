@@ -170,6 +170,16 @@ SAME_REQUESTS = [
     ("authorized-key-add key=AAAA", False),
     ("authorized-key-add;id", False),
     ("authorized-key-add ", False),
+    # The relay's slot of the scheduled reboot (agent 11): minutes as digits, nothing else;
+    # the range (0..360) is the agent's own check (a Refused, exit 2).
+    ("reboot-offset-set minutes=0", True),
+    ("reboot-offset-set minutes=360", True),
+    ("reboot-offset-set minutes=999", True),
+    ("reboot-offset-set minutes=1000", False),
+    ("reboot-offset-set minutes=-30", False),
+    ("reboot-offset-set minutes=", False),
+    ("reboot-offset-set minutes=30;reboot", False),
+    ("reboot-offset-set", False),
     ("sshd-override-off path=/tmp/x.conf", False),
     ("sshd-override-off", False),
     ("sshd-check now", False),

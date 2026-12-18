@@ -29,6 +29,9 @@ everything else is refused with exit 2 before anything is read or changed:
                                           and progress in update.json like `update`'s
     authorized-key-add                    an operator's public key — ONE line on stdin
                                           (v10) — into root's authorized_keys (below)
+    reboot-offset-set minutes=<0..360>    RELAY_REBOOT_OFFSET_MIN in .env and the timer's
+                                          drop-in: this relay's slot of the scheduled
+                                          reboot (v11, below)
     update-status                         update.json as it is now (the progress of a
                                           running update: its steps and tests), read-only
     uninstall                             remove everything scripts/install.sh installed
@@ -115,6 +118,17 @@ is 0600 root:root, ~/.ssh 0700 root:root. The answer: the fingerprint (SHA256, s
 the type, the bits and `personal_keys` after the write. A refusal carries
 `authorized_key.refused`: one_line, private, format, options, type, rsa_short, keygen,
 bot_key.
+
+THE SCHEDULED REBOOT (v11, docs/relay.md «Scheduled reboot»). A relay reboots on main's
+days (5, 10, …, 30) at 01:00 UTC + RELAY_REBOOT_OFFSET_MIN of .env (absent: 30), so main,
+the hub and the edges never go down together. `reboot-offset-set` writes the value and,
+where a deploy already installed even-day-reboot.timer, the timer's drop-in rendered by
+the installed scripts/vpn-relay-reboot (the bytes deploy.sh installs: a deploy then finds
+it synced), daemon-reload, try-restart of the timer (re-armed; nothing runs). Rolled back
+to the old .env and drop-in when a step fails. Before such a deploy only .env changes
+(`applied: false`): the next update installs the timer with that slot. `status` carries
+`reboot` (the value, its source, the time, the timer as systemd has it: loaded, enabled,
+active, the calendar's time, the next run) and the host's timers in `units`.
 
 THE SSH PORT (docs/host-state.md#the-ssh-port). A deploy moves ssh to SSH_PORT in two
 phases; phase 2 closes the old port only on a proof that the new one works from
@@ -206,6 +220,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import calendar
 import collections
 import contextlib
 import fcntl
@@ -243,7 +258,9 @@ from typing import Any
 # then (deploy.sh installs 00-vpnrelay-keyonly.conf only with a personal key).
 # 10: authorized-key-add — an operator's public key (ONE line on stdin) into root's
 # authorized_keys; the bot pushes the keys it keeps to every new relay at the pairing.
-AGENT_VERSION = "10"
+# 11: reboot-offset-set — the relay's slot of the scheduled reboot; `reboot` in the
+# facts, and the host's timers (even-day-reboot, vpn-bot-host-check) in `units`.
+AGENT_VERSION = "11"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -285,10 +302,23 @@ DEFAULT_AUTHORIZED_KEYS = "/root/.ssh/authorized_keys"
 UNINSTALL_RESULT = P("/run/vpn-relay-uninstall.json")
 APPLY_HELPER = "/usr/local/sbin/vpn-relay-apply"
 SSH_PORT_HELPER = "/usr/local/sbin/vpn-bot-ssh-port"
+# The scheduled reboot (THE SCHEDULED REBOOT above): deploy.sh installs the helper, the
+# units and both drop-ins (MANAGED_HOST_FILES, render=reboot-offset).
+REBOOT_HELPER = "/usr/local/sbin/vpn-relay-reboot"
+REBOOT_TIMER = "even-day-reboot.timer"
+REBOOT_OFFSET_KEY = "RELAY_REBOOT_OFFSET_MIN"
+REBOOT_OFFSET_DEFAULT = 30
+REBOOT_OFFSET_MAX = 360
+REBOOT_TEMPLATE_REL = "deploy/host/systemd/even-day-reboot-relay-offset.conf"
+# The host's own timers `status` shows next to the relay's (never stopped by uninstall:
+# they are the host's, not the relay unit set's).
+HOST_TIMERS = (REBOOT_TIMER, "vpn-bot-host-check.timer")
 # The keys of `vpn-bot-ssh-port plan` that `status` hands the bot (ssh_migration).
 SSH_PLAN_KEYS = ("ssh_port", "current", "state", "action", "from", "to", "since", "hold", "proof", "status", "last_error")
 AGENT_PATH = "/usr/local/sbin/vpn-relay-agent"
 UNIT_DIR = P("/etc/systemd/system")
+REBOOT_DROPIN = P("/etc/systemd/system/even-day-reboot.timer.d/10-vpnrelay-offset.conf")
+REBOOT_GUARD = P("/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf")
 SYSCTL_FILE = P("/etc/sysctl.d/90-vpn-relay.conf")
 # The relay's units come from the checkout (relay_units below), never from a list here.
 DATA_PLANE_UNIT = "vpn-relay.service"
@@ -391,6 +421,7 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "check-sni": re.compile(rf"check-sni sni=(?P<sni>{_HOST})"),
     # The key itself is ONE line on stdin (v10): never in the request.
     "authorized-key-add": re.compile(r"authorized-key-add"),
+    "reboot-offset-set": re.compile(r"reboot-offset-set minutes=(?P<minutes>[0-9]{1,3})"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
 
@@ -892,15 +923,19 @@ def facts(*, with_check: bool) -> dict[str, Any]:
         "resolved": resolve(host) if host else [],
         "ip_forward": run(["sysctl", "-n", "net.ipv4.ip_forward"], timeout=5).stdout.strip(),
         # The data plane and every timer of the set (a oneshot a timer runs is
-        # "inactive" between its runs — its timer is what tells).
-        "units": {unit: unit_state(unit) for unit in relay_units()
-                  if unit == DATA_PLANE_UNIT or unit.endswith(".timer")},
+        # "inactive" between its runs — its timer is what tells), and the host's timers.
+        "units": {
+            **{unit: unit_state(unit) for unit in relay_units()
+               if unit == DATA_PLANE_UNIT or unit.endswith(".timer")},
+            **{unit: unit_state(unit) for unit in HOST_TIMERS},
+        },
         "ssh_ports": ssh_ports(),
         "egress": egress(target),
         "checkout": checkout_ref(),
         "update": read_json(UPDATE_FILE) or {},
         "input_status": input_status(),
         "ssh_migration": ssh_migration(),
+        "reboot": reboot_facts(env),
     }
     # NO PERSONAL KEY, NO KEY-ONLY (module docstring): the count, and the drift only where
     # the repo's key-only values are expected — with a personal key to log in with.
@@ -1375,6 +1410,121 @@ def require_personal_key(what: str) -> None:
             "leave a key-only relay nobody but the bot can enter — add your own key first; nothing changed",
             extra={"ssh_port": {"refused": "no_personal_key"}, "personal_keys": 0},
         )
+
+
+# --------------------------------------------------------------------------- #
+# The scheduled reboot (THE SCHEDULED REBOOT, the module docstring)
+# --------------------------------------------------------------------------- #
+_SHOW_LINE = re.compile(r"([A-Za-z]+)=(.*)")
+
+
+def reboot_offset_of(env: str) -> tuple[int | None, str]:
+    """(minutes after 01:00 UTC, source): env | default (absent) | invalid (None)."""
+    raw = env_value(env, REBOOT_OFFSET_KEY)
+    if raw == "":
+        return REBOOT_OFFSET_DEFAULT, "default"
+    if re.fullmatch(r"[0-9]{1,4}", raw) and int(raw) <= REBOOT_OFFSET_MAX:
+        return int(raw), "env"
+    return None, "invalid"
+
+
+def _unix_of(raw: str) -> int | None:
+    """systemctl's timestamp: "@<unix>" (--timestamp=unix) or "Day YYYY-MM-DD HH:MM:SS UTC"."""
+    match = re.fullmatch(r"@([0-9]{1,12})", raw.strip())
+    if match:
+        return int(match[1])
+    match = re.fullmatch(r"[A-Za-z]{3} ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}) UTC", raw.strip())
+    if match:
+        return calendar.timegm(time.strptime(match[1], "%Y-%m-%d %H:%M:%S"))
+    return None
+
+
+def reboot_timer_facts() -> dict[str, Any]:
+    out = run(["systemctl", "show", "--timestamp=unix", REBOOT_TIMER, "-p", "LoadState", "-p", "UnitFileState",
+               "-p", "ActiveState", "-p", "NextElapseUSecRealtime", "-p", "TimersCalendar"], timeout=10)
+    props: dict[str, str] = {}
+    for line in out.stdout.splitlines()[:20]:
+        match = _SHOW_LINE.fullmatch(line.strip())
+        if match:
+            props[match[1]] = match[2][:300]
+    oncalendar = re.search(r"OnCalendar=\S+ ([0-9]{2}:[0-9]{2}):[0-9]{2}", props.get("TimersCalendar", ""))
+    return {
+        "load": props.get("LoadState", ""),
+        "enabled": props.get("UnitFileState", ""),
+        "active": props.get("ActiveState", ""),
+        # The time of day systemd schedules (the drop-in's, or main's 01:00 without it).
+        "calendar": oncalendar[1] if oncalendar else "",
+        "next": _unix_of(props.get("NextElapseUSecRealtime", "")),
+    }
+
+
+def reboot_facts(env: str) -> dict[str, Any]:
+    offset, source = reboot_offset_of(env)
+    minutes = None if offset is None else 60 + offset
+    return {
+        "offset_min": offset,
+        "source": source,
+        "time": None if minutes is None else f"{minutes // 60:02d}:{minutes % 60:02d}",
+        "dropin": REBOOT_DROPIN.is_file(),
+        "guard": REBOOT_GUARD.is_file(),
+        "timer": reboot_timer_facts(),
+    }
+
+
+def _reboot_minutes(raw: str) -> int:
+    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,2})", raw) or int(raw) > REBOOT_OFFSET_MAX:
+        raise Refused(f"minutes: {raw!r} is not in 0..{REBOOT_OFFSET_MAX} (minutes after 01:00 UTC)")
+    return int(raw)
+
+
+def _restore(path: Path, text: str | None, mode: int) -> None:
+    if text is None:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+    else:
+        write_atomic(path, text, mode, owner=(0, 0))
+
+
+def cmd_reboot_offset_set(args: dict[str, str]) -> dict[str, Any]:
+    """RELAY_REBOOT_OFFSET_MIN=<minutes> in .env and, where the timer is installed, its
+    drop-in rendered and loaded — rolled back to the old .env and drop-in on a failure."""
+    minutes = _reboot_minutes(args["minutes"])
+    require_paired()
+    template = APP_DIR / REBOOT_TEMPLATE_REL
+    with exclusive():
+        before = read_env()
+        write_atomic(ENV_FILE, env_with(before, {REBOOT_OFFSET_KEY: str(minutes)}))
+        # Before a deploy installed the timer (an older release) there is nothing to move:
+        # the next update installs it with this slot.
+        if not (UNIT_DIR / REBOOT_TIMER).is_file() or not template.is_file():
+            return {"reboot_applied": False, "reboot": reboot_facts(read_env())}
+        try:
+            old_dropin: str | None = REBOOT_DROPIN.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            old_dropin = None
+        except OSError as exc:
+            write_atomic(ENV_FILE, before)
+            raise Failed(f"{REBOOT_DROPIN} is unreadable: {exc} ({REBOOT_OFFSET_KEY} restored)") from None
+        rendered = run([REBOOT_HELPER, "render", "--template", str(template), "--env", str(ENV_FILE)], timeout=30)
+        if rendered.returncode != 0 or "[Timer]" not in rendered.stdout:
+            write_atomic(ENV_FILE, before)
+            raise Failed(f"vpn-relay-reboot render exit {rendered.returncode} ({REBOOT_OFFSET_KEY} restored): "
+                         f"{tail(rendered.stdout + rendered.stderr, 3)}")
+        steps: list[tuple[str, subprocess.CompletedProcess[str]]] = []
+        try:
+            write_atomic(REBOOT_DROPIN, rendered.stdout, 0o644, owner=(0, 0))
+            for what, argv in (("daemon-reload", ["systemctl", "daemon-reload"]),
+                               ("try-restart", ["systemctl", "try-restart", REBOOT_TIMER])):
+                done = run(argv, timeout=60)
+                steps.append((what, done))
+                if done.returncode != 0:
+                    raise Failed(f"systemctl {what} exit {done.returncode}: {tail(done.stdout + done.stderr, 3)}")
+        except (Failed, OSError) as exc:
+            write_atomic(ENV_FILE, before)
+            _restore(REBOOT_DROPIN, old_dropin, 0o644)
+            run(["systemctl", "daemon-reload"], timeout=60)
+            raise Failed(f"{exc} — {REBOOT_OFFSET_KEY} and the timer's drop-in restored") from None
+    return {"reboot_applied": True, "reboot": reboot_facts(read_env())}
 
 
 def cmd_ssh_port_finish(args: dict[str, str]) -> dict[str, Any]:
@@ -1906,6 +2056,7 @@ COMMANDS = {
     "update-log": cmd_update_log,
     "check-sni": cmd_check_sni,
     "authorized-key-add": cmd_authorized_key_add,
+    "reboot-offset-set": cmd_reboot_offset_set,
 }
 
 

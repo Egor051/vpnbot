@@ -17,6 +17,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the bot's settings and pushed to every relay paired from then on; «📤 Применить ко всем relay»
   sends it to every other relay at once. A private key sent by mistake is refused and deleted from
   the chat. docs/relay.md «Adding your SSH key».
+- **Scheduled reboot on relays**, offset from main's so main, the hub and the edges never reboot at
+  once: the same days (5, 10, …, 30) at 01:00 UTC + `RELAY_REBOOT_OFFSET_MIN` of the relay's `.env`
+  (0..360, default 30; `Persistent=false` as on main). deploy.sh installs `even-day-reboot.{timer,
+  service}` on relays too, with a timer drop-in rendered from the offset (`render=reboot-offset`,
+  `scripts/vpn-relay-reboot`) and an `ExecCondition=` that skips the run while an update, a
+  rollback, a deploy or an SSH port migration runs; host-check expects the timer enabled and
+  active. Agent 11: `reboot-offset-set` and `reboot` in `status` (the host's timers listed among
+  the units); the relay card shows the slot and the next run; «🔁 Перезагрузка по расписанию» sets
+  one relay's offset or puts every relay in order (30 min × its place, the hub last) — also done
+  for a new relay at its pairing. docs/relay.md «Scheduled reboot».
 
 ### Fixed
 

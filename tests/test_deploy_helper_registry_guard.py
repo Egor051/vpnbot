@@ -518,9 +518,16 @@ def test_relay_helper_is_registered_for_the_relay_role_only() -> None:
         "absent-ok",
         "relay",
     )
-    others = {
-        name: entry[3] for name, entry in registry.items() if name not in ("vpn-relay-apply", "vpn-relay-agent")
-    }
+    # The relay's scheduled reboot (docs/relay.md «Scheduled reboot»): the ExecCondition= of
+    # even-day-reboot.service on a relay, so `required` there — and main has no such drop-in.
+    assert registry["vpn-relay-reboot"] == (
+        "scripts/vpn-relay-reboot",
+        "/usr/local/sbin/vpn-relay-reboot",
+        "required",
+        "relay",
+    )
+    relay_only = ("vpn-relay-apply", "vpn-relay-agent", "vpn-relay-reboot")
+    others = {name: entry[3] for name, entry in registry.items() if name not in relay_only}
     # The host invariants check and the SSH port helper run on both roles
     # (vpn-bot-host-check.service and vpn-bot-ssh-port.service are MANAGED_HOST_FILES
     # units of each), so they are the helpers with an entry per role.

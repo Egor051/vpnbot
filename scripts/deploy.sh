@@ -581,6 +581,10 @@ OUT_OF_REPO_HELPERS=(
   # by the bot through sudo (`confirm`) — `required` on every host of either role.
   "scripts/vpn-bot-ssh-port|/usr/local/sbin/vpn-bot-ssh-port|required"
   "scripts/vpn-bot-ssh-port|/usr/local/sbin/vpn-bot-ssh-port|required|relay"
+  # The relay's scheduled reboot (docs/relay.md «Scheduled reboot»): executed by
+  # even-day-reboot.service (ExecCondition=, the guard drop-in of MANAGED_HOST_FILES) and
+  # by the agent (`reboot-offset-set` renders the timer's drop-in with it) — `required`.
+  "scripts/vpn-relay-reboot|/usr/local/sbin/vpn-relay-reboot|required|relay"
   # The main server's UFW (docs/host-state.md#the-firewall-ufw): executed by the deploy,
   # by vpn-bot-ufw-deadman.service, by vpn-bot-ssh-port (firewall-open/close) and by
   # the bot through sudo (`apply`, `confirm`) — `required` on main; a relay has no UFW.
@@ -782,6 +786,11 @@ HY2_MARK_UNIT="vpnbot-hy2-warp-mark.service"
 #                     the host copy is the rendering of the ports ssh listens on NOW:
 #                     a migration step (both ports, or — proven — the new one alone).
 #                     Any other difference is a hand edit: the knob, as for every ssh file.
+#     render=reboot-offset  (relay) src is a TEMPLATE with one @REBOOT_TIME@: the
+#                     relay's slot of the scheduled reboot, 01:00 UTC +
+#                     RELAY_REBOOT_OFFSET_MIN of .env (scripts/vpn-relay-reboot render;
+#                     the agent's reboot-offset-set writes the same bytes). A value
+#                     outside 0..360 reads cannot-render, which stops Phase 1.
 #
 # Files are installed VERBATIM (render=ssh-port: rendered, then verbatim): keep the
 # repo copy byte-identical to the host copy you mean, or the first deploy reinstalls it. Completeness and the byte-for-byte pins of
@@ -929,6 +938,16 @@ MANAGED_HOST_FILES=(
   "ucf:/usr/share/openssh/sshd_config|/etc/ssh/sshd_config|0644|root:root|pristine|relay"
   "deploy/host/systemd/vpn-bot-host-check.service|/etc/systemd/system/vpn-bot-host-check.service|0644|root:root|unit|relay"
   "deploy/host/systemd/vpn-bot-host-check.timer|/etc/systemd/system/vpn-bot-host-check.timer|0644|root:root|unit|relay"
+  # Scheduled reboot, main's two units, moved by RELAY_REBOOT_OFFSET_MIN in .env (01:00
+  # UTC + the offset; docs/relay.md «Scheduled reboot») so main, the hub and the edges
+  # never reboot at once. The timer's drop-in is a TEMPLATE (render=reboot-offset:
+  # scripts/vpn-relay-reboot render); the service's drop-in skips a run while an update,
+  # a rollback, a deploy or an SSH port migration runs. The deploy enables the timer,
+  # never the service; a changed slot restarts the timer (re-armed, nothing runs).
+  "deploy/host/systemd/even-day-reboot.service|/etc/systemd/system/even-day-reboot.service|0644|root:root|unit|relay"
+  "deploy/host/systemd/even-day-reboot-relay-guard.conf|/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf|0644|root:root|unit|relay"
+  "deploy/host/systemd/even-day-reboot.timer|/etc/systemd/system/even-day-reboot.timer|0644|root:root|unit|relay"
+  "deploy/host/systemd/even-day-reboot-relay-offset.conf|/etc/systemd/system/even-day-reboot.timer.d/10-vpnrelay-offset.conf|0644|root:root|unit|relay|render=reboot-offset;restart=even-day-reboot.timer"
   "deploy/host/cloud/cloud-init.disabled|/etc/cloud/cloud-init.disabled|0644|root:root|plain|relay"
   "-|/etc/ssh/sshd_config.d/50-cloud-init.conf|-|-|absent|relay"
   "-|/etc/sudoers.d/90-cloud-init-users|-|-|absent|relay"
@@ -1775,6 +1794,12 @@ mh_entry_state() {
       MH_DETAIL="no SSH port plan to render ${MH_SRC} from (SSH PORT above) — left as it is"
       return 0
     fi
+  elif [[ "$(mh_opt "$MH_OPTS" render)" == "reboot-offset" ]]; then
+    if ! MH_SRCPATH="$(mh_render_reboot_offset "$root" "$MH_SRC")"; then
+      MH_SRCPATH="-"; MH_STATE="cannot-render"
+      MH_DETAIL="${REBOOT_HELPER_REL} refused ${REBOOT_OFFSET_KEY} in ${ENV_FILE} (the line above: minutes after 01:00 UTC, 0..360) — left as it is"
+      return 0
+    fi
   elif [[ "$(mh_opt "$MH_OPTS" render)" == "service-env" ]] && mh_gate_open "$MH_OPTS"; then
     if ! MH_SRCPATH="$(mh_render_service_env "$root" "$MH_SRC")"; then
       MH_SRCPATH="-"; MH_STATE="cannot-render"
@@ -1965,6 +1990,26 @@ mh_render_service_env() {
   if [[ ! -f "$out" ]]; then
     mkdir -p "$(dirname "$out")" || return 1
     if ! python3 -I "${root}/deploy/service-env.py" render "$name" "${root}/${src}" "$ENV_FILE" > "$out"; then
+      rm -f "$out"; return 1
+    fi
+  fi
+  printf '%s' "$out"
+}
+
+# --- render=reboot-offset: the relay's slot of the scheduled reboot ----------------
+# <root>/<src> (the timer's drop-in template) rendered by <root>'s scripts/vpn-relay-reboot
+# from RELAY_REBOOT_OFFSET_MIN in .env, under MH_CAND_DIR; prints the path. One
+# rendering per <root> and run, as for service-env. The agent's reboot-offset-set
+# renders with the installed copy of the same helper: a slot the bot set reads synced.
+REBOOT_HELPER_REL="scripts/vpn-relay-reboot"
+REBOOT_OFFSET_KEY="RELAY_REBOOT_OFFSET_MIN"
+mh_render_reboot_offset() {
+  local root="${1%/}" src="$2" out
+  mh_candidate_dir_init
+  out="${MH_CAND_DIR}/reboot-offset${root}/$(basename "$src")"
+  if [[ ! -f "$out" ]]; then
+    mkdir -p "$(dirname "$out")" || return 1
+    if ! python3 -I "${root}/${REBOOT_HELPER_REL}" render --template "${root}/${src}" --env "$ENV_FILE" > "$out"; then
       rm -f "$out"; return 1
     fi
   fi
@@ -3871,6 +3916,9 @@ hc_registry_lines() {
       entry="${rendered}|${MH_DST}|${MH_MODE}|${MH_OWNER}|${MH_CLASS}|${MH_ROLE}|${MH_OPTS}"
     elif [[ "$(mh_opt "$MH_OPTS" render)" == "service-env" ]] \
          && rendered="$(mh_render_service_env "${1:-$APP_DIR}" "$MH_SRC")"; then
+      entry="${rendered}|${MH_DST}|${MH_MODE}|${MH_OWNER}|${MH_CLASS}|${MH_ROLE}|${MH_OPTS}"
+    elif [[ "$(mh_opt "$MH_OPTS" render)" == "reboot-offset" ]] \
+         && rendered="$(mh_render_reboot_offset "${1:-$APP_DIR}" "$MH_SRC")"; then
       entry="${rendered}|${MH_DST}|${MH_MODE}|${MH_OWNER}|${MH_CLASS}|${MH_ROLE}|${MH_OPTS}"
     fi
     printf '%s\n' "$entry"

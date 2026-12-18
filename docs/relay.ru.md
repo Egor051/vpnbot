@@ -920,6 +920,8 @@ SSH, как выше, но:
 | `sshd-override-off path=<файл>` | Агент 5. Перенести ОДИН [чужой sshd-override](#чужой-sshd-override) в `/root/attic/<имя>.<epoch>` (не удалить), `sshd -t`, `systemctl try-reload-or-restart ssh`, `sshd -T`; откат при любом сбое. Путь — только файл прямо в `/etc/ssh/sshd_config.d/` (без glob, без `/`, не файл репо), и только тот, который называет СВЕЖИЙ прогон проверки хоста; без личного ключа в authorized_keys root — отказ. |
 | `update-log` | Агент 5. Конец (96 КиБ) деплой-лога последнего (или идущего) обновления — файл `/root/deploy-<ts>.log`, который назвал redeploy.sh (`update.json`); только чтение. Кнопка «📄 Лог» под обновлением. |
 | `check-sni sni=<dns-имя>` | Агент 6. `RELAY_CHECK_SNI` в `.env` (последнее присваивание заменяется, остальные строки сохраняются), затем `vpn-relay-apply check`: значение остаётся, если проверка прошла (или упала только на шагах входного фильтра, как у `apply`), иначе возвращается старый `.env` — новое имя остаётся, только если проверенное TLS-рукопожатие relay до main с ним проходит. Поле `tls` говорит, было ли рукопожатие (443 форвардится) или пропущено. Ничего не применяется. «🌐 Смена домена» ([domain-change.ru.md](domain-change.ru.md)); `status` несёт `check_sni` с агента 6. |
+| `authorized-key-add` | Агент 10. Публичный ключ оператора, ОДНА строка в stdin, в authorized_keys root — [Добавить свой SSH-ключ](#добавить-свой-ssh-ключ). |
+| `reboot-offset-set minutes=<0..360>` | Агент 11. `RELAY_REBOOT_OFFSET_MIN` в `.env`, затем — если деплой уже поставил `even-day-reboot.timer` — его drop-in, отрендеренный установленным `vpn-relay-reboot`, `daemon-reload`, `try-restart` таймера; при сбое `.env` и drop-in возвращаются — [Плановая перезагрузка](#плановая-перезагрузка). `status` несёт `reboot` и показывает таймеры хоста (`even-day-reboot.timer`, `vpn-bot-host-check.timer`) среди юнитов — только показ, в набор, который удаляет `uninstall`, они не входят. |
 
 **Юниты** в агенте не перечислены. Он берёт их из checkout по тому же правилу, что deploy.sh,
 install.sh и проверка хоста (`relay_unit_names`): каждый `deploy/relay/*.service` и `*.timer` в
@@ -1170,6 +1172,40 @@ SSH-ключ](#добавить-свой-ssh-ключ)) или вручную с
   затем кнопка).
 - **«📤 Применить ко всем relay»** под результатом: тот же ключ на все остальные relay с агентом,
   по очереди, строка на каждый (добавлен / уже был / почему нет).
+
+### Плановая перезагрузка
+
+Relay перезагружается как main — дни 5, 10, 15, 20, 25, 30, `even-day-reboot.timer`, прогон,
+пропущенный, пока хост был выключен, не догоняется (`Persistent=false`), — но **позже main, на
+свой сдвиг**, чтобы main, hub и edge не уходили в перезагрузку одновременно: 01:00 UTC +
+`RELAY_REBOOT_OFFSET_MIN` из `.env` relay (минуты, 0..360; без значения — 30).
+
+- **Что ставит деплой** (`MANAGED_HOST_FILES`, роль relay): два юнита main; drop-in таймера
+  `even-day-reboot.timer.d/10-vpnrelay-offset.conf` — шаблон (`render=reboot-offset`), в который
+  `scripts/vpn-relay-reboot render` подставляет время (пустой `OnCalendar=` сначала убирает 01:00
+  main); drop-in сервиса `even-day-reboot.service.d/10-vpnrelay-guard.conf`; хелпер
+  `/usr/local/sbin/vpn-relay-reboot` (`required`). Деплой включает таймер и никогда не запускает
+  сервис; изменённый слот перезапускает таймер (перевзводится, ничего не выполняется).
+  `RELAY_REBOOT_OFFSET_MIN` вне 0..360 даёт `cannot-render` и останавливает Phase 1. Host-check:
+  `even-day-reboot.timer` enabled и active (`deploy/host/invariants.list`, роль relay).
+- **Защита.** `ExecCondition=/usr/local/sbin/vpn-relay-reboot check`: прогон **пропускается**
+  (exit 1 — несработавшее условие, не ошибка; причина в журнале юнита), пока вызов агента держит
+  `/run/vpn-relay-agent.lock` (update, rollback, apply, шаг SSH-порта), деплой держит
+  `/run/vpn-bot-deploy.lock`, работает `vpn-relay-update.service` или `vpn-bot-deploy.service`, шаг
+  переезда SSH-порта держит свой lock или переезд в фазе 1 (`/var/lib/vpn-bot/ssh-migration.json`;
+  кроме припаркованного кнопкой «Оставить 22»: оба порта переживают перезагрузку как есть).
+  Следующий слот — через пять дней.
+- **Порядок бота** (`services/relay_reboot.py`): 30 мин × место relay — edge по id, hub последним
+  (больше 12 relay делят шесть часов поровну). Бот задаёт слот новому relay при подключении (и
+  сдвигает hub, если новый edge иначе перезагрузился бы после него).
+- **В админке.** Карточка показывает слот, откуда он взят, и следующий прогон по данным systemd —
+  с предупреждением, если таймер не enabled/active, если в `.env` недопустимое значение или если
+  systemd ещё держит старый слот (применит ближайшее обновление); `status` показывает
+  `even-day-reboot.timer` и `vpn-bot-host-check.timer` среди юнитов. **«🔁 Перезагрузка по
+  расписанию»** (TOTP `relay_reboot`): «✏️ Задать сдвиг» — минуты для этого relay (агент 11,
+  `reboot-offset-set minutes=<0..360>`: `.env`, drop-in, отрендеренный установленным хелпером,
+  `daemon-reload`, `try-restart` таймера; откат при сбое; до релиза, который ставит таймер,
+  меняется только `.env`); «⚙️ Авто для всех relay» — все relay по порядку бота, строка на relay.
 
 ## Управление relay в админ-панели
 

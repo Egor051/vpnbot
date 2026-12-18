@@ -96,6 +96,9 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     # «🔑 Добавить мой SSH-ключ» (bot/handlers/admin_relays.py): a shell key into root's
     # authorized_keys on a relay — on one, or on every relay at once.
     "relay_ssh_key": "dangerous_relay_ssh_key",
+    # «🔁 Перезагрузка по расписанию» (bot/handlers/admin_relays.py): the time a relay
+    # reboots — one relay's offset, or every relay's at once («Авто для всех relay»).
+    "relay_reboot": "dangerous_relay_reboot",
     # «📣 Разослать новую ссылку прокси» (bot/handlers/admin_fallback.py): a broadcast to proxy users.
     "fallback_proxy_notice": "dangerous_fallback_proxy_notice",
     # «🔁 Довести прокси до hub» (bot/handlers/admin_fallback.py): the agent's apply on the hub.

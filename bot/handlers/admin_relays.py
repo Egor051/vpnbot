@@ -73,6 +73,7 @@ from bot.keyboards.admin_relays import (
     relay_card_keyboard,
     relay_delete_keyboard,
     relay_detach_keyboard,
+    relay_reboot_keyboard,
     relay_ssh_key_done_keyboard,
     relay_subs_confirm_keyboard,
     relay_subs_report_keyboard,
@@ -85,7 +86,15 @@ from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import STATES, ProgressMessage, Timer, steps_of
 from bot.fallback import fallback_state_line
-from bot.relays import outcome_text, pairing_text, relay_card_text, relay_delete_text, relays_list_text
+from bot.relays import (
+    outcome_text,
+    pairing_text,
+    reboot_current_text,
+    reboot_screen_text,
+    relay_card_text,
+    relay_delete_text,
+    relays_list_text,
+)
 from bot.totp_gate import Resume, register_resume, require_totp, require_totp_in_place, still_elevated
 from config.validators import format_ipv4_networks, ipv4_address
 from i18n import t
@@ -96,15 +105,18 @@ from services.key_bundles import ReconcileOutcome, ReconcileSummary, RelayMember
 from services.relay_health import LEVEL_ICONS
 from services.relay_operator_keys import parse_operator_key, refusal_reason
 from services.relay_pairing import format_ports
+from services.relay_reboot import REBOOT_OFFSET_DEFAULT, format_next, parse_offset, reboot_status_of, slot_time
 from services.relay_sshd_override import remove_button
 from services.relays import (
     AGENT_AUTHORIZED_KEY,
+    AGENT_REBOOT_OFFSET,
     AGENT_ROLLBACK,
     AGENT_SSHD_OVERRIDE,
     AGENT_UPDATE_STATUS,
     AuthorizedKeyPush,
     IssuedPairing,
     PairingCheckFailed,
+    RebootPush,
     RelayDeletionReport,
     RelayUpdateFailed,
     RelayUpdateResult,
@@ -1888,6 +1900,142 @@ async def relay_ssh_key_all(callback: CallbackQuery, state: FSMContext, services
         lines.extend(_ssh_key_push_line(push) for push in pushes)
         if not pushes:
             lines.append(t("relay_ssh_key_all_none"))
+        await _edit(callback, "\n".join(lines), relay_back_keyboard(relay_id))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+# ── «🔁 Перезагрузка по расписанию» (docs/relay.md «Scheduled reboot») ─────────
+
+
+async def _reboot_relay(callback: CallbackQuery, services: Services, state: FSMContext | None) -> Relay | None:
+    """The relay of a reboot button, managed by an agent — or None (told why)."""
+    assert callback.from_user is not None and callback.data is not None
+    relay_id = _relay_id(callback.data)
+    try:
+        relay = await services.relays.get(callback.from_user.id, relay_id)
+    except NotFound:
+        await _relay_gone(callback, services, state)
+        return None
+    if relay.agent is None or agent_uninstalled(relay.agent):
+        await safe_callback_answer(callback, t("relay_agent_not_managed"), show_alert=True)
+        await _show_card(callback, services, relay_id)
+        return None
+    return relay
+
+
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:rbt$"))
+async def relay_reboot(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The relay's slot of the scheduled reboot, and the bot's proposal (read-only)."""
+    try:
+        if not await _guard(callback, services):
+            return
+        # «Отмена» of «✏️ Задать сдвиг» comes back here: the typed step is over.
+        await _leave_relay_wizard(state)
+        relay = await _reboot_relay(callback, services, state)
+        if relay is None:
+            return
+        assert callback.from_user is not None and relay.agent is not None
+        auto = (await services.relays.reboot_slots(callback.from_user.id)).get(relay.id, REBOOT_OFFSET_DEFAULT)
+        await safe_callback_answer(callback)
+        await _edit(callback, reboot_screen_text(relay, auto),
+                    relay_reboot_keyboard(relay.id, can_set=not agent_older_than(relay.agent, AGENT_REBOOT_OFFSET)))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:rbt:set$"))
+async def relay_reboot_set(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«✏️ Задать сдвиг»: ask for the minutes after 01:00 UTC."""
+    try:
+        if not await _guard(callback, services):
+            return
+        relay = await _reboot_relay(callback, services, state)
+        if relay is None:
+            return
+        assert callback.from_user is not None and relay.agent is not None
+        if agent_older_than(relay.agent, AGENT_REBOOT_OFFSET):
+            await safe_callback_answer(callback, t("relay_reboot_agent_old", name=relay.name,
+                                                   version=agent_release(relay.agent)), show_alert=True)
+            return
+        if not await require_totp(callback, state, services, action="relay_reboot"):
+            return
+        auto = (await services.relays.reboot_slots(callback.from_user.id)).get(relay.id, REBOOT_OFFSET_DEFAULT)
+        await state.set_state(AdminRelayStates.reboot_offset)
+        await state.update_data(relay_id=relay.id)
+        await safe_callback_answer(callback)
+        await _message(callback).answer(
+            t("relay_reboot_ask", name=code(relay.name), auto=auto,
+              current=reboot_current_text(reboot_status_of(relay.agent.last_status))),
+            reply_markup=relay_cancel_keyboard(f"admin:relay:{relay.id}:ag:rbt"),
+        )
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.message(AdminRelayStates.reboot_offset)
+async def relay_reboot_input(message: Message, state: FSMContext, services: Services) -> None:
+    try:
+        if not await _guard_message(message, services):
+            return
+        assert message.from_user is not None
+        relay_id = int((await state.get_data()).get("relay_id") or 0)
+        if not await still_elevated(services, message.from_user.id):
+            await _reauth(message, state, relay_id)
+            return
+        try:
+            minutes = parse_offset(message.text or "")
+        except InvalidOperation as exc:
+            await _retry(message, exc, f"admin:relay:{relay_id}:ag:rbt")
+            return
+        relay = await services.relays.get(message.from_user.id, relay_id)
+        progress = await message.answer(t("relay_reboot_working", name=h(relay.name)))
+        try:
+            outcome = await services.relays.set_reboot_offset(message.from_user.id, relay_id, minutes)
+        except ServiceError as exc:
+            await state.clear()
+            await safe_edit_message_text(progress, t("relay_reboot_failed", error=h(service_error_text(exc))),
+                                         reply_markup=relay_back_keyboard(relay_id))
+            return
+        await state.clear()
+        lines = [t("relay_reboot_done", name=h(outcome.relay.name), time=slot_time(minutes), minutes=minutes)]
+        if not outcome.applied:
+            lines.append(t("relay_reboot_done_pending"))
+        elif outcome.reboot is not None and outcome.reboot.next_run is not None:
+            lines.append(t("relay_reboot_done_next", next=h(format_next(outcome.reboot.next_run) or "")))
+        await safe_edit_message_text(progress, "\n".join(lines), reply_markup=relay_back_keyboard(relay_id))
+    except Exception as exc:
+        await answer_message_error(message, exc)
+
+
+def _reboot_push_line(push: RebootPush) -> str:
+    name = h(f"{push.relay.label} · {push.relay.name}")
+    if push.unchanged:
+        return t("relay_reboot_auto_unchanged", name=name, time=slot_time(push.minutes))
+    if push.outcome is not None:
+        key = "relay_reboot_auto_set" if push.outcome.applied else "relay_reboot_auto_set_pending"
+        return t(key, name=name, time=slot_time(push.minutes), minutes=push.minutes)
+    error = service_error_text(push.error) if push.error is not None else t("internal_error")
+    return t("relay_reboot_auto_failed", name=name, error=h(error))
+
+
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:rbt:auto$"))
+async def relay_reboot_auto(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«⚙️ Авто для всех relay»: every managed relay to the bot's slot, the hub last."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        relay_id = _relay_id(callback.data)
+        if not await require_totp(callback, state, services, action="relay_reboot"):
+            return
+        await safe_callback_answer(callback)
+        await _edit(callback, t("relay_reboot_auto_working"), InlineKeyboardMarkup(inline_keyboard=[]))
+        pushes = await services.relays.auto_reboot_offsets(callback.from_user.id)
+        lines = [t("relay_reboot_auto_title")]
+        lines.extend(_reboot_push_line(push) for push in pushes)
+        if not pushes:
+            lines.append(t("relay_reboot_auto_none"))
         await _edit(callback, "\n".join(lines), relay_back_keyboard(relay_id))
     except Exception as exc:
         await answer_callback_error(callback, exc)

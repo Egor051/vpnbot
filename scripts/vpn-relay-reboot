@@ -1,0 +1,223 @@
+#!/usr/bin/python3 -I
+"""vpn-relay-reboot — the relay's slot of the scheduled reboot, and its guard (docs/relay.md «Scheduled reboot»).
+
+Main reboots on days 5, 10, 15, 20, 25, 30 at 01:00 UTC (deploy/host/systemd/even-day-reboot.timer).
+A relay runs the same units, its timer moved by ``RELAY_REBOOT_OFFSET_MIN`` of its .env
+(0..MAX_OFFSET minutes after 01:00; absent = DEFAULT_OFFSET), so main, the hub and the edges
+never reboot at once — the bot gives each relay 30 min x its place, the hub last.
+
+    vpn-relay-reboot render --template FILE [--env FILE]
+        the timer drop-in (deploy/host/systemd/even-day-reboot-offset.conf with @REBOOT_TIME@
+        replaced) — what deploy.sh installs (render=reboot-offset) and what the agent's
+        `reboot-offset-set` writes: ONE renderer, so a deploy finds the agent's copy synced.
+        Exit 2 on a RELAY_REBOOT_OFFSET_MIN that is not 0..MAX_OFFSET.
+    vpn-relay-reboot slot [--env FILE]
+        offset_min=… time=HH:MM calendar=… source=env|default (read-only)
+    vpn-relay-reboot check [--root DIR]
+        even-day-reboot.service's ExecCondition= (deploy/host/systemd/even-day-reboot-guard.conf):
+        exit 0 — reboot; exit 1 — skip THIS run (systemd: condition failed, not an error),
+        while something must not be cut off by a reboot:
+          * an agent call holds its lock (/run/vpn-relay-agent.lock: update, rollback,
+            apply, an SSH port step, …), or a deploy holds /run/vpn-bot-deploy.lock;
+          * the update/rollback unit or the deploy unit is still running
+            (vpn-relay-update.service, vpn-bot-deploy.service);
+          * an SSH port migration is under way: a step of it holds its lock, or its state
+            file (/var/lib/vpn-bot/ssh-migration.json) says phase 1 — both ports listen,
+            the move waits for its proof. Not a phase 1 a superadmin parked with
+            «Оставить 22» (`hold`): that one may last for months, and a reboot keeps both
+            ports as they are (the socket drop-in is on disk), so it does not hold back
+            the reboot.
+        The timer is Persistent=false: a skipped run is not made up for, the next slot is
+        five days later. Every verdict goes to stdout (the unit's journal).
+
+Stdlib only, no venv: the relay runs it with the system python (python3 -I).
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import subprocess  # noqa: S404 — fixed argv lists of systemctl, never a shell
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+ENV_FILE = "/opt/vpn-service/.env"
+KEY = "RELAY_REBOOT_OFFSET_MIN"
+# The base slot (main's): 01:00 UTC; the days are the timer's own.
+BASE_MINUTES = 60
+DAYS = "*-*-05,10,15,20,25,30"
+DEFAULT_OFFSET = 30
+# At most six hours after main: 07:00 UTC (10:00 MSK), never into the next day.
+MAX_OFFSET = 360
+PLACEHOLDER = "@REBOOT_TIME@"
+ENV_MAX = 1 << 20
+
+AGENT_LOCK = "/run/vpn-relay-agent.lock"
+DEPLOY_LOCK = "/run/vpn-bot-deploy.lock"
+MIGRATION_LOCK = "/run/vpn-bot-ssh-migration.lock"
+MIGRATION_STATE = "/var/lib/vpn-bot/ssh-migration.json"
+BUSY_UNITS = ("vpn-relay-update.service", "vpn-bot-deploy.service")
+
+SELFTEST = os.environ.get("VPN_RELAY_REBOOT_SELFTEST") == "1"
+
+
+class Refused(Exception):
+    """A value this helper does not accept (exit 2)."""
+
+
+def env_sed_val(text: str, key: str) -> str:
+    """scripts/deploy.sh's env_sed_val (vpn-bot-ssh-port's copy): optional `export`,
+    spaces around `=`, an inline `# comment`, quotes, the last assignment wins."""
+    rx = re.compile(r"^\s*(?:export\s+)?" + re.escape(key) + r"\s*=\s*(.*)$")
+    val: str | None = None
+    for line in text.split("\n"):
+        m = rx.match(line)
+        if m:
+            val = m.group(1)
+    if val is None:
+        return ""
+    val = re.sub(r"\s*#.*$", "", val)
+    for q in ('"', "'"):
+        if len(val) >= 2 and val.startswith(q) and val.endswith(q):
+            val = val[1:-1]
+    return val.rstrip()
+
+
+def read_env(path: str) -> str:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(ENV_MAX).decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return ""
+
+
+def parse_offset(raw: str) -> int:
+    """RELAY_REBOOT_OFFSET_MIN as minutes: "" is the default; anything but 0..MAX_OFFSET is refused."""
+    value = raw.strip()
+    if value == "":
+        return DEFAULT_OFFSET
+    if not re.fullmatch(r"[0-9]{1,4}", value) or int(value) > MAX_OFFSET:
+        raise Refused(f"{KEY}={value!r}: minutes after 01:00 UTC, 0..{MAX_OFFSET}")
+    return int(value)
+
+
+def slot(env_text: str) -> dict[str, str]:
+    raw = env_sed_val(env_text, KEY)
+    offset = parse_offset(raw)
+    minutes = BASE_MINUTES + offset
+    hhmm = f"{minutes // 60:02d}:{minutes % 60:02d}"
+    return {"offset_min": str(offset), "time": hhmm, "calendar": f"{DAYS} {hhmm}:00",
+            "source": "env" if raw.strip() else "default"}
+
+
+def render(template: str, env_text: str) -> str:
+    if template.count(PLACEHOLDER) != 1:
+        raise Refused(f"the template must carry {PLACEHOLDER} exactly once")
+    return template.replace(PLACEHOLDER, slot(env_text)["time"])
+
+
+# --------------------------------------------------------------------------- #
+# check — the ExecCondition of even-day-reboot.service on a relay
+# --------------------------------------------------------------------------- #
+def held(path: Path) -> bool:
+    """Another process holds a lock on *path* (a lock file that is not there is free)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return False
+
+
+def unit_active(unit: str) -> bool:
+    try:
+        out = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True,  # noqa: S603, S607
+                             timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.stdout.strip() in ("active", "activating", "reloading", "deactivating")
+
+
+def migration_running(path: Path) -> bool:
+    """The SSH port migration is in phase 1 and nobody parked it (``hold``)."""
+    try:
+        with open(path, "rb") as fh:
+            data = json.loads(fh.read(ENV_MAX).decode("utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    return data.get("phase") == 1 and data.get("hold") is not True
+
+
+def reasons_to_wait(root: str = "") -> list[str]:
+    """Why the reboot must not run now ([] = it may)."""
+    def p(path: str) -> Path:
+        return Path(root + path) if root else Path(path)
+
+    why: list[str] = []
+    if held(p(AGENT_LOCK)):
+        why.append(f"an agent call holds {AGENT_LOCK} (update, rollback, apply, an SSH port step)")
+    if held(p(DEPLOY_LOCK)):
+        why.append(f"a deploy holds {DEPLOY_LOCK}")
+    for unit in BUSY_UNITS:
+        if unit_active(unit):
+            why.append(f"{unit} is running")
+    if held(p(MIGRATION_LOCK)):
+        why.append(f"an SSH port migration step holds {MIGRATION_LOCK}")
+    if migration_running(p(MIGRATION_STATE)):
+        why.append(f"an SSH port migration is in phase 1 ({MIGRATION_STATE})")
+    return why
+
+
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="vpn-relay-reboot", description="the relay's scheduled reboot slot and guard")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p_render = sub.add_parser("render")
+    p_render.add_argument("--template", required=True)
+    p_render.add_argument("--env", default=ENV_FILE)
+    p_slot = sub.add_parser("slot")
+    p_slot.add_argument("--env", default=ENV_FILE)
+    p_check = sub.add_parser("check")
+    p_check.add_argument("--root", default="")
+    args = parser.parse_args(argv)
+    try:
+        if args.cmd == "render":
+            with open(args.template, encoding="utf-8") as fh:
+                template = fh.read(ENV_MAX)
+            sys.stdout.write(render(template, read_env(args.env)))
+            return 0
+        if args.cmd == "slot":
+            for key, value in slot(read_env(args.env)).items():
+                print(f"{key}={value}")
+            return 0
+        if args.root and not SELFTEST:
+            raise Refused("--root is the test seam (VPN_RELAY_REBOOT_SELFTEST=1)")
+        why = reasons_to_wait(args.root)
+        if why:
+            print("vpn-relay-reboot: the scheduled reboot is SKIPPED this time — " + "; ".join(why)
+                  + " (Persistent=false: the next slot is the next one)")
+            return 1
+        print("vpn-relay-reboot: nothing running that a reboot would cut off — rebooting")
+        return 0
+    except Refused as exc:
+        print(f"vpn-relay-reboot: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"vpn-relay-reboot: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

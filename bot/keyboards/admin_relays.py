@@ -128,6 +128,8 @@ def relay_card_keyboard(
         # An operator's public key into root's authorized_keys (agent 10, docs/relay.md
         # «Adding your SSH key»); an older agent is told to update first.
         rows.append(_row(t("btn_relay_ssh_key"), f"{base}:ag:key"))
+        # Its slot of the scheduled reboot (agent 11, docs/relay.md «Scheduled reboot»).
+        rows.append(_row(t("btn_relay_reboot"), f"{base}:ag:rbt"))
         rows.append(_row(t("btn_relay_detach"), f"{base}:ag:detach"))
         if fallback:
             # The hub role of the fallback mode (bot/handlers/admin_fallback.py).
@@ -152,6 +154,17 @@ def relay_ssh_key_done_keyboard(relay_id: int, tag: str, *, others: bool) -> Inl
     rows = []
     if others:
         rows.append(_row(t("btn_relay_ssh_key_all"), f"admin:relay:{relay_id}:ag:keyall:{tag}"))
+    rows.append(_row(t("btn_relay_page"), f"admin:relay:{relay_id}"))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def relay_reboot_keyboard(relay_id: int, *, can_set: bool) -> InlineKeyboardMarkup:
+    """«🔁 Перезагрузка по расписанию»: set this relay's offset (an agent 11+), put every
+    relay in the bot's order, back to the relay's page."""
+    rows = []
+    if can_set:
+        rows.append(_row(t("btn_relay_reboot_set"), f"admin:relay:{relay_id}:ag:rbt:set"))
+    rows.append(_row(t("btn_relay_reboot_auto"), f"admin:relay:{relay_id}:ag:rbt:auto"))
     rows.append(_row(t("btn_relay_page"), f"admin:relay:{relay_id}"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

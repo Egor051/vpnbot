@@ -276,7 +276,7 @@ def test_the_agent_adds_the_key_once(relay: Host) -> None:
     key = parse_operator_key(line)
     assert payload["authorized_key"] == {"added": True, "fingerprint": key.fingerprint, "type": "ED25519",
                                          "bits": 256, "comment": "me@laptop"}
-    assert payload["personal_keys"] == 2 and payload["agent"] == "10"
+    assert payload["personal_keys"] == 2 and payload["agent"] == agent.AGENT_VERSION
     assert relay.keys.read_bytes() == before + (line + "\n").encode()
     assert stat.S_IMODE(relay.keys.stat().st_mode) == 0o600
     assert _keygen_calls(relay) and "-E sha256 -f" in _keygen_calls(relay)[0]

@@ -33,6 +33,8 @@ main|unit-prop:even-day-reboot.timer:ActiveState|-|active|an enabled timer that 
 main|path-regular|/etc/resolv.conf|-|the main server resolves through a plain resolv.conf from the repo (deploy/host/dns/resolv.conf), not resolved's stub symlink
 
 # --- relay ---------------------------------------------------------------------
+relay|unit-prop:even-day-reboot.timer:UnitFileState|-|enabled|the scheduled reboot is how kernel and library updates take effect on a relay too; a disabled timer silently stops them
+relay|unit-prop:even-day-reboot.timer:ActiveState|-|active|an enabled timer that is not running schedules nothing until the next boot
 relay|unit-prop:ufw.service:UnitFileState|-|masked|the relay's INPUT filter is table inet vpnrelay_input (vpn-relay-apply); UFW's own forward chain (policy DROP) is a second base chain on the forward hook and would drop the relayed 443 whatever table ip vpnrelay says
 
 # --- both roles ----------------------------------------------------------------

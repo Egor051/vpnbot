@@ -51,6 +51,8 @@ PAIRING_STATES = frozenset({"pending", "completed", "cancelled", "expired"})
 # bot's key is gone there, and an interrupted delete/detach resumes without a second
 # uninstall. A status written later never drops it (record_agent_status).
 AGENT_UNINSTALLED_KEY = "uninstalled_at"
+# What patch_agent_status may replace on its own (a fixed set: the key is a JSON path).
+PATCHABLE_STATUS_KEYS = frozenset({"reboot"})
 PAIRING_KINDS = frozenset({"new", "attach"})
 
 # Columns an update may change. ``name`` is absent on purpose: it is the value
@@ -490,6 +492,22 @@ class RelayRepository:
                 status_json(status), now, agent_version, relay_id,
                 1 if status.get(AGENT_UNINSTALLED_KEY) else 0, f"$.{AGENT_UNINSTALLED_KEY}",
             ),
+        )
+        await self.db.commit()
+        return cursor.rowcount == 1
+
+    async def patch_agent_status(self, relay_id: int, key: str, value: object) -> bool:
+        """One key of the last ``status`` answer replaced by what another agent call just
+        returned for it (``reboot-offset-set``: ``reboot``), its time left as it is — the
+        rest of the answer is no newer. False when the relay has no agent or no valid
+        status, or ``uninstall`` already ran there."""
+        if key not in PATCHABLE_STATUS_KEYS:
+            raise ValueError(f"not a patchable status key: {key!r}")
+        cursor = await self.db.conn.execute(
+            "UPDATE relays SET agent_status_json = json_set(agent_status_json, ?, json(?)) "
+            "WHERE id = ? AND ssh_host IS NOT NULL AND agent_status_json IS NOT NULL "
+            "AND json_valid(agent_status_json) AND json_extract(agent_status_json, ?) IS NULL",
+            (f"$.{key}", json.dumps(value, sort_keys=True), relay_id, f"$.{AGENT_UNINSTALLED_KEY}"),
         )
         await self.db.commit()
         return cursor.rowcount == 1

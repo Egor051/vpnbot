@@ -158,6 +158,7 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_relays.relay_subs_plan": "view: the subscription plan (nothing written); the run is gated (relay_edit)",
     "admin_relays.relay_subs_legacy_toggle": "view: an old toggle shows the plan of what it means now",
     "admin_relays.relay_check_now": "view: one health probe of the relay, read-only",
+    "admin_relays.relay_reboot": "view: the relay's reboot slot and the bot's proposal; setting either is gated (relay_reboot)",
     "admin_relays.relay_delete_prompt": "view: the deletion choices; each is gated (relay_delete*, relay_uninstall)",
     "admin_relays.relay_add_name": "step: «Добавить relay» (the name); the code is issued gated (relay_pair)",
     "admin_relays.relay_add_suggested_name": "step: «Добавить relay» (the suggested name)",
