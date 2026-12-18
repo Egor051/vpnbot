@@ -1195,7 +1195,7 @@ offset**, so main, the hub and the edges never go down together: 01:00 UTC +
 - **What the deploy installs** (`MANAGED_HOST_FILES`, role relay): main's two units; the timer's
   drop-in `even-day-reboot.timer.d/10-vpnrelay-offset.conf` — a template (`render=reboot-offset`)
   that `scripts/vpn-relay-reboot render` fills with the time (an empty `OnCalendar=` drops main's
-  01:00 first); the service's drop-in `even-day-reboot.service.d/10-vpnrelay-guard.conf`; the
+  01:00 first; the calendar names `UTC` itself, so a relay in another time zone keeps its slot); the service's drop-in `even-day-reboot.service.d/10-vpnrelay-guard.conf`; the
   helper `/usr/local/sbin/vpn-relay-reboot` (`required`). The deploy enables the timer, never runs
   the service; a changed slot restarts the timer (re-armed, nothing runs). A
   `RELAY_REBOOT_OFFSET_MIN` outside 0..360 reads `cannot-render` and stops Phase 1. Host-check:
@@ -1209,7 +1209,10 @@ offset**, so main, the hub and the edges never go down together: 01:00 UTC +
   ports stay as they are across a reboot). The next slot is five days later.
 - **The bot's order** (`services/relay_reboot.py`): 30 min × the relay's place — the edges by id,
   the hub last (more than 12 relays share the six hours evenly). The bot sets it on a new relay
-  at its pairing (and moves the hub when a new edge would otherwise reboot after it).
+  at its pairing (and moves the hub when a new edge would otherwise reboot after it). A relay
+  removed since moves the places but not the others' timers: when another edge already runs
+  the new relay's slot, it takes the earliest slot of the order nobody runs, and no other edge
+  is touched («⚙️ Авто для всех relay» puts every relay back on its place).
 - **In the admin panel.** The card shows the slot, where it comes from and the next run as
   systemd has it, with a warning when the timer is not enabled/active, when `.env` holds an
   invalid value, or when systemd still runs an older slot (the next update applies it); `status`

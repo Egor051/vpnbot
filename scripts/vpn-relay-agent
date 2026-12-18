@@ -1510,20 +1510,28 @@ def cmd_reboot_offset_set(args: dict[str, str]) -> dict[str, Any]:
             write_atomic(ENV_FILE, before)
             raise Failed(f"vpn-relay-reboot render exit {rendered.returncode} ({REBOOT_OFFSET_KEY} restored): "
                          f"{tail(rendered.stdout + rendered.stderr, 3)}")
-        steps: list[tuple[str, subprocess.CompletedProcess[str]]] = []
+        # A try-restart that stops the timer and then fails to start it leaves it stopped:
+        # the rollback starts it again if it ran before, or the relay would not reboot at
+        # all until the next boot.
+        was_active = run(["systemctl", "is-active", REBOOT_TIMER], timeout=30).stdout.strip() == "active"
         try:
             write_atomic(REBOOT_DROPIN, rendered.stdout, 0o644, owner=(0, 0))
             for what, argv in (("daemon-reload", ["systemctl", "daemon-reload"]),
                                ("try-restart", ["systemctl", "try-restart", REBOOT_TIMER])):
                 done = run(argv, timeout=60)
-                steps.append((what, done))
                 if done.returncode != 0:
                     raise Failed(f"systemctl {what} exit {done.returncode}: {tail(done.stdout + done.stderr, 3)}")
         except (Failed, OSError) as exc:
             write_atomic(ENV_FILE, before)
             _restore(REBOOT_DROPIN, old_dropin, 0o644)
             run(["systemctl", "daemon-reload"], timeout=60)
-            raise Failed(f"{exc} — {REBOOT_OFFSET_KEY} and the timer's drop-in restored") from None
+            restarted = ""
+            if was_active:
+                again = run(["systemctl", "start", REBOOT_TIMER], timeout=60)
+                if again.returncode != 0:
+                    restarted = (f"; {REBOOT_TIMER} did not start again (exit {again.returncode}): "
+                                 f"{tail(again.stdout + again.stderr, 2)}")
+            raise Failed(f"{exc} — {REBOOT_OFFSET_KEY} and the timer's drop-in restored{restarted}") from None
     return {"reboot_applied": True, "reboot": reboot_facts(read_env())}
 
 

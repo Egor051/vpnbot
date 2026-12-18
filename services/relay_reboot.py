@@ -60,6 +60,24 @@ def reboot_slots(relays: Iterable[Relay]) -> dict[int, int]:
     return {relay_id: step * (place + 1) for place, relay_id in enumerate(ordered)}
 
 
+def pairing_slot(relays: Iterable[Relay], new_id: int, taken: Iterable[int]) -> int:
+    """The new relay's slot at its pairing: its place's from :func:`reboot_slots`, unless
+    another relay reboots then already — a relay removed since the others were set moves
+    the places, not their timers — then the earliest slot of the order nobody has.
+
+    *taken*: the offsets the OTHER edges run now (as their agents last said). A hub's own
+    place counts as taken too: the pairing moves the hub there."""
+    relays = list(relays)
+    slots = reboot_slots(relays)
+    busy = set(taken) | {slots[r.id] for r in relays if r.is_hub and r.id != new_id}
+    own = slots[new_id]
+    if own not in busy:
+        return own
+    free = [value for value in sorted(slots.values()) if value not in busy]
+    # Every slot taken (offsets set by hand): the place's own, as `auto` would give.
+    return free[0] if free else own
+
+
 def next_slot(offset: int, now: datetime) -> datetime:
     """The next run of a timer at *offset* (UTC), from *now* — when the agent has no ``next``."""
     now = now.astimezone(UTC)

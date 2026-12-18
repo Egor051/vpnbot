@@ -40,6 +40,7 @@ from services.relay_reboot import (
     REBOOT_OFFSET_DEFAULT,
     REBOOT_OFFSET_MAX,
     next_slot,
+    pairing_slot,
     parse_offset,
     reboot_slots,
     reboot_status_of,
@@ -101,7 +102,7 @@ def test_render_writes_the_slot(tmp_path: Path, env_text: str | None, time: str)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout == TEMPLATE.read_text(encoding="utf-8").replace("@REBOOT_TIME@", time)
     lines = [ln for ln in proc.stdout.splitlines() if ln and not ln.startswith("#")]
-    assert lines == ["[Timer]", "OnCalendar=", f"OnCalendar=*-*-05,10,15,20,25,30 {time}:00"]
+    assert lines == ["[Timer]", "OnCalendar=", f"OnCalendar=*-*-05,10,15,20,25,30 {time}:00 UTC"]
 
 
 @pytest.mark.parametrize("value", ["361", "-5", "abc", "1.5", "30m", "00090", "99999"])
@@ -124,7 +125,7 @@ def test_slot_says_where_the_value_comes_from(tmp_path: Path) -> None:
     env.write_text("RELAY_REBOOT_OFFSET_MIN=60\n", encoding="utf-8")
     proc = _helper(tmp_path, "slot", "--env", str(env))
     assert proc.stdout.splitlines() == ["offset_min=60", "time=02:00",
-                                        "calendar=*-*-05,10,15,20,25,30 02:00:00", "source=env"]
+                                        "calendar=*-*-05,10,15,20,25,30 02:00:00 UTC", "source=env"]
     proc = _helper(tmp_path, "slot", "--env", str(tmp_path / "none"))
     assert "offset_min=30" in proc.stdout and "source=default" in proc.stdout
 
@@ -238,11 +239,26 @@ def test_the_constants_of_the_helper_the_agent_and_the_bot_agree() -> None:
     assert "Persistent" not in TEMPLATE.read_text(encoding="utf-8")
 
 
+@pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="needs systemd-analyze")
+def test_the_rendered_calendar_is_utc_whatever_the_host_zone() -> None:
+    # 01:00 UTC + 90 min is 02:30 UTC on a relay set to Moscow time too (03:30 local would
+    # be the slot of another relay); without the UTC the same line meant 23:30 UTC.
+    line = next(ln for ln in _rendered("02:30").splitlines() if ln.startswith("OnCalendar=*"))
+    proc = subprocess.run(  # noqa: S603 — fixed argv
+        ["systemd-analyze", "calendar", line.removeprefix("OnCalendar=")],  # noqa: S607
+        capture_output=True, text=True, timeout=30, check=False,
+        env={**os.environ, "TZ": "Europe/Moscow", "LC_ALL": "C"},
+    )
+    assert proc.returncode == 0, proc.stderr
+    utc = next(ln for ln in proc.stdout.splitlines() if "(in UTC):" in ln)
+    assert utc.rstrip().endswith("02:30:00 UTC"), proc.stdout
+
+
 def test_the_template_and_the_guard() -> None:
     tpl = TEMPLATE.read_text(encoding="utf-8")
     assert tpl.count("@REBOOT_TIME@") == 1
     settings = [ln for ln in tpl.splitlines() if ln and not ln.startswith("#")]
-    assert settings == ["[Timer]", "OnCalendar=", "OnCalendar=*-*-05,10,15,20,25,30 @REBOOT_TIME@:00"]
+    assert settings == ["[Timer]", "OnCalendar=", "OnCalendar=*-*-05,10,15,20,25,30 @REBOOT_TIME@:00 UTC"]
     guard = [ln for ln in GUARD.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
     assert guard == ["[Service]", "ExecCondition=/usr/local/sbin/vpn-relay-reboot check"]
     assert '"scripts/vpn-relay-reboot|/usr/local/sbin/vpn-relay-reboot|required|relay"' in DEPLOY_SH.read_text(
@@ -360,10 +376,10 @@ def test_the_host_check_reads_the_rendered_copy(tmp_path: Path) -> None:
 from test_vpn_relay_agent import Host  # noqa: E402
 
 SHOW = ("LoadState=loaded\nUnitFileState=enabled\nActiveState=active\nNextElapseUSecRealtime=@1766197800\n"
-        "TimersCalendar={ OnCalendar=*-*-05,10,15,20,25,30 @TIME@:00 ; next_elapse=@1766197800 }")
+        "TimersCalendar={ OnCalendar=*-*-05,10,15,20,25,30 @TIME@:00 UTC ; next_elapse=@1766197800 }")
 
 
-def _agent_host(tmp_path: Path, *, timer: bool = True, fail: str = "") -> Host:
+def _agent_host(tmp_path: Path, *, timer: bool = True, fail: str = "", active: bool = True) -> Host:
     host = Host(tmp_path)
     host.pair(paired=True)
     if timer:
@@ -383,11 +399,11 @@ def _agent_host(tmp_path: Path, *, timer: bool = True, fail: str = "") -> Host:
         host.stub(
             "systemctl",
             f'if [[ "$1" == show ]]; then\n'
-            f'  if [[ -f "{dropin}" ]]; then t=$(sed -n "s/^OnCalendar=.* \\([0-9][0-9]:[0-9][0-9]\\):00$/\\1/p" "{dropin}")\n'
+            f'  if [[ -f "{dropin}" ]]; then t=$(sed -n "s/^OnCalendar=.* \\([0-9][0-9]:[0-9][0-9]\\):00 UTC$/\\1/p" "{dropin}")\n'
             f'  else t=01:00; fi\n'
             f'  printf "%s\\n" "{show}" | sed "s/02:30/$t/"; exit 0\nfi\n'
             f'[[ "$1" == "{fail}" ]] && exit 1\n'
-            'case "$1" in is-active) echo active;; esac\nexit 0\n',
+            f'case "$1" in is-active) echo {"active" if active else "inactive"};; esac\nexit 0\n',
         )
 
     host.stubs = stubs  # type: ignore[method-assign]
@@ -435,6 +451,35 @@ def test_a_failed_step_puts_env_and_the_drop_in_back(tmp_path: Path, step: str) 
     rc, payload = host.run("reboot-offset-set minutes=200")
     assert rc == 4 and "restored" in payload["error"] and step in payload["error"], payload
     assert _env(host) == before and dropin.read_text(encoding="utf-8") == _rendered("01:30")
+    # The timer ran before: the rollback starts it again (a failed try-restart may have
+    # stopped it), after the old drop-in is loaded.
+    calls = host.host_calls()
+    failed = calls.index(f"systemctl {step}" + (" even-day-reboot.timer" if step == "try-restart" else ""))
+    assert calls.index("systemctl start even-day-reboot.timer") > failed
+    assert calls[failed + 1:].index("systemctl daemon-reload") < calls[failed + 1:].index(
+        "systemctl start even-day-reboot.timer")
+
+
+def test_a_rollback_does_not_start_a_timer_that_was_stopped(tmp_path: Path) -> None:
+    host = _agent_host(tmp_path, fail="try-restart", active=False)
+    rc, payload = host.run("reboot-offset-set minutes=200")
+    assert rc == 4 and "restored" in payload["error"], payload
+    assert "systemctl start even-day-reboot.timer" not in host.host_calls()
+
+
+def test_a_timer_that_does_not_start_again_is_named_in_the_error(tmp_path: Path) -> None:
+    host = _agent_host(tmp_path)
+    original = host.stubs
+
+    def stubs() -> None:
+        original()
+        # try-restart and start fail, the rest succeeds.
+        host.stub("systemctl", 'case "$1" in try-restart|start) echo "no such thing" >&2; exit 1;; '
+                               'is-active) echo active;; esac\nexit 0\n')
+
+    host.stubs = stubs  # type: ignore[method-assign]
+    rc, payload = host.run("reboot-offset-set minutes=200")
+    assert rc == 4 and "even-day-reboot.timer did not start again (exit 1)" in payload["error"], payload
 
 
 def test_a_first_drop_in_that_fails_is_removed_again(tmp_path: Path) -> None:
@@ -487,6 +532,19 @@ def test_slots_edges_by_id_the_hub_last() -> None:
     # More relays than six hours hold at 30 min: an even step, never two on one slot.
     many = reboot_slots([_r(i) for i in range(1, 16)] + [_r(99, hub=True)])
     assert len(set(many.values())) == 16 and max(many.values()) <= REBOOT_OFFSET_MAX and many[99] == max(many.values())
+
+
+def test_the_pairing_slot_is_one_nobody_runs() -> None:
+    # Edges 1, 2, 3 at 30, 60, 90, the hub at 120; edge 2 goes and edge 4 comes. Its place
+    # is the third (90), which edge 3 still runs: it takes 60, the slot nobody has.
+    relays = [_r(1), _r(3), _r(4), _r(7, hub=True)]
+    assert pairing_slot(relays, 4, [30, 90]) == 60
+    # Nothing in the way: the place's own slot.
+    assert pairing_slot(relays, 4, [30, 60]) == 90
+    # The hub's place is never handed out (the pairing moves the hub there); every other
+    # slot run by hand: the place's own, as «auto» would set it.
+    assert pairing_slot([_r(1), _r(2), _r(9, hub=True)], 2, [30, 60]) == 60
+    assert pairing_slot([_r(1)], 1, []) == 30
 
 
 @pytest.mark.parametrize(("text", "minutes"), [("0", 0), (" 90 ", 90), ("360", 360)])
@@ -589,6 +647,20 @@ async def test_a_new_edge_moves_the_hub_to_the_end(world: Any) -> None:
     hub_now = reboot_status_of((await world.relay_repo.get_by_id(hub.id)).agent.last_status)
     assert hub_now is not None and hub_now.offset_min == 60
     assert edge.id > hub.id
+
+
+async def test_a_pairing_after_a_removal_takes_a_slot_nobody_runs(world: Any) -> None:
+    await _paired(world, "ru2")
+    second = await _paired(world, "ru3")
+    await _paired(world, "ru4")
+    world.client.replies["uninstall"] = AgentReply(0, {"ok": True, "uninstall": {"ok": True}})
+    await world.service.delete(ADMIN, second.id, with_keys=False)
+    world.sent.clear()
+    fourth = await _paired(world, "ru5")
+    # Its place is the third (90), which ru4 still runs: it takes ru3's 60, nobody else moves.
+    assert [r for r in world.sent if r.startswith("reboot-offset-set")] == ["reboot-offset-set minutes=60"]
+    stored = reboot_status_of((await world.relay_repo.get_by_id(fourth.id)).agent.last_status)
+    assert stored is not None and stored.offset_min == 60
 
 
 async def test_an_older_agent_gets_no_slot_and_the_pairing_stands(world: Any) -> None:

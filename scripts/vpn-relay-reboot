@@ -110,7 +110,7 @@ def slot(env_text: str) -> dict[str, str]:
     offset = parse_offset(raw)
     minutes = BASE_MINUTES + offset
     hhmm = f"{minutes // 60:02d}:{minutes % 60:02d}"
-    return {"offset_min": str(offset), "time": hhmm, "calendar": f"{DAYS} {hhmm}:00",
+    return {"offset_min": str(offset), "time": hhmm, "calendar": f"{DAYS} {hhmm}:00 UTC",
             "source": "env" if raw.strip() else "default"}
 
 
