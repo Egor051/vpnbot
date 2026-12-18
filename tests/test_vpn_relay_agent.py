@@ -1128,8 +1128,9 @@ def test_update_and_the_bot_wait_for_a_deploy_without_a_total_limit() -> None:
     from services.relays import AGENT_UPDATE_TIMEOUT
 
     text = AGENT.read_text(encoding="utf-8")
-    assert '_transient("vpn-relay-update", "--internal-update", None)' in text
-    assert '_transient("vpn-relay-update", "--internal-rollback", None)' in text
+    assert 'UPDATE_UNIT = "vpn-relay-update"' in text
+    assert '_transient(UPDATE_UNIT, "--internal-update", None)' in text
+    assert '_transient(UPDATE_UNIT, "--internal-rollback", None)' in text
     assert "quiet=UPDATE_QUIET_LIMIT" in text
     assert "UPDATE_TIMEOUT" not in text
     per_test = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]
@@ -1436,6 +1437,7 @@ def test_update_writes_its_progress_while_it_runs_and_update_status_reads_it(rep
     assert rc == 0 and payload["update"]["state"] == "succeeded"
     rc, status = host.run("update-status")
     assert rc == 0 and status["update"]["state"] == "succeeded"
+    assert "unit" in status, "agent 12: whether the deploy's unit still runs"
     # The running state seen mid-way is gone now; the progress the bot read then is
     # what deploy_progress made of the output so far:
     assert agent.deploy_progress("[deploy:step 3/8 tests]\n[deploy:tests total=10]\n.....\n")["tests"] == {
@@ -1533,8 +1535,8 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
     assert rc == 3 and not [c for c in host.calls() if c.startswith("vpn-relay-apply")]
 
 
-def test_the_agent_says_version_11() -> None:
-    assert agent.AGENT_VERSION == "11" and "input-filter" in agent.COMMANDS
+def test_the_agent_says_version_12() -> None:
+    assert agent.AGENT_VERSION == "12" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback",
             "authorized-key-add", "reboot-offset-set"} <= set(agent.COMMANDS)
 

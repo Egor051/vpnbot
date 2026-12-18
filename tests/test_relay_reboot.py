@@ -382,6 +382,7 @@ def test_the_host_check_reads_the_rendered_copy(tmp_path: Path) -> None:
 # 4. The agent
 # --------------------------------------------------------------------------- #
 from test_vpn_relay_agent import Host  # noqa: E402
+from test_vpn_relay_agent import agent as agent_module  # noqa: E402
 
 SHOW = ("LoadState=loaded\nUnitFileState=enabled\nActiveState=active\nNextElapseUSecRealtime=@1766197800\n"
         "TimersCalendar={ OnCalendar=*-*-05,10,15,20,25,30 @TIME@:00 UTC ; next_elapse=@1766197800 }")
@@ -519,7 +520,7 @@ def test_status_carries_the_reboot_and_the_host_timers(tmp_path: Path) -> None:
     host.env_path.write_text(_env(host) + "RELAY_REBOOT_OFFSET_MIN=abc\n", encoding="utf-8")
     rc, payload = host.run("status")
     assert rc == 0, payload
-    assert payload["agent"] == "11"
+    assert payload["agent"] == agent_module.AGENT_VERSION
     assert payload["reboot"]["source"] == "invalid" and payload["reboot"]["offset_min"] is None
     assert payload["units"]["even-day-reboot.timer"] == "active"
     assert payload["units"]["vpn-bot-host-check.timer"] == "active"
