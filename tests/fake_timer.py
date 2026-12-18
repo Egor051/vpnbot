@@ -25,7 +25,7 @@ SETTLE_TIMEOUT = 30.0
 class FakeTimer(Timer):
     def __init__(self, start: float = 1000.0) -> None:
         self.t = start
-        self._waiters: list[tuple[float, asyncio.Future[None]]] = []
+        self._waiters: list[tuple[float, asyncio.Future[None], asyncio.Event]] = []
         # How many waits have parked so far (a waiter that wakes and waits again
         # counts again): what advance() and parked() synchronise on.
         self.parks = 0
@@ -38,7 +38,7 @@ class FakeTimer(Timer):
         if event.is_set():
             return True
         due: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        entry = (self.t + timeout, due)
+        entry = (self.t + timeout, due, event)
         self._waiters.append(entry)
         self.parks += 1
         self._changed.set()
@@ -80,10 +80,39 @@ class FakeTimer(Timer):
         *settle*, return once each of them has parked again (it did its step's work),
         within *timeout* seconds of real time. Returns how many woke."""
         self.t += seconds
-        due = [future for deadline, future in self._waiters if deadline <= self.t and not future.done()]
+        # A waiter whose event is already set is on its way out (its task has not run yet):
+        # it ends without parking again, so it is not woken nor waited for.
+        due = [future for deadline, future, event in self._waiters
+               if deadline <= self.t and not future.done() and not event.is_set()]
         target = self.parks + len(due)
         for future in due:
             future.set_result(None)
         if settle:
             await self.parked(target, timeout=timeout)
         return len(due)
+
+    async def drive(self, task: asyncio.Future[object], step: float, *, steps: int = 1000,
+                    timeout: float = SETTLE_TIMEOUT) -> int:
+        """Move time by *step* until *task* is done; how many steps it took. After each
+        step: until every waiter it woke has parked again, or *task* ended (a follower
+        that returned its verdict never parks again). At most *steps* steps."""
+        loop = asyncio.get_running_loop()
+        for taken in range(steps):
+            if task.done():
+                return taken
+            target = self.parks + await self.advance(step, settle=False)
+            deadline = loop.time() + timeout
+            while self.parks < target and not task.done():
+                self._changed.clear()
+                changed = asyncio.ensure_future(self._changed.wait())
+                try:
+                    await asyncio.wait({changed, task}, timeout=max(0.0, deadline - loop.time()),
+                                       return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    changed.cancel()
+                if loop.time() >= deadline and self.parks < target and not task.done():
+                    raise AssertionError(f"FakeTimer.drive: {self.parks} of {target} waits parked again "
+                                         f"after {timeout:g} s and the task still runs")
+        if not task.done():
+            raise AssertionError(f"FakeTimer.drive: the task still runs after {steps} steps of {step:g} s")
+        return steps
