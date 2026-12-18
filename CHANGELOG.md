@@ -27,6 +27,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the units); the relay card shows the slot and the next run; «🔁 Перезагрузка по расписанию» sets
   one relay's offset or puts every relay in order (30 min × its place, the hub last) — also done
   for a new relay at its pairing. docs/relay.md «Scheduled reboot».
+- **Relay host plumbing on a par with main**: deploy.sh installs the journal cap
+  (`journald.conf.d/10-vpn-bot.conf`, `SystemMaxUse=500M`) and the swap tuning
+  (`99-swap-tuning.conf`) on relays too, and a relay-only `99-relay-forwarding.conf`
+  (`net.core.netdev_max_backlog = 5000`, `net.core.default_qdisc = fq`) — of main's network
+  sysctls only what acts on forwarded traffic, not the socket buffers, `somaxconn`, BBR or the
+  MPTCP switch. `deploy/host/invariants.list` pins the values for role relay, so host-check
+  catches drift. docs/host-state.md.
 
 ### Fixed
 

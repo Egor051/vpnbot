@@ -136,6 +136,9 @@ The relay runs no bot, so it sends no offsite backup: its files come back from t
 | `/etc/systemd/system/vpn-bot-ssh-port.service` | repo-managed (`unit`) | deploy.sh | as on main |
 | `/var/lib/vpn-bot/ssh-migration.json` | state | `vpn-bot-ssh-port` | as on main (no bot reads it here) |
 | `/etc/systemd/system/vpn-bot-host-check.service`, `.timer` | repo-managed (`unit`) | deploy.sh | as on main; the relay's verdict stays in its journal — [Between deploys](#between-deploys) |
+| `/etc/systemd/journald.conf.d/10-vpn-bot.conf` | repo-managed (`journald`) | deploy.sh | as on main: `SystemMaxUse=500M` (`journald.conf` itself is not restored to the package default on a relay) |
+| `/etc/sysctl.d/99-swap-tuning.conf` | repo-managed (`sysctl`) | deploy.sh | as on main |
+| `/etc/sysctl.d/99-relay-forwarding.conf` | repo-managed (`sysctl`) | deploy.sh | relay only: `net.core.netdev_max_backlog = 5000`, `net.core.default_qdisc = fq` — of main's network sysctls only what acts on forwarded traffic; a relay terminates no client TCP, so `99-network-buffers.conf` (socket buffers, `somaxconn`), `99-bbr.conf` and `90-no-mptcp.conf` stay main's |
 | `/etc/systemd/system/even-day-reboot.service`, `.timer` | repo-managed (`unit`) | deploy.sh | as on main: the deploy enables the timer, never runs the service |
 | `/etc/systemd/system/even-day-reboot.timer.d/10-vpnrelay-offset.conf` | template + host values (`unit`, `render=reboot-offset`) | deploy.sh, rendered from `RELAY_REBOOT_OFFSET_MIN`; the agent's `reboot-offset-set` | the relay's slot: 01:00 UTC + the offset (absent: 30 min) — [relay.md → Scheduled reboot](relay.md#scheduled-reboot) |
 | `/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf` | repo-managed (`unit`) | deploy.sh | `ExecCondition=vpn-relay-reboot check`: a run is skipped while an update, a rollback, a deploy or an SSH port migration runs |

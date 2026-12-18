@@ -938,6 +938,13 @@ MANAGED_HOST_FILES=(
   "ucf:/usr/share/openssh/sshd_config|/etc/ssh/sshd_config|0644|root:root|pristine|relay"
   "deploy/host/systemd/vpn-bot-host-check.service|/etc/systemd/system/vpn-bot-host-check.service|0644|root:root|unit|relay"
   "deploy/host/systemd/vpn-bot-host-check.timer|/etc/systemd/system/vpn-bot-host-check.timer|0644|root:root|unit|relay"
+  # Host plumbing as on main: the journal's cap (SystemMaxUse) and the swap tuning — same
+  # files. Of main's network sysctls only what acts on FORWARDED traffic, in a file of its
+  # own (the backlog, fq): a relay terminates no client TCP, so main's socket buffers,
+  # somaxconn, BBR and the MPTCP switch stay main's (docs/host-state.md, relay).
+  "deploy/host/journald/10-vpn-bot.conf|/etc/systemd/journald.conf.d/10-vpn-bot.conf|0644|root:root|journald|relay"
+  "deploy/host/sysctl/99-swap-tuning.conf|/etc/sysctl.d/99-swap-tuning.conf|0644|root:root|sysctl|relay"
+  "deploy/host/sysctl/99-relay-forwarding.conf|/etc/sysctl.d/99-relay-forwarding.conf|0644|root:root|sysctl|relay"
   # Scheduled reboot, main's two units, moved by RELAY_REBOOT_OFFSET_MIN in .env (01:00
   # UTC + the offset; docs/relay.md «Scheduled reboot») so main, the hub and the edges
   # never reboot at once. The timer's drop-in is a TEMPLATE (render=reboot-offset:
