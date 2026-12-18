@@ -20,6 +20,7 @@ ECDSA generated, RSA built from numbers (no prime search: cheap on one CPU). The
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import functools
 import hashlib
@@ -43,6 +44,7 @@ from services.relay_operator_keys import (
     MAX_KEY_COMMENT,
     MAX_KEY_LINE,
     OPERATOR_KEY_TYPES,
+    PRIVATE_KEY_MARKERS,
     OPERATOR_KEYS_MAX,
     RSA_MAX_BITS,
     RSA_MIN_BITS,
@@ -105,6 +107,17 @@ def _ssh_dss() -> str:
 # --------------------------------------------------------------------------- #
 # 1. One rule, two sides
 # --------------------------------------------------------------------------- #
+def _pem(kind: str, body: str) -> str:
+    """A private key as pasted from a file: header, body lines, footer (put together here,
+    so no whole key block stands in the source)."""
+    dashes = "-" * 5
+    return f"{dashes}BEGIN {kind}PRIVATE KEY{dashes}\n{body}{dashes}END {kind}PRIVATE KEY{dashes}\n"
+
+
+# Not a key: the shape of one (the base64 is filler).
+_PRIVATE_WHOLE = _pem("OPENSSH ", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n" * 5)
+
+
 CASES: dict[str, tuple[Any, str | None]] = {
     "ed25519": (lambda: ed25519_key() + " me@laptop", None),
     "ed25519 bare": (ed25519_key, None),
@@ -139,6 +152,11 @@ CASES: dict[str, tuple[Any, str | None]] = {
     "blank": (lambda: "   \n", "one_line"),
     "nul": (lambda: ed25519_key() + " a\x00", "one_line"),
     "private key": (lambda: "-----BEGIN OPENSSH PRIVATE KEY-----", "private"),
+    # A whole private key is many lines: still «private» (the bot deletes only those).
+    "private key, whole": (lambda: _PRIVATE_WHOLE, "private"),
+    "PEM private key, whole": (lambda: _pem("RSA ", "MIIEowIBAAKCAQEA\n" * 3), "private"),
+    "PuTTY key": (lambda: "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPrivate-Lines: 1\nAAAA\n",
+                  "private"),
 }
 
 
@@ -191,6 +209,7 @@ def test_the_constants_are_the_agents() -> None:
     assert agent.OPERATOR_KEY_TYPES == OPERATOR_KEY_TYPES
     assert (agent.RSA_MIN_BITS, agent.RSA_MAX_BITS, agent.MAX_KEY_COMMENT) == (RSA_MIN_BITS, RSA_MAX_BITS, MAX_KEY_COMMENT)
     assert agent.MAX_KEY_STDIN == MAX_KEY_LINE
+    assert agent.PRIVATE_KEY_MARKERS == PRIVATE_KEY_MARKERS
     said = set(re.findall(r'_key_refused\("([a-z_]+)"', AGENT.read_text(encoding="utf-8")))
     assert said == set(KEY_REASONS)
 
@@ -321,7 +340,7 @@ def test_the_ssh_dir_is_closed_to_others(relay: Host) -> None:
         pytest.param(lambda: ed25519_key() + "\n" + other_ed25519_key() + "\n", "one_line", id="two_lines"),
         pytest.param(lambda: "x" * 20000, "one_line", id="too_long"),
         pytest.param(lambda: "", "one_line", id="nothing"),
-        pytest.param(lambda: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl\n", "one_line", id="private_multiline"),
+        pytest.param(lambda: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl\n", "private", id="private_multiline"),
         pytest.param(lambda: "-----BEGIN OPENSSH PRIVATE KEY-----", "private", id="private"),
         pytest.param(_ssh_dss, "type", id="dss"),
     ],
@@ -433,6 +452,25 @@ async def test_the_key_goes_on_stdin_and_is_kept(world: Any) -> None:
     # Twice: kept once.
     await world.service.add_authorized_key(ADMIN, relay.id, key)
     assert len(await world.service.operator_keys(ADMIN)) == 1
+
+
+async def test_two_keys_added_at_once_are_both_kept(world: Any) -> None:
+    first, second = await _paired(world, "ru2"), await _paired(world, "ru3")
+    one, two = parse_operator_key(ed25519_key() + " one"), parse_operator_key(other_ed25519_key() + " two")
+    world.client.replies["authorized-key-add"] = _ok_add()
+    read = world.relay_repo.operator_ssh_keys
+
+    async def slow_read() -> list[str]:
+        # The other superadmin's call runs between this read and the write that follows.
+        lines = await read()
+        await asyncio.sleep(0.01)
+        return lines
+
+    world.relay_repo.operator_ssh_keys = slow_read  # type: ignore[method-assign]
+    await asyncio.gather(world.service.add_authorized_key(ADMIN, first.id, one),
+                         world.service.add_authorized_key(ADMIN, second.id, two))
+    world.relay_repo.operator_ssh_keys = read  # type: ignore[method-assign]
+    assert sorted(k.line for k in await world.service.operator_keys(ADMIN)) == sorted([one.line, two.line])
 
 
 @pytest.mark.parametrize("reason", ["options", "rsa_short", "bot_key", "keygen"])
@@ -599,6 +637,10 @@ async def test_a_bad_line_asks_again_and_a_private_key_is_deleted(world: Any, pa
     secret = _Chat("-----BEGIN OPENSSH PRIVATE KEY-----")
     await panel.relay_ssh_key_input(secret, state, panel_services)  # type: ignore[arg-type]
     assert secret.deleted and t("relay_ssh_key_private") in secret.replies[-1].sent[-1][0]
+    # A whole private key pasted (many lines) goes too, not «one line, please».
+    whole = _Chat(_PRIVATE_WHOLE)
+    await panel.relay_ssh_key_input(whole, state, panel_services)  # type: ignore[arg-type]
+    assert whole.deleted and t("relay_ssh_key_private") in whole.replies[-1].sent[-1][0]
     assert not [r for r, _ in world.sent if r == "authorized-key-add"]
 
 

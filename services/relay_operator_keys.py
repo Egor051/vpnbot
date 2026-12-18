@@ -35,12 +35,14 @@ from cryptography.hazmat.primitives.serialization import load_ssh_public_key
 from services.errors import InvalidOperation
 
 # The agent's OPERATOR_KEY_TYPES / RSA_MIN_BITS / RSA_MAX_BITS / MAX_KEY_COMMENT /
-# MAX_KEY_STDIN (tests/test_relay_operator_keys.py holds them together).
+# MAX_KEY_STDIN / PRIVATE_KEY_MARKERS (tests/test_relay_operator_keys.py holds them together).
 OPERATOR_KEY_TYPES = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa")
 RSA_MIN_BITS = 3072
 RSA_MAX_BITS = 16384
 MAX_KEY_COMMENT = 200
 MAX_KEY_LINE = 16384
+# What only a PRIVATE key holds: PEM/OpenSSH («-----BEGIN … PRIVATE KEY-----») and PuTTY's .ppk.
+PRIVATE_KEY_MARKERS = ("PRIVATE KEY", "PuTTY-User-Key-File")
 # schema_meta: a JSON list of the key lines the bot pushes to a new relay (newest last).
 OPERATOR_KEYS_META_KEY = "relay_operator_ssh_keys"
 OPERATOR_KEYS_MAX = 8
@@ -100,12 +102,14 @@ def refusal_reason(exc: InvalidOperation) -> str | None:
 def parse_operator_key(raw: str) -> OperatorKey:
     """*raw* (what the superadmin sent) as an operator's key, or InvalidOperation with
     the reason (:func:`refusal_reason`) — the agent's parse_operator_key, the same rules."""
+    # A private key first, whatever else is wrong with the text: a whole one pasted is many
+    # lines, and only the «private» refusal takes the message off the chat.
+    if any(marker in raw for marker in PRIVATE_KEY_MARKERS):
+        raise _refused("private", "это приватный ключ")
     text = raw[:-1] if raw.endswith("\n") else raw
     text = text[:-1] if text.endswith("\r") else text
     if len(text) > MAX_KEY_LINE or not text.strip() or any(c in text for c in "\r\n\x00"):
         raise _refused("one_line", "одна строка публичного ключа")
-    if "PRIVATE KEY" in text:
-        raise _refused("private", "это приватный ключ")
     fields = text.strip().split(None, 2)
     ktype = fields[0]
     if ktype not in OPERATOR_KEY_TYPES:

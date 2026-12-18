@@ -2167,9 +2167,12 @@ class RelayService:
                                       params={"name": relay.name, "type": key.type, "bits": key.bits,
                                               "min": RSA_MIN_BITS, "error": reply.error[:300]})
             self._require_ok(reply, relay)
-        await self.relays.set_operator_ssh_keys(
-            [k.line for k in with_key(kept_keys(await self.relays.operator_ssh_keys()), key)]
-        )
+        # Read, add and write the kept list under the lock: two superadmins adding keys at
+        # once would each write back the list they read, and one key would drop out of it.
+        async with self._lock:
+            await self.relays.set_operator_ssh_keys(
+                [k.line for k in with_key(kept_keys(await self.relays.operator_ssh_keys()), key)]
+            )
         await self._status_after(actor_user_id, relay.id)
         fingerprint = data.get("fingerprint")
         return AuthorizedKeyOutcome(

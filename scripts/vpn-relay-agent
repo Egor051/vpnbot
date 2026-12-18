@@ -1745,6 +1745,8 @@ OPERATOR_KEY_TYPES = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384
 RSA_MIN_BITS = 3072
 RSA_MAX_BITS = 16384
 MAX_KEY_COMMENT = 200
+# What only a PRIVATE key holds: PEM/OpenSSH («-----BEGIN … PRIVATE KEY-----») and PuTTY's .ppk.
+PRIVATE_KEY_MARKERS = ("PRIVATE KEY", "PuTTY-User-Key-File")
 # Any type OpenSSH knows: a line where one stands AFTER the first word has options.
 _ANY_KEY_TYPE = re.compile(
     r"(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521)"
@@ -1779,12 +1781,13 @@ def _wire_strings(data: bytes) -> list[bytes]:
 def parse_operator_key(raw: str) -> dict[str, Any]:
     """*raw* as an operator's key: {type, blob, comment, bits, line} — or Refused, the
     reason in ``authorized_key.refused`` (the bot's parse_operator_key, the same rules)."""
+    # A private key first, whatever else is wrong with the text (a whole one is many lines).
+    if any(marker in raw for marker in PRIVATE_KEY_MARKERS):
+        raise _key_refused("private", "that is a PRIVATE key — send the public one (the .pub line)")
     text = raw[:-1] if raw.endswith("\n") else raw
     text = text[:-1] if text.endswith("\r") else text
     if len(text) > MAX_KEY_STDIN or not text.strip() or any(c in text for c in "\r\n\x00"):
         raise _key_refused("one_line", "send ONE public key line: <type> <base64> [comment]")
-    if "PRIVATE KEY" in text:
-        raise _key_refused("private", "that is a PRIVATE key — send the public one (the .pub line)")
     fields = text.strip().split(None, 2)
     ktype = fields[0]
     if ktype not in OPERATOR_KEY_TYPES:
