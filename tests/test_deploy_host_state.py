@@ -635,7 +635,8 @@ def test_the_deploy_checks_comment_only_ssh_drift_after_the_port_plan() -> None:
     # The relay ships a translated ssh file too (00-vpnrelay-keyonly.conf): the same
     # step in its host-file block, or an old relay copy is refused for its comments.
     assert (
-        '\n    ssh_port_phase1 "$WT"\n    mh_ssh_comment_steps "$WT"\n    host_state_phase1 "$WT"\n'
+        '\n    ssh_port_phase1 "$WT"\n    relay_personal_key_phase1 "$WT"\n    mh_ssh_comment_steps "$WT"\n'
+        '    host_state_phase1 "$WT"\n'
         in text
     )
 
@@ -998,7 +999,8 @@ VALID_CLASSES = {"logrotate", "sysctl", "unit", "journald", "networkd", "hook", 
                  "pristine", "masked"}
 PRISTINE_SOURCE_RE = re.compile(r"dpkg:[a-z0-9][a-z0-9+.-]+|ucf:/[^\s|]+")
 # SUBSCRIPTION is not a protocol: SUBSCRIPTION_ENABLED, no uninstall marker.
-VALID_GATES = {"MTPROTO", "SOCKS5", "HYSTERIA2", "SUBSCRIPTION"}
+# PERSONAL_KEY is not a protocol either: root's personal keys (deploy.sh, RELAY PERSONAL KEY).
+VALID_GATES = {"MTPROTO", "SOCKS5", "HYSTERIA2", "SUBSCRIPTION", "PERSONAL_KEY"}
 
 
 def test_registry_entries_are_well_formed() -> None:

@@ -291,6 +291,9 @@ gate_open() {
   done
   if [[ -n "$when" && ! -e "$(fs "$when")" ]]; then return 1; fi
   [[ -n "$gate" ]] || return 0
+  # The relay's key-only drop-in: only where root keeps a personal key (deploy.sh,
+  # RELAY PERSONAL KEY) — the checkout's vpn-bot-ssh-port counts them, the agent's rule.
+  if [[ "$gate" == PERSONAL_KEY ]]; then (( $(personal_key_count) > 0 )); return; fi
   # Not a protocol: no uninstall marker, only SUBSCRIPTION_ENABLED.
   if [[ "$gate" == SUBSCRIPTION ]]; then is_true "$(env_val SUBSCRIPTION_ENABLED)"; return; fi
   case "$gate" in
@@ -301,6 +304,22 @@ gate_open() {
   [[ "$gate" == XRAY ]] && return 0
   val="$(env_val "${gate}_ENABLED")"
   is_true "$val"
+}
+
+# root's personal keys (authorized_keys lines without command=), from the checkout's
+# vpn-bot-ssh-port `personal-keys`; 0 when it cannot tell (the gate stays shut — the
+# safe side, as in deploy.sh).
+personal_key_count() {
+  local helper="${APP_DIR}/scripts/vpn-bot-ssh-port" out line n=""
+  local -a args=(--env "$ENV_FILE" --repo "$APP_DIR" --role "$ROLE")
+  if [[ -n "$ROOT" ]]; then args+=(--root "$ROOT"); fi
+  if [[ -f "$helper" ]] && out="$(python3 -I "$helper" "${args[@]}" personal-keys 2>/dev/null)"; then
+    while IFS= read -r line; do
+      if [[ "$line" == personal_keys=* ]]; then n="${line#personal_keys=}"; fi
+    done <<< "$out"
+  fi
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  printf '%s' "$n"
 }
 
 # The true values of config/settings.py _bool and of deploy.sh is_true
@@ -1561,6 +1580,7 @@ invariant_rows() {
 #   finish   proven: PENDING (phase 2: vpn-bot-ssh-port.service or the deploy) — a
 #            phase 2 that failed and was reverted is a WARN with its reason
 #   cancel   SSH_PORT went back before a proof: PENDING (the next deploy drops the other)
+#   keyless  relay: a start or a finish held back — root has no personal key: WARN
 #   refused  SSH_PORT is no port, the port of a service of this role, or ssh.socket is
 #            not active: MISMATCH
 # --------------------------------------------------------------------------- #
@@ -1610,6 +1630,10 @@ ssh_port_rows() {
       fi ;;
     wait|cancel)
       row PENDING ssh-port migration "$SSH_SOCKET_DROPIN" "${P[status]}" ;;
+    keyless)
+      # A relay without a personal key: the port is not moved on purpose (deploy.sh,
+      # RELAY PERSONAL KEY) — advice, never a stop.
+      row WARN ssh-port migration "$SSH_SOCKET_DROPIN" "${P[status]}" ;;
     finish)
       row PENDING ssh-port migration "$SSH_SOCKET_DROPIN" "${P[status]}$( (( PRE_INSTALL )) || printf ' (vpn-bot-ssh-port.service or the next deploy)')"
       if [[ -n "${P[last_error]:-}" ]]; then

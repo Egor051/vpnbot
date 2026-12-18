@@ -1117,6 +1117,42 @@ ask `sshd-check` itself, at most hourly per relay. A second password reset never
 password login on the hub. The same check is the first step of [«Довести до
 нормы»](#bringing-a-relay-to-the-defaults).
 
+### No personal key, no key-only
+
+**What happened on he3.** On 2026-12-18 a relay deploy moved SSH 22 → 54321 and installed
+`00-vpnrelay-keyonly.conf` while root's `authorized_keys` held only the agent's line and the hub's
+jump line — both with `command=`, neither gives a shell. Password login off, no key of a person's:
+a relay only the bot could enter.
+
+**The rule.** A *personal* key is an `authorized_keys` line without `command=` in its options
+(the same rule as «🧹 Убрать чужой override»). One counter for every path:
+`vpn-bot-ssh-port personal-keys` (deploy.sh, the host check and `install.sh` ask it; the agent
+keeps a copy, `tests/test_relay_personal_key.py` holds the two together). While a relay has
+**none**:
+
+- **deploy.sh** (Phase 1, `relay_personal_key_phase1`) does not install the key-only drop-in
+  (`gate=PERSONAL_KEY` in `MANAGED_HOST_FILES`: gated off — not installed, not judged; a copy that
+  is already there stays) and prints `[deploy:warn no_personal_key]` — the bot shows it in the
+  update's result, bold. A count it cannot get is treated as none.
+- **vpn-bot-ssh-port**: a `start` or a `finish` of the migration becomes `keyless` — ssh stays
+  where it listens; `begin` and `confirm-session` refuse (no proof written), `advance` closes
+  nothing. A cancel (back to the port that still listens) is never held back. Main is not affected.
+- **The agent** (9): `ssh-port-set` to a port ssh does not listen on and `ssh-port-finish` are
+  refused, `{"ssh_port": {"refused": "no_personal_key"}}`, nothing changed; `ssh-port-set` back to
+  a listening port still works (the rollback of «Довести»). `sshd_drift` is empty: key-only is not
+  expected.
+- **The host check**: the drop-in is judged only with a key; a held-back migration is a WARN
+  (`ssh-port migration … NOT moving`).
+- **`install.sh --relay`** counts them after it adds the bot's key and ends its report with a
+  framed warning. The installer never changes sshd's configuration itself — key-only comes with the
+  first deploy, and the deploy now waits for the key.
+- **The bot**: `status` carries `personal_keys` (a number), the card shows it, and with 0 a bold
+  warning; the superadmins get a message once per relay and pairing (`schema_meta`
+  `relay_personal_key_told`; told again if a key that was there goes).
+
+**What to do.** Add your own public key as a line without `command=` to root's
+`authorized_keys` on the relay; the next deploy turns key-only on and moves the port.
+
 ## Managing relays in the admin panel
 
 SUPERADMIN only. **🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🛰 Relay** — ONE screen for

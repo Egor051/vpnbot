@@ -15,9 +15,18 @@ from i18n import t
 from models.dto import Relay, RelayAgent, RelayPairing
 from repositories.relays import RelayUsage
 from services.relay_hardening import warning_line as hardening_warning_line
+from services.relay_personal_key import card_warning as personal_key_warning
 from services.relay_health import LEVEL_ICONS, ProbeResult
 from services.relay_pairing import format_port_specs
-from services.relays import IssuedPairing, PairingOutcome, RelayOverview, RouteInfo, agent_uninstalled, host_is_ipv4
+from services.relays import (
+    IssuedPairing,
+    PairingOutcome,
+    RelayOverview,
+    RouteInfo,
+    agent_uninstalled,
+    host_is_ipv4,
+    personal_keys_of,
+)
 from utils.formatting import code, format_msk_datetime, h
 
 # Renders a probe's one-line reason (the supervisor's ``reason``).
@@ -155,6 +164,10 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
     jump = status.get("jump")
     if isinstance(jump, dict) and isinstance(jump.get("open"), list):
         lines.append(t("relay_agent_status_jump", open=h(", ".join(map(str, jump["open"])) or "—")))
+    personal = personal_keys_of(status)
+    if personal is not None:
+        # root's authorized_keys lines without command= (agent 9+); 0 also has the bold warning.
+        lines.append(t("relay_agent_status_personal_keys", count=personal))
     return lines
 
 
@@ -203,6 +216,10 @@ def relay_card_text(
             ports=h(format_port_specs(agent.tcp_ports, agent.udp_ports)),
         )
     )
+    no_key = personal_key_warning(relay)
+    if no_key:
+        # Root has no personal key: no key-only login, no SSH port move (agent 9+).
+        lines.append(no_key)
     warning = hardening_warning_line(relay)
     if warning:
         # SSH on 22 / no input filter (what install.sh leaves a new relay with), until «Довести».

@@ -1283,6 +1283,8 @@ def test_every_key_of_every_repo_file_is_judged(tmp_path: Path, role: str) -> No
         assert {"sysctl", "sshd", "journald", "resolved"} <= families, families
     lab = HostLab(tmp_path)
     lab.host("etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\n")
+    # The relay's key-only drop-in is judged where root keeps a personal key (gate=PERSONAL_KEY).
+    lab.host("root/.ssh/authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOPER operator@laptop\n")
     for e in _real_registry():
         src, dst, cls, erole = e[0], e[1], e[4], e[5]
         if erole == role and cls not in {"absent", "pristine", "masked"} and (dst.startswith(("/etc/sysctl.d/", "/etc/ssh/sshd_config.d/"))

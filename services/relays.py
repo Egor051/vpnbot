@@ -432,6 +432,28 @@ def sshd_overrides_of(raw: object) -> tuple[SshdOverride, ...]:
     return tuple(found)
 
 
+def personal_keys_of(status: Mapping[str, Any] | None) -> int | None:
+    """An agent's ``personal_keys`` (9+): root's authorized_keys lines a person can log in
+    with (no command=). None when the status does not say (an older agent, none kept).
+    0 is the state docs/relay.md «No personal key, no key-only» is about: the relay's
+    deploys neither enable key-only login nor move the SSH port until one is added."""
+    raw = (status or {}).get("personal_keys")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
+
+
+def no_personal_key(reply: AgentReply) -> bool:
+    """The agent refused a step that would leave a key-only relay with no key of a person's."""
+    if reply.ok:
+        return False
+    for key in ("ssh_port", "sshd_override", "authorized_key"):
+        part = reply.payload.get(key)
+        if isinstance(part, Mapping) and part.get("refused") == "no_personal_key":
+            return True
+    return False
+
+
 def sshd_drift_of(raw: object) -> dict[str, tuple[str, str]]:
     """An agent's ``sshd_drift``: {auth key: (effective, the repo's)}."""
     if not isinstance(raw, Mapping):
@@ -539,7 +561,7 @@ def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
     """What is kept of a status answer (no unbounded fields)."""
     keep = ("agent", "protocol", "target_host", "tcp", "udp", "live_target", "resolved", "ip_forward",
             "units", "ssh_ports", "egress", "checkout", "update", "check", "paired_at", "input_status", "jump",
-            "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni")
+            "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys")
     return {k: payload[k] for k in keep if k in payload}
 
 
@@ -2554,6 +2576,10 @@ class RelayService:
     @staticmethod
     def _require_ok(reply: AgentReply, relay: Relay | None = None) -> AgentReply:
         if not reply.ok:
+            if no_personal_key(reply):
+                # ssh-port-set / ssh-port-finish without a key of a person's (agent 9+).
+                raise RelayAgentError("нет личного ключа", key="relay_no_personal_key",
+                                      params={"name": relay.name if relay is not None else "relay"})
             if relay is not None and unknown_request(reply):
                 # An agent from before the request existed (input-confirm, jump): update it.
                 raise RelayAgentError(

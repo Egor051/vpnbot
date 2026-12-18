@@ -916,7 +916,10 @@ MANAGED_HOST_FILES=(
   "deploy/hysteria/10-vpnbot-restart.conf|/etc/systemd/system/hysteria-server.service.d/10-vpnbot-restart.conf|0644|root:root|unit|main|when=/etc/systemd/system/hysteria-server.service"
   "deploy/hysteria/10-vpnbot-restart.conf|/etc/systemd/system/hysteria-server@.service.d/10-vpnbot-restart.conf|0644|root:root|unit|main|when=/etc/systemd/system/hysteria-server@.service"
   # --- relay -----------------------------------------------------------------
-  "deploy/host/ssh/00-vpnrelay-keyonly.conf|/etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf|0644|root:root|ssh|relay"
+  # Key-only login, only where root keeps a key of a PERSON's (gate=PERSONAL_KEY: a line
+  # without command= in authorized_keys — RELAY PERSONAL KEY below). Without one it is
+  # neither installed nor judged; one already there stays (the gate is closed, not retired).
+  "deploy/host/ssh/00-vpnrelay-keyonly.conf|/etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf|0644|root:root|ssh|relay|gate=PERSONAL_KEY"
   # Local forwarding only: a hub forwards the bot's jump key to the relays behind it,
   # and nothing may open a listener (-R, TCP or Unix socket) — docs/relay.md.
   "deploy/host/ssh/00-vpnrelay-forwarding.conf|/etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf|0644|root:root|ssh|relay"
@@ -967,6 +970,24 @@ SSH_PORT_HELPER=""                     # Phase 1 copies the checkout's helper in
 SSH_PLAN_ACTION=""; SSH_PLAN_PORT=""; SSH_PLAN_CURRENT=""; SSH_PLAN_LISTEN=""; SSH_PLAN_FROM=""
 SSH_PLAN_TO=""; SSH_PLAN_PROOF=""; SSH_PLAN_PROOF_DETAIL=""; SSH_PLAN_STATUS=""; SSH_PLAN_ERROR=""
 SSH_FW_OPENED=0                        # Phase 2 opened SSH_PLAN_TO in UFW (rollback undoes it)
+# --------------------------------------------------------------------------- #
+# RELAY PERSONAL KEY — no key-only login without a key of the operator's
+# (docs/relay.md «No personal key, no key-only»)
+# --------------------------------------------------------------------------- #
+# A relay's root authorized_keys holds the agent's line and (a hub) the jump line, both
+# with command=; a PERSON logs in only with a line without it. he3, 2026-12-18: the deploy
+# moved ssh 22 -> 54321 and installed 00-vpnrelay-keyonly.conf with only those two lines
+# there — no password, no key of the operator's, no shell. Phase 1 (relay, not a release
+# rollback) asks the checkout's vpn-bot-ssh-port `personal-keys` (the agent's rule):
+#   >= 1  PERSONAL_KEY_ON=yes — the key-only drop-in is installed and judged as before
+#   0     PERSONAL_KEY_ON=no  — its entry (gate=PERSONAL_KEY) reads gated-off: not
+#         installed, not judged (a copy already there stays); the SSH port plan says
+#         `keyless` for a start or a finish, so the port does not move either; the deploy
+#         goes on and says so: [deploy:warn no_personal_key] (the bot shows it in bold,
+#         with «🔑 Добавить мой SSH-ключ»)
+#   ?     the helper could not tell: as 0 (the safe side), with a WARN
+PERSONAL_KEY_ON=""                     # yes | no — the gate of the key-only drop-in (relay)
+RELAY_PERSONAL_KEYS=""                 # the count Phase 1 found ("" = not asked)
 SSH_FINAL_STATUS=""
 declare -A MH_SSH_STEP=()              # dst -> 1: an ssh drift that is a migration step; "comments": only comments differ
 # --------------------------------------------------------------------------- #
@@ -1767,6 +1788,8 @@ mh_entry_state() {
     MH_STATE="gated-off"
     if [[ -n "$(mh_opt "$MH_OPTS" when)" && ! -e "$(mh_opt "$MH_OPTS" when)" ]]; then
       MH_DETAIL="$(mh_opt "$MH_OPTS" when) is absent on this host"
+    elif [[ "$(mh_opt "$MH_OPTS" gate)" == "PERSONAL_KEY" ]]; then
+      MH_DETAIL="root's authorized_keys has no personal key (only command= lines: the agent's, the jump key) — key-only login would lock the operator out; not installed until one is added"
     elif [[ -n "$(gate_protocol "$(mh_opt "$MH_OPTS" gate)")" ]] \
          && proto_uninstalled "$(gate_protocol "$(mh_opt "$MH_OPTS" gate)")"; then
       MH_DETAIL="$(gate_protocol "$(mh_opt "$MH_OPTS" gate)") was removed from this host (${UNINSTALL_MARKER_DIR}/$(gate_protocol "$(mh_opt "$MH_OPTS" gate)"))"
@@ -3000,6 +3023,7 @@ ssh_port_report_block() {
       "${SSH_PLAN_PORT:-?}" "$SSH_SOCKET_UNIT" "$SSH_PLAN_CURRENT" "${SSH_PLAN_LISTEN:-<nothing>}"
   fi
   case "$SSH_PLAN_ACTION" in
+    keyless) printf '    no personal key in root'"'"'s authorized_keys: the port does not move (RELAY PERSONAL KEY)\n' ;;
     start)   printf '    phase 1: both ports listen, the old one is not touched; the new one is closed only after a proof\n' ;;
     finish)  printf '    proof: %s — %s\n' "$SSH_PLAN_PROOF" "$SSH_PLAN_PROOF_DETAIL" ;;
     refused) printf '    a real deploy stops here; nothing is changed\n' ;;
@@ -7673,6 +7697,32 @@ relay_live_rc_text() {
 }
 
 # Phase 1, relay part. Read-only; die()s only on what Phase 2 could not survive.
+# RELAY PERSONAL KEY (the block at the top): PERSONAL_KEY_ON from the checkout's
+# vpn-bot-ssh-port `personal-keys`; after ssh_port_phase1 (it copies the helper), before
+# the host-file scan reads the gate. Read-only.
+relay_personal_key_phase1() {
+  local root="${1%/}" out line n=""
+  if [[ -n "$SSH_PORT_HELPER" && -f "$SSH_PORT_HELPER" ]] \
+     && out="$(ssh_port_helper "$root" personal-keys 2>/dev/null)"; then
+    while IFS= read -r line; do
+      if [[ "$line" == personal_keys=* ]]; then n="${line#personal_keys=}"; fi
+    done <<< "$out"
+  fi
+  if [[ ! "$n" =~ ^[0-9]+$ ]]; then
+    warn "relay: could not count root's personal keys (vpn-bot-ssh-port personal-keys) — treated as none: the key-only drop-in is not installed this time"
+    n=0
+  fi
+  RELAY_PERSONAL_KEYS="$n"
+  if (( n > 0 )); then
+    PERSONAL_KEY_ON="yes"
+    log "relay: root's authorized_keys has ${n} personal key(s) (lines without command=) — key-only login is safe"
+    return 0
+  fi
+  PERSONAL_KEY_ON="no"
+  warn "relay: root's authorized_keys has NO personal key (only command= lines: the agent's, the jump key) — key-only login (00-vpnrelay-keyonly.conf) is NOT installed and the SSH port does NOT move until you add your own key"
+  deploy_warn_marker no_personal_key "no personal key in root's authorized_keys: key-only login not enabled, the SSH port not moved — add your own key"
+}
+
 relay_phase1() {
   local rc hd hd_base hd_src hd_dst hd_state hd_policy u
   log "relay: rendering the ruleset from ${ENV_FILE} with the checkout's helper (vpn-relay-apply check --dry-run)"
@@ -7719,6 +7769,7 @@ relay_phase1() {
     log "host files and host invariants: left as they are (DEPLOY_ROLLBACK=1 — a release rollback restores code, helpers and units)"
   else
     ssh_port_phase1 "$WT"
+    relay_personal_key_phase1 "$WT"
     mh_ssh_comment_steps "$WT"
     host_state_phase1 "$WT"
     host_invariants_phase1 "$WT"
@@ -7754,6 +7805,11 @@ relay_phase1_report() {
   printf '  checkout          : %s -> %s %s%s\n' "$head_sha" "$(relay_target_text)" "$TAG" "$uptodate"
   printf '  %s\n' "$(relay_ref_report_line)"
   printf '  host role         : relay (NODE_ROLE=relay in %s)\n' "$ENV_FILE"
+  case "$PERSONAL_KEY_ON" in
+    yes) printf '  personal keys     : %s in root'"'"'s authorized_keys — key-only login is installed\n' "$RELAY_PERSONAL_KEYS" ;;
+    no)  printf '  personal keys     : NONE (only command= lines) — key-only login NOT installed, the SSH port NOT moved\n' ;;
+    *)   printf '  personal keys     : not asked (a release rollback leaves the host files as they are)\n' ;;
+  esac
   printf '  %s\n' "$(phase1_mem_report_line)"
   printf '  %s\n' "$(mtproxy_run_user_report_line)"
   printf '  not on this host  : vpn-bot, vpn-bot-subscription, hy2_auth, the DB, Xray, AmneziaWG,\n'

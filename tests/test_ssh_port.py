@@ -59,6 +59,9 @@ DEPLOY_LOCK = "/run/vpn-bot-deploy.lock"
 
 pytestmark = pytest.mark.timeout(90)
 
+AGENT_KEY_LINE = 'restrict,command="/usr/local/sbin/vpn-relay-agent" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBOT vpn-relay-agent\n'
+OPERATOR_KEY_LINE = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOPER operator@laptop\n"
+
 
 def _stub(path: Path, body: str) -> None:
     path.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
@@ -225,6 +228,9 @@ class Host:
         self.flag("ssh.service.active", "active")
         if role == "relay":
             self.flag("vpn-relay.service.active", "active")
+            # An operator's own key next to the bot's: a relay without one does not move
+            # its port at all (`keyless`, tests/test_relay_personal_key.py).
+            self.put("root/.ssh/authorized_keys", AGENT_KEY_LINE + OPERATOR_KEY_LINE)
         self.ssh_on(*listening)
 
     # --- fixtures -----------------------------------------------------------
@@ -1208,7 +1214,8 @@ def test_ssh_port_phase1_runs_before_the_host_file_scan_in_both_roles() -> None:
     assert 'ssh_port_phase1 "$WT"\nmh_ssh_comment_steps "$WT"\nhost_state_phase1 "$WT"' in text
     # The relay's: inside its DEPLOY_ROLLBACK guard (a release rollback leaves host files alone).
     assert (
-        '    ssh_port_phase1 "$WT"\n    mh_ssh_comment_steps "$WT"\n    host_state_phase1 "$WT"'
+        '    ssh_port_phase1 "$WT"\n    relay_personal_key_phase1 "$WT"\n    mh_ssh_comment_steps "$WT"\n'
+        '    host_state_phase1 "$WT"'
         in text
     )
     assert "ssh_port_phase2_pre\ninstall_managed_host_files\nssh_port_phase2_post" in text
@@ -1227,6 +1234,8 @@ def _hc_lab(tmp_path: Path, role: str, *, listen: tuple[int, ...], sshd_ports: t
     hc_stub(lab.stub / "journalctl", 'cat "$SD/journal" 2>/dev/null; exit 0\n')
     hc_stub(lab.stub / "ip", IP)
     lab.env.write_text(("NODE_ROLE=relay\n" if role == "relay" else "") + env, encoding="utf-8")
+    if role == "relay":
+        lab.host("root/.ssh/authorized_keys", AGENT_KEY_LINE + OPERATOR_KEY_LINE)
     lab.unit("ssh.socket", ActiveState="active",
              Listen="\nListen=".join(f"0.0.0.0:{p} (Stream)" for p in listen))
     lab.flag("ss", "".join(f'LISTEN 0 4096 0.0.0.0:{p} 0.0.0.0:* users:(("systemd",pid=1,fd=50))\n' for p in listen))

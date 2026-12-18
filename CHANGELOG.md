@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A relay without a personal SSH key is no longer made key-only, and its SSH port no longer
+  moves** (he3, 2026-12-18: 22 → 54321 and `00-vpnrelay-keyonly.conf` while root's
+  `authorized_keys` held only `command=` lines — the agent's and the jump key — a relay only the bot
+  could enter). Every path that turns key-only on or moves the port now asks first whether root has
+  a key without `command=` (`vpn-bot-ssh-port personal-keys`): deploy.sh gates the drop-in
+  (`gate=PERSONAL_KEY`) and prints `[deploy:warn no_personal_key]`; the migration plan becomes
+  `keyless` (`begin`/`confirm-session` refuse, a cancel still works); agent 9 refuses `ssh-port-set`
+  to a new port and `ssh-port-finish` (`no_personal_key`); the host check judges the drop-in only
+  with a key and WARNs about the held-back move; `install.sh --relay` ends with a framed warning.
+  `status` carries `personal_keys`; the relay card shows it, with a bold warning at 0, and the
+  superadmins are told once per relay and pairing. docs/relay.md «No personal key, no key-only».
+
 ## [3.5.1](https://github.com/Egor051/vpnbot/releases/tag/v3.5.1) — 2026-12-16
 
 ### Fixed

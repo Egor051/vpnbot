@@ -42,6 +42,14 @@ Proof — any one of (each must be later than the start of phase 1):
                runs phase 2 at once. A confirmation that never arrives proves
                nothing: the old port is closed only after it.
 
+NO PERSONAL KEY (relay, docs/relay.md «No personal key, no key-only»): when root's
+authorized_keys holds only command= lines (the agent's, the hub's jump key), the plan
+neither starts nor finishes a migration — `start` / `finish` read `keyless`, which keeps
+ssh where it listens now; `begin` and `confirm-session` refuse. A relay is key-only once
+deployed (00-vpnrelay-keyonly.conf, which deploy.sh installs only with a personal key),
+so a moved port with no key of the operator's is a relay nobody but the bot can enter
+(he3, 2026-12-18). A cancel back to the port that still listens is not held back.
+
 HOLD (relay): «Оставить 22» in the bot (`hold`): phase 1 stays as it is — both ports
 listen — and no proof finishes it, not even one this helper finds by itself, until
 `unhold` («Вернуться к переезду»). Kept in the state file (`hold`), so a deploy or
@@ -55,6 +63,9 @@ Usage (root, except `render` and a `plan` / `status` that can read what they nee
   vpn-bot-ssh-port plan             read-only: what this host should do now, as
                                     key=value lines (deploy.sh, vpn-bot-host-check)
   vpn-bot-ssh-port status           read-only: one line
+  vpn-bot-ssh-port personal-keys [--authorized-keys FILE]
+                                    read-only: personal_keys=N (root's authorized_keys
+                                    lines without command=) and authorized_keys=<path>
   vpn-bot-ssh-port render --template FILE --ports P[,P...]
   vpn-bot-ssh-port record --action start|finish|cancel --from P[,P] --to P
                           [--proof-kind K --proof-detail TEXT]     (deploy.sh)
@@ -169,6 +180,18 @@ CONN_RE = re.compile(r"Connection from (\S+) port (\d+) on (\S+) port (\d+)(?:\s
 LISTEN_RE = re.compile(r"^Listen=(.*):(\d+) \(Stream\)$")
 USERS_RE = re.compile(r'\("([^"]+)",pid=(\d+)')
 PORT_RE = re.compile(r"^[1-9][0-9]{0,4}$")
+# A RELAY without a personal key (docs/relay.md «No personal key, no key-only»): root's
+# authorized_keys is where install.json says (install.sh asked sshd), else the default.
+# The agent's line and the hub's jump line carry command= — no person logs in with them.
+RELAY_INSTALL_FILE = "/etc/vpn-relay/install.json"
+DEFAULT_AUTHORIZED_KEYS = "/root/.ssh/authorized_keys"
+AUTHORIZED_KEYS_MAX = 1 << 20
+# An authorized_keys line: [options] <type> <base64> [comment]; the options end where the
+# key type begins (scripts/vpn-relay-agent's _KEY_TYPE).
+_KEY_TYPE = re.compile(
+    r"(?:^|\s)(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521)"
+    r"|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s+AAAA"
+)
 EXIT_REFUSED = 3
 EXIT_REVERTED = 4
 EXIT_CANNOT = 5
@@ -307,6 +330,42 @@ def read_text(path: Path) -> str | None:
         raise Cannot(f"cannot read {path}: {exc}") from exc
     with os.fdopen(fd, encoding="utf-8", newline="") as fh:      # bytes as they are (a CR too)
         return fh.read()
+
+
+# --------------------------------------------------------------------------- #
+# Personal keys (relay): root's authorized_keys lines a person can log in with
+# --------------------------------------------------------------------------- #
+def authorized_keys_path(ctx: Ctx) -> Path:
+    """root's authorized_keys as install.sh found it (its install.json), else the
+    default — the rule of scripts/vpn-relay-agent's authorized_keys_path."""
+    try:
+        raw = read_text(ctx.host(RELAY_INSTALL_FILE))
+        data = json.loads(raw) if raw else None
+    except (Cannot, ValueError):
+        data = None
+    value = data.get("authorized_keys") if isinstance(data, dict) else None
+    return ctx.host(value) if isinstance(value, str) and value.startswith("/") else ctx.host(DEFAULT_AUTHORIZED_KEYS)
+
+
+def personal_keys(path: Path) -> int:
+    """root's authorized_keys lines a PERSON can log in with: a key without command=
+    in its options (the agent's line and the hub's jump line carry one). The rule of
+    scripts/vpn-relay-agent's personal_keys (tests/test_relay_personal_key.py runs both
+    on the same files); an unreadable file counts none. Read with a bound."""
+    try:
+        with open(path, "rb") as fh:
+            text = fh.read(AUTHORIZED_KEYS_MAX).decode("utf-8", errors="replace")
+    except OSError:
+        return 0
+    count = 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = _KEY_TYPE.search(line)
+        if match is not None and "command=" not in line[: match.start()].lower():
+            count += 1
+    return count
 
 
 # --------------------------------------------------------------------------- #
@@ -664,7 +723,7 @@ class Plan:
     current: list[int] = field(default_factory=list)
     fallback: list[int] = field(default_factory=list)
     state: str = "none"
-    action: str = ""      # steady | start | wait | finish | cancel
+    action: str = ""      # steady | start | wait | finish | cancel | keyless
     from_: list[int] = field(default_factory=list)
     to: int = 0
     since: int = 0
@@ -673,9 +732,19 @@ class Plan:
     done: str = ""
     last_error: str = ""
     hold: bool = False
+    # Relay: root's personal keys (-1: not counted, main); a start or a finish without one
+    # is `keyless` — nothing moves (compute_plan, docs/relay.md «No personal key, no key-only»).
+    personal_keys: int = -1
+    keyless_of: str = ""
 
     def status(self, ctx: Ctx) -> str:
         a, b = csv(self.from_), self.to
+        if self.action == "keyless":
+            what = (f"phase 2 would close {a}" if self.keyless_of == "finish"
+                    else f"phase 1 would start ({a} and {b})")
+            return (f"ssh port: NOT moving {a} -> {b} — root's authorized_keys has no personal key (only "
+                    f"command= lines: the agent's, the jump key); {what}, but with key-only login and no key of "
+                    "yours a lost port is a lost relay. Add your own key first; nothing moves until then")
         if self.action == "steady":
             return f"ssh port: {self.port} (SSH_PORT{', default' if self.source == 'default' else ''}){self.done}"
         if self.action == "start":
@@ -694,6 +763,21 @@ class Plan:
 
 
 def compute_plan(ctx: Ctx) -> Plan:
+    """What this host should do now. On a RELAY whose root has no personal key (only the
+    agent's and the jump key's command= lines) a migration neither starts nor finishes:
+    `start` and `finish` become `keyless`, which listens where ssh listens now — the
+    deploy renders the files for those ports (no change), `advance` and `begin` move
+    nothing. A cancel (back to the port ssh still listens on) is not held back."""
+    plan = _compute_plan(ctx)
+    if ctx.role == "relay":
+        plan.personal_keys = personal_keys(authorized_keys_path(ctx))
+        if plan.personal_keys == 0 and plan.action in ("start", "finish"):
+            plan.keyless_of, plan.action = plan.action, "keyless"
+            plan.listen, plan.proof = sorted(plan.current), None
+    return plan
+
+
+def _compute_plan(ctx: Ctx) -> Plan:
     resolve_role(ctx)
     plan = Plan(role=ctx.role)
     plan.port, plan.source = ssh_port(ctx)
@@ -765,6 +849,8 @@ def plan_lines(ctx: Ctx, plan: Plan) -> list[str]:
         f"waiting_for={one(waiting_for(ctx, plan.to)) if plan.to else ''}",
         f"status={one(plan.status(ctx))}",
         f"last_error={one(plan.last_error)}",
+        f"personal_keys={plan.personal_keys if plan.personal_keys >= 0 else ''}",
+        f"keyless_of={plan.keyless_of}",
     ]
 
 
@@ -1146,6 +1232,8 @@ def main(argv: Sequence[str]) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("plan")
     sub.add_parser("status")
+    p = sub.add_parser("personal-keys")
+    p.add_argument("--authorized-keys", default="")
     p = sub.add_parser("render")
     p.add_argument("--template", required=True)
     p.add_argument("--ports", required=True, type=ports_arg)
@@ -1209,6 +1297,13 @@ def main(argv: Sequence[str]) -> int:
             return 0
         if args.cmd == "status":
             print(compute_plan(ctx).status(ctx))
+            return 0
+        if args.cmd == "personal-keys":
+            # deploy.sh (the relay's key-only drop-in, gate=PERSONAL_KEY), vpn-bot-host-check
+            # and install.sh --relay ask here: one rule, the agent's.
+            path = ctx.host(args.authorized_keys) if args.authorized_keys.startswith("/") else authorized_keys_path(ctx)
+            print(f"personal_keys={personal_keys(path)}")
+            print(f"authorized_keys={path}")
             return 0
         resolve_role(ctx)
         if args.cmd == "record":
@@ -1322,6 +1417,9 @@ def confirm_session(ctx: Ctx, port: int, since: int, local_port: int, addr: str)
     st = _relay_phase1(ctx, since)
     if port != st.to:
         raise Refused(f"the migration goes to {st.to}, not {port} — the button is stale")
+    if personal_keys(authorized_keys_path(ctx)) == 0:
+        raise Refused(f"root's authorized_keys has no personal key (only command= lines) — phase 2 would close "
+                      f"{csv(st.from_)}; add your own key first. Nothing closed, no proof written")
     with deploy_lock(ctx) as got:
         if not got:
             raise Refused("a deploy holds the lock — confirm again once it is done")
@@ -1387,6 +1485,9 @@ def begin(ctx: Ctx, keep: int | None = None) -> int:
         plan = compute_plan(ctx)
         if ctx.role != "relay":
             raise Refused("relay only: the main server moves the port with a deploy")
+        if plan.action == "keyless":
+            raise Refused("root's authorized_keys has no personal key (only command= lines) — the SSH port does "
+                          "not move until you add your own key; nothing changed")
         if plan.action not in ("start", "cancel"):
             print(plan.status(ctx))
             return 0

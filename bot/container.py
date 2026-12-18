@@ -42,6 +42,7 @@ from services.ip_change import IpChangeService
 from services.relays import RelayService
 from services.server_status import ServerStatusService
 from services.relay_hardening import RelayHardeningMonitor
+from services.relay_personal_key import PersonalKeyMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
 from services.ssh_port import SshPortMonitor
 from services.ufw import UfwDeadmanMonitor
@@ -131,6 +132,9 @@ class Services:
     # superadmins once per file and mtime, with «🧹 Убрать чужой override»; resolves the
     # button's path. None only in lightweight test doubles.
     sshd_override: SshdOverrideMonitor | None = None
+    # A relay whose root has no personal key (services/relay_personal_key.py): tells the
+    # superadmins once per pairing, in bold. None only in lightweight test doubles.
+    personal_key: PersonalKeyMonitor | None = None
     # The UFW dead-man (scripts/vpn-bot-ufw-apply): tells the superadmins when a change
     # of the incoming policy waits for its proof (with «Подтвердить») and how it ended.
     # None only in lightweight test doubles.

@@ -88,6 +88,18 @@ and nothing else:
 cheap, every call) and `sshd_overrides` (the check's last.json, written by its daily
 timer and by `sshd-check`), so the bot notices a file that comes back.
 
+NO PERSONAL KEY, NO KEY-ONLY (docs/relay.md «No personal key, no key-only»). `status`
+carries `personal_keys`: root's authorized_keys lines a PERSON can log in with (no
+command= in the options — the agent's line and the jump line have one). With none,
+key-only login plus a moved SSH port leaves a relay only the bot can enter (he3,
+2026-12-18: 22 -> 54321 and 00-vpnrelay-keyonly.conf with only the agent's and the jump
+key in the file). So, while it is 0: `ssh-port-set` to a port ssh does not listen on and
+`ssh-port-finish` are refused (Failed, `ssh_port.refused` = no_personal_key), as
+`sshd-override-off` is; deploy.sh does not install the key-only drop-in and
+vpn-bot-ssh-port's plan does not move the port (`keyless`); `sshd_drift` is empty (the
+repo's key-only values are not expected then). A cancel back to a port ssh still
+listens on stays possible.
+
 THE SSH PORT (docs/host-state.md#the-ssh-port). A deploy moves ssh to SSH_PORT in two
 phases; phase 2 closes the old port only on a proof that the new one works from
 outside. `ssh-port-finish` IS that proof for a relay: the bot calls it on the NEW port
@@ -209,7 +221,11 @@ from typing import Any
 # is in ssh's argv on the main server, which any local user sees in `ps`); every answer,
 # a refusal included, carries `agent`, so the bot learns this version from its host-key
 # probe — a request with no secret — before it says hello. `hello <token>` still works.
-AGENT_VERSION = "8"
+# 9: personal_keys in the facts (root's authorized_keys lines without command=); without
+# one, ssh-port-set to a port ssh does not listen on and ssh-port-finish are refused
+# (refused: no_personal_key), and sshd_drift is empty — key-only is not in force by design
+# then (deploy.sh installs 00-vpnrelay-keyonly.conf only with a personal key).
+AGENT_VERSION = "9"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -852,10 +868,14 @@ def facts(*, with_check: bool) -> dict[str, Any]:
         "update": read_json(UPDATE_FILE) or {},
         "input_status": input_status(),
         "ssh_migration": ssh_migration(),
-        # A foreign sshd override: the effective auth keys against the repo's (cheap),
-        # and what the host check's last run named (module docstring).
-        "sshd_drift": sshd_drift(),
     }
+    # NO PERSONAL KEY, NO KEY-ONLY (module docstring): the count, and the drift only where
+    # the repo's key-only values are expected — with a personal key to log in with.
+    personal = personal_keys(authorized_keys_path())
+    data["personal_keys"] = personal
+    # A foreign sshd override: the effective auth keys against the repo's (cheap),
+    # and what the host check's last run named (module docstring).
+    data["sshd_drift"] = sshd_drift() if personal else {}
     overrides_rows, checked_at = host_check_rows(fresh=False)
     data["sshd_overrides"] = foreign_overrides(overrides_rows)
     data["host_check_at"] = checked_at
@@ -1314,6 +1334,16 @@ def _session() -> tuple[str, int] | None:
     return conn[0], int(conn[3])
 
 
+def require_personal_key(what: str) -> None:
+    """Failed (no_personal_key) while root has no key of a person's (module docstring)."""
+    if personal_keys(authorized_keys_path()) == 0:
+        raise Failed(
+            f"root's authorized_keys has no key without command= (only the agent's / the jump key): {what} would "
+            "leave a key-only relay nobody but the bot can enter — add your own key first; nothing changed",
+            extra={"ssh_port": {"refused": "no_personal_key"}, "personal_keys": 0},
+        )
+
+
 def cmd_ssh_port_finish(args: dict[str, str]) -> dict[str, Any]:
     """Phase 2 of the SSH port migration — only from a session that came in on the new port."""
     port, since = _port(args["port"]), _since(args["since"])
@@ -1324,6 +1354,7 @@ def cmd_ssh_port_finish(args: dict[str, str]) -> dict[str, Any]:
     addr, local_port = session
     if local_port != port:
         raise Refused(f"this session came in on {local_port}, not on {port}: call it on the new port")
+    require_personal_key("closing the old SSH port")
     with exclusive():
         done = _ssh_port_helper(["confirm-session", "--port", str(port), "--since", str(since),
                                  "--local-port", str(local_port), "--addr", addr])
@@ -1363,6 +1394,10 @@ def cmd_ssh_port_set(args: dict[str, str]) -> dict[str, Any]:
         before = read_env()
         if port in ports_of(env_value(before, "RELAY_FORWARD_TCP_PORTS")):
             raise Refused(f"tcp {port} is forwarded by this relay — it cannot be the SSH port")
+        if port not in ssh_ports():
+            # A new port starts a migration; back to a port ssh still listens on (a
+            # cancel, the rollback of «Довести») is never held back.
+            require_personal_key(f"moving SSH to {port}")
         write_atomic(ENV_FILE, env_with(before, {"SSH_PORT": str(port)}))
         # The port this session came in on stays open: the bot manages the relay
         # through it until it has proved the new one.
@@ -1496,10 +1531,16 @@ def foreign_overrides(rows: Sequence[dict[str, str]]) -> list[dict[str, Any]]:
     return [found[path] for path in sorted(found)]
 
 
+AUTHORIZED_KEYS_MAX = 1 << 20
+
+
 def personal_keys(path: Path) -> int:
-    """root's authorized_keys lines a person can log in with: a key without command=."""
+    """root's authorized_keys lines a person can log in with: a key without command=.
+    The rule of scripts/vpn-bot-ssh-port's personal_keys (deploy.sh, the host check and
+    install.sh ask that one; tests/test_relay_personal_key.py runs both). Read with a bound."""
     try:
-        text = path.read_text(encoding="utf-8")
+        with open(path, "rb") as fh:
+            text = fh.read(AUTHORIZED_KEYS_MAX).decode("utf-8", errors="replace")
     except OSError:
         return 0
     count = 0
