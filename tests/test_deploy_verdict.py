@@ -94,7 +94,10 @@ def test_the_bot_has_a_message_for_every_reason_and_step(locale: str) -> None:
 
     catalog = _CATALOGS[locale]
     keys = [f"deploy_reason_{r}" for r in DEPLOY_REASONS] + [f"deploy_step_{s}" for s in DEPLOY_STEPS]
-    warns = ["deploy_warn_upstream_preexisting", "deploy_warn_tests_unlimited", "deploy_warn_flaky_tests"]
+    # Every [deploy:warn <code>] deploy.sh can print (read out of it, not typed here).
+    warns = [f"deploy_warn_{c}" for c in sorted(set(re.findall(r"deploy_warn_marker ([a-z_]+)", DEPLOY_SH.read_text(
+        encoding="utf-8"))))]
+    assert {"deploy_warn_tests_unlimited", "deploy_warn_no_personal_key"} <= set(warns)
     missing = [k for k in [*keys, *warns] if k not in catalog]
     assert missing == []
 

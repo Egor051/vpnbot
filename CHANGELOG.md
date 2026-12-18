@@ -6,6 +6,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **«🔑 Добавить мой SSH-ключ»** on a relay's page and under the «no personal key» alert (TOTP
+  `relay_ssh_key`): send your public key as one line and it goes into root's `authorized_keys` on
+  the relay as a personal key. Agent 10's `authorized-key-add` reads the line on stdin and checks it
+  again — ssh-ed25519 / ecdsa-sha2-nistp256/384/521 / ssh-rsa of 3072+ bits, no options, `ssh-keygen
+  -l` accepts it, no duplicates, never a key that is there behind `command=` — and writes it
+  atomically (0600, `/root/.ssh` 0700, root:root); the answer is the fingerprint. The key is kept in
+  the bot's settings and pushed to every relay paired from then on; «📤 Применить ко всем relay»
+  sends it to every other relay at once. A private key sent by mistake is refused and deleted from
+  the chat. docs/relay.md «Adding your SSH key».
+- **Scheduled reboot on relays**, offset from main's so main, the hub and the edges never reboot at
+  once: the same days (5, 10, …, 30) at 01:00 UTC + `RELAY_REBOOT_OFFSET_MIN` of the relay's `.env`
+  (0..360, default 30; `Persistent=false` as on main). deploy.sh installs `even-day-reboot.{timer,
+  service}` on relays too, with a timer drop-in rendered from the offset (`render=reboot-offset`,
+  `scripts/vpn-relay-reboot`) and an `ExecCondition=` that skips the run while an update, a
+  rollback, a deploy or an SSH port migration runs; host-check expects the timer enabled and
+  active. Agent 11: `reboot-offset-set` and `reboot` in `status` (the host's timers listed among
+  the units); the relay card shows the slot and the next run; «🔁 Перезагрузка по расписанию» sets
+  one relay's offset or puts every relay in order (30 min × its place, the hub last) — also done
+  for a new relay at its pairing. docs/relay.md «Scheduled reboot».
+- **Relay host plumbing on a par with main**: deploy.sh installs the journal cap
+  (`journald.conf.d/10-vpn-bot.conf`, `SystemMaxUse=500M`) and the swap tuning
+  (`99-swap-tuning.conf`) on relays too, and a relay-only `99-relay-forwarding.conf`
+  (`net.core.netdev_max_backlog = 5000`, `net.core.default_qdisc = fq`) — of main's network
+  sysctls only what acts on forwarded traffic, not the socket buffers, `somaxconn`, BBR or the
+  MPTCP switch. `deploy/host/invariants.list` pins the values for role relay, so host-check
+  catches drift. docs/host-state.md.
+
+### Fixed
+
+- **A relay without a personal SSH key is no longer made key-only, and its SSH port no longer
+  moves** (he3, 2026-12-18: 22 → 54321 and `00-vpnrelay-keyonly.conf` while root's
+  `authorized_keys` held only `command=` lines — the agent's and the jump key — a relay only the bot
+  could enter). Every path that turns key-only on or moves the port now asks first whether root has
+  a key without `command=` (`vpn-bot-ssh-port personal-keys`): deploy.sh gates the drop-in
+  (`gate=PERSONAL_KEY`) and prints `[deploy:warn no_personal_key]`; the migration plan becomes
+  `keyless` (`begin`/`confirm-session` refuse, a cancel still works); agent 9 refuses `ssh-port-set`
+  to a new port and `ssh-port-finish` (`no_personal_key`); the host check judges the drop-in only
+  with a key and WARNs about the held-back move; `install.sh --relay` ends with a framed warning.
+  `status` carries `personal_keys`; the relay card shows it, with a bold warning at 0, and the
+  superadmins are told once per relay and pairing. docs/relay.md «No personal key, no key-only».
+- **The scheduled reboot runs at 01:00 UTC whatever the server's time zone.**
+  `even-day-reboot.timer`'s `OnCalendar=` had no zone, so systemd read 01:00 in the host's own zone:
+  a server set to Moscow time rebooted at 22:00 UTC the day before, not at 01:00 UTC (04:00 MSK) as
+  the timer, the docs and the bot say. The calendar now names `UTC`. The next deploy installs the
+  changed unit and runs `daemon-reload`, after which systemd uses the new calendar; a host already
+  in UTC reboots at the same time as before.
+
 ## [3.5.1](https://github.com/Egor051/vpnbot/releases/tag/v3.5.1) — 2026-12-16
 
 ### Fixed

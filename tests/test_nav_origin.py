@@ -259,6 +259,8 @@ RELAY_KEYBOARDS: dict[str, Any] = {
     "relay_delete_keyboard": lambda: kb_rel.relay_delete_keyboard(_relay(agent=_agent()), has_keys=True),
     "relay_unreachable_keyboard": lambda: kb_rel.relay_unreachable_keyboard(BIG, with_keys=True),
     "relay_detach_keyboard": lambda: kb_rel.relay_detach_keyboard(_relay(agent=_agent())),
+    "relay_ssh_key_done_keyboard": lambda: kb_rel.relay_ssh_key_done_keyboard(BIG, "0123456789", others=True),
+    "relay_reboot_keyboard": lambda: kb_rel.relay_reboot_keyboard(BIG, can_set=True),
     "pairing_keyboard": lambda: kb_rel.pairing_keyboard(_pairing("attach")),
     "host_key_keyboard": lambda: kb_rel.host_key_keyboard(BIG, "f" * 16),
     "pairing_retry_keyboard": lambda: kb_rel.pairing_retry_keyboard(BIG),

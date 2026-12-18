@@ -15,9 +15,19 @@ from i18n import t
 from models.dto import Relay, RelayAgent, RelayPairing
 from repositories.relays import RelayUsage
 from services.relay_hardening import warning_line as hardening_warning_line
+from services.relay_personal_key import card_warning as personal_key_warning
+from services.relay_reboot import RebootStatus, format_next, reboot_status_of, slot_time
 from services.relay_health import LEVEL_ICONS, ProbeResult
 from services.relay_pairing import format_port_specs
-from services.relays import IssuedPairing, PairingOutcome, RelayOverview, RouteInfo, agent_uninstalled, host_is_ipv4
+from services.relays import (
+    IssuedPairing,
+    PairingOutcome,
+    RelayOverview,
+    RouteInfo,
+    agent_uninstalled,
+    host_is_ipv4,
+    personal_keys_of,
+)
 from utils.formatting import code, format_msk_datetime, h
 
 # Renders a probe's one-line reason (the supervisor's ``reason``).
@@ -155,7 +165,55 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
     jump = status.get("jump")
     if isinstance(jump, dict) and isinstance(jump.get("open"), list):
         lines.append(t("relay_agent_status_jump", open=h(", ".join(map(str, jump["open"])) or "—")))
+    personal = personal_keys_of(status)
+    if personal is not None:
+        # root's authorized_keys lines without command= (agent 9+); 0 also has the bold warning.
+        lines.append(t("relay_agent_status_personal_keys", count=personal))
+    lines.extend(reboot_lines(reboot_status_of(status)))
     return lines
+
+
+def reboot_current_text(reboot: RebootStatus | None) -> str:
+    """This relay's slot of the scheduled reboot in a few words (the reboot screen)."""
+    if reboot is None:
+        return t("relay_reboot_current_unknown")
+    if reboot.offset_min is None or reboot.time is None:
+        return t("relay_reboot_current_invalid")
+    default = t("relay_agent_status_reboot_default") if reboot.source == "default" else ""
+    return t("relay_reboot_current", time=reboot.time, offset=reboot.offset_min, default=default)
+
+
+def reboot_lines(reboot: RebootStatus | None) -> list[str]:
+    """The card's lines on the scheduled reboot (agent 11+; none from an older agent):
+    the slot and the next run as systemd has them, and what is wrong with them."""
+    if reboot is None:
+        return []
+    if reboot.offset_min is None or reboot.time is None:
+        return [t("relay_reboot_warn_invalid")]
+    default = t("relay_agent_status_reboot_default") if reboot.source == "default" else ""
+    if not reboot.installed:
+        return [t("relay_agent_status_reboot_not_installed", time=reboot.time, offset=reboot.offset_min,
+                  default=default)]
+    lines = [t("relay_agent_status_reboot", time=reboot.time, offset=reboot.offset_min, default=default,
+               next=h(format_next(reboot.next_run) or t("relay_agent_status_reboot_no_next")))]
+    if reboot.pending:
+        lines.append(t("relay_reboot_warn_pending", calendar=h(reboot.calendar)))
+    if not reboot.running:
+        lines.append(t("relay_reboot_warn_stopped", enabled=h(reboot.timer_enabled or "?"),
+                       active=h(reboot.timer_active or "?")))
+    return lines
+
+
+def reboot_screen_text(relay: Relay, auto: int) -> str:
+    """«🔁 Перезагрузка по расписанию»: what the relay does now and the bot's proposal."""
+    reboot = reboot_status_of(relay.agent.last_status if relay.agent is not None else None)
+    lines = [t("relay_reboot_screen", name=code(relay.name), current=reboot_current_text(reboot),
+               auto=auto, auto_time=slot_time(auto))]
+    extra = reboot_lines(reboot)
+    if extra:
+        lines.append("")
+        lines.extend(extra)
+    return "\n".join(lines)
 
 
 def relay_card_text(
@@ -203,6 +261,10 @@ def relay_card_text(
             ports=h(format_port_specs(agent.tcp_ports, agent.udp_ports)),
         )
     )
+    no_key = personal_key_warning(relay)
+    if no_key:
+        # Root has no personal key: no key-only login, no SSH port move (agent 9+).
+        lines.append(no_key)
     warning = hardening_warning_line(relay)
     if warning:
         # SSH on 22 / no input filter (what install.sh leaves a new relay with), until «Довести».

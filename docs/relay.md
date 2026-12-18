@@ -928,6 +928,8 @@ line, extra words, an argv, an interactive login — is refused with exit 2 befo
 | `sshd-override-off path=<file>` | Agent 5. Move ONE [foreign sshd override](#a-foreign-sshd-override) to `/root/attic/<name>.<epoch>` (never delete it), `sshd -t`, `systemctl try-reload-or-restart ssh`, `sshd -T`; rolled back on any failure. The path is only a file directly in `/etc/ssh/sshd_config.d/` (no glob, no `/`, not the repo's file), and only one a FRESH host check run names; without an own key in root's authorized_keys — refused. |
 | `update-log` | Agent 5. The end (96 KiB) of the deploy log of the last (or the running) update — the `/root/deploy-<ts>.log` redeploy.sh named (`update.json`); read-only. The «📄 Лог» button under an update. |
 | `check-sni sni=<dns name>` | Agent 6. `RELAY_CHECK_SNI` in `.env` (its last assignment replaced, every other line kept), then `vpn-relay-apply check`: kept when the check passes (or fails only on the input filter's steps, as for `apply`), else the old `.env` is put back — so a new name is kept only when the relay's verified TLS handshake to main with it passes. Its `tls` says whether the handshake ran (443 forwarded) or was skipped. Nothing is applied. «🌐 Смена домена» ([domain-change.md](domain-change.md)); `status` carries `check_sni` from agent 6. |
+| `authorized-key-add` | Agent 10. An operator's public key, ONE line on stdin, into root's authorized_keys — [Adding your SSH key](#adding-your-ssh-key). |
+| `reboot-offset-set minutes=<0..360>` | Agent 11. `RELAY_REBOOT_OFFSET_MIN` in `.env`, then — where a deploy installed `even-day-reboot.timer` — its drop-in rendered by the installed `vpn-relay-reboot`, `daemon-reload`, `try-restart` of the timer; `.env` and the drop-in put back on a failure — [Scheduled reboot](#scheduled-reboot). `status` carries `reboot` and lists the host's timers (`even-day-reboot.timer`, `vpn-bot-host-check.timer`) among the units — shown, never part of the set `uninstall` removes. |
 
 **The units** are not a list in the agent. They are read from the checkout by the same rule deploy.sh,
 install.sh and the host check use (`relay_unit_names`): every `deploy/relay/*.service` and `*.timer` of
@@ -1116,6 +1118,112 @@ hoster's panel is a new file, a new mtime — told again. A drift with no file n
 ask `sshd-check` itself, at most hourly per relay. A second password reset never silently re-opens
 password login on the hub. The same check is the first step of [«Довести до
 нормы»](#bringing-a-relay-to-the-defaults).
+
+### No personal key, no key-only
+
+**What happened on he3.** On 2026-12-18 a relay deploy moved SSH 22 → 54321 and installed
+`00-vpnrelay-keyonly.conf` while root's `authorized_keys` held only the agent's line and the hub's
+jump line — both with `command=`, neither gives a shell. Password login off, no key of a person's:
+a relay only the bot could enter.
+
+**The rule.** A *personal* key is an `authorized_keys` line without `command=` in its options
+(the same rule as «🧹 Убрать чужой override»). One counter for every path:
+`vpn-bot-ssh-port personal-keys` (deploy.sh, the host check and `install.sh` ask it; the agent
+keeps a copy, `tests/test_relay_personal_key.py` holds the two together). While a relay has
+**none**:
+
+- **deploy.sh** (Phase 1, `relay_personal_key_phase1`) does not install the key-only drop-in
+  (`gate=PERSONAL_KEY` in `MANAGED_HOST_FILES`: gated off — not installed, not judged; a copy that
+  is already there stays) and prints `[deploy:warn no_personal_key]` — the bot shows it in the
+  update's result, bold. A count it cannot get is treated as none.
+- **vpn-bot-ssh-port**: a `start` or a `finish` of the migration becomes `keyless` — ssh stays
+  where it listens; `begin` and `confirm-session` refuse (no proof written), `advance` closes
+  nothing. A cancel (back to the port that still listens) is never held back. Main is not affected.
+- **The agent** (9): `ssh-port-set` to a port ssh does not listen on and `ssh-port-finish` are
+  refused, `{"ssh_port": {"refused": "no_personal_key"}}`, nothing changed; `ssh-port-set` back to
+  a listening port still works (the rollback of «Довести»). `sshd_drift` is empty: key-only is not
+  expected.
+- **The host check**: the drop-in is judged only with a key; a held-back migration is a WARN
+  (`ssh-port migration … NOT moving`).
+- **`install.sh --relay`** counts them after it adds the bot's key and ends its report with a
+  framed warning. The installer never changes sshd's configuration itself — key-only comes with the
+  first deploy, and the deploy now waits for the key.
+- **The bot**: `status` carries `personal_keys` (a number), the card shows it, and with 0 a bold
+  warning; the superadmins get a message once per relay and pairing (`schema_meta`
+  `relay_personal_key_told`; told again if a key that was there goes).
+
+**What to do.** «🔑 Добавить мой SSH-ключ» on the relay's page ([Adding your SSH
+key](#adding-your-ssh-key)), or a line without `command=` in root's `authorized_keys` by hand; the
+next deploy turns key-only on and moves the port.
+
+### Adding your SSH key
+
+**«🔑 Добавить мой SSH-ключ»** (the relay's page; also under the «no personal key» alert; TOTP
+`relay_ssh_key`; agent 10, `authorized-key-add`). Send your **public** key as one line — the
+`.pub` file: `ssh-ed25519 AAAA… you@laptop`.
+
+- **What is accepted** (the bot checks first, the agent again — `services/relay_operator_keys.py`
+  and the agent's `parse_operator_key`, held together by `tests/test_relay_operator_keys.py`): ONE
+  line `<type> <base64> [comment]`; the type `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521` or
+  `ssh-rsa` of at least 3072 bits; **no options** (`command=`, `from=`, `restrict` …: a restricted
+  line is not «your own key»); the blob is the key it says it is, and on the relay `ssh-keygen -l`
+  accepts it. A private key sent by mistake is refused, and the bot deletes that message.
+- **How it travels.** The request is a bare `authorized-key-add`; the line goes on the agent's
+  stdin (bounded, like the pairing token) — never in the request, never in ssh's argv on the main
+  server.
+- **What the agent writes.** The line at the end of root's `authorized_keys` (the path from
+  `install.json`), every other line byte-identical; temp file + rename, the file `0600 root:root`,
+  `/root/.ssh` `0700 root:root`; under the authorized_keys lock (the jump line's), so it works
+  while an update runs. A key already there is not added twice («уже есть»); a key that is there
+  behind `command=` (the agent's, the jump key) is refused — it never becomes a shell key.
+- **The answer**: ssh-keygen's fingerprint (SHA256), the type and bits, and `personal_keys` after
+  the write; the card shows the count.
+- **Kept in the bot.** A key that went through is kept in the bot's settings (`schema_meta`
+  `relay_operator_ssh_keys`, the newest 8) and **pushed to every relay the bot pairs from then on**
+  — right after the `hello`, before the first status is told — so a new relay has your key before
+  its first deploy turns key-only on. An agent older than 10 gets none (update it, then the button).
+- **«📤 Применить ко всем relay»** under the result: the same key onto every other relay with an
+  agent, one after another, a line per relay (added / already there / why not).
+
+### Scheduled reboot
+
+A relay reboots like main — days 5, 10, 15, 20, 25, 30, `even-day-reboot.timer`, a run missed
+while the host was off is not made up (`Persistent=false`) — but **later than main, by its own
+offset**, so main, the hub and the edges never go down together: 01:00 UTC +
+`RELAY_REBOOT_OFFSET_MIN` of the relay's `.env` (minutes, 0..360; absent: 30).
+
+- **What the deploy installs** (`MANAGED_HOST_FILES`, role relay): main's two units; the timer's
+  drop-in `even-day-reboot.timer.d/10-vpnrelay-offset.conf` — a template (`render=reboot-offset`)
+  that `scripts/vpn-relay-reboot render` fills with the time (an empty `OnCalendar=` drops main's
+  01:00 first; the calendar names `UTC` itself, so a relay in another time zone keeps its slot); the service's drop-in `even-day-reboot.service.d/10-vpnrelay-guard.conf`; the
+  helper `/usr/local/sbin/vpn-relay-reboot` (`required`). The deploy enables the timer, never runs
+  the service; a changed slot restarts the timer (re-armed, nothing runs). A
+  `RELAY_REBOOT_OFFSET_MIN` outside 0..360 reads `cannot-render` and stops Phase 1. Host-check:
+  `even-day-reboot.timer` enabled and active (`deploy/host/invariants.list`, role relay).
+- **The guard.** `ExecCondition=/usr/local/sbin/vpn-relay-reboot check`: the run is **skipped**
+  (exit 1 — a failed condition, not an error; the reason in the unit's journal) while an agent call
+  holds `/run/vpn-relay-agent.lock` (update, rollback, apply, an SSH port step), a deploy holds
+  `/run/vpn-bot-deploy.lock`, `vpn-relay-update.service` or `vpn-bot-deploy.service` runs, a step
+  of the SSH port migration holds its lock, or the migration is in phase 1
+  (`/var/lib/vpn-bot/ssh-migration.json`; not one a superadmin parked with «Оставить 22»: both
+  ports stay as they are across a reboot). The next slot is five days later.
+- **The bot's order** (`services/relay_reboot.py`): 30 min × the relay's place — the edges by id,
+  the hub last (more than 12 relays share the six hours evenly). The bot sets it on a new relay
+  at its pairing (and moves the hub when a new edge would otherwise reboot after it). A relay
+  removed since moves the places but not the others' timers: when another edge already runs
+  the new relay's slot, it takes the earliest slot of the order nobody runs, and no other edge
+  is touched. The hub goes after every edge as they run: its place's slot, or a step after the
+  latest edge when one still runs at or after that place (360 at most). «⚙️ Авто для всех relay»
+  puts every relay back on its place.
+- **In the admin panel.** The card shows the slot, where it comes from and the next run as
+  systemd has it, with a warning when the timer is not enabled/active, when `.env` holds an
+  invalid value, or when systemd still runs an older slot (the next update applies it); `status`
+  lists `even-day-reboot.timer` and `vpn-bot-host-check.timer` among the units. **«🔁 Перезагрузка
+  по расписанию»** (TOTP `relay_reboot`): «✏️ Задать сдвиг» — the minutes for this relay (agent 11,
+  `reboot-offset-set minutes=<0..360>`: `.env`, the drop-in rendered with the installed helper,
+  `daemon-reload`, `try-restart` of the timer; rolled back on a failure; before a release that
+  installs the timer only `.env` changes); «⚙️ Авто для всех relay» — every relay to the bot's
+  order, a line per relay.
 
 ## Managing relays in the admin panel
 

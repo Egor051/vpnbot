@@ -51,6 +51,8 @@ PAIRING_STATES = frozenset({"pending", "completed", "cancelled", "expired"})
 # bot's key is gone there, and an interrupted delete/detach resumes without a second
 # uninstall. A status written later never drops it (record_agent_status).
 AGENT_UNINSTALLED_KEY = "uninstalled_at"
+# What patch_agent_status may replace on its own (a fixed set: the key is a JSON path).
+PATCHABLE_STATUS_KEYS = frozenset({"reboot"})
 PAIRING_KINDS = frozenset({"new", "attach"})
 
 # Columns an update may change. ``name`` is absent on purpose: it is the value
@@ -71,6 +73,11 @@ DIRECT_HOST_META_KEY = "failover_direct_host"
 # through the hub). repositories.failover.META_MODE is the same string; only the
 # fallback service writes it.
 FALLBACK_MODE_META_KEY = "failover_mode"
+# schema_meta key of the operators' SSH keys the bot pushes to a new relay (a JSON list
+# of key lines; services/relay_operator_keys.py OPERATOR_KEYS_META_KEY is the same string).
+OPERATOR_KEYS_META_KEY = "relay_operator_ssh_keys"
+# What is read of it at most (8 keys of an ssh-rsa 16384 and a comment fit many times).
+OPERATOR_KEYS_META_MAX = 256 * 1024
 
 _DELETED = VpnKeyStatus.DELETED.value
 _ACTIVE = VpnKeyStatus.ACTIVE.value
@@ -291,6 +298,23 @@ class RelayRepository:
         through the hub then)."""
         return await self.db.get_meta(FALLBACK_MODE_META_KEY) == "on"
 
+    # ── the operators' SSH keys (schema_meta) ─────────────────────────────────
+
+    async def operator_ssh_keys(self) -> list[str]:
+        """The key lines «🔑 Добавить мой SSH-ключ» kept (oldest first); [] when none
+        or unreadable — the service parses each again before it uses one."""
+        raw = (await self.db.get_meta(OPERATOR_KEYS_META_KEY)) or ""
+        if not raw or len(raw) > OPERATOR_KEYS_META_MAX:
+            return []
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return []
+        return [line for line in value if isinstance(line, str)] if isinstance(value, list) else []
+
+    async def set_operator_ssh_keys(self, lines: Sequence[str]) -> None:
+        await self.db.set_meta(OPERATOR_KEYS_META_KEY, json.dumps(list(lines)))
+
     # ── writes ────────────────────────────────────────────────────────────────
 
     async def create(
@@ -468,6 +492,22 @@ class RelayRepository:
                 status_json(status), now, agent_version, relay_id,
                 1 if status.get(AGENT_UNINSTALLED_KEY) else 0, f"$.{AGENT_UNINSTALLED_KEY}",
             ),
+        )
+        await self.db.commit()
+        return cursor.rowcount == 1
+
+    async def patch_agent_status(self, relay_id: int, key: str, value: object) -> bool:
+        """One key of the last ``status`` answer replaced by what another agent call just
+        returned for it (``reboot-offset-set``: ``reboot``), its time left as it is — the
+        rest of the answer is no newer. False when the relay has no agent or no valid
+        status, or ``uninstall`` already ran there."""
+        if key not in PATCHABLE_STATUS_KEYS:
+            raise ValueError(f"not a patchable status key: {key!r}")
+        cursor = await self.db.conn.execute(
+            "UPDATE relays SET agent_status_json = json_set(agent_status_json, ?, json(?)) "
+            "WHERE id = ? AND ssh_host IS NOT NULL AND agent_status_json IS NOT NULL "
+            "AND json_valid(agent_status_json) AND json_extract(agent_status_json, ?) IS NULL",
+            (f"$.{key}", json.dumps(value, sort_keys=True), relay_id, f"$.{AGENT_UNINSTALLED_KEY}"),
         )
         await self.db.commit()
         return cursor.rowcount == 1

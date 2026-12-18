@@ -33,6 +33,16 @@ main|unit-prop:even-day-reboot.timer:ActiveState|-|active|an enabled timer that 
 main|path-regular|/etc/resolv.conf|-|the main server resolves through a plain resolv.conf from the repo (deploy/host/dns/resolv.conf), not resolved's stub symlink
 
 # --- relay ---------------------------------------------------------------------
+relay|unit-prop:even-day-reboot.timer:UnitFileState|-|enabled|the scheduled reboot is how kernel and library updates take effect on a relay too; a disabled timer silently stops them
+relay|unit-prop:even-day-reboot.timer:ActiveState|-|active|an enabled timer that is not running schedules nothing until the next boot
+# Host plumbing as on main (scripts/deploy.sh, MANAGED_HOST_FILES, role relay). The keys are
+# judged from those files as well; pinned here too, so that dropping a relay entry from the
+# registry is a MISMATCH and not a silently shorter check.
+relay|systemd-conf:journald|Journal.SystemMaxUse|500M|the journal is capped on a relay as on main; without the cap it grows into the small disk
+relay|sysctl|vm.swappiness|10|swap tuning as on main: a 1 GB relay swaps late and keeps the page cache
+relay|sysctl|vm.vfs_cache_pressure|50|swap tuning as on main: the dentry and inode caches are kept longer
+relay|sysctl|net.core.netdev_max_backlog|5000|the forwarding path: bursts of forwarded packets queue instead of being dropped (99-relay-forwarding.conf)
+relay|sysctl|net.core.default_qdisc|fq|the forwarding path: fair queuing for the forwarded flows, not procps' fq_codel (99-relay-forwarding.conf)
 relay|unit-prop:ufw.service:UnitFileState|-|masked|the relay's INPUT filter is table inet vpnrelay_input (vpn-relay-apply); UFW's own forward chain (policy DROP) is a second base chain on the forward hook and would drop the relayed 443 whatever table ip vpnrelay says
 
 # --- both roles ----------------------------------------------------------------

@@ -635,7 +635,8 @@ def test_the_deploy_checks_comment_only_ssh_drift_after_the_port_plan() -> None:
     # The relay ships a translated ssh file too (00-vpnrelay-keyonly.conf): the same
     # step in its host-file block, or an old relay copy is refused for its comments.
     assert (
-        '\n    ssh_port_phase1 "$WT"\n    mh_ssh_comment_steps "$WT"\n    host_state_phase1 "$WT"\n'
+        '\n    ssh_port_phase1 "$WT"\n    relay_personal_key_phase1 "$WT"\n    mh_ssh_comment_steps "$WT"\n'
+        '    host_state_phase1 "$WT"\n'
         in text
     )
 
@@ -998,7 +999,8 @@ VALID_CLASSES = {"logrotate", "sysctl", "unit", "journald", "networkd", "hook", 
                  "pristine", "masked"}
 PRISTINE_SOURCE_RE = re.compile(r"dpkg:[a-z0-9][a-z0-9+.-]+|ucf:/[^\s|]+")
 # SUBSCRIPTION is not a protocol: SUBSCRIPTION_ENABLED, no uninstall marker.
-VALID_GATES = {"MTPROTO", "SOCKS5", "HYSTERIA2", "SUBSCRIPTION"}
+# PERSONAL_KEY is not a protocol either: root's personal keys (deploy.sh, RELAY PERSONAL KEY).
+VALID_GATES = {"MTPROTO", "SOCKS5", "HYSTERIA2", "SUBSCRIPTION", "PERSONAL_KEY"}
 
 
 def test_registry_entries_are_well_formed() -> None:
@@ -1034,15 +1036,21 @@ def test_registry_entries_are_well_formed() -> None:
                 assert key in {"gate", "legacy", "when", "render", "restart", "enable"}, e
                 if key == "render":
                     # The SSH port templates (tests/test_ssh_port.py), class ssh; the
-                    # per-service environment files (tests/test_service_env.py), class plain.
-                    assert (value, cls) in {("ssh-port", "ssh"), ("service-env", "plain")}, e
+                    # per-service environment files (tests/test_service_env.py), class plain;
+                    # the relay's reboot slot (tests/test_relay_reboot.py), a unit drop-in.
+                    assert (value, cls, role) in {("ssh-port", "ssh", "main"), ("ssh-port", "ssh", "relay"),
+                                                  ("service-env", "plain", "main"),
+                                                  ("reboot-offset", "unit", "relay")}, e
                     if value == "service-env":
                         assert re.fullmatch(r"deploy/service-env/[a-z0-9-]+\.keys", src), e
                         assert (mode, owner) == ("0640", "root:vpn-bot"), e
                 elif key == "restart":
                     # "-": never restarted by the deploy (scripts/deploy.sh, MANAGED_HOST_FILES opts).
+                    # A timer only for its own drop-in: a restart re-arms it, nothing runs.
                     assert value == "-" or all(
-                        re.fullmatch(r"[A-Za-z0-9._-]+\.service", u) for u in value.split(",")
+                        re.fullmatch(r"[A-Za-z0-9._-]+\.service", u)
+                        or (u.endswith(".timer") and dst.startswith(f"/etc/systemd/system/{u}.d/"))
+                        for u in value.split(",")
                     ), e
                 elif key == "enable":
                     # Only a top-level service: a timer is enabled by its own rule.

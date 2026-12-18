@@ -99,6 +99,7 @@ from services.proxy_endpoint import ProxyEndpoints
 from services.relay import RelayCatalog
 from services.host_check import HostCheckMonitor
 from services.relay_hardening import RelayHardeningMonitor
+from services.relay_personal_key import PersonalKeyMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
 from services.ssh_port import SshPortMonitor
 from services.ufw import UfwApplier, UfwDeadmanMonitor
@@ -862,6 +863,10 @@ async def _build_app(
         check=lambda relay_id: relay_service.sshd_check(None, relay_id),
     )
     relay_service.status_listeners.append(sshd_override_monitor.relay_status)
+    # A relay whose root has no personal key (only the agent's / the jump key's command=
+    # lines): its deploys neither enable key-only login nor move SSH — told once, in bold.
+    personal_key_monitor = PersonalKeyMonitor(store=db, admin_ids=settings.admin_ids)
+    relay_service.status_listeners.append(personal_key_monitor.relay_status)
     # A UFW policy change waiting for its proof (docs/host-state.md#the-firewall-ufw):
     # one message with «Подтвердить», one when it was confirmed or reverted.
     ufw_deadman_monitor = UfwDeadmanMonitor(
@@ -1231,6 +1236,7 @@ async def _build_app(
         ssh_port=ssh_port_monitor,
         relay_hardening=relay_hardening_monitor,
         sshd_override=sshd_override_monitor,
+        personal_key=personal_key_monitor,
         ufw_deadman=ufw_deadman_monitor,
         superadmin_claim=superadmin_claim_service,
         totp=totp_service,
@@ -1282,6 +1288,7 @@ async def _build_app(
     ssh_port_monitor.bot = bot
     relay_hardening_monitor.bot = bot
     sshd_override_monitor.bot = bot
+    personal_key_monitor.bot = bot
     ufw_deadman_monitor.bot = bot
     warp_manager.bot = bot
     wizard_service.notifier = TelegramWizardNotifier(bot=bot, service=wizard_service, admin_ids=settings.admin_ids)

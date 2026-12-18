@@ -83,6 +83,7 @@ extend-include = [
     "scripts/vpn-bot-totp-reset",
     "scripts/vpn-bot-ufw-apply",
     "scripts/vpn-relay-agent",
+    "scripts/vpn-relay-reboot",
     "scripts/wizard/vpn-bot-wizard",
     "scripts/wizard/vpn-bot-wizard-backup",
     "scripts/wizard/vpn-bot-wizard-cert",

@@ -60,6 +60,10 @@
 #      and vpn-relay-resolve.{service,timer} (re-resolves the name every 5 minutes),
 #      and ONE authorized_keys line for root:
 #      restrict,command="/usr/local/sbin/vpn-relay-agent" ssh-ed25519 <main key>
+#      — and counts root's PERSONAL keys (lines without command=): with none, the report
+#      says in a framed block that deploys will neither enable key-only login nor move
+#      the SSH port until the operator adds one (docs/relay.md «No personal key, no
+#      key-only»; this installer itself never changes sshd's configuration)
 #   3. Starts vpn-relay (one atomic nft -f: DNAT tcp+udp -> target, masquerade,
 #      MSS clamp, forward policy drop but the DNAT; ip_forward via sysctl.d) and
 #      checks it: `vpn-relay-apply check`, exactly ONE DNAT rule per forwarded port
@@ -1521,6 +1525,42 @@ PY
   log "authorized the bot's key in ${AUTH_KEYS} (forced command ${RELAY_AGENT_COMMAND})"
 }
 
+# NO PERSONAL KEY, NO KEY-ONLY (docs/relay.md «No personal key, no key-only»). This
+# installer never changes sshd's configuration and keeps SSH_PORT where sshd listens; the relay's
+# deploys install key-only login (00-vpnrelay-keyonly.conf) and move the SSH port — but
+# only while root's authorized_keys holds a key of a PERSON's (a line without command=:
+# the bot's line written above has one). Counted here with the checkout's rule
+# (vpn-bot-ssh-port personal-keys, the agent's), so the report can say it plainly.
+RELAY_PERSONAL_KEYS=""
+relay_count_personal_keys() {
+  local out line
+  RELAY_PERSONAL_KEYS=""
+  out="$(python3 -I "${APP_DIR}/scripts/vpn-bot-ssh-port" --env "$ENV_FILE" --repo "$APP_DIR" --role relay \
+           personal-keys --authorized-keys "$AUTH_KEYS" 2>/dev/null)" || out=""
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^personal_keys=([0-9]+)$ ]]; then RELAY_PERSONAL_KEYS="${BASH_REMATCH[1]}"; fi
+  done <<< "$out"
+  log "personal keys in ${AUTH_KEYS}: ${RELAY_PERSONAL_KEYS:-unknown}"
+}
+
+# The report's warning while root has no personal key (stderr, framed: it must not drown).
+relay_personal_key_warning() {
+  [[ "$RELAY_PERSONAL_KEYS" == "0" || -z "$RELAY_PERSONAL_KEYS" ]] || return 0
+  {
+    printf '\n%s\n' "!!! ================================================================== !!!"
+    if [[ -z "$RELAY_PERSONAL_KEYS" ]]; then
+      printf '%s\n' "!!! Не удалось проверить личные ключи в ${AUTH_KEYS}."
+    else
+      printf '%s\n' "!!! В ${AUTH_KEYS} НЕТ ВАШЕГО ЛИЧНОГО КЛЮЧА — только ключ бота (command=)."
+    fi
+    printf '%s\n' "!!! Пока его нет, деплой НЕ включит вход только по ключу и НЕ перенесёт SSH-порт:"
+    printf '%s\n' "!!! иначе после отключения пароля на relay не войдёт никто, кроме бота."
+    printf '%s\n' "!!! Добавьте ключ: в боте «🔑 Добавить мой SSH-ключ» на странице relay"
+    printf '%s\n' "!!! (или строкой без command= в ${AUTH_KEYS})."
+    printf '%s\n' "!!! ================================================================== !!!"
+  } >&2
+}
+
 # vpn-relay.service applies the table (one atomic nft -f) and the sysctls; every
 # timer of the set is enabled and (re)started — vpn-relay-resolve.timer re-resolves the
 # name; the oneshot a timer runs is never started here. A RUNNING unit (the hand-made one too, once
@@ -1692,6 +1732,7 @@ relay_report() {
   else
     printf '\n%s\n' "Отпечаток SSH-ключа не прочитан: посмотрите его сами (ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub) и сравните с тем, что покажет бот." >&2
   fi
+  relay_personal_key_warning
   log "relay installed (${STATE}); address hint ${src:-?}:${port:-?}"
 }
 
@@ -1714,6 +1755,7 @@ relay_install() {
   relay_write_pairing
   relay_install_files
   relay_authorize_key
+  relay_count_personal_keys
   fail_point after_relay_files
   relay_start
   relay_verify

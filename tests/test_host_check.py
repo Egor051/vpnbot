@@ -1283,6 +1283,8 @@ def test_every_key_of_every_repo_file_is_judged(tmp_path: Path, role: str) -> No
         assert {"sysctl", "sshd", "journald", "resolved"} <= families, families
     lab = HostLab(tmp_path)
     lab.host("etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\n")
+    # The relay's key-only drop-in is judged where root keeps a personal key (gate=PERSONAL_KEY).
+    lab.host("root/.ssh/authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOPER operator@laptop\n")
     for e in _real_registry():
         src, dst, cls, erole = e[0], e[1], e[4], e[5]
         if erole == role and cls not in {"absent", "pristine", "masked"} and (dst.startswith(("/etc/sysctl.d/", "/etc/ssh/sshd_config.d/"))
@@ -1538,7 +1540,10 @@ def test_the_timer_run_parses_the_registry_out_of_deploy_sh(tmp_path: Path) -> N
     relay_dsts = {e[1] for e in _real_registry() if e[5] == "relay" and e[4] != "absent"}
     assert any(d in proc.stdout for d in relay_dsts)
     main_only = {e[1] for e in _real_registry() if e[5] == "main"} - {e[1] for e in _real_registry() if e[5] == "relay"}
-    assert not [d for d in main_only if d in proc.stdout], "a relay never sees a main entry"
+    # Whole paths: main's /etc/systemd/journald.conf is a prefix of the relay's own drop-in
+    # /etc/systemd/journald.conf.d/10-vpn-bot.conf.
+    seen = {p.rstrip(".") for p in re.findall(r"/[A-Za-z0-9._@/-]+", proc.stdout)}
+    assert not [d for d in main_only if d in seen], "a relay never sees a main entry"
 
 
 def test_the_checker_never_evaluates_command_output() -> None:

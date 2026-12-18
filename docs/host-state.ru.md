@@ -136,6 +136,13 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/systemd/system/vpn-bot-ssh-port.service` | repo-managed (`unit`) | deploy.sh | как на main |
 | `/var/lib/vpn-bot/ssh-migration.json` | состояние | `vpn-bot-ssh-port` | как на main (бот его здесь не читает) |
 | `/etc/systemd/system/vpn-bot-host-check.service`, `.timer` | repo-managed (`unit`) | deploy.sh | как на main; вердикт relay остаётся в его журнале — [Между деплоями](#между-деплоями) |
+| `/etc/systemd/journald.conf.d/10-vpn-bot.conf` | repo-managed (`journald`) | deploy.sh | как на main: `SystemMaxUse=500M` (сам `journald.conf` на relay к дефолту пакета не возвращается) |
+| `/etc/sysctl.d/99-swap-tuning.conf` | repo-managed (`sysctl`) | deploy.sh | как на main |
+| `/etc/sysctl.d/99-relay-forwarding.conf` | repo-managed (`sysctl`) | deploy.sh | только relay: `net.core.netdev_max_backlog = 5000`, `net.core.default_qdisc = fq` — из сетевых sysctl main только то, что действует на пересылаемый трафик; relay не терминирует клиентский TCP, поэтому `99-network-buffers.conf` (буферы сокетов, `somaxconn`), `99-bbr.conf` и `90-no-mptcp.conf` остаются только на main |
+| `/etc/systemd/system/even-day-reboot.service`, `.timer` | repo-managed (`unit`) | deploy.sh | как на main: деплой включает таймер и никогда не запускает сервис |
+| `/etc/systemd/system/even-day-reboot.timer.d/10-vpnrelay-offset.conf` | шаблон + значения хоста (`unit`, `render=reboot-offset`) | deploy.sh, рендер из `RELAY_REBOOT_OFFSET_MIN`; `reboot-offset-set` агента | слот relay: 01:00 UTC + сдвиг (без значения — 30 мин) — [relay.ru.md → Плановая перезагрузка](relay.ru.md#плановая-перезагрузка) |
+| `/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf` | repo-managed (`unit`) | deploy.sh | `ExecCondition=vpn-relay-reboot check`: прогон пропускается, пока идёт обновление, откат, деплой или переезд SSH-порта |
+| `/usr/local/sbin/vpn-relay-reboot` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | рендерит слот и защищает перезагрузку |
 | `/etc/cloud/cloud-init.disabled` | repo-managed (`plain`) | deploy.sh | cloud-init выключен |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf`, `/etc/sudoers.d/90-cloud-init-users` | retired | — | вход по паролю и `NOPASSWD:ALL` от cloud-init |
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf`, `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | образ VPS (ни один пакет им не владеет) | как на main |
@@ -475,8 +482,8 @@ exit 0); сломанная строка `Port` — exit 255.
   (против `sysctl -n`), `systemd-conf:<x>` (против файлов), `unit-prop:<unit>:<Prop>`
   (`systemctl show`), `path-present`, `path-absent`, `path-regular` (существует и **не** symlink),
   `tcp-listen:<port>`. Ожидаемое `~X` значит «содержит X целым токеном» (`~22` совпадает с
-  `[::]:22 (Stream)`, но не с `:2222`). Засеяно: на main `even-day-reboot.timer` enabled и
-  active, `/etc/resolv.conf` — обычный файл; на relay `ufw.service` masked (его входной фильтр —
+  `[::]:22 (Stream)`, но не с `:2222`). Засеяно: на обеих ролях `even-day-reboot.timer`
+  enabled и active; на main `/etc/resolv.conf` — обычный файл; на relay `ufw.service` masked (его входной фильтр —
   `table inet vpnrelay_input`, см. [docs/relay.ru.md](relay.ru.md#входной-фильтр)); на обеих
   ролях есть `/etc/cloud/cloud-init.disabled`. SSH-порта в списке **нет** (фиксированный порт
   противоречил бы `SSH_PORT` во время и после переезда): его оценивает семейство `ssh-port` —
