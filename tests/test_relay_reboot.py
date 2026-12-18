@@ -225,7 +225,7 @@ def test_the_constants_of_the_helper_the_agent_and_the_bot_agree() -> None:
 
     helper = _load_helper()
     timer = MAIN_TIMER.read_text(encoding="utf-8")
-    days, base = re.search(r"^OnCalendar=(\S+) ([0-9]{2}):([0-9]{2}):00$", timer, re.M).group(1, 2)  # type: ignore[union-attr]
+    days, base = re.search(r"^OnCalendar=(\S+) ([0-9]{2}):([0-9]{2}):00 UTC$", timer, re.M).group(1, 2)  # type: ignore[union-attr]
     assert helper.DAYS == days == "*-*-" + ",".join(f"{d:02d}" for d in REBOOT_DAYS)
     assert helper.BASE_MINUTES == REBOOT_BASE_MIN == int(base) * 60
     assert helper.DEFAULT_OFFSET == agent.REBOOT_OFFSET_DEFAULT == REBOOT_OFFSET_DEFAULT
@@ -240,10 +240,17 @@ def test_the_constants_of_the_helper_the_agent_and_the_bot_agree() -> None:
 
 
 @pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="needs systemd-analyze")
-def test_the_rendered_calendar_is_utc_whatever_the_host_zone() -> None:
-    # 01:00 UTC + 90 min is 02:30 UTC on a relay set to Moscow time too (03:30 local would
-    # be the slot of another relay); without the UTC the same line meant 23:30 UTC.
-    line = next(ln for ln in _rendered("02:30").splitlines() if ln.startswith("OnCalendar=*"))
+@pytest.mark.parametrize(
+    ("which", "utc_time"),
+    [pytest.param("main", "01:00:00", id="main_timer"), pytest.param("relay", "02:30:00", id="relay_drop_in_90")],
+)
+def test_the_calendar_is_utc_whatever_the_host_zone(which: str, utc_time: str) -> None:
+    # On a host set to Moscow time (UTC+3) the run is still at 01:00 UTC (main) and
+    # 01:00 + 90 min = 02:30 UTC (a relay); without the zone systemd read the same lines
+    # as Moscow time: 22:00 and 23:30 UTC the day before.
+    text = MAIN_TIMER.read_text(encoding="utf-8") if which == "main" else _rendered("02:30")
+    line = next(ln for ln in text.splitlines() if ln.startswith("OnCalendar=*"))
+    assert line.endswith(" UTC"), line
     proc = subprocess.run(  # noqa: S603 — fixed argv
         ["systemd-analyze", "calendar", line.removeprefix("OnCalendar=")],  # noqa: S607
         capture_output=True, text=True, timeout=30, check=False,
@@ -251,7 +258,7 @@ def test_the_rendered_calendar_is_utc_whatever_the_host_zone() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     utc = next(ln for ln in proc.stdout.splitlines() if "(in UTC):" in ln)
-    assert utc.rstrip().endswith("02:30:00 UTC"), proc.stdout
+    assert utc.rstrip().endswith(f"{utc_time} UTC"), proc.stdout
 
 
 def test_the_template_and_the_guard() -> None:

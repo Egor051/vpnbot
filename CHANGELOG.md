@@ -48,6 +48,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with a key and WARNs about the held-back move; `install.sh --relay` ends with a framed warning.
   `status` carries `personal_keys`; the relay card shows it, with a bold warning at 0, and the
   superadmins are told once per relay and pairing. docs/relay.md «No personal key, no key-only».
+- **The scheduled reboot runs at 01:00 UTC whatever the server's time zone.**
+  `even-day-reboot.timer`'s `OnCalendar=` had no zone, so systemd read 01:00 in the host's own zone:
+  a server set to Moscow time rebooted at 22:00 UTC the day before, not at 01:00 UTC (04:00 MSK) as
+  the timer, the docs and the bot say. The calendar now names `UTC`. The next deploy installs the
+  changed unit and runs `daemon-reload`, after which systemd uses the new calendar; a host already
+  in UTC reboots at the same time as before.
 
 ## [3.5.1](https://github.com/Egor051/vpnbot/releases/tag/v3.5.1) — 2026-12-16
 

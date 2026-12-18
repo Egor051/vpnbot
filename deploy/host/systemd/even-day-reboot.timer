@@ -2,7 +2,10 @@
 Description=Scheduled reboot timer: days 5,10,15,20,25,30 at 01:00 UTC (04:00 MSK)
 
 [Timer]
-OnCalendar=*-*-05,10,15,20,25,30 01:00:00
+# UTC in the calendar itself: without it systemd reads 01:00 in the host's own zone, and a
+# server set to Moscow time would reboot at 22:00 UTC the day before (relays: their own
+# drop-in, deploy/host/systemd/even-day-reboot-relay-offset.conf, says UTC as well).
+OnCalendar=*-*-05,10,15,20,25,30 01:00:00 UTC
 # A missed run is skipped, not made up for: a reboot right after the host comes back
 # (it was off at 01:00) would only cut into whatever the boot is for — a restore, a
 # deploy, the operator's own work (Z07-017). The name stays (registry, host-check),
