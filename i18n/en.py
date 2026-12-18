@@ -609,14 +609,6 @@ STRINGS: dict[str, str] = {
     "updating_server_status": "Updating server status...",
     "updating_diagnostics": "Updating diagnostics...",
     "updating_proxy_stats": "Updating proxy statistics...",
-    "backup_disabled": "OFFSITE_BACKUP_ENCRYPTION_KEY is not configured — backup disabled.",
-    "backup_creating": "Creating backup...",
-    "backup_sent": "Backup sent.\nSuccessful: {success}\nFailed: {failed}",
-    "backup_sent_with_recovery": (
-        "Backup sent.\nSuccessful: {success}\nFailed: {failed}\n"
-        "Recovery bundle: {recovery_success} succeeded, {recovery_failed} failed"
-    ),
-    "backup_sent_system_suffix": "System bundle: {system_success} succeeded, {system_failed} failed",
     "moderator_role_removed": "Moderator role removed. User is now a regular approved user.",
     "moderator_role_assigned": "User set as moderator.",
     "admin_unote_current": " Current: <code>{note}</code>",
@@ -1159,7 +1151,7 @@ STRINGS: dict[str, str] = {
     "btn_trial_accesses": "🧪 Trial accesses",
     "btn_announcement": "📢 Announcement",
     "btn_announcement_recovery": "🔄 Announcement recovery",
-    "btn_db_backup": "💾 DB backup",
+    "btn_db_backup": "💾 Backup and restore",
     "btn_send_now": "Send now",
     "btn_schedule": "Schedule",
     "btn_approve_user": "Approve user",
@@ -2087,8 +2079,6 @@ STRINGS: dict[str, str] = {
     "batch_confirm_cancelbatch": "Cancel broadcast #{id}? The unsent messages will not go out.",
     "maintenance_disable_confirm": "End maintenance mode? Every user will get a notification.",
     "btn_maintenance_disable_confirm": "✅ End and notify",
-    "backup_confirm": "Create a backup and send it to all admins ({count})?",
-    "btn_backup_confirm": "💾 Create and send",
     "btn_module_env_off": "ℹ️ .env",
     "module_env_off_alert": "{label} is switched off in .env ({flag}=false). The module toggle cannot turn it on: change .env and restart the bot.",
     "warp_disable_confirm": "Turn WARP routing off? All traffic goes direct; the split list is kept.",
@@ -3123,10 +3113,11 @@ STRINGS: dict[str, str] = {
     "bkp_unavailable": "The backup is not connected.",
     "bkp_title": "💾 <b>Backup and restore</b>",
     "bkp_holds": (
-        "The full snapshot of the server: the database (a consistent snapshot), .env, the Xray / Hysteria2 / SOCKS5 "
-        "configs, nginx and the decoy site, the certificate and the ACME account, the TOTP key, the relays' management "
-        "SSH key (the pinned host keys are in the database), the Cloudflare token, WARP, the markers, the protocol "
-        "list and versions."
+        "One file — the full snapshot of the server: the database (a consistent snapshot), .env, the configs of the "
+        "installed protocols (Xray / Hysteria2 / SOCKS5 / WARP), nginx and the decoy site, the certificate and the "
+        "ACME account, the TOTP key, the relays' management SSH key (the pinned host keys are in the database), the "
+        "Cloudflare token, the markers, the protocol list and versions. It also keeps (never restores) the host's own "
+        "state for a rebuild by hand: SSH, UFW, systemd, cron, sudoers, the UID map, netplan, the helpers."
     ),
     "bkp_key_set": "🔑 Encryption key (OFFSITE_BACKUP_ENCRYPTION_KEY): ✅ set",
     "bkp_key_missing": "🔑 Encryption key (OFFSITE_BACKUP_ENCRYPTION_KEY): ❌ not set — no backup can be downloaded",
@@ -3145,7 +3136,10 @@ STRINGS: dict[str, str] = {
         "♻️ <b>Restore</b>\n\nSend the full backup file (<code>vpnbot_full_*.tar.gz.enc</code>, up to {max} MB) as a "
         "document. When this server's key does not open it, the bot asks for the key — that message is deleted at "
         "once.\n\nA plan comes first: what is overwritten, which protocols are installed, which database schema. This "
-        "server's BOT_TOKEN is kept; the superadmins come from the backup."
+        "server's BOT_TOKEN is kept; the superadmins come from the backup.\n\n"
+        "The old formats are taken too — one file at a time: <code>vpnbot_backup_*.db.enc</code> (the database "
+        "alone), <code>vpnbot_recovery_*.tar.gz.enc</code> (.env and the configs), <code>vpnbot_system_*.tar.gz.enc</code> "
+        "(the host's state); the bot says what each one restores."
     ),
     "bkp_restore_not_document": "A document is needed — the backup file.",
     "bkp_restore_too_big": "The file is larger than {max} MB — the bot cannot download it.",
@@ -3163,6 +3157,22 @@ STRINGS: dict[str, str] = {
     "bkp_restore_you_admin": "✅ You are one of them.",
     "bkp_restore_not_admin": "⚠️ You are not one of them: after the restore you will have no access to the admin panel.",
     "bkp_restore_planning": "Making the plan…",
+    "bkp_legacy_db": (
+        "⚠️ <b>Old format: the database alone</b> (taken {created}). It restores: the database — users, keys, relays, "
+        "the bot's settings (the schema migrates). Unchanged: .env, the protocols' configs, the certificates, the site."
+    ),
+    "bkp_legacy_recovery": (
+        "⚠️ <b>Old format: the recovery bundle</b> (taken {created}). It restores: {what}. .env — but this server's "
+        "BOT_TOKEN and TELEGRAM_API_BASE. Unchanged: the database, the certificates, the site."
+    ),
+    "bkp_legacy_system": (
+        "⚠️ <b>Old format: the system bundle</b> (taken {created}). It restores: {what}. Kept in the backup, not "
+        "restored: {kept} file(s) — SSH, systemd, UFW, sudoers, the UID map… Unchanged: the database and .env."
+    ),
+    "bkp_legacy_nothing": "nothing",
+    "bkp_legacy_common": "Nothing is removed; the files keep this server's modes and owners.",
+    "bkp_legacy_dropped": "Not restored (this server's own state or outside the registry): {paths}",
+    "bkp_legacy_no_bot_id": "⚠️ This format carries no bot id — make sure the backup is this bot's.",
     "fbk_err_key_format": "That is not a Fernet key (44 base64url characters).",
     "fbk_err_decrypt": "Cannot decrypt: another key or a damaged file.",
     "fbk_err_too_old": "The backup is {days} days old — older than {max} days is not accepted.",

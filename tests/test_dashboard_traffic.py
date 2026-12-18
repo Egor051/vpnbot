@@ -138,7 +138,7 @@ def _dashboard_service(tmp_path: Path, *, proxy_counts, clock_now: str):
         audit_log=audit_log,
         backend_health=MagicMock(),
         warp=AsyncMock(),
-        offsite_backup=AsyncMock(),
+        last_backup=AsyncMock(return_value=None),
         modules=modules,
         clock=SimpleNamespace(now=lambda: clock_now),
         db_path=tmp_path / "vpn.db",

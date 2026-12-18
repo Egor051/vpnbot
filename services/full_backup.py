@@ -52,9 +52,11 @@ from services.wizard import STATE_DIR, WizardService
 logger = logging.getLogger(__name__)
 
 # The format of scripts/wizard/vpn-bot-wizard-snapshot (tests/test_full_backup_service.py
-# builds a snapshot with the helper library and reads it here).
+# builds a snapshot with the helper library and reads it here). Format 2: the ONE backup — it
+# also keeps (never restores) what the old offsite «system bundle» carried, and a "legacy"
+# snapshot is an old offsite artifact converted for a restore (services/backup_legacy.py).
 FORMAT_NAME = "vpnbot-full"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 DB_MEMBER = "db/vpn.db"
 MAX_ARCHIVE_BYTES = 14 << 20
 MAX_RAW_BYTES = 96 << 20
@@ -75,6 +77,60 @@ RETRY_AFTER = timedelta(hours=1)
 HOLD_TTL = 900.0
 _MEMBER_RE = re.compile(r"^(FORMAT|manifest\.json|db/vpn\.db|files/[^\x00]+)$")
 _FERNET_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{43}=$")
+
+# The bot's copy of THE REGISTRY (key, path, kind, restore) — tests/test_full_backup_registry.py keeps
+# it equal to `vpn-bot-wizard-snapshot registry --json`. The bot never reads these paths: it
+# needs them to tell what a backup restores and what it only keeps, and to place the files of
+# an old offsite artifact (services/backup_legacy.py).
+REGISTRY: tuple[tuple[str, str, str, str], ...] = (
+    ("env", "/opt/vpn-service/.env", "file", "env"),
+    ("xray_config", "/usr/local/etc/xray/config.json", "file", "replace"),
+    ("hysteria", "/etc/hysteria", "dir", "replace"),
+    ("danted", "/etc/danted.conf", "file", "replace"),
+    ("nginx_confd", "/etc/nginx/conf.d", "dir", "replace"),
+    ("site", "/var/www", "dir", "replace"),
+    ("site_state", "/var/lib/vpn-bot-site", "dir", "replace"),
+    ("tls", "/etc/vpn-bot/tls", "dir", "mirror"),
+    ("acme", "/root/.acme.sh", "dir", "replace"),
+    ("cert_state", "/var/lib/vpn-bot-cert", "dir", "replace"),
+    ("totp_key", "/etc/vpn-bot/totp.key", "file", "mirror"),
+    ("relay_ssh", "/etc/vpn-bot/relay_ssh", "dir", "mirror"),
+    ("cf_token", "/etc/vpn-bot/dns_failover", "dir", "mirror"),
+    ("amnezia", "/etc/amnezia", "dir", "replace"),
+    ("warp_split", "/etc/vpn-bot/warp-split.list", "file", "mirror"),
+    ("warp_split_off", "/etc/vpn-bot/warp-split.disabled", "file", "mirror"),
+    ("uninstalled", "/etc/vpn-bot/uninstalled", "dir", "mirror"),
+    ("mtproto", "/etc/mtproxy/vpn-bot", "dir", "replace"),
+    ("nginx_conf", "/etc/nginx/nginx.conf", "file", "archive"),
+    ("sysctl_d", "/etc/sysctl.d", "dir", "archive"),
+    ("sysctl_conf", "/etc/sysctl.conf", "file", "archive"),
+    ("ufw_rules", "/etc/ufw/user.rules", "file", "archive"),
+    ("ufw_rules6", "/etc/ufw/user6.rules", "file", "archive"),
+    ("ufw_default", "/etc/default/ufw", "file", "archive"),
+    ("fail2ban", "/etc/fail2ban/jail.local", "file", "archive"),
+    ("ssh", "/etc/ssh", "dir", "archive"),
+    ("root_ssh_keys", "/root/.ssh/authorized_keys", "file", "archive"),
+    ("systemd", "/etc/systemd", "dir", "archive"),
+    ("crontabs", "/var/spool/cron/crontabs", "dir", "archive"),
+    ("cron_d", "/etc/cron.d", "dir", "archive"),
+    ("logrotate", "/etc/logrotate.d", "dir", "archive"),
+    ("sudoers", "/etc/sudoers.d", "dir", "archive"),
+    ("passwd", "/etc/passwd", "file", "archive"),
+    ("group", "/etc/group", "file", "archive"),
+    ("netplan", "/etc/netplan", "dir", "archive"),
+    ("helpers", "/usr/local/sbin", "dir", "archive"),
+    ("apt_sources", "/etc/apt/sources.list.d", "dir", "archive"),
+    ("vpn_bot_etc", "/etc/vpn-bot", "dir", "archive"),
+)
+# The records of OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS (and configs outside the registry): kept only.
+EXTRA_KEY = "extra"
+ARCHIVE_KEYS = frozenset({key for key, _path, _kind, restore in REGISTRY if restore == "archive"} | {EXTRA_KEY})
+# The helper's NOT_STATE: never in a snapshot (this host's own).
+NOT_STATE: tuple[str, ...] = (
+    "/etc/vpn-bot/claim.json", "/var/lib/vpn-bot-wizard", "/var/lib/vpn-bot-deploy", "/var/lib/vpn-bot-host-check",
+    "/var/lib/vpn-bot-protocol-install", "/var/lib/vpn-bot/ssh-migration.json", "/var/lib/vpn-bot/ufw-deadman.json",
+    "/var/lib/vpn-bot/warp-feeds", "/etc/vpn-bot/env",
+)
 
 
 class FullBackupError(InvalidOperation):
@@ -98,10 +154,24 @@ class SnapshotInfo:
     claimed: tuple[int, ...]
     files: int
     size: int
+    # An old offsite artifact converted for a restore: "db" | "recovery" | "system"; "" — the
+    # one format. What it restores (registry keys, "db"), what it only keeps, what it drops.
+    legacy: str = ""
+    restores: tuple[str, ...] = ()
+    kept: int = 0
+    dropped: tuple[str, ...] = ()
+    # The snapshot's own findings: a configuration of an installed protocol that is missing
+    # (a warning), one of a protocol not installed here (skipped quietly).
+    warnings: tuple[str, ...] = ()
+    not_installed: tuple[str, ...] = ()
 
     @property
     def superadmins(self) -> frozenset[int]:
         return frozenset(self.admin_ids) | frozenset(self.claimed)
+
+    @property
+    def has_db(self) -> bool:
+        return self.schema_version is not None
 
 
 # --------------------------------------------------------------------------- #
@@ -137,6 +207,33 @@ def decrypt(blob: bytes, key: str, *, max_age_days: int = MAX_AGE_DAYS, now: flo
         return fernet.decrypt(blob)
     except InvalidToken:
         raise FullBackupError("чужой ключ или повреждённый файл", key="fbk_err_decrypt") from None
+
+
+def fernet_time(blob: bytes, key: str) -> str:
+    """When the token was made (UTC ISO) — the age of an old database artifact (it has no
+    manifest of its own); "" when the token does not say."""
+    from cryptography.fernet import Fernet
+
+    try:
+        ts = Fernet(key.strip().encode()).extract_timestamp(blob)
+    except Exception:  # an InvalidToken here means the decryption above already failed
+        return ""
+    return datetime.fromtimestamp(ts, timezone.utc).replace(microsecond=0).isoformat()
+
+
+# The variables of the old three-file offsite backup (services/offsite_backup.py, removed in
+# format 2): accepted in .env, not read, one WARNING at startup (config/settings.py
+# LEGACY_OFFSITE_ENV_VARS).
+def warn_legacy_offsite_env(names: Iterable[str]) -> bool:
+    found = sorted(set(names))
+    if not found:
+        return False
+    logger.warning(
+        "%s в .env устарели и не читаются: бэкап теперь один файл — полный снимок "
+        "(OFFSITE_BACKUP_ENCRYPTION_KEY и OFFSITE_BACKUP_INTERVAL работают как прежде) — удалите их",
+        ", ".join(found),
+    )
+    return True
 
 
 def _obj(value: object) -> dict[str, Any]:
@@ -214,7 +311,12 @@ def inspect(data: bytes, *, code_schema: int | None, bot_id: int | None) -> Snap
         raise FullBackupError("повреждён", key="fbk_err_damaged")
     db = _obj(manifest.get("db"))
     image = members.get(DB_MEMBER)
-    if image is None or _sha(image) != db.get("sha256"):
+    legacy = _obj(manifest.get("legacy"))
+    if legacy and str(legacy.get("kind")) not in ("db", "recovery", "system"):
+        raise FullBackupError("повреждён", key="fbk_err_damaged")
+    if legacy and not db and image is None:
+        pass  # an old recovery or system bundle: no database
+    elif image is None or _sha(image) != db.get("sha256"):
         raise FullBackupError("повреждён", key="fbk_err_damaged")
     files = 0
     kinds: dict[str, str] = {}
@@ -231,22 +333,28 @@ def inspect(data: bytes, *, code_schema: int | None, bot_id: int | None) -> Snap
         # The helper refuses it too (vpn-bot-wizard-snapshot record_beneath_leaf).
         raise FullBackupError("повреждён", key="fbk_err_damaged")
     backup_bot = _obj(manifest.get("bot")).get("id")
-    if bot_id is not None and backup_bot != bot_id:
+    # An old artifact of the database or the system carries no bot id: the restore's plan says so.
+    if bot_id is not None and backup_bot != bot_id and not (legacy and backup_bot is None):
         raise FullBackupError("другой бот", key="fbk_err_other_bot", params={"theirs": backup_bot, "ours": bot_id})
     schema = db.get("schema_version")
-    if not isinstance(schema, int):
+    if not isinstance(schema, int) and not (legacy and not db):
         raise FullBackupError("повреждён", key="fbk_err_damaged")
-    if code_schema is not None and schema > code_schema:
+    if isinstance(schema, int) and code_schema is not None and schema > code_schema:
         raise FullBackupError("схема новее", key="fbk_err_schema_new", params={"got": schema, "max": code_schema})
     host = _obj(manifest.get("host"))
     protos = _obj(manifest.get("protocols"))
     sup = _obj(manifest.get("superadmins"))
+    records = [rec for rec in manifest.get("files") or [] if isinstance(rec, dict)]
+    restores = sorted({str(rec.get("entry")) for rec in records if rec.get("entry") not in ARCHIVE_KEYS}
+                      | ({"db"} if image is not None else set()))
+    kept = sum(1 for rec in records if rec.get("entry") in ARCHIVE_KEYS and rec.get("type") == "file")
+    expected = [e for e in manifest.get("expected") or [] if isinstance(e, dict)]
     return SnapshotInfo(
         created_at=str(manifest.get("created_at") or ""),
         hostname=str(host.get("hostname") or ""),
         ipv4=str(host.get("expected_ipv4") or host.get("ipv4") or ""),
         bot_id=backup_bot if isinstance(backup_bot, int) else None,
-        schema_version=schema,
+        schema_version=schema if isinstance(schema, int) else None,
         users=_count(db.get("users")),
         keys=_count(db.get("keys")),
         relays=_count(db.get("relays")),
@@ -255,7 +363,25 @@ def inspect(data: bytes, *, code_schema: int | None, bot_id: int | None) -> Snap
         claimed=tuple(int(x) for x in sup.get("claimed") or [] if isinstance(x, int)),
         files=files,
         size=len(data),
+        legacy=str(legacy.get("kind") or "") if legacy else "",
+        restores=tuple(restores),
+        kept=kept,
+        dropped=tuple(str(p) for p in legacy.get("dropped") or [] if isinstance(p, str))[:200] if legacy else (),
+        warnings=tuple(str(w)[:300] for w in manifest.get("warnings") or [] if isinstance(w, str))[:50],
+        not_installed=tuple(str(e.get("path")) for e in expected if not e.get("present") and not e.get("installed")),
     )
+
+
+async def last_backup_time(store: MetaStore) -> datetime | None:
+    """When the one backup last reached a chat (the dashboard's «последний бэкап»)."""
+    raw = await store.get_meta(META_LAST)
+    if not raw:
+        return None
+    try:
+        when = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return when if when.tzinfo is not None else when.replace(tzinfo=timezone.utc)
 
 
 def bot_id_of(token: str) -> int | None:
@@ -344,13 +470,13 @@ class FullBackupService:
         staging_root: Path,
         key: Callable[[], str],
         interval: int,
-        scheduled: bool,
         bot_token: str,
         admins: Callable[[], Iterable[int]],
         state_dir: Path = STATE_DIR,
         relays: Any = None,
         relays_repo: Any = None,
         firewall: Any = None,
+        scheduled: bool = True,
     ) -> None:
         self.wizard = wizard
         self.store = store
@@ -430,6 +556,7 @@ class FullBackupService:
             except OSError as exc:
                 logger.warning("full backup run %d: the snapshot is gone (%s)", run.id, exc.strerror)
                 return None
+            await self._log_findings(run.id, plain)
             blob = await asyncio.to_thread(encrypt, plain, self.key)
             name = backup_filename(datetime.now(timezone.utc))
             if self.send_document is None:
@@ -458,9 +585,32 @@ class FullBackupService:
         finally:
             await asyncio.to_thread(self._remove_plain, run.id)
 
+    async def _log_findings(self, run_id: int, plain: bytes) -> None:
+        """What the snapshot found, into bot.log: a configuration of an INSTALLED protocol that
+        is missing is a warning; one of a protocol that is not installed here (removed in
+        «Модули протоколов») is skipped quietly (debug)."""
+        try:
+            info = await asyncio.to_thread(inspect, plain, code_schema=None, bot_id=None)
+        except FullBackupError as exc:
+            logger.warning("full backup run %d: the snapshot does not read (%s)", run_id, exc.key)
+            return
+        for line in info.warnings:
+            logger.warning("full backup run %d: %s", run_id, line)
+        for path in info.not_installed:
+            logger.debug("full backup run %d: %s skipped — its protocol is not installed here", run_id, path)
+
     async def _discard_backup(self, run: WizardRun) -> str | None:
         """Whatever the outcome: no plaintext stays in the RuntimeDirectory."""
         await asyncio.to_thread(self._remove_plain, run.id)
+        return None
+
+    def schedule_problem(self) -> str | None:
+        """Why the scheduled backup cannot run although it is configured (the key and an
+        interval are set) — logged once at startup; None when it can (or is not wanted)."""
+        if self.interval <= 0 or not valid_key(self.key) or not self.scheduled:
+            return None
+        if self.wizard is None or not self.wizard.installed():
+            return "the setup wizard's helpers are not installed (the deploy installs them)"
         return None
 
     async def maybe_scheduled(self) -> WizardRun | None:
@@ -508,11 +658,19 @@ class FullBackupService:
                 del self._held[user]
 
     def open_upload(self, blob: bytes, key: str | None = None) -> tuple[bytes, SnapshotInfo]:
-        """Decrypt (*key*, else the configured one) and check an uploaded backup."""
+        """Decrypt (*key*, else the configured one) and check an uploaded backup. An OLD offsite
+        artifact (the database alone, the recovery bundle, the system bundle) is converted into
+        a partial snapshot of the one format first (services/backup_legacy.py) — what is
+        staged and restored is that snapshot."""
+        from services import backup_legacy
+
         use = (key or self.key).strip()
         if not use:
             raise FullBackupError("нет ключа", key="fbk_err_need_key")
         plain = decrypt(blob, use)
+        old = backup_legacy.read(plain)
+        if old is not None:
+            plain = backup_legacy.convert(old, created_at=fernet_time(blob, use))
         info = inspect(plain, code_schema=code_schema_version(), bot_id=self.bot_id)
         return plain, info
 

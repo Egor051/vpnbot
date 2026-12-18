@@ -10,7 +10,13 @@ SUPERADMIN only. Both actions are dangerous (TOTP):
                                  the superadmin sends next — THAT message is deleted the moment
                                  it is read —, checked (format, version, every sha256, the bot,
                                  the schema), staged for root, and the ``restore`` run's plan
-                                 starts on a message of its own; «✅ Применить» (TOTP again) runs it
+                                 starts on a message of its own; «✅ Применить» (TOTP again) runs it.
+                                 An OLD offsite artifact (the database, the recovery bundle, the
+                                 system bundle — each alone) is converted first
+                                 (services/backup_legacy.py) and the message says what it restores
+
+The admin panel's «💾 Бэкап и восстановление» (the «ops» section) opens this screen: the full
+snapshot is the ONE backup (one file, one channel).
 """
 
 from __future__ import annotations
@@ -34,7 +40,14 @@ from bot.totp_gate import require_totp, still_elevated
 from bot.wizard_views import mode_title, run_view
 from i18n import t
 from services.errors import ServiceError
-from services.full_backup import MAX_DOCUMENT_BYTES, FullBackupError, FullBackupService, SnapshotInfo, valid_key
+from services.full_backup import (
+    MAX_DOCUMENT_BYTES,
+    REGISTRY,
+    FullBackupError,
+    FullBackupService,
+    SnapshotInfo,
+    valid_key,
+)
 from services.wizard import WizardService
 from utils.formatting import code, h
 
@@ -180,8 +193,42 @@ async def restore_upload(callback: CallbackQuery, state: FSMContext, services: S
         await answer_callback_error(callback, exc)
 
 
+def _restored_parts(info: SnapshotInfo) -> str:
+    """What an old artifact restores, by registry entry and its path (the plan lists the files)."""
+    paths = {key: path for key, path, _kind, _restore in REGISTRY}
+    parts = [f"{code(key)} ({h(paths[key])})" for key in info.restores if key in paths]
+    return ", ".join(parts) or t("bkp_legacy_nothing")
+
+
+def legacy_text(info: SnapshotInfo) -> list[str]:
+    """An old offsite artifact: what it restores, what it only keeps, what it leaves out."""
+    created = h(info.created_at or "?")
+    if info.legacy == "db":
+        lines = [t("bkp_legacy_db", created=created)]
+    elif info.legacy == "recovery":
+        lines = [t("bkp_legacy_recovery", created=created, what=_restored_parts(info))]
+    else:
+        lines = [t("bkp_legacy_system", created=created, what=_restored_parts(info), kept=info.kept)]
+    lines.append(t("bkp_legacy_common"))
+    if info.dropped:
+        shown = ", ".join(info.dropped[:6]) + (" …" if len(info.dropped) > 6 else "")
+        lines.append(t("bkp_legacy_dropped", paths=code(shown)))
+    if info.bot_id is None:
+        lines.append(t("bkp_legacy_no_bot_id"))
+    return lines
+
+
 def accepted_text(info: SnapshotInfo, actor: int) -> str:
     admins = sorted(info.superadmins)
+    if info.legacy:
+        lines = legacy_text(info)
+        if info.has_db:
+            lines.append(t("bkp_restore_db", schema=info.schema_version or "?", users=info.users, keys=info.keys,
+                           relays=info.relays))
+            lines.append(t("bkp_restore_admins", ids=code(", ".join(map(str, admins)) or "—")))
+            lines.append(t("bkp_restore_you_admin") if actor in info.superadmins else t("bkp_restore_not_admin"))
+        lines += ["", t("bkp_restore_planning")]
+        return "\n".join(lines)
     lines = [
         t("bkp_restore_accepted", created=h(info.created_at), host=h(info.hostname or "?"), ip=h(info.ipv4 or "?")),
         t("bkp_restore_db", schema=info.schema_version or "?", users=info.users, keys=info.keys, relays=info.relays),

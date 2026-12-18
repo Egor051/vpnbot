@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from dotenv import find_dotenv, load_dotenv
+from dotenv import load_dotenv
 
 from utils.mtproto_secret import DD as MTPROTO_SECRET_DD
 from utils.mtproto_secret import INVALID as MTPROTO_SECRET_INVALID
@@ -32,6 +32,21 @@ class SettingsError(RuntimeError):
 # in the wizard's self-check. RELAY_HEALTH_INTERVAL is NOT one of them: it stays an
 # ordinary setting.
 LEGACY_RELAY_ENV_VARS: tuple[str, ...] = ("RELAY_ENABLED", "RELAY_NAME", "RELAY_HOST", "RELAY_SOURCE_IPS")
+
+# The variables of the old three-file offsite backup (the database, the recovery bundle, the
+# system bundle — removed: the full snapshot is the ONE backup, docs/backup-restore.md). Not
+# read, not parsed: their presence draws one WARNING at startup ("устарели, удалите").
+# OFFSITE_BACKUP_ENCRYPTION_KEY, OFFSITE_BACKUP_INTERVAL and OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS
+# are not among them: they serve the one backup.
+LEGACY_OFFSITE_ENV_VARS: tuple[str, ...] = (
+    "OFFSITE_BACKUP_INCLUDE_CONFIGS",
+    "OFFSITE_BACKUP_ENV_PATH",
+    "OFFSITE_BACKUP_INCLUDE_SYSTEM",
+    "OFFSITE_BACKUP_SYSTEM_PATHS",
+    "OFFSITE_BACKUP_SYSTEM_EXCLUDE",
+    "OFFSITE_BACKUP_SYSTEM_EXCLUDE_EXTRA",
+    "OFFSITE_BACKUP_INCLUDE_FULL",
+)
 
 
 # The largest value an SQLite INTEGER column holds (users.telegram_user_id).
@@ -283,8 +298,7 @@ def _path_list(name: str, default: tuple[Path, ...] = ()) -> tuple[Path, ...]:
     """Parse a comma-separated list of absolute filesystem paths.
 
     An unset variable yields *default*; an explicitly blank one (``VAR=``) yields an
-    empty tuple, which is how the system bundle's path set is emptied without also
-    switching the bundle off. Relative paths are rejected — these name locations on
+    empty tuple. Relative paths are rejected — these name locations on
     the host, and a relative one would silently resolve against the bot's working
     directory instead.
     """
@@ -300,37 +314,6 @@ def _path_list(name: str, default: tuple[Path, ...] = ()) -> tuple[Path, ...]:
         if not path.is_absolute():
             raise SettingsError(f"Переменная {name}: путь {item} должен быть абсолютным")
         result.append(path)
-    return tuple(result)
-
-
-def _glob_list(name: str, default: tuple[str, ...] = ()) -> tuple[str, ...]:
-    """Parse a comma-separated list of fnmatch globs matched against a full path.
-
-    Unlike :func:`_path_list`, a blank value (unset or ``VAR=``) yields *default*: an
-    operator who copies an empty line from .env.example must not silently drop the
-    shipped exclusions. Each glob must be non-empty and either absolute (``/…``) or
-    start with ``*`` — the globs are matched against absolute paths, so a relative
-    one such as ``config.json.bak`` could never match anything, and that typo is
-    better refused at startup than discovered in a bundle that is larger than
-    expected.
-    """
-    raw = _no_control_chars(name, _optional(name))
-    if not raw:
-        return default
-    result: list[str] = []
-    for item in raw.split(","):
-        item = item.strip()
-        if not item:
-            raise SettingsError(
-                f"Переменная {name}: пустой шаблон в списке — уберите лишнюю запятую"
-            )
-        if not item.startswith(("/", "*")):
-            raise SettingsError(
-                f"Переменная {name}: шаблон {item} сравнивается с полным абсолютным путём "
-                f"и потому ничего не исключит — укажите абсолютный путь (/…) или начните "
-                f"шаблон с * (например */{item})"
-            )
-        result.append(item)
     return tuple(result)
 
 
@@ -735,33 +718,17 @@ class Settings:
     key_expiry_notify_days: tuple[int, ...] = ()
     key_max_trial_days: int = 365
     offsite_backup_encryption_key: str = field(default="", repr=False)
+    # The ONE backup (docs/backup-restore.md): every OFFSITE_BACKUP_INTERVAL the setup wizard's
+    # read-only «backup» run takes the full snapshot (root reads the whole registry), the bot
+    # encrypts it with the key above and sends it to the superadmins — the file
+    # «♻️ Восстановление» restores from. Needs the key; 0 turns the schedule off.
     offsite_backup_interval: int = 604800
-    # When enabled, each offsite backup run also sends a second encrypted archive
-    # (the "recovery bundle") with .env + service configs needed to rebuild the
-    # service on a clean server. The DB backup itself is unchanged.
-    offsite_backup_include_configs: bool = True
-    # Path to the .env file included in the recovery bundle. None disables only the
-    # .env entry (configs are still bundled). Resolved at load time.
-    offsite_backup_env_path: Path | None = None
-    # When enabled, each offsite backup run also sends a THIRD encrypted archive
-    # (the "system bundle") with the host-level state in offsite_backup_system_paths:
-    # ACME account + certs, the REALITY decoy site, nginx/sysctl/ufw/fail2ban, the
-    # systemd units and their enablement symlinks, and the passwd/group UID map.
-    # Same Fernet key and same 30-day decrypt TTL as the other two artifacts; the DB
-    # backup and the recovery bundle are unchanged by it.
-    offsite_backup_include_system: bool = True
-    # Files and directories bundled into the system archive. Directories are walked;
-    # missing entries are skipped best-effort. Resolved at load time.
-    offsite_backup_system_paths: tuple[Path, ...] = ()
-    # fnmatch globs (matched against the full path) for walked entries left out of the
-    # system archive and listed in its manifest as excluded_by_policy. Resolved at
-    # load time from DEFAULT_OFFSITE_SYSTEM_EXCLUDE and the two EXCLUDE variables.
-    offsite_backup_system_exclude: tuple[str, ...] = ()
-    # The FULL snapshot (docs/backup-restore.md): every OFFSITE_BACKUP_INTERVAL the setup
-    # wizard's read-only «backup» run takes it (root reads the whole registry), the bot
-    # encrypts it with the same key and sends it to the superadmins — the one artifact
-    # «♻️ Восстановление» restores from. Needs the key; off without it.
-    offsite_backup_include_full: bool = True
+    # Paths the snapshot also KEEPS (never restores): a decoy DECOY_ROOT outside /var/www, …
+    # The root helper reads this list from .env itself; the bot only shows it.
+    offsite_backup_system_extra_paths: tuple[Path, ...] = ()
+    # The variables of the old three-file backup still in .env (names only, never parsed):
+    # one WARNING at startup — see LEGACY_OFFSITE_ENV_VARS.
+    legacy_offsite_env_vars: tuple[str, ...] = ()
     anomaly_check_interval: int = 300
     anomaly_window_seconds: int = 3600
     # DEPRECATED: retained only as the default for anomaly_unique_nets. The
@@ -1066,133 +1033,6 @@ PROTOCOL_UNINSTALL_MARKER_DIR = Path("/etc/vpn-bot/uninstalled")
 # at a path that does not exist, so a test never sees the host's claim.
 SUPERADMIN_CLAIM_PATH = Path("/etc/vpn-bot/claim.json")
 
-# Host-level state bundled into the third offsite artifact (the "system bundle").
-# Every entry here is something the DB snapshot and the recovery bundle never
-# covered, so before this list existed a rebuilt server had no off-box copy of it.
-# Entries may be files or directories; directories are walked. Missing entries are
-# skipped best-effort, so the same list is safe on a host that runs only some of
-# these services. Override with OFFSITE_BACKUP_SYSTEM_PATHS, or append host-specific
-# paths with OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS — e.g. a decoy DECOY_ROOT that lives
-# outside /var/www (the usual /var/www/<site> is already covered below). What the walk
-# leaves out is DEFAULT_OFFSITE_SYSTEM_EXCLUDE further down.
-DEFAULT_OFFSITE_SYSTEM_PATHS: tuple[Path, ...] = (
-    # ACME account + issued certificates. account.conf carries the DNS-API token —
-    # lose it and no certificate on this host can ever be renewed again.
-    Path("/root/.acme.sh"),
-    # TLS material the services actually read, plus warp-split.list / its kill flag.
-    Path("/etc/vpn-bot"),
-    # cert.pem/key.pem and masq/ — the latter is the Hysteria2 mirror of the REALITY
-    # decoy site, so it doubles as a copy of the decoy content on a host where
-    # masquerade.type is file.
-    Path("/etc/hysteria"),
-    # This repo ships no nginx template at all: the loopback server blocks that
-    # serve REALITY's selfsteal target exist only on the host.
-    Path("/etc/nginx/conf.d"),
-    Path("/etc/nginx/nginx.conf"),
-    # Dante's egress binding (external:) is what puts SOCKS5 traffic in the tunnel;
-    # the repo's two danted templates are examples, not the live file.
-    Path("/etc/danted.conf"),
-    # rp_filter=2 lives here, and source-based policy routing into the WARP table
-    # does not work without it. Forwarding, BBR and the socket buffers too.
-    Path("/etc/sysctl.d"),
-    # sysctl.d/99-sysctl.conf is a symlink to this file on Debian/Ubuntu, and a
-    # symlink is stored as its target, not its content — without this entry the
-    # base sysctl set would be named in the manifest but never captured.
-    Path("/etc/sysctl.conf"),
-    # ufw's user-added rules and the routed-traffic policy.
-    Path("/etc/ufw/user.rules"),
-    Path("/etc/ufw/user6.rules"),
-    Path("/etc/default/ufw"),
-    Path("/etc/fail2ban/jail.local"),
-    # The whole directory is walked so sshd_config, sshd_config.d/, moduli and the
-    # host PUBLIC keys are covered — and so the host PRIVATE keys show up in
-    # MANIFEST.json as excluded_by_policy rather than never being mentioned. See
-    # _SYSTEM_EXCLUDE_GLOBS in services.offsite_backup for why they stay out.
-    Path("/etc/ssh"),
-    Path("/root/.ssh/authorized_keys"),
-    # The whole directory, not just system/: unit files AND the enablement symlinks
-    # in */.wants (what records "this unit starts at boot"; several units here exist
-    # on no other host copy), journald.conf, and every *.conf.d drop-in directory —
-    # journald.conf.d/, networkd.conf.d/ — plus network/. Those drop-ins are part of
-    # the managed host state (docs/host-state.md, PR #313), and naming the parent
-    # means a drop-in directory added later is covered without touching this list.
-    Path("/etc/systemd"),
-    # Every user's crontab, not only root's. On the reference host only root's holds
-    # a line today — acme.sh --cron (certificate renewal); the old decoy-freshen
-    # cron job has been removed there.
-    Path("/var/spool/cron/crontabs"),
-    # System cron jobs and log-rotation rules — the latter include the repo-managed
-    # /etc/logrotate.d/xray (copytruncate) next to whatever packages dropped there.
-    Path("/etc/cron.d"),
-    Path("/etc/logrotate.d"),
-    # The sudo rules non-root helper mode depends on (vpn-bot -> the privileged
-    # helpers). No secrets: this is the rule set, not /etc/shadow.
-    Path("/etc/sudoers.d"),
-    # The UID/GID map. Firewall rules match service traffic by NUMERIC uid
-    # (--uid-owner), so a rebuilt host that hands out different UIDs silently routes
-    # that traffic the wrong way. /etc/shadow is deliberately NOT included: these
-    # are system accounts with no usable password, and password hashes do not
-    # belong in a chat message.
-    Path("/etc/passwd"),
-    Path("/etc/group"),
-    # Interface naming/addressing, kept as a reference for the rebuild rather than
-    # something to restore verbatim onto different hardware.
-    Path("/etc/netplan"),
-    # out-warp-routes.list (the split-tunnel prefix set) next to the AWG/WARP confs.
-    Path("/etc/amnezia"),
-    # The privileged helpers. Most are tracked in scripts/, but the live copies are
-    # what actually run and some have drifted from their repo templates.
-    Path("/usr/local/sbin"),
-    # Third-party apt sources — the amneziawg PPA the DKMS module is built from.
-    Path("/etc/apt/sources.list.d"),
-    # The REALITY decoy site root (DECOY_ROOT, normally /var/www/<site>). A decoy
-    # rebuilt even one byte off breaks selfsteal, and a decoy kept only through
-    # OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS is one forgotten variable away from a silent
-    # gap. Hence the parent here by default; _EXTRA_PATHS stays for a decoy kept
-    # outside /var/www.
-    Path("/var/www"),
-)
-
-# fnmatch globs for entries the system-bundle walk leaves OUT. Each is matched
-# against the entry's FULL path (``*`` also crosses ``/``), files and symlinks alike;
-# a match is still listed in MANIFEST.json with reason "excluded_by_policy". Replace
-# the set with OFFSITE_BACKUP_SYSTEM_EXCLUDE, add to it with _EXCLUDE_EXTRA. The SSH
-# host private keys are NOT here: that exclusion is a hard policy in
-# services.offsite_backup that no setting can switch off.
-DEFAULT_OFFSITE_SYSTEM_EXCLUDE: tuple[str, ...] = (
-    # Hand-made and tool-made config copies: config.json.<token>.bak, config.yaml.bak443,
-    # cert.pem.selfsigned.bak, config.json.bak-20260731T095519Z. The live config they
-    # copy is already in the bundle (or in the recovery bundle), and in /etc/amnezia
-    # each copy is one more copy of the AWG private keys — twenty of them on the
-    # reference host.
-    "*.bak",
-    "*.bak.*",
-    "*.bak-*",
-    "*.bak[0-9]*",
-    # acme.sh's own code — ~276 hook scripts. A reinstall of acme.sh brings them
-    # back; what is not reinstallable (account.conf, the issued certs) stays in.
-    "/root/.acme.sh/dnsapi/*",
-    "/root/.acme.sh/deploy/*",
-    "/root/.acme.sh/notify/*",
-)
-
-
-def _offsite_env_path(env_path: str | Path | None) -> Path | None:
-    """Resolve which .env file to bundle into the offsite recovery archive.
-
-    Precedence: explicit OFFSITE_BACKUP_ENV_PATH, then the path passed to
-    load_settings(), then dotenv's own discovery (find_dotenv, same search
-    load_dotenv(None) uses). Returns None when no .env can be located.
-    """
-    explicit = _optional("OFFSITE_BACKUP_ENV_PATH")
-    if explicit:
-        return Path(explicit)
-    if env_path:
-        return Path(env_path)
-    found = find_dotenv(usecwd=True)
-    return Path(found) if found else None
-
-
 # deploy.sh writes this into a per-service environment file (deploy/service-env.py):
 # the process got exactly the keys of deploy/service-env/<name>.keys from systemd.
 # hy2_auth/config.py mirrors the name (it cannot import this module).
@@ -1214,17 +1054,11 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
     if not service_env:
         load_dotenv(env_path)
     helper_staging_root = Path(_optional("HELPER_STAGING_ROOT", "/run/vpn-bot"))
-    # OFFSITE_BACKUP_SYSTEM_PATHS replaces the shipped default set; _EXTRA_PATHS
-    # appends to whichever of the two is in effect, which is where host-specific
-    # locations go (a decoy DECOY_ROOT outside /var/www, for one).
-    offsite_backup_system_paths = _path_list(
-        "OFFSITE_BACKUP_SYSTEM_PATHS", DEFAULT_OFFSITE_SYSTEM_PATHS
-    ) + _path_list("OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS")
-    # Same replace/append pair for what the walk leaves out — except that a blank
-    # OFFSITE_BACKUP_SYSTEM_EXCLUDE keeps the default rather than emptying it.
-    offsite_backup_system_exclude = _glob_list(
-        "OFFSITE_BACKUP_SYSTEM_EXCLUDE", DEFAULT_OFFSITE_SYSTEM_EXCLUDE
-    ) + _glob_list("OFFSITE_BACKUP_SYSTEM_EXCLUDE_EXTRA")
+    # Kept by the full snapshot, never restored (vpn-bot-wizard-snapshot reads the same list).
+    offsite_backup_system_extra_paths = _path_list("OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS")
+    # The old three-file backup's variables: only WHICH are set (never parsed — a stale value
+    # must not stop the bot); see LEGACY_OFFSITE_ENV_VARS.
+    legacy_offsite_env_vars = tuple(name for name in LEGACY_OFFSITE_ENV_VARS if name in os.environ)
     awg_dns = _optional("AWG_DNS") or _optional("AWG_CLIENT_DNS", "1.1.1.1")
     xray_manage_short_ids = _bool("XRAY_MANAGE_SHORT_IDS", False)
     xray_short_id = _xray_short_id(_optional("XRAY_SHORT_ID"), required=False)
@@ -1456,12 +1290,8 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         helper_staging_root=helper_staging_root,
         offsite_backup_encryption_key=_fernet_key("OFFSITE_BACKUP_ENCRYPTION_KEY"),
         offsite_backup_interval=_int_range("OFFSITE_BACKUP_INTERVAL", 604800, 0, 365 * 24 * 3600),
-        offsite_backup_include_configs=_bool("OFFSITE_BACKUP_INCLUDE_CONFIGS", True),
-        offsite_backup_env_path=_offsite_env_path(env_path),
-        offsite_backup_include_system=_bool("OFFSITE_BACKUP_INCLUDE_SYSTEM", True),
-        offsite_backup_system_paths=offsite_backup_system_paths,
-        offsite_backup_system_exclude=offsite_backup_system_exclude,
-        offsite_backup_include_full=_bool("OFFSITE_BACKUP_INCLUDE_FULL", True),
+        offsite_backup_system_extra_paths=offsite_backup_system_extra_paths,
+        legacy_offsite_env_vars=legacy_offsite_env_vars,
         anomaly_check_interval=_int_range("ANOMALY_CHECK_INTERVAL", 300, 0, 86400),
         anomaly_window_seconds=_int_range("ANOMALY_WINDOW_SECONDS", 3600, 60, 86400),
         anomaly_min_unique_ips=anomaly_min_unique_ips,

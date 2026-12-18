@@ -87,7 +87,6 @@ from services.key_bundles import KeyBundleService
 from services.key_expiry import KeyExpiryService
 from services.maintenance import MaintenanceService
 from services.retention import DataRetentionService
-from services.offsite_backup import OffsiteBackupService
 from services.notes import NotesService
 from services.online_clients import OnlineClientsService
 from services.first_setup import FirstSetupService, host_ipv4s
@@ -122,7 +121,8 @@ from services.relay_ssh import RelayAgentClient, RelayKeyStore, jump_key_store
 from services.server_status import ServerStatusService
 from services.socks5 import Socks5Service
 from services.superadmin_claim import SuperadminClaimService, claim_status
-from services.full_backup import FullBackupService
+from services.full_backup import FullBackupService, warn_legacy_offsite_env
+from services.full_backup import last_backup_time as full_backup_last_time
 from services.postboot import PostbootService
 from services.superadmins import SuperadminSet
 from services.totp import TotpService
@@ -723,46 +723,6 @@ async def _build_app(
         clock=clock,
     )
 
-    # Files bundled into the recovery archive alongside the DB backup so the
-    # service can be rebuilt on a clean server: .env (secrets + AWG/MTProto keys),
-    # the Xray config (REALITY private key + shortIds), the AWG config (interface
-    # private key), and — when present — the managed MTProto secrets and WARP
-    # config. Missing/unreadable entries are skipped best-effort at backup time.
-    recovery_sources: list[Path] = []
-    if settings.offsite_backup_env_path is not None:
-        recovery_sources.append(settings.offsite_backup_env_path)
-    recovery_sources.append(settings.xray_config_path)
-    recovery_sources.append(settings.awg_config_path)
-    if settings.mtproto_enabled and settings.mtproto_mode == "managed":
-        recovery_sources.append(settings.mtproto_managed_secrets_path)
-        recovery_sources.append(settings.mtproto_managed_env_path)
-    recovery_sources.append(settings.warp_config_path)
-    # Hysteria2 per-key secrets live in vpn.db (already in the DB snapshot) and the
-    # obfs/stats secrets in .env, but the hysteria-server config.yaml itself is not
-    # otherwise captured. Bundle it so a rebuilt box can restore the hy2 data plane,
-    # mirroring the Xray/AWG config backup. Missing file is skipped best-effort.
-    if settings.hysteria2_enabled:
-        recovery_sources.append(settings.hysteria2_config_path)
-
-    offsite_backup_service = OffsiteBackupService(
-        db=db,
-        db_path=settings.db_path,
-        encryption_key=settings.offsite_backup_encryption_key,
-        clock=clock,
-        recovery_sources=recovery_sources,
-        include_recovery=settings.offsite_backup_include_configs,
-        # Host-level state the recovery bundle above never covered: ACME account and
-        # issued certs, the REALITY decoy site, nginx/sysctl/ufw/fail2ban, the systemd
-        # units plus their enablement symlinks, and the passwd/group UID map that the
-        # firewall's --uid-owner rules match on. The list is settings-driven so a host
-        # can add its own paths; directories in it are walked at backup time.
-        system_sources=settings.offsite_backup_system_paths,
-        include_system=settings.offsite_backup_include_system,
-        # What the walk leaves out (config .bak copies, acme.sh's own code), on top
-        # of the hard SSH-host-private-key policy inside the service.
-        system_exclude=settings.offsite_backup_system_exclude,
-    )
-
     # The detector and the fallback country lookups read the IP-to-ASN table from
     # the path Settings names (IP2ASN_DB_PATH), not from the raw environment.
     ip_asn.configure(settings.ip2asn_db_path)
@@ -998,7 +958,7 @@ async def _build_app(
         audit_log=audit_repo,
         backend_health=backend_health,
         warp=warp_manager,
-        offsite_backup=offsite_backup_service,
+        last_backup=lambda: full_backup_last_time(db),
         modules=protocol_modules_service,
         clock=clock,
         db_path=settings.db_path,
@@ -1165,13 +1125,17 @@ async def _build_app(
         staging_root=settings.helper_staging_root,
         key=lambda: settings.offsite_backup_encryption_key,
         interval=settings.offsite_backup_interval,
-        scheduled=settings.offsite_backup_include_full,
         bot_token=settings.bot_token,
         admins=lambda: superadmin_set,
         relays=relay_service,
         relays_repo=relays_repo,
         firewall=ufw_applier,
     )
+    # The old three-file backup's variables: one warning, never read. And a schedule that is
+    # configured but cannot run (the wizard's helpers are not on the host) is said once.
+    warn_legacy_offsite_env(settings.legacy_offsite_env_vars)
+    if (problem := full_backup_service.schedule_problem()) is not None:
+        logger.warning("Scheduled backup (OFFSITE_BACKUP_INTERVAL) cannot run: %s", problem)
 
     # «🔁 Безопасный ребут» and the report after a boot (services/postboot.py, docs/reboot.md):
     # one read-only «postboot» run per boot id, a couple of minutes after the boot — always
@@ -1214,7 +1178,6 @@ async def _build_app(
         backend_health=backend_health,
         key_expiry=key_expiry_service,
         trial_access=trial_access_service,
-        offsite_backup=offsite_backup_service,
         anomaly_detection=anomaly_detection_service,
         warp=warp_manager,
         warp_split=warp_split_manager,

@@ -192,7 +192,6 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("maintenance_off", lambda: kb.maintenance_panel_keyboard(False), None),
     ("maintenance_disable_confirm", kb.maintenance_disable_confirm_keyboard, None),
     ("maintenance_enable_skip", kb.maintenance_enable_skip_keyboard, MaintenanceStates.waiting_message.state),
-    ("backup_confirm", kb.backup_confirm_keyboard, None),
     ("requests", lambda: kb.pending_requests_keyboard([_request()], page=1, has_next=True, total_pages=3), None),
     ("request_detail", lambda: kb.access_request_detail_keyboard(_request()), None),
     ("request_done", lambda: kb.access_request_detail_keyboard(None), None),

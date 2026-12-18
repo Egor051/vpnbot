@@ -40,8 +40,26 @@ THE REGISTRY. Every piece of state a new host needs to become this one, by path:
   protocols      the manifest only: which protocols the host has (vpn-bot-protocol-install
                  status, the AWG/MTProto/WARP probes) and their versions
 
+  and, KEPT BUT NEVER RESTORED ("archive"): the host's own state that the old offsite «system
+  bundle» carried — nginx.conf, sysctl, UFW, fail2ban, /etc/ssh (no host private key),
+  root's authorized_keys, /etc/systemd, every crontab, cron.d, logrotate.d, sudoers.d, the
+  UID map, netplan, /usr/local/sbin, the apt sources, the rest of /etc/vpn-bot — plus the
+  paths of OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS and a protocol's configuration that .env puts
+  outside the registry ("extra"). A rebuild reads them; the deploy, the installer and the bot
+  make them again, so a restore never writes them (UFW is computed, SSH is never touched).
+  Since format 2 the snapshot is the ONE backup: the old three files (the database, the
+  recovery bundle, the system bundle) are gone (tests/test_full_backup_registry.py: none of
+  their paths is lost).
+
   "mirror": the host ends up exactly as the backup — a file the backup does not have is
   removed. "replace": every file of the backup is written; others are left alone.
+  "archive": in the snapshot only — never laid out, never compared.
+
+WHICH PROTOCOLS: the snapshot is built from what is INSTALLED (PROTOCOL_FILES). A configuration
+of an installed protocol that is missing is a warning (the run's log, manifest "warnings");
+one of a protocol that is not installed here (removed in «Модули протоколов») is skipped
+quietly. An archive file too big, unreadable or past the archive's budget is skipped and
+listed (manifest "skipped") — it never fails the backup; the restorable entries are strict.
 
 NEVER in a snapshot: /etc/vpn-bot/claim.json (a pending claim of THIS install), SSH host
 private keys, the wizard's and the helpers' own state (/var/lib/vpn-bot-wizard, -deploy,
@@ -59,6 +77,13 @@ THE FORMAT (a tar.gz; the bot encrypts it with Fernet and OFFSITE_BACKUP_ENCRYPT
                   type file|dir|symlink, mode, owner, group, size, sha256, member, target)
   db/vpn.db       the database snapshot
   files/<path>    every regular file, its absolute path without the leading /
+
+  Format 2 adds the "archive" entries and "extra" records, manifest "expected" (the installed
+  protocols' configurations), "warnings", "skipped", "extras" — and "legacy": an old offsite
+  artifact (the database alone, the recovery bundle, the system bundle) the bot converted for
+  a restore (services/backup_legacy.py). A legacy snapshot is PARTIAL: only the entries it
+  covers are laid out, nothing is removed, a record marked "keep" keeps the mode and the owner
+  of the file it replaces; it may have no database and no .env.
 
 A reader refuses: another format, a version newer than FORMAT_VERSION, a member that is not
 one of those names (or a link, a device, a "..", too many, too big), a sha256 that differs.
@@ -113,7 +138,7 @@ def _load_lib() -> ModuleType:
 lib = _load_lib()
 
 FORMAT_NAME = "vpnbot-full"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 APP_DIR = "/opt/vpn-service"
 ENV_FILE = f"{APP_DIR}/.env"
 DEFAULT_DB = f"{APP_DIR}/data/vpn.db"
@@ -129,6 +154,16 @@ MAX_RAW_BYTES = 96 << 20
 MAX_MEMBERS = 20000
 EXCLUDE_ALWAYS = ("*.bak", "*.bak.*", "*.bak-*", "*.bak[0-9]*", "ssh_host_*_key", "*.log", "*.log.[0-9]*")
 PROBE_TIMEOUT = 30
+# The archive part (never restored) is best-effort: a file above ARCHIVE_MAX_FILE_BYTES, past
+# ARCHIVE_MAX_RAW_BYTES in all, or one that cannot be read is skipped and listed, never a
+# failed backup. A snapshot over the compressed limit is packed once more without the
+# archive's file contents (they are listed as skipped) before it gives up.
+ARCHIVE_MAX_FILE_BYTES = 2 << 20
+ARCHIVE_MAX_RAW_BYTES = 16 << 20
+# OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS (.env: root's, 0600): at most this many, absolute, never
+# below these (a virtual file system or this host's runtime state).
+MAX_EXTRA_PATHS = 32
+EXTRA_REFUSED = ("/proc", "/sys", "/dev", "/run")
 
 
 class SnapshotError(Exception):
@@ -140,16 +175,19 @@ class Entry:
     key: str
     path: str
     kind: str            # file | dir
-    restore: str         # replace | mirror | env
+    restore: str         # replace | mirror | env | archive
     what: str
     exclude: tuple[str, ...] = ()   # globs relative to the entry's directory
+    protocols: tuple[str, ...] = ()  # whose state it is (the plan of «💾 Полный бэкап» says so)
 
 
 REGISTRY: tuple[Entry, ...] = (
     Entry("env", ENV_FILE, "file", "env", "the bot's .env (all settings, ADMIN_IDS, the offsite key)"),
-    Entry("xray_config", "/usr/local/etc/xray/config.json", "file", "replace", "Xray: REALITY keys and clients"),
-    Entry("hysteria", "/etc/hysteria", "dir", "replace", "Hysteria2: config (stats secret), certificate, masquerade"),
-    Entry("danted", "/etc/danted.conf", "file", "replace", "SOCKS5 (danted) configuration"),
+    Entry("xray_config", "/usr/local/etc/xray/config.json", "file", "replace", "Xray: REALITY keys and clients",
+          protocols=("xray",)),
+    Entry("hysteria", "/etc/hysteria", "dir", "replace", "Hysteria2: config (stats secret), certificate, masquerade",
+          protocols=("hysteria2",)),
+    Entry("danted", "/etc/danted.conf", "file", "replace", "SOCKS5 (danted) configuration", protocols=("socks5",)),
     Entry("nginx_confd", "/etc/nginx/conf.d", "dir", "replace", "nginx: the self-steal vhost"),
     Entry("site", "/var/www", "dir", "replace", "the decoy site"),
     Entry("site_state", "/var/lib/vpn-bot-site", "dir", "replace", "vpn-bot-site's state", exclude=("releases/*", "work/*")),
@@ -159,11 +197,49 @@ REGISTRY: tuple[Entry, ...] = (
     Entry("totp_key", "/etc/vpn-bot/totp.key", "file", "mirror", "the TOTP key (totp_credentials)"),
     Entry("relay_ssh", "/etc/vpn-bot/relay_ssh", "dir", "mirror", "the bot's SSH key to the relay agents"),
     Entry("cf_token", "/etc/vpn-bot/dns_failover", "dir", "mirror", "the bot's Cloudflare token"),
-    Entry("amnezia", "/etc/amnezia", "dir", "replace", "WARP account/config, its routes list, the AWG server config"),
+    Entry("amnezia", "/etc/amnezia", "dir", "replace", "WARP account/config, its routes list, the AWG server config",
+          protocols=("awg", "warp")),
     Entry("warp_split", "/etc/vpn-bot/warp-split.list", "file", "mirror", "WARP split: the list"),
     Entry("warp_split_off", "/etc/vpn-bot/warp-split.disabled", "file", "mirror", "WARP split: the off marker"),
     Entry("uninstalled", "/etc/vpn-bot/uninstalled", "dir", "mirror", "markers of protocols removed from the host"),
-    Entry("mtproto", "/etc/mtproxy/vpn-bot", "dir", "replace", "MTProxy: the managed env (its secret)"),
+    Entry("mtproto", "/etc/mtproxy/vpn-bot", "dir", "replace", "MTProxy: the managed env (its secret)",
+          protocols=("mtproto",)),
+    # ---- kept, never restored (what the old offsite «system bundle» carried) ----
+    Entry("nginx_conf", "/etc/nginx/nginx.conf", "file", "archive", "nginx: the main configuration"),
+    Entry("sysctl_d", "/etc/sysctl.d", "dir", "archive", "sysctl drop-ins (rp_filter, forwarding, BBR, buffers)"),
+    Entry("sysctl_conf", "/etc/sysctl.conf", "file", "archive", "the base sysctl set"),
+    Entry("ufw_rules", "/etc/ufw/user.rules", "file", "archive", "UFW's rules (the bot computes UFW: vpn-bot-ufw-apply)"),
+    Entry("ufw_rules6", "/etc/ufw/user6.rules", "file", "archive", "UFW's IPv6 rules"),
+    Entry("ufw_default", "/etc/default/ufw", "file", "archive", "UFW's defaults (the routed-traffic policy)"),
+    Entry("fail2ban", "/etc/fail2ban/jail.local", "file", "archive", "fail2ban's jails"),
+    Entry("ssh", "/etc/ssh", "dir", "archive", "sshd_config and its drop-ins, the host PUBLIC keys (SSH is never restored)"),
+    Entry("root_ssh_keys", "/root/.ssh/authorized_keys", "file", "archive", "root's authorized keys"),
+    Entry("systemd", "/etc/systemd", "dir", "archive", "units, their enablement links, journald/networkd drop-ins"),
+    Entry("crontabs", "/var/spool/cron/crontabs", "dir", "archive",
+          "every user's crontab (acme.sh's line is restored: acme_cron)"),
+    Entry("cron_d", "/etc/cron.d", "dir", "archive", "system cron jobs"),
+    Entry("logrotate", "/etc/logrotate.d", "dir", "archive", "log rotation rules"),
+    Entry("sudoers", "/etc/sudoers.d", "dir", "archive", "the sudo rules of the helper-nonroot model"),
+    Entry("passwd", "/etc/passwd", "file", "archive", "the UID map (firewall rules match uids by number)"),
+    Entry("group", "/etc/group", "file", "archive", "the GID map"),
+    Entry("netplan", "/etc/netplan", "dir", "archive", "the network configuration (a reference for a rebuild)"),
+    Entry("helpers", "/usr/local/sbin", "dir", "archive", "the live privileged helpers (the deploy installs them)"),
+    Entry("apt_sources", "/etc/apt/sources.list.d", "dir", "archive", "third-party apt sources (the amneziawg PPA)"),
+    Entry("vpn_bot_etc", "/etc/vpn-bot", "dir", "archive", "the rest of /etc/vpn-bot (its other entries are above)"),
+)
+# The records of the paths OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS names and of a protocol's
+# configuration .env puts outside the registry: archive only. Not in REGISTRY (its path is
+# no path of its own): every extra root is walked as an Entry of this key.
+EXTRA = Entry("extra", "/", "dir", "archive", "OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS and configs outside the registry")
+# What an installed protocol cannot work without: (protocol, its .env key or "", the default).
+# Missing while the protocol is installed — a warning; while it is not — skipped quietly.
+PROTOCOL_FILES: tuple[tuple[str, str, str], ...] = (
+    ("xray", "XRAY_CONFIG_PATH", "/usr/local/etc/xray/config.json"),
+    ("hysteria2", "HYSTERIA2_CONFIG_PATH", "/etc/hysteria/config.yaml"),
+    ("socks5", "", "/etc/danted.conf"),
+    ("awg", "AWG_CONFIG_PATH", "/etc/amnezia/amneziawg/awg0.conf"),
+    ("warp", "WARP_CONFIG_PATH", "/etc/amnezia/out-warp.conf"),
+    ("mtproto", "MTPROTO_MANAGED_ENV_PATH", "/etc/mtproxy/vpn-bot/mtproxy.env"),
 )
 # Pieces of state that are not a path of their own: the database, root's acme.sh cron line
 # and the protocol list. Named here so the registry test can ask for every one.
@@ -194,18 +270,35 @@ CRON_FILE = "/var/spool/cron/crontabs/root"
 
 
 def entry_of(key: str) -> Entry:
-    for e in REGISTRY:
+    for e in (*REGISTRY, EXTRA):
         if e.key == key:
             return e
     raise KeyError(key)
+
+
+def _under(path: str, base: str) -> bool:
+    base = base.rstrip("/")
+    return path == base or path.startswith(base + "/")
+
+
+# For each entry: the paths beneath it that belong to another entry or are NOT_STATE (the
+# rest of /etc/vpn-bot holds tls/, totp.key, …, claim.json): its walk leaves them to their
+# own entry — or out —, so no path is ever recorded twice.
+_NESTED: dict[str, tuple[str, ...]] = {
+    e.key: tuple(sorted({o.path for o in REGISTRY if o is not e and o.path != e.path and _under(o.path, e.path)}
+                        | {p for p in NOT_STATE if p != e.path and _under(p, e.path)}))
+    for e in REGISTRY
+}
 
 
 def registry_json() -> dict[str, Any]:
     return {
         "format": FORMAT_NAME, "version": FORMAT_VERSION,
         "entries": [{"key": e.key, "path": e.path, "kind": e.kind, "restore": e.restore, "what": e.what,
-                     "exclude": list(e.exclude)} for e in REGISTRY],
+                     "exclude": list(e.exclude), "protocols": list(e.protocols)} for e in REGISTRY],
         "special": list(SPECIAL_KEYS), "host_local_env": list(HOST_LOCAL_ENV_KEYS), "not_state": NOT_STATE,
+        "extra": {"key": EXTRA.key, "restore": EXTRA.restore, "what": EXTRA.what},
+        "protocol_files": [{"protocol": p, "env": k, "path": d} for p, k, d in PROTOCOL_FILES],
     }
 
 
@@ -253,8 +346,11 @@ def resolve_owner(user: str, group: str) -> tuple[int, int] | None:
 
 
 def excluded(entry: Entry, rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
+    name = rel.rstrip("/").rsplit("/", 1)[-1]
     if any(fnmatch.fnmatchcase(name, g) for g in EXCLUDE_ALWAYS):
+        return True
+    nested = _NESTED.get(entry.key, ())
+    if nested and any(_under(f"{entry.path.rstrip('/')}/{rel.rstrip('/')}", p) for p in nested):
         return True
     return any(fnmatch.fnmatchcase(rel, g) for g in entry.exclude)
 
@@ -577,30 +673,199 @@ def _file_record(entry: Entry, host: Path, budget: list[int]) -> tuple[dict[str,
     return rec, data
 
 
+def _archive_record(entry: Entry, host: Path, budget: list[int]) -> tuple[dict[str, Any] | None, bytes | None,
+                                                                          dict[str, Any] | None]:
+    """_file_record for an archive entry, best-effort: (record, content, None), or
+    (None, None, the skipped line) — a file too big, past the budget, unreadable or not a
+    regular file is listed, never a failed backup."""
+    path = unroot(host)
+    try:
+        st = os.lstat(host)
+    except OSError as exc:
+        return None, None, {"path": path, "entry": entry.key, "reason": type(exc).__name__}
+    user, group = owner_names(st)
+    rec: dict[str, Any] = {"path": path, "entry": entry.key, "mode": stat.S_IMODE(st.st_mode), "owner": user,
+                           "group": group}
+    if stat.S_ISLNK(st.st_mode):
+        try:
+            rec.update(type="symlink", target=os.readlink(host))
+        except OSError as exc:
+            return None, None, {"path": path, "entry": entry.key, "reason": type(exc).__name__}
+        return rec, None, None
+    if stat.S_ISDIR(st.st_mode):
+        rec["type"] = "dir"
+        return rec, None, None
+    if not stat.S_ISREG(st.st_mode):
+        return None, None, {"path": path, "entry": entry.key, "reason": "not_a_file"}
+    if st.st_size > ARCHIVE_MAX_FILE_BYTES:
+        return None, None, {"path": path, "entry": entry.key, "reason": "too_large", "size": st.st_size}
+    if budget[0] + st.st_size > ARCHIVE_MAX_RAW_BYTES:
+        return None, None, {"path": path, "entry": entry.key, "reason": "bundle_size_limit", "size": st.st_size}
+    try:
+        fd = os.open(host, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as fh:
+            data = fh.read(ARCHIVE_MAX_FILE_BYTES + 1)
+    except OSError as exc:
+        return None, None, {"path": path, "entry": entry.key, "reason": type(exc).__name__}
+    if len(data) > ARCHIVE_MAX_FILE_BYTES:
+        return None, None, {"path": path, "entry": entry.key, "reason": "too_large", "size": len(data)}
+    budget[0] += len(data)
+    rec.update(type="file", size=len(data), sha256=sha256(data), member=member_of(path))
+    return rec, data, None
+
+
+def protocol_here(protos: Mapping[str, Any], proto: str) -> bool:
+    """A protocol this host has: installed (or partly) — or, when its probe could not tell,
+    switched on in .env."""
+    info = as_dict(protos.get(proto))
+    state = str(info.get("state") or "")
+    return state in ("installed", "partial") or (state == "unknown" and bool(info.get("enabled")))
+
+
+def _covered(path: str) -> bool:
+    """*path* is in a registry entry (or deliberately out of the snapshot)."""
+    return any(_under(path, e.path) for e in REGISTRY) or any(_under(path, p) for p in NOT_STATE)
+
+
+def extra_roots(env: Mapping[str, str]) -> list[str]:
+    """The roots of the "extra" records: OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS (comma-separated, as
+    config/settings.py reads it) and a protocol's configuration .env puts outside the registry.
+    Absolute, normalised, never below EXTRA_REFUSED, never one the registry already has."""
+    raw = [p.strip() for p in str(env.get("OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS") or "").split(",")]
+    raw += [str(env.get(key) or "").strip() for _proto, key, _default in PROTOCOL_FILES if key]
+    out: list[str] = []
+    for item in raw:
+        if not item.startswith("/") or "\x00" in item:
+            continue
+        norm = os.path.normpath(item)
+        if norm == "/" or ".." in norm.split("/") or any(_under(norm, r) for r in EXTRA_REFUSED):
+            continue
+        if _covered(norm) or norm in out or any(_under(norm, o) for o in out):
+            continue
+        out.append(norm)
+        if len(out) >= MAX_EXTRA_PATHS:
+            break
+    return out
+
+
+def _walk_extra(root: str) -> Iterator[Path]:
+    """The paths of one extra root (itself first), links not followed, registry paths left out."""
+    host = lib.host_path(root)
+    if not (host.exists() or host.is_symlink()):
+        return
+    yield host
+    if host.is_symlink() or not host.is_dir():
+        return
+    for dirpath, dirnames, filenames in os.walk(host, followlinks=False):
+        dirnames.sort()
+        kept = []
+        for name in dirnames:
+            child = Path(dirpath) / name
+            if _covered(unroot(child)) or any(fnmatch.fnmatchcase(name, g) for g in EXCLUDE_ALWAYS):
+                continue
+            kept.append(name)
+            yield child
+        dirnames[:] = [d for d in kept if not (Path(dirpath) / d).is_symlink()]
+        for name in sorted(filenames):
+            child = Path(dirpath) / name
+            if not _covered(unroot(child)) and not any(fnmatch.fnmatchcase(name, g) for g in EXCLUDE_ALWAYS):
+                yield child
+
+
+def expected_files(env: Mapping[str, str], protos: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What each protocol cannot work without (its path from .env, else the default): is the
+    protocol here, is the file there."""
+    out: list[dict[str, Any]] = []
+    for proto, key, default in PROTOCOL_FILES:
+        path = (str(env.get(key) or "").strip() if key else "") or default
+        host = lib.host_path(path)
+        out.append({"protocol": proto, "path": path, "installed": protocol_here(protos, proto),
+                    "present": host.is_file() or host.is_symlink()})
+    return out
+
+
+def _pack(manifest: Mapping[str, Any], image: bytes, blobs: Sequence[tuple[str, bytes]]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
+        _add(tar, "FORMAT", f"{FORMAT_NAME} {FORMAT_VERSION}\n".encode())
+        _add(tar, "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1, sort_keys=True).encode())
+        _add(tar, DB_MEMBER, image)
+        for name, data in blobs:
+            _add(tar, name, data)
+    return buf.getvalue()
+
+
 def build(log: Any = None, *, limit: int = MAX_ARCHIVE_BYTES) -> Built:
-    """The snapshot of THIS host, in memory. Raises SnapshotError — never a partial one.
+    """The snapshot of THIS host, in memory. Raises SnapshotError — never a partial one (the
+    restorable entries are strict; the archive's gaps are listed in "skipped").
     *limit*: the compressed size allowed (a restore's own rollback snapshot never goes through
     Telegram: it may be as big as the state is)."""
     env = current_env()
+    protos = protocols_now(env)
     files: list[dict[str, Any]] = []
     blobs: list[tuple[str, bytes]] = []
+    archived: set[str] = set()  # the members of archive content (dropped first when too big)
     entries: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     budget = [0]
+    archive_budget = [0]
     for entry in REGISTRY:
         host = lib.host_path(entry.path)
         present = host.exists() or host.is_symlink()
         entries.append({"key": entry.key, "path": entry.path, "kind": entry.kind, "restore": entry.restore,
-                        "present": present})
+                        "present": present, "protocols": list(entry.protocols),
+                        "installed": any(protocol_here(protos, p) for p in entry.protocols) if entry.protocols else None})
         if not present:
             continue
         if entry.kind == "dir" and host.is_symlink():
+            if entry.restore == "archive":
+                skipped.append({"path": entry.path, "entry": entry.key, "reason": "symlinked_directory"})
+                continue
             raise SnapshotError(f"{entry.path} is a symlink, not a directory")
         targets = [(host, "")] if entry.kind == "file" else [(host, ""), *_walk(entry)]
         for path, _rel in targets:
-            rec, data = _file_record(entry, path, budget)
+            if entry.restore == "archive":
+                arec, data, skip = _archive_record(entry, path, archive_budget)
+                if skip is not None:
+                    skipped.append(skip)
+                    continue
+                assert arec is not None
+                rec = arec
+                if data is not None:
+                    archived.add(rec["member"])
+            else:
+                rec, data = _file_record(entry, path, budget)
             files.append(rec)
             if data is not None:
                 blobs.append((rec["member"], data))
+    seen = {str(r["path"]) for r in files}
+    extras = extra_roots(env)
+    for root in extras:
+        for path in _walk_extra(root):
+            if unroot(path) in seen:
+                continue
+            arec, data, skip = _archive_record(EXTRA, path, archive_budget)
+            if skip is not None:
+                skipped.append(skip)
+                continue
+            assert arec is not None
+            seen.add(arec["path"])
+            files.append(arec)
+            if data is not None:
+                blobs.append((arec["member"], data))
+                archived.add(arec["member"])
+    # Which protocols' state is here: a missing configuration of an installed one is a
+    # warning; one of a protocol this host does not have (removed in «Модули протоколов»)
+    # is skipped quietly.
+    expected = expected_files(env, protos)
+    warnings: list[str] = []
+    for item in expected:
+        if item["present"]:
+            continue
+        if item["installed"]:
+            warnings.append(f"{item['protocol']} is installed, but {item['path']} is missing — not in the backup")
+        elif log is not None:
+            log.write(f"debug: {item['path']} skipped — {item['protocol']} is not installed here")
     db = lib.host_path(db_path(env))
     if not db.is_file():
         raise SnapshotError(f"no database at {db_path(env)}")
@@ -620,24 +885,35 @@ def build(log: Any = None, *, limit: int = MAX_ARCHIVE_BYTES) -> Built:
                "schema_version": facts.get("schema_version"), "relays": facts.get("relays", 0),
                "relays_pinned": facts.get("relays_pinned", 0), "users": facts.get("users", 0), "keys": facts.get("keys", 0)},
         "superadmins": {"admin_ids": admin_ids, "claimed": facts.get("claimed", [])},
-        "protocols": protocols_now(env),
+        "protocols": protos,
         "acme_cron": acme_cron_lines(),
         "entries": entries,
         "files": files,
+        "expected": expected,
+        "warnings": warnings,
+        "skipped": skipped,
+        "extras": extras,
     }
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
-        _add(tar, "FORMAT", f"{FORMAT_NAME} {FORMAT_VERSION}\n".encode())
-        _add(tar, "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1, sort_keys=True).encode())
-        _add(tar, DB_MEMBER, image)
-        for name, data in blobs:
-            _add(tar, name, data)
-    data = buf.getvalue()
+    data = _pack(manifest, image, blobs)
+    if len(data) > limit and archived:
+        # The archive part goes first: listed as skipped, the restorable state intact.
+        dropped = [r for r in files if r.get("member") in archived]
+        manifest["files"] = [r for r in files if r.get("member") not in archived]
+        manifest["skipped"] = skipped + [{"path": r["path"], "entry": r["entry"], "reason": "snapshot_size_limit",
+                                          "size": r.get("size", 0)} for r in dropped]
+        manifest["warnings"] = [*warnings, f"the snapshot was over {limit >> 20} MiB: {len(dropped)} archive "
+                                           "file(s) left out (manifest: skipped)"]
+        blobs = [(name, blob) for name, blob in blobs if name not in archived]
+        data = _pack(manifest, image, blobs)
     if len(data) > limit:
         raise SnapshotError(f"the snapshot is {len(data) >> 20} MiB compressed — more than {limit >> 20} MiB "
                             "(what Telegram lets a bot download once encrypted); see docs/backup-restore.md")
     if log is not None:
-        log.write(f"snapshot: {len(files)} path(s), {len(blobs)} file(s), database {len(image)} bytes, "
+        for line in manifest["warnings"]:
+            log.write(f"warning: {line}")
+        if manifest["skipped"]:
+            log.write(f"archive: {len(manifest['skipped'])} path(s) skipped (manifest: skipped)")
+        log.write(f"snapshot: {len(manifest['files'])} path(s), {len(blobs)} file(s), database {len(image)} bytes, "
                   f"{len(data)} bytes compressed")
     return Built(data=data, manifest=manifest)
 
@@ -665,8 +941,28 @@ class Snapshot:
     def db_image(self) -> bytes:
         return self.members[DB_MEMBER]
 
+    @property
+    def legacy(self) -> dict[str, Any]:
+        """An old offsite artifact the bot converted (its "legacy" block), else {}."""
+        return as_dict(self.manifest.get("legacy"))
+
+    @property
+    def has_db(self) -> bool:
+        return DB_MEMBER in self.members
+
+    @property
+    def has_env(self) -> bool:
+        return any(r.get("entry") == "env" and r.get("type") == "file" for r in self.file_records())
+
     def file_records(self) -> list[dict[str, Any]]:
         return [r for r in self.manifest.get("files") or [] if isinstance(r, dict)]
+
+    def restorable_records(self) -> list[dict[str, Any]]:
+        """The records a restore lays out (not the archive's)."""
+        return [r for r in self.file_records() if entry_of(str(r.get("entry"))).restore != "archive"]
+
+    def archive_records(self) -> list[dict[str, Any]]:
+        return [r for r in self.file_records() if entry_of(str(r.get("entry"))).restore == "archive"]
 
     def content(self, rec: Mapping[str, Any]) -> bytes:
         return self.members[str(rec["member"])]
@@ -729,7 +1025,12 @@ def read(data: bytes) -> Snapshot:
         raise SnapshotError("the manifest does not match the FORMAT line")
     db = as_dict(manifest.get("db"))
     image = members.get(DB_MEMBER)
-    if image is None or sha256(image) != db.get("sha256"):
+    legacy = manifest.get("legacy")
+    if legacy is not None and (not isinstance(legacy, dict) or legacy.get("kind") not in ("db", "recovery", "system")):
+        raise SnapshotError("the legacy block of the manifest is malformed")
+    if image is None and legacy and not db:
+        pass  # an old recovery or system bundle: no database in it
+    elif image is None or sha256(image) != db.get("sha256"):
         raise SnapshotError("the database in the snapshot is missing or its sha256 differs")
     seen: set[str] = set()
     for rec in manifest.get("files") or []:
@@ -739,9 +1040,11 @@ def read(data: bytes) -> Snapshot:
         if ".." in path.split("/") or path in seen or path in NOT_STATE:
             raise SnapshotError(f"a manifest path is refused: {path[:120]}")
         seen.add(path)
-        entry = next((e for e in REGISTRY if e.key == rec.get("entry")), None)
-        if entry is None or not (path == entry.path or path.startswith(entry.path.rstrip("/") + "/")):
+        entry = next((e for e in (*REGISTRY, EXTRA) if e.key == rec.get("entry")), None)
+        if entry is None or not _under(path, entry.path):
             raise SnapshotError(f"{path[:120]} is not under its registry entry")
+        if entry.restore != "archive" and any(_under(path, n) for n in _NESTED.get(entry.key, ())):
+            raise SnapshotError(f"{path[:120]} belongs to another registry entry")
         kind = rec.get("type")
         if kind == "file":
             blob = members.get(str(rec.get("member")))
@@ -754,6 +1057,8 @@ def read(data: bytes) -> Snapshot:
             raise SnapshotError(f"{path[:120]}: unknown type {kind!r}")
         if not isinstance(rec.get("mode"), int) or not 0 <= rec["mode"] <= 0o7777:
             raise SnapshotError(f"{path[:120]}: bad mode")
+        if rec.get("keep") is not None and (not legacy or not isinstance(rec.get("keep"), bool)):
+            raise SnapshotError(f"{path[:120]}: \"keep\" outside a legacy snapshot")
     beneath = record_beneath_leaf({rec["path"]: str(rec.get("type")) for rec in manifest.get("files") or []})
     if beneath is not None:
         raise SnapshotError(f"{beneath[:120]} is beneath a link or a file of the snapshot")
@@ -875,6 +1180,9 @@ def write_record(snap: Snapshot, rec: Mapping[str, Any], layout: Layout, data: b
     tmp = host.parent / f".{host.name}.restore-{os.getpid()}"
     with contextlib.suppress(FileNotFoundError):
         tmp.unlink()
+    # A legacy record ("keep": the old format knew no mode, no owner) takes those of the file
+    # it replaces; a new file gets the record's defaults.
+    kept = os.lstat(host) if rec.get("keep") and existed and host.is_file() and not host.is_symlink() else None
     if kind == "symlink":
         os.symlink(str(rec["target"]), tmp)
         _chown(tmp, str(rec["owner"]), str(rec["group"]), layout, link=True)
@@ -886,8 +1194,13 @@ def write_record(snap: Snapshot, rec: Mapping[str, Any], layout: Layout, data: b
                 fh.write(payload)
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.chmod(tmp, int(rec["mode"]))
-            _chown(tmp, str(rec["owner"]), str(rec["group"]), layout)
+            if kept is not None:
+                os.chmod(tmp, stat.S_IMODE(kept.st_mode))
+                if not lib.SELFTEST and os.geteuid() == 0:
+                    os.chown(tmp, kept.st_uid, kept.st_gid)
+            else:
+                os.chmod(tmp, int(rec["mode"]))
+                _chown(tmp, str(rec["owner"]), str(rec["group"]), layout)
         except BaseException:
             with contextlib.suppress(OSError):
                 tmp.unlink()
@@ -900,22 +1213,26 @@ def write_record(snap: Snapshot, rec: Mapping[str, Any], layout: Layout, data: b
 
 def lay_out(snap: Snapshot, *, env_text: str | None, layout: Layout, keys: Sequence[str] | None = None) -> Layout:
     """Every registry entry of *snap* on this host (all of them, or *keys*). *env_text*: the
-    .env to write instead of the snapshot's (the merged one); None writes the snapshot's."""
+    .env to write instead of the snapshot's (the merged one); None writes the snapshot's.
+    The archive is never laid out; a legacy (partial) snapshot removes nothing."""
     records = snap.file_records()
+    partial = bool(snap.legacy)
     for entry in REGISTRY:
         if keys is not None and entry.key not in keys:
+            continue
+        if entry.restore == "archive":
             continue
         mine = [r for r in records if r.get("entry") == entry.key]
         host = lib.host_path(entry.path)
         if not mine:
-            if entry.restore == "mirror" and (host.exists() or host.is_symlink()):
+            if entry.restore == "mirror" and not partial and (host.exists() or host.is_symlink()):
                 _remove(host, layout)
             continue
         # Directories first (parents before children), then files and links.
         for rec in sorted(mine, key=lambda r: (r["type"] != "dir", str(r["path"]).count("/"), str(r["path"]))):
             data = env_text.encode("utf-8") if entry.key == "env" and env_text is not None and rec["type"] == "file" else None
             write_record(snap, rec, layout, data)
-        if entry.restore == "mirror" and entry.kind == "dir" and host.is_dir():
+        if entry.restore == "mirror" and not partial and entry.kind == "dir" and host.is_dir():
             wanted = {str(r["path"]) for r in mine}
             for path, _rel in sorted(_walk(entry), key=lambda t: len(t[0].parts), reverse=True):
                 if unroot(path) not in wanted and (path.exists() or path.is_symlink()):
@@ -933,7 +1250,7 @@ def fix_owners(snap: Snapshot, paths: Sequence[str]) -> list[str]:
     for path in paths:
         rec = by_path.get(path)
         host = lib.host_path(path)
-        if rec is None or not (host.exists() or host.is_symlink()):
+        if rec is None or rec.get("keep") or not (host.exists() or host.is_symlink()):
             continue
         ids = resolve_owner(str(rec["owner"]), str(rec["group"]))
         if ids is None:
@@ -948,7 +1265,10 @@ def diff(snap: Snapshot) -> dict[str, list[str]]:
     remove (a mirror entry's path the backup does not have)."""
     out: dict[str, list[str]] = {"create": [], "replace": [], "same": [], "remove": []}
     records = snap.file_records()
+    partial = bool(snap.legacy)
     for entry in REGISTRY:
+        if entry.restore == "archive":
+            continue
         mine = [r for r in records if r.get("entry") == entry.key]
         for rec in mine:
             host = lib.host_path(str(rec["path"]))
@@ -967,7 +1287,7 @@ def diff(snap: Snapshot) -> dict[str, list[str]]:
             if rec["type"] == "dir":
                 continue  # directories are reported through their files
             out["same" if same else "replace"].append(str(rec["path"]))
-        if entry.restore != "mirror":
+        if entry.restore != "mirror" or partial:
             continue
         host = lib.host_path(entry.path)
         if not mine:
@@ -1196,14 +1516,22 @@ def summary_lines(manifest: Mapping[str, Any]) -> list[str]:
     have = [f"{p} {str(v.get('version') or '').split(' (')[0]}".strip() for p, v in sorted(protos.items())
             if isinstance(v, dict) and v.get("state") == "installed"]
     files = [r for r in manifest.get("files") or [] if isinstance(r, dict) and r.get("type") == "file"]
-    return [
+    archive = {e.key for e in (*REGISTRY, EXTRA) if e.restore == "archive"}
+    kept = sum(1 for r in files if r.get("entry") in archive)
+    lines = [
         f"created {manifest.get('created_at')} on {host.get('hostname') or '?'} ({host.get('ipv4') or '?'})",
         f"database: schema v{db.get('schema_version')}, {db.get('users', 0)} users, {db.get('keys', 0)} keys, "
         f"{db.get('relays', 0)} relays ({db.get('relays_pinned', 0)} pinned host keys)",
         f"protocols: {', '.join(have) or 'none'}",
-        f"files: {len(files)} in {sum(1 for e in manifest.get('entries') or [] if isinstance(e, dict) and e.get('present'))} "
-        "registry entries",
+        f"files: {len(files) - kept} restorable in "
+        f"{sum(1 for e in manifest.get('entries') or [] if isinstance(e, dict) and e.get('present') and e.get('key') not in archive)} "
+        f"registry entries, {kept} kept for a rebuild (never restored)",
     ]
+    skipped = [s for s in manifest.get("skipped") or [] if isinstance(s, dict)]
+    if skipped:
+        lines.append(f"skipped: {len(skipped)} archive path(s) (too big or unreadable: manifest \"skipped\")")
+    lines += [f"WARNING: {w}" for w in manifest.get("warnings") or [] if isinstance(w, str)]
+    return lines
 
 
 def _main(argv: Sequence[str]) -> int:

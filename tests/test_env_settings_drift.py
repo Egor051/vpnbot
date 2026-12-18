@@ -106,9 +106,9 @@ def test_both_references_have_a_row_for_the_same_variables() -> None:
 
 
 def test_reference_rows_name_only_real_settings() -> None:
-    from config.settings import LEGACY_RELAY_ENV_VARS
+    from config.settings import LEGACY_OFFSITE_ENV_VARS, LEGACY_RELAY_ENV_VARS
 
-    known = _settings_env_vars() | LEGACY_ALIASES | set(LEGACY_RELAY_ENV_VARS)
+    known = _settings_env_vars() | LEGACY_ALIASES | set(LEGACY_RELAY_ENV_VARS) | set(LEGACY_OFFSITE_ENV_VARS)
     for doc in CONFIG_DOCS:
         rows = set(_TABLE_ROW_VAR.findall(doc.read_text(encoding="utf-8")))
         assert not rows - known, f"{doc.name} documents variables settings.py does not read: {sorted(rows - known)}"

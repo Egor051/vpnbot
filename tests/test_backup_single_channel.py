@@ -29,8 +29,9 @@ from services import full_backup as fb
 ROOT = Path(__file__).resolve().parents[1]
 # The runtime code: whatever the bot, its sidecars and the entry points execute.
 RUNTIME = ("main.py", "bot", "services", "adapters", "repositories", "config", "subscription_server", "hy2_auth")
-# The file names of the three old artifacts.
-OLD_NAMES = re.compile(r"vpnbot_(?:backup|recovery|system)_")
+# The file names of the three old artifacts, as the old code made them (f"vpnbot_backup_{stamp}…"):
+# services/backup_legacy.py only READS them (a restore of an old file).
+OLD_NAMES = re.compile(r'f"vpnbot_(?:backup|recovery|system)_\{')
 
 
 def _runtime_sources() -> list[Path]:
