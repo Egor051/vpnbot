@@ -566,3 +566,20 @@ def test_the_report_tells_the_operator_to_compare(tmp_path: Path) -> None:
     result = _ok(_run(tmp_path, body, stubs=stubs))
     assert "Отпечаток SSH-ключа этого relay" in result.stderr and "«Совпадает»" in result.stderr
     assert "  SHA256:" in result.stderr
+
+
+def test_the_e2e_wants_the_agents_own_version() -> None:
+    # The relay-installer-e2e job checks the version a hello on stdin answers with: it reads
+    # it out of the agent (AGENT_VERSION), so an agent bump does not break the job.
+    from test_vpn_relay_agent import agent
+
+    script = (ROOT / "tests" / "e2e" / "run_relay_install_e2e.sh").read_text(encoding="utf-8")
+    line = next(ln for ln in script.splitlines() if ln.startswith("want_agent="))
+    expr = line.split("sed -n '", 1)[1].split("'", 1)[0]
+    proc = subprocess.run(  # noqa: S603 — fixed argv
+        ["sed", "-n", expr, str(ROOT / "scripts" / "vpn-relay-agent")],  # noqa: S607
+        capture_output=True, text=True, timeout=30, check=True,
+    )
+    assert proc.stdout.strip() == agent.AGENT_VERSION
+    assert '[[ "$(json_field agent)" == "$want_agent" ]]' in script
+    assert not [ln for ln in script.splitlines() if "json_field agent)" in ln and "want_agent" not in ln]

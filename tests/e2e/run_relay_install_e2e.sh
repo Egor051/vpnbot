@@ -229,7 +229,11 @@ printf '%s\n' "$TOKEN" | ssh_main -- hello >"${WORK}/out.json" 2>"${WORK}/out.er
 rc=$?
 set -e
 [[ "$rc" == 0 ]] || fail "hello with the token on stdin failed: $(cat "${WORK}/out.json" "${WORK}/out.err")"
-[[ "$(json_field agent)" == 8 ]] || fail "hello on stdin: the agent's version"
+# The version is the agent's own AGENT_VERSION, not a number pinned here: every bump of
+# the agent would otherwise break this job (tests/test_install_relay.py checks the read).
+want_agent="$(sed -n 's/^AGENT_VERSION = "\([0-9][0-9]*\)"$/\1/p' "${REPO_ROOT}/scripts/vpn-relay-agent")"
+[[ -n "$want_agent" ]] || fail "no AGENT_VERSION in scripts/vpn-relay-agent"
+[[ "$(json_field agent)" == "$want_agent" ]] || fail "hello on stdin: the agent's version is not ${want_agent}"
 [[ "$(agent status)" == 0 ]] || fail "status failed: $(cat "${WORK}/out.json")"
 [[ "$(json_field live_target)" == "$MAIN_A" ]] || fail "status: live_target"
 # SC2016 is a false positive here: '$(id)' is the LITERAL request an attacker would
