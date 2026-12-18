@@ -164,6 +164,12 @@ SAME_REQUESTS = [
     ("check-sni sni=vpn.example.net;id", False),
     ("check-sni sni=vpn.example.net x", False),
     ("check-sni vpn.example.net", False),
+    # An operator's key (docs/relay.md «Adding your SSH key»), agent 10: the key on stdin.
+    ("authorized-key-add", True),
+    ("authorized-key-add ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOPER", False),
+    ("authorized-key-add key=AAAA", False),
+    ("authorized-key-add;id", False),
+    ("authorized-key-add ", False),
     ("sshd-override-off path=/tmp/x.conf", False),
     ("sshd-override-off", False),
     ("sshd-check now", False),

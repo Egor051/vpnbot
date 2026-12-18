@@ -62,7 +62,9 @@ def render_alert(relay: Relay) -> str:
 
 
 def alert_keyboard(relay_id: int) -> InlineKeyboardMarkup:
+    """«🔑 Добавить мой SSH-ключ» (bot/handlers/admin_relays.py) and the relay's card."""
     return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=t("btn_relay_ssh_key"), callback_data=f"admin:relay:{relay_id}:ag:key")],
         [InlineKeyboardButton(text=t("btn_relay_harden_to_card"), callback_data=f"admin:relay:{relay_id}")],
     ])
 

@@ -1150,8 +1150,38 @@ keeps a copy, `tests/test_relay_personal_key.py` holds the two together). While 
   warning; the superadmins get a message once per relay and pairing (`schema_meta`
   `relay_personal_key_told`; told again if a key that was there goes).
 
-**What to do.** Add your own public key as a line without `command=` to root's
-`authorized_keys` on the relay; the next deploy turns key-only on and moves the port.
+**What to do.** «🔑 Добавить мой SSH-ключ» on the relay's page ([Adding your SSH
+key](#adding-your-ssh-key)), or a line without `command=` in root's `authorized_keys` by hand; the
+next deploy turns key-only on and moves the port.
+
+### Adding your SSH key
+
+**«🔑 Добавить мой SSH-ключ»** (the relay's page; also under the «no personal key» alert; TOTP
+`relay_ssh_key`; agent 10, `authorized-key-add`). Send your **public** key as one line — the
+`.pub` file: `ssh-ed25519 AAAA… you@laptop`.
+
+- **What is accepted** (the bot checks first, the agent again — `services/relay_operator_keys.py`
+  and the agent's `parse_operator_key`, held together by `tests/test_relay_operator_keys.py`): ONE
+  line `<type> <base64> [comment]`; the type `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521` or
+  `ssh-rsa` of at least 3072 bits; **no options** (`command=`, `from=`, `restrict` …: a restricted
+  line is not «your own key»); the blob is the key it says it is, and on the relay `ssh-keygen -l`
+  accepts it. A private key sent by mistake is refused, and the bot deletes that message.
+- **How it travels.** The request is a bare `authorized-key-add`; the line goes on the agent's
+  stdin (bounded, like the pairing token) — never in the request, never in ssh's argv on the main
+  server.
+- **What the agent writes.** The line at the end of root's `authorized_keys` (the path from
+  `install.json`), every other line byte-identical; temp file + rename, the file `0600 root:root`,
+  `/root/.ssh` `0700 root:root`; under the authorized_keys lock (the jump line's), so it works
+  while an update runs. A key already there is not added twice («уже есть»); a key that is there
+  behind `command=` (the agent's, the jump key) is refused — it never becomes a shell key.
+- **The answer**: ssh-keygen's fingerprint (SHA256), the type and bits, and `personal_keys` after
+  the write; the card shows the count.
+- **Kept in the bot.** A key that went through is kept in the bot's settings (`schema_meta`
+  `relay_operator_ssh_keys`, the newest 8) and **pushed to every relay the bot pairs from then on**
+  — right after the `hello`, before the first status is told — so a new relay has your key before
+  its first deploy turns key-only on. An agent older than 10 gets none (update it, then the button).
+- **«📤 Применить ко всем relay»** under the result: the same key onto every other relay with an
+  agent, one after another, a line per relay (added / already there / why not).
 
 ## Managing relays in the admin panel
 

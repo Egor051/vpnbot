@@ -27,6 +27,8 @@ everything else is refused with exit 2 before anything is read or changed:
                                           tag strictly behind the checkout, with the same
                                           engine (deploy.sh DEPLOY_ROLLBACK=1); its result
                                           and progress in update.json like `update`'s
+    authorized-key-add                    an operator's public key — ONE line on stdin
+                                          (v10) — into root's authorized_keys (below)
     update-status                         update.json as it is now (the progress of a
                                           running update: its steps and tests), read-only
     uninstall                             remove everything scripts/install.sh installed
@@ -99,6 +101,20 @@ key in the file). So, while it is 0: `ssh-port-set` to a port ssh does not liste
 vpn-bot-ssh-port's plan does not move the port (`keyless`); `sshd_drift` is empty (the
 repo's key-only values are not expected then). A cancel back to a port ssh still
 listens on stays possible.
+
+AN OPERATOR'S KEY (v10, docs/relay.md «Adding your SSH key»). `authorized-key-add` reads
+ONE line from stdin (bounded, like `hello`'s token: never in the request, never in the
+main server's argv) and appends it to root's authorized_keys as a personal key:
+`<type> <base64> [comment]`, the type one of ssh-ed25519, ecdsa-sha2-nistp256/384/521,
+ssh-rsa (at least 3072 bits); NO options (command=, from=, … — a line with options is
+refused, it is not "your own key"); the blob decodes and names its type; `ssh-keygen -l`
+accepts it. A key already in the file is not added twice (`added: false`); a key that IS
+there behind command= (the agent's, the jump key) is refused — it never becomes a shell
+key. The write is atomic (temp file + rename) under the authorized_keys lock; the file
+is 0600 root:root, ~/.ssh 0700 root:root. The answer: the fingerprint (SHA256, ssh-keygen's),
+the type, the bits and `personal_keys` after the write. A refusal carries
+`authorized_key.refused`: one_line, private, format, options, type, rsa_short, keygen,
+bot_key.
 
 THE SSH PORT (docs/host-state.md#the-ssh-port). A deploy moves ssh to SSH_PORT in two
 phases; phase 2 closes the old port only on a proof that the new one works from
@@ -225,7 +241,9 @@ from typing import Any
 # one, ssh-port-set to a port ssh does not listen on and ssh-port-finish are refused
 # (refused: no_personal_key), and sshd_drift is empty — key-only is not in force by design
 # then (deploy.sh installs 00-vpnrelay-keyonly.conf only with a personal key).
-AGENT_VERSION = "9"
+# 10: authorized-key-add — an operator's public key (ONE line on stdin) into root's
+# authorized_keys; the bot pushes the keys it keeps to every new relay at the pairing.
+AGENT_VERSION = "10"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -235,6 +253,9 @@ HELLO_GRACE_SECONDS = 900
 MAX_PORTS = 8
 # What a bare `hello` reads from stdin at most: the 43-char token and its line end.
 MAX_HELLO_STDIN = 64
+# What `authorized-key-add` reads from stdin at most: one public key line (an ssh-rsa
+# of 16384 bits is ~2.8 KB of base64) and its comment.
+MAX_KEY_STDIN = 16384
 
 SELFTEST = os.environ.get("VPN_RELAY_AGENT_SELFTEST") == "1" and "SSH_CONNECTION" not in os.environ
 _ROOT = os.environ.get("VPN_RELAY_AGENT_ROOT", "") if SELFTEST else ""
@@ -368,12 +389,20 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "sshd-override-off": re.compile(rf"sshd-override-off path=(?P<path>{_SSHD_DROPIN})"),
     "update-log": re.compile(r"update-log"),
     "check-sni": re.compile(rf"check-sni sni=(?P<sni>{_HOST})"),
+    # The key itself is ONE line on stdin (v10): never in the request.
+    "authorized-key-add": re.compile(r"authorized-key-add"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
 
 
 class Refused(Exception):
-    """A request that is not on the whitelist or carries a bad argument (exit 2)."""
+    """A request that is not on the whitelist or carries a bad argument (exit 2).
+
+    *extra* goes into the answer next to ``error`` (``authorized-key-add``: why)."""
+
+    def __init__(self, message: str, extra: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.extra = dict(extra or {})
 
 
 class Denied(Exception):
@@ -619,7 +648,9 @@ def read_json(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
+def write_atomic(path: Path, text: str, mode: int = 0o600, *, owner: tuple[int, int] | None = None) -> None:
+    """*text* into *path*: a temp file next to it, fsync, mode (and *owner*: uid, gid —
+    not under the test seam, which runs unprivileged), rename."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
@@ -628,6 +659,8 @@ def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
             fh.flush()
             os.fsync(fh.fileno())
         os.chmod(tmp, mode)
+        if owner is not None and not SELFTEST:
+            os.chown(tmp, *owner)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -1554,6 +1587,176 @@ def personal_keys(path: Path) -> int:
     return count
 
 
+# --------------------------------------------------------------------------- #
+# An operator's key (authorized-key-add, the module docstring)
+# --------------------------------------------------------------------------- #
+# The key types accepted as a personal key (services/relay_operator_keys.py: the same list).
+OPERATOR_KEY_TYPES = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa")
+RSA_MIN_BITS = 3072
+RSA_MAX_BITS = 16384
+MAX_KEY_COMMENT = 200
+# Any type OpenSSH knows: a line where one stands AFTER the first word has options.
+_ANY_KEY_TYPE = re.compile(
+    r"(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521)"
+    r"|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)(?:-cert-v01@openssh\.com)?"
+)
+_KEY_BLOB = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+_EC_POINT_LEN = {"nistp256": 65, "nistp384": 97, "nistp521": 133}
+_KEYGEN_LINE = re.compile(r"([0-9]{2,5}) (SHA256:[A-Za-z0-9+/]{43}) .*\(([A-Z0-9-]{2,16})\)\s*")
+
+
+def _key_refused(reason: str, message: str) -> Refused:
+    return Refused(message, extra={"authorized_key": {"refused": reason}})
+
+
+def _wire_strings(data: bytes) -> list[bytes]:
+    """The SSH wire strings (uint32 length, bytes) of a key blob; ValueError when one
+    is cut short."""
+    out: list[bytes] = []
+    at = 0
+    while at < len(data):
+        if at + 4 > len(data) or len(out) >= 8:
+            raise ValueError("not a key blob")
+        size = int.from_bytes(data[at:at + 4], "big")
+        at += 4
+        if size > len(data) - at:
+            raise ValueError("not a key blob")
+        out.append(data[at:at + size])
+        at += size
+    return out
+
+
+def parse_operator_key(raw: str) -> dict[str, Any]:
+    """*raw* as an operator's key: {type, blob, comment, bits, line} — or Refused, the
+    reason in ``authorized_key.refused`` (the bot's parse_operator_key, the same rules)."""
+    text = raw[:-1] if raw.endswith("\n") else raw
+    text = text[:-1] if text.endswith("\r") else text
+    if len(text) > MAX_KEY_STDIN or not text.strip() or any(c in text for c in "\r\n\x00"):
+        raise _key_refused("one_line", "send ONE public key line: <type> <base64> [comment]")
+    if "PRIVATE KEY" in text:
+        raise _key_refused("private", "that is a PRIVATE key — send the public one (the .pub line)")
+    fields = text.strip().split(None, 2)
+    ktype = fields[0]
+    if ktype not in OPERATOR_KEY_TYPES:
+        if _ANY_KEY_TYPE.fullmatch(ktype):
+            raise _key_refused("type", f"{ktype} is not accepted: ssh-ed25519, ecdsa-sha2-nistp256/384/521, "
+                                       f"ssh-rsa of {RSA_MIN_BITS}+ bits")
+        if any(_ANY_KEY_TYPE.fullmatch(word) for word in text.split()[1:]):
+            raise _key_refused("options", "a line with options (command=, from=, …) is not accepted: send the "
+                                          "bare key, <type> <base64> [comment]")
+        raise _key_refused("format", "not a public key line: <type> <base64> [comment]")
+    blob = fields[1] if len(fields) > 1 else ""
+    comment = fields[2].strip() if len(fields) > 2 else ""
+    if len(blob) > MAX_KEY_STDIN or _KEY_BLOB.fullmatch(blob) is None:
+        raise _key_refused("format", "the key's base64 is not valid")
+    try:
+        parts = _wire_strings(base64.b64decode(blob, validate=True))
+    except (ValueError, binascii.Error):
+        raise _key_refused("format", "the key's base64 is not a key") from None
+    if not parts or parts[0] != ktype.encode("ascii"):
+        raise _key_refused("format", f"the key's data is not {ktype}")
+    if ktype == "ssh-ed25519":
+        if len(parts) != 2 or len(parts[1]) != 32:
+            raise _key_refused("format", "not an ed25519 key")
+        bits = 256
+    elif ktype == "ssh-rsa":
+        if len(parts) != 3:
+            raise _key_refused("format", "not an RSA key")
+        exponent, modulus = int.from_bytes(parts[1], "big"), int.from_bytes(parts[2], "big")
+        bits = modulus.bit_length()
+        if exponent < 3 or exponent % 2 == 0 or modulus % 2 == 0 or bits > RSA_MAX_BITS:
+            raise _key_refused("format", "not an RSA key")
+        if bits < RSA_MIN_BITS:
+            raise _key_refused("rsa_short", f"ssh-rsa of {bits} bits: at least {RSA_MIN_BITS} are needed")
+    else:
+        curve = ktype.rsplit("-", 1)[1]
+        if (len(parts) != 3 or parts[1] != curve.encode("ascii") or len(parts[2]) != _EC_POINT_LEN[curve]
+                or parts[2][:1] != b"\x04"):
+            raise _key_refused("format", f"not an ECDSA {curve} key")
+        bits = int(curve[len("nistp"):])
+    if comment and (len(comment) > MAX_KEY_COMMENT or not comment.isprintable()):
+        raise _key_refused("format", f"the comment is longer than {MAX_KEY_COMMENT} characters or holds control ones")
+    line = f"{ktype} {blob}" + (f" {comment}" if comment else "")
+    return {"type": ktype, "blob": blob, "comment": comment, "bits": bits, "line": line}
+
+
+def stdin_key_line() -> str:
+    """`authorized-key-add`'s line: ALL of stdin, read with a bound, before any lock."""
+    stream = getattr(sys.stdin, "buffer", None)
+    raw = stream.read(MAX_KEY_STDIN + 1) if stream is not None else b""
+    if len(raw) > MAX_KEY_STDIN:
+        raise _key_refused("one_line", f"more than {MAX_KEY_STDIN} bytes on stdin: send ONE public key line")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _key_refused("format", "the key line is not UTF-8") from None
+
+
+def keygen_fingerprint(line: str) -> tuple[str, int, str]:
+    """(SHA256 fingerprint, bits, type label) as `ssh-keygen -l` reads *line*; Refused
+    (keygen) when it does not accept it."""
+    with tempfile.TemporaryDirectory(prefix="vpn-relay-key.") as tmp:
+        path = Path(tmp) / "key.pub"
+        path.write_text(line + "\n", encoding="utf-8")
+        out = run(["ssh-keygen", "-l", "-E", "sha256", "-f", str(path)], timeout=30)
+    match = _KEYGEN_LINE.fullmatch(out.stdout.strip()) if out.returncode == 0 else None
+    if match is None:
+        raise _key_refused("keygen", f"ssh-keygen -l does not accept the key (exit {out.returncode}): "
+                                     f"{tail(out.stderr or out.stdout, 2)}")
+    return match[2], int(match[1]), match[3]
+
+
+def add_key_line(path: Path, key: dict[str, Any]) -> bool:
+    """Append *key*'s line to *path* (atomic, 0600 root:root); False when the key is
+    already there as a personal key. Refused (bot_key) when it is there behind command=."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(AUTHORIZED_KEYS_MAX + 1)
+    except FileNotFoundError:
+        raise Failed(f"{path} does not exist — not a relay this agent was installed on") from None
+    if len(data) > AUTHORIZED_KEYS_MAX:
+        raise Failed(f"{path} is larger than {AUTHORIZED_KEYS_MAX} bytes — not touched")
+    try:
+        original = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Failed(f"{path} is not UTF-8 — not touched") from None
+    for old in original.splitlines():
+        stripped = old.strip()
+        if stripped.startswith("#") or key["blob"] not in stripped.split():
+            continue
+        if "command=" in old[: old.find(key["blob"])].lower():
+            raise _key_refused("bot_key", "this key is in authorized_keys behind command= (the bot's agent or jump "
+                                          "key): it never becomes a shell key")
+        return False
+    text = original + ("\n" if original and not original.endswith("\n") else "") + key["line"] + "\n"
+    write_atomic(path, text, 0o600, owner=(0, 0))
+    if path.parent == P("/root/.ssh"):
+        os.chmod(path.parent, 0o700)
+        try:
+            os.chown(path.parent, 0, 0)
+        except OSError:
+            if not SELFTEST:
+                raise
+    return True
+
+
+def cmd_authorized_key_add(_: dict[str, str]) -> dict[str, Any]:
+    """An operator's key into root's authorized_keys (the module docstring)."""
+    key = parse_operator_key(stdin_key_line())
+    require_paired()
+    fingerprint, bits, label = keygen_fingerprint(key["line"])
+    if fingerprint != key_sha256(key["blob"]):
+        raise _key_refused("keygen", "ssh-keygen's fingerprint is not the key's")
+    path = authorized_keys_path()
+    with exclusive(JUMP_LOCK_FILE):
+        added = add_key_line(path, key)
+    return {
+        "authorized_key": {"added": added, "fingerprint": fingerprint, "type": label, "bits": bits,
+                           "comment": key["comment"]},
+        "personal_keys": personal_keys(path),
+    }
+
+
 def ssh_unit() -> str:
     """ssh.service (Debian, Ubuntu) or sshd.service (elsewhere)."""
     out = run(["systemctl", "show", "-p", "LoadState", "--value", "ssh.service"], timeout=10)
@@ -1702,6 +1905,7 @@ COMMANDS = {
     "sshd-override-off": cmd_sshd_override_off,
     "update-log": cmd_update_log,
     "check-sni": cmd_check_sni,
+    "authorized-key-add": cmd_authorized_key_add,
 }
 
 
@@ -2224,7 +2428,7 @@ def main(argv: Sequence[str]) -> int:
         name, args = parse_request(os.environ.get("SSH_ORIGINAL_COMMAND"))
         payload = COMMANDS[name](args)
     except Refused as exc:
-        rc, payload = E_REFUSED, {"ok": False, "error": f"refused: {exc}"}
+        rc, payload = E_REFUSED, {**exc.extra, "ok": False, "error": f"refused: {exc}"}
     except Denied as exc:
         rc, payload = E_DENIED, {"ok": False, "error": str(exc)}
     except Busy as exc:

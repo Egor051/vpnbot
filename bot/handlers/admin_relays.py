@@ -31,6 +31,7 @@ screen, never to an error.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
@@ -72,6 +73,7 @@ from bot.keyboards.admin_relays import (
     relay_card_keyboard,
     relay_delete_keyboard,
     relay_detach_keyboard,
+    relay_ssh_key_done_keyboard,
     relay_subs_confirm_keyboard,
     relay_subs_report_keyboard,
     relay_toggle_confirm_keyboard,
@@ -92,12 +94,15 @@ from services.deploy_result import DEPLOY_STEPS, deploy_warnings_from
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.key_bundles import ReconcileOutcome, ReconcileSummary, RelayMembersAction
 from services.relay_health import LEVEL_ICONS
+from services.relay_operator_keys import parse_operator_key, refusal_reason
 from services.relay_pairing import format_ports
 from services.relay_sshd_override import remove_button
 from services.relays import (
+    AGENT_AUTHORIZED_KEY,
     AGENT_ROLLBACK,
     AGENT_SSHD_OVERRIDE,
     AGENT_UPDATE_STATUS,
+    AuthorizedKeyPush,
     IssuedPairing,
     PairingCheckFailed,
     RelayDeletionReport,
@@ -1765,6 +1770,127 @@ async def relay_agent_forward_input(message: Message, state: FSMContext, service
         await safe_edit_message_text(progress, text, reply_markup=markup)
     except Exception as exc:
         await answer_message_error(message, exc)
+
+
+# ── «🔑 Добавить мой SSH-ключ» (docs/relay.md «Adding your SSH key») ────────────
+
+
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:key$"))
+async def relay_ssh_key(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The card's (and the «no personal key» alert's) button: ask for ONE public key line."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        relay_id = _relay_id(callback.data)
+        try:
+            relay = await services.relays.get(callback.from_user.id, relay_id)
+        except NotFound:
+            await _relay_gone(callback, services, state)
+            return
+        agent = relay.agent
+        if agent is None or agent_uninstalled(agent):
+            await safe_callback_answer(callback, t("relay_agent_not_managed"), show_alert=True)
+            await _show_card(callback, services, relay_id)
+            return
+        if agent_older_than(agent, AGENT_AUTHORIZED_KEY):
+            await safe_callback_answer(callback, t("relay_ssh_key_agent_old", name=relay.name,
+                                                   version=agent_release(agent)), show_alert=True)
+            return
+        if not await require_totp(callback, state, services, action="relay_ssh_key"):
+            return
+        await state.set_state(AdminRelayStates.ssh_key)
+        await state.update_data(relay_id=relay_id)
+        await safe_callback_answer(callback)
+        await _message(callback).answer(
+            t("relay_ssh_key_ask", name=code(relay.name)),
+            reply_markup=relay_cancel_keyboard(f"admin:relay:{relay_id}"),
+        )
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.message(AdminRelayStates.ssh_key)
+async def relay_ssh_key_input(message: Message, state: FSMContext, services: Services) -> None:
+    try:
+        if not await _guard_message(message, services):
+            return
+        assert message.from_user is not None
+        relay_id = int((await state.get_data()).get("relay_id") or 0)
+        if not await still_elevated(services, message.from_user.id):
+            await _reauth(message, state, relay_id)
+            return
+        try:
+            key = parse_operator_key(message.text or "")
+        except InvalidOperation as exc:
+            if refusal_reason(exc) == "private":
+                # A private key in the chat: take it off the screen at least (best effort).
+                with contextlib.suppress(Exception):
+                    await message.delete()
+            await _retry(message, exc, f"admin:relay:{relay_id}")
+            return
+        relay = await services.relays.get(message.from_user.id, relay_id)
+        progress = await message.answer(t("relay_ssh_key_working", name=h(relay.name)))
+        try:
+            outcome = await services.relays.add_authorized_key(message.from_user.id, relay_id, key)
+        except ServiceError as exc:
+            await state.clear()
+            await safe_edit_message_text(progress, t("relay_ssh_key_failed", error=h(service_error_text(exc))),
+                                         reply_markup=relay_back_keyboard(relay_id))
+            return
+        await state.clear()
+        others = any(r.id != relay_id for r in await services.relays.managed(message.from_user.id))
+        await safe_edit_message_text(progress, _ssh_key_result_text(outcome.relay.name, outcome.added,
+                                                                    outcome.fingerprint, key.label, key.bits,
+                                                                    outcome.personal_keys),
+                                     reply_markup=relay_ssh_key_done_keyboard(relay_id, key.tag, others=others))
+    except Exception as exc:
+        await answer_message_error(message, exc)
+
+
+def _ssh_key_result_text(name: str, added: bool, fingerprint: str, label: str, bits: int, personal: int | None) -> str:
+    lines = [t("relay_ssh_key_added" if added else "relay_ssh_key_present", name=h(name), fingerprint=code(fingerprint),
+               label=h(label), bits=bits)]
+    if personal is not None:
+        lines.append(t("relay_agent_status_personal_keys", count=personal))
+    lines.append(t("relay_ssh_key_kept"))
+    return "\n".join(lines)
+
+
+def _ssh_key_push_line(push: AuthorizedKeyPush) -> str:
+    name = h(f"{push.relay.label} · {push.relay.name}")
+    if push.outcome is not None:
+        return t("relay_ssh_key_all_added" if push.outcome.added else "relay_ssh_key_all_present", name=name)
+    error = service_error_text(push.error) if push.error is not None else t("internal_error")
+    return t("relay_ssh_key_all_failed", name=name, error=h(error))
+
+
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:keyall:[0-9a-f]{10}$"))
+async def relay_ssh_key_all(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«📤 Применить ко всем relay»: the key just added, onto every other managed relay."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        actor = callback.from_user.id
+        relay_id = _relay_id(callback.data)
+        if not await require_totp(callback, state, services, action="relay_ssh_key"):
+            return
+        key = await services.relays.operator_key(actor, callback.data.rsplit(":", 1)[1])
+        if key is None:
+            await safe_callback_answer(callback, t("relay_ssh_key_stale"), show_alert=True)
+            return
+        await safe_callback_answer(callback)
+        await _edit(callback, t("relay_ssh_key_all_working", fingerprint=code(key.fingerprint)),
+                    InlineKeyboardMarkup(inline_keyboard=[]))
+        pushes = await services.relays.add_authorized_key_everywhere(actor, key, skip_relay_id=relay_id)
+        lines = [t("relay_ssh_key_all_title", fingerprint=code(key.fingerprint))]
+        lines.extend(_ssh_key_push_line(push) for push in pushes)
+        if not pushes:
+            lines.append(t("relay_ssh_key_all_none"))
+        await _edit(callback, "\n".join(lines), relay_back_keyboard(relay_id))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
 
 
 @router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:detach$"))

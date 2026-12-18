@@ -125,6 +125,9 @@ def relay_card_keyboard(
         if hardening is not None and hardening.needed:
             # SSH on 22 / no input filter: «Довести» (bot/handlers/relay_hardening.py).
             rows.append(_row(t("btn_relay_harden"), f"rhard:go:{relay.id}"))
+        # An operator's public key into root's authorized_keys (agent 10, docs/relay.md
+        # «Adding your SSH key»); an older agent is told to update first.
+        rows.append(_row(t("btn_relay_ssh_key"), f"{base}:ag:key"))
         rows.append(_row(t("btn_relay_detach"), f"{base}:ag:detach"))
         if fallback:
             # The hub role of the fallback mode (bot/handlers/admin_fallback.py).
@@ -140,6 +143,16 @@ def relay_card_keyboard(
         rows.append(_row(t("btn_relay_detach"), f"{base}:ag:detach"))
     rows.append(_row(t("btn_relay_delete"), f"{base}:del"))
     rows.append(_row(t("btn_relays_back"), "admin:relays"))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def relay_ssh_key_done_keyboard(relay_id: int, tag: str, *, others: bool) -> InlineKeyboardMarkup:
+    """Under «ключ добавлен»: the same key onto every other relay (when there is one),
+    and back to the relay's page."""
+    rows = []
+    if others:
+        rows.append(_row(t("btn_relay_ssh_key_all"), f"admin:relay:{relay_id}:ag:keyall:{tag}"))
+    rows.append(_row(t("btn_relay_page"), f"admin:relay:{relay_id}"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

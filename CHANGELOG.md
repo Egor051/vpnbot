@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **«🔑 Добавить мой SSH-ключ»** on a relay's page and under the «no personal key» alert (TOTP
+  `relay_ssh_key`): send your public key as one line and it goes into root's `authorized_keys` on
+  the relay as a personal key. Agent 10's `authorized-key-add` reads the line on stdin and checks it
+  again — ssh-ed25519 / ecdsa-sha2-nistp256/384/521 / ssh-rsa of 3072+ bits, no options, `ssh-keygen
+  -l` accepts it, no duplicates, never a key that is there behind `command=` — and writes it
+  atomically (0600, `/root/.ssh` 0700, root:root); the answer is the fingerprint. The key is kept in
+  the bot's settings and pushed to every relay paired from then on; «📤 Применить ко всем relay»
+  sends it to every other relay at once. A private key sent by mistake is refused and deleted from
+  the chat. docs/relay.md «Adding your SSH key».
+
 ### Fixed
 
 - **A relay without a personal SSH key is no longer made key-only, and its SSH port no longer

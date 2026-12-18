@@ -71,6 +71,11 @@ DIRECT_HOST_META_KEY = "failover_direct_host"
 # through the hub). repositories.failover.META_MODE is the same string; only the
 # fallback service writes it.
 FALLBACK_MODE_META_KEY = "failover_mode"
+# schema_meta key of the operators' SSH keys the bot pushes to a new relay (a JSON list
+# of key lines; services/relay_operator_keys.py OPERATOR_KEYS_META_KEY is the same string).
+OPERATOR_KEYS_META_KEY = "relay_operator_ssh_keys"
+# What is read of it at most (8 keys of an ssh-rsa 16384 and a comment fit many times).
+OPERATOR_KEYS_META_MAX = 256 * 1024
 
 _DELETED = VpnKeyStatus.DELETED.value
 _ACTIVE = VpnKeyStatus.ACTIVE.value
@@ -290,6 +295,23 @@ class RelayRepository:
         """The fallback mode is on (the relay service routes every relay but a hub
         through the hub then)."""
         return await self.db.get_meta(FALLBACK_MODE_META_KEY) == "on"
+
+    # ── the operators' SSH keys (schema_meta) ─────────────────────────────────
+
+    async def operator_ssh_keys(self) -> list[str]:
+        """The key lines «🔑 Добавить мой SSH-ключ» kept (oldest first); [] when none
+        or unreadable — the service parses each again before it uses one."""
+        raw = (await self.db.get_meta(OPERATOR_KEYS_META_KEY)) or ""
+        if not raw or len(raw) > OPERATOR_KEYS_META_MAX:
+            return []
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return []
+        return [line for line in value if isinstance(line, str)] if isinstance(value, list) else []
+
+    async def set_operator_ssh_keys(self, lines: Sequence[str]) -> None:
+        await self.db.set_meta(OPERATOR_KEYS_META_KEY, json.dumps(list(lines)))
 
     # ── writes ────────────────────────────────────────────────────────────────
 

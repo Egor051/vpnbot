@@ -125,6 +125,7 @@ from services.errors import InvalidOperation, NotFound, ServiceError
 from services.notes import MAX_NOTE_LENGTH, normalize_note
 from services.relay import RelayCatalog, RelaySnapshot, basic_has_visible_server, select_hub
 from services.relay_health import AgentCheck, agent_check_from_status, tls_probe, udp_relay_probe
+from services.relay_operator_keys import KEY_REASONS, RSA_MIN_BITS, OperatorKey, kept_keys, with_key
 from services.relay_pairing import (
     COMPLETION_GRACE_SECONDS,
     PAIRING_TTL_SECONDS,
@@ -179,6 +180,9 @@ AGENT_ROLLBACK = 7
 # 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
 # the host-key probe (no secret) tells the version before the hello (audit Z09-008).
 AGENT_HELLO_STDIN = 8
+# 10 — authorized-key-add: an operator's public key (ONE line on stdin) into root's
+# authorized_keys (services/relay_operator_keys.py, docs/relay.md «Adding your SSH key»).
+AGENT_AUTHORIZED_KEY = 10
 # «Довести relay до нормы» (docs/relay.md#bringing-a-relay-to-the-defaults): the defaults a
 # relay is brought to — SSH_PORT's default (DEFAULT_PORT of scripts/vpn-bot-ssh-port,
 # deploy/relay/relay.env.example) away from 22, and RELAY_INPUT_FILTER=on.
@@ -611,7 +615,8 @@ async def _agent_call(
     stdin: str | None = None,
 ) -> AgentReply:
     """One agent call; ``via=`` only for a call through the hub and ``stdin=`` only for
-    a pairing's bare ``hello`` (any other call is exactly the call it always was)."""
+    a pairing's bare ``hello`` and ``authorized-key-add`` (any other call is exactly the
+    call it always was)."""
     extra: dict[str, Any] = {}
     if via is not None:
         extra["via"] = via
@@ -845,6 +850,28 @@ class DetachReport:
 _UNSET = object()
 
 
+@dataclass(frozen=True, slots=True)
+class AuthorizedKeyOutcome:
+    """What ``authorized-key-add`` did on one relay."""
+
+    relay: Relay
+    key: OperatorKey
+    # False: the key was already there (nothing written).
+    added: bool
+    # ssh-keygen's on the relay (SHA256:…).
+    fingerprint: str
+    personal_keys: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizedKeyPush:
+    """One relay of «Применить ко всем relay»: its outcome, or the error."""
+
+    relay: Relay
+    outcome: AuthorizedKeyOutcome | None = None
+    error: ServiceError | None = None
+
+
 class RelayService:
     """Every relay: list, edit, delete, pairing codes, the agent. SUPERADMIN only."""
 
@@ -927,6 +954,11 @@ class RelayService:
     async def get(self, actor_user_id: int, relay_id: int) -> Relay:
         await self.users.require_superadmin(actor_user_id)
         return await self._require(relay_id)
+
+    async def managed(self, actor_user_id: int) -> list[Relay]:
+        """The relays the bot manages through an agent that is still installed."""
+        await self.users.require_superadmin(actor_user_id)
+        return [r for r in await self.relays.list_all() if r.agent is not None and not agent_uninstalled(r.agent)]
 
     async def usage(self, actor_user_id: int, relay_id: int) -> tuple[Relay, RelayUsage]:
         await self.users.require_superadmin(actor_user_id)
@@ -1621,9 +1653,16 @@ class RelayService:
                  "added_source_ips": list(added), "checks": checks.describe(), "pairing_id": pairing.id,
                  **fingerprint, **({"via_hub": True} if via is not None else {})},
             )
+        # The operators' kept keys go onto the new relay first (agent 10+): its first
+        # deploy turns key-only on only with one (docs/relay.md «Adding your SSH key»).
+        first_status: Mapping[str, Any] = reply.payload
+        pushed = await self._push_operator_keys(actor_user_id, relay)
+        if pushed is not None:
+            first_status = {**reply.payload, "personal_keys": pushed}
+            await self._record_answer(relay, replace(reply, payload=dict(first_status)))
         # The pairing's hello is the relay's first status: the listeners hear it too
         # (a relay the installer left on SSH 22 without the input filter is told now).
-        await self._tell_listeners(relay, reply.payload)
+        await self._tell_listeners(relay, first_status)
         return PairingOutcome(
             relay=relay,
             attached=target is not None,
@@ -2056,6 +2095,104 @@ class RelayService:
         await self._status_after(actor_user_id, relay.id)
         return result
 
+    # ── an operator's SSH key (docs/relay.md «Adding your SSH key») ──────────
+
+    async def operator_keys(self, actor_user_id: int) -> list[OperatorKey]:
+        """The keys the bot keeps and pushes to a new relay at its pairing."""
+        await self.users.require_superadmin(actor_user_id)
+        return kept_keys(await self.relays.operator_ssh_keys())
+
+    async def operator_key(self, actor_user_id: int, tag: str) -> OperatorKey | None:
+        """The kept key named *tag* (OperatorKey.tag, a callback's), None: not kept."""
+        for key in await self.operator_keys(actor_user_id):
+            if key.tag == tag:
+                return key
+        return None
+
+    async def add_authorized_key(self, actor_user_id: int, relay_id: int, key: OperatorKey) -> AuthorizedKeyOutcome:
+        """``authorized-key-add`` (the key on stdin): the agent checks the line again and
+        appends it to root's authorized_keys — not twice. The key is then kept in the
+        bot's settings (pushed to every new relay at its pairing); a fresh status
+        follows (the card's personal_keys)."""
+        await self.users.require_superadmin(actor_user_id)
+        relay = await self._require_managed(relay_id)
+        if agent_older_than(relay.agent, AGENT_AUTHORIZED_KEY):
+            raise RelayAgentError("агент relay устарел", key="relay_ssh_key_agent_old",
+                                  params={"name": relay.name, "version": agent_release(relay.agent)})
+        reply = await self._call(relay, "authorized-key-add", timeout=60.0, stdin=key.line + "\n")
+        raw = reply.payload.get("authorized_key")
+        data: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+        await self._audit(actor_user_id, "relay_authorized_key_add", relay.id,
+                          {"name": relay.name, "fingerprint": key.fingerprint, "ok": reply.ok,
+                           **({"added": bool(data.get("added"))} if reply.ok else {"error": reply.error[:300]})})
+        if not reply.ok:
+            if unknown_request(reply):
+                raise RelayAgentError("агент relay устарел", key="relay_ssh_key_agent_old",
+                                      params={"name": relay.name, "version": agent_release(relay.agent)})
+            reason = data.get("refused")
+            if isinstance(reason, str) and reason in KEY_REASONS:
+                raise RelayAgentError(f"relay отказал: {reply.error}", key=f"relay_ssh_key_{reason}",
+                                      params={"name": relay.name, "type": key.type, "bits": key.bits,
+                                              "min": RSA_MIN_BITS, "error": reply.error[:300]})
+            self._require_ok(reply, relay)
+        await self.relays.set_operator_ssh_keys(
+            [k.line for k in with_key(kept_keys(await self.relays.operator_ssh_keys()), key)]
+        )
+        await self._status_after(actor_user_id, relay.id)
+        fingerprint = data.get("fingerprint")
+        return AuthorizedKeyOutcome(
+            relay=relay,
+            key=key,
+            added=bool(data.get("added")),
+            fingerprint=fingerprint if isinstance(fingerprint, str) and fingerprint else key.fingerprint,
+            personal_keys=personal_keys_of(reply.payload),
+        )
+
+    async def add_authorized_key_everywhere(
+        self, actor_user_id: int, key: OperatorKey, *, skip_relay_id: int | None = None
+    ) -> list[AuthorizedKeyPush]:
+        """«Применить ко всем relay»: :meth:`add_authorized_key` on every relay the bot
+        manages (but *skip_relay_id*), one after another; each relay's outcome or error."""
+        await self.users.require_superadmin(actor_user_id)
+        pushes: list[AuthorizedKeyPush] = []
+        for relay in await self.managed(actor_user_id):
+            if relay.id == skip_relay_id:
+                continue
+            try:
+                pushes.append(AuthorizedKeyPush(relay, outcome=await self.add_authorized_key(actor_user_id, relay.id, key)))
+            except ServiceError as exc:
+                pushes.append(AuthorizedKeyPush(relay, error=exc))
+        return pushes
+
+    async def _push_operator_keys(self, actor_user_id: int, relay: Relay) -> int | None:
+        """At the pairing: every kept operator key onto the new relay. Its personal_keys
+        after the last key that went, None when none went (no key kept, an older agent,
+        every call failed — logged and audited, the pairing stands)."""
+        keys = kept_keys(await self.relays.operator_ssh_keys())
+        if not keys or relay.agent is None or agent_older_than(relay.agent, AGENT_AUTHORIZED_KEY):
+            return None
+        personal: int | None = None
+        pushed: list[str] = []
+        failed: list[str] = []
+        for key in keys:
+            try:
+                reply = await self._call(relay, "authorized-key-add", timeout=60.0, stdin=key.line + "\n")
+            except ServiceError as exc:
+                logger.warning("Relay %s: operator key %s not pushed: %s", relay.name, key.fingerprint, exc)
+                failed.append(key.fingerprint)
+                continue
+            if not reply.ok:
+                logger.warning("Relay %s: operator key %s refused: %s", relay.name, key.fingerprint, reply.error)
+                failed.append(key.fingerprint)
+                if unknown_request(reply):
+                    break
+                continue
+            pushed.append(key.fingerprint)
+            personal = personal_keys_of(reply.payload)
+        await self._audit(actor_user_id, "relay_operator_keys_pushed", relay.id,
+                          {"name": relay.name, "pushed": pushed, "failed": failed})
+        return personal if pushed else None
+
     async def update_log(self, actor_user_id: int, relay_id: int) -> tuple[str, str] | None:
         """``update-log``: (the deploy log's path on the relay, its end) — None from an
         agent older than the request."""
@@ -2320,7 +2457,9 @@ class RelayService:
                           {"name": claimed.name, "ok": reply.ok, **({} if reply.ok else {"error": reply.error[:300]})})
         self._require_ok(reply)
 
-    async def _call(self, relay: Relay, request: str, *, timeout: float | None = 120.0) -> AgentReply:
+    async def _call(
+        self, relay: Relay, request: str, *, timeout: float | None = 120.0, stdin: str | None = None
+    ) -> AgentReply:
         agent = relay.agent
         if agent is None:
             raise NotFound("у relay нет агента", key="relay_agent_not_managed")
@@ -2331,7 +2470,7 @@ class RelayService:
         try:
             return await _agent_call(
                 client, agent.ssh_host, agent.ssh_port, request, alias=f"vpn-relay-{relay.id}",
-                host_key=agent.host_key, timeout=timeout, via=via,
+                host_key=agent.host_key, timeout=timeout, via=via, stdin=stdin,
             )
         except RelaySshError as exc:
             if via is None or exc.key not in _JUMP_RESYNC_KEYS:
@@ -2340,9 +2479,9 @@ class RelayService:
             # wrote (the hub re-installed, edited by hand). Write it again, once.
             logger.info("Relay %s: the hub refused the forward — rewriting its jump line", relay.name)
             via = await self._jump_to(None, force=True)
-            return await client.call(
-                agent.ssh_host, agent.ssh_port, request, alias=f"vpn-relay-{relay.id}",
-                host_key=agent.host_key, timeout=timeout, via=via,
+            return await _agent_call(
+                client, agent.ssh_host, agent.ssh_port, request, alias=f"vpn-relay-{relay.id}",
+                host_key=agent.host_key, timeout=timeout, via=via, stdin=stdin,
             )
 
     # ── through the hub ───────────────────────────────────────────────────────
