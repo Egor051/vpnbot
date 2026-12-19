@@ -297,6 +297,23 @@ async def test_an_owned_record_is_changed_only_with_the_acknowledgement_and_its_
     assert again.change == "updated"
 
 
+async def test_editing_another_record_of_an_owned_name_never_hands_it_the_bots_ownership(world: Fallback) -> None:
+    """Codex, PR #413: a second A record at an owned name, edited in the DNS editor, took the
+    ownership row's record id with adopted=False — a later delete_a (the domain change's
+    cleanup) deleted that record, which the bot never created, at Cloudflare."""
+    dns = world.dns_service
+    written = await dns.upsert_a(ADMIN, f"vpn.{ZONE}", MAIN, purpose="host")
+    assert written.record is not None
+    mine = str(written.record.record_id)
+    theirs = world.cf.add(f"vpn.{ZONE}", "192.0.2.77")
+    plan = await dns.plan_update(ADMIN, Z, theirs, RecordSpec("A", "vpn", "192.0.2.78", ttl=60))
+    assert (await dns.apply(ADMIN, plan, ack_owned=True)).verified
+    row = await world.records_repo.get(f"vpn.{ZONE}")
+    assert row is not None and row.record_id == mine and row.content == MAIN and not row.adopted
+    assert await dns.delete_a(ADMIN, f"vpn.{ZONE}") is True
+    assert mine not in world.cf.records and world.cf.records[theirs]["content"] == "192.0.2.78"
+
+
 async def test_a_new_record_on_a_failover_name_needs_the_acknowledgement_too(world: Fallback) -> None:
     await world.repo.add_name(f"cdn.{ZONE}", now="now", created_by=ADMIN)
     dns = world.dns_service

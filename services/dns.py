@@ -623,6 +623,11 @@ class DnsService:
         row = await self.repo.get(plan.before.name)
         if row is None:
             return
+        if row.record_id and plan.before.id != row.record_id:
+            # Another A record of the owned name (or one that replaced the bot's out of band):
+            # not the bot's. Its id never goes into the row — delete_a would delete it at
+            # Cloudflare as the bot's own (Codex, PR #413).
+            return
         now = self.clock.now()
         record = change.record
         if plan.action == "update" and record is not None and record.name == row.name and change.verified:
