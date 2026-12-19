@@ -296,7 +296,7 @@ esac
 
 
 HELPERS = {"reality": "vpn-bot-wizard-reality", "compromise": "vpn-bot-wizard-compromise", "core": "vpn-bot-wizard-core",
-           "selfcheck": "vpn-bot-wizard-selfcheck"}
+           "selfcheck": "vpn-bot-wizard-selfcheck", "packages": "vpn-bot-wizard-packages"}
 
 
 def run_phase(host: Host, run_id: int, mode: str, phase: str, *params: str, launcher: bool = False) -> list[dict[str, Any]]:

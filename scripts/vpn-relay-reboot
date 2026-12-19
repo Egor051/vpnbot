@@ -19,8 +19,9 @@ never reboot at once — the bot gives each relay 30 min x its place, the hub la
         while something must not be cut off by a reboot:
           * an agent call holds its lock (/run/vpn-relay-agent.lock: update, rollback,
             apply, an SSH port step, …), or a deploy holds /run/vpn-bot-deploy.lock;
-          * the update/rollback unit or the deploy unit is still running
-            (vpn-relay-update.service, vpn-bot-deploy.service);
+          * the update/rollback unit, the deploy unit or an OS packages upgrade is still
+            running (vpn-relay-update.service, vpn-bot-deploy.service, vpn-pkg-update.service:
+            a reboot would cut dpkg off in the middle, docs/packages.md);
           * an SSH port migration is under way: a step of it holds its lock, or its state
             file (/var/lib/vpn-bot/ssh-migration.json) says phase 1 — both ports listen,
             the move waits for its proof. Not a phase 1 a superadmin parked with
@@ -60,7 +61,7 @@ AGENT_LOCK = "/run/vpn-relay-agent.lock"
 DEPLOY_LOCK = "/run/vpn-bot-deploy.lock"
 MIGRATION_LOCK = "/run/vpn-bot-ssh-migration.lock"
 MIGRATION_STATE = "/var/lib/vpn-bot/ssh-migration.json"
-BUSY_UNITS = ("vpn-relay-update.service", "vpn-bot-deploy.service")
+BUSY_UNITS = ("vpn-relay-update.service", "vpn-bot-deploy.service", "vpn-pkg-update.service")
 
 SELFTEST = os.environ.get("VPN_RELAY_REBOOT_SELFTEST") == "1"
 

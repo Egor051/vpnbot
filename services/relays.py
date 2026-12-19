@@ -198,6 +198,8 @@ AGENT_CHECK_SNI = 6
 # 7 — rollback: back to the previous release (deploy.sh DEPLOY_ROLLBACK=1, docs/relay.md).
 AGENT_ROLLBACK = 7
 # 12 — `update-status` says whether the deploy's unit still runs (`unit`).
+# 14 — the OS packages: `packages` in status, pkg-check, pkg-upgrade, pkg-status (docs/packages.md).
+AGENT_PACKAGES = 14
 AGENT_UPDATE_UNIT = 12
 # 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
 # the host-key probe (no secret) tells the version before the hello (audit Z09-008).
@@ -633,7 +635,7 @@ def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
     keep = ("agent", "protocol", "target_host", "tcp", "udp", "live_target", "resolved", "ip_forward",
             "units", "ssh_ports", "egress", "checkout", "update", "check", "paired_at", "input_status", "jump",
             "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys",
-            "reboot", "net")
+            "reboot", "net", "packages")
     return {k: payload[k] for k in keep if k in payload}
 
 
@@ -747,6 +749,17 @@ class RelayUpdateFailed(RelayAgentError):
             params={"error": failure.message[:300] or failure.reason},
         )
         self.failure = failure
+
+
+class RelayPackagesRefused(RelayAgentError):
+    """``pkg-upgrade`` did not start: *refused* is the agent's reason — dns / egress (the
+    network check, as for an update), busy (an update runs), dpkg_lock, dpkg_audit, disk,
+    disk:boot, running (an upgrade runs already), failed."""
+
+    def __init__(self, message: str, *, refused: str, relay: str) -> None:
+        super().__init__(message, key="relay_packages_refused",
+                         params={"name": relay, "error": message[:300], "reason": refused})
+        self.refused = refused
 
 
 class RelayDeployDetached(RelayAgentError):
@@ -2130,6 +2143,66 @@ class RelayService:
                           {"name": relay.name, "ok": reply.ok, "sni": name, "tls": reply.payload.get("tls"),
                            **({} if reply.ok else {"error": reply.error[:300]})})
         return self._require_ok(reply)
+
+    # ── the OS packages (docs/packages.md; agent 14) ─────────────────────────
+    async def managed_relays(self) -> list[Relay]:
+        """:meth:`managed` for the bot's own loops (no actor to check)."""
+        return [r for r in await self.relays.list_all() if r.agent is not None and not agent_uninstalled(r.agent)]
+
+    async def packages_check(self, actor_user_id: int | None, relay_id: int, *, refresh: bool) -> dict[str, Any]:
+        """``pkg-check`` (agent 14+): the relay's daily packages check as it is, or — *refresh*
+        — a fresh one (apt-get update on the relay: minutes; the relay is busy meanwhile)."""
+        if actor_user_id is not None:
+            await self.users.require_superadmin(actor_user_id)
+        relay = await self._claim(relay_id) if refresh else await self._require_managed(relay_id)
+        try:
+            reply = await self._call(relay, "pkg-check refresh=1" if refresh else "pkg-check",
+                                     timeout=960.0 if refresh else 60.0)
+        finally:
+            if refresh:
+                self._busy.discard(relay.id)
+        if unknown_request(reply):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        self._require_ok(reply, relay)
+        data = reply.payload.get("packages")
+        return dict(data) if isinstance(data, Mapping) else {}
+
+    async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str) -> dict[str, Any]:
+        """``pkg-upgrade scope=…`` (agent 14+): the upgrade starts in the relay's own unit —
+        {"started_at", "scope"} — or :class:`RelayPackagesRefused` with the agent's reason.
+        *actor_user_id* None: the bot itself (the maintenance window)."""
+        if scope not in ("security", "all"):
+            raise InvalidOperation("scope: security | all", key="packages_bad_scope")
+        if actor_user_id is not None:
+            await self.users.require_superadmin(actor_user_id)
+        relay = await self._claim(relay_id)
+        try:
+            reply = await self._call(relay, f"pkg-upgrade scope={scope}", timeout=240.0)
+        finally:
+            self._busy.discard(relay.id)
+        if unknown_request(reply):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        refused = "" if reply.ok else str(reply.payload.get("refused") or "failed")[:32]
+        await self._audit(actor_user_id, "relay_packages_upgrade", relay.id,
+                          {"name": relay.name, "scope": scope, "ok": reply.ok,
+                           **({} if reply.ok else {"refused": refused, "error": reply.error[:300]})})
+        if not reply.ok:
+            raise RelayPackagesRefused(reply.error, refused=refused, relay=relay.name)
+        started = reply.payload.get("started")
+        return dict(started) if isinstance(started, Mapping) else {}
+
+    async def packages_status(self, relay_id: int) -> dict[str, Any] | None:
+        """``pkg-status`` for a follower (the bot's own watch, no actor): {"run", "unit"};
+        None from an agent that does not know it. Raises the ssh error while the relay
+        cannot be reached."""
+        relay = await self._require_managed(relay_id)
+        reply = await self._call(relay, "pkg-status", timeout=30.0)
+        if unknown_request(reply):
+            return None
+        self._require_ok(reply, relay)
+        run = reply.payload.get("run")
+        unit = reply.payload.get("unit")
+        return {"run": dict(run) if isinstance(run, Mapping) else {}, "unit": str(unit)[:32] if isinstance(unit, str) else ""}
 
     async def detach_agent(self, actor_user_id: int, relay_id: int, *, uninstall: bool) -> DetachReport:
         """Forget the relay's agent: the agent columns are cleared, the relay and its

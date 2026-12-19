@@ -33,6 +33,7 @@ from services.full_backup import FullBackupService
 from services.postboot import PostbootService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
+from services.packages import PackagesService
 from services.reality_rotation import RealityRotationService
 from services.site import SiteService
 from services.dns import DnsService
@@ -188,6 +189,9 @@ class Services:
     reality: RealityRotationService | None = None
     compromise: CompromiseService | None = None
     core_update: CoreUpdateService | None = None
+    # «📦 Пакеты» (services/packages.py, docs/packages.md): the checks of main and the
+    # relays, the setting, the notices, the relays' upgrades. None in test doubles.
+    packages: PackagesService | None = None
     # Long operations the bot watches across a dropped connection and its own restart
     # (services/tracked_ops.py): the relay's update / rollback today. None in test doubles.
     tracked_ops: TrackedOps | None = None

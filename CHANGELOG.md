@@ -73,6 +73,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     installed core.
   - Still no install-release.sh, no change to the units, and each run lives in the wizard's own unit across a
     restart of the bot. docs/core-update.md.
+- **OS package updates from the bot**, main and the relays: «🧙 Мастер → 📦 Пакеты ОС» (SUPERADMIN).
+  - A daily check on both roles (`vpn-pkg-check.timer`, installed by the deploy): `apt-get update` and a
+    SIMULATED upgrade, split into security / kernel / other. A broken apt source (main's packagecloud
+    `speedtest-cli`) is a line of its own and never fails the check. A relay's summary comes in its agent's
+    `status` (agent 14).
+  - A setting, off by default: notify (a set of updates told once) / by confirmation (with the buttons) /
+    security installed automatically in a maintenance window (UTC). Where unattended-upgrades is enabled, the
+    bot does not install security updates itself; it shows what unattended-upgrades installed and catches the
+    reboot it leaves required.
+  - One engine (`scripts/vpn-pkg-update`) on both roles. Before a run: the dpkg lock, `dpkg --audit`, free
+    space on `/` and `/boot`, held packages left out; on a relay THE network check first (`dns` / `egress`
+    refuse it, as for an update). The run is noninteractive with `--force-confold`: a changed conffile keeps
+    the host's version, and the package's `.dpkg-dist` is listed in the report. needrestart's services are
+    restarted, never dbus or systemd, the bot last. It runs in a unit of its own (main: the wizard mode
+    `packages`; a relay: `vpn-pkg-update.service`) and is followed across the bot's restart.
+  - The report: the packages installed, the conffiles kept, the restarts, `systemctl --failed`,
+    `is-system-running`, and a reboot required with its reason (kernel / glibc / systemd / dbus), with
+    «🔁 Безопасный ребут» on main. A new kernel whose amneziawg DKMS module is not built blocks the reboot,
+    with the reason.
+  - «All relays» run one at a time, with a report each. The relays' scheduled reboot now waits while a
+    packages upgrade runs. TOTP: `wizard_packages`, `packages_relay`, `packages_settings`. docs/packages.md.
 
 ### Fixed
 

@@ -366,6 +366,20 @@ MODES: dict[str, WizardMode] = {
                 "version": ParamSpec("tag", "")},
         menu=False,
     ),
+    # «📦 Пакеты» (docs/packages.md): the OS packages of the main server — security only or
+    # all. plan = a fresh check (apt-get update, the simulated upgrade, the pre-checks: the
+    # dpkg lock, dpkg --audit, free space); apply = scripts/vpn-pkg-update's `run` in the
+    # wizard's own unit (needrestart may restart the bot itself); verify = the host after it.
+    # Started from its own screen, or by the bot in the maintenance window (security only).
+    "packages": WizardMode(
+        key="packages",
+        helper="vpn-bot-wizard-packages",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"scope": ParamSpec("enum", "security", choices=("security", "all"))},
+        menu=False,
+    ),
     # The report after a boot (docs/reboot.md): READ-ONLY, started by the bot once per boot id
     # (services/postboot.py) — after «🔁 Безопасный ребут» always, after any other boot (the
     # scheduled even-day-reboot.timer) only on a deviation or always, as the setting says.

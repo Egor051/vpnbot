@@ -170,7 +170,7 @@ def test_check_skips_the_run_while_a_lock_is_held(tmp_path: Path, lock: str, why
     assert _check(tmp_path).returncode == 0
 
 
-@pytest.mark.parametrize("unit", ["vpn-relay-update.service", "vpn-bot-deploy.service"])
+@pytest.mark.parametrize("unit", ["vpn-relay-update.service", "vpn-bot-deploy.service", "vpn-pkg-update.service"])
 @pytest.mark.parametrize("state", ["active", "activating"])
 def test_check_skips_the_run_while_an_update_or_a_deploy_runs(tmp_path: Path, unit: str, state: str) -> None:
     proc = _check(tmp_path, units={unit: state})

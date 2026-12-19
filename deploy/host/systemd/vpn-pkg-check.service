@@ -1,0 +1,24 @@
+[Unit]
+Description=vpn-bot OS packages: what an upgrade would install (read-only; docs/packages.md)
+Documentation=file:///opt/vpn-service/docs/packages.md
+# apt's own daily jobs and a running upgrade hold the lists; the check reads them without
+# the lock (Debug::NoLocking) and refreshes them after those.
+After=apt-daily.service apt-daily-upgrade.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# `apt-get update`, then a SIMULATED upgrade: nothing is installed. Writes only
+# /var/lib/vpn-pkg-update/check.json (atomically, 0644); the bot reads it on the main
+# server, a relay's agent hands its summary to the bot in `status`.
+ExecStart=/usr/local/sbin/vpn-pkg-update check --refresh --out /var/lib/vpn-pkg-update/check.json
+StateDirectory=vpn-pkg-update
+StateDirectoryMode=0755
+UMask=0022
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+NoNewPrivileges=true
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min

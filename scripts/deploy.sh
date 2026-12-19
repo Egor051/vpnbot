@@ -603,6 +603,12 @@ OUT_OF_REPO_HELPERS=(
   # `status` (net) and its update's gate run it, deploy.sh names a failed fetch with it —
   # `required` on every relay. The main server runs the checkout's copy (deploy_fetch_reason).
   "scripts/vpn-relay-netcheck|/usr/local/sbin/vpn-relay-netcheck|required|relay"
+  # THE OS packages engine (docs/packages.md): executed by vpn-pkg-check.service (a
+  # MANAGED_HOST_FILES unit of BOTH roles), by the relay agent (`pkg-upgrade` starts its
+  # `run` in vpn-pkg-update.service) and loaded by the wizard's `packages` mode on main —
+  # `required` on every host of either role.
+  "scripts/vpn-pkg-update|/usr/local/sbin/vpn-pkg-update|required"
+  "scripts/vpn-pkg-update|/usr/local/sbin/vpn-pkg-update|required|relay"
   # The main server's UFW (docs/host-state.md#the-firewall-ufw): executed by the deploy,
   # by vpn-bot-ufw-deadman.service, by vpn-bot-ssh-port (firewall-open/close) and by
   # the bot through sudo (`apply`, `confirm`) — `required` on main; a relay has no UFW.
@@ -616,6 +622,7 @@ OUT_OF_REPO_HELPERS=(
   "scripts/wizard/vpn-bot-wizard-selfcheck|/usr/local/sbin/vpn-bot-wizard-selfcheck|required"
   "scripts/wizard/vpn-bot-wizard-dump|/usr/local/sbin/vpn-bot-wizard-dump|required"
   "scripts/wizard/vpn-bot-wizard-update|/usr/local/sbin/vpn-bot-wizard-update|required"
+  "scripts/wizard/vpn-bot-wizard-packages|/usr/local/sbin/vpn-bot-wizard-packages|required"
   "scripts/wizard/vpn-bot-wizard-cert|/usr/local/sbin/vpn-bot-wizard-cert|required"
   "scripts/wizard/vpn-bot-wizard-protocol|/usr/local/sbin/vpn-bot-wizard-protocol|required"
   "scripts/wizard/vpn-bot-wizard-site|/usr/local/sbin/vpn-bot-wizard-site|required"
@@ -868,6 +875,10 @@ MANAGED_HOST_FILES=(
   # The host invariants check and its schedule: 5 min after boot, then daily.
   "deploy/host/systemd/vpn-bot-host-check.service|/etc/systemd/system/vpn-bot-host-check.service|0644|root:root|unit|main"
   "deploy/host/systemd/vpn-bot-host-check.timer|/etc/systemd/system/vpn-bot-host-check.timer|0644|root:root|unit|main"
+  # The OS packages check (docs/packages.md): apt-get update + a simulated upgrade, daily;
+  # its check.json is what «📦 Пакеты ОС» shows and what the bot tells about.
+  "deploy/host/systemd/vpn-pkg-check.service|/etc/systemd/system/vpn-pkg-check.service|0644|root:root|unit|main"
+  "deploy/host/systemd/vpn-pkg-check.timer|/etc/systemd/system/vpn-pkg-check.timer|0644|root:root|unit|main"
   # cloud-init stays off: on a reboot it rewrote sshd_config.d and sudoers.d. Its two
   # files are retired so they cannot come back (both were removed by hand first).
   "deploy/host/cloud/cloud-init.disabled|/etc/cloud/cloud-init.disabled|0644|root:root|plain|main"
@@ -956,6 +967,9 @@ MANAGED_HOST_FILES=(
   "ucf:/usr/share/openssh/sshd_config|/etc/ssh/sshd_config|0644|root:root|pristine|relay"
   "deploy/host/systemd/vpn-bot-host-check.service|/etc/systemd/system/vpn-bot-host-check.service|0644|root:root|unit|relay"
   "deploy/host/systemd/vpn-bot-host-check.timer|/etc/systemd/system/vpn-bot-host-check.timer|0644|root:root|unit|relay"
+  # The OS packages check (docs/packages.md): the agent's `status` carries its summary.
+  "deploy/host/systemd/vpn-pkg-check.service|/etc/systemd/system/vpn-pkg-check.service|0644|root:root|unit|relay"
+  "deploy/host/systemd/vpn-pkg-check.timer|/etc/systemd/system/vpn-pkg-check.timer|0644|root:root|unit|relay"
   # Host plumbing as on main: the journal's cap (SystemMaxUse) and the swap tuning — same
   # files. Of main's network sysctls only what acts on FORWARDED traffic, in a file of its
   # own (the backlog, fq): a relay terminates no client TCP, so main's socket buffers,

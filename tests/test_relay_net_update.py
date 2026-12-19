@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_vpn_relay_agent import DEPLOY_STUB, Host, _deploys, _git, _update_state, make_repo_host
+from test_vpn_relay_agent import DEPLOY_STUB, Host, _deploys, _git, _update_state, agent, make_repo_host
 
 from services.deploy_result import deploy_failure_from
 
@@ -296,7 +296,7 @@ def _status_with(host: Host, stub: str | None) -> dict[str, Any]:
 def test_status_carries_the_network_check(host: Host) -> None:
     net = _net("egress", tcp_extra="x" * 5000)
     payload = _status_with(host, f"cat <<'EOF'\n{json.dumps(net)}\nEOF\nexit 4\n")
-    assert payload["agent"] == "13"
+    assert payload["agent"] == agent.AGENT_VERSION
     got = payload["net"]
     assert got["result"] == "egress" and got["unreachable"] == ["1.1.1.1:443", "8.8.8.8:443"]
     assert got["since"] == 1765000000 and got["fails"] == 1 and got["name"] == "github.com"

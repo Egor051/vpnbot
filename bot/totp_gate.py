@@ -145,6 +145,12 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "compromise_notice": "dangerous_compromise_notice",
     # «⬆️ Xray / Hysteria2»: the update of a core (its plan downloads the release, «✅ Применить» swaps).
     "wizard_core": "dangerous_wizard_core",
+    # «📦 Пакеты» (bot/handlers/admin_packages.py): the main server's run (its plan and
+    # «✅ Применить»), a relay's upgrade (one or every relay), and the mode / the window —
+    # «авто security» installs without asking.
+    "wizard_packages": "dangerous_wizard_packages",
+    "packages_relay": "dangerous_packages_relay",
+    "packages_settings": "dangerous_packages_settings",
     # «🔁 Безопасный ребут»: the gate's plan and «✅ Применить» (the host reboots).
     "wizard_reboot": "dangerous_wizard_reboot",
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).

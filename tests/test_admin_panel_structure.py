@@ -56,6 +56,7 @@ from bot.handlers import (
     admin_dns,
     admin_domain,
     admin_ipchange,
+    admin_packages,
     admin_rotation,
     admin_site,
     callbacks,
@@ -83,8 +84,10 @@ from bot.keyboards import warp_split_keyboard as kb_split
 from bot.keyboards import warp_split_sources_keyboard as kb_src
 from bot import cert_views as cv
 from bot import site_views as sv
+from bot import packages_views as pv
 from bot import nav, totp_gate, wizard_views as wv
 from services.cert import CertStatus
+from services.packages import HostPackages, PackagesNotice, PackagesSettings
 from services.site import SiteStatus
 from models.dto import WizardRun
 from i18n import use_locale
@@ -104,7 +107,8 @@ ROUTERS = [
     start, security, common, settings_handler, admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
     admin_warp_split_sources, admin_modules, admin_fallback, admin_relays, admin_maintenance, ssh_port, relay_hardening,
     relay_sshd, ufw,
-    admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, first_setup,
+    admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
+    admin_packages, first_setup,
     admin_bundles, keys,
     key_bundles, proxy, callbacks,
 ]
@@ -316,6 +320,14 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("aio_back", kb_aio.admin_bundles_back_keyboard, None),
     ("wizard_menu", lambda: wv.menu_keyboard(active=_wrun(), daily=True), None),
     ("wizard_menu_idle", lambda: wv.menu_keyboard(active=None, daily=False), None),
+    ("packages_menu", lambda: pv.packages_keyboard(_pkg_host(), [(_relay(agent=True), None)], PackagesSettings()), None),
+    ("packages_main", lambda: pv.host_keyboard(_pkg_host(reboot=True), "main"), None),
+    ("packages_relay", lambda: pv.host_keyboard(_pkg_host(relay_id=3), "3"), None),
+    *[
+        (f"packages_notice:{kind}:{mode}", lambda kind=kind, mode=mode: pv.notice_keyboard(
+            PackagesNotice(kind, _pkg_host(reboot=True), PackagesSettings(mode=mode))), None)
+        for kind in ("updates", "reboot") for mode in ("notify", "confirm", "auto_security")
+    ],
     ("cert_screen_candidate", lambda: cv.screen_keyboard(CertStatus({"adopted": False, "candidate": "example.net"})), None),
     ("cert_screen_adopted", lambda: cv.screen_keyboard(CertStatus({
         "adopted": True, "domain": "example.net",
@@ -348,6 +360,12 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
 def _from_wizard(factory: Callable[[], InlineKeyboardMarkup]) -> InlineKeyboardMarkup:
     with nav.origin_scope(nav.WIZARD):
         return factory()
+
+
+def _pkg_host(*, reboot: bool = False, relay_id: int | None = None) -> HostPackages:
+    return HostPackages(host="main" if relay_id is None else "ru1", relay_id=relay_id, checked_at=1766000000, ok=True,
+                        security=2, kernel=1, other=3, kernel_security=1, digest="a" * 16, reboot_required=reboot,
+                        reboot_reasons=("glibc",) if reboot else ())
 
 
 def _wrun() -> WizardRun:
@@ -444,7 +462,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
-                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation]
+                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}

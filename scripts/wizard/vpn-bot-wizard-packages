@@ -1,0 +1,243 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-packages — «📦 Пакеты» of the setup wizard: the main server's OS packages (docs/packages.md).
+
+The engine is scripts/vpn-pkg-update — /usr/local/sbin/vpn-pkg-update next to this helper —
+loaded as a module and handed this run's runner and root: ONE implementation with the
+relays' (their agent runs the same file) and the daily check (vpn-pkg-check.service).
+
+Parameter ``scope``: ``security`` (only the packages whose new version is published in a
+security archive; held ones left out) or ``all`` (`apt-get upgrade --with-new-pkgs`: never
+removes a package).
+
+  plan      a fresh check: apt-get update (a broken source is a yellow line, not a failure),
+            the simulated upgrade, what the scope installs, held and kept-back packages,
+            unattended-upgrades, a reboot already required, the pre-checks — the dpkg lock,
+            dpkg --audit, free space: a red one blocks. Also kept as
+            /var/lib/vpn-pkg-update/check.json (the screen's overview). Nothing to install:
+            a plan with nothing to confirm.
+  apply     the engine's `run` here, in this run's own unit (it outlives the bot: needrestart's
+            list may hold vpn-bot.service, restarted at the end like every other service on it)
+  verify    the run's report (run.json): the packages set up, the conffiles that kept the
+            host's version (yellow), the services restarted (a failed restart, and a unit
+            failed now that did not fail before: red), is-system-running, reboot-required and
+            why (kernel, glibc, systemd), the new kernel and amneziawg's dkms state for it — no
+            module: the reboot is blocked (the safe reboot's gate refuses it). Red items are
+            told, the run still succeeds: what apt installed stays installed.
+  rollback  nothing to undo — apt has none; says so and ends the run as failed
+"""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import os
+import sys
+import time
+from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+
+def _load(name: str, path: Path, *, check: Any = None) -> ModuleType:
+    if check is not None:
+        check(path)
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def _load_lib() -> ModuleType:
+    path = Path(__file__).resolve().parent / "vpn-bot-wizard-lib"
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    return _load("vpn_bot_wizard_lib", path)
+
+
+lib = _load_lib()
+MODE = "packages"
+ENGINE_NAME = "vpn-pkg-update"
+SHOWN = 40
+
+
+def _load_engine() -> ModuleType:
+    """The engine next to this helper (installed: /usr/local/sbin), else the checkout's
+    scripts/vpn-pkg-update (this file is scripts/wizard/…)."""
+    here = Path(__file__).resolve().parent
+    for path in (here / ENGINE_NAME, here.parent / ENGINE_NAME):
+        if path.is_file():
+            return _load("vpn_pkg_update", path, check=lib.lib_ok_to_load)
+    raise lib.WizardError(f"{ENGINE_NAME} is not installed next to the wizard (deploy installs it)", 3)
+
+
+def host_of(ctx: Any) -> Any:
+    engine = _load_engine()
+    root = str(lib.host_path("/")).rstrip("/") if lib.SELFTEST else ""
+    return engine, engine.Host(root=root, run=ctx.run, resolve=lib.tool_allowed, log=ctx.log.write)
+
+
+ICONS = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
+
+
+def _obj(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _seq(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def emit(ctx: Any, items: list[dict[str, str]]) -> list[str]:
+    lines = []
+    for item in items:
+        ctx.event("item", level=item["level"], key=item["key"], text=item["text"])
+        ctx.log.write(f"[{item['level']}] {item['key']}: {item['text']}")
+        lines.append(f"{ICONS.get(item['level'], '⚪')} {item['key']}: {item['text']}")
+    return lines
+
+
+def package_line(p: dict[str, Any]) -> str:
+    marks = (" [security]" if p.get("security") else "") + (" [kernel]" if p.get("kernel") else "")
+    return f"  {p['name']} {p.get('from') or '(new)'} → {p.get('to')}{marks}"
+
+
+# --------------------------------------------------------------------------- #
+def step_plan(ctx: Any) -> int:
+    engine, host = host_of(ctx)
+    scope = ctx.params["scope"]
+    ctx.say("apt-get update and a simulated upgrade …")
+    data = engine.check(host, refresh=True)
+    engine.write_json(host.path(engine.CHECK_FILE), data)
+    packages = data["packages"]
+    names = engine.selected(packages, scope, data["held"])
+    chosen = [p for p in packages if p["name"] in set(names)]
+    items: list[dict[str, str]] = list(data["preflight"])
+    if not data["ok"]:
+        items.append({"level": "red", "key": "apt", "text": data["error"]})
+    update = data["update"]
+    if not update.get("ok", True):
+        items.append({"level": "yellow", "key": "apt_update",
+                      "text": f"apt-get update reached no source — the lists may be old ({update.get('error') or 'no detail'})"})
+    for source in data["sources_broken"]:
+        items.append({"level": "yellow", "key": "source", "text": f"{source['source']}: {source['reason'] or 'failed'} — left out"})
+    uu = data["unattended"]
+    if uu.get("enabled"):
+        items.append({"level": "green", "key": "unattended",
+                      "text": "unattended-upgrades is on: it installs security updates by itself"
+                              + (f" (last run {uu['last_run']})" if uu.get("last_run") else "")})
+    if data["held"]:
+        items.append({"level": "yellow", "key": "held", "text": "held, left as they are: " + ", ".join(data["held"][:12])})
+    if data["kept_back"]:
+        items.append({"level": "yellow", "key": "kept_back", "text": "kept back by apt: " + ", ".join(data["kept_back"][:12])})
+    if data["reboot"]["required"]:
+        items.append({"level": "yellow", "key": "reboot",
+                      "text": "a reboot is required already (" + ", ".join(data["reboot"]["reasons"]) + ")"})
+    item_lines = emit(ctx, items)
+    blocked = any(i["level"] == "red" for i in items)
+    noop = not names and not blocked
+    c = data["counts"]
+    lines = [f"scope: {scope}",
+             f"available: security {c['security']}, kernel {c['kernel']}, other {c['other']}",
+             f"to install: {len(names)} package(s)"]
+    lines += [package_line(p) for p in chosen[:SHOWN]]
+    if len(chosen) > SHOWN:
+        lines.append(f"  … and {len(chosen) - SHOWN} more")
+    left = len(packages) - len(names)
+    if left > 0:
+        lines.append(f"not in this run: {left} package(s)" + (" (not security, or held)" if scope == "security" else " (held)"))
+    lines += item_lines
+    if blocked:
+        lines.append("BLOCKED: the red item(s) above must be fixed first — nothing to confirm")
+    elif noop:
+        lines.append("nothing to install")
+    else:
+        lines.append("apply: apt-get, non-interactive; a changed conffile keeps your version (the package's is listed); "
+                     "the services on needrestart's list are restarted — the bot too; a reboot is offered when required")
+    ctx.event("plan", text="\n".join(lines), blocked=blocked, noop=noop, count=len(names), scope=scope)
+    return 1 if blocked else 0
+
+
+def step_apply(ctx: Any) -> int:
+    engine, host = host_of(ctx)
+    rc = engine.run_upgrade(host, ctx.params["scope"], started=int(time.time()), say=ctx.say)
+    state = engine.read_json(host.path(engine.RUN_FILE))
+    if rc != 0:
+        why = str(state.get("message") or f"exit {rc}")
+        ctx.event("result", text=f"the upgrade failed ({state.get('reason') or 'failed'}): {why}", verdict="failed",
+                  reason=str(state.get("reason") or ""))
+        print(f"upgrade failed: {why}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def verify_items(state: dict[str, Any]) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    installed = _seq(state.get("installed"))
+    if state.get("state") == "noop":
+        items.append({"level": "green", "key": "upgrade", "text": "nothing was to install"})
+    else:
+        items.append({"level": "green", "key": "upgrade", "text": f"{len(installed)} package(s) set up"})
+    conffiles = _seq(state.get("conffiles"))
+    if conffiles:
+        items.append({"level": "yellow", "key": "conffiles",
+                      "text": "your version kept (the package's is next to it as .dpkg-dist): " + ", ".join(conffiles[:10])})
+    restarts = _obj(state.get("restarts"))
+    if restarts.get("missing"):
+        items.append({"level": "yellow", "key": "restart",
+                      "text": "needrestart is not installed: the services keep the old libraries until they restart"})
+    if restarts.get("restarted"):
+        items.append({"level": "green", "key": "restart", "text": "restarted: " + ", ".join(restarts["restarted"][:12])})
+    if restarts.get("failed"):
+        items.append({"level": "red", "key": "restart", "text": "a restart failed: " + ", ".join(restarts["failed"][:12])})
+    if restarts.get("skipped"):
+        items.append({"level": "yellow", "key": "restart",
+                      "text": "run an old library, not restarted here (a reboot takes them): " + ", ".join(restarts["skipped"][:8])})
+    before = set(state.get("failed_before") or [])
+    failed = [u for u in (state.get("failed_units") or []) if isinstance(u, str)]
+    new = [u for u in failed if u not in before]
+    if new:
+        items.append({"level": "red", "key": "units", "text": "failed since the upgrade: " + ", ".join(new[:10])})
+    if failed and len(new) < len(failed):
+        items.append({"level": "yellow", "key": "units",
+                      "text": "failed before it already: " + ", ".join(u for u in failed if u in before)})
+    system = str(state.get("system_state") or "unknown")
+    items.append({"level": "green" if system == "running" else "yellow", "key": "system",
+                  "text": f"systemctl is-system-running: {system}"})
+    reboot = _obj(state.get("reboot"))
+    if reboot.get("required"):
+        items.append({"level": "yellow", "key": "reboot",
+                      "text": "a reboot is required (" + ", ".join(reboot.get("reasons") or ["other"]) + ") — «🔁 Безопасный ребут»"})
+    kernel = _obj(state.get("kernel"))
+    if kernel.get("reboot_blocked"):
+        items.append({"level": "yellow", "key": "dkms", "text": f"the reboot is BLOCKED: {kernel.get('why')}"})
+    return items
+
+
+def step_verify(ctx: Any) -> int:
+    engine, host = host_of(ctx)
+    state = engine.read_json(host.path(engine.RUN_FILE))
+    if state.get("state") not in ("ok", "noop"):
+        print(f"run.json says {state.get('state') or 'nothing'}: {state.get('message') or ''}", file=sys.stderr)
+        return 1
+    emit(ctx, verify_items(state))
+    reboot = _obj(state.get("reboot"))
+    kernel = _obj(state.get("kernel"))
+    ctx.event("result", verdict="ok", text=str(state.get("message") or "done"),
+              installed=len(state.get("installed") or []), reboot=bool(reboot.get("required")),
+              reasons=",".join(reboot.get("reasons") or []), reboot_blocked=bool(kernel.get("reboot_blocked")))
+    return 0
+
+
+def step_rollback(ctx: Any) -> int:
+    ctx.event("result", verdict="failed",
+              text="the OS packages are not rolled back — apt has no undo; the run's report and its log say what changed")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(cast(int, lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify,
+                                                "rollback": step_rollback}, sys.argv[1:])))
