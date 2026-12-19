@@ -57,11 +57,12 @@ RELAY_MANIFEST = [
     "-|/etc/systemd/system/multipathd.socket|-|-|masked|relay",
     "-|/etc/systemd/system/multipathd.service|-|-|masked|relay",
 ]
-# main's entries: the 57 of before the relay got its parity (unchanged by it), and the daily
-# OS packages check (vpn-pkg-check.service / .timer, docs/packages.md).
+# main's entries: the 57 of before the relay got its parity (unchanged by it), the daily
+# OS packages check (vpn-pkg-check.service / .timer, docs/packages.md) and the scheduled
+# reboot's guard while an upgrade runs (even-day-reboot.service.d/10-vpn-bot-guard.conf).
 # A deliberate change of main's manifest updates this pin in the same PR.
-MAIN_MANIFEST_COUNT = 59
-MAIN_MANIFEST_SHA256 = "23490edfcaf7b4c0f87c2dbd754aa7d7d5c209ee94a2458dc36f69f794e69682"
+MAIN_MANIFEST_COUNT = 60
+MAIN_MANIFEST_SHA256 = "f30499e10b87d07579c6e4aa7d450a1a59c453bffdd9a4e6824a75d4472f668e"
 # What a relay must NOT get of main's: it terminates no client TCP and has no UFW/WARP.
 MAIN_ONLY = {
     "/etc/sysctl.d/99-network-buffers.conf",  # socket buffers, tcp_rmem/wmem, somaxconn

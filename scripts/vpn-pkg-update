@@ -37,6 +37,11 @@
         agent starts an upgrade this way and follows it with `status`.
     vpn-pkg-update status
         run.json and whether vpn-pkg-update.service still runs (``unit``).
+    vpn-pkg-update reboot-guard
+        main's even-day-reboot.service asks it first (ExecCondition=, the drop-in
+        10-vpn-bot-guard.conf): exit 1 — systemd skips that reboot — while the dpkg lock is
+        held or run.json says an upgrade runs (its process still alive, or «starting» for
+        under STARTING_HOLDS_S); exit 0 otherwise. {"busy", "reasons"} on stdout.
 
 The pre-checks (a red one refuses): the dpkg lock held (a package manager runs — often
 unattended-upgrades), `dpkg --audit` not empty (half-configured packages), less than
@@ -60,6 +65,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import subprocess  # noqa: S404 — fixed argv lists, never a shell
 import sys
 import tempfile
@@ -103,6 +109,12 @@ UU_RUNS = 5
 UU_TAIL_BYTES = 64 << 10
 LOG_MAX = 8 << 20
 OUT_MAX = 4 << 20
+# A command's output is read CHUNK bytes at a time; a streamed line is cut at LINE_CHARS
+# (and a line with no end in sight at LINE_BYTES): no output is ever held whole.
+CHUNK = 64 << 10
+LINE_CHARS = 2000
+LINE_BYTES = 8 << 10
+TAIL_SLACK = 1 << 20  # read past OUT_MAX before the head is dropped (one memmove per MiB)
 STATE_MAX = 512 << 10
 ETC_WALK_MAX = 50_000
 TEXT_CHARS = 200
@@ -200,15 +212,25 @@ class Host:
         if self._run is not None:
             return self._run(list(argv), timeout=timeout, env=dict(env or {}))
         try:
-            done = subprocess.run(  # noqa: S603 — argv list
-                list(argv), capture_output=True, text=True, errors="replace", timeout=timeout,
-                check=False, env=self.env(env),
+            proc = subprocess.Popen(  # noqa: S603 — argv list
+                list(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                env=self.env(env),
             )
         except FileNotFoundError:
             return 127, f"{argv[0]}: not found"
-        except subprocess.TimeoutExpired:
-            return 124, f"{argv[0]}: timed out after {timeout}s"
-        return done.returncode, ((done.stdout or "") + (done.stderr or ""))[-OUT_MAX:]
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with proc:
+            raw = _drain_tail(proc, deadline)
+            try:
+                if raw is None:
+                    raise subprocess.TimeoutExpired(list(argv), timeout or 0)
+                left = None if deadline is None else max(0.1, deadline - time.monotonic())
+                rc = proc.wait(timeout=left)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                return 124, f"{argv[0]}: timed out after {timeout}s"
+        return rc, raw.decode("utf-8", errors="replace")
 
     def stream(self, argv: Sequence[str], *, env: Mapping[str, str] | None, on_line: Callable[[str], None]) -> int:
         """*argv*'s output line by line (stdout and stderr merged), never kept whole."""
@@ -222,15 +244,59 @@ class Host:
         try:
             proc = subprocess.Popen(  # noqa: S603 — argv list
                 args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, errors="replace", env=self.env(env), bufsize=1,
+                env=self.env(env),
             )
         except FileNotFoundError:
             on_line(f"{args[0]}: not found")
             return 127
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            on_line(line.rstrip("\n")[:2000])
-        return proc.wait()
+        with proc:
+            if proc.stdout is None:
+                raise RuntimeError("no stdout pipe")
+            fd = proc.stdout.fileno()
+            pending = bytearray()
+            cut = False  # the rest of a line already handed on, cut at LINE_BYTES
+            while chunk := os.read(fd, CHUNK):
+                pending += chunk
+                while (end := pending.find(b"\n")) >= 0:
+                    if not cut:
+                        on_line(_line(pending[:end]))
+                    cut = False
+                    del pending[: end + 1]
+                if len(pending) > LINE_BYTES:
+                    if not cut:
+                        on_line(_line(pending[:LINE_BYTES]))
+                    cut = True
+                    pending.clear()
+            if pending and not cut:
+                on_line(_line(pending))
+            return proc.wait()
+
+
+def _line(raw: bytes | bytearray) -> str:
+    return bytes(raw).decode("utf-8", errors="replace").rstrip("\r")[:LINE_CHARS]
+
+
+def _drain_tail(proc: subprocess.Popen[bytes], deadline: float | None) -> bytearray | None:
+    """The last OUT_MAX bytes of *proc*'s merged output, read in CHUNKs — never more than
+    OUT_MAX + TAIL_SLACK held (the hosts have ~200 MiB free). None: *deadline* passed first."""
+    if proc.stdout is None:
+        raise RuntimeError("no stdout pipe")
+    fd = proc.stdout.fileno()
+    buf = bytearray()
+    while True:
+        wait = None if deadline is None else deadline - time.monotonic()
+        if wait is not None and wait <= 0:
+            return None
+        ready, _, _ = select.select([fd], [], [], wait)
+        if not ready:
+            continue
+        chunk = os.read(fd, CHUNK)
+        if not chunk:
+            del buf[: max(0, len(buf) - OUT_MAX)]
+            return buf
+        buf += chunk
+        if len(buf) > OUT_MAX + TAIL_SLACK:
+            del buf[: len(buf) - OUT_MAX]
 
 
 def cli_host() -> Host:
@@ -361,8 +427,10 @@ def parse_update(out: str) -> tuple[list[dict[str, str]], int]:
     return [{"source": k, "reason": v} for k, v in list(broken.items())[:MAX_SOURCES]], reached
 
 
-def parse_simulation(out: str) -> list[dict[str, Any]]:
-    """The `Inst` lines of an `apt-get -s … upgrade`: one entry per package."""
+def parse_simulation(out: str, *, limit: int | None = MAX_PACKAGES) -> list[dict[str, Any]]:
+    """The `Inst` lines of an `apt-get -s … upgrade`: one entry per package, the first
+    *limit* (None: every one — the selection and the counts must see them all; the output
+    itself is bounded by Host.run)."""
     packages: list[dict[str, Any]] = []
     seen: set[str] = set()
     for line in out.splitlines():
@@ -380,7 +448,7 @@ def parse_simulation(out: str) -> list[dict[str, Any]]:
             "kernel": is_kernel(name),
             "archive": (archives[0] if archives else "")[:96],
         })
-        if len(packages) >= MAX_PACKAGES:
+        if limit is not None and len(packages) >= limit:
             break
     return packages
 
@@ -422,6 +490,12 @@ def selected(packages: Sequence[Mapping[str, Any]], scope: str, held: Iterable[s
     if scope == "security":
         return [str(p["name"]) for p in packages if p.get("security") and p.get("from") and p["name"] not in hold]
     return [str(p["name"]) for p in packages if p["name"] not in hold]
+
+
+def scope_counts(packages: Sequence[Mapping[str, Any]], held: Iterable[str]) -> dict[str, int]:
+    """How many packages each scope would upgrade (held ones left out)."""
+    hold = list(held)
+    return {scope: len(selected(packages, scope, hold)) for scope in SCOPES}
 
 
 def uu_runs(log_text: str) -> tuple[list[dict[str, Any]], str]:
@@ -664,16 +738,20 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
         data["update"] = {"rc": None, "reached": 0, "ok": True, "error": ""}
     rc, out = host.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"],
                        timeout=SIM_TIMEOUT, env=APT_ENV)
-    packages = parse_simulation(out) if rc == 0 else []
+    # Every package for the counts, the digest and the selection; the kept list is the
+    # first MAX_PACKAGES (check.json and the relay's status stay bounded).
+    everything = parse_simulation(out, limit=None) if rc == 0 else []
     if rc != 0:
         data["ok"] = False
         data["error"] = f"apt-get -s upgrade failed (exit {rc}): {tail(out)}"
-    data["packages"] = packages
-    data["counts"] = counts(packages)
-    data["digest"] = digest(packages)
+    data["packages"] = everything[:MAX_PACKAGES]
+    data["total"] = len(everything)
+    data["counts"] = counts(everything)
+    data["digest"] = digest(everything)
     data["kept_back"] = parse_kept_back(out) if rc == 0 else []
     data["held"] = held_packages(host)
-    data["preflight"] = preflight(host, kernel=any(p["kernel"] for p in packages))
+    data["selected"] = scope_counts(everything, data["held"])
+    data["preflight"] = preflight(host, kernel=any(p["kernel"] for p in everything))
     data["unattended"] = unattended(host)
     data["reboot"] = reboot_facts(host)
     data["kernel"] = kernel_facts(host)
@@ -781,7 +859,7 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
                        timeout=SIM_TIMEOUT, env=APT_ENV)
     if rc != 0:
         return finish(progress, "failed", reason="apt_simulate", message=f"apt-get -s upgrade failed: {tail(out)}")
-    packages = parse_simulation(out)
+    packages = parse_simulation(out, limit=None)  # the selection sees every package
     held = held_packages(host)
     names = selected(packages, scope, held)
     state["held"] = [p["name"] for p in packages if p["name"] in set(held)]
@@ -877,6 +955,46 @@ def status(host: Host) -> dict[str, Any]:
     return {"run": read_json(host.path(RUN_FILE)), "unit": unit}
 
 
+# How long a run.json «starting» (written before systemd-run) holds the reboot: the unit
+# takes over in seconds; past this the start never happened (systemd-run failed hard).
+STARTING_HOLDS_S = 600
+# The processes an upgrade runs in: the relay's vpn-pkg-update.service (this file's `run`)
+# and main's wizard unit (vpn-bot-wizard-packages loads this engine as a module).
+UPGRADE_PROGRAMS = ("vpn-pkg-update", "vpn-bot-wizard-packages")
+
+
+def upgrade_process_alive(host: Host, pid: object) -> bool:
+    """Is *pid* still the upgrade's process? A pid reused by another program is not."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        with open(host.path(PROC) / str(pid) / "cmdline", "rb") as fh:
+            raw = fh.read(4096)
+    except OSError:
+        return False
+    return any(os.path.basename(arg.decode("utf-8", errors="replace")) in UPGRADE_PROGRAMS
+               for arg in raw.split(b"\0")[:4])
+
+
+def reboot_guard(host: Host) -> list[dict[str, str]]:
+    """Why the scheduled reboot must skip this run (empty: reboot). A run killed by a reboot
+    in the middle of dpkg leaves half-configured packages, so the guard of
+    even-day-reboot.service (ExecCondition=, main's drop-in) asks this first."""
+    reasons: list[dict[str, str]] = []
+    if any(lock_held(host.path(p)) for p in DPKG_LOCKS):
+        who = package_processes(host)
+        reasons.append({"key": "dpkg_lock", "text": "the dpkg lock is held" + (f" ({', '.join(who)})" if who else "")})
+    run = read_json(host.path(RUN_FILE))
+    state = run.get("state")
+    started = run.get("started_at")
+    if state == "running" and upgrade_process_alive(host, run.get("pid")):
+        reasons.append({"key": "upgrade", "text": f"an OS packages upgrade runs (pid {run.get('pid')})"})
+    elif (state == "starting" and isinstance(started, int)
+          and 0 <= time.time() - started < STARTING_HOLDS_S):
+        reasons.append({"key": "upgrade", "text": "an OS packages upgrade is being started"})
+    return reasons
+
+
 # --------------------------------------------------------------------------- #
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="vpn-pkg-update", description="this host's OS packages")
@@ -891,6 +1009,7 @@ def main(argv: Sequence[str]) -> int:
     s = sub.add_parser("start")
     s.add_argument("--scope", required=True)
     sub.add_parser("status")
+    sub.add_parser("reboot-guard", help="exit 1 while an upgrade runs (even-day-reboot.service's ExecCondition=)")
     args = parser.parse_args(argv)
     if os.geteuid() != 0 and not SELFTEST and args.cmd not in ("last", "status"):
         print("vpn-pkg-update: run as root", file=sys.stderr)
@@ -917,6 +1036,12 @@ def main(argv: Sequence[str]) -> int:
         rc, payload = start(host, args.scope)
         print(json.dumps(payload, sort_keys=True))
         return rc
+    if args.cmd == "reboot-guard":
+        # Exit 1 = a failed condition: systemd skips this reboot (not an error); the next
+        # slot comes five days later. The line lands in the journal of the reboot unit.
+        reasons = reboot_guard(host)
+        print(json.dumps({"busy": bool(reasons), "reasons": reasons}, sort_keys=True))
+        return 1 if reasons else 0
     print(json.dumps(status(host), sort_keys=True))
     return 0
 

@@ -104,6 +104,18 @@ def test_nothing_in_the_scope_is_a_plan_without_a_confirmation(host: PkgWizardHo
     assert plan["noop"] is True and plan["count"] == 0 and "nothing to install" in plan["text"]
 
 
+def test_a_plan_past_the_kept_list_counts_every_package(host: PkgWizardHost) -> None:
+    """More packages than the engine keeps (MAX_PACKAGES): the plan's count and «… and N
+    more» are of the whole simulation, the security ones at its very end included."""
+    others = [f"Inst lib{i:04d} [1.0-1] (1.0-2 Ubuntu:22.04/jammy-updates [amd64])" for i in range(450)]
+    tail = ["Inst openssl [3.0.2-0ubuntu1.15] (3.0.2-0ubuntu1.18 Ubuntu:22.04/jammy-security [amd64])"]
+    host.put("apt-sim", "\n".join(others + tail) + "\n")
+    plan = event(run_phase(host, 6, "packages", "plan", "scope=security"), "plan")
+    assert plan["count"] == 1 and plan["noop"] is False
+    assert "to install: 1 package(s)" in plan["text"] and "… and 1 more" in plan["text"]
+    assert "not in this run: 450 package(s)" in plan["text"]
+
+
 def test_unattended_upgrades_on_is_shown(host: PkgWizardHost) -> None:
     (host.root / "usr/bin").mkdir(parents=True, exist_ok=True)
     (host.root / "usr/bin/unattended-upgrade").write_text("", encoding="utf-8")

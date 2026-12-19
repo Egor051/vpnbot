@@ -831,6 +831,7 @@ MANAGED_HOST_FILES=(
   # Scheduled reboot. ExecStart reboots the host: the deploy only ever enables and
   # starts the TIMER, never the service.
   "deploy/host/systemd/even-day-reboot.service|/etc/systemd/system/even-day-reboot.service|0644|root:root|unit|main"
+  "deploy/host/systemd/even-day-reboot-main-guard.conf|/etc/systemd/system/even-day-reboot.service.d/10-vpn-bot-guard.conf|0644|root:root|unit|main"
   "deploy/host/systemd/even-day-reboot.timer|/etc/systemd/system/even-day-reboot.timer|0644|root:root|unit|main"
   "deploy/host/sysctl/90-no-mptcp.conf|/etc/sysctl.d/90-no-mptcp.conf|0644|root:root|sysctl|main"
   "deploy/host/sysctl/99-bbr.conf|/etc/sysctl.d/99-bbr.conf|0644|root:root|sysctl|main"

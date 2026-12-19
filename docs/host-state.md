@@ -46,6 +46,7 @@ bundle also carries state that is not a deployed file and so is not listed here:
 |---|---|---|---|---|
 | `/etc/logrotate.d/xray` | repo-managed (`logrotate`) | deploy.sh | `/etc/logrotate.d` | `copytruncate`: xray cannot reopen its logs, and writes them `O_APPEND` |
 | `/etc/systemd/system/even-day-reboot.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | reboots the host — the deploy **never** starts it |
+| `/etc/systemd/system/even-day-reboot.service.d/10-vpn-bot-guard.conf` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | `ExecCondition=vpn-pkg-update reboot-guard`: a run is skipped while an OS packages upgrade runs or the dpkg lock is held — [packages.md](packages.md#the-scheduled-reboot) |
 | `/etc/systemd/system/even-day-reboot.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | days 5,10,…,30 at 01:00 UTC (04:00 MSK) — every 5th day, the name is historical; a run missed while the host was off is skipped, not made up after the boot (`Persistent=false`); `enable --now` only if it was enabled or did not exist |
 | `/etc/sysctl.d/90-no-mptcp.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | MPTCP off until the kernel carries the fix for CVE-2026-98432; byte-identical to the host copy, so the reason lives here, not in the file |
 | `/etc/sysctl.d/99-bbr.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | `fq` + BBR |
