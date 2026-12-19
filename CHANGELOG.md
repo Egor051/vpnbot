@@ -52,7 +52,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   manifest, the run's log, bot.log), a removed protocol's config is skipped quietly. «♻️
   Восстановить из бэкапа» also takes each of the three old files alone and says what it restores
   (the database; `.env` and the protocols' configs; the certificate, ACME, `/etc/vpn-bot`, nginx,
-  the decoy) — a partial restore that removes nothing. `OFFSITE_BACKUP_INCLUDE_CONFIGS`, `_ENV_PATH`,
+  the decoy) — a partial restore that removes nothing: the recovery bundle's env file becomes
+  `.env` whatever its name was (`OFFSITE_BACKUP_ENV_PATH`), its `DB_PATH` never replaces this
+  host's, and `/etc/hysteria` it creates is hysteria's, as its service reads it. The kept part is
+  also dropped before the snapshot's members pass the reader's 96 MiB (uncompressed), so a backup
+  near the limit stays restorable. `OFFSITE_BACKUP_INCLUDE_CONFIGS`, `_ENV_PATH`,
   `_INCLUDE_SYSTEM`, `_SYSTEM_PATHS`, `_SYSTEM_EXCLUDE`, `_SYSTEM_EXCLUDE_EXTRA`,
   `_INCLUDE_FULL` are no longer read (one deprecation warning at start). docs/backup-restore.md.
 - **A relay without a personal SSH key is no longer made key-only, and its SSH port no longer

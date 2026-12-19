@@ -106,7 +106,9 @@ through the link.
 
 **Size.** A bot downloads at most **20 MB** from Telegram (`getFile`), so the snapshot is capped at
 14 MiB compressed (encrypted: ~19 MB); a bigger one fails the run with the reason instead of being
-cut. 8 MiB per file. The kept part goes first when the size is short (above).
+cut. 8 MiB per file. The kept part goes first when the size is short (above) — compressed, or
+before compression: a reader takes at most 96 MiB of members (the database, the restorable state
+and the kept part together).
 
 ### Taking it
 
@@ -187,12 +189,13 @@ the plan, exactly what it restores:
 | File | Restores | Never |
 |---|---|---|
 | `vpnbot_backup_*.db.enc` | the database (its schema migrated) | `.env`, the files |
-| `vpnbot_recovery_*.tar.gz.enc` | `.env` (`BOT_TOKEN`, `TELEGRAM_API_BASE` stay this host's), the protocols' configs | the database |
+| `vpnbot_recovery_*.tar.gz.enc` | `.env` — whatever its name was (`OFFSITE_BACKUP_ENV_PATH`); `BOT_TOKEN`, `TELEGRAM_API_BASE` and `DB_PATH` stay this host's — the protocols' configs | the database |
 | `vpnbot_system_*.tar.gz.enc` | the certificate and the ACME account, acme.sh's cron line, `/etc/vpn-bot` (TOTP, the relays' key, the Cloudflare token, WARP split), nginx's vhosts, the decoy site, `/etc/amnezia`, `/etc/hysteria`, `/etc/danted.conf` | the database, `.env`; sshd, systemd, crontabs, UFW, fail2ban, sysctl, `/etc/passwd` — kept in the converted backup, listed, never laid out |
 
 A partial restore **removes nothing**: *mirror* entries are written like *replace*, the files the old
 file did not carry stay as they are, and a file it carried keeps this host's mode and owner where
-this host has it (the old bundles recorded no owner). What an old file carried that the restore
+this host has it (the old bundles recorded no owner); a file new here is root's, except
+`/etc/hysteria` — hysteria's, as its service reads it. What an old file carried that the restore
 never writes (`/etc/vpn-bot/claim.json`, the per-service env files) is listed as dropped. The
 database file alone carries no bot id: the plan warns that it cannot tell whether it is this bot's.
 A converted file is not in root's store of this host's snapshots, so — like a snapshot from another

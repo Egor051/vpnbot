@@ -168,9 +168,25 @@ def entry_of(path: str) -> tuple[str, str] | None:
 
 
 def _mode(path: str, data: bytes) -> int:
-    if _under(path, "/var/www"):
+    if _under(path, "/var/www") or path == "/etc/hysteria/cert.pem":
         return 0o644
     return 0o755 if data.startswith(b"#!") else 0o600
+
+
+# A file the old format restores where none is now is created with its service's owner
+# (the old format knew no owner): hysteria-server runs as hysteria and must read its
+# config, key and certificate (scripts/vpn-bot-cert: hysteria:hysteria). Everything else: root.
+_SERVICE_OWNERS: tuple[tuple[str, str], ...] = (("/etc/hysteria", "hysteria"),)
+
+
+def _owner(path: str) -> str:
+    return next((user for prefix, user in _SERVICE_OWNERS if _under(path, prefix)), "root")
+
+
+def _is_env(text: bytes) -> bool:
+    """A dotenv of this bot: a ``BOT_TOKEN=`` assignment (the recovery bundle's first source
+    was OFFSITE_BACKUP_ENV_PATH or the .env the bot loaded — any file name)."""
+    return re.search(rb"^\s*(?:export\s+)?BOT_TOKEN\s*=", text, re.M) is not None
 
 
 def _env_values(text: str) -> dict[str, str]:
@@ -235,10 +251,12 @@ def convert(old: OldArtifact, *, created_at: str = "") -> bytes:
     leaves: set[str] = set()
     env_text = ""
     acme_cron: list[str] = []
+    env_seen = False
     for rec in sorted(old.records, key=lambda r: (r.path.count("/"), r.path)):
         path = rec.path
-        if old.kind == KIND_RECOVERY and rec.kind == "file" and path.rsplit("/", 1)[-1] == ".env":
-            path = ENV_PATH
+        if (old.kind == KIND_RECOVERY and rec.kind == "file" and not env_seen and rec.data is not None
+                and (path.rsplit("/", 1)[-1] == ".env" or (entry_of(path) is None and _is_env(rec.data)))):
+            path, env_seen = ENV_PATH, True
         if path == "/var/spool/cron/crontabs/root" and rec.data is not None:
             text = rec.data.decode("utf-8", errors="replace")
             acme_cron += [line for line in text.splitlines()
@@ -253,7 +271,8 @@ def convert(old: OldArtifact, *, created_at: str = "") -> bytes:
         covered[key] = restore
         if restore == "archive":
             archived.append(path)
-        record: dict[str, Any] = {"path": path, "entry": key, "owner": "root", "group": "root", "keep": True}
+        owner = _owner(path)
+        record: dict[str, Any] = {"path": path, "entry": key, "owner": owner, "group": owner, "keep": True}
         if rec.kind == "symlink":
             record.update(type="symlink", target=rec.target, mode=0o777)
         else:

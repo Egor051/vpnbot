@@ -308,6 +308,108 @@ def test_the_old_system_bundle_restores_the_hosts_state_and_keeps_the_rest(sourc
     assert target.file("/etc/vpn-bot/uninstalled/xray").exists()
 
 
+@pytest.mark.parametrize("own_db_path", [False, True], ids=["host_has_no_db_path", "host_sets_db_path"])
+def test_a_renamed_env_restores_as_the_env_and_never_moves_the_database(
+    source: FbHost, target: FbHost, own_db_path: bool,
+) -> None:
+    """The recovery bundle's first source was OFFSITE_BACKUP_ENV_PATH — any file name. Its
+    DB_PATH names the OLD host's database: a restore without a database keeps this host's."""
+    custom = "/opt/config/production.env"
+    source.write(custom, source.file("/opt/vpn-service/.env").read_text() + "DB_PATH=/srv/old-host/vpn.db\n", 0o600)
+    try:
+        bundle = old_bundle(source, [custom, *RECOVERY_PATHS[1:]], system=False)
+    finally:
+        source.file(custom).unlink()
+    if own_db_path:
+        env = target.file("/opt/vpn-service/.env")
+        env.write_text(env.read_text() + "DB_PATH=/opt/vpn-service/data/vpn.db\n")
+    plain = backup_legacy.convert(backup_legacy.read(bundle))  # type: ignore[arg-type]
+    assert [r["path"] for r in _manifest(plain)["files"] if r["entry"] == "env"] == ["/opt/vpn-service/.env"]
+    text = _restore(target, plain)
+    assert "BOT_TOKEN, TELEGRAM_API_BASE, DB_PATH stay this host's" in text
+    changed = next(line for line in text.splitlines() if line.startswith(".env:")).split(";")[0]
+    assert "XRAY_PUBLIC_HOST" in changed and "DB_PATH" not in changed
+    env_text = target.file("/opt/vpn-service/.env").read_text()
+    assert "XRAY_PUBLIC_HOST=vpn.example.net" in env_text and f"BOT_TOKEN={TOKEN_B}" in env_text
+    assert "/srv/old-host" not in env_text
+    assert ("DB_PATH=/opt/vpn-service/data/vpn.db" in env_text) is own_db_path
+    assert not target.file(custom).exists()
+
+
+# The snapshot helper, in its own process under the fake root (lib reads the seam at import).
+_DRIVER = r'''
+import importlib.machinery, importlib.util, json, os, sys
+from pathlib import Path
+
+loader = importlib.machinery.SourceFileLoader("snapshot_under_test", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = mod
+loader.exec_module(mod)
+if sys.argv[2] == "raw":
+    mod.MAX_RAW_BYTES = int(sys.argv[3])
+    built = mod.build()
+    snap = mod.read(built.data)  # the reader takes what the writer made
+    print(json.dumps({"files": [r["path"] for r in snap.file_records()], "skipped": built.manifest["skipped"],
+                      "warnings": built.manifest["warnings"]}))
+else:  # owners: as root (the seam off), host paths still under the fake root, nothing changed
+    root = os.environ["VPN_BOT_WIZARD_ROOT"].rstrip("/")
+    snap = mod.read_file(Path(sys.argv[3]))
+    as_root = set(sys.argv[4:])
+    calls = []
+    mod.lib.SELFTEST = False
+    mod.lib.host_path = lambda p: Path(root + str(p))
+    mod.os.geteuid = lambda: 0
+    mod.owner_uid = lambda host: 0 if str(host)[len(root):] in as_root else 998
+    mod.resolve_owner = lambda user, group: (999, 999) if user == "hysteria" else (0, 0)
+    mod.os.chown = lambda host, uid, gid, follow_symlinks=True: calls.append([str(host)[len(root):], uid])
+    still = mod.fix_owners(snap, [str(r["path"]) for r in snap.restorable_records()])
+    print(json.dumps({"chown": calls, "still": still}))
+'''
+
+
+def _drive(host: FbHost, *args: str) -> dict[str, Any]:
+    from test_wizard_helpers import WIZ
+
+    result = host.run_py(["-c", _DRIVER, str(WIZ / "vpn-bot-wizard-snapshot"), *args])
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])  # type: ignore[no-any-return]
+
+
+def test_an_old_hysteria_config_gets_its_services_owner(source: FbHost, tmp_path: Path) -> None:
+    """hysteria-server runs as hysteria: a config the old format brings where none was is
+    created root's (the user may not exist yet) and handed over once it does — never a file
+    this host already had (it keeps its owner)."""
+    plain = backup_legacy.convert(backup_legacy.read(old_bundle(source, RECOVERY_PATHS, system=False)))  # type: ignore[arg-type]
+    owners = {r["path"]: (r["owner"], r["group"]) for r in _manifest(plain)["files"]}
+    assert owners["/etc/hysteria/config.yaml"] == ("hysteria", "hysteria")
+    assert owners["/usr/local/etc/xray/config.json"] == ("root", "root")
+    assert owners["/opt/vpn-service/.env"] == ("root", "root")
+    snap = tmp_path / "plain.tar.gz"
+    snap.write_bytes(plain)
+    created = _drive(source, "owners", str(snap), "/etc/hysteria/config.yaml", "/usr/local/etc/xray/config.json")
+    assert created == {"chown": [["/etc/hysteria/config.yaml", 999]], "still": []}
+    had = _drive(source, "owners", str(snap))  # every file owned by its service already
+    assert had == {"chown": [], "still": []}
+
+
+def test_the_archive_part_is_left_out_before_the_reader_would_refuse_the_backup(source: FbHost) -> None:
+    """read() refuses a snapshot whose members expand past MAX_RAW_BYTES; the archive part
+    (≤ 16 MiB, budgeted apart from the restorable state) went past it unnoticed."""
+    sysctl = "/etc/sysctl.conf"  # an archive entry
+    source.write(sysctl, b"#" * (600 << 10))
+    try:
+        roomy = _drive(source, "raw", str(96 << 20))
+        tight = _drive(source, "raw", str(3 << 19))  # 1.5 MiB: the restorable state fits, not with 600 KiB more
+    finally:
+        source.file(sysctl).unlink()
+    assert sysctl in roomy["files"] and not roomy["warnings"]
+    assert sysctl not in tight["files"]
+    assert {"path": sysctl, "entry": "sysctl_conf", "reason": "snapshot_size_limit", "size": 600 << 10} in tight["skipped"]
+    assert any("before compression" in w for w in tight["warnings"])
+    assert "/opt/vpn-service/.env" in tight["files"]
+
+
 # --------------------------------------------------------------------------- #
 # Which protocols the snapshot covers
 # --------------------------------------------------------------------------- #

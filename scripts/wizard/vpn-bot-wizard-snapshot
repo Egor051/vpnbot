@@ -372,17 +372,23 @@ def env_values(text: str) -> dict[str, str]:
     return values
 
 
-def merge_env(backup_text: str, current_text: str) -> str:
+def merge_env(backup_text: str, current_text: str, *, also: Sequence[str] = ()) -> str:
     """The backup's .env with every HOST_LOCAL_ENV_KEYS line holding THIS host's value
     (its last assignment replaced, the rest byte for byte; a key only this host has is
-    appended). A key neither has stays absent."""
+    appended). A key neither has stays absent. *also*: more keys that keep THIS host's
+    value — and one this host does not set is removed from the backup's (its default
+    applies here): DB_PATH when the backup brings no database (the bot must keep the
+    database it has, not open the backup host's path)."""
     current = env_values(current_text)
     lines = backup_text.splitlines(keepends=True)
-    for key in HOST_LOCAL_ENV_KEYS:
-        if key not in current:
-            continue
+    for key in (*HOST_LOCAL_ENV_KEYS, *also):
         pattern = re.compile(rf"^\s*(?:export\s+)?{key}\s*=")
         idx = [i for i, line in enumerate(lines) if pattern.match(line)]
+        if key not in current:
+            if key in also:
+                for i in idx:
+                    lines[i] = ""
+            continue
         new_line = f"{key}={current[key]}\n"
         if idx:
             for i in idx[:-1]:
@@ -895,14 +901,19 @@ def build(log: Any = None, *, limit: int = MAX_ARCHIVE_BYTES) -> Built:
         "extras": extras,
     }
     data = _pack(manifest, image, blobs)
-    if len(data) > limit and archived:
+    # The reader (read()) refuses an archive whose members expand past MAX_RAW_BYTES: the
+    # database, the manifest and the kept (archive) part count too, so a restorable state
+    # near the limit drops the kept part rather than make a backup nothing can read.
+    raw = len(image) + sum(len(blob) for _, blob in blobs) + len(json.dumps(manifest)) + (1 << 20)
+    if (len(data) > limit or raw > MAX_RAW_BYTES) and archived:
         # The archive part goes first: listed as skipped, the restorable state intact.
         dropped = [r for r in files if r.get("member") in archived]
         manifest["files"] = [r for r in files if r.get("member") not in archived]
         manifest["skipped"] = skipped + [{"path": r["path"], "entry": r["entry"], "reason": "snapshot_size_limit",
                                           "size": r.get("size", 0)} for r in dropped]
-        manifest["warnings"] = [*warnings, f"the snapshot was over {limit >> 20} MiB: {len(dropped)} archive "
-                                           "file(s) left out (manifest: skipped)"]
+        manifest["warnings"] = [*warnings, f"the snapshot was over {limit >> 20} MiB (or {MAX_RAW_BYTES >> 20} MiB "
+                                           f"before compression): {len(dropped)} archive file(s) left out "
+                                           "(manifest: skipped)"]
         blobs = [(name, blob) for name, blob in blobs if name not in archived]
         data = _pack(manifest, image, blobs)
     if len(data) > limit:
@@ -1240,6 +1251,11 @@ def lay_out(snap: Snapshot, *, env_text: str | None, layout: Layout, keys: Seque
     return layout
 
 
+def owner_uid(host: Path) -> int:
+    """The uid owning *host* itself (not a link's target)."""
+    return host.lstat().st_uid
+
+
 def fix_owners(snap: Snapshot, paths: Sequence[str]) -> list[str]:
     """The owner of every *paths* entry again, now that the protocols' users exist. Returns
     the paths whose owner is still unknown here (left root)."""
@@ -1250,7 +1266,11 @@ def fix_owners(snap: Snapshot, paths: Sequence[str]) -> list[str]:
     for path in paths:
         rec = by_path.get(path)
         host = lib.host_path(path)
-        if rec is None or rec.get("keep") or not (host.exists() or host.is_symlink()):
+        if rec is None or not (host.exists() or host.is_symlink()):
+            continue
+        if rec.get("keep") and (str(rec["owner"]) == "root" or host.is_symlink() or owner_uid(host) != 0):
+            # A legacy record keeps the owner of the file it replaced — unless the restore
+            # created it as root because its service's user did not exist yet.
             continue
         ids = resolve_owner(str(rec["owner"]), str(rec["group"]))
         if ids is None:

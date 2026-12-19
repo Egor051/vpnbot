@@ -368,11 +368,12 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
     # system artifact) leaves this host's .env as it is.
     if snap.has_env:
         backup_env = snapshot.env_values(snap.env_text())
-        merged_env = snapshot.merge_env(snap.env_text(), env_now)
+        merged_env = snapshot.merge_env(snap.env_text(), env_now, also=() if snap.has_db else ("DB_PATH",))
+        local = (*snapshot.HOST_LOCAL_ENV_KEYS, *(() if snap.has_db else ("DB_PATH",)))
         env_changed = sorted(k for k in set(backup_env) | set(current)
-                             if k not in snapshot.HOST_LOCAL_ENV_KEYS and backup_env.get(k) != current.get(k))
+                             if k not in local and backup_env.get(k) != current.get(k))
     else:
-        merged_env, env_changed = env_now, []
+        merged_env, env_changed, local = env_now, [], snapshot.HOST_LOCAL_ENV_KEYS
     # Protocols.
     protos = manifest.get("protocols") if isinstance(manifest.get("protocols"), dict) else {}
     here = engine_status()
@@ -426,6 +427,7 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
         "claim_open": lib.host_path(CLAIM_FILE).exists(),
         "files": {k: sorted(v) for k, v in diff.items()},
         "env_changed": env_changed,
+        "env_local": list(local),
         "env_sha": hashlib.sha256(merged_env.encode()).hexdigest(),
         "protocols": {"install": install, "present": present, "off": off},
         "socks5_accounts": len(accounts),
@@ -486,7 +488,7 @@ def plan_text(plan: Mapping[str, Any]) -> str:
         lines.append(f".env: {len(plan['env_changed'])} key(s) take the backup's value"
                      + (f" ({', '.join(plan['env_changed'][:20])}{', …' if len(plan['env_changed']) > 20 else ''})"
                         if plan["env_changed"] else "")
-                     + f"; {', '.join(snapshot.HOST_LOCAL_ENV_KEYS)} stay this host's")
+                     + f"; {', '.join(plan.get('env_local') or snapshot.HOST_LOCAL_ENV_KEYS)} stay this host's")
     else:
         lines.append(".env: not in this backup — this host's stays")
     if plan.get("kept"):
