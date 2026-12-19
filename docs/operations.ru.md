@@ -490,8 +490,8 @@ sudo chmod 600 /root/vpn-service-backups/vpn-service-*.tar.gz
 ```
 
 При включённом Hysteria2 держите `/etc/hysteria/config.yaml` в списке — в нём незаменимые
-секреты TLS/trafficStats (тот же файл, что сохраняет офсайтовый бандл
-восстановления); на развёртываниях без Hysteria2 уберите строку, чтобы `tar` не ругался на
+секреты TLS/trafficStats (тот же файл, что восстанавливает офсайтовый
+полный бэкап); на развёртываниях без Hysteria2 уберите строку, чтобы `tar` не ругался на
 отсутствующий путь. Включайте `/opt/vpn-service/logs` только если логи нужны для анализа
 инцидентов. Все backup
 конфиденциальны: могут содержать токены Telegram, VPN-ключи, Xray UUID, AWG private/preshared
@@ -571,98 +571,50 @@ symlink среди них **отказывает с кодом 2, ничего �
 тронута: удалите ссылку (`sudo find /opt/vpn-service/data -type l -ls`, затем `sudo rm`;
 настоящий файл вернёт следующий деплой или бэкап) и повторите деплой.
 
-## Офсайтовый бэкап: покрытие и бандл восстановления
+## Офсайтовый бэкап: покрытие
 
-> **Чтобы восстановить или перенести сервер — полный снимок** (`vpnbot_full_*.tar.gz.enc`,
-> `OFFSITE_BACKUP_INCLUDE_FULL`): один версионированный, проверяемый артефакт, который «🧙 Мастер → 💾 Бэкап
-> и восстановление → ♻️ Восстановить из бэкапа» раскладывает на свежую установку — без CLI, кроме
-> install.sh ([backup-restore.ru.md](backup-restore.ru.md)). Три артефакта ниже — для чтения руками.
+Плановый офсайтовый бэкап (`OFFSITE_BACKUP_ENCRYPTION_KEY`, каждые `OFFSITE_BACKUP_INTERVAL`) отправляет
+каждому суперадмину **один** зашифрованный файл: полный снимок `vpnbot_full_*.tar.gz.enc`, который снимает
+root (режим мастера «backup», только чтение) и который «🧙 Мастер → 💾 Бэкап и восстановление →
+♻️ Восстановить из бэкапа» раскладывает на свежую установку или на эту же — без CLI, кроме install.sh
+([backup-restore.ru.md](backup-restore.ru.md)). Кнопка панели «💾 Бэкап и восстановление» открывает тот же
+экран. Три файла версий до v3.5.1 включительно (`vpnbot_backup_*.db.enc`, `vpnbot_recovery_*.tar.gz.enc`,
+`vpnbot_system_*.tar.gz.enc`) больше не создаются; каждый по-прежнему восстанавливается отдельно.
 
-Плановый офсайтовый бэкап (`OFFSITE_BACKUP_ENCRYPTION_KEY`) отправляет админам в Telegram три
-зашифрованных документа:
+### Что закрывает бэкап
 
-- `vpnbot_backup_*.db.enc` — полный снимок SQLite (пользователи, ключи, proxy-доступы, статистика, настройки). Per-client данные пере-применяются в конфиги при старте.
-- `vpnbot_recovery_*.tar.gz.enc` — **бандл восстановления** (при `OFFSITE_BACKUP_INCLUDE_CONFIGS=true`): `.env`, Xray `config.json` (REALITY private key + shortIds), AWG `.conf` (interface private key), managed-секреты MTProto, конфиг WARP и (когда включён Hysteria2) `config.yaml` hysteria-server. Это незаменимые серверные секреты, которых **нет** в БД — без них пересозданный сервер выдаст новые пары ключей и сломает все ранее выданные конфиги. Недоступные/отсутствующие файлы пропускаются и фиксируются в `MANIFEST.json`.
-- `vpnbot_system_*.tar.gz.enc` — **системный бандл** (при `OFFSITE_BACKUP_INCLUDE_SYSTEM=true`): состояние самого хоста, которого не было ни в одном из двух артефактов выше. Список путей — `OFFSITE_BACKUP_SYSTEM_PATHS` (по умолчанию `DEFAULT_OFFSITE_SYSTEM_PATHS` в `config/settings.py`), плюс `OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS` для путей, специфичных для хоста. Каталоги обходятся рекурсивно; что обход не берёт — [ниже](#что-системный-бандл-не-берёт).
+База (консистентный снимок), `.env`, конфиги **установленных** протоколов (отсутствующий конфиг
+установленного протокола — предупреждение в манифесте, логе запуска и логе бота; конфиг удалённого
+протокола молча пропускается) и:
 
-Все три шифруются **одним** `OFFSITE_BACKUP_ENCRYPTION_KEY` и подчиняются одному и тому же
-30-дневному TTL расшифровки (`BACKUP_MAX_AGE_DAYS`). Отправка независимая: сбой одного артефакта
-не подавляет остальные, а якорь расписания (`schema_meta.last_offsite_backup`) двигает только
-снимок БД.
-
-### Что именно закрывает системный бандл
-
-| Что | Почему без него не восстановиться |
-|---|---|
-| `/root/.acme.sh` | `account.conf` хранит токен DNS-API. Без него сертификат **никогда** больше не перевыпустить: через 90 дней умирает TLS у Hysteria2 и у nginx-заглушки, на которую смотрит REALITY. |
-| `/etc/vpn-bot`, `/etc/hysteria` | Живые cert/key, `warp-split.list` и его kill-флаг, зеркало `masq/` заглушки. |
-| `/etc/nginx/conf.d`, `nginx.conf` | В репозитории нет ни одного шаблона nginx — оба loopback-блока существуют только на хосте. |
-| `/etc/danted.conf` | `external:` — то, что заводит SOCKS5 в тоннель; шаблоны в `deploy/` это примеры, а не живой файл. |
-| `/etc/sysctl.d`, `/etc/sysctl.conf` | `rp_filter=2`, без которого source-based routing в таблицу WARP не работает. Плюс forwarding, BBR, буферы. |
-| `/etc/ufw/*`, `/etc/fail2ban/jail.local` | Пользовательские правила и политика для forwarded-трафика. |
-| `/etc/ssh` | `sshd_config`, `sshd_config.d/`, публичные host-ключи. **Приватные host-ключи исключены намеренно** и помечены в манифесте как `excluded_by_policy`. |
-| `/etc/systemd` | Юниты **и симлинки включения** в `*.wants` — часть юнитов не существует ни в одной другой копии, — а также `journald.conf`, `network/` и все каталоги drop-in'ов `*.conf.d` (`journald.conf.d/`, `networkd.conf.d/`: managed host state, см. [host-state.ru.md](host-state.ru.md)). Каталог целиком, чтобы появившийся позже каталог drop-in'ов попадал в бандл без правки кода. |
-| `/var/spool/cron/crontabs`, `/etc/cron.d` | Crontab'ы всех пользователей и системные cron-задания. На эталонном хосте строка есть только в crontab root: renew acme.sh `--cron`. |
-| `/etc/logrotate.d` | Правила ротации логов, включая repo-managed правило `xray` (`copytruncate`). |
-| `/etc/sudoers.d` | Правила sudo, на которых работает non-root helper mode. Секретов нет: это набор правил, а не `/etc/shadow`. |
-| `/var/www` | Сайт-приманка REALITY (`DECOY_ROOT`, обычно `/var/www/<site>`). selfsteal отдаёт ровно эти байты, поэтому восстановленная приманка должна совпасть байт в байт. Она во встроенном списке, а не только в `OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS`, где одна забытая переменная — тихая дыра; `_EXTRA_PATHS` остаётся для приманки вне `/var/www`. |
-| `/etc/passwd`, `/etc/group` | Правила firewall матчат трафик по **числовому** uid (`--uid-owner`). Хост с другими UID молча погонит трафик не туда. `/etc/shadow` не включается. |
-| `/etc/amnezia`, `/usr/local/sbin`, `/etc/apt/sources.list.d` | `out-warp-routes.list`, живые копии helper-скриптов (часть разошлась с шаблонами) и PPA, из которого собирается DKMS-модуль. |
-
-Что бандл **не** закрывает по замыслу: бинарники (`/usr/local/bin/{xray,hysteria,wgcf}` — переустанавливаются),
-DKMS-сборка модуля amneziawg, приватные SSH host-ключи и идентичность хоста (MAC/IP в `/etc/netplan`
-кладутся как справка, а не для восстановления на другое железо).
-
-### Что системный бандл не берёт
-
-Внутри обходимых путей часть записей исключается политикой:
-
-| Исключено | Почему | Настраивается |
+| Что | Восстанавливается? | Почему без него не восстановиться |
 |---|---|---|
-| `ssh_host_*_key` (по имени файла) | Приватные host-ключи SSH: с одним расшифрованным бандлом кто угодно сможет выдать себя за хост, а пересобранный хост всё равно генерирует новые ключи. | **нет** — жёсткая политика, `OFFSITE_BACKUP_SYSTEM_EXCLUDE` её не отключает |
-| `*.bak`, `*.bak.*`, `*.bak-*`, `*.bak[0-9]*` | Копии конфигов: собственные `config.json.<stamp>.<ns>.<token>.bak` бота (новейшие `XRAY_CONFIG_BACKUP_KEEP`, по умолчанию 10; `awg0.conf.*.bak` — до `CONFIG_BACKUP_KEEP_LAST`, 20), `config.yaml.bak.<stamp>` от `install-config.sh` (новейшие `HYSTERIA_CONFIG_BACKUP_KEEP`, по умолчанию 3), `<name>.<ns>.bak` корневых хелперов для `config.json`, `awg0.conf`, `managed-secrets.json` и `mtproxy.env` (режим хелперов; новейшие 10 каждого, число фиксированное — [deploy/helpers/README.md](../deploy/helpers/README.md#backup-retention)), ручные `cert.pem.selfsigned.bak`, `config.yaml.bak443`, `config.json.bak-<дата>`. Живой конфиг уже есть в этом бандле или в бандле восстановления, а в `/etc/amnezia` каждая копия — ещё одна копия приватных ключей AWG. | да |
-| `/root/.acme.sh/dnsapi/*`, `deploy/*`, `notify/*` | Около 276 собственных hook-скриптов acme.sh; установка acme.sh возвращает их. `account.conf` (токен DNS-API) и выпущенные сертификаты остаются в бандле. | да |
+| `/root/.acme.sh`, строка `acme.sh --cron` в crontab root | да | `account.conf` хранит токен DNS-API. Без него сертификат **никогда** больше не перевыпустить: через 90 дней умирает TLS у Hysteria2 и у заглушки nginx, на которую указывает REALITY. |
+| `/etc/vpn-bot` (TLS, TOTP, ключ к relay, токен Cloudflare, WARP split), `/etc/hysteria` | да | Живые cert/key, `warp-split.list` и его kill-флаг, зеркало `masq/` заглушки. |
+| `/etc/nginx/conf.d`, `/var/www` | да | В репозитории нет шаблона nginx — оба loopback-блока существуют только на хосте; selfsteal отдаёт байты заглушки как есть. |
+| `/etc/danted.conf`, `/etc/amnezia` | да | `external:` заводит SOCKS5 в тоннель; `out-warp-routes.list` и конфиги AWG/WARP. |
+| `/etc/nginx/nginx.conf`, `/etc/sysctl.d`, `/etc/sysctl.conf` | хранится | `rp_filter=2`, без которого не работает маршрутизация по источнику в таблицу WARP. Плюс forwarding, BBR, буферы. |
+| `/etc/ufw/user*.rules`, `/etc/default/ufw`, `/etc/fail2ban/jail.local` | хранится | Пользовательские правила и политика для пересылаемого трафика (сам UFW сводит `vpn-bot-ufw-apply`). |
+| `/etc/ssh`, `/root/.ssh/authorized_keys` | хранится | `sshd_config`, `sshd_config.d/`, публичные ключи хоста. **Приватных ключей хоста в бэкапе нет никогда.** |
+| `/etc/systemd`, crontab'ы и `/etc/cron.d`, `/etc/logrotate.d`, `/etc/sudoers.d` | хранится | Юниты и их симлинки включения, drop-in'ы ([host-state.ru.md](host-state.ru.md)); свои юниты из репо деплой ставит заново. |
+| `/etc/passwd`, `/etc/group` | хранится | Правила firewall сопоставляют трафик по **числовому** uid (`--uid-owner`). `/etc/shadow` не берётся. |
+| `/etc/netplan`, `/usr/local/sbin`, `/etc/apt/sources.list.d` | хранится | Для справки при пересборке; живые копии хелперов; PPA, из которого собирается DKMS-модуль. |
+| `OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS` | хранится | Хост-специфичное состояние, например заглушка вне `/var/www`. |
 
-Настраиваемый список — `DEFAULT_OFFSITE_SYSTEM_EXCLUDE` в `config/settings.py`.
-`OFFSITE_BACKUP_SYSTEM_EXCLUDE` его заменяет (пусто — встроенный список; шаблон, который ничему
-не соответствует, например `/nonexistent/*`, его отключает), `OFFSITE_BACKUP_SYSTEM_EXCLUDE_EXTRA`
-дополняет — см. [configuration.ru.md](configuration.ru.md).
+*хранится* — лежит в бэкапе для ручной пересборки, восстановление его никогда не раскладывает; берётся по
+возможности (файл больше 2 МиБ, хранимая часть больше 16 МиБ или бэкап сверх лимита размера её отбрасывают —
+это названо в `skipped` манифеста). Никогда не попадают в бэкап: приватные ключи хоста SSH, копии конфигов
+`*.bak`, логи acme.sh, `/etc/vpn-bot/claim.json`, env-файлы сервисов, собственное состояние хелперов
+(`NOT_STATE`). Бинарники (`/usr/local/bin/{xray,hysteria,wgcf}`) и DKMS-сборка amneziawg ставятся заново,
+а не бэкапятся.
 
-- Каждый шаблон сравнивается через `fnmatch` с **полным путём** записи, и `*` захватывает `/`:
-  `*.bak-*` ловит и все файлы внутри каталога `nginx.bak-2026/`. Шаблон должен быть абсолютным
-  или начинаться с `*`, иначе бот не стартует.
-- Симлинк сравнивается по пути самой ссылки, а не цели.
-- Исключённая запись всё равно перечислена в `MANIFEST.json` — `included: false`,
-  `reason: "excluded_by_policy"`, без содержимого — и не учитывается в лимитах размера.
+**Проверяйте предупреждения бэкапа.** Бот пишет их в лог после каждого планового запуска (`full backup run N:
+…`), а манифест хранит `warnings` и `skipped`: отсутствующий конфиг установленного протокола значит, что
+восстановление из этого бэкапа вернёт протокол без его ключей.
 
-> `ProtectHome=` в юните должен быть `read-only`, а не `true`. При `true` systemd маскирует `/root`
-> пустым tmpfs, и `/root/.acme.sh` с `/root/.ssh/authorized_keys` попадают в `MANIFEST.json` как
-> пропущенные — бандл при этом выглядит здоровым. См. `deploy/vpn-bot.service`.
-
-Восстановление из бандла на чистом сервере:
-
-```bash
-# Расшифровка (KEY = OFFSITE_BACKUP_ENCRYPTION_KEY, хранится ОТДЕЛЬНО от бандла):
-python -c "from cryptography.fernet import Fernet; open('recovery.tar.gz','wb').write(Fernet(b'KEY').decrypt(open('vpnbot_recovery_*.tar.gz.enc','rb').read()))"
-tar xzf recovery.tar.gz            # MANIFEST.json содержит исходный абсолютный путь каждого файла
-# Тот же ключ и та же процедура для vpnbot_system_*.tar.gz.enc.
-# Разложите файлы по путям из MANIFEST, восстановите снимок .db.enc, проверьте
-# конфиги (см. «Restore» выше) и запустите vpn-bot — отработает реконсиляция.
-```
-
-**Проверяйте `summary` в `MANIFEST.json` после каждого бэкапа.** Недоступный источник только
-пропускается и пишется в лог как warning — доставка при этом успешна, и бандл с деградировавшим
-покрытием выглядит точно так же, как полный. Блок `summary` системного бандла
-(`files_included` / `files_skipped` / `symlinks` / `skipped_by_reason` / `bytes_included` /
-`truncated`) существует именно для того, чтобы это была проверка в один взгляд.
-`skipped_by_reason` считает каждую невзятую запись по причине, например
-`{"FileNotFoundError": 2, "excluded_by_policy": 318}`: `excluded_by_policy` — то, что политика
-выше отрезала намеренно, а всё остальное там — потерянное покрытие. `symlinks` — число записанных
-ссылок. `truncated: true` означает, что сработал лимит размера и часть файлов не попала внутрь.
-
-Так как бандл содержит `.env` (а в нём — сам `OFFSITE_BACKUP_ENCRYPTION_KEY`), храните ключ в
-отдельном секрет-хранилище, иначе бандл нечем будет расшифровать. По той же причине системный
-бандл нужно считать секретом первого класса: в нём лежат приватные ключи TLS и токен DNS-API.
+Поскольку бэкап содержит `.env` (а в нём лежит сам `OFFSITE_BACKUP_ENCRYPTION_KEY`), храните ключ в
+отдельном хранилище секретов — иначе бэкап не расшифровать. По той же причине бэкап — секрет первого
+класса: в нём приватные ключи TLS и токен DNS-API.
 
 ## Firewall и открытые порты
 

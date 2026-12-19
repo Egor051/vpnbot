@@ -6,18 +6,31 @@ and restore**.
 
 🇷🇺 Russian version: [backup-restore.ru.md](backup-restore.ru.md)
 
-## What existed before (step 0 of the PR)
+## One backup, one file, one channel
 
-`services/offsite_backup.py` already sent **three** Fernet-encrypted artifacts to the superadmins
-every `OFFSITE_BACKUP_INTERVAL` (all with `OFFSITE_BACKUP_ENCRYPTION_KEY`, 30-day decrypt TTL):
-the database (`vpnbot_backup_*.db.enc`), the recovery bundle (`.env` + service configs) and the
-system bundle (OS-level state: `/root/.acme.sh`, `/etc/vpn-bot`, nginx, systemd, …). None of them
-could be **restored**: no format and no version, no manifest across the three, no restore path but
-`tar xzf` by hand, the bot process (not root) reading the host — and the system bundle leaves out
-`/root/.acme.sh/dnsapi` (where `vpn-bot-cert`'s DNS hook lives) and carries
-`/etc/vpn-bot/claim.json`. Those three stay as they were; the **full snapshot** is a fourth
-artifact, built for the restore. An artifact over Telegram's 50 MiB bot upload limit is not sent: the bot log says so
-(`over the … Telegram upload limit`) instead of each admin's upload failing.
+Up to v3.5.1 two independent code paths sent backups, so a superadmin got **both formats**:
+
+* `services/offsite_backup.py` (`offsite_backup_loop`, a task `main.py` started) sent **three**
+  Fernet-encrypted files every `OFFSITE_BACKUP_INTERVAL`: the database
+  (`vpnbot_backup_*.db.enc`), the recovery bundle (`vpnbot_recovery_*.tar.gz.enc`: `.env` + the
+  protocols' configs) and the system bundle (`vpnbot_system_*.tar.gz.enc`: `/root/.acme.sh`,
+  `/etc/vpn-bot`, nginx, systemd, …), and the panel's «💾 Бэкап БД» sent the same three to every
+  admin. The process of the bot (not root) read the host, and none of the three could be restored
+  but by `tar xzf` by hand.
+* `FullBackupService.maybe_scheduled` (a scheduler of the wizard's idle loop) started the wizard's
+  read-only `backup` run on the same interval and sent **one** file, `vpnbot_full_*.tar.gz.enc` —
+  it only wrote an audit row, so the bot's log never showed it.
+
+After v3.5.1 the **full snapshot is the only backup**: the offsite loop, its module and the panel's
+old button are deleted (not switched off), the panel's «💾 Бэкап и восстановление» opens the
+backup screen below, and every path the three old files carried is in the snapshot — restored, or
+kept for a rebuild by hand (`tests/test_full_backup_registry.py` holds the list of the old three's
+paths and fails when one of them is in no entry). The old three files still **restore**, one by
+one (below). `OFFSITE_BACKUP_ENCRYPTION_KEY` and `OFFSITE_BACKUP_INTERVAL` work as before;
+`OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS` now adds to the kept part; the other old variables
+(`OFFSITE_BACKUP_INCLUDE_CONFIGS`, `_ENV_PATH`, `_INCLUDE_SYSTEM`, `_SYSTEM_PATHS`,
+`_SYSTEM_EXCLUDE`, `_SYSTEM_EXCLUDE_EXTRA`, `_INCLUDE_FULL`) are no longer read: left in `.env`,
+they log one deprecation warning at start and change nothing.
 
 ## The full snapshot
 
@@ -50,6 +63,25 @@ Built by **root** — the setup wizard's read-only mode `backup`
 *mirror* — the host ends up exactly as the backup (a file the backup does not have is removed);
 *replace* — every file of the backup is written, others stay.
 
+**Kept, never restored** (`archive`): what the old system bundle carried beyond the table above —
+`/etc/nginx/nginx.conf`, `/etc/sysctl.d` and `/etc/sysctl.conf`, the UFW rules and
+`/etc/default/ufw`, `/etc/fail2ban/jail.local`, `/etc/ssh` (the host's private keys left out),
+`/root/.ssh/authorized_keys`, `/etc/systemd`, the crontabs and `/etc/cron.d`,
+`/etc/logrotate.d`, `/etc/sudoers.d`, `/etc/passwd` and `/etc/group`, `/etc/netplan`,
+`/usr/local/sbin`, `/etc/apt/sources.list.d`, the rest of `/etc/vpn-bot` — plus the paths of
+`OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS` (at most 32, absolute, never under `/proc`, `/sys`, `/dev`,
+`/run`) and a protocol's config that `.env` puts outside the table (key `extra`). A restore never
+lays them out: they are there for a rebuild by hand. They are best effort — a file over 2 MiB, a
+part over 16 MiB or a snapshot that would pass the size limit drops them (each named in the
+manifest's `skipped`), never the restorable entries.
+
+**Which protocols.** The snapshot is built from the protocols **installed** on the host
+(`vpn-bot-protocol-install status`, the AWG/MTProto/WARP probes; for a protocol the installer does
+not know, its `*_ENABLED`). A config of an installed protocol that is missing is a **warning** — in
+the manifest (`warnings`), in the run's log, in the bot's log — and the run still succeeds; the
+config of a protocol that is not installed (removed) is skipped silently (a debug line in the run's
+log, `not_installed` in the bot's log at debug level). MTProto is never shown in the bot's texts.
+
 **Never** in a snapshot (`NOT_STATE`, each with its reason): `/etc/vpn-bot/claim.json`, the SSH host
 private keys, the wizard's and the helpers' own state of THIS host (`/var/lib/vpn-bot-wizard`,
 `-deploy`, `-host-check`, `-protocol-install`, the SSH port migration, the UFW dead-man), the
@@ -60,10 +92,12 @@ config path, that is in neither list.
 
 ### The format
 
-A tar.gz: `FORMAT` (`vpnbot-full 1`), `manifest.json` (format, version, created, the host's name and
+A tar.gz: `FORMAT` (`vpnbot-full 2`), `manifest.json` (format, version, created, the host's name and
 WAN IPv4 and the expected one, the **bot's id** — the number before `:` of the token, no secret —,
 the commit, the database's sha256 / schema / counts, the superadmins, the protocols, every path with
-its type, mode, owner **by name**, size and sha256), `db/vpn.db`, `files/<path>`. The bot encrypts it
+its type, mode, owner **by name**, size and sha256, the protocols each entry belongs to; format 2
+adds `expected` — the configs the installed protocols need —, `warnings`, `skipped`, `extras`),
+`db/vpn.db`, `files/<path>`. The bot still reads format 1. The bot encrypts it
 with **Fernet and `OFFSITE_BACKUP_ENCRYPTION_KEY`** — the key of every offsite artifact; Fernet's
 HMAC is the signature: another key or one changed byte fails as a whole. File:
 `vpnbot_full_<UTC>.tar.gz.enc`. A record beneath a link or a file of the snapshot (never built: the
@@ -72,7 +106,9 @@ through the link.
 
 **Size.** A bot downloads at most **20 MB** from Telegram (`getFile`), so the snapshot is capped at
 14 MiB compressed (encrypted: ~19 MB); a bigger one fails the run with the reason instead of being
-cut. 8 MiB per file.
+cut. 8 MiB per file. The kept part goes first when the size is short (above) — compressed, or
+before compression: a reader takes at most 96 MiB of members (the database, the restorable state
+and the kept part together).
 
 ### Taking it
 
@@ -83,10 +119,12 @@ cut. 8 MiB per file.
   only through directory fds opened with `O_NOFOLLOW` (the tmp file `O_EXCL`, its mode and owner
   set on its fd, the rename and the verify read relative to the fd): a name swapped for a
   symlink is never followed.
-* **The offsite channel**: every `OFFSITE_BACKUP_INTERVAL` (`OFFSITE_BACKUP_INCLUDE_FULL=true`, the
-  default; needs the key) the wizard's idle loop starts a `backup` run when nothing else runs and
-  sends the file to **every superadmin**; a failed attempt waits an hour. `schema_meta`
-  `full_backup_last` / `full_backup_attempt`.
+* **The offsite channel** — the only scheduled one: every `OFFSITE_BACKUP_INTERVAL` (needs the
+  key; `0` switches it off) the wizard's idle loop starts a `backup` run when nothing else runs and
+  sends **one** file to **every superadmin**; a failed attempt waits an hour. `schema_meta`
+  `full_backup_last` / `full_backup_attempt` (the dashboard's «last backup» reads the former). The
+  bot's log names the run's warnings. Without the wizard's helpers on the host the bot says so in
+  its log at start: no scheduled backup can run there.
 
 Audit: `full_backup_sent` (entity `wizard`).
 
@@ -99,8 +137,8 @@ or on a working one:
    has none, so it asks for the key — **that message is deleted the moment it is read** — and keeps
    the encrypted upload in memory for 15 minutes.
 2. The bot checks it as the helper will (`services/full_backup.py` `inspect`): **refused** —
-   another key or a damaged file, older than 30 days, not a full snapshot (the old DB-only
-   artifact), a format newer than this bot reads, a database schema newer than
+   another key or a damaged file, older than 30 days, not a backup at all, a format newer than this
+   bot reads, a database schema newer than
    `CURRENT_SCHEMA_VERSION`, **another bot** (its id differs from this token's: a revoked token of
    the same bot keeps the id). It shows when and where the backup was taken, the counts, the
    protocols, the superadmins after the restore — and warns when **you** are not one of them.
@@ -141,6 +179,29 @@ After a success the bot converges UFW to the restored module set (`vpn-bot-ufw-a
 
 Audit: `restore_uploaded`, `restore_applied` (entity `wizard`), `restore_relays_repointed` (`relay`).
 
+### An old file (v3.5.1 and earlier)
+
+Each of the three old files is accepted alone (`services/backup_legacy.py`): the bot decrypts it with
+the key, checks it (an SQLite database; a tar.gz whose `MANIFEST.json` names its files with their
+sha256) and converts it into a **partial** snapshot (`legacy` in its manifest) — and says, before
+the plan, exactly what it restores:
+
+| File | Restores | Never |
+|---|---|---|
+| `vpnbot_backup_*.db.enc` | the database (its schema migrated) | `.env`, the files |
+| `vpnbot_recovery_*.tar.gz.enc` | `.env` — whatever its name was (`OFFSITE_BACKUP_ENV_PATH`); `BOT_TOKEN`, `TELEGRAM_API_BASE` and `DB_PATH` stay this host's — the protocols' configs | the database |
+| `vpnbot_system_*.tar.gz.enc` | the certificate and the ACME account, acme.sh's cron line, `/etc/vpn-bot` (TOTP, the relays' key, the Cloudflare token, WARP split), nginx's vhosts, the decoy site, `/etc/amnezia`, `/etc/hysteria`, `/etc/danted.conf` | the database, `.env`; sshd, systemd, crontabs, UFW, fail2ban, sysctl, `/etc/passwd` — kept in the converted backup, listed, never laid out |
+
+A partial restore **removes nothing**: *mirror* entries are written like *replace*, the files the old
+file did not carry stay as they are, and a file it carried keeps this host's mode and owner where
+this host has it (the old bundles recorded no owner); a file new here is root's, except
+`/etc/hysteria` — hysteria's, as its service reads it. What an old file carried that the restore
+never writes (`/etc/vpn-bot/claim.json`, the per-service env files) is listed as dropped. The
+database file alone carries no bot id: the plan warns that it cannot tell whether it is this bot's.
+A converted file is not in root's store of this host's snapshots, so — like a snapshot from another
+host — it is restored only where root staged it (the api-root model, the default; see «Trust
+model» below).
+
 ## Moving to a new server
 
 1. On the new host: `sudo bash install.sh` with **the same bot's token** (or a new token of the same
@@ -172,9 +233,11 @@ configs' sha256 as an artifact; **restore-e2e** (`tests/e2e/run_restore_e2e.sh`)
 keys (the database rows) and their links — rendered again by the bot — are the source's **byte for
 byte**, the configs too, the units active, the self-check without a red item, no secret in a log.
 
-Tests: `tests/test_full_backup_registry.py` (the registry), `tests/test_full_backup_restore.py`
-(the helpers on two fake hosts: the move, every refusal, a failure half way rolled back, the
-migration of an older schema), `tests/test_full_backup_service.py` (the bot's part).
+Tests: `tests/test_full_backup_registry.py` (the registry; no path of the old three files lost),
+`tests/test_full_backup_restore.py` (the helpers on two fake hosts: the move, every refusal, a failure
+half way rolled back, the migration of an older schema), `tests/test_full_backup_service.py` (the
+bot's part), `tests/test_backup_single_channel.py` (one run sends one file; no second scheduler),
+`tests/test_backup_legacy.py` (each old file restored; the protocols' configs skipped or warned).
 
 ## Limits
 

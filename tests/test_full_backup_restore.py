@@ -350,11 +350,11 @@ def test_refuses_a_format_newer_than_the_library(source: FbHost, target: FbHost)
         for info in src.getmembers():
             blob = src.extractfile(info).read()  # type: ignore[union-attr]
             if info.name == "FORMAT":
-                blob = b"vpnbot-full 2\n"
+                blob = b"vpnbot-full 99\n"
             dst.addfile(info, io.BytesIO(blob))
     digest = stage(target, out.getvalue())
     assert target.wizard("vpn-bot-wizard-restore", "plan", RUN, f"digest={digest}").returncode == 3
-    assert "format 2 is newer than this bot reads (1)" in plan_text(target)
+    assert "format 99 is newer than this bot reads (2)" in plan_text(target)
 
 
 def test_apply_refuses_when_the_host_changed_since_the_plan(source: FbHost, target: FbHost) -> None:

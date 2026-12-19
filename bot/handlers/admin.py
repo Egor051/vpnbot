@@ -70,7 +70,6 @@ from bot.keyboards.admin import (
     announcement_roles_keyboard,
     announcement_transports_keyboard,
     access_request_decision_confirm_keyboard,
-    backup_confirm_keyboard,
     block_user_confirm_keyboard,
     pending_requests_keyboard,
     unblock_user_confirm_keyboard,
@@ -2416,71 +2415,6 @@ async def admin_edit_user_note_input(message: Message, state: FSMContext, servic
     except Exception as exc:
         await state.clear()
         await answer_message_error(message, exc)
-
-
-@router.callback_query(F.data == "admin:backup")
-async def admin_backup_confirm(callback: CallbackQuery, services: Services) -> None:
-    """Ask before the backup: it sends the database to every admin."""
-    if not await ensure_private_callback(callback, t("admin_private_only_text")):
-        return
-    if callback.from_user is None or callback.message is None:
-        return
-    try:
-        await require_superadmin(services, callback.from_user.id)
-        if not services.offsite_backup.enabled:
-            await safe_callback_answer(callback, t("backup_disabled"), show_alert=True)
-            return
-        await safe_callback_answer(callback)
-        await safe_edit_message_text(
-            callback.message,
-            t("backup_confirm", count=len(services.settings.admin_ids)),
-            reply_markup=backup_confirm_keyboard(),
-        )
-    except Exception as exc:
-        await answer_callback_error(callback, exc)
-
-
-@router.callback_query(F.data == "admin:backup:ok")
-async def admin_backup_now(callback: CallbackQuery, services: Services, bot: Bot) -> None:
-    """Trigger an on-demand offsite backup and send it to admins (confirmed)."""
-    if not await ensure_private_callback(callback, t("admin_private_only_text")):
-        return
-    if callback.from_user is None or callback.message is None:
-        return
-    try:
-        await require_superadmin(services, callback.from_user.id)
-        if not services.offsite_backup.enabled:
-            await safe_callback_answer(
-                callback,
-                t("backup_disabled"),
-                show_alert=True,
-            )
-            return
-        await safe_callback_answer(callback, t("backup_creating"))
-        result = await services.offsite_backup.send_to_admins(bot, services.settings.admin_ids)
-        recovery = await services.offsite_backup.send_recovery_to_admins(bot, services.settings.admin_ids)
-        system = await services.offsite_backup.send_system_to_admins(bot, services.settings.admin_ids)
-        if recovery is None:
-            text = t("backup_sent", success=result["success"], failed=result["failed"])
-        else:
-            text = t(
-                "backup_sent_with_recovery",
-                success=result["success"],
-                failed=result["failed"],
-                recovery_success=recovery["success"],
-                recovery_failed=recovery["failed"],
-            )
-        # Appended rather than folded into the strings above so the existing two
-        # outcomes keep their exact wording when the system bundle is off or empty.
-        if system is not None:
-            text += "\n" + t(
-                "backup_sent_system_suffix",
-                system_success=system["success"],
-                system_failed=system["failed"],
-            )
-        await safe_edit_message_text(callback.message, text, reply_markup=admin_group_keyboard("ops"))
-    except Exception as exc:
-        await answer_callback_error(callback, exc)
 
 
 async def _safe_notify(bot: Bot, services: Services, user_id: int, key: str) -> None:
