@@ -28,11 +28,13 @@ from config.settings import Settings
 from models.dto import KeyBundle, TelegramUserProfile, VpnKey
 from models.enums import AuditEntityType, KeyBundleKind, KeyBundleStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.key_bundles import KeyBundleRepository
+from repositories.key_templates import KeyTemplateRepository
 from services.audit import AuditService
 from services.backend_health import BackendHealth
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.hysteria import HysteriaService
 from services.key_naming import XHTTP_PROFILES, key_member_name
+from services.key_templates import BundleTemplate, expand
 from services.notes import normalize_note
 from services.protocol_availability import Protocol
 from services.protocol_modules import ProtocolModulesService
@@ -139,6 +141,24 @@ def bundle_composition(
             for member in direct
         ),
     )
+
+
+def member_of(name: str, relay: str | None = None) -> BundleMember:
+    """The composition member of a template's member name (services/key_templates.MEMBERS)."""
+    if name == "xray_tcp":
+        return BundleMember(VpnKeyType.XRAY, transport="tcp", xhttp_profile="base", relay=relay)
+    if name.startswith("xray_http_") and name.removeprefix("xray_http_") in XHTTP_PROFILES:
+        return BundleMember(VpnKeyType.XRAY, transport="http", xhttp_profile=name.removeprefix("xray_http_"), relay=relay)
+    if name == "hysteria2":
+        return BundleMember(VpnKeyType.HYSTERIA2, relay=relay)
+    raise ValueError(f"not a bundle member: {name!r}")
+
+
+def template_composition(template: BundleTemplate, relays: Sequence[str]) -> tuple[BundleMember, ...]:
+    """The members an admin's template asks for, in its order (services/key_templates.expand):
+    *relays* are the relays enabled and «в подписках». A built-in expands to exactly
+    :func:`bundle_composition` of its kind (tests/test_key_templates.py)."""
+    return tuple(member_of(slot.member, slot.relay) for slot in expand(template.members, relays))
 
 
 def member_protocol(member: BundleMember) -> Protocol:
@@ -450,6 +470,8 @@ class _ReconcilePlan:
     scope: tuple[tuple[str, str], ...] = ()
     # The audit action of a successful apply.
     applied_action: str = "key_bundle_composition_reconciled"
+    # The template the bundle points at afterwards (key templates); None: unchanged.
+    template_after: int | None = None
 
 
 def _skipped_result(
@@ -532,8 +554,11 @@ class KeyBundleService:
         audit: AuditService,
         backend_health: BackendHealth | None = None,
         relays: RelayCatalog | None = None,
+        templates: KeyTemplateRepository | None = None,
     ) -> None:
         self.bundles = bundles
+        # The subscription templates (docs/key-templates.md); None: the two kinds only.
+        self.templates = templates
         # Which relays new bundles get members through (enabled + «в подписках»).
         self.relays = relays if relays is not None else RelayCatalog()
         self.users = users
@@ -562,6 +587,7 @@ class KeyBundleService:
         allow_pending_owner: bool = False,
         fingerprint: str | None = None,
         kind: KeyBundleKind = KeyBundleKind.EXTENDED,
+        template_id: int | None = None,
     ) -> KeyBundleCreateResult:
         """Provision one child key per available protocol under a single bundle.
 
@@ -583,10 +609,11 @@ class KeyBundleService:
         create path uses.
         """
         self._require_enabled()
-        kind = KeyBundleKind(kind)
+        template = await self._template(template_id)
+        kind = KeyBundleKind(template.kind) if template is not None else KeyBundleKind(kind)
         clean_note = normalize_note(note)
         async with self._lock:
-            included, skipped = await self._resolve_composition(kind)
+            included, skipped = await self._resolve_composition(kind, template)
             if not included:
                 raise InvalidOperation(
                     "Нет включённых протоколов для all-in-one подписки",
@@ -602,7 +629,9 @@ class KeyBundleService:
                 actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner
             )
 
-            bundle = await self._create_bundle_row(owner.telegram_user_id, clean_note, kind)
+            bundle = await self._create_bundle_row(
+                owner.telegram_user_id, clean_note, kind, template.id if template is not None else None
+            )
             created: list[VpnKey] = []
             try:
                 for member in included:
@@ -633,6 +662,7 @@ class KeyBundleService:
                     "owner_user_id": owner.telegram_user_id,
                     "label": bundle.label,
                     "kind": kind.value,
+                    "template_id": bundle.template_id,
                     "expires_at": expires_at,
                     "fingerprint": fingerprint,
                     "key_ids": [key.id for key in created],
@@ -863,8 +893,13 @@ class KeyBundleService:
         actor_user_id: int,
         target_kind: KeyBundleKind | None = None,
         dry_run: bool = False,
+        target_template_id: int | None = None,
     ) -> ReconcileResult:
         """Bring an existing bundle to the composition a new one would get now.
+
+        *target_template_id*: a subscription template (docs/key-templates.md) — its
+        members and its kind become the target, and the bundle points at it afterwards
+        («применить к существующим», moving a template's subscriptions to another).
 
         The target is exactly what :meth:`create_bundle` would provision —
         :meth:`_resolve_composition` of *target_kind* (or the bundle's own kind),
@@ -894,9 +929,10 @@ class KeyBundleService:
         self._require_enabled()
         target = KeyBundleKind(target_kind) if target_kind is not None else None
         await self.users.require_superadmin(actor_user_id)
+        template = await self._template(target_template_id)
         async with self._lock:
             bundle = await self._get_bundle(bundle_id)
-            plan = await self._plan_reconcile(bundle, target)
+            plan = await self._plan_reconcile(bundle, target, template)
             if isinstance(plan, ReconcileResult):
                 return plan
             if dry_run:
@@ -1029,17 +1065,22 @@ class KeyBundleService:
         return ReconcileSummary(tuple(results))
 
     async def _plan_reconcile(
-        self, bundle: KeyBundle, target_kind: KeyBundleKind | None
+        self, bundle: KeyBundle, target_kind: KeyBundleKind | None, template: BundleTemplate | None = None
     ) -> _ReconcilePlan | ReconcileResult:
-        """The plan for *bundle*, or a NOOP/SKIPPED result. Reads only."""
+        """The plan for *bundle*, or a NOOP/SKIPPED result. Reads only. *template*: the
+        target is its composition and kind (else *target_kind*'s, or the bundle's own
+        template's when it has one of the admin's)."""
 
         def skip(reason: ReconcileSkipReason, anomalies: tuple[str, ...] = ()) -> ReconcileResult:
             return _skipped_result(bundle, reason, anomalies)
 
         if bundle.status is not KeyBundleStatus.ACTIVE:
             return skip(ReconcileSkipReason.NOT_ACTIVE, (bundle.status.value,))
-        kind = target_kind or bundle.kind
-        included, _skipped = await self._resolve_composition(kind)
+        if template is None and target_kind is None:
+            template = await self._own_template(bundle)
+        kind = KeyBundleKind(template.kind) if template is not None else (target_kind or bundle.kind)
+        template_after = template.id if template is not None and template.id != bundle.template_id else None
+        included, _skipped = await self._resolve_composition(kind, template)
         if not included:
             return skip(ReconcileSkipReason.NO_MEMBERS)
 
@@ -1100,7 +1141,7 @@ class KeyBundleService:
                 key=lambda key: key.id,
             )
         )
-        if not create and not delete and kind == bundle.kind:
+        if not create and not delete and kind == bundle.kind and template_after is None:
             return _noop_result(bundle)
 
         degraded = self._degraded_backend(create, delete)
@@ -1113,6 +1154,7 @@ class KeyBundleService:
             delete=delete,
             expires_at=expires_at,
             fingerprint=_bundle_fingerprint(active, self.relays.snapshot),
+            template_after=template_after,
         )
 
     def _degraded_backend(
@@ -1151,11 +1193,17 @@ class KeyBundleService:
                 ReconcileSkipReason.UNSUPPORTED_CHILD,
                 tuple(f"{key.key_type.value}#{key.id}" for key in unsupported),
             )
-        target = [
-            member
-            for member in bundle_composition(bundle.kind, relays=(relay,))
-            if member.relay == relay and await self._member_enabled(member)
-        ]
+        # The bundle's own template (docs/key-templates.md) says which members go through
+        # a relay; a template with none through this one has nothing to add here.
+        own_template = await self._own_template(bundle)
+        composition = (
+            template_composition(own_template, (relay,)) if own_template is not None
+            else bundle_composition(bundle.kind, relays=(relay,))
+        )
+        wanted = [member for member in composition if member.relay == relay]
+        if own_template is not None and not wanted:
+            return _noop_result(bundle)
+        target = [member for member in wanted if await self._member_enabled(member)]
         if not target:
             return _skipped_result(bundle, ReconcileSkipReason.NO_MEMBERS)
         active = [key for key in children if key.status is VpnKeyStatus.ACTIVE]
@@ -1327,8 +1375,10 @@ class KeyBundleService:
             for key in plan.delete:
                 await self._delete_child(actor_user_id, key)
                 deleted.append(key.id)
-            if plan.kind_after != bundle.kind:
-                await self.bundles.set_kind(bundle.id, plan.kind_after, now=self.clock.now())
+            if plan.kind_after != bundle.kind or plan.template_after is not None:
+                await self.bundles.set_kind(
+                    bundle.id, plan.kind_after, now=self.clock.now(), template_id=plan.template_after
+                )
         except Exception as exc:
             logger.warning(
                 "Приведение состава бандла bundle_id=%s остановилось: удалено %d из %d",
@@ -1427,8 +1477,27 @@ class KeyBundleService:
 
     # ── composition / availability ────────────────────────────────────
 
+    async def _own_template(self, bundle: KeyBundle) -> BundleTemplate | None:
+        """*bundle*'s template when it is one of the admin's; None for a built-in (its kind
+        is its composition) or without the template store."""
+        if bundle.template_id is None or self.templates is None:
+            return None
+        own = await self.templates.get(bundle.template_id)
+        return own if own is not None and not own.builtin else None
+
+    async def _template(self, template_id: int | None) -> BundleTemplate | None:
+        """The subscription template *template_id* (None: none asked for)."""
+        if template_id is None:
+            return None
+        if self.templates is None:
+            raise InvalidOperation("templates are not available", key="tpl_err_missing")
+        template = await self.templates.get(template_id)
+        if template is None:
+            raise NotFound("template not found", key="tpl_err_missing")
+        return template
+
     async def _resolve_composition(
-        self, kind: KeyBundleKind = KeyBundleKind.EXTENDED
+        self, kind: KeyBundleKind = KeyBundleKind.EXTENDED, template: BundleTemplate | None = None
     ) -> tuple[tuple[BundleMember, ...], tuple[BundleMember, ...]]:
         """Split the composition seam into (included, skipped-because-disabled).
 
@@ -1440,7 +1509,13 @@ class KeyBundleService:
         relays = tuple(relay.name for relay in self.relays.snapshot.for_subscriptions)
         included: list[BundleMember] = []
         skipped: list[BundleMember] = []
-        for member in bundle_composition(kind, relays=relays):
+        # A built-in template IS the kind's composition: the seam below, unchanged.
+        composition = (
+            template_composition(template, relays)
+            if template is not None and not template.builtin
+            else bundle_composition(kind, relays=relays)
+        )
+        for member in composition:
             if await self._member_enabled(member):
                 included.append(member)
             else:
@@ -1600,7 +1675,8 @@ class KeyBundleService:
             raise InvalidOperation("All-in-one подписка сейчас отключена", key="err_subscription_disabled")
 
     async def _create_bundle_row(
-        self, user_id: int, note: str | None, kind: KeyBundleKind = KeyBundleKind.EXTENDED
+        self, user_id: int, note: str | None, kind: KeyBundleKind = KeyBundleKind.EXTENDED,
+        template_id: int | None = None,
     ) -> KeyBundle:
         """Insert the parent row with a unique ``bundle_*`` display label.
 
@@ -1613,7 +1689,8 @@ class KeyBundleService:
             label = self.ids.generated_key_name("bundle")
             try:
                 return await self.bundles.create(
-                    user_id=user_id, label=label, now=self.clock.now(), note=note, kind=kind
+                    user_id=user_id, label=label, now=self.clock.now(), note=note, kind=kind,
+                    template_id=template_id,
                 )
             except sqlite3.IntegrityError:
                 logger.warning("Коллизия метки бандла %s, повтор", label)

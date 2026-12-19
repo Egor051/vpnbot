@@ -171,7 +171,11 @@ CREATE TABLE IF NOT EXISTS vpn_keys (
   -- _migrate_v37. Deliberately NOT a foreign key to relays(name): legacy rows
   -- with status 'deleted' keep the name forever, and a RESTRICT would make a
   -- relay undeletable because of them; integrity is the relay service's job.
-  relay TEXT
+  relay TEXT,
+  -- The {rand} of the key's display name (key templates, v49): drawn once when the
+  -- key is created (or by _migrate_v49 for an older one) and kept, so the name a
+  -- client shows never changes between two fetches. Display only.
+  name_rand TEXT
 );
 
 CREATE TABLE IF NOT EXISTS key_bundles (
@@ -201,7 +205,35 @@ CREATE TABLE IF NOT EXISTS key_bundles (
   -- TCP, the three XHTTP profiles and Hysteria2). Every pre-v37 bundle is
   -- 'extended', which is exactly what it was. No CHECK (like transport):
   -- validated in code and by _validate_enum_values. Mirrors _migrate_v37.
-  kind TEXT NOT NULL DEFAULT 'extended'
+  kind TEXT NOT NULL DEFAULT 'extended',
+  -- The template the subscription was made from (bundle_templates, v49): its member
+  -- names and order. A template in use cannot be deleted (RESTRICT). Every bundle
+  -- created before v49 points at the built-in of its kind. Mirrors _migrate_v49.
+  template_id INTEGER REFERENCES bundle_templates(id) ON DELETE RESTRICT
+);
+
+-- Subscription templates (docs/key-templates.md). Mirrors _migrate_v49.
+--   slug       — 'basic' / 'extended' for the two built-ins, NULL for the admin's own.
+--   kind       — the naming rule of a member without a name template, and whether
+--                «👁 в базовых» applies ('basic'); stored on the bundle as before.
+--   visibility — who may create a subscription from it: 'approved' users or 'admins'.
+--   members    — JSON list, in serving order, of {"member", "route", "name"}:
+--                member xray_tcp | xray_http_<base|multi|antisib> | hysteria2;
+--                route direct | relay:<name> | relays (every relay «в подписках»);
+--                name a name template, or null for the kind's rule.
+CREATE TABLE IF NOT EXISTS bundle_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT UNIQUE,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  builtin INTEGER NOT NULL DEFAULT 0 CHECK (builtin IN (0, 1)),
+  is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+  visibility TEXT NOT NULL DEFAULT 'approved' CHECK (visibility IN ('approved', 'admins')),
+  kind TEXT NOT NULL DEFAULT 'extended' CHECK (kind IN ('basic', 'extended')),
+  members TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
 );
 
 -- L4 relays — ONE table for every relay, whoever set it up (docs/relay.md).

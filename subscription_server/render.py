@@ -11,8 +11,15 @@ from bot.formatters import hysteria2_key_link
 from config.settings import Settings
 from models.dto import VpnKey
 from models.enums import VpnKeyType
-from services.key_bundles import served_children
-from services.key_naming import NameStyle, bundle_name_style, key_display_name, key_member_name
+from services.key_bundles import served_children, subscription_sort_key
+from services.key_naming import (
+    NameStyle,
+    bundle_name_style,
+    key_display_name,
+    key_member_name,
+    templated_display_name,
+)
+from services.key_templates import expand
 from services.relay import RelayCatalog, RelaySnapshot, select_hub
 from services.xray import XrayService
 from subscription_server.store import BundleView
@@ -77,7 +84,9 @@ class _VlessLinkRenderer(XrayService):
         """
         return key_member_name(key)
 
-    def vless_link(self, key: VpnKey, *, now_unix: int, style: NameStyle = NameStyle.EXTENDED) -> str:
+    def vless_link(
+        self, key: VpnKey, *, now_unix: int, style: NameStyle = NameStyle.EXTENDED, name: str | None = None
+    ) -> str:
         """Render one Xray child exactly as the single-key config view does.
 
         This path is where "this key is a bundle member" is KNOWN rather than
@@ -96,7 +105,7 @@ class _VlessLinkRenderer(XrayService):
         return self._build_vless_link(
             uuid_value,
             short_id,
-            key_display_name(key, style, self.settings, self.relays.snapshot),
+            name if name is not None else key_display_name(key, style, self.settings, self.relays.snapshot),
             fingerprint=fingerprint,
             transport=self._key_transport(key),
             profile=self._key_profile(key),
@@ -178,12 +187,15 @@ def render_links(
             "serving it unfiltered (fail-open)",
             view.bundle.id,
         )
+    keys, names = _template_order(view, served.keys)
     links: list[str] = []
-    for key in served.keys:
+    for n, key in enumerate(keys, start=1):
+        name = templated_display_name(key, names.get((key_member_name(key), key.relay)), style, settings, relays,
+                                      view.placeholders, n=n)
         if key.key_type is VpnKeyType.XRAY:
-            links.append(renderer.vless_link(key, now_unix=now_unix, style=style))
+            links.append(renderer.vless_link(key, now_unix=now_unix, style=style, name=name))
         elif key.key_type is VpnKeyType.HYSTERIA2:
-            links.append(_hysteria2_link(key, settings, relays, style))
+            links.append(_hysteria2_link(key, settings, relays, style, name))
         else:
             raise SubscriptionRenderError(
                 f"key {key.id} of type {key.key_type.value} cannot ride a subscription"
@@ -191,12 +203,38 @@ def render_links(
     return tuple(links)
 
 
-def _hysteria2_link(key: VpnKey, settings: Settings, relays: RelaySnapshot, style: NameStyle) -> str:
+def _template_order(
+    view: BundleView, keys: tuple[VpnKey, ...]
+) -> tuple[tuple[VpnKey, ...], dict[tuple[str, str | None], str | None]]:
+    """*keys* in the order of the bundle's template, and {(member, relay): name template}.
+
+    No template of the admin's (a built-in): the served order and no names — today's
+    subscription, byte for byte. Otherwise the template's slot order
+    (services/key_templates.expand); a child the template no longer names (say its relay
+    left «в подписках») follows, in the seam's order, under the kind's name.
+    """
+    template = view.template
+    if template is None:
+        return keys, {}
+    slots = expand(template.members, [relay.name for relay in view.relays.for_subscriptions])
+    position = {(slot.member, slot.relay): i for i, slot in enumerate(slots)}
+    names = {(slot.member, slot.relay): slot.name for slot in slots}
+    ordered = sorted(
+        keys,
+        key=lambda key: (position.get((key_member_name(key), key.relay), len(position)),
+                         subscription_sort_key(key, view.relays)),
+    )
+    return tuple(ordered), names
+
+
+def _hysteria2_link(
+    key: VpnKey, settings: Settings, relays: RelaySnapshot, style: NameStyle, name: str | None = None
+) -> str:
     secret = str(key.payload.get("secret") or "")
     label = key.email_label or ""
     if not secret or not label:
         raise SubscriptionRenderError(f"Hysteria2 key {key.id} has no secret/label")
-    return hysteria2_key_link(key, settings, relays, style=style)
+    return hysteria2_key_link(key, settings, relays, style=style, name=name)
 
 
 def render_subscription(

@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Subscription and key templates** («🔗 All-in-One» → «🧩 Шаблоны подписок и ключей», SUPERADMIN):
+  what an all-in-one subscription holds and what the client calls its keys are templates now. The
+  old basic / extended are the two built-ins (schema v49: `bundle_templates`, `key_bundles.template_id`,
+  `vpn_keys.name_rand`; every subscription gets the built-in of its kind) and are served byte for byte
+  as before. An admin's template: an ordered list of members (VLESS TCP / XHTTP base, multi, antisib /
+  Hysteria2 × direct, one relay, or every relay «в подписках») with name templates — `{rand}`,
+  `{rand:N}` (drawn once per key and stored, so the names stay between updates), `{proto}`,
+  `{profile}`, `{route}`, `{relay}`, `{flag}`, `{mark}`, `{n}`, `{label}` and the admin's own
+  placeholders (a value per server). Only the `#fragment` changes; the internal labels never do. A
+  name is checked when the template is saved (unknown placeholder, length ≤ 64, ≤ 256 bytes
+  percent-encoded), with a preview. A change of an in-use template reaches its subscriptions only
+  through «применить к существующим (N)» (a plan, then each subscription atomically, TOTP
+  `key_templates_apply`) or, for names and order, at their next update after a confirmation; a
+  template in use is moved, not deleted. The single key types: who may issue each to themselves and
+  its name. Who sees a template / a single type: every approved user or admins only; «Создать ключ»
+  shows only what is offered and refuses a replayed button. The relay card's «Добавить в подписки»
+  adds what each subscription's template routes through that relay. docs/key-templates.md.
 - **«🔑 Добавить мой SSH-ключ»** on a relay's page and under the «no personal key» alert (TOTP
   `relay_ssh_key`): send your public key as one line and it goes into root's `authorized_keys` on
   the relay as a personal key. Agent 10's `authorized-key-add` reads the line on stdin and checks it

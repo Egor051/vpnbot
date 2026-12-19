@@ -1420,7 +1420,11 @@ once:
   Hysteria2), extended — 5 (plus the three VLESS (HTTP)); a protocol switched off right now is not
   created, exactly as on creation. The subscription's kind, the direct keys, VLESS (HTTP) and the
   members of other relays are not touched. A disabled relay cannot be added — a clear refusal
-  («enable it first»).
+  («enable it first»). A subscription made from an admin's own template
+  ([key-templates.md](key-templates.md)) gets the members ITS template routes through this relay
+  («через каждый relay «в подписках»» and those pinned to this relay) — none when it routes none
+  (NOOP); a template's member pinned to a relay counts only while that relay is enabled and «в
+  подписках».
 - **«➖ Убрать из подписок»** — the same with a plan «affected N subscriptions, keys to delete Y»;
   once confirmed, the relay leaves «в подписках» and each of its members is deleted from every
   active subscription the way a subscription delete removes it (Xray client, traffic archive,

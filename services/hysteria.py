@@ -20,6 +20,7 @@ from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.errors import AccessDenied, InvalidOperation, NotFound
+from services.key_naming import SingleNames
 from services.notes import normalize_note
 from services.protocol_modules import ProtocolModulesService
 from services.relay import RelayCatalog, RelayUnavailable, require_relay_for_issue
@@ -47,6 +48,9 @@ class HysteriaService:
     to mutate and no service to restart. The vpn_key secret lives only in
     payload_json; public_payload_json never carries it.
     """
+
+    # The single keys' name templates (key templates); None: today's names.
+    single_names: SingleNames | None = None
 
     def __init__(
         self,
@@ -380,7 +384,9 @@ class HysteriaService:
         and the text they can copy are the same string by construction rather than
         by two call sites agreeing.
         """
-        return hysteria2_key_link(key, self.settings, self.relays.snapshot)
+        names = self.single_names
+        name = names.name(key, self.settings, self.relays.snapshot) if names is not None else None
+        return hysteria2_key_link(key, self.settings, self.relays.snapshot, name=name)
 
     def _format_config(self, key: VpnKey, *, viewer_user_id: int | None = None) -> str:
         label = key.email_label or ""

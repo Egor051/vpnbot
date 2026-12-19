@@ -34,7 +34,7 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
@@ -62,6 +62,7 @@ from repositories.audit_log import AuditLogRepository
 from repositories.claimed_superadmins import ClaimedSuperadminRepository
 from repositories.dashboard import DashboardRepository
 from repositories.key_bundles import KeyBundleRepository
+from repositories.key_templates import KeyTemplateRepository
 from repositories.protocol_modules import ProtocolModulesRepository
 from repositories.proxy_entries import ProxyRepository
 from repositories.proxy_accesses import ProxyAccessRepository
@@ -88,6 +89,8 @@ from services.dashboard import DashboardService
 from services.hysteria import HysteriaService
 from services.key_bundle_views import KeyBundleViewService
 from services.key_bundles import KeyBundleService
+from services.key_naming import SingleNames
+from services.key_templates_admin import KeyTemplateService
 from services.key_expiry import KeyExpiryService
 from services.maintenance import MaintenanceService
 from services.retention import DataRetentionService
@@ -702,6 +705,7 @@ async def _build_app(
     # SUBSCRIPTION_ENABLED is turned on: with the flag off the UI offers nothing
     # and both services refuse every call.
     key_bundles_repo = KeyBundleRepository(db)
+    key_templates_repo = KeyTemplateRepository(db)
     key_bundle_service = KeyBundleService(
         bundles=key_bundles_repo,
         users=user_service,
@@ -714,6 +718,15 @@ async def _build_app(
         audit=audit_service,
         backend_health=backend_health,
         relays=relay_catalog,
+        templates=key_templates_repo,
+    )
+    # The single keys' names (docs/key-templates.md): one holder, read by both link builders.
+    single_names = SingleNames()
+    xray_service.single_names = single_names
+    hysteria_service.single_names = single_names
+    key_template_service = KeyTemplateService(
+        repo=key_templates_repo, bundles=key_bundle_service, users=user_service, audit=audit_service,
+        clock=clock, relays=relay_catalog, single_names=single_names, flag=settings.server_flag_emoji,
     )
     key_bundle_view_service = KeyBundleViewService(
         bundles=key_bundles_repo,
@@ -1281,8 +1294,10 @@ async def _build_app(
         compromise=compromise_service,
         core_update=core_update_service,
         packages=packages_service,
+        key_templates=key_template_service,
     )
 
+    await key_template_service.refresh()
     await _startup_reconcile_keys(services)
 
     bot = Bot(
@@ -1442,6 +1457,7 @@ async def _build_app(
     dp.include_router(admin_packages.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
+    dp.include_router(admin_key_templates.router)
     dp.include_router(keys.router)
     dp.include_router(key_bundles.router)
     dp.include_router(proxy.router)

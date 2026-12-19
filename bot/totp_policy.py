@@ -109,6 +109,49 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     # ── All-in-One ──────────────────────────────────────────────────────────────
     "admin_bundles.admin_bundles_panel": "view: the bulk operations",
     "admin_bundles.admin_bundles_plan": "view: a dry run (nothing written); the run is gated (bundles_reconcile)",
+    # ── templates (docs/key-templates.md): offers and names; the apply / move is gated ─
+    "admin_key_templates.tpl_menu": "view: the templates",
+    "admin_key_templates.tpl_card": "view: a template, its members and the preview of its names",
+    "admin_key_templates.tpl_new": (
+        "safe: a new template (a copy of the default) — offered to no subscription until picked; audited"
+    ),
+    "admin_key_templates.tpl_copy": "safe: a copy of a template — no subscription uses it yet; audited",
+    "admin_key_templates.tpl_visibility": (
+        "safe: who is offered the template for a NEW subscription; issued keys and access stay; audited"
+    ),
+    "admin_key_templates.tpl_kind": "safe: the template's style for NEW subscriptions; existing ones change only by the gated apply",
+    "admin_key_templates.tpl_default": "safe: which template is offered first; nothing issued changes; audited",
+    "admin_key_templates.tpl_delete_ask": "view: the confirmation of a delete",
+    "admin_key_templates.tpl_delete": "safe: a template no active subscription uses is deleted; audited",
+    "admin_key_templates.tpl_edit_ask": "step: asks for the template's name or description",
+    "admin_key_templates.tpl_name_input": "safe: the template's own name (a label on the admin's and the user's buttons)",
+    "admin_key_templates.tpl_desc_input": "safe: the template's description (a text on the choice screen)",
+    "admin_key_templates.tpl_members": "view: the members editor",
+    "admin_key_templates.tpl_member": "view: one member",
+    "admin_key_templates.tpl_member_change": (
+        "safe: the template's members — NEW subscriptions only; issued ones change keys only by the gated apply "
+        "(a rename of those in use asks first: display names only)"
+    ),
+    "admin_key_templates.tpl_member_add": "step: which member to add",
+    "admin_key_templates.tpl_member_add_route": "step: the new member's route",
+    "admin_key_templates.tpl_member_add_done": "safe: a member added — NEW subscriptions only; issued ones by the gated apply",
+    "admin_key_templates.tpl_member_name_ask": "step: asks for a member's name template",
+    "admin_key_templates.tpl_member_name_input": "safe: a display name template (#fragment only; labels and access stay)",
+    "admin_key_templates.tpl_confirm_names": "safe: the confirmed display names (#fragment only) of subscriptions in use",
+    "admin_key_templates.tpl_apply_plan": "view: a dry run (nothing written); the run is gated (key_templates_apply)",
+    "admin_key_templates.tpl_move_targets": "view: where to move the subscriptions",
+    "admin_key_templates.tpl_move_plan": "view: a dry run (nothing written); the run is gated (key_templates_apply)",
+    "admin_key_templates.tpl_placeholders": "view: the placeholders",
+    "admin_key_templates.tpl_placeholder_ask": "step: asks for a placeholder",
+    "admin_key_templates.tpl_placeholder_input": "safe: a placeholder's value — display names only (#fragment)",
+    "admin_key_templates.tpl_placeholder_delete": "safe: an unused placeholder removed — display names only",
+    "admin_key_templates.tpl_singles": "view: the single key types",
+    "admin_key_templates.tpl_single": "view: one single key type",
+    "admin_key_templates.tpl_single_change": (
+        "safe: who is offered a single key type for a NEW key (issued keys stay), or its display name; audited"
+    ),
+    "admin_key_templates.tpl_single_name_ask": "step: asks for a single key's name template",
+    "admin_key_templates.tpl_single_name_input": "safe: a single key's display name template (#fragment only)",
     # ── certificate ─────────────────────────────────────────────────────────────
     "admin_cert.cert_menu": "view: the certificate screen",
     "admin_cert.cert_issue": "view: what an issue would cover; the run is gated (wizard_cert)",

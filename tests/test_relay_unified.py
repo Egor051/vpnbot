@@ -183,6 +183,20 @@ async def _rows(db_path: Path, table: str) -> dict[int, dict[str, Any]]:
     return {int(row["id"]): dict(row) for row in rows}
 
 
+def _old_columns(after: dict[int, dict[str, Any]], before: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """*after*'s rows cut to the columns *before* had: a later migration adds columns (v49:
+    ``vpn_keys.name_rand``), the values that were there must not change."""
+    assert after.keys() == before.keys()
+    return {i: {k: after[i][k] for k in before[i]} for i in before}
+
+
+def _assert_name_rand(keys: dict[int, dict[str, Any]]) -> None:
+    """v49 backfills a stored {rand} for every key (docs/key-templates.md): 12 hex chars."""
+    for row in keys.values():
+        rand = row.get("name_rand")
+        assert isinstance(rand, str) and len(rand) == 12 and all(c in "0123456789abcdef" for c in rand), row["id"]
+
+
 async def _bootstrap(db_path: Path) -> None:
     db = Database(db_path)
     await db.connect()
@@ -202,7 +216,8 @@ async def test_v44_on_the_production_snapshot_keeps_every_relay_and_key_value(tm
     await _bootstrap(db_path)
 
     relays_after, keys_after = await _rows(db_path, "relays"), await _rows(db_path, "vpn_keys")
-    assert keys_after == keys_before, "every key row byte-identical (relay, labels, payloads)"
+    assert _old_columns(keys_after, keys_before) == keys_before, "every key row byte-identical (relay, labels, payloads)"
+    _assert_name_rand(keys_after)
     assert relays_after.keys() == relays_before.keys()
     for relay_id, before in relays_before.items():
         after = relays_after[relay_id]
@@ -249,7 +264,9 @@ async def test_v44_folds_an_agent_onto_its_relay(tmp_path: Path) -> None:
     await _bootstrap(db_path)
 
     relays_after = await _rows(db_path, "relays")
-    assert await _rows(db_path, "vpn_keys") == keys_before
+    keys_after = await _rows(db_path, "vpn_keys")
+    assert _old_columns(keys_after, keys_before) == keys_before
+    _assert_name_rand(keys_after)
     for relay_id, before in relays_before.items():
         assert {k: relays_after[relay_id][k] for k in before} == before
     folded = relays_after[2]

@@ -36,11 +36,13 @@ delegates to it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import StrEnum
 
 from config.settings import Settings
 from models.dto import VpnKey
 from models.enums import KeyBundleKind, VpnKeyType
+from services.key_templates import NameContext, Placeholder, name_problem, render_name
 from services.relay import RelaySnapshot, relay_marker
 
 # XHTTP client transport profiles (see services.xray for what each one tunes).
@@ -151,14 +153,80 @@ def key_display_name(key: VpnKey, style: NameStyle, settings: Settings, relays: 
     label = key_label(key)
     if not label:
         return ""
+    marker = relay_marker(relays, key.relay) if key.relay else None
+    return style_display_name(label, key_member_name(key), marker, style, settings.server_flag_emoji)
+
+
+def style_display_name(label: str, member: str, marker: str | None, style: NameStyle, flag: str) -> str:
+    """The rule of :func:`key_display_name` on plain values — *marker* is the relay's
+    marker, None for a key on the main server. The template editor's preview of a
+    member named «по стилю» uses it, so the preview is the name a key really gets."""
     if style is NameStyle.EXTENDED:
-        tail = PREFERENCE_MARKS.get(key_member_name(key), "")
+        tail = PREFERENCE_MARKS.get(member, "")
     else:
-        tail = settings.server_flag_emoji
-        if style is NameStyle.BASIC and key.key_type is VpnKeyType.HYSTERIA2:
+        tail = flag
+        if style is NameStyle.BASIC and member == "hysteria2":
             tail += BASIC_ALT_SUFFIX
-    if key.relay:
+    if marker is not None:
         # No "_" between the relay's marker and the flag/circle: the admin writes
         # a separator into the marker when they want one (``🇷🇺➜``, ``ru_``).
-        return f"{label}_{relay_marker(relays, key.relay)}{tail}"
+        return f"{label}_{marker}{tail}"
     return f"{label}_{tail}" if tail else label
+
+
+def templated_display_name(
+    key: VpnKey,
+    text: str | None,
+    style: NameStyle,
+    settings: Settings,
+    relays: RelaySnapshot,
+    placeholders: Sequence[Placeholder] = (),
+    *,
+    n: int | None = None,
+) -> str:
+    """The display name of *key* by the name template *text* (services/key_templates.py).
+
+    ``None`` — a member with no name template of its own, as every member of the two
+    built-ins — is :func:`key_display_name` with *style*, byte for byte. So is a template
+    whose rendered name cannot be a ``#fragment`` (empty, too long — say a relay's label
+    grew after the template was saved): a key is always served, under the kind's name.
+    """
+    if text is None:
+        return key_display_name(key, style, settings, relays)
+    member = key_member_name(key)
+    ctx = NameContext(
+        member=member,
+        label=key_label(key),
+        # A row read before v49 has none: the label's own random tail, stable as well.
+        rand=key.name_rand or key_label(key).rsplit("_", 1)[-1],
+        relay=key.relay,
+        relay_marker=relay_marker(relays, key.relay) if key.relay else "",
+        flag=settings.server_flag_emoji,
+        mark=PREFERENCE_MARKS.get(member, ""),
+        n=n,
+    )
+    name = render_name(text, ctx, placeholders)
+    return name if name_problem(name) is None else key_display_name(key, style, settings, relays)
+
+
+class SingleNames:
+    """The single keys' name templates (docs/key-templates.md), as the bot last loaded them.
+
+    A bounded holder (one name per member, the admin's placeholders), filled by
+    services/key_templates_admin.KeyTemplateService at start and after every change, and
+    read by the two places that name a single key's link: XrayService.key_link and
+    HysteriaService's link. Empty — the default — names every single key as before.
+    """
+
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+        self.placeholders: tuple[Placeholder, ...] = ()
+
+    def load(self, names: dict[str, str], placeholders: Sequence[Placeholder]) -> None:
+        self.names = {member: text for member, text in names.items() if text}
+        self.placeholders = tuple(placeholders)
+
+    def name(self, key: VpnKey, settings: Settings, relays: RelaySnapshot) -> str:
+        """*key*'s single-key display name: its member's template, else today's."""
+        text = self.names.get(key_member_name(key))
+        return templated_display_name(key, text, NameStyle.SINGLE, settings, relays, self.placeholders)

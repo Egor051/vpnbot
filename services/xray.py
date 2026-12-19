@@ -31,6 +31,7 @@ from services.key_naming import XHTTP_DEFAULT_PROFILE as XHTTP_DEFAULT_PROFILE
 from services.key_naming import XHTTP_PROFILES as XHTTP_PROFILES
 from services.key_naming import (
     NameStyle,
+    SingleNames,
     key_display_name,
     key_profile,
     key_transport,
@@ -128,6 +129,9 @@ _XHTTP_SERVER_MAX_EACH_POST_BYTES: int = 1_000_000
 
 
 class XrayService:
+    # The single keys' name templates (key templates); None: today's names.
+    single_names: SingleNames | None = None
+
     def __init__(
         self,
         *,
@@ -1519,12 +1523,19 @@ class XrayService:
         short_id = str(key.payload.get("short_id") or key.public_payload.get("short_id") or "")
         fingerprint = str(key.payload.get("fingerprint")) if key.payload.get("fingerprint") else None
         return self._build_vless_link(
-            uuid_value, short_id, key_display_name(key, NameStyle.SINGLE, self.settings, self.relays.snapshot),
+            uuid_value, short_id, self._single_name(key),
             fingerprint=fingerprint, transport=self._key_transport(key), profile=self._key_profile(key),
             spider_x=self.link_spider_x(key, bundle_member=bundle_member, now_unix=now_unix),
             relay=key.relay,
             flow=self._key_flow(key),
         )
+
+    def _single_name(self, key: VpnKey) -> str:
+        """A single key's display name: the admin's template for its member (key templates),
+        else :func:`services.key_naming.key_display_name` as before."""
+        if self.single_names is None:
+            return key_display_name(key, NameStyle.SINGLE, self.settings, self.relays.snapshot)
+        return self.single_names.name(key, self.settings, self.relays.snapshot)
 
     def _key_flow(self, key: VpnKey) -> str:
         """The flow the key's client carries on the inbound — what its link must say.

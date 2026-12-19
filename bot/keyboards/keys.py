@@ -52,29 +52,30 @@ def create_key_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def vless_transport_keyboard(*, xhttp_enabled: bool = False) -> InlineKeyboardMarkup:
-    """Build the VLESS transport selection keyboard (step 2, VLESS only)."""
-    rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text=t("btn_vless_tcp"), callback_data="keys:create:xray")],
-    ]
+def vless_transport_keyboard(*, xhttp_enabled: bool = False, tcp_enabled: bool = True) -> InlineKeyboardMarkup:
+    """Build the VLESS transport selection keyboard (step 2, VLESS only). *tcp_enabled*
+    False: VLESS (TCP) is not among the single keys this user may issue (key templates)."""
+    rows: list[list[InlineKeyboardButton]] = []
+    if tcp_enabled:
+        rows.append([InlineKeyboardButton(text=t("btn_vless_tcp"), callback_data="keys:create:xray")])
     if xhttp_enabled:
         rows.append([InlineKeyboardButton(text=t("btn_vless_http"), callback_data="keys:create:xhttp")])
     rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data="keys:create")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def xhttp_profile_keyboard() -> InlineKeyboardMarkup:
+def xhttp_profile_keyboard(profiles: tuple[str, ...] = ("base", "multi", "antisib")) -> InlineKeyboardMarkup:
     """Build the XHTTP transport-profile selection keyboard (step 3, VLESS HTTP).
 
     Descriptions are shown in the prompt text; each button carries the profile's
-    short name. Back returns to the VLESS transport step.
+    short name. Back returns to the VLESS transport step. *profiles*: the ones this
+    user may issue (key templates; all by default).
     """
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text=t("xhttp_profile_base_name"), callback_data="keys:xhttp:profile:base")],
-        [InlineKeyboardButton(text=t("xhttp_profile_multi_name"), callback_data="keys:xhttp:profile:multi")],
-        [InlineKeyboardButton(text=t("xhttp_profile_antisib_name"), callback_data="keys:xhttp:profile:antisib")],
-        [InlineKeyboardButton(text=t("btn_back"), callback_data="keys:proto:vless")],
+        [InlineKeyboardButton(text=t(f"xhttp_profile_{profile}_name"), callback_data=f"keys:xhttp:profile:{profile}")]
+        for profile in ("base", "multi", "antisib") if profile in profiles
     ]
+    rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data="keys:proto:vless")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

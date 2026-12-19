@@ -65,6 +65,11 @@ both) and stored in `key_bundles.kind`. A user cannot change it afterwards; the 
 change it is the superadmin's bulk reconcile, see
 [Bringing existing bundles in line](#bringing-existing-bundles-in-line).
 
+The two kinds are the two built-in **templates** ([key-templates.md](key-templates.md)): a bundle
+records its template in `key_bundles.template_id`, and a bundle of a built-in is served exactly as
+described here. An admin's own template sets the members, their order and their display names; the
+endpoint reads it (and the placeholders) in the same pass as the bundle.
+
 | | basic | extended |
 |---|---|---|
 | Members | VLESS (TCP), Hysteria2 | VLESS (TCP), Hysteria2, VLESS (HTTP) `base` / `multi` / `antisib` |

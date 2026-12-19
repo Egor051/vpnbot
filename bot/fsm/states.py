@@ -198,3 +198,13 @@ class DomainStates(StatesGroup):
 
     # The new domain, typed, after the TOTP.
     new_domain = State()
+
+
+class KeyTemplateStates(StatesGroup):
+    """«🧩 Шаблоны»: the typed inputs (the template, its member and placeholder ids are in the FSM data)."""
+
+    name = State()
+    description = State()
+    member_name = State()
+    placeholder = State()
+    single_name = State()

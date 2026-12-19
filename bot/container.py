@@ -33,6 +33,7 @@ from services.full_backup import FullBackupService
 from services.postboot import PostbootService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
+from services.key_templates_admin import KeyTemplateService
 from services.packages import PackagesService
 from services.reality_rotation import RealityRotationService
 from services.site import SiteService
@@ -192,6 +193,9 @@ class Services:
     # «📦 Пакеты» (services/packages.py, docs/packages.md): the checks of main and the
     # relays, the setting, the notices, the relays' upgrades. None in test doubles.
     packages: PackagesService | None = None
+    # «🧩 Шаблоны» (services/key_templates_admin.py, docs/key-templates.md): the
+    # subscription templates, the single keys' names, who sees what. None in test doubles.
+    key_templates: KeyTemplateService | None = None
     # Long operations the bot watches across a dropped connection and its own restart
     # (services/tracked_ops.py): the relay's update / rollback today. None in test doubles.
     tracked_ops: TrackedOps | None = None

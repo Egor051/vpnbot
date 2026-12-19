@@ -1,6 +1,7 @@
 
 import json
 import logging
+import secrets
 from typing import Any
 
 from aiosqlite import Row
@@ -73,6 +74,7 @@ def _row_to_vpn_key(row: Row | None) -> VpnKey | None:
         xhttp_profile=str(row["xhttp_profile"]) if "xhttp_profile" in keys and row["xhttp_profile"] else "base",
         spider_x=str(row["spider_x"]) if "spider_x" in keys and row["spider_x"] else None,
         relay=str(row["relay"]) if "relay" in keys and row["relay"] else None,
+        name_rand=str(row["name_rand"]) if "name_rand" in keys and row["name_rand"] else "",
     )
 
 
@@ -184,9 +186,9 @@ class VpnKeyRepository:
               uuid, email_label, public_key, client_ip,
               payload_json, public_payload_json,
               created_at, updated_at, created_by, expires_at, transport, xhttp_profile, spider_x,
-              relay
+              relay, name_rand
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             """
             + guard,
             (
@@ -209,6 +211,8 @@ class VpnKeyRepository:
                 xhttp_profile,
                 spider_x,
                 relay,
+                # {rand} of the display name: drawn once, here, and kept (key templates).
+                secrets.token_hex(6),
                 *guard_params,
             ),
         )

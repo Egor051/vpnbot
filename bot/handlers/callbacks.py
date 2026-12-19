@@ -7,6 +7,7 @@ from bot.availability import current_availability
 from bot.bundles import (
     bundle_detail_text,
     bundle_has_vless,
+    bundle_template_name,
     require_subscription_ui,
 )
 from bot.container import Services
@@ -82,7 +83,9 @@ async def cancel_callback(
         # The very same screen «Создать ключ» renders, built from availability read
         # now — so cancelling out of the wizard never brings back a protocol that
         # was switched off (this branch used to show Xray/AWG unconditionally).
-        text, markup = await create_key_menu_view(services)
+        text, markup = await create_key_menu_view(
+            services, user_id=callback.from_user.id if callback.from_user else None
+        )
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     elif cancel_target and cancel_target.startswith("bundle:open:"):
         try:
@@ -104,6 +107,7 @@ async def cancel_callback(
                     views=views,
                     relays=services.relays.snapshot,
                     main_basic_visible=await services.relays.main_in_basic(),
+                    template_name=await bundle_template_name(services, bundle),
                 ),
                 reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
             )
