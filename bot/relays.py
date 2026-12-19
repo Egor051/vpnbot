@@ -15,6 +15,7 @@ from i18n import t
 from models.dto import Relay, RelayAgent, RelayPairing
 from repositories.relays import RelayUsage
 from services.relay_hardening import warning_line as hardening_warning_line
+from services.relay_net import net_card_line
 from services.relay_personal_key import card_warning as personal_key_warning
 from services.relay_reboot import RebootStatus, format_next, reboot_status_of, slot_time
 from services.relay_health import LEVEL_ICONS, ProbeResult
@@ -170,6 +171,10 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
         # root's authorized_keys lines without command= (agent 9+); 0 also has the bold warning.
         lines.append(t("relay_agent_status_personal_keys", count=personal))
     lines.extend(reboot_lines(reboot_status_of(status)))
+    net = net_card_line(status)
+    if net:
+        # The relay's DNS and egress (agent 13+): its update is refused while they fail.
+        lines.append(net)
     return lines
 
 

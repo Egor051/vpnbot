@@ -99,6 +99,7 @@ from services.proxy_endpoint import ProxyEndpoints
 from services.relay import RelayCatalog
 from services.host_check import HostCheckMonitor
 from services.relay_hardening import RelayHardeningMonitor
+from services.relay_net import RelayNetMonitor
 from services.relay_personal_key import PersonalKeyMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
 from services.ssh_port import SshPortMonitor
@@ -868,6 +869,10 @@ async def _build_app(
     # lines): its deploys neither enable key-only login nor move SSH — told once, in bold.
     personal_key_monitor = PersonalKeyMonitor(store=db, admin_ids=settings.admin_ids)
     relay_service.status_listeners.append(personal_key_monitor.relay_status)
+    # A relay without DNS or egress (its agent's network check, agent 13+): one alert after
+    # a few failed statuses in a row, one when it passes again (services/relay_net.py).
+    relay_net_monitor = RelayNetMonitor(store=db, admin_ids=settings.admin_ids)
+    relay_service.status_listeners.append(relay_net_monitor.relay_status)
     # A UFW policy change waiting for its proof (docs/host-state.md#the-firewall-ufw):
     # one message with «Подтвердить», one when it was confirmed or reverted.
     ufw_deadman_monitor = UfwDeadmanMonitor(
@@ -1291,6 +1296,7 @@ async def _build_app(
     relay_hardening_monitor.bot = bot
     sshd_override_monitor.bot = bot
     personal_key_monitor.bot = bot
+    relay_net_monitor.bot = bot
     ufw_deadman_monitor.bot = bot
     warp_manager.bot = bot
     wizard_service.notifier = TelegramWizardNotifier(bot=bot, service=wizard_service, admin_ids=settings.admin_ids)
