@@ -320,6 +320,54 @@ async def test_a_set_is_told_once_and_a_new_one_again(world: World) -> None:
     assert len(world.notices) == 2
 
 
+async def test_a_notice_no_admin_received_is_told_again(world: World) -> None:
+    """The bot's notify goes through deliver_to_admins, which raises when no admin received the
+    message: that notice is not remembered (the next pass tells it again), and it does not stop
+    the other notices of the pass (as Codex found for the core notice, PR #414)."""
+    from services.relay_health import deliver_to_admins
+
+    class Bot:
+        def __init__(self) -> None:
+            self.down, self.sent = True, []
+
+        async def send_message(self, chat_id: int, text: str, **_: Any) -> None:
+            if self.down:
+                raise RuntimeError("Telegram is down")
+            self.sent.append(text)
+
+    bot = Bot()
+
+    async def notify(notice: PackagesNotice) -> None:      # bot/app.py's _packages_notify
+        await deliver_to_admins(bot, {ADMIN}, f"{notice.kind} {notice.host.key}")  # type: ignore[arg-type]
+
+    world.svc.notify = notify
+    world.write_check()
+    world.flag.write_text("*** System restart required ***\n")
+    await world.mode("notify")
+    await world.tick()
+    assert bot.sent == []
+    # One delivered, one not: only the delivered one is remembered.
+    sent = 0
+
+    async def flaky(notice: PackagesNotice) -> None:
+        nonlocal sent
+        sent += 1
+        if notice.kind == "reboot":
+            raise RuntimeError("no admin received the notice")
+
+    world.svc.notify = flaky
+    await world.tick()
+    assert sent == 2
+    world.svc.notify = notify
+    await world.tick()
+    assert bot.sent == []
+    bot.down = False
+    await world.tick()
+    assert bot.sent == [f"reboot {MAIN}"], "the delivered set is not told twice"
+    await world.tick()
+    assert bot.sent == [f"reboot {MAIN}"], "told once it was delivered"
+
+
 async def test_a_required_reboot_is_told_once_per_reasons(world: World) -> None:
     world.write_check(packages=[], counts={}, digest="")
     await world.mode("confirm")

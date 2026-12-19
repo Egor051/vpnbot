@@ -1309,7 +1309,8 @@ async def _build_app(
     core_update_service.notify = _core_notify
 
     async def _packages_notify(notice: PackagesNotice) -> None:
-        await broadcast_to_admins(bot, settings.admin_ids, packages_notice_text(notice), packages_notice_keyboard(notice))
+        # Raises when no admin got it: the notice is then not remembered and is told again.
+        await deliver_to_admins(bot, settings.admin_ids, packages_notice_text(notice), packages_notice_keyboard(notice))
 
     async def _packages_report(report: RelayRunReport) -> None:
         """A relay's upgrade: its progress edits the message that started it; its end is a

@@ -323,6 +323,17 @@ class _Timer:
 
 
 # ── the service ──────────────────────────────────────────────────────────────
+async def _tell(notify: Callable[[PackagesNotice], Awaitable[None]], notice: PackagesNotice) -> bool:
+    """One notice; False when it was not delivered (the bot's notify raises when no admin got it):
+    it is not remembered, so the next pass tells it again, and the others still go."""
+    try:
+        await notify(notice)
+    except Exception:
+        logger.warning("The packages notice %s of %s was not delivered", notice.kind, notice.host.key, exc_info=True)
+        return False
+    return True
+
+
 class PackagesService:
     def __init__(
         self,
@@ -634,20 +645,21 @@ class PackagesService:
         return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
     async def _notices(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
-        if self.notify is None:
+        notify = self.notify
+        if notify is None:
             return
         notified = await self._notified()
         changed = False
         for host in hosts:
-            if host.total > 0 and host.digest and notified.get(f"{host.key}:updates") != host.digest:
-                await self.notify(PackagesNotice("updates", host, settings))
+            if (host.total > 0 and host.digest and notified.get(f"{host.key}:updates") != host.digest
+                    and await _tell(notify, PackagesNotice("updates", host, settings))):
                 notified[f"{host.key}:updates"] = host.digest
                 changed = True
             reboot_mark = ",".join(host.reboot_reasons) or "yes"
             if host.reboot_required and notified.get(f"{host.key}:reboot") != reboot_mark:
-                await self.notify(PackagesNotice("reboot", host, settings))
-                notified[f"{host.key}:reboot"] = reboot_mark
-                changed = True
+                if await _tell(notify, PackagesNotice("reboot", host, settings)):
+                    notified[f"{host.key}:reboot"] = reboot_mark
+                    changed = True
             elif not host.reboot_required and f"{host.key}:reboot" in notified:
                 notified.pop(f"{host.key}:reboot")
                 changed = True

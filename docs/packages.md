@@ -62,6 +62,9 @@ and the full list on «🔄 Проверить сейчас» / `pkg-check`.
 
 The default window keeps clear of the scheduled reboot at 01:00 UTC (every 5th day).
 
+A notice counts as told only when at least one admin received it. When Telegram is down, the notice is
+sent again at the bot's next pass (every 10 minutes).
+
 ### unattended-upgrades
 
 Where unattended-upgrades is **enabled**, it installs the security updates itself, daily — the bot does
