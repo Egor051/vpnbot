@@ -223,6 +223,7 @@ data/                      # Каталог базы SQLite (/opt/vpn-service/da
 - **[docs/install.ru.md](docs/install.ru.md)** — установщик одной командой (`scripts/install.sh`) и claim первого суперадмина.
 - **[docs/wizard.ru.md](docs/wizard.ru.md)** — мастер настройки в админ-панели (самопроверка, диагностический дамп, обновление) и второй фактор TOTP.
 - **[docs/certificate.ru.md](docs/certificate.ru.md)** — TLS-сертификат (выпускает acme.sh, по реестру потребителей раскладывает бот), один токен Cloudflare бота и DNS-записи, которыми он владеет.
+- **[docs/dns.ru.md](docs/dns.ru.md)** — «🌐 DNS-записи»: зоны токена и их записи из чата (A, AAAA, CNAME, TXT, MX), план → применение → проверка → откат, защита записей бота, что зависит от записи.
 - **[docs/site.ru.md](docs/site.ru.md)** — сайт-приманка за REALITY self-steal и маскировкой Hysteria2: выкладка архива из бота, хранение и откат версий, пул spiderX, который следует за его страницами.
 - **[docs/ip-change.ru.md](docs/ip-change.ru.md)** — хостер перенёс основной сервер на другой IPv4: детектор смены адреса, «🌐 Смена IP» мастера (plan → apply → verify снаружи → rollback), прямые ссылки на DNS-имя.
 - **[docs/deployment.ru.md](docs/deployment.ru.md)** — установка, обе модели, Xray API mode.
@@ -439,6 +440,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/protocol-uninstall.ru.md](docs/protocol-uninstall.ru.md) | Выключить протокол в боте или удалить его с сервера. |
 | [docs/subscription.ru.md](docs/subscription.ru.md) | Эндпоинт all-in-one подписки (`python -m subscription_server`, `GET /sub/{token}`): ключи бандла одной base64-подпиской. |
 | [docs/wizard.ru.md](docs/wizard.ru.md) | Мастер настройки (фиксированные root-helper'ы в своём systemd-юните: план → apply → verify → rollback; самопроверка, диагностический дамп, обновление) и второй фактор TOTP суперадминов, его аварийный сброс. |
+| [docs/dns.ru.md](docs/dns.ru.md) | «🌐 DNS-записи»: зоны → записи → запись, план → «✅ Применить» (TOTP `dns_record`) → проверка → откат, записи бота (🤖, шаг «это сломает …»), что зависит от записи (🔗), backoff на 429, один сервисный API над Cloudflare. |
 | [docs/certificate.ru.md](docs/certificate.ru.md) | TLS-сертификат: `vpn-bot-cert` (реестр потребителей, атомарная раскладка с откатом по группам, выпуск / продление / принятие), «🔐 Сертификат и DNS», один токен Cloudflare бота и его DNS-записи (всегда `proxied=false`). |
 | [docs/site.ru.md](docs/site.ru.md) | Сайт-приманка: `vpn-bot-site` (архив распаковывается и проверяется в изоляции, одна атомарная подмена каталога, последние пять версий хранятся, verify каждой страницы по h2 с откатом), «🌐 Сайт», `XRAY_SPIDER_X_POOL` следует за страницами сайта. |
 | [docs/backup-restore.ru.md](docs/backup-restore.ru.md) | Полный бэкап, восстановление и переезд бота на новый сервер одним запуском `install.sh`. |

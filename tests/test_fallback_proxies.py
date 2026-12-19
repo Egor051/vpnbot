@@ -55,7 +55,7 @@ async def fb(tmp_path: Path) -> Any:
     world.service = FallbackService(
         repo=world.repo, relays_repo=world.relays_repo, relays=world.relay_service, users=world.service.users,
         audit=world.audit, clock=world.service.clock, settings=world.settings, token_file=world.token_file,
-        dns=world.service.dns, doh=world.service._doh, sleep=world.service._sleep,
+        dns_service=world.dns_service, doh=world.service._doh, sleep=world.service._sleep,
         monotonic=world.service._monotonic, verify_timeout=20.0, verify_interval=5.0,
         endpoints=world.endpoints, modules=world.modules,
     )
