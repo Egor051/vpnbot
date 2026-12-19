@@ -161,3 +161,118 @@ def test_an_old_agents_could_not_resolve_host_is_dns(message: str) -> None:
     for data in ({"reason": "fetch", "message": message}, {"message": message}, None):
         failure = deploy_failure_from(data, message=message)
         assert (failure.reason, failure.step) == ("dns", "fetch"), data
+
+
+# --------------------------------------------------------------------------- #
+# deploy.sh: the same retries, the same names (a deploy run by hand, the main server)
+# --------------------------------------------------------------------------- #
+DEPLOY_SH = Path(__file__).resolve().parents[1] / "scripts" / "deploy.sh"
+
+
+def _deploy_fetch(tmp_path: Path, body: str, *, fails: int, error: str, netcheck_rc: int | None = None) -> tuple[str, int]:
+    """Source deploy.sh (DEPLOY_SELFTEST=1) with a git whose first *fails* fetches fail
+    with *error*; returns (stdout + stderr, fetches)."""
+    import subprocess
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    counter = tmp_path / "fetches"
+    git = bin_dir / "git"
+    git.write_text(
+        '#!/bin/bash\n[[ "$1" == fetch ]] || exit 0\n'
+        f'n=$(( $(cat "{counter}" 2>/dev/null || echo 0) + 1 )); echo "$n" > "{counter}"\n'
+        f'if (( n <= {fails} )); then echo {json.dumps(error)} >&2; exit 128; fi\nexit 0\n',
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    env_lines = "export DEPLOY_SELFTEST=1 DEPLOY_FETCH_PAUSE=0\n"
+    if netcheck_rc is not None:
+        stub = tmp_path / "netcheck.py"
+        stub.write_text(f"import sys\nsys.exit({netcheck_rc})\n", encoding="utf-8")
+        env_lines += f"export DEPLOY_NETCHECK={stub}\n"
+    driver = tmp_path / "driver.sh"
+    driver.write_text(
+        f"set -euo pipefail\n{env_lines}export PATH=\"{bin_dir}:$PATH\"\nsource \"{DEPLOY_SH}\"\n"
+        "VENV=/nonexistent; VENV_PREV=/nonexistent; WT=\"\"; STAGE=\"\"\n" + body,
+        encoding="utf-8",
+    )
+    proc = subprocess.run(["bash", str(driver)], cwd=str(tmp_path), capture_output=True, text=True, check=False,
+                          timeout=60)
+    fetches = int(counter.read_text(encoding="utf-8")) if counter.exists() else 0
+    return proc.stdout + proc.stderr, fetches
+
+
+FETCH = 'if deploy_git_fetch origin main; then echo "FETCHED"; else echo "REASON=$DEPLOY_FAIL_REASON"; fi\n'
+NO_HOST = "fatal: unable to access 'https://github.com/x/': Could not resolve host: github.com"
+
+
+def test_deploy_sh_tries_git_fetch_again_on_a_network_error(tmp_path: Path) -> None:
+    out, fetches = _deploy_fetch(tmp_path, FETCH, fails=2, error="fatal: unable to access 'x': Connection timed out")
+    assert "FETCHED" in out and fetches == 3
+    assert out.count("git fetch failed on a network error") == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "netcheck_rc", "reason", "fetches"),
+    [
+        pytest.param(NO_HOST, None, "dns", 3, id="could_not_resolve_host"),
+        pytest.param("fatal: couldn't find remote ref refs/heads/main", None, "fetch", 1, id="not_the_network"),
+        pytest.param("fatal: unable to access 'x': Failed to connect to github.com port 443", 4, "egress", 3,
+                     id="the_check_says_egress"),
+        pytest.param("fatal: unable to access 'x': Failed to connect to github.com port 443", 3, "dns", 3,
+                     id="the_check_says_dns"),
+        pytest.param(NO_HOST, 0, "dns", 3, id="the_check_passes_git_names_it"),
+    ],
+)
+def test_deploy_sh_names_a_failed_fetch(tmp_path: Path, error: str, netcheck_rc: int | None, reason: str,
+                                        fetches: int) -> None:
+    out, n = _deploy_fetch(tmp_path, FETCH, fails=9, error=error, netcheck_rc=netcheck_rc)
+    assert f"REASON={reason}" in out and n == fetches, out
+
+
+def test_deploy_sh_s_result_line_carries_the_reason(tmp_path: Path) -> None:
+    out, _ = _deploy_fetch(tmp_path, "step fetch\nfetch_origin_main\n", fails=9, error=NO_HOST)
+    assert "[deploy:result failed step=fetch reason=dns]" in out, out
+    failure = deploy_failure_from(None, message=out)
+    assert (failure.reason, failure.step) == ("dns", "fetch")
+
+
+# --------------------------------------------------------------------------- #
+# The agent's status carries the check (the bot's alerts and the relay's card)
+# --------------------------------------------------------------------------- #
+def _status_with(host: Host, stub: str | None) -> dict[str, Any]:
+    original = host.stubs
+
+    def stubs() -> None:
+        original()
+        if stub is not None:
+            host.stub(NETCHECK, stub)
+
+    host.stubs = stubs  # type: ignore[method-assign]
+    rc, payload = host.run("status")
+    assert rc == 0, payload
+    return payload
+
+
+def test_status_carries_the_network_check(host: Host) -> None:
+    net = _net("egress", tcp_extra="x" * 5000)
+    payload = _status_with(host, f"cat <<'EOF'\n{json.dumps(net)}\nEOF\nexit 4\n")
+    assert payload["agent"] == "13"
+    got = payload["net"]
+    assert got["result"] == "egress" and got["unreachable"] == ["1.1.1.1:443", "8.8.8.8:443"]
+    assert got["since"] == 1765000000 and got["fails"] == 1 and got["name"] == "github.com"
+    assert "tcp_extra" not in got, "only the known fields are passed on"
+
+
+@pytest.mark.parametrize(
+    "stub",
+    [
+        pytest.param(None, id="no_helper"),
+        pytest.param("echo 'not json'\nexit 0\n", id="junk"),
+        pytest.param('echo \'{"result": "maybe"}\'\nexit 0\n', id="unknown_result"),
+        pytest.param("exit 2\n", id="refused"),
+    ],
+)
+def test_a_check_that_says_nothing_usable_is_unknown(host: Host, stub: str | None) -> None:
+    payload = _status_with(host, stub)
+    assert payload["net"]["result"] == "unknown"

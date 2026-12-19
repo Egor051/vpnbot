@@ -1558,8 +1558,8 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
     assert rc == 3 and not [c for c in host.calls() if c.startswith("vpn-relay-apply")]
 
 
-def test_the_agent_says_version_12() -> None:
-    assert agent.AGENT_VERSION == "12" and "input-filter" in agent.COMMANDS
+def test_the_agent_says_version_13() -> None:
+    assert agent.AGENT_VERSION == "13" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback",
             "authorized-key-add", "reboot-offset-set"} <= set(agent.COMMANDS)
 

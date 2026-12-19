@@ -99,8 +99,8 @@ _SCHEMA_RE = re.compile(r"^CURRENT_SCHEMA_VERSION\s*=\s*(\d+)", re.MULTILINE)
 # waiter stopped waiting (the deploy waits of `update`: no total limit — the caller sets
 # it over the "timeout" this function reads from exit 124).
 DEPLOY_REASONS = (
-    "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
-    "timeout", "oom_killed", "stalled",
+    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream",
+    "rolled_back", "failed", "timeout", "oom_killed", "stalled",
 )
 _DV_RESULT = re.compile(
     r"\[deploy:result (?:ok|noop|failed step=(?P<step>[a-z_]{1,32}) reason=(?P<reason>[a-z_]{1,32}))\]"
@@ -138,6 +138,8 @@ def _dv_guess(lines: list[str], rc: int) -> str:
     if any(_DV_PYTEST_SUMMARY.match(ln) or _DV_PYTEST_NODE.match(ln) for ln in lines):
         return "tests"
     fails = [ln for ln in lines if "[deploy][FAIL] " in ln]
+    if "Could not resolve host" in text and (not fails or "git fetch" in fails[-1]):
+        return "dns"
     if fails:
         return "fetch" if "git fetch" in fails[-1] else "checks"
     return "failed"

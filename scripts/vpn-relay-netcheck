@@ -1,0 +1,367 @@
+#!/usr/bin/python3 -I
+"""vpn-relay-netcheck — does this host reach the internet? ONE check (docs/relay.md «When the relay's network is broken»).
+
+A relay whose hoster broke its DNS or its outbound routes cannot fetch a release, and an
+update on it used to end as a bare «git fetch failed». This helper tells the two causes
+apart, and both from «GitHub is down», in a few seconds:
+
+* **dns** — the system resolver (getaddrinfo, the one git uses) does not resolve
+  ``RELAY_NETCHECK_NAME`` (default github.com) within the timeout;
+* **egress** — TCP connects BY IP to several independent networks
+  (``RELAY_NETCHECK_TARGETS``, default Cloudflare, Google and Quad9 on 443) fail for more
+  than half of them: the host has no route to most of the internet — the hoster's
+  problem, not this project's;
+* **ok** — otherwise.
+
+Everything runs at once, each with a short timeout (``RELAY_NETCHECK_TIMEOUT``, default 3 s,
+1..10), so the whole check takes about one timeout. ``egress`` wins over ``dns``: without a
+route, the resolver fails too, and the cause to name is the route.
+
+    vpn-relay-netcheck check [--env FILE] [--no-state]
+        probe now; the report as one JSON object on stdout; exit 0 ok, 3 dns, 4 egress.
+        The report is kept in /var/lib/vpn-relay/netcheck.json (not with --no-state) with
+        ``since`` — when the current failure began (the first failed check of a run of
+        them; null while ok) — and ``fails``, the failed checks in a row.
+    vpn-relay-netcheck last
+        the kept report (no probe); exit 1 and {"result": "unknown"} when there is none.
+
+Its callers: the relay agent (`status` carries the report as ``net``; `update` and
+`rollback` refuse to start on dns / egress, before any change), deploy.sh (a failed git
+fetch is named dns / egress / fetch with it) — and any later one that needs the same
+answer. It only reads: the host's DNS configuration is never touched.
+
+TEST SEAM: VPN_RELAY_NETCHECK_SELFTEST=1 re-roots the paths under VPN_RELAY_NETCHECK_ROOT,
+and resolves no name but ``localhost`` and connects to loopback targets only — a test
+never leaves the host.
+
+Stdlib only, no venv: the relay runs it with the system python (python3 -I).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import ipaddress
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+VERSION = 1
+SELFTEST = os.environ.get("VPN_RELAY_NETCHECK_SELFTEST") == "1"
+_ROOT = os.environ.get("VPN_RELAY_NETCHECK_ROOT", "") if SELFTEST else ""
+
+ENV_FILE = "/opt/vpn-service/.env"
+STATE_FILE = "/var/lib/vpn-relay/netcheck.json"
+ENV_MAX = 1 << 20
+STATE_MAX = 64 << 10
+
+NAME_KEY = "RELAY_NETCHECK_NAME"
+TARGETS_KEY = "RELAY_NETCHECK_TARGETS"
+TIMEOUT_KEY = "RELAY_NETCHECK_TIMEOUT"
+DEFAULT_NAME = "github.com"
+# Three networks that share nothing: Cloudflare, Google, Quad9 (each answers TCP on 443).
+DEFAULT_TARGETS = "1.1.1.1:443,8.8.8.8:443,9.9.9.9:443"
+DEFAULT_TIMEOUT = 3.0
+MIN_TIMEOUT, MAX_TIMEOUT = 1.0, 10.0
+MIN_TARGETS, MAX_TARGETS = 2, 8
+RESULTS = ("ok", "dns", "egress")
+EXIT_CODES = {"ok": 0, "dns": 3, "egress": 4}
+_NAME_RE = re.compile(r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+_TARGET_RE = re.compile(r"(?:\[(?P<v6>[0-9A-Fa-f:.]{2,45})\]|(?P<v4>[0-9.]{7,15})):(?P<port>[0-9]{1,5})")
+ERROR_CHARS = 160
+
+Target = tuple[str, int]
+Resolver = Callable[[str, float], tuple[bool, str]]
+Connector = Callable[[Target, float], tuple[bool, int, str]]
+
+
+class Refused(Exception):
+    """A value or a call this helper does not accept (exit 2)."""
+
+
+def P(path: str) -> Path:
+    """A host path, re-rooted under the test seam."""
+    return Path(_ROOT + path) if _ROOT else Path(path)
+
+
+# --------------------------------------------------------------------------- #
+# Configuration (the relay's .env)
+# --------------------------------------------------------------------------- #
+def env_sed_val(text: str, key: str) -> str:
+    """scripts/deploy.sh's env_sed_val (vpn-relay-reboot's copy): optional `export`,
+    spaces around `=`, an inline `# comment`, quotes, the last assignment wins."""
+    rx = re.compile(r"^\s*(?:export\s+)?" + re.escape(key) + r"\s*=\s*(.*)$")
+    val: str | None = None
+    for line in text.split("\n"):
+        m = rx.match(line)
+        if m:
+            val = m.group(1)
+    if val is None:
+        return ""
+    val = re.sub(r"\s*#.*$", "", val)
+    for q in ('"', "'"):
+        if len(val) >= 2 and val.startswith(q) and val.endswith(q):
+            val = val[1:-1]
+    return val.rstrip()
+
+
+def read_env(path: Path) -> str:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(ENV_MAX).decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return ""
+
+
+def _target_allowed(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    # A private or loopback target would answer whatever the hoster broke: refused, except
+    # loopback under the test seam (a test never leaves the host).
+    return ip.is_loopback if SELFTEST else ip.is_global
+
+
+def parse_targets(raw: str) -> tuple[list[Target], list[str]]:
+    """``ip:port`` / ``[ipv6]:port`` items, comma- or space-separated → (targets, notes).
+    A bad item is left out with a note; fewer than MIN_TARGETS valid ones → the defaults
+    (one network says nothing of «most of the internet»)."""
+    notes: list[str] = []
+    found: list[Target] = []
+    for item in [x for x in re.split(r"[\s,]+", raw.strip()) if x][: MAX_TARGETS * 4]:
+        m = _TARGET_RE.fullmatch(item)
+        try:
+            if m is None:
+                raise ValueError("not ip:port")
+            ip = ipaddress.ip_address(m.group("v6") or m.group("v4"))
+            port = int(m.group("port"))
+            if not 1 <= port <= 65535 or m.group("port").startswith("0"):
+                raise ValueError("port out of 1..65535")
+            if (m.group("v6") is None) != (ip.version == 4):
+                raise ValueError("an IPv6 address goes in brackets")
+            if not _target_allowed(ip):
+                raise ValueError("not a public address")
+        except ValueError as exc:
+            notes.append(f"{TARGETS_KEY}: {item[:64]!r} left out ({exc})")
+            continue
+        target = (str(ip), port)
+        if target not in found:
+            found.append(target)
+    if len(found) > MAX_TARGETS:
+        notes.append(f"{TARGETS_KEY}: only the first {MAX_TARGETS} targets are probed")
+        found = found[:MAX_TARGETS]
+    if raw.strip() and len(found) < MIN_TARGETS:
+        notes.append(f"{TARGETS_KEY}: fewer than {MIN_TARGETS} usable targets — the defaults are probed")
+        found = []
+    if not found:
+        found = parse_targets(DEFAULT_TARGETS)[0] if not SELFTEST else []
+    return found, notes
+
+
+def parse_name(raw: str) -> tuple[str, list[str]]:
+    name = raw.strip().rstrip(".")
+    if not name:
+        return DEFAULT_NAME, []
+    if not _NAME_RE.fullmatch(name):
+        return DEFAULT_NAME, [f"{NAME_KEY}: {name[:64]!r} is not a DNS name — {DEFAULT_NAME} is resolved"]
+    return name, []
+
+
+def parse_timeout(raw: str) -> tuple[float, list[str]]:
+    value = raw.strip()
+    if not value:
+        return DEFAULT_TIMEOUT, []
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = -1.0
+    if not MIN_TIMEOUT <= seconds <= MAX_TIMEOUT:
+        return DEFAULT_TIMEOUT, [f"{TIMEOUT_KEY}: {value[:16]!r} is not {MIN_TIMEOUT:g}..{MAX_TIMEOUT:g} s "
+                                 f"— {DEFAULT_TIMEOUT:g} s"]
+    return seconds, []
+
+
+def config(env_text: str) -> tuple[str, list[Target], float, list[str]]:
+    name, n1 = parse_name(env_sed_val(env_text, NAME_KEY))
+    targets, n2 = parse_targets(env_sed_val(env_text, TARGETS_KEY))
+    timeout, n3 = parse_timeout(env_sed_val(env_text, TIMEOUT_KEY))
+    return name, targets, timeout, [*n1, *n2, *n3]
+
+
+# --------------------------------------------------------------------------- #
+# The probes
+# --------------------------------------------------------------------------- #
+def _error(exc: BaseException) -> str:
+    text = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+    return str(text)[:ERROR_CHARS]
+
+
+def resolve(name: str, timeout: float) -> tuple[bool, str]:
+    """getaddrinfo (the resolver git uses): (resolved, the error). Under the seam only
+    ``localhost`` is asked (it never leaves the host); any other name fails at once."""
+    del timeout  # bounded by the caller's join: getaddrinfo itself has no timeout
+    if SELFTEST and name != "localhost":
+        return False, "selftest: only localhost is resolved"
+    try:
+        found = socket.getaddrinfo(name, 443, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        return False, _error(exc)
+    return (True, "") if found else (False, "no address")
+
+
+def connect(target: Target, timeout: float) -> tuple[bool, int, str]:
+    """One TCP connect BY IP: (connected, milliseconds, the error)."""
+    host, port = target
+    if SELFTEST and not ipaddress.ip_address(host).is_loopback:
+        return False, 0, "selftest: loopback targets only"
+    start = time.monotonic()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            pass
+    except OSError as exc:
+        return False, int((time.monotonic() - start) * 1000), _error(exc) if not isinstance(exc, TimeoutError) else "timed out"
+    return True, int((time.monotonic() - start) * 1000), ""
+
+
+def target_text(target: Target) -> str:
+    host, port = target
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def judge(dns_ok: bool, tcp: Sequence[Mapping[str, Any]]) -> str:
+    """egress — more than half of the targets unreachable (it wins: without a route the
+    resolver fails too); dns — the name does not resolve; ok — otherwise. No target at
+    all (nothing to judge the route by): the name alone decides."""
+    unreachable = sum(1 for item in tcp if not item.get("ok"))
+    if tcp and unreachable * 2 > len(tcp):
+        return "egress"
+    return "ok" if dns_ok else "dns"
+
+
+def probe(name: str, targets: Sequence[Target], timeout: float, *,
+          resolve_fn: Resolver = resolve, connect_fn: Connector = connect) -> dict[str, Any]:
+    """Every probe at once, each in its own (daemon) thread; one that has not answered
+    within *timeout* (+ a grace) counts as failed — the check never waits longer."""
+    dns: dict[str, Any] = {"ok": False, "error": "timed out"}
+    tcp: list[dict[str, Any]] = [{"target": target_text(t), "ok": False, "ms": int(timeout * 1000), "error": "timed out"}
+                                 for t in targets]
+    lock = threading.Lock()
+
+    def run_dns() -> None:
+        ok, error = resolve_fn(name, timeout)
+        with lock:
+            dns.update(ok=ok, error=error[:ERROR_CHARS])
+
+    def run_tcp(i: int, target: Target) -> None:
+        ok, ms, error = connect_fn(target, timeout)
+        with lock:
+            tcp[i] = {"target": target_text(target), "ok": ok, "ms": ms, "error": error[:ERROR_CHARS]}
+
+    threads = [threading.Thread(target=run_dns, daemon=True)]
+    threads += [threading.Thread(target=run_tcp, args=(i, t), daemon=True) for i, t in enumerate(targets)]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + timeout + 0.5
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    with lock:
+        dns_now = dict(dns)
+        tcp_now = [dict(item) for item in tcp]
+    return {"name": name, "dns": dns_now, "tcp": tcp_now, "result": judge(bool(dns_now["ok"]), tcp_now),
+            "unreachable": [item["target"] for item in tcp_now if not item["ok"]]}
+
+
+# --------------------------------------------------------------------------- #
+# The kept report
+# --------------------------------------------------------------------------- #
+def read_state(path: Path) -> dict[str, Any] | None:
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(STATE_MAX + 1)
+    except OSError:
+        return None
+    if len(raw) > STATE_MAX:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) and data.get("result") in RESULTS else None
+
+
+def with_history(report: Mapping[str, Any], previous: Mapping[str, Any] | None, now: int) -> dict[str, Any]:
+    """*report* with ``since`` (when the current failure began; None while ok), ``fails``
+    (failed checks in a row) and ``checked_at`` — carried over from the kept one."""
+    failed = report["result"] != "ok"
+    before_failed = previous is not None and previous.get("result") != "ok"
+    since = previous.get("since") if previous is not None and before_failed else None
+    fails = previous.get("fails") if previous is not None and before_failed else 0
+    out = dict(report)
+    out["checked_at"] = now
+    out["since"] = (since if isinstance(since, int) else now) if failed else None
+    out["fails"] = (fails + 1 if isinstance(fails, int) and fails >= 0 else 1) if failed else 0
+    return out
+
+
+def write_state(path: Path, data: Mapping[str, Any]) -> None:
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def check(env_text: str, *, previous: Mapping[str, Any] | None = None, now: int | None = None,
+          resolve_fn: Resolver = resolve, connect_fn: Connector = connect) -> dict[str, Any]:
+    """The whole check over *env_text*'s configuration: the report a caller keeps."""
+    name, targets, timeout, notes = config(env_text)
+    report = probe(name, targets, timeout, resolve_fn=resolve_fn, connect_fn=connect_fn)
+    out = with_history(report, previous, int(time.time()) if now is None else now)
+    out["v"] = VERSION
+    if notes:
+        out["notes"] = notes
+    return out
+
+
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="vpn-relay-netcheck", description="does this host reach the internet?")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p_check = sub.add_parser("check")
+    p_check.add_argument("--env", default="")
+    p_check.add_argument("--no-state", action="store_true")
+    sub.add_parser("last")
+    args = parser.parse_args(argv)
+    state = P(STATE_FILE)
+    try:
+        if args.cmd == "last":
+            kept = read_state(state)
+            print(json.dumps(kept if kept is not None else {"v": VERSION, "result": "unknown"}, sort_keys=True))
+            return 0 if kept is not None else 1
+        env_path = Path(args.env) if args.env else P(ENV_FILE)
+        report = check(read_env(env_path), previous=None if args.no_state else read_state(state))
+        if not args.no_state:
+            write_state(state, report)
+        print(json.dumps(report, sort_keys=True))
+        return EXIT_CODES[report["result"]]
+    except Refused as exc:
+        print(f"vpn-relay-netcheck: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"vpn-relay-netcheck: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

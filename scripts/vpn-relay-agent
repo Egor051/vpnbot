@@ -212,7 +212,8 @@ the result lands in /var/lib/vpn-relay/update.json.
 TEST SEAM: VPN_RELAY_AGENT_SELFTEST=1 (ignored inside an SSH session) re-roots every
 path under VPN_RELAY_AGENT_ROOT and runs external commands only from
 VPN_RELAY_AGENT_SELFTEST_BIN (VPN_RELAY_AGENT_SELFTEST_QUIET: the update's quiet limit
-in seconds, not half an hour). sshd passes no such variable (AcceptEnv is LANG LC_*
+in seconds, not half an hour; VPN_RELAY_AGENT_SELFTEST_FETCH_PAUSE: the pause between the
+tries of git fetch). sshd passes no such variable (AcceptEnv is LANG LC_*
 at most, PermitUserEnvironment is off), and the seam is off whenever SSH_CONNECTION
 is set.
 """
@@ -264,7 +265,10 @@ from typing import Any
 # 12: `update-status` says whether the deploy's transient unit still runs (`unit`): the
 # bot follows an update whose ssh session died (services/relays.py follow) and tells a
 # deploy that goes on from a "running" update.json its killed unit never finished.
-AGENT_VERSION = "12"
+# 13: the network check (scripts/vpn-relay-netcheck): `net` in `status`; `update` and
+# `rollback` refuse to start on a relay without DNS (reason dns) or egress (reason
+# egress) — before any change — and try git fetch up to 3 times on a network error.
+AGENT_VERSION = "13"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -311,6 +315,25 @@ SSH_PORT_HELPER = "/usr/local/sbin/vpn-bot-ssh-port"
 # The scheduled reboot (THE SCHEDULED REBOOT above): deploy.sh installs the helper, the
 # units and both drop-ins (MANAGED_HOST_FILES, render=reboot-offset).
 REBOOT_HELPER = "/usr/local/sbin/vpn-relay-reboot"
+# THE NETWORK CHECK (docs/relay.md «When the relay's network is broken»): ONE check, its
+# own helper (deploy.sh installs it, OUT_OF_REPO_HELPERS) — dns | egress | ok. An agent
+# next to none (a relay mid-upgrade) reports "unknown" and refuses nothing.
+NETCHECK_HELPER = "/usr/local/sbin/vpn-relay-netcheck"
+NET_RESULTS = ("ok", "dns", "egress")
+NET_MAX = 16 << 10
+# git fetch: tried up to FETCH_TRIES times while its error is the network's, FETCH_PAUSE
+# x the attempt seconds apart (5 s, 10 s); any other error is final at once.
+FETCH_TRIES = 3
+FETCH_PAUSE = 5.0
+if SELFTEST and re.fullmatch(r"[0-9]{1,3}", os.environ.get("VPN_RELAY_AGENT_SELFTEST_FETCH_PAUSE", "")):
+    FETCH_PAUSE = float(os.environ["VPN_RELAY_AGENT_SELFTEST_FETCH_PAUSE"])
+_FETCH_NETWORK = re.compile(
+    r"Could not resolve host|Temporary failure in name resolution|Failed to connect|Connection timed out"
+    r"|Connection refused|Connection reset|Operation timed out|Network is unreachable|No route to host"
+    r"|early EOF|RPC failed|The remote end hung up unexpectedly|gnutls_handshake|SSL_connect|TLS connection"
+    r"|timeout after", re.IGNORECASE,
+)
+_DNS_ERROR = re.compile(r"Could not resolve host|Temporary failure in name resolution")
 REBOOT_TIMER = "even-day-reboot.timer"
 REBOOT_OFFSET_KEY = "RELAY_REBOOT_OFFSET_MIN"
 REBOOT_OFFSET_DEFAULT = 30
@@ -553,7 +576,8 @@ def command_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     if SELFTEST:
         # The whole seam, or a nested agent (update/uninstall) would run on the host.
         env.update(VPN_RELAY_AGENT_SELFTEST="1", VPN_RELAY_AGENT_ROOT=_ROOT, VPN_RELAY_AGENT_SELFTEST_BIN=_BIN,
-                   VPN_RELAY_AGENT_SELFTEST_QUIET=str(UPDATE_QUIET_LIMIT))
+                   VPN_RELAY_AGENT_SELFTEST_QUIET=str(UPDATE_QUIET_LIMIT),
+                   VPN_RELAY_AGENT_SELFTEST_FETCH_PAUSE=str(int(FETCH_PAUSE)))
     return env
 
 
@@ -913,6 +937,70 @@ def checkout_ref() -> dict[str, str]:
     return {"commit": head, "describe": tag}
 
 
+def netcheck() -> dict[str, Any]:
+    """THE NETWORK CHECK (vpn-relay-netcheck check): its report, slimmed and checked —
+    {"result": ok|dns|egress, "name", "dns": {ok, error}, "tcp": [{target, ok, ms,
+    error}], "unreachable", "since", "fails", "checked_at"}; {"result": "unknown",
+    "error": …} when the helper is missing or says nothing usable."""
+    out = run([NETCHECK_HELPER, "check"], timeout=30)
+    if out.returncode not in (0, 3, 4):
+        return {"result": "unknown", "error": tail(out.stderr or out.stdout or f"exit {out.returncode}")[:200]}
+    raw = out.stdout[:NET_MAX]
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or data.get("result") not in NET_RESULTS:
+        return {"result": "unknown", "error": "the network check said nothing usable"}
+
+    def text(value: Any, limit: int = 160) -> str:
+        return str(value)[:limit] if isinstance(value, str | int | float) else ""
+
+    raw_dns, raw_tcp = data.get("dns"), data.get("tcp")
+    dns: dict[str, Any] = raw_dns if isinstance(raw_dns, dict) else {}
+    items: list[Any] = raw_tcp[:8] if isinstance(raw_tcp, list) else []
+    tcp = [{"target": text(item.get("target"), 64), "ok": item.get("ok") is True,
+            "ms": item.get("ms") if isinstance(item.get("ms"), int) else 0, "error": text(item.get("error"))}
+           for item in items if isinstance(item, dict)]
+    slim: dict[str, Any] = {
+        "result": data["result"], "name": text(data.get("name"), 253),
+        "dns": {"ok": dns.get("ok") is True, "error": text(dns.get("error"))},
+        "tcp": tcp, "unreachable": [item["target"] for item in tcp if not item["ok"]],
+    }
+    for key in ("since", "fails", "checked_at"):
+        value = data.get(key)
+        slim[key] = value if isinstance(value, int) and not isinstance(value, bool) else None
+    return slim
+
+
+def net_refusal(net: dict[str, Any]) -> str:
+    """Why an update does not start on this network ("" when it may): the words the bot
+    shows under its reason (deploy_reason_dns / deploy_reason_egress)."""
+    if net.get("result") == "egress":
+        reached = sum(1 for item in net.get("tcp", []) if item.get("ok"))
+        return (f"this relay reaches {reached} of {len(net.get('tcp', []))} independent networks "
+                f"(unreachable: {', '.join(net.get('unreachable', [])) or '—'}) — its hoster's network is down; "
+                "nothing was changed")
+    if net.get("result") == "dns":
+        error = net.get("dns", {}).get("error") or "no answer"
+        return f"this relay does not resolve {net.get('name') or 'github.com'} ({error}) — its DNS does not work; " \
+               "nothing was changed"
+    return ""
+
+
+def fetch_releases(git: list[str]) -> subprocess.CompletedProcess[str]:
+    """git fetch of origin and its tags, tried again while its error is the network's
+    (FETCH_TRIES); the last attempt's result."""
+    attempt = 1
+    while True:
+        fetched = run([*git, "fetch", "--quiet", "--tags", "--force", "origin"], timeout=180)
+        error = fetched.stderr + fetched.stdout
+        if fetched.returncode == 0 or attempt >= FETCH_TRIES or not _FETCH_NETWORK.search(error):
+            return fetched
+        time.sleep(FETCH_PAUSE * attempt)
+        attempt += 1
+
+
 def facts(*, with_check: bool) -> dict[str, Any]:
     env = read_env()
     host = env_value(env, "RELAY_UPSTREAM_HOST")
@@ -957,6 +1045,7 @@ def facts(*, with_check: bool) -> dict[str, Any]:
     if jump is not None:
         data["jump"] = jump
     if with_check:
+        data["net"] = netcheck()
         out = run([APPLY_HELPER, "check"], timeout=90)
         data["check"] = {
             "rc": out.returncode,
@@ -2124,8 +2213,8 @@ def latest_release(listing: str) -> str | None:
 # waiter stopped waiting (the deploy waits of `update`: no total limit — the caller sets
 # it over the "timeout" this function reads from exit 124).
 DEPLOY_REASONS = (
-    "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
-    "timeout", "oom_killed", "stalled",
+    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream",
+    "rolled_back", "failed", "timeout", "oom_killed", "stalled",
 )
 _DV_RESULT = re.compile(
     r"\[deploy:result (?:ok|noop|failed step=(?P<step>[a-z_]{1,32}) reason=(?P<reason>[a-z_]{1,32}))\]"
@@ -2163,6 +2252,8 @@ def _dv_guess(lines: list[str], rc: int) -> str:
     if any(_DV_PYTEST_SUMMARY.match(ln) or _DV_PYTEST_NODE.match(ln) for ln in lines):
         return "tests"
     fails = [ln for ln in lines if "[deploy][FAIL] " in ln]
+    if "Could not resolve host" in text and (not fails or "git fetch" in fails[-1]):
+        return "dns"
     if fails:
         return "fetch" if "git fetch" in fails[-1] else "checks"
     return "failed"
@@ -2376,10 +2467,19 @@ def internal_update(rollback: bool = False) -> int:
     if not re.fullmatch(r"[0-9a-f]{40}", old):
         note("failed", f"{APP_DIR} is not a git checkout", reason="preflight")
         return 1
-    fetched = run([*git, "fetch", "--quiet", "--tags", "--force", "origin"], timeout=180)
+    # THE NETWORK CHECK first: a relay without DNS or egress is refused before any change,
+    # with the cause named (dns / egress) — not a bare «git fetch failed».
+    net = netcheck()
+    refusal = net_refusal(net)
+    if refusal:
+        note("failed", refusal, from_commit=old, reason=net["result"], step="fetch", net=net,
+             excerpt=[refusal[:300]])
+        return 1
+    fetched = fetch_releases(git)
     if fetched.returncode != 0:
-        note("failed", f"git fetch failed: {tail(fetched.stderr)}", from_commit=old, reason="fetch",
-             excerpt=tail(fetched.stderr, 4).splitlines())
+        error = fetched.stderr or fetched.stdout
+        note("failed", f"git fetch failed: {tail(error)}", from_commit=old, step="fetch",
+             reason="dns" if _DNS_ERROR.search(error) else "fetch", excerpt=tail(error, 4).splitlines())
         return 1
     if rollback:
         found = previous_release(git, old)

@@ -565,6 +565,48 @@ operations and hands each to the resumer of its kind at startup (`register`), an
 status through the progress message's timer, with the caller's judge of «stale / running /
 finished». Another long operation that runs where the bot does not registers its own kind.
 
+#### When the relay's network is broken
+
+A relay whose hoster broke its DNS or its outbound routes cannot fetch a release — and an update
+on it used to end as a bare «git fetch failed» after one try, the cause unnamed. Agent 13 asks
+ONE network check first, `scripts/vpn-relay-netcheck` (installed by the deploy as
+`/usr/local/sbin/vpn-relay-netcheck`, stdlib, read-only — **it never changes the host's DNS**):
+
+- **dns** — the system resolver (getaddrinfo, the one git uses) does not resolve
+  `RELAY_NETCHECK_NAME` (default `github.com`) within the timeout;
+- **egress** — TCP connects **by IP** to several independent networks (`RELAY_NETCHECK_TARGETS`,
+  default `1.1.1.1:443,8.8.8.8:443,9.9.9.9:443`: Cloudflare, Google, Quad9) fail for more than half of
+  them: the host has no route to most of the internet — the hoster's problem. It wins over dns:
+  without a route the resolver fails too;
+- **ok** — otherwise.
+
+Every probe runs at once with a short timeout (`RELAY_NETCHECK_TIMEOUT`, default 3 s, 1..10), so the
+check takes about one timeout. A target that is not a public address (it would answer whatever the
+hoster broke), an IPv6 address without brackets or a bad port is left out with a note; fewer than
+two usable targets — the defaults; at most 8. The report is kept in `/var/lib/vpn-relay/netcheck.json`
+with `since` (when the current failure began) and `fails` (failed checks in a row);
+`vpn-relay-netcheck check` prints it (exit 0 ok, 3 dns, 4 egress), `vpn-relay-netcheck last` prints
+the kept one without probing.
+
+- **`update` / `rollback` refuse before any change**: on dns «на сервере не работает DNS», on egress
+  «у сервера нет связи с большей частью интернета — проблема у хостера» (reasons `dns` / `egress`,
+  step `fetch`), with what was not reached. No fetch, no deploy. An agent next to no check (a relay
+  mid-upgrade) is not held back.
+- **git fetch is tried up to 3 times** while its error is the network's (5 s, then 10 s apart); any
+  other error is final at once. A fetch that still cannot resolve the host is `dns`, not `fetch`. The
+  relay's `deploy.sh` (and the main server's) does the same with its own fetches, and names a failure
+  with the same check (the checkout's copy on the main server).
+- **An old agent's text** «… Could not resolve host …» is read by the bot as `dns` too.
+- **`status` carries the report** (`net`); the relay's card shows «сеть relay: ✅ / ❌ не работает
+  DNS с … / ❌ нет связи с большей частью интернета с … (недоступно: …)».
+- **The superadmins are told once** after 3 failed statuses in a row (the health loop asks every
+  `RELAY_HEALTH_INTERVAL`, 5 min by default): since when, what is unreachable, that updates are
+  refused meanwhile, and «🙈 Скрыть из базовых подписок» — it hides the relay from BASIC
+  subscriptions (TOTP `relay_edit`; it only hides, pressed twice it changes nothing). The bot never
+  hides it by itself. Once after 2 passing statuses in a row: the recovery, with a reminder to show
+  the relay again if it was hidden. What was told lives in `schema_meta` (`relay_net_alerts`), so a
+  restart neither repeats an alert nor loses a recovery.
+
 #### Which revision a relay deploys
 
 A relay follows **releases**, and has ONE update engine: this deploy. `sudo bash
@@ -979,9 +1021,9 @@ line, extra words, an argv, an interactive login — is refused with exit 2 befo
 |---|---|
 | `hello` | Complete the pairing; the token is one line on stdin (agent 8). Answers the relay's facts. The only request before pairing. Every answer, a refusal too, carries `agent` (the agent's version) from agent 8 on. |
 | `hello <token>` | The same with the token in the request. **Deprecated**: kept for bots that predate agent 8; it goes once every agent is 8 or later. |
-| `status` | Facts: target, ports, the live DNAT target, what the name resolves to now, `ip_forward`, the units (`vpn-relay.service` and every timer of the set below), the ssh ports, the egress source address, the checkout, the last update, `vpn-relay-apply check`, `vpn-relay-apply input-status` (`input_status`), on a hub its jump line (`jump`: the relays it opens, the key's fingerprint), and from agent 5 `sshd_drift` (the login keys whose `sshd -T` value is not the repo's; cheap, every call) and `sshd_overrides` / `host_check_at` (what the host check's last run named — its `last.json`), [a foreign sshd override](#a-foreign-sshd-override). |
+| `status` | Facts: target, ports, the live DNAT target, what the name resolves to now, `ip_forward`, the units (`vpn-relay.service` and every timer of the set below), the ssh ports, the egress source address, the checkout, the last update, `vpn-relay-apply check`, `vpn-relay-apply input-status` (`input_status`), on a hub its jump line (`jump`: the relays it opens, the key's fingerprint), and from agent 5 `sshd_drift` (the login keys whose `sshd -T` value is not the repo's; cheap, every call) and `sshd_overrides` / `host_check_at` (what the host check's last run named — its `last.json`), [a foreign sshd override](#a-foreign-sshd-override); from agent 13 `net` — the [network check](#when-the-relays-network-is-broken). |
 | `apply target=<dns name> tcp=<ports> udp=<ports>` | Re-point / re-port: refused for a name that is not a name or does not resolve on the relay, a port outside 1..65535, more than 8, a TCP port sshd listens on. Rewrites only `RELAY_UPSTREAM_HOST` / `RELAY_FORWARD_*`, applies, checks; puts `.env` back and re-applies when the ruleset or the check (table, sysctls, the upstream not answering) fails. |
-| `update` | In a transient unit (`systemd-run --wait`): fetch the release tags, pick the newest release ([the same rule as the deploy](#which-revision-a-relay-deploys)) — only forward, never backwards or sideways — and run the relay's deploy for it: `scripts/redeploy.sh` with `DEPLOY_REF=<tag>` (that tag's `deploy.sh`, in its own transient unit, log `/root/deploy-<ts>.log`): the pytest gate, helpers, units and host files, the reload of vpn-relay, the checks; `deploy.sh` rolls back by itself. The agent never checks anything out. The result (`running` / `noop` / `failed` / `succeeded`, `from_commit`, `to_commit`, `release`, `log`; for a failure `reason`, `step`, `excerpt` — the cause deploy.sh reported in its [result line](deployment.md#step-and-result-markers), its step and the lines that tell it; for a success `warnings`) is in `/var/lib/vpn-relay/update.json` and in `status`; a failed `update` answers with the whole result, and the bot shows the cause, the step, those lines and the log path instead of «the relay refused». It takes a while — on a 1 vCPU relay the pytest gate alone runs over 40 minutes — so neither the agent nor the bot has a total limit for it: the agent stops waiting only when the deploy prints nothing for 30 minutes (`UPDATE_QUIET_LIMIT`; pytest prints a character per test and every test has its own limit) and answers `reason=stalled` — the deploy itself is left running in its unit. A total limit (45 minutes until 3.5.0) reported a slow deploy as failed while it went on and finished (he2, 2026-12-16). |
+| `update` | In a transient unit (`systemd-run --wait`): fetch the release tags, pick the newest release ([the same rule as the deploy](#which-revision-a-relay-deploys)) — only forward, never backwards or sideways — and run the relay's deploy for it: `scripts/redeploy.sh` with `DEPLOY_REF=<tag>` (that tag's `deploy.sh`, in its own transient unit, log `/root/deploy-<ts>.log`): the pytest gate, helpers, units and host files, the reload of vpn-relay, the checks; `deploy.sh` rolls back by itself. The agent never checks anything out. The result (`running` / `noop` / `failed` / `succeeded`, `from_commit`, `to_commit`, `release`, `log`; for a failure `reason`, `step`, `excerpt` — the cause deploy.sh reported in its [result line](deployment.md#step-and-result-markers), its step and the lines that tell it; for a success `warnings`) is in `/var/lib/vpn-relay/update.json` and in `status`; a failed `update` answers with the whole result, and the bot shows the cause, the step, those lines and the log path instead of «the relay refused». It takes a while — on a 1 vCPU relay the pytest gate alone runs over 40 minutes — so neither the agent nor the bot has a total limit for it: the agent stops waiting only when the deploy prints nothing for 30 minutes (`UPDATE_QUIET_LIMIT`; pytest prints a character per test and every test has its own limit) and answers `reason=stalled` — the deploy itself is left running in its unit. A total limit (45 minutes until 3.5.0) reported a slow deploy as failed while it went on and finished (he2, 2026-12-16). From agent 13 it asks the [network check](#when-the-relays-network-is-broken) first and refuses on `dns` / `egress` before any change, and tries git fetch up to 3 times on a network error. |
 | `rollback` | Agent 7. «↩️ Откатить релиз»: [back to the previous release](#rolling-a-relay-back) — the newest release tag strictly behind the checkout — with `update`'s engine: `scripts/redeploy.sh` with `DEPLOY_REF=<tag> DEPLOY_ROLLBACK=1` in the same transient unit, its result and progress in `update.json` (`kind: rollback`, read by `update-status`). No release behind: `noop`. A deploy that did not move the checkout back (a wrapper without `DEPLOY_ROLLBACK`) is `failed`, never a silent no-op. |
 | `uninstall` | In a transient unit: the units of the set below stopped and removed (timers first, `vpn-relay.service` last), both tables deleted, the sysctl file removed and `ip_forward` back to what it was before the install, the helpers, `/etc/vpn-relay`, `/var/lib/vpn-relay`, the checkout (when the installer created it), the agent's key line and the jump line removed. The adoption backup stays. Refused on a host without the installer's `/etc/vpn-relay/install.json`. |
 | `input-confirm` | Runs `vpn-relay-apply input-confirm` as a direct child — the bot's ssh session (a new one) is among its ancestors, which is the proof that check wants ([dead-man](#keeping-access-the-dead-man-and-input-confirm)). Answers the helper's lines and the new `input-status`. Takes no agent lock: the filter waits for its confirmation exactly while `update` holds it. |

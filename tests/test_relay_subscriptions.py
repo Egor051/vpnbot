@@ -833,6 +833,20 @@ async def test_basic_switches_on_the_card_and_the_list(estate: _Estate, services
     assert t("relays_basic_fail_open") in listing.message.edits[-1][0]
 
 
+async def test_the_network_alerts_hide_button_only_hides(estate: _Estate, services: Any) -> None:
+    """«🙈 Скрыть из базовых подписок» of a relay network alert (services/relay_net.py):
+    pressed twice — or after the relay was hidden on its card — it never shows it again."""
+    relay = await estate.add_relay("ru1", in_subscriptions=True)
+    hide = _Callback(f"admin:relay:{relay.id}:basic:off")
+    await panel.relay_basic_hide(hide, None, services)  # type: ignore[arg-type]
+    assert not (await estate.relay("ru1")).basic_visible
+    assert t("relay_basic_saved_off", label="ru1") in hide.message.edits[-1][0]
+    again = _Callback(f"admin:relay:{relay.id}:basic:off")
+    await panel.relay_basic_hide(again, None, services)  # type: ignore[arg-type]
+    assert not (await estate.relay("ru1")).basic_visible, "a second press does not toggle it back"
+    assert t("relay_basic_saved_off", label="ru1") in again.message.edits[-1][0]
+
+
 async def test_a_second_run_is_refused_while_one_is_running(estate: _Estate, services: Any) -> None:
     import asyncio
 
@@ -899,6 +913,7 @@ async def test_actions_on_a_deleted_relay_lead_to_the_list(estate: _Estate, serv
         (panel.relay_subs_legacy_toggle, f"admin:relay:{relay.id}:toggle:subs", ()),
         (panel.relay_subs_run, f"admin:relay:{relay.id}:subs:add:run", (None,)),
         (panel.relay_basic_toggle, f"admin:relay:{relay.id}:basic", (None,)),
+        (panel.relay_basic_hide, f"admin:relay:{relay.id}:basic:off", (None,)),
     ):
         callback = _Callback(data)
         await handler(callback, *args, services)

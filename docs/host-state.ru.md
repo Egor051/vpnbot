@@ -143,6 +143,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/systemd/system/even-day-reboot.timer.d/10-vpnrelay-offset.conf` | шаблон + значения хоста (`unit`, `render=reboot-offset`) | deploy.sh, рендер из `RELAY_REBOOT_OFFSET_MIN`; `reboot-offset-set` агента | слот relay: 01:00 UTC + сдвиг (без значения — 30 мин) — [relay.ru.md → Плановая перезагрузка](relay.ru.md#плановая-перезагрузка) |
 | `/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf` | repo-managed (`unit`) | deploy.sh | `ExecCondition=vpn-relay-reboot check`: прогон пропускается, пока идёт обновление, откат, деплой или переезд SSH-порта |
 | `/usr/local/sbin/vpn-relay-reboot` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | рендерит слот и защищает перезагрузку |
+| `/usr/local/sbin/vpn-relay-netcheck` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | проверка сети: `status` агента (`net`) и гейт обновления — [relay.ru.md](relay.ru.md#если-у-relay-не-работает-сеть); только чтение, DNS хоста не трогает |
 | `/etc/cloud/cloud-init.disabled` | repo-managed (`plain`) | deploy.sh | cloud-init выключен |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf`, `/etc/sudoers.d/90-cloud-init-users` | retired | — | вход по паролю и `NOPASSWD:ALL` от cloud-init |
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf`, `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | образ VPS (ни один пакет им не владеет) | как на main |
