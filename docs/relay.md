@@ -498,6 +498,73 @@ poll. The result closes the steps — ✅, or ❌ on the step deploy.sh failed i
   the findings to its refusal line («… — nothing was changed. Fatal: BEATEN sshd
   passwordauthentication: …»), which the agent forwards as it is.
 
+#### When the connection drops during an update
+
+The deploy runs on the relay in the agent's transient unit `vpn-relay-update.service`, not in the
+ssh session that asked for it. The session can die — the bot restarting under `redeploy.sh`
+(systemd's SIGTERM kills its ssh too: exit 255, «Killed by signal 15.»), the network, the relay's
+sshd — and the deploy goes on. Up to v3.x such a drop drew «❌ SSH: —» over a deploy that then
+finished fine. Now:
+
+- **A session that was cut does not end the run.** That is ssh exit 255 with nothing of its own on
+  stderr, or with what ssh prints for a cut session («Killed by signal N», «Connection to X closed by
+  remote host.», a ServerAlive timeout, a broken pipe); the relay not answering in time; ssh killed by
+  a signal. The message says «⚠️ Связь с relay потеряна, деплой продолжается на сервере — слежу за
+  ним» (until the deploy is seen running: «…проверяю, идёт ли деплой на сервере…»), and the bot asks
+  `update-status` every 10 s until the deploy is over; its steps keep moving. The result is the
+  deploy's own — ✅, or ❌ on its step with the cause — with «ℹ️ Итог получен уже после обрыва
+  связи». After a success come the relay's `status`, the input filter's confirmation and the
+  recorded status, exactly as after a session that lived.
+- **This run, not the last one.** update.json counts as this run's only when its `started_at` is no
+  older than the moment the bot started the run (give or take 120 s between the two clocks) and its
+  `kind` is the run's (`update` / `rollback`), and it is not the very file that was on the relay
+  before the start: the bot keeps that file's `started_at` (`previous`), so a retry within the 120 s
+  never takes the previous run's verdict. A previous run's «failed» or «succeeded» left in the file is
+  never shown as this run's verdict.
+- **Never started.** Only a previous run's update.json for 90 s after the first answer
+  (`UPDATE_START_GRACE_SECONDS`), or no answer at all for 30 minutes
+  (`UPDATE_UNREACHABLE_LIMIT_SECONDS`): the deploy did not start. The answer is the ssh error —
+  «❌ Деплой на relay не подтвердился: связь оборвалась до его запуска (SSH-соединение оборвалось.)».
+- **Never ends.** Seen running and still not over after 4 hours (`UPDATE_FOLLOW_LIMIT_SECONDS`; the
+  relay's own quiet limit stops a stalled deploy long before that): «⚠️ Итог деплоя неизвестен…».
+- **A connection that never opened** (refused, no route, a host key, the key refused) started
+  nothing on the relay: its error at once, as before.
+- **The unit is gone and update.json still says running** (the unit was killed, the relay
+  rebooted). Agent 12's `update-status` says the unit is not active (it asks the unit BEFORE it
+  reads the file, so a deploy that ends in between is read with its verdict), so the run reports the failure
+  `update` itself reports in that case («the update unit ended without a result — see journalctl -u
+  vpn-relay-update on the relay») instead of waiting 4 hours. An older agent does not say it: the
+  bot waits for the verdict up to the limit.
+- **The bot restarted.** A run is kept in `schema_meta` (`tracked_ops`: the relay, the kind, when it
+  started, the chat and the message, who started it; at most 32, none older than 24 h) from its start
+  until its result is on the screen. At startup (main.py) the bot follows every stored run again in
+  the same message («Бот перезапускался — продолжаю следить за деплоем.»), or in a new one when the
+  old message can no longer be edited (the stored run then points at the new one). A deploy that
+  ended while the bot was down shows its verdict at once.
+- **The bot's own stop draws nothing.** `TrackedOps.shutdown()`, the first thing in main.py's
+  `finally`, marks the process as stopping. A session that dies from then on died with the bot: no
+  ❌, no «связь потеряна», no audit. The message keeps the running steps until the next start picks
+  the run up.
+- **«⬆️ Обновить» / «↩️ Откатить» while a deploy runs on the relay** (started before the bot
+  restarted, from another chat, or a rollback when «Обновить» is pressed): the message follows THAT
+  deploy — «Деплой на relay уже идёт (запущен в HH:MM UTC) — показываю его ход, новый не
+  запускаю». No plan, no confirmation, nothing new is started. A «running» update.json whose unit is
+  not active (agent 12), or, from an older agent, one older than 4 hours, is not a running deploy.
+- **Audited once, with the real outcome:** `relay_agent_update` / `relay_agent_rollback` with
+  `followed: true` and the final update.json (`ok` true / false); for a deploy that never started,
+  `ok: false` and `result` = the ssh error's key; for one that never ended, `ok: null` and
+  `result: "unknown"`. The stored run is marked `audited` right after its row is written, so a
+  restart before the result reaches the chat shows the verdict without a second row.
+- **A result Telegram refused** (the final edit failed, rate limits included) keeps the run stored:
+  the next start of the bot shows its verdict instead of leaving the steps on the screen.
+- **An agent without `update-status`** (older than 3) cannot be followed: its ssh error at once, as
+  before, now said as «SSH-соединение оборвалось.» rather than «SSH: —».
+
+The follower is not relay-specific (services/tracked_ops.py): `TrackedOps` keeps the watched
+operations and hands each to the resumer of its kind at startup (`register`), and `follow()` asks a
+status through the progress message's timer, with the caller's judge of «stale / running /
+finished». Another long operation that runs where the bot does not registers its own kind.
+
 #### Which revision a relay deploys
 
 A relay follows **releases**, and has ONE update engine: this deploy. `sudo bash
@@ -926,6 +993,7 @@ line, extra words, an argv, an interactive login — is refused with exit 2 befo
 | `input-filter on` / `input-filter off` | Agent 4. `on`: the filter is applied from a **staged** copy of `.env` with `RELAY_INPUT_FILTER=on` (`/etc/vpn-relay/input-filter.env`, `RELAY_ENV=<stage> vpn-relay-apply apply`) — the live `.env` is not touched yet; an unconfirmed TCP set arms the [dead-man](#keeping-access-the-dead-man-and-input-confirm), main's probe may confirm it in that apply. Confirmed (`input-status` OK / CONFIRMED) → `.env` gets `on` (`"committed": true`); still PENDING → the bot runs `input-confirm` from a NEW session and asks `on` again, which commits. Never confirmed → the dead-man removes the table and `.env` never said `on`. A failed apply → the live `.env` applied again, exit 4. `off`: `RELAY_INPUT_FILTER=off` and apply (the table goes, a waiting dead-man is disarmed); a failed apply puts `.env` back. [Bringing a relay to the defaults](#bringing-a-relay-to-the-defaults). |
 | `sshd-check` | Agent 5. A fresh `vpn-bot-host-check` run (read-only; it writes only its own `last.json`): the files in `sshd_config.d` that beat a repo login key (`sshd_overrides`: path, keys, the check's texts, mtime) and `sshd_drift`. |
 | `sshd-override-off path=<file>` | Agent 5. Move ONE [foreign sshd override](#a-foreign-sshd-override) to `/root/attic/<name>.<epoch>` (never delete it), `sshd -t`, `systemctl try-reload-or-restart ssh`, `sshd -T`; rolled back on any failure. The path is only a file directly in `/etc/ssh/sshd_config.d/` (no glob, no `/`, not the repo's file), and only one a FRESH host check run names; without an own key in root's authorized_keys — refused. |
+| `update-status` | Agent 3. update.json as it is now: the progress of a running `update` / `rollback` (lock-free, read-only). From agent 12 also `unit`: `systemctl is-active vpn-relay-update.service`, so the bot tells a deploy that goes on from a «running» file its killed unit never finished — [When the connection drops during an update](#when-the-connection-drops-during-an-update). |
 | `update-log` | Agent 5. The end (96 KiB) of the deploy log of the last (or the running) update — the `/root/deploy-<ts>.log` redeploy.sh named (`update.json`); read-only. The «📄 Лог» button under an update. |
 | `check-sni sni=<dns name>` | Agent 6. `RELAY_CHECK_SNI` in `.env` (its last assignment replaced, every other line kept), then `vpn-relay-apply check`: kept when the check passes (or fails only on the input filter's steps, as for `apply`), else the old `.env` is put back — so a new name is kept only when the relay's verified TLS handshake to main with it passes. Its `tls` says whether the handshake ran (443 forwarded) or was skipped. Nothing is applied. «🌐 Смена домена» ([domain-change.md](domain-change.md)); `status` carries `check_sni` from agent 6. |
 | `authorized-key-add` | Agent 10. An operator's public key, ONE line on stdin, into root's authorized_keys — [Adding your SSH key](#adding-your-ssh-key). |
