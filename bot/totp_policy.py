@@ -199,6 +199,13 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     ),
     "admin_rotation.compromise_notify": "view: the confirmation of the notice; sending is gated (compromise_notice)",
     "admin_rotation.core_menu": "view: the Xray / Hysteria2 versions; an update is gated (wizard_core)",
+    "admin_rotation.core_component": "view: one core's installed, stable, prerelease and kept versions; an update is gated (wizard_core)",
+    "admin_rotation.core_versions": "view: a page of a core's GitHub releases; choosing one is gated (wizard_core)",
+    "admin_rotation.core_keep": (
+        "safe: how many replaced binaries the NEXT update keeps for a rollback without a download — "
+        "nothing on the server changes now; audited"
+    ),
+    "admin_rotation.core_notify": "safe: whether the superadmins are told about a new stable version — a notice only; audited",
     # ── decoy site ──────────────────────────────────────────────────────────────
     "admin_site.site_menu": "view: the site screen",
     "admin_site.site_pages": "view: the site's pages",

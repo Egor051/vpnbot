@@ -37,7 +37,7 @@
 | `vpn-bot-wizard-postboot` | Режим `postboot`: отчёт после загрузки (только чтение; проверки самопроверки, egress, warp-failsafe, перезапуски, [reboot.ru.md](reboot.ru.md#отчёт-после-загрузки)) |
 | `vpn-bot-wizard-reality` | Режим «🔑 Ротация REALITY» (новый ключ X25519 и/или общий shortId, shortId — с grace; также часть REALITY «Компрометации», загружается как lib — [reality-rotation.ru.md](reality-rotation.ru.md)) |
 | `vpn-bot-wizard-compromise` | Режим «🚨 Компрометация» (отмеченные секреты одним прогоном: часть хоста — REALITY, файл ключа TOTP, оставшийся файл claim —, часть бота через `ask_bot`, [compromise.ru.md](compromise.ru.md)) |
-| `vpn-bot-wizard-core` | Режим «⬆️ Xray / Hysteria2» (последний релиз GitHub, проверенный, проверенный с живым конфигом до атомарной подмены, verify, откат, [core-update.ru.md](core-update.ru.md)) |
+| `vpn-bot-wizard-core` | Режим «⬆️ Xray / Hysteria2» (любой релиз GitHub или сохранённый бинарник, либо geodata Xray: проверка sha256, проверка с живым конфигом до атомарной подмены, verify, откат, [core-update.ru.md](core-update.ru.md)) |
 | `vpn-bot-totp-reset` | Аварийный сброс TOTP (root CLI, бот его не вызывает) |
 
 В модели helper-nonroot бот обращается к лаунчеру через одну строку sudoers
@@ -424,13 +424,25 @@ SOCKS5, токены подписок и перешифровка TOTP — бо�
 
 ### ⬆️ Xray / Hysteria2
 
-Режим `core` (helper `vpn-bot-wizard-core`, параметр `component` = `xray` | `hysteria2`). Своей кнопки нет:
-«⬆️ Xray / Hysteria2» открывает экран установленных и закреплённых версий. План скачивает последний релиз и
-проверяет его sha256 (`.dgst` / `hashes.txt` релиза и digest GitHub), даёт ссылку на changelog; apply
-проверяет новый бинарь с живым конфигом ДО подмены, подменяет атомарно и перезапускает; verify проверяет
-версию, слушатель, `s_client` и рукопожатие тестового клиента; rollback возвращает прежний бинарь. Бот
-закрепляет версию (`schema_meta` `core_versions`); самопроверка сообщает об обновлении жёлтым. Опасный: TOTP.
-Всё о нём: [core-update.ru.md](core-update.ru.md).
+Режим `core` (helper `vpn-bot-wizard-core`): параметр `component` = `xray` | `hysteria2` | `geodata` и `version`
+(тег; пусто — последний стабильный релиз). Своей кнопки нет: «⬆️ Xray / Hysteria2» открывает экран ядер, а с него
+— версии каждого ядра:
+- последний стабильный релиз и последний pre-release, оба найдены в СПИСКЕ релизов GitHub;
+- любая версия, в том числе понижение;
+- бинарник, СОХРАНЁННЫЙ на сервере (без скачивания).
+
+Запуск:
+- **plan**: отказывает в версии, которой мало для функции, включённой в живом конфиге, и при юните, который не
+  даст новому бинарнику `CAP_NET_BIND_SERVICE`. Скачивает релиз, проверяет его sha256 (`.dgst` / `hashes.txt`
+  релиза и digest GitHub) и даёт ссылку на changelog.
+- **apply**: проверяет новый бинарник с живым конфигом ДО подмены, сохраняет заменяемый, подменяет атомарно и
+  перезапускает.
+- **verify**: проверяет версию, бинарник, который запущен юнитом, слушатель, API Xray, `s_client`, журнал после
+  перезапуска и рукопожатие тестового клиента.
+- **rollback**: возвращает прежние файлы.
+
+geodata Xray — отдельный запуск (`component=geodata`). Бот закрепляет версию (`schema_meta` `core_versions`), а
+самопроверка сообщает об обновлении жёлтым. Опасный: TOTP. Всё о нём: [core-update.ru.md](core-update.ru.md).
 
 ### 🛰 Relay
 

@@ -9,7 +9,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from services.compromise import CATEGORIES, Preview
-from services.core_update import CoreState
+from adapters.github_releases import version_tuple
+from services.core_update import CoreOverview, CoreSettings, CoreState, ReleasePage
 from services.reality_rotation import RealityOverview
 from utils.formatting import code, h
 
@@ -113,7 +114,12 @@ def compromise_notify_text(users: int) -> str:
 # ── «⬆️ Xray / Hysteria2» ─────────────────────────────────────────────────────
 
 
-def core_text(states: Sequence[CoreState], notice: str | None = None) -> str:
+def _on(flag: bool) -> str:
+    return t("core_on") if flag else t("core_off")
+
+
+def core_text(states: Sequence[CoreState], settings: CoreSettings | None = None, notice: str | None = None) -> str:
+    settings = settings or CoreSettings()
     lines = [t("core_title"), ""]
     for s in states:
         name = t(f"core_name_{s.component}")
@@ -124,14 +130,104 @@ def core_text(states: Sequence[CoreState], notice: str | None = None) -> str:
         if s.pinned:
             line += " " + (t("core_pinned_same") if s.pinned == s.version else t("core_pinned_other", pinned=code(s.pinned)))
         lines.append(line)
-    lines += ["", t("core_hint")]
+    lines += ["", t("core_settings_line", keep=settings.keep, notify=_on(settings.notify)), "", t("core_hint")]
     if notice:
         lines += ["", notice]
     return "\n".join(lines)
 
 
-def core_keyboard(states: Sequence[CoreState]) -> InlineKeyboardMarkup:
-    rows = [_row(t("btn_core_update", name=t(f"core_name_{s.component}")), f"core:go:{s.component}")
+def core_keyboard(states: Sequence[CoreState], settings: CoreSettings | None = None) -> InlineKeyboardMarkup:
+    settings = settings or CoreSettings()
+    rows = [_row(t("btn_core_open", name=t(f"core_name_{s.component}")), f"core:c:{s.component}")
             for s in states if s.installed]
+    if any(s.installed and s.component == "xray" for s in states):
+        rows.append(_row(t("btn_core_geodata"), "core:go:geodata"))
+    rows.append(_row(t("btn_core_keep", keep=settings.keep), "core:keep"))
+    rows.append(_row(t("btn_core_notify_on") if settings.notify else t("btn_core_notify_off"), "core:notify"))
     rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _arrow(tag: str, installed: str) -> str:
+    """⬆️ newer than the installed version, ⬇️ older (a downgrade), ✅ the installed one."""
+    if tag == installed:
+        return "✅"
+    return "⬇️" if version_tuple(tag) < version_tuple(installed) else "⬆️"
+
+
+def core_component_text(o: CoreOverview, notice: str | None = None) -> str:
+    s = o.state
+    name = t(f"core_name_{s.component}")
+    lines = [t("core_component_title", name=name), ""]
+    line = t("core_installed", version=code(s.version or "?"))
+    if s.pinned:
+        line += " " + (t("core_pinned_same") if s.pinned == s.version else t("core_pinned_other", pinned=code(s.pinned)))
+    lines.append(line)
+    if o.error:
+        lines.append(t("core_releases_unknown", error=h(o.error[:300])))
+    else:
+        if o.stable is not None:
+            lines.append(t("core_stable", version=code(o.stable.tag), date=o.stable.published or "—",
+                           mark=_arrow(o.stable.tag, s.version)))
+        if o.prerelease is not None:
+            lines.append(t("core_prerelease", version=code(o.prerelease.tag), date=o.prerelease.published or "—"))
+    lines.append("")
+    if o.kept:
+        lines.append(t("core_kept_title"))
+        lines += [t("core_kept_line", version=code(k.version), size=f"{k.size / (1 << 20):.1f}", saved=h(k.saved or "—"),
+                    sha=code(k.sha256[:16])) for k in o.kept]
+    else:
+        lines.append(t("core_kept_none"))
+    lines += ["", t("core_component_hint")]
+    if notice:
+        lines += ["", notice]
+    return "\n".join(lines)
+
+
+def core_component_keyboard(o: CoreOverview) -> InlineKeyboardMarkup:
+    c = o.state.component
+    rows: list[list[InlineKeyboardButton]] = []
+    if o.stable is not None and o.stable.tag != o.state.version:
+        rows.append(_row(t("btn_core_stable", mark=_arrow(o.stable.tag, o.state.version), version=o.stable.tag),
+                         f"core:v:{c}:{o.stable.tag}"))
+    if o.prerelease is not None and o.prerelease.tag != o.state.version:
+        rows.append(_row(t("btn_core_pre", version=o.prerelease.tag), f"core:v:{c}:{o.prerelease.tag}"))
+    rows.append(_row(t("btn_core_all"), f"core:l:{c}:1"))
+    rows += [_row(t("btn_core_kept", version=k.version), f"core:v:{c}:{k.version}") for k in o.kept]
+    rows.append(_row(t("btn_core_back"), "core:menu"))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def core_versions_text(page: ReleasePage, installed: str) -> str:
+    lines = [t("core_versions_title", name=t(f"core_name_{page.component}"), page=page.page), ""]
+    lines.append(t("core_versions_legend") if page.items else t("core_versions_none"))
+    if installed:
+        lines.append(t("core_installed", version=code(installed)))
+    return "\n".join(lines)
+
+
+def core_versions_keyboard(page: ReleasePage, installed: str) -> InlineKeyboardMarkup:
+    c = page.component
+    rows: list[list[InlineKeyboardButton]] = []
+    for r in page.items:
+        label = f"{_arrow(r.tag, installed) if installed else '•'} {r.tag}" + (" 🧪" if r.prerelease else "")
+        label += f" · {r.published}" if r.published else ""
+        rows.append(_row(label, f"core:c:{c}" if r.tag == installed else f"core:v:{c}:{r.tag}"))
+    nav: list[InlineKeyboardButton] = []
+    if page.page > 1:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"core:l:{c}:{page.page - 1}"))
+    if page.has_next:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"core:l:{c}:{page.page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append(_row(t("btn_core_back"), f"core:c:{c}"))
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def core_new_version_text(component: str, tag: str) -> str:
+    return t("core_new_version", name=t(f"core_name_{component}"), version=code(tag))
+
+
+def core_new_version_keyboard(component: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_core_open", name=t(f"core_name_{component}")),
+                                                      f"core:c:{component}")])

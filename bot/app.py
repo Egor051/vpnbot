@@ -39,6 +39,7 @@ from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
 from bot.messages import send_html_or_plain
+from bot.rotation_views import core_new_version_keyboard, core_new_version_text
 from bot.wizard_notifier import TelegramWizardNotifier
 from bot.middlewares.access import BlockedUserMiddleware
 from bot.middlewares.config_cleanup import ConfigDocumentCleanupMiddleware
@@ -1159,7 +1160,8 @@ async def _build_app(
     )
     compromise_service.get_user = users_repo.get_by_id
     # «⬆️ Xray / Hysteria2» (services/core_update.py, docs/core-update.md): the installed and the
-    # pinned versions; the pin after a run that succeeded.
+    # pinned versions, GitHub's releases (any version), the binaries the host kept, the settings,
+    # the pin after a run that succeeded and the optional new-version notice.
     core_update_service = CoreUpdateService(store=db, shell=shell, users=user_service, audit=audit_service,
                                             wizard=wizard_service)
 
@@ -1284,6 +1286,13 @@ async def _build_app(
         await broadcast_to_admins(bot, settings.admin_ids, text, markup)
 
     fallback_auto.notify = _fallback_notify
+
+    async def _core_notify(component: str, tag: str) -> None:
+        await broadcast_to_admins(bot, settings.admin_ids, core_new_version_text(component, tag),
+                                  core_new_version_keyboard(component))
+
+    # A new stable release of an installed core, once per version — when the setting is on.
+    core_update_service.notify = _core_notify
 
     async def _fallback_proxy_alert(alert: ProxyAlert) -> None:
         await broadcast_to_admins(bot, settings.admin_ids, proxy_alert_text(alert), fallback_open_keyboard())

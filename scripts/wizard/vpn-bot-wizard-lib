@@ -117,6 +117,9 @@ _BACKUP_RE = re.compile(r"^backup-[0-9a-f]{7,16}-[0-9]{8}T[0-9]{6}$")
 # Parameter kind "sid": a REALITY shortId (2..16 lowercase hex, even length) or "" — the old
 # shortId «🔑 Ротация REALITY» drops when its grace ends. At most 16 hex: no redaction masks it.
 _SID_RE = re.compile(r"^(?:[0-9a-f]{2}){1,8}$")
+# Parameter kind "tag": a core's release tag — Xray's vX.Y.Z, Hysteria2's app/vX.Y.Z — or ""
+# (the latest stable release). Which form a component takes is the «core» helper's check.
+_TAG_PARAM_RE = re.compile(r"^(?:app/)?v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
 STEPS = ("plan", "apply", "verify", "rollback")
 # The bot's answers to ask_bot (its RuntimeDirectory, deploy/vpn-bot.service).
 BOT_ANSWER_DIR = "/run/vpn-bot/wizard"
@@ -139,7 +142,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -191,6 +194,10 @@ class Param:
         if self.kind == "sid":
             if raw and not _SID_RE.match(raw):
                 raise WizardError("must be a REALITY shortId (2..16 lowercase hex, even length)", 2)
+            return raw
+        if self.kind == "tag":
+            if raw and not _TAG_PARAM_RE.match(raw):
+                raise WizardError("must be a release tag (vX.Y.Z or app/vX.Y.Z)", 2)
             return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
@@ -397,15 +404,18 @@ MODES: dict[str, Mode] = {
         },
         timeouts={"plan": 300, "apply": 1800, "verify": 600, "rollback": 900},
     ),
-    # «⬆️ Xray / Hysteria2» (docs/core-update.md): the latest GitHub release of one core —
-    # downloaded, its sha256 checked against the release's .dgst / hashes.txt and the API's
-    # asset digest, tested with the live config BEFORE the swap, swapped atomically, restarted,
-    # verified (listener, s_client, a handshake of the new binary as a client on loopback);
-    # rollback puts the previous binary back. The bot pins the version in its database.
+    # «⬆️ Xray / Hysteria2» (docs/core-update.md): one core to ANY release (``version``, "" = the
+    # latest stable), a downgrade included, or a binary the host kept (no download); or Xray's
+    # geodata (``component`` geodata). Downloaded, its sha256 checked against the release's
+    # .dgst / hashes.txt / .sha256sum and the API's asset digest, the versions the live config
+    # needs checked, tested with the live config BEFORE the swap, swapped atomically, restarted,
+    # verified (listener, the running binary, the API, the journal, a handshake of the new binary
+    # as a client on loopback); rollback puts the previous files back. The bot pins the version.
     "core": Mode(
         helper="vpn-bot-wizard-core",
         read_only=False,
-        params={"component": Param("enum", "xray", choices=("xray", "hysteria2"))},
+        params={"component": Param("enum", "xray", choices=("xray", "hysteria2", "geodata")),
+                "version": Param("tag", "")},
         timeouts={"plan": 300, "apply": 900, "verify": 300, "rollback": 300},
     ),
 }
@@ -751,6 +761,10 @@ def reap(proc: subprocess.Popen[str], *, log: RunLog | None = None, grace: float
 # --------------------------------------------------------------------------- #
 GITHUB_API = "https://api.github.com/repos"
 RELEASE_REPOS = {"xray": "XTLS/Xray-core", "hysteria2": "apernet/hysteria"}
+# Xray's geodata, a button of its own («🌍 geodata Xray»): the upstreams Xray's own release zips
+# bundle — geoip.dat from v2fly/geoip, geosite.dat = dlc.dat of v2fly/domain-list-community —
+# each with the release's .sha256sum.
+GEO_REPOS = {"geoip": "v2fly/geoip", "geosite": "v2fly/domain-list-community"}
 MAX_DOWNLOAD = 64 << 20
 RELEASE_TIMEOUT = 30
 _FIXTURE_CHARS_RE = re.compile(r"[^A-Za-z0-9._-]")
@@ -806,10 +820,12 @@ def fetch_url(url: str, *, timeout: int = RELEASE_TIMEOUT, limit: int = MAX_DOWN
     return data
 
 
-def github_release(repo: str, tag: str = "") -> dict[str, Any]:
-    """The release *tag* of *repo* (``owner/name``), or its latest (no drafts, no
-    prereleases — GitHub's /releases/latest). Raises OSError/ValueError."""
-    if repo not in RELEASE_REPOS.values():
+def github_release(repo: str, tag: str = "", *, prerelease_ok: bool = False) -> dict[str, Any]:
+    """The release *tag* of *repo* (``owner/name``), or its latest stable one (GitHub's
+    /releases/latest: no drafts, no prereleases — NOT the newest: Xray often marks its newest
+    versions prerelease). A prerelease only when *prerelease_ok* (an admin chose that tag);
+    a draft never. Raises OSError/ValueError."""
+    if repo not in (*RELEASE_REPOS.values(), *GEO_REPOS.values()):
         raise ValueError(f"not a release repository of this wizard: {repo!r}")
     from urllib.parse import quote
 
@@ -817,7 +833,7 @@ def github_release(repo: str, tag: str = "") -> dict[str, Any]:
     data = json.loads(fetch_url(url, limit=4 << 20).decode("utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("tag_name"), str) or not isinstance(data.get("assets"), list):
         raise ValueError(f"{url}: not a GitHub release")
-    if data.get("draft") or data.get("prerelease"):
+    if data.get("draft") or (data.get("prerelease") and not prerelease_ok):
         raise ValueError(f"{url}: a draft or a prerelease")
     return data
 
@@ -851,6 +867,11 @@ def version_tuple(tag: str) -> tuple[int, ...]:
 
 
 CORE_PINS_META = "core_versions"
+# The «⬆️ Xray / Hysteria2» settings the bot keeps (services/core_update.py): how many previous
+# binaries each core keeps for a rollback without a download, and the new-version notice.
+CORE_SETTINGS_META = "core_update_settings"
+CORE_KEEP_DEFAULT = 3
+CORE_KEEP_MAX = 10
 
 
 def ro_uri(path: Path | str) -> str:
@@ -879,6 +900,27 @@ def core_pins(env: Mapping[str, str]) -> dict[str, str]:
     if not isinstance(data, dict):
         return {}
     return {k: str(v) for k, v in data.items() if k in CORE_BINARIES and isinstance(v, str) and core_tag_ok(k, v)}
+
+
+def core_settings(env: Mapping[str, str]) -> dict[str, Any]:
+    """{"keep": the previous binaries a core keeps (1..CORE_KEEP_MAX, default 3)} from schema_meta
+    ``core_update_settings`` (read-only, as core_pins); the default when unknown."""
+    db = host_path(env.get("DB_PATH", "").strip() or f"{APP_DIR}/data/vpn.db")
+    keep = CORE_KEEP_DEFAULT
+    if db.is_file():
+        try:
+            conn = sqlite3.connect(ro_uri(db), uri=True, timeout=5)
+            try:
+                row = conn.execute("SELECT value FROM schema_meta WHERE key = ?", (CORE_SETTINGS_META,)).fetchone()
+            finally:
+                conn.close()
+            data = json.loads(row[0]) if row else {}
+        except (sqlite3.Error, ValueError, TypeError):
+            data = {}
+        value = data.get("keep") if isinstance(data, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= CORE_KEEP_MAX:
+            keep = value
+    return {"keep": keep}
 
 
 def env_file_values(path: Path) -> dict[str, str]:

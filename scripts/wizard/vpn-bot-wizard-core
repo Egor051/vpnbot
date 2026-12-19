@@ -1,31 +1,42 @@
 #!/usr/bin/python3 -I
 """vpn-bot-wizard-core — the «⬆️ Xray / Hysteria2» mode of the setup wizard (docs/core-update.md).
 
-One core (`component` = xray | hysteria2) to the latest GitHub release (no drafts, no
-prereleases — /releases/latest), never below what is installed.
+One core (`component` = xray | hysteria2) to ANY GitHub release (`version`, a tag; "" = the
+latest STABLE one, /releases/latest), a downgrade and a prerelease included; or to a binary
+this host KEPT from an earlier update (no download); or Xray's geodata (`component` = geodata:
+geoip.dat / geosite.dat from v2fly, the upstreams Xray's own zips bundle) — a button of its own,
+never part of a core's update.
 
-  plan      the installed version (`<binary> version`), the version the bot pinned (schema_meta
-            core_versions, read-only), the latest release and its changelog link; the asset
-            for this machine DOWNLOADED into a root-only staging directory and its sha256
-            checked against the release's own checksum file (Xray: `<asset>.dgst`, Hysteria2:
-            `hashes.txt`) AND the asset digest GitHub's API reports — both from GitHub: they
-            prove the file is the one GitHub publishes, not that the release is honest (the
-            plan says so). Nothing to do when the installed version is the latest.
-  apply     the staged file's sha256 again; the new binary written NEXT to the old one and
-            tested BEFORE the swap — Xray: `<new> run -test -config <live config>`; Hysteria2
-            has no such flag, so `<new> server` runs on a copy of the live config with every
-            listener moved to a free loopback port and must come up —, then a baseline
-            handshake of the new binary as a client against the server still running; the old
-            binary (and Xray's geo files) backed up, the new one renamed over it (atomic), the
-            unit restarted
-  verify    `<binary> version` is the new one, the unit active, its listener, s_client through
-            the REALITY port (Xray; QUIC has no s_client), a handshake of the new binary as a
+  plan      the installed version, the version the bot pinned (schema_meta core_versions,
+            read-only), the chosen release and its changelog link. Refused before anything is
+            downloaded: a version the live config's features need a newer one for
+            (FEATURE_FLOORS), a unit that would not give the new binary CAP_NET_BIND_SERVICE.
+            A downgrade and a prerelease are warnings. The asset for this machine DOWNLOADED
+            into a root-only staging directory and its sha256 checked against the release's own
+            checksum file (Xray: `<asset>.dgst`, Hysteria2: `hashes.txt`, geodata:
+            `<file>.sha256sum`) AND the asset digest GitHub's API reports — both from GitHub:
+            they prove the file is the one GitHub publishes, not that the release is honest (the
+            plan says so) — or the kept binary copied there, its sha256 = the one recorded.
+  apply     the staged file's sha256 again; the new file(s) written NEXT to the old ones and
+            tested BEFORE the swap — Xray: `<new> run -test -config <live config>` (geodata: the
+            installed xray with XRAY_LOCATION_ASSET on the new files); Hysteria2 has no such
+            flag, so `<new> server` runs on a copy of the live config with every listener moved
+            to a free loopback port and must come up —, then a baseline handshake of the new
+            binary as a client against the server still running; the binary being replaced KEPT
+            (`core-archive/`, the newest `keep` of them — the bot's setting, default 3); the old
+            files backed up, the new ones renamed over them (atomic), the unit restarted
+  verify    `<binary> version` is the new one, the unit active and running THAT binary (its
+            MainPID's /proc/<pid>/exe), its listener, Xray's API answering (`xray api statssys`),
+            s_client through the REALITY port (Xray; QUIC has no s_client), no panic / fatal /
+            error in the unit's journal since the restart, a handshake of the new binary as a
             client on loopback — red when the baseline passed and this one does not
   rollback  the backup put back (atomic), the unit restarted
 
-The bot pins the version in its database after a success (services/core_update.py); the self-check
-reports an available update in yellow. Changes no network: no dead-man. Stdlib only, every command
-an argv list. TEST SEAM: the lib's (stub commands; the releases are fixture files).
+The units are never touched (deploy.sh installs them: CAP_NET_BIND_SERVICE comes from their
+AmbientCapabilities, no setcap). install-release.sh is never used. The bot pins the version in
+its database after a success (services/core_update.py); the self-check reports an available
+update in yellow. Changes no network: no dead-man. Stdlib only, every command an argv list.
+TEST SEAM: the lib's (stub commands; the releases are fixture files).
 """
 
 from __future__ import annotations
@@ -41,6 +52,7 @@ import re
 import secrets
 import shutil
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -76,6 +88,36 @@ ASSETS = {
     "hysteria2": {"x86_64": "hysteria-linux-amd64", "aarch64": "hysteria-linux-arm64"},
 }
 HY2_SUMS = "hashes.txt"
+# Xray's geodata: {installed name: (GEO_REPOS key, the release's asset)}.
+GEO_FILES = {"geoip.dat": ("geoip", "geoip.dat"), "geosite.dat": ("geosite", "dlc.dat")}
+GEO_MAX_BYTES = 64 << 20
+# The binaries a core KEPT for a rollback without a download: core-archive/<component>/<sha256>,
+# root 0700; the index (versions, sha256, sizes — no secret) is 0644 for the bot to list.
+ARCHIVE_DIR = "core-archive"
+ARCHIVE_INDEX = "core-archive.json"
+# The oldest version each feature of the LIVE config needs (docs/core-update.md «Minimum
+# versions»). A version below a floor of a feature the config uses is refused in the plan:
+# `xray run -test` refuses an unknown transport, but an older binary IGNORES a field it does not
+# know (the XHTTP extra, xmux) and runs degraded. The floors are conservative: the release that
+# introduced the name, or the oldest release the project documents its setup against.
+FEATURE_FLOORS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    "xray": (
+        ("raw", "the RAW transport (network raw, the TCP inbound)", "v24.9.30"),
+        ("reality_target", "REALITY's target (formerly dest)", "v24.10.31"),
+        ("xhttp", "the XHTTP inbound", "v24.10.31"),
+        ("xhttp_profiles", "the XHTTP profiles the bot issues (packet-up / stream-one, the extra block, xmux "
+                           "hMaxReusableSecs — services/xray.py)", "v25.3.6"),
+    ),
+    "hysteria2": (
+        ("bbr_profile", "congestion.bbrProfile (deploy/hysteria/config.yaml)", "app/v2.8.0"),
+    ),
+}
+# The unit's journal since the restart: the core's own crash or refusal to start, or systemd
+# seeing the process die (a line like these is red in verify). Not a client's error: a refused
+# client is routine and is logged as one.
+_JOURNAL_BAD_RE = re.compile(r"\bpanic:|\bfatal\b|failed to start|main process exited|failed with result|"
+                             r"scheduled restart job", re.I)
+JOURNAL_WINDOW = 0.2 if lib.SELFTEST else 10.0
 PLAN_ARTIFACT = "core-plan.json"
 JOURNAL_ARTIFACT = "core-journal.json"
 STEPS = ("core_download", "core_test", "core_backup", "core_swap", "core_restart", "core_check", "core_probe")
@@ -145,14 +187,166 @@ def release_asset(release: dict[str, Any], name: str) -> dict[str, Any] | None:
     return None
 
 
-def download_url_ok(component: str, url: object, tag: str, name: str) -> bool:
+def download_url_ok(component: str, url: object, tag: str, name: str, repo: str = "") -> bool:
     """The asset's URL is THIS release's, on github.com (Hysteria2's tag has a "/", which GitHub
-    writes as %2F in the URL)."""
+    writes as %2F in the URL). *repo* overrides the component's (geodata's two repositories)."""
     from urllib.parse import quote
 
-    repo = lib.RELEASE_REPOS[component]
+    repo = repo or lib.RELEASE_REPOS[component]
     return isinstance(url, str) and url in {f"https://github.com/{repo}/releases/download/{t}/{name}"
                                             for t in (tag, quote(tag, safe=""))}
+
+
+# --------------------------------------------------------------------------- #
+# the kept binaries (a rollback without a download)
+# --------------------------------------------------------------------------- #
+def archive_index_path() -> Path:
+    path: Path = lib.host_path(f"{lib.STATE_DIR}/{ARCHIVE_INDEX}")
+    return path
+
+
+def archive_dir(component: str) -> Path:
+    path: Path = lib.host_path(f"{lib.STATE_DIR}/{ARCHIVE_DIR}/{component}")
+    return path
+
+
+def load_archive() -> dict[str, list[dict[str, Any]]]:
+    """{component: [{version, sha256, size, saved}, …] newest first} — only well-formed entries."""
+    try:
+        data = json.loads(archive_index_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for component in lib.CORE_BINARIES:
+        entries = data.get(component) if isinstance(data, dict) else None
+        out[component] = [e for e in entries or [] if isinstance(e, dict) and lib.core_tag_ok(component, str(e.get("version")))
+                          and _SHA_RE.match(str(e.get("sha256"))) and isinstance(e.get("size"), int)]
+    return out
+
+
+def save_archive(data: dict[str, list[dict[str, Any]]]) -> None:
+    lib.write_private(archive_index_path(), json.dumps(data, sort_keys=True, indent=1).encode(), mode=0o644)
+
+
+def archived(component: str, version: str) -> dict[str, Any] | None:
+    """The newest kept binary of *version* whose file is still there."""
+    for entry in load_archive().get(component, []):
+        if entry["version"] == version and (archive_dir(component) / entry["sha256"]).is_file():
+            return entry
+    return None
+
+
+def copy_hashed(src: Path, dst_dir: Path) -> tuple[Path, str, int]:
+    """*src* streamed into a new root 0600 file of *dst_dir* (never whole in memory: a core is tens
+    of MiB on a 1 GB host); (the file, its sha256, its size). The caller renames or removes it."""
+    lib.fence(dst_dir)
+    fd, tmp = tempfile.mkstemp(dir=str(dst_dir), prefix=".copy-")
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with open(src, "rb") as reader, os.fdopen(fd, "wb") as writer:
+            while chunk := reader.read(1 << 20):
+                digest.update(chunk)
+                writer.write(chunk)
+                size += len(chunk)
+            writer.flush()
+            os.fsync(writer.fileno())
+        os.chmod(tmp, 0o600)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    return Path(tmp), digest.hexdigest(), size
+
+
+def keep_binary(ctx: Any, component: str, version: str, path: Path, keep: int) -> str:
+    """*path* (the binary about to be replaced) into the archive; the newest *keep* stay."""
+    folder = archive_dir(component)
+    lib.fence(folder)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)
+    tmp, sha, size = copy_hashed(path, folder)
+    if (folder / sha).is_file():
+        tmp.unlink()
+    else:
+        os.replace(tmp, folder / sha)
+    index = load_archive()
+    entries = [e for e in index.get(component, []) if e["sha256"] != sha]
+    entries.insert(0, {"version": version, "sha256": sha, "size": size, "saved": lib.iso_now()})
+    kept, dropped = entries[:keep], entries[keep:]
+    index[component] = kept
+    save_archive(index)
+    still = {e["sha256"] for e in kept}
+    for entry in dropped:
+        if entry["sha256"] not in still:
+            with contextlib.suppress(OSError):
+                (folder / entry["sha256"]).unlink()
+    ctx.say(f"kept {component} {version} ({sha[:16]}…) for a rollback without a download; "
+            f"{len(kept)} of at most {keep} kept" + (f", dropped {', '.join(e['version'] for e in dropped)}" if dropped else ""))
+    return sha
+
+
+# --------------------------------------------------------------------------- #
+# what the live config needs, and the unit
+# --------------------------------------------------------------------------- #
+def xray_features(config: Any) -> set[str]:
+    """The FEATURE_FLOORS keys an Xray config uses."""
+    found: set[str] = set()
+    for inbound in (config.get("inbounds") if isinstance(config, dict) else None) or []:
+        stream = inbound.get("streamSettings") if isinstance(inbound, dict) else None
+        if not isinstance(stream, dict):
+            continue
+        network = str(stream.get("network") or "")
+        if network == "raw" or "rawSettings" in stream:
+            found.add("raw")
+        if network == "xhttp" or "xhttpSettings" in stream:
+            found |= {"xhttp", "xhttp_profiles"}
+        reality = stream.get("realitySettings")
+        if isinstance(reality, dict) and "target" in reality:
+            found.add("reality_target")
+    return found
+
+
+def hy2_features(text: str) -> set[str]:
+    found: set[str] = set()
+    if re.search(r"^\s+bbrProfile\s*:", text, re.M):
+        found.add("bbr_profile")
+    return found
+
+
+def config_features(component: str) -> tuple[set[str], str]:
+    """(the features the live config uses, why it could not be read — "" when it could)."""
+    try:
+        if component == "xray":
+            text = rea.xray_config_path(rea.app_env()).read_text(encoding="utf-8")
+            return xray_features(json.loads(text)), ""
+        return hy2_features(hy2_config_path().read_text(encoding="utf-8")), ""
+    except (OSError, ValueError) as exc:
+        return set(), f"the live config cannot be read ({exc})"
+
+
+def floors_broken(component: str, tag: str, features: set[str]) -> list[str]:
+    """What *tag* would break: a feature the config uses whose floor is above it."""
+    out = []
+    for key, what, floor in FEATURE_FLOORS.get(component, ()):
+        if key in features and lib.version_tuple(tag) < lib.version_tuple(floor):
+            out.append(f"{tag} would break {what}: it needs {floor} or newer")
+    return out
+
+
+def unit_caps(ctx: Any, component: str) -> tuple[str, str]:
+    """("ok"|"warn"|"block", why): a binary written by this wizard has no file capabilities, so
+    the unit must give CAP_NET_BIND_SERVICE itself (AmbientCapabilities) unless it runs as root."""
+    unit = lib.CORE_UNITS[component]
+    rc, out = ctx.run(["systemctl", "show", "-p", "User", "-p", "AmbientCapabilities", unit], timeout=20)
+    props = dict(line.split("=", 1) for line in out.splitlines() if "=" in line) if rc == 0 else {}
+    if "AmbientCapabilities" not in props:
+        return "warn", f"{unit}'s capabilities cannot be read — if it relied on a file capability (setcap), the new binary has none"
+    user = props.get("User", "").strip()
+    if user in ("", "root") or "cap_net_bind_service" in props["AmbientCapabilities"].lower():
+        return "ok", f"{unit} gives CAP_NET_BIND_SERVICE itself (or runs as root): no setcap needed"
+    return "block", (f"{unit} runs as {user} without CAP_NET_BIND_SERVICE in AmbientCapabilities: a new binary has no "
+                     f"file capability and could not bind its port — the unit is the deploy's, not this wizard's")
 
 
 # --------------------------------------------------------------------------- #
@@ -160,55 +354,85 @@ def download_url_ok(component: str, url: object, tag: str, name: str) -> bool:
 # --------------------------------------------------------------------------- #
 def step_plan(ctx: Any) -> int:
     component = ctx.params["component"]
+    if component == "geodata":
+        return geo_plan(ctx)
+    want = str(ctx.params.get("version") or "")
     env = rea.app_env()
     blocking: list[str] = []
     warnings: list[str] = []
     path = binary_path(component)
     have = installed(ctx, component) if path.exists() else ""
     pins = lib.core_pins(env)
-    lines = [f"Update {component}"]
+    lines = [f"Update {component}" + (f" to {want}" if want else " to the latest stable release")]
     if not path.exists():
         blocking.append(f"{component} is not installed here ({lib.CORE_BINARIES[component]}) — install it from «Модули протоколов»")
     elif not have:
         blocking.append(f"`{lib.CORE_BINARIES[component]} version` printed no version this wizard can read")
+    if want and not lib.core_tag_ok(component, want):
+        blocking.append(f"{want!r} is not a {component} release tag")
     lines.append(f"  installed: {have or '—'}" + (f" (the bot pinned {pins[component]})" if pins.get(component) else ""))
-    plan: dict[str, Any] = {"component": component, "from": have, "to": "", "noop": False}
+    plan: dict[str, Any] = {"component": component, "from": have, "to": "", "noop": False, "source": ""}
     release: dict[str, Any] = {}
-    if not blocking:
+    kept = archived(component, want) if want and not blocking else None
+    tag = want if kept else ""
+    if not blocking and kept is None:
         try:
-            release = lib.github_release(lib.RELEASE_REPOS[component])
+            release = lib.github_release(lib.RELEASE_REPOS[component], want, prerelease_ok=bool(want))
         except (OSError, ValueError) as exc:
-            blocking.append(f"the latest release of {lib.RELEASE_REPOS[component]} cannot be read: {exc}")
-    tag = str(release.get("tag_name") or "")
-    if release and not lib.core_tag_ok(component, tag):
-        blocking.append(f"the latest release's tag {tag!r} is not a {component} version this wizard knows")
+            blocking.append(f"the release {want or 'latest'} of {lib.RELEASE_REPOS[component]} cannot be read: {exc}")
+        tag = str(release.get("tag_name") or "")
+        if release and (not lib.core_tag_ok(component, tag) or (want and tag != want)):
+            blocking.append(f"the release's tag {tag!r} is not the {component} version asked for")
     if not blocking:
         plan["to"] = tag
         plan["changelog"] = str(release.get("html_url") or f"https://github.com/{lib.RELEASE_REPOS[component]}/releases/tag/{tag}")
-        lines.append(f"  latest:    {tag} — the changelog: {plan['changelog']}")
-        if lib.version_tuple(tag) <= lib.version_tuple(have):
+        plan["prerelease"] = bool(release.get("prerelease"))
+        lines.append(f"  chosen:    {tag}" + (" — a PRE-RELEASE" if plan["prerelease"] else "")
+                     + f" — the changelog: {plan['changelog']}")
+        if tag == have or (not want and lib.version_tuple(tag) <= lib.version_tuple(have)):
             plan["noop"] = True
-            why = "is the latest" if lib.version_tuple(tag) == lib.version_tuple(have) else "is NEWER than the latest release"
+            why = "is installed" if tag == have else "is NEWER than the latest stable release"
             lines += ["", f"Nothing to do: {have} {why}."]
         else:
-            blocking += stage_download(ctx, component, release, plan, lines, warnings)
+            if lib.version_tuple(tag) < lib.version_tuple(have):
+                warnings.append(f"a DOWNGRADE: {have} → {tag}. What {have} fixed or added after {tag} is lost; "
+                                "the features the live config uses are checked below")
+            if plan["prerelease"]:
+                warnings.append(f"{tag} is a PRE-RELEASE: upstream has not called it stable")
+            features, why_not = config_features(component)
+            if why_not:
+                warnings.append(f"{why_not}: the minimum versions of its features are not checked")
+            broken = floors_broken(component, tag, features)
+            blocking += broken
+            if features and not why_not and not broken:
+                lines.append(f"  the live config uses: {', '.join(sorted(features))} — {tag} supports every one")
+            level, why = unit_caps(ctx, component)
+            if level == "block":
+                blocking.append(why)
+            elif level == "warn":
+                warnings.append(why)
+            if not blocking:
+                if kept is not None:
+                    blocking += stage_kept(ctx, component, kept, plan, lines)
+                else:
+                    blocking += stage_download(ctx, component, release, plan, lines, warnings)
     if not blocking and not plan["noop"]:
         lines += ["", "Then, on «✅ Применить»:",
                   "  the new binary is written next to the old one and tested BEFORE the swap — "
                   + ("`xray run -test` with the live config" if component == "xray"
                      else "`hysteria server` on a copy of the live config, every listener on a free loopback port"),
-                  f"  the old binary{' and the geo files' if component == 'xray' else ''} backed up, the new one renamed over "
-                  f"it (atomic), {lib.CORE_UNITS[component]} restarted — every connection drops once",
-                  "  verify: the version, the unit, its listener, "
-                  + ("s_client through the REALITY port, " if component == "xray" else "")
-                  + "a handshake of the new binary as a client on loopback; a failure puts the old binary back",
-                  "  after a success the bot pins the version; the self-check reports the next update in yellow"]
+                  f"  the installed {have} KEPT for a rollback without a download, the old binary backed up, the new one "
+                  f"renamed over it (atomic), {lib.CORE_UNITS[component]} restarted — every connection drops once",
+                  "  verify: the version, the unit and the binary it runs, its listener, "
+                  + ("the API, s_client through the REALITY port, " if component == "xray" else "")
+                  + "the journal, a handshake of the new binary as a client on loopback; a failure puts the old binary back",
+                  "  after a success the bot pins the version; the self-check reports the next stable release in yellow"]
     lines += [f"⚠ {w}" for w in warnings] + [f"⛔ {b}" for b in blocking]
     lib.write_private(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT), json.dumps(plan, sort_keys=True).encode(), mode=0o600)
     if not plan["noop"]:
         ctx.event("steps", steps=dict.fromkeys(STEPS, "wait"), order=list(STEPS))
-    ctx.event("plan", text="\n".join(lines), noop=bool(plan["noop"] and not blocking), version=tag or have,
-              subject=plan.get("changelog", ""))
+    ctx.event("plan", text="\n".join(lines), noop=bool(plan["noop"] and not blocking),
+              version=tag or have, subject=plan.get("changelog", ""))
     return 1 if blocking else 0
 
 
@@ -246,13 +470,126 @@ def stage_download(ctx: Any, component: str, release: dict[str, Any], plan: dict
     lib.fence(stage)
     stage.mkdir(mode=0o700, parents=True, exist_ok=True)
     lib.write_private(stage / name, data, mode=0o600)
-    plan.update({"asset": name, "sha256": got, "size": len(data), "arch": arch})
+    plan.update({"asset": name, "sha256": got, "size": len(data), "arch": arch, "source": "github"})
     lines.append(f"  asset:     {name} ({len(data) // 1024} KiB, {arch}) — downloaded and staged")
     # 16 hex, not 64: a longer hex run is a "secret" to every redaction (the status file, the log).
     lines.append(f"  sha256:    {got[:16]}… = the release's {sums_name}" + (" = the digest GitHub's API reports" if api_sha else ""))
     lines.append("    both come from GitHub: they prove this is the file GitHub publishes for the release, not that the "
                  "release itself is honest")
     return []
+
+
+def stage_kept(ctx: Any, component: str, entry: dict[str, Any], plan: dict[str, Any], lines: list[str]) -> list[str]:
+    """The kept binary into the staging directory, its sha256 = the one recorded; what blocks."""
+    name = Path(lib.CORE_BINARIES[component]).name
+    stage = staging_dir(ctx.run_id)
+    lib.fence(stage)
+    stage.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        tmp, got, size = copy_hashed(archive_dir(component) / entry["sha256"], stage)
+    except OSError as exc:
+        return [f"the kept {component} {entry['version']}: {exc}"]
+    if got != entry["sha256"]:
+        tmp.unlink()
+        return [f"the kept {component} {entry['version']} is not the file that was kept ({got[:16]}… ≠ "
+                f"{entry['sha256'][:16]}…) — refused"]
+    os.replace(tmp, stage / name)
+    plan.update({"asset": name, "sha256": got, "size": size, "source": "kept"})
+    lines.append(f"  source:    the binary this host KEPT on {entry.get('saved', '?')} ({size // 1024} KiB, "
+                 f"sha256 {got[:16]}…) — no download")
+    return []
+
+
+def geo_target(name: str) -> Path:
+    path: Path = lib.host_path(f"{XRAY_SHARE}/{name}")
+    return path
+
+
+def file_sha(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def geo_plan(ctx: Any) -> int:
+    """Xray's geodata: the latest geoip.dat / dlc.dat (as geosite.dat) of v2fly, checked, staged."""
+    blocking: list[str] = []
+    warnings: list[str] = []
+    lines = ["Update Xray's geodata (geoip.dat, geosite.dat)"]
+    plan: dict[str, Any] = {"component": "geodata", "from": "", "to": "", "noop": False, "files": {}}
+    if not binary_path("xray").exists():
+        blocking.append("Xray is not installed here — its geodata is of no use")
+    staged: dict[str, bytes] = {}
+    for name, (key, asset_name) in GEO_FILES.items():
+        if blocking:
+            break
+        repo = lib.GEO_REPOS[key]
+        try:
+            release = lib.github_release(repo)
+        except (OSError, ValueError) as exc:
+            blocking.append(f"the latest release of {repo} cannot be read: {exc}")
+            break
+        tag = str(release.get("tag_name") or "")
+        sums_name = f"{asset_name}.sha256sum"
+        asset, sums = release_asset(release, asset_name), release_asset(release, sums_name)
+        if not tag or asset is None or sums is None:
+            blocking.append(f"{repo}'s release {tag or '?'} has no {asset_name if asset is None else sums_name}")
+            break
+        if not (download_url_ok("xray", asset.get("browser_download_url"), tag, asset_name, repo)
+                and download_url_ok("xray", sums.get("browser_download_url"), tag, sums_name, repo)):
+            blocking.append(f"{repo}'s release {tag} points its assets outside github.com/{repo}")
+            break
+        try:
+            data = lib.fetch_url(str(asset["browser_download_url"]), limit=GEO_MAX_BYTES)
+            sums_text = lib.fetch_url(str(sums["browser_download_url"]), limit=1 << 20).decode("utf-8", errors="replace")
+        except (OSError, ValueError) as exc:
+            blocking.append(f"cannot download {asset_name}: {exc}")
+            break
+        got = hashlib.sha256(data).hexdigest()
+        published = checksum_from("hysteria2", sums_text, asset_name)   # "<sha>  <name>" lines
+        api = str(asset.get("digest") or "")
+        api_sha = api.removeprefix("sha256:") if api.startswith("sha256:") else ""
+        if published != got:
+            blocking.append(f"{asset_name}: the release's {sums_name} says {(published or 'nothing')[:16]}…, the download is "
+                            f"{got[:16]}… — refused")
+            break
+        if api_sha and api_sha != got:
+            blocking.append(f"{asset_name}: GitHub's API reports the digest {api_sha[:16]}…, the download is {got[:16]}… — refused")
+            break
+        if not api_sha:
+            warnings.append(f"GitHub's API reports no digest for {asset_name}: only the release's checksum file vouches for it")
+        have = file_sha(geo_target(name))
+        plan["files"][name] = {"repo": repo, "tag": tag, "sha256": got, "size": len(data), "from": have}
+        staged[name] = data
+        lines.append(f"  {name}: {repo} {tag}, {len(data) // 1024} KiB, sha256 {got[:16]}… = the release's {sums_name}"
+                     + (" = the digest GitHub's API reports" if api_sha else "")
+                     + (" — the same file is installed" if have == got else f" (installed: {have[:16] + '…' if have else 'none'})"))
+    if not blocking:
+        plan["to"] = ", ".join(f"{n} {f['tag']}" for n, f in plan["files"].items())
+        if all(f["sha256"] == f["from"] for f in plan["files"].values()):
+            plan["noop"] = True
+            lines += ["", "Nothing to do: the installed geodata is the latest."]
+        else:
+            stage = staging_dir(ctx.run_id)
+            lib.fence(stage)
+            stage.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for name, data in staged.items():
+                lib.write_private(stage / name, data, mode=0o600)
+            lines += ["    both checksums come from GitHub: they prove the files are the ones GitHub publishes, not that "
+                      "the release itself is honest",
+                      "", "Then, on «✅ Применить»:",
+                      "  the installed xray tests the live config WITH the new files (XRAY_LOCATION_ASSET) BEFORE the swap",
+                      "  the old files backed up, the new ones renamed over them (atomic), xray restarted — every "
+                      "connection drops once",
+                      "  verify: the unit and its listener, the API, the journal, a REALITY handshake on loopback; a failure "
+                      "puts the old files back"]
+    lines += [f"⚠ {w}" for w in warnings] + [f"⛔ {b}" for b in blocking]
+    lib.write_private(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT), json.dumps(plan, sort_keys=True).encode(), mode=0o600)
+    if not plan["noop"]:
+        ctx.event("steps", steps=dict.fromkeys(STEPS, "wait"), order=list(STEPS))
+    ctx.event("plan", text="\n".join(lines), noop=bool(plan["noop"] and not blocking), version=plan["to"], subject="")
+    return 1 if blocking else 0
 
 
 # --------------------------------------------------------------------------- #
@@ -281,26 +618,32 @@ def save_journal(ctx: Any, journal: dict[str, Any]) -> None:
                       mode=0o600)
 
 
-def payload_of(component: str, data: bytes) -> dict[str, bytes]:
-    """{basename: bytes} the swap installs: Xray's binary and geo files, Hysteria2's binary."""
-    if component == "hysteria2":
-        return {"hysteria": data}
+def payload_of(component: str, data: bytes, source: str = "") -> dict[str, bytes]:
+    """{basename: bytes} the swap installs: the core's binary — never Xray's geodata, which has a
+    button of its own («🌍 geodata Xray»)."""
+    name = Path(lib.CORE_BINARIES[component]).name
+    if component == "hysteria2" or source == "kept":
+        return {name: data}
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             members = {i.filename: i for i in zf.infolist()}
             if "xray" not in members:
                 raise lib.WizardError("the zip holds no xray binary")
-            return {name: zf.read(members[name]) for name in ("xray", *XRAY_GEO) if name in members}
+            return {"xray": zf.read(members["xray"])}
     except zipfile.BadZipFile as exc:
         raise lib.WizardError(f"the zip: {exc}") from None
 
 
+def core_of(component: str) -> str:
+    """The core a run's unit and binary are of: geodata is Xray's."""
+    return "xray" if component == "geodata" else component
+
+
 def targets(component: str) -> dict[str, Path]:
     """{basename: where it is installed}."""
-    out = {Path(lib.CORE_BINARIES[component]).name: binary_path(component)}
-    if component == "xray":
-        out.update({g: lib.host_path(f"{XRAY_SHARE}/{g}") for g in XRAY_GEO})
-    return out
+    if component == "geodata":
+        return {name: geo_target(name) for name in GEO_FILES}
+    return {Path(lib.CORE_BINARIES[component]).name: binary_path(component)}
 
 
 def write_next_to(dst: Path, data: bytes, run_id: int) -> Path:
@@ -334,6 +677,14 @@ def test_new(ctx: Any, component: str, new: Path, want: str) -> tuple[bool, str]
                           env=seam_env(new))
         return (rc == 0, f"xray run -test with the live config: {'ok' if rc == 0 else out.strip()[-300:]}")
     return hy2_config_check(ctx, new)
+
+
+def geo_test(ctx: Any, stage: Path) -> tuple[bool, str]:
+    """The installed xray loads the live config with the NEW geodata (XRAY_LOCATION_ASSET)."""
+    config = rea.xray_config_path(rea.app_env())
+    rc, out = ctx.run([tool("xray"), "run", "-test", "-config", rea.unroot(config)], timeout=60,
+                      env={"XRAY_LOCATION_ASSET": rea.unroot(stage)})
+    return (rc == 0, f"xray run -test with the live config and the new geodata: {'ok' if rc == 0 else out.strip()[-300:]}")
 
 
 def hy2_listen_lines(text: str) -> list[tuple[int, str, str]]:
@@ -437,8 +788,10 @@ def hy2_port() -> int | None:
 def step_apply(ctx: Any) -> int:
     plan = load_plan(ctx)
     component = plan["component"]
+    core = core_of(component)
     states = dict.fromkeys(STEPS, "wait")
-    journal: dict[str, Any] = {"run": ctx.run_id, "swapped": [], "backup": None, "temps": [], "baseline": ""}
+    journal: dict[str, Any] = {"run": ctx.run_id, "swapped": [], "backup": None, "temps": [], "baseline": "",
+                               "restarted_at": 0}
     save_journal(ctx, journal)
 
     def state(step: str, value: str) -> None:
@@ -453,20 +806,33 @@ def step_apply(ctx: Any) -> int:
     if plan.get("noop") or not plan.get("to"):
         ctx.event("result", text="nothing to do", verdict="ok")
         return 0
-    if installed(ctx, component) != plan["from"]:
-        return fail("core_download", f"{component} is no longer {plan['from']} — start again")
     state("core_download", "run")
-    staged = staging_dir(ctx.run_id) / str(plan["asset"])
-    try:
-        data = staged.read_bytes()
-    except OSError as exc:
-        return fail("core_download", f"the staged {plan['asset']}: {exc}")
-    if hashlib.sha256(data).hexdigest() != plan["sha256"]:
-        return fail("core_download", f"the staged {plan['asset']} is not the file the plan checked — start again")
-    try:
-        files = payload_of(component, data)
-    except lib.WizardError as exc:
-        return fail("core_download", str(exc))
+    stage = staging_dir(ctx.run_id)
+    files: dict[str, bytes] = {}
+    if component == "geodata":
+        for name, meta in (plan.get("files") or {}).items():
+            if name not in GEO_FILES:
+                return fail("core_download", f"the plan names {name!r}, not a geodata file")
+            try:
+                data = (stage / name).read_bytes()
+            except OSError as exc:
+                return fail("core_download", f"the staged {name}: {exc}")
+            if hashlib.sha256(data).hexdigest() != meta.get("sha256"):
+                return fail("core_download", f"the staged {name} is not the file the plan checked — start again")
+            files[name] = data
+    else:
+        if installed(ctx, component) != plan["from"]:
+            return fail("core_download", f"{component} is no longer {plan['from']} — start again")
+        try:
+            data = (stage / str(plan["asset"])).read_bytes()
+        except OSError as exc:
+            return fail("core_download", f"the staged {plan['asset']}: {exc}")
+        if hashlib.sha256(data).hexdigest() != plan["sha256"]:
+            return fail("core_download", f"the staged {plan['asset']} is not the file the plan checked — start again")
+        try:
+            files = payload_of(component, data, str(plan.get("source") or ""))
+        except lib.WizardError as exc:
+            return fail("core_download", str(exc))
     state("core_download", "ok")
     state("core_test", "run")
     where = targets(component)
@@ -476,16 +842,23 @@ def step_apply(ctx: Any) -> int:
             temps[name] = write_next_to(where[name], content, ctx.run_id)
         journal["temps"] = [rea.unroot(p) for p in temps.values()]
         save_journal(ctx, journal)
-        new_bin = temps[binary_path(component).name]
-        ok, why = test_new(ctx, component, new_bin, plan["to"])
+        if component == "geodata":
+            ok, why = geo_test(ctx, stage)
+            client = binary_path(core)
+        else:
+            client = temps[binary_path(component).name]
+            ok, why = test_new(ctx, component, client, plan["to"])
         ctx.say(why)
         if not ok:
-            return fail("core_test", f"the new binary was refused BEFORE the swap — nothing changed: {why}")
-        journal["baseline"], baseline_why = probe(ctx, component, new_bin)
-        ctx.say(f"baseline (the running server, the new client): {baseline_why}")
+            return fail("core_test", f"the new {'geodata' if component == 'geodata' else 'binary'} was refused BEFORE the "
+                                     f"swap — nothing changed: {why}")
+        journal["baseline"], baseline_why = probe(ctx, core, client)
+        ctx.say(f"baseline (the running server, the {'installed' if component == 'geodata' else 'new'} client): {baseline_why}")
         save_journal(ctx, journal)
         state("core_test", "ok")
         state("core_backup", "run")
+        if component != "geodata":
+            keep_binary(ctx, component, plan["from"], binary_path(component), int(lib.core_settings(rea.app_env())["keep"]))
         archive = lib.backup_paths(ctx.run_id, [rea.unroot(p) for p in where.values() if p.exists()], log=ctx.log)
         journal["backup"] = str(archive)
         save_journal(ctx, journal)
@@ -505,77 +878,162 @@ def step_apply(ctx: Any) -> int:
             with contextlib.suppress(FileNotFoundError):
                 tmp.unlink()
     state("core_restart", "run")
-    unit = lib.CORE_UNITS[component]
+    unit = lib.CORE_UNITS[core]
     rc, out = ctx.run(["systemctl", "restart", unit], timeout=90)
+    # The journal is read from the second after the restart: the old process's own stop is not
+    # the new one's failure.
+    journal["restarted_at"] = int(time.time()) + 1
+    save_journal(ctx, journal)
     if rc != 0 or not rea.unit_active(ctx, unit):
         return fail("core_restart", f"{unit} did not come back after the restart: {out.strip()[-200:]}")
     state("core_restart", "ok")
-    ctx.event("result", text=f"{component} {plan['from']} → {plan['to']} swapped, {unit} restarted", verdict="ok")
+    what = "geodata" if component == "geodata" else f"{component} {plan['from']} →"
+    ctx.event("result", text=f"{what} {plan['to']} swapped, {unit} restarted", verdict="ok")
     return 0
 
 
 # --------------------------------------------------------------------------- #
 # verify
 # --------------------------------------------------------------------------- #
+def running_binary(ctx: Any, core: str) -> tuple[str, str]:
+    """The unit's main process runs the binary at its path — not the replaced one (deleted)."""
+    unit = lib.CORE_UNITS[core]
+    want = lib.CORE_BINARIES[core]
+    rc, out = ctx.run(["systemctl", "show", "-p", "MainPID", "--value", unit], timeout=20)
+    pid = out.strip()
+    if rc != 0 or not pid.isdigit() or pid == "0":
+        return "yellow", f"{unit}'s main PID cannot be read"
+    rc, exe = ctx.run(["readlink", f"/proc/{pid}/exe"], timeout=10)
+    exe = exe.strip()
+    if rc != 0 or not exe:
+        return "yellow", f"/proc/{pid}/exe cannot be read"
+    if exe == want:
+        return "green", f"{unit} (pid {pid}) runs {want}"
+    if exe.endswith("(deleted)"):
+        return "red", f"{unit} (pid {pid}) still runs the REPLACED binary ({exe})"
+    return "red", f"{unit} (pid {pid}) runs {exe}, not {want}"
+
+
+def api_address(config: Any) -> str:
+    """host:port of Xray's API (the inbound its `api.tag` names, or `api.listen`), "" without one."""
+    api = config.get("api") if isinstance(config, dict) else None
+    if not isinstance(api, dict):
+        return ""
+    if isinstance(api.get("listen"), str) and api["listen"]:
+        return str(api["listen"])
+    tag = api.get("tag")
+    for inbound in config.get("inbounds") or []:
+        if isinstance(inbound, dict) and inbound.get("tag") == tag and isinstance(inbound.get("port"), int):
+            return f"{inbound.get('listen') or '127.0.0.1'}:{inbound['port']}"
+    return ""
+
+
+def api_check(ctx: Any) -> tuple[str, str]:
+    try:
+        config = json.loads(rea.xray_config_path(rea.app_env()).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return "yellow", f"the live config cannot be read ({exc})"
+    address = api_address(config)
+    if not address:
+        return "yellow", "no API in the live config: nothing to ask"
+    rc, out = ctx.run([tool("xray"), "api", "statssys", f"--server={address}"], timeout=20)
+    if rc == 0:
+        return "green", f"xray's API answers on {address}"
+    tail = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "no output")
+    return "red", f"xray's API on {address} does not answer: {tail[:200]}"
+
+
+def journal_check(ctx: Any, unit: str, since: int) -> tuple[str, str]:
+    """No crash, failed start or death of the process in the unit's journal since the restart."""
+    if not since:
+        return "yellow", "the restart's time is unknown: the journal is not read"
+    wait = since + JOURNAL_WINDOW - time.time()
+    if wait > 0:
+        time.sleep(wait)
+    rc, out = ctx.run(["journalctl", "-u", unit, "--since", f"@{since}", "-o", "cat", "--no-pager", "-q", "-n", "300"],
+                      timeout=30)
+    if rc != 0:
+        return "yellow", f"{unit}'s journal cannot be read"
+    bad = [ln.strip() for ln in out.splitlines() if _JOURNAL_BAD_RE.search(ln)]
+    if bad:
+        return "red", f"{unit}'s journal since the restart: {bad[0][:200]}" + (f" (+{len(bad) - 1} more)" if len(bad) > 1 else "")
+    return "green", f"{unit}'s journal since the restart: no crash, failed start or exit"
+
+
 def step_verify(ctx: Any) -> int:
     plan = load_plan(ctx)
     component = plan["component"]
+    core = core_of(component)
     journal = load_journal(ctx)
     states = dict.fromkeys(STEPS, "ok")
     states["core_check"], states["core_probe"] = "run", "wait"
     ctx.event("steps", steps=dict(states), order=list(states))
     good = True
-    got = installed(ctx, component)
-    if got != plan["to"]:
-        rea.item(ctx, "red", "version", f"{lib.CORE_BINARIES[component]} says {got or 'no version'}, want {plan['to']}")
-        good = False
+
+    def note(level: str, key: str, text: str) -> None:
+        nonlocal good
+        rea.item(ctx, level, key, text)
+        good = good and level != "red"
+
+    if component == "geodata":
+        for name, meta in (plan.get("files") or {}).items():
+            got = file_sha(geo_target(name))
+            note("green" if got == meta.get("sha256") else "red", "geodata",
+                 f"{name}: {meta.get('repo')} {meta.get('tag')}" if got == meta.get("sha256")
+                 else f"{name} is not the file the plan checked")
     else:
-        rea.item(ctx, "green", "version", f"{component} {got}")
-    unit = lib.CORE_UNITS[component]
+        got = installed(ctx, component)
+        note("green" if got == plan["to"] else "red", "version",
+             f"{component} {got}" if got == plan["to"] else f"{lib.CORE_BINARIES[component]} says {got or 'no version'}, want {plan['to']}")
+    unit = lib.CORE_UNITS[core]
     if not rea.unit_active(ctx, unit):
-        rea.item(ctx, "red", "unit", f"{unit} is not active")
-        good = False
-    if component == "xray":
+        note("red", "unit", f"{unit} is not active")
+    else:
+        level, why = running_binary(ctx, core)
+        note(level, "process", why)
+    if core == "xray":
         f = rea.reality_facts()
         ports = sorted({int(i["port"]) for i in f.get("inbounds") or [] if isinstance(i.get("port"), int)})
         sni = f.get("sni") or next((n for i in f.get("inbounds") or [] for n in i["server_names"]), "")
         for port in ports:
             if rea.listening(ctx, port):
-                rea.item(ctx, "green", "listen", f"xray listens on {port}/tcp")
+                note("green", "listen", f"xray listens on {port}/tcp")
             else:
-                rea.item(ctx, "red", "listen", f"nothing listens on {port}/tcp")
-                good = False
+                note("red", "listen", f"nothing listens on {port}/tcp")
+        level, why = api_check(ctx)
+        note(level, "api", why)
         if ports and sni:
             ok, why = rea.tls_through(ctx, ports[0], sni)
-            rea.item(ctx, "green" if ok else "red", "s_client", f"TLS 127.0.0.1:{ports[0]} with SNI {sni}: "
-                                                               f"{'verified' if ok else why}")
-            good = good and ok
+            note("green" if ok else "red", "s_client", f"TLS 127.0.0.1:{ports[0]} with SNI {sni}: {'verified' if ok else why}")
     else:
         udp_port = hy2_port()
         if udp_port is not None:
             rc, out = ctx.run(["ss", "-Hlun"], timeout=15)
             up = rc == 0 and any(len(p) >= 4 and p[3].rsplit(":", 1)[-1] == str(udp_port)
                                  for p in (line.split() for line in out.splitlines()))
-            rea.item(ctx, "green" if up else "red", "listen", f"hysteria {'listens' if up else 'does not listen'} on {udp_port}/udp")
-            good = good and up
+            note("green" if up else "red", "listen", f"hysteria {'listens' if up else 'does not listen'} on {udp_port}/udp")
+    level, why = journal_check(ctx, unit, int(journal.get("restarted_at") or 0))
+    note(level, "journal", why)
     states["core_check"] = "ok" if good else "fail"
     states["core_probe"] = "run" if good else "wait"
     ctx.event("steps", steps=dict(states), order=list(states))
     if good:
-        level, why = probe(ctx, component, binary_path(component))
+        level, why = probe(ctx, core, binary_path(core))
         baseline = str(journal.get("baseline") or "")
         if level != "green" and baseline == "green":
-            rea.item(ctx, "red", "handshake", f"{why} — it passed before the swap")
-            good = False
+            note("red", "handshake", f"{why} — it passed before the swap")
         else:
-            rea.item(ctx, "green" if level == "green" else "yellow", "handshake",
-                     why if level == "green" else f"{why} (it did not pass before the swap either)")
+            note("green" if level == "green" else "yellow", "handshake",
+                 why if level == "green" else f"{why} (it did not pass before the swap either)")
         states["core_probe"] = "ok" if good else "fail"
         ctx.event("steps", steps=dict(states), order=list(states))
     if not good:
         ctx.event("result", text=f"verify: {component} {plan['to']} is not healthy", verdict="failed")
         return 1
     cleanup(ctx)
+    if component == "geodata":
+        ctx.event("result", text=f"Xray's geodata ({plan['to']}): xray running and answering", verdict="ok")
+        return 0
     ctx.event("core", component=component, version=plan["to"], previous=plan["from"])
     ctx.event("result", text=f"{component} {plan['from']} → {plan['to']}: running and answering; the changelog: "
                              f"{plan.get('changelog', '')}", verdict="ok")
@@ -593,6 +1051,7 @@ def cleanup(ctx: Any) -> None:
 # --------------------------------------------------------------------------- #
 def step_rollback(ctx: Any) -> int:
     plan = load_plan(ctx)
+    component = plan["component"]
     journal = load_journal(ctx)
     if not journal or journal.get("rolled_back"):
         cleanup(ctx)
@@ -611,14 +1070,15 @@ def step_rollback(ctx: Any) -> int:
             done.append("the previous " + ", ".join(Path(p).name for p in restored))
         except (OSError, lib.WizardError, ValueError) as exc:
             errors.append(f"the backup: {exc}")
-        unit = lib.CORE_UNITS[plan["component"]]
+        unit = lib.CORE_UNITS[core_of(component)]
         rc, out = ctx.run(["systemctl", "restart", unit], timeout=90)
         if rc != 0 or not rea.unit_active(ctx, unit):
             errors.append(f"{unit} after the restore: {out.strip()[-200:]}")
         else:
             done.append(f"{unit} restarted")
-            back = installed(ctx, plan["component"])
-            done.append(f"{plan['component']} {back or '?'} again")
+            if component != "geodata":
+                back = installed(ctx, component)
+                done.append(f"{component} {back or '?'} again")
     journal["rolled_back"] = not errors
     save_journal(ctx, journal)
     cleanup(ctx)

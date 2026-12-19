@@ -52,6 +52,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `DnsService` is the one API over Cloudflare (`zones` / `list_records` / `records` / `get` /
     plan → `apply` / `write_a` / `upsert_a` / `delete_a` / `remove_record`). The fallback mode, the
     IP change and the domain change now use it; the fallback mode's own Cloudflare client is gone.
+- **Xray / Hysteria2 to any version**: «⬆️ Xray / Hysteria2» now has a screen per core.
+  - The screen shows the latest stable release and the latest prerelease, both found in GitHub's release LIST.
+    `/releases/latest` skips prereleases, and Xray marks many fresh versions so.
+  - «📜 Все версии» lists every release, 30 a page, each marked ⬆️ / ⬇️ / ✅ / 🧪.
+  - A downgrade and a prerelease are allowed, each with a warning in the plan.
+  - A version too old for a feature the live config uses is refused: the RAW transport, REALITY's `target`,
+    the XHTTP inbound and the bot's XHTTP profiles, Hysteria2's `bbrProfile` (`FEATURE_FLOORS`).
+  - So is a unit that would not give the new binary `CAP_NET_BIND_SERVICE`. The shipped units grant it, so no
+    `setcap` is needed.
+  - The replaced binary is **kept** (`/var/lib/vpn-bot-wizard/core-archive/`; «🗄 Хранить прежних», 3 by
+    default), and «↩️ vX — без скачивания» puts it back without a download, its sha256 checked.
+  - verify also checks that the unit runs the NEW binary (`/proc/<MainPID>/exe`), that Xray's API answers
+    (`xray api statssys`), and that the unit's journal since the restart holds no crash or failed start. A red
+    item rolls back.
+  - A core's update no longer replaces Xray's geodata. «🌍 Обновить geodata Xray» is its own run: v2fly's
+    `geoip.dat` / `dlc.dat` with their `.sha256sum`, tested with the installed xray (`XRAY_LOCATION_ASSET`)
+    before the swap.
+  - An optional notice (off by default) tells the superadmins once about each new stable release of an
+    installed core.
+  - Still no install-release.sh, no change to the units, and each run lives in the wizard's own unit across a
+    restart of the bot. docs/core-update.md.
 
 ### Fixed
 
