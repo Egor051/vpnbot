@@ -88,7 +88,7 @@ if NAME == "xray" and args[:2] == ["run", "-test"]:
     if asset:
         (SD / "asset-tested").write_text(asset)
         geoip = reroot(asset) / "geoip.dat"
-        if geoip.exists() and "broken" in geoip.read_text():
+        if geoip.exists() and b"broken" in geoip.open("rb").read(4096):  # its head: a test's file can be large
             print("Failed to start: main: failed to load config files > geoip.dat: invalid")
             sys.exit(1)
     print("Configuration OK." if rc == 0 else "Failed to start: main: failed to load config files > invalid")
@@ -231,6 +231,7 @@ case "$*" in
   "show -p User -p AmbientCapabilities "*) cat "$SD/unit-show" 2>/dev/null || printf 'User=nobody\nAmbientCapabilities=cap_net_admin cap_net_bind_service\n' ;;
   "show -p MainPID --value xray") cat "$SD/mainpid" 2>/dev/null || echo 4242 ;;
   "show -p MainPID --value hysteria-server.service") cat "$SD/mainpid" 2>/dev/null || echo 4343 ;;
+  "restart "*) date +%s.%N > "$SD/restarted" ;;
   *) : ;;
 esac
 ''')

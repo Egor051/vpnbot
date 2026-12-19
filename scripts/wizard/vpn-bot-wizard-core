@@ -45,7 +45,6 @@ import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
-import io
 import json
 import os
 import re
@@ -55,9 +54,11 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
-from typing import Any, cast
+from typing import IO, Any, cast
 
 
 def _load(name: str, module: str) -> ModuleType:
@@ -91,6 +92,8 @@ HY2_SUMS = "hashes.txt"
 # Xray's geodata: {installed name: (GEO_REPOS key, the release's asset)}.
 GEO_FILES = {"geoip.dat": ("geoip", "geoip.dat"), "geosite.dat": ("geosite", "dlc.dat")}
 GEO_MAX_BYTES = 64 << 20
+# The most a binary written next to the installed one may be (Xray's, out of its zip: ~30 MiB).
+MAX_PAYLOAD = 256 << 20
 # The binaries a core KEPT for a rollback without a download: core-archive/<component>/<sha256>,
 # root 0700; the index (versions, sha256, sizes — no secret) is 0644 for the bot to list.
 ARCHIVE_DIR = "core-archive"
@@ -117,6 +120,8 @@ FEATURE_FLOORS: dict[str, tuple[tuple[str, str, str], ...]] = {
 # client is routine and is logged as one.
 _JOURNAL_BAD_RE = re.compile(r"\bpanic:|\bfatal\b|failed to start|main process exited|failed with result|"
                              r"scheduled restart job", re.I)
+# systemd's line as it starts the unit again: what comes before it is the old process's stop.
+_JOURNAL_START_RE = re.compile(r"^(?:\S+: )?(?:Starting|Started) ", re.I)
 JOURNAL_WINDOW = 0.2 if lib.SELFTEST else 10.0
 PLAN_ARTIFACT = "core-plan.json"
 JOURNAL_ARTIFACT = "core-journal.json"
@@ -451,27 +456,28 @@ def stage_download(ctx: Any, component: str, release: dict[str, Any], plan: dict
     if not download_url_ok(component, asset.get("browser_download_url"), tag, name) or not download_url_ok(
             component, sums.get("browser_download_url"), tag, sums_name):
         return [f"the release {tag} points its assets outside github.com/{lib.RELEASE_REPOS[component]}"]
+    stage = stage_dir(ctx.run_id)
     try:
-        data = lib.fetch_url(str(asset["browser_download_url"]))
         sums_text = lib.fetch_url(str(sums["browser_download_url"]), limit=1 << 20).decode("utf-8", errors="replace")
+        # Streamed into the staging directory, hashed on the way: never whole in memory.
+        tmp, got, size = lib.fetch_to_file(str(asset["browser_download_url"]), stage)
     except (OSError, ValueError) as exc:
+        drop(ctx.run_id)
         return [f"cannot download {name}: {exc}"]
-    got = hashlib.sha256(data).hexdigest()
     published = checksum_from(component, sums_text, name)
     api = str(asset.get("digest") or "")
     api_sha = api.removeprefix("sha256:") if api.startswith("sha256:") else ""
     if published != got:
+        drop(ctx.run_id, tmp)
         return [f"{name}: the release's {sums_name} says {(published or 'nothing')[:16]}…, the download is {got[:16]}… — refused"]
     if api_sha and api_sha != got:
+        drop(ctx.run_id, tmp)
         return [f"{name}: GitHub's API reports the digest {api_sha[:16]}…, the download is {got[:16]}… — refused"]
     if not api_sha:
         warnings.append("GitHub's API reports no digest for the asset: only the release's checksum file vouches for it")
-    stage = staging_dir(ctx.run_id)
-    lib.fence(stage)
-    stage.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lib.write_private(stage / name, data, mode=0o600)
-    plan.update({"asset": name, "sha256": got, "size": len(data), "arch": arch, "source": "github"})
-    lines.append(f"  asset:     {name} ({len(data) // 1024} KiB, {arch}) — downloaded and staged")
+    os.replace(tmp, stage / name)
+    plan.update({"asset": name, "sha256": got, "size": size, "arch": arch, "source": "github"})
+    lines.append(f"  asset:     {name} ({size // 1024} KiB, {arch}) — downloaded and staged")
     # 16 hex, not 64: a longer hex run is a "secret" to every redaction (the status file, the log).
     lines.append(f"  sha256:    {got[:16]}… = the release's {sums_name}" + (" = the digest GitHub's API reports" if api_sha else ""))
     lines.append("    both come from GitHub: they prove this is the file GitHub publishes for the release, not that the "
@@ -482,9 +488,7 @@ def stage_download(ctx: Any, component: str, release: dict[str, Any], plan: dict
 def stage_kept(ctx: Any, component: str, entry: dict[str, Any], plan: dict[str, Any], lines: list[str]) -> list[str]:
     """The kept binary into the staging directory, its sha256 = the one recorded; what blocks."""
     name = Path(lib.CORE_BINARIES[component]).name
-    stage = staging_dir(ctx.run_id)
-    lib.fence(stage)
-    stage.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stage = stage_dir(ctx.run_id)
     try:
         tmp, got, size = copy_hashed(archive_dir(component) / entry["sha256"], stage)
     except OSError as exc:
@@ -506,10 +510,33 @@ def geo_target(name: str) -> Path:
 
 
 def file_sha(path: Path) -> str:
+    """*path*'s sha256 read in 1 MiB chunks (a core or a geodata file is tens of MiB); "" if unreadable."""
+    digest = hashlib.sha256()
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        with path.open("rb") as fh:
+            while chunk := fh.read(1 << 20):
+                digest.update(chunk)
     except OSError:
         return ""
+    return digest.hexdigest()
+
+
+def stage_dir(run_id: int) -> Path:
+    """The run's staging directory, made (root 0700)."""
+    stage = staging_dir(run_id)
+    lib.fence(stage)
+    stage.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return stage
+
+
+def drop(run_id: int, *paths: Path) -> None:
+    """*paths* removed, and the run's staging directory with them once it is empty: a plan that
+    is refused or has nothing to do leaves nothing staged."""
+    for path in paths:
+        with contextlib.suppress(OSError):
+            path.unlink()
+    with contextlib.suppress(OSError):
+        staging_dir(run_id).rmdir()
 
 
 def geo_plan(ctx: Any) -> int:
@@ -520,7 +547,8 @@ def geo_plan(ctx: Any) -> int:
     plan: dict[str, Any] = {"component": "geodata", "from": "", "to": "", "noop": False, "files": {}}
     if not binary_path("xray").exists():
         blocking.append("Xray is not installed here — its geodata is of no use")
-    staged: dict[str, bytes] = {}
+    # {installed name: the download in the staging directory} — files, never bytes in memory.
+    staged: dict[str, Path] = {}
     for name, (key, asset_name) in GEO_FILES.items():
         if blocking:
             break
@@ -541,12 +569,13 @@ def geo_plan(ctx: Any) -> int:
             blocking.append(f"{repo}'s release {tag} points its assets outside github.com/{repo}")
             break
         try:
-            data = lib.fetch_url(str(asset["browser_download_url"]), limit=GEO_MAX_BYTES)
             sums_text = lib.fetch_url(str(sums["browser_download_url"]), limit=1 << 20).decode("utf-8", errors="replace")
+            tmp, got, size = lib.fetch_to_file(str(asset["browser_download_url"]), stage_dir(ctx.run_id),
+                                               limit=GEO_MAX_BYTES)
         except (OSError, ValueError) as exc:
             blocking.append(f"cannot download {asset_name}: {exc}")
             break
-        got = hashlib.sha256(data).hexdigest()
+        staged[name] = tmp
         published = checksum_from("hysteria2", sums_text, asset_name)   # "<sha>  <name>" lines
         api = str(asset.get("digest") or "")
         api_sha = api.removeprefix("sha256:") if api.startswith("sha256:") else ""
@@ -560,22 +589,21 @@ def geo_plan(ctx: Any) -> int:
         if not api_sha:
             warnings.append(f"GitHub's API reports no digest for {asset_name}: only the release's checksum file vouches for it")
         have = file_sha(geo_target(name))
-        plan["files"][name] = {"repo": repo, "tag": tag, "sha256": got, "size": len(data), "from": have}
-        staged[name] = data
-        lines.append(f"  {name}: {repo} {tag}, {len(data) // 1024} KiB, sha256 {got[:16]}… = the release's {sums_name}"
+        plan["files"][name] = {"repo": repo, "tag": tag, "sha256": got, "size": size, "from": have}
+        lines.append(f"  {name}: {repo} {tag}, {size // 1024} KiB, sha256 {got[:16]}… = the release's {sums_name}"
                      + (" = the digest GitHub's API reports" if api_sha else "")
                      + (" — the same file is installed" if have == got else f" (installed: {have[:16] + '…' if have else 'none'})"))
-    if not blocking:
+    if blocking:
+        drop(ctx.run_id, *staged.values())
+    else:
         plan["to"] = ", ".join(f"{n} {f['tag']}" for n, f in plan["files"].items())
         if all(f["sha256"] == f["from"] for f in plan["files"].values()):
             plan["noop"] = True
+            drop(ctx.run_id, *staged.values())
             lines += ["", "Nothing to do: the installed geodata is the latest."]
         else:
-            stage = staging_dir(ctx.run_id)
-            lib.fence(stage)
-            stage.mkdir(mode=0o700, parents=True, exist_ok=True)
-            for name, data in staged.items():
-                lib.write_private(stage / name, data, mode=0o600)
+            for name, tmp in staged.items():
+                os.replace(tmp, staging_dir(ctx.run_id) / name)
             lines += ["    both checksums come from GitHub: they prove the files are the ones GitHub publishes, not that "
                       "the release itself is honest",
                       "", "Then, on «✅ Применить»:",
@@ -618,20 +646,29 @@ def save_journal(ctx: Any, journal: dict[str, Any]) -> None:
                       mode=0o600)
 
 
-def payload_of(component: str, data: bytes, source: str = "") -> dict[str, bytes]:
-    """{basename: bytes} the swap installs: the core's binary — never Xray's geodata, which has a
-    button of its own («🌍 geodata Xray»)."""
+@contextlib.contextmanager
+def payload_of(component: str, staged: Path, source: str = "") -> Iterator[dict[str, IO[bytes]]]:
+    """{basename: a reader of it} the swap installs from the staged file, read as a stream: the
+    core's binary (Xray's out of its zip) — never Xray's geodata, which has a button of its own
+    («🌍 geodata Xray»)."""
     name = Path(lib.CORE_BINARIES[component]).name
     if component == "hysteria2" or source == "kept":
-        return {name: data}
+        with staged.open("rb") as fh:
+            yield {name: fh}
+        return
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            members = {i.filename: i for i in zf.infolist()}
-            if "xray" not in members:
-                raise lib.WizardError("the zip holds no xray binary")
-            return {"xray": zf.read(members["xray"])}
+        zf = zipfile.ZipFile(staged)
     except zipfile.BadZipFile as exc:
         raise lib.WizardError(f"the zip: {exc}") from None
+    with zf:
+        if "xray" not in zf.namelist():
+            raise lib.WizardError("the zip holds no xray binary")
+        try:
+            member = zf.open("xray")
+        except (zipfile.BadZipFile, zlib.error, NotImplementedError) as exc:
+            raise lib.WizardError(f"the zip: {exc}") from None
+        with member:
+            yield {"xray": member}
 
 
 def core_of(component: str) -> str:
@@ -646,14 +683,26 @@ def targets(component: str) -> dict[str, Path]:
     return {Path(lib.CORE_BINARIES[component]).name: binary_path(component)}
 
 
-def write_next_to(dst: Path, data: bytes, run_id: int) -> Path:
-    """*data* as a root 0755 file in *dst*'s directory (the same filesystem: the swap is a rename)."""
+def write_next_to(dst: Path, reader: IO[bytes], run_id: int, limit: int = MAX_PAYLOAD) -> tuple[Path, str]:
+    """*reader* streamed (1 MiB at a time) into a root 0755 file in *dst*'s directory (the same
+    filesystem: the swap is a rename); (the file, its sha256). More than *limit* bytes (a zip
+    bomb, a damaged zip): WizardError, nothing left."""
     lib.fence(dst)
     tmp = dst.with_name(f".{dst.name}.wizard-{run_id}-{secrets.token_hex(4)}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755)
+    digest = hashlib.sha256()
+    size = 0
     try:
         with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
+            try:
+                while chunk := reader.read(1 << 20):
+                    size += len(chunk)
+                    if size > limit:
+                        raise lib.WizardError(f"{dst.name}: larger than {limit} bytes — refused")
+                    digest.update(chunk)
+                    fh.write(chunk)
+            except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+                raise lib.WizardError(f"the zip: {exc}") from None
             fh.flush()
             os.fsync(fh.fileno())
         os.chmod(tmp, 0o755 if dst.name in ("xray", "hysteria") else 0o644)
@@ -663,7 +712,7 @@ def write_next_to(dst: Path, data: bytes, run_id: int) -> Path:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
-    return tmp
+    return tmp, digest.hexdigest()
 
 
 def test_new(ctx: Any, component: str, new: Path, want: str) -> tuple[bool, str]:
@@ -808,38 +857,42 @@ def step_apply(ctx: Any) -> int:
         return 0
     state("core_download", "run")
     stage = staging_dir(ctx.run_id)
-    files: dict[str, bytes] = {}
+    # The staged files are checked and copied as streams (1 MiB at a time), never read whole:
+    # geodata is up to 2 x 64 MiB, a core tens of MiB, on a 1 GB host.
     if component == "geodata":
         for name, meta in (plan.get("files") or {}).items():
             if name not in GEO_FILES:
                 return fail("core_download", f"the plan names {name!r}, not a geodata file")
-            try:
-                data = (stage / name).read_bytes()
-            except OSError as exc:
-                return fail("core_download", f"the staged {name}: {exc}")
-            if hashlib.sha256(data).hexdigest() != meta.get("sha256"):
+            if not (stage / name).is_file():
+                return fail("core_download", f"the staged {name} is gone — start again")
+            if file_sha(stage / name) != meta.get("sha256"):
                 return fail("core_download", f"the staged {name} is not the file the plan checked — start again")
-            files[name] = data
+        staged = {name: stage / name for name in plan.get("files") or {}}
     else:
         if installed(ctx, component) != plan["from"]:
             return fail("core_download", f"{component} is no longer {plan['from']} — start again")
-        try:
-            data = (stage / str(plan["asset"])).read_bytes()
-        except OSError as exc:
-            return fail("core_download", f"the staged {plan['asset']}: {exc}")
-        if hashlib.sha256(data).hexdigest() != plan["sha256"]:
+        asset = stage / str(plan["asset"])
+        if not asset.is_file():
+            return fail("core_download", f"the staged {plan['asset']} is gone — start again")
+        if file_sha(asset) != plan["sha256"]:
             return fail("core_download", f"the staged {plan['asset']} is not the file the plan checked — start again")
-        try:
-            files = payload_of(component, data, str(plan.get("source") or ""))
-        except lib.WizardError as exc:
-            return fail("core_download", str(exc))
+        staged = {}
     state("core_download", "ok")
     state("core_test", "run")
     where = targets(component)
     temps: dict[str, Path] = {}
     try:
-        for name, content in files.items():
-            temps[name] = write_next_to(where[name], content, ctx.run_id)
+        if component == "geodata":
+            for name, src in staged.items():
+                with src.open("rb") as reader:
+                    temps[name], got = write_next_to(where[name], reader, ctx.run_id)
+                # The copy's own hash: the file installed is the file the plan checked.
+                if got != plan["files"][name]["sha256"]:
+                    raise lib.WizardError(f"the staged {name} changed while it was copied — start again")
+        else:
+            with payload_of(component, asset, str(plan.get("source") or "")) as readers:
+                for name, reader in readers.items():
+                    temps[name], _ = write_next_to(where[name], reader, ctx.run_id)
         journal["temps"] = [rea.unroot(p) for p in temps.values()]
         save_journal(ctx, journal)
         if component == "geodata":
@@ -879,11 +932,11 @@ def step_apply(ctx: Any) -> int:
                 tmp.unlink()
     state("core_restart", "run")
     unit = lib.CORE_UNITS[core]
-    rc, out = ctx.run(["systemctl", "restart", unit], timeout=90)
-    # The journal is read from the second after the restart: the old process's own stop is not
-    # the new one's failure.
-    journal["restarted_at"] = int(time.time()) + 1
+    # The journal is read from just BEFORE the restart (a start that fails at once is logged
+    # while systemctl still runs); journal_check skips the old process's stop.
+    journal["restarted_at"] = round(time.time() - 1, 3)
     save_journal(ctx, journal)
+    rc, out = ctx.run(["systemctl", "restart", unit], timeout=90)
     if rc != 0 or not rea.unit_active(ctx, unit):
         return fail("core_restart", f"{unit} did not come back after the restart: {out.strip()[-200:]}")
     state("core_restart", "ok")
@@ -943,18 +996,23 @@ def api_check(ctx: Any) -> tuple[str, str]:
     return "red", f"xray's API on {address} does not answer: {tail[:200]}"
 
 
-def journal_check(ctx: Any, unit: str, since: int) -> tuple[str, str]:
-    """No crash, failed start or death of the process in the unit's journal since the restart."""
+def journal_check(ctx: Any, unit: str, since: float) -> tuple[str, str]:
+    """No crash, failed start or death of the process in the unit's journal since the restart.
+    *since* is from just before it: what systemd logs before it starts the unit again
+    («Starting …» / «Started …») is the OLD process's stop — not the new one's failure — and is
+    skipped; everything from the start on counts, the first second included."""
     if not since:
         return "yellow", "the restart's time is unknown: the journal is not read"
-    wait = since + JOURNAL_WINDOW - time.time()
+    wait = since + 1 + JOURNAL_WINDOW - time.time()
     if wait > 0:
         time.sleep(wait)
     rc, out = ctx.run(["journalctl", "-u", unit, "--since", f"@{since}", "-o", "cat", "--no-pager", "-q", "-n", "300"],
                       timeout=30)
     if rc != 0:
         return "yellow", f"{unit}'s journal cannot be read"
-    bad = [ln.strip() for ln in out.splitlines() if _JOURNAL_BAD_RE.search(ln)]
+    lines = out.splitlines()
+    start = next((i for i, ln in enumerate(lines) if _JOURNAL_START_RE.match(ln.strip())), 0)
+    bad = [ln.strip() for ln in lines[start:] if _JOURNAL_BAD_RE.search(ln)]
     if bad:
         return "red", f"{unit}'s journal since the restart: {bad[0][:200]}" + (f" (+{len(bad) - 1} more)" if len(bad) > 1 else "")
     return "green", f"{unit}'s journal since the restart: no crash, failed start or exit"
@@ -1012,7 +1070,7 @@ def step_verify(ctx: Any) -> int:
             up = rc == 0 and any(len(p) >= 4 and p[3].rsplit(":", 1)[-1] == str(udp_port)
                                  for p in (line.split() for line in out.splitlines()))
             note("green" if up else "red", "listen", f"hysteria {'listens' if up else 'does not listen'} on {udp_port}/udp")
-    level, why = journal_check(ctx, unit, int(journal.get("restarted_at") or 0))
+    level, why = journal_check(ctx, unit, float(journal.get("restarted_at") or 0))
     note(level, "journal", why)
     states["core_check"] = "ok" if good else "fail"
     states["core_probe"] = "run" if good else "wait"

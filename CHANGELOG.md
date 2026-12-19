@@ -71,7 +71,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `geoip.dat` / `dlc.dat` with their `.sha256sum`, tested with the installed xray (`XRAY_LOCATION_ASSET`)
     before the swap.
   - An optional notice (off by default) tells the superadmins once about each new stable release of an
-    installed core.
+    installed core. A release counts as told only when at least one admin received the message.
+  - Downloads, hashes and copies are streamed 1 MiB at a time: no step holds a core or a geodata file whole in
+    memory. verify reads the unit's journal from before the restart, so a start that fails at once is caught.
   - Still no install-release.sh, no change to the units, and each run lives in the wizard's own unit across a
     restart of the bot. docs/core-update.md.
 

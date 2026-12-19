@@ -107,7 +107,7 @@ from services.ssh_port import SshPortMonitor
 from services.ufw import UfwApplier, UfwDeadmanMonitor
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
-from services.relay_health import broadcast_to_admins, build_relay_health_supervisor
+from services.relay_health import broadcast_to_admins, build_relay_health_supervisor, deliver_to_admins
 from services.cert import CertService
 from services.site import SiteService
 from services.dns import DnsService
@@ -1288,8 +1288,9 @@ async def _build_app(
     fallback_auto.notify = _fallback_notify
 
     async def _core_notify(component: str, tag: str) -> None:
-        await broadcast_to_admins(bot, settings.admin_ids, core_new_version_text(component, tag),
-                                  core_new_version_keyboard(component))
+        # Raises when no admin got it: the release is then not marked told and is tried again.
+        await deliver_to_admins(bot, settings.admin_ids, core_new_version_text(component, tag),
+                                core_new_version_keyboard(component))
 
     # A new stable release of an installed core, once per version — when the setting is on.
     core_update_service.notify = _core_notify
