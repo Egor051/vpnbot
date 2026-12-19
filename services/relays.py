@@ -579,6 +579,10 @@ def _filter_committed(reply: AgentReply) -> bool:
 # a status older than the bot's start by more than this is a previous run's.
 UPDATE_CLOCK_SKEW_SECONDS = 120
 UPDATE_DONE_STATES = frozenset({"succeeded", "noop", "failed"})
+# The states of the update unit (``systemctl is-active``) that PROVE it has ended. Anything
+# else — active, activating, deactivating, reloading, or "unknown" (the agent's own probe of
+# the unit timed out) — proves nothing: the deploy is followed on.
+UNIT_ENDED_STATES = frozenset({"inactive", "failed"})
 
 
 def update_kind(update: Mapping[str, Any]) -> str:
@@ -607,7 +611,7 @@ def judge_update(
     if state in UPDATE_DONE_STATES:
         return FINISHED
     if state == "running":
-        return FINISHED if unit is not None and unit not in ("active", "activating", "reloading") else RUNNING
+        return FINISHED if unit in UNIT_ENDED_STATES else RUNNING
     return STALE
 
 
@@ -1983,10 +1987,11 @@ class RelayService:
         return (await self.deploy_probe(actor_user_id, relay_id))[0]
 
     async def deploy_probe(self, actor_user_id: int, relay_id: int) -> tuple[dict[str, Any] | None, int | None]:
-        """Before a start: (the deploy running on the relay right now — :meth:`running_deploy`
-        —, the ``started_at`` of the update.json there now — the previous run, never to be
-        taken for the next one's verdict: :func:`judge_update`'s *previous*). (None, None)
-        when the agent cannot tell or cannot be reached."""
+        """Before a start: (the deploy running on the relay right now, None) — to attach to,
+        judged by its own update.json —, or (None, the ``started_at`` of the update.json there
+        now): the previous run, never to be taken for the next one's verdict
+        (:func:`judge_update`'s *previous*). (None, None) when the agent cannot tell or cannot
+        be reached."""
         relay = await self._require_managed(relay_id)
         if relay.agent is None or agent_older_than(relay.agent, AGENT_UPDATE_STATUS):
             return None, None
@@ -2001,11 +2006,13 @@ class RelayService:
         previous = stamp if isinstance(stamp, int) and not isinstance(stamp, bool) else None
         if update.get("state") != "running" or previous is None:
             return None, previous
-        if unit is not None:
-            return (update if unit in ("active", "activating", "reloading") else None), previous
-        if time.time() - previous > UPDATE_FOLLOW_LIMIT_SECONDS:
+        if unit in UNIT_ENDED_STATES or (unit is None and time.time() - previous > UPDATE_FOLLOW_LIMIT_SECONDS):
+            # Its unit is gone (or, from an agent that does not say, it is too old to be
+            # running): nothing to attach to — the next run must not take this file's verdict.
             return None, previous
-        return update, previous
+        # A deploy that runs now (or whose unit the agent could not read): followed — and
+        # its own update.json is THE one to judge, never «the previous run».
+        return update, None
 
     async def finish_followed(
         self, actor_user_id: int | None, relay_id: int, command: str, update: Mapping[str, Any], *,
