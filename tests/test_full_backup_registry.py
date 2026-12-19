@@ -273,6 +273,28 @@ def test_the_rest_of_etc_vpn_bot_leaves_its_own_entries_and_not_state_out(tmp_pa
     assert not any(p.startswith("/etc/vpn-bot/env") for p in by_path)
 
 
+@pytest.mark.parametrize(("env", "secrets"), [
+    pytest.param("MTPROTO_MANAGED_SECRETS_PATH=/srv/mtproxy/managed-secrets.json\n",
+                 "/srv/mtproxy/managed-secrets.json", id="its_own_path"),
+    pytest.param("MTPROTO_MANAGED_DIR=/srv/mtp\n", "/srv/mtp/managed-secrets.json", id="under_a_moved_dir"),
+])
+def test_mtproxys_managed_secrets_outside_the_registry_are_in_the_backup(tmp_path: Path, env: str, secrets: str) -> None:
+    """The old recovery bundle carried MTPROTO_MANAGED_SECRETS_PATH wherever .env put it
+    (deploy/run-mtproxy-managed opens it to start the proxy): so does the one backup."""
+    import io
+    import tarfile
+
+    from full_backup_fakes import make_source, take_backup
+
+    source = make_source(tmp_path / "a")
+    env_file = source.file("/opt/vpn-service/.env")
+    env_file.write_text(env_file.read_text(encoding="utf-8") + env, encoding="utf-8")
+    source.write(secrets, '{"secrets": []}\n', 0o600)
+    with tarfile.open(fileobj=io.BytesIO(take_backup(source)), mode="r:gz") as tar:
+        manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
+    assert secrets in {r["path"] for r in manifest["files"]}
+
+
 def test_the_bots_copy_of_the_registry_is_the_helpers(registry: dict[str, object]) -> None:
     """services/full_backup.py keeps a copy of the registry (the bot inspects and converts
     backups without running the helper): it must be the helper's, entry for entry."""
