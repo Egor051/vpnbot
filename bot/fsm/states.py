@@ -147,6 +147,9 @@ class DnsStates(StatesGroup):
     # «Добавить»: the new record's name, then its content.
     add_name = State()
     add_content = State()
+    # The plan shown, before «✅ Применить»: a state of its own so the TOTP gate keeps the
+    # plan across the code (require_totp keep_dialog) — no state, and the code clears it.
+    plan = State()
 
 
 class CertStates(StatesGroup):
