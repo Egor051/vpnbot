@@ -116,16 +116,15 @@ async def packages_check_relay(callback: CallbackQuery, services: Services) -> N
         assert callback.data is not None and callback.from_user is not None
         target = callback.data.rsplit(":", 1)[-1]
         service = _service(services)
-        _host_now, name = await _host(service, target)
+        host, name = await _host(service, target)
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, t("packages_refreshing", name=h(name)))
-        notice = None
         try:
-            await service.refresh_relay(callback.from_user.id, int(target))
+            # The check that just ran, not the agent's last status (it has it next poll).
+            host = await service.refresh_relay(callback.from_user.id, int(target), name) or host
             notice = t("packages_refreshed")
         except ServiceError as exc:
             notice = t("packages_refresh_failed", error=h(service_error_text(exc)))
-        host, name = await _host(service, target)
         await safe_edit_message_text(callback.message, host_text(host, name, notice), reply_markup=host_keyboard(host, target))
     except Exception as exc:
         await answer_callback_error(callback, exc)

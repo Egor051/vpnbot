@@ -29,6 +29,7 @@ from services.errors import InvalidOperation, ServiceError
 from services.packages import (
     FOLLOW_INTERVAL,
     MAIN,
+    META_AUTO,
     META_SETTINGS,
     TICK_EVERY_SECONDS,
     TRACK_KIND,
@@ -40,7 +41,8 @@ from services.packages import (
     main_packages,
     relay_packages,
 )
-from services.relays import RelayPackagesRefused
+from services.relay_ssh import RelaySshError
+from services.relays import RelayDeployDetached, RelayPackagesRefused
 from services.tracked_ops import FINISHED, RUNNING, STALE, TrackedOp, TrackedOps
 
 pytestmark = pytest.mark.timeout(60)
@@ -146,6 +148,7 @@ class Relays:
         self.relays = relays
         self.upgrade: dict[int, int | Exception] = {}
         self.statuses: dict[int, list[Any]] = {}
+        self.checks: dict[int, dict[str, Any]] = {}
         self.calls: list[str] = []
 
     async def managed_relays(self) -> list[Any]:
@@ -153,7 +156,7 @@ class Relays:
 
     async def packages_check(self, actor: int | None, relay_id: int, *, refresh: bool) -> dict[str, Any]:
         self.calls.append(f"check {relay_id} {refresh}")
-        return {"packages": {}}
+        return dict(self.checks.get(relay_id, {}))  # the engine's check (RelayService.packages_check)
 
     async def packages_upgrade(self, actor: int | None, relay_id: int, scope: str) -> dict[str, Any]:
         self.calls.append(f"upgrade {relay_id} {scope} {actor}")
@@ -435,6 +438,42 @@ async def test_auto_security_upgrades_the_relays_one_at_a_time(tmp_path: Path) -
     assert len([c for c in world.relays.calls if c.startswith("upgrade")]) == 2, "once a day"
 
 
+@pytest.mark.parametrize("change", ["window_closed", "mode_changed"])
+async def test_the_automatic_chain_stops_when_its_window_closes(tmp_path: Path, change: str) -> None:
+    """Each relay of an automatic chain starts only while the window is open and the mode is
+    still «auto security»: one ends past its end — the next waits for the next window (it is
+    not counted as done today); a chain an admin started is not bound to the window."""
+    world = World(tmp_path, [managed(3, "ru3", summary()), managed(5, "ru5", summary())])
+    await world.mode("auto_security")
+    plain = world.relays.packages_status
+
+    async def status(relay_id: int) -> dict[str, Any] | None:
+        answer = await plain(relay_id)
+        if relay_id == 3 and answer and answer["run"].get("state") == "ok":
+            if change == "window_closed":
+                world.clock[0] = OUT_OF_WINDOW
+            else:
+                await world.svc.set_mode(ADMIN, "confirm")
+        return answer
+
+    world.relays.packages_status = status  # type: ignore[method-assign]
+    world.relays.statuses = {3: [run_status("ok")], 5: [run_status("ok")]}
+    await world.tick()
+    await world.settle()
+    assert [c for c in world.relays.calls if c.startswith("upgrade")] == ["upgrade 3 security None"]
+    assert await world.tracked.all() == []
+    done = json.loads(await world.meta.get_meta(META_AUTO) or "{}")
+    assert "relay:3" in done and "relay:5" not in done, "ru5 is due again in the next window"
+
+    # An admin's chain outside the window goes on to the end.
+    world.clock[0] = OUT_OF_WINDOW
+    world.relays.calls.clear()
+    await world.svc.start_relays(ADMIN, [3, 5], "security")
+    await world.settle()
+    assert [c for c in world.relays.calls if c.startswith("upgrade")] == [f"upgrade 3 security {ADMIN}",
+                                                                          f"upgrade 5 security {ADMIN}"]
+
+
 # ── a relay chain ────────────────────────────────────────────────────────────
 async def test_a_refused_relay_is_reported_and_the_next_goes_on(tmp_path: Path) -> None:
     world = World(tmp_path, [managed(3, "ru3", summary()), managed(5, "ru5", summary())])
@@ -450,6 +489,26 @@ async def test_a_refused_relay_is_reported_and_the_next_goes_on(tmp_path: Path) 
     done = [r for r in world.audit.rows if r["action"] == "relay_packages_done"]
     assert len(done) == 1 and done[0]["details"] == {"name": "ru5", "scope": "security", "state": "ok", "reason": "",
                                                      "installed": 2}
+    assert await world.tracked.all() == []
+
+
+async def test_a_lost_start_answer_is_followed_not_reported_refused(tmp_path: Path) -> None:
+    """The ssh session of ``pkg-upgrade`` died (RelayDeployDetached): the run may go on on
+    the relay, so the chain follows ``pkg-status`` from the bot's start time — done here —
+    and only a run that never shows up is «lost» (unconfirmed), never «refused»."""
+    world = World(tmp_path, [managed(3, "ru3", summary()), managed(5, "ru5", summary())])
+    dropped = RelaySshError("ssh-соединение оборвалось", key="relay_ssh_dropped")
+    world.relays.upgrade[3] = RelayDeployDetached(command="pkg-upgrade scope=security", started_at=STARTED,
+                                                  cause=dropped)
+    world.relays.upgrade[5] = RelayDeployDetached(command="pkg-upgrade scope=security", started_at=STARTED,
+                                                  cause=dropped)
+    world.relays.statuses[3] = [run_status("running", step="upgrade"), run_status("ok", installed=["openssl"])]
+    world.relays.statuses[5] = [run_status("ok", started_at=STARTED - 86400, unit="inactive")]  # an old run only
+    await world.svc.start_relays(ADMIN, [3, 5], "security")
+    await world.settle()
+    final = [(r.kind, r.relay) for r in world.reports if r.kind != "progress"]
+    assert final == [("done", "ru3"), ("lost", "ru5")]
+    assert world.reports[-1].outcome == "unconfirmed"
     assert await world.tracked.all() == []
 
 

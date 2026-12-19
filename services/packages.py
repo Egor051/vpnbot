@@ -43,6 +43,7 @@ from models.dto import Relay, WizardRun
 from models.enums import AuditEntityType
 from services.audit import AuditService
 from services.errors import InvalidOperation, ServiceError
+from services.relays import RelayDeployDetached
 from services.tracked_ops import (
     FINISHED,
     OUTCOME_FINISHED,
@@ -230,6 +231,12 @@ def _texts(value: object, limit: int, chars: int = 120) -> tuple[str, ...]:
 
 def main_packages(data: Mapping[str, Any]) -> HostPackages | None:
     """The main server's check.json (scripts/vpn-pkg-update check) as a :class:`HostPackages`."""
+    return check_packages(data, host=MAIN, relay_id=None)
+
+
+def check_packages(data: Mapping[str, Any], *, host: str, relay_id: int | None) -> HostPackages | None:
+    """A whole check (scripts/vpn-pkg-update check: main's check.json, a relay's fresh
+    ``pkg-check refresh=1``) as a :class:`HostPackages`."""
     if not data:
         return None
     counts = _mapping(data.get("counts"))
@@ -255,7 +262,7 @@ def main_packages(data: Mapping[str, Any]) -> HostPackages | None:
     )
     checked = data.get("checked_at")
     return HostPackages(
-        host=MAIN, relay_id=None, checked_at=checked if isinstance(checked, int) else None,
+        host=host, relay_id=relay_id, checked_at=checked if isinstance(checked, int) else None,
         ok=data.get("ok") is True, security=_int(counts.get("security")), kernel=_int(counts.get("kernel")),
         other=_int(counts.get("other")), kernel_security=_int(counts.get("kernel_security")),
         digest=str(data.get("digest") or "")[:16], sources_broken=sources, broken_count=len(broken),
@@ -453,12 +460,14 @@ class PackagesService:
             return []
         return [(r, relay_packages(r)) for r in await self.relays.managed_relays()]
 
-    async def refresh_relay(self, actor_user_id: int, relay_id: int) -> dict[str, Any]:
-        """A fresh check on a relay (apt-get update there); its status carries the summary next poll."""
+    async def refresh_relay(self, actor_user_id: int, relay_id: int, name: str) -> HostPackages | None:
+        """A fresh check on a relay (apt-get update there), as the screen shows it: the
+        agent's status carries its summary only at the next poll."""
         await self.users.require_superadmin(actor_user_id)
         if self.relays is None:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
-        return await self.relays.packages_check(actor_user_id, relay_id, refresh=True)
+        data = await self.relays.packages_check(actor_user_id, relay_id, refresh=True)
+        return check_packages(data, host=name, relay_id=relay_id)
 
     # ── the main server: the wizard ──────────────────────────────────────────
     async def start_main(self, actor_user_id: int, scope: str, *, chat_id: int | None = None,
@@ -529,9 +538,24 @@ class PackagesService:
         assert self.relays is not None and self.tracked is not None
         while ids:
             relay_id, rest = ids[0], ids[1:]
+            if actor is None:
+                # The automatic chain (the maintenance window): each relay starts only while
+                # the window is open and the mode still says so; the rest wait for the next
+                # window (marked done only once started — _auto_relays).
+                day = await self._auto_day()
+                if day is None:
+                    logger.info("The automatic packages chain stops: the window closed or the mode changed "
+                                "(%d relay(s) left for the next window)", len(ids))
+                    return
+                await self._mark_auto(f"relay:{relay_id}", day)
             name = await self._relay_name(relay_id)
             try:
                 started = await self.relays.packages_upgrade(actor, relay_id, scope)
+            except RelayDeployDetached as exc:
+                # The answer was lost, not refused: the run may go on on the relay. Follow
+                # pkg-status from the bot's start time; a run that never shows up within
+                # FOLLOW_START_GRACE is reported «lost» (unconfirmed).
+                started = {"started_at": exc.started_at}
             except ServiceError as exc:
                 await self._report(RelayRunReport(
                     kind="refused", relay_id=relay_id, relay=name, scope=scope, chat_id=chat_id, message_id=message_id,
@@ -692,9 +716,18 @@ class PackagesService:
                and done.get(h.key) != today]
         if not due:
             return
-        for host in due:
-            await self._mark_auto(host.key, today)
+        # Each one is marked done for today as it starts (_start_next): one left over when
+        # the window closes is due again in the next window.
         await self._start_next(None, [h.relay_id for h in due if h.relay_id is not None], "security", None, None)
+
+    async def _auto_day(self) -> str | None:
+        """The day an automatic start counts for (UTC) — None: not now (the mode is no longer
+        «auto security», or the window is closed)."""
+        settings = await self.settings()
+        now = datetime.fromtimestamp(self.clock(), UTC)
+        if settings.mode != "auto_security" or not settings.in_window(now):
+            return None
+        return now.strftime("%Y-%m-%d")
 
 
 REASON_TEXT_KEYS = {"kernel": "packages_reason_kernel", "glibc": "packages_reason_glibc",

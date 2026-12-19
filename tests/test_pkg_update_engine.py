@@ -465,3 +465,127 @@ def test_a_sources_credentials_never_reach_the_files(host: PkgHost) -> None:
     assert run["state"] == "failed"
     for name in ("check.json", "run.json", "run.log"):
         assert SECRET not in host.file(f"/var/lib/vpn-pkg-update/{name}").read_text(encoding="utf-8"), name
+
+
+# ── a command's output is read in chunks, never held whole ─────────────────────
+
+
+def _peak_of(call: Any) -> tuple[Any, int]:
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        result = call()
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return result, peak
+
+
+def test_a_commands_output_is_bounded_while_it_is_read() -> None:
+    """32 MiB on stdout: the last OUT_MAX bytes come back, and the reader never held much more."""
+    script = "import sys; out = sys.stdout.buffer; [out.write(b'x' * 1023 + b'\\n') for _ in range(32 * 1024)]; out.write(b'END')"
+    host = eng.Host()
+    (rc, out), peak = _peak_of(lambda: host.run([sys.executable, "-c", script], timeout=60))
+    assert rc == 0
+    assert out.endswith("END") and len(out) <= eng.OUT_MAX
+    assert peak < 3 * eng.OUT_MAX, f"peak {peak >> 20} MiB while reading 32 MiB of output"
+
+
+def test_a_command_past_its_timeout_is_killed_and_reported() -> None:
+    host = eng.Host()
+    rc, out = host.run([sys.executable, "-c", "import time; print('started', flush=True); time.sleep(30)"], timeout=1)
+    assert rc == 124 and "timed out after 1s" in out
+
+
+def test_a_streamed_line_without_an_end_is_cut_not_held() -> None:
+    script = "import sys; sys.stdout.write('a' * (8 << 20)); sys.stdout.write('\\nnext\\n')"
+    lines: list[str] = []
+    host = eng.Host()
+    rc, peak = _peak_of(lambda: host.stream([sys.executable, "-c", script], env=None, on_line=lines.append))
+    assert rc == 0
+    assert lines == ["a" * 2000, "next"]
+    assert peak < (2 << 20), f"peak {peak >> 20} MiB for one 8 MiB line"
+
+
+# --------------------------------------------------------------------------- #
+# reboot-guard: main's even-day-reboot.service skips its run while an upgrade runs
+# (deploy/host/systemd/even-day-reboot-main-guard.conf, ExecCondition=)
+# --------------------------------------------------------------------------- #
+def _running(host: PkgHost, state: str, *, pid: int | None = 4242, age: int = 5) -> None:
+    import time
+    run = {"v": 1, "scope": "security", "state": state, "started_at": int(time.time()) - age, "step": "install"}
+    if pid is not None:
+        run["pid"] = pid
+    path = host.file(eng.RUN_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(run), encoding="utf-8")
+
+
+def _process(host: PkgHost, pid: int, *argv: str) -> None:
+    proc = host.root / "proc" / str(pid)
+    proc.mkdir(parents=True, exist_ok=True)
+    (proc / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+
+
+def test_the_reboot_guard_is_quiet_when_nothing_runs(host: PkgHost) -> None:
+    rc, data = host.run("reboot-guard")
+    assert rc == 0 and data == {"busy": False, "reasons": []}
+    _running(host, "ok", pid=None)
+    assert host.run("reboot-guard")[0] == 0
+
+
+def test_the_reboot_guard_waits_for_the_dpkg_lock(host: PkgHost) -> None:
+    with fk.dpkg_locked(host.root):
+        rc, data = host.run("reboot-guard")
+    assert rc == 1 and data["busy"] is True and [r["key"] for r in data["reasons"]] == ["dpkg_lock"]
+
+
+@pytest.mark.parametrize("argv", [
+    pytest.param(("/usr/bin/python3", "/usr/local/sbin/vpn-bot-wizard-packages", "apply"), id="the_wizards_run"),
+    pytest.param(("/usr/bin/python3", "/usr/local/sbin/vpn-pkg-update", "run", "--scope", "all"), id="the_units_run"),
+])
+def test_the_reboot_guard_waits_for_a_running_upgrade(host: PkgHost, argv: tuple[str, ...]) -> None:
+    _running(host, "running")
+    _process(host, 4242, *argv)
+    rc, data = host.run("reboot-guard")
+    assert rc == 1 and [r["key"] for r in data["reasons"]] == ["upgrade"]
+
+
+def test_a_stale_run_file_does_not_stop_the_reboot(host: PkgHost) -> None:
+    _running(host, "running")  # its process is gone (a crash, the last reboot)
+    assert host.run("reboot-guard")[0] == 0
+    _process(host, 4242, "/usr/sbin/nginx")  # the pid now names somebody else
+    assert host.run("reboot-guard")[0] == 0
+
+
+def test_an_upgrade_being_started_holds_the_reboot_for_a_while(host: PkgHost) -> None:
+    _running(host, "starting", pid=None)
+    assert host.run("reboot-guard")[0] == 1
+    _running(host, "starting", pid=None, age=3600)  # systemd-run never came back
+    assert host.run("reboot-guard")[0] == 0
+
+
+# --------------------------------------------------------------------------- #
+# A simulation past MAX_PACKAGES: the stored list is cut, the selection is not
+# --------------------------------------------------------------------------- #
+def _long_simulation(others: int) -> str:
+    lines = [f"Inst lib{i:04d} [1.0-1] (1.0-2 Ubuntu:22.04/jammy-updates [amd64])" for i in range(others)]
+    lines.append("Inst openssl [3.0.2-0ubuntu1.15] (3.0.2-0ubuntu1.18 Ubuntu:22.04/jammy-security [amd64])")
+    lines.append("Inst libssl3 [3.0.2-0ubuntu1.15] (3.0.2-0ubuntu1.18 Ubuntu:22.04/jammy-security [amd64])")
+    return "\n".join(lines) + "\n"
+
+
+def test_a_long_simulation_still_counts_and_selects_every_security_package(host: PkgHost) -> None:
+    others = eng.MAX_PACKAGES + 50
+    host.put("apt-sim", _long_simulation(others))
+    _, data = host.run("check")
+    assert len(data["packages"]) == eng.MAX_PACKAGES, "the kept list stays bounded"
+    assert data["total"] == others + 2
+    assert data["counts"]["security"] == 2 and data["counts"]["other"] == others
+    assert data["selected"] == {"security": 2, "all": others + 2}
+    rc, run = host.run("run", "--scope", "security", "--started", "1700000000")
+    assert rc == 0, run
+    argv = (host.sd / "apt-run-argv").read_text(encoding="utf-8").split()
+    assert argv[-4:] == ["install", "--only-upgrade", "openssl", "libssl3"]
+    assert run["planned"] == 2

@@ -2170,16 +2170,35 @@ class RelayService:
     async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str) -> dict[str, Any]:
         """``pkg-upgrade scope=…`` (agent 14+): the upgrade starts in the relay's own unit —
         {"started_at", "scope"} — or :class:`RelayPackagesRefused` with the agent's reason.
+        A session cut before the answer: :class:`RelayDeployDetached` (follow ``pkg-status``).
         *actor_user_id* None: the bot itself (the maintenance window)."""
         if scope not in ("security", "all"):
             raise InvalidOperation("scope: security | all", key="packages_bad_scope")
         if actor_user_id is not None:
             await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id)
+        command = f"pkg-upgrade scope={scope}"
+        asked_at = int(time.time())
         try:
-            reply = await self._call(relay, f"pkg-upgrade scope={scope}", timeout=240.0)
+            try:
+                reply = await self._call(relay, command, timeout=240.0)
+            except RelaySshError as exc:
+                # A session that was cut may have started the engine's unit before its
+                # answer was lost: the caller follows ``pkg-status`` (RelayDeployDetached),
+                # as for an update. One that never connected started nothing.
+                if exc.key not in DETACHED_SSH_KEYS:
+                    raise
+                await self._audit(actor_user_id, "relay_packages_upgrade", relay.id,
+                                  {"name": relay.name, "scope": scope, "detached": True, "result": exc.key})
+                raise RelayDeployDetached(command=command, started_at=asked_at, cause=exc) from exc
         finally:
             self._busy.discard(relay.id)
+        if reply.returncode < 0:
+            # ssh itself was killed by a signal (the bot's own stop): the session died.
+            cause = RelaySshError("ssh-соединение оборвалось", key="relay_ssh_dropped")
+            await self._audit(actor_user_id, "relay_packages_upgrade", relay.id,
+                              {"name": relay.name, "scope": scope, "detached": True, "result": cause.key})
+            raise RelayDeployDetached(command=command, started_at=asked_at, cause=cause)
         if unknown_request(reply):
             raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
         refused = "" if reply.ok else str(reply.payload.get("refused") or "failed")[:32]

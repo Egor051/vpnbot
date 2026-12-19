@@ -46,6 +46,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 |---|---|---|---|---|
 | `/etc/logrotate.d/xray` | repo-managed (`logrotate`) | deploy.sh | `/etc/logrotate.d` | `copytruncate`: xray не умеет переоткрывать логи, а пишет их с `O_APPEND` |
 | `/etc/systemd/system/even-day-reboot.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | перезагружает хост — деплой его **никогда** не запускает |
+| `/etc/systemd/system/even-day-reboot.service.d/10-vpn-bot-guard.conf` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | `ExecCondition=vpn-pkg-update reboot-guard`: прогон пропускается, пока идёт обновление пакетов ОС или занята блокировка dpkg — [packages.ru.md](packages.ru.md#плановая-перезагрузка) |
 | `/etc/systemd/system/even-day-reboot.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | дни 5,10,…,30 в 01:00 UTC (04:00 MSK) — каждый 5-й день, имя историческое; прогон, пропущенный, пока хост был выключен, не догоняется после загрузки (`Persistent=false`); `enable --now` только если он был enabled или файла не было |
 | `/etc/sysctl.d/90-no-mptcp.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | MPTCP выключен до ядра с исправлением CVE-2026-98432; файл побайтно равен копии хоста, поэтому причина записана здесь, а не в нём |
 | `/etc/sysctl.d/99-bbr.conf` | repo-managed (`sysctl`) | deploy.sh | `/etc/sysctl.d` | `fq` + BBR |

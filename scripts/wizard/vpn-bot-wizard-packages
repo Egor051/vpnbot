@@ -105,6 +105,12 @@ def package_line(p: dict[str, Any]) -> str:
     return f"  {p['name']} {p.get('from') or '(new)'} → {p.get('to')}{marks}"
 
 
+def count_of(data: dict[str, Any], scope: str, names: list[str]) -> int:
+    """The packages *scope* upgrades: the check's count of every package (its kept list
+    is cut), else the names selected from that list."""
+    return int((data.get("selected") or {}).get(scope, len(names)))
+
+
 # --------------------------------------------------------------------------- #
 def step_plan(ctx: Any) -> int:
     engine, host = host_of(ctx)
@@ -138,15 +144,20 @@ def step_plan(ctx: Any) -> int:
                       "text": "a reboot is required already (" + ", ".join(data["reboot"]["reasons"]) + ")"})
     item_lines = emit(ctx, items)
     blocked = any(i["level"] == "red" for i in items)
-    noop = not names and not blocked
+    # The kept list is the first MAX_PACKAGES of the simulation; the counts and the run's
+    # selection are of every package (engine.check: total, selected).
+    count = count_of(data, scope, names)
+    total = int(data.get("total") or len(packages))
+    noop = not count and not blocked
     c = data["counts"]
     lines = [f"scope: {scope}",
              f"available: security {c['security']}, kernel {c['kernel']}, other {c['other']}",
-             f"to install: {len(names)} package(s)"]
-    lines += [package_line(p) for p in chosen[:SHOWN]]
-    if len(chosen) > SHOWN:
-        lines.append(f"  … and {len(chosen) - SHOWN} more")
-    left = len(packages) - len(names)
+             f"to install: {count} package(s)"]
+    shown = chosen[:SHOWN]
+    lines += [package_line(p) for p in shown]
+    if count > len(shown):
+        lines.append(f"  … and {count - len(shown)} more")
+    left = total - count
     if left > 0:
         lines.append(f"not in this run: {left} package(s)" + (" (not security, or held)" if scope == "security" else " (held)"))
     lines += item_lines
@@ -157,7 +168,7 @@ def step_plan(ctx: Any) -> int:
     else:
         lines.append("apply: apt-get, non-interactive; a changed conffile keeps your version (the package's is listed); "
                      "the services on needrestart's list are restarted — the bot too; a reboot is offered when required")
-    ctx.event("plan", text="\n".join(lines), blocked=blocked, noop=noop, count=len(names), scope=scope)
+    ctx.event("plan", text="\n".join(lines), blocked=blocked, noop=noop, count=count, scope=scope)
     return 1 if blocked else 0
 
 

@@ -58,9 +58,21 @@ and the full list on «🔄 Проверить сейчас» / `pkg-check`.
 | `выкл` (default) | nothing is told, nothing is installed by the bot |
 | `только уведомлять` | a new set of updates is told once per host (a set = its packages and versions; the same set is never told twice); a reboot required is told once per reasons |
 | `по подтверждению` | the same notices, with the buttons that start the run |
-| `авто security в окне` | security updates are installed by the bot in the window (UTC; start 00–05 or 21–23, length 1, 2, 3, 4 or 6 h; default 03:00–05:00), once a day per host — main through the wizard, the relays one at a time; everything else is told with its buttons |
+| `авто security в окне` | security updates are installed by the bot in the window (UTC; start 00–05 or 21–23, length 1, 2, 3, 4 or 6 h; default 03:00–05:00), once a day per host — main through the wizard, the relays one at a time (each starts only while the window is open and the mode is still this one; the ones left when it closes go in the next window); everything else is told with its buttons |
 
 The default window keeps clear of the scheduled reboot at 01:00 UTC (every 5th day).
+
+### The scheduled reboot
+
+The default window keeps clear of it, but a window the admin moved (or a run started by hand) can meet it.
+So on main `even-day-reboot.service` asks the engine first (`ExecCondition=/usr/local/sbin/vpn-pkg-update
+reboot-guard`, the drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`, installed by the deploy): while
+an upgrade runs (run.json says `running` and its process is alive, or `starting` for under 10 minutes) or
+another package manager holds the dpkg lock, that reboot is **skipped** — systemd logs a failed condition,
+not an error — and the next slot is five days later (`Persistent=false`). A reboot in the middle of dpkg
+would leave half-configured packages. A relay's slot waits the same way for `vpn-pkg-update.service`
+([relay.md](relay.md#scheduled-reboot)). Check: `systemctl cat even-day-reboot.service` shows the
+`ExecCondition=` line; `journalctl -u even-day-reboot.service` shows a skipped run with its reason.
 
 A notice counts as told only when at least one admin received it. When Telegram is down, the notice is
 sent again at the bot's next pass (every 10 minutes).

@@ -196,6 +196,23 @@ async def test_the_menu_and_a_host(tmp_path: Path) -> None:
     assert cb.alerts[-1][1] is True, "a relay that is gone"
 
 
+async def test_a_relays_fresh_check_is_what_the_screen_shows(tmp_path: Path) -> None:
+    """«Проверить» on a relay: the screen shows the check that just ran, not the summary
+    of the agent's last status (it carries the fresh one only at the next poll)."""
+    world, services = env(tmp_path, relays=[managed(3, "ru3", summary(security=2))])
+    fresh = {**CHECK, "checked_at": 1766100000,
+             "packages": [{"name": f"lib{i}", "from": "1", "to": "2", "security": True, "kernel": False}
+                          for i in range(7)],
+             "counts": {"security": 7, "kernel": 0, "other": 0, "kernel_security": 0}}
+    world.relays.checks[3] = fresh
+    cb = Callback("pkg:chk:3")
+    await admin_packages.packages_check_relay(cb, services)  # type: ignore[arg-type]
+    assert world.relays.calls == ["check 3 True"]
+    text = cb.message.edits[-1]
+    assert "lib0" in text and t("packages_refreshed") in text
+    assert t("packages_class_security", n=7, names="x").split("x")[0] in text
+
+
 async def test_main_with_totp_asks_the_code_first(tmp_path: Path) -> None:
     _world, services = env(tmp_path, totp=True)
     state = fsm()

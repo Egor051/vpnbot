@@ -57,6 +57,8 @@ MAIN_TIMER = ROOT / "deploy" / "host" / "systemd" / "even-day-reboot.timer"
 INVARIANTS = ROOT / "deploy" / "host" / "invariants.list"
 DROPIN_DST = "/etc/systemd/system/even-day-reboot.timer.d/10-vpnrelay-offset.conf"
 GUARD_DST = "/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf"
+MAIN_GUARD = ROOT / "deploy" / "host" / "systemd" / "even-day-reboot-main-guard.conf"
+MAIN_GUARD_DST = "/etc/systemd/system/even-day-reboot.service.d/10-vpn-bot-guard.conf"
 
 pytestmark = pytest.mark.timeout(60)
 
@@ -283,12 +285,22 @@ def test_the_relay_registry_carries_the_reboot_and_main_keeps_its_own() -> None:
                                 "root:root", "unit", "relay"]
     assert relay[DROPIN_DST] == ["deploy/host/systemd/even-day-reboot-relay-offset.conf", DROPIN_DST, "0644",
                                  "root:root", "unit", "relay", "render=reboot-offset;restart=even-day-reboot.timer"]
-    # main: the two units as before, no drop-in of the relay's.
+    # main: the two units as before, no drop-in of the relay's — and its own guard: the
+    # reboot is skipped while an OS packages upgrade runs (docs/packages.md).
     assert main[f"{unit}.service"] == ["deploy/host/systemd/even-day-reboot.service", f"{unit}.service", "0644",
                                        "root:root", "unit", "main"]
     assert main[f"{unit}.timer"] == ["deploy/host/systemd/even-day-reboot.timer", f"{unit}.timer", "0644",
                                      "root:root", "unit", "main"]
-    assert GUARD_DST not in main and DROPIN_DST not in main
+    assert main[MAIN_GUARD_DST] == ["deploy/host/systemd/even-day-reboot-main-guard.conf", MAIN_GUARD_DST, "0644",
+                                    "root:root", "unit", "main"]
+    assert GUARD_DST not in main and DROPIN_DST not in main and MAIN_GUARD_DST not in relay
+
+
+def test_mains_guard_waits_for_the_packages_upgrade() -> None:
+    guard = [ln for ln in MAIN_GUARD.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    assert guard == ["[Service]", "ExecCondition=/usr/local/sbin/vpn-pkg-update reboot-guard"]
+    # The engine is installed on main (and on every relay) by the same registry.
+    assert '"scripts/vpn-pkg-update|/usr/local/sbin/vpn-pkg-update|required"' in DEPLOY_SH.read_text(encoding="utf-8")
 
 
 def test_host_check_expects_the_timer_on_both_roles() -> None:
