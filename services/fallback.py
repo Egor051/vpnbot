@@ -91,15 +91,11 @@ from typing import Any
 
 from adapters.clock import ClockProvider
 from adapters.cloudflare_dns import (
-    CloudflareDns,
     CloudflareTokenFile,
-    DnsApiError,
-    DnsRecord,
     DnsTokenMissing,
     DnsZone,
     DohAnswer,
     fingerprint,
-    valid_token,
 )
 from adapters.ip_asn import lookup_country
 from config import validators
@@ -459,7 +455,7 @@ class FallbackService:
         clock: ClockProvider,
         settings: Settings,
         token_file: CloudflareTokenFile,
-        dns: CloudflareDns,
+        dns_service: DnsService,
         doh: Doh,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
@@ -467,7 +463,6 @@ class FallbackService:
         verify_interval: float = VERIFY_INTERVAL_SECONDS,
         endpoints: ProxyEndpoints | None = None,
         modules: Any | None = None,
-        dns_service: DnsService | None = None,
     ) -> None:
         self.repo = repo
         self.relays_repo = relays_repo
@@ -477,22 +472,26 @@ class FallbackService:
         self.clock = clock
         self.settings = settings
         self.token_file = token_file
-        self.dns = dns
+        # The bot's DNS (services/dns.py) — THE way to Cloudflare: the ONE token check
+        # (verify, zone, read, a TXT probe written and deleted), the ONE write path of an
+        # A record (proxied=false, TTL 60) and the ONE list of the records the bot owns —
+        # the hub's origin is one of them.
+        self.dns_service = dns_service
         self._doh = doh
         self._sleep = sleep
         self._monotonic = monotonic
         self._verify_timeout = verify_timeout
         self._verify_interval = verify_interval
-        # The switch's lock. With the DNS service it IS the DNS service's lock: the token
-        # (one file for the fallback, the certificate and the bot's records) is never
-        # replaced or deleted while a switch writes names with it.
-        self._lock = dns_service.lock if dns_service is not None else asyncio.Lock()
+        # The switch's lock IS the DNS service's lock: the token (one file for the
+        # fallback, the certificate and the bot's records) is never replaced or deleted
+        # while a switch writes names with it.
+        self._lock = dns_service.lock
         # Reconciles one at a time (services/fallback.py, «RECONCILED»): they hold the
         # switch's lock only to plan and to record, never across an agent call.
         self._reconcile_lock = asyncio.Lock()
         # Shared with the DNS service (its zone_cache): a token changed from the
         # certificate screen clears the fallback's zones too.
-        self._zones: dict[str, DnsZone] = dns_service.zone_cache if dns_service is not None else {}
+        self._zones: dict[str, DnsZone] = dns_service.zone_cache
         # What the health loop asks synchronously (refresh_state keeps it current).
         self._mode_on = False
         self._names: frozenset[str] = frozenset()
@@ -513,11 +512,6 @@ class FallbackService:
         self.proxy_alert: Callable[[ProxyAlert], Awaitable[None]] | None = None
         self._reconcile_task: asyncio.Task[ProxyReconcile] | None = None
         self._vpn_gap_logged: tuple[int, ...] | None = None
-        # The bot's DNS (services/dns.py): the ONE token check (verify, zone, read, a
-        # TXT probe written and deleted) and the ONE list of the records the bot owns —
-        # the hub's origin is one of them. None (tests of old): the token is only
-        # verified and the origin is written without a row of ownership.
-        self.dns_service = dns_service
 
     # ── state for the health loop ─────────────────────────────────────────────
 
@@ -1008,12 +1002,10 @@ class FallbackService:
         if not valid_dns_name(target):
             raise InvalidOperation("нет имени для проверки зоны", key="fb_err_bad_name", params={"value": target})
         self._token()
-        generation = self._zone_generation()
         try:
-            zone = await self.dns.find_zone(target)
-        except DnsApiError as exc:
+            zone = await self.dns_service.zone(target)
+        except InvalidOperation as exc:
             raise InvalidOperation(str(exc), key="fb_err_token_zone", params={"name": target, "error": str(exc)}) from None
-        self._remember_zone(target, zone, generation)
         return zone.name
 
     async def hub_candidates(self, actor_user_id: int) -> list[HubCandidate]:
@@ -1093,57 +1085,29 @@ class FallbackService:
     async def set_token(self, actor_user_id: int, token: str) -> str:
         """Check the token with the API, then store it (0600). Returns its status.
 
-        With the DNS service (the bot): THE check of services/dns.py on the zone of
-        HYSTERIA2_SNI — verify, the zone visible, readable, and writable (a TXT probe
-        created and deleted) — before anything is stored; the same file the certificate's
-        DNS-01 uses (one token per bot)."""
+        THE check of services/dns.py on the zone of HYSTERIA2_SNI — verify, the zone
+        visible, readable, and writable (a TXT probe created and deleted) — before
+        anything is stored; the same file the certificate's DNS-01 uses (one token per bot)."""
         await self.users.require_superadmin(actor_user_id)
-        if self.dns_service is not None:
-            target = (self.settings.hysteria2_sni or "").strip().lower()
-            if not target:
-                names = await self.repo.list_names()
-                target = names[0].name if names else ""
-            if not valid_dns_name(target):
-                raise InvalidOperation("нет имени для проверки зоны", key="fb_err_bad_name", params={"value": target})
-            check = await self.dns_service.set_token(
-                actor_user_id, token, target, audit_action="failover_token_set", audit_rejected="failover_token_rejected",
-            )
-            async with self._lock:
-                self._zones.clear()
-                self._zones[target] = check.zone
-            return check.status
-        value = (token or "").strip()
-        if not valid_token(value):
-            raise InvalidOperation("не похоже на токен", key="fb_err_token_format")
-        probe = self.dns.with_token(value)
-        try:
-            status = await probe.verify_token()
-        except DnsApiError as exc:
-            await self._audit(actor_user_id, "failover_token_rejected", {"token_fp": fingerprint(value)})
-            raise InvalidOperation(str(exc), key="fb_err_token_rejected", params={"error": str(exc)}) from None
-        if status != "active":
-            raise InvalidOperation("токен не активен", key="fb_err_token_inactive", params={"status": status})
+        target = (self.settings.hysteria2_sni or "").strip().lower()
+        if not target:
+            names = await self.repo.list_names()
+            target = names[0].name if names else ""
+        if not valid_dns_name(target):
+            raise InvalidOperation("нет имени для проверки зоны", key="fb_err_bad_name", params={"value": target})
+        check = await self.dns_service.set_token(
+            actor_user_id, token, target, audit_action="failover_token_set", audit_rejected="failover_token_rejected",
+        )
         async with self._lock:
-            try:
-                self.token_file.save(value)
-            except DnsTokenMissing as exc:
-                raise ServiceError(str(exc), key="fb_err_token_unwritable", params={"path": str(self.token_file.path)}) from None
             self._zones.clear()
-        await self._audit(actor_user_id, "failover_token_set", {"token_fp": fingerprint(value), "status": status})
-        return status
+            self._zones[target] = check.zone
+        return check.status
 
     async def delete_token(self, actor_user_id: int) -> bool:
         await self.users.require_superadmin(actor_user_id)
-        if self.dns_service is not None:
-            removed = await self.dns_service.delete_token(actor_user_id, audit_action="failover_token_deleted")
-            async with self._lock:
-                self._zones.clear()
-            return removed
+        removed = await self.dns_service.delete_token(actor_user_id, audit_action="failover_token_deleted")
         async with self._lock:
-            removed = self.token_file.delete()
             self._zones.clear()
-        if removed:
-            await self._audit(actor_user_id, "failover_token_deleted", {})
         return removed
 
     # ── settings ──────────────────────────────────────────────────────────────
@@ -1253,13 +1217,10 @@ class FallbackService:
             main = await self.main_ipv4()
             if main is None:
                 raise InvalidOperation("нет IPv4 main", key="fb_err_no_main_ipv4")
-            if self.dns_service is not None:
-                # The origin is a record the bot OWNS (dns_records, purpose
-                # 'fallback_origin'): the one list W4/W5 rewrite when main's address moves.
-                written = await self.dns_service.upsert_a(actor_user_id, name, main, purpose="fallback_origin")
-                created = written.change == "created"
-            else:
-                created = await self._ensure_record(name, main)
+            # The origin is a record the bot OWNS (dns_records, purpose 'fallback_origin'):
+            # the one list W4/W5 rewrite when main's address moves.
+            written = await self.dns_service.upsert_a(actor_user_id, name, main, purpose="fallback_origin")
+            created = written.change == "created"
             answers = await self._wait_resolves(name, main)
             if not NameResult(name=name, ok=True, ipv4=main, doh=tuple(answers)).propagated:
                 raise InvalidOperation(
@@ -1422,7 +1383,7 @@ class FallbackService:
             allowed.add(name.applied_ipv4)
         try:
             await self._ensure_record(name.name, address, allowed=allowed)
-        except (DnsApiError, InvalidOperation) as exc:
+        except InvalidOperation as exc:
             error = str(exc)
             await self.repo.record_error(name.id, error)
             logger.warning("Fallback: %s -> %s not written: %s", name.name, address, error)
@@ -1469,10 +1430,10 @@ class FallbackService:
         items.append(PreflightItem("fb_pf_names", bool(names), {"count": len(names)}))
         token_ok = False
         try:
-            status = await self.dns.verify_token()
+            status = await self.dns_service.token_status()
             token_ok = status == "active"
             items.append(PreflightItem("fb_pf_token", token_ok, {"status": status}))
-        except DnsApiError as exc:
+        except InvalidOperation as exc:
             items.append(PreflightItem("fb_pf_token", False, {"status": str(exc)}))
         hubs = await self.relays_repo.list_hubs()
         hub = select_hub(hubs)
@@ -1576,10 +1537,9 @@ class FallbackService:
 
     async def _preflight_name(self, name: str, allowed: set[str]) -> list[PreflightItem]:
         try:
-            zone = await self._zone(name)
-            records = await self.dns.records(zone.id, name, "A")
-            aaaa = await self.dns.records(zone.id, name, "AAAA")
-        except DnsApiError as exc:
+            records = await self.dns_service.records(name, "A")
+            aaaa = await self.dns_service.records(name, "AAAA")
+        except InvalidOperation as exc:
             return [PreflightItem("fb_pf_record_error", False, {"name": name, "error": str(exc)})]
         items: list[PreflightItem] = []
         if len(records) != 1:
@@ -1606,72 +1566,21 @@ class FallbackService:
         except DnsTokenMissing as exc:
             raise InvalidOperation(str(exc), key="fb_err_no_token") from None
 
-    async def _zone(self, name: str) -> DnsZone:
-        cached = self._zones.get(name)
-        if cached is not None:
-            return cached
-        generation = self._zone_generation()
-        zone = await self.dns.find_zone(name)
-        self._remember_zone(name, zone, generation)
-        return zone
-
-    def _zone_generation(self) -> int:
-        return self.dns_service.zone_generation if self.dns_service is not None else 0
-
-    def _remember_zone(self, name: str, zone: DnsZone, generation: int) -> None:
-        """Cache *zone* unless the token changed while it was looked up (the DNS service's
-        generation; the cache is the DNS service's own)."""
-        if self.dns_service is not None:
-            self.dns_service.remember_zone(name, zone, generation)
-        else:
-            self._zones[name] = zone
-
     async def _ensure_record(self, name: str, address: str, *, allowed: set[str] | None = None) -> bool:
-        """The A record of *name* holds *address* (``proxied=false``, TTL 60).
-        True when it had to be created. Refused — nothing written — for a name with
-        several A records, a proxied one, or (with *allowed*) one that points at an
-        address that is neither the main server nor the hub."""
+        """The A record of *name* holds *address* (``proxied=false``, TTL 60), through
+        THE write path of every A record the bot touches (services/dns.py) — the same
+        refusals, in this screen's words: several A records, a proxied one, or (with
+        *allowed*) one that points at an address that is neither the main server nor
+        the hub. True when it had to be created."""
         self._token()
-        if self.dns_service is not None:
-            # THE write path of every A record the bot touches (services/dns.py):
-            # proxied=false, TTL 60, the same refusals — in this screen's words.
-            try:
-                _, change = await self.dns_service.write_a(name, address, allowed=allowed)
-            except InvalidOperation as exc:
-                key = _DNS_KEYS.get(exc.key or "", "fb_err_dns")
-                raise InvalidOperation(
-                    str(exc), key=key, params=exc.params if key != "fb_err_dns" else {"error": str(exc)}
-                ) from None
-            return change == "created"
         try:
-            zone = await self._zone(name)
-            records = await self.dns.records(zone.id, name, "A")
-        except DnsApiError as exc:
-            raise InvalidOperation(str(exc), key="fb_err_dns", params={"error": str(exc)}) from None
-        if len(records) > 1:
+            _, change = await self.dns_service.write_a(name, address, allowed=allowed)
+        except InvalidOperation as exc:
+            key = _DNS_KEYS.get(exc.key or "", "fb_err_dns")
             raise InvalidOperation(
-                f"{name}: {len(records)} A-записи — оставьте одну", key="fb_err_record_count",
-                params={"name": name, "count": len(records)},
-            )
-        if not records:
-            await self._dns_write(lambda: self.dns.create_a(zone.id, name, address))
-            return True
-        record = records[0]
-        if allowed is not None and record.content not in allowed:
-            raise InvalidOperation(
-                f"{name}: A-запись указывает на {record.content} — не main и не hub, не перезаписываю",
-                key="fb_err_record_foreign", params={"name": name, "value": record.content},
-            )
-        if record.content != address or record.proxied or record.ttl != 60:
-            await self._dns_write(lambda: self.dns.update_a(zone.id, record.id, address))
-        return False
-
-    @staticmethod
-    async def _dns_write(write: Callable[[], Awaitable[DnsRecord]]) -> DnsRecord:
-        try:
-            return await write()
-        except DnsApiError as exc:
-            raise InvalidOperation(str(exc), key="fb_err_dns", params={"error": str(exc)}) from None
+                str(exc), key=key, params=exc.params if key != "fb_err_dns" else {"error": str(exc)}
+            ) from None
+        return change == "created"
 
     # ── misc ──────────────────────────────────────────────────────────────────
 

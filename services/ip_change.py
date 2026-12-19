@@ -624,8 +624,7 @@ class IpChangeService:
         if self.dns is None:
             return None
         try:
-            zone = await self.dns.zone(name)
-            records = await self.dns.dns.records(zone.id, name, "A")
+            records = await self.dns.records(name, "A")
         except Exception as exc:
             logger.info("ipchange: the A record of %s could not be read (%s)", name, type(exc).__name__)
             return None

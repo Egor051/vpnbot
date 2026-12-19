@@ -146,11 +146,12 @@ from test_relay_admin import MODERATOR, _Audit, _Users  # noqa: E402
 from test_relay_agents import FakeClient  # noqa: E402
 
 from adapters.clock import ClockProvider  # noqa: E402
-from adapters.cloudflare_dns import CloudflareDns, CloudflareTokenFile, DohAnswer, HttpReply  # noqa: E402
+from adapters.cloudflare_dns import CloudflareDns, CloudflareTokenFile, DnsApiError, DohAnswer, HttpReply  # noqa: E402
 from models.dto import Relay, RelayAgent  # noqa: E402
 from services.errors import AccessDenied, InvalidOperation  # noqa: E402
 from repositories.dns_records import DnsRecordsRepository  # noqa: E402
 from services.dns import DnsService  # noqa: E402
+from services.dns_impact import DnsImpact  # noqa: E402
 from services.fallback import PROXY_TOLD_PER_PORT, FallbackService, check_reaches, name_settled  # noqa: E402
 from services.relay import RelayCatalog, relay_link_host  # noqa: E402
 from services.relay_health import LEVEL_HUB, LEVEL_OK, AgentCheck, RelayHealthSupervisor  # noqa: E402
@@ -167,7 +168,8 @@ TOKEN = "cfTOKEN_0123456789abcdefghijklmnopqrstuv"
 
 class FakeCloudflare:
     """A Cloudflare API in memory: the token's zones (one unless a test adds another), the
-    records, the token's status."""
+    records, the token's status — listed page by page as Cloudflare does (``result_info``),
+    with HTTP 429 and a dead network on demand."""
 
     def __init__(self) -> None:
         self.records: dict[str, dict[str, Any]] = {}
@@ -181,13 +183,35 @@ class FakeCloudflare:
         # The token may read the zone but not edit it (no «DNS · Edit»).
         self.no_edit = False
         self.calls: list[tuple[str, str, dict[str, Any] | None]] = []
+        # The next this-many requests are answered 429 (with Retry-After: retry_after).
+        self.rate_limited = 0
+        self.retry_after: float | None = 2.0
+        # Every request fails as aiohttp_transport reports a dead network.
+        self.network_down = False
+        # A write is stored, but Cloudflare's read-back says something else (verify fails):
+        # armed per record id, it starts lying with the first PATCH of that record.
+        self.lie_after_write: dict[str, dict[str, Any]] = {}
+        self.lie_on_read: dict[str, dict[str, Any]] = {}
         self._n = 0
 
-    def add(self, name: str, content: str, *, rtype: str = "A", proxied: bool = False, ttl: int = 300) -> str:
+    def add(self, name: str, content: str, *, rtype: str = "A", proxied: bool = False, ttl: int = 300,
+            priority: int | None = None, zone: str = "z1") -> str:
         self._n += 1
         rid = f"r{self._n}"
-        self.records[rid] = {"id": rid, "type": rtype, "name": name, "content": content, "proxied": proxied, "ttl": ttl}
+        self.records[rid] = {"id": rid, "type": rtype, "name": name, "content": content, "proxied": proxied, "ttl": ttl,
+                             "zone_id": zone}
+        if priority is not None:
+            self.records[rid]["priority"] = priority
         return rid
+
+    @staticmethod
+    def _page(items: list[dict[str, Any]], params: Mapping[str, str]) -> HttpReply:
+        page, per_page = int(params.get("page", "1")), int(params.get("per_page", "100"))
+        chunk = items[(page - 1) * per_page: page * per_page]
+        return HttpReply(200, {"success": True, "errors": [], "result": chunk, "result_info": {
+            "page": page, "per_page": per_page, "count": len(chunk), "total_count": len(items),
+            "total_pages": max(1, -(-len(items) // per_page)),
+        }})
 
     def a(self, name: str) -> list[dict[str, Any]]:
         return [r for r in self.records.values() if r["name"] == name and r["type"] == "A"]
@@ -201,16 +225,39 @@ class FakeCloudflare:
                        timeout: float) -> HttpReply:
         path = url.split("/client/v4", 1)[1]
         self.calls.append((method, path, None if json_body is None else dict(json_body)))
+        if self.network_down:
+            raise DnsApiError(f"{method} {url}: ClientConnectorError: Cannot connect to host api.cloudflare.com:443")
+        if self.rate_limited > 0:
+            self.rate_limited -= 1
+            return HttpReply(429, {"success": False, "errors": [
+                {"code": 971, "message": "Please wait and consider throttling your request speed"}]},
+                retry_after=self.retry_after)
         if self.reject_token:
             return HttpReply(403, {"success": False, "errors": [{"code": 9109, "message": "Invalid access token"}]})
         if path == "/user/tokens/verify":
             return self._ok({"status": self.token_status})
         if path == "/zones":
-            name = (params or {}).get("name", "")
+            name = (params or {}).get("name")
+            if name is None:
+                listed = [{"id": zid, "name": zname, "status": "active"} for zname, zid in sorted(self.zones.items())]
+                return self._page(listed, params or {})
             return self._ok([{"id": self.zones[name], "name": name}] if name in self.zones else [])
         if path.startswith("/zones/") and path.endswith("/dns_records") and method == "GET":
-            assert params is not None
-            return self._ok([r for r in self.records.values() if r["type"] == params["type"] and r["name"] == params["name"]])
+            query = params or {}
+            zone_id = path.split("/")[2]
+            found = sorted(
+                (r for r in self.records.values()
+                 if r.get("zone_id", "z1") == zone_id
+                 and ("type" not in query or r["type"] == query["type"])
+                 and ("name" not in query or r["name"] == query["name"])),
+                key=lambda r: (r["name"], r["type"], r["id"]),
+            )
+            return self._page(found, query) if "page" in query else self._ok(found)
+        if path.startswith("/zones/") and "/dns_records/" in path and method == "GET":
+            rid = path.rsplit("/", 1)[1]
+            if rid not in self.records:
+                return HttpReply(404, {"success": False, "errors": [{"code": 81044, "message": "Record does not exist."}]})
+            return self._ok({**self.records[rid], **self.lie_on_read.get(rid, {})})
         body = dict(json_body or {})
         if method == "POST":
             if body["name"] in self.fail_writes:
@@ -218,7 +265,8 @@ class FakeCloudflare:
             if self.no_edit or path.split("/")[2] in self.no_edit_zones:
                 return HttpReply(403, {"success": False, "errors": [{"code": 10000, "message": "Authentication error"}]})
             rid = self.add(str(body["name"]), str(body["content"]), rtype=str(body.get("type", "A")),
-                           proxied=bool(body.get("proxied")), ttl=int(body["ttl"]))  # type: ignore[call-overload]
+                           proxied=bool(body.get("proxied")), ttl=int(body["ttl"]),  # type: ignore[call-overload]
+                           priority=body.get("priority"), zone=path.split("/")[2])  # type: ignore[arg-type]
             return self._ok(self.records[rid])
         if method == "DELETE":
             rid = path.rsplit("/", 1)[1]
@@ -226,6 +274,8 @@ class FakeCloudflare:
             return self._ok({"id": rid})
         if method == "PATCH":
             rid = path.rsplit("/", 1)[1]
+            if rid in self.lie_after_write:
+                self.lie_on_read[rid] = self.lie_after_write.pop(rid)
             record = self.records[rid]
             if record["name"] in self.fail_writes:
                 return HttpReply(500, {"success": False, "errors": [{"code": 1, "message": "boom"}]})
@@ -285,14 +335,15 @@ class Fallback:
         self.records_repo = DnsRecordsRepository(self.db)
         self.dns_service = DnsService(
             repo=self.records_repo, users=_Users(), audit=self.audit, clock=ClockProvider(),  # type: ignore[arg-type]
-            token_file=self.token_file, dns=CloudflareDns(self.token_file.load, transport=self.cf),
+            token_file=self.token_file, dns=CloudflareDns(self.token_file.load, transport=self.cf, sleep=sleep),
+            impact=DnsImpact(settings=self.settings, records=self.records_repo, failover=self.repo,
+                             relays=self.relays_repo),
         )
         self.service = FallbackService(
             repo=self.repo, relays_repo=self.relays_repo, relays=self.relay_service, users=_Users(),  # type: ignore[arg-type]
             audit=self.audit, clock=ClockProvider(), settings=self.settings, token_file=self.token_file,  # type: ignore[arg-type]
-            dns=CloudflareDns(self.token_file.load, transport=self.cf), doh=doh, sleep=sleep,
+            dns_service=self.dns_service, doh=doh, sleep=sleep,
             monotonic=lambda: self.clock_value[0], verify_timeout=20.0, verify_interval=5.0,
-            dns_service=self.dns_service,
         )
         return self
 

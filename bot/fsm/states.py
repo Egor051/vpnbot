@@ -139,6 +139,16 @@ class AdminFallbackStates(StatesGroup):
     origin = State()
 
 
+class DnsStates(StatesGroup):
+    """«🌐 DNS-записи» typed steps (bot/handlers/admin_dns.py)."""
+
+    # One field of the record open (name / content / TTL — which one: the FSM data).
+    value = State()
+    # «Добавить»: the new record's name, then its content.
+    add_name = State()
+    add_content = State()
+
+
 class CertStates(StatesGroup):
     """«🔐 Сертификат и DNS» typed steps (bot/handlers/admin_cert.py)."""
 

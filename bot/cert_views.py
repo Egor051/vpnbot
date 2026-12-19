@@ -116,6 +116,7 @@ def screen_keyboard(status: CertStatus | None) -> InlineKeyboardMarkup:
             if status.out_of_sync:
                 rows.append(_row(t("btn_cert_deploy"), "cert:go:deploy"))
     rows.append(_row(t("btn_cert_token"), "cert:token"))
+    rows.append(_row(t("btn_dns_records_menu"), "dns:zones"))
     rows.append(_row(t("btn_cert_refresh"), "cert:menu"))
     rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -139,9 +140,17 @@ def issue_keyboard(has_names: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def token_text(token_fp: str | None, status: CertStatus | None, path: str, notice: str | None = None) -> str:
+def token_text(
+    token_fp: str | None, status: CertStatus | None, path: str, notice: str | None = None,
+    zones: list[str] | None = None, zones_total: int = 0,
+) -> str:
     lines = [t("cert_token_title"), "", t("cert_token_about", path=code(path))]
     lines += ["", t("cert_token_set", fp=code(token_fp)) if token_fp else t("cert_token_none")]
+    if token_fp and zones is not None:
+        # Every zone the token sees (the DNS editor's, docs/dns.md) — not only the domain's.
+        shown = ", ".join(code(z) for z in zones) or "—"
+        more = t("cert_token_zones_more", count=zones_total - len(zones)) if zones_total > len(zones) else ""
+        lines.append(t("cert_token_zones", zones=shown) + more)
     dom = status.domain if status is not None else None
     acme_token = dom.get("token") if isinstance(dom, dict) else None
     if isinstance(acme_token, dict):

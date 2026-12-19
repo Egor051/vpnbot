@@ -588,8 +588,7 @@ class DomainChangeService:
         if self.dns is None or not self.dns.token_set():
             return None
         try:
-            zone = await self.dns.zone(name)
-            records = await self.dns.dns.records(zone.id, name, "A")
+            records = await self.dns.records(name, "A")
         except Exception as exc:
             logger.info("domain change: the A record of %s could not be read (%s)", name, type(exc).__name__)
             return None
@@ -1089,7 +1088,7 @@ class DomainChangeService:
                 if entry.get("cf_created") and entry.get("record_id"):
                     dns = self._dns()
                     zone = await dns.zone(str(entry["name"]))
-                    await dns.dns.delete_record(zone.id, str(entry["record_id"]))
+                    await dns.remove_record(zone.id, str(entry["record_id"]))
                 restored.append(str(entry["name"]))
             except Exception as exc:
                 errors.append(f"{entry['name']}: {type(exc).__name__}")
