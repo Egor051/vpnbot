@@ -236,8 +236,11 @@ def plan_text(plan: RecordPlan) -> str:
     return "\n".join(lines)
 
 
-def plan_keyboard(plan: RecordPlan) -> InlineKeyboardMarkup:
-    go = _row(t("btn_dns_apply_owned"), "dns:go:ack") if plan.impact.owned else _row(t("btn_dns_apply"), "dns:go")
+def plan_keyboard(plan: RecordPlan, plan_id: str) -> InlineKeyboardMarkup:
+    """*plan_id*: this plan's id (bot/handlers/admin_dns.py) — a superseded confirmation's
+    «Применить» never applies the plan shown after it."""
+    go = (_row(t("btn_dns_apply_owned"), f"dns:go:ack:{plan_id}") if plan.impact.owned
+          else _row(t("btn_dns_apply"), f"dns:go:{plan_id}"))
     return InlineKeyboardMarkup(inline_keyboard=[go, _row(t("btn_cert_cancel"), "dns:back")])
 
 

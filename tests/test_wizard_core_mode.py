@@ -27,6 +27,7 @@ from urllib.parse import quote
 
 import pytest
 from reality_fakes import CoreHost, items, outcome, run_phase
+from test_wizard_helpers import WIZ
 
 pytestmark = pytest.mark.timeout(120)
 
@@ -442,6 +443,28 @@ def test_a_red_verify_puts_the_old_binary_back(host: CoreHost, sd_file: str, con
     assert host.file("/usr/local/bin/xray").read_text() == "version=25.10.15\ntest=0\n"
 
 
+def test_the_journal_is_read_from_before_the_restart(host: CoreHost) -> None:
+    """Codex, PR #414: the window began a second AFTER `systemctl restart` returned, so a start
+    that failed at once (logged while systemctl still ran) was never read."""
+    publish_xray(host)
+    events = _update(host, 99)
+    assert outcome(events) == "succeeded", events
+    restarted = float((host.bin.parent / "restarted").read_text())
+    [call] = [c for c in host.calls_of("journalctl") if " -u xray --since @" in c]
+    since = float(call.split("--since @", 1)[1].split()[0])
+    assert since < restarted
+
+
+def test_the_old_process_stop_is_not_the_new_ones_failure(host: CoreHost) -> None:
+    """What systemd logs before it starts the unit again is the replaced process's stop."""
+    publish_xray(host)
+    host.set("journal", "xray.service: Main process exited, code=killed, status=15/TERM\n"
+                        "xray.service: Failed with result 'signal'.\nStarted Xray Service.\n")
+    events = _update(host, 96)
+    assert outcome(events) == "succeeded", events
+    assert ("green", "journal") in {(lvl, k) for lvl, k, _t in items(events)}
+
+
 def test_a_client_refused_in_the_journal_is_not_a_failure(host: CoreHost) -> None:
     publish_xray(host)
     host.set("journal", "2026/12/19 rejected proxy/vless/encoding: invalid request user id\n")
@@ -509,3 +532,65 @@ def test_a_failed_geodata_verify_puts_the_old_files_back(host: CoreHost) -> None
     events = _execute(host, 104, "component=geodata")
     assert outcome(events) == "rolled_back", events
     assert host.file("/usr/local/share/xray/geoip.dat").read_text() == "geoip-old"
+
+
+# --------------------------------------------------------------------------- #
+# memory: the files are streamed, never held whole (a 1 GB host)
+# --------------------------------------------------------------------------- #
+# VmHWM, not getrusage's ru_maxrss: Linux folds the forked parent's (pytest's) RSS into the
+# exec'd child's ru_maxrss; VmHWM is the peak of this process's own memory.
+_PEAK_RUNNER = """\
+import runpy, sys
+from pathlib import Path
+helper, out = sys.argv[1], Path(sys.argv[2])
+sys.argv = [helper, *sys.argv[3:]]
+try:
+    runpy.run_path(helper, run_name="__main__")
+finally:
+    hwm = next(ln.split()[1] for ln in Path("/proc/self/status").read_text().splitlines() if ln.startswith("VmHWM:"))
+    with out.open("a") as fh:
+        fh.write(hwm + "\\n")
+"""
+
+
+def _publish_sparse_geo(host: CoreHost, size: int) -> None:
+    """The two geodata assets as SPARSE files of *size* zero bytes (nothing in RAM, little on disk)."""
+    chunk = bytes(1 << 20)
+    digest = hashlib.sha256()
+    for _ in range(size >> 20):
+        digest.update(chunk)
+    sha = digest.hexdigest()
+    for repo, asset_name in GEO.values():
+        tag = "202612190000"
+        base = f"https://github.com/{repo}/releases/download/{tag}"
+        asset = {"name": asset_name, "browser_download_url": f"{base}/{asset_name}", "digest": f"sha256:{sha}"}
+        sums = {"name": f"{asset_name}.sha256sum", "browser_download_url": f"{base}/{asset_name}.sha256sum"}
+        release = {"tag_name": tag, "draft": False, "prerelease": False, "assets": [asset, sums]}
+        (host.releases / _name(f"https://api.github.com/repos/{repo}/releases/latest")).write_text(json.dumps(release))
+        with (host.releases / _name(asset["browser_download_url"])).open("wb") as fh:
+            fh.truncate(size)
+        (host.releases / _name(sums["browser_download_url"])).write_text(f"{sha}  {asset_name}\n")
+
+
+def _geo_peak_kib(host: CoreHost, run_id: int) -> int:
+    """The largest RSS (KiB) of the helper's own process over plan, apply and verify."""
+    runner = host.root.parent / "peak_runner.py"
+    runner.write_text(_PEAK_RUNNER)
+    peaks = host.root.parent / f"peaks-{run_id}"
+    for step in ("plan", "apply", "verify"):
+        done = host.run([str(runner), str(WIZ / "vpn-bot-wizard-core"), str(peaks), step, "--run", str(run_id),
+                         "--param", "component=geodata"])
+        assert done.returncode == 0, (step, done.stdout[-2000:], done.stderr[-2000:])
+    return max(int(line) for line in peaks.read_text().split())
+
+
+def test_geodata_is_streamed_never_held_whole(host: CoreHost) -> None:
+    """Codex, PR #414: the plan kept both files in RAM (up to 64 MiB each), the apply read them back
+    whole and held them while xray tested the config. 20 MiB each must not grow the helper's peak
+    RSS by anything like their size: they go through 1 MiB chunks."""
+    publish_geo(host)
+    small = _geo_peak_kib(host, 140)
+    _publish_sparse_geo(host, 20 << 20)
+    large = _geo_peak_kib(host, 141)
+    assert host.file("/usr/local/share/xray/geoip.dat").stat().st_size == 20 << 20
+    assert large - small < 12 << 10, f"the helper's peak grew by {(large - small) >> 10} MiB for 2 × 20 MiB of geodata"

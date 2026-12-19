@@ -76,6 +76,10 @@ The file is then staged in `/var/lib/vpn-bot-wizard/core/<id>/` (root 0700) in o
 - **Kept**: when the server kept a binary of that version, it is copied from there with **no download**. Its
   sha256 must be the one recorded when it was kept; a changed file is refused.
 
+A download, a hash and a copy go 1 MiB at a time: no step holds a binary or a geodata file (up to 64 MiB
+each) whole in memory. The helper's memory stays the same whatever the file's size. A refused plan, or a plan
+with nothing to do, leaves nothing staged.
+
 ### apply
 
 1. The staged file's sha256 is checked again: it must be the file the plan checked.
@@ -113,7 +117,9 @@ them. `install-release.sh` is never used: it rewrites the unit, its drop-in and 
 - `openssl s_client` through the REALITY port (Xray only: QUIC has no `s_client`).
 - **The unit's journal since the restart**, read after a 10 s window, holds no `panic:`, fatal, «failed to
   start», «Main process exited», «Failed with result» or «Scheduled restart job». A client the server refused is
-  routine and is not a failure.
+  routine and is not a failure. The journal is read from a second **before** `systemctl restart`, so a start that
+  fails at once is seen. Lines before systemd's «Starting …» / «Started …» belong to the old process's stop and
+  are skipped.
 - **A handshake of the new binary as a client on loopback**:
   - Xray: a VLESS+REALITY client with `.env`'s `pbk` and `XRAY_SHORT_ID` and a client of the inbound (the same
     probe as [reality-rotation.md](reality-rotation.md));
@@ -188,7 +194,9 @@ The **new-version notice** («🔔 Новые версии: уведомлять
   screen;
 - it is checked every 6 hours from the wizard's loop;
 - a prerelease is never announced, and a version is never announced twice
-  (`schema_meta` `core_update_notice`).
+  (`schema_meta` `core_update_notice`);
+- a version counts as announced only when at least one admin received the message. When Telegram is down, it is
+  tried again at the next check.
 
 `vpn-bot-protocol-install` still installs its own pinned release (`XRAY_VERSION`, `HY2_VERSION`). A reinstall or a
 restore may put an older binary back; the self-check then shows the mismatch with the pin.

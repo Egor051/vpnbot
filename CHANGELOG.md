@@ -38,7 +38,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   token's zones, a zone's records 10 a page, a record's card; add, change (name, content, TTL,
   proxy where Cloudflare allows it) and delete **A, AAAA, CNAME, TXT and MX**, every other type
   read-only. Every change is a plan first (before → after, whose the record is, what depends on
-  it); «✅ Применить» (TOTP `dns_record`) re-reads the record and refuses a stale plan, writes,
+  it); «✅ Применить» (TOTP `dns_record`; the plan waits through the code, and only the plan shown
+  last can be applied) re-reads the record and refuses a stale plan, writes,
   reads it back and rolls back on a mismatch, and audits `dns_record_admin_*` with the before and
   the after. The bot's own records — those the database names (`dns_records`: the domain and the
   fallback origin; `failover_names`), never a guess from a name — are marked 🤖 and changed or
@@ -70,7 +71,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `geoip.dat` / `dlc.dat` with their `.sha256sum`, tested with the installed xray (`XRAY_LOCATION_ASSET`)
     before the swap.
   - An optional notice (off by default) tells the superadmins once about each new stable release of an
-    installed core.
+    installed core. A release counts as told only when at least one admin received the message.
+  - Downloads, hashes and copies are streamed 1 MiB at a time: no step holds a core or a geodata file whole in
+    memory. verify reads the unit's journal from before the restart, so a start that fails at once is caught.
   - Still no install-release.sh, no change to the units, and each run lives in the wizard's own unit across a
     restart of the bot. docs/core-update.md.
 - **OS package updates from the bot**, main and the relays: «🧙 Мастер → 📦 Пакеты ОС» (SUPERADMIN).

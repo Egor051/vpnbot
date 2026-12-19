@@ -1323,6 +1323,65 @@ def test_release_downloads_follow_only_https_redirects(lib: ModuleType, monkeypa
     assert [type(h).__name__ for h in used] == ["HttpsOnly"]
 
 
+def test_fetch_to_file_streams_and_leaves_nothing_on_a_refusal(
+    host: Host, lib: ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release asset goes to disk 1 MiB at a time, hashed on the way; too large, not https or
+    offline: nothing is left in the directory (Codex, PR #414)."""
+    import hashlib
+    import urllib.request
+
+    dst = host.root / "var" / "lib" / "vpn-bot-wizard" / "core" / "7"
+    dst.mkdir(parents=True)
+    releases = host.root.parent / "releases"
+    releases.mkdir(exist_ok=True)
+    monkeypatch.setenv("VPN_BOT_WIZARD_SELFTEST_RELEASES", str(releases))
+    url = "https://github.com/x/releases/download/v1/a.zip"
+    payload = b"z" * ((3 << 20) + 5)                       # three chunks and a bit
+    (releases / lib.fixture_name(url)).write_bytes(payload)
+    path, sha, size = lib.fetch_to_file(url, dst)
+    assert (sha, size) == (hashlib.sha256(payload).hexdigest(), len(payload))
+    assert path.parent == dst and path.read_bytes() == payload and path.stat().st_mode & 0o777 == 0o600
+    path.unlink()
+    with pytest.raises(ValueError, match="larger than"):
+        lib.fetch_to_file(url, dst, limit=1 << 20)
+    with pytest.raises(ValueError, match="non-https"):
+        lib.fetch_to_file("http://github.com/x/a.zip", dst)
+    with pytest.raises(OSError, match="offline"):
+        lib.fetch_to_file("https://github.com/x/releases/download/v1/none.zip", dst)
+    assert list(dst.iterdir()) == []
+
+    class Response:
+        def __init__(self) -> None:
+            self.left = [b"ab", b"cd"]
+
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def read(self, size: int) -> bytes:
+            return self.left.pop(0) if self.left else b""
+
+    class Opener:
+        def open(self, req: object, timeout: float) -> Response:
+            return Response()
+
+    used: list[object] = []
+
+    def build_opener(*handlers: object) -> Opener:
+        used.extend(handlers)
+        return Opener()
+
+    monkeypatch.setattr(lib, "SELFTEST", False)
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    monkeypatch.setattr(urllib.request, "urlopen", None)
+    path, _sha, size = lib.fetch_to_file(url, dst)
+    assert path.read_bytes() == b"abcd" and size == 4
+    assert [type(h).__name__ for h in used] == ["HttpsOnly"], "a redirect to plain http is refused"
+
+
 def test_databases_with_url_characters_in_their_path_open_read_only(
     host: Host, lib: ModuleType, tmp_path: Path,
 ) -> None:

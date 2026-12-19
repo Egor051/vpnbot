@@ -20,6 +20,7 @@ it) starts again from the zones.
 from __future__ import annotations
 
 import logging
+import secrets
 from dataclasses import asdict
 from typing import Any
 
@@ -137,15 +138,17 @@ def _page_arg(raw: str) -> int:
 
 def _plan_data(plan: RecordPlan) -> dict[str, Any]:
     return {
+        # The id its «Применить» carries: only the confirmation shown LAST applies.
+        "id": secrets.token_hex(4),
         "zone": [plan.zone.id, plan.zone.name], "action": plan.action,
         "before": asdict(plan.before) if plan.before is not None else None,
         "after": asdict(plan.after) if plan.after is not None else None,
     }
 
 
-def _plan_from(data: dict[str, Any]) -> RecordPlan:
+def _plan_from(data: dict[str, Any], plan_id: str) -> RecordPlan:
     raw = data.get(_PLAN)
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or raw.get("id") != plan_id:
         raise _Expired("экран устарел", key="dns_expired")
     zone = raw["zone"]
     before, after = raw.get("before"), raw.get("after")
@@ -372,8 +375,7 @@ async def _change(callback: CallbackQuery, state: FSMContext, services: Services
         plan = await dns.plan_update(actor, zone, rid, spec)
     else:
         plan = await dns.plan_delete(actor, zone, rid)
-    await state.update_data({_PLAN: _plan_data(plan)})
-    await _show(callback, (plan_text(plan), plan_keyboard(plan)))
+    await _show(callback, (plan_text(plan), plan_keyboard(plan, await _keep_plan(state, plan))))
 
 
 # ── typed values: a field of a record, or a new record ─────────────────────────
@@ -476,26 +478,37 @@ async def dns_add_content_input(message: Message, state: FSMContext, services: S
         await answer_message_error(message, exc)
 
 
+async def _keep_plan(state: FSMContext, plan: RecordPlan) -> str:
+    """The plan shown, in its own state (it survives the TOTP code); its id."""
+    data = _plan_data(plan)
+    await state.set_state(DnsStates.plan)
+    await state.update_data({_PLAN: data, _FIELD: None})
+    return str(data["id"])
+
+
 async def _plan_message(message: Message, state: FSMContext, plan: RecordPlan) -> None:
-    await state.set_state(None)
-    await state.update_data({_PLAN: _plan_data(plan), _FIELD: None})
-    await message.answer(plan_text(plan), reply_markup=plan_keyboard(plan))
+    plan_id = await _keep_plan(state, plan)
+    await message.answer(plan_text(plan), reply_markup=plan_keyboard(plan, plan_id))
 
 
 # ── «✅ Применить» ─────────────────────────────────────────────────────────────
 
 
-@router.callback_query(F.data.in_({"dns:go", "dns:go:ack"}))
+@router.callback_query(F.data.regexp(r"^dns:go(:ack)?:[0-9a-f]{8}$"))
 async def dns_apply(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
         assert callback.from_user is not None and callback.data is not None
-        plan = _plan_from(await _data(state))
-        if not await require_totp(callback, state, services, action="dns_record"):
+        ack, plan_id = callback.data.startswith("dns:go:ack:"), callback.data.rsplit(":", 1)[-1]
+        plan = _plan_from(await _data(state), plan_id)
+        # keep_dialog: the plan's state and data come back after the code, so «▶️ Продолжить»
+        # (this very button) finds the plan.
+        if not await require_totp(callback, state, services, action="dns_record", keep_dialog=True):
             return
-        change = await _dns(services).apply(callback.from_user.id, plan, ack_owned=callback.data == "dns:go:ack")
+        change = await _dns(services).apply(callback.from_user.id, plan, ack_owned=ack)
         data = await _data(state)
+        await state.set_state(None)
         await state.update_data({_PLAN: None, _ACK: None, _PENDING: None})
         await _show(callback, (result_text(plan, change), result_keyboard(int(data.get(_PAGE) or 1))))
     except Exception as exc:

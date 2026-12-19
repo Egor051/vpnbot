@@ -365,6 +365,40 @@ async def test_a_notice_that_could_not_be_sent_is_tried_again(world: Any) -> Non
     assert world.sent.told == [("xray", "v26.1.0")]
 
 
+async def test_a_notice_no_admin_received_is_not_marked_told(world: Any) -> None:
+    """Codex, PR #414: the bot's notice went through broadcast_to_admins, which swallows every
+    send error — Telegram down, and the release was marked told and never sent again."""
+    from services.relay_health import deliver_to_admins
+
+    class Bot:
+        def __init__(self) -> None:
+            self.down, self.sent = True, []
+
+        async def send_message(self, chat_id: int, text: str, **_: Any) -> None:
+            if self.down:
+                raise RuntimeError("Telegram is down")
+            self.sent.append((chat_id, text))
+
+    bot = Bot()
+
+    async def notify(component: str, tag: str) -> None:              # bot/app.py's _core_notify
+        await deliver_to_admins(bot, {ADMIN, ADMIN + 1}, f"{component} {tag}")  # type: ignore[arg-type]
+
+    world.service.notify = notify
+    await world.service.set_notify(ADMIN, True)
+    world.github.pages[XRAY, 1] = [rel("v26.1.0")]
+    await world.service.check_new_versions()
+    bot.down = False
+    world.clock.now += NOTICE_EVERY_SECONDS + 1
+    world.service._pages.clear()
+    await world.service.check_new_versions()
+    assert sorted(bot.sent) == [(ADMIN, "xray v26.1.0"), (ADMIN + 1, "xray v26.1.0")], "tried again"
+    world.clock.now += NOTICE_EVERY_SECONDS + 1
+    world.service._pages.clear()
+    await world.service.check_new_versions()
+    assert len(bot.sent) == 2, "told once it was delivered"
+
+
 async def test_github_down_tells_nothing_and_breaks_nothing(world: Any) -> None:
     await world.service.set_notify(ADMIN, True)
     world.github.down = True
