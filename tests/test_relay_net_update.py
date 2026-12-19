@@ -230,6 +230,45 @@ def test_deploy_sh_names_a_failed_fetch(tmp_path: Path, error: str, netcheck_rc:
     assert f"REASON={reason}" in out and n == fetches, out
 
 
+def test_deploy_sh_streams_a_fetchs_output_and_keeps_only_its_tail(tmp_path: Path) -> None:
+    """git fetch's output goes to the log as git prints it; deploy.sh itself keeps only a
+    bounded tail (on disk) to name the failure — never the whole output in a variable,
+    on a host with 200-330 MiB free (CLAUDE.md, «Правила для рантайма»)."""
+    import subprocess
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    git = bin_dir / "git"
+    # 8 MiB of progress, then the network error, as a long fetch that dies would print.
+    git.write_text(
+        '#!/bin/bash\n[[ "$1" == fetch ]] || exit 0\n'
+        "yes 'remote: Counting objects: 100% (1/1), done.' | head -c 8388608 >&2\n"
+        f"echo {json.dumps(NO_HOST)} >&2\nexit 128\n",
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    driver = tmp_path / "driver.sh"
+    driver.write_text(
+        "set -euo pipefail\nexport DEPLOY_SELFTEST=1 DEPLOY_FETCH_PAUSE=0 DEPLOY_FETCH_TRIES=1\n"
+        f'export PATH="{bin_dir}:$PATH" TMPDIR="{scratch}"\nsource "{DEPLOY_SH}"\n'
+        "hwm() { awk '/^VmHWM:/ {print $2}' /proc/$$/status; }\n"
+        "before=$(hwm)\n" + FETCH + 'echo "GREW_KB=$(( $(hwm) - before ))"\n',
+        encoding="utf-8",
+    )
+    log = tmp_path / "stderr.log"
+    with log.open("wb") as err:
+        proc = subprocess.run(["bash", str(driver)], cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=err,
+                              check=False, timeout=120)
+    out = proc.stdout.decode()
+    assert "REASON=dns" in out, out
+    grew = int(out.split("GREW_KB=", 1)[1].split()[0])
+    assert grew < 2048, f"deploy.sh grew by {grew} KiB while git printed 8 MiB"
+    assert log.stat().st_size > 8 * 1024 * 1024  # the whole output reached the log
+    assert list(scratch.iterdir()) == []  # the tail's file is gone
+
+
 def test_deploy_sh_s_result_line_carries_the_reason(tmp_path: Path) -> None:
     out, _ = _deploy_fetch(tmp_path, "step fetch\nfetch_origin_main\n", fails=9, error=NO_HOST)
     assert "[deploy:result failed step=fetch reason=dns]" in out, out
