@@ -413,9 +413,9 @@ async def test_an_edit_goes_through_a_plan_and_applies(world: Fallback) -> None:
     typed = FakeMessage("192.0.2.2")
     await admin_dns.dns_value_input(typed, state, services)  # type: ignore[arg-type]
     plan_text_, plan_markup = typed.answers[-1]
-    assert "192.0.2.1" in plan_text_ and "192.0.2.2" in plan_text_ and "dns:go" in _callbacks(plan_markup)
+    assert "192.0.2.1" in plan_text_ and "192.0.2.2" in plan_text_
     assert world.cf.records[rid]["content"] == "192.0.2.1"  # nothing written before «Применить»
-    go = FakeCallback("dns:go")
+    go = FakeCallback(_go(plan_markup))
     await admin_dns.dns_apply(go, state, services)  # type: ignore[arg-type]
     assert world.cf.records[rid]["content"] == "192.0.2.2"
     assert t("dns_done_update") in go.message.edits[-1][0]
@@ -438,11 +438,13 @@ async def test_an_owned_record_shows_the_warning_before_anything_is_asked(world:
     ack = FakeCallback("dns:ack")
     await admin_dns.dns_ack(ack, state, services)  # type: ignore[arg-type]
     plan_markup = ack.message.edits[-1][1]
-    assert "dns:go:ack" in _callbacks(plan_markup) and "dns:go" not in _callbacks(plan_markup)
-    plain = FakeCallback("dns:go")
+    ack_go = _go(plan_markup)
+    assert ack_go.startswith("dns:go:ack:")
+    # The plain «Применить» of this very plan (a forged or stale button): the service refuses it.
+    plain = FakeCallback("dns:go:" + ack_go.rsplit(":", 1)[-1])
     await admin_dns.dns_apply(plain, state, services)  # type: ignore[arg-type]
     assert rid in world.cf.records and t("dns_err_owned_needs_ack", name=f"vpn.{ZONE}") in plain.message.everything()
-    go = FakeCallback("dns:go:ack")
+    go = FakeCallback(ack_go)
     await admin_dns.dns_apply(go, state, services)  # type: ignore[arg-type]
     assert rid not in world.cf.records
 
@@ -459,7 +461,7 @@ async def test_a_new_record_is_added_in_three_steps(world: Fallback) -> None:
     typed = FakeMessage("target.example.org")
     await admin_dns.dns_add_content_input(typed, state, services)  # type: ignore[arg-type]
     assert f"www.{ZONE}" in typed.answers[-1][0]
-    await admin_dns.dns_apply(FakeCallback("dns:go"), state, services)  # type: ignore[arg-type]
+    await admin_dns.dns_apply(FakeCallback(_go(typed.answers[-1][1])), state, services)  # type: ignore[arg-type]
     assert [(r["type"], r["content"]) for r in world.cf.records.values() if r["name"] == f"www.{ZONE}"] == [
         ("CNAME", "target.example.org")]
 
@@ -477,3 +479,62 @@ async def test_the_token_screen_names_every_zone_the_token_sees(world: Fallback)
     await admin_cert.cert_token(cb, _fsm(), services)  # type: ignore[arg-type]
     text = cb.message.edits[-1][0]
     assert ZONE in text and "second.org" in text and TOKEN not in text
+
+
+def _go(markup: InlineKeyboardMarkup) -> str:
+    """The «✅ Применить» of a plan (its data carries the plan's id)."""
+    [go] = [d for d in _callbacks(markup) if d.startswith("dns:go")]
+    return go
+
+
+async def _edit_plan(world: Fallback, state: FSMContext, services: Any, rid: str, value: str) -> FakeMessage:
+    recs = (await state.get_data())["dns_recs"]
+    await admin_dns.dns_record(FakeCallback(f"dns:r:{recs.index(rid)}"), state, services)  # type: ignore[arg-type]
+    await admin_dns.dns_change(FakeCallback("dns:e:content"), state, services)  # type: ignore[arg-type]
+    typed = FakeMessage(value)
+    await admin_dns.dns_value_input(typed, state, services)  # type: ignore[arg-type]
+    return typed
+
+
+async def test_the_plan_survives_the_totp_code(world: Fallback) -> None:
+    """TOTP on and not elevated: «Применить» asks the code; after it «▶️ Продолжить» applies
+    THAT plan — the code handler must not drop the plan from the FSM (Codex, PR #413)."""
+    from test_totp_gate import FakeBot, FakeTotp
+
+    from bot.handlers import security
+
+    rid = world.cf.add(f"www.{ZONE}", "192.0.2.1")
+    state = _fsm()
+    totp = FakeTotp()
+    services = SimpleNamespace(dns=world.dns_service, users=world.service.users, totp=totp, settings=world.settings)
+    await _open_zone(world, state)
+    typed = await _edit_plan(world, state, services, rid, "192.0.2.2")
+    go = FakeCallback(_go(typed.answers[-1][1]))
+    await admin_dns.dns_apply(go, state, services)  # type: ignore[arg-type]
+    assert world.cf.records[rid]["content"] == "192.0.2.1", "the code first"
+    bot = FakeBot()
+    await security.totp_gate_code(FakeMessage("123456"), state, services, bot)  # type: ignore[arg-type]
+    [resume] = [b.callback_data for row in bot.edited[-1][1].inline_keyboard for b in row]
+    again = FakeCallback(str(resume))
+    await admin_dns.dns_apply(again, state, services)  # type: ignore[arg-type]
+    assert world.cf.records[rid]["content"] == "192.0.2.2", again.alerts
+    assert t("dns_done_update") in again.message.edits[-1][0]
+
+
+async def test_a_superseded_confirmation_applies_nothing(world: Fallback) -> None:
+    """Two confirmations in the chat: the first one's «Применить» never applies the second
+    plan (Codex, PR #413) — it says the screen is out of date."""
+    rid = world.cf.add(f"www.{ZONE}", "192.0.2.1")
+    state = _fsm()
+    services = _services(world)
+    await _open_zone(world, state)
+    first = await _edit_plan(world, state, services, rid, "192.0.2.2")
+    second = await _edit_plan(world, state, services, rid, "192.0.2.3")
+    old_go, new_go = _go(first.answers[-1][1]), _go(second.answers[-1][1])
+    assert old_go != new_go
+    stale = FakeCallback(old_go)
+    await admin_dns.dns_apply(stale, state, services)  # type: ignore[arg-type]
+    assert world.cf.records[rid]["content"] == "192.0.2.1"
+    assert stale.alerts and stale.alerts[-1] == (t("dns_expired"), True)
+    await admin_dns.dns_apply(FakeCallback(new_go), state, services)  # type: ignore[arg-type]
+    assert world.cf.records[rid]["content"] == "192.0.2.3"

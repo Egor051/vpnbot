@@ -38,7 +38,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   token's zones, a zone's records 10 a page, a record's card; add, change (name, content, TTL,
   proxy where Cloudflare allows it) and delete **A, AAAA, CNAME, TXT and MX**, every other type
   read-only. Every change is a plan first (before → after, whose the record is, what depends on
-  it); «✅ Применить» (TOTP `dns_record`) re-reads the record and refuses a stale plan, writes,
+  it); «✅ Применить» (TOTP `dns_record`; the plan waits through the code, and only the plan shown
+  last can be applied) re-reads the record and refuses a stale plan, writes,
   reads it back and rolls back on a mismatch, and audits `dns_record_admin_*` with the before and
   the after. The bot's own records — those the database names (`dns_records`: the domain and the
   fallback origin; `failover_names`), never a guess from a name — are marked 🤖 and changed or

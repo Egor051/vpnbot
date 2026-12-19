@@ -49,8 +49,10 @@ FSM data, so a screen older than 30 minutes asks to be opened again.
 ## A change: plan → «✅ Применить» → verify → rollback
 
 Every change is a **plan** first. It shows the record before and after, whose it is, and what
-depends on it; nothing is written yet. «✅ Применить» is behind TOTP (`dns_record`). Then
-`services/dns.py`:
+depends on it; nothing is written yet. «✅ Применить» is behind TOTP (`dns_record`); the plan
+waits through the code, and «▶️ Продолжить» applies that same plan. The button carries the plan's
+id: only the plan shown last can be applied, and an older confirmation says the screen is stale.
+Then `services/dns.py`:
 
 1. reads the record again and **refuses** if it changed at Cloudflare since the plan;
 2. refuses a record the bot owns unless its warning was acknowledged (see below);
