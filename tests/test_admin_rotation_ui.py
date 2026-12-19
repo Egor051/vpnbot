@@ -276,7 +276,7 @@ async def test_the_core_screen_and_its_update(ui: Any) -> None:
     text, markup = callback.message.edits[-1]
     assert "v25.10.15" in text and t("core_pinned_other", pinned="<code>v25.9.1</code>") in text
     assert t("core_line_absent", name="Hysteria2") in text
-    assert _callbacks(markup) == ["core:go:xray", "wiz:menu"]
+    assert _callbacks(markup) == ["core:c:xray", "core:go:geodata", "core:keep", "core:notify", "wiz:menu"]
     ui.totp.elevated = True
     go = FakeCallback("core:go:xray")
     await admin_rotation.core_go(go, _fsm(), ui.services)  # type: ignore[arg-type]

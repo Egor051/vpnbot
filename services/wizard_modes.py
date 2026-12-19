@@ -42,6 +42,9 @@ _BACKUP_RE = re.compile(r"^backup-[0-9a-f]{7,16}-[0-9]{8}T[0-9]{6}$")
 # "sid": a REALITY shortId (2..16 lowercase hex, even length) or "" — the old shortId
 # «🔑 Ротация REALITY» drops when its grace ends (the lib's "sid" exactly).
 _SID_RE = re.compile(r"^(?:[0-9a-f]{2}){1,8}$")
+# "tag": a core's release tag — Xray's vX.Y.Z, Hysteria2's app/vX.Y.Z — or "" (the latest stable
+# release); the lib's "tag" exactly. Which form a component takes is the helper's check.
+_TAG_RE = re.compile(r"^(?:app/)?v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
 
 
 def ipv4_ok(raw: str) -> bool:
@@ -55,7 +58,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -120,6 +123,10 @@ class ParamSpec:
         if self.kind == "sid":
             if not isinstance(value, str) or (value and not _SID_RE.match(value)):
                 raise WizardParamError(f"{name}: не shortId", key="wizard_param_invalid", params={"name": name})
+            return value
+        if self.kind == "tag":
+            if not isinstance(value, str) or (value and not _TAG_RE.match(value)):
+                raise WizardParamError(f"{name}: не тег релиза", key="wizard_param_invalid", params={"name": name})
             return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
@@ -344,17 +351,19 @@ MODES: dict[str, WizardMode] = {
         },
         menu=False,
     ),
-    # «⬆️ Xray / Hysteria2» (docs/core-update.md): the latest release of one core, checked,
-    # tested with the live config before the swap, swapped atomically and verified; rollback
-    # puts the previous binary back. Started from its own screen (the installed and pinned
-    # versions; services/core_update.py pins the version after a success).
+    # «⬆️ Xray / Hysteria2» (docs/core-update.md): one core to any release (``version``; "" = the
+    # latest stable) or to a binary the host kept, or Xray's geodata (``component`` geodata) —
+    # checked, tested with the live config before the swap, swapped atomically and verified;
+    # rollback puts the previous files back. Started from its own screen (services/core_update.py
+    # lists the releases and pins the version after a success).
     "core": WizardMode(
         key="core",
         helper="vpn-bot-wizard-core",
         read_only=False,
         dangerous=True,
         needs_confirmation=True,
-        params={"component": ParamSpec("enum", "xray", choices=("xray", "hysteria2"))},
+        params={"component": ParamSpec("enum", "xray", choices=("xray", "hysteria2", "geodata")),
+                "version": ParamSpec("tag", "")},
         menu=False,
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY, started by the bot once per boot id
