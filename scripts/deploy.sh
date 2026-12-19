@@ -6726,27 +6726,37 @@ deploy_fetch_reason() {
       4) printf 'egress'; return 0 ;;
     esac
   fi
-  if grep -q "Could not resolve host" <<<"$1"; then printf 'dns'; else printf 'fetch'; fi
+  if grep -q "Could not resolve host" "$1"; then printf 'dns'; else printf 'fetch'; fi
 }
 
-# git fetch "$@" in the current directory, tried again on a network error (the knobs above);
-# git's output goes to stderr as it prints it. On a failure DEPLOY_FAIL_REASON says why
+# git fetch "$@" in the current directory, tried again on a network error (the knobs above).
+# git's output streams to stderr (the deploy log) as git prints it; deploy.sh keeps only its
+# last DEPLOY_FETCH_TAIL_BYTES — in a temporary file, never the whole output in memory —
+# to tell a network error from another failure. On a failure DEPLOY_FAIL_REASON says why
 # (deploy_fetch_reason) and the exit code is git's.
+DEPLOY_FETCH_TAIL_BYTES=8192
 deploy_git_fetch() {
-  local attempt=1 out rc
+  local attempt=1 rc=0 tail
+  tail="$(mktemp "${TMPDIR:-/tmp}/vpn-bot-fetch.XXXXXX")" || { DEPLOY_FAIL_REASON=fetch; return 1; }
   while :; do
-    rc=0
-    out="$(git fetch "$@" 2>&1)" || rc=$?
-    if [[ -n "$out" ]]; then printf '%s\n' "$out" >&2; fi
-    if (( rc == 0 )); then return 0; fi
-    if (( attempt >= DEPLOY_FETCH_TRIES )) || ! grep -Eqi "$DEPLOY_FETCH_NETWORK_RE" <<<"$out"; then
+    # tee hands every line to cat, which writes to OUR stderr (a pipe tee can open — not
+    # /dev/stderr, which under systemd is the journal's socket); tail keeps the end only.
+    # rc: git's own (PIPESTATUS of the condition, under pipefail).
+    if git fetch "$@" 2>&1 | tee >(cat >&2) | tail -c "$DEPLOY_FETCH_TAIL_BYTES" > "$tail"; then
+      rc=0
+    else
+      rc="${PIPESTATUS[0]}"
+    fi
+    if (( rc == 0 )); then rm -f -- "$tail"; return 0; fi
+    if (( attempt >= DEPLOY_FETCH_TRIES )) || ! grep -Eqi "$DEPLOY_FETCH_NETWORK_RE" "$tail"; then
       break
     fi
     warn "git fetch failed on a network error (try ${attempt}/${DEPLOY_FETCH_TRIES}) — again in $(( DEPLOY_FETCH_PAUSE * attempt ))s"
     sleep "$(( DEPLOY_FETCH_PAUSE * attempt ))"
     attempt=$(( attempt + 1 ))
   done
-  DEPLOY_FAIL_REASON="$(deploy_fetch_reason "$out")"
+  DEPLOY_FAIL_REASON="$(deploy_fetch_reason "$tail")"
+  rm -f -- "$tail"
   return "$rc"
 }
 
