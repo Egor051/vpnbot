@@ -111,15 +111,20 @@ class Relay:
     ends with *ends_with* (an ssh error — the session died — or a reply). Every
     ``update-status`` once the deploy started answers the next of *statuses* (the last
     one repeats; a ServiceError is raised: the relay cannot be reached); before it —
-    nothing runs. *running*: the deploy already runs (started before the bot restarted)."""
+    *before* (default: nothing runs). *running*: the deploy already runs (started before
+    the bot restarted). *status_gate*: ``status`` waits for it (the bot stops meanwhile)."""
 
     def __init__(self, world: Env, statuses: list[Answer | ServiceError], *,
-                 ends_with: ServiceError | AgentReply = DROPPED, running: bool = False) -> None:
+                 ends_with: ServiceError | AgentReply = DROPPED, running: bool = False,
+                 before: Answer | None = None) -> None:
         self.world = world
         self.statuses = list(statuses)
         self.ends_with = ends_with
+        self.before = before or _idle
         self.started = asyncio.Event()
         self._cut = asyncio.Event()
+        self.status_gate: asyncio.Event | None = None
+        self.status_asked = asyncio.Event()
         if running:
             self.started.set()
         self.original = world.client.call
@@ -143,11 +148,14 @@ class Relay:
         if request == "update-status":
             await self.original(*args, **kwargs)
             if not self.started.is_set():
-                return _idle()
+                return self.before()
             answer = self.statuses[0] if len(self.statuses) == 1 else self.statuses.pop(0)
             if isinstance(answer, ServiceError):
                 raise answer
             return answer()
+        if request == "status" and self.status_gate is not None:
+            self.status_asked.set()
+            await self.status_gate.wait()
         return await self.original(*args, **kwargs)
 
 
@@ -379,6 +387,99 @@ async def test_an_unknown_agent_refusing_update_status_after_the_drop_gets_the_s
     await fake_timer.drive(task, POLL)
     assert t("relay_agent_update_failed", error=t("relay_ssh_dropped")) in run.message.edits[-1]
     assert _deploy_audits(prod) == [{"name": "ru1", "ok": False, "result": "relay_ssh_dropped", "followed": True}]
+
+
+async def test_a_quick_retry_never_takes_the_previous_runs_verdict(prod: Env, fake_timer: Any) -> None:
+    """The previous run ended 30 s ago — inside the clocks' 120 s skew — and the new
+    session drops before the new deploy writes anything: its «succeeded … v9.0.0» is the
+    very file read before the start (the same started_at), so it is not this run's
+    verdict (Codex review of PR #411); this run's «running», then its «succeeded», are."""
+    await _agent_v(prod, "12")
+    services = _svc(prod)
+    old = {"state": "succeeded", "kind": "update", "started_at": int(time.time()) - 30, "message": "updated to v9.0.0"}
+
+    def previous() -> AgentReply:
+        return AgentReply(0, {"ok": True, "update": dict(old), "unit": "inactive"})
+
+    relay = Relay(prod, [previous, previous, status("running"), status("succeeded", message="updated to v9.1.0")],
+                  before=previous)
+    run, task = await _start(prod, services, relay, fake_timer)
+    stored = await _stored(services)
+    await _cut(relay, fake_timer)
+    await fake_timer.drive(task, POLL)
+    final = run.message.edits[-1]
+    assert "updated to v9.0.0" not in final and "updated to v9.1.0" in final
+    [audit] = _deploy_audits(prod)
+    assert audit["result"]["message"] == "updated to v9.1.0"
+    assert stored is not None and stored.data.get("previous") == old["started_at"], "kept for a restart too"
+
+
+async def test_a_restart_after_the_audit_never_audits_the_run_again(prod: Env, fake_timer: Any) -> None:
+    """The session lived and the deploy's verdict is audited; the bot stops while the
+    status after it is asked (Codex review of PR #411). The stored run is marked audited,
+    so the next start shows the verdict without a second row."""
+    await _agent_v(prod, "12")
+    services = _svc(prod)
+    done = AgentReply(0, {"ok": True, "update": {"state": "succeeded", "kind": "update",
+                                                 "started_at": int(time.time()), "message": "updated to v9.1.0"}})
+    relay = Relay(prod, [status("running")], ends_with=done)
+    relay.status_gate = asyncio.Event()
+    _run, task = await _start(prod, services, relay, fake_timer)
+    relay.cut()
+    await relay.status_asked.wait()  # audited; the status after the deploy hangs
+    stored = await _stored(services)
+    assert stored is not None and stored.data.get("audited") is True
+    assert [a["ok"] for a in _deploy_audits(prod)] == [True]
+    await services.tracked_ops.shutdown()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    relay.status_gate.set()
+
+    restarted = _svc(prod)
+    bot = FakeBot()
+    relay.statuses = [status("succeeded", message="updated to v9.1.0", unit="inactive")]
+    resumed = await _resumed(restarted, bot, stored)
+    await resumed
+    assert "updated to v9.1.0" in bot.edits[-1][2]
+    assert [a["ok"] for a in _deploy_audits(prod)] == [True], "one row for one deploy"
+    assert await _stored(restarted) is None
+
+
+async def test_a_result_telegram_refused_keeps_the_run_for_the_next_start(prod: Env, fake_timer: Any,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """Telegram refuses the final edit (rate limits on both tries: safe_edit_message_text
+    answers False): the run is not forgotten with its message still showing the steps
+    (Codex review of PR #411) — the next start shows the verdict, audited once."""
+    await _agent_v(prod, "12")
+    services = _svc(prod)
+    relay = Relay(prod, [status("running"), status("succeeded", message="updated to v9.1.0")])
+    shown: list[str] = []
+
+    async def refusing(message: Any, text: str, reply_markup: Any = None, **_: Any) -> bool:
+        if "updated to v9.1.0" in text:
+            return False
+        shown.append(text)
+        return True
+
+    monkeypatch.setattr(ui, "safe_edit_message_text", refusing)
+    run = Callback("admin:relay:1:ag:up:ok")
+    task = asyncio.create_task(ui.relay_agent_update_run(run, fsm(), services))
+    await relay.started.wait()
+    await fake_timer.parked(2)
+    await _cut(relay, fake_timer)
+    await fake_timer.drive(task, POLL)
+    stored = await _stored(services)
+    assert stored is not None and stored.data.get("audited") is True, "kept, and marked audited"
+    assert ui.UPDATE_RUNS.running(1) is None
+
+    bot = FakeBot()
+    restarted = _svc(prod)
+    resumed = await _resumed(restarted, bot, stored)
+    await resumed
+    assert "updated to v9.1.0" in bot.edits[-1][2]
+    assert [a["ok"] for a in _deploy_audits(prod)] == [True]
+    assert await _stored(restarted) is None
 
 
 # ── the bot's own stop ────────────────────────────────────────────────────────

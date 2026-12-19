@@ -205,6 +205,18 @@ class TrackedOps:
             ops = [o for o in await self._load() if not (o.kind == op.kind and o.target == op.target)]
             await self._save([*ops, op])
 
+    async def annotate(self, kind: str, target: str, data: Mapping[str, Any]) -> None:
+        """Merge *data* into the stored operation's (nothing when none is stored)."""
+        async with self._lock:
+            ops = await self._load()
+            for index, op in enumerate(ops):
+                if op.kind == kind and op.target == target:
+                    ops[index] = TrackedOp(kind=op.kind, target=op.target, started_at=op.started_at,
+                                           initiator=op.initiator, chat_id=op.chat_id, message_id=op.message_id,
+                                           data={**op.data, **data})
+                    await self._save(ops)
+                    return
+
     async def drop(self, kind: str, target: str) -> None:
         async with self._lock:
             ops = await self._load()

@@ -1444,6 +1444,29 @@ def test_update_writes_its_progress_while_it_runs_and_update_status_reads_it(rep
         "done": 5, "total": 10}
 
 
+def test_update_status_asks_the_unit_before_it_reads_the_file(host: Host) -> None:
+    """The deploy ends while `update-status` runs: it writes «succeeded», then its unit
+    stops. Read in the other order — the file first — that answer would pair the old
+    «running» with an inactive unit: a deploy killed without a verdict (Codex review of
+    PR #411). The unit is asked first, so the file read after it is the final one."""
+    host.pair(paired=True)
+    state = host.root / "var/lib/vpn-relay/update.json"
+    state.write_text(json.dumps({"state": "running", "started_at": 100}), encoding="utf-8")
+    final = json.dumps({"state": "succeeded", "started_at": 100})
+    original = host.stubs
+
+    def stubs() -> None:
+        original()
+        # The deploy finishes exactly while systemctl is asked: the verdict is written, the unit is gone.
+        host.stub("systemctl", f"if [[ \"$1\" == is-active ]]; then printf '%s' {shlex.quote(final)} > "
+                               f"{shlex.quote(str(state))}; echo inactive; exit 3; fi\nexit 0\n")
+
+    host.stubs = stubs  # type: ignore[method-assign]
+    rc, status = host.run("update-status")
+    assert rc == 0 and status["unit"] == "inactive"
+    assert status["update"]["state"] == "succeeded", "never «running» with a unit that is gone"
+
+
 def test_update_status_needs_the_pairing(host: Host) -> None:
     host.pair()
     rc, payload = host.run("update-status")

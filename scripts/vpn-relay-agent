@@ -1226,9 +1226,14 @@ def cmd_update_status(_: dict[str, str]) -> dict[str, Any]:
     """update.json as it is now — no lock (it runs next to `update`) — and whether the
     deploy's transient unit still runs (``unit``: systemctl is-active of
     vpn-relay-update.service — "active" while `update` / `rollback` deploys, whatever the
-    ssh session that started it became)."""
+    ssh session that started it became).
+
+    The unit is asked FIRST: the deploy writes its verdict before its unit ends, so a
+    unit seen gone and a file read after it is never a «running» the deploy finished in
+    between (that pair would read as a unit killed without a verdict)."""
     require_paired()
-    return {"update": read_json(UPDATE_FILE) or {}, "unit": unit_state(f"{UPDATE_UNIT}.service")}
+    unit = unit_state(f"{UPDATE_UNIT}.service")
+    return {"update": read_json(UPDATE_FILE) or {}, "unit": unit}
 
 
 def cmd_uninstall(_: dict[str, str]) -> dict[str, Any]:

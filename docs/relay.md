@@ -517,8 +517,10 @@ finished fine. Now:
   recorded status, exactly as after a session that lived.
 - **This run, not the last one.** update.json counts as this run's only when its `started_at` is no
   older than the moment the bot started the run (give or take 120 s between the two clocks) and its
-  `kind` is the run's (`update` / `rollback`). A previous run's «failed» or «succeeded» left in the
-  file is never shown as this run's verdict.
+  `kind` is the run's (`update` / `rollback`), and it is not the very file that was on the relay
+  before the start: the bot keeps that file's `started_at` (`previous`), so a retry within the 120 s
+  never takes the previous run's verdict. A previous run's «failed» or «succeeded» left in the file is
+  never shown as this run's verdict.
 - **Never started.** Only a previous run's update.json for 90 s after the first answer
   (`UPDATE_START_GRACE_SECONDS`), or no answer at all for 30 minutes
   (`UPDATE_UNREACHABLE_LIMIT_SECONDS`): the deploy did not start. The answer is the ssh error —
@@ -528,7 +530,8 @@ finished fine. Now:
 - **A connection that never opened** (refused, no route, a host key, the key refused) started
   nothing on the relay: its error at once, as before.
 - **The unit is gone and update.json still says running** (the unit was killed, the relay
-  rebooted). Agent 12's `update-status` says the unit is not active, so the run reports the failure
+  rebooted). Agent 12's `update-status` says the unit is not active (it asks the unit BEFORE it
+  reads the file, so a deploy that ends in between is read with its verdict), so the run reports the failure
   `update` itself reports in that case («the update unit ended without a result — see journalctl -u
   vpn-relay-update on the relay») instead of waiting 4 hours. An older agent does not say it: the
   bot waits for the verdict up to the limit.
@@ -550,7 +553,10 @@ finished fine. Now:
 - **Audited once, with the real outcome:** `relay_agent_update` / `relay_agent_rollback` with
   `followed: true` and the final update.json (`ok` true / false); for a deploy that never started,
   `ok: false` and `result` = the ssh error's key; for one that never ended, `ok: null` and
-  `result: "unknown"`.
+  `result: "unknown"`. The stored run is marked `audited` right after its row is written, so a
+  restart before the result reaches the chat shows the verdict without a second row.
+- **A result Telegram refused** (the final edit failed, rate limits included) keeps the run stored:
+  the next start of the bot shows its verdict instead of leaving the steps on the screen.
 - **An agent without `update-status`** (older than 3) cannot be followed: its ssh error at once, as
   before, now said as «SSH-соединение оборвалось.» rather than «SSH: —».
 
