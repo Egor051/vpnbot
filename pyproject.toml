@@ -54,7 +54,7 @@ warn_unused_configs = true
 # package into Any without a word (tests/test_repo_metafiles.py keeps the list honest).
 [[tool.mypy.overrides]]
 module = [
-    # qrcode ships no py.typed / stubs (Pillow does). Only utils/qr.py touches it,
+    # qrcode ships no py.typed / stubs. Only utils/qr.py touches it,
     # and its own surface is fully annotated.
     "qrcode.*",
 ]
