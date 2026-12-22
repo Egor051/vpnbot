@@ -154,7 +154,8 @@ change is behind TOTP (`relay_failover`).
   the bot offers **one** announcement with the new link and sends it only after confirmation. The links
   change last: first the port on every relay, then the relay reaches it, then the public DNS shows the
   name. It is a switch of its own. Switched off, the name points at the main server, so the links
-  handed out keep working.
+  handed out keep working. The name is chosen once: a change of the server's domain does not change
+  it, so the old zone is needed while links with that name are in use.
 * **A dead internal relay.** Dead = its agent answers neither directly nor through the hub, and no
   other internal relay reaches it, for 5 passes. With another live internal relay the bot points the
   dead one's names (its host, the proxy name) at the live one; back by a button. With a single
