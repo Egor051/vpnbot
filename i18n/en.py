@@ -3881,6 +3881,11 @@ STRINGS: dict[str, str] = {
     "rf_alert_names_moved_late": (
         "↪️ Internal relay <b>{label}</b> ({name}) still does not answer, {target} is alive now."
     ),
+    "rf_alert_names_moved_retry": (
+        "↪️ Internal relay <b>{label}</b> ({name}) still does not answer. The bot moved names it could not move "
+        "at first."
+    ),
+    "rf_names_retry": "The bot tries the names marked ⚠️ again by itself while the relay does not answer.",
     "rf_alert_relay_dead_single": (
         "❌ Internal relay <b>{label}</b> ({name}) does not answer, and there is no other live internal "
         "relay: nowhere to move the names. Clients in Russia only have the direct way."

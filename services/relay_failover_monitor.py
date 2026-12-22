@@ -28,7 +28,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from aiogram import Bot
@@ -42,7 +42,7 @@ from services.errors import ServiceError
 from services.key_templates import BundleTemplate, expand
 from services.relay import RelaySnapshot, basic_visible_child
 from services.relay_failover import MAIN, FailoverState, RelayFailoverService, failover_report, failover_state
-from services.relay_health import ProbeResult, broadcast_to_admins
+from services.relay_health import ProbeResult, broadcast_to_admins, tls_probe
 from services.relay_net import MetaStore, since_text
 from services.relay_pairing import valid_dns_name
 from services.relays import AGENT_FAILOVER, RelayService, agent_older_than, relay_ipv4
@@ -57,6 +57,10 @@ MAX_TRACKED = 64
 # answers nothing before it counts as dead; passes in a row it answers before it is back.
 DEAD_PASSES = 5
 BACK_PASSES = 2
+# The names of a dead relay that Cloudflare did not take: asked again after this, twice as
+# long each time, up to the limit — for as long as the relay is dead.
+RETRY_SECONDS = 300
+RETRY_MAX_SECONDS = 3600
 # A switch older than this, seen for the first time, is history, not news.
 FRESH_SECONDS = 86400
 # The checks from Russia: how often, and how many in a row before a word is said. Between
@@ -67,6 +71,8 @@ OKS_TO_RECOVER = 2
 MAX_TARGETS = 8
 
 Sender = Callable[[str, InlineKeyboardMarkup | None], Awaitable[None]]
+# (host, port, SNI) → a verified TLS handshake went through (services/relay_health.tls_probe).
+Probe = Callable[[str, int, str], Awaitable[bool]]
 
 
 def _row(key: str, data: str) -> list[InlineKeyboardButton]:
@@ -141,11 +147,13 @@ class RelayFailoverMonitor(_Alerts):
         bot: Bot | None = None,
         send: Sender | None = None,
         clock: Callable[[], float] = time.time,
+        probe: Probe = tls_probe,
     ) -> None:
         super().__init__(store=store, admin_ids=admin_ids, bot=bot, send=send, clock=clock)
         self.failover = failover
         self.relays = relays
         self.settings = settings
+        self._probe = probe
 
     async def _entries(self) -> dict[str, dict[str, Any]]:
         return {k: v for k, v in (await self._load(META_ALERTS)).items() if isinstance(v, dict)}
@@ -224,7 +232,8 @@ class RelayFailoverMonitor(_Alerts):
             known = json.dumps(data, sort_keys=True)
             for gone in [k for k in data if k not in {str(r.id) for r in internal}]:
                 del data[gone]  # deleted, switched off, or external now
-            answers = {r.id: answered(r, last.get(r.id)) for r in internal}
+            away = {n.home_relay_id for n in await self.failover.relays_repo.list_names() if n.kind == "host" and n.moved}
+            answers = {r.id: await self._answered(r, last.get(r.id), away) for r in internal}
             for relay in internal:
                 if answers[relay.id] is None:
                     continue
@@ -238,6 +247,16 @@ class RelayFailoverMonitor(_Alerts):
             if json.dumps(data, sort_keys=True) != known:
                 await self._save(data)
 
+    async def _answered(self, relay: Relay, probe: ProbeResult | None, away: AbstractSet[int | None]) -> bool | None:
+        """:func:`answered`. The pass connects to the relay's own name: while that points at
+        another relay (*away*), the traffic port that answered is the other one's — this one's
+        is asked by its address, and with no address known its agent alone decides."""
+        if probe is not None and relay.id in away:
+            address = relay_ipv4(relay)
+            tcp = address is not None and await self._probe(address, self.settings.xray_public_port, self.settings.xray_sni)
+            probe = replace(probe, tcp=tcp)
+        return answered(relay, probe)
+
     async def _alive(self, relay: Relay, entry: dict[str, Any]) -> None:
         entry.pop("gone", None)
         if not entry.get("down"):
@@ -246,7 +265,7 @@ class RelayFailoverMonitor(_Alerts):
         if entry["back"] < BACK_PASSES:
             return
         names = [n.name for n in await self.failover.relays_repo.list_names() if n.home_relay_id == relay.id and n.moved]
-        for key in ("down", "back", "moved_to"):
+        for key in ("down", "back", "moved_to", "tries", "retry_at"):
             entry.pop(key, None)
         text = t("rf_alert_relay_back", label=h(relay.label), name=h(relay.name))
         if names:
@@ -256,7 +275,8 @@ class RelayFailoverMonitor(_Alerts):
     async def _silent(self, relay: Relay, entry: dict[str, Any], others: Sequence[Relay]) -> None:
         entry.pop("back", None)
         entry["gone"] = min(int(entry.get("gone") or 0) + 1, DEAD_PASSES)
-        if entry["gone"] < DEAD_PASSES or (entry.get("down") and (entry.get("moved_to") or not others)):
+        if entry["gone"] < DEAD_PASSES or (
+                entry.get("down") and (entry.get("moved_to") or not others or self._waits(entry))):
             return
         if not entry.get("down") and others:
             seen = await self._seen_from(others, relay)
@@ -272,18 +292,38 @@ class RelayFailoverMonitor(_Alerts):
             await self._send(t("rf_alert_relay_dead_single", **common), roles_keyboard())
             return
         target = others[0]
-        moved, failed = await self.failover.move_names(relay, target)
-        entry["moved_to"] = target.name
-        lines = [t("rf_alert_relay_dead" if first else "rf_alert_names_moved_late", target=h(target.name), **common), ""]
+        tries = int(entry.get("tries") or 0)
+        moved, failed = await self.failover.move_names(relay, target, again=tries > 0)
+        if failed:
+            entry["tries"] = tries + 1
+            entry["retry_at"] = int(self._clock()) + min(RETRY_SECONDS << min(tries, 8), RETRY_MAX_SECONDS)
+        else:
+            entry["moved_to"] = target.name
+            entry.pop("tries", None)
+            entry.pop("retry_at", None)
+        if tries and not moved:
+            logger.info("Relay %s is dead, its names still not moved: %s", relay.name, ", ".join(n for n, _ in failed) or "none left")
+            return
+        head = "rf_alert_relay_dead" if first else "rf_alert_names_moved_retry" if tries else "rf_alert_names_moved_late"
+        lines = [t(head, target=h(target.name), **common), ""]
         if moved:
             lines.append(t("rf_names_moved", target=h(target.name), names=h(", ".join(moved))))
         lines += [t("rf_name_failed", name=h(name), error=h(error)) for name, error in failed]
+        if failed:
+            lines.append(t("rf_names_retry"))
         if not moved and not failed:
             lines.append(t("rf_names_none"))
         await self._send("\n".join(lines), roles_keyboard())
 
+    def _waits(self, entry: Mapping[str, Any]) -> bool:
+        """The next try to move the names left behind is not due yet (a clock set back: due)."""
+        at = entry.get("retry_at")
+        return isinstance(at, int) and 0 < at - self._clock() <= RETRY_MAX_SECONDS
+
     async def _seen_from(self, others: Sequence[Relay], relay: Relay) -> bool | None:
-        """Whether another internal relay reaches this one's traffic port; None: nobody could say."""
+        """Whether another internal relay reaches this one's traffic port: one that does is
+        enough, so a «no» is asked of the next one too. None: nobody could say."""
+        refused = False
         target = f"{relay_ipv4(relay) or relay.host.lower()}:{self.settings.xray_public_port}/{self.settings.xray_sni}"
         for other in others:
             if other.agent is None or agent_older_than(other.agent, AGENT_FAILOVER):
@@ -295,7 +335,11 @@ class RelayFailoverMonitor(_Alerts):
                 continue
             row = ((found or {}).get("targets") or {}).get(target)
             if isinstance(row, Mapping) and (found or {}).get("net") == "ok":
-                return row.get("ok") is True
+                if row.get("ok") is True:
+                    return True
+                refused = True
+        if refused:
+            return False
         # No internal relay with a recent agent to ask: main's own view decides.
         return False if all(o.agent is None or agent_older_than(o.agent, AGENT_FAILOVER) for o in others) else None
 

@@ -45,6 +45,8 @@ class SimRelay:
         self.apply_error = ""
         # TCP ports of the upstream that do not answer the relay's own check.
         self.closed: set[int] = set()
+        # The upstream it uses is this relay: a port that one does not forward is closed.
+        self.closed_through: SimRelay | None = None
         # target → the stage that fails; a target that is not here answers.
         self.bad: dict[str, str] = {}
         self.ips: dict[str, str] = {}
@@ -58,8 +60,9 @@ class SimRelay:
         if int(self.agent) >= 15:
             found |= {"optional_tcp": list(self.optional), "failover": self.failover}
         if with_check:
+            closed = self.closed | (set(self.tcp) - set(self.closed_through.tcp) if self.closed_through else set())
             lines = [
-                f"vpn-relay-apply: {'WARN' if p in self.optional else 'FAIL'}: TCP connect {MAIN}:{p}" if p in self.closed
+                f"vpn-relay-apply: {'WARN' if p in self.optional else 'FAIL'}: TCP connect {MAIN}:{p}" if p in closed
                 else f"vpn-relay-apply: ok: TCP connect {MAIN}:{p}" for p in self.tcp
             ]
             found["check"] = {"rc": 0, "lines": [*lines, "vpn-relay-apply: check OK"]}

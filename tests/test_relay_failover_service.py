@@ -181,6 +181,27 @@ async def test_a_new_external_relay_becomes_an_upstream_and_a_removed_one_does_n
     assert refused.value.key == "rf_err_not_external"
 
 
+async def test_a_relay_restored_with_fewer_ports_gets_them_back(world: Roles) -> None:
+    """What the relay REPORTS is compared with what is wanted: the row keeps what the bot
+    once asked for, and a relay restored from an old .env does not forward that any more."""
+    ru1, he2 = await _pair(world)
+    await world.failover.enable(ADMIN)
+    assert world.sim.hosts[RU1].tcp == [443, SUB_PORT]
+    applied = len(world.sim.requests(RU1, "apply"))
+    await world.status(ru1)
+    assert len(world.sim.requests(RU1, "apply")) == applied, "as asked: nothing to do"
+    for ip in (RU1, HE2):
+        world.sim.hosts[ip].tcp = [443]
+    await world.status(ru1)
+    await world.status(he2)
+    assert world.sim.hosts[RU1].tcp == world.sim.hosts[HE2].tcp == [443, SUB_PORT]
+    assert len(world.sim.requests(RU1, "apply")) == applied + 1
+    # A port somebody added on the relay is not the bot's to take away.
+    world.sim.hosts[HE2].tcp = [443, SUB_PORT, 8443]
+    await world.status(he2)
+    assert world.sim.hosts[HE2].tcp == [443, SUB_PORT, 8443]
+
+
 async def test_no_more_upstreams_than_the_relay_takes(world: Roles) -> None:
     await world.add("ru1", RU1, "internal")
     for n in range(MAX_UPSTREAMS + 2):
@@ -291,6 +312,32 @@ async def test_the_links_move_only_after_the_port_and_the_name_are_proven(world:
     world.endpoints.set_names({})
     await world.failover.refresh()
     assert world.endpoints.socks5().host == PX
+
+
+@pytest.mark.parametrize("works", [True, False])
+async def test_the_hub_has_the_port_before_a_relay_that_may_be_on_it_is_asked(world: Roles, works: bool) -> None:
+    """The internal relay switched to the hub by itself, the fallback mode off: its check asks
+    for SOCKS5 THROUGH the hub, so the hub forwards the port first."""
+    ru1 = await world.add("ru1", RU1, "internal")
+    hub = await world.add("he1", HUB, None)
+    await world.service.assign_hub(ADMIN, hub.id, ORIGIN)
+    await world.failover.enable(ADMIN)
+    assert SOCKS_PORT not in world.sim.hosts[HUB].tcp
+    world.sim.hosts[RU1].closed_through = world.sim.hosts[HUB]
+    if not works:
+        world.stale[PX] = ("192.0.2.1",)  # a later step fails
+        with pytest.raises(InvalidOperation) as refused:
+            await world.failover.proxy_on(ADMIN)
+        assert refused.value.key == "rf_err_name_not_resolving"
+    else:
+        assert await world.failover.proxy_on(ADMIN) == PX
+    task = world.service._reconcile_task
+    if task is not None:
+        await task
+    await world.settle()
+    await world.status(ru1.id)
+    assert (SOCKS_PORT in world.sim.hosts[HUB].tcp) is works, "a failed attempt leaves no port behind"
+    assert world.service.proxies_through_relays is works
 
 
 @pytest.mark.parametrize("what", ["closed", "dns", "taken"])

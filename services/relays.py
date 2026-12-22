@@ -2186,8 +2186,11 @@ class RelayService:
                     await self.relays.update_agent_forward(
                         relay_id, target_host=target, tcp_ports=tcp_ports, udp_ports=udp_ports
                     )
-                    if isinstance(reply.payload.get("optional_tcp"), list):
-                        await self.relays.patch_agent_status(relay_id, "optional_tcp", reply.payload["optional_tcp"])
+                    # What it forwards now, by its own answer: the kept status is compared with
+                    # what is wanted (services/relay_failover.forwarded) before the next poll.
+                    for key in ("tcp", "udp", "optional_tcp"):
+                        if isinstance(reply.payload.get(key), list):
+                            await self.relays.patch_agent_status(relay_id, key, reply.payload[key])
                     await self.refresh_catalog()
         finally:
             self._busy.discard(relay.id)

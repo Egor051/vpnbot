@@ -27,7 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **A second update URL** for subscriptions through the internal relay (`fallback-url` and the
     «Конфиг» screen), and **checks from Russia** every 30 minutes, made by an internal relay: both URLs,
     and at least two independent ways to the keys for every template in use — one way only is an alert.
-  - **A dead internal relay**: its names move to another live internal relay; a single one is an alert.
+  - **A dead internal relay** (no other internal relay reaches it either): its names move to another live
+    internal relay, a name Cloudflare did not take is tried again; a single one is an alert.
   - Subscription templates: the routes «внутренние relay» and «внешние relay». The subscription's
     request limit counts by token behind any relay with a role. The relay deploy installs `conntrack`,
     the helper and its units; `[deploy:warn conntrack_missing]` when the package did not install.

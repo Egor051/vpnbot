@@ -33,7 +33,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
@@ -310,6 +310,8 @@ class RelayFailoverService:
         # «SOCKS5 через relay» is between its first port and its stored setting: a sync now
         # would see a port nobody asked for yet and take it away again.
         self._held = False
+        # … and the hub is asked for the port before that setting: what `config.proxy` will say.
+        self._proxy_starting = False
         # relay id → when its last change failed (monotonic): the bot's own retry waits.
         self._failed: dict[int, float] = {}
         # What the screens and the links read synchronously (:meth:`refresh`).
@@ -322,7 +324,7 @@ class RelayFailoverService:
         """Re-read what others read synchronously: the settings, where the proxies are
         reached, the subscription's backup host. After every write, and at startup."""
         self.config = FailoverSettings.parse(await self.fallback.repo.get_setting(META_RELAY_FAILOVER))
-        self.fallback.proxies_through_relays = self.config.proxy
+        self.fallback.proxies_through_relays = self.config.proxy or self._proxy_starting
         name = await self._proxy_name() if self.config.proxy else None
         self.fallback.endpoints.set_names({SOCKS5: name.name} if name is not None else {})
         host = self._backup_host(await self.relays_repo.list_all()) if self.config.backup else None
@@ -470,7 +472,7 @@ class RelayFailoverService:
         if block is not None or relay.agent is None:
             return RelayPlan(relay, upstreams=upstreams, block=block)
         tcp, udp, _ = self._forward_of(relay, config, proxy_port)
-        have_tcp, have_udp = set(relay.agent.tcp_ports), set(relay.agent.udp_ports)
+        have_tcp, have_udp = forwarded(relay)
         return RelayPlan(
             relay, add_tcp=tuple(sorted(set(tcp) - have_tcp)), add_udp=tuple(sorted(set(udp) - have_udp)),
             drop_tcp=tuple(sorted(have_tcp - set(tcp))), upstreams=upstreams,
@@ -501,7 +503,7 @@ class RelayFailoverService:
         assert agent is not None
         vpn_tcp, vpn_udp = self.fallback.hub_ports()
         used = relay.internal or config.enabled
-        tcp, udp = set(agent.tcp_ports), set(agent.udp_ports)
+        tcp, udp = forwarded(relay)
         if config.enabled or (config.backup and relay.internal):
             tcp |= set(vpn_tcp)
             udp |= set(vpn_udp)
@@ -585,8 +587,7 @@ class RelayFailoverService:
         agent = relay.agent
         assert agent is not None
         tcp, udp, optional = self._forward_of(relay, self.config, await self._proxy_port())
-        if (set(tcp) == set(agent.tcp_ports) and set(udp) == set(agent.udp_ports)
-                and set(optional) <= set(optional_ports(relay))):
+        if (set(tcp), set(udp)) == forwarded(relay) and set(optional) <= set(optional_ports(relay)):
             return
         await self.relays.change_forward(
             actor_user_id, relay.id, target_host=agent.target_host, tcp=format_ports(tcp), udp=format_ports(udp),
@@ -629,7 +630,7 @@ class RelayFailoverService:
         if self._blocked(relay, proxy_port if self.config.proxy else None) is not None:
             return False  # the screen names it; the update of the agent comes first
         tcp, udp, optional = self._forward_of(relay, self.config, proxy_port)
-        if set(tcp) != set(agent.tcp_ports) or set(udp) != set(agent.udp_ports) or not set(optional) <= set(optional_ports(relay)):
+        if (set(tcp), set(udp)) != forwarded(relay) or not set(optional) <= set(optional_ports(relay)):
             return True
         if relay.internal and self.config.enabled:
             return report is not None and not (await self.config_for(relay)).matches(report)
@@ -725,8 +726,9 @@ class RelayFailoverService:
             return await self._proxy_on(actor_user_id, on_progress)
         finally:
             # The hub and the other internal relays get the port — or, after a failed step,
-            # the relays lose it again: by the bot's own sync.
-            self._held = False
+            # they lose it again: by the bot's own sync.
+            self._held = self._proxy_starting = False
+            self.fallback.proxies_through_relays = self.config.proxy
             self.fallback.reconcile_in_background()
             self.sync_in_background()
 
@@ -750,6 +752,12 @@ class RelayFailoverService:
             for external in self._external(await self.relays_repo.list_all(), config):
                 if external.agent is not None and not external.is_hub and self._blocked(external, port) is None:
                     await self._forward(actor_user_id, external, config, port)
+        if any(r.is_hub for r in await self.relays_repo.list_all()):
+            # The relay may be on the hub by its own switch, the fallback mode off: the hub has
+            # the port before the relay's check asks for it there. Its refusal is not the
+            # answer here — the relay's check is.
+            self._proxy_starting = self.fallback.proxies_through_relays = True
+            await self.fallback.reconcile_proxies(actor_user_id, force=True)
         payload = await self._forward(actor_user_id, relay, config, port)
         live = str(payload.get("live_target") or "")
         if not port_reached(payload, live, port):
@@ -779,7 +787,7 @@ class RelayFailoverService:
         agent = relay.agent
         assert agent is not None
         tcp, udp, optional = self._forward_of(relay, config, port)
-        if set(tcp) != set(agent.tcp_ports) or not set(optional) <= set(optional_ports(relay)):
+        if set(tcp) != forwarded(relay)[0] or not set(optional) <= set(optional_ports(relay)):
             await self.relays.change_forward(
                 actor_user_id, relay.id, target_host=agent.target_host, tcp=format_ports(tcp), udp=format_ports(udp),
                 optional=optional, system=actor_user_id is None,
@@ -825,16 +833,20 @@ class RelayFailoverService:
     # ── a dead internal relay's names ─────────────────────────────────────────
 
     async def names_of(self, relay: Relay) -> list[tuple[str, str]]:
-        """(name, kind) of what the bot can move away from this relay: the proxies' name
-        while it points there, and the relay's own host when that is a DNS name."""
-        found = [(n.name, n.kind) for n in await self.relays_repo.list_names() if n.relay_id == relay.id]
+        """(name, kind) of what the bot can move away from this relay: the names that point
+        there, and the relay's own host when that is a DNS name the bot did not move yet."""
+        kept = await self.relays_repo.list_names()
+        found = [(n.name, n.kind) for n in kept if n.relay_id == relay.id]
         host = relay.host.lower()
-        if valid_dns_name(host) and not host_is_ipv4(host) and host not in {name for name, _ in found}:
+        if valid_dns_name(host) and not host_is_ipv4(host) and host not in {n.name for n in kept}:
             found.append((host, "host"))
         return found
 
-    async def move_names(self, relay: Relay, target: Relay) -> tuple[list[str], list[tuple[str, str]]]:
-        """Every name of the dead *relay* to *target*. (moved, [(name, why not)])."""
+    async def move_names(
+        self, relay: Relay, target: Relay, *, again: bool = False,
+    ) -> tuple[list[str], list[tuple[str, str]]]:
+        """Every name of the dead *relay* to *target*. (moved, [(name, why not)]). *again*:
+        the ones an earlier try did not move — in the audit only when some did now."""
         moved: list[str] = []
         failed: list[tuple[str, str]] = []
         old, new = relay_ipv4(relay), relay_ipv4(target)
@@ -861,9 +873,10 @@ class RelayFailoverService:
                 await self.relays_repo.put_name(name, kind=kind, home_relay_id=home, relay_id=target.id, ipv4=new,
                                                 now=self.clock.now())
                 moved.append(name)
-        await self._audit(None, "relay_names_moved",
-                          {"from": relay.name, "to": target.name, "names": moved, "failed": [n for n, _ in failed]},
-                          relay_id=relay.id)
+        if moved or not again:
+            await self._audit(None, "relay_names_moved",
+                              {"from": relay.name, "to": target.name, "names": moved, "failed": [n for n, _ in failed]},
+                              relay_id=relay.id)
         await self.refresh()
         return moved, failed
 
@@ -902,6 +915,20 @@ class RelayFailoverService:
                      relay_id: int | None = None) -> None:
         await self.audit.write_best_effort(actor_user_id=actor_user_id, action=action, entity_type=AuditEntityType.RELAY,
                                            entity_id=relay_id, details=details)
+
+
+def forwarded(relay: Relay) -> tuple[set[int], set[int]]:
+    """(TCP, UDP) the relay forwards by its last status. A set it does not name — an old
+    agent, a default of its .env — is the one it was last told: that column says what the bot
+    asked for, not what a restored or reconfigured relay has."""
+    agent = relay.agent
+    assert agent is not None
+
+    def ports(key: str, told: Iterable[int]) -> set[int]:
+        raw = (agent.last_status or {}).get(key)
+        return {p for p in raw if type(p) is int} if isinstance(raw, list) and raw else set(told)
+
+    return ports("tcp", agent.tcp_ports), ports("udp", agent.udp_ports)
 
 
 def optional_ports(relay: Relay) -> tuple[int, ...]:

@@ -152,14 +152,20 @@ change is behind TOTP (`relay_failover`).
 * **Proxies.** While an internal relay is alive, SOCKS5 links are handed out through it, by a DNS
   name of the bot's zone (default `px.<zone>`), never by address. When users already hold a proxy,
   the bot offers **one** announcement with the new link and sends it only after confirmation. The links
-  change last: first the port on every relay, then the relay reaches it, then the public DNS shows the
+  change last: first the port on every relay (the hub too, when there is one: the internal relay may be
+  on it by its own switch), then the relay reaches it, then the public DNS shows the
   name. It is a switch of its own. Switched off, the name points at the main server, so the links
   handed out keep working. The name is chosen once: a change of the server's domain does not change
   it, so the old zone is needed while links with that name are in use.
 * **A dead internal relay.** Dead = its agent answers neither directly nor through the hub, and no
   other internal relay reaches it, for 5 passes. With another live internal relay the bot points the
   dead one's names (its host, the proxy name) at the live one; back by a button. With a single
-  internal relay there is nothing to move to: an alert.
+  internal relay there is nothing to move to: an alert. One internal relay that reaches it is enough
+  for «alive»: every other one is asked. A name Cloudflare did not take is tried again after 5 minutes,
+  then at longer intervals up to an hour, while the relay is dead. While its host points at the live
+  relay, the dead one is «back» only when its own address or its agent answers.
+* **A relay restored or reconfigured** with fewer ports than the settings need gets them back: the bot
+  compares with what the relay reports, not with what it was once told.
 * **Anomaly detection** already excludes the addresses of every relay, whatever its role.
 
 ### Subscriptions for Russia

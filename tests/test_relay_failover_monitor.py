@@ -25,6 +25,8 @@ from services.relay_failover_monitor import (
     DEAD_PASSES,
     FAILS_TO_ALERT,
     OKS_TO_RECOVER,
+    RETRY_MAX_SECONDS,
+    RETRY_SECONDS,
     RelayFailoverMonitor,
     RuChecks,
     answered,
@@ -35,6 +37,7 @@ from services.relay_health import AgentCheck, ProbeResult
 
 pytestmark = pytest.mark.timeout(60)
 PX = f"px.{ZONE}"
+RU3 = "203.0.113.13"
 SUB_HOST = f"sub.{ZONE}"
 
 
@@ -45,6 +48,14 @@ class Told:
         self.world = world
         self.sent: list[tuple[str, list[str]]] = []
         self.now = [float(AT + 120)]
+        # The addresses whose traffic port answers main (the monitor's own probe).
+        self.answers: set[str] = set()
+        self.probed: list[str] = []
+
+    async def probe(self, host: str, port: int, sni: str) -> bool:
+        assert (port, sni) == (443, ZONE)
+        self.probed.append(host)
+        return host in self.answers
 
     async def send(self, text: str, markup: Any) -> None:
         self.sent.append((text, [b.callback_data for row in markup.inline_keyboard for b in row]))
@@ -53,6 +64,7 @@ class Told:
         return RelayFailoverMonitor(
             failover=self.world.failover, relays=self.world.relay_service, store=self.world.db,
             admin_ids={ADMIN}, settings=self.world.settings, send=self.send, clock=lambda: self.now[0],
+            probe=self.probe,
         )
 
     def checks(self) -> RuChecks:
@@ -184,6 +196,90 @@ async def test_a_dead_internal_relays_names_move_to_a_live_one_once(world: Roles
     [(text, buttons)] = told.take()
     assert PX in text and buttons[0] == f"admin:rf:home:{ru1.id}" and world.cf.a(PX)[0]["content"] == RU2
     assert ru2.internal
+
+
+async def test_the_answer_of_the_relay_that_took_the_name_is_not_the_dead_ones(world: Roles, told: Told) -> None:
+    """The health pass connects to the relay's NAME, which points at the live relay by now:
+    the dead one is back when its own address or its agent answers."""
+    ru1 = await _ready(world)
+    await world.add("ru2", RU2, "internal")
+    world.cf.add(f"ru1.{ZONE}", RU1)
+    relays = await world.relays_repo.list_all()
+    world.sim.hosts[RU2].bad = {f"{RU1}:443/{ZONE}": "tcp"}
+    await _passes(told.monitor(), relays, {ru1.id: False}, DEAD_PASSES)
+    assert len(told.take()) == 1 and world.cf.a(f"ru1.{ZONE}")[0]["content"] == RU2
+    assert told.probed == [], "the relay's name was its own until now"
+
+    async def by_name(count: int) -> None:
+        for _ in range(count):
+            await told.monitor().observe(relays, {r.id: _probe(True, agent=r.id != ru1.id) for r in relays})
+
+    await by_name(BACK_PASSES * 3)
+    assert told.take() == [] and set(told.probed) == {RU1}
+    told.answers = {RU1}
+    await by_name(BACK_PASSES)
+    [(text, _)] = told.take()
+    assert text.startswith(t("rf_alert_relay_back", label="RU1", name="ru1"))
+
+
+async def test_names_cloudflare_did_not_take_are_moved_by_a_later_try(world: Roles, told: Told) -> None:
+    ru1 = await _ready(world)
+    await world.add("ru2", RU2, "internal")
+    await world.failover.proxy_on(ADMIN)
+    await world.settle()
+    world.cf.add(f"ru1.{ZONE}", RU1)
+    relays = await world.relays_repo.list_all()
+    world.sim.hosts[RU2].bad = {f"{RU1}:443/{ZONE}": "tcp"}
+    up = {ru1.id: False}
+    world.cf.network_down = True
+    await _passes(told.monitor(), relays, up, DEAD_PASSES)
+    [(text, _)] = told.take()
+    assert PX in text and f"ru1.{ZONE}" in text and t("rf_names_retry") in text
+    # Not on the very next pass, and a try that fails again says nothing.
+    calls = len(world.cf.calls)
+    await _passes(told.monitor(), relays, up, 2)
+    assert len(world.cf.calls) == calls
+    told.now[0] += RETRY_SECONDS
+    await _passes(told.monitor(), relays, up, 2)
+    assert told.take() == []
+    # One of the two goes through, then the other: each is told once.
+    world.cf.network_down = False
+    world.cf.fail_writes = {PX}
+    told.now[0] += RETRY_SECONDS * 2
+    await _passes(told.monitor(), relays, up, 2)
+    [(text, _)] = told.take()
+    assert text.startswith(t("rf_alert_names_moved_retry", label="RU1", name="ru1"))
+    assert [world.cf.a(name)[0]["content"] for name in (PX, f"ru1.{ZONE}")] == [RU1, RU2]
+    world.cf.fail_writes = set()
+    told.now[0] += RETRY_MAX_SECONDS
+    await _passes(told.monitor(), relays, up, 2)
+    [(text, _)] = told.take()
+    assert PX in text and f"ru1.{ZONE}" not in text and t("rf_names_retry") not in text
+    assert world.cf.a(PX)[0]["content"] == RU2
+    writes = len(world.cf.calls)
+    told.now[0] += RETRY_MAX_SECONDS * 5
+    await _passes(told.monitor(), relays, up, 3)
+    assert told.take() == [] and len(world.cf.calls) == writes, "done: nothing more to move"
+
+
+async def test_one_relay_in_russia_that_reaches_it_is_enough(world: Roles, told: Told) -> None:
+    """The first one asked does not reach it, the second one does: it is alive."""
+    ru1 = await _ready(world)
+    await world.add("ru2", RU2, "internal")
+    await world.add("ru3", RU3, "internal")
+    await world.failover.proxy_on(ADMIN)
+    await world.settle()
+    relays = await world.relays_repo.list_all()
+    target = f"{RU1}:443/{ZONE}"
+    world.sim.hosts[RU2].bad = {target: "tcp"}
+    await _passes(told.monitor(), relays, {ru1.id: False}, DEAD_PASSES * 2)
+    assert told.take() == [] and world.cf.a(PX)[0]["content"] == RU1
+    assert world.sim.requests(RU3, f"probe targets={target}")
+    # Nobody reaches it: dead, also when the last one asked could not say.
+    world.sim.hosts[RU3].net = "egress"
+    await _passes(told.monitor(), relays, {ru1.id: False}, DEAD_PASSES)
+    [(text, _)] = told.take()
+    assert "ru1" in text and world.cf.a(PX)[0]["content"] == RU2
 
 
 async def test_main_cut_off_from_a_relay_that_lives_in_russia_moves_nothing(world: Roles, told: Told) -> None:
