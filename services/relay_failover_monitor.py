@@ -3,7 +3,8 @@
 
 Two monitors, both in the form of the relay-network alert (services/relay_net.py): ONE
 message per event, ONE when it is over, and what was told lives in ``schema_meta``, so a
-restart neither repeats an alert nor loses a recovery.
+restart neither repeats an alert nor loses a recovery. Told = at least one admin received it:
+what nobody did is told again on a later pass.
 
 :class:`RelayFailoverMonitor`
 
@@ -13,7 +14,8 @@ restart neither repeats an alert nor loses a recovery.
   traffic port answered :data:`DEAD_PASSES` passes in a row, and no other internal relay
   reaches it — from Russia it may be fine while main's own way to it is cut. Then its names
   move to another internal relay that lives; with none there is nothing to move to, and the
-  message says so. Back by a button only.
+  message says so. Back by a button only. With every switch of the section off the bot does
+  none of this: the relay is the health loop's alone, as before the roles.
 
 :class:`RuChecks` — every :data:`CHECK_SECONDS`, FROM an internal relay (its agent's
 ``probe``), never from main: both update URLs of the subscription, and at least two
@@ -42,7 +44,7 @@ from repositories.key_templates import KeyTemplateRepository
 from services.errors import ServiceError
 from services.relay import RelaySnapshot, basic_visible_child, relay_available
 from services.relay_failover import MAIN, FailoverState, RelayFailoverService, failover_report, failover_state
-from services.relay_health import ProbeResult, broadcast_to_admins, tls_probe
+from services.relay_health import AdminsUnreachable, ProbeResult, deliver_to_admins, tls_probe
 from services.relay_net import MetaStore, since_text
 from services.relay_pairing import valid_dns_name
 from services.relays import AGENT_FAILOVER, RelayService, agent_older_than, relay_ipv4
@@ -53,6 +55,8 @@ logger = logging.getLogger(__name__)
 META_ALERTS = "relay_failover_alerts"
 META_RU = "relay_ru_checks"
 MAX_TRACKED = 64
+# The texts about one dead relay's names that wait for an admin to be reachable.
+MAX_UNTOLD = 4
 # Health passes in a row (RELAY_HEALTH_INTERVAL apart, 5 min by default) an internal relay
 # answers nothing before it counts as dead; passes in a row it answers before it is back.
 DEAD_PASSES = 5
@@ -121,10 +125,12 @@ class _Alerts:
         return self.bot is not None or self._send_override is not None
 
     async def _send(self, text: str, markup: InlineKeyboardMarkup | None) -> None:
+        """AdminsUnreachable when no admin received it: whoever calls remembers a thing as told
+        only after this returned."""
         if self._send_override is not None:
             await self._send_override(text, markup)
         elif self.bot is not None:
-            await broadcast_to_admins(self.bot, self._admin_ids, text, markup)
+            await deliver_to_admins(self.bot, self._admin_ids, text, markup)
 
     async def _load(self, key: str) -> dict[str, Any]:
         raw = await self._store.get_meta(key)
@@ -176,8 +182,11 @@ class RelayFailoverMonitor(_Alerts):
             data = await self._entries()
             entry = dict(data.get(str(relay.id)) or {})
             before = dict(entry)
-            await self._judge_switch(relay, state, entry)
-            await self._judge_trouble(relay, state, entry)
+            try:
+                await self._judge_switch(relay, state, entry)
+                await self._judge_trouble(relay, state, entry)
+            except AdminsUnreachable as exc:
+                logger.warning("Relay %s: %s — told again with its next status", relay.name, exc)
             if entry != before:
                 data[str(relay.id)] = entry
                 await self._save(data)
@@ -186,8 +195,8 @@ class RelayFailoverMonitor(_Alerts):
         if state.switched_at is None or state.switched_at == entry.get("switch"):
             return
         fresh = "switch" in entry or self._clock() - state.switched_at < FRESH_SECONDS
-        entry["switch"] = state.switched_at
         if not state.switched_auto or not fresh:
+            entry["switch"] = state.switched_at
             return  # the admin's own button, or old news
         common = {"label": h(relay.label), "name": h(relay.name), "since": since_text(state.switched_at),
                   "to": upstream_text(state.switched_to), "from": upstream_text(state.switched_from)}
@@ -198,6 +207,7 @@ class RelayFailoverMonitor(_Alerts):
             if not state.conntrack:
                 text += "\n\n" + t("rf_no_conntrack")
             await self._send(text, roles_keyboard(("btn_rf_return", f"admin:rf:ret:{relay.id}")))
+        entry["switch"] = state.switched_at
         logger.warning("Relay %s: upstream %s -> %s by itself (%s) — told", relay.name, state.switched_from,
                        state.switched_to, state.switched_reason)
 
@@ -206,16 +216,16 @@ class RelayFailoverMonitor(_Alerts):
         told = str(entry.get("trouble") or "")
         common = {"label": h(relay.label), "name": h(relay.name)}
         if trouble and trouble != told:
-            entry["trouble"], entry["oks"] = trouble, 0
             await self._send(t(f"rf_alert_{trouble}", upstreams=upstreams_text(state), error=h(state.error or "—"), **common),
                              roles_keyboard())
+            entry["trouble"], entry["oks"] = trouble, 0
             logger.warning("Relay %s: %s — told", relay.name, trouble)
         elif told and not trouble and state.status == "ok":
-            entry["oks"] = int(entry.get("oks") or 0) + 1
+            entry["oks"] = min(int(entry.get("oks") or 0) + 1, BACK_PASSES)
             if entry["oks"] >= BACK_PASSES:
+                await self._send(t("rf_alert_trouble_over", current=upstream_text(state.current), **common), roles_keyboard())
                 entry.pop("trouble")
                 entry.pop("oks")
-                await self._send(t("rf_alert_trouble_over", current=upstream_text(state.current), **common), roles_keyboard())
         elif told and entry.get("oks"):
             entry["oks"] = 0
 
@@ -239,10 +249,16 @@ class RelayFailoverMonitor(_Alerts):
                     continue
                 entry = data.setdefault(str(relay.id), {})
                 others = [r for r in internal if r.id != relay.id and answers[r.id]]
-                if answers[relay.id]:
-                    await self._alive(relay, entry)
-                else:
-                    await self._silent(relay, entry, others)
+                try:
+                    if answers[relay.id]:
+                        await self._untold(entry)
+                        await self._alive(relay, entry)
+                    else:
+                        if self.failover.config.any_on:
+                            await self._silent(relay, entry, others)
+                        await self._untold(entry)
+                except AdminsUnreachable as exc:
+                    logger.warning("Relay %s: %s — told again on the next pass", relay.name, exc)
             data = {k: v for k, v in data.items() if v}
             if json.dumps(data, sort_keys=True) != known:
                 await self._save(data)
@@ -257,20 +273,29 @@ class RelayFailoverMonitor(_Alerts):
             probe = replace(probe, tcp=tcp)
         return answered(relay, probe)
 
+    async def _untold(self, entry: dict[str, Any]) -> None:
+        """What was done with a dead relay's names, oldest first. The names have moved, so it
+        cannot be worked out anew later: each text is kept until an admin receives it."""
+        texts = entry.get("untold")
+        while isinstance(texts, list) and texts:
+            await self._send(str(texts[0]), roles_keyboard())
+            del texts[0]
+        entry.pop("untold", None)
+
     async def _alive(self, relay: Relay, entry: dict[str, Any]) -> None:
         entry.pop("gone", None)
         if not entry.get("down"):
             return
-        entry["back"] = int(entry.get("back") or 0) + 1
+        entry["back"] = min(int(entry.get("back") or 0) + 1, BACK_PASSES)
         if entry["back"] < BACK_PASSES:
             return
         names = [n.name for n in await self.failover.relays_repo.list_names() if n.home_relay_id == relay.id and n.moved]
-        for key in ("down", "back", "moved_to", "tries", "retry_at"):
-            entry.pop(key, None)
         text = t("rf_alert_relay_back", label=h(relay.label), name=h(relay.name))
         if names:
             text += "\n\n" + t("rf_names_still_away", names=h(", ".join(names)))
         await self._send(text, roles_keyboard(*((("btn_rf_names_home", f"admin:rf:home:{relay.id}"),) if names else ())))
+        for key in ("down", "back", "moved_to", "tries", "retry_at"):
+            entry.pop(key, None)
 
     async def _silent(self, relay: Relay, entry: dict[str, Any], others: Sequence[Relay]) -> None:
         entry.pop("back", None)
@@ -287,10 +312,11 @@ class RelayFailoverMonitor(_Alerts):
                 return
         common = {"label": h(relay.label), "name": h(relay.name)}
         first = not entry.get("down")
-        entry["down"] = True
         if not others:
             await self._send(t("rf_alert_relay_dead_single", **common), roles_keyboard())
+            entry["down"] = True
             return
+        entry["down"] = True
         target = others[0]
         tries = int(entry.get("tries") or 0)
         moved, failed = await self.failover.move_names(relay, target, again=tries > 0)
@@ -313,7 +339,7 @@ class RelayFailoverMonitor(_Alerts):
             lines.append(t("rf_names_retry"))
         if not moved and not failed:
             lines.append(t("rf_names_none"))
-        await self._send("\n".join(lines), roles_keyboard())
+        entry["untold"] = [*(entry.get("untold") or []), "\n".join(lines)][-MAX_UNTOLD:]
 
     def _waits(self, entry: Mapping[str, Any]) -> bool:
         """The next try to move the names left behind is not due yet (a clock set back: due)."""
@@ -465,7 +491,12 @@ class RuChecks(_Alerts):
             memory["at"] = int(self._clock())
             if report is not None:
                 self.last = report
-                await self._judge(report, memory)
+                try:
+                    await self._judge(report, memory)
+                except AdminsUnreachable as exc:
+                    # Judged again on the next pass, not in half an hour.
+                    memory["fails"] = min(int(memory.get("fails") or 0), FAILS_TO_ALERT - 1)
+                    logger.warning("The checks from Russia: %s — told again on the next pass", exc)
             await self._store.set_meta(META_RU, json.dumps(memory, sort_keys=True))
             return report
 

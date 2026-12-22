@@ -55,7 +55,8 @@ A oneshot run by `vpn-relay-failover.timer` every 30 s. It needs no connection t
 skips it, so a legacy relay runs nothing.
 
 **The upstreams.** `main` is what the relay's `.env` names (`RELAY_UPSTREAM_HOST` / `_IPV4`), always
-first. After it, up to four external relays in the order the admin set.
+first. After it, up to four external relays in the order the admin set. An external relay named `main`
+is listed there as `relay-main`: `main` in this list is always the main server.
 
 **One probe** of one upstream (a bare TCP connect proves nothing: the TSPU lets handshakes through
 and cuts later):
@@ -167,7 +168,11 @@ change is behind TOTP (`relay_failover`).
   internal relay there is nothing to move to: an alert. One internal relay that reaches it is enough
   for «alive»: every other one is asked. A name Cloudflare did not take is tried again after 5 minutes,
   then at longer intervals up to an hour, while the relay is dead. While its host points at the live
-  relay, the dead one is «back» only when its own address or its agent answers.
+  relay, the dead one is «back» only when its own address or its agent answers. Names move only while
+  something of this section is on: the failover, SOCKS5 through a relay, or the subscription's backup
+  URL. A role the migration set is not enough by itself.
+* **Telegram cannot be reached.** A message counts as told once at least one admin received it; until
+  then the bot repeats it on the next passes. The move of the names does not wait for Telegram.
 * **A relay restored or reconfigured** with fewer ports than the settings need gets them back: the bot
   compares with what the relay reports, not with what it was once told.
 * **Anomaly detection** already excludes the addresses of every relay, whatever its role.

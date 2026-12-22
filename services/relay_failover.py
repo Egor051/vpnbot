@@ -127,6 +127,21 @@ class FailoverSettings:
     def dump(self) -> str:
         return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
 
+    @property
+    def any_on(self) -> bool:
+        """The admin switched some of this on; before that the bot moves no name by itself."""
+        return self.enabled or self.proxy or self.backup
+
+
+def upstream_id(external: Relay, relays: Sequence[Relay]) -> str:
+    """What an internal relay calls *external* among its upstreams: its name. ``main`` is the
+    main server there (the helper refuses a list with another one), so a relay of that name
+    goes by one that no relay has."""
+    if external.name != MAIN:
+        return external.name
+    names = {r.name for r in relays}
+    return next(ident for ident in (f"relay-main{n or ''}" for n in range(len(names) + 1)) if ident not in names)
+
 
 def least_window(fails: int) -> int:
     """The shortest window of WINDOW_CHOICES in which *fails* probes fit."""
@@ -468,7 +483,7 @@ class RelayFailoverService:
     def _plan_of(self, relay: Relay, relays: Sequence[Relay], config: FailoverSettings, proxy_port: int | None) -> RelayPlan:
         upstreams: tuple[str, ...] = ()
         if relay.internal and not relay.is_hub:
-            upstreams = (MAIN, *(r.name for r in self._external(relays, config)[:MAX_UPSTREAMS]))
+            upstreams = (MAIN, *(upstream_id(r, relays) for r in self._external(relays, config)[:MAX_UPSTREAMS]))
         block = self._blocked(relay, proxy_port)
         if block is not None or relay.agent is None:
             return RelayPlan(relay, upstreams=upstreams, block=block)
@@ -609,13 +624,14 @@ class RelayFailoverService:
         priority, each by its own name — by its address when the fallback mode moves that name."""
         config = self.config
         moved = {n.name for n in await self.fallback.repo.list_names()}
+        relays = await self.relays_repo.list_all()
         upstreams: list[tuple[str, str]] = []
-        for external in self._external(await self.relays_repo.list_all(), config):
+        for external in self._external(relays, config):
             host: str | None = external.host.lower()
             if external.host.lower() in moved:
                 host = relay_ipv4(external)
             if host and external.id != relay.id:
-                upstreams.append((external.name, host))
+                upstreams.append((upstream_id(external, relays), host))
         return FailoverConfig(sni=self.settings.xray_sni, port=self.settings.xray_public_port, fails=config.fails, window=config.window,
                               interval=config.interval, back=config.back, upstreams=tuple(upstreams[:MAX_UPSTREAMS]))
 

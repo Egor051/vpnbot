@@ -85,6 +85,8 @@ class SimRelay:
             return AgentReply(3, {"ok": False, "error": f"unknown command {cmd!r}"})
         if cmd == "failover-set":
             rows = [dict(zip(("id", "host"), item.split("@"), strict=True)) for item in args.get("via", "").split(",") if item]
+            if len({"main", *(r["id"] for r in rows)}) != len(rows) + 1:
+                return AgentReply(3, {"ok": False, "error": "an upstream's id is not a relay name of its own"})
             self.failover = {
                 "enabled": True,
                 "config": {"sni": args["sni"], "port": int(args.get("port", 443)), "fails": int(args["fails"]), "window": int(args["window"]),

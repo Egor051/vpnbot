@@ -36,7 +36,7 @@ from services.relay_failover_monitor import (
     report_text,
     stage_text,
 )
-from services.relay_health import AgentCheck, ProbeResult
+from services.relay_health import AdminsUnreachable, AgentCheck, ProbeResult
 from services.relay_ssh import JumpHost
 
 pytestmark = pytest.mark.timeout(60)
@@ -52,6 +52,7 @@ class Told:
         self.world = world
         self.sent: list[tuple[str, list[str]]] = []
         self.now = [float(AT + 120)]
+        self.offline = False
         # The addresses whose traffic port answers main (the monitor's own probe).
         self.answers: set[str] = set()
         self.probed: list[str] = []
@@ -62,6 +63,8 @@ class Told:
         return host in self.answers
 
     async def send(self, text: str, markup: Any) -> None:
+        if self.offline:
+            raise AdminsUnreachable("none of 1 admin(s) received the notice")
         self.sent.append((text, [b.callback_data for row in markup.inline_keyboard for b in row]))
 
     def monitor(self) -> RelayFailoverMonitor:
@@ -149,6 +152,49 @@ async def test_an_old_switch_seen_for_the_first_time_is_history(world: Roles, to
     told.now[0] += 3 * 86400
     await told.monitor().relay_status(ru1, sim.facts(with_check=False))
     assert told.take() == []
+
+
+async def test_a_switch_telegram_did_not_take_is_told_when_it_does(world: Roles, told: Told) -> None:
+    ru1 = await _ready(world)
+    sim = world.sim.hosts[RU1]
+    sim.switch("he2", stage="cut")
+
+    class Bot:
+        def __init__(self) -> None:
+            self.down, self.got = True, list[str]()
+
+        async def send_message(self, chat_id: int, text: str, **_: Any) -> None:
+            if self.down:
+                raise OSError("telegram is unreachable")
+            self.got.append(text)
+
+    bot = Bot()
+
+    def monitor() -> RelayFailoverMonitor:
+        return RelayFailoverMonitor(failover=world.failover, relays=world.relay_service, store=world.db, admin_ids={ADMIN},
+                                    settings=world.settings, bot=bot, clock=lambda: told.now[0])  # type: ignore[arg-type]
+
+    await monitor().relay_status(ru1, sim.facts(with_check=False))
+    assert bot.got == []
+    bot.down = False
+    for _ in range(2):
+        await monitor().relay_status(ru1, sim.facts(with_check=False))
+    [text] = bot.got
+    assert "he2" in text
+
+
+async def test_trouble_and_its_end_wait_for_an_admin_too(world: Roles, told: Told) -> None:
+    ru1 = await _ready(world)
+    state = world.sim.hosts[RU1].failover["state"]
+    for status, passes in (("dead", 1), ("ok", BACK_PASSES)):
+        state["status"], told.offline = status, True
+        for _ in range(passes + 1):
+            await told.monitor().relay_status(ru1, world.sim.hosts[RU1].facts(with_check=False))
+        assert told.take() == []
+        told.offline = False
+        for _ in range(3):
+            await told.monitor().relay_status(ru1, world.sim.hosts[RU1].facts(with_check=False))
+        assert len(told.take()) == 1, status
 
 
 @pytest.mark.parametrize("status", ["dead", "switch_failed"])
@@ -317,6 +363,62 @@ async def test_a_single_internal_relay_is_an_alert_and_a_late_second_one_takes_o
     assert "ru2" in text and world.cf.a(PX)[0]["content"] == RU2
 
 
+async def test_with_every_switch_off_no_name_moves_and_nothing_is_said(world: Roles, told: Told) -> None:
+    """The migration gives ru1 its role by itself: that alone must not let the bot write to DNS."""
+    ru1 = await world.add("ru1", RU1, "internal")
+    await world.add("ru2", RU2, "internal")
+    world.cf.add(f"ru1.{ZONE}", RU1)
+    relays = await world.relays_repo.list_all()
+    world.sim.hosts[RU2].bad = {f"{RU1}:443/{ZONE}": "tcp"}
+    assert not world.failover.config.any_on
+    await _passes(told.monitor(), relays, {ru1.id: False}, DEAD_PASSES * 2)
+    assert told.take() == [] and world.cf.a(f"ru1.{ZONE}")[0]["content"] == RU1
+    # Switched on, it does; and off again, the relay's return is still told, with the way back.
+    await world.add("he2", HE2, "external")
+    await world.failover.enable(ADMIN)
+    await _passes(told.monitor(), relays, {ru1.id: False}, DEAD_PASSES)
+    assert len(told.take()) == 1 and world.cf.a(f"ru1.{ZONE}")[0]["content"] == RU2
+    await world.failover.set_backup(ADMIN, False)
+    await world.failover.disable(ADMIN)
+    assert not world.failover.config.any_on
+    told.answers = {RU1}
+    await _passes(told.monitor(), relays, {}, BACK_PASSES + 1)
+    [(_, buttons)] = told.take()
+    assert buttons[0] == f"admin:rf:home:{ru1.id}"
+
+
+async def test_names_move_without_telegram_and_every_step_is_told_later_in_order(world: Roles, told: Told) -> None:
+    ru1 = await _ready(world)
+    await world.add("ru2", RU2, "internal")
+    world.cf.add(f"ru1.{ZONE}", RU1)
+    relays = await world.relays_repo.list_all()
+    world.sim.hosts[RU2].bad = {f"{RU1}:443/{ZONE}": "tcp"}
+    told.offline = world.cf.network_down = True
+    await _passes(told.monitor(), relays, {ru1.id: False}, DEAD_PASSES)
+    world.cf.network_down = False
+    told.now[0] += RETRY_SECONDS + 1
+    await _passes(told.monitor(), relays, {ru1.id: False}, 2)
+    assert world.cf.a(f"ru1.{ZONE}")[0]["content"] == RU2, "the name does not wait for Telegram"
+    told.answers = {RU1}
+    await _passes(told.monitor(), relays, {}, BACK_PASSES + 1)
+    assert told.take() == []
+    told.offline = False
+    await _passes(told.monitor(), relays, {}, 3)
+    dead, moved, back = (text for text, _ in told.take())
+    assert t("rf_names_retry") in dead and t("rf_names_moved", target="ru2", names=f"ru1.{ZONE}") in moved
+    assert back.startswith(t("rf_alert_relay_back", label="RU1", name="ru1"))
+
+
+async def test_a_single_dead_relay_is_told_when_an_admin_can_be_reached(world: Roles, told: Told) -> None:
+    ru1 = await _ready(world)
+    relays = await world.relays_repo.list_all()
+    told.offline = True
+    await _passes(told.monitor(), relays, {ru1.id: False}, DEAD_PASSES + 2)
+    told.offline = False
+    await _passes(told.monitor(), relays, {ru1.id: False}, 3)
+    assert [text for text, _ in told.take()] == [t("rf_alert_relay_dead_single", label="RU1", name="ru1")]
+
+
 async def test_a_relay_not_known_to_answer_is_not_counted(world: Roles, told: Told) -> None:
     ru1 = await _ready(world)
     monitor = told.monitor()
@@ -413,6 +515,30 @@ async def test_what_is_broken_is_named_told_once_and_over_once(world: Roles, tol
     for _ in range(OKS_TO_RECOVER + 2):
         await told.checks().run()
     assert [text for text, _ in told.take()] == [t("rf_ru_recovered", by="ru1")]
+
+
+async def test_the_checks_say_it_on_the_next_pass_after_telegram_is_back(world: Roles, told: Told) -> None:
+    await _ready(world)
+    await _bundle(world, await _template(world))
+    sim, targets = world.sim.hosts[RU1], await _targets(world)
+    relays = await world.relays_repo.list_all()
+
+    async def one_pass() -> None:
+        checks = told.checks()
+        await checks.observe(relays, {})
+        if checks._task is not None:
+            await checks._task
+
+    for bad, passes in (({targets["url_main"]: "cut"}, FAILS_TO_ALERT), ({}, OKS_TO_RECOVER)):
+        sim.bad, told.offline = dict(bad), True
+        told.now[0] += CHECK_SECONDS
+        for _ in range(passes + 1):
+            assert await told.checks().run() is not None, "the button's own round does not fail on it"
+        assert told.take() == []
+        told.offline = False
+        for _ in range(2):
+            await one_pass()
+        assert len(told.take()) == 1, bad
 
 
 async def test_a_template_with_one_way_is_an_alert_not_silence(world: Roles, told: Told) -> None:

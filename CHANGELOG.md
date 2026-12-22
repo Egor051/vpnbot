@@ -29,7 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     and at least two independent ways to the keys for every subscription, by the keys it has — one way
     only is an alert.
   - **A dead internal relay** (no other internal relay reaches it either): its names move to another live
-    internal relay, a name Cloudflare did not take is tried again; a single one is an alert.
+    internal relay, a name Cloudflare did not take is tried again; a single one is an alert. Only while the
+    failover, SOCKS5 through a relay or the backup URL is on. An alert no admin received is repeated.
   - Subscription templates: the routes «внутренние relay» and «внешние relay». The subscription's
     request limit counts by token behind any relay with a role. The relay deploy installs `conntrack`,
     the helper and its units; `[deploy:warn conntrack_missing]` when the package did not install.

@@ -22,6 +22,7 @@ from relay_world import AT, HE2, HE3, RU1, RU2, SOCKS_PORT, SUB_PORT, Roles, rol
 from test_fallback_mode import HUB, MAIN, NOW, ORIGIN, ZONE
 from test_relay import ADMIN
 from test_relay_admin import MODERATOR
+from test_relay_failover import fo
 
 from i18n.ru import STRINGS as RU
 from services.dns_impact import DnsImpact
@@ -200,6 +201,22 @@ async def test_a_relay_restored_with_fewer_ports_gets_them_back(world: Roles) ->
     world.sim.hosts[HE2].tcp = [443, SUB_PORT, 8443]
     await world.status(he2)
     assert world.sim.hosts[HE2].tcp == [443, SUB_PORT, 8443]
+
+
+async def test_an_external_relay_named_main_is_not_the_main_server(world: Roles) -> None:
+    """«main» is the main server in an internal relay's list, and the helper refuses another one."""
+    ru1 = await world.add("ru1", RU1, "internal")
+    await world.add("main", HE2, "external")
+    await world.add("relay-main", HE3, "external")
+    plan = await world.failover.plan(ADMIN)
+    assert plan.internal[0].upstreams == ("main", "relay-main1", "relay-main")
+    await world.failover.enable(ADMIN)
+    relay = await world.get(ru1.id)
+    config = await world.failover.config_for(relay)
+    assert config.upstreams == (("relay-main1", f"main.{ZONE}"), ("relay-main", f"relay-main.{ZONE}"))
+    assert fo.make_config(sni=config.sni, fails=config.fails, window=config.window, interval=config.interval,
+                          return_after=config.back, backups=config.upstreams).backups == config.upstreams
+    assert config.matches(failover_report(relay)) and not await world.failover.differs(relay)
 
 
 async def test_no_more_upstreams_than_the_relay_takes(world: Roles) -> None:
