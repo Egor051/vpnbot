@@ -415,8 +415,8 @@ def agent_older_than(agent: RelayAgent | None, version: int) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class FailoverConfig:
-    """What an internal relay is told (docs/relay-roles.md): the SNI of its probe, N failures
-    in a row within T seconds, the least time between two switches of its own, the
+    """What an internal relay is told (docs/relay-roles.md): the SNI and the port of its probe,
+    N failures in a row within T seconds, the least time between two switches of its own, the
     auto-return (0: off) and its other upstreams by priority as (relay name, host)."""
 
     sni: str
@@ -425,10 +425,12 @@ class FailoverConfig:
     interval: int
     back: int = 0
     upstreams: tuple[tuple[str, str], ...] = ()
+    port: int = 443
 
     def request(self) -> str:
         via = ",".join(f"{name}@{host}" for name, host in self.upstreams)
-        return (f"failover-set sni={self.sni} fails={self.fails} window={self.window} interval={self.interval} "
+        port = f" port={self.port}" if self.port != 443 else ""
+        return (f"failover-set sni={self.sni}{port} fails={self.fails} window={self.window} interval={self.interval} "
                 f"back={self.back}" + (f" via={via}" if via else ""))
 
     def matches(self, report: Mapping[str, Any]) -> bool:
@@ -438,8 +440,9 @@ class FailoverConfig:
             return False
         rows = config.get("upstreams")
         have = tuple((str(r.get("id")), str(r.get("host"))) for r in rows if isinstance(r, Mapping)) if isinstance(rows, list) else ()
-        return (config.get("sni"), config.get("fails"), config.get("window"), config.get("interval"),
-                config.get("return_after"), have) == (self.sni, self.fails, self.window, self.interval, self.back, self.upstreams)
+        return (config.get("sni"), config.get("port", 443), config.get("fails"), config.get("window"), config.get("interval"),
+                config.get("return_after"), have) == (
+                self.sni, self.port, self.fails, self.window, self.interval, self.back, self.upstreams)
 
 
 def relay_ipv4(relay: Relay) -> str | None:
@@ -1098,6 +1101,9 @@ class RelayService:
         # Called with (relay, status payload) after a status answer is kept (the SSH
         # port monitor, services/ssh_port.py). Set by the bot's wiring.
         self.status_listeners: list[Callable[[Relay, Mapping[str, Any]], Awaitable[None]]] = []
+        # Called after the snapshot is replaced: what others derive from the relays (the
+        # subscription's backup host, services/relay_failover.py). Set by the bot's wiring.
+        self.catalog_listeners: list[Callable[[], Awaitable[None]]] = []
 
     def attach_key_deleters(self, key_deleters: Mapping[VpnKeyType, KeyDeleter]) -> None:
         self._key_deleters = dict(key_deleters)
@@ -1115,6 +1121,11 @@ class RelayService:
         """Re-read the table into the bot's snapshot (after every write, and at startup)."""
         snapshot = RelaySnapshot.of(await self.relays.list_all(), direct_host=await self.relays.direct_host())
         self.catalog.replace(snapshot)
+        for listener in self.catalog_listeners:
+            try:
+                await listener()
+            except Exception as exc:  # the change of the relay is written; a listener never undoes it
+                logger.warning("A listener of the relay catalog failed: %s: %s", type(exc).__name__, exc)
         return snapshot
 
     # ── reads ─────────────────────────────────────────────────────────────────
@@ -1952,13 +1963,17 @@ class RelayService:
         asked through the hub as well: what cuts main off from Russia cuts this very
         connection too, and then the relay's own report is worth the most
         (docs/relay-roles.md)."""
+        return await self._reach(relay, "status")
+
+    async def _reach(self, relay: Relay, request: str, *, timeout: float = 120.0) -> AgentReply:
+        """A read-only *request* the way :meth:`_reach_status` describes."""
         try:
-            return await self._call(relay, "status")
+            return await self._call(relay, request, timeout=timeout)
         except RelaySshError as direct:
             if not relay.internal or await self._route(relay) is not None or await self._hub() is None:
                 raise
             try:
-                return await self._call(relay, "status", through_hub=True)
+                return await self._call(relay, request, timeout=timeout, through_hub=True)
             except ServiceError as exc:
                 logger.info("Relay %s answers neither directly nor through the hub (%s)", relay.name, exc)
                 raise direct from None
@@ -2272,11 +2287,12 @@ class RelayService:
     async def probe_from(self, relay_id: int, targets: Sequence[str]) -> dict[str, Any] | None:
         """``probe targets=<host>:<port>/<sni>,…`` — TLS + HTTP as THIS relay sees them (no
         actor: the bot's own checks). None while an agent call runs on the relay; read-only,
-        so it takes no claim and is not audited. Raises when the relay does not answer."""
+        so it takes no claim and is not audited. A relay main cannot reach is asked through
+        the hub: that cut is what these checks are for. Raises when it does not answer."""
         relay = await self._require_managed(relay_id)
         if relay.id in self._busy:
             return None
-        reply = await self._call(relay, "probe targets=" + ",".join(targets), timeout=90.0)
+        reply = await self._reach(relay, "probe targets=" + ",".join(targets), timeout=90.0)
         if unknown_request(reply):
             raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
         self._require_ok(reply)

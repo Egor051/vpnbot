@@ -60,7 +60,7 @@ first. After it, up to four external relays in the order the admin set.
 **One probe** of one upstream (a bare TCP connect proves nothing: the TSPU lets handshakes through
 and cuts later):
 
-1. TLS on `:443` with the working SNI, the certificate verified;
+1. TLS on the VPN port (`XRAY_PUBLIC_PORT`, 443 by default) with the working SNI, the certificate verified;
 2. HTTP through it, answered by the decoy site: requests over the **one** connection until 32 KB
    came back. A transfer that stalls or ends half-way is a failure (that is what «cut after N
    kilobytes» looks like);
@@ -124,7 +124,7 @@ its failed probe is a warning, not a failure.
 
 | Request | What it does |
 |---|---|
-| `failover-set sni=… fails=… window=… interval=… back=… via=<id>@<host>,…` | writes the config and runs one pass |
+| `failover-set sni=… [port=…] fails=… window=… interval=… back=… via=<id>@<host>,…` | writes the config and runs one pass; `port=` only when `XRAY_PUBLIC_PORT` is not 443 |
 | `failover-off` | back to main, config removed |
 | `failover-return` | back to main now; refused when main does not pass the probe |
 | `probe targets=<host>:<port>/<sni>,…` | TLS + HTTP from this relay's point of view (up to 8 targets) |
@@ -179,10 +179,12 @@ main server:
    Switching the failover on adds it when an internal relay has a DNS name; a button of its own turns
    it off. When none has a name, that is a problem of the check, with an alert.
 2. **At least two independent ways to the keys** — two different first hops: an internal relay, the
-   main server directly, an external relay. Checked for the infrastructure and for the active
-   subscriptions; when only one way is possible, that is an alert, not silence.
+   main server directly, an external relay. Checked for every active subscription by the keys it
+   **has**: a relay just added to a template is a way only after «🔁 Применить к существующим». When
+   only one way is possible, that is an alert, not silence.
 
-The check runs while the failover is on, or by «🔍 Проверить из РФ сейчас». The alert comes after three
+The check runs while the failover is on, or by «🔍 Проверить из РФ сейчас». An internal relay the main
+server cannot reach directly is asked through the hub. The alert comes after three
 failed checks in a row, the recovery after two good ones. A relay whose own network is broken judges
 nothing.
 

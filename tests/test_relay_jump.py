@@ -166,6 +166,8 @@ SAME_REQUESTS = [
     ("apply target=vpn.example.com tcp=443 udp=443 opt=", False),
     ("apply target=vpn.example.com tcp=443 udp=443 opt=all", False),
     ("failover-set sni=www.example.com fails=3 window=180 interval=600 back=0", True),
+    ("failover-set sni=www.example.com port=8443 fails=3 window=180 interval=600 back=0", True),
+    ("failover-set sni=www.example.com port= fails=3 window=180 interval=600 back=0", False),
     ("failover-set sni=www.example.com fails=3 window=180 interval=600 back=1800 via=he2@he2.example.com,nl1@192.0.2.8", True),
     ("failover-set sni=www.example.com fails=3 window=180 interval=600 back=0 via=", False),
     ("failover-set sni=www.example.com fails=3 window=180 interval=600 back=0 via=HE2@he2.example.com", False),

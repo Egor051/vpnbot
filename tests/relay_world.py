@@ -87,7 +87,7 @@ class SimRelay:
             rows = [dict(zip(("id", "host"), item.split("@"), strict=True)) for item in args.get("via", "").split(",") if item]
             self.failover = {
                 "enabled": True,
-                "config": {"sni": args["sni"], "fails": int(args["fails"]), "window": int(args["window"]),
+                "config": {"sni": args["sni"], "port": int(args.get("port", 443)), "fails": int(args["fails"]), "window": int(args["window"]),
                            "interval": int(args["interval"]), "return_after": int(args["back"]), "upstreams": rows},
                 "state": {"current": "main", "ip": MAIN, "status": "ok", "at": AT, "net": "ok", "conntrack": True,
                           "upstreams": {name: {"ip": MAIN, "ok": True, "at": AT, "stage": ""}
@@ -133,12 +133,14 @@ class SimClient:
     def __init__(self) -> None:
         self.hosts: dict[str, SimRelay] = {}
         self.calls: list[tuple[str, str]] = []
+        # Addresses main itself cannot reach; through the hub they answer.
+        self.cut: set[str] = set()
 
     async def call(self, host: str, port: int, request: str, *, alias: str, host_key: str | None,
-                   timeout: float = 60.0, sensitive: Any = (), stdin: str | None = None, **_: Any) -> AgentReply:
+                   timeout: float = 60.0, sensitive: Any = (), stdin: str | None = None, via: Any = None, **_: Any) -> AgentReply:
         self.calls.append((host, request))
         sim = self.hosts[host]
-        if sim.down:
+        if sim.down or (host in self.cut and via is None):
             raise RelaySshError(f"{host}: timed out", key="relay_ssh_timeout")
         return sim.answer(request)
 
@@ -171,6 +173,7 @@ class Roles(Fallback):
             country=lambda ip: {RU1: "RU", HE2: "DE"}.get(ip), monotonic=lambda: self.mono[0],
         )
         self.relay_service.status_listeners.append(self.failover.relay_status)
+        self.relay_service.catalog_listeners.append(self.failover.refresh)
         await self.failover.refresh()
         return self
 

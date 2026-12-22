@@ -3917,7 +3917,7 @@ STRINGS: dict[str, str] = {
     ),
     "rf_ru_problem_one_path": (
         "Template «{template}» (subscriptions: {count}): there is only one way to the keys. Add a relay to "
-        "it."
+        "it and press «🔁 Apply to existing»."
     ),
     "rf_block_no_agent": "relay {name} has no agent — connect it",
     "rf_block_old_agent": "relay {name} has agent {have}, {need} is needed — update the relay",

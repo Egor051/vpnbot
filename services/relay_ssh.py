@@ -100,7 +100,7 @@ _REQUEST = re.compile(
     r"|sshd-override-off path=/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
     r"|apply target=[A-Za-z0-9.-]{1,253} tcp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7} udp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"
     r"(?: opt=(?:none|[0-9]{1,5}(?:,[0-9]{1,5}){0,7}))?"
-    r"|failover-set sni=[A-Za-z0-9.-]{1,253} fails=[0-9]{1,2} window=[0-9]{1,4} interval=[0-9]{1,5} back=[0-9]{1,5}"
+    r"|failover-set sni=[A-Za-z0-9.-]{1,253}(?: port=[0-9]{1,5})? fails=[0-9]{1,2} window=[0-9]{1,4} interval=[0-9]{1,5} back=[0-9]{1,5}"
     rf"(?: via={_VIA}(?:,{_VIA}){{0,3}})?|failover-off|failover-return"
     rf"|probe targets={_PROBE}(?:,{_PROBE}){{0,7}}"
     rf"|jump key={_ED25519_BLOB} open={_JUMP_OPEN}(?:,{_JUMP_OPEN}){{0,{MAX_JUMP_OPEN - 1}}}"

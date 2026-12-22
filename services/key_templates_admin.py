@@ -37,6 +37,7 @@ from services.key_bundles import (
 )
 from services.key_naming import PREFERENCE_MARKS, NameStyle, SingleNames, style_display_name
 from services.key_templates import (
+    GROUP_ROUTES,
     KINDS,
     MEMBERS,
     MEMBERS_MAX,
@@ -427,7 +428,7 @@ class KeyTemplateService:
             seen.add((m.member, m.route))
             if m.member not in MEMBERS:
                 raise TemplateError("member", key="tpl_err_member", params={"member": m.member})
-            if m.route not in (ROUTE_DIRECT, ROUTE_RELAYS) and not (
+            if m.route != ROUTE_DIRECT and m.route not in GROUP_ROUTES and not (
                     m.route.startswith(ROUTE_RELAY_PREFIX) and m.relay in relays):
                 raise TemplateError("route", key="tpl_err_route", params={"route": m.route})
             if m.name is not None:
@@ -442,7 +443,7 @@ class KeyTemplateService:
         placeholder may have its own value per server, and one of them may be too long."""
         if route == ROUTE_DIRECT:
             servers: list[str | None] = [None]
-        elif route == ROUTE_RELAYS:
+        elif route in GROUP_ROUTES:  # whatever their roles now: a role can change after the save
             servers = [r.name for r in self.relays.snapshot.relays] or [None]
             if with_main and None not in servers:
                 servers.insert(0, None)

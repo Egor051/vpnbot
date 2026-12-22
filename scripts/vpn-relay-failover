@@ -14,7 +14,8 @@ is resolved here, at every pass; a name that does not resolve keeps its last-kno
 ONE PROBE of one upstream (a bare TCP connect proves nothing: a censor lets handshakes
 through and cuts later):
 
-1. TLS on :443 with the working SNI, the certificate verified;
+1. TLS on the VPN port (443; `port=` when main's XRAY_PUBLIC_PORT is another) with the working
+   SNI, the certificate verified;
 2. HTTP through it, answered by the decoy site: requests over the ONE connection until
    32 KB came back — a transfer that stalls half-way is a failure;
 3. a TCP connect to every other forwarded port that is not RELAY_OPTIONAL_TCP_PORTS (2096).
@@ -37,7 +38,8 @@ The switch itself is vpn-relay-apply's (`failover-set` / `failover-clear`: one n
 transaction for every port, then the old flows are dropped).
 
     vpn-relay-failover run                    one pass (the timer)
-    vpn-relay-failover set sni=<name> fails=<n> window=<s> interval=<s> return=<s|0> [via=<id>@<host>,...]
+    vpn-relay-failover set sni=<name> [port=<n>] fails=<n> window=<s> interval=<s> return=<s|0>
+                           [via=<id>@<host>,...]
                                               write the config, then one pass
     vpn-relay-failover off                    back to the configured upstream, config removed
     vpn-relay-failover return                 back to main now; refused while main fails the probe
@@ -96,6 +98,7 @@ SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 FILE_MAX = 1 << 20
 
 MAIN = "main"
+VPN_PORT = 443
 MAX_BACKUPS = 4
 MAX_PROBES = 8
 DEFAULT_FAILS, MIN_FAILS, MAX_FAILS = 3, 2, 10
@@ -236,9 +239,10 @@ class Config:
     interval: int = DEFAULT_INTERVAL
     return_after: int = 0  # 0 = never by itself
     backups: tuple[tuple[str, str], ...] = ()
+    port: int = VPN_PORT  # where the upstreams answer TLS
 
     def as_json(self) -> dict[str, Any]:
-        return {"v": VERSION, "sni": self.sni, "fails": self.fails, "window": self.window, "interval": self.interval,
+        return {"v": VERSION, "sni": self.sni, "port": self.port, "fails": self.fails, "window": self.window, "interval": self.interval,
                 "return_after": self.return_after, "upstreams": [{"id": i, "host": h} for i, h in self.backups]}
 
 
@@ -274,7 +278,7 @@ def number(raw: Any, name: str, low: int, high: int) -> int:
 
 
 def make_config(*, sni: Any, fails: Any, window: Any, interval: Any, return_after: Any,
-                backups: Sequence[tuple[str, str]]) -> Config:
+                backups: Sequence[tuple[str, str]], port: Any = VPN_PORT) -> Config:
     n = number(fails, "fails", MIN_FAILS, MAX_FAILS)
     back = number(return_after, "return", 0, MAX_RETURN)
     if 0 < back < MIN_RETURN:
@@ -288,14 +292,14 @@ def make_config(*, sni: Any, fails: Any, window: Any, interval: Any, return_afte
         seen.append((ident, upstream_host(host)))
     return Config(sni=dns_name(str(sni), "sni"), fails=n, window=number(window, "window", n * WINDOW_PER_FAIL, MAX_WINDOW),
                   interval=number(interval, "interval", MIN_INTERVAL, MAX_INTERVAL), return_after=back,
-                  backups=tuple(seen))
+                  backups=tuple(seen), port=number(port, "port", 1, 65535))
 
 
 def parse_set(args: Sequence[str]) -> Config:
     values: dict[str, str] = {}
     for arg in args:
         key, sep, value = arg.partition("=")
-        if not sep or key not in {"sni", "fails", "window", "interval", "return", "via"} or key in values:
+        if not sep or key not in {"sni", "port", "fails", "window", "interval", "return", "via"} or key in values:
             raise Refused(f"unexpected argument {arg[:64]!r}")
         values[key] = value
     if "sni" not in values:
@@ -308,7 +312,7 @@ def parse_set(args: Sequence[str]) -> Config:
         backups.append((ident, host))
     return make_config(sni=values["sni"], fails=values.get("fails", DEFAULT_FAILS),
                        window=values.get("window", DEFAULT_WINDOW), interval=values.get("interval", DEFAULT_INTERVAL),
-                       return_after=values.get("return", 0), backups=backups)
+                       return_after=values.get("return", 0), backups=backups, port=values.get("port", VPN_PORT))
 
 
 def load_config() -> Config | None:
@@ -320,7 +324,8 @@ def load_config() -> Config | None:
     ups = data.get("upstreams")
     pairs = [(str(u.get("id", "")), str(u.get("host", ""))) for u in ups if isinstance(u, dict)] if isinstance(ups, list) else []
     return make_config(sni=data.get("sni", ""), fails=data.get("fails"), window=data.get("window"),
-                       interval=data.get("interval"), return_after=data.get("return_after"), backups=pairs)
+                       interval=data.get("interval"), return_after=data.get("return_after"), backups=pairs,
+                       port=data.get("port", VPN_PORT))
 
 
 # --------------------------------------------------------------------------- #
@@ -449,16 +454,18 @@ def quic_answers(ip: str, port: int) -> bool:
 class Ports:
     """What the relay forwards (its .env): the probe follows it."""
 
-    needed: tuple[int, ...] = ()    # TCP ports beside 443 that must connect
+    needed: tuple[int, ...] = ()    # TCP ports beside the VPN port that must connect
     optional: tuple[int, ...] = ()  # reported only (SOCKS5)
-    udp: bool = True
+    udp: int = VPN_PORT             # Hysteria2's; 0: none is forwarded
+    tls: int = VPN_PORT             # the VPN port
 
 
-def load_ports(env: str) -> Ports:
+def load_ports(env: str, tls: int = VPN_PORT) -> Ports:
     tcp = ports(env_sed_val(env, "RELAY_FORWARD_TCP_PORTS"), "443")
-    optional = [p for p in ports(env_sed_val(env, "RELAY_OPTIONAL_TCP_PORTS")) if p in tcp and p != 443]
-    return Ports(needed=tuple(p for p in tcp if p != 443 and p not in optional), optional=tuple(optional),
-                 udp=443 in ports(env_sed_val(env, "RELAY_FORWARD_UDP_PORTS"), "443"))
+    optional = [p for p in ports(env_sed_val(env, "RELAY_OPTIONAL_TCP_PORTS")) if p in tcp and p != tls]
+    udp = ports(env_sed_val(env, "RELAY_FORWARD_UDP_PORTS"), "443")
+    return Ports(needed=tuple(p for p in tcp if p != tls and p not in optional), optional=tuple(optional),
+                 udp=VPN_PORT if VPN_PORT in udp else next(iter(udp), 0), tls=tls)
 
 
 def probe_upstream(ip: str, sni: str, what: Ports) -> dict[str, Any]:
@@ -467,7 +474,7 @@ def probe_upstream(ip: str, sni: str, what: Ports) -> dict[str, Any]:
     deadline = start + PROBE_DEADLINE
     out: dict[str, Any] = {"ok": False, "stage": "", "error": "", "ports": {}, "udp": None}
     try:
-        https(ip, 443, sni, transfer=TRANSFER_BYTES, deadline=deadline)
+        https(ip, what.tls, sni, transfer=TRANSFER_BYTES, deadline=deadline)
         for port in what.needed:
             error = tcp_open(ip, port, deadline)
             out["ports"][str(port)] = not error
@@ -481,7 +488,7 @@ def probe_upstream(ip: str, sni: str, what: Ports) -> dict[str, Any]:
         for port in what.optional:
             out["ports"][str(port)] = not tcp_open(ip, port, time.monotonic() + PROBE_TIMEOUT)
         if what.udp:
-            out["udp"] = quic_answers(ip, 443)
+            out["udp"] = quic_answers(ip, what.udp)
     return out
 
 
@@ -672,7 +679,7 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
     state = read_json(P(STATE_FILE))
     seen = table(state.get("upstreams"))
     env = read_text(P(ENV_FILE))
-    what = load_ports(env)
+    what = load_ports(env, cfg.port)
     chosen = kv(read_text(P(TARGET_FILE)))
     on_backup = bool(_ID_RE.fullmatch(chosen.get("id", "")) and chosen.get("id") != MAIN and usable_ip(chosen.get("ipv4", "")))
     current_id = chosen["id"] if on_backup else MAIN
@@ -800,7 +807,7 @@ def cmd_return(host: Host) -> int:
     env = read_text(P(ENV_FILE))
     before = kv(read_text(P(TARGET_FILE))).get("id", MAIN) or MAIN
     ip = main_address(env, host, host.live_target())
-    result = host.probe(ip, cfg.sni, load_ports(env)) if ip else {"ok": False, "stage": "dns", "error": "the name does not resolve"}
+    result = host.probe(ip, cfg.sni, load_ports(env, cfg.port)) if ip else {"ok": False, "stage": "dns", "error": "the name does not resolve"}
     if not result["ok"]:
         return answer({"ok": False, "reason": "main_dead", "stage": result["stage"], "error": result["error"]}, E_FAILED)
     error = host.switch(None)

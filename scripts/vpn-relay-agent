@@ -67,7 +67,7 @@ everything else is refused with exit 2 before anything is read or changed:
     pkg-upgrade scope=security|all        the network check (dns / egress refuse it), then
                                           the upgrade in vpn-pkg-update.service, not waited for
     pkg-status                            that upgrade's run.json and its unit, read-only
-    failover-set sni=<name> fails=<n> window=<s> interval=<s> back=<s|0> [via=<id>@<host>[,...]]
+    failover-set sni=<name> [port=<n>] fails=<n> window=<s> interval=<s> back=<s|0> [via=<id>@<host>[,...]]
                                           an internal relay: choose the upstream itself, from
                                           main and these external relays (docs/relay-roles.md)
     failover-off                          back to the configured upstream, no choice any more
@@ -494,7 +494,7 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "pkg-upgrade": re.compile(r"pkg-upgrade scope=(?P<scope>security|all)"),
     "pkg-status": re.compile(r"pkg-status"),
     "failover-set": re.compile(
-        rf"failover-set sni=(?P<sni>{_HOST}) fails=(?P<fails>[0-9]{{1,2}}) window=(?P<window>[0-9]{{1,4}})"
+        rf"failover-set sni=(?P<sni>{_HOST})(?: port=(?P<port>[0-9]{{1,5}}))? fails=(?P<fails>[0-9]{{1,2}}) window=(?P<window>[0-9]{{1,4}})"
         rf" interval=(?P<interval>[0-9]{{1,5}}) back=(?P<back>[0-9]{{1,5}})"
         rf"(?: via=(?P<via>{_VIA}(?:,{_VIA}){{0,{MAX_BACKUPS - 1}}}))?"
     ),
@@ -1385,6 +1385,8 @@ def cmd_failover_set(args: dict[str, str]) -> dict[str, Any]:
     """`failover-set …`: the helper checks the values, keeps them and makes one pass."""
     argv = [f"sni={args['sni']}", f"fails={args['fails']}", f"window={args['window']}",
             f"interval={args['interval']}", f"return={args['back']}"]
+    if args.get("port"):
+        argv.append(f"port={args['port']}")
     if args.get("via"):
         argv.append(f"via={args['via']}")
     with exclusive():

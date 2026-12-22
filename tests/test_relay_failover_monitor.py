@@ -12,13 +12,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import make_relay
 from relay_world import AT, HE2, RU1, RU2, SOCKS_PORT, SUB_PORT, Roles, roles_world
-from test_fallback_mode import MAIN, NOW, ZONE
+from test_fallback_mode import HUB, MAIN, NOW, ORIGIN, ZONE
 from test_relay import ADMIN
 
 from i18n import t
 from models.dto import Relay
 from repositories.key_templates import KeyTemplateRepository
+from services.relay import RelaySnapshot
 from services.relay_failover_monitor import (
     BACK_PASSES,
     CHECK_SECONDS,
@@ -30,10 +32,12 @@ from services.relay_failover_monitor import (
     RelayFailoverMonitor,
     RuChecks,
     answered,
+    first_hops,
     report_text,
     stage_text,
 )
 from services.relay_health import AgentCheck, ProbeResult
+from services.relay_ssh import JumpHost
 
 pytestmark = pytest.mark.timeout(60)
 PX = f"px.{ZONE}"
@@ -334,10 +338,19 @@ async def test_external_relays_are_the_health_loops_business(world: Roles, told:
 # ── Russia's view of the subscription ─────────────────────────────────────────
 
 
-async def _bundle(world: Roles, template_id: int, label: str = "b1") -> None:
-    await world.db.conn.execute(
+async def _bundle(
+    world: Roles, template_id: int, label: str = "b1", *, relays: Sequence[str | None] = (None, "ru1", "he2"), kind: str = "extended",
+) -> None:
+    """A subscription and the keys it HAS: two per server."""
+    bundle = await world.db.conn.execute(
         "INSERT INTO key_bundles (user_id, label, status, token, created_at, updated_at, kind, template_id) "
-        "VALUES (?, ?, 'active', ?, ?, ?, 'extended', ?)", (ADMIN, label, f"tok-{label}", NOW, NOW, template_id))
+        "VALUES (?, ?, 'active', ?, ?, ?, ?, ?)", (ADMIN, label, f"tok-{label}", NOW, NOW, kind, template_id))
+    for relay in relays:
+        for key_type in ("xray", "hysteria2"):
+            await world.db.conn.execute(
+                "INSERT INTO vpn_keys (owner_user_id, key_type, status, created_by, created_at, updated_at, payload_json, "
+                "public_payload_json, relay, bundle_id) VALUES (?, ?, 'active', ?, ?, ?, '{}', '{}', ?, ?)",
+                (ADMIN, key_type, ADMIN, NOW, NOW, relay, bundle.lastrowid))
     await world.db.commit()
 
 
@@ -411,11 +424,65 @@ async def test_a_template_with_one_way_is_an_alert_not_silence(world: Roles, tol
         name="Только <напрямую>", description="", kind="extended", visibility="approved", members=only_direct, now=NOW, actor=ADMIN)
     report = await told.checks().run()
     assert report is not None and not report.problems, "a template nobody uses is nobody's problem"
-    await _bundle(world, created.id)
+    await _bundle(world, created.id, relays=(None,))
     report = await told.checks().run()
     assert report is not None
     [problem] = report.problems
     assert problem.key == f"paths:{created.id}" and "&lt;напрямую&gt;" in problem.text()
+
+
+async def test_a_relay_added_to_a_template_is_a_way_only_for_the_subscriptions_that_got_its_keys(world: Roles, told: Told) -> None:
+    await _ready(world)
+    template = await _template(world)  # «Расширенная»: main and every relay «в подписках»
+    await _bundle(world, template, "applied")
+    await _bundle(world, template, "old1", relays=(None,))
+    await _bundle(world, template, "old2", relays=(None,))
+    report = await told.checks().run()
+    assert report is not None
+    [problem] = report.problems
+    assert problem.text_key == "rf_ru_problem_one_path" and problem.params["count"] == 2, "not the one that has the keys"
+
+
+async def test_a_key_through_a_relay_no_longer_in_subscriptions_is_still_a_way(world: Roles, told: Told) -> None:
+    """What a subscription serves decides (services/key_bundles.served_children), also for a
+    basic one with every one of its servers hidden."""
+    await _ready(world)
+    nl = await world.add("nl1", "192.0.2.90", "external", in_subscriptions=False)
+    await _bundle(world, await _template(world), relays=(None, "nl1"))
+    report = await told.checks().run()
+    assert report is not None and not report.problems
+    assert "relay:nl1" in [c.key for c in report.checks]
+    await world.relays_repo.update(nl.id, {"enabled": False}, now=NOW, updated_by=ADMIN)
+    await world.relay_service.refresh_catalog()
+    report = await told.checks().run()
+    assert report is not None and [p.text_key for p in report.problems] == ["rf_ru_problem_one_path"], "switched off: not served"
+
+
+def test_a_basic_subscription_shows_what_is_left_after_the_hidden_servers() -> None:
+    shown, hidden = make_relay(1, "ru1"), make_relay(2, "he2", basic_visible=False)
+    snapshot = RelaySnapshot.of([shown, hidden])
+    ways: set[str | None] = {None, "he2", "ru1", "gone"}
+    assert first_hops("extended", ways, snapshot, main_visible=False) == ["direct", "relay:ru1", "relay:he2"]
+    assert first_hops("basic", ways, snapshot, main_visible=False) == ["relay:ru1"]
+    assert first_hops("basic", {None, "he2"}, snapshot, main_visible=False) == ["direct", "relay:he2"], "never empty"
+
+
+async def test_a_relay_main_cannot_reach_is_asked_for_russia_through_the_hub(
+    world: Roles, told: Told, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def jump(extra: tuple[str, int], *, force: bool = False) -> JumpHost:
+        return JumpHost(host=HUB, port=22, alias="hub", host_key="ssh-ed25519 AAAA", opens=frozenset({extra}))
+
+    monkeypatch.setattr(world.relay_service, "_jump_to", jump)  # the hub's own line: test_relay_jump.py
+    await _ready(world)
+    he1 = await world.add("he1", HUB, None)
+    await world.service.assign_hub(ADMIN, he1.id, ORIGIN)
+    await _bundle(world, await _template(world))
+    world.sim.cut = {RU1}
+    world.sim.hosts[RU1].bad = {(await _targets(world))["url_main"]: "cut"}
+    report = await told.checks().run()
+    assert report is not None and report.by == "ru1", "the very cut these checks are for"
+    assert [p.key for p in report.problems] == ["url_main"]
 
 
 async def test_two_names_on_one_address_are_one_way(world: Roles, told: Told) -> None:

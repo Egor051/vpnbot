@@ -750,6 +750,13 @@ async def test_the_editor_makes_a_template_and_applies_it(estate: _TplEstate, mo
              failed=0) in run.message.edits[-1][0]
     assert await estate.members(bundle.id) == ["hysteria2", "xray_http_base", "xray_tcp"]
 
+    # The relays of one role: saved, whatever relays there are now.
+    for button, route in (("i", ROUTE_INTERNAL), ("e", ROUTE_EXTERNAL)):
+        group = _Callback(f"tpl:mr:{template.id}:0:{button}")
+        await panel.tpl_member_add_done(group, services)  # type: ignore[arg-type]
+        assert group.answers[-1] == (t("tpl_saved"), None)
+        assert (await estate.svc.template(ADMIN, template.id)).template.members[-1].route == route
+
     # A duplicate member is refused at save.
     again = _Callback(f"tpl:mr:{template.id}:2:d")
     await panel.tpl_member_add_done(again, services)  # type: ignore[arg-type]

@@ -410,6 +410,43 @@ async def test_the_backup_url_needs_a_name_and_the_port(world: Roles) -> None:
     assert world.failover.backup_host is None and await world.repo.sub_backup_host() == ""
 
 
+async def test_the_backup_url_follows_a_change_of_its_relay(world: Roles) -> None:
+    """Renamed or switched off on its own card: the bot and the endpoint stop handing out the
+    old name at once, not at the next change of the failover's settings."""
+    ru1 = await world.add("ru1", RU1, "internal")
+    await world.add("ru2", RU2, "internal")
+    await world.failover.set_backup(ADMIN, True)
+
+    async def handed_out() -> tuple[str | None, str]:
+        return world.failover.backup_host, await world.repo.sub_backup_host()
+
+    await world.relay_service.update(ADMIN, ru1.id, host=f"new.{ZONE}")
+    assert await handed_out() == (f"new.{ZONE}", f"new.{ZONE}")
+    await world.relay_service.update(ADMIN, ru1.id, enabled=False)
+    assert await handed_out() == (f"ru2.{ZONE}", f"ru2.{ZONE}")
+    world.relay_service.catalog_listeners.insert(0, _broken)
+    result = await world.relay_service.update(ADMIN, ru1.id, enabled=True)
+    assert result.relay.enabled, "a listener that fails never undoes the change"
+    assert await handed_out() == (f"new.{ZONE}", f"new.{ZONE}")
+
+
+async def _broken() -> None:
+    raise RuntimeError("no")
+
+
+async def test_the_probe_is_told_the_vpn_port(tmp_path: Path) -> None:
+    world = await roles_world(tmp_path, xray_public_port=8443)
+    try:
+        ru1, _ = await _pair(world)
+        await world.failover.enable(ADMIN)
+        [request] = world.sim.requests(RU1, "failover-set")
+        assert request.startswith(f"failover-set sni={ZONE} port=8443 fails=3 ")
+        await world.status(ru1)
+        assert len(world.sim.requests(RU1, "failover-set")) == 1, "the relay reports the same port: nothing to tell it"
+    finally:
+        await world.close()
+
+
 # ── a dead internal relay ─────────────────────────────────────────────────────
 
 

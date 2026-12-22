@@ -601,6 +601,37 @@ def test_2096_decides_and_socks_is_only_reported(monkeypatch: pytest.MonkeyPatch
     assert not result["ok"] and result["stage"] == "port:2096"
 
 
+def test_the_probe_follows_the_vpn_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """XRAY_PUBLIC_PORT / HYSTERIA2_PORT other than 443: nothing listens on 443 there."""
+    asked: list[tuple[str, int]] = []
+    monkeypatch.setattr(fo, "https", lambda ip, port, *a, **k: asked.append(("tls", port)) or 200)
+    monkeypatch.setattr(fo, "quic_answers", lambda ip, port: bool(asked.append(("quic", port))) or True)
+    monkeypatch.setattr(fo, "tcp_open", lambda ip, port, deadline: asked.append(("tcp", port)) or "")
+    env = "RELAY_FORWARD_TCP_PORTS=2096,8443\nRELAY_FORWARD_UDP_PORTS=8444\n"
+    result = fo.probe_upstream(HE_IP, SNI, fo.load_ports(env, 8443))
+    assert result["ok"] and asked == [("tls", 8443), ("tcp", 2096), ("quic", 8444)]
+
+
+def test_the_port_is_kept_with_the_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    relay = FakeRelay(tmp_path, monkeypatch)
+    seen: list[int] = []
+    probe = relay.host.probe
+    relay.host.probe = lambda ip, sni, what: seen.append(what.tls) or probe(ip, sni, what)
+    relay.file("/opt/vpn-service/.env").write_text(
+        "RELAY_UPSTREAM_HOST=main.example.com\nRELAY_FORWARD_TCP_PORTS=2096,8443,31337\nRELAY_OPTIONAL_TCP_PORTS=31337\n",
+        encoding="utf-8")
+    relay.enable("port=8443")
+    assert relay.call("status")[1]["config"]["port"] == 8443
+    relay.tick()
+    assert set(seen) == {8443}
+    config = json.loads(relay.file("/etc/vpn-relay/failover.json").read_text(encoding="utf-8"))
+    del config["port"]
+    relay.file("/etc/vpn-relay/failover.json").write_text(json.dumps(config), encoding="utf-8")
+    assert fo.load_config().port == 443
+    for bad in ("0", "65536", "x"):
+        assert relay.call("set", f"sni={SNI}", f"port={bad}")[0] == 2
+
+
 def test_the_quic_probe_knows_its_own_answer() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
         server.bind(("127.0.0.1", 0))

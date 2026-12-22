@@ -3919,7 +3919,7 @@ STRINGS: dict[str, str] = {
     "rf_ru_problem_paths": "Шаблон «{template}» (подписок: {count}): живых путей к ключам — {ways}. Не работает: {bad}",
     "rf_ru_problem_one_path": (
         "Шаблон «{template}» (подписок: {count}): путь к ключам только один. Добавьте в шаблон relay "
-        "или включите у relay «в подписках»."
+        "и нажмите «🔁 Применить к существующим» или включите у relay «в подписках»."
     ),
     "rf_block_no_agent": "на relay {name} нет агента — подключите его",
     "rf_block_old_agent": "агент relay {name} версии {have}, нужна {need} — обновите relay",

@@ -876,6 +876,7 @@ async def _build_app(
     )
     await relay_failover_service.refresh()
     relay_service.status_listeners.append(relay_failover_service.relay_status)
+    relay_service.catalog_listeners.append(relay_failover_service.refresh)
     # What they did, a dead internal relay, and whether Russia still reaches the
     # subscription and the keys (services/relay_failover_monitor.py).
     relay_failover_monitor = RelayFailoverMonitor(

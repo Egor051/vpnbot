@@ -322,7 +322,8 @@ class RelayFailoverService:
 
     async def refresh(self) -> None:
         """Re-read what others read synchronously: the settings, where the proxies are
-        reached, the subscription's backup host. After every write, and at startup."""
+        reached, the subscription's backup host. After every write, after every change of a
+        relay (a listener of services/relays.py), and at startup."""
         self.config = FailoverSettings.parse(await self.fallback.repo.get_setting(META_RELAY_FAILOVER))
         self.fallback.proxies_through_relays = self.config.proxy or self._proxy_starting
         name = await self._proxy_name() if self.config.proxy else None
@@ -615,7 +616,7 @@ class RelayFailoverService:
                 host = relay_ipv4(external)
             if host and external.id != relay.id:
                 upstreams.append((external.name, host))
-        return FailoverConfig(sni=self.settings.xray_sni, fails=config.fails, window=config.window,
+        return FailoverConfig(sni=self.settings.xray_sni, port=self.settings.xray_public_port, fails=config.fails, window=config.window,
                               interval=config.interval, back=config.back, upstreams=tuple(upstreams[:MAX_UPSTREAMS]))
 
     async def differs(self, relay: Relay) -> bool:

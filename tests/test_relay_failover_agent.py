@@ -112,6 +112,13 @@ def test_set_hands_the_values_over_and_answers_with_the_state(host: FailoverHost
     assert payload["failover"]["state"]["current"] == "he2"
 
 
+def test_set_hands_over_a_vpn_port_that_is_not_443(host: FailoverHost) -> None:
+    host.answers["set"] = (0, {"ok": True})
+    rc, payload = host.run("failover-set sni=www.example.com port=8443 fails=3 window=180 interval=600 back=0")
+    assert rc == 0, payload
+    assert host.helper_calls() == [f"{HELPER} set sni=www.example.com fails=3 window=180 interval=600 return=0 port=8443"]
+
+
 def test_values_the_helper_refuses_are_a_refusal(host: FailoverHost) -> None:
     host.answers["set"] = (2, {"ok": False, "reason": "refused", "error": "window is not 135..3600"})
     rc, payload = host.run("failover-set sni=www.example.com fails=3 window=10 interval=600 back=0")

@@ -17,7 +17,8 @@ restart neither repeats an alert nor loses a recovery.
 
 :class:`RuChecks` — every :data:`CHECK_SECONDS`, FROM an internal relay (its agent's
 ``probe``), never from main: both update URLs of the subscription, and at least two
-independent ways to the keys — two different first hops — for every template in use.
+independent ways to the keys — two different first hops — for every subscription, by the
+keys it HAS: a relay added to a template is a way only once «применить» issued its keys.
 """
 
 from __future__ import annotations
@@ -39,8 +40,7 @@ from i18n import t
 from models.dto import Relay
 from repositories.key_templates import KeyTemplateRepository
 from services.errors import ServiceError
-from services.key_templates import BundleTemplate, expand
-from services.relay import RelaySnapshot, basic_visible_child
+from services.relay import RelaySnapshot, basic_visible_child, relay_available
 from services.relay_failover import MAIN, FailoverState, RelayFailoverService, failover_report, failover_state
 from services.relay_health import ProbeResult, broadcast_to_admins, tls_probe
 from services.relay_net import MetaStore, since_text
@@ -494,7 +494,8 @@ class RuChecks(_Alerts):
         # not of its last answer.
         probers = [r for r in await self.relays.relays.list_all() if r.enabled and r.internal and not r.is_hub and r.agent is not None
                    and not agent_older_than(r.agent, AGENT_FAILOVER)]
-        targets = self._targets(snapshot)
+        ways = await self.templates.issued_ways()
+        targets = self._targets(snapshot, {relay for sets in ways.values() for relays in sets for relay in relays})
         for prober in probers:
             own = {k for k, (host, _) in targets.items() if host == prober.host.lower()}
             seen = await self._probe(prober, {k: target for k, (_, target) in targets.items() if k not in own})
@@ -514,11 +515,12 @@ class RuChecks(_Alerts):
                 Check(k, targets[k][0], ok=row.get("ok") is True, stage=str(row.get("stage") or ""), ip=str(row.get("ip") or ""))
                 for k in targets if (row := seen.get(k)) is not None
             )
-            return RuReport(prober.name, checks, tuple(await self._problems(checks, snapshot)), limited)
+            return RuReport(prober.name, checks, tuple(await self._problems(checks, snapshot, ways)), limited)
         return None
 
-    def _targets(self, snapshot: RelaySnapshot) -> dict[str, tuple[str, str]]:
-        """check key → (host, the agent's target ``<host>:<port>/<sni>``)."""
+    def _targets(self, snapshot: RelaySnapshot, issued: AbstractSet[str | None] = frozenset()) -> dict[str, tuple[str, str]]:
+        """check key → (host, the agent's target ``<host>:<port>/<sni>``). *issued*: the relays
+        subscriptions have keys through — served also when no longer «в подписках»."""
         s, sni = self.settings, self.settings.xray_sni
         found: dict[str, tuple[str, str]] = {}
         port = s.subscription_public_port
@@ -530,7 +532,9 @@ class RuChecks(_Alerts):
         direct = (snapshot.direct_host or s.xray_public_host or "").strip().lower()
         if direct:
             found["direct"] = (direct, f"{direct}:{s.xray_public_port}/{sni}")
-        for relay in snapshot.for_subscriptions:
+        for relay in snapshot.enabled:
+            if not relay.in_subscriptions and relay.name not in issued:
+                continue
             host = relay.host.lower()
             found[f"relay:{relay.name}"] = (host, f"{host}:{s.xray_public_port}/{sni}")
         return found
@@ -574,7 +578,9 @@ class RuChecks(_Alerts):
                 out[key] = {"ok": alive, "stage": stage, "ip": relay_ipv4(prober) or host}
         return out
 
-    async def _problems(self, checks: Sequence[Check], snapshot: RelaySnapshot) -> list[Problem]:
+    async def _problems(
+        self, checks: Sequence[Check], snapshot: RelaySnapshot, issued: Mapping[int, Mapping[frozenset[str | None], int]],
+    ) -> list[Problem]:
         by_key = {check.key: check for check in checks}
         found = [
             Problem(key, f"rf_ru_problem_{key}", {"host": h(check.host)}, check.stage)
@@ -586,35 +592,36 @@ class RuChecks(_Alerts):
         ):
             found.append(Problem("no_backup", "rf_ru_problem_no_backup"))
         main_visible = await self.relays.relays.main_basic_visible()
-        usage = await self.templates.usage()
         for template in await self.templates.list_all():
-            if not usage.get(template.id):
+            short, fewest = 0, 2
+            bad: dict[str, None] = {}  # an ordered set
+            for relays, count in issued.get(template.id, {}).items():
+                hops = first_hops(template.kind, relays, snapshot, main_visible=main_visible)
+                seen = [by_key[hop] for hop in hops if hop in by_key]
+                ways = {check.ip or check.host for check in seen if check.ok}
+                if len(ways) >= 2 or not seen:
+                    continue
+                short, fewest = short + count, min(fewest, len(ways))
+                bad |= dict.fromkeys(f"{check_title(check)} — {stage_text(check.stage)}" for check in seen if not check.ok)
+            if not short:
                 continue
-            hops = first_hops(template, snapshot, main_visible=main_visible)
-            seen = [by_key[hop] for hop in hops if hop in by_key]
-            ways = {check.ip or check.host for check in seen if check.ok}
-            if len(ways) >= 2 or not seen:
-                continue
-            bad = [f"{check_title(check)} — {stage_text(check.stage)}" for check in seen if not check.ok]
             title = t(f"bundle_kind_{template.kind}") if template.builtin else h(template.name)
             found.append(Problem(
                 f"paths:{template.id}", "rf_ru_problem_paths" if bad else "rf_ru_problem_one_path",
-                {"template": title, "count": usage[template.id], "ways": len(ways), "bad": "; ".join(bad)},
+                {"template": title, "count": short, "ways": fewest, "bad": "; ".join(bad)},
             ))
         return found
 
 
-def first_hops(template: BundleTemplate, snapshot: RelaySnapshot, *, main_visible: bool) -> list[str]:
-    """The check keys (``direct``, ``relay:<name>``) of the servers a subscription of
-    *template* shows now — a basic one without the servers hidden from «базовые»."""
-    hops: list[str] = []
-    for slot in expand(template.members, [r.name for r in snapshot.for_subscriptions], snapshot.locations):
-        if template.kind == "basic" and not basic_visible_child(snapshot, slot.relay, main_visible=main_visible):
-            continue
-        hop = "direct" if slot.relay is None else f"relay:{slot.relay}"
-        if hop not in hops:
-            hops.append(hop)
-    return hops
+def first_hops(kind: str, relays: Iterable[str | None], snapshot: RelaySnapshot, *, main_visible: bool) -> list[str]:
+    """The check keys (``direct``, ``relay:<name>``) of the servers a subscription of *kind*
+    with keys through *relays* serves now, as services/key_bundles.served_children does: no
+    relay that is switched off, and a basic one without the servers hidden from «базовые» —
+    unless that would leave nothing."""
+    servable = sorted((r for r in relays if r is None or relay_available(snapshot, r)), key=snapshot.group_of)
+    if kind == "basic":
+        servable = [r for r in servable if basic_visible_child(snapshot, r, main_visible=main_visible)] or servable
+    return ["direct" if relay is None else f"relay:{relay}" for relay in servable]
 
 
 def alert_keyboard(report: RuReport) -> InlineKeyboardMarkup:

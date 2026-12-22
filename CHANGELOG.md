@@ -26,7 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     after the port and the name are proven; one message with the new link, after the admin confirms.
   - **A second update URL** for subscriptions through the internal relay (`fallback-url` and the
     «Конфиг» screen), and **checks from Russia** every 30 minutes, made by an internal relay: both URLs,
-    and at least two independent ways to the keys for every template in use — one way only is an alert.
+    and at least two independent ways to the keys for every subscription, by the keys it has — one way
+    only is an alert.
   - **A dead internal relay** (no other internal relay reaches it either): its names move to another live
     internal relay, a name Cloudflare did not take is tried again; a single one is an alert.
   - Subscription templates: the routes «внутренние relay» and «внешние relay». The subscription's
