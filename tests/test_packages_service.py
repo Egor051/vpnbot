@@ -144,12 +144,15 @@ class Wizard:
 
 class Relays:
     """The agents: ``upgrade[relay_id]`` — a started_at or an exception; ``statuses[relay_id]``
-    — the pkg-status answers in order (the last repeats; a ServiceError: unreachable)."""
+    — the pkg-status answers in order while the relay's upgrade is watched (the last
+    repeats; a ServiceError: unreachable); ``before[relay_id]`` — the answer until then."""
 
     def __init__(self, relays: list[Any]) -> None:
         self.relays = relays
         self.upgrade: dict[int, int | Exception] = {}
         self.statuses: dict[int, list[Any]] = {}
+        self.before: dict[int, Any] = {}
+        self.tracked: TrackedOps | None = None
         self.checks: dict[int, dict[str, Any]] = {}
         self.calls: list[str] = []
 
@@ -168,9 +171,14 @@ class Relays:
         return {"started_at": answer, "scope": scope}
 
     async def packages_status(self, relay_id: int) -> dict[str, Any] | None:
-        self.calls.append(f"status {relay_id}")
-        answers = self.statuses.get(relay_id) or [{"run": {}, "unit": "inactive"}]
-        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        assert self.tracked is not None
+        if any(op.target == str(relay_id) for op in await self.tracked.all()):
+            self.calls.append(f"status {relay_id}")
+            answers = self.statuses.get(relay_id) or [{"run": {}, "unit": "inactive"}]
+            answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        else:
+            self.calls.append(f"before {relay_id}")
+            answer = self.before.get(relay_id, {"run": {}, "unit": "inactive"})
         if isinstance(answer, Exception):
             raise answer
         return dict(answer)
@@ -203,6 +211,7 @@ class World:
         self.relays = Relays(relays or [])
         self.clock = [IN_WINDOW]
         self.tracked = TrackedOps(self.meta, clock=lambda: self.clock[0])
+        self.relays.tracked = self.tracked
         self.check = tmp / "check.json"
         self.flag = tmp / "reboot-required"
         self.pkgs = tmp / "reboot-required.pkgs"
@@ -514,6 +523,44 @@ async def test_a_lost_start_answer_is_followed_not_reported_refused(tmp_path: Pa
     assert await world.tracked.all() == []
 
 
+@pytest.mark.parametrize("restarted", [False, True], ids=["same_process", "after_a_restart"])
+async def test_the_previous_runs_verdict_is_not_the_new_runs(tmp_path: Path, restarted: bool) -> None:
+    """Two minutes after a finished run the next start's answer is lost: until the relay writes
+    the new run.json its pkg-status still tells the old run — within the clocks' allowance, but
+    not this run (its started_at was read before the start)."""
+    world = World(tmp_path, [managed(3, "ru3", summary())])
+    old = run_status("ok", started_at=int(IN_WINDOW) - 120, unit="inactive", installed=["old"])
+    new = int(IN_WINDOW) + 5
+    world.relays.before[3] = old
+    world.relays.upgrade[3] = RelayDeployDetached(
+        command="pkg-upgrade scope=security", started_at=int(IN_WINDOW),
+        cause=RelaySshError("ssh-соединение оборвалось", key="relay_ssh_dropped"))
+    world.relays.statuses[3] = [old, old, run_status("running", started_at=new),
+                                run_status("ok", started_at=new, installed=["openssl"])]
+    if restarted:
+        await world.tracked.put(TrackedOp(
+            kind=TRACK_KIND, target="3", started_at=int(IN_WINDOW), initiator=ADMIN,
+            data={"scope": "security", "queue": [], "name": "ru3", "actor": ADMIN, "starting": True,
+                  "before": old["run"]["started_at"]}))
+        await world.svc._resume((await world.tracked.all())[0])
+    else:
+        await world.svc.start_relays(ADMIN, [3], "security")
+    await world.settle()
+    final = [r for r in world.reports if r.kind != "progress"]
+    assert [(r.kind, r.run.get("installed")) for r in final] == [("done", ["openssl"])]
+
+
+async def test_an_answered_start_is_followed_by_the_relays_own_time(tmp_path: Path) -> None:
+    """The relay said when its run began: nothing older is that run, whatever the clocks."""
+    world = World(tmp_path, [managed(3, "ru3", summary())])
+    world.relays.before[3] = RelaySshError("ssh", key="relay_ssh_dropped")  # not read: no matter
+    world.relays.statuses[3] = [run_status("ok", started_at=STARTED - 60, installed=["old"]),
+                                run_status("ok", installed=["openssl"])]
+    await world.svc.start_relays(ADMIN, [3], "security")
+    await world.settle()
+    assert [(r.kind, r.run.get("installed")) for r in world.reports if r.kind != "progress"] == [("done", ["openssl"])]
+
+
 async def test_a_second_chain_is_refused_while_one_runs(tmp_path: Path) -> None:
     world = World(tmp_path, [managed(3, "ru3", summary())])
     await world.tracked.put(TrackedOp(kind=TRACK_KIND, target="3", started_at=int(world.clock[0]), initiator=ADMIN))
@@ -682,6 +729,9 @@ def test_judge_run() -> None:
     assert judge_run({"run": {}, "unit": "inactive"}, 100) == STALE
     assert judge_run(run_status("ok", started_at=10), 1000) == STALE
     assert judge_run(run_status("ok", started_at=1000), 1000) == FINISHED
+    assert judge_run(run_status("ok", started_at=1000), 1120) == FINISHED, "the relay's clock may be behind"
+    assert judge_run(run_status("ok", started_at=1000), 1120, before=1000) == STALE, "the run before this one"
+    assert judge_run(run_status("ok", started_at=1000), 1120, skew=0) == STALE
     assert judge_run(run_status("failed", started_at=1000), 1000) == FINISHED
     assert judge_run(run_status("running", started_at=1000), 1000) == RUNNING
     assert judge_run(run_status("running", started_at=1000, unit="inactive"), 1000) == FINISHED

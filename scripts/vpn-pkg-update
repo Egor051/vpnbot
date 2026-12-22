@@ -39,9 +39,11 @@
         run.json and whether vpn-pkg-update.service still runs (``unit``).
     vpn-pkg-update reboot-guard
         main's even-day-reboot.service asks it first (ExecCondition=, the drop-in
-        10-vpn-bot-guard.conf): exit 1 — systemd skips that reboot — while the dpkg lock is
-        held or run.json says an upgrade runs (its process still alive, or «starting» for
-        under STARTING_HOLDS_S); exit 0 otherwise. {"busy", "reasons"} on stdout.
+        10-vpn-bot-guard.conf), a relay's through `vpn-relay-reboot check`: exit 1 — systemd
+        skips that reboot — while the dpkg lock is held, run.json says an upgrade runs (its
+        process still alive, or «starting» for under STARTING_HOLDS_S), or amneziawg is used
+        and not installed by dkms for the newest kernel, not the running one; exit 0
+        otherwise. {"busy", "reasons"} on stdout.
 
 The pre-checks (a red one refuses): the dpkg lock held (a package manager runs — often
 unattended-upgrades), `dpkg --audit` not empty (half-configured packages), less than
@@ -114,6 +116,7 @@ OUT_MAX = 4 << 20
 CHUNK = 64 << 10
 LINE_CHARS = 2000
 LINE_BYTES = 8 << 10
+LOG_OUT = 64 << 10  # of one command's output, in the caller's log (the wizard's run log)
 TAIL_SLACK = 1 << 20  # read past OUT_MAX before the head is dropped (one memmove per MiB)
 STATE_MAX = 512 << 10
 ETC_WALK_MAX = 50_000
@@ -156,6 +159,14 @@ _GPG_RE = re.compile(r"^W: GPG error: (?P<uri>\S+)\s+(?P<suite>\S+)[^:]*:\s*(?P<
 _REPO_RE = re.compile(r"^[EW]: The repository '(?P<uri>\S+)\s+(?P<suite>[^\s']+)[^']*' (?P<why>[^.]*)")
 _FETCH_RE = re.compile(r"^[EW]: Failed to fetch (?P<url>\S+)\s+(?P<why>.*)$")
 _UU_LINE_RE = re.compile(r"^(?P<at>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ INFO (?P<what>.*)$")
+# The label of a distribution's security archive → its suites. Debian's own label is only that
+# archive's (its suite had no -security before Debian 11).
+SECURITY_ARCHIVES = {
+    "Ubuntu": re.compile(r"[a-z]+-security"),
+    "UbuntuESM": re.compile(r"[a-z]+-infra-security"),
+    "UbuntuESMApps": re.compile(r"[a-z]+-apps-security"),
+    "Debian-Security": re.compile(r"[a-z]+(?:-security)?"),
+}
 _VMLINUZ_RE = re.compile(r"^vmlinuz-(?P<k>\S+)$")
 _DKMS_RE = re.compile(r"^amneziawg[/,]\s*([^,:]+),\s*([^,:]+),\s*([^,:]+):\s*([a-z]+)")
 _CONFFILE_RE = re.compile(r"Configuration file '(?P<path>/etc/[^']+)'")
@@ -171,24 +182,20 @@ _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9_.~+/=-]{16,}")
 # --------------------------------------------------------------------------- #
 # The host: paths and commands (the CLI's own, or the wizard's)
 # --------------------------------------------------------------------------- #
-Runner = Callable[..., tuple[int, str]]
-
-
 class Host:
-    """Where the files are and how a command runs. *root*: a test's fake root ("" on a
-    host). *run*: ``run(argv, timeout=…, env=…) -> (rc, stdout+stderr)``; *resolve*: the
-    executable of a command name (None: refused — the wizard's seam); *log*: a line sink."""
+    """Where the files are and how a command runs — here, for the CLI and the wizard alike:
+    no caller brings a runner of its own, so no output is ever held whole. *root*: a test's
+    fake root ("" on a host). *resolve*: the executable of a command name (None: refused —
+    the wizard's seam); *log*: a line sink (a command, its exit and its last LOG_OUT bytes)."""
 
     def __init__(
         self,
         *,
         root: str = "",
-        run: Runner | None = None,
         resolve: Callable[[str], str | None] | None = None,
         log: Callable[[str], None] | None = None,
     ) -> None:
         self.root = root.rstrip("/")
-        self._run = run
         self._resolve = resolve
         self._log = log
 
@@ -201,7 +208,7 @@ class Host:
 
     def env(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         base = {k: v for k, v in os.environ.items() if k not in ("LANGUAGE", "LC_MESSAGES")}
-        if not SELFTEST and self._run is None:
+        if not SELFTEST and self._resolve is None:
             base["PATH"] = SAFE_PATH
         base["LC_ALL"] = "C"
         if extra:
@@ -209,27 +216,38 @@ class Host:
         return base
 
     def run(self, argv: Sequence[str], *, timeout: int | None = 60, env: Mapping[str, str] | None = None) -> tuple[int, str]:
-        if self._run is not None:
-            return self._run(list(argv), timeout=timeout, env=dict(env or {}))
+        rc, out = self._capture(list(argv), timeout, env)
+        cut = f"(the last {LOG_OUT >> 10} KiB)\n" if len(out) > LOG_OUT else ""
+        self.log(f"$ {' '.join(argv)}  (exit {rc})\n{cut}{out[-LOG_OUT:].rstrip()}")
+        return rc, out
+
+    def _capture(self, args: list[str], timeout: int | None, env: Mapping[str, str] | None) -> tuple[int, str]:
+        """(exit, the last OUT_MAX bytes of stdout+stderr)."""
+        name = args[0]
+        if self._resolve is not None:
+            exe = self._resolve(name)
+            if exe is None:
+                return 127, f"{name}: refused"
+            args[0] = exe
         try:
             proc = subprocess.Popen(  # noqa: S603 — argv list
-                list(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 env=self.env(env),
             )
         except FileNotFoundError:
-            return 127, f"{argv[0]}: not found"
+            return 127, f"{name}: not found"
         deadline = None if timeout is None else time.monotonic() + timeout
         with proc:
             raw = _drain_tail(proc, deadline)
             try:
                 if raw is None:
-                    raise subprocess.TimeoutExpired(list(argv), timeout or 0)
+                    raise subprocess.TimeoutExpired(args, timeout or 0)
                 left = None if deadline is None else max(0.1, deadline - time.monotonic())
                 rc = proc.wait(timeout=left)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-                return 124, f"{argv[0]}: timed out after {timeout}s"
+                return 124, f"{name}: timed out after {timeout}s"
         return rc, raw.decode("utf-8", errors="replace")
 
     def stream(self, argv: Sequence[str], *, env: Mapping[str, str] | None, on_line: Callable[[str], None]) -> int:
@@ -374,9 +392,14 @@ def is_kernel(name: str) -> bool:
 
 
 def is_security(archives: Iterable[str]) -> bool:
+    """Is one of the ``Label:Version/Suite`` of apt's simulation a security archive of the
+    distribution itself (SECURITY_ARCHIVES — unattended-upgrades' own default origins)? A
+    third-party source with "security" in its label or suite is not: «auto security» installs
+    these without asking."""
     for archive in archives:
         origin, _, suite = archive.partition("/")
-        if suite.endswith("-security") or "security" in origin.lower():
+        wanted = SECURITY_ARCHIVES.get(origin.partition(":")[0])
+        if wanted is not None and wanted.fullmatch(suite):
             return True
     return False
 
@@ -649,13 +672,18 @@ def preflight(host: Host, *, kernel: bool) -> list[dict[str, str]]:
 
 
 def unattended(host: Host) -> dict[str, Any]:
-    """unattended-upgrades: installed, enabled (APT::Periodic::Unattended-Upgrade), its runs."""
+    """unattended-upgrades: installed, enabled (APT::Periodic::Unattended-Upgrade, and not
+    switched off with all of apt's daily jobs: APT::Periodic::Enable "0"), its runs."""
     installed = host.path(UU_BIN).exists()
     enabled = False
     if installed:
-        rc, out = host.run(["apt-config", "shell", "UU", "APT::Periodic::Unattended-Upgrade"], timeout=30)
-        m = re.search(r"^UU='([^']*)'", out, re.M) if rc == 0 else None
-        enabled = m is not None and m.group(1).strip().lower() not in ("", "0", "false", "no")
+        rc, out = host.run(["apt-config", "shell", "UU", "APT::Periodic::Unattended-Upgrade",
+                            "DAILY", "APT::Periodic::Enable"], timeout=30)
+        said = dict(re.findall(r"^(UU|DAILY)='([^']*)'", out, re.M)) if rc == 0 else {}
+        off = ("", "0", "false", "no")
+        # /usr/lib/apt/apt.systemd.daily: the daily jobs are on when Enable is not set.
+        enabled = (said.get("UU", "").strip().lower() not in off
+                   and said.get("DAILY", "1").strip().lower() not in off)
     runs, last = uu_runs(read_tail(host.path(UU_LOG), UU_TAIL_BYTES)) if installed else ([], "")
     return {"installed": installed, "enabled": enabled, "last_run": last, "runs": runs}
 
@@ -993,8 +1021,10 @@ def upgrade_process_alive(host: Host, pid: object) -> bool:
 
 def reboot_guard(host: Host) -> list[dict[str, str]]:
     """Why the scheduled reboot must skip this run (empty: reboot). A run killed by a reboot
-    in the middle of dpkg leaves half-configured packages, so the guard of
-    even-day-reboot.service (ExecCondition=, main's drop-in) asks this first."""
+    in the middle of dpkg leaves half-configured packages, and one into a kernel without
+    amneziawg takes awg0 and WARP down until somebody builds it, so the guard of
+    even-day-reboot.service (ExecCondition=: main's drop-in, and a relay's through
+    vpn-relay-reboot check) asks this first."""
     reasons: list[dict[str, str]] = []
     if any(lock_held(host.path(p)) for p in DPKG_LOCKS):
         who = package_processes(host)
@@ -1007,6 +1037,11 @@ def reboot_guard(host: Host) -> list[dict[str, str]]:
     elif (state == "starting" and isinstance(started, int)
           and 0 <= time.time() - started < STARTING_HOLDS_S):
         reasons.append({"key": "upgrade", "text": "an OS packages upgrade is being started"})
+    if not reasons:
+        # Asked now, not read from the last report: dkms may have built the module since.
+        kernel = kernel_facts(host)
+        if kernel["reboot_blocked"]:
+            reasons.append({"key": "kernel", "text": kernel["why"]})
     return reasons
 
 
@@ -1024,7 +1059,7 @@ def main(argv: Sequence[str]) -> int:
     s = sub.add_parser("start")
     s.add_argument("--scope", required=True)
     sub.add_parser("status")
-    sub.add_parser("reboot-guard", help="exit 1 while an upgrade runs (even-day-reboot.service's ExecCondition=)")
+    sub.add_parser("reboot-guard", help="exit 1 while an upgrade runs or the next kernel lacks amneziawg (even-day-reboot.service's ExecCondition=)")
     args = parser.parse_args(argv)
     if os.geteuid() != 0 and not SELFTEST and args.cmd not in ("last", "status"):
         print("vpn-pkg-update: run as root", file=sys.stderr)

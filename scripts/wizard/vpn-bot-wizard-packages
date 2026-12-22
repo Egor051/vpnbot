@@ -77,7 +77,7 @@ def _load_engine() -> ModuleType:
 def host_of(ctx: Any) -> Any:
     engine = _load_engine()
     root = str(lib.host_path("/")).rstrip("/") if lib.SELFTEST else ""
-    return engine, engine.Host(root=root, run=ctx.run, resolve=lib.tool_allowed, log=ctx.log.write)
+    return engine, engine.Host(root=root, resolve=lib.tool_allowed, log=ctx.log.write)
 
 
 ICONS = {"green": "🟢", "yellow": "🟡", "red": "🔴"}

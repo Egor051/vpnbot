@@ -197,6 +197,28 @@ def test_check_and_the_ssh_port_migration(tmp_path: Path, data: Any, rc: int) ->
         assert "phase 1" in proc.stdout
 
 
+def _engine(tmp: Path, body: str) -> None:
+    """vpn-pkg-update on the fake relay: only its reboot-guard is asked."""
+    path = tmp / "root/usr/local/sbin/vpn-pkg-update"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'#!/bin/bash\n[[ "$*" == reboot-guard ]] || exit 97\n{body}\n', encoding="utf-8")
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize(("body", "rc", "said"), [
+    pytest.param("echo '{\"busy\": false, \"reasons\": []}'", 0, "rebooting", id="nothing_against_it"),
+    pytest.param("echo '{\"busy\": true, \"reasons\": [{\"key\": \"kernel\", \"text\": \"amneziawg is not installed by "
+                 "dkms for 6.8.0-9\"}]}'; exit 1", 1, "amneziawg is not installed by dkms for 6.8.0-9", id="the_kernel"),
+    pytest.param("echo Traceback; exit 1", 1, "reboot-guard failed (exit 1)", id="no_verdict"),
+])
+def test_check_asks_the_packages_engine(tmp_path: Path, body: str, rc: int, said: str) -> None:
+    """Main's own condition holds on a relay too: a kernel the last upgrade left without the
+    amneziawg module is not booted by the schedule."""
+    _engine(tmp_path, body)
+    proc = _check(tmp_path)
+    assert proc.returncode == rc and said in proc.stdout, proc
+
+
 def test_check_refuses_the_test_seam_outside_a_test(tmp_path: Path) -> None:
     proc = _helper(tmp_path, "check", "--root", str(tmp_path), selftest=False)
     assert proc.returncode == 2 and "test seam" in proc.stderr

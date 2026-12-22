@@ -30,6 +30,9 @@ APP_DIR=/opt/vpn-service
 WORK="$(mktemp -d)"
 PIDS=()
 
+# shellcheck source=tests/e2e/runner_proxy.sh
+. "${REPO_ROOT}/tests/e2e/runner_proxy.sh"
+
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf 'E2E FAILURE: %s\n' "$*" >&2; exit 1; }
 
@@ -129,6 +132,11 @@ sleep 5
 step "the runner image's own failed units (not this host's — reset, so the self-check judges the setup's)"
 systemctl --failed --plain --no-legend --no-pager || true
 systemctl reset-failed || true
+
+# --------------------------------------------------------------------------- #
+step "the runner's own outbound proxy off port 443 (tests/e2e/runner_proxy.sh)"
+runner_proxy_aside "${WORK}/resolved.conf.d" \
+  || fail "the runner's own ${RUNNER_PROXY_UNIT} could not be put aside"
 
 # --------------------------------------------------------------------------- #
 step "the network is closed for root from here on"

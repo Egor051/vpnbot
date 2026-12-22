@@ -253,7 +253,7 @@ async def test_a_relay_starts_there(tmp_path: Path) -> None:
     world.relays.statuses[3] = [{"run": {"state": "ok", "started_at": 0}, "unit": "inactive"}]
     cb = Callback("pkg:go:3:all")
     await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
-    assert world.relays.calls[0] == f"upgrade 3 all {UID}"
+    assert world.relays.calls[:2] == ["before 3", f"upgrade 3 all {UID}"]
     await world.settle()
 
 
