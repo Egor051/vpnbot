@@ -87,6 +87,7 @@ from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import STATES, ProgressMessage, Timer, steps_of
 from bot.fallback import fallback_state_line
+from bot.relay_roles import mode_line
 from bot.relays import (
     outcome_text,
     pairing_text,
@@ -209,6 +210,10 @@ async def _list_screen(services: Services, actor_user_id: int, notice: str | Non
     probes = {overview.relay.id: services.relay_health.last_probe(overview.relay.id) for overview in overviews}
     fallback = getattr(services, "fallback", None)
     fallback_line = fallback_state_line(await fallback.overview(actor_user_id)) if fallback is not None else None
+    roles = getattr(services, "relay_failover", None) is not None
+    if roles and overviews:
+        # The topology in one line, always: only external relays, or internal ones too.
+        fallback_line = "\n".join(filter(None, [mode_line([o.relay for o in overviews]), fallback_line]))
     text = relays_list_text(
         overviews,
         probes,
@@ -221,7 +226,7 @@ async def _list_screen(services: Services, actor_user_id: int, notice: str | Non
     if notice:
         text = f"{notice}\n\n{text}"
     return text, relays_list_keyboard(
-        overviews, probes, pending, main_basic_visible=main_visible, fallback=fallback is not None
+        overviews, probes, pending, main_basic_visible=main_visible, fallback=fallback is not None, roles=roles
     )
 
 

@@ -41,6 +41,12 @@ META_SUB_FALLBACK_URL = "failover_sub_fallback_url"
 META_DIRECT_HOST = DIRECT_HOST_META_KEY
 META_DIRECT_HOST_AT = "failover_direct_host_at"
 
+# The internal relays' failover (services/relay_failover.py, docs/relay-roles.md): its
+# settings (one JSON), and the internal relay's name subscriptions carry as their second
+# update URL ("" or absent: none) — the subscription endpoint reads it on every request.
+META_RELAY_FAILOVER = "relay_failover"
+META_SUB_BACKUP_HOST = "sub_backup_host"
+
 _ACTIVE = VpnKeyStatus.ACTIVE.value
 # Protocols whose direct link carries XRAY_PUBLIC_HOST / HYSTERIA2_HOST.
 _DIRECT_LINK_TYPES = ("xray", "hysteria2")
@@ -131,6 +137,10 @@ class FailoverRepository:
 
     async def set_setting(self, key: str, value: str) -> None:
         await self.db.set_meta(key, value)
+
+    async def sub_backup_host(self) -> str:
+        """The internal relay's name of the subscription's second update URL; "" for none."""
+        return await self.get_setting(META_SUB_BACKUP_HOST)
 
     async def sub_fallback_url(self) -> bool:
         """Whether subscriptions carry the ``fallback-url`` header (off unless switched on)."""

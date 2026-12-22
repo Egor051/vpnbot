@@ -498,6 +498,9 @@ class FallbackService:
         # THE public address of each proxy (services/proxy_endpoint.py): refresh_state
         # routes a module through the hub while the mode is on and the hub forwards it.
         self.endpoints = endpoints or ProxyEndpoints(settings)
+        # The internal relays carry the proxies (services/relay_failover.py sets it): one of
+        # them may be using the hub at any moment, so the hub forwards the proxy ports always.
+        self.proxies_through_relays = False
         # services.protocol_modules (is_enabled): a proxying module switched off is not
         # forwarded. None: .env alone decides (tests).
         self.modules = modules
@@ -548,6 +551,25 @@ class FallbackService:
             found[kind] = port
         return found
 
+    def _optional_ports(self, tcp: Iterable[int]) -> tuple[int, ...]:
+        """The proxy ports of *tcp*, while the internal relays use the hub: a stopped danted
+        must not fail the hub's check (docs/relay-roles.md). In the mode alone — none: the
+        port is proven when it is added, as before."""
+        universe = self._proxy_universe() if self.proxies_through_relays else {}
+        return tuple(port for port in tcp if port in universe)
+
+    def proxy_snapshot(self) -> dict[str, str]:
+        """{kind: the address its links carry now} — before a change that may move it."""
+        return self._proxy_snapshot()
+
+    async def note_proxy_change(self, before: Mapping[str, str]) -> None:
+        """The addresses that moved since *before*: «📣 Разослать новую ссылку» is offered."""
+        await self._note_proxy_change(before)
+
+    async def resolves_to(self, name: str, address: str) -> bool:
+        """The public resolvers answer *address* for *name* (asked until the verify timeout)."""
+        return NameResult(name=name, ok=True, ipv4=address, doh=tuple(await self._wait_resolves(name, address))).propagated
+
     def _proxy_snapshot(self) -> dict[str, str]:
         return {kind: self.endpoints.endpoint(kind).address for kind in PROXY_KINDS}
 
@@ -555,6 +577,7 @@ class FallbackService:
         """The hub's TCP set = the VPN ports (+ the proxy ports while *on*), through the
         agent's ``apply`` (its check proves main:<port> answers, or it rolls back). Never
         raises: what happened is in the routes."""
+        on = on or self.proxies_through_relays
         wanted = await self.proxy_ports() if on else {}
         hub = select_hub(await self.relays_repo.list_hubs())
         if hub is None or hub.agent is None or agent_uninstalled(hub.agent):
@@ -571,7 +594,7 @@ class FallbackService:
             try:
                 await self.relays.change_forward(
                     actor_user_id, hub.id, target_host=agent.target_host, tcp=format_ports(tcp), udp=format_ports(udp),
-                    allow_hub=True,
+                    allow_hub=True, optional=self._optional_ports(tcp),
                 )
             except ServiceError as exc:
                 error = str(exc.params.get("error") or exc)[:300]
@@ -698,7 +721,8 @@ class FallbackService:
             ))
         self._vpn_gap_logged = None
         universe = self._proxy_universe()
-        wanted = {port: kind for kind, port in (await self.proxy_ports()).items()} if mode_on else {}
+        wanted = {port: kind for kind, port in (await self.proxy_ports()).items()} \
+            if mode_on or self.proxies_through_relays else {}
         blocked = tuple(ProxyRoute(kind, port, ok=False, via_hub=False, error="ssh")
                         for port, kind in wanted.items() if port == agent.ssh_port)
         wanted = {port: kind for port, kind in wanted.items() if port != agent.ssh_port}
@@ -755,7 +779,7 @@ class FallbackService:
         try:
             await self.relays.change_forward(
                 actor_user_id, hub.id, target_host=agent.target_host, tcp=format_ports(plan.tcp),
-                udp=format_ports(plan.udp), allow_hub=True,
+                udp=format_ports(plan.udp), allow_hub=True, optional=self._optional_ports(plan.tcp),
             )
         except ServiceError as exc:
             return str(exc.params.get("error") or exc)[:300], exc.key in _TRANSIENT_KEYS

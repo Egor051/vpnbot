@@ -302,7 +302,30 @@ CREATE TABLE IF NOT EXISTS relays (
   agent_status_at TEXT,
   basic_visible INTEGER NOT NULL DEFAULT 1,
   role TEXT NOT NULL DEFAULT 'edge' CHECK (role IN ('edge', 'hub')),
-  via_hub INTEGER NOT NULL DEFAULT 0
+  via_hub INTEGER NOT NULL DEFAULT 0,
+  location TEXT CHECK (location IS NULL OR location IN ('internal', 'external'))
+);
+
+-- The DNS names the bot points at an INTERNAL relay (docs/relay-roles.md) and moves to
+-- another one when it dies. Written through the DNS service (services/relay_failover.py).
+-- Mirrors _migrate_v50.
+--   kind          — 'proxy': the name every SOCKS5 link carries; 'host': an internal
+--                   relay's own public name, listed only once the bot moved it.
+--   home_relay_id — whose name it is ('host') or where the admin put it ('proxy');
+--   relay_id      — the relay it points at now: another one while its home is dead.
+--   ipv4 / applied_at — what the last successful write put in the record, when;
+--   last_error    — the last write's failure (cleared by the next success).
+CREATE TABLE IF NOT EXISTS relay_names (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('proxy', 'host')),
+  home_relay_id INTEGER REFERENCES relays(id) ON DELETE SET NULL,
+  relay_id INTEGER REFERENCES relays(id) ON DELETE SET NULL,
+  ipv4 TEXT,
+  applied_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
 );
 
 -- The DNS failover set of the fallback mode (services/fallback.py, docs/relay.md

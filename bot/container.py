@@ -27,6 +27,8 @@ from services.first_setup import FirstSetupService
 from services.protocol_install import ProtocolInstallService
 from services.protocol_uninstall import ProtocolUninstallService
 from services.proxy import ProxyService
+from services.relay_failover import RelayFailoverService
+from services.relay_failover_monitor import RuChecks
 from services.relay_health import RelayHealthSupervisor
 from services.cert import CertService
 from services.full_backup import FullBackupService
@@ -156,6 +158,12 @@ class Services:
     # фолбэка»): the hub role, the DNS failover set, the switch. None in test
     # doubles: the relay screens then show nothing about it.
     fallback: FallbackService | None = None
+    # «🧭 Роли и failover» (services/relay_failover.py, docs/relay-roles.md): internal and
+    # external relays, the internal ones' upstreams, the proxies and the subscription's
+    # second URL through them — and the checks from Russia
+    # (services/relay_failover_monitor.py). None in test doubles.
+    relay_failover: RelayFailoverService | None = None
+    ru_checks: RuChecks | None = None
     # The bot's ONE Cloudflare token and the DNS records it owns (services/dns.py). None
     # in test doubles.
     dns: DnsService | None = None

@@ -41,7 +41,8 @@ _HOSTS_KEY: web.AppKey[HostCounter | None] = web.AppKey("subscription_hosts")
 
 
 class _HubNetworks:
-    """The source IPs of every hub (fallback mode), cached for :attr:`ttl` seconds.
+    """The source IPs of every hub (fallback mode) and of every relay with a role
+    (docs/relay-roles.md), cached for :attr:`ttl` seconds.
 
     The rate limiter asks on every ``GET /sub`` BEFORE anything else, and that check
     exists to keep a flood away from the database — so it must not read the database
@@ -67,7 +68,7 @@ class _HubNetworks:
             async with self._refresh:
                 if self._stale():
                     try:
-                        self._networks = (await store.load_relays()).hub_networks
+                        self._networks = (await store.load_relays()).shared_networks
                     except BundleStoreUnavailable:
                         pass
                     self._expires = self._clock() + self.ttl

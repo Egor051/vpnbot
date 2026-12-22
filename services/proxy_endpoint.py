@@ -19,6 +19,11 @@ re-pointed with the mode; a name needs a DNS lookup on the client, which is exac
 is unreliable where the proxy is needed; and the IPv4 is what the switch writes into the
 failover records, so the proxy and the VPN names move together.
 
+INTERNAL RELAYS (docs/relay-roles.md): with «прокси через внутренний relay» on, SOCKS5 is
+handed out by a DNS name the bot points at an internal relay — always, not only in the mode.
+A name here, unlike above, is the point: the bot moves it to another relay when one dies, and
+no link has to be sent again.
+
 Only TCP CONNECT goes through the hub: danted answers UDP ASSOCIATE with its own address,
 which the client cannot reach in the mode (Telegram needs TCP only).
 
@@ -53,6 +58,8 @@ class ProxyEndpoint:
     host: str
     port: int | None
     via_hub: bool = False
+    # Through an internal relay, by a DNS name of the bot's (docs/relay-roles.md).
+    via_relay: bool = False
 
     @property
     def address(self) -> str:
@@ -98,6 +105,7 @@ class ProxyEndpoints:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._via_hub: dict[str, str] = {}
+        self._names: dict[str, str] = {}
 
     def configured(self, kind: str) -> ProxyEndpoint:
         """The address .env gives (the main server)."""
@@ -108,8 +116,12 @@ class ProxyEndpoints:
         raise ValueError(kind)
 
     def endpoint(self, kind: str) -> ProxyEndpoint:
-        """THE address of *kind* now: the hub's IPv4 while the mode routes it there."""
+        """THE address of *kind* now: the internal relays' name when the proxies go through
+        them (always, not only in the mode), else the hub's IPv4 while the mode routes it there."""
         base = self.configured(kind)
+        name = self._names.get(kind)
+        if name:
+            return ProxyEndpoint(name, base.port, via_relay=True)
         hub = self._via_hub.get(kind)
         return ProxyEndpoint(hub, base.port, via_hub=True) if hub else base
 
@@ -122,6 +134,11 @@ class ProxyEndpoints:
     def set_via_hub(self, routes: Mapping[str, str]) -> None:
         """{kind: the hub's IPv4} for the modules the hub forwards in the mode ({}: none)."""
         self._via_hub = {kind: host for kind, host in routes.items() if kind in PROXY_KINDS and host}
+
+    def set_names(self, names: Mapping[str, str]) -> None:
+        """{kind: the DNS name} of the modules handed out through an internal relay
+        (services/relay_failover.py keeps it current; {}: none)."""
+        self._names = {kind: name for kind, name in names.items() if kind in PROXY_KINDS and name}
 
     def via_hub(self) -> dict[str, str]:
         return dict(self._via_hub)

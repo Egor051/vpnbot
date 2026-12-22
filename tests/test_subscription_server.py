@@ -3151,7 +3151,7 @@ async def test_an_expired_hub_cache_is_refreshed_once_under_load(tmp_path: Path)
             nonlocal reads
             reads += 1
             await release.wait()
-            return SimpleNamespace(hub_networks=("hub",))
+            return SimpleNamespace(shared_networks=("hub",))
 
     cache = _HubNetworks(ttl=30.0)
     tasks = [asyncio.create_task(cache.get(_Store())) for _ in range(50)]  # type: ignore[arg-type]

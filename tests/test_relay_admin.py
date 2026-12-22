@@ -257,6 +257,8 @@ async def test_fresh_database_has_an_empty_relays_table(tmp_path: Path) -> None:
             "role",
             # managed through the hub (v47)
             "via_hub",
+            # in Russia or abroad (v50)
+            "location",
         }
         tables = {row["name"] for row in await db.conn.execute_fetchall("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "relay_agents" not in tables

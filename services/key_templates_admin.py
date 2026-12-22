@@ -262,7 +262,7 @@ class KeyTemplateService:
         names = [r.name for r in relays.for_subscriptions]
         placeholders = await self.repo.placeholders()
         out: list[tuple[str, str]] = []
-        for n, slot in enumerate(expand(template.members, names), start=1):
+        for n, slot in enumerate(expand(template.members, names, relays.locations), start=1):
             marker = next((r.label for r in relays.for_subscriptions if r.name == slot.relay), slot.relay or "")
             label = f"{_label_prefix(slot.member)}_{SAMPLE_RAND[:5]}"
             if slot.name is None:

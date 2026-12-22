@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 49
+CURRENT_SCHEMA_VERSION = 50
 
 # bundle_templates (v49) — restated in schema.sql; tests/test_schema_drift.py keeps the two equal.
 BUNDLE_TEMPLATES_DDL = """
@@ -514,6 +514,10 @@ class Database:
             await self._migrate_v49()
             await self._set_schema_version(49)
             version = 49
+        if version < 50:
+            await self._migrate_v50()
+            await self._set_schema_version(50)
+            version = 50
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2276,6 +2280,47 @@ class Database:
         if "name_rand" not in await self._table_columns("vpn_keys"):
             await self.conn.execute("ALTER TABLE vpn_keys ADD COLUMN name_rand TEXT")
         await self.conn.execute("UPDATE vpn_keys SET name_rand = lower(hex(randomblob(6))) WHERE name_rand IS NULL")
+
+    async def _migrate_v50(self) -> None:
+        # Internal and external relays — docs/relay-roles.md. Idempotent and additive,
+        # mirrored in schema.sql:
+        #
+        #  1) relays.location — 'internal' (in Russia, clients connect to it) or
+        #     'external' (abroad: another way to main); NULL — not known, the admin
+        #     chooses on the roles' screen. Not relays.role ('edge' / 'hub'), which
+        #     keeps saying who the failover names point at.
+        #  2) What today's data says, set once (only where it is NULL): the hub is
+        #     external; a relay reached through the hub, labelled with the Russian flag
+        #     or named ru / ru1 / ru-2 … is internal. Anything else stays NULL: a wrong
+        #     guess would make a relay abroad «the way in for Russia».
+        #  3) relay_names — the DNS names the bot points at an internal relay and moves
+        #     to another one when it dies (the proxies' name, a dead relay's own host).
+        if "location" not in await self._table_columns("relays"):
+            await self.conn.execute(
+                "ALTER TABLE relays ADD COLUMN location TEXT CHECK (location IS NULL OR location IN ('internal', 'external'))"
+            )
+        await self.conn.execute("UPDATE relays SET location = 'external' WHERE location IS NULL AND role = 'hub'")
+        await self.conn.execute(
+            "UPDATE relays SET location = 'internal' WHERE location IS NULL AND role != 'hub' AND "
+            "(via_hub = 1 OR instr(label, '\U0001F1F7\U0001F1FA') > 0 "
+            "OR name = 'ru' OR name GLOB 'ru[0-9]*' OR name GLOB 'ru-[0-9]*')"
+        )
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS relay_names (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL UNIQUE,
+              kind TEXT NOT NULL CHECK (kind IN ('proxy', 'host')),
+              home_relay_id INTEGER REFERENCES relays(id) ON DELETE SET NULL,
+              relay_id INTEGER REFERENCES relays(id) ON DELETE SET NULL,
+              ipv4 TEXT,
+              applied_at TEXT,
+              last_error TEXT,
+              created_at TEXT NOT NULL,
+              created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
+            )
+            """
+        )
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

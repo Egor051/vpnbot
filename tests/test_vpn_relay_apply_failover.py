@@ -98,6 +98,19 @@ def test_a_failover_never_touches_the_input_filter(relay: FailoverRelay) -> None
     assert not [c for c in relay.calls() if c.startswith(("ss ", "systemd-run", "systemctl stop"))]
 
 
+def test_the_filter_is_not_confirmed_by_main_through_another_relay(relay: FailoverRelay) -> None:
+    """On a backup main sees the EXTERNAL relay's address and would connect back to ITS ssh
+    ports: an «ok» would confirm a filter nobody tested."""
+    relay.write_env(f"NODE_ROLE=relay\nRELAY_UPSTREAM_HOST={HOST}\n{PORTS}RELAY_INPUT_FILTER=on\nRELAY_CHECK_SNI=vpn.example.com\n")
+    assert relay.run("failover-set", "he2", HUB).returncode == 0
+    relay.clear_calls()
+    result = relay.run("apply")
+    assert result.returncode == 0, result.stderr
+    assert not [c for c in relay.calls() if c.startswith("curl ")]
+    assert "PENDING" in relay.run("input-status").stdout
+    assert "a failover is active (upstream he2)" in relay.kv(relay.probe_note)["reason"]
+
+
 def test_going_back_uses_the_configured_upstream(relay: FailoverRelay) -> None:
     assert relay.run("failover-set", "he2", HUB).returncode == 0
     relay.live_at(HUB)

@@ -103,6 +103,9 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "fallback_proxy_notice": "dangerous_fallback_proxy_notice",
     # «🔁 Довести прокси до hub» (bot/handlers/admin_fallback.py): the agent's apply on the hub.
     "fallback_proxy_reconcile": "dangerous_fallback_proxy_reconcile",
+    # «🧭 Роли и failover» (bot/handlers/admin_relay_roles.py): a relay's role, the internal
+    # relays' own switching, SOCKS5 and the subscription's second URL through them.
+    "relay_failover": "dangerous_relay_failover",
     # The fallback mode (bot/handlers/admin_fallback.py): the switch itself, the hub
     # role, the DNS API token and the settings the switch writes.
     "fallback_switch": "dangerous_fallback_switch",

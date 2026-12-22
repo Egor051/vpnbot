@@ -18,7 +18,7 @@ from the moment it exists.
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
@@ -154,11 +154,13 @@ def member_of(name: str, relay: str | None = None) -> BundleMember:
     raise ValueError(f"not a bundle member: {name!r}")
 
 
-def template_composition(template: BundleTemplate, relays: Sequence[str]) -> tuple[BundleMember, ...]:
+def template_composition(
+    template: BundleTemplate, relays: Sequence[str], locations: Mapping[str, str | None] | None = None,
+) -> tuple[BundleMember, ...]:
     """The members an admin's template asks for, in its order (services/key_templates.expand):
     *relays* are the relays enabled and «в подписках». A built-in expands to exactly
     :func:`bundle_composition` of its kind (tests/test_key_templates.py)."""
-    return tuple(member_of(slot.member, slot.relay) for slot in expand(template.members, relays))
+    return tuple(member_of(slot.member, slot.relay) for slot in expand(template.members, relays, locations))
 
 
 def member_protocol(member: BundleMember) -> Protocol:
@@ -1200,7 +1202,7 @@ class KeyBundleService:
         # a relay; a template with none through this one has nothing to add here.
         own_template = await self._own_template(bundle)
         composition = (
-            template_composition(own_template, (relay,)) if own_template is not None
+            template_composition(own_template, (relay,), self.relays.snapshot.locations) if own_template is not None
             else bundle_composition(bundle.kind, relays=(relay,))
         )
         wanted = [member for member in composition if member.relay == relay]
@@ -1514,7 +1516,7 @@ class KeyBundleService:
         skipped: list[BundleMember] = []
         # A built-in template IS the kind's composition: the seam below, unchanged.
         composition = (
-            template_composition(template, relays)
+            template_composition(template, relays, self.relays.snapshot.locations)
             if template is not None and not template.builtin
             else bundle_composition(kind, relays=relays)
         )

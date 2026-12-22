@@ -1,0 +1,213 @@
+"""A world with roles for the tests of docs/relay-roles.md: the fallback mode's world
+(tests/test_fallback_mode.py) with an agent per relay that ANSWERS AS THE REAL ONE does —
+it keeps what `apply` / `failover-set` told it, `apply` returns no check, a dead main is
+refused (scripts/vpn-relay-agent, scripts/vpn-relay-failover)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from test_fallback_mode import MAIN, ZONE, Fallback
+from test_relay import ADMIN
+from test_relay_admin import _Users
+
+from adapters.clock import ClockProvider
+from models.dto import Relay, RelayAgent
+from services.fallback import FallbackService
+from services.proxy_endpoint import ProxyEndpoints
+from services.relay_failover import RelayFailoverService
+from services.relay_ssh import AgentReply, RelaySshError
+from config import validators
+
+SOCKS_PORT = 31337
+SUB_PORT = 2096
+RU1, RU2, HE2, HE3 = "203.0.113.11", "203.0.113.12", "203.0.113.22", "203.0.113.23"
+NOW = "2026-12-22T10:00:00+00:00"
+AT = 1797760000
+
+
+class SimRelay:
+    """One relay: its .env, its failover, what its probes find."""
+
+    def __init__(self, target: str, *, agent: str = "15") -> None:
+        self.agent = agent
+        self.target = target
+        self.tcp: list[int] = [443]
+        self.udp: list[int] = [443]
+        self.optional: list[int] = []
+        self.failover: dict[str, Any] = {"enabled": False}
+        self.net = "ok"
+        self.down = False
+        # apply answers an error (the new forward did not work, rolled back).
+        self.apply_error = ""
+        # TCP ports of the upstream that do not answer the relay's own check.
+        self.closed: set[int] = set()
+        # target → the stage that fails; a target that is not here answers.
+        self.bad: dict[str, str] = {}
+        self.ips: dict[str, str] = {}
+        self.main_dead = ""
+
+    def facts(self, *, with_check: bool) -> dict[str, Any]:
+        found: dict[str, Any] = {
+            "ok": True, "agent": self.agent, "live_target": MAIN, "resolved": [MAIN], "target_host": self.target,
+            "tcp": list(self.tcp), "udp": list(self.udp), "net": {"result": self.net},
+        }
+        if int(self.agent) >= 15:
+            found |= {"optional_tcp": list(self.optional), "failover": self.failover}
+        if with_check:
+            lines = [
+                f"vpn-relay-apply: {'WARN' if p in self.optional else 'FAIL'}: TCP connect {MAIN}:{p}" if p in self.closed
+                else f"vpn-relay-apply: ok: TCP connect {MAIN}:{p}" for p in self.tcp
+            ]
+            found["check"] = {"rc": 0, "lines": [*lines, "vpn-relay-apply: check OK"]}
+        return found
+
+    def answer(self, request: str) -> AgentReply:
+        cmd, *raw = request.split()
+        args = dict(part.partition("=")[::2] for part in raw)
+        if cmd == "status":
+            return AgentReply(0, self.facts(with_check=True))
+        if cmd == "apply":
+            if self.apply_error:
+                return AgentReply(4, {"ok": False, "error": self.apply_error})
+            self.target = args["target"]
+            self.tcp, self.udp = _ports(args["tcp"]), _ports(args["udp"])
+            self.optional = _ports(args["opt"]) if args.get("opt", "none") != "none" else (
+                [p for p in self.optional if p in self.tcp] if "opt" not in args else [])
+            return AgentReply(0, self.facts(with_check=False))
+        if int(self.agent) < 15:
+            return AgentReply(3, {"ok": False, "error": f"unknown command {cmd!r}"})
+        if cmd == "failover-set":
+            rows = [dict(zip(("id", "host"), item.split("@"), strict=True)) for item in args.get("via", "").split(",") if item]
+            self.failover = {
+                "enabled": True,
+                "config": {"sni": args["sni"], "fails": int(args["fails"]), "window": int(args["window"]),
+                           "interval": int(args["interval"]), "return_after": int(args["back"]), "upstreams": rows},
+                "state": {"current": "main", "ip": MAIN, "status": "ok", "at": AT, "net": "ok", "conntrack": True,
+                          "upstreams": {name: {"ip": MAIN, "ok": True, "at": AT, "stage": ""}
+                                        for name in ("main", *(r["id"] for r in rows))}, "last_switch": None},
+            }
+            return AgentReply(0, {"ok": True, "failover": self.failover})
+        if cmd == "failover-off":
+            self.failover = {"enabled": False}
+            return AgentReply(0, {"ok": True, "failover": self.failover})
+        if cmd == "failover-return":
+            if self.main_dead:
+                return AgentReply(3, {"ok": False, "error": "main is dead", "refused": "main_dead", "stage": self.main_dead,
+                                      "failover": self.failover})
+            self.switch("main", auto=False, reason="return", at=AT + 900)
+            return AgentReply(0, {"ok": True, "failover": self.failover})
+        if cmd == "probe":
+            rows = {}
+            for target in args["targets"].split(","):
+                assert re.fullmatch(r"[A-Za-z0-9.-]+:\d+/[a-z0-9.-]+", target), target
+                host = target.split(":")[0]
+                rows[target] = {"ok": target not in self.bad, "stage": self.bad.get(target, ""), "error": "",
+                                "ip": self.ips.get(host, host)}
+            return AgentReply(0, {"ok": True, "probe": {"net": self.net, "targets": rows}})
+        return AgentReply(4, {"ok": False, "error": f"unexpected {cmd}"})
+
+    def switch(self, to: str, *, auto: bool = True, reason: str = "dead", stage: str = "cut", at: int = AT + 60) -> None:
+        """The relay switched — its report from then on."""
+        state = self.failover["state"]
+        before, state["current"], state["status"] = state["current"], to, "ok"
+        if auto and to != "main":
+            state["upstreams"]["main"] = {"ip": MAIN, "ok": False, "at": at, "stage": stage}
+        state["last_switch"] = {"at": at, "from": before, "to": to, "reason": reason, "auto": auto,
+                                "stage": stage if to != "main" else "", "error": ""}
+
+
+def _ports(raw: str) -> list[int]:
+    return [] if raw == "none" else [int(p) for p in raw.split(",")]
+
+
+class SimClient:
+    """THE ssh client: an agent per address."""
+
+    def __init__(self) -> None:
+        self.hosts: dict[str, SimRelay] = {}
+        self.calls: list[tuple[str, str]] = []
+
+    async def call(self, host: str, port: int, request: str, *, alias: str, host_key: str | None,
+                   timeout: float = 60.0, sensitive: Any = (), stdin: str | None = None, **_: Any) -> AgentReply:
+        self.calls.append((host, request))
+        sim = self.hosts[host]
+        if sim.down:
+            raise RelaySshError(f"{host}: timed out", key="relay_ssh_timeout")
+        return sim.answer(request)
+
+    def requests(self, host: str, word: str = "") -> list[str]:
+        return [r for h, r in self.calls if h == host and r.startswith(word) and not (word == "" and r == "status")]
+
+
+class Roles(Fallback):
+    """:class:`Fallback` + the roles' service and the simulated agents."""
+
+    async def start(self, **settings: Any) -> Roles:
+        values: dict[str, Any] = dict(socks5_enabled=True, socks5_host=MAIN, socks5_port=SOCKS_PORT, xray_public_port=443,
+                                      xray_sni=ZONE)
+        values.update(settings)
+        await super().start(**values)
+        self.sim = SimClient()
+        self.relay_service.client = self.sim  # type: ignore[assignment]
+        self.endpoints = ProxyEndpoints(self.settings)
+        old = self.service
+        self.service = FallbackService(
+            repo=self.repo, relays_repo=self.relays_repo, relays=self.relay_service, users=_Users(),  # type: ignore[arg-type]
+            audit=self.audit, clock=ClockProvider(), settings=self.settings, token_file=self.token_file,  # type: ignore[arg-type]
+            dns_service=self.dns_service, doh=old._doh, sleep=old._sleep, monotonic=old._monotonic,
+            verify_timeout=20.0, verify_interval=5.0, endpoints=self.endpoints,
+        )
+        self.mono = [1000.0]
+        self.failover = RelayFailoverService(
+            relays_repo=self.relays_repo, relays=self.relay_service, fallback=self.service, dns=self.dns_service,
+            users=_Users(), audit=self.audit, clock=ClockProvider(), settings=self.settings,  # type: ignore[arg-type]
+            country=lambda ip: {RU1: "RU", HE2: "DE"}.get(ip), monotonic=lambda: self.mono[0],
+        )
+        self.relay_service.status_listeners.append(self.failover.relay_status)
+        await self.failover.refresh()
+        return self
+
+    async def add(self, name: str, ip: str, location: str | None, *, host: str | None = None, agent: str = "15",
+                  ssh_port: int = 22, enabled: bool = True, in_subscriptions: bool = True) -> Relay:
+        """A paired relay with its simulated agent, its first status kept."""
+        relay = await self.relays_repo.create(
+            name=name, label=name.upper(), host=host or f"{name}.{ZONE}",
+            source_ips=validators.parse_ipv4_networks("s", f"{ip}/32"), now=NOW, enabled=enabled,
+            in_subscriptions=in_subscriptions,
+            agent=RelayAgent(ssh_host=ip, ssh_port=ssh_port, host_key="ssh-ed25519 AAAA", target_host=ZONE,
+                             tcp_ports=(443,), udp_ports=(443,), agent_version=agent, paired_at=NOW),
+        )
+        if location is not None:
+            await self.relays_repo.set_location(relay.id, location, now=NOW, updated_by=ADMIN)
+        self.sim.hosts[ip] = SimRelay(ZONE, agent=agent)
+        await self.relay_service.refresh_catalog()
+        await self.status(relay.id)
+        return await self.get(relay.id)
+
+    async def status(self, relay_id: int) -> Mapping[str, Any]:
+        """One poll of the health loop, and the background sync it may start."""
+        payload = (await self.relay_service.system_status(relay_id)).payload
+        await self.settle()
+        return payload
+
+    async def settle(self) -> None:
+        task = self.failover._sync_task
+        if task is not None:
+            await task
+
+    async def get(self, relay_id: int) -> Relay:
+        relay = await self.relays_repo.get_by_id(relay_id)
+        assert relay is not None
+        return relay
+
+    async def close(self) -> None:
+        await self.failover.shutdown()
+        await super().close()
+
+
+async def roles_world(tmp_path: Path, **settings: Any) -> Roles:
+    return await Roles(tmp_path).start(**settings)

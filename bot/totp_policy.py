@@ -188,6 +188,17 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_ipchange.ipchange_links_back": "view: back to the IP change screen",
     "admin_ipchange.ipchange_notify": "view: the confirmation of the notice; sending is gated (ipc_notice)",
     "admin_ipchange.ipchange_notify_drop": "safe: the pending «обновите ключ» notice is dropped; nothing is sent",
+    # ── relay roles and failover: screens; every change is gated (relay_failover) ─
+    "admin_relay_roles.roles_panel": "view: the roles' screen",
+    "admin_relay_roles.roles_change": "view: the relays with their two roles; setting one is gated",
+    "admin_relay_roles.failover_plan": "view: what switching on would do; «✅ Включить» is gated",
+    "admin_relay_roles.failover_off_confirm": "view: the confirmation; «✅ Выключить» is gated",
+    "admin_relay_roles.return_confirm": "view: the confirmation; the return is gated",
+    "admin_relay_roles.numbers": "view: the thresholds; setting one is gated",
+    "admin_relay_roles.order": "view: the upstreams' order; changing it is gated",
+    "admin_relay_roles.proxy_panel": "view: SOCKS5 through a relay; both switches are gated",
+    "admin_relay_roles.check_now": "safe: an internal relay probes the bot's own addresses; nothing changes",
+    "admin_relay_roles.stale_roles_callback": "view: an old button leads to the section's screen",
     # ── fallback mode: screens and drafts; every change is gated (fallback_*) ────
     "admin_fallback.fallback_panel": "view: the fallback screen",
     "admin_fallback.fallback_settings": "view: the fallback settings",

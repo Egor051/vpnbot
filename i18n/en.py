@@ -2886,6 +2886,7 @@ STRINGS: dict[str, str] = {
     "dns_owner_host": "the server's domain the bot keeps itself (IP change, domain change)",
     "dns_owner_fallback_origin": "the fallback mode's origin — the hub forwards traffic to this address",
     "dns_owner_failover": "a name of the fallback failover set — the bot switches it between main and the hub",
+    "dns_owner_relay_name": "an internal relay's or the proxies' name — the bot moves it to a relay that lives",
     "dns_dependents_title": "🔗 <b>Depends on this record:</b>",
     "dns_dep_xray_host": "the server's address in Xray keys ({detail})",
     "dns_dep_hy2_host": "the server's address in Hysteria2 keys ({detail})",
@@ -3625,6 +3626,8 @@ STRINGS: dict[str, str] = {
     "tpl_route_direct": "direct",
     "tpl_route_relays": "through every relay «in subscriptions»",
     "tpl_route_relay": "through relay {relay}",
+    "tpl_route_internal": "through any internal relay",
+    "tpl_route_external": "through any external relay",
     "tpl_vis_approved": "every user",
     "tpl_vis_admins": "admins only",
     "tpl_yes": "yes",
@@ -3705,4 +3708,244 @@ STRINGS: dict[str, str] = {
     "tpl_err_duplicate": "This member is there already: {member} · {route}.",
     "tpl_err_no_members": "A template holds at least one key.",
     "tpl_err_many_members": "A template holds at most {max} keys.",
+    # ── relay roles and the internal relays' failover (docs/relay-roles.md) ──
+    "btn_rf_open": "🧭 Roles and failover",
+    "btn_rf_back": "⬅️ To roles and failover",
+    "btn_rf_internal": "🏠 {name} — in Russia",
+    "btn_rf_external": "🌍 {name} — abroad",
+    "btn_rf_roles": "🧭 Change roles",
+    "btn_rf_on": "▶️ Turn automatic switching on",
+    "btn_rf_on_ok": "✅ Turn on",
+    "btn_rf_off": "⏹ Turn automatic switching off",
+    "btn_rf_off_ok": "✅ Turn off",
+    "btn_rf_return": "↩️ Return to main",
+    "btn_rf_return_named": "↩️ {name}: return to main",
+    "btn_rf_numbers": "🔢 Thresholds",
+    "btn_rf_order": "🔀 Order",
+    "btn_rf_num_fails": "failures: {value}",
+    "btn_rf_num_window": "window: {value}",
+    "btn_rf_num_interval": "pause: {value}",
+    "btn_rf_num_back": "return: {value}",
+    "btn_rf_proxy_on": "🧦 SOCKS5 through a relay: on",
+    "btn_rf_proxy_off": "🧦 SOCKS5 through a relay: off",
+    "btn_rf_proxy_turn_on": "✅ Hand out proxies through the relay",
+    "btn_rf_proxy_turn_off": "⏹ Proxies back to the main server",
+    "btn_rf_backup_on": "📄 Backup subscription address: on",
+    "btn_rf_backup_off": "📄 Backup subscription address: off",
+    "btn_rf_check": "🔍 Check from Russia now",
+    "btn_rf_cert": "🔐 Certificate",
+    "btn_rf_names_home": "↩️ Return the names",
+    "btn_rf_names_home_named": "↩️ Return the names of relay {name}",
+    "rf_title": "🧭 <b>Relay roles and failover</b>",
+    "rf_mode_internal": "Mode: 🏠 there is an internal relay (in Russia).",
+    "rf_mode_legacy": "Mode: 🌍 external relays only — everything as before.",
+    "rf_mode_unknown": "❔ Without a role: {count}.",
+    "rf_legacy_text": (
+        "There is no internal relay, so there is no automatic switching, no proxies through a relay and no "
+        "checks from Russia. The fallback is switched by you, as before: «🛟 Fallback mode»."
+    ),
+    "rf_unknown_relay": "❔ <b>{label}</b> ({name}) — no role, country by IP: {country}",
+    "rf_unknown_ask": (
+        "Choose where the relay stands: internal — in Russia, clients connect to it; external — abroad, a "
+        "backup way."
+    ),
+    "rf_internal_title": "<b>Internal</b> (in Russia, clients connect to them)",
+    "rf_external_title": "<b>External</b> (abroad; the order is the priority after main)",
+    "rf_role_internal": "🏠 internal (in Russia)",
+    "rf_role_external": "🌍 external (abroad)",
+    "rf_role_unknown": "❔ not set — «🧭 Roles and failover»",
+    "rf_role_saved": "✅ {name}: {role}.",
+    "rf_roles_text": (
+        "Where each relay stands. With automatic switching on, the relay is set up for its new role at once."
+    ),
+    "rf_upstream_main": "main",
+    "rf_probe_ok": "answers",
+    "rf_probe_none": "not checked yet",
+    "rf_stage_dns": "the name does not resolve",
+    "rf_stage_tcp": "no connection",
+    "rf_stage_tls": "TLS does not pass",
+    "rf_stage_cert": "the certificate does not match the name",
+    "rf_stage_http": "the site did not answer",
+    "rf_stage_cut": "the transfer is cut off",
+    "rf_stage_port": "port {port}/tcp is closed",
+    "rf_stage_unknown": "does not answer",
+    "rf_relay_now": "now through: {current} · {status} · {at}",
+    "rf_relay_on_main": "through the main server, does not switch by itself",
+    "rf_relay_not_yet": "⏳ not set up yet — the bot will finish it by itself",
+    "rf_relay_last_switch": "switched {at}: {before} → {after} ({why})",
+    "rf_why_admin": "by the button",
+    "rf_why_back": "main is stable",
+    "rf_status_ok": "✅ works",
+    "rf_status_failing": "⚠️ the upstream does not answer, the relay is counting",
+    "rf_status_network": "🟠 the relay's own network is broken — no switching",
+    "rf_status_waiting": "⏳ waits out the pause between switches",
+    "rf_status_dead": "❌ no live upstream",
+    "rf_status_switch_failed": "❌ could not switch",
+    "rf_no_conntrack": "⚠️ no conntrack on the relay: clients do not reconnect at once — update the relay.",
+    "rf_line_failover_on": "✅ Automatic switching is on: the relay leaves a dead upstream by itself.",
+    "rf_line_failover_off": "⏹ Automatic switching is off.",
+    "rf_numbers_line": (
+        "Threshold: {fails} failures in a row within {window}, at least {interval} between switches, "
+        "automatic return: {back}."
+    ),
+    "rf_back_off": "off",
+    "rf_back_after": "after {after} of stable work",
+    "rf_minutes": "{n} min",
+    "rf_hours": "{n} h",
+    "rf_line_proxy_on": "🧦 SOCKS5 is handed out through the relay: {name}",
+    "rf_line_proxy_off": "🧦 SOCKS5 is handed out with the main server's address.",
+    "rf_line_backup_on": "📄 Backup subscription address: {host}",
+    "rf_line_backup_none": "📄 The backup subscription address is on, but no internal relay has a DNS name.",
+    "rf_line_backup_off": "📄 No backup subscription address.",
+    "rf_line_checks_ok": "🔍 From Russia (relay {by}) everything is reachable.",
+    "rf_line_checks_bad": "🔍 From Russia (relay {by}), problems: {count} — «Check from Russia now».",
+    "rf_name_away": "↪️ {name} was moved to {ip} ({at})",
+    "rf_name_failed": "⚠️ {name}: {error}",
+    "rf_single_internal": (
+        "ℹ️ There is one internal relay: if it dies itself, there is nowhere to move the names — you only "
+        "get an alert."
+    ),
+    "rf_plan_title": "<b>What changes on the relays</b>",
+    "rf_plan_add": "adds ports {ports}",
+    "rf_plan_drop": "removes ports {ports}",
+    "rf_plan_upstreams": "upstreams: {names}",
+    "rf_plan_backup": "📄 Subscriptions get a backup address: {host}",
+    "rf_plan_nothing": "no change",
+    "rf_off_confirm": (
+        "Turn automatic switching off? Every internal relay returns to the main server, even if it is "
+        "unreachable from Russia now. The proxies and the backup subscription address do not change."
+    ),
+    "rf_progress_on": "▶️ <b>Turning automatic switching on</b>",
+    "rf_progress_off": "⏹ <b>Turning automatic switching off</b>",
+    "rf_progress_proxy": "🧦 <b>Moving SOCKS5 to the relay</b>",
+    "rf_step_ports": "the SOCKS5 port on the relays",
+    "rf_step_dns": "the proxies' DNS name",
+    "rf_step_links": "the links",
+    "rf_done": "✅ Done.",
+    "rf_done_partly": (
+        "⚠️ The setting is saved, but not every relay took it. The bot tries again by itself once the cause "
+        "is gone:"
+    ),
+    "rf_saved": "Saved",
+    "rf_working": "Working…",
+    "rf_return_confirm": (
+        "Return {name} to the main server? The relay checks it first; if it does not answer, the relay stays "
+        "on its present upstream. Connections through the relay drop and come back at once."
+    ),
+    "rf_returned": "✅ {name} works through the main server again.",
+    "rf_numbers_text": (
+        "The relay checks the upstreams every 30 seconds.\n"
+        "• <b>failures</b> — how many in a row make an upstream dead\n"
+        "• <b>window</b> — how soon they have to add up\n"
+        "• <b>pause</b> — the least time between two switches\n"
+        "• <b>return</b> — go back to main after it has been stable for this long"
+    ),
+    "rf_order_text": (
+        "Where a relay goes from a dead upstream. The main server is always first, then this order. Tap one "
+        "to move it up."
+    ),
+    "rf_proxy_text_off": (
+        "SOCKS5 is handed out with the main server's address now. Turned on, the internal relay forwards the "
+        "proxy's port to its present upstream, and the links carry the DNS name {name}. When a relay changes "
+        "or dies, the bot moves the name and the links stay the same.\n"
+        "\n"
+        "The links change only after the port answers and the name is visible in DNS. Old links keep working."
+    ),
+    "rf_proxy_text_on": "SOCKS5 is handed out through the internal relay, the address in the links: {name}.",
+    "rf_proxy_notice_hint": "The proxy links changed. The users get one message with the new link only if you send it.",
+    "rf_proxy_on_done": "✅ SOCKS5 is handed out through the relay: {name}",
+    "rf_proxy_off_done": (
+        "✅ SOCKS5 is handed out with the main server's address again. The former name points at it too."
+    ),
+    "rf_proxy_failed": "❌ The links did not change: {error}",
+    "rf_backup_on_done": "✅ Subscriptions have a second address, through {host}. Clients get it at their next update.",
+    "rf_backup_off_done": "✅ The backup subscription address is removed.",
+    "rf_names_moved": "The names {names} were moved to relay {target}.",
+    "rf_names_back": "✅ Names returned: {names}",
+    "rf_names_none": "The relay has no names the bot can move: it is set by an IP address.",
+    "rf_names_still_away": "Its names still point at another relay: {names}",
+    "rf_alert_switched": (
+        "🔀 Relay <b>{label}</b> ({name}) switched by itself: {from} → {to}.\n"
+        "The cause: {why}.\n"
+        "Time: {since}\n"
+        "\n"
+        "It does not return by itself while its present upstream lives."
+    ),
+    "rf_alert_returned": (
+        "✅ Relay <b>{label}</b> ({name}) returned to the main server by itself ({from} → {to}, {since})."
+    ),
+    "rf_alert_dead": "❌ Relay <b>{label}</b> ({name}) finds no live upstream.\n{upstreams}",
+    "rf_alert_switch_failed": "❌ Relay <b>{label}</b> ({name}) could not switch: {error}\n{upstreams}",
+    "rf_alert_trouble_over": "✅ Relay <b>{label}</b> ({name}) works again, its upstream: {current}.",
+    "rf_alert_relay_dead": "❌ Internal relay <b>{label}</b> ({name}) does not answer.",
+    "rf_alert_names_moved_late": (
+        "↪️ Internal relay <b>{label}</b> ({name}) still does not answer, {target} is alive now."
+    ),
+    "rf_alert_relay_dead_single": (
+        "❌ Internal relay <b>{label}</b> ({name}) does not answer, and there is no other live internal "
+        "relay: nowhere to move the names. Clients in Russia only have the direct way."
+    ),
+    "rf_alert_relay_back": "✅ Internal relay <b>{label}</b> ({name}) answers again.",
+    "rf_ru_title": "🔍 <b>The check from Russia</b>, relay {by}",
+    "rf_ru_check_url_main": "subscription, the main address",
+    "rf_ru_check_url_backup": "subscription, the backup address",
+    "rf_ru_check_direct": "keys, direct",
+    "rf_ru_check_relay": "keys through relay {name}",
+    "rf_ru_all_ok": "✅ The subscription's addresses are reachable, there are at least two ways to the keys.",
+    "rf_ru_backup_off": "ℹ️ The backup subscription address is off.",
+    "rf_ru_limited": "ℹ️ There is one internal relay, so it cannot check the client's way to itself.",
+    "rf_ru_nobody": "Nobody can check: no internal relay with agent 15+ answered, or its own network is broken.",
+    "rf_ru_alert": "⚠️ <b>Not everything is reachable from Russia</b>",
+    "rf_ru_by": "Checked by relay {by}.",
+    "rf_ru_recovered": (
+        "✅ Everything is reachable from Russia again: the subscription's addresses and the ways to the keys. "
+        "Checked by relay {by}."
+    ),
+    "rf_ru_problem_url_main": "The subscription's main address {host}: {why}",
+    "rf_ru_problem_url_backup": "The subscription's backup address {host}: {why}",
+    "rf_ru_problem_no_backup": (
+        "There is no backup subscription address: no internal relay has a DNS name and the subscription's "
+        "port."
+    ),
+    "rf_ru_problem_paths": (
+        "Template «{template}» (subscriptions: {count}): live ways to the keys — {ways}. Not working: {bad}"
+    ),
+    "rf_ru_problem_one_path": (
+        "Template «{template}» (subscriptions: {count}): there is only one way to the keys. Add a relay to "
+        "it."
+    ),
+    "rf_block_no_agent": "relay {name} has no agent — connect it",
+    "rf_block_old_agent": "relay {name} has agent {have}, {need} is needed — update the relay",
+    "rf_block_ssh_port": "SSH of relay {name} listens on port {port}, which has to be forwarded — change the SSH port",
+    "rf_err_unavailable": "Relay roles are not wired in this process.",
+    "rf_err_role": "An unknown relay role.",
+    "rf_err_hub_external": "Relay {name} is the hub, and a hub is always external.",
+    "rf_err_not_external": "This relay is not external.",
+    "rf_err_number": "The value is not allowed.",
+    "rf_err_window": "{fails} checks do not fit in this window: at least {min} s are needed.",
+    "rf_err_no_sub_port": "The subscription has no public port (SUBSCRIPTION_PUBLIC_PORT).",
+    "rf_err_no_named_internal": (
+        "No internal relay has a DNS name: the subscription's certificate does not match an IP address. Give "
+        "the relay a name."
+    ),
+    "rf_err_no_internal": "There is no enabled internal relay.",
+    "rf_err_no_external": "There is no enabled external relay: nowhere to switch.",
+    "rf_err_all_blocked": "No internal relay is ready yet — the causes are above.",
+    "rf_err_no_domain": "The server has no domain, there is nowhere to take a name for the proxies.",
+    "rf_err_proxy_names_taken": "The proxies' names are taken by other records: {names}.",
+    "rf_err_busy": "The proxies are already being moved — wait for the report.",
+    "rf_err_no_socks": "SOCKS5 is off on the server.",
+    "rf_err_socks_unreachable": "Relay {name} did not reach SOCKS5 at {target}:{port}.",
+    "rf_err_name_not_resolving": (
+        "The name {name} does not point at {ip} in public DNS yet — try again in a couple of minutes."
+    ),
+    "rf_err_no_ipv4": "The IPv4 address of relay {name} is not known.",
+    "relay_failover_main_dead": (
+        "Relay {name} checked the main server, and it does not answer ({stage}: {error}). The relay stays on "
+        "its present upstream."
+    ),
+    "relay_field_location": "Role",
+    "relay_agent_status_upstream": "• the upstream the relay chose: {name} ({at})",
+    "bundle_config_backup": "The backup address of the same subscription — if the main one does not open:",
+    "dangerous_relay_failover": "relay roles and failover",
 }

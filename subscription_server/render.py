@@ -216,7 +216,7 @@ def _template_order(
     template = view.template
     if template is None:
         return keys, {}
-    slots = expand(template.members, [relay.name for relay in view.relays.for_subscriptions])
+    slots = expand(template.members, [relay.name for relay in view.relays.for_subscriptions], view.relays.locations)
     position = {(slot.member, slot.relay): i for i, slot in enumerate(slots)}
     names = {(slot.member, slot.relay): slot.name for slot in slots}
     ordered = sorted(
@@ -268,21 +268,26 @@ def _headers(view: BundleView, settings: Settings) -> dict[str, str]:
 
 
 def fallback_url(view: BundleView, settings: Settings) -> str | None:
-    """``https://<hub host>:<SUBSCRIPTION_PUBLIC_PORT>/sub/<token>`` — or None.
+    """The subscription's second update URL, or None.
 
-    Only when the admin switched «fallback-url в подписке» on (off by default),
-    there is exactly one enabled hub (services.relay.select_hub) and the endpoint
-    has a public port. Happ reads this header only for a subscription with a
+    ``https://<internal relay's name>:<SUBSCRIPTION_PUBLIC_PORT>/sub/<token>`` while the
+    admin has «резервный адрес подписки» on (docs/relay-roles.md) — reachable from Russia
+    whatever is blocked abroad. Else ``https://<hub host>:…/sub/<token>``, only when the
+    admin switched «fallback-url в подписке» on (off by default), there is exactly one
+    enabled hub (services.relay.select_hub) and the endpoint has a public port. Happ reads this header only for a subscription with a
     Provider ID; the fallback mode's real mechanism is the DNS switch
     (docs/relay.md). The hub forwards the subscription port to this server, so the
     URL reaches the very same endpoint; its certificate must cover the hub's host.
     """
-    if not view.fallback_url or settings.subscription_public_port <= 0:
+    if settings.subscription_public_port <= 0:
         return None
-    hub = select_hub(view.relays.hubs)
-    if hub is None or not hub.host:
+    host = view.backup_host
+    if not host:
+        hub = select_hub(view.relays.hubs) if view.fallback_url else None
+        host = hub.host if hub is not None else ""
+    if not host:
         return None
-    netloc = hub.host if settings.subscription_public_port == 443 else f"{hub.host}:{settings.subscription_public_port}"
+    netloc = host if settings.subscription_public_port == 443 else f"{host}:{settings.subscription_public_port}"
     return f"https://{netloc}/sub/{quote(view.bundle.token, safe='')}"
 
 

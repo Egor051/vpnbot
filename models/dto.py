@@ -259,6 +259,9 @@ class Relay:
     # The bot reaches this relay's agent THROUGH the hub, always (in the fallback
     # mode every relay but a hub does anyway). Ignored for a hub.
     via_hub: bool = False
+    # 'internal' (in Russia: clients connect to it, it chooses its own upstream) or
+    # 'external' (abroad); None — the admin has not said yet (docs/relay-roles.md).
+    location: str | None = None
 
     @property
     def managed(self) -> bool:
@@ -269,10 +272,40 @@ class Relay:
     def is_hub(self) -> bool:
         return self.role == RELAY_ROLE_HUB
 
+    @property
+    def internal(self) -> bool:
+        return self.location == RELAY_INTERNAL
+
+    @property
+    def external(self) -> bool:
+        return self.location == RELAY_EXTERNAL
+
 
 RELAY_ROLE_EDGE = "edge"
 RELAY_ROLE_HUB = "hub"
 RELAY_ROLES = frozenset({RELAY_ROLE_EDGE, RELAY_ROLE_HUB})
+RELAY_INTERNAL = "internal"
+RELAY_EXTERNAL = "external"
+RELAY_LOCATIONS = frozenset({RELAY_INTERNAL, RELAY_EXTERNAL})
+
+
+@dataclass(frozen=True, slots=True)
+class RelayName:
+    """A DNS name the bot points at an internal relay (table ``relay_names``)."""
+
+    id: int
+    name: str
+    kind: str  # 'proxy' | 'host'
+    home_relay_id: int | None
+    relay_id: int | None
+    ipv4: str | None
+    applied_at: str | None
+    last_error: str | None
+
+    @property
+    def moved(self) -> bool:
+        """It points at another relay than its own (which died)."""
+        return self.home_relay_id is not None and self.relay_id != self.home_relay_id
 
 
 @dataclass(frozen=True, slots=True)

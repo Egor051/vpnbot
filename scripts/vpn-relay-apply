@@ -1057,6 +1057,12 @@ main_probe() {
   local -a failed=()
   PROBE_RESULT="skipped"
   PROBE_REASON=""
+  if [[ -n "$FAILOVER_ID" ]]; then
+    # The request would reach main from the external relay's address, and main would
+    # connect back to THAT relay's ssh ports: an "ok" proves nothing about this filter.
+    PROBE_REASON="a failover is active (upstream ${FAILOVER_ID}): main would see that relay's address, not this one's"
+    return 0
+  fi
   if [[ -z "$CONFIRM_URL" ]]; then PROBE_REASON="$CONFIRM_NOTE"; return 0; fi
   if (( ${#SSH_PORTS[@]} > PROBE_MAX_PORTS )); then
     PROBE_REASON="${#SSH_PORTS[@]} ssh ports ($(list_text "${SSH_PORTS[@]}")) — main probes at most ${PROBE_MAX_PORTS}"

@@ -30,7 +30,10 @@ A template is a name, a description, a **style** (basic / extended) and an order
 * a key: VLESS TCP, XHTTP base / multi / antisib, Hysteria2;
 * a route: **напрямую** (main), **через relay X** (that relay only), or **через каждый relay «в
   подписках»** (one copy per relay that is enabled and «в подписках», at the place of the first such
-  member — what the built-ins do);
+  member — what the built-ins do), **через любой внутренний relay** / **через любой внешний relay**
+  (the same, only for the relays of that role, [relay-roles.md](relay-roles.md); a relay without a
+  role belongs to neither, and a changed role reaches issued subscriptions through «🔁 Применить к
+  существующим»);
 * a **name template**, or none: then the key is named by the style's rule, exactly as a key of the
   built-in of that style.
 
@@ -116,11 +119,6 @@ Schema v49: the table `bundle_templates` (the two built-ins are seeded), `key_bu
 `vpn_keys.name_rand` (every existing key gets one). The placeholders and the single key types are two
 `schema_meta` values. The subscription endpoint reads the template and the placeholders in the same
 pass as the bundle; the deploy restarts `vpn-bot-subscription` with the bot.
-
-## Not yet
-
-The routes «любой внутренний relay» / «любой внешний relay» need the relay roles of the next change;
-until then a member goes direct, through one relay, or through every relay «в подписках».
 
 ## Rollback
 

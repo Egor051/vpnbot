@@ -420,7 +420,7 @@ startup. Current tables:
 - keys and proxies: `vpn_keys`, `key_bundles`, `bundle_templates`, `trial_key_requests`, `proxy_entries`,
   `proxy_accesses`;
 - traffic: `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`;
-- relays and DNS: `relays`, `relay_pairings`, `dns_records`, `failover_names`;
+- relays and DNS: `relays`, `relay_pairings`, `relay_names`, `dns_records`, `failover_names`;
 - WARP: `warp_settings`, `warp_split_sources`, `warp_split_prefixes`, `warp_split_exclusions`,
   `warp_split_baseline`, `warp_split_pending`, `warp_split_runs`;
 - the bot and the server: `audit_log`, `announcement_batches`, `announcement_deliveries`,

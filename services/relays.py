@@ -102,7 +102,7 @@ import re
 import socket
 import sqlite3
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -201,6 +201,9 @@ AGENT_ROLLBACK = 7
 # 14 — the OS packages: `packages` in status, pkg-check, pkg-upgrade, pkg-status (docs/packages.md).
 AGENT_PACKAGES = 14
 AGENT_UPDATE_UNIT = 12
+# 15 — an internal relay chooses its upstream itself (docs/relay-roles.md): `failover` in status,
+# failover-set / -off / -return, probe, `apply … opt=`.
+AGENT_FAILOVER = 15
 # 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
 # the host-key probe (no secret) tells the version before the hello (audit Z09-008).
 AGENT_HELLO_STDIN = 8
@@ -408,6 +411,45 @@ def agent_older_than(agent: RelayAgent | None, version: int) -> bool:
     """The agent is KNOWN to be older than *version* (an unknown version is not)."""
     number = agent_version_number(agent)
     return number is not None and number < version
+
+
+@dataclass(frozen=True, slots=True)
+class FailoverConfig:
+    """What an internal relay is told (docs/relay-roles.md): the SNI of its probe, N failures
+    in a row within T seconds, the least time between two switches of its own, the
+    auto-return (0: off) and its other upstreams by priority as (relay name, host)."""
+
+    sni: str
+    fails: int
+    window: int
+    interval: int
+    back: int = 0
+    upstreams: tuple[tuple[str, str], ...] = ()
+
+    def request(self) -> str:
+        via = ",".join(f"{name}@{host}" for name, host in self.upstreams)
+        return (f"failover-set sni={self.sni} fails={self.fails} window={self.window} interval={self.interval} "
+                f"back={self.back}" + (f" via={via}" if via else ""))
+
+    def matches(self, report: Mapping[str, Any]) -> bool:
+        """The relay's ``failover`` report says it already runs with exactly this."""
+        config = report.get("config")
+        if report.get("enabled") is not True or not isinstance(config, Mapping):
+            return False
+        rows = config.get("upstreams")
+        have = tuple((str(r.get("id")), str(r.get("host"))) for r in rows if isinstance(r, Mapping)) if isinstance(rows, list) else ()
+        return (config.get("sni"), config.get("fails"), config.get("window"), config.get("interval"),
+                config.get("return_after"), have) == (self.sni, self.fails, self.window, self.interval, self.back, self.upstreams)
+
+
+def relay_ipv4(relay: Relay) -> str | None:
+    """A relay's one public IPv4: its host or SSH address when that is one, else its only
+    /32 source address (a DNS name is not resolved: it may be pointing elsewhere)."""
+    for value in (relay.host, relay.agent.ssh_host if relay.agent is not None else None):
+        if value and host_is_ipv4(value):
+            return value
+    singles = [n for n in relay.source_ips if n.prefixlen == 32]
+    return str(singles[0].network_address) if len(singles) == 1 else None
 
 
 def agent_release(agent: RelayAgent | None) -> str:
@@ -639,7 +681,7 @@ def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
     keep = ("agent", "protocol", "target_host", "tcp", "udp", "live_target", "resolved", "ip_forward",
             "units", "ssh_ports", "egress", "checkout", "update", "check", "paired_at", "input_status", "jump",
             "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys",
-            "reboot", "net", "packages")
+            "reboot", "net", "packages", "optional_tcp", "failover")
     return {k: payload[k] for k in keep if k in payload}
 
 
@@ -764,6 +806,15 @@ class RelayPackagesRefused(RelayAgentError):
         super().__init__(message, key="relay_packages_refused",
                          params={"name": relay, "error": message[:300], "reason": refused})
         self.refused = refused
+
+
+class RelayFailoverRefused(RelayAgentError):
+    """``failover-return`` was refused: main does not pass the relay's probe (*stage*)."""
+
+    def __init__(self, *, relay: str, stage: str, error: str) -> None:
+        super().__init__(f"main does not answer the relay: {stage} {error}", key="relay_failover_main_dead",
+                         params={"name": relay, "stage": stage, "error": error[:200] or stage})
+        self.stage = stage
 
 
 class RelayDeployDetached(RelayAgentError):
@@ -1887,7 +1938,7 @@ class RelayService:
         if relay.agent is None or agent_uninstalled(relay.agent) or relay.id in self._busy or self.client is None:
             return None
         try:
-            reply = await self._call(relay, "status")
+            reply = await self._reach_status(relay)
         except ServiceError as exc:
             return AgentCheck(ok=False, error_key=exc.key or "relay_ssh_failed", error_params=dict(exc.params))
         if not reply.ok:
@@ -1895,6 +1946,22 @@ class RelayService:
         reply = await self._confirm_if_pending(None, relay, reply)
         await self._record_status(relay, reply)
         return agent_check_from_status(reply.payload)
+
+    async def _reach_status(self, relay: Relay) -> AgentReply:
+        """``status`` the usual way; an INTERNAL relay that does not answer directly is
+        asked through the hub as well: what cuts main off from Russia cuts this very
+        connection too, and then the relay's own report is worth the most
+        (docs/relay-roles.md)."""
+        try:
+            return await self._call(relay, "status")
+        except RelaySshError as direct:
+            if not relay.internal or await self._route(relay) is not None or await self._hub() is None:
+                raise
+            try:
+                return await self._call(relay, "status", through_hub=True)
+            except ServiceError as exc:
+                logger.info("Relay %s answers neither directly nor through the hub (%s)", relay.name, exc)
+                raise direct from None
 
     async def update_agent(self, actor_user_id: int, relay_id: int, *, started_at: int | None = None,
                            on_audited: Callable[[], Awaitable[None]] | None = None) -> AgentReply:
@@ -2081,9 +2148,13 @@ class RelayService:
 
     async def change_forward(
         self, actor_user_id: int | None, relay_id: int, *, target_host: str, tcp: str, udp: str,
-        allow_hub: bool = False,
+        allow_hub: bool = False, optional: Iterable[int] = (), system: bool = False,
     ) -> AgentReply:
         """``apply`` on the relay: forward to another main-server name / other ports.
+
+        *optional* (agent 15+): forwarded ports that do not answer are a warning, not a
+        failed check — a proxy's port, whose service may be down while the VPN works.
+        *system*: the bot itself (*actor_user_id* None) on a relay that is no hub.
 
         A hub's forward (its origin and the hub ports) belongs to the fallback mode
         (services/fallback.py) and is refused here unless *allow_hub* — only the
@@ -2092,7 +2163,7 @@ class RelayService:
         """
         if actor_user_id is not None:
             await self.users.require_superadmin(actor_user_id)
-        elif not allow_hub:
+        elif not (allow_hub or system):
             raise InvalidOperation("нет инициатора", key="err_insufficient_rights")
         if not allow_hub:
             self._refuse_hub(await self._require(relay_id))
@@ -2105,6 +2176,9 @@ class RelayService:
         agent = relay.agent
         assert agent is not None
         request = f"apply target={target} tcp={format_ports(tcp_ports)} udp={format_ports(udp_ports)}"
+        soft = sorted({port for port in optional if port in tcp_ports and port != 443})
+        if soft and not agent_older_than(agent, AGENT_FAILOVER):
+            request += f" opt={format_ports(soft)}"
         try:
             reply = await self._call(relay, request, timeout=300.0)
             if reply.ok:
@@ -2112,6 +2186,8 @@ class RelayService:
                     await self.relays.update_agent_forward(
                         relay_id, target_host=target, tcp_ports=tcp_ports, udp_ports=udp_ports
                     )
+                    if isinstance(reply.payload.get("optional_tcp"), list):
+                        await self.relays.patch_agent_status(relay_id, "optional_tcp", reply.payload["optional_tcp"])
                     await self.refresh_catalog()
         finally:
             self._busy.discard(relay.id)
@@ -2150,6 +2226,66 @@ class RelayService:
                           {"name": relay.name, "ok": reply.ok, "sni": name, "tls": reply.payload.get("tls"),
                            **({} if reply.ok else {"error": reply.error[:300]})})
         return self._require_ok(reply)
+
+    # ── the internal relay's choice of its upstream (docs/relay-roles.md; agent 15) ──
+    async def failover_set(self, actor_user_id: int | None, relay_id: int, config: FailoverConfig) -> dict[str, Any]:
+        """``failover-set …``: the relay keeps *config* and makes one pass; its ``failover``
+        report. The relay checks the ranges again and refuses what does not fit."""
+        return await self._failover_command(actor_user_id, relay_id, config.request(), "relay_failover_set",
+                                            {"fails": config.fails, "window": config.window, "interval": config.interval,
+                                             "return_after": config.back, "upstreams": [i for i, _ in config.upstreams]})
+
+    async def failover_off(self, actor_user_id: int | None, relay_id: int) -> dict[str, Any]:
+        """``failover-off``: back on the configured upstream, the config gone."""
+        return await self._failover_command(actor_user_id, relay_id, "failover-off", "relay_failover_off", {})
+
+    async def failover_return(self, actor_user_id: int, relay_id: int) -> dict[str, Any]:
+        """«↩️ Вернуть на основной»: refused while main does not pass the relay's probe."""
+        return await self._failover_command(actor_user_id, relay_id, "failover-return", "relay_failover_return", {})
+
+    async def _failover_command(
+        self, actor_user_id: int | None, relay_id: int, request: str, action: str, details: dict[str, object],
+    ) -> dict[str, Any]:
+        if actor_user_id is not None:
+            await self.users.require_superadmin(actor_user_id)
+        relay = await self._claim(relay_id)
+        try:
+            reply = await self._call(relay, request, timeout=330.0)
+        finally:
+            self._busy.discard(relay.id)
+        if unknown_request(reply):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        report = reply.payload.get("failover")
+        if isinstance(report, dict):
+            await self.relays.patch_agent_status(relay.id, "failover", report)
+            await self.refresh_catalog()
+        await self._audit(actor_user_id, action, relay.id,
+                          {"name": relay.name, "ok": reply.ok, **details, **({} if reply.ok else {"error": reply.error[:300]})})
+        if not reply.ok and reply.payload.get("refused") == "main_dead":
+            raise RelayFailoverRefused(relay=relay.name, stage=str(reply.payload.get("stage") or "")[:32], error=reply.error)
+        self._require_ok(reply)
+        return report if isinstance(report, dict) else {}
+
+    async def probe_from(self, relay_id: int, targets: Sequence[str]) -> dict[str, Any] | None:
+        """``probe targets=<host>:<port>/<sni>,…`` — TLS + HTTP as THIS relay sees them (no
+        actor: the bot's own checks). None while an agent call runs on the relay; read-only,
+        so it takes no claim and is not audited. Raises when the relay does not answer."""
+        relay = await self._require_managed(relay_id)
+        if relay.id in self._busy:
+            return None
+        reply = await self._call(relay, "probe targets=" + ",".join(targets), timeout=90.0)
+        if unknown_request(reply):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        self._require_ok(reply)
+        found = reply.payload.get("probe")
+        return found if isinstance(found, dict) else {}
+
+    async def agent_alive(self, relay: Relay) -> bool:
+        """The relay's agent answers — directly or through the hub."""
+        try:
+            return (await self._reach_status(relay)).ok
+        except ServiceError:
+            return False
 
     # ── the OS packages (docs/packages.md; agent 14) ─────────────────────────
     async def managed_relays(self) -> list[Relay]:
@@ -2900,7 +3036,8 @@ class RelayService:
         self._require_ok(reply)
 
     async def _call(
-        self, relay: Relay, request: str, *, timeout: float | None = 120.0, stdin: str | None = None
+        self, relay: Relay, request: str, *, timeout: float | None = 120.0, stdin: str | None = None,
+        through_hub: bool = False,
     ) -> AgentReply:
         agent = relay.agent
         if agent is None:
@@ -2908,7 +3045,8 @@ class RelayService:
         if agent_uninstalled(agent) and request != "uninstall":
             raise RelayAgentError("relay уже снят с хоста", key="relay_agent_uninstalled")
         client = self._require_client()
-        via = await self._route(relay)
+        extra = (agent.ssh_host.lower(), agent.ssh_port)
+        via = await self._jump_to(extra) if through_hub else await self._route(relay)
         try:
             return await _agent_call(
                 client, agent.ssh_host, agent.ssh_port, request, alias=f"vpn-relay-{relay.id}",
@@ -2920,7 +3058,7 @@ class RelayService:
             # The hub refused the forward: its jump line is not what the bot last
             # wrote (the hub re-installed, edited by hand). Write it again, once.
             logger.info("Relay %s: the hub refused the forward — rewriting its jump line", relay.name)
-            via = await self._jump_to(None, force=True)
+            via = await self._jump_to(extra if through_hub else None, force=True)
             return await _agent_call(
                 client, agent.ssh_host, agent.ssh_port, request, alias=f"vpn-relay-{relay.id}",
                 host_key=agent.host_key, timeout=timeout, via=via, stdin=stdin,

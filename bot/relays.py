@@ -12,10 +12,12 @@ from typing import Any
 
 from config.validators import format_ipv4_networks
 from i18n import t
-from models.dto import Relay, RelayAgent, RelayPairing
+from models.dto import RELAY_LOCATIONS, Relay, RelayAgent, RelayPairing
 from repositories.relays import RelayUsage
 from services.relay_hardening import warning_line as hardening_warning_line
-from services.relay_net import net_card_line
+from services.relay_failover import failover_state
+from services.relay_failover_monitor import upstream_text
+from services.relay_net import net_card_line, since_text
 from services.relay_personal_key import card_warning as personal_key_warning
 from services.relay_reboot import RebootStatus, format_next, reboot_status_of, slot_time
 from services.relay_health import LEVEL_ICONS, ProbeResult
@@ -70,6 +72,11 @@ def relay_subs_text(relay: Relay) -> str:
 def basic_visibility_text(visible: bool) -> str:
     """«👁 в базовых» / «🙈 скрыт в базовых» — a server's visibility in BASIC subscriptions."""
     return t("relay_basic_shown") if visible else t("relay_basic_hidden")
+
+
+def location_text(relay: Relay) -> str:
+    """Where the relay stands (docs/relay-roles.md): internal, external, not chosen yet."""
+    return t(f"rf_role_{relay.location}") if relay.location in RELAY_LOCATIONS else t("rf_role_unknown")
 
 
 def relay_management_text(relay: Relay) -> str:
@@ -146,6 +153,10 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
     live = status.get("live_target")
     if live:
         lines.append(t("relay_agent_status_live", target=h(str(live))))
+    failover = failover_state(status["failover"]) if isinstance(status.get("failover"), dict) else None
+    if failover is not None:
+        # It chooses its upstream itself (docs/relay-roles.md): the one in use now.
+        lines.append(t("relay_agent_status_upstream", name=upstream_text(failover.current), at=since_text(failover.at)))
     units = status.get("units")
     if isinstance(units, dict):
         lines.append(t("relay_agent_status_units", units=h(", ".join(f"{k} {v}" for k, v in sorted(units.items())))))
@@ -240,6 +251,7 @@ def relay_card_text(
         f"{t('relay_field_source_ips')}: {code(format_ipv4_networks(relay.source_ips))}",
         f"{t('relay_field_state')}: {relay_state_text(relay)} · {relay_subs_text(relay)}",
         f"{t('relay_field_basic')}: {basic_visibility_text(relay.basic_visible)}",
+        f"{t('relay_field_location')}: {location_text(relay)}",
     ]
     if active_keys is not None:
         lines.append(f"{t('relay_field_keys')}: {active_keys}")
