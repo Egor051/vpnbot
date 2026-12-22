@@ -35,13 +35,16 @@ runs `vpn-pkg-update check --refresh`: `apt-get update`, then a SIMULATED upgrad
 (`apt-get -s --with-new-pkgs upgrade`, without the dpkg lock — a running unattended-upgrades does not
 fail it). It never installs anything. The result is `/var/lib/vpn-pkg-update/check.json` (`0644`):
 
-- the packages, each `security` (the candidate is in a security archive), `kernel` (`linux-image-*`,
+- the packages, each `security` (the candidate is in a security archive of the distribution itself: `Ubuntu`
+  `*-security`, `UbuntuESM` / `UbuntuESMApps`, `Debian-Security`; a third-party source is never one, whatever its
+  name says), `kernel` (`linux-image-*`,
   `-modules-*`, `-headers-*` and the metapackages) or other; kept-back and held packages;
 - **a source that does not work is a line of its own**: `Err:` / `Failed to fetch` / a GPG error / no
   Release file — the main server's packagecloud `speedtest-cli` source answering 403, say. The other
   sources still count, and the check is not failed by it; only a check that reached no source at all
   says the lists may be old;
-- unattended-upgrades: installed, enabled (`APT::Periodic::Unattended-Upgrade`), its last runs and what
+- unattended-upgrades: installed, enabled (`APT::Periodic::Unattended-Upgrade`, and `APT::Periodic::Enable` not
+  `"0"`), its last runs and what
   they installed (its log);
 - a reboot already required (`/var/run/reboot-required` + `.pkgs`) and why: **kernel**, **glibc**
   (`libc6` — an upgraded glibc has degraded systemd until the reboot here before), **systemd**, **dbus**;
@@ -70,7 +73,10 @@ reboot-guard`, the drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`, in
 an upgrade runs (run.json says `running` and its process is alive, or `starting` for under 10 minutes) or
 another package manager holds the dpkg lock, that reboot is **skipped** — systemd logs a failed condition,
 not an error — and the next slot is five days later (`Persistent=false`). A reboot in the middle of dpkg
-would leave half-configured packages. A relay's slot waits the same way for `vpn-pkg-update.service`
+would leave half-configured packages. It is skipped as well while the newest installed kernel is not the
+running one and amneziawg, where it is used, is not installed by DKMS for it: awg0 and WARP would not come
+back. That is asked at the slot, not read from the last report: once `dkms autoinstall -k <kernel>` has built
+the module, the next slot reboots. A relay's slot asks the same engine
 ([relay.md](relay.md#scheduled-reboot)). Check: `systemctl cat even-day-reboot.service` shows the
 `ExecCondition=` line; `journalctl -u even-day-reboot.service` shows a skipped run with its reason.
 

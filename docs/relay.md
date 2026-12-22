@@ -1317,7 +1317,8 @@ offset**, so main, the hub and the edges never go down together: 01:00 UTC +
   (exit 1 — a failed condition, not an error; the reason in the unit's journal) while an agent call
   holds `/run/vpn-relay-agent.lock` (update, rollback, apply, an SSH port step), a deploy holds
   `/run/vpn-bot-deploy.lock`, `vpn-relay-update.service`, `vpn-bot-deploy.service` or an OS packages
-  upgrade (`vpn-pkg-update.service`, [packages.md](packages.md)) runs, a step of the SSH port migration holds its lock, or the migration is in phase 1
+  upgrade (`vpn-pkg-update.service`, [packages.md](packages.md)) runs, `vpn-pkg-update reboot-guard` says no
+  (the dpkg lock is held, or the newest kernel has no amneziawg module while the relay uses it), a step of the SSH port migration holds its lock, or the migration is in phase 1
   (`/var/lib/vpn-bot/ssh-migration.json`; not one a superadmin parked with «Оставить 22»: both
   ports stay as they are across a reboot). The next slot is five days later.
 - **The bot's order** (`services/relay_reboot.py`): 30 min × the relay's place — the edges by id,

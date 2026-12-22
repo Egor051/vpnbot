@@ -1302,7 +1302,8 @@ Relay перезагружается как main — дни 5, 10, 15, 20, 25, 3
   (exit 1 — несработавшее условие, не ошибка; причина в журнале юнита), пока вызов агента держит
   `/run/vpn-relay-agent.lock` (update, rollback, apply, шаг SSH-порта), деплой держит
   `/run/vpn-bot-deploy.lock`, работает `vpn-relay-update.service`, `vpn-bot-deploy.service` или
-  обновление пакетов ОС (`vpn-pkg-update.service`, [packages.ru.md](packages.ru.md)), шаг переезда SSH-порта держит свой lock или переезд в фазе 1 (`/var/lib/vpn-bot/ssh-migration.json`;
+  обновление пакетов ОС (`vpn-pkg-update.service`, [packages.ru.md](packages.ru.md)), `vpn-pkg-update reboot-guard`
+  против (занята блокировка dpkg, или для самого нового ядра нет модуля amneziawg, а relay его использует), шаг переезда SSH-порта держит свой lock или переезд в фазе 1 (`/var/lib/vpn-bot/ssh-migration.json`;
   кроме припаркованного кнопкой «Оставить 22»: оба порта переживают перезагрузку как есть).
   Следующий слот — через пять дней.
 - **Порядок бота** (`services/relay_reboot.py`): 30 мин × место relay — edge по id, hub последним

@@ -97,9 +97,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     with the reason.
   - «All relays» run one at a time, with a report each; a second chain is refused. While the state of one is
     unknown (still upgrading past the limit, or unreachable), the queue waits. The scheduled reboot of main and of the relays is
-    skipped while a packages upgrade runs (main: the new drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`,
-    `ExecCondition=vpn-pkg-update reboot-guard`). The engine reads a command's output in bounded chunks
-    (its tail only, lines cut). TOTP: `wizard_packages`, `packages_relay`, `packages_settings`. docs/packages.md.
+    skipped while a packages upgrade runs, and while the newest kernel has no amneziawg module where it is used
+    (main: the new drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`, `ExecCondition=vpn-pkg-update
+    reboot-guard`; a relay's guard asks the same engine). «Security» is only what the distribution's own
+    security archive publishes. The engine reads a command's output in bounded chunks
+    (its tail only, lines cut), in the wizard's runs on main too. TOTP: `wizard_packages`, `packages_relay`, `packages_settings`. docs/packages.md.
 
 ### Security
 
