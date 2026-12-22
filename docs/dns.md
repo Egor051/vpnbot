@@ -75,7 +75,9 @@ The **database** says which records are the bot's, never a guess from a name
 - `dns_records`:
   - the server's domain of the first setup (`host`);
   - the fallback hub's origin (`fallback_origin`);
-- `failover_names`: the fallback mode's failover set.
+- `failover_names`: the fallback mode's failover set;
+- `relay_names`: the names the bot keeps on an internal relay — the proxies' name, and a dead relay's
+  own name moved to a live one ([relay-roles.md](relay-roles.md)).
 
 Only their **A** records are the bot's: it writes nothing else there, so a TXT of the same name is
 not its.

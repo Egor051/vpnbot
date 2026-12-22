@@ -23,6 +23,8 @@ from test_fallback_mode import HUB, MAIN, NOW, ORIGIN, ZONE
 from test_relay import ADMIN
 from test_relay_admin import MODERATOR
 
+from i18n.ru import STRINGS as RU
+from services.dns_impact import DnsImpact
 from services.errors import AccessDenied, InvalidOperation
 from services.proxy_endpoint import ProxyEndpoint
 from services.relay_failover import (
@@ -264,7 +266,7 @@ async def test_the_return_button_is_refused_while_main_is_dead(world: Roles) -> 
 
 
 async def test_the_links_move_only_after_the_port_and_the_name_are_proven(world: Roles) -> None:
-    ru1, _ = await _pair(world)
+    await _pair(world)
     await world.failover.enable(ADMIN)
     steps: list[tuple[str, str]] = []
 
@@ -379,6 +381,17 @@ async def test_the_names_of_a_dead_relay_move_and_come_back(world: Roles) -> Non
     assert (sorted(back), failed) == (sorted(moved), [])
     assert [world.cf.a(name)[0]["content"] for name in (PX, f"ru1.{ZONE}")] == [RU1, RU1]
     assert not any(n.moved for n in (await world.failover.overview(ADMIN)).names)
+
+
+async def test_the_dns_editor_knows_whose_the_names_are(world: Roles) -> None:
+    """docs/dns.md: a record the bot rewrites is changed by hand only after «это сломает …»."""
+    await _pair(world)
+    await world.failover.proxy_on(ADMIN)
+    await world.settle()
+    index = await DnsImpact(settings=world.settings, records=world.records_repo, failover=world.repo,
+                            relays=world.relays_repo).index()
+    assert [(o.kind, o.name) for o in index.owners[PX]] == [("relay_name", PX)]
+    assert "dns_owner_relay_name" in RU
 
 
 async def test_a_record_that_points_elsewhere_is_not_touched(world: Roles) -> None:

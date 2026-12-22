@@ -46,11 +46,14 @@ from services.key_bundles import ReconcileOutcome, bundle_composition, template_
 from services.key_naming import SingleNames, bundle_name_style, key_display_name
 from services.key_templates import (
     MEMBERS_MAX,
+    ROUTE_EXTERNAL,
+    ROUTE_INTERNAL,
     BundleTemplate,
     Placeholder,
     TemplateError,
     TemplateMember,
     check_name_template,
+    expand,
     name_problem,
     parse_members,
 )
@@ -150,6 +153,26 @@ async def test_a_builtin_subscription_is_served_byte_for_byte_as_today(estate: _
     expected = [key_display_name(key, bundle_name_style(kind), estate.settings, relays) for key in keys.values()]
     assert sorted(_names(today)) == sorted(expected)
     assert len(today) == (4 if kind is KeyBundleKind.BASIC else 10)
+
+
+def test_a_route_by_role_takes_the_relays_of_that_role_only() -> None:
+    """docs/key-templates.md: «внутренние» / «внешние» / «все» relay. A relay without a role is
+    in neither group — «все» still has it."""
+    relays = ("ru1", "he2", "old", "ru2")
+    locations = {"ru1": "internal", "ru2": "internal", "he2": "external", "old": None}
+
+    def routes(route: str, **kw: Any) -> list[str | None]:
+        return [slot.relay for slot in expand((TemplateMember("xray_tcp", route),), relays, **kw)]
+
+    assert routes(ROUTE_INTERNAL, locations=locations) == ["ru1", "ru2"]
+    assert routes(ROUTE_EXTERNAL, locations=locations) == ["he2"]
+    assert routes("relays", locations=locations) == list(relays)
+    assert routes(ROUTE_INTERNAL) == [], "no roles known: nobody is internal"
+    both = (TemplateMember("xray_tcp", ROUTE_INTERNAL), TemplateMember("xray_tcp", "direct"),
+            TemplateMember("hysteria2", ROUTE_INTERNAL), TemplateMember("xray_tcp", "relays"))
+    assert [(s.member, s.relay) for s in expand(both, ("ru1", "he2"), locations)] == [
+        ("xray_tcp", "ru1"), ("hysteria2", "ru1"), ("xray_tcp", None), ("xray_tcp", "he2"),
+    ], "in the members' order, a slot named twice once"
 
 
 @pytest.mark.parametrize("source", ["basic", "extended"])

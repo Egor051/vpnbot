@@ -48,6 +48,7 @@ async def test_v45_relays_come_out_as_edges_with_every_value_kept(tmp_path: Path
         after = [dict(row) for row in await db.conn.execute_fetchall("SELECT * FROM relays ORDER BY id")]
         assert [row.pop("role") for row in after] == ["edge", "edge", "edge"]
         assert [row.pop("via_hub") for row in after] == [0, 0, 0]  # v47
+        assert [row.pop("location") for row in after] == ["internal", None, None]  # v50: the name «ru1» says it
         assert after == before
         relays = await RelayRepository(db).list_all()
         assert [(r.name, r.role, r.is_hub) for r in relays] == [

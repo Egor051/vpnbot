@@ -14,17 +14,19 @@ from typing import Any
 import pytest
 from relay_world import HE2, RU1, RU2, SOCKS_PORT, Roles, roles_world
 from test_admin_fallback_ui import FakeCallback, _callbacks, _fsm
-from test_fallback_mode import MAIN, NOW, ZONE
-from test_relay import ADMIN
+from test_fallback_mode import MAIN, ZONE
+from test_relay import ADMIN, _settings
 from test_relay_admin import MODERATOR
 
+from bot.availability import FULL_AVAILABILITY
+from bot.bundles import bundle_config_text
 from bot.handlers import admin_relay_roles as ui
 from bot.relay_roles import mode_line
 from bot.relays import relay_card_text
 from i18n import t
 from i18n.en import STRINGS as EN
 from i18n.ru import STRINGS as RU
-from services.relay import RelayCatalog
+from models.enums import KeyBundleKind
 from services.relay_failover_monitor import RuReport
 
 pytestmark = pytest.mark.timeout(60)
@@ -218,5 +220,12 @@ def test_the_states_and_stages_a_relay_may_report_have_words() -> None:
         assert f'"{stage}"' in helper and f"rf_stage_{stage}" in RU, stage
 
 
-def test_the_catalog_starts_without_roles() -> None:
-    assert RelayCatalog().snapshot.locations == {} and NOW
+def test_the_card_shows_the_second_url_only_when_there_is_one(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, hysteria2_sni="sub.example.net", subscription_public_port=2096)
+    bundle = SimpleNamespace(token="tok", label="b", kind=KeyBundleKind.EXTENDED, display_no=1, note=None, id=1)
+    second = "https://ru1.example.net:2096/sub/tok"
+    assert second in bundle_config_text(bundle, settings, FULL_AVAILABILITY, backup_host="ru1.example.net")  # type: ignore[arg-type]
+    plain = bundle_config_text(bundle, settings, FULL_AVAILABILITY)  # type: ignore[arg-type]
+    assert t("bundle_config_backup") not in plain and "https://sub.example.net:2096/sub/tok" in plain
+    same = bundle_config_text(bundle, settings, FULL_AVAILABILITY, backup_host="sub.example.net")  # type: ignore[arg-type]
+    assert same == plain, "the same address twice is not a second one"

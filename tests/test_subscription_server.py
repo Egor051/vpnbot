@@ -3266,6 +3266,49 @@ async def test_fallback_url_header_points_at_the_hub_when_switched_on(tmp_path: 
         await harness.db.close()
 
 
+async def test_the_backup_url_goes_through_the_internal_relay_before_the_hub(tmp_path: Path) -> None:
+    """docs/relay-roles.md: the name the bot stored (schema_meta) — read on every request,
+    so switching it needs no restart of the endpoint."""
+    harness = await _seed(tmp_path)
+    await _make_hub(harness)
+    await _set_meta(harness, "failover_sub_fallback_url", "1")
+    client, store = await _public_client(harness, 2096)
+    try:
+        await _set_meta(harness, "sub_backup_host", "ru1.example.net")
+        resp = await client.get(f"/sub/{harness.token}")
+        assert resp.headers["fallback-url"] == f"https://ru1.example.net:2096/sub/{harness.token}"
+        await _set_meta(harness, "sub_backup_host", "")
+        resp = await client.get(f"/sub/{harness.token}")
+        assert resp.headers["fallback-url"] == f"https://he1.example.net:2096/sub/{harness.token}", "the hub's, as before"
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_requests_through_a_relay_with_a_role_are_limited_per_token(tmp_path: Path) -> None:
+    """Everybody whose client uses the second URL arrives from the internal relay's address:
+    one bucket for them all would refuse the third subscriber. A relay without a role is
+    limited as before."""
+    from repositories.relays import RelayRepository
+
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=1)
+    relay_id = await _add_relay(harness, name="ru1", source_ips=f"{HUB_PEER}/32")
+    await _add_relay(harness, name="old", source_ips="198.51.100.44/32")
+    await RelayRepository(harness.db).set_location(relay_id, "internal", now="2026-12-22T00:00:00+00:00", updated_by=None)
+    client, store, _ = await _probe_client(harness)
+    other = "A" * 43
+    try:
+        for peer, second in ((HUB_PEER, 404), ("198.51.100.44", 429)):
+            headers = {"X-Test-Peer": peer}
+            assert (await client.get(f"/sub/{harness.token}", headers=headers)).status == 200
+            assert (await client.get(f"/sub/{other}", headers=headers)).status == second, peer
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
 def test_fallback_url_needs_a_public_port_and_drops_the_default_https_port(tmp_path: Path) -> None:
     from dataclasses import replace
 

@@ -273,11 +273,13 @@ def fallback_url(view: BundleView, settings: Settings) -> str | None:
     ``https://<internal relay's name>:<SUBSCRIPTION_PUBLIC_PORT>/sub/<token>`` while the
     admin has «резервный адрес подписки» on (docs/relay-roles.md) — reachable from Russia
     whatever is blocked abroad. Else ``https://<hub host>:…/sub/<token>``, only when the
-    admin switched «fallback-url в подписке» on (off by default), there is exactly one
-    enabled hub (services.relay.select_hub) and the endpoint has a public port. Happ reads this header only for a subscription with a
-    Provider ID; the fallback mode's real mechanism is the DNS switch
-    (docs/relay.md). The hub forwards the subscription port to this server, so the
-    URL reaches the very same endpoint; its certificate must cover the hub's host.
+    admin switched «fallback-url в подписке» on (off by default) and there is exactly one
+    enabled hub (services.relay.select_hub). Always only with a public port.
+
+    Happ reads this header only for a subscription with a Provider ID, so the bot also
+    shows the second URL on the subscription's card; the fallback mode's real mechanism is
+    the DNS switch (docs/relay.md). The relay forwards the subscription port to this
+    server, so the URL reaches the very same endpoint; its certificate must cover the name.
     """
     if settings.subscription_public_port <= 0:
         return None

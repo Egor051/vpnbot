@@ -28,6 +28,7 @@ import ipaddress
 import logging
 import re
 import time as time_module
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1048,6 +1049,18 @@ async def test_relay_source_ips_are_not_recorded() -> None:
     for ip in ("198.51.100.8", "203.0.113.10", "2001:db8::1", "not-an-ip"):
         svc._record_ip(1, now, ip)
     assert svc._unique_ips_in_window(1, now) == frozenset({"198.51.100.8", "203.0.113.10", "2001:db8::1", "not-an-ip"})
+
+
+@pytest.mark.parametrize("location", ["internal", "external", None])
+async def test_relays_of_every_role_are_excluded(location: str | None) -> None:
+    """docs/relay-roles.md: clients come from an internal relay, an internal relay's
+    connections from an external one — both would look like one user on many keys."""
+    svc = _anomaly(relays=_RelayTable(replace(make_relay(1, "r1", source_ips="203.0.113.9"), location=location)))
+    await svc._refresh_relay_source_ips()
+    now = time_module.time()
+    svc._record_ip(1, now, "203.0.113.9")
+    svc._record_ip(1, now, "203.0.113.10")
+    assert svc._unique_ips_in_window(1, now) == frozenset({"203.0.113.10"})
 
 
 async def test_without_relay_ips_nothing_changes() -> None:

@@ -105,6 +105,10 @@ change of the relay's tables:
 3. `conntrack -D` drops the tracked flows to the old address, TCP and UDP, so clients reconnect at
    once instead of sending into the old mapping.
 
+While the relay is on a backup upstream, `resolve` changes nothing and the «main confirms the filter»
+probe ([relay.md](relay.md#main-confirms-the-filter-post-relayssh-probe)) does not run: the main server
+would see the external relay's address and test SSH there, not here.
+
 The input filter is not part of this transaction: a failover can never cost SSH access. Without the
 `conntrack` tool the switch still happens and only step 3 is missing (clients reconnect after their
 own timeouts); the relay deploy installs the package, and the relay's status says when it is absent.
@@ -132,7 +136,14 @@ its reason. The bot reads it directly or through the hub, as it does today.
 ### In the bot
 
 «🛰 Relay» → «🧭 Роли и failover»: the mode (legacy / internal), each relay's role, the order of the
-upstreams, the thresholds, the automatic return, and for each internal relay its current upstream.
+upstreams, the thresholds, the automatic return, and for each internal relay its current upstream. Every
+change is behind TOTP (`relay_failover`).
+
+* **Switching it on** starts with a plan: the ports each relay gets and the upstreams of the internal
+  one. The external relays are prepared first. The wanted state is written before the first step: a
+  relay that did not answer or refused is brought there by the bot itself (at most every 30 minutes),
+  after its own restart too. A new external relay, another order and other thresholds reach the relays
+  the same way.
 
 * **Alerts**, in the form of the relay-network alert (one per event, one on recovery, kept across
   restarts): the relay switched; no live upstream; the relay cannot switch (an nft error).
@@ -140,7 +151,10 @@ upstreams, the thresholds, the automatic return, and for each internal relay its
   that does not reach the main server, so the automatic DNS switch for direct users still fires.
 * **Proxies.** While an internal relay is alive, SOCKS5 links are handed out through it, by a DNS
   name of the bot's zone (default `px.<zone>`), never by address. When users already hold a proxy,
-  the bot offers **one** announcement with the new link and sends it only after confirmation.
+  the bot offers **one** announcement with the new link and sends it only after confirmation. The links
+  change last: first the port on every relay, then the relay reaches it, then the public DNS shows the
+  name. It is a switch of its own. Switched off, the name points at the main server, so the links
+  handed out keep working.
 * **A dead internal relay.** Dead = its agent answers neither directly nor through the hub, and no
   other internal relay reaches it, for 5 passes. With another live internal relay the bot points the
   dead one's names (its host, the proxy name) at the live one; back by a button. With a single
@@ -155,9 +169,15 @@ main server:
 1. **Two update URLs.** The usual one and a backup, `https://<internal relay's name>:2096/sub/…`.
    The backup is sent to the client as `fallback-url` and shown on the subscription's card.
    (Happ reads the header only with a Provider ID; elsewhere the user adds the link by hand.)
+   Switching the failover on adds it when an internal relay has a DNS name; a button of its own turns
+   it off. When none has a name, that is a problem of the check, with an alert.
 2. **At least two independent ways to the keys** — two different first hops: an internal relay, the
    main server directly, an external relay. Checked for the infrastructure and for the active
    subscriptions; when only one way is possible, that is an alert, not silence.
+
+The check runs while the failover is on, or by «🔍 Проверить из РФ сейчас». The alert comes after three
+failed checks in a row, the recovery after two good ones. A relay whose own network is broken judges
+nothing.
 
 The certificate must cover the backup's name: the check does a real, verified TLS handshake, so a
 name missing from the certificate shows up as «certificate», with a button to «🔐 Сертификат и DNS».
@@ -180,6 +200,6 @@ relay (they all arrive from its address), as it already does behind a hub.
 ## Rolling back
 
 Switch the features off on the same screen: every internal relay returns to its configured upstream
-and its config file is removed. Proxy links by name keep working as long as the name exists. A relay
+and its config file is removed. Proxy links by name keep working: the name moves to the main server. A relay
 deployed to an older release ignores `failover.target`; its next `apply` goes to the configured
 upstream.
