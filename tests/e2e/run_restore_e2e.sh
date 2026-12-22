@@ -34,6 +34,9 @@ APP_DIR=/opt/vpn-service
 WORK="$(mktemp -d)"
 PIDS=()
 
+# shellcheck source=tests/e2e/runner_proxy.sh
+. "${REPO_ROOT}/tests/e2e/runner_proxy.sh"
+
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf 'E2E FAILURE: %s\n' "$*" >&2; exit 1; }
 
@@ -106,6 +109,11 @@ for helper in vpn-bot-wizard-restore vpn-bot-wizard-snapshot vpn-bot-wizard-back
 done
 grep -q '^OFFSITE_BACKUP_ENCRYPTION_KEY=.\+' "$APP_DIR/.env" && fail "a fresh install has an offsite key?"
 systemctl reset-failed || true
+
+# --------------------------------------------------------------------------- #
+step "the runner's own outbound proxy off port 443 (tests/e2e/runner_proxy.sh)"
+runner_proxy_aside "${WORK}/resolved.conf.d" \
+  || fail "the runner's own ${RUNNER_PROXY_UNIT} could not be put aside"
 
 # --------------------------------------------------------------------------- #
 step "the network is closed for root from here on"
