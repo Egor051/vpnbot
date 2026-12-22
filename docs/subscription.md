@@ -190,8 +190,9 @@ instead, since every client behind the hub shares its address — see
 [relay.md](relay.md#through-the-hub-the-subscription-limit-ssh-probe-health-anomaly-detection) —
 and so is one inside the source IPs of a relay with a role ([relay-roles.md](relay-roles.md)). The tokens
 that resolve to nothing through a hub or a relay spend its budget, each has its own,
-`SUBSCRIPTION_HUB_MISS_PER_MINUTE` misses a minute: while it is spent, a token not served since the
-start gets `429` before it is looked up, a token already served is not affected. A refusal never extends the window, and it is logged at `WARNING` with the
+`SUBSCRIPTION_HUB_MISS_PER_MINUTE` misses a minute: while it is spent, a token of no active
+subscription gets `429` instead of a lookup, the subscriptions themselves are not affected (one issued
+within the last 10 seconds may have to ask again). A refusal never extends the window, and it is logged at `WARNING` with the
 bucket only.
 
 ### Response headers

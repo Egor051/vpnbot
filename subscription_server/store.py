@@ -280,6 +280,24 @@ class ReadOnlyBundleStore:
             placeholders=placeholders,
         )
 
+    async def active_tokens(self, limit: int) -> list[str]:
+        """The tokens :meth:`load_active_bundle` finds a bundle for, the newest *limit* of them.
+
+        Raises :class:`BundleStoreUnavailable` if the database read itself fails.
+        """
+        async with self._lock:
+            try:
+                await self._db.ensure_fresh()
+                return await self._bundles.active_tokens(limit)
+            except (aiosqlite.Error, OSError, ValueError) as exc:
+                self._infra_failures += 1
+                logger.error(
+                    "subscription: live DB read of the active tokens failed (infra failure #%d): %s",
+                    self._infra_failures,
+                    exc,
+                )
+                raise BundleStoreUnavailable(str(exc)) from exc
+
     async def load_relays(self) -> RelaySnapshot:
         """The ``relays`` table as it stands now (``POST /relay/ssh-probe`` reads it).
 

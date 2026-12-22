@@ -1873,10 +1873,11 @@ ready link is in «Прокси».
   the database per request. Cycling random tokens through the hub is not held back by the
   per-token limit, so the misses have **a budget, one per hub or relay with a role**: `SUBSCRIPTION_HUB_MISS_PER_MINUTE`
   (default 60) well-formed tokens a minute that resolve to nothing (malformed tokens never reach
-  the database and cost nothing). While it is spent, a token the endpoint has not served since its
-  start gets the same `429` **before** the lookup (so the refusal says nothing about the token),
-  and the endpoint logs it once per window; a token it has served is looked up as before, so the
-  subscribers that work keep working. `0` turns the budget off.
+  the database and cost nothing). While it is spent, a token of no active subscription gets a `429`
+  instead of a lookup of its own, and the endpoint logs it once per window. The subscriptions are
+  served as before, whoever spent the budget: meanwhile the endpoint reads the list of the active
+  tokens at most once per 10 s and keeps only their hashes (a subscription issued since the last read
+  comes through after the next one). `0` turns the budget off.
 - **`POST /relay/ssh-probe`** ([above](#main-confirms-the-filter-post-relayssh-probe)) answers
   **404** when the caller's IP is inside the source IPs of **any** hub (enabled or not), even when
   an ordinary relay covers that address too. A hub masquerades the subscription port: in the
