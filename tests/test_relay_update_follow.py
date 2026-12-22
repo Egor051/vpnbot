@@ -25,6 +25,7 @@ Everything runs on the fake clock (tests/fake_timer.py) against the fake ssh cli
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from collections.abc import Callable
@@ -753,6 +754,46 @@ async def test_a_dead_unit_with_a_stale_running_file_is_not_attached(prod: Env, 
     assert plan.message.edits[-1].count("⚪") == 8 and "admin:relay:1:ag:up:ok" in _buttons(plan.message.markups[-1])
 
 
+async def test_a_deploy_started_between_the_plan_and_the_confirmation_is_followed_to_its_end(
+    prod: Env, fake_timer: Any,
+) -> None:
+    """The plan showed nothing running; by «✅ Подтвердить» a deploy had started (another chat):
+    the run attaches to it — and its own update.json is never taken for «the previous run»."""
+    await _agent_v(prod, "12")
+    services = _svc(prod)
+    began = int(time.time()) - 30
+    relay = Relay(prod, [status("running", started_at=began), status("running", started_at=began),
+                         status("succeeded", started_at=began, message="updated to v9.1.0")], running=True)
+    run = Callback("admin:relay:1:ag:up:ok")
+    task = asyncio.create_task(ui.relay_agent_update_run(run, fsm(), services))
+    try:
+        await fake_timer.parked(2)
+        await fake_timer.drive(task, POLL, steps=40)
+        assert task.done(), "still waiting: the attached deploy's own status was taken for a stale one"
+        assert "updated to v9.1.0" in run.message.edits[-1]
+        assert relay.requests().count("update") == 0
+        assert [a["ok"] for a in _deploy_audits(prod)] == [True]
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+async def test_a_unit_state_the_agent_could_not_read_keeps_the_deploy_followed(prod: Env, fake_timer: Any) -> None:
+    """``unit: unknown`` (the agent's 10 s probe of the unit timed out) proves nothing: the
+    bot keeps following and shows the deploy's real result, not a made-up failure."""
+    await _agent_v(prod, "12")
+    services = _svc(prod)
+    relay = Relay(prod, [status("running", unit="unknown"), status("running", unit="unknown"),
+                         status("succeeded", message="updated to v9.1.0")])
+    run, task = await _start(prod, services, relay, fake_timer)
+    await _cut(relay, fake_timer)
+    await fake_timer.drive(task, POLL)
+    assert "updated to v9.1.0" in run.message.edits[-1]
+    assert [a["ok"] for a in _deploy_audits(prod)] == [True]
+
+
 async def test_a_drop_during_a_rollback_follows_the_rollback(prod: Env, fake_timer: Any) -> None:
     await _agent_v(prod, "12")
     services = _svc(prod)
@@ -843,6 +884,9 @@ def test_judge_update() -> None:
         assert judged({"state": state, "started_at": now + 5}) == FINISHED
     assert judged({"state": "running", "started_at": now + 5}, unit="active") == RUNNING
     assert judged({"state": "running", "started_at": now + 5}, unit="failed") == FINISHED
+    assert judged({"state": "running", "started_at": now + 5}, unit="inactive") == FINISHED
+    assert judged({"state": "running", "started_at": now + 5}, unit="unknown") == RUNNING, "the probe failed"
+    assert judged({"state": "running", "started_at": now + 5}, unit="deactivating") == RUNNING
     assert judged({"state": "running", "started_at": "soon"}) == STALE
     assert judged({"state": "odd", "started_at": now + 5}) == STALE
     gone = unit_gone_update({"state": "running", "started_at": now, "progress": {"step": "tests"}})
