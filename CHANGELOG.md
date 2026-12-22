@@ -32,7 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     internal relay that passes traffic, a name Cloudflare did not take is tried again; a single one is an alert. Only while the
     failover, SOCKS5 through a relay or the backup URL is on. An alert no admin received is repeated.
   - Subscription templates: the routes «внутренние relay» and «внешние relay». The subscription's
-    request limit counts by token behind any relay with a role. The relay deploy installs `conntrack`,
+    request limit counts by token behind any relay with a role, and the budget of unknown tokens
+    (`SUBSCRIPTION_HUB_MISS_PER_MINUTE`) is per relay. The relay deploy installs `conntrack`,
     the helper and its units; `[deploy:warn conntrack_missing]` when the package did not install.
 - **Subscription and key templates** («🔗 All-in-One» → «🧩 Шаблоны подписок и ключей», SUPERADMIN):
   what an all-in-one subscription holds and what the client calls its keys are templates now. The

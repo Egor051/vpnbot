@@ -79,12 +79,13 @@ _HUB_NETWORKS_KEY: web.AppKey[_HubNetworks] = web.AppKey("hub_networks", _HubNet
 
 
 class _HubMissBudget:
-    """One budget for the token misses of every hub together (audit Z10-013).
+    """A budget for the token misses of each hub and relay (audit Z10-013).
 
-    Through a hub the limit is per token (:func:`_token_key`), so a stream of tokens
+    Through one the limit is per token (:func:`_token_key`), so a stream of tokens
     that resolve to nothing was not limited at all: one database lookup each. Every
-    lookup through a hub that finds no active bundle costs one unit of this budget,
-    ``SUBSCRIPTION_HUB_MISS_PER_MINUTE`` a minute. While it is spent, a token the
+    lookup through a hub that finds no active bundle costs one unit of that hub's budget,
+    ``SUBSCRIPTION_HUB_MISS_PER_MINUTE`` a minute — of its own, so a stream of junk through
+    one relay does not close the others. While it is spent, a token the
     endpoint has not served since its start is answered 429 BEFORE the lookup, so
     the refusal says nothing about the token; a token it served (a bounded, recent
     set) is looked up as before, so the clients that work keep working.
@@ -92,29 +93,36 @@ class _HubMissBudget:
 
     WINDOW_SECONDS = 60
     KNOWN_MAX = 4096
-    _BUCKET = 0
+    # More networks than the relays have; an evicted one only starts its minute anew.
+    NETWORKS_MAX = 256
     _ACTION = "subscription-hub-miss"
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         # Its own limiter: the shared one's LRU churns with every per-token bucket,
         # which would evict (and so reset) this single bucket.
-        self._limiter = RateLimiter(max_entries=4)
+        self._limiter = RateLimiter(max_entries=self.NETWORKS_MAX)
         self._known: OrderedDict[int, None] = OrderedDict()
         self._clock = clock
-        self._warned_until = 0.0
+        self._warned_until: dict[int, float] = {}
 
-    def refused(self, key: int, per_minute: int) -> int:
-        """Retry-After seconds when the token must not be looked up now, else 0."""
+    @staticmethod
+    def _bucket(network: ipaddress.IPv4Network) -> int:
+        return int(network.network_address) << 6 | network.prefixlen
+
+    def refused(self, network: ipaddress.IPv4Network, key: int, per_minute: int) -> int:
+        """Retry-After seconds when the token must not be looked up now, else 0. *network*:
+        the relay's, that the request came from."""
         if per_minute <= 0 or key in self._known:
             return 0
-        retry = self._limiter.retry_after(self._BUCKET, self._ACTION, self.WINDOW_SECONDS, burst=per_minute)
-        if retry and self._clock() >= self._warned_until:
+        bucket, now = self._bucket(network), self._clock()
+        retry = self._limiter.retry_after(bucket, self._ACTION, self.WINDOW_SECONDS, burst=per_minute)
+        if retry and now >= self._warned_until.get(bucket, 0.0):
             # One line per window, not one per refused request.
-            self._warned_until = self._clock() + retry
+            self._warned_until = {b: until for b, until in self._warned_until.items() if until > now} | {bucket: now + retry}
             logger.warning(
-                "subscription: the hub miss budget (%d unknown tokens per %ds) is spent — "
+                "subscription: the hub miss budget (%d unknown tokens per %ds) of %s is spent — "
                 "tokens not served yet get 429 (Retry-After: %ds)",
-                per_minute, self.WINDOW_SECONDS, retry,
+                per_minute, self.WINDOW_SECONDS, _bucket_tag(_client_bucket(str(network))), retry,
             )
         return retry
 
@@ -124,11 +132,11 @@ class _HubMissBudget:
         while len(self._known) > self.KNOWN_MAX:
             self._known.popitem(last=False)
 
-    def missed(self, key: int, per_minute: int) -> None:
+    def missed(self, network: ipaddress.IPv4Network, key: int, per_minute: int) -> None:
         self._known.pop(key, None)
         if per_minute > 0:
             with suppress(RateLimitExceeded):
-                self._limiter.check(self._BUCKET, self._ACTION, self.WINDOW_SECONDS, burst=per_minute)
+                self._limiter.check(self._bucket(network), self._ACTION, self.WINDOW_SECONDS, burst=per_minute)
 
 
 _HUB_MISS_KEY: web.AppKey[_HubMissBudget] = web.AppKey("hub_miss_budget", _HubMissBudget)
@@ -237,7 +245,10 @@ def _client_network(remote: str | None) -> str:
 def _client_key(request: web.Request) -> int:
     """Stable integer bucket for the rate limiter, derived from the peer address
     (its /64 for IPv6, see :func:`_client_network`)."""
-    network = _client_network(request.remote)
+    return _client_bucket(_client_network(request.remote))
+
+
+def _client_bucket(network: str) -> int:
     return int.from_bytes(hashlib.sha256(network.encode("utf-8")).digest()[:8], "big")
 
 
@@ -268,9 +279,10 @@ def _peer_ipv4(remote: str | None) -> ipaddress.IPv4Address | None:
     return address
 
 
-def _from_hub(remote: str | None, hubs: tuple[ipaddress.IPv4Network, ...]) -> bool:
+def _hub_network(remote: str | None, hubs: tuple[ipaddress.IPv4Network, ...]) -> ipaddress.IPv4Network | None:
+    """The network of the hub or relay the request came from; None for any other peer."""
     peer = _peer_ipv4(remote)
-    return peer is not None and any(peer in network for network in hubs)
+    return next((network for network in hubs if peer in network), None) if peer is not None else None
 
 
 def _bucket_tag(bucket: int) -> str:
@@ -309,8 +321,9 @@ async def _subscription_handler(request: web.Request) -> web.Response:
     store: ReadOnlyBundleStore = request.app[_STORE_KEY]
     config: SubscriptionConfig = request.app[_CONFIG_KEY]
     limiter: RateLimiter = request.app[_LIMITER_KEY]
-    # The token's key when the request came through a hub and the miss budget applies.
-    hub_key: int | None = None
+    # The hub's network and the token's key when the request came through one and the miss
+    # budget applies.
+    through: tuple[ipaddress.IPv4Network, int] | None = None
     try:
         cooldown = config.settings.subscription_rate_limit_seconds
         if cooldown > 0:
@@ -318,8 +331,8 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             # The hubs come from the database, which a switched-off endpoint never
             # reads (audit Z10-012): while it is off every peer is just a peer.
             hubs = await request.app[_HUB_NETWORKS_KEY].get(store) if config.enabled else ()
-            via_hub = _from_hub(request.remote, hubs)
-            bucket = _token_key(request.match_info.get("token", "")) if via_hub else _client_key(request)
+            hub = _hub_network(request.remote, hubs)
+            bucket = _token_key(request.match_info.get("token", "")) if hub is not None else _client_key(request)
             try:
                 # Deliberately BEFORE the token is looked at: a 429 must not
                 # depend on whether the token exists, or the refusal itself would
@@ -333,7 +346,7 @@ async def _subscription_handler(request: web.Request) -> web.Response:
                 logger.warning(
                     "subscription: rate limit hit for %s %s — %d requests per %ds exhausted, "
                     "answering 429 (Retry-After: %ds)",
-                    "token bucket (via hub)" if via_hub else "client",
+                    "token bucket (via hub)" if hub is not None else "client",
                     _bucket_tag(bucket),
                     burst,
                     cooldown,
@@ -345,8 +358,8 @@ async def _subscription_handler(request: web.Request) -> web.Response:
                     content_type="text/plain",
                     headers={"Retry-After": str(exc.retry_after)},
                 )
-            if via_hub:
-                hub_key = bucket
+            if hub is not None:
+                through = hub, bucket
 
         if not config.enabled:
             # The flag has teeth here too: with SUBSCRIPTION_ENABLED=false the
@@ -362,8 +375,8 @@ async def _subscription_handler(request: web.Request) -> web.Response:
         fingerprint = token_fingerprint(token)
         misses = request.app[_HUB_MISS_KEY]
         per_minute = config.settings.subscription_hub_miss_per_minute
-        if hub_key is not None:
-            retry = misses.refused(hub_key, per_minute)
+        if through is not None:
+            retry = misses.refused(*through, per_minute)
             if retry:
                 # Before the lookup, and the same for a token that exists and one that
                 # does not: only a token served before is let through.
@@ -376,11 +389,11 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             return _not_found()
         if view is None:
             logger.debug("subscription: token %s resolves to no active bundle", fingerprint)
-            if hub_key is not None:
-                misses.missed(hub_key, per_minute)
+            if through is not None:
+                misses.missed(*through, per_minute)
             return _not_found()
-        if hub_key is not None:
-            misses.served(hub_key)
+        if through is not None:
+            misses.served(through[1])
 
         try:
             rendered = render_subscription(view, config.settings, clock=request.app[_CLOCK_KEY])

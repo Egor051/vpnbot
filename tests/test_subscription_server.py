@@ -10,6 +10,7 @@ read-only process, rendered by the same link builders the single-key view uses.
 import asyncio
 import base64
 import html
+import ipaddress
 import json
 import logging
 import re
@@ -3037,6 +3038,29 @@ async def test_a_spent_hub_miss_budget_refuses_before_the_lookup(tmp_path: Path,
         await harness.db.close()
 
 
+async def test_junk_through_one_relay_does_not_close_another(tmp_path: Path, limiter_clock: _FakeClock) -> None:
+    """Anyone can send junk tokens through a relay's public port: the budget they spend is
+    that relay's, and a subscription not served yet still comes through the next one."""
+    from repositories.relays import RelayRepository
+
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=5,
+                          subscription_hub_miss_per_minute=2)
+    await _make_hub(harness)
+    ru1 = await _add_relay(harness, name="ru1", source_ips="203.0.113.77/32")
+    await RelayRepository(harness.db).set_location(ru1, "internal", now="2026-12-22T00:00:00+00:00", updated_by=None)
+    client, store, _ = await _probe_client(harness)
+    via_hub, via_ru1 = {"X-Test-Peer": HUB_PEER}, {"X-Test-Peer": "203.0.113.77"}
+    try:
+        for i in range(2):
+            assert (await client.get(f"/sub/{_unknown(i)}", headers=via_ru1)).status == 404
+        assert (await client.get(f"/sub/{_unknown(2)}", headers=via_ru1)).status == 429
+        assert (await client.get(f"/sub/{harness.token}", headers=via_hub)).status == 200
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
 async def test_a_zero_hub_miss_budget_is_off(tmp_path: Path) -> None:
     harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=5,
                           subscription_hub_miss_per_minute=0)
@@ -3076,11 +3100,11 @@ async def test_a_spent_hub_miss_budget_is_logged_once_a_window(
 def test_a_revoked_token_leaves_the_served_set() -> None:
     from subscription_server.server import _HubMissBudget
 
-    budget = _HubMissBudget()
+    budget, hub = _HubMissBudget(), ipaddress.IPv4Network("192.0.2.0/28")
     budget.served(7)
-    assert budget.refused(7, 1) == 0
-    budget.missed(7, 1)  # the token stopped resolving: one miss, and it is no longer "served"
-    assert budget.refused(7, 1) > 0
+    assert budget.refused(hub, 7, 1) == 0
+    budget.missed(hub, 7, 1)  # the token stopped resolving: one miss, and it is no longer "served"
+    assert budget.refused(hub, 7, 1) > 0
     for key in range(_HubMissBudget.KNOWN_MAX + 10):
         budget.served(key + 100)
     assert len(budget._known) == _HubMissBudget.KNOWN_MAX

@@ -1871,7 +1871,7 @@ ready link is in «Прокси».
   token is looked up. The hubs' networks are cached in the subscription process for 30 s (an
   expired cache is re-read by one request, the others wait for it) so the limiter does not read
   the database per request. Cycling random tokens through the hub is not held back by the
-  per-token limit, so the misses have **one budget for all hubs**: `SUBSCRIPTION_HUB_MISS_PER_MINUTE`
+  per-token limit, so the misses have **a budget, one per hub or relay with a role**: `SUBSCRIPTION_HUB_MISS_PER_MINUTE`
   (default 60) well-formed tokens a minute that resolve to nothing (malformed tokens never reach
   the database and cost nothing). While it is spent, a token the endpoint has not served since its
   start gets the same `429` **before** the lookup (so the refusal says nothing about the token),
