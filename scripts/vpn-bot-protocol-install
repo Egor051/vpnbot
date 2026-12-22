@@ -57,7 +57,7 @@ a kill) half way is undone too; a failure rolls every step back in reverse:
   xray_logs   /var/log/xray and its two files (`xray run -test` opens them)
   xray_config config.json, checked with `xray run -test` BEFORE it is put in place
   env         the XRAY_* of .env
-  xray_start  enable --now xray, active
+  xray_start  xray's ports free (a lingering connection on one is waited out), enable --now, active
   marker      /etc/vpn-bot/uninstalled/<proto> removed (a reinstall) — the LAST step
 
 What exists is never replaced (an installed xray, config.json with its clients, an
@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import fcntl
 import grp
 import hashlib
@@ -93,6 +94,7 @@ import pwd
 import re
 import secrets
 import shutil
+import socket
 import subprocess  # noqa: S404 — fixed argv lists of system tools, never a shell
 import sys
 import tarfile
@@ -966,6 +968,75 @@ def unit_active(ctx: Ctx, unit: str) -> bool:
     return unit_prop(ctx, unit, "ActiveState") == "active"
 
 
+def not_active(ctx: Ctx, unit: str) -> str:
+    """«<unit> is not active after the start» and why: the last thing the unit itself said.
+
+    systemd reports a start of a simple unit as done before the process has failed, so
+    without its journal the admin only learns THAT it died. The journal's end and who
+    listens on what go to the install log; the unit's own last line (not systemd's), into
+    the message, redacted."""
+    rc, out = run(ctx, ["journalctl", "-u", unit, "-n", "30", "-o", "cat", "--no-pager", "-q"], timeout=30)
+    run(ctx, ["ss", "-Hltunp"], timeout=30)
+    name = unit.removesuffix(".service")
+    systemds = re.compile(rf"(?:{re.escape(unit)}: |(?:Started|Starting|Stopped|Stopping|Failed to start) {re.escape(name)}\b)")
+    said = [ln.strip() for ln in out.splitlines() if ln.strip() and not systemds.match(ln.strip())] if rc == 0 else []
+    return f"{unit} is not active after the start" + (f": {redact(said[-1])[:300]}" if said else "")
+
+
+_IPV4_RE = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}")
+# How long the start waits for a port of the unit to be free: longer than TIME_WAIT (60 s).
+PORT_WAIT_SECONDS = 75.0
+
+
+def port_busy(host: str, port: int) -> bool:
+    """A TCP listener on host:port would be refused now («address already in use»).
+
+    Asked by binding, as the unit itself will: an OUTGOING connection whose local port it is
+    refuses the listener as well, for its TIME_WAIT too, and no list of listeners shows it."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((host, port))
+        except OSError as exc:
+            return exc.errno == errno.EADDRINUSE
+    return False
+
+
+def config_ports(text: str) -> list[tuple[str, int]]:
+    """The IPv4 TCP addresses the inbounds of an xray config listen on."""
+    try:
+        inbounds = json.loads(text).get("inbounds")
+    except (ValueError, AttributeError):
+        return []
+    found = []
+    for item in inbounds if isinstance(inbounds, list) else []:
+        port, listen = (item.get("port"), item.get("listen", "0.0.0.0")) if isinstance(item, dict) else (None, "")  # noqa: S104
+        if isinstance(port, int) and 0 < port < 65536 and isinstance(listen, str) and _IPV4_RE.fullmatch(listen):
+            found.append((listen, port))
+    return found
+
+
+def wait_free_ports(ctx: Ctx, step: str, ports: Sequence[tuple[str, int]], *, busy: Callable[[str, int], bool] = port_busy,
+                    limit: float = PORT_WAIT_SECONDS, sleep: Callable[[float], None] = time.sleep) -> None:
+    """Start nothing onto a taken port: systemd's five tries are over in a second, and a
+    connection that merely lingers on the port is gone in a minute. Still taken after
+    *limit*: the step fails and names the port and who holds it."""
+    waited = 0.0
+    while taken := [(host, port) for host, port in ports if busy(host, port)]:
+        host, port = taken[0]
+        if waited == 0:
+            ctx.log(f"{host}:{port} is taken, waiting up to {limit:.0f} s for it")
+        if waited == 0 or waited >= limit:
+            _, out = run(ctx, ["ss", "-Htanp", f"sport = :{port}"], timeout=30)
+        if waited >= limit:
+            holder = next((" ".join(ln.split()) for ln in out.splitlines() if ln.strip()), "ss shows nobody")
+            raise StepFailed(step, f"{host}:{port} is taken by something else: {redact(holder)[:200]}")
+        sleep(1.0)
+        waited += 1.0
+    if waited:
+        ctx.log(f"the ports are free after {waited:.0f} s")
+
+
 def unit_loaded(ctx: Ctx, unit: str) -> bool:
     return unit_prop(ctx, unit, "LoadState") == "loaded"
 
@@ -1828,10 +1899,12 @@ def step_xray_start(ctx: Ctx, plan: Plan, journal: Journal) -> None:
     journal.add("xray_start", "service", unit=XRAY_UNIT, was_enabled=unit_prop(ctx, XRAY_UNIT, "UnitFileState"),
                 was_active=unit_active(ctx, XRAY_UNIT))
     systemctl(ctx, "xray_start", "enable", "--", XRAY_UNIT)
+    if not SELFTEST:  # the tests run on hosts whose own xray holds these ports
+        wait_free_ports(ctx, "xray_start", config_ports(ctx.host(XRAY_CONFIG).read_text(encoding="utf-8")))
     systemctl(ctx, "xray_start", "restart", "--", XRAY_UNIT)
     time.sleep(0 if SELFTEST else 1)
     if not unit_active(ctx, XRAY_UNIT):
-        raise StepFailed("xray_start", f"{XRAY_UNIT} is not active after the start")
+        raise StepFailed("xray_start", not_active(ctx, XRAY_UNIT))
     fault(ctx, "xray_start")
 
 
@@ -1966,7 +2039,7 @@ def enable_start(ctx: Ctx, journal: Journal, step: str, unit: str, *, start: boo
     if start:
         systemctl(ctx, step, "restart" if restart else "start", "--", unit)
         if not unit_active(ctx, unit):
-            raise StepFailed(step, f"{unit} is not active after the start")
+            raise StepFailed(step, not_active(ctx, unit))
 
 
 def step_hy2_start(ctx: Ctx, plan: Plan, journal: Journal) -> None:
@@ -1992,7 +2065,7 @@ def step_hy2_cert(ctx: Ctx, plan: Plan, journal: Journal) -> None:
     if not unit_active(ctx, HY2_UNIT):
         systemctl(ctx, "hy2_cert", "restart", "--", HY2_UNIT)
     if not unit_active(ctx, HY2_UNIT):
-        raise StepFailed("hy2_cert", f"{HY2_UNIT} is not active with the certificate in place")
+        raise StepFailed("hy2_cert", not_active(ctx, HY2_UNIT))
     fault(ctx, "hy2_cert")
 
 
