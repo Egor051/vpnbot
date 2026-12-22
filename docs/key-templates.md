@@ -67,8 +67,8 @@ change: `reconcile_email_labels`, the traffic statistics and the anomaly detecto
 | `{label}` | the key's internal label |
 | your own | «🔤 Плейсхолдеры»: a name and a value (text or emoji), optionally a value of its own per server (`main` or a relay's name) |
 
-Everything is checked **when the template is saved**, never when a key is issued: an unknown
-placeholder, `{n}` in a single key, `{rand:N}` out of range, unbalanced braces, control characters,
+Everything is checked **when the template is saved**, never when a key is issued: more than 40
+members, an unknown placeholder, `{n}` in a single key, `{rand:N}` out of range, unbalanced braces, control characters,
 and the name a sample key gets on every server the member can be on — at most 64 characters and at
 most 256 bytes percent-encoded. A placeholder's new value is checked against every template that uses
 it; a placeholder in use cannot be deleted. Should a name still not fit at render (a relay's label
