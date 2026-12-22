@@ -18,6 +18,7 @@ Real SQLite, the real bundle / Xray / Hysteria2 services and the real renderer
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -44,6 +45,7 @@ from services.errors import AccessDenied, InvalidOperation
 from services.key_bundles import ReconcileOutcome, bundle_composition, template_composition
 from services.key_naming import SingleNames, bundle_name_style, key_display_name
 from services.key_templates import (
+    MEMBERS_MAX,
     BundleTemplate,
     Placeholder,
     TemplateError,
@@ -53,6 +55,7 @@ from services.key_templates import (
     parse_members,
 )
 from services.key_templates_admin import KeyTemplateService, NeedsConfirmation, SingleType
+from services.protocol_availability import Protocol
 from services.relay import RelaySnapshot
 from subscription_server.render import render_links
 from subscription_server.store import ReadOnlyBundleStore
@@ -313,6 +316,39 @@ async def test_apply_runs_each_subscription_atomically_and_reports_the_failure(e
     assert [r.outcome for r in retry.results] == [ReconcileOutcome.APPLIED, ReconcileOutcome.NOOP]
 
 
+async def test_a_kind_change_applied_keeps_the_subscription_on_its_template(estate: _TplEstate) -> None:
+    """The template's kind changed and was applied: the subscription changes its kind and
+    stays on the SAME template — the next change of it still reaches it."""
+    template = await estate.make("basic", name="Свой")
+    bundle = await estate.create_from(template)
+    await estate.svc.update(ADMIN, template.id, kind="extended", confirmed=True)
+
+    report = await estate.svc.apply(ADMIN, template.id)
+    assert [r.outcome for r in report.results] == [ReconcileOutcome.APPLIED]
+    stored = await estate.bundle(bundle.id)
+    assert stored.kind is KeyBundleKind.EXTENDED
+    assert stored.template_id == template.id
+    again = await estate.svc.apply(ADMIN, template.id)
+    assert [r.outcome for r in again.results] == [ReconcileOutcome.NOOP]
+
+
+async def test_more_members_than_the_reader_takes_are_refused_at_save(estate: _TplEstate) -> None:
+    """A saved list the parser refuses would break every screen that lists templates."""
+    template = await estate.make("basic")
+    names = [SimpleNamespace(name=f"r{i}", label=f"r{i}") for i in range(1, 11)]
+    estate.svc.relays = SimpleNamespace(snapshot=SimpleNamespace(relays=names))  # type: ignore[assignment]
+    many = [TemplateMember(member, f"relay:r{i}", None)
+            for i in range(1, 11) for member in ("xray_tcp", "xray_http_base", "xray_http_multi", "hysteria2")]
+    assert len(many) == MEMBERS_MAX
+    await estate.svc.update(ADMIN, template.id, members=many)
+    with pytest.raises(TemplateError) as refused:
+        await estate.svc.update(ADMIN, template.id, members=[*many, TemplateMember("xray_tcp", "direct", None)])
+    assert refused.value.key == "tpl_err_many_members" and refused.value.params == {"max": MEMBERS_MAX}
+    assert t("tpl_err_many_members", max=MEMBERS_MAX)
+    saved = next(tpl for tpl in await estate.templates.list_all() if tpl.id == template.id)
+    assert len(saved.members) == MEMBERS_MAX
+
+
 async def test_a_template_in_use_moves_before_it_can_be_deleted(estate: _TplEstate) -> None:
     template = await estate.make("extended")
     bundle = await estate.create_from(template)
@@ -441,6 +477,140 @@ async def test_a_hidden_template_cannot_be_picked_by_a_replayed_button(
     await handlers.create_key_bundle_template(_Callback(f"keys:create:bundle:tpl:{shown.id}", user_id=OWNER),
                                               None, services)  # type: ignore[arg-type]
     assert calls == ["note"]
+
+
+@pytest.mark.parametrize("source", ["custom", "builtin"])
+async def test_a_template_hidden_while_the_wizard_is_open_is_not_issued(
+    estate: _TplEstate, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """The choice is checked again at «Создать»: the wizard may have stood open while the
+    admin kept the template (the admin's own, or a built-in: stored by its kind) to admins."""
+    from bot.handlers import keys as handlers
+
+    template = await estate.make("basic", name="Для всех") if source == "custom" else await estate.builtin("basic")
+    data = {"key_type": handlers.BUNDLE_KEY_TYPE, "bundle_kind": "basic",
+            "bundle_template": template.id if source == "custom" else None}
+    services = SimpleNamespace(
+        key_templates=estate.svc, settings=estate.settings, users=_Users(),
+        modules=SimpleNamespace(), relays=SimpleNamespace(snapshot=RelaySnapshot.of(())),
+    )
+    calls: list[str] = []
+
+    class _State:
+        async def get_data(self) -> dict[str, Any]:
+            return dict(data)
+
+        async def clear(self) -> None:
+            calls.append("clear")
+
+    async def allow(*_args: object, **_kwargs: object) -> bool:
+        return True
+
+    async def full(_services: object) -> object:
+        return FULL_AVAILABILITY
+
+    async def create(*_args: object, **_kwargs: object) -> object:
+        calls.append("create")
+        raise RuntimeError("far enough")
+
+    async def errors(_cb: Any, exc: Exception) -> None:
+        calls.append(getattr(exc, "key", None) or str(exc))
+
+    monkeypatch.setattr(handlers, "ensure_private_callback", allow)
+    monkeypatch.setattr(handlers, "_ensure_can_enter_create", allow)
+    monkeypatch.setattr(handlers, "require_subscription_ui", lambda _services: None)
+    monkeypatch.setattr(handlers, "profile_from_tg", lambda user: user)
+    monkeypatch.setattr(handlers, "current_availability", full)
+    monkeypatch.setattr(handlers, "_create_bundle", create)
+    monkeypatch.setattr(handlers, "answer_callback_error", errors)
+    limiter = SimpleNamespace(check=lambda *_args: None)
+
+    async def confirm(user_id: int) -> list[str]:
+        calls.clear()
+        await handlers.create_key_confirm(
+            _Callback("create:confirm", user_id=user_id), _State(), services, limiter)  # type: ignore[arg-type]
+        return list(calls)
+
+    assert await confirm(OWNER) == ["clear", "create", "far enough"]
+    await estate.svc.update(ADMIN, template.id, visibility="admins")
+    assert await confirm(OWNER) == ["tpl_not_offered"]  # refused before the wizard is cleared
+    assert await confirm(ADMIN) == ["clear", "create", "far enough"]
+
+
+@pytest.mark.parametrize(("key_type", "transport", "profile", "member"), [
+    ("xray", "tcp", "base", "xray_tcp"),
+    ("xray", "http", "multi", "xray_http_multi"),
+    ("hysteria2", "tcp", "base", "hysteria2"),
+])
+async def test_a_single_type_hidden_while_the_wizard_is_open_is_not_issued(
+    estate: _TplEstate, monkeypatch: pytest.MonkeyPatch, key_type: str, transport: str, profile: str, member: str
+) -> None:
+    from bot.handlers import keys as handlers
+
+    issued: list[str] = []
+
+    async def issue(*_args: object, **_kwargs: object) -> object:
+        issued.append(member)
+        raise RuntimeError("far enough")
+
+    services = SimpleNamespace(
+        key_templates=estate.svc, settings=estate.settings, users=_Users(),
+        relays=SimpleNamespace(snapshot=RelaySnapshot.of(())),
+        xray=SimpleNamespace(create_xray_key=issue), hysteria=SimpleNamespace(issue=issue),
+    )
+    errors: list[str] = []
+
+    class _State:
+        async def get_data(self) -> dict[str, Any]:
+            return {"key_type": key_type, "transport": transport, "xhttp_profile": profile}
+
+        async def clear(self) -> None:
+            return None
+
+    async def allow(*_args: object, **_kwargs: object) -> bool:
+        return True
+
+    async def error(_cb: Any, exc: Exception) -> None:
+        errors.append(getattr(exc, "key", None) or str(exc))
+
+    monkeypatch.setattr(handlers, "ensure_private_callback", allow)
+    monkeypatch.setattr(handlers, "_ensure_can_enter_create", allow)
+    monkeypatch.setattr(handlers, "profile_from_tg", lambda user: user)
+    monkeypatch.setattr(handlers, "answer_callback_error", error)
+    limiter = SimpleNamespace(check=lambda *_args: None)
+    await handlers.create_key_confirm(
+        _Callback("create:confirm", user_id=OWNER), _State(), services, limiter)  # type: ignore[arg-type]
+    assert (issued, errors) == ([member], ["far enough"])
+    await estate.svc.save_single(ADMIN, SingleType(member, "admins"))
+    await handlers.create_key_confirm(
+        _Callback("create:confirm", user_id=OWNER), _State(), services, limiter)  # type: ignore[arg-type]
+    assert (issued, errors[-1]) == ([member], "tpl_single_not_offered")
+
+
+async def test_vless_is_not_offered_by_an_http_profile_while_xhttp_is_off(
+    estate: _TplEstate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TCP kept to admins, XHTTP switched off: the HTTP profiles cannot be issued, so
+    «VLESS» would only lead to a refusal."""
+    from bot.handlers import keys as handlers
+
+    await estate.svc.save_single(ADMIN, SingleType("xray_tcp", "admins"))
+    services = SimpleNamespace(key_templates=estate.svc, settings=estate.settings, users=_Users())
+    shown: dict[str, Any] = {}
+    available = {"now": FULL_AVAILABILITY}
+
+    async def availability(_services: object) -> object:
+        return available["now"]
+
+    monkeypatch.setattr(handlers, "current_availability", availability)
+    monkeypatch.setattr(handlers, "create_key_keyboard", lambda **kwargs: shown.update(kwargs))
+    await handlers.create_key_menu_view(services, user_id=OWNER)  # type: ignore[arg-type]
+    assert shown["xray_enabled"] and shown["xhttp_enabled"]
+    available["now"] = replace(FULL_AVAILABILITY, protocols=FULL_AVAILABILITY.protocols - {Protocol.XHTTP})
+    await handlers.create_key_menu_view(services, user_id=OWNER)  # type: ignore[arg-type]
+    assert not shown["xhttp_enabled"] and not shown["xray_enabled"]
+    await handlers.create_key_menu_view(services, user_id=ADMIN)  # type: ignore[arg-type]
+    assert shown["xray_enabled"]
 
 
 # ── the admin's screens ──────────────────────────────────────────────────────

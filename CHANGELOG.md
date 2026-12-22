@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `{profile}`, `{route}`, `{relay}`, `{flag}`, `{mark}`, `{n}`, `{label}` and the admin's own
   placeholders (a value per server). Only the `#fragment` changes; the internal labels never do. A
   name is checked when the template is saved (unknown placeholder, length ≤ 64, ≤ 256 bytes
-  percent-encoded), with a preview. A change of an in-use template reaches its subscriptions only
+  percent-encoded), with a preview; a template holds at most 40 keys. A change of an in-use template reaches its subscriptions only
   through «применить к существующим (N)» (a plan, then each subscription atomically, TOTP
   `key_templates_apply`) or, for names and order, at their next update after a confirmation; a
   template in use is moved, not deleted. The single key types: who may issue each to themselves and
@@ -119,6 +119,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A service that dies at its start says why.** When xray, hysteria2, SOCKS5 or nginx was not active after
+  its start, the protocol installer said only that. It now adds the unit's own last words (redacted) and
+  puts the unit's journal and the listening ports in the install log; the end-to-end CI jobs print them too.
 - **A relay without DNS or egress is named as such, before any change.** An update on a relay
   whose hoster broke its DNS or its outbound routes went on to git fetch, tried it once and ended as
   a bare «git fetch не прошёл». Now ONE network check, `scripts/vpn-relay-netcheck` (installed on

@@ -3713,4 +3713,5 @@ STRINGS: dict[str, str] = {
     "tpl_err_tname_taken": "Шаблон «{name}» уже есть.",
     "tpl_err_duplicate": "Такой участник уже есть: {member} · {route}.",
     "tpl_err_no_members": "В шаблоне должен быть хотя бы один ключ.",
+    "tpl_err_many_members": "В шаблоне не больше {max} ключей.",
 }

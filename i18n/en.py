@@ -3701,4 +3701,5 @@ STRINGS: dict[str, str] = {
     "tpl_err_tname_taken": "A template «{name}» exists already.",
     "tpl_err_duplicate": "This member is there already: {member} · {route}.",
     "tpl_err_no_members": "A template holds at least one key.",
+    "tpl_err_many_members": "A template holds at most {max} keys.",
 }

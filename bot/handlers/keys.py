@@ -183,6 +183,27 @@ async def _require_single_offered(services: Services, user_id: int, member: str)
         raise AccessDenied("not offered", key="tpl_single_not_offered")
 
 
+def _single_member(key_type: str, transport: str, xhttp_profile: str) -> str | None:
+    """The single-key type (:data:`SINGLE_MEMBERS`) the wizard is about to issue; None: not one of them."""
+    if key_type == VpnKeyType.HYSTERIA2.value:
+        return "hysteria2"
+    if key_type == VpnKeyType.XRAY.value:
+        return "xray_tcp" if transport == "tcp" else f"xray_http_{xhttp_profile}"
+    return None
+
+
+async def _require_bundle_offered(
+    services: Services, user_id: int, kind: KeyBundleKind, template_id: int | None
+) -> None:
+    """Refuse a template (None: the built-in of *kind*) this user may not pick NOW."""
+    offer = await _bundle_offer(services, user_id, await current_availability(services))
+    if offer is None:
+        return
+    if not any(tpl.id == template_id if template_id is not None else tpl.builtin and tpl.kind == kind.value
+               for tpl in offer):
+        raise AccessDenied("template not offered", key="tpl_not_offered")
+
+
 async def create_key_menu_view(
     services: Services, *, back_data: str = "keys:list", user_id: int | None = None
 ) -> tuple[str, InlineKeyboardMarkup]:
@@ -194,13 +215,13 @@ async def create_key_menu_view(
     """
     available = await current_availability(services)
     offered = await _single_offered(services, user_id)
-    http_offered = any(m.startswith("xray_http_") for m in offered)
+    http_offered = Protocol.XHTTP in available and any(m.startswith("xray_http_") for m in offered)
     return (
         f"{t('one_key_one_device')}\n\n{t('choose_key_type')}",
         create_key_keyboard(
             xray_enabled=Protocol.XRAY in available and ("xray_tcp" in offered or http_offered),
             awg_enabled=Protocol.AWG in available,
-            xhttp_enabled=Protocol.XHTTP in available and http_offered,
+            xhttp_enabled=http_offered,
             hysteria2_enabled=Protocol.HYSTERIA2 in available and "hysteria2" in offered,
             bundle_enabled=available.bundle_offered,
             back_data=back_data,
@@ -348,9 +369,7 @@ async def create_key_bundle_kind(callback: CallbackQuery, state: FSMContext, ser
         require_subscription_ui(services)
         await _ensure_can_enter_create(callback.from_user.id, services)
         kind = KeyBundleKind(callback.data.rsplit(":", 1)[-1])
-        offer = await _bundle_offer(services, callback.from_user.id, await current_availability(services))
-        if offer is not None and not any(tpl.builtin and tpl.kind == kind.value for tpl in offer):
-            raise AccessDenied("template not offered", key="tpl_not_offered")
+        await _require_bundle_offered(services, callback.from_user.id, kind, None)
         # A built-in template is its kind's: the bundle row takes it by the kind (None).
         await _to_bundle_note(callback, state, kind, None)
     except Exception as exc:
@@ -833,6 +852,10 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
         rate_limiter.check(callback.from_user.id, "key_create", 20)
         if key_type == BUNDLE_KEY_TYPE:
             require_subscription_ui(services)
+            # An admin may have hidden the template while the wizard stood open.
+            await _require_bundle_offered(
+                services, callback.from_user.id, _bundle_kind(data), _bundle_template(data)
+            )
             await state.clear()
             await safe_callback_answer(callback, t("creating_bundle"))
             bundle_result = await _create_bundle(
@@ -864,6 +887,10 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
         # was open: refuse before the wizard is cleared, so the user is told why.
         if relay:
             require_relay_for_issue(services.relays.snapshot, relay)
+        # So may an admin have hidden this type of single key.
+        member = _single_member(key_type, transport, xhttp_profile)
+        if member is not None:
+            await _require_single_offered(services, callback.from_user.id, member)
         await state.clear()
         await safe_callback_answer(callback, t("creating_key"))
         if key_type == VpnKeyType.XRAY.value:

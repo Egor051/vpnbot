@@ -38,7 +38,7 @@ ASSET = "Xray-linux-64.zip"
 TOOLS = (
     "systemctl", "dpkg-query", "apt-get", "nginx", "vpn-bot-cert", "xray", "ss", "openssl", "curl",
     "ufw", "userdel", "useradd", "groupadd", "groupdel", "usermod", "getent", "iptables-save", "pgrep", "nsenter",
-    "vpn-bot-db-perms", "hysteria", "danted", "ip", "iptables",
+    "vpn-bot-db-perms", "hysteria", "danted", "ip", "iptables", "journalctl",
 )
 HY2_ASSET = "hysteria-linux-amd64"
 
@@ -159,7 +159,8 @@ if name == "systemctl":
         elif verb in ("start", "restart"):
             if u == "xray.service" and not xray_config_ok(h("/usr/local/etc/xray/config.json")):
                 s["active"] = "failed"; save("units.json", UNITS); sys.exit(1)
-            s["active"] = "active"
+            # «dead_<unit>»: systemd starts it (exit 0), the process ends at once, Restart= tries again.
+            s["active"] = "activating" if (ST / f"dead_{u}").is_file() else "active"
         elif verb == "stop":
             s["active"] = "inactive"
         elif verb == "reload":
@@ -301,6 +302,11 @@ if name == "xray":
                 print(f"Failed to start: open {logs[key]}: no such file or directory", file=sys.stderr); sys.exit(23)
         sys.exit(0 if xray_config_ok(args[3]) else 23)
     sys.exit(2)
+
+if name == "journalctl":
+    unit = args[args.index("-u") + 1]
+    p = ST / f"dead_{unit}"
+    sys.stdout.write(p.read_text() if p.is_file() else ""); sys.exit(0)
 
 if name == "ss" and "-Hlun" in args:
     if UNITS.get("hysteria-server.service", {}).get("active") == "active":
@@ -513,6 +519,10 @@ class InstallHost:
 
     def fail(self, key: str, once: bool = False) -> None:
         (self.st / f"fail_{key}").write_text("once" if once else "always")
+
+    def dies(self, unit: str, journal: str) -> None:
+        """*unit* starts and ends at once; *journal*: what its journal holds then."""
+        (self.st / f"dead_{unit}").write_text(journal, encoding="utf-8")
 
     def units(self) -> dict[str, dict[str, str]]:
         p = self.st / "units.json"

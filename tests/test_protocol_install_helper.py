@@ -379,6 +379,36 @@ def test_a_real_failure_rolls_back(host: InstallHost, fail: str, step: str) -> N
     assert "nginx" not in host.packages(), "a package installed by the run is purged again"
 
 
+@pytest.mark.parametrize(("proto", "unit", "step"), [
+    ("xray", "xray.service", "xray_start"),
+    ("socks5", "danted.service", "socks_start"),
+])
+def test_a_unit_that_dies_at_its_start_says_why(host: InstallHost, proto: str, unit: str, step: str) -> None:
+    """«not active after the start» alone tells the admin nothing: the unit's own last
+    words are in the error and in the install log — systemd's lines are not them."""
+    host.dies(unit, (
+        f"Started {unit} - the service.\n"
+        "Failed to start: failed to listen TCP on 8001: address already in use (Bearer abcdefghijklmnopqrstuvwxyz)\n"
+        f"{unit}: Main process exited, code=exited, status=255/EXCEPTION\n"
+        f"{unit}: Failed with result 'exit-code'.\n"
+        f"{unit}: Scheduled restart job, restart counter is at 5.\n"
+    ))
+    rc, res = host.install(proto)
+    assert rc == EXIT_ROLLED_BACK and res["failed_step"] == step, res
+    assert "failed to listen TCP on 8001: address already in use" in res["detail"], res["detail"]
+    assert "restart counter" not in res["detail"]
+    log = host.file("/var/log/vpn-bot-protocol-install.log").read_text()
+    assert "address already in use" in log
+    assert "abcdefghijklmnopqrstuvwxyz" not in log + res["detail"]
+
+
+def test_a_unit_that_dies_without_a_word_still_fails_the_step(host: InstallHost) -> None:
+    host.dies("xray.service", "")
+    rc, res = host.install()
+    assert rc == EXIT_ROLLED_BACK and res["failed_step"] == "xray_start"
+    assert res["detail"] == "xray.service is not active after the start"
+
+
 def test_a_download_other_than_the_pin_or_the_dgst_is_refused(host: InstallHost) -> None:
     host.release(dgst_sha="0" * 64)
     before = host.snapshot()

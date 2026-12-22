@@ -966,6 +966,21 @@ def unit_active(ctx: Ctx, unit: str) -> bool:
     return unit_prop(ctx, unit, "ActiveState") == "active"
 
 
+def not_active(ctx: Ctx, unit: str) -> str:
+    """«<unit> is not active after the start» and why: the last thing the unit itself said.
+
+    systemd reports a start of a simple unit as done before the process has failed, so
+    without its journal the admin only learns THAT it died. The journal's end and who
+    listens on what go to the install log; the unit's own last line (not systemd's), into
+    the message, redacted."""
+    rc, out = run(ctx, ["journalctl", "-u", unit, "-n", "30", "-o", "cat", "--no-pager", "-q"], timeout=30)
+    run(ctx, ["ss", "-Hltunp"], timeout=30)
+    name = unit.removesuffix(".service")
+    systemds = re.compile(rf"(?:{re.escape(unit)}: |(?:Started|Starting|Stopped|Stopping|Failed to start) {re.escape(name)}\b)")
+    said = [ln.strip() for ln in out.splitlines() if ln.strip() and not systemds.match(ln.strip())] if rc == 0 else []
+    return f"{unit} is not active after the start" + (f": {redact(said[-1])[:300]}" if said else "")
+
+
 def unit_loaded(ctx: Ctx, unit: str) -> bool:
     return unit_prop(ctx, unit, "LoadState") == "loaded"
 
@@ -1831,7 +1846,7 @@ def step_xray_start(ctx: Ctx, plan: Plan, journal: Journal) -> None:
     systemctl(ctx, "xray_start", "restart", "--", XRAY_UNIT)
     time.sleep(0 if SELFTEST else 1)
     if not unit_active(ctx, XRAY_UNIT):
-        raise StepFailed("xray_start", f"{XRAY_UNIT} is not active after the start")
+        raise StepFailed("xray_start", not_active(ctx, XRAY_UNIT))
     fault(ctx, "xray_start")
 
 
@@ -1966,7 +1981,7 @@ def enable_start(ctx: Ctx, journal: Journal, step: str, unit: str, *, start: boo
     if start:
         systemctl(ctx, step, "restart" if restart else "start", "--", unit)
         if not unit_active(ctx, unit):
-            raise StepFailed(step, f"{unit} is not active after the start")
+            raise StepFailed(step, not_active(ctx, unit))
 
 
 def step_hy2_start(ctx: Ctx, plan: Plan, journal: Journal) -> None:
@@ -1992,7 +2007,7 @@ def step_hy2_cert(ctx: Ctx, plan: Plan, journal: Journal) -> None:
     if not unit_active(ctx, HY2_UNIT):
         systemctl(ctx, "hy2_cert", "restart", "--", HY2_UNIT)
     if not unit_active(ctx, HY2_UNIT):
-        raise StepFailed("hy2_cert", f"{HY2_UNIT} is not active with the certificate in place")
+        raise StepFailed("hy2_cert", not_active(ctx, HY2_UNIT))
     fault(ctx, "hy2_cert")
 
 

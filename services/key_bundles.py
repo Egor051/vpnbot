@@ -1079,7 +1079,10 @@ class KeyBundleService:
         if template is None and target_kind is None:
             template = await self._own_template(bundle)
         kind = KeyBundleKind(template.kind) if template is not None else (target_kind or bundle.kind)
-        template_after = template.id if template is not None and template.id != bundle.template_id else None
+        # What set_kind stores: also when only the template's KIND changed — None there means
+        # the kind's built-in, which would take the subscription off the admin's template.
+        moved = template is not None and (template.id != bundle.template_id or kind != bundle.kind)
+        template_after = template.id if template is not None and moved else None
         included, _skipped = await self._resolve_composition(kind, template)
         if not included:
             return skip(ReconcileSkipReason.NO_MEMBERS)

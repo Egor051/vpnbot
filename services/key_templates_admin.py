@@ -32,6 +32,7 @@ from services.key_naming import PREFERENCE_MARKS, NameStyle, SingleNames, style_
 from services.key_templates import (
     KINDS,
     MEMBERS,
+    MEMBERS_MAX,
     PLACEHOLDERS_MAX,
     RAND_MAX,
     ROUTE_DIRECT,
@@ -406,6 +407,9 @@ class KeyTemplateService:
             raise TemplateError("kind or visibility", key="tpl_err_members")
         if not members:
             raise TemplateError("no members", key="tpl_err_no_members")
+        # The reader's own limit (parse_members): a longer list could not be read back.
+        if len(members) > MEMBERS_MAX:
+            raise TemplateError("too many members", key="tpl_err_many_members", params={"max": MEMBERS_MAX})
         relays = {r.name for r in self.relays.snapshot.relays}
         placeholders = await self.repo.placeholders()
         custom = [p.name for p in placeholders]
