@@ -358,16 +358,22 @@ async def proxy_switch(callback: CallbackQuery, state: FSMContext, services: Ser
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "admin:rf:bk")
+@router.callback_query(F.data.regexp(r"^admin:rf:bk(:ok)?$"))
 async def backup_toggle(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """Off at once; on (``:ok``) only after the screen that says what a relay can do with it."""
     try:
         if not await _guard(callback, services):
+            return
+        on = callback.data == "admin:rf:bk:ok"
+        if not on and not _service(services).config.backup:
+            await safe_callback_answer(callback)
+            await _edit(callback, t("rf_backup_confirm") + "\n\n" + t("rf_backup_risk"),
+                        confirm_keyboard(t("btn_rf_backup_turn_on"), "admin:rf:bk:ok"))
             return
         if not await require_totp(callback, state, services, action="relay_failover"):
             return
         await safe_callback_answer(callback, t("rf_working"))
         service = _service(services)
-        on = not service.config.backup
         outcomes = await service.set_backup(_actor(callback), on)
         failed = [o for o in outcomes if not o.ok]
         notice = t("rf_backup_on_done", host=code(service.backup_host or "—")) if on else t("rf_backup_off_done")

@@ -3732,6 +3732,7 @@ STRINGS: dict[str, str] = {
     "btn_rf_proxy_turn_off": "⏹ Proxies back to the main server",
     "btn_rf_backup_on": "📄 Backup subscription address: on",
     "btn_rf_backup_off": "📄 Backup subscription address: off",
+    "btn_rf_backup_turn_on": "✅ Add the backup address",
     "btn_rf_check": "🔍 Check from Russia now",
     "btn_rf_cert": "🔐 Certificate",
     "btn_rf_names_home": "↩️ Return the names",
@@ -3809,7 +3810,16 @@ STRINGS: dict[str, str] = {
     "rf_plan_add": "adds ports {ports}",
     "rf_plan_drop": "removes ports {ports}",
     "rf_plan_upstreams": "upstreams: {names}",
-    "rf_plan_backup": "📄 Subscriptions get a backup address: {host}",
+    "rf_plan_backup": "📄 Subscriptions get a backup address: {host}. A button of its own turns it off.",
+    "rf_backup_confirm": (
+        "Add a second update address to the subscriptions, through the internal relay? Clients in Russia need "
+        "it when the usual one is unreachable."
+    ),
+    "rf_backup_risk": (
+        "⚠️ The backup address is the relay's name. Whoever has root on the relay can get a certificate for "
+        "that name, read the tokens of the subscriptions updated through it and take their VPN keys. Turn it "
+        "on if you trust the relay as much as the main server."
+    ),
     "rf_plan_nothing": "no change",
     "rf_off_confirm": (
         "Turn automatic switching off? Every internal relay returns to the main server, even if it is "

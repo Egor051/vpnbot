@@ -161,8 +161,8 @@ change is behind TOTP (`relay_failover`).
   the bot replaces the old port with the new one on the relays by itself.
   **Who can read the password.** SOCKS5 encrypts neither the login and password nor the traffic. On the
   direct way the network sees them; through a relay so does whoever has root on it (the same as the hub
-  in the fallback mode). The screen says so before it is switched on. The VPN keys are not affected: to
-  a relay they are encrypted traffic.
+  in the fallback mode). The screen says so before it is switched on. The VPN's own traffic is encrypted
+  to a relay.
 * **A dead internal relay.** Dead = its agent answers neither directly nor through the hub, and no
   other internal relay reaches it, for 5 passes. With another live internal relay the bot points the
   dead one's names (its host, the proxy name) at the live one; back by a button. Live here means that
@@ -190,6 +190,11 @@ main server:
    (Happ reads the header only with a Provider ID; elsewhere the user adds the link by hand.)
    Switching the failover on adds it when an internal relay has a DNS name; a button of its own turns
    it off. When none has a name, that is a problem of the check, with an alert.
+   **What a subscription risks.** The backup's name points at the relay, so whoever has root on the relay
+   can get a certificate of their own for it and answer in the server's place. That gives them the tokens
+   of the subscriptions updated through this address, and a token gives the VPN keys. The same holds for
+   `fallback-url` through the hub. The screen says so before it is switched on. A relay you do not trust
+   as much as the main server should not be the backup address.
 2. **At least two independent ways to the keys** — two different first hops: an internal relay, the
    main server directly, an external relay. Checked for every active subscription by the keys it
    **has**: a relay just added to a template is a way only after «🔁 Применить к существующим». When

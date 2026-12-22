@@ -138,7 +138,7 @@ def plan_text(plan: FailoverPlan, config: FailoverSettings) -> str:
     """What «▶️ Включить» will do, relay by relay."""
     lines = [t("rf_plan_title"), "", *(_plan_line(p) for p in (*plan.external, *plan.internal)), "", settings_line(config)]
     if plan.adds_backup:
-        lines += ["", t("rf_plan_backup", host=code(plan.adds_backup))]
+        lines += ["", t("rf_plan_backup", host=code(plan.adds_backup)), t("rf_backup_risk")]
     if plan.problem is not None:
         lines += ["", "⛔ " + t(plan.problem)]
     return "\n".join(lines)

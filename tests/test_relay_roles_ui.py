@@ -88,6 +88,7 @@ async def test_nothing_changes_before_the_confirmation(world: Roles) -> None:
     await world.add("he2", HE2, "external")
     text, buttons = _last(await _press(world, ui.failover_plan, "admin:rf:on"))
     assert buttons == ["admin:rf:on:ok", "admin:rf"] and "2096/tcp" in text and f"ru1.{ZONE}" in text
+    assert t("rf_backup_risk") in text, "the failover adds the backup address too"
     assert not world.sim.requests(RU1, "failover-set") and not world.failover.config.enabled
     done = await _press(world, ui.failover_switch, "admin:rf:on:ok")
     text, buttons = _last(done)
@@ -148,7 +149,10 @@ async def test_the_thresholds_the_order_and_the_backup(world: Roles) -> None:
     assert bad.alerts[-1][1] is True and world.failover.config.fails == 5
     _, buttons = _last(await _press(world, ui.order_up, f"admin:rf:up:{he3.id}"))
     assert buttons[0] == f"admin:rf:up:{he3.id}"
-    text, _ = _last(await _press(world, ui.backup_toggle, "admin:rf:bk"))
+    text, buttons = _last(await _press(world, ui.backup_toggle, "admin:rf:bk"))
+    assert t("rf_backup_risk") in text and buttons == ["admin:rf:bk:ok", "admin:rf"]
+    assert world.failover.backup_host is None, "what a relay can do with it is said before it is switched on"
+    text, _ = _last(await _press(world, ui.backup_toggle, "admin:rf:bk:ok"))
     assert f"ru1.{ZONE}" in text and world.failover.backup_host == f"ru1.{ZONE}"
     await _press(world, ui.backup_toggle, "admin:rf:bk")
     assert world.failover.backup_host is None
@@ -189,7 +193,7 @@ async def test_a_change_waits_for_the_totp_code(world: Roles, monkeypatch: pytes
     changes = {
         ui.role_set: f"admin:rf:loc:{ru1.id}:i", ui.failover_switch: "admin:rf:on:ok", ui.return_main: f"admin:rf:ret:{ru1.id}:ok",
         ui.number_set: "admin:rf:num:fails:5", ui.order_up: f"admin:rf:up:{ru1.id}", ui.proxy_switch: "admin:rf:px:on",
-        ui.backup_toggle: "admin:rf:bk", ui.names_home: f"admin:rf:home:{ru1.id}",
+        ui.backup_toggle: "admin:rf:bk:ok", ui.names_home: f"admin:rf:home:{ru1.id}",
     }
     before = world.failover.config
     for handler, data in changes.items():
