@@ -165,6 +165,21 @@
 # input.probe (what waits for a confirmation / what the dead-man removed / what main's
 # probe answered for that set).
 #
+# FAILOVER (docs/relay-roles.md). An internal relay chooses its upstream itself
+# (vpn-relay-failover); this helper carries the choice out:
+#   failover-set <id> <ipv4>   every forwarded port to <ipv4>: the choice is written to
+#                              ${RELAY_STATE_DIR}/failover.target (id=, ipv4=, at=), ONE nft
+#                              transaction replaces table ip vpnrelay (never the input
+#                              filter — no SSH port is looked up, access cannot be lost),
+#                              then `conntrack -D` drops the flows tracked to the old
+#                              address (tcp, udp), so clients reconnect at once. nft
+#                              refusing it puts the previous choice back.
+#   failover-clear             the same, back to the upstream of .env.
+# While the file is there apply / check / show use its address and `resolve` does nothing.
+#   RELAY_OPTIONAL_TCP_PORTS   forwarded TCP ports (never 443) whose failed connect is a
+#                              WARNING of `check`, not exit 13: a proxy that is down on main
+#                              is not a dead upstream.
+#
 # Exit codes (distinct on purpose — deploy.sh and the operator read them):
 #    0  ok
 #    2  usage
@@ -226,6 +241,8 @@ INPUT_REVERTED="${RELAY_RUN_DIR}/input.reverted"
 INPUT_PROBE="${RELAY_RUN_DIR}/input.probe"
 # The address RELAY_UPSTREAM_HOST resolved to at the last apply (host=, ipv4=, at=).
 UPSTREAM_STATE="${RELAY_STATE_DIR}/upstream.resolved"
+# The upstream the failover chose (id=, ipv4=, at=); absent = the one of .env.
+FAILOVER_TARGET="${RELAY_STATE_DIR}/failover.target"
 
 readonly SYSCTL_FORWARD="net.ipv4.ip_forward"
 readonly SYSCTL_CT_MAX="net.netfilter.nf_conntrack_max"
@@ -261,7 +278,7 @@ warn() { printf '%s: WARNING: %s\n' "$ME" "$*" >&2; }
 fail() { local rc="$1"; shift; err "$*"; exit "$rc"; }
 
 usage() {
-  err "usage: ${ME} {apply | check [--dry-run] | show | resolve | input-confirm | input-off | input-status}"
+  err "usage: ${ME} {apply | check [--dry-run] | show | resolve | input-confirm | input-off | input-status | failover-set <id> <ipv4> | failover-clear}"
   exit "$E_USAGE"
 }
 
@@ -391,7 +408,9 @@ CONFIRM_NOTE=""
 DISCOVERY_SOFT=0
 INPUT_SKIPPED=0
 SS_OUT=""
-declare -a TCP_PORTS=() UDP_PORTS=()
+# The failover's upstream in force ("" = the configured one).
+FAILOVER_ID=""
+declare -a TCP_PORTS=() UDP_PORTS=() OPTIONAL_PORTS=()
 declare -a SSH_PORTS=() IN_EXTRA_TCP=() IN_EXTRA_UDP=() IN_CLOSED_TCP=() IN_CLOSED_UDP=()
 # IN_TCP: every TCP port the filter lets in (SSH + extra) — the set that is hashed.
 # IN_EXTRA_TCP_RULE: the extra TCP ports that are not SSH ports (their own rule).
@@ -532,7 +551,30 @@ pick_upstream() {
   fi
 }
 
+# A relay's name (config/validators.py RELAY_NAME_PATTERN); "main" is the configured upstream.
+valid_failover_id() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$1" != "main" ]]; }
+
+# The failover's choice into UPSTREAM; 1 when there is none (or a damaged one: then the
+# configured upstream, with a warning).
+load_failover_target() {
+  local id ipv4
+  [[ -e "$FAILOVER_TARGET" ]] || return 1
+  id="$(kv_get "$FAILOVER_TARGET" id)"
+  ipv4="$(kv_get "$FAILOVER_TARGET" ipv4)"
+  if ! valid_failover_id "$id" || ! valid_upstream_ipv4 "$ipv4"; then
+    warn "${FAILOVER_TARGET} names no usable upstream — ignored, the configured one is used"
+    return 1
+  fi
+  FAILOVER_ID="$id"
+  UPSTREAM="$ipv4"
+  UPSTREAM_SOURCE="failover: ${id}"
+}
+
 load_upstream() {
+  load_failover_target || load_configured_upstream
+}
+
+load_configured_upstream() {
   local ipv4 host resolved last_host last_ipv4
   ipv4="$(env_sed_val RELAY_UPSTREAM_IPV4)"
   host="$(env_sed_val RELAY_UPSTREAM_HOST)"
@@ -574,16 +616,28 @@ remember_upstream() {
     || warn "cannot write ${UPSTREAM_STATE} (the boot fallback for a name that does not resolve)"
 }
 
-load_config() {
-  local raw tcp udp
+require_env() {
   [[ -r "$RELAY_ENV" ]] || fail "$E_CONFIG" "${RELAY_ENV} is missing or unreadable (template: deploy/relay/relay.env.example)"
+}
 
-  load_upstream
-
+load_ports() {
+  local raw tcp udp opt p
   raw="$(env_sed_val RELAY_FORWARD_TCP_PORTS)"; tcp="$(parse_ports RELAY_FORWARD_TCP_PORTS "${raw:-443}")"
   raw="$(env_sed_val RELAY_FORWARD_UDP_PORTS)"; udp="$(parse_ports RELAY_FORWARD_UDP_PORTS "${raw:-443}")"
   readarray -t TCP_PORTS <<< "$tcp"
   readarray -t UDP_PORTS <<< "$udp"
+  opt="$(optional_ports RELAY_OPTIONAL_TCP_PORTS)"; lines_to_array OPTIONAL_PORTS "$opt"
+  for p in "${OPTIONAL_PORTS[@]}"; do
+    { [[ "$p" != "443" ]] && in_list "$p" "${TCP_PORTS[@]}"; } \
+      || fail "$E_CONFIG" "RELAY_OPTIONAL_TCP_PORTS: ${p} is not a port of RELAY_FORWARD_TCP_PORTS other than 443"
+  done
+}
+
+load_config() {
+  local raw
+  require_env
+  load_upstream
+  load_ports
 
   CHECK_SNI="$(env_sed_val RELAY_CHECK_SNI)"
   if [[ -n "$CHECK_SNI" ]] && ! valid_hostname "$CHECK_SNI"; then
@@ -1408,6 +1462,8 @@ cmd_check() {
   for p in "${TCP_PORTS[@]}"; do
     if out="$(probe tcp "$UPSTREAM" "$p" "$RELAY_PROBE_TIMEOUT" 2>&1)"; then
       log "ok: TCP connect ${UPSTREAM}:${p}"
+    elif in_list "$p" "${OPTIONAL_PORTS[@]}"; then
+      warn "TCP connect ${UPSTREAM}:${p} failed: ${out} (RELAY_OPTIONAL_TCP_PORTS: not a failure of the relay)"
     else
       note_fail "$E_TCP" "TCP connect ${UPSTREAM}:${p} failed: ${out}"
     fi
@@ -1569,6 +1625,10 @@ cmd_resolve() {
   take_lock resolve
   require_tool nft
   [[ -r "$RELAY_ENV" ]] || fail "$E_CONFIG" "${RELAY_ENV} is missing or unreadable (template: deploy/relay/relay.env.example)"
+  if load_failover_target; then
+    log "resolve: the failover holds ${FAILOVER_ID} (${UPSTREAM}) — nothing to do"
+    return 0
+  fi
   host="$(env_sed_val RELAY_UPSTREAM_HOST)"
   if [[ -z "$host" ]]; then
     log "resolve: no RELAY_UPSTREAM_HOST (the upstream is an address) — nothing to do"
@@ -1587,7 +1647,89 @@ cmd_resolve() {
   cmd_apply
 }
 
+# --------------------------------------------------------------------------- #
+# The failover's switch (docs/relay-roles.md «How it switches»)
+# --------------------------------------------------------------------------- #
+# Drop the flows tracked to the OLD upstream. They were DNAT'ed there when they began, and
+# a tracked flow never looks at the new rule: a client would go on sending to the dead
+# address until its own timeout. After the delete its next packet starts a new flow
+# through the new rule (TCP: the new upstream answers with a reset, the client reconnects).
+# stdout lists every deleted entry — thousands of lines — so only stderr (the count) is
+# read; exit 1 means none matched.
+flush_flows() {
+  local old="$1" p out n total=0
+  if ! command -v conntrack >/dev/null 2>&1; then
+    warn "conntrack is not installed: the flows to ${old} stay until the clients time out (apt install conntrack; every relay deploy tries it)"
+    return 0
+  fi
+  for p in tcp udp; do
+    out="$(conntrack -D -p "$p" -r "$old" 2>&1 >/dev/null)" || true
+    n="$(sed -n 's/.*: \([0-9][0-9]*\) flow entries have been deleted.*/\1/p' <<< "$out" | tail -n1)"
+    if [[ -n "$n" ]]; then total=$(( total + n ))
+    else warn "conntrack -D -p ${p} -r ${old}: $(one_line "${out:-no answer}")"; fi
+  done
+  log "${total} tracked flows to ${old} dropped"
+}
+
+# The forwarding table alone, to UPSTREAM; what it was before is in $1 ("" = no table).
+# The caller has written the choice and undoes it when this returns 1.
+switch_forward() {
+  local old="$1" tmp
+  tmp="$(mktemp)"
+  render_forward > "$tmp"
+  if ! nft -f "$tmp"; then rm -f "$tmp"; return 1; fi
+  rm -f "$tmp"
+  log "table ip ${TABLE}: ${old:-nothing} -> ${UPSTREAM} (tcp ${TCP_PORTS[*]}; udp ${UDP_PORTS[*]}; one atomic nft transaction)"
+  if [[ -n "$old" && "$old" != "$UPSTREAM" ]]; then flush_flows "$old"; fi
+}
+
+cmd_failover_set() {
+  local id="$1" ipv4="$2" old before=""
+  valid_failover_id "$id" || { err "failover-set: '${id}' is not a relay name"; exit "$E_USAGE"; }
+  valid_upstream_ipv4 "$ipv4" || { err "failover-set: '${ipv4}' is not a unicast IPv4 address"; exit "$E_USAGE"; }
+  require_root failover-set
+  take_lock failover-set
+  require_tool nft
+  require_env
+  load_ports
+  resolve_iface
+  old="$(live_upstream)"
+  [[ ! -e "$FAILOVER_TARGET" ]] || before="$(cat "$FAILOVER_TARGET")"
+  # The choice first: a crash after the table changed must not leave a table that the next
+  # apply would silently move back.
+  write_state "$FAILOVER_TARGET" "id=${id}" "ipv4=${ipv4}" "at=$(date +%s)" \
+    || fail "$E_NFT" "cannot write ${FAILOVER_TARGET} — nothing was changed"
+  UPSTREAM="$ipv4"
+  if ! switch_forward "$old"; then
+    if [[ -n "$before" ]]; then write_state "$FAILOVER_TARGET" "$before" || warn "cannot restore ${FAILOVER_TARGET}"
+    else rm -f "$FAILOVER_TARGET"; fi
+    fail "$E_NFT" "nft rejected the table for ${id} (${ipv4}) — the live table and the previous choice are unchanged"
+  fi
+}
+
+cmd_failover_clear() {
+  local old
+  require_root failover-clear
+  take_lock failover-clear
+  require_tool nft
+  if [[ ! -e "$FAILOVER_TARGET" ]]; then
+    log "failover-clear: the configured upstream is in force already"
+    return 0
+  fi
+  require_env
+  load_configured_upstream   # exit 20 when its name does not resolve: the choice stays
+  load_ports
+  resolve_iface
+  old="$(live_upstream)"
+  switch_forward "$old" \
+    || fail "$E_NFT" "nft rejected the table for ${UPSTREAM} — the live table and the choice are unchanged"
+  rm -f "$FAILOVER_TARGET"
+  remember_upstream
+}
+
 case "${1:-}" in
+  failover-set)   [[ $# -eq 3 ]] || usage; cmd_failover_set "$2" "$3" ;;
+  failover-clear) [[ $# -eq 1 ]] || usage; cmd_failover_clear ;;
   apply) [[ $# -eq 1 ]] || usage; cmd_apply ;;
   resolve) [[ $# -eq 1 ]] || usage; cmd_resolve ;;
   show)  [[ $# -eq 1 ]] || usage; cmd_show ;;
