@@ -733,26 +733,39 @@ def _covered(path: str) -> bool:
     return any(_under(path, e.path) for e in REGISTRY) or any(_under(path, p) for p in NOT_STATE)
 
 
-def mtproxy_secrets_path(env: Mapping[str, str]) -> str:
-    """MTProxy's managed secrets, where config/settings.py puts them: MTPROTO_MANAGED_SECRETS_PATH,
-    else managed-secrets.json in MTPROTO_MANAGED_DIR (deploy/run-mtproxy-managed opens it to
-    start the proxy; the old recovery bundle carried it wherever it was). "" when .env names
-    neither — the default lies in the registry."""
-    explicit = str(env.get("MTPROTO_MANAGED_SECRETS_PATH") or "").strip()
+def mtproxy_managed_dir(env: Mapping[str, str]) -> str:
+    """The directory of MTProxy's managed files, as config/settings.py finds it:
+    MTPROTO_MANAGED_DIR, else vpn-bot in MTPROTO_CONFIG_DIR. "" when .env names neither — the
+    default lies in the registry."""
+    explicit = str(env.get("MTPROTO_MANAGED_DIR") or "").strip()
     if explicit:
         return explicit
-    managed = str(env.get("MTPROTO_MANAGED_DIR") or "").strip()
-    return f"{managed.rstrip('/')}/managed-secrets.json" if managed else ""
+    config = str(env.get("MTPROTO_CONFIG_DIR") or "").strip()
+    return f"{config.rstrip('/')}/vpn-bot" if config else ""
+
+
+def mtproxy_managed_paths(env: Mapping[str, str]) -> list[str]:
+    """MTProxy's managed secrets and env (deploy/run-mtproxy-managed opens both to start the
+    proxy; the old recovery bundle carried them wherever they were): each at its own key's
+    path, else in :func:`mtproxy_managed_dir`."""
+    managed = mtproxy_managed_dir(env)
+    out = []
+    for key, name in (("MTPROTO_MANAGED_SECRETS_PATH", "managed-secrets.json"),
+                      ("MTPROTO_MANAGED_ENV_PATH", "mtproxy.env")):
+        path = str(env.get(key) or "").strip() or (f"{managed.rstrip('/')}/{name}" if managed else "")
+        if path:
+            out.append(path)
+    return out
 
 
 def extra_roots(env: Mapping[str, str]) -> list[str]:
     """The roots of the "extra" records: OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS (comma-separated, as
     config/settings.py reads it), a protocol's configuration .env puts outside the registry, and
-    MTProxy's managed secrets (:func:`mtproxy_secrets_path`).
+    MTProxy's managed files (:func:`mtproxy_managed_paths`).
     Absolute, normalised, never below EXTRA_REFUSED, never one the registry already has."""
     raw = [p.strip() for p in str(env.get("OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS") or "").split(",")]
     raw += [str(env.get(key) or "").strip() for _proto, key, _default in PROTOCOL_FILES if key]
-    raw.append(mtproxy_secrets_path(env))
+    raw += mtproxy_managed_paths(env)
     out: list[str] = []
     for item in raw:
         if not item.startswith("/") or "\x00" in item:
@@ -796,7 +809,10 @@ def expected_files(env: Mapping[str, str], protos: Mapping[str, Any]) -> list[di
     """What each protocol cannot work without (its path from .env, else the default): is the
     protocol here, is the file there."""
     out: list[dict[str, Any]] = []
+    managed = mtproxy_managed_dir(env)
     for proto, key, default in PROTOCOL_FILES:
+        if proto == "mtproto" and managed:
+            default = f"{managed.rstrip('/')}/{os.path.basename(default)}"
         path = (str(env.get(key) or "").strip() if key else "") or default
         host = lib.host_path(path)
         out.append({"protocol": proto, "path": path, "installed": protocol_here(protos, proto),

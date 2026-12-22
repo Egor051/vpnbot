@@ -65,7 +65,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `.env` whatever its name was (`OFFSITE_BACKUP_ENV_PATH`), its `DB_PATH` never replaces this
   host's, and `/etc/hysteria` it creates is hysteria's, as its service reads it. The kept part is
   also dropped before the snapshot's members pass the reader's 96 MiB (uncompressed), so a backup
-  near the limit stays restorable. `OFFSITE_BACKUP_INCLUDE_CONFIGS`, `_ENV_PATH`,
+  near the limit stays restorable. MTProxy's managed files are in the backup also when only
+  `MTPROTO_MANAGED_DIR` or `MTPROTO_CONFIG_DIR` names where they are. `OFFSITE_BACKUP_INCLUDE_CONFIGS`, `_ENV_PATH`,
   `_INCLUDE_SYSTEM`, `_SYSTEM_PATHS`, `_SYSTEM_EXCLUDE`, `_SYSTEM_EXCLUDE_EXTRA`,
   `_INCLUDE_FULL` are no longer read (one deprecation warning at start). docs/backup-restore.md.
 - **A relay without a personal SSH key is no longer made key-only, and its SSH port no longer
