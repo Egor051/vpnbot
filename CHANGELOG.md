@@ -77,6 +77,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Still no install-release.sh, no change to the units, and each run lives in the wizard's own unit across a
     restart of the bot. docs/core-update.md.
 
+### Security
+
+- **Pillow is no longer a dependency** (CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9, published on
+  2026-12-22 with no fixed release: the dependency audit of every branch turned red, and every
+  other CI job waits for it). It was there for one thing, the PNG of a connection QR code;
+  `utils/qr.py` now writes that image with the standard library (1-bit greyscale, the same pixels
+  as before, a smaller file). No exception was added to the audit. The bot never called the
+  vulnerable function. A test keeps Pillow out of the requirements and the pinned sets.
+
 ### Fixed
 
 - **A relay without DNS or egress is named as such, before any change.** An update on a relay

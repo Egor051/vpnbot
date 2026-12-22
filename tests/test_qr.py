@@ -6,10 +6,17 @@ decodes back to the original content" means a scanner would read the same string
 not merely that ``qrcode`` agrees with itself.
 """
 
+import re
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
 import pytest
 from qrcode.constants import ERROR_CORRECT_M
 
-from tests.qr_decode import decode_qr
+from tests.qr_decode import decode_qr, read_png
 from utils.qr import QrPayloadTooLarge, render_config_qr
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -57,6 +64,50 @@ def test_render_config_qr_returns_a_valid_png() -> None:
     assert png.startswith(_PNG_MAGIC)
     # IEND terminates every PNG; a truncated buffer would not carry it.
     assert png.endswith(b"IEND\xaeB`\x82")
+
+
+def test_a_qr_needs_no_imaging_library() -> None:
+    """Pillow was a runtime dependency for this one PNG, and every CVE of its image
+    decoders — which the bot never calls — turned the dependency audit red (the last:
+    CVE-2026-137940, published with no fixed release). It must not come back unnoticed."""
+    root = Path(__file__).resolve().parent.parent
+    code = (
+        "import sys; sys.modules['PIL'] = None; sys.modules['png'] = None\n"
+        "from utils.qr import render_config_qr\n"
+        "sys.stdout.buffer.write(render_config_qr('https://vpn.example.com/sub/x'))"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, timeout=60)
+    assert done.returncode == 0, done.stderr.decode()[-800:]
+    assert decode_qr(done.stdout, error_correction=ERROR_CORRECT_M) == "https://vpn.example.com/sub/x"
+    for name in ("requirements.txt", "requirements-dev.txt", "constraints.txt", "constraints-hashed.txt",
+                 "constraints-dev-hashed.txt"):
+        assert not re.search(r"^pillow\b", (root / name).read_text(encoding="utf-8"), re.M | re.I), name
+
+
+def test_the_png_is_a_small_bilevel_image_of_the_whole_code() -> None:
+    png = render_config_qr(_AWG_CONF)
+    width, rows = read_png(png)
+    assert (width - 2 * 4 * 8) % 8 == 0 and len(rows) == width  # 8 px a module, a 4-module quiet zone
+    quiet = 4 * 8
+    assert all(all(pixel for pixel in row) for row in [*rows[:quiet], *rows[-quiet:]])
+    assert all(all(row[:quiet]) and all(row[-quiet:]) for row in rows)
+    assert len(png) < 16_384
+
+
+def test_the_test_reader_refuses_a_damaged_png() -> None:
+    """The reader stands in for a phone's: a wrong checksum or length must not pass."""
+    png = bytearray(render_config_qr(_SUB_URL))
+    png[-20] ^= 0xFF  # inside IDAT's data or its CRC
+    with pytest.raises(ValueError, match="CRC"):
+        read_png(bytes(png))
+    header = struct.pack(">IIBBBBB", 8, 8, 1, 0, 0, 0, 0)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    short = _PNG_MAGIC + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0\xff")) + chunk(b"IEND", b"")
+    with pytest.raises(ValueError, match="pixel data"):
+        read_png(short)
 
 
 @pytest.mark.parametrize(
