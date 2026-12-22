@@ -538,8 +538,11 @@ class RuChecks(_Alerts):
                    and not agent_older_than(r.agent, AGENT_FAILOVER)]
         ways = await self.templates.issued_ways()
         targets = self._targets(snapshot, {relay for sets in ways.values() for relays in sets for relay in relays})
+        at = {n.name: n.relay_id for n in await self.failover.relays_repo.list_names()}
         for prober in probers:
-            own = {k for k, (host, _) in targets.items() if host == prober.host.lower()}
+            # Its own ports: by its name, unless that points at another relay now, and by a dead
+            # relay's name that points here.
+            own = {k for k, (host, _) in targets.items() if (at[host] == prober.id if host in at else host == prober.host.lower())}
             seen = await self._probe(prober, {k: target for k, (_, target) in targets.items() if k not in own})
             if seen is None:
                 continue

@@ -524,6 +524,30 @@ async def test_one_internal_relay_judges_its_own_way_by_its_upstream_and_says_so
     assert t("rf_ru_limited") in report_text(report)
 
 
+async def test_a_name_moved_to_the_prober_is_its_own_port_and_a_name_moved_away_is_not(world: Roles, told: Told) -> None:
+    """ru1 is dead, its host is ru2's address now: ru2 cannot connect to itself by that name
+    either, and a failover that worked must not read as a broken backup URL."""
+    ru1 = await _ready(world)
+    ru2 = await world.add("ru2", RU2, "internal")
+    await _bundle(world, await _template(world))
+    world.cf.add(f"ru1.{ZONE}", RU1)
+    await world.failover.move_names(ru1, ru2)
+    targets = await _targets(world)
+    dead, alive = world.sim.hosts[RU1], world.sim.hosts[RU2]
+    dead.down, alive.bad = True, {targets["url_backup"]: "tcp", targets["ru1"]: "tcp"}
+    report = await told.checks().run()
+    assert report is not None and report.by == "ru2" and report.limited and not report.problems
+    assert targets["url_backup"] not in " ".join(world.sim.requests(RU2, "probe"))
+    assert f"{MAIN}:{SUB_PORT}/ru1.{ZONE}" in " ".join(world.sim.requests(RU2, "probe")), "judged by its upstream"
+    # ru1 answers again, its name still at ru2: ru1 can and does probe it.
+    dead.down = False
+    world.sim.calls.clear()
+    report = await told.checks().run()
+    assert report is not None and report.by == "ru1" and not report.problems and not report.limited
+    asked = " ".join(world.sim.requests(RU1, "probe"))
+    assert targets["url_backup"] in asked and targets["ru1"] in asked
+
+
 async def test_what_is_broken_is_named_told_once_and_over_once(world: Roles, told: Told) -> None:
     await _ready(world)
     await _bundle(world, await _template(world))
