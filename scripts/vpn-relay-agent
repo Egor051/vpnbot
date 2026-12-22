@@ -67,6 +67,18 @@ everything else is refused with exit 2 before anything is read or changed:
     pkg-upgrade scope=security|all        the network check (dns / egress refuse it), then
                                           the upgrade in vpn-pkg-update.service, not waited for
     pkg-status                            that upgrade's run.json and its unit, read-only
+    failover-set sni=<name> fails=<n> window=<s> interval=<s> back=<s|0> [via=<id>@<host>[,...]]
+                                          an internal relay: choose the upstream itself, from
+                                          main and these external relays (docs/relay-roles.md)
+    failover-off                          back to the configured upstream, no choice any more
+    failover-return                       back to main now — refused while main fails the probe
+    probe targets=<host>:<port>/<sni>[,...]
+                                          TLS and one HTTP request to each (at most 8) from this
+                                          relay's point of view, read-only
+
+`apply` takes an optional last argument, opt=<ports>|none: which of the forwarded TCP ports
+may fail the check without failing the forward (RELAY_OPTIONAL_TCP_PORTS; a SOCKS5 proxy that
+is down on main is no dead upstream). Without it the ports stay as they are.
 
 `check-sni sni=<name>` («🌐 Смена домена», docs/domain-change.md): the main server's domain
 moved, and the relay's own check should prove the new name. The value is written to .env
@@ -277,7 +289,9 @@ from typing import Any
 # summary of the daily check), `pkg-check [refresh=1]`, `pkg-upgrade scope=security|all` (the
 # network check first: dns / egress refuse it, as they refuse `update`; then the engine's
 # `run` in vpn-pkg-update.service, not waited for) and `pkg-status` (its run.json and unit).
-AGENT_VERSION = "14"
+# 15: the failover (scripts/vpn-relay-failover, docs/relay-roles.md): `failover` in `status`,
+# `failover-set`, `failover-off`, `failover-return`, `probe`; `apply` takes opt=.
+AGENT_VERSION = "15"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -336,6 +350,12 @@ PKG_HELPER = "/usr/local/sbin/vpn-pkg-update"
 PKG_CHECK_FILE = P("/var/lib/vpn-pkg-update/check.json")
 PKG_CHECK_OUT = "/var/lib/vpn-pkg-update/check.json"
 PKG_MAX = 512 << 10
+# THE FAILOVER (docs/relay-roles.md): the helper probes, decides and switches by itself (its
+# timer); the agent hands it the bot's settings and its state to the bot.
+FAILOVER_HELPER = "/usr/local/sbin/vpn-relay-failover"
+FAILOVER_MAX = 64 << 10
+MAX_BACKUPS = 4
+MAX_PROBES = 8
 # git fetch: tried up to FETCH_TRIES times while its error is the network's, FETCH_PAUSE
 # x the attempt seconds apart (5 s, 10 s); any other error is final at once.
 FETCH_TRIES = 3
@@ -437,6 +457,9 @@ _HOST = r"[A-Za-z0-9.-]{1,253}"
 # An ed25519 public key's base64 blob ("ssh-ed25519" + 32 bytes): always 68 characters.
 _ED25519_BLOB = r"AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}"
 _OPEN = rf"{_HOST}:[0-9]{{1,5}}"
+# A relay's name (config/validators.py) at its host; a target of `probe`.
+_VIA = rf"[a-z0-9][a-z0-9-]{{0,31}}@{_HOST}"
+_PROBE = rf"{_HOST}:[0-9]{{1,5}}/{_HOST}"
 # A drop-in of sshd directly in /etc/ssh/sshd_config.d: a plain name, never a glob.
 _SSHD_DROPIN = r"/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
 # services/relay_ssh.py _REQUEST is the same list (tests/test_relay_jump.py runs both).
@@ -444,7 +467,8 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     # A bare `hello`: the token on stdin (v8). With the token: deprecated, older bots.
     "hello": re.compile(rf"hello(?: (?P<token>{_TOKEN_RE}))?"),
     "status": re.compile(r"status"),
-    "apply": re.compile(rf"apply target=(?P<target>{_HOST}) tcp=(?P<tcp>{_PORTS}) udp=(?P<udp>{_PORTS})"),
+    "apply": re.compile(rf"apply target=(?P<target>{_HOST}) tcp=(?P<tcp>{_PORTS}) udp=(?P<udp>{_PORTS})"
+                        rf"(?: opt=(?P<opt>none|{_PORTS}))?"),
     "update": re.compile(r"update"),
     "update-status": re.compile(r"update-status"),
     "rollback": re.compile(r"rollback"),
@@ -469,6 +493,14 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "pkg-check": re.compile(r"pkg-check(?: refresh=(?P<refresh>[01]))?"),
     "pkg-upgrade": re.compile(r"pkg-upgrade scope=(?P<scope>security|all)"),
     "pkg-status": re.compile(r"pkg-status"),
+    "failover-set": re.compile(
+        rf"failover-set sni=(?P<sni>{_HOST}) fails=(?P<fails>[0-9]{{1,2}}) window=(?P<window>[0-9]{{1,4}})"
+        rf" interval=(?P<interval>[0-9]{{1,5}}) back=(?P<back>[0-9]{{1,5}})"
+        rf"(?: via=(?P<via>{_VIA}(?:,{_VIA}){{0,{MAX_BACKUPS - 1}}}))?"
+    ),
+    "failover-off": re.compile(r"failover-off"),
+    "failover-return": re.compile(r"failover-return"),
+    "probe": re.compile(rf"probe targets=(?P<targets>{_PROBE}(?:,{_PROBE}){{0,{MAX_PROBES - 1}}})"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
 
@@ -820,6 +852,12 @@ def ports_of(raw: str) -> list[int]:
         return []
 
 
+def optional_tcp(env: str) -> list[int]:
+    """RELAY_OPTIONAL_TCP_PORTS; empty = none (not 443, unlike the forwarded ports)."""
+    raw = env_value(env, "RELAY_OPTIONAL_TCP_PORTS")
+    return ports_of(raw) if raw else []
+
+
 def live_target() -> str | None:
     out = run(["nft", "list", "table", "ip", "vpnrelay"], timeout=10)
     if out.returncode != 0:
@@ -1048,6 +1086,61 @@ def packages_summary() -> dict[str, Any]:
     }
 
 
+def _failover(*args: str, timeout: int) -> tuple[int, dict[str, Any]]:
+    """vpn-relay-failover <args>: its exit code and its one JSON object ({} = nothing usable)."""
+    out = run([FAILOVER_HELPER, *args], timeout=timeout)
+    data = _pkg_json(out.stdout[:FAILOVER_MAX]) or {}
+    if not data:
+        data = {"error": tail(out.stderr or out.stdout or f"exit {out.returncode}")[:300]}
+    return out.returncode, data
+
+
+def _failover_state(raw: Any) -> dict[str, Any]:
+    """What the bot needs of the helper's state, slimmed and checked."""
+    state: dict[str, Any] = raw if isinstance(raw, dict) else {}
+
+    def text(value: Any, limit: int = 200) -> str:
+        return str(value)[:limit] if isinstance(value, str | int | float) else ""
+
+    def when(value: Any) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    upstreams: dict[str, Any] = {}
+    rows = state.get("upstreams")
+    for ident, row in list(rows.items())[:MAX_BACKUPS + 1] if isinstance(rows, dict) else []:
+        if isinstance(row, dict):
+            raw_ports = row.get("ports")
+            ports: dict[str, Any] = raw_ports if isinstance(raw_ports, dict) else {}
+            upstreams[text(ident, 32)] = {
+                "ip": text(row.get("ip"), 45), "ok": row.get("ok") if isinstance(row.get("ok"), bool) else None,
+                "at": when(row.get("at")), "ms": when(row.get("ms")), "stage": text(row.get("stage"), 32),
+                "error": text(row.get("error")), "udp": row.get("udp") if isinstance(row.get("udp"), bool) else None,
+                "ports": {text(p, 5): ok is True for p, ok in list(ports.items())[:MAX_PORTS]},
+            }
+    last = state.get("last_switch")
+    fails = state.get("fails")
+    return {
+        "current": text(state.get("current"), 32), "ip": text(state.get("ip"), 45), "status": text(state.get("status"), 32),
+        "at": when(state.get("at")), "net": text(state.get("net"), 16), "fails": len(fails) if isinstance(fails, list) else 0,
+        "error": text(state.get("error")), "conntrack": state.get("conntrack") is True, "upstreams": upstreams,
+        "last_switch": {
+            "at": when(last.get("at")), "from": text(last.get("from"), 32), "to": text(last.get("to"), 32),
+            "reason": text(last.get("reason"), 32), "auto": last.get("auto") is True,
+            "stage": text(last.get("stage"), 32), "error": text(last.get("error")),
+        } if isinstance(last, dict) else None,
+    }
+
+
+def failover_facts() -> dict[str, Any]:
+    """{"enabled": False} — this relay does not choose; else its config and state."""
+    _, data = _failover("status", timeout=20)
+    if data.get("enabled") is not True:
+        return {"enabled": False}
+    config = data.get("config")
+    return {"enabled": True, "config": config if isinstance(config, dict) else {}, "state": _failover_state(data.get("state")),
+            "error": str(data.get("error") or "")[:300]}
+
+
 def fetch_releases(git: list[str]) -> subprocess.CompletedProcess[str]:
     """git fetch of origin and its tags, tried again while its error is the network's
     (FETCH_TRIES); the last attempt's result."""
@@ -1091,6 +1184,8 @@ def facts(*, with_check: bool) -> dict[str, Any]:
         "ssh_migration": ssh_migration(),
         "reboot": reboot_facts(env),
         "packages": packages_summary(),
+        "optional_tcp": optional_tcp(env),
+        "failover": failover_facts(),
     }
     # NO PERSONAL KEY, NO KEY-ONLY (module docstring): the count, and the drift only where
     # the repo's key-only values are expected — with a personal key to log in with.
@@ -1204,6 +1299,11 @@ def cmd_apply(args: dict[str, str]) -> dict[str, Any]:
         if not resolve(target):
             raise Failed(f"{target} does not resolve to an IPv4 address on the relay — nothing changed")
         before = read_env()
+        optional = parse_ports(args["opt"]) if args.get("opt", "none") != "none" else []
+        if "opt" not in args:
+            optional = [port for port in optional_tcp(before) if port in tcp]
+        if 443 in optional or not set(optional) <= set(tcp):
+            raise Refused("opt: only forwarded tcp ports other than 443")
         # apply rewrites the last-known address for the NEW name; a rollback whose old
         # name does not resolve right now needs the old one back, or it is refused (20).
         cache_before = read_text_or_none(UPSTREAM_STATE)
@@ -1214,6 +1314,9 @@ def cmd_apply(args: dict[str, str]) -> dict[str, Any]:
                 "RELAY_UPSTREAM_HOST": target,
                 "RELAY_FORWARD_TCP_PORTS": ",".join(map(str, tcp)),
                 "RELAY_FORWARD_UDP_PORTS": ",".join(map(str, udp)),
+                # None (no such line) while there is none: the .env of a relay without proxies
+                # stays what it was.
+                "RELAY_OPTIONAL_TCP_PORTS": ",".join(map(str, optional)) or None,
             },
         )
         write_atomic(ENV_FILE, after)
@@ -1264,6 +1367,63 @@ def cmd_check_sni(args: dict[str, str]) -> dict[str, Any]:
                          f".env put back: {tail(checked.stdout + checked.stderr)}")
         return {"check_sni": sni, "changed": True, "tls": _tls_verdict(checked, sni),
                 "check": {"rc": checked.returncode, "lines": _check_lines(checked)}, **facts(with_check=False)}
+
+
+def _failover_done(rc: int, data: dict[str, Any]) -> dict[str, Any]:
+    if rc == 0 and data.get("ok") is True:
+        return failover_facts()
+    error = str(data.get("error") or f"vpn-relay-failover exit {rc}")[:300]
+    if rc == E_REFUSED:
+        raise Refused(f"failover: {error}")
+    if rc == E_BUSY:
+        raise Busy(error)
+    raise Failed(error, extra={"failover": failover_facts(), "refused": str(data.get("reason") or "")[:32],
+                               "stage": str(data.get("stage") or "")[:32]})
+
+
+def cmd_failover_set(args: dict[str, str]) -> dict[str, Any]:
+    """`failover-set …`: the helper checks the values, keeps them and makes one pass."""
+    argv = [f"sni={args['sni']}", f"fails={args['fails']}", f"window={args['window']}",
+            f"interval={args['interval']}", f"return={args['back']}"]
+    if args.get("via"):
+        argv.append(f"via={args['via']}")
+    with exclusive():
+        require_paired()
+        rc, data = _failover("set", *argv, timeout=300)
+        return {"failover": _failover_done(rc, data)}
+
+
+def cmd_failover_off(_: dict[str, str]) -> dict[str, Any]:
+    with exclusive():
+        require_paired()
+        rc, data = _failover("off", timeout=300)
+        return {"failover": _failover_done(rc, data)}
+
+
+def cmd_failover_return(_: dict[str, str]) -> dict[str, Any]:
+    with exclusive():
+        require_paired()
+        rc, data = _failover("return", timeout=300)
+        return {"failover": _failover_done(rc, data)}
+
+
+def cmd_probe(args: dict[str, str]) -> dict[str, Any]:
+    """`probe targets=…` — read-only, no lock: it may run while an update goes on."""
+    require_paired()
+    targets = args["targets"].split(",")
+    rc, data = _failover("probe", *targets, timeout=60)
+    if rc == E_REFUSED:
+        raise Refused(f"probe: {str(data.get('error') or '')[:300]}")
+    rows = data.get("targets")
+    if rc != 0 or not isinstance(rows, dict):
+        raise Failed(str(data.get("error") or f"vpn-relay-failover exit {rc}")[:300])
+    found: dict[str, Any] = {}
+    for target in targets:
+        raw = rows.get(target)
+        row: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        found[target] = {"ok": row.get("ok") is True, "stage": str(row.get("stage") or "")[:32],
+                         "error": str(row.get("error") or "")[:200], "ip": str(row.get("ip") or "")[:45]}
+    return {"probe": {"net": str(data.get("net") or "ok")[:16], "targets": found}}
 
 
 def _check_lines(done: subprocess.CompletedProcess[str]) -> list[str]:
@@ -2286,6 +2446,10 @@ COMMANDS = {
     "pkg-check": cmd_pkg_check,
     "pkg-upgrade": cmd_pkg_upgrade,
     "pkg-status": cmd_pkg_status,
+    "failover-set": cmd_failover_set,
+    "failover-off": cmd_failover_off,
+    "failover-return": cmd_failover_return,
+    "probe": cmd_probe,
 }
 
 

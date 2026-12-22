@@ -603,6 +603,10 @@ OUT_OF_REPO_HELPERS=(
   # `status` (net) and its update's gate run it, deploy.sh names a failed fetch with it —
   # `required` on every relay. The main server runs the checkout's copy (deploy_fetch_reason).
   "scripts/vpn-relay-netcheck|/usr/local/sbin/vpn-relay-netcheck|required|relay"
+  # An internal relay's choice of its upstream (docs/relay-roles.md): executed by
+  # vpn-relay-failover.service (deploy/relay/) and by the agent (`failover-*`, `probe`,
+  # `status`) — `required` on every relay; it does nothing until the bot switches it on.
+  "scripts/vpn-relay-failover|/usr/local/sbin/vpn-relay-failover|required|relay"
   # THE OS packages engine (docs/packages.md): executed by vpn-pkg-check.service (a
   # MANAGED_HOST_FILES unit of BOTH roles), by the relay agent (`pkg-upgrade` starts its
   # `run` in vpn-pkg-update.service) and loaded by the wizard's `packages` mode on main —
@@ -8239,6 +8243,29 @@ relay_retire_legacy_nft() {
 # Phase 2, relay. Nothing is stopped for the backup, nor later: a running relay is
 # reloaded (ExecReload swaps both tables in one transaction, no ExecStop), so it keeps
 # forwarding throughout; established flows keep their conntrack NAT anyway.
+# conntrack-tools — what drops the tracked flows to a dead upstream after a failover
+# (vpn-relay-apply's flush_flows, docs/relay-roles.md). Best effort, after the deploy is
+# over: without it a switch still happens and the clients reconnect after their own
+# timeouts, so a package mirror that is down fails no deploy — DEPLOY OK says so.
+case "${DEPLOY_SELFTEST:-0}" in
+  1) RELAY_APT_GET="${RELAY_APT_GET:-/nonexistent/vpn-bot-selftest/apt-get}" ;;  # a test installs nothing
+  *) RELAY_APT_GET="apt-get" ;;
+esac
+RELAY_CONNTRACK_NOTE=""
+relay_ensure_conntrack() {
+  local out
+  if command -v conntrack >/dev/null 2>&1; then return 0; fi
+  log "conntrack is not installed — installing it (apt-get, noninteractive; docs/relay-roles.md)"
+  if ! out="$(DEBIAN_FRONTEND=noninteractive "$RELAY_APT_GET" -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends conntrack 2>&1)"; then
+    out="$( { DEBIAN_FRONTEND=noninteractive "$RELAY_APT_GET" -o DPkg::Lock::Timeout=120 update -qq \
+              && DEBIAN_FRONTEND=noninteractive "$RELAY_APT_GET" -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends conntrack; } 2>&1)" || true
+  fi
+  hash -r
+  if command -v conntrack >/dev/null 2>&1; then log "conntrack installed"; return 0; fi
+  RELAY_CONNTRACK_NOTE="conntrack could not be installed (${out##*$'\n'}) — after a switch to another upstream the clients reconnect only after their own timeouts"
+  warn "$RELAY_CONNTRACK_NOTE"
+}
+
 relay_phase2() {
   local out rc entry listing legacy_before input_status probe_why u dst units_rows nl dnat
   local -a mh_paths=() unit_paths=() helper_paths=()
@@ -8387,6 +8414,7 @@ relay_phase2() {
   legacy_before="absent"
   [[ -e "$RELAY_LEGACY_NFT" ]] && legacy_before="present"
   relay_retire_legacy_nft
+  relay_ensure_conntrack
   rotate_backups
   ssh_port_after_deploy
   delete_merged_branches
@@ -8416,6 +8444,7 @@ relay_phase2() {
 EOF
   host_invariants_report_rows
   printf '=============================\n\n'
+  [[ -z "$RELAY_CONNTRACK_NOTE" ]] || deploy_warn_marker conntrack_missing "$RELAY_CONNTRACK_NOTE"
   if [[ -n "$RELAY_UPSTREAM_PREEXISTING" ]]; then
     deploy_warn_marker upstream_preexisting "upstream unreachable before and after (pre-existing): ${RELAY_UPSTREAM_PREEXISTING}"
     cat <<EOF

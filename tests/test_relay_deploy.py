@@ -50,6 +50,7 @@ RELAY_UNIT_FILES = sorted(
 RELAY_UNIT_NAMES = {p.name for p in RELAY_UNIT_FILES}
 RESOLVE_TIMER = "vpn-relay-resolve.timer"
 RESOLVE_SERVICE = "vpn-relay-resolve.service"
+FAILOVER_TIMER = "vpn-relay-failover.timer"
 FIXTURES = ROOT / "tests" / "fixtures" / "relay"
 MANUAL_UNIT = FIXTURES / "vpn-relay.manual.service"
 CAPTURED_RULESET = FIXTURES / "vpn-relay.nft"
@@ -411,10 +412,10 @@ def test_scan_on_a_relay_sees_only_the_relay_helpers(tmp_path: Path) -> None:
     rows = [ln for ln in out.split("\n--SC--\n")[0].splitlines() if "|" in ln]
     assert [r.split("|")[0] for r in rows] == ["vpn-relay-apply", "vpn-relay-agent", "vpn-bot-host-check",
                                                "vpn-bot-ssh-port", "vpn-relay-reboot", "vpn-relay-netcheck",
-                                               "vpn-pkg-update"]
+                                               "vpn-relay-failover", "vpn-pkg-update"]
     assert [r.rsplit("|", 2)[1:] for r in rows] == [
         ["absent", "required"], ["absent", "absent-ok"], ["absent", "required"], ["absent", "required"],
-        ["absent", "required"], ["absent", "required"], ["absent", "required"],
+        ["absent", "required"], ["absent", "required"], ["absent", "required"], ["absent", "required"],
     ]
 
 
@@ -729,9 +730,10 @@ def test_relay_phase2_migrates_the_hand_installed_relay(tmp_path: Path) -> None:
     sc = [ln.removeprefix("systemctl ") for ln in host.log("systemctl")]
     mutating = [c for c in sc if c.split()[0] not in {"is-active", "is-enabled"}]
     assert mutating == [
-        "daemon-reload", "enable --quiet vpn-relay.service", f"enable --quiet {RESOLVE_TIMER}",
-        "reload-or-restart vpn-relay.service", f"start {RESOLVE_TIMER}",
-    ], "the oneshot the timer runs is never started by the deploy; a running relay is reloaded, never stopped"
+        "daemon-reload", "enable --quiet vpn-relay.service", f"enable --quiet {FAILOVER_TIMER}",
+        f"enable --quiet {RESOLVE_TIMER}", "reload-or-restart vpn-relay.service",
+        f"start {FAILOVER_TIMER}", f"start {RESOLVE_TIMER}",
+    ], "the oneshot a timer runs is never started by the deploy; a running relay is reloaded, never stopped"
     assert f"git checkout --quiet --force --detach {TARGET_SHA}" in host.log("git"), "detached at the target"
     assert not any(" -B " in c for c in host.log("git")), "a relay never moves a branch"
     assert "nft list ruleset" in host.log("nft"), "one DNAT per forwarded port in the whole ruleset"
@@ -1057,7 +1059,7 @@ def test_relay_env_example_covers_the_keys_the_helper_reads() -> None:
         "RELAY_WAN_IFACE", "RELAY_CHECK_SNI",
         "RELAY_CONNTRACK_MAX", "RELAY_CONNTRACK_TCP_ESTABLISHED_TIMEOUT",
         "RELAY_INPUT_FILTER", "RELAY_INPUT_EXTRA_TCP", "RELAY_INPUT_EXTRA_UDP",
-        "RELAY_INPUT_CLOSED_TCP", "RELAY_INPUT_CLOSED_UDP", "RELAY_CONFIRM_URL",
+        "RELAY_INPUT_CLOSED_TCP", "RELAY_INPUT_CLOSED_UDP", "RELAY_CONFIRM_URL", "RELAY_OPTIONAL_TCP_PORTS",
     }
     for key in [*keys, "NODE_ROLE"]:
         assert re.search(rf"^#? ?{key}=", example, re.M), key

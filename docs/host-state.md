@@ -148,6 +148,7 @@ The relay runs no bot, so it sends no offsite backup: its files come back from t
 | `/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf` | repo-managed (`unit`) | deploy.sh | `ExecCondition=vpn-relay-reboot check`: a run is skipped while an update, a rollback, a deploy or an SSH port migration runs |
 | `/usr/local/sbin/vpn-relay-reboot` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | renders the slot, guards the reboot |
 | `/usr/local/sbin/vpn-relay-netcheck` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | the network check: the agent's `status` (`net`) and the gate of an update — [relay.md](relay.md#when-the-relays-network-is-broken); read-only, never touches the host's DNS |
+| `/usr/local/sbin/vpn-relay-failover` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | an internal relay's choice of its upstream — [relay-roles.md](relay-roles.md); run by `vpn-relay-failover.timer` and the agent, idle until the bot switches it on |
 | `/etc/systemd/system/vpn-pkg-check.service`, `.timer`, `/usr/local/sbin/vpn-pkg-update` | repo-managed (`unit`, `OUT_OF_REPO_HELPERS`) | deploy.sh | as on main: the daily OS packages check; the agent's `pkg-*` requests run the same engine, an upgrade in `vpn-pkg-update.service` (the scheduled reboot waits for it) — [packages.md](packages.md) |
 | `/etc/cloud/cloud-init.disabled` | repo-managed (`plain`) | deploy.sh | cloud-init stays off |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf`, `/etc/sudoers.d/90-cloud-init-users` | retired | — | cloud-init's password login and `NOPASSWD:ALL` grant |

@@ -958,6 +958,7 @@ STRINGS: dict[str, str] = {
     "deploy_step_verify": "проверка после рестарта",
     "deploy_warn_flaky_tests": "НЕСТАБИЛЬНЫЕ ТЕСТЫ: упали в Phase 1 и прошли при повторе только их — деплой продолжен, тесты надо чинить",
     "deploy_warn_upstream_preexisting": "upstream недоступен и до, и после деплоя (не из-за деплоя: main не отвечает с этого relay)",
+    "deploy_warn_conntrack_missing": "На relay не поставился пакет <code>conntrack</code>: после переключения на другой апстрим клиенты переподключатся не сразу, а по своим тайм-аутам. Следующее обновление relay попробует ещё раз",
     "deploy_warn_no_personal_key": "<b>В authorized_keys root на relay нет вашего личного ключа</b> — вход только по ключу НЕ включён и SSH-порт НЕ перенесён, пока вы не добавите свой ключ («🔑 Добавить мой SSH-ключ» на странице relay)",
     "deploy_warn_tests_unlimited": "тесты шли без ограничения памяти (лимит cgroup на этом хосте недоступен; pytest всё равно первым идёт под OOM killer)",
     "relay_agent_ask_forward": "Сейчас: {current}\n\nОтправьте новую цель и порты в том же виде: <code>vpn.example.com tcp=443 udp=443</code> (tcp/udp можно не указывать — останутся прежние). Если новая цель не ответит, relay откатит изменение сам.",

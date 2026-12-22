@@ -201,7 +201,7 @@ RELAY_CODE_SKEW=300
 # venv`, which needs ensurepip — Debian/Ubuntu ship it apart, in python3.X-venv, and a
 # fresh Ubuntu 24.04 relay stopped there ("ensurepip is not available"). deploy.sh
 # installs it itself on a relay this installer predates (ensure_python_venv).
-APT_RELAY_PACKAGES=(git ca-certificates curl nftables python3-venv)
+APT_RELAY_PACKAGES=(git ca-certificates curl nftables python3-venv conntrack)
 
 APT_PACKAGES=(git python3-venv ca-certificates curl)
 APT_OPTIONAL_PACKAGES=(qrencode)

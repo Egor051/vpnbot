@@ -1,0 +1,28 @@
+# vpnbot L4 relay — an INTERNAL relay chooses its upstream itself (docs/relay-roles.md).
+#
+# One pass: probe the upstream in use (TLS + HTTP + tcp 2096); after N failures in a row,
+# when the relay's own network works, move every forwarded port to the next live one.
+# vpn-relay-failover.timer runs it every 30 s.
+#
+# Without /etc/vpn-relay/failover.json — the bot writes it when the feature is switched on
+# for this relay — systemd skips the start: a relay that does not choose runs nothing.
+#
+# Installed verbatim from deploy/relay/ by scripts/install.sh (relay mode) and by
+# scripts/deploy.sh (role relay) — never started by either: the timer runs it.
+[Unit]
+Description=vpnbot L4 relay: probe the upstream and fail over to a live one
+After=network-online.target vpn-relay.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/sbin/vpn-relay-failover
+ConditionPathExists=/etc/vpn-relay/failover.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpn-relay-failover run
+# The JSON is for the agent; what matters (a switch, a new failure) goes to stderr.
+StandardOutput=null
+# A pass takes under a minute at worst; a hung one must not stop the timer for good.
+TimeoutStartSec=4min
+# Every 30 s: only the helper's own lines, not systemd's «Starting… / Finished…» pair.
+LogLevelMax=notice
+SyslogLevel=notice

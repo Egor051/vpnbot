@@ -948,6 +948,7 @@ STRINGS: dict[str, str] = {
     "deploy_step_verify": "verify after the restart",
     "deploy_warn_flaky_tests": "FLAKY TESTS: failed in Phase 1 and passed when only they were run again — the deploy went on, the tests need fixing",
     "deploy_warn_upstream_preexisting": "upstream unreachable before and after the deploy (not caused by it: main does not answer from this relay)",
+    "deploy_warn_conntrack_missing": "The <code>conntrack</code> package could not be installed on the relay: after a switch to another upstream clients reconnect after their own timeouts, not at once. The next relay update tries again",
     "deploy_warn_no_personal_key": "<b>root's authorized_keys on the relay holds no personal key of yours</b> — key-only login NOT enabled and the SSH port NOT moved until you add your own key («🔑 Add my SSH key» on the relay's page)",
     "deploy_warn_tests_unlimited": "the tests ran without a memory limit (no cgroup limit on this host; pytest still goes first to the OOM killer)",
     "relay_agent_ask_forward": "Now: {current}\n\nSend the new target and ports in the same form: <code>vpn.example.com tcp=443 udp=443</code> (tcp/udp may be left out — they stay as they are). If the new target does not answer, the relay rolls the change back itself.",

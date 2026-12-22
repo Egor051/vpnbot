@@ -86,6 +86,9 @@ MAX_JUMP_OPEN = 32
 # An ed25519 public key's base64 blob: "ssh-ed25519" + 32 bytes, always 68 characters.
 _ED25519_BLOB = r"AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}"
 _JUMP_OPEN = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}"
+# `failover-set` / `probe` (docs/relay-roles.md): an upstream, a target.
+_VIA = r"[a-z0-9][a-z0-9-]{0,31}@[A-Za-z0-9.-]{1,253}"
+_PROBE = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}/[A-Za-z0-9.-]{1,253}"
 # The whitelist of scripts/vpn-relay-agent, again: nothing else is ever sent.
 # tests/test_relay_jump.py runs both on the same requests.
 _REQUEST = re.compile(
@@ -96,6 +99,10 @@ _REQUEST = re.compile(
     r"|pkg-check(?: refresh=[01])?|pkg-upgrade scope=(?:security|all)|pkg-status"
     r"|sshd-override-off path=/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
     r"|apply target=[A-Za-z0-9.-]{1,253} tcp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7} udp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"
+    r"(?: opt=(?:none|[0-9]{1,5}(?:,[0-9]{1,5}){0,7}))?"
+    r"|failover-set sni=[A-Za-z0-9.-]{1,253} fails=[0-9]{1,2} window=[0-9]{1,4} interval=[0-9]{1,5} back=[0-9]{1,5}"
+    rf"(?: via={_VIA}(?:,{_VIA}){{0,3}})?|failover-off|failover-return"
+    rf"|probe targets={_PROBE}(?:,{_PROBE}){{0,7}}"
     rf"|jump key={_ED25519_BLOB} open={_JUMP_OPEN}(?:,{_JUMP_OPEN}){{0,{MAX_JUMP_OPEN - 1}}}"
 )
 

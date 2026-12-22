@@ -260,7 +260,7 @@ def test_stop_order_is_timers_then_services_then_the_data_plane(tmp_path: Path) 
     timers = [n for n in order if n.endswith(".timer")]
     assert order[: len(timers)] == timers and EXTRA_TIMER in timers and "vpn-relay-resolve.timer" in timers
     assert order[-1] == DATA_PLANE
-    assert set(order[len(timers) : -1]) == {EXTRA_SERVICE, "vpn-relay-resolve.service"}
+    assert set(order[len(timers) : -1]) == {EXTRA_SERVICE, "vpn-relay-resolve.service", "vpn-relay-failover.service"}
     assert agent.stop_order([DATA_PLANE, "b.service", "a.timer", "a.timer"]) == ["a.timer", "b.service", DATA_PLANE]
 
 
@@ -1560,10 +1560,11 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
     assert rc == 3 and not [c for c in host.calls() if c.startswith("vpn-relay-apply")]
 
 
-def test_the_agent_says_version_14() -> None:
-    assert agent.AGENT_VERSION == "14" and "input-filter" in agent.COMMANDS
+def test_the_agent_says_version_15() -> None:
+    assert agent.AGENT_VERSION == "15" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback",
-            "authorized-key-add", "reboot-offset-set", "pkg-check", "pkg-upgrade", "pkg-status"} <= set(agent.COMMANDS)
+            "authorized-key-add", "reboot-offset-set", "pkg-check", "pkg-upgrade", "pkg-status",
+            "failover-set", "failover-off", "failover-return", "probe"} <= set(agent.COMMANDS)
 
 
 # --------------------------------------------------------------------------- #

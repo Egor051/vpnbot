@@ -534,7 +534,14 @@ def test_relay_helper_is_registered_for_the_relay_role_only() -> None:
         "required",
         "relay",
     )
-    relay_only = ("vpn-relay-apply", "vpn-relay-agent", "vpn-relay-reboot", "vpn-relay-netcheck")
+    # An internal relay's failover (docs/relay-roles.md): a timer and the agent run it.
+    assert registry["vpn-relay-failover"] == (
+        "scripts/vpn-relay-failover",
+        "/usr/local/sbin/vpn-relay-failover",
+        "required",
+        "relay",
+    )
+    relay_only = ("vpn-relay-apply", "vpn-relay-agent", "vpn-relay-reboot", "vpn-relay-netcheck", "vpn-relay-failover")
     others = {name: entry[3] for name, entry in registry.items() if name not in relay_only}
     # The host invariants check, the SSH port helper and the OS packages engine run on both
     # roles (vpn-bot-host-check.service, vpn-bot-ssh-port.service and vpn-pkg-check.service are

@@ -25,6 +25,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -459,7 +460,8 @@ def test_verify_check_codes(tmp_path: Path, rc: int, ok: bool) -> None:
 def test_verify_needs_the_timer(tmp_path: Path) -> None:
     result = _verify(tmp_path, check_rc=0, ruleset=ONE, timer=3)
     assert result.returncode != 0
-    assert "vpn-relay-resolve.timer не активен" in result.stderr + result.stdout
+    # Every timer of the set, whichever is asked first (here none is active).
+    assert re.search(r"vpn-relay-[a-z]+\.timer не активен", result.stderr + result.stdout)
 
 
 # ── the dispatch ─────────────────────────────────────────────────────────────
