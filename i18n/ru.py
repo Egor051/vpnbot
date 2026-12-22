@@ -3572,6 +3572,8 @@ STRINGS: dict[str, str] = {
     "packages_relay_done_failed": "❌ {name}: обновление пакетов ({scope}) не удалось — {reason}: {message}",
     "packages_relay_refused": "⛔ {name}: обновление пакетов ({scope}) не начато — {reason}",
     "packages_relay_lost": "⚠️ {name}: обновление пакетов ({scope}) не подтвердилось ({outcome}) — проверьте «📦 Пакеты ОС»",
+    "packages_relay_waiting": "Слежу дальше: следующие relay не обновляются, пока не станет известно, чем закончилось здесь (не дольше суток). Relay больше нет? Отключите его агента — очередь пойдёт дальше.",
+    "packages_relay_stopped": "За сутки результат так и не стал известен — очередь остановлена, не обновлялись: {n}.",
     "packages_relay_remaining": "Дальше в очереди: {n}",
     "packages_run_conffiles": "Оставлены ваши версии конфигов (версия пакета — рядом, .dpkg-dist): {files}",
     "packages_run_restarted": "Перезапущены: {units}",

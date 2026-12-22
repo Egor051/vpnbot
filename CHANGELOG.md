@@ -112,7 +112,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `is-system-running`, and a reboot required with its reason (kernel / glibc / systemd / dbus), with
     «🔁 Безопасный ребут» on main. A new kernel whose amneziawg DKMS module is not built blocks the reboot,
     with the reason.
-  - «All relays» run one at a time, with a report each. The scheduled reboot of main and of the relays is
+  - «All relays» run one at a time, with a report each; a second chain is refused. While the state of one is
+    unknown (still upgrading past the limit, or unreachable), the queue waits. The scheduled reboot of main and of the relays is
     skipped while a packages upgrade runs (main: the new drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`,
     `ExecCondition=vpn-pkg-update reboot-guard`). The engine reads a command's output in bounded chunks
     (its tail only, lines cut). TOTP: `wizard_packages`, `packages_relay`, `packages_settings`. docs/packages.md.

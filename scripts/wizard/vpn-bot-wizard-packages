@@ -121,7 +121,7 @@ def step_plan(ctx: Any) -> int:
     packages = data["packages"]
     names = engine.selected(packages, scope, data["held"])
     chosen = [p for p in packages if p["name"] in set(names)]
-    items: list[dict[str, str]] = list(data["preflight"])
+    items: list[dict[str, str]] = engine.scope_preflight(data, scope)
     if not data["ok"]:
         items.append({"level": "red", "key": "apt", "text": data["error"]})
     update = data["update"]

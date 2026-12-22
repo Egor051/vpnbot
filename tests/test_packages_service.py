@@ -28,11 +28,13 @@ from models.dto import RelayAgent
 from services.errors import InvalidOperation, ServiceError
 from services.packages import (
     FOLLOW_INTERVAL,
+    FOLLOW_LIMIT,
     MAIN,
     META_AUTO,
     META_SETTINGS,
     TICK_EVERY_SECONDS,
     TRACK_KIND,
+    UNRESOLVED_INTERVAL,
     PackagesNotice,
     PackagesService,
     PackagesSettings,
@@ -520,6 +522,128 @@ async def test_a_second_chain_is_refused_while_one_runs(tmp_path: Path) -> None:
     assert caught.value.key == "packages_relay_busy"
     with pytest.raises(InvalidOperation):
         await world.svc.start_relays(ADMIN, [3], "dist-upgrade")
+
+
+async def test_two_chains_never_start_together(tmp_path: Path) -> None:
+    """Two admins press at once: the second is refused although the first relay has not
+    answered yet (its operation is watched from before the start)."""
+    world = World(tmp_path, [managed(3, "ru3", summary()), managed(5, "ru5", summary())])
+    world.relays.statuses = {3: [run_status("ok")], 5: [run_status("ok")]}
+    gate = asyncio.Event()
+    plain = world.relays.packages_upgrade
+
+    async def slow(actor: int | None, relay_id: int, scope: str) -> dict[str, Any]:
+        await gate.wait()
+        return await plain(actor, relay_id, scope)
+
+    world.relays.packages_upgrade = slow  # type: ignore[method-assign]
+    first = asyncio.create_task(world.svc.start_relays(ADMIN, [3], "security"))
+    second = asyncio.create_task(world.svc.start_relays(ADMIN, [5], "security"))
+    done, _pending = await asyncio.wait({first, second}, timeout=1, return_when=asyncio.FIRST_COMPLETED)
+    assert done == {second}
+    refused = second.exception()
+    assert isinstance(refused, InvalidOperation) and refused.key == "packages_relay_busy"
+    await world.mode("auto_security")
+    await world.tick()  # the window's own chain waits too
+    assert [op.target for op in await world.tracked.all()] == ["3"], "a restart now would go on watching it"
+    gate.set()
+    await first
+    await world.settle()
+    assert [c for c in world.relays.calls if c.startswith("upgrade")] == [f"upgrade 3 security {ADMIN}"]
+
+
+async def test_no_chain_starts_between_two_relays_of_another(tmp_path: Path) -> None:
+    world = World(tmp_path, [managed(3, "ru3", summary()), managed(5, "ru5", summary()), managed(6, "ru6", summary())])
+    world.relays.statuses = {3: [run_status("ok")], 5: [run_status("ok")], 6: [run_status("ok")]}
+    refused: list[str] = []
+
+    async def report(rep: RelayRunReport) -> None:
+        if rep.kind == "done" and rep.relay_id == 3:
+            with pytest.raises(InvalidOperation) as caught:
+                await world.svc.start_relays(ADMIN, [6], "security")
+            refused.append(caught.value.key or "")
+
+    world.svc.report = report
+    await world.svc.start_relays(ADMIN, [3, 5], "security")
+    await world.settle()
+    assert refused == ["packages_relay_busy"]
+    assert [c.split()[1] for c in world.relays.calls if c.startswith("upgrade")] == ["3", "5"]
+    await world.svc.start_relays(ADMIN, [6], "security")  # the chain is over: the next one starts
+    await world.settle()
+
+
+async def test_an_upgrade_past_the_limit_holds_the_queue_until_it_ends(tmp_path: Path) -> None:
+    """The relay still reports «running» after FOLLOW_LIMIT: told once, watched on (also
+    after a restart), no other chain, and the next relay starts only when it has ended."""
+    world = World(tmp_path, [managed(3, "ru3", summary()), managed(5, "ru5", summary())])
+    asked = int(FOLLOW_LIMIT / FOLLOW_INTERVAL) + 20
+    world.relays.statuses = {3: [run_status("running", step="upgrade")] * asked + [run_status("ok")],
+                             5: [run_status("ok")]}
+    seen: list[tuple[str, int, bool]] = []
+
+    async def report(rep: RelayRunReport) -> None:
+        if rep.kind == "progress":
+            return
+        seen.append((rep.kind, rep.relay_id, rep.waiting))
+        if rep.kind == "lost":
+            assert [op.target for op in await world.tracked.all()] == ["3"]
+            with pytest.raises(InvalidOperation):
+                await world.svc.start_relays(ADMIN, [5], "security")
+            assert "upgrade 5 security 1" not in world.relays.calls
+
+    world.svc.report = report
+    await world.svc.start_relays(ADMIN, [3, 5], "security")
+    await world.settle()
+    assert seen == [("lost", 3, True), ("done", 3, False), ("done", 5, False)]
+    assert await world.tracked.all() == []
+
+
+@pytest.mark.parametrize("how", ["answers_again", "removed", "a_day"])
+async def test_an_unreachable_relay_holds_the_queue_until_its_state_is_known(tmp_path: Path, how: str) -> None:
+    """Its start was sent and nothing is heard since: it may be upgrading — or down. The
+    others wait until it answers, the admin removes its agent, or a day has passed."""
+    world = World(tmp_path, [managed(3, "ru3", summary()), managed(5, "ru5", summary())])
+    gone = RelaySshError("нет связи", key="relay_ssh_timeout")
+    world.relays.statuses = {3: [gone], 5: [run_status("ok")]}
+    timer = world.svc.timer
+    waits = 0
+
+    async def wait(event: asyncio.Event, timeout: float) -> bool:
+        nonlocal waits
+        if timeout == UNRESOLVED_INTERVAL:
+            waits += 1
+            world.clock[0] += timeout
+            if waits == 3 and how == "answers_again":
+                world.relays.statuses[3] = [run_status("ok", installed=["openssl"])]
+            if waits == 3 and how == "removed":
+                world.relays.relays = [r for r in world.relays.relays if r.id != 3]
+        return await Timer.wait(timer, event, timeout)  # type: ignore[arg-type]
+
+    timer.wait = wait  # type: ignore[method-assign]
+    await world.svc.start_relays(ADMIN, [3, 5], "security")
+    await world.settle()
+    final = [(r.kind, r.relay, r.waiting, r.stopped) for r in world.reports if r.kind != "progress"]
+    upgraded = [c.split()[1] for c in world.relays.calls if c.startswith("upgrade")]
+    assert final[0] == ("lost", "ru3", True, False) and waits >= 3
+    if how == "answers_again":
+        assert final[1:] == [("done", "ru3", False, False), ("done", "ru5", False, False)] and upgraded == ["3", "5"]
+    elif how == "removed":
+        assert final[1:] == [("done", "ru5", False, False)] and upgraded == ["3", "5"]
+    else:
+        assert final[1:] == [("lost", "ru3", False, True)] and world.reports[-1].remaining == 1
+        assert upgraded == ["3"], "never started on a guess"
+    assert await world.tracked.all() == []
+
+
+async def test_an_unresolved_upgrade_is_watched_on_after_a_restart_without_a_second_alert(tmp_path: Path) -> None:
+    world = World(tmp_path, [managed(3, "ru3", summary()), managed(5, "ru5", summary())])
+    await world.tracked.put(TrackedOp(
+        kind=TRACK_KIND, target="3", started_at=STARTED, initiator=ADMIN,
+        data={"scope": "all", "queue": [5], "name": "ru3", "actor": ADMIN, "unresolved": True}))
+    world.relays.statuses = {3: [run_status("running"), run_status("ok")], 5: [run_status("ok")]}
+    assert await world.tracked.resume_on_startup() == 1
+    await world.settle()
+    assert [(r.kind, r.relay_id) for r in world.reports if r.kind != "progress"] == [("done", 3), ("done", 5)]
 
 
 async def test_a_unit_gone_without_a_verdict_is_a_failure(tmp_path: Path) -> None:

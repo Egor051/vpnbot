@@ -498,6 +498,20 @@ def scope_counts(packages: Sequence[Mapping[str, Any]], held: Iterable[str]) -> 
     return {scope: len(selected(packages, scope, hold)) for scope in SCOPES}
 
 
+def scope_kernel(packages: Sequence[Mapping[str, Any]], held: Iterable[str]) -> dict[str, bool]:
+    """Whether each scope would install a kernel — then, and only then, /boot must have room."""
+    hold = list(held)
+    kernels = {str(p["name"]) for p in packages if p.get("kernel")}
+    return {scope: not kernels.isdisjoint(selected(packages, scope, hold)) for scope in SCOPES}
+
+
+def scope_preflight(data: Mapping[str, Any], scope: str) -> list[dict[str, str]]:
+    """The check's pre-checks as *scope* needs them: without /boot when it installs no kernel
+    (the check itself looks at everything apt offers)."""
+    needs_boot = bool((data.get("kernel_in") or {}).get(scope, True))
+    return [dict(i) for i in data["preflight"] if needs_boot or i["key"] != "disk:boot"]
+
+
 def uu_runs(log_text: str) -> tuple[list[dict[str, Any]], str]:
     """(the last runs of unattended-upgrades [{at, packages}], when it last ran) from its log."""
     runs: list[dict[str, Any]] = []
@@ -751,6 +765,7 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
     data["kept_back"] = parse_kept_back(out) if rc == 0 else []
     data["held"] = held_packages(host)
     data["selected"] = scope_counts(everything, data["held"])
+    data["kernel_in"] = scope_kernel(everything, data["held"])
     data["preflight"] = preflight(host, kernel=any(p["kernel"] for p in everything))
     data["unattended"] = unattended(host)
     data["reboot"] = reboot_facts(host)

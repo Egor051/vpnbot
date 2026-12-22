@@ -92,7 +92,7 @@ The engine is ONE script, `scripts/vpn-pkg-update` (`/usr/local/sbin`), on both 
 - **the dpkg lock** (`/var/lib/dpkg/lock-frontend`, `lock`) — held by another package manager (named:
   unattended-upgrades, apt …): refused;
 - **`dpkg --audit`** — packages half-installed or half-configured: refused (`dpkg --configure -a` first);
-- **free space** — at least 500 MiB on `/`, and 150 MiB on `/boot` when a kernel is in the set: refused;
+- **free space** — at least 500 MiB on `/`, and 150 MiB on `/boot` when the chosen scope installs a kernel: refused;
 - **held packages** — left as they are, and listed;
 - **a relay's network** — the agent asks [THE network check](relay.md#when-the-relays-network-is-broken)
   first: `dns` / `egress` refuse the run with the same reasons an update gives, before anything changes.
@@ -140,7 +140,11 @@ which waits while `vpn-pkg-update.service` runs.
   mechanism: across a lost connection and the bot's own restart (the same message is edited, or a new one
   is sent). A run never confirmed, or a unit gone without a verdict, is reported as such.
 - «All relays» go one at a time: a relay that refuses (`dns`, `egress`, the dpkg lock …) is reported and
-  the next one goes on.
+  the next one goes on. One chain at a time, the window's own included: a second one is refused.
+- A relay whose state is not known — still upgrading after 3 hours, or unreachable for 30 minutes after
+  the start — is told once and holds the queue. The bot asks on every 5 minutes; the next relay starts when
+  this one has ended, or answers that it knows no such run, or its agent is removed from the bot. A day
+  later the queue is dropped, and the report says how many relays were not upgraded.
 
 ## Audit
 
