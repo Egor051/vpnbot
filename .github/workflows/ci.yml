@@ -321,6 +321,22 @@ jobs:
       - name: Put the commit under test on a branch
         run: git branch -f e2e-under-test HEAD
 
+      - name: The outbound proxy some runners run, on every runner
+        # Some runners run an egress-outbound-proxy.service of their own on 127.0.0.2:443, others do
+        # not, and xray's 0.0.0.0:443 cannot be bound beside it. A runner without it gets a stand-in
+        # of the same name at the same address here, so every run takes the same path whichever
+        # runner it lands on: the e2e stops the unit and checks the way out (tests/e2e/runner_proxy.sh).
+        run: |
+          unit=egress-outbound-proxy.service
+          if systemctl is-active --quiet "$unit"; then
+            echo "this runner has its own $unit"
+          else
+            printf '[Service]\nExecStart=/usr/bin/python3 -m http.server 443 --bind 127.0.0.2 --directory /usr/share/doc\n' \
+              | sudo tee "/run/systemd/system/$unit" >/dev/null
+            sudo systemctl daemon-reload
+            sudo systemctl start "$unit"
+          fi
+
       - name: Run the first setup end to end
         # E2E_FULL_BACKUP_OUT: after the setup, two keys through the bot's dialog and «📥 Скачать
         # полный бэкап» — the restore-e2e job's input (docs/backup-restore.md).
@@ -386,6 +402,22 @@ jobs:
 
       - name: Put the commit under test on a branch
         run: git branch -f e2e-under-test HEAD
+
+      - name: The outbound proxy some runners run, on every runner
+        # Some runners run an egress-outbound-proxy.service of their own on 127.0.0.2:443, others do
+        # not, and xray's 0.0.0.0:443 cannot be bound beside it. A runner without it gets a stand-in
+        # of the same name at the same address here, so every run takes the same path whichever
+        # runner it lands on: the e2e stops the unit and checks the way out (tests/e2e/runner_proxy.sh).
+        run: |
+          unit=egress-outbound-proxy.service
+          if systemctl is-active --quiet "$unit"; then
+            echo "this runner has its own $unit"
+          else
+            printf '[Service]\nExecStart=/usr/bin/python3 -m http.server 443 --bind 127.0.0.2 --directory /usr/share/doc\n' \
+              | sudo tee "/run/systemd/system/$unit" >/dev/null
+            sudo systemctl daemon-reload
+            sudo systemctl start "$unit"
+          fi
 
       - name: Restore the backup on this clean host
         run: sudo MOCK_PYTHON="$(command -v python)" E2E_FULL_BACKUP_IN="$RUNNER_TEMP/full-backup" bash tests/e2e/run_restore_e2e.sh

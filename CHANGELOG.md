@@ -516,6 +516,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   makes systemd stop the deploy unit with deploy.sh in it; and when a deploy still ends without a result
   line, «⬆️ Обновить бота» and «⬆️ Обновить агент» ask systemd (`systemctl show`, the unit's journal) and
   the bot says «деплой убит нехваткой памяти (OOM)» (`oom_killed`).
+- **CI: the first-setup and restore jobs no longer pass or fail by the runner they land on.** Some
+  GitHub-hosted runners run their own `egress-outbound-proxy.service` on 127.0.0.2:443, and xray's
+  0.0.0.0:443 cannot be bound beside it: the install rightly stopped at `xray_start` (run
+  51145339273). Before root's network is closed, both jobs now send the runner's names to its direct
+  resolver, stop that one unit, and check that port 443 is free and that GitHub is still reached
+  (`tests/e2e/runner_proxy.sh`); if not, everything is put back and the job says so. A runner without
+  the unit gets a stand-in at the same address, so every run takes the same path. The installer is
+  unchanged: on a server a taken 443 still stops the install, whoever holds it.
 - **CI: the rollback drill no longer passes or fails by the runner it lands on.** Some GitHub-hosted
   runners carry `/etc/systemd/resolved.conf.d/90-egress-proxy.conf` from their own egress-proxy setup;
   its `DNS=` beats the repo's `10-vpn-bot.conf`, so Phase 1 rightly stopped on «BEATEN resolved
