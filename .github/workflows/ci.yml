@@ -343,6 +343,7 @@ jobs:
           # The units an install puts in, also after its rollback: their own words, and who holds which port.
           sudo journalctl -u xray.service -u hysteria-server.service -u nginx.service -n 200 --no-pager || true
           sudo ss -Hltunp || true
+          sysctl net.ipv4.ip_local_port_range || true
           # root expands the glob: the directory is root's alone.
           sudo bash -c 'for f in /var/log/vpn-bot-wizard/*.log /var/log/vpn-bot-protocol-install.log; do echo "== $f"; tail -n 200 "$f"; done' || true
           sudo journalctl -u 'vpn-bot-wizard-*' -n 200 --no-pager || true
@@ -398,6 +399,7 @@ jobs:
           # The units an install puts in, also after its rollback: their own words, and who holds which port.
           sudo journalctl -u xray.service -u hysteria-server.service -u nginx.service -n 200 --no-pager || true
           sudo ss -Hltunp || true
+          sysctl net.ipv4.ip_local_port_range || true
           # root expands the glob: the directory is root's alone.
           sudo bash -c 'for f in /var/log/vpn-bot-wizard/*.log /var/log/vpn-bot-protocol-install.log; do echo "== $f"; tail -n 300 "$f"; done' || true
           sudo journalctl -u 'vpn-bot-wizard-*' -n 300 --no-pager || true

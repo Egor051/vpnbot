@@ -129,6 +129,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Installing xray no longer fails on a port that is taken for a moment.** xray ended with «address
+  already in use» (exit 255), systemd used up its five tries within a second and the installation — or
+  a whole restore — was rolled back. An outgoing connection whose local port it is, even a closed one in
+  TIME_WAIT, is enough. The installer now waits for xray's ports (up to 75 s); one that stays taken is
+  named in the error together with who holds it.
 - **A service that dies at its start says why.** When xray, hysteria2, SOCKS5 or nginx was not active after
   its start, the protocol installer said only that. It now adds the unit's own last words (redacted) and
   puts the unit's journal and the listening ports in the install log; the end-to-end CI jobs print them too.
