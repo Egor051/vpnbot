@@ -14,6 +14,7 @@ as scripts/vpn-relay-agent does (tests/relay_world.py).
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ from test_relay_failover import fo
 from i18n.ru import STRINGS as RU
 from services.dns_impact import DnsImpact
 from services.errors import AccessDenied, InvalidOperation
-from services.proxy_endpoint import ProxyEndpoint
+from services.proxy_endpoint import ProxyEndpoint, ProxyEndpoints
 from services.relay_failover import (
     MAX_UPSTREAMS,
     SYNC_BACKOFF_SECONDS,
@@ -329,6 +330,25 @@ async def test_the_links_move_only_after_the_port_and_the_name_are_proven(world:
     world.endpoints.set_names({})
     await world.failover.refresh()
     assert world.endpoints.socks5().host == PX
+
+
+async def test_a_new_port_of_the_proxies_takes_the_place_of_the_old_one(world: Roles, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SOCKS5_PORT changed and the bot restarted: danted listens on the old port no more, and as
+    a required port it would fail the relay's check, which rolls the new one back."""
+    ru1, he2 = await _pair(world)
+    await world.failover.enable(ADMIN)
+    await world.failover.proxy_on(ADMIN)
+    await world.settle()
+    new = SOCKS_PORT + 1
+    monkeypatch.setattr(world.service, "endpoints", ProxyEndpoints(replace(world.settings, socks5_port=new)))
+    for relay_id, ip in ((ru1, RU1), (he2, HE2)):
+        world.sim.hosts[ip].closed = {SOCKS_PORT}
+        assert await world.failover.differs(await world.get(relay_id)), ip
+    for relay_id, ip in ((ru1, RU1), (he2, HE2)):
+        await world.status(relay_id)
+        sim = world.sim.hosts[ip]
+        assert sim.tcp == [443, SUB_PORT, new] and sim.optional == [new], ip
+        assert not await world.failover.differs(await world.get(relay_id)), ip
 
 
 @pytest.mark.parametrize("works", [True, False])

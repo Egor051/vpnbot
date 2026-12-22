@@ -157,15 +157,17 @@ change is behind TOTP (`relay_failover`).
   on it by its own switch), then the relay reaches it, then the public DNS shows the
   name. It is a switch of its own. Switched off, the name points at the main server, so the links
   handed out keep working. The name is chosen once: a change of the server's domain does not change
-  it, so the old zone is needed while links with that name are in use.
+  it, so the old zone is needed while links with that name are in use. After a change of `SOCKS5_PORT`
+  the bot replaces the old port with the new one on the relays by itself.
   **Who can read the password.** SOCKS5 encrypts neither the login and password nor the traffic. On the
   direct way the network sees them; through a relay so does whoever has root on it (the same as the hub
   in the fallback mode). The screen says so before it is switched on. The VPN keys are not affected: to
   a relay they are encrypted traffic.
 * **A dead internal relay.** Dead = its agent answers neither directly nor through the hub, and no
   other internal relay reaches it, for 5 passes. With another live internal relay the bot points the
-  dead one's names (its host, the proxy name) at the live one; back by a button. With a single
-  internal relay there is nothing to move to: an alert. One internal relay that reaches it is enough
+  dead one's names (its host, the proxy name) at the live one; back by a button. Live here means that
+  it passes traffic: its port 443 answered, or its agent reports a working forward. With no such relay
+  there is nothing to move to: an alert. One internal relay that reaches it is enough
   for «alive»: every other one is asked. A name Cloudflare did not take is tried again after 5 minutes,
   then at longer intervals up to an hour, while the relay is dead. While its host points at the live
   relay, the dead one is «back» only when its own address or its agent answers. Names move only while
@@ -190,7 +192,8 @@ main server:
 2. **At least two independent ways to the keys** — two different first hops: an internal relay, the
    main server directly, an external relay. Checked for every active subscription by the keys it
    **has**: a relay just added to a template is a way only after «🔁 Применить к существующим». When
-   only one way is possible, that is an alert, not silence.
+   only one way is possible, that is an alert, not silence. A subscription whose keys all go through
+   relays that are switched off serves nothing: an alert of its own.
 
 The check runs while the failover is on, or by «🔍 Проверить из РФ сейчас». An internal relay the main
 server cannot reach directly is asked through the hub. The alert comes after three

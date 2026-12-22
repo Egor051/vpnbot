@@ -34,6 +34,7 @@ from services.relay_failover_monitor import (
     answered,
     first_hops,
     report_text,
+    serving,
     stage_text,
 )
 from services.relay_health import AdminsUnreachable, AgentCheck, ProbeResult
@@ -419,6 +420,37 @@ async def test_a_single_dead_relay_is_told_when_an_admin_can_be_reached(world: R
     assert [text for text, _ in told.take()] == [t("rf_alert_relay_dead_single", label="RU1", name="ru1")]
 
 
+async def test_names_go_to_a_relay_that_forwards_not_to_one_that_only_answers(world: Roles, told: Told) -> None:
+    ru1 = await _ready(world)
+    ru2, ru3 = await world.add("ru2", RU2, "internal"), await world.add("ru3", RU3, "internal")
+    world.cf.add(f"ru1.{ZONE}", RU1)
+    relays = await world.relays_repo.list_all()
+    for ip in (RU2, RU3):
+        world.sim.hosts[ip].bad = {f"{RU1}:443/{ZONE}": "tcp"}
+    # Its agent answers, its forward does not work: «vpn-relay-apply check» says 13.
+    broken = ProbeResult(ok=False, checked_at=NOW, host="x", tcp=False, agent=AgentCheck(ok=False, rc=13))
+
+    async def passes(ru3_probe: ProbeResult, count: int) -> None:
+        for _ in range(count):
+            await told.monitor().observe(relays, {ru1.id: _probe(False), ru2.id: broken, ru3.id: ru3_probe})
+
+    await passes(broken, DEAD_PASSES + 1)
+    assert [text for text, _ in told.take()] == [t("rf_alert_relay_dead_single", label="RU1", name="ru1")]
+    assert world.cf.a(f"ru1.{ZONE}")[0]["content"] == RU1, "nowhere to move to yet"
+    await passes(_probe(False, agent=True), 1)
+    [(text, _)] = told.take()
+    assert "ru3" in text and world.cf.a(f"ru1.{ZONE}")[0]["content"] == RU3, "main's own way to it may be cut"
+
+
+def test_the_relay_whose_traffic_passes_is_the_first_choice() -> None:
+    relays = [make_relay(n, f"ru{n}") for n in range(1, 6)]
+    probes = {
+        1: _probe(False), 2: _probe(False, agent=True), 3: None,
+        4: ProbeResult(ok=False, checked_at=NOW, host="x", tcp=True, udp=False), 5: _probe(True, agent=False),
+    }
+    assert [r.name for r in serving(relays, probes)] == ["ru5", "ru2", "ru4"]
+
+
 async def test_a_relay_not_known_to_answer_is_not_counted(world: Roles, told: Told) -> None:
     ru1 = await _ready(world)
     monitor = told.monitor()
@@ -582,6 +614,21 @@ async def test_a_key_through_a_relay_no_longer_in_subscriptions_is_still_a_way(w
     await world.relay_service.refresh_catalog()
     report = await told.checks().run()
     assert report is not None and [p.text_key for p in report.problems] == ["rf_ru_problem_one_path"], "switched off: not served"
+
+
+async def test_a_subscription_left_without_a_single_way_is_the_worst_not_unseen(world: Roles, told: Told) -> None:
+    await _ready(world)
+    nl = await world.add("nl1", "192.0.2.90", "external")
+    template = await _template(world)
+    await _bundle(world, template, "ok")
+    await _bundle(world, template, "lost", relays=("nl1",))
+    await world.relays_repo.update(nl.id, {"enabled": False}, now=NOW, updated_by=ADMIN)
+    await world.relay_service.refresh_catalog()
+    report = await told.checks().run()
+    assert report is not None
+    [problem] = report.problems
+    assert (problem.key, problem.params["count"]) == (f"empty:{template}", 1)
+    assert problem.text() in report_text(report)
 
 
 def test_a_basic_subscription_shows_what_is_left_after_the_hidden_servers() -> None:

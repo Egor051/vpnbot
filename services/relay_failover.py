@@ -514,18 +514,21 @@ class RelayFailoverService:
     ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
         """(tcp, udp, optional) this relay should forward: what it has, the VPN ports, and
         SOCKS5 while the proxies go through the relays. A port is only ever taken away when
-        the relay itself says the bot put it there (it is optional)."""
+        the relay itself says the bot put it there (it is optional): the proxies' port of
+        before too — nothing listens on it any more, and as a required one it would fail the
+        relay's check and roll the new port back."""
         agent = relay.agent
         assert agent is not None
         vpn_tcp, vpn_udp = self.fallback.hub_ports()
         used = relay.internal or config.enabled
         tcp, udp = forwarded(relay)
+        tcp -= set(optional_ports(relay))
         if config.enabled or (config.backup and relay.internal):
             tcp |= set(vpn_tcp)
             udp |= set(vpn_udp)
         if config.proxy and used and proxy_port is not None:
             return tuple(sorted(tcp | {proxy_port})), tuple(sorted(udp)), (proxy_port,)
-        return tuple(sorted(tcp - set(optional_ports(relay)))), tuple(sorted(udp)), ()
+        return tuple(sorted(tcp)), tuple(sorted(udp)), ()
 
     # ── bringing the relays there ─────────────────────────────────────────────
 

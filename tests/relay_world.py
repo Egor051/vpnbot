@@ -76,6 +76,9 @@ class SimRelay:
         if cmd == "apply":
             if self.apply_error:
                 return AgentReply(4, {"ok": False, "error": self.apply_error})
+            optional = _ports(args.get("opt", "none"))
+            if dead := sorted(self.closed & set(_ports(args["tcp"])) - set(optional)):
+                return AgentReply(4, {"ok": False, "error": f"the new forward did not work (TCP connect {dead}), rolled back"})
             self.target = args["target"]
             self.tcp, self.udp = _ports(args["tcp"]), _ports(args["udp"])
             self.optional = _ports(args["opt"]) if args.get("opt", "none") != "none" else (

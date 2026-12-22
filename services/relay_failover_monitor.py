@@ -13,8 +13,8 @@ what nobody did is told again on a later pass.
 * an internal relay is DEAD: neither its agent (directly, then through the hub) nor its
   traffic port answered :data:`DEAD_PASSES` passes in a row, and no other internal relay
   reaches it — from Russia it may be fine while main's own way to it is cut. Then its names
-  move to another internal relay that lives; with none there is nothing to move to, and the
-  message says so. Back by a button only. With every switch of the section off the bot does
+  move to another internal relay that forwards traffic; with none there is nothing to move to,
+  and the message says so. Back by a button only. With every switch of the section off the bot does
   none of this: the relay is the health loop's alone, as before the roles.
 
 :class:`RuChecks` — every :data:`CHECK_SECONDS`, FROM an internal relay (its agent's
@@ -243,7 +243,8 @@ class RelayFailoverMonitor(_Alerts):
             for gone in [k for k in data if k not in {str(r.id) for r in internal}]:
                 del data[gone]  # deleted, switched off, or external now
             away = {n.home_relay_id for n in await self.failover.relays_repo.list_names() if n.kind == "host" and n.moved}
-            answers = {r.id: await self._answered(r, last.get(r.id), away) for r in internal}
+            probes = {r.id: await self._own_probe(r, last.get(r.id), away) for r in internal}
+            answers = {r.id: answered(r, probes[r.id]) for r in internal}
             for relay in internal:
                 if answers[relay.id] is None:
                     continue
@@ -255,7 +256,7 @@ class RelayFailoverMonitor(_Alerts):
                         await self._alive(relay, entry)
                     else:
                         if self.failover.config.any_on:
-                            await self._silent(relay, entry, others)
+                            await self._silent(relay, entry, others, serving(others, probes))
                         await self._untold(entry)
                 except AdminsUnreachable as exc:
                     logger.warning("Relay %s: %s — told again on the next pass", relay.name, exc)
@@ -263,15 +264,15 @@ class RelayFailoverMonitor(_Alerts):
             if json.dumps(data, sort_keys=True) != known:
                 await self._save(data)
 
-    async def _answered(self, relay: Relay, probe: ProbeResult | None, away: AbstractSet[int | None]) -> bool | None:
-        """:func:`answered`. The pass connects to the relay's own name: while that points at
+    async def _own_probe(self, relay: Relay, probe: ProbeResult | None, away: AbstractSet[int | None]) -> ProbeResult | None:
+        """The relay's result of the pass, about itself. The pass connects to the relay's own name: while that points at
         another relay (*away*), the traffic port that answered is the other one's — this one's
         is asked by its address, and with no address known its agent alone decides."""
         if probe is not None and relay.id in away:
             address = relay_ipv4(relay)
             tcp = address is not None and await self._probe(address, self.settings.xray_public_port, self.settings.xray_sni)
             probe = replace(probe, tcp=tcp)
-        return answered(relay, probe)
+        return probe
 
     async def _untold(self, entry: dict[str, Any]) -> None:
         """What was done with a dead relay's names, oldest first. The names have moved, so it
@@ -297,11 +298,12 @@ class RelayFailoverMonitor(_Alerts):
         for key in ("down", "back", "moved_to", "tries", "retry_at"):
             entry.pop(key, None)
 
-    async def _silent(self, relay: Relay, entry: dict[str, Any], others: Sequence[Relay]) -> None:
+    async def _silent(self, relay: Relay, entry: dict[str, Any], others: Sequence[Relay], targets: Sequence[Relay]) -> None:
+        """*others*: the internal relays that answer; *targets*: those of them that forward."""
         entry.pop("back", None)
         entry["gone"] = min(int(entry.get("gone") or 0) + 1, DEAD_PASSES)
         if entry["gone"] < DEAD_PASSES or (
-                entry.get("down") and (entry.get("moved_to") or not others or self._waits(entry))):
+                entry.get("down") and (entry.get("moved_to") or not targets or self._waits(entry))):
             return
         if not entry.get("down") and others:
             seen = await self._seen_from(others, relay)
@@ -312,12 +314,12 @@ class RelayFailoverMonitor(_Alerts):
                 return
         common = {"label": h(relay.label), "name": h(relay.name)}
         first = not entry.get("down")
-        if not others:
+        if not targets:
             await self._send(t("rf_alert_relay_dead_single", **common), roles_keyboard())
             entry["down"] = True
             return
         entry["down"] = True
-        target = others[0]
+        target = targets[0]
         tries = int(entry.get("tries") or 0)
         moved, failed = await self.failover.move_names(relay, target, again=tries > 0)
         if failed:
@@ -380,6 +382,15 @@ def answered(relay: Relay, probe: ProbeResult | None) -> bool | None:
     if probe.agent is None:
         return None if relay.agent is not None else False
     return probe.agent.error_key is None
+
+
+def serving(relays: Iterable[Relay], probes: Mapping[int, ProbeResult | None]) -> list[Relay]:
+    """Those a dead relay's names may go to, the best first: the traffic port answered main, or
+    — main's own way to it may be cut — the relay's agent found its forward working. An agent
+    that merely answers says nothing about the traffic."""
+    found = [(probe, r) for r in relays if (probe := probes.get(r.id)) is not None
+             and (probe.tcp or (probe.agent is not None and probe.agent.ok))]
+    return [r for _, r in sorted(found, key=lambda pair: not pair[0].traffic_ok)]
 
 
 # ── the checks from Russia ────────────────────────────────────────────────────
@@ -624,19 +635,24 @@ class RuChecks(_Alerts):
             found.append(Problem("no_backup", "rf_ru_problem_no_backup"))
         main_visible = await self.relays.relays.main_basic_visible()
         for template in await self.templates.list_all():
-            short, fewest = 0, 2
+            short, fewest, empty = 0, 2, 0
             bad: dict[str, None] = {}  # an ordered set
             for relays, count in issued.get(template.id, {}).items():
                 hops = first_hops(template.kind, relays, snapshot, main_visible=main_visible)
+                if not hops:
+                    empty += count  # served nothing at all: every relay of its keys is off
+                    continue
                 seen = [by_key[hop] for hop in hops if hop in by_key]
                 ways = {check.ip or check.host for check in seen if check.ok}
                 if len(ways) >= 2 or not seen:
                     continue
                 short, fewest = short + count, min(fewest, len(ways))
                 bad |= dict.fromkeys(f"{check_title(check)} — {stage_text(check.stage)}" for check in seen if not check.ok)
+            title = t(f"bundle_kind_{template.kind}") if template.builtin else h(template.name)
+            if empty:
+                found.append(Problem(f"empty:{template.id}", "rf_ru_problem_no_path", {"template": title, "count": empty}))
             if not short:
                 continue
-            title = t(f"bundle_kind_{template.kind}") if template.builtin else h(template.name)
             found.append(Problem(
                 f"paths:{template.id}", "rf_ru_problem_paths" if bad else "rf_ru_problem_one_path",
                 {"template": title, "count": short, "ways": fewest, "bad": "; ".join(bad)},

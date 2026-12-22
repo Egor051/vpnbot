@@ -3890,7 +3890,7 @@ STRINGS: dict[str, str] = {
     ),
     "rf_names_retry": "The bot tries the names marked ⚠️ again by itself while the relay does not answer.",
     "rf_alert_relay_dead_single": (
-        "❌ Internal relay <b>{label}</b> ({name}) does not answer, and there is no other live internal "
+        "❌ Internal relay <b>{label}</b> ({name}) does not answer, and there is no other working internal "
         "relay: nowhere to move the names. Clients in Russia only have the direct way."
     ),
     "rf_alert_relay_back": "✅ Internal relay <b>{label}</b> ({name}) answers again.",
@@ -3917,6 +3917,10 @@ STRINGS: dict[str, str] = {
     ),
     "rf_ru_problem_paths": (
         "Template «{template}» (subscriptions: {count}): live ways to the keys — {ways}. Not working: {bad}"
+    ),
+    "rf_ru_problem_no_path": (
+        "Template «{template}»: subscriptions without a single working key — {count}, all their relays are "
+        "off or deleted. Switch a relay on, or add another way to the template and press «🔁 Apply to existing»."
     ),
     "rf_ru_problem_one_path": (
         "Template «{template}» (subscriptions: {count}): there is only one way to the keys. Add a relay to "
