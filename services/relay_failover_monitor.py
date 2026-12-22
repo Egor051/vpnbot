@@ -43,7 +43,7 @@ from models.dto import Relay
 from repositories.key_templates import KeyTemplateRepository
 from services.errors import ServiceError
 from services.relay import RelaySnapshot, basic_visible_child, relay_available
-from services.relay_failover import MAIN, FailoverState, RelayFailoverService, failover_report, failover_state
+from services.relay_failover import MAIN, FailoverState, RelayFailoverService, failover_report, failover_state, forwarded
 from services.relay_health import AdminsUnreachable, ProbeResult, deliver_to_admins, tls_probe
 from services.relay_net import MetaStore, since_text
 from services.relay_pairing import valid_dns_name
@@ -256,7 +256,7 @@ class RelayFailoverMonitor(_Alerts):
                         await self._alive(relay, entry)
                     else:
                         if self.failover.config.any_on:
-                            await self._silent(relay, entry, others, serving(others, probes))
+                            await self._silent(relay, entry, others, serving(relay, others, probes))
                         await self._untold(entry)
                 except AdminsUnreachable as exc:
                     logger.warning("Relay %s: %s — told again on the next pass", relay.name, exc)
@@ -384,13 +384,19 @@ def answered(relay: Relay, probe: ProbeResult | None) -> bool | None:
     return probe.agent.error_key is None
 
 
-def serving(relays: Iterable[Relay], probes: Mapping[int, ProbeResult | None]) -> list[Relay]:
-    """Those a dead relay's names may go to, the best first: the traffic port answered main, or
-    — main's own way to it may be cut — the relay's agent found its forward working. An agent
-    that merely answers says nothing about the traffic."""
+def serving(dead: Relay, relays: Iterable[Relay], probes: Mapping[int, ProbeResult | None]) -> list[Relay]:
+    """Those the names of *dead* may go to: the traffic port answered main, or — main's own way
+    to it may be cut — the relay's agent found its forward working. An agent that merely answers
+    says nothing about the traffic. The best first: with the most of the ports *dead* forwarded
+    (its names lead to the subscription and the proxies too), then the one whose traffic passes."""
+    def ports(relay: Relay) -> set[tuple[str, int]]:
+        tcp, udp = forwarded(relay) if relay.agent is not None else ({443}, {443})
+        return {("tcp", p) for p in tcp} | {("udp", p) for p in udp}
+
+    wanted = ports(dead)
     found = [(probe, r) for r in relays if (probe := probes.get(r.id)) is not None
              and (probe.tcp or (probe.agent is not None and probe.agent.ok))]
-    return [r for _, r in sorted(found, key=lambda pair: not pair[0].traffic_ok)]
+    return [r for _, r in sorted(found, key=lambda pair: (len(wanted - ports(pair[1])), not pair[0].traffic_ok))]
 
 
 # ── the checks from Russia ────────────────────────────────────────────────────

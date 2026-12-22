@@ -442,13 +442,32 @@ async def test_names_go_to_a_relay_that_forwards_not_to_one_that_only_answers(wo
     assert "ru3" in text and world.cf.a(f"ru1.{ZONE}")[0]["content"] == RU3, "main's own way to it may be cut"
 
 
+async def test_names_go_first_to_a_relay_with_every_port_they_carry(world: Roles, told: Told) -> None:
+    """An old agent is not brought to the ports the settings need (it is updated first): its relay
+    serves the VPN, not the subscription's second URL and the proxies the names lead to."""
+    ru1 = await _ready(world)
+    ru2 = await world.add("ru2", RU2, "internal", agent="14")
+    ru3 = await world.add("ru3", RU3, "internal")
+    await world.failover.proxy_on(ADMIN)
+    for relay in (ru1, ru2, ru3):
+        await world.status(relay.id)
+    assert world.sim.hosts[RU2].tcp == [443] and world.sim.hosts[RU3].tcp == [443, SUB_PORT, SOCKS_PORT]
+    world.sim.hosts[RU3].bad = {f"{RU1}:443/{ZONE}": "tcp"}
+    relays = await world.relays_repo.list_all()
+    await _passes(told.monitor(), relays, {ru1.id: False}, DEAD_PASSES)
+    [(text, _)] = told.take()
+    assert "ru3" in text and world.cf.a(PX)[0]["content"] == RU3
+    # The only one there is takes them all the same: the VPN works through it.
+    assert serving(ru1, [ru2], {ru2.id: _probe(True)}) == [ru2]
+
+
 def test_the_relay_whose_traffic_passes_is_the_first_choice() -> None:
     relays = [make_relay(n, f"ru{n}") for n in range(1, 6)]
     probes = {
         1: _probe(False), 2: _probe(False, agent=True), 3: None,
         4: ProbeResult(ok=False, checked_at=NOW, host="x", tcp=True, udp=False), 5: _probe(True, agent=False),
     }
-    assert [r.name for r in serving(relays, probes)] == ["ru5", "ru2", "ru4"]
+    assert [r.name for r in serving(make_relay(9, "dead"), relays, probes)] == ["ru5", "ru2", "ru4"]
 
 
 async def test_a_relay_not_known_to_answer_is_not_counted(world: Roles, told: Told) -> None:

@@ -166,7 +166,8 @@ change is behind TOTP (`relay_failover`).
 * **A dead internal relay.** Dead = its agent answers neither directly nor through the hub, and no
   other internal relay reaches it, for 5 passes. With another live internal relay the bot points the
   dead one's names (its host, the proxy name) at the live one; back by a button. Live here means that
-  it passes traffic: its port 443 answered, or its agent reports a working forward. With no such relay
+  it passes traffic: its port 443 answered, or its agent reports a working forward. Of several, the one
+  with every port the dead one had (the subscription, SOCKS5) is chosen. With no such relay
   there is nothing to move to: an alert. One internal relay that reaches it is enough
   for «alive»: every other one is asked. A name Cloudflare did not take is tried again after 5 minutes,
   then at longer intervals up to an hour, while the relay is dead. While its host points at the live
