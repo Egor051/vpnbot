@@ -243,6 +243,10 @@ def report_text(report: RelayRunReport) -> str:
                  code(redact_value(report.error[:300])) if report.error else ""]
     elif report.kind == "lost":
         lines = [t("packages_relay_lost", name=name, scope=scope, outcome=h(report.outcome))]
+        if report.waiting:
+            lines.append(t("packages_relay_waiting"))
+        elif report.stopped and report.remaining:
+            return "\n".join([*lines, t("packages_relay_stopped", n=report.remaining)])
     else:
         state = run.get("state")
         if state == "ok":

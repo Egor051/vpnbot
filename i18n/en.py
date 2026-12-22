@@ -3560,6 +3560,8 @@ STRINGS: dict[str, str] = {
     "packages_relay_done_failed": "❌ {name}: the packages upgrade ({scope}) failed — {reason}: {message}",
     "packages_relay_refused": "⛔ {name}: the packages upgrade ({scope}) did not start — {reason}",
     "packages_relay_lost": "⚠️ {name}: the packages upgrade ({scope}) was not confirmed ({outcome}) — see «📦 OS packages»",
+    "packages_relay_waiting": "Still watching: the next relays are not upgraded until it is known how this one ended (a day at most). Is the relay gone? Detach its agent and the queue goes on.",
+    "packages_relay_stopped": "A day later the result is still unknown — the queue is stopped, not upgraded: {n}.",
     "packages_relay_remaining": "Next in the queue: {n}",
     "packages_run_conffiles": "Your config versions kept (the package's next to them, .dpkg-dist): {files}",
     "packages_run_restarted": "Restarted: {units}",

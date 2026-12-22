@@ -96,6 +96,20 @@ def test_low_disk_and_a_broken_dpkg_block_the_plan(host: PkgWizardHost) -> None:
     assert levels["disk"] == ["red"] and levels["dpkg_audit"] == ["red"]
 
 
+def test_boot_space_is_asked_only_when_the_scope_installs_a_kernel(host: PkgWizardHost) -> None:
+    """/boot is short and a kernel update is available, but not a security one: a security
+    run does not install it, so it is not blocked by the space it does not need."""
+    host.free = "4096:50"
+    host.put("apt-sim", (
+        "Inst openssl [3.0.2-0ubuntu1.15] (3.0.2-0ubuntu1.18 Ubuntu:22.04/jammy-security [amd64])\n"
+        "Inst linux-image-generic [5.15.0.130.1] (5.15.0.131.1 Ubuntu:22.04/jammy-updates [amd64])\n"))
+    events = run_phase(host, 21, "packages", "plan", "scope=security")
+    assert outcome(events) == "planned", events
+    assert event(events, "plan")["blocked"] is False and "disk:boot" not in keyed(events)
+    events = run_phase(host, 22, "packages", "plan", "scope=all")
+    assert event(events, "plan")["blocked"] is True and keyed(events)["disk:boot"] == ["red"]
+
+
 def test_nothing_in_the_scope_is_a_plan_without_a_confirmation(host: PkgWizardHost) -> None:
     host.put("apt-sim", fk.SIMULATION_OTHER_ONLY)
     events = run_phase(host, 4, "packages", "plan", "scope=security")
