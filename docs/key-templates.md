@@ -84,7 +84,8 @@ is not offered is refused. AmneziaWG is not in the list: its config file carries
 ## Who sees a template
 
 Every approved user, or admins only. «Создать ключ» → «All-in-One» offers the templates the user may
-pick that would hold a key now (the default first): while only the built-ins are offered the screen is
+pick that would hold a key now (the default first; a member through a relay counts only while that
+relay is enabled and «в подписках»): while only the built-ins are offered the screen is
 today's kind choice; an admin's own template adds a button with its name and its description under the
 built-ins. A replayed button of a template the user may not pick is refused. The subscription's card
 shows the name of the admin's template it was made from.
@@ -100,8 +101,11 @@ Issued subscriptions are **never changed automatically**:
   atomically through `KeyBundleService` — a key that cannot be created rolls back what was created
   for that subscription, which stays as it was, and the others go on; the report lists the failures,
   a re-run finishes them;
-* a change of the **names or the order** of the members they already have reaches them at their next
-  subscription update — the save asks first («Изменятся имена… Сохранить?»);
+* a change of the **names or the order** of the keys they already have reaches them at their next
+  subscription update — the save asks first («Изменятся имена… Сохранить?»). Removing a member counts:
+  until «Применить» its key is still served, last and under the kind's name;
+* «🔗 All-in-One» → every subscription to basic / extended puts them on that built-in template, also
+  the ones made from a template of the same kind;
 * a template with active subscriptions cannot be deleted: «↪️ Перенести подписки» moves them to
   another template (the same plan and per-subscription apply). A revoked subscription does not pin a
   template: it goes back to the built-in of its kind when the template is deleted. The default and the

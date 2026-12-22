@@ -11,7 +11,7 @@ from bot.formatters import hysteria2_key_link
 from config.settings import Settings
 from models.dto import VpnKey
 from models.enums import VpnKeyType
-from services.key_bundles import served_children, subscription_sort_key
+from services.key_bundles import served_children, template_order
 from services.key_naming import (
     NameStyle,
     bundle_name_style,
@@ -19,7 +19,6 @@ from services.key_naming import (
     key_member_name,
     templated_display_name,
 )
-from services.key_templates import expand
 from services.relay import RelayCatalog, RelaySnapshot, select_hub
 from services.xray import XrayService
 from subscription_server.store import BundleView
@@ -209,22 +208,11 @@ def _template_order(
     """*keys* in the order of the bundle's template, and {(member, relay): name template}.
 
     No template of the admin's (a built-in): the served order and no names — today's
-    subscription, byte for byte. Otherwise the template's slot order
-    (services/key_templates.expand); a child the template no longer names (say its relay
-    left «в подписках») follows, in the seam's order, under the kind's name.
+    subscription, byte for byte. Otherwise services/key_bundles.template_order.
     """
-    template = view.template
-    if template is None:
+    if view.template is None:
         return keys, {}
-    slots = expand(template.members, [relay.name for relay in view.relays.for_subscriptions])
-    position = {(slot.member, slot.relay): i for i, slot in enumerate(slots)}
-    names = {(slot.member, slot.relay): slot.name for slot in slots}
-    ordered = sorted(
-        keys,
-        key=lambda key: (position.get((key_member_name(key), key.relay), len(position)),
-                         subscription_sort_key(key, view.relays)),
-    )
-    return tuple(ordered), names
+    return template_order(view.template, keys, view.relays)
 
 
 def _hysteria2_link(

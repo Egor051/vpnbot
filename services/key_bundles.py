@@ -245,6 +245,24 @@ def subscription_sort_key(key: VpnKey, relays: RelaySnapshot) -> tuple[int, int,
     return (relays.group_of(key.relay), rank, key.id)
 
 
+def template_order(
+    template: BundleTemplate, keys: Iterable[VpnKey], relays: RelaySnapshot
+) -> tuple[tuple[VpnKey, ...], dict[tuple[str, str | None], str | None]]:
+    """*keys* in the order an admin's *template* serves them, and {(member, relay): name template}.
+
+    The template's slot order (services/key_templates.expand); a child the template does
+    not name (its member was removed, its relay left «в подписках») follows, in the seam's
+    order, under the kind's name. Shared by the subscription renderer and the question a
+    template's save asks (services/key_templates_admin.py), so the two cannot disagree.
+    """
+    slots = expand(template.members, [relay.name for relay in relays.for_subscriptions])
+    position = {(slot.member, slot.relay): i for i, slot in enumerate(slots)}
+    names = {(slot.member, slot.relay): slot.name for slot in slots}
+    ordered = sorted(
+        keys, key=lambda key: (position.get(child_slot(key), len(position)), subscription_sort_key(key, relays)))
+    return tuple(ordered), names
+
+
 @dataclass(frozen=True, slots=True)
 class ServedChildren:
     """What a subscription serves of its children — see :func:`served_children`."""
@@ -313,7 +331,7 @@ def _member_slot(member: BundleMember) -> tuple[str, str | None]:
     return member_name(member), member.relay
 
 
-def _child_slot(key: VpnKey) -> tuple[str, str | None]:
+def child_slot(key: VpnKey) -> tuple[str, str | None]:
     """The (member name, relay) pair a provisioned child occupies."""
     return key_member_name(key), key.relay
 
@@ -1076,13 +1094,19 @@ class KeyBundleService:
 
         if bundle.status is not KeyBundleStatus.ACTIVE:
             return skip(ReconcileSkipReason.NOT_ACTIVE, (bundle.status.value,))
-        if template is None and target_kind is None:
-            template = await self._own_template(bundle)
+        builtin: BundleTemplate | None = None
+        if template is None and (own := await self._own_template(bundle)) is not None:
+            if target_kind is None:
+                template = own
+            elif self.templates is not None:
+                # An explicit kind is that kind's built-in, also when the kind already matches:
+                # left on the admin's template, the next top-up would undo this composition.
+                builtin = await self.templates.get_by_slug(target_kind.value)
         kind = KeyBundleKind(template.kind) if template is not None else (target_kind or bundle.kind)
         # What set_kind stores: also when only the template's KIND changed — None there means
         # the kind's built-in, which would take the subscription off the admin's template.
         moved = template is not None and (template.id != bundle.template_id or kind != bundle.kind)
-        template_after = template.id if template is not None and moved else None
+        template_after = template.id if template is not None and moved else (builtin.id if builtin is not None else None)
         included, _skipped = await self._resolve_composition(kind, template)
         if not included:
             return skip(ReconcileSkipReason.NO_MEMBERS)
@@ -1101,7 +1125,7 @@ class KeyBundleService:
 
         by_slot: dict[tuple[str, str | None], list[VpnKey]] = {}
         for key in active:
-            by_slot.setdefault(_child_slot(key), []).append(key)
+            by_slot.setdefault(child_slot(key), []).append(key)
         duplicates = {slot: keys for slot, keys in by_slot.items() if len(keys) > 1}
         if duplicates:
             return skip(
@@ -1125,7 +1149,7 @@ class KeyBundleService:
 
         target_slots = {_member_slot(member) for member in included}
         stale = [
-            key for key in inactive if key.status not in _REMOVAL_STATUSES and _child_slot(key) in target_slots
+            key for key in inactive if key.status not in _REMOVAL_STATUSES and child_slot(key) in target_slots
         ]
         if stale:
             return skip(
@@ -1140,7 +1164,7 @@ class KeyBundleService:
         # the latter counts as empty and is filled by a fresh create first.
         delete = tuple(
             sorted(
-                [key for key in active if _child_slot(key) not in target_slots] + inactive,
+                [key for key in active if child_slot(key) not in target_slots] + inactive,
                 key=lambda key: key.id,
             )
         )
@@ -1214,7 +1238,7 @@ class KeyBundleService:
             return _skipped_result(bundle, ReconcileSkipReason.NO_ACTIVE_CHILDREN)
         by_slot: dict[tuple[str, str | None], list[VpnKey]] = {}
         for key in active:
-            by_slot.setdefault(_child_slot(key), []).append(key)
+            by_slot.setdefault(child_slot(key), []).append(key)
         duplicates = [keys for keys in by_slot.values() if len(keys) > 1]
         if duplicates:
             return _skipped_result(
@@ -1232,7 +1256,7 @@ class KeyBundleService:
         target_slots = {_member_slot(member) for member in target}
         inactive_own = [key for key in own if key.status is not VpnKeyStatus.ACTIVE]
         stale = [
-            key for key in inactive_own if key.status not in _REMOVAL_STATUSES and _child_slot(key) in target_slots
+            key for key in inactive_own if key.status not in _REMOVAL_STATUSES and child_slot(key) in target_slots
         ]
         if stale:
             return _skipped_result(

@@ -39,7 +39,13 @@ from i18n import t
 from models.dto import KeyBundle, KeyTrafficStatsView, VpnKey
 from models.enums import KeyBundleKind, VpnKeyType
 from services.errors import InvalidOperation
-from services.key_bundles import BundleMember, KeyBundleCreateResult, member_of, member_protocol, served_children
+from services.key_bundles import (
+    BundleMember,
+    KeyBundleCreateResult,
+    member_protocol,
+    served_children,
+    template_composition,
+)
 from services.key_templates import BundleTemplate
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from utils.formatting import code, format_bytes, format_expiry_date, format_msk_datetime, h
@@ -139,6 +145,7 @@ def bundle_kind_prompt(
     available: Availability,
     *,
     relay_labels: Sequence[str] = (),
+    relays: RelaySnapshot = EMPTY_RELAYS,
     kinds: Sequence[KeyBundleKind] | None = None,
     templates: Sequence[BundleTemplate] = (),
 ) -> str:
@@ -157,7 +164,8 @@ def bundle_kind_prompt(
     *kinds* narrows the built-in kinds to those the user may pick (a built-in an
     admin keeps to admins is not described); *templates* are the admin's own
     templates offered to this user (docs/key-templates.md), described after the
-    built-ins by their description or, without one, by what they hold.
+    built-ins by their description or, without one, by what they hold now through
+    *relays*.
     """
     shown = bundle_kinds(available) if kinds is None else tuple(k for k in bundle_kinds(available) if k in kinds)
     blocks = "\n\n".join(
@@ -165,7 +173,7 @@ def bundle_kind_prompt(
             f"<b>{t(f'bundle_kind_{kind.value}')}</b>\n{bundle_kind_description(kind, available)}"
             for kind in shown
         ]
-        + [f"<b>{h(template.name)}</b>\n{bundle_template_description(template, available)}" for template in templates]
+        + [f"<b>{h(template.name)}</b>\n{bundle_template_description(template, available, relays)}" for template in templates]
     )
     text = f"{t('bundle_kind_prompt')}\n\n{blocks}"
     if relay_labels:
@@ -189,20 +197,29 @@ async def bundle_template_name(services: Services, bundle: KeyBundle) -> str | N
     return template.name if template is not None and not template.builtin else None
 
 
-def template_available(template: BundleTemplate, available: Availability) -> bool:
-    """Whether *template* would hold at least one key now (its protocols vs the switches)."""
+def template_available(
+    template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS
+) -> bool:
+    """Whether *template* would hold at least one key now: its slots as a create expands
+    them (*relays*: a member through a relay counts only while that relay is enabled and
+    «в подписках»), then their protocols against the switches."""
     if not available.subscription_enabled:
         return False
-    return any(member_protocol(member_of(m.member)) in available.protocols for m in template.members)
+    return any(member_protocol(member) in available.protocols for member in _slots(template, relays))
 
 
-def bundle_template_description(template: BundleTemplate, available: Availability) -> str:
+def _slots(template: BundleTemplate, relays: RelaySnapshot) -> tuple[BundleMember, ...]:
+    return template_composition(template, [relay.name for relay in relays.for_subscriptions])
+
+
+def bundle_template_description(
+    template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS
+) -> str:
     """An admin template on the choice screen: its description, else what it holds now."""
     if template.description:
         return h(template.description)
     labels: list[str] = []
-    for item in template.members:
-        member = member_of(item.member)
+    for member in _slots(template, relays):
         if member_protocol(member) not in available.protocols:
             continue
         label = create_type_label(member.key_type.value, member.transport, member.xhttp_profile)

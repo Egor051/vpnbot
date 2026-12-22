@@ -46,6 +46,8 @@ from services.key_bundles import ReconcileOutcome, bundle_composition, template_
 from services.key_naming import SingleNames, bundle_name_style, key_display_name
 from services.key_templates import (
     MEMBERS_MAX,
+    ROUTE_DIRECT,
+    ROUTE_RELAYS,
     BundleTemplate,
     Placeholder,
     TemplateError,
@@ -199,6 +201,35 @@ async def test_rand_is_drawn_once_per_key_and_the_names_stay_between_fetches(est
     assert all(key.email_label and key.email_label.startswith(("xray_tcp_", "hy2_")) for key in keys)
 
 
+async def test_removing_a_member_asks_when_its_issued_key_changes_name_or_place(estate: _TplEstate) -> None:
+    """The key of a removed member is served until «применить»: last and under the kind's name.
+    That is a change its users see at their next fetch, so the save asks for it."""
+    tcp, hy2 = TemplateMember("xray_tcp", ROUTE_DIRECT, "Fast"), TemplateMember("hysteria2", ROUTE_DIRECT)
+    template = await estate.make("basic", members=[tcp, hy2])
+    bundle = await estate.create_from(template)
+    assert _names(await estate.served(bundle))[0] == "Fast"
+
+    with pytest.raises(NeedsConfirmation):
+        await estate.svc.update(ADMIN, template.id, members=[hy2])
+    await estate.svc.update(ADMIN, template.id, members=[hy2], confirmed=True)
+    served = _names(await estate.served(bundle))
+    assert len(served) == 2 and served[-1] != "Fast", "what the question was about"
+    # Its key is still issued: naming the member again renames it again.
+    with pytest.raises(NeedsConfirmation):
+        await estate.svc.update(ADMIN, template.id, members=[hy2, tcp])
+
+
+async def test_a_member_nobody_has_a_key_of_changes_nothing_they_see(estate: _TplEstate) -> None:
+    template = await estate.make("basic")
+    await estate.create_from(template)
+    more = [TemplateMember("xray_http_base", ROUTE_DIRECT, "Новый"), *template.members]
+    await estate.svc.update(ADMIN, template.id, members=more)  # not asked: only «применить» gives them the key
+    # The last member under the kind's own name: without it the same key stays last, named the same.
+    other = await estate.make("basic")
+    await estate.create_from(other)
+    await estate.svc.update(ADMIN, other.id, members=other.members[:-1])
+
+
 async def test_a_name_change_reaches_the_next_fetch_and_nothing_else(estate: _TplEstate) -> None:
     template = await estate.make("basic")
     bundle = await estate.create_from(template)
@@ -332,6 +363,22 @@ async def test_a_kind_change_applied_keeps_the_subscription_on_its_template(esta
     assert [r.outcome for r in again.results] == [ReconcileOutcome.NOOP]
 
 
+async def test_an_explicit_kind_takes_the_subscription_off_the_admins_template(estate: _TplEstate) -> None:
+    """The bulk move to the basic kind, on a subscription whose own template is a basic one of other
+    members: it becomes the built-in, so the next top-up keeps what this run created."""
+    template = await estate.make("basic", name="Только HY2", members=[TemplateMember("hysteria2", ROUTE_DIRECT)])
+    bundle = await estate.create_from(template)
+
+    summary = await estate.service.reconcile_all(actor_user_id=ADMIN, target_kind=KeyBundleKind.BASIC)
+    assert [r.outcome for r in summary.results] == [ReconcileOutcome.APPLIED]
+    assert (await estate.bundle(bundle.id)).template_id == (await estate.builtin("basic")).id
+    held = {key.key_type for key in await estate.children(bundle.id)}
+    assert held == {VpnKeyType.XRAY, VpnKeyType.HYSTERIA2}
+    topped = await estate.service.reconcile_all(actor_user_id=ADMIN)
+    assert [r.outcome for r in topped.results] == [ReconcileOutcome.NOOP]
+    assert {key.key_type for key in await estate.children(bundle.id)} == held
+
+
 async def test_more_members_than_the_reader_takes_are_refused_at_save(estate: _TplEstate) -> None:
     """A saved list the parser refuses would break every screen that lists templates."""
     template = await estate.make("basic")
@@ -437,6 +484,26 @@ async def test_templates_and_single_types_are_offered_by_role(estate: _TplEstate
     offer = await _bundle_offer(services, OWNER, FULL_AVAILABILITY)  # type: ignore[arg-type]
     assert offer is not None
     assert [tpl.name for tpl in offer] == ["extended", "Для всех"]
+
+
+async def test_a_template_is_offered_only_while_it_would_hold_a_key(estate: _TplEstate) -> None:
+    """Members through relays alone, with no relay «в подписках» (or not the pinned one): a
+    subscription made from it would hold nothing, so it is not on the screen."""
+    await estate.add_relay("ru1")  # enabled, out of subscriptions
+    every = await estate.make("basic", name="Через все", members=[TemplateMember("xray_tcp", ROUTE_RELAYS)])
+    pinned = await estate.make("basic", name="Через ru1", members=[TemplateMember("hysteria2", "relay:ru1")])
+    services = SimpleNamespace(key_templates=estate.svc, relays=estate.catalog)
+
+    async def offered() -> set[int]:
+        offer = await _bundle_offer(services, OWNER, FULL_AVAILABILITY)  # type: ignore[arg-type]
+        assert offer is not None
+        return {tpl.id for tpl in offer if not tpl.builtin}
+
+    assert await offered() == set()
+    await estate.relays.update(ADMIN, (await estate.relay("ru1")).id, in_subscriptions=True)
+    assert await offered() == {every.id, pinned.id}
+    await estate.relays.update(ADMIN, (await estate.relay("ru1")).id, enabled=False)
+    assert await offered() == set()
 
 
 async def test_a_hidden_template_cannot_be_picked_by_a_replayed_button(

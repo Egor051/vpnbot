@@ -72,7 +72,7 @@ from bot.keyboards.keys import (
     xhttp_profile_keyboard,
 )
 from aiogram.types import BufferedInputFile
-from services.relay import require_relay_for_issue
+from services.relay import EMPTY_RELAYS, require_relay_for_issue
 from bot.messages import (
     awg_config_filename,
     config_document_matches,
@@ -294,7 +294,7 @@ async def _bundle_offer(services: Services, user_id: int, available: Availabilit
 
     By visibility (docs/key-templates.md, «кому виден»), then by what would hold a
     key now: a built-in by its kind (:func:`bot.protocol_texts.bundle_kinds`), an
-    admin's template by its members' protocols. The default comes first, then the
+    admin's template by its members — their protocols and relays. The default comes first, then the
     built-ins in kind order, then the admin's by id. Nothing left is an alert
     before the wizard opens, never an empty choice.
     """
@@ -302,10 +302,12 @@ async def _bundle_offer(services: Services, user_id: int, available: Availabilit
     if templates is None:
         return None
     kinds = {kind.value for kind in bundle_kinds(available)}
+    catalog = getattr(services, "relays", None)
+    relays = catalog.snapshot if catalog is not None else EMPTY_RELAYS
     offered = [
         template
         for template in await templates.offered(user_id)
-        if (template.kind in kinds if template.builtin else template_available(template, available))
+        if (template.kind in kinds if template.builtin else template_available(template, available, relays))
     ]
     if not offered:
         raise AccessDenied("no template offered", key="tpl_none_offered")
@@ -349,7 +351,8 @@ async def _enter_bundle_wizard(
     ordered_kinds = [kind for kind in bundle_kinds(available) if kind in kinds]
     await safe_edit_message_text(
         message,
-        bundle_kind_prompt(available, relay_labels=relay_labels, kinds=kinds, templates=custom),
+        bundle_kind_prompt(available, relay_labels=relay_labels, relays=services.relays.snapshot, kinds=kinds,
+                           templates=custom),
         reply_markup=(
             bundle_template_keyboard(offer) if custom else bundle_kind_keyboard(ordered_kinds)
         ),
