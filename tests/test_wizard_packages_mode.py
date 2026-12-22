@@ -79,6 +79,20 @@ def test_the_plan_keeps_the_check_and_a_broken_source_is_yellow(host: PkgWizardH
     assert not (host.bin.parent / "apt-run-argv").exists()
 
 
+def test_a_huge_output_is_neither_held_nor_logged_whole(host: PkgWizardHost) -> None:
+    """The wizard's runs go through the engine's own bounded reader, not the wizard's
+    run_cmd (which keeps a command's whole output): main has ~200 MiB of RAM free."""
+    with open(host.bin.parent / "apt-update", "w", encoding="utf-8") as fh:
+        fh.writelines("Get:1 http://archive.ubuntu.com/ubuntu jammy InRelease [270 kB]\n" for _ in range(100_000))
+        fh.write(fk.UPDATE_OK)
+    events = run_phase(host, 4, "packages", "plan", "scope=security")
+    assert outcome(events) == "planned"
+    log = host.file("/var/log/vpn-bot-wizard/4.log")
+    assert log.stat().st_size < 512 << 10, f"{log.stat().st_size >> 10} KiB of log for a 6 MiB output"
+    text = log.read_text(encoding="utf-8")
+    assert "$ apt-get " in text and "(the last 64 KiB)" in text
+
+
 def test_the_dpkg_lock_blocks_the_plan(host: PkgWizardHost) -> None:
     with fk.dpkg_locked(host.root):
         events = run_phase(host, 2, "packages", "plan", "scope=all")

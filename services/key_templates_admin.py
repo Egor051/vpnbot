@@ -27,7 +27,14 @@ from models.enums import AuditEntityType, UserRole
 from repositories.key_templates import KeyTemplateRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, NotFound
-from services.key_bundles import KeyBundleService, ReconcileOutcome, ReconcileResult, ReconcileSummary
+from services.key_bundles import (
+    KeyBundleService,
+    ReconcileOutcome,
+    ReconcileResult,
+    ReconcileSummary,
+    child_slot,
+    template_order,
+)
 from services.key_naming import PREFERENCE_MARKS, NameStyle, SingleNames, style_display_name
 from services.key_templates import (
     KINDS,
@@ -206,9 +213,9 @@ class KeyTemplateService:
         kind: str | None = None, visibility: str | None = None, members: Sequence[TemplateMember] | None = None,
         confirmed: bool = False,
     ) -> BundleTemplate:
-        """Save a change. A built-in keeps its name, kind and members. In use and the
-        members' NAMES change: :class:`NeedsConfirmation` unless *confirmed* — the new
-        names reach those subscriptions at their next fetch. A change of the members
+        """Save a change. A built-in keeps its name, kind and members. In use and the names
+        or the order of the ISSUED keys change: :class:`NeedsConfirmation` unless *confirmed*
+        — those subscriptions show it at their next fetch. A change of the members
         themselves reaches them only through :meth:`apply`."""
         await self.users.require_superadmin(actor_user_id)
         old = await self._get(template_id)
@@ -223,7 +230,7 @@ class KeyTemplateService:
         clean = await self._checked(name=new.name, description=new.description, kind=new.kind,
                                     visibility=new.visibility, members=new.members, other_than=old.id)
         in_use = (await self.repo.usage()).get(old.id, 0)
-        if in_use and not confirmed and _presentation_changes(old, new):
+        if in_use and not confirmed and await self._presentation_changes(old, new):
             raise NeedsConfirmation(in_use)
         await self.repo.update(old.id, name=clean[0], description=clean[1], kind=new.kind,
                                visibility=new.visibility, members=new.members, now=self.clock.now())
@@ -453,22 +460,28 @@ class KeyTemplateService:
         if problem is not None:
             raise TemplateError("rendered name", key=problem[0], params=problem[1])
 
+    async def _presentation_changes(self, old: BundleTemplate, new: BundleTemplate) -> bool:
+        """Whether the keys its subscriptions HAVE are named or ordered differently by *new*.
+
+        That is what they show at their NEXT fetch (the renderer reads the template live). A
+        member added or removed gets or loses its key only through «применить», but the key of
+        a removed one is served until then: last, and without the template's name."""
+        if old.members == new.members:
+            return False
+        issued = await self.repo.issued_slots(old.id)
+        relays = self.relays.snapshot
+
+        def shown(template: BundleTemplate) -> list[tuple[int, str | None]]:
+            keys, names = template_order(template, issued, relays)
+            return [(key.id, names.get(child_slot(key))) for key in keys]
+
+        return shown(old) != shown(new)
+
     async def _audit(self, actor: int, action: str, template: BundleTemplate | None, details: dict[str, object]) -> None:
         base: dict[str, object] = {"template_id": template.id, "name": template.name} if template is not None else {}
         await self.audit.write_best_effort(actor_user_id=actor, action=action, entity_type=AuditEntityType.KEY_BUNDLE,
                                            entity_id=template.id if template is not None else None,
                                            details={**base, **details})
-
-
-def _presentation_changes(old: BundleTemplate, new: BundleTemplate) -> bool:
-    """Whether the members both versions hold are named or ordered differently.
-
-    That is what its subscriptions show at their NEXT fetch (the renderer reads the
-    template live); a member added or removed reaches them only through «применить»."""
-    both = {(m.member, m.route) for m in old.members} & {(m.member, m.route) for m in new.members}
-    before = [(m.member, m.route, m.name) for m in old.members if (m.member, m.route) in both]
-    after = [(m.member, m.route, m.name) for m in new.members if (m.member, m.route) in both]
-    return before != after
 
 
 def _label_prefix(member: str) -> str:

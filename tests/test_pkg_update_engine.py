@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from importlib.machinery import SourceFileLoader
@@ -87,6 +88,26 @@ def test_the_simulation_is_classified() -> None:
     assert eng.parse_kept_back(fk.SIMULATION) == ["linux-generic-hwe-22.04"]
     debian = eng.parse_simulation("Inst libssl3 [3.0.11-1~deb12u1] (3.0.13-1~deb12u1 Debian-Security:12/stable-security [amd64])\n")
     assert debian[0]["security"] is True
+
+
+@pytest.mark.parametrize(("archive", "security"), [
+    pytest.param("Ubuntu:22.04/jammy-security", True, id="ubuntu"),
+    pytest.param("UbuntuESM:22.04/jammy-infra-security", True, id="esm_infra"),
+    pytest.param("UbuntuESMApps:22.04/jammy-apps-security", True, id="esm_apps"),
+    pytest.param("Debian-Security:12/stable-security", True, id="debian"),
+    pytest.param("Debian-Security:10/oldoldstable", True, id="debian_before_11"),
+    pytest.param("Ubuntu:22.04/jammy-updates", False, id="ubuntu_updates"),
+    pytest.param("Debian:12.5/stable", False, id="debian_stable"),
+    pytest.param("Acme Security Tools:1/stable", False, id="a_label_with_security_in_it"),
+    pytest.param("Acme:1/jammy-security", False, id="a_foreign_suite_named_security"),
+    pytest.param("LP-PPA-acme-security:22.04/jammy", False, id="a_ppa"),
+    pytest.param("Debian-Security-Mirror:12/stable-security", False, id="a_label_that_begins_alike"),
+])
+def test_only_the_distributions_own_security_archives_are_security(archive: str, security: bool) -> None:
+    """«Auto security» installs these without asking: a third-party source must not get in by
+    a word in its name."""
+    parsed = eng.parse_simulation(f"Inst tool [1.0] (1.1 {archive} [amd64])\n")
+    assert parsed[0]["security"] is security
 
 
 def test_counts_digest_and_the_scopes() -> None:
@@ -384,6 +405,13 @@ def test_unattended_upgrades_on_and_its_runs(host: PkgHost) -> None:
     host.put("uu-config", "UU='0'\n")
     _, data = host.run("check")
     assert data["unattended"]["enabled"] is False and data["unattended"]["installed"] is True
+    # The switch of all of apt's daily jobs (apt.systemd.daily): off, nothing runs unattended.
+    host.put("uu-config", "UU='1'\nDAILY='0'\n")
+    _, data = host.run("check")
+    assert data["unattended"]["enabled"] is False
+    host.put("uu-config", "UU='1'\nDAILY='1'\n")
+    _, data = host.run("check")
+    assert data["unattended"]["enabled"] is True
 
 
 def test_last_without_a_check(host: PkgHost) -> None:
@@ -557,6 +585,33 @@ def test_a_stale_run_file_does_not_stop_the_reboot(host: PkgHost) -> None:
     assert host.run("reboot-guard")[0] == 0
     _process(host, 4242, "/usr/sbin/nginx")  # the pid now names somebody else
     assert host.run("reboot-guard")[0] == 0
+
+
+@pytest.mark.parametrize(("dkms", "skips"), [
+    pytest.param("amneziawg/1.0.20250706, 5.15.0-130-generic, x86_64: installed\n", True, id="not_built_for_the_new_kernel"),
+    pytest.param("amneziawg/1.0.20250706, 5.15.0-130-generic, x86_64: installed\n"
+                 "amneziawg/1.0.20250706, 5.15.0-131-generic, x86_64: built\n", True, id="built_not_installed"),
+    pytest.param("amneziawg/1.0.20250706, 5.15.0-130-generic, x86_64: installed\n"
+                 "amneziawg/1.0.20250706, 5.15.0-131-generic, x86_64: installed\n", False, id="installed"),
+    pytest.param("", False, id="amneziawg_not_used"),
+])
+def test_the_reboot_guard_keeps_the_host_off_a_kernel_without_amneziawg(host: PkgHost, dkms: str, skips: bool) -> None:
+    """The upgrade is over, its report says «reboot blocked»: the scheduled reboot must not
+    boot that kernel either — asked now, not read from the report (dkms may have been run since)."""
+    _running(host, "ok", pid=None)
+    host.put("dkms", dkms)
+    (host.root / "boot").mkdir(exist_ok=True)
+    for kernel in ("5.15.0-130-generic", "5.15.0-131-generic"):
+        (host.root / "boot" / f"vmlinuz-{kernel}").write_text("", encoding="utf-8")
+    if not dkms:
+        for path in (*eng.AWG_CONFS, eng.AWG_MODULE):
+            target = host.file(path)
+            shutil.rmtree(target) if target.is_dir() else target.unlink(missing_ok=True)
+    rc, data = host.run("reboot-guard")
+    assert rc == (1 if skips else 0), data
+    assert [r["key"] for r in data["reasons"]] == (["kernel"] if skips else [])
+    if skips:
+        assert "dkms autoinstall -k 5.15.0-131-generic" in data["reasons"][0]["text"]
 
 
 def test_an_upgrade_being_started_holds_the_reboot_for_a_while(host: PkgHost) -> None:

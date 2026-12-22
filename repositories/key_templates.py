@@ -8,6 +8,9 @@ from __future__ import annotations
 from aiosqlite import Row
 
 from db.database import Database
+from models.dto import VpnKey
+from repositories.vpn_keys import _row_to_vpn_key
+from services.key_naming import key_member_name
 from services.key_templates import (
     BundleTemplate,
     Placeholder,
@@ -145,6 +148,20 @@ class KeyTemplateRepository:
             "SELECT id FROM key_bundles WHERE template_id = ? AND status = 'active' ORDER BY id", (template_id,)
         )
         return [int(row["id"]) for row in await cursor.fetchall()]
+
+    async def issued_slots(self, template_id: int) -> tuple[VpnKey, ...]:
+        """One active key per (member, relay) that the active subscriptions of *template_id*
+        hold — what a change of it can rename or reorder. Read as a stream."""
+        found: dict[tuple[str, str | None], VpnKey] = {}
+        cursor = await self.db.conn.execute(
+            "SELECT k.* FROM vpn_keys k JOIN key_bundles b ON b.id = k.bundle_id "
+            "WHERE b.template_id = ? AND b.status = 'active' AND k.status = 'active' ORDER BY k.id", (template_id,)
+        )
+        async for row in cursor:
+            key = _row_to_vpn_key(row)
+            if key is not None:
+                found.setdefault((key_member_name(key), key.relay), key)
+        return tuple(found.values())
 
     # ── the naming settings ──────────────────────────────────────────────────
 

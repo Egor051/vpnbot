@@ -304,12 +304,16 @@ def relay_packages(relay: Relay) -> HostPackages | None:
     )
 
 
-def judge_run(status: Mapping[str, Any], started_at: int) -> str:
+def judge_run(status: Mapping[str, Any], started_at: int, *, before: int | None = None,
+              skew: int = CLOCK_SKEW_SECONDS) -> str:
     """What a ``pkg-status`` answer says of the upgrade started at *started_at*
-    (services/tracked_ops.py's verdicts)."""
+    (services/tracked_ops.py's verdicts). *before*: the ``started_at`` of the run the relay
+    told of before this start — that run is over and is never this one, however close."""
     run = _mapping(status.get("run"))
     unit = str(status.get("unit") or "")
-    if not run or not fresh(run.get("started_at"), started_at, skew=CLOCK_SKEW_SECONDS):
+    if not run or not fresh(run.get("started_at"), started_at, skew=skew):
+        return STALE
+    if before is not None and run.get("started_at") == before:
         return STALE
     state = run.get("state")
     if state in ("ok", "noop", "failed"):
@@ -320,6 +324,15 @@ def judge_run(status: Mapping[str, Any], started_at: int) -> str:
     if state == "starting":
         return RUNNING if unit in UNIT_LIVE else STALE
     return STALE
+
+
+def _judge_op(op: TrackedOp) -> Callable[[Mapping[str, Any]], str]:
+    """:func:`judge_run` for a watched upgrade: a start the relay answered has the relay's own
+    time (no clocks to allow for), a lost one the bot's — and the run before it is known."""
+    before = op.data.get("before")
+    known = before if isinstance(before, int) and not isinstance(before, bool) else None
+    skew = 0 if op.data.get("answered") is True else CLOCK_SKEW_SECONDS
+    return lambda status: judge_run(status, op.started_at, before=known, skew=skew)
 
 
 def _settled(result: FollowResult) -> bool:
@@ -586,12 +599,15 @@ class PackagesService:
                     return
                 await self._mark_auto(f"relay:{relay_id}", day)
             name = await self._relay_name(relay_id)
+            before = await self._last_run(relay_id)
             # Watched from BEFORE the start: a bot that stops while the relay answers still
             # finds the run after its restart («starting»: it may never have begun).
             op = TrackedOp(kind=TRACK_KIND, target=str(relay_id), started_at=int(self.clock()),
                            initiator=actor or 0, chat_id=chat_id, message_id=message_id,
-                           data={"scope": scope, "queue": rest, "name": name, "actor": actor, "starting": True})
+                           data={"scope": scope, "queue": rest, "name": name, "actor": actor, "starting": True,
+                                 **({} if before is None else {"before": before})})
             await self.tracked.put(op)
+            answered = True
             try:
                 started = await self.relays.packages_upgrade(actor, relay_id, scope)
             except RelayDeployDetached as exc:
@@ -599,6 +615,7 @@ class PackagesService:
                 # pkg-status from the bot's start time; a run that never shows up within
                 # FOLLOW_START_GRACE is reported «lost» (unconfirmed).
                 started = {"started_at": exc.started_at}
+                answered = False
             except ServiceError as exc:
                 await self.tracked.drop(TRACK_KIND, op.target)
                 await self._report(RelayRunReport(
@@ -612,10 +629,24 @@ class PackagesService:
                 raise
             started_at = started.get("started_at")
             op = replace(op, started_at=started_at if isinstance(started_at, int) else op.started_at,
-                         data={k: v for k, v in op.data.items() if k != "starting"})
+                         data={**{k: v for k, v in op.data.items() if k != "starting"},
+                               "answered": answered and isinstance(started_at, int)})
             await self.tracked.put(op)
             self.tracked.spawn(self._follow(op), name=f"pkg-update-{relay_id}")
             return
+
+    async def _last_run(self, relay_id: int) -> int | None:
+        """The ``started_at`` of the relay's last upgrade, asked before the next one starts: if
+        that start's answer is lost, the relay tells of the old run until it writes the new
+        one (:func:`judge_run`). None: none yet, or the relay did not say."""
+        assert self.relays is not None
+        try:
+            status = await self.relays.packages_status(relay_id)
+        except ServiceError as exc:
+            logger.info("The last packages run of relay %d is not known before the next: %s", relay_id, exc.key)
+            return None
+        started = _mapping((status or {}).get("run")).get("started_at")
+        return started if isinstance(started, int) and not isinstance(started, bool) else None
 
     async def _relay_name(self, relay_id: int) -> str:
         if self.relays is None:
@@ -650,7 +681,7 @@ class PackagesService:
         result: FollowResult | None = None
         if op.data.get("unresolved") is not True:
             result = await follow(
-                fetch, lambda status: judge_run(status, op.started_at), timer=self.timer, interval=FOLLOW_INTERVAL,
+                fetch, _judge_op(op), timer=self.timer, interval=FOLLOW_INTERVAL,
                 limit=FOLLOW_LIMIT, start_grace=FOLLOW_START_GRACE, unreachable_limit=FOLLOW_UNREACHABLE_LIMIT,
                 confirmed=resumed and op.data.get("starting") is not True, on_status=on_status,
                 stop=self.tracked.stop_event, first_at_once=resumed,
@@ -694,7 +725,7 @@ class PackagesService:
                 raise asyncio.CancelledError
             if not status:
                 continue
-            verdict = judge_run(status, op.started_at)
+            verdict = _judge_op(op)(status)
             if verdict == FINISHED:
                 return FollowResult(OUTCOME_FINISHED, status, confirmed=True, reachable=True)
             if verdict == STALE:

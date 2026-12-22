@@ -35,13 +35,15 @@ unattended-upgrades и нужную перезагрузку (и её причи
 (`apt-get -s --with-new-pkgs upgrade`, без dpkg lock — работающий unattended-upgrades её не ломает). Она
 ничего не ставит. Результат — `/var/lib/vpn-pkg-update/check.json` (`0644`):
 
-- пакеты, каждый `security` (кандидат есть в security-архиве), `kernel` (`linux-image-*`, `-modules-*`,
+- пакеты, каждый `security` (кандидат есть в security-архиве самого дистрибутива: `Ubuntu` `*-security`,
+  `UbuntuESM` / `UbuntuESMApps`, `Debian-Security`; сторонний источник им не считается, как бы он ни назывался), `kernel` (`linux-image-*`, `-modules-*`,
   `-headers-*` и метапакеты) или прочий; отложенные (kept back) и зафиксированные (held) пакеты;
 - **неработающий источник — отдельная строка**: `Err:` / `Failed to fetch` / ошибка GPG / нет файла
   Release — например, источник packagecloud `speedtest-cli` на main, отвечающий 403. Остальные источники
   учитываются, проверка из-за него не падает; только проверка, не достучавшаяся ни до одного источника,
   говорит, что списки могли устареть;
-- unattended-upgrades: установлен, включён (`APT::Periodic::Unattended-Upgrade`), его последние запуски и
+- unattended-upgrades: установлен, включён (`APT::Periodic::Unattended-Upgrade`, и `APT::Periodic::Enable` не
+  `"0"`), его последние запуски и
   что они поставили (его лог);
 - уже нужная перезагрузка (`/var/run/reboot-required` + `.pkgs`) и её причина: **ядро**, **glibc**
   (`libc6` — обновление glibc у нас уже деградировало systemd до ребута), **systemd**, **dbus**;
@@ -70,7 +72,10 @@ reboot-guard`, drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`, его
 обновление (в run.json `running` и его процесс жив, или `starting` меньше 10 минут) или блокировку dpkg держит
 другой пакетный менеджер, эта перезагрузка **пропускается** — systemd пишет невыполненное условие, а не ошибку, —
 и следующий слот через пять дней (`Persistent=false`). Перезагрузка посреди dpkg оставила бы недонастроенные
-пакеты. Слот relay так же ждёт `vpn-pkg-update.service` ([relay.ru.md](relay.ru.md#плановая-перезагрузка)).
+пакеты. Она пропускается и тогда, когда самое новое установленное ядро ещё не запущено, а amneziawg, если он
+используется, для него через DKMS не установлен: awg0 и WARP после неё не поднялись бы. Это проверяется в момент
+слота, а не берётся из последнего отчёта: как только `dkms autoinstall -k <ядро>` соберёт модуль, следующий слот
+перезагрузит хост. Слот relay спрашивает тот же движок ([relay.ru.md](relay.ru.md#плановая-перезагрузка)).
 Проверка: `systemctl cat even-day-reboot.service` показывает строку `ExecCondition=`;
 `journalctl -u even-day-reboot.service` — пропущенный прогон с причиной.
 
