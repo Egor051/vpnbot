@@ -9,11 +9,18 @@ Capacity is checked, never worked around: :func:`render_config_qr` raises
 :class:`QrPayloadTooLarge` rather than encoding a truncated config, because a QR
 that scans into a half config is worse than no QR at all — the user would import
 it, fail to connect, and have nothing pointing at why.
+
+The PNG is written here (:func:`_png`), not by Pillow: a bilevel image is one zlib
+stream in a few lines of framing, while Pillow is a C library of image decoders the bot
+never calls — and every advisory about those fails the dependency audit, whether or not a
+fixed release exists.
 """
 
 from __future__ import annotations
 
-import io
+import struct
+import zlib
+from collections.abc import Sequence
 
 import qrcode
 from qrcode.constants import ERROR_CORRECT_M
@@ -58,6 +65,23 @@ class QrPayloadTooLarge(ValueError):
         self.byte_length = byte_length
 
 
+def _png(modules: Sequence[Sequence[bool | None]], scale: int) -> bytes:
+    """A 1-bit greyscale PNG of *modules* (True = black), *scale* pixels each way per
+    module (ISO/IEC 15948: IHDR, one IDAT, IEND; filter 0 on every row)."""
+    raw = bytearray()
+    for row in modules:
+        bits = "".join(("0" if dark else "1") * scale for dark in row)
+        bits += "0" * (-len(bits) % 8)  # a row is padded to whole bytes
+        raw += (b"\0" + int(bits, 2).to_bytes(len(bits) // 8, "big")) * scale
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", len(modules[0]) * scale, len(modules) * scale, 1, 0, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
+
+
 def render_config_qr(content: str) -> bytes:
     """Render ``content`` as a PNG QR code and return its bytes.
 
@@ -81,6 +105,4 @@ def render_config_qr(content: str) -> bytes:
         code.make(fit=True)
     except (qrcode.exceptions.DataOverflowError, ValueError) as exc:
         raise QrPayloadTooLarge(len(content.encode("utf-8"))) from exc
-    buffer = io.BytesIO()
-    code.make_image().save(buffer, format="PNG")
-    return buffer.getvalue()
+    return _png(code.get_matrix(), _BOX_SIZE)  # get_matrix() includes the quiet zone
