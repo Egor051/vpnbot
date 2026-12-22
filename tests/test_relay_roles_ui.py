@@ -122,6 +122,7 @@ async def test_the_proxies_move_with_steps_and_the_message_to_the_users_is_offer
     await world.add("ru1", RU1, "internal")
     text, buttons = _last(await _press(world, ui.proxy_panel, "admin:rf:px"))
     assert PX in text and buttons == ["admin:rf:px:on", "admin:rf"]
+    assert "без шифрования" in text, "the relay sees the password: said before it is switched on"
     world.sim.hosts[RU1].closed = {SOCKS_PORT}
     text, buttons = _last(await _press(world, ui.proxy_switch, "admin:rf:px:on"))
     assert "❌" in text and buttons == ["admin:rf"] and world.endpoints.socks5().host == MAIN

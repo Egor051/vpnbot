@@ -157,6 +157,10 @@ change is behind TOTP (`relay_failover`).
   name. It is a switch of its own. Switched off, the name points at the main server, so the links
   handed out keep working. The name is chosen once: a change of the server's domain does not change
   it, so the old zone is needed while links with that name are in use.
+  **Who can read the password.** SOCKS5 encrypts neither the login and password nor the traffic. On the
+  direct way the network sees them; through a relay so does whoever has root on it (the same as the hub
+  in the fallback mode). The screen says so before it is switched on. The VPN keys are not affected: to
+  a relay they are encrypted traffic.
 * **A dead internal relay.** Dead = its agent answers neither directly nor through the hub, and no
   other internal relay reaches it, for 5 passes. With another live internal relay the bot points the
   dead one's names (its host, the proxy name) at the live one; back by a button. With a single

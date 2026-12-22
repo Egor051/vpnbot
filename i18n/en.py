@@ -3849,7 +3849,10 @@ STRINGS: dict[str, str] = {
         "proxy's port to its present upstream, and the links carry the DNS name {name}. When a relay changes "
         "or dies, the bot moves the name and the links stay the same.\n"
         "\n"
-        "The links change only after the port answers and the name is visible in DNS. Old links keep working."
+        "The links change only after the port answers and the name is visible in DNS. Old links keep working.\n"
+        "\n"
+        "⚠️ SOCKS5 sends the login and the password unencrypted: whoever has root on the relay can read them. "
+        "Turn it on if you trust the relay as much as the main server."
     ),
     "rf_proxy_text_on": "SOCKS5 is handed out through the internal relay, the address in the links: {name}.",
     "rf_proxy_notice_hint": "The proxy links changed. The users get one message with the new link only if you send it.",
