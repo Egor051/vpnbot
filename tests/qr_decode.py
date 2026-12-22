@@ -22,9 +22,9 @@ broken and the test should fail rather than quietly repair it.
 
 from __future__ import annotations
 
-import io
+import struct
+import zlib
 
-from PIL import Image
 from qrcode.base import rs_blocks
 from qrcode.util import pattern_position
 
@@ -53,16 +53,42 @@ def _count_bits(mode: int, version: int) -> int:
     }[mode][tier]
 
 
+def read_png(png: bytes) -> tuple[int, list[list[bool]]]:
+    """(width, rows of pixels, True = white) of a 1-bit greyscale, unfiltered PNG — the
+    only kind ``utils.qr`` writes. Strict on purpose: the signature, every chunk's length
+    and CRC, IHDR first, IEND last, nothing after it, and exactly the promised pixels."""
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("not a PNG")
+    at, chunks = 8, []
+    while at < len(png):
+        if at + 12 > len(png):
+            raise ValueError("PNG ends inside a chunk")
+        (length,), kind = struct.unpack_from(">I", png, at), png[at + 4 : at + 8]
+        data, crc = png[at + 8 : at + 8 + length], png[at + 8 + length : at + 12 + length]
+        if len(data) != length or len(crc) != 4 or struct.unpack(">I", crc)[0] != zlib.crc32(kind + data):
+            raise ValueError(f"PNG chunk {kind!r}: bad length or CRC")
+        chunks.append((kind, data))
+        at += 12 + length
+    if [kind for kind, _ in chunks] != [b"IHDR", b"IDAT", b"IEND"]:
+        raise ValueError(f"unexpected PNG chunks {[kind for kind, _ in chunks]}")
+    width, height, *mode = struct.unpack(">IIBBBBB", chunks[0][1])
+    if mode != [1, 0, 0, 0, 0]:
+        raise ValueError(f"not a plain 1-bit greyscale PNG: {mode}")
+    raw, stride = zlib.decompress(chunks[1][1]), 1 + (width + 7) // 8
+    if len(raw) != stride * height or any(raw[row * stride] for row in range(height)):
+        raise ValueError("PNG pixel data: wrong size, or a filtered row")
+    rows = [raw[row * stride + 1 : (row + 1) * stride] for row in range(height)]
+    return width, [[bool(row[x // 8] >> (7 - x % 8) & 1) for x in range(width)] for row in rows]
+
+
 def _modules(png: bytes, box_size: int, border: int) -> list[list[bool]]:
-    image = Image.open(io.BytesIO(png)).convert("L")
-    width, height = image.size
-    if width != height:
-        raise ValueError(f"QR image is not square: {width}x{height}")
+    width, rows = read_png(png)
+    if width != len(rows):
+        raise ValueError(f"QR image is not square: {width}x{len(rows)}")
     size = width // box_size - 2 * border
-    pixels = image.load()
     return [
         [
-            pixels[(border + col) * box_size + box_size // 2, (border + row) * box_size + box_size // 2] < 128
+            not rows[(border + row) * box_size + box_size // 2][(border + col) * box_size + box_size // 2]
             for col in range(size)
         ]
         for row in range(size)
