@@ -459,6 +459,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/warp.ru.md](docs/warp.ru.md) | WARP-сокрытие исходящего IP: формат конфига, установка, proxy egress, selective-split. |
 | [docs/xray-xhttp-inbound.ru.md](docs/xray-xhttp-inbound.ru.md) | Разовая серверная настройка транспорта VLESS (HTTP) / XHTTP. |
 | [docs/relay.ru.md](docs/relay.ru.md) | L4-relay (ключи «через relay»): топология, DNS, одна модель relay (с агентом и без), установка одной командой, экран relay в админ-панели, монитор, ограничения. |
+| [docs/relay-roles.ru.md](docs/relay-roles.ru.md) | Внутренние (в РФ) и внешние relay: внутренний relay сам проверяет апстримы и переключается, прокси и резервный URL подписки через него, проверки с точки зрения РФ. |
 | [docs/backend-config-sync.ru.md](docs/backend-config-sync.ru.md) | Конфиги Xray/AmneziaWG с совладением: границы владения, трекнутые скелеты, гейт расхождений, установщик-слияние, bootstrap. |
 | [docs/security/privilege-separation-plan.ru.md](docs/security/privilege-separation-plan.ru.md) | Архитектура non-root privilege separation и контракты хелперов. |
 
