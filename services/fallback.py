@@ -119,6 +119,7 @@ from services.relay import select_hub
 from services.relay_pairing import format_ports, valid_dns_name
 from services.relays import CHECK_OK_CODES, RelayService, agent_uninstalled, only_input_filter_failures
 from services.users import UserService
+from utils.dns_names import covers
 
 logger = logging.getLogger(__name__)
 
@@ -352,6 +353,8 @@ class FallbackOverview:
     proxies: tuple[tuple[str, ProxyEndpoint], ...] = ()
     # The proxies a switch moved whose users have not been told yet.
     proxy_notice: tuple[str, ...] = ()
+    # The subscription's certificate does not cover the hub's name: no `fallback-url` is sent.
+    sub_header_uncovered: bool = False
 
     @property
     def proxies_direct(self) -> tuple[str, ...]:
@@ -928,6 +931,7 @@ class FallbackService:
             except DnsTokenMissing:
                 token_fp = None
         direct_host = await self.repo.direct_host()
+        cert_names = await self.repo.cert_names()
         issued_before = await self.repo.get_setting(META_DIRECT_HOST_AT) if direct_host else None
         return FallbackOverview(
             mode_on=await self.repo.mode_on(),
@@ -944,6 +948,7 @@ class FallbackService:
             single_direct_keys=await self.repo.single_direct_keys(issued_before=issued_before or None),
             proxies=tuple((kind, self.endpoints.endpoint(kind)) for kind in await self.proxy_ports()),
             proxy_notice=await self.proxy_notice(),
+            sub_header_uncovered=hub is not None and cert_names is not None and not covers(cert_names, hub.host),
         )
 
     async def main_ipv4(self) -> str | None:

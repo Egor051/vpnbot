@@ -11,7 +11,8 @@ back as the plan found it. Parameter `action`:
            (reloadcmd = vpn-bot-cert deploy, no file targets) — the certificate is NOT
            reissued; readers whose copy differs get the current pair. `names` (one name)
            picks the domain when several could be the bot's
-  issue    a certificate for `names` (DNS-01 through Cloudflare, zone `zone` — several,
+  issue    a certificate for `names` (without the ones a wildcard among them covers: Let's
+           Encrypt refuses both in one order; DNS-01 through Cloudflare, zone `zone` — several,
            comma-separated, when the names span zones of the bot's token: vpn-bot-cert's
            own DNS hook then validates each name in its zone —, the bot's token), then the
            install-cert above, then deploy
@@ -26,10 +27,15 @@ back as the plan found it. Parameter `action`:
   apply     a backup of everything the action may touch (the acme.sh domain directory, every
             reader's files, vpn-bot-cert's state), then the helper; a reader that failed is
             already rolled back by the helper itself — the run still fails, so the host goes
-            back entirely
+            back entirely. For `issue` a trial first (vpn-bot-cert rehearse: the token, the
+            zones, the names and DNS-01 at Let's Encrypt's staging CA): nothing is backed up
+            or changed when it fails, and the weekly limit is not spent
   verify    vpn-bot-cert status: the domain is the bot's, its reloadcmd, its pair is valid
             for 7+ days and covers the names, every installed reader holds it, took it and
-            is configured to read the registry's files (not a pair of its own)
+            is configured to read the registry's files (not a pair of its own), with their
+            owner and mode; then what the readers SERVE (vpn-bot-cert served) and the
+            subscription by its other names (`hosts`): a refused certificate fails the run, a
+            name that does not answer is a warning
   rollback  the backup restored (a domain the run created is moved aside so acme.sh does
             not renew it), then every installed reader acted on again (vpn-bot-cert act)
 
@@ -75,11 +81,16 @@ CERT_HELPER = "/usr/local/sbin/vpn-bot-cert"
 ACME_HOME = "/root/.acme.sh"
 STATE_FILE = "/var/lib/vpn-bot-cert/state.json"
 PLAN_ARTIFACT = "cert-plan.json"
+ENV_FILE = "/opt/vpn-service/.env"
 # vpn-bot-cert's own budget for one apply: the wait for a running acme.sh (300 s), acme.sh
 # itself (900 s), installing acme.sh when missing (≤ 360 s), the token sync and every
-# reader's check, action and settle — under the mode's apply timeout (2700 s, the lib's
-# MODES), so it is this helper that stops vpn-bot-cert, never the launcher.
+# reader's check, action and settle — under the mode's apply timeout (4200 s, the lib's
+# MODES, which also holds the trial), so it is this helper that stops vpn-bot-cert, never
+# the launcher.
 HELPER_TIMEOUT = 2400
+# The trial issue: acme.sh (900 s), its installation and a wait before it.
+REHEARSE_TIMEOUT = 1500
+SERVED_TIMEOUT = 150
 VERIFY_MIN_DAYS = 7
 NEW_KEYLENGTH = "ec-256"  # vpn-bot-cert's key type for a new domain
 
@@ -170,17 +181,6 @@ def to_release(st: dict[str, Any], keep: dict[str, Any] | None) -> list[str]:
                        or set((d.get("real_paths") or {}).values()) & set(REGISTRY_FILES)))
 
 
-def covers(san: list[str], name: str) -> bool:
-    """vpn-bot-cert's covers(): *name* is one of *san*, or under a one-label wildcard of it."""
-    name = name.lower().rstrip(".")
-    for entry in (e.lower() for e in san):
-        if entry == name:
-            return True
-        if entry.startswith("*.") and name.count(".") == entry.count(".") and name.split(".", 1)[1] == entry[2:]:
-            return True
-    return False
-
-
 def hysteria_sni(st: dict[str, Any]) -> str | None:
     """HYSTERIA2_SNI when hysteria is a reader here: its clients check that name."""
     sni = st.get("hysteria2_sni")
@@ -248,7 +248,7 @@ def zones_text(zone: str) -> str:
 
 
 def plan_issue(ctx: Any, st: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
-    names = [n for n in ctx.params["names"].split(",") if n]
+    names, dropped = lib.fold_names([n for n in ctx.params["names"].split(",") if n])
     zone = ctx.params["zone"]
     if not names or not zone:
         raise lib.WizardError(phrase("issue_needs_names_cloudflare_zone_bot", "issue needs the names and the Cloudflare zone (the bot passes both)"))
@@ -256,24 +256,40 @@ def plan_issue(ctx: Any, st: dict[str, Any]) -> tuple[list[str], dict[str, Any]]
     tok = st.get("token") or {}
     if not tok.get("fp"):
         raise lib.WizardError(phrase("bot_has_no_readable_cloudflare_token", "the bot has no readable Cloudflare token — set it first («Токен Cloudflare»)"))
+    if current is not None and current["name"] in dropped:
+        raise lib.WizardError(phrase("certificate_name_under_its_own_wildcard", "the certificate's name {main} is under a wildcard of the request, and Let's Encrypt refuses both in one certificate — leave that wildcard out",
+                                     main=current["name"]))
     if current is not None and current["name"] not in names:
         raise lib.WizardError(phrase("certificate_name_would_change_domain_change", "the certificate's name would change ({name} → {names}): that is a domain change, not a reissue",
                                      name=current['name'], names=names[0]))
     sni = hysteria_sni(st)
-    if sni and not covers(names, sni):
+    if sni and not lib.covers(names, sni):
         raise lib.WizardError(phrase("names_do_not_cover_hysteria2_sni", "the names do not cover HYSTERIA2_SNI={sni}: hysteria's clients would reject the certificate — add it to the names",
                                      sni=sni))
-    main = current["name"] if current is not None else names[0]
+    # As vpn-bot-cert names a new acme.sh domain.
+    main = current["name"] if current is not None else next((n for n in names if not n.startswith("*.")), names[0])
     keylength = str(current["keylength"]) if current is not None else NEW_KEYLENGTH
     lines = [
         phrase("certificate_now", "Certificate now:  {current}", current=cert_line(current)),
         phrase("certificate_after_let_encrypt_dns_01", "Certificate after: {main}{count} — Let's Encrypt, DNS-01 via Cloudflare ({zone}), key {keylength}",
                main=main, count=f" + {', '.join(n for n in names if n != main)}" if len(names) > 1 else "",
                zone=zones_text(zone), keylength=keylength),
+        phrase("trial_first_at_staging", "First a trial at Let's Encrypt's staging CA, in a directory of its own: if it fails, the real certificate is not requested and nothing changes"),
         phrase("cloudflare_token_bot", "The token of Cloudflare is the bot's ({fp}); {value}",
                fp=tok['fp'],
                value=phrase("acme_sh_keeps_renewals", "acme.sh keeps it for its renewals") if "," not in zone else phrase("vpn_bot_cert_dns_hook_reads", "vpn-bot-cert's DNS hook reads it at every renewal (each name in its own zone)")),
     ]
+    if dropped:
+        lines.insert(2, phrase("not_requested_covered_by_wildcard", "Left out: {dropped} — the wildcard covers them, and Let's Encrypt refuses both together",
+                               dropped=", ".join(dropped)))
+    base = str(main).removeprefix("*.")
+    if f"*.{base}" not in names:
+        lines.append(phrase("without_wildcard_subdomains_not_covered", "Note: without *.{base} the certificate does not cover the names under {base} (a relay's, a backup address)",
+                            base=base))
+    uncovered = [h for h in ctx.params["hosts"].split(",") if h and not lib.covers(names, h)]
+    if uncovered:
+        lines.append(phrase("client_names_stay_uncovered", "Note: not covered after this: {uncovered} — clients do not get these names",
+                            uncovered=", ".join(uncovered)))
     if not st.get("acme", {}).get("installed"):
         lines.append(phrase("acme_sh_not_installed_pinned_release", "acme.sh: not installed — the pinned release 3.1.1 is installed first (sha256-checked)"))
     before = current["reloadcmd"] if current else ""
@@ -460,12 +476,22 @@ def step_apply(ctx: Any) -> int:
                          planned_release=', '.join(planned_release) or phrase("none", "none"),
                          fresh=', '.join(fresh) or phrase("none", "none")), file=sys.stderr)
             return 1
+    if action == "issue":
+        # The token, the zones, the names and DNS-01 — before the backup and any change.
+        ctx.say(phrase("trial_issue_running", "a trial issue at Let's Encrypt's staging CA"))
+        rc, report, rest = call(ctx, "rehearse", "--names", ctx.params["names"], "--zone", ctx.params["zone"], timeout=REHEARSE_TIMEOUT)
+        if rc != 0:
+            text = failure(report, rest, rc)
+            ctx.event("result", text=text, verdict="failed")
+            print(text, file=sys.stderr)
+            return 1
+        ctx.say(phrase("trial_issue_passed", "the trial issue passed"))
     # Every reader's files, also those of a reader not installed now (nothing to lose).
     paths = sorted(set(touched_paths(st, plan)) | set(REGISTRY_FILES))
     lib.backup_paths(ctx.run_id, paths, log=ctx.log)
     ctx.say(phrase("runs_cert", "vpn-bot-cert {action}", action=action))
     if action == "issue":
-        args = ["issue", "--names", ctx.params["names"], "--zone", ctx.params["zone"]]
+        args = ["issue", "--names", ctx.params["names"], "--zone", ctx.params["zone"], "--rehearsed"]
     elif action == "renew":
         args = ["renew", "--force"] + (["--zone", ctx.params["zone"]] if ctx.params["zone"] else [])
     elif action == "adopt":
@@ -502,6 +528,25 @@ def summarize(action: str, report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def check_served(ctx: Any, st: dict[str, Any], *, adopt: bool) -> list[str]:
+    """What the readers serve, and the subscription by its other names. What fails the run is
+    returned; the rest is said. *adopt*: no certificate was issued — nothing to go back to, a
+    reader that serves another one is told."""
+    port = str(lib.env_file_values(lib.host_path(ENV_FILE)).get("SUBSCRIPTION_PUBLIC_PORT") or "")
+    probes = [f"{host}:{port}" for host in ctx.params["hosts"].split(",") if host] if port.isdigit() and int(port) else []
+    rc, report, rest = call(ctx, "served", *(x for p in probes for x in ("--probe", p)), timeout=SERVED_TIMEOUT)
+    if "checks" not in report:
+        return [phrase("served_check_failed", "vpn-bot-cert served failed: {out}", out=failure(report, rest, rc))]
+    bad = []
+    for check in report["checks"]:
+        text, state = str(check.get("text") or ""), check.get("state")
+        if state == "fail" and not adopt:
+            bad.append(text)
+        ctx.event("item", level={"ok": "green", "fail": "yellow" if adopt else "red"}.get(str(state), "yellow"),
+                  key="tls", text=text)
+    return bad
+
+
 def step_verify(ctx: Any) -> int:
     try:
         plan = load_plan(ctx)
@@ -528,13 +573,13 @@ def step_verify(ctx: Any) -> int:
         if (dom.get("days_left") or 0) < VERIFY_MIN_DAYS:
             bad.append(phrase("days_left_2", "{days_left} days left", days_left=dom.get('days_left')))
         if plan["action"] == "issue":
-            missing = [n for n in plan["names"] if n not in dom.get("san", []) and n not in dom.get("names", [])]
+            missing = [n for n in plan["names"] if n not in dom.get("san", [])]
             if missing:
                 bad.append(phrase("san_does_not_cover_2", "the SAN does not cover {missing}", missing=", ".join(missing)))
         if plan["action"] in ("issue", "renew") and plan.get("pair_sha") and dom.get("pair_sha") == plan["pair_sha"]:
             bad.append(phrase("acme_sh_pair_still_old_one", "acme.sh's pair is still the old one"))
         sni = hysteria_sni(st)
-        if plan["action"] in ("adopt", "issue") and sni and not covers(list(dom.get("san") or []), sni):
+        if plan["action"] in ("adopt", "issue") and sni and not lib.covers(list(dom.get("san") or []), sni):
             # hysteria was just restarted on it: its clients check HYSTERIA2_SNI.
             bad.append(phrase("certificate_does_not_cover_hysteria2_sni", "the certificate ({san}) does not cover HYSTERIA2_SNI={sni}",
                               san=', '.join(dom.get('san') or []), sni=sni))
@@ -559,6 +604,13 @@ def step_verify(ctx: Any) -> int:
         elif c.get("took_current") is False:
             bad.append(phrase("did_not_run_current_pair", "{name}: its {action} did not run on the current pair",
                               name=c['name'], action=c['action']))
+        for f in c.get("files") or []:
+            if f.get("exists") and f.get("perms_ok") is False:
+                bad.append(phrase("want", "{name}: {path} is {owner} {mode}, want {want_owner} {want_mode}",
+                                  name=c['name'], path=f['path'], owner=f['owner'], mode=f['mode'],
+                                  want_owner=f['want_owner'], want_mode=f['want_mode']))
+    if not bad:
+        bad = check_served(ctx, st, adopt=plan["action"] == "adopt")
     if bad:
         for line in bad:
             print(line, file=sys.stderr)

@@ -95,13 +95,22 @@ def fallback_text(overview: FallbackOverview, notice: str | None = None) -> str:
         lines.append(t("fb_direct_name", host=code(overview.direct_host), count=overview.single_direct_keys))
     else:
         lines.append(t("fb_direct_ipv4", count=overview.single_direct_keys))
-    lines.append(t("fb_sub_header_on") if overview.sub_fallback_url else t("fb_sub_header_off"))
+    lines.append(sub_header_line(overview))
     if overview.proxies:
         lines.append("")
         lines.extend(proxy_line(kind, endpoint) for kind, endpoint in overview.proxies)
     if overview.proxy_notice:
         lines.append(t("fb_proxy_notice_pending", proxies=h(", ".join(PROXY_TITLES[k] for k in overview.proxy_notice))))
     return "\n".join(lines)
+
+
+def sub_header_line(overview: FallbackOverview) -> str:
+    """«fallback-url в подписке»: off, on, or on and not sent — the certificate lacks the hub's name."""
+    if not overview.sub_fallback_url:
+        return t("fb_sub_header_off")
+    if overview.sub_header_uncovered and overview.hub is not None:
+        return t("fb_sub_header_uncovered", host=code(overview.hub.host))
+    return t("fb_sub_header_on")
 
 
 def proxy_notice_text(kinds: Sequence[str], endpoints: ProxyEndpoints) -> str:

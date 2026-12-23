@@ -194,6 +194,8 @@ MODES: dict[str, WizardMode] = {
             "names": ParamSpec("names", ""),
             # The zones of the names (comma-separated: names in several zones of the token).
             "zone": ParamSpec("zones", ""),
+            # The subscription's other names (a relay's host): asked over TLS by verify.
+            "hosts": ParamSpec("names", ""),
         },
         menu=False,
     ),

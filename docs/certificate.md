@@ -49,7 +49,9 @@ fails rather than guess what such a reader serves (the same for hysteria with an
 |---|---|
 | `status [--json]` | Read-only. Every acme.sh domain (SAN, expiry, key type, whether the key matches, reloadcmd, the Cloudflare credential it renews with — a fingerprint only), the bot's domain (the one whose reloadcmd is `vpn-bot-cert deploy`) or the domain to adopt, every reader (installed or why not, its files: present, equal to acme.sh's, owner and mode, the expiry on the copy), the bot's token (fingerprint), the cron line, and the **problems** with a level. The bot's screen and the self-check show these. Text of the host's own configuration (a hand-made reloadcmd may carry a health-check URL, a header or an API key) is shown **redacted** — `utils/redact`'s patterns plus any header, `NAME=value`, `--flag value` or `curl -u` named like a credential; the screen redacts it once more. |
 | `deploy [--domain D] [--all] [--dry-run] [--json]` | THE reloadcmd (below). |
-| `issue --names a,b --zone ZONE[,ZONE…]` | DNS-01 with the bot's token (names in one zone: `dns_cf`; in several: the helper's own DNS hook — [below](#names-in-several-zones)), Let's Encrypt, the domain's key type (`ec-256` for a new one), `--force`; then the install-cert above, then deploy. acme.sh is installed first when it is missing. The certificate's name cannot change here (that is a domain change) — unless `--rename-from OLD` names the current one: the finish of «🌐 Смена домена» ([domain-change.md](domain-change.md)), where the first of `--names` becomes a NEW acme.sh domain (install-cert, deploy) and OLD is released; any other `--rename-from` is refused before acme.sh runs. |
+| `issue --names a,b --zone ZONE[,ZONE…]` | DNS-01 with the bot's token (names in one zone: `dns_cf`; in several: the helper's own DNS hook — [below](#names-in-several-zones)), Let's Encrypt, the domain's key type (`ec-256` for a new one), `--force`; then the install-cert above, then deploy. Names a wildcard of the same list covers are left out of the request; a [trial](#the-trial-issue) comes before the real one (`--rehearsed`: the caller has done it). acme.sh is installed first when it is missing. The certificate's name cannot change here (that is a domain change) — unless `--rename-from OLD` names the current one: the finish of «🌐 Смена домена» ([domain-change.md](domain-change.md)), where the first of `--names` becomes a NEW acme.sh domain (install-cert, deploy) and OLD is released; any other `--rename-from` is refused before acme.sh runs. |
+| `rehearse --names a,b --zone ZONE[,ZONE…]` | The [trial issue](#the-trial-issue) alone: the same names, token and DNS, the staging CA, a directory of its own. Nothing on the host changes. |
+| `served [--probe HOST:PORT]` | Which certificate the services **serve** now ([the check](#what-the-services-serve)); read-only. |
 | `renew --force [--zone ZONE[,ZONE…]]` | `acme.sh --renew --force` of the bot's domain — to prove a renewal works end to end. With the bot's token, the domain's saved `CF_Token` / `CF_Zone_ID` are set to it first (acme.sh sources the domain's conf on a renewal), so cron renews with the same token afterwards — or, for a domain the DNS hook validates, the hook file is written again and the zones are pinned anew. Then deploy. |
 | `dns-hook add\|rm --zones ZONE:ID,… -- FULLDOMAIN TXT` | acme.sh's DNS hook only (below): the `_acme-challenge` TXT record of one name created / deleted in its pinned zone. |
 | `adopt [--domain D] [--dry-run]` | The migration (below): the domain is taken as it is, only its install-cert is rewritten. With several domains naming `vpn-bot-cert deploy`, `--domain` picks the one that stays the bot's. Every **other** domain that still reaches the readers is **released**: a reloadcmd naming the helper is emptied, and so is every `Le_Real*` path into the registry (acme.sh copies to those itself after a renewal, without calling the helper); its other targets and its own reloadcmd stay. `issue` releases them the same way, and an adopted host with such a writer added by hand can be adopted again to release it. |
@@ -109,6 +111,60 @@ the helper's lock.
 When acme.sh runs the reloadcmd from inside `issue` / `renew` / `adopt` (the environment variable
 `VPN_BOT_CERT_NESTED` names the lock the parent holds), `deploy` defers: the parent deploys right
 after acme.sh, with its own report.
+
+## Which names the certificate has
+
+The bot issues for `<domain>` and `*.<domain>`: the first setup, the «🔐 Сертификат» screen, the
+domain change. The domain is the name the server works under, not the whole zone: for
+`vpn.example.net` that is `*.vpn.example.net`. A wildcard covers exactly one label:
+`relay.vpn.example.net` yes, `a.b.vpn.example.net` no.
+
+Names that `*.<domain>` already covers (`www`, `api`) are left out of the request: Let's Encrypt
+refuses an order with both. The plan lists them. A name the wildcard does not cover stays in. An
+address the bot gives to clients (the subscription's backup address) that no name covers is added
+when the token sees its zone.
+
+When the adopted certificate has no `*.<domain>`, the bot offers «🔐 Выпустить с *.<domain>» **once**
+(first 10 minutes after the start, only with a token set) and keeps the same button on the
+certificate's screen. The button leads straight to the plan; nothing is issued without
+«✅ Применить». A renewal does not change the names.
+
+### The trial issue
+
+Before every real issue (not before a renewal) the same names are issued at Let's Encrypt's staging CA
+(`letsencrypt_test`): a wrong token, a foreign zone or a DNS refusal shows here and costs nothing of
+the weekly limit. acme.sh runs with a `--home` and `--config-home` of its own in a temporary directory
+that is removed in any case, so the real acme.sh's account, the domain's conf and the saved CA are
+untouched. When it fails, the real issue is not started and the screen says why.
+
+The order: the token's check → the trial → the backup → the real issue → the deploy → the check.
+
+### What the services serve
+
+After an issue and a deploy the check looks not only at the files but at what a service **serves**:
+
+* nginx (`127.0.0.1:8443`) and the subscription server: a real TLS connection over loopback with the
+  domain's name. The serial must be the one of acme.sh's pair, and the chain must pass the usual
+  verification;
+* Hysteria2 (QUIC, no TLS client can connect to it) indirectly: its config names the registry's files,
+  the files equal acme.sh's pair, and the process started **after** they were written. It reads the
+  pair at the start, so this is the pair it serves;
+* the files' owners and modes are the registry's; the SAN has every name of the plan;
+* every address the bot gives to clients: a connection to that address with strict verification.
+
+A wrong certificate or a failed verification rolls back: the previous one is restored and deployed
+again. An address that did **not answer** (the network, a relay switched off) is a warning, not a
+rollback.
+
+### Which address may be given to clients
+
+The bot reads the names of the subscription's certificate (`SUBSCRIPTION_TLS_CERT`) and gives no client
+an address outside them: the subscription's backup address
+([relay-roles.md](relay-roles.md#subscriptions-for-russia)) and the `fallback-url` through an external
+relay ([relay.md](relay.md)). It decides again when the backup address is switched on, a relay is added
+or its host changes, after every issue and on every check of the relays. While the file cannot be read
+the previous decision stands: a working address does not vanish and a new one does not appear. TLS
+verification is never switched off.
 
 ## The Cloudflare token: one per bot
 
@@ -205,6 +261,7 @@ Buttons:
 |---|---|
 | «🔁 Принять текущий сертификат» — only before adoption; «🔁 Принять <domain>», one per domain, when several acme.sh domains could be the bot's — also when several already name `vpn-bot-cert deploy` (the plan lists the ones released) | `action=adopt` (`names` = the domain picked) |
 | «🆕 Выпустить / перевыпустить» → «▶️ Составить план» («✏️ Другие имена» to type them) | `action=issue`, `names`, `zone` |
+| «🔐 Выпустить с *.<domain>» — when the certificate lacks it | straight to the plan of `action=issue` with `<domain>`, `*.<domain>` and the clients' addresses not covered |
 | «🔄 Проверить продление» — once adopted | `action=renew` (`zone` with the bot's token) |
 | «📦 Разложить заново» — when a reader's copy differs, did not take it, or has the wrong owner / mode | `action=deploy` |
 | «🔑 Токен Cloudflare» | — (set / delete, TOTP) |
@@ -213,18 +270,18 @@ Each run is the wizard's contract ([wizard.md](wizard.md)): the plan with the di
 lines before → after, the certificate before → after, each reader and what happens to it), TOTP,
 «✅ Применить», then apply (refused when acme.sh's pair is no longer the one the plan was made on, or
 another domain started or stopped reaching the readers since, or — for issue — the key type
-changed — the helper gets them as `--expect-pair` / `--expect-release` / `--expect-keylength` too; a backup of the acme.sh domain directory — and of every
+changed — the helper gets them as `--expect-pair` / `--expect-release` / `--expect-keylength` too; for issue the [trial](#the-trial-issue) first; a backup of the acme.sh domain directory — and of every
 domain the run releases —, every reader's files and the state, then the helper) → verify (`vpn-bot-cert status`: the domain is the bot's, reloadcmd ours,
 no file targets, the pair valid for 7+ days and covering the names — and, for adopt / issue with hysteria
 installed, `HYSTERIA2_SNI` (its clients check that name; an issue plan whose names miss it is refused
 at once) —, every installed reader holds the
 pair, took it and is configured to read the registry's files — not a pair of its own; hysteria
-whose config cannot be read is unverified too; for issue / renew a NEW pair) → rollback on a failure (the backup restored — a
+whose config cannot be read is unverified too; for issue / renew a NEW pair; the services [serve](#what-the-services-serve) it) → rollback on a failure (the backup restored — a
 domain the run created is moved aside so acme.sh does not renew it —, then `vpn-bot-cert act`). One
 global lock (the wizard's), the audit log (`wizard_*`, `dns_*`). No step changes the host's network:
-no dead-man. The mode runs `vpn-bot-cert` in a process group of its own with a budget of 2400 s
-(the wait for a running acme.sh, acme.sh's own 900 s, installing acme.sh, every reader's action)
-under the mode's apply timeout of 2700 s; on a timeout the whole group — `vpn-bot-cert` and the
+no dead-man. The mode runs `vpn-bot-cert` in a process group of its own with a budget of 1500 s for the
+trial and 2400 s for the real issue (the wait for a running acme.sh, acme.sh's own 900 s, installing acme.sh, every reader's action)
+under the mode's apply timeout of 4200 s; on a timeout the whole group — `vpn-bot-cert` and the
 acme.sh it runs — is killed before the rollback starts (the helper does the same to every command
 of its own), so a rollback never restores files under a renewal still in flight.
 
@@ -274,8 +331,9 @@ sudo /root/.acme.sh/acme.sh --install-cert -d <domain> --ecc \
 ## The self-check
 
 The `certs` item of «🩺 Самопроверка» is `vpn-bot-cert status --json`: one item `cert:<key>` per
-problem (red / yellow), a green `certs` when there is none. Red: < 7 days left (also on a reader's
-stale copy), a reloadcmd that is neither `vpn-bot-cert deploy` nor the old hook, no acme.sh `--cron`
+problem (red / yellow), a green `certs` when there is none, and a green `cert:names` with the names clients are given when
+all of them are covered. Red: < 7 days left (also on a reader's
+stale copy), a name the bot gives to clients not covered (`cert:names`), a reloadcmd that is neither `vpn-bot-cert deploy` nor the old hook, no acme.sh `--cron`
 line, another acme.sh domain copying over the registry's files, a pair whose key does not match.
 Yellow: < 21 days, the old hook (adopt it), a reader's copy differs or has the wrong owner / mode, a
 reader that reads files the registry does not lay out, acme.sh renewing with another token, no bot

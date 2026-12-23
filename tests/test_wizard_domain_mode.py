@@ -97,6 +97,10 @@ def opt(flag):
     return argv[argv.index(flag) + 1] if flag in argv else None
 
 verb = argv[0]
+if verb == "served":
+    old = (sd / "cert-old-served").exists()
+    print(json.dumps({"ok": not old, "checks": [{"who": "nginx", "state": "fail" if old else "ok", "text": "nginx: serves a certificate"}]}))
+    sys.exit(1 if old else 0)
 if verb == "status":
     print(json.dumps(status())); sys.exit(0)
 if verb == "act":
@@ -261,7 +265,7 @@ def test_the_add_plan_shows_every_change_and_changes_nothing(host: DomainHost) -
     for line in (
         f"Add the new domain (grace: both work): {OLD} → {NEW} (zone {ZONE})",
         f"certificate: {OLD}, www.{OLD}",
-        f"→ {OLD}, www.{OLD}, {NEW}, www.{NEW}",
+        f"→ {OLD}, www.{OLD}, {NEW}, *.{NEW}",
         f"Xray vless-in serverNames: {OLD}",
         f"→ {OLD}, {NEW} (xray run -test, restart xray)",
         f"nginx /etc/nginx/conf.d/selfsteal.conf server_name: {OLD} www.{OLD}",
@@ -311,14 +315,14 @@ def test_add_makes_both_names_work_and_points_everything_at_the_new_one(host: Do
     assert (host.env_path.stat().st_mode & 0o777) == 0o640
     # The certificate (hysteria reads it): every old name AND its new twin, its own name kept.
     acme = host.acme()
-    assert list(acme) == [f"{OLD}_ecc"] and acme[f"{OLD}_ecc"]["names"] == [OLD, f"www.{OLD}", NEW, f"www.{NEW}"]
+    assert list(acme) == [f"{OLD}_ecc"] and acme[f"{OLD}_ecc"]["names"] == [OLD, f"www.{OLD}", NEW, f"*.{NEW}"]
     issued = [json.loads(ln) for ln in (host.bin.parent / "cert.log").read_text(encoding="utf-8").splitlines()]
-    assert issued[0][:5] == ["issue", "--names", f"{OLD},www.{OLD},{NEW},www.{NEW}", "--zone", ZONE]
+    assert issued[0][:5] == ["issue", "--names", f"{OLD},www.{OLD},{NEW},*.{NEW}", "--zone", ZONE]
     assert "--rename-from" not in issued[0] and issued[0][issued[0].index("--expect-pair") + 1] == "00000000000000aa"
-    assert host.file("/etc/hysteria/cert.pem").read_text(encoding="utf-8").split() == [OLD, f"www.{OLD}", NEW, f"www.{NEW}"]
+    assert host.file("/etc/hysteria/cert.pem").read_text(encoding="utf-8").split() == [OLD, f"www.{OLD}", NEW, f"*.{NEW}"]
     # verify: a TLS handshake with each domain's names, then the outside check; then the restarts.
     items = [e for e in host.events(2) if e["event"] == "item" and e["key"] == "tls"]
-    assert {i["text"].split("SNI ")[1].split(":")[0] for i in items} == {NEW, f"www.{NEW}", OLD, f"www.{OLD}"}
+    assert {i["text"].split("SNI ")[1].split(":")[0] for i in items} == {NEW, OLD, f"www.{OLD}"}
     assert all(i["level"] == "green" for i in items)
     assert [e["state"] for e in host.events(2) if e["event"] == "deadman"] == ["armed", "disarmed"]
     assert any("--on-active=2400" in c for c in host.calls_of("systemd-run"))
@@ -446,14 +450,14 @@ def test_finish_removes_only_the_old_names_and_never_a_new_one(host: DomainHost)
     assert host.env_text() == env_grace, ".env already says the new domain"
     acme = host.acme()
     assert list(acme) == [f"{NEW}_ecc"], "the old acme.sh domain is moved aside"
-    assert acme[f"{NEW}_ecc"]["names"] == [NEW, f"www.{NEW}"] and acme[f"{NEW}_ecc"]["reload"] == "ours"
+    assert acme[f"{NEW}_ecc"]["names"] == [NEW, f"*.{NEW}"] and acme[f"{NEW}_ecc"]["reload"] == "ours"
     issued = [json.loads(ln) for ln in (host.bin.parent / "cert.log").read_text(encoding="utf-8").splitlines()][-1]
-    assert issued[issued.index("--names") + 1] == f"{NEW},www.{NEW}"
+    assert issued[issued.index("--names") + 1] == f"{NEW},*.{NEW}"
     assert issued[issued.index("--rename-from") + 1] == OLD
     aside = list(host.file("/var/lib/vpn-bot-wizard/backups/10").glob("acme-aside-*"))
     assert [p.name for p in aside] == [f"acme-aside-{OLD}_ecc"]
     tls = {e["text"].split("SNI ")[1].split(":")[0] for e in host.events(10) if e["event"] == "item" and e["key"] == "tls"}
-    assert tls == {NEW, f"www.{NEW}"}, "the old names are not probed after the finish"
+    assert tls == {NEW}, "the old names are not probed after the finish"
     assert not any("try-restart" in c for c in host.calls_of("systemctl")[-6:]), ".env did not change: no restart"
     assert list(_steps(host, 10)) == ["dom_cert", "dom_xray", "dom_nginx", "dom_bot", "dom_check", "dom_external"]
 
@@ -470,8 +474,8 @@ def test_a_failed_finish_puts_the_old_names_back(host: DomainHost) -> None:
     assert host.vhost.read_text(encoding="utf-8") == vhost_grace
     acme = host.acme()
     assert list(acme) == [f"{OLD}_ecc"], "the new acme.sh domain moved aside, the old one put back"
-    assert acme[f"{OLD}_ecc"]["reload"] == "ours" and acme[f"{OLD}_ecc"]["names"] == [OLD, f"www.{OLD}", NEW, f"www.{NEW}"]
-    assert host.file("/etc/hysteria/cert.pem").read_text(encoding="utf-8").split() == [OLD, f"www.{OLD}", NEW, f"www.{NEW}"]
+    assert acme[f"{OLD}_ecc"]["reload"] == "ours" and acme[f"{OLD}_ecc"]["names"] == [OLD, f"www.{OLD}", NEW, f"*.{NEW}"]
+    assert host.file("/etc/hysteria/cert.pem").read_text(encoding="utf-8").split() == [OLD, f"www.{OLD}", NEW, f"*.{NEW}"]
 
 
 def test_the_helper_is_executable_and_registered() -> None:
@@ -489,7 +493,7 @@ def test_the_helper_is_executable_and_registered() -> None:
 # --------------------------------------------------------------------------- #
 NEW_ZONE = "example.net"
 FAR = f"vpn.{NEW_ZONE}"
-FAR_NAMES = [OLD, f"www.{OLD}", FAR, f"www.{FAR}"]
+FAR_NAMES = [OLD, f"www.{OLD}", FAR, f"*.{FAR}"]
 
 
 def _cert_calls(host: DomainHost) -> list[list[str]]:
@@ -511,7 +515,7 @@ def test_a_move_between_two_zones_plans_applies_verifies_and_finishes(host: Doma
     assert host.acme()[f"{OLD}_ecc"]["names"] == FAR_NAMES
     tls = {e["text"].split("SNI ")[1].split(":")[0]: e["level"] for e in host.events(20)
            if e["event"] == "item" and e["key"] == "tls"}
-    assert tls == dict.fromkeys(FAR_NAMES, "green"), "both domains' names verified"
+    assert tls == dict.fromkeys(FAR_NAMES[:3], "green"), "both domains' names verified"
     assert host.server_names() == [OLD, FAR] and f"XRAY_SNI={FAR}\n" in host.env_text()
     # The finish names both zones too: the certificate is renamed to the far domain.
     with FakeBot(host, 21, FINISH_ANSWERS):
@@ -520,7 +524,7 @@ def test_a_move_between_two_zones_plans_applies_verifies_and_finishes(host: Doma
     assert proc.returncode == 0, proc.stderr
     assert host.events(21)[-1]["outcome"] == "succeeded"
     issued = _cert_calls(host)[-1]
-    assert issued[issued.index("--names") + 1] == f"{FAR},www.{FAR}"
+    assert issued[issued.index("--names") + 1] == f"{FAR},*.{FAR}"
     assert issued[issued.index("--zone") + 1] == f"{NEW_ZONE},{ZONE}" and issued[issued.index("--rename-from") + 1] == OLD
     assert list(host.acme()) == [f"{FAR}_ecc"] and host.server_names() == [FAR]
 

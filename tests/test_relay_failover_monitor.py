@@ -580,7 +580,7 @@ async def test_what_is_broken_is_named_told_once_and_over_once(world: Roles, tol
         await told.checks().run()
     [(text, buttons)] = told.take()
     assert SUB_HOST in text and stage_text("cut") in text and stage_text("cert") in text
-    assert buttons == ["cert:menu", "admin:rf:chk", "admin:rf"]
+    assert buttons == ["cert:wild", "admin:rf:chk", "admin:rf"]
     # Another address breaks: that is news.
     sim.bad[targets["direct"]] = sim.bad[targets["he2"]] = "tcp"
     await told.checks().run()

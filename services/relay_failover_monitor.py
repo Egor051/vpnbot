@@ -227,6 +227,7 @@ class RelayFailoverMonitor(_Alerts):
 
     async def observe(self, relays: Sequence[Relay], last: Mapping[int, ProbeResult]) -> None:
         """One health pass (a pass listener of the supervisor); *relays*: the enabled ones."""
+        await self.failover.cert_renewed()
         await self.failover.keep_names()
         if not self._can_tell:
             return
@@ -427,6 +428,11 @@ class RuReport:
     # One internal relay: the client's own hop to it is not covered (docs/relay-roles.md).
     limited: bool = False
 
+    @property
+    def cert_refused(self) -> bool:
+        """An address of the subscription was refused, or is not given, for its certificate."""
+        return any(problem.stage == "cert" for problem in self.problems)
+
 
 def check_title(check: Check) -> str:
     if check.key.startswith("relay:"):
@@ -439,7 +445,7 @@ def report_text(report: RuReport) -> str:
     lines += [f"{'✅' if c.ok else '❌'} {check_title(c)}: {h(c.host)}" + ("" if c.ok else f" — {stage_text(c.stage)}")
               for c in report.checks]
     lines += ["", *(["⚠️ " + p.text() for p in report.problems] or [t("rf_ru_all_ok")])]
-    if not any(c.key == "url_backup" for c in report.checks) and not any(p.key == "no_backup" for p in report.problems):
+    if not any(c.key == "url_backup" for c in report.checks) and not any(p.key in ("no_backup", "backup_cert") for p in report.problems):
         lines += ["", t("rf_ru_backup_off")]
     if report.limited:
         lines += ["", t("rf_ru_limited")]
@@ -632,10 +638,14 @@ class RuChecks(_Alerts):
             for key in ("url_main", "url_backup") if (check := by_key.get(key)) is not None and not check.ok
         ]
         # Off by the admin's own button is a choice; no relay that could serve it is a problem.
-        if self.failover.backup_host is None and (
-            self.failover.config.backup or self.failover.backup_candidate(snapshot.enabled) is None
-        ):
-            found.append(Problem("no_backup", "rf_ru_problem_no_backup"))
+        if self.failover.backup_host is None:
+            wanted, uncovered = self.failover.config.backup, self.failover.backup_uncovered(snapshot.enabled)
+            if wanted and uncovered is not None:
+                known = self.failover.coverage.names is not None
+                found.append(Problem("backup_cert", "rf_ru_problem_backup_cert" if known else "rf_ru_problem_backup_unread",
+                                     {"host": h(uncovered)}, "cert"))
+            elif wanted or self.failover.backup_candidate(snapshot.enabled) is None:
+                found.append(Problem("no_backup", "rf_ru_problem_no_backup"))
         main_visible = await self.relays.relays.main_basic_visible()
         for template in await self.templates.list_all():
             short, fewest, empty = 0, 2, 0
@@ -675,6 +685,5 @@ def first_hops(kind: str, relays: Iterable[str | None], snapshot: RelaySnapshot,
 
 
 def alert_keyboard(report: RuReport) -> InlineKeyboardMarkup:
-    """A name the certificate does not cover has its own button."""
-    cert = any(problem.stage == "cert" for problem in report.problems)
-    return roles_keyboard(*((("btn_rf_cert", "cert:menu"),) if cert else ()), ("btn_rf_check", "admin:rf:chk"))
+    """A name the certificate does not cover has its own button: the plan of a reissue."""
+    return roles_keyboard(*((("btn_rf_cert", "cert:wild"),) if report.cert_refused else ()), ("btn_rf_check", "admin:rf:chk"))

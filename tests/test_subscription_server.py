@@ -3323,6 +3323,24 @@ async def test_the_backup_url_goes_through_the_internal_relay_before_the_hub(tmp
         await harness.db.close()
 
 
+async def test_the_hubs_url_is_given_only_under_a_certificate_that_covers_it(tmp_path: Path) -> None:
+    harness = await _seed(tmp_path)
+    await _make_hub(harness)
+    await _set_meta(harness, "failover_sub_fallback_url", "1")
+    client, store = await _public_client(harness, 2096)
+    try:
+        for names, given in ((None, True), ('["example.net", "www.example.net"]', False), ("broken", True),
+                             ('["example.net", "*.example.net"]', True), ('["*.vpn.example.net"]', False)):
+            if names is not None:
+                await _set_meta(harness, "sub_cert_names", names)
+            resp = await client.get(f"/sub/{harness.token}")
+            assert resp.status == 200 and ("fallback-url" in resp.headers) is given, names
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
 async def test_requests_through_a_relay_with_a_role_are_limited_per_token(tmp_path: Path) -> None:
     """Everybody whose client uses the second URL arrives from the internal relay's address:
     one bucket for them all would refuse the third subscriber. A relay without a role is

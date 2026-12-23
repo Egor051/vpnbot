@@ -206,8 +206,11 @@ server cannot reach directly is asked through the hub. The alert comes after thr
 failed checks in a row, the recovery after two good ones. A relay whose own network is broken judges
 nothing.
 
-The certificate must cover the backup's name: the check does a real, verified TLS handshake, so a
-name missing from the certificate shows up as «certificate», with a button to «🔐 Сертификат и DNS».
+The certificate must cover the backup's name. While it does not, clients are **not given** the address:
+the screen and «Проверка из РФ» say so, the button «🔐 Выпустить с *.<domain>» leads straight to the
+plan of the reissue, and after the issue the address is given by itself. With several internal relays
+the first covered one is taken. While the certificate cannot be read the previous decision stands
+([certificate.md](certificate.md#which-address-may-be-given-to-clients)).
 
 A relay cannot connect to its own forwarded port. With two internal relays each checks the other's;
 with one, the check goes through its current upstream with the backup's name, which covers

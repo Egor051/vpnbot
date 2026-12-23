@@ -162,6 +162,27 @@ _PARAM_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _DNS_NAME_RE = re.compile(r"^(?=.{1,253}$)(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
 _ZONE_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
 MAX_NAMES = 10
+
+
+def covers(san: Sequence[str], name: str) -> bool:
+    """vpn-bot-cert's covers(): *name* is one of *san*, or under a one-label wildcard of it."""
+    name = name.lower().rstrip(".")
+    for entry in (e.lower() for e in san):
+        if entry == name:
+            return True
+        if entry.startswith("*.") and name.count(".") == entry.count(".") and name.split(".", 1)[1] == entry[2:]:
+            return True
+    return False
+
+
+def fold_names(names: Sequence[str], *, keep: Sequence[str] = ()) -> tuple[list[str], list[str]]:
+    """vpn-bot-cert's fold_names(): (the names to ask for, the ones a wildcard among them
+    covers — Let's Encrypt refuses both in one order). *keep*: never left out."""
+    wild = [n for n in names if n.startswith("*.")]
+    dropped = [n for n in names if not n.startswith("*.") and n not in keep and covers(wild, n)]
+    return [n for n in names if n not in dropped], dropped
+
+
 # Parameter kind "digest": the first 16 hex of a sha256 (the archive «🌐 Сайт» deploys) or ""
 # — 16, not 64: a longer hex run looks like a secret to every redaction (utils/redact.py).
 _DIGEST_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -329,8 +350,11 @@ MODES: dict[str, Mode] = {
             "action": Param("enum", "deploy", choices=("issue", "renew", "adopt", "deploy")),
             "names": Param("names", ""),
             "zone": Param("zones", ""),  # the names' zones: several when they span zones of the token
+            # The subscription's other names (a relay's host): asked over TLS by verify.
+            "hosts": Param("names", ""),
         },
-        timeouts={"plan": 180, "apply": 2700, "verify": 180, "rollback": 300},
+        # apply: a trial issue at the staging CA first, then the helper (its own budgets).
+        timeouts={"plan": 180, "apply": 4200, "verify": 300, "rollback": 300},
     ),
     # «📦 Установить протокол» (docs/protocol-install.md): vpn-bot-protocol-install plan |
     # apply | verify | rollback of one protocol. apply runs apt-get, a release download and
@@ -372,7 +396,7 @@ MODES: dict[str, Mode] = {
     # the certificate covers both, REALITY serverNames and nginx carry both, .env and the
     # links say the new one, the bot's A records and its relays follow) and, later,
     # `stage=finish` (the old names leave serverNames, nginx, the certificate and the bot's
-    # DNS). apply waits for acme.sh's DNS-01 (vpn-bot-cert issue, ≤ 2400 s) and the bot.
+    # DNS). apply waits for acme.sh's DNS-01 (vpn-bot-cert issue, ≤ 3300 s) and the bot.
     "domain": Mode(
         helper="vpn-bot-wizard-domain",
         read_only=False,
@@ -383,7 +407,7 @@ MODES: dict[str, Mode] = {
             "zone": Param("zone", ""),       # the new domain's zone
             "old_zone": Param("zone", ""),   # the old domain's, when another one ("" = the same)
         },
-        timeouts={"plan": 300, "apply": 3300, "verify": 1200, "rollback": 1200},
+        timeouts={"plan": 300, "apply": 4200, "verify": 1200, "rollback": 1200},
     ),
     # «💾 Полный бэкап» (docs/backup-restore.md): READ-ONLY — the full snapshot of the host
     # (vpn-bot-wizard-snapshot's registry) into the bot's RuntimeDirectory; the bot encrypts

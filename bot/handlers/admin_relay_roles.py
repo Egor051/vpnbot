@@ -376,7 +376,10 @@ async def backup_toggle(callback: CallbackQuery, state: FSMContext, services: Se
         service = _service(services)
         outcomes = await service.set_backup(_actor(callback), on)
         failed = [o for o in outcomes if not o.ok]
-        notice = t("rf_backup_on_done", host=code(service.backup_host or "—")) if on else t("rf_backup_off_done")
+        if on and service.backup_host is None:
+            notice = t("rf_backup_on_waits")  # the screen below says what for
+        else:
+            notice = t("rf_backup_on_done", host=code(service.backup_host or "—")) if on else t("rf_backup_off_done")
         await _show(callback, services, "\n".join([notice, *([outcomes_text(outcomes)] if failed else [])]))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -396,7 +399,8 @@ async def check_now(callback: CallbackQuery, services: Services) -> None:
             raise ServiceError("роли relay не подключены", key="rf_err_unavailable")
         await safe_callback_answer(callback, t("rf_working"))
         report = await checks.run()
-        await _edit(callback, report_text(report) if report is not None else t("rf_ru_nobody"), checks_keyboard())
+        await _edit(callback, report_text(report) if report is not None else t("rf_ru_nobody"),
+                    checks_keyboard(cert=report is not None and report.cert_refused))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

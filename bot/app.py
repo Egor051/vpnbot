@@ -36,6 +36,7 @@ from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
 from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_schedule, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundles import subscription_host
+from bot.cert_views import offer_keyboard, offer_text
 from bot.details import DetailsMiddleware
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
@@ -118,6 +119,7 @@ from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
 from services.relay_health import broadcast_to_admins, build_relay_health_supervisor, deliver_to_admins
 from services.cert import CertService
+from services.cert_coverage import CertCoverage, WildcardOffer
 from services.site import SiteService
 from services.dns import DnsService
 from services.dns_impact import DnsImpact
@@ -835,6 +837,7 @@ async def _build_app(
     relay_failover_service = RelayFailoverService(
         relays_repo=relays_repo, relays=relay_service, fallback=fallback_service, dns=dns_service,
         users=user_service, audit=audit_service, clock=clock, settings=settings,
+        coverage=CertCoverage(path=settings.subscription_tls_cert, repo=failover_repo, shell=shell),
     )
     await relay_failover_service.refresh()
     relay_service.status_listeners.append(relay_failover_service.relay_status)
@@ -1054,6 +1057,12 @@ async def _build_app(
         users=user_service,
         settings=settings,
     )
+    cert_service.client_hosts = relay_failover_service.client_hosts
+    # A certificate issued or put back: what clients may get by its names is decided again.
+    wizard_service.add_finish_listener(relay_failover_service.wizard_finished)
+    # A certificate without «*.<domain>»: the reissue is offered once.
+    wildcard_offer = WildcardOffer(cert=cert_service, store=db, monotonic=time.monotonic)
+    wizard_service.add_tick_hook(wildcard_offer.tick)
 
     # «🌐 Сайт» (services/site.py): reads `vpn-bot-site status --json` (sudo in the helper
     # model, the one exact grant), stages an uploaded archive in the bot's RuntimeDirectory,
@@ -1320,6 +1329,12 @@ async def _build_app(
 
     # A new stable release of an installed core, once per version — when the setting is on.
     core_update_service.notify = _core_notify
+
+    async def _wildcard_notify(domain: str, wildcard: str) -> None:
+        # Raises when no admin got it: offered again on a later pass.
+        await deliver_to_admins(bot, settings.admin_ids, offer_text(domain, wildcard), offer_keyboard(wildcard))
+
+    wildcard_offer.notify = _wildcard_notify
 
     async def _packages_notify(notice: PackagesNotice) -> None:
         # Raises when no admin got it: the notice is then not remembered and is told again.

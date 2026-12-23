@@ -51,13 +51,14 @@ the token (another DNS provider), a token that cannot edit one of the zones, no 
 bot, no token, a grace already running.
 
 * **plan** — the root helper: the certificate's names before → after (each old name gets its
-  twin; the certificate's own name stays — a reissue), every REALITY inbound's serverNames, the
+  twin; the certificate's own name stays — a reissue; `*.<new domain>` is always added, and names
+  under it are not asked for one by one), every REALITY inbound's serverNames, the
   vhost's `server_name` (the new names first), the `.env` keys; the bot's part through the wizard's
   `ask` (`plan`): the A records, the failover set's twins, the direct links' name, each relay;
   warnings (a relay without an agent or with an agent older than `check-sni`). Refused: the
   fallback mode on, a new name that points at another address, a name that cannot be read.
 * **apply**, in this order — the bot's A records first (`ask dns`: a relay's new forward target
-  and DoH need them), the certificate (`vpn-bot-cert issue`, DNS-01: up to 2400 s; it changes no
+  and DoH need them), the certificate (`vpn-bot-cert issue`, DNS-01, with the trial issue: up to 3300 s; it changes no
   network, so it comes **before** the dead-man), then a **dead-man** (`systemd-run
   --on-active=2400`), Xray's serverNames (under both of the bot's `ConfigFileLock` files: its
   next whole-file rewrite reads them), nginx, `.env`, and the bot's relays and names (`ask apply`).
@@ -111,7 +112,7 @@ screen says that too.
 A **separate confirmation** first: the counter of the last 3 days, the standalone keys with the
 old SNI, and what goes — then TOTP, then the run's own plan and «✅ Применить».
 
-* **plan** — only the names under the old domain, never a new one: the certificate without them
+* **plan** — only the names under the old domain, never a new one: the certificate without them, with `*.<new domain>`
   (its own name renamed to its twin when it was an old one: `vpn-bot-cert issue --rename-from`, a
   new acme.sh domain; the old one is released and moved aside, so acme.sh stops renewing it),
   serverNames and `server_name` without them; the bot: the A records it owns under the old domain

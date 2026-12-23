@@ -68,7 +68,7 @@ import subprocess  # noqa: S404 — the fixed argv of vpn-bot-cert, never a shel
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -114,8 +114,10 @@ REGISTRY_FILES = (
     "/etc/hysteria/cert.pem", "/etc/hysteria/key.pem", "/etc/vpn-bot/tls/fullchain.pem", "/etc/vpn-bot/tls/privkey.pem",
 )
 # vpn-bot-cert's own budget (the wait for a running acme.sh, acme.sh's DNS-01, every reader's
-# action) — under the mode's apply timeout of the lib (3300 s).
-CERT_TIMEOUT = 2400
+# action) — under the mode's apply timeout of the lib (4200 s). `issue` tries the order at
+# Let's Encrypt's staging CA first (900 s).
+CERT_TIMEOUT = 3300
+SERVED_TIMEOUT = 150
 MAX_CERT_NAMES = 10                                   # vpn-bot-cert's MAX_NAMES
 PLAN_ARTIFACT = "domain-plan.json"
 JOURNAL_ARTIFACT = "domain-journal.json"
@@ -132,7 +134,7 @@ ASK_PLAN_TIMEOUT = 240
 ASK_DNS_TIMEOUT = 300
 ASK_APPLY_TIMEOUT = 900
 ASK_VERIFY_TIMEOUT = 1050
-# Armed AFTER the certificate (which may take 2400 s and changes no network): longer than
+# Armed AFTER the certificate (which may take 3300 s and changes no network): longer than
 # what is left of apply (≤ 1000 s: Xray, nginx, .env, the bot's relays) plus verify (1200 s),
 # so the runner rolls back a run that is merely slow and the timer one whose unit died.
 DEADMAN_SECONDS = 2400
@@ -588,16 +590,6 @@ def to_release(st: dict[str, Any], keep: dict[str, Any] | None) -> list[str]:
                        or set((d.get("real_paths") or {}).values()) & set(REGISTRY_FILES)))
 
 
-def covers(san: list[str], name: str) -> bool:
-    name = name.lower().rstrip(".")
-    for entry in (e.lower() for e in san):
-        if entry == name:
-            return True
-        if entry.startswith("*.") and name.count(".") == entry.count(".") and name.split(".", 1)[1] == entry[2:]:
-            return True
-    return False
-
-
 def cert_facts(ctx: Any) -> dict[str, Any]:
     rc, st, rest = cert_call(ctx, "status")
     if rc != 0 or "consumers" not in st:
@@ -605,6 +597,14 @@ def cert_facts(ctx: Any) -> dict[str, Any]:
                                 out=cert_failure(st, rest, rc))}
     dom = bot_domain(st) if st.get("adopted") else None
     return {"status": st, "domain": dom}
+
+
+def cert_names(wanted: list[str], keep: Sequence[str] = ()) -> list[str]:
+    """The names to ask for: each once, without the ones a wildcard among them covers (*keep*:
+    the certificate's own name, it stays), a name that is no wildcard first — vpn-bot-cert
+    names the acme.sh domain by it."""
+    names: list[str] = lib.fold_names(list(dict.fromkeys(wanted)), keep=keep)[0]
+    return sorted(names, key=lambda n: n.startswith("*.")) if names[0].startswith("*.") else names
 
 
 def cert_plan(cf: dict[str, Any], old: str, new: str, zones: list[str],
@@ -624,10 +624,11 @@ def cert_plan(cf: dict[str, Any], old: str, new: str, zones: list[str],
                                names=', '.join(names), old=old))
     rename_from = None
     if stage == "add":
-        adds = [m for m in (mapped(n, old, new) for n in names) if m and m not in names]
-        after = names + [n for i, n in enumerate(adds) if n not in adds[:i]]
+        adds = [m for m in (mapped(n, old, new) for n in names) if m and not lib.covers(names, m)]
+        # The new domain's certificate has its wildcard, whatever the old one's had.
+        after = cert_names([*names, *adds, f"*.{new}"], keep=names[:1])
     else:
-        orphans = [n for n in names if under(n, old) and (mapped(n, old, new) or "") not in names]
+        orphans = [n for n in names if under(n, old) and not lib.covers(names, mapped(n, old, new) or "")]
         if orphans:
             blocking.append(phrase("certificate_have_no_new_counterpart_first", "the certificate's {orphans} have no new counterpart in it — «Добавить новый домен» first",
                                    orphans=', '.join(orphans)))
@@ -638,9 +639,9 @@ def cert_plan(cf: dict[str, Any], old: str, new: str, zones: list[str],
             # acme.sh domain, vpn-bot-cert issue --rename-from).
             rename_from = main
             first = mapped(main, old, new) or ""
-            after = [first] + [n for n in kept if n != first]
+            after = cert_names([first, *kept, f"*.{new}"])
         else:
-            after = kept
+            after = cert_names([*kept, f"*.{new}"], keep=[main])
         if not after:
             blocking.append(phrase("certificate_would_carry_no_name", "the certificate would carry no name"))
     outside = [n for n in after if not any(in_zone(n, z) for z in zones)]
@@ -1030,7 +1031,7 @@ def arm_deadman(ctx: Any, run: Apply) -> None:
 
 def step_apply(ctx: Any) -> int:
     """Both stages, in this order: [the bot's A records (add)] → the certificate (it changes
-    no network and may take 2400 s: before the dead-man) → the dead-man → Xray → nginx →
+    no network and may take 3300 s: before the dead-man) → the dead-man → Xray → nginx →
     [.env (add)] → the bot's relays and names."""
     plan = load_plan(ctx)
     f = facts(ctx)
@@ -1110,6 +1111,18 @@ def probe_names(plan: dict[str, Any], dom: dict[str, Any] | None) -> list[str]:
     return picked
 
 
+def served_ok(ctx: Any) -> bool:
+    """The readers serve the new certificate, by a TLS handshake (vpn-bot-cert served)."""
+    rc, report, rest = cert_call(ctx, "served", timeout=SERVED_TIMEOUT)
+    if "checks" not in report:
+        item(ctx, "red", "cert", phrase("served_check_failed", "vpn-bot-cert served failed: {out}", out=cert_failure(report, rest, rc)))
+        return False
+    for check in report["checks"]:
+        level = {"ok": "green", "fail": "red"}.get(str(check.get("state")), "yellow")
+        item(ctx, level, "cert", str(check.get("text") or ""))
+    return all(check.get("state") != "fail" for check in report["checks"])
+
+
 def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
     good = True
     old, stage = plan["old"], plan["stage"]
@@ -1123,7 +1136,7 @@ def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
             good = False
         else:
             san = [str(n) for n in dom.get("san") or []]
-            missing = [n for n in cert["after"] if not covers(san, n)]
+            missing = [n for n in cert["after"] if not lib.covers(san, n)]
             left = [n for n in san if under(n, old)] if stage == "finish" else []
             stale = [c["name"] for c in st.get("consumers") or [] if c.get("installed") and c.get("in_sync") is not True]
             if missing or left or stale or dom.get("pair_sha") == cert.get("pair_sha"):
@@ -1138,6 +1151,7 @@ def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
             else:
                 item(ctx, "green", "cert", phrase("certificate_days_left_every_reader_holds", "the certificate: {san}, {days_left} days left, every reader holds it",
                                                   san=', '.join(san), days_left=dom.get('days_left')))
+                good = served_ok(ctx) and good
     env = app_env()
     xr = xray_facts(env)
     by_tag = {i["tag"]: i["names"] for i in xr.get("inbounds") or []}

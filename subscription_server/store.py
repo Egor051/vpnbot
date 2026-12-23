@@ -165,6 +165,8 @@ class BundleView:
     # The internal relay's name of the second update URL (docs/relay-roles.md), "" for none.
     # Goes before the hub's: it is the way in from Russia.
     backup_host: str = ""
+    # The names this server's certificate covers; None: not known (services/cert_coverage.py).
+    cert_names: tuple[str, ...] | None = None
     # The bundle's subscription template (docs/key-templates.md) and the admin's
     # placeholders, read in the same pass: the order and the names of the members.
     # None — a built-in, or a view built by hand — serves exactly as before templates.
@@ -255,6 +257,7 @@ class ReadOnlyBundleStore:
                 main_basic_visible = await self._relays.main_basic_visible()
                 fallback_url = await self._failover.sub_fallback_url()
                 backup_host = await self._failover.sub_backup_host()
+                cert_names = await self._failover.cert_names()
                 template = await self._templates.get(bundle.template_id) if bundle.template_id is not None else None
                 placeholders = await self._templates.placeholders() if template is not None and template.named else ()
             except (aiosqlite.Error, OSError, ValueError) as exc:
@@ -276,6 +279,7 @@ class ReadOnlyBundleStore:
             main_basic_visible=main_basic_visible,
             fallback_url=fallback_url,
             backup_host=backup_host,
+            cert_names=cert_names,
             template=template if template is not None and not template.builtin else None,
             placeholders=placeholders,
         )

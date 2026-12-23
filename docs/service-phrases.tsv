@@ -251,8 +251,8 @@ scripts/vpn-pkg-update:1282	os_packages_upgrade_runs_pid	«📦 Пакеты»; 
 scripts/vpn-pkg-update:1286	os_packages_upgrade_being_started	«📦 Пакеты»; мастер → пакеты	an OS packages upgrade is being started	обновление пакетов ОС запускается
 scripts/vpn-pkg-update:1290	last_upgrade_broke_off	«📦 Пакеты»; мастер → пакеты	the last OS packages upgrade broke off at «{step}» — finish it first	прошлое обновление пакетов оборвалось на шаге «{step}» — сначала его нужно закончить
 scripts/vpn-pkg-update:1337	no_check_yet	«📦 Пакеты»; мастер → пакеты	no check yet	проверки ещё не было
-scripts/vpn-bot-cert:221	deploy_2		{installed_path} deploy	—
-scripts/vpn-bot-cert:292	vpn_bot_cert_dns_01_hook		"# vpn-bot-cert's DNS-01 hook for acme.sh (docs/certificate.md) — written by {installed_path}, do not edit.
+scripts/vpn-bot-cert:238	deploy_2		{installed_path} deploy	—
+scripts/vpn-bot-cert:316	vpn_bot_cert_dns_01_hook		"# vpn-bot-cert's DNS-01 hook for acme.sh (docs/certificate.md) — written by {installed_path}, do not edit.
 # A certificate whose names span several Cloudflare zones of the bot's token: acme.sh calls these per
 # name; the helper creates / deletes the _acme-challenge TXT record in the zone whose id it pinned
 # (${zones_var}: zone:id,...), with the bot's token from its own file. No shebang line on purpose.
@@ -264,174 +264,190 @@ scripts/vpn-bot-cert:292	vpn_bot_cert_dns_01_hook		"# vpn-bot-cert's DNS-01 hook
   {installed_path} dns-hook rm --zones ""${zones_var}"" -- ""$1"" ""$2""
 }}
 "	—
-scripts/vpn-bot-cert:471,489	bearer		Bearer ***	—
-scripts/vpn-bot-cert:524	refused_vpn_bot_cert_selftest_not		{args}: refused (VPN_BOT_CERT_SELFTEST: not a stub)	—
-scripts/vpn-bot-cert:538	not_found_3		{argv}: not found	—
-scripts/vpn-bot-cert:543	timed_out_after_2		{argv}: timed out after {timeout}s	—
-scripts/vpn-bot-cert:557	selftest_refusing_write_outside_root		selftest: refusing to write {path} outside --root {root}	—
-scripts/vpn-bot-cert:567	cannot_open	«🔐 Сертификат»	cannot open {path}: {exc}	файл {path} не открывается: {exc}
-scripts/vpn-bot-cert:571	not_regular_file	«🔐 Сертификат»	{path} is not a regular file	{path} — не обычный файл
-scripts/vpn-bot-cert:573	larger_than_bytes	«🔐 Сертификат»	{path} is larger than {limit} bytes	файл {path} больше {limit} байт
-scripts/vpn-bot-cert:769	missing	«🔐 Сертификат»	{path} is missing	файла {path} нет
-scripts/vpn-bot-cert:773	refusing_write_quote_newline_into	«🔐 Сертификат»	refusing to write a quote or a newline into {key}	в значении {key} кавычка или перенос строки: так записывать нельзя
-scripts/vpn-bot-cert:839	vpn_bot_cert_deploy	«🔐 Сертификат»	vpn-bot-cert deploy	разложить сертификат
-scripts/vpn-bot-cert:909	openssl_x509	«🔐 Сертификат»	openssl x509: {out}	openssl не прочитал сертификат: {out}
-scripts/vpn-bot-cert:925	openssl_x509_pubkey_failed	«🔐 Сертификат»	openssl x509 -pubkey failed	openssl не прочитал ключ сертификата
-scripts/vpn-bot-cert:929	no_notafter	«🔐 Сертификат»	no notAfter	у сертификата нет срока окончания
-scripts/vpn-bot-cert:962	not_private_key_openssl_can_read	«🔐 Сертификат»	{key}: not a private key openssl can read	{key}: openssl не читает этот закрытый ключ
-scripts/vpn-bot-cert:965	does_not_match_certificate	«🔐 Сертификат»	{key} does not match the certificate {cert}	ключ {key} не подходит к сертификату {cert}
-scripts/vpn-bot-cert:968	expired	«🔐 Сертификат»	{cert} expired at {not_after}	срок сертификата {cert} истёк {not_after}
-scripts/vpn-bot-cert:972	san_does_not_cover	«🔐 Сертификат»	{cert}: the SAN ({san}) does not cover {missing}	сертификат {cert} выпущен на имена {san}, в нём нет {missing}
-scripts/vpn-bot-cert:996	acme_sh_has_no	«🔐 Сертификат»	{name}: acme.sh has no {name2} in {dir}	{name}: у acme.sh нет файла {name2} в {dir}
-scripts/vpn-bot-cert:1036	acme_sh_has_no_domain	«🔐 Сертификат»	acme.sh has no domain {explicit}	в acme.sh нет домена {explicit}
-scripts/vpn-bot-cert:1045	more_than_one_acme_sh_domain	«🔐 Сертификат»	more than one acme.sh domain names vpn-bot-cert deploy: {ours}	сразу несколько доменов acme.sh числятся за ботом: {ours}. Оставьте один
-scripts/vpn-bot-cert:1048	no_acme_sh_domain_bot_yet	«🔐 Сертификат»	no acme.sh domain is the bot's yet (its reloadcmd is not vpn-bot-cert deploy) — adopt it first	бот ещё не управляет сертификатом. Нажмите «Принять текущий сертификат»
-scripts/vpn-bot-cert:1101	removed_from_host_marker	«🔐 Сертификат»	removed from this host (marker {marker_dir}/{marker})	удалён с этого сервера (отметка {marker_dir}/{marker})
-scripts/vpn-bot-cert:1104	not_installed	«🔐 Сертификат»	{unit} is not installed	{unit} не установлен
-scripts/vpn-bot-cert:1106	does_not_exist	«🔐 Сертификат»	{path} does not exist	{path} не существует
-scripts/vpn-bot-cert:1186	not_readable	«🔐 Сертификат»	{hysteria_config} is not readable	файл {hysteria_config} не читается
-scripts/vpn-bot-cert:1191	hysteria_issues_own_certificate_acme_config	«🔐 Сертификат»	hysteria issues its own certificate (acme: in its config) — not this registry's	Hysteria2 сама выпускает себе сертификат (раздел acme в её настройках), бот его не ведёт
-scripts/vpn-bot-cert:1193	tls_cert_tls_key		tls.cert={fullchain} tls.key={key}	—
-scripts/vpn-bot-cert:1197	subscription_tls_cert_key_not_set	«🔐 Сертификат»	SUBSCRIPTION_TLS_CERT/KEY are not set (no public TLS port)	SUBSCRIPTION_TLS_CERT и SUBSCRIPTION_TLS_KEY не заданы: публичного TLS-порта нет
-scripts/vpn-bot-cert:1199	subscription_tls_cert_subscription_tls_key		SUBSCRIPTION_TLS_CERT={env_cert} SUBSCRIPTION_TLS_KEY={env_key}	—
-scripts/vpn-bot-cert:1204	not_read	«🔐 Сертификат»	 — not read: {skipped}	. Не прочитано: {skipped}
-scripts/vpn-bot-cert:1210	nginx_also_reads_not_laid_out	«🔐 Сертификат»	nginx also reads {foreign} — not laid out by vpn-bot-cert{unread}	nginx читает ещё и {foreign}: этот файл бот не обновляет{unread}
-scripts/vpn-bot-cert:1213	no_ssl_certificate_nginx_config	«🔐 Сертификат»	no ssl_certificate in the nginx config{unread}	в настройках nginx нет ssl_certificate{unread}
-scripts/vpn-bot-cert:1248	bot_cloudflare_token_cannot_read	«🔐 Сертификат»	the bot's Cloudflare token cannot be read: {exc}	токен Cloudflare бота не читается: {exc}
-scripts/vpn-bot-cert:1250	no_cloudflare_token_set_bot_cloudflare	«🔐 Сертификат»	no Cloudflare token in {token_file} — set it in the bot («Токен Cloudflare»)	токена Cloudflare нет ({token_file}). Задайте его: «Токен Cloudflare»
-scripts/vpn-bot-cert:1255	not_private_owner_mode_refusing_use	«🔐 Сертификат»	{token_file} is not private (owner {owner}, mode {mode}) — refusing to use it	файл токена {token_file} доступен посторонним (владелец {owner}, права {mode}). Бот его не использует. Задайте токен заново: «Токен Cloudflare»
-scripts/vpn-bot-cert:1259	does_not_hold_token	«🔐 Сертификат»	{token_file} does not hold a token	в {token_file} записан не токен. Задайте его заново: «Токен Cloudflare»
-scripts/vpn-bot-cert:1339	no_fullchain_cer	«🔐 Сертификат»	no fullchain.cer	нет файла fullchain.cer
-scripts/vpn-bot-cert:1412	acme_sh_manages_no_certificate_host	«🔐 Сертификат»	acme.sh manages no certificate on this host — «Выпустить» issues one	на сервере нет сертификата acme.sh. Нажмите «Выпустить»
-scripts/vpn-bot-cert:1415	cannot_tell_which_acme_sh_domain	«🔐 Сертификат»	cannot tell which acme.sh domain is the bot's: {ambiguous}	подходят несколько доменов acme.sh, и непонятно, какой из них для бота: {ambiguous}
-scripts/vpn-bot-cert:1423	no_acme_sh_domain_serves_registry	«🔐 Сертификат»	no acme.sh domain serves the registry's readers — «Выпустить» issues one	ни один домен acme.sh не подходит службам бота. Нажмите «Выпустить»
-scripts/vpn-bot-cert:1426	no_acme_sh_cron_line_root	«🔐 Сертификат»	no acme.sh --cron line in root's crontab — nothing renews the certificate	в расписании root нет задания acme.sh: сертификат сам не продлится
-scripts/vpn-bot-cert:1431	acme_sh_still_calls_old_hook	«🔐 Сертификат»	{name}: acme.sh still calls the old hook ({reloadcmd}) — adopt it («Принять текущий сертификат»): then every reader of the registry gets the renewal	{name}: acme.sh после продления запускает старый скрипт ({reloadcmd}). Нажмите «Принять текущий сертификат»: тогда новый сертификат получат все службы
-scripts/vpn-bot-cert:1434	acme_sh_reloadcmd_renewal_does_not	«🔐 Сертификат»	{name}: acme.sh's reloadcmd is {reloadcmd} — a renewal does not reach every reader; adopt it («Принять текущий сертификат»)	{name}: после продления acme.sh запускает {reloadcmd}, и новый сертификат получат не все службы. Нажмите «Принять текущий сертификат»
-scripts/vpn-bot-cert:1435	empty	«🔐 Сертификат»	empty	ничего
-scripts/vpn-bot-cert:1443	acme_sh_also_copies_domain_certificate	«🔐 Сертификат»	{dir}: acme.sh also copies this domain's certificate to {hit} on its renewals — over the bot's; remove its install-cert (or the domain)	{dir}: этот домен acme.sh при продлении перезапишет файлы бота ({hit}). Уберите у него install-cert или удалите домен
-scripts/vpn-bot-cert:1449	days_left_until	«🔐 Сертификат»	{name}: {days} days left (until {not_after})	{name}: осталось дней: {days} (до {not_after})
-scripts/vpn-bot-cert:1453	san_does_not_cover_hysteria2_sni	«🔐 Сертификат»	{name}: the SAN ({san}) does not cover HYSTERIA2_SNI={sni}	{name}: в сертификате есть {san}, но нет имени Hysteria2 ({sni})
-scripts/vpn-bot-cert:1458	missing_2	«🔐 Сертификат»	{name}: {path} is missing	{name}: файла {path} нет
-scripts/vpn-bot-cert:1463	not_acme_sh_current_certificate	«🔐 Сертификат»	{name}: {path} is not acme.sh's current certificate{d}	{name}: в {path} лежит не текущий сертификат acme.sh{d}
-scripts/vpn-bot-cert:1465	days_left	«🔐 Сертификат»	 ({d} days left on it)	 (ему осталось дней: {d})
-scripts/vpn-bot-cert:1467	want	«🔐 Сертификат»	{name}: {path} is {owner} {mode}, want {want_owner} {want_mode}	{name}: у {path} владелец и права {owner} {mode}, а нужны {want_owner} {want_mode}
-scripts/vpn-bot-cert:1473	cannot_tell_what_reads	«🔐 Сертификат»	{name}: cannot tell what it reads — {reads}	{name}: непонятно, какой сертификат читает служба ({reads})
-scripts/vpn-bot-cert:1476	files_current_but_last_ran_another	«🔐 Сертификат»	{name}: the files are current, but its last {action} ran on another pair — «Разложить заново» acts on it again	{name}: файлы новые, но служба их ещё не взяла (команда {action} была до замены). Нажмите «Разложить заново»
-scripts/vpn-bot-cert:1481	not_helper	«🔐 Сертификат»	not the helper's	изменён не ботом
-scripts/vpn-bot-cert:1481	missing_4	«🔐 Сертификат»	missing	нет
-scripts/vpn-bot-cert:1482	validated_vpn_bot_cert_dns_hook	«🔐 Сертификат»	{name} is validated by vpn-bot-cert's DNS hook, but {path} is {what} — its renewals fail; «Проверить продление» writes it again	{name}: продление не сработает, скрипт проверки домена через DNS ({path}): {what}. Нажмите «Проверить продление», бот запишет его заново
-scripts/vpn-bot-cert:1485	no_pinned_cloudflare_zone_renewals_fail	«🔐 Сертификат»	{name}: no pinned Cloudflare zone for {dns_unpinned} — its renewals fail; «Проверить продление» pins the zones again	{name}: не запомнена зона Cloudflare для {dns_unpinned}, продление не сработает. Нажмите «Проверить продление»
-scripts/vpn-bot-cert:1489	bot_has_no_cloudflare_token_need	«🔐 Сертификат»	the bot has no Cloudflare token — «Выпустить» / «Проверить продление» need it	у бота нет токена Cloudflare. Он нужен для кнопок «Выпустить» и «Проверить продление»
-scripts/vpn-bot-cert:1493	acme_sh_renews_another_cloudflare_token	«🔐 Сертификат»	acme.sh renews with another Cloudflare token ({fp}, the bot's is {fp2}) — «Проверить продление» switches it to the bot's	acme.sh продлевает сертификат другим токеном Cloudflare ({fp}, у бота {fp2}). Нажмите «Проверить продление», и он перейдёт на токен бота
-scripts/vpn-bot-cert:1496	acme_sh_renews_switches_bot_token	«🔐 Сертификат»	acme.sh renews with {source} — «Проверить продление» switches it to the bot's token	acme.sh продлевает сертификат не токеном бота, у него {source}. Нажмите «Проверить продление», и он перейдёт на токен бота
-scripts/vpn-bot-cert:1497	global_api_key	«🔐 Сертификат»	the global API key	общий ключ API Cloudflare
-scripts/vpn-bot-cert:1497	no_saved_credential	«🔐 Сертификат»	no saved credential	нет сохранённого доступа
-scripts/vpn-bot-cert:1521	held_another_vpn_bot_cert	«🔐 Сертификат»	{lock_file} is held by another vpn-bot-cert for {wait}s	уже идёт другая операция с сертификатом ({lock_file}), ждали {wait} с. Повторите позже
-scripts/vpn-bot-cert:1565	failed_exit	«🔐 Сертификат»	{check} failed (exit {rc}): {out}	{check}: проверка не прошла (код {rc}). {out}
-scripts/vpn-bot-cert:1571	not_running_no_reload	«🔐 Сертификат»	{unit} is not running: no reload	{unit} не запущен, перечитывать нечего
-scripts/vpn-bot-cert:1572	not_running_reads_new_pair_when	«🔐 Сертификат»	{unit} is not running: it reads the new pair when it starts	{unit} не запущен. Новый сертификат он возьмёт при запуске
-scripts/vpn-bot-cert:1576	systemctl_exit_2	«🔐 Сертификат»	systemctl {action} {unit}: exit {rc}	systemctl {action} {unit}: код {rc}
-scripts/vpn-bot-cert:1578	systemctl_failed_exit	«🔐 Сертификат»	systemctl {action} {unit} failed (exit {rc}): {out}	{unit} не выполнил {action} (код {rc}). {out}
-scripts/vpn-bot-cert:1584	not_active_after	«🔐 Сертификат»	{unit} is not active after the {action}	{unit} не работает после {action}
-scripts/vpn-bot-cert:1585	reload_ok	«🔐 Сертификат»	reload {unit}: ok	{unit} перечитал настройки
-scripts/vpn-bot-cert:1586	try_restart_ok	«🔐 Сертификат»	try-restart {unit}: ok	{unit} перезапущен, если работал
-scripts/vpn-bot-cert:1587	restart_ok	«🔐 Сертификат»	restart {unit}: ok	{unit} перезапущен
-scripts/vpn-bot-cert:1608	acme_sh_certificate_changed_since_plan	«🔐 Сертификат»	{name}: acme.sh's certificate changed since the plan ({expect} → {pair_sha}) — plan again	{name}: сертификат изменился, пока вы смотрели план ({expect} → {pair_sha}). Запустите заново
-scripts/vpn-bot-cert:1657	reading_current_copies	«🔐 Сертификат»	reading the current copies: {exc}	не удалось прочитать текущие копии: {exc}
-scripts/vpn-bot-cert:1674	symlink	«🔐 Сертификат»	{path} is a symlink	{path} — символическая ссылка, а нужен файл
-scripts/vpn-bot-cert:1679	does_not_exist_host	«🔐 Сертификат»	{path}: {owner}:{group} does not exist on this host	{path}: на сервере нет пользователя или группы {owner}:{group}
-scripts/vpn-bot-cert:1695	staging	«🔐 Сертификат»	staging: {exc}	подготовка файлов: {exc}
-scripts/vpn-bot-cert:1717	install	«🔐 Сертификат»	install: {exc}	установка файлов: {exc}
-scripts/vpn-bot-cert:1774	skipped	«🔐 Сертификат»	skipped — {why}	пропущен: {why}
-scripts/vpn-bot-cert:1813	waiting_another_acme_sh	«🔐 Сертификат»	waiting for another acme.sh: {busy}	жду, пока закончит другой acme.sh: {busy}
-scripts/vpn-bot-cert:1816	acme_sh_running_already_cron_try	«🔐 Сертификат»	acme.sh is running already (its cron?): {busy} — try again once it is done	acme.sh уже работает, возможно по расписанию: {busy}. Повторите, когда он закончит
-scripts/vpn-bot-cert:1841	acme_sh_cron_holds_off_until		{name}: acme.sh --cron holds off it until the helper is done	—
-scripts/vpn-bot-cert:1861	selftest_no_vpn_bot_cert_selftest		selftest: no {rel} in VPN_BOT_CERT_SELFTEST_ACME_SRC	—
-scripts/vpn-bot-cert:1867	larger_than_bytes_2	«🔐 Сертификат»	{url}: larger than {max_download} bytes	{url}: файл больше {max_download} байт
-scripts/vpn-bot-cert:1886	cannot_download	«🔐 Сертификат»	cannot download {url}: {exc}	не удалось скачать {url}: {exc}
-scripts/vpn-bot-cert:1889	sha256_not_pinned_refusing_install	«🔐 Сертификат»	{url}: sha256 {got} is not the pinned {want} — refusing to install it	{url}: контрольная сумма не совпала ({got} вместо {want}). Файл не установлен
-scripts/vpn-bot-cert:1898	acme_sh_install_exit		acme.sh {acme_version} --install: exit {rc}	—
-scripts/vpn-bot-cert:1900	acme_sh_install_failed_exit	«🔐 Сертификат»	acme.sh --install failed (exit {rc}): {out}	acme.sh не установился (код {rc}). {out}
-scripts/vpn-bot-cert:1903	acme_sh_set_default_ca_server		acme.sh --set-default-ca --server {ca_server}: exit {rc}	—
-scripts/vpn-bot-cert:1915	acme_sh_install_cert_d_exit		acme.sh --install-cert -d {name}: exit {rc}	—
-scripts/vpn-bot-cert:1918	conf_disappeared_after_install_cert	«🔐 Сертификат»	{name}: its conf disappeared after --install-cert	{name}: acme.sh потерял настройки домена
-scripts/vpn-bot-cert:1921	acme_sh_install_cert_d_did	«🔐 Сертификат»	acme.sh --install-cert -d {name} did not leave reloadcmd={reload_cmd} and no file targets (exit {rc}): {out}	{name}: acme.sh не сохранил настройки бота ({reload_cmd}), код {rc}. {out}
-scripts/vpn-bot-cert:1931	cloudflare_token_does_not_see_zone	«🔐 Сертификат»	the Cloudflare token does not see the zone {zone}	токен Cloudflare не видит зону {zone}
-scripts/vpn-bot-cert:1938,2068	bearer_2		Bearer {token}	—
-scripts/vpn-bot-cert:1944	cloudflare_get_zones_name	«🔐 Сертификат»	Cloudflare GET /zones?name={zone}: {exc}	Cloudflare не ответил о зоне {zone}: {exc}
-scripts/vpn-bot-cert:1948	cloudflare_token_does_not_see_zone_2	«🔐 Сертификат»	the Cloudflare token does not see the zone {zone} (it needs Zone · Zone · Read and Zone · DNS · Edit)	токен Cloudflare не видит зону {zone}. Ему нужны права Zone · Zone · Read и Zone · DNS · Edit
-scripts/vpn-bot-cert:1964	zone_must_cloudflare_zone_name_several	«🔐 Сертификат»	--zone must be the Cloudflare zone's name (several: comma-separated)	нужно имя зоны Cloudflare (несколько через запятую)
-scripts/vpn-bot-cert:1968	zone_1_cloudflare_zone_names_please	«🔐 Сертификат»	--zone: 1..{max_names} Cloudflare zone names, please	нужно от 1 до {max_names} зон Cloudflare
-scripts/vpn-bot-cert:1986	not_zone	«🔐 Сертификат»	not in the zone(s) {zones}: {outside}	не входят в зоны Cloudflare {zones}: {outside}
-scripts/vpn-bot-cert:2011	not_zone_id_pairs	«🔐 Сертификат»	{zones_var} is not zone:id pairs	запомненные зоны Cloudflare повреждены ({zones_var})
-scripts/vpn-bot-cert:2014	no_pinned_cloudflare_zones_empty_pins	«🔐 Сертификат»	no pinned Cloudflare zones ({zones_var} is empty) — «Проверить продление» pins them again	зоны Cloudflare не запомнены ({zones_var}). Нажмите «Проверить продление»
-scripts/vpn-bot-cert:2017	more_than_zones	«🔐 Сертификат»	{zones_var}: more than {max_names} zones	слишком много зон Cloudflare в {zones_var}: больше {max_names}
-scripts/vpn-bot-cert:2045	symlink_refusing_write_dns_hook_there	«🔐 Сертификат»	{parent} is a symlink — refusing to write the DNS hook there	{parent} — символическая ссылка. Скрипт проверки домена туда не записан
-scripts/vpn-bot-cert:2048	not_regular_file_refusing_replace	«🔐 Сертификат»	{dns_hook_file} is not a regular file — refusing to replace it	{dns_hook_file} — не обычный файл. Он не заменён
-scripts/vpn-bot-cert:2051	vpn_bot_cert_dns_hook_written		{dns_hook_file}: vpn-bot-cert's DNS hook written	—
-scripts/vpn-bot-cert:2065	selftest_vpn_bot_cert_selftest_cf		selftest: VPN_BOT_CERT_SELFTEST_CF_API must be a fake on http://127.0.0.1	—
-scripts/vpn-bot-cert:2078	cloudflare_http	«🔐 Сертификат»	Cloudflare {method} {path}: HTTP {code}	Cloudflare вернул ошибку ({method} {path}, HTTP {code})
-scripts/vpn-bot-cert:2081	cloudflare	«🔐 Сертификат»	Cloudflare {method} {path}: {exc}	Cloudflare недоступен ({method} {path}): {exc}
-scripts/vpn-bot-cert:2086	cloudflare_not_json_answer	«🔐 Сертификат»	Cloudflare {method} {path}: not a JSON answer	Cloudflare прислал непонятный ответ ({method} {path})
-scripts/vpn-bot-cert:2089	cloudflare_not_json_object	«🔐 Сертификат»	Cloudflare {method} {path}: not a JSON object	Cloudflare прислал ответ не того вида ({method} {path})
-scripts/vpn-bot-cert:2099	no_success		no success	—
-scripts/vpn-bot-cert:2116	not_acme_challenge_name	«🔐 Сертификат»	not an ACME challenge name: {fulldomain}	{fulldomain} — не имя для проверки домена
-scripts/vpn-bot-cert:2119	not_acme_dns_01_value	«🔐 Сертификат»	not an ACME DNS-01 value	неверное значение для проверки домена
-scripts/vpn-bot-cert:2122	none_pinned_zones	«🔐 Сертификат»	{name} is in none of the pinned zones ({pinned})	{name} не входит ни в одну запомненную зону ({pinned})
-scripts/vpn-bot-cert:2132	txt_added_zone		TXT {fqdn} added in the zone {zone}	—
-scripts/vpn-bot-cert:2134	txt_zone_already		TXT {fqdn} is in the zone {zone} already	—
-scripts/vpn-bot-cert:2135	cloudflare_refused_txt_record_zone	«🔐 Сертификат»	Cloudflare refused the TXT record {fqdn} in the zone {zone}: {out}	Cloudflare не создал запись TXT {fqdn} в зоне {zone}. {out}
-scripts/vpn-bot-cert:2140	cloudflare_txt_records_zone	«🔐 Сертификат»	Cloudflare: the TXT records of {fqdn} in the zone {zone}: {out}	Cloudflare не показал записи TXT {fqdn} в зоне {zone}. {out}
-scripts/vpn-bot-cert:2148	cloudflare_kept_txt_record_zone	«🔐 Сертификат»	Cloudflare kept the TXT record {fqdn} in the zone {zone}: {out}	Cloudflare не удалил запись TXT {fqdn} в зоне {zone}. {out}
-scripts/vpn-bot-cert:2150	txt_deleted_zone		TXT {fqdn} deleted in the zone {zone}	—
-scripts/vpn-bot-cert:2150	txt_nothing_delete_zone		TXT {fqdn}: nothing to delete in the zone {zone}	—
-scripts/vpn-bot-cert:2166	acme_sh_validates_vpn_bot_cert		{name}: acme.sh validates it with vpn-bot-cert's DNS hook — zones {ids} pinned; the bot's token is read at every renewal	—
-scripts/vpn-bot-cert:2183	not_dns_name_2	«🔐 Сертификат»	not a DNS name: {name}	{name} — не имя DNS
-scripts/vpn-bot-cert:2187	1_names_please	«🔐 Сертификат»	1..{max_names} names, please	нужно от 1 до {max_names} имён
-scripts/vpn-bot-cert:2197	gone_plan_again	«🔐 Сертификат»	{name} is gone — plan again	домена {name} больше нет. Запустите заново
-scripts/vpn-bot-cert:2207	rename_from_old_name_domain_change	«🔐 Сертификат»	--rename-from {rename}: the old name of a domain change, not the new first name	{rename}: это новое имя, а нужно старое
-scripts/vpn-bot-cert:2224	more_than_one_acme_sh_domain_2	«🔐 Сертификат»	more than one acme.sh domain is the bot's: {ours} — adopt one of them first	за ботом числятся несколько доменов acme.sh: {ours}. Сначала примите один
-scripts/vpn-bot-cert:2231	more_than_one_acme_sh_domain_3	«🔐 Сертификат»	more than one acme.sh domain could be the bot's: {cands} — adopt one first	подходят несколько доменов acme.sh: {cands}. Сначала примите один
-scripts/vpn-bot-cert:2240	rename_from_certificate_name	«🔐 Сертификат»	--rename-from {rename}: the certificate's name is {name}	старое имя {rename} не совпадает с именем сертификата ({name})
-scripts/vpn-bot-cert:2241,2459,2460,2545	none	«🔐 Сертификат»	none	нет
-scripts/vpn-bot-cert:2243	certificate_name_would_change_domain_change	«🔐 Сертификат»	the certificate's name would change ({name} → {names}): that is a domain change, not a reissue	у сертификата сменилось бы основное имя ({name} → {names}). Это смена домена, а не перевыпуск: «🌍 Смена домена»
-scripts/vpn-bot-cert:2261	key_type_changed_since_plan_plan	«🔐 Сертификат»	{main}: the key type changed since the plan ({expect_keylength} → {now_keylength}) — plan again	{main}: тип ключа изменился, пока вы смотрели план ({expect_keylength} → {now_keylength}). Запустите заново
-scripts/vpn-bot-cert:2264	key_type_changed_while_run_waited	«🔐 Сертификат»	{main}: the key type changed while the run waited ({keylength} → {now_keylength}) — run it again	{main}: тип ключа изменился во время ожидания ({keylength} → {now_keylength}). Запустите ещё раз
-scripts/vpn-bot-cert:2273	acme_sh_issue_dns_d_keylength		acme.sh --issue --dns {hook} -d {value} --keylength {keylength} (zone{count} {zones}): exit {rc}	—
-scripts/vpn-bot-cert:2276	acme_sh_issue_failed_exit	«🔐 Сертификат»	acme.sh --issue failed (exit {rc}): {out}	сертификат не выпущен (код {rc}). {out}
-scripts/vpn-bot-cert:2280	acme_sh_issued_but_directory_not	«🔐 Сертификат»	acme.sh issued {main} but its directory is not there	acme.sh сообщил, что выпустил {main}, но файлов нет
-scripts/vpn-bot-cert:2313	names_zones_but_acme_sh_validates	«🔐 Сертификат»	{name}: its names are in the zones {held}, but acme.sh validates it with {le_webroot} (one CF_Zone_ID) — issue it again instead	{name}: имена лежат в зонах {held}, а acme.sh умеет проверить только одну ({le_webroot}). Вместо продления нажмите «Выпустить»
-scripts/vpn-bot-cert:2332	renewing_zones_pinned_conf		{name}: renewing with the zones pinned in its conf	—
-scripts/vpn-bot-cert:2337	renewing_acme_sh_own_saved_credential		renewing with acme.sh's own saved credential (the bot has no readable token)	—
-scripts/vpn-bot-cert:2339	acme_sh_renew_d_force_exit		acme.sh --renew -d {name} --force: exit {rc}	—
-scripts/vpn-bot-cert:2341	acme_sh_renew_failed_exit	«🔐 Сертификат»	acme.sh --renew failed (exit {rc}): {out}	сертификат не продлён (код {rc}). {out}
-scripts/vpn-bot-cert:2382	acme_sh_renews_bot_token_from		{name}: acme.sh renews with the bot's token ({token}) from now on	—
-scripts/vpn-bot-cert:2390	bot_cloudflare_token_kept_changing_while	«🔐 Сертификат»	{name}: the bot's Cloudflare token kept changing while it was written to acme.sh's conf — run again	{name}: токен Cloudflare меняли прямо во время записи. Запустите ещё раз
-scripts/vpn-bot-cert:2405	more_than_one_acme_sh_domain_4	«🔐 Сертификат»	more than one acme.sh domain names vpn-bot-cert deploy: {ours} — pass --domain	за ботом числятся несколько доменов acme.sh: {ours}. Выберите один
-scripts/vpn-bot-cert:2414	no_acme_sh_domain_adopt_none	«🔐 Сертификат»	no acme.sh domain to adopt (none copies to a registry path, names the old hook or covers HYSTERIA2_SNI) — issue one instead	подходящего сертификата acme.sh нет. Нажмите «Выпустить»
-scripts/vpn-bot-cert:2416	more_than_one_acme_sh_domain_5	«🔐 Сертификат»	more than one acme.sh domain could be the bot's: {cands} — pass --domain	подходят несколько доменов acme.sh: {cands}. Выберите один
-scripts/vpn-bot-cert:2421	already_bot_reloadcmd	«🔐 Сертификат»	{name} is already the bot's (reloadcmd {reload_cmd})	сертификат {name} уже принят ({reload_cmd})
-scripts/vpn-bot-cert:2458	acme_sh_domains_release_changed_since	«🔐 Сертификат»	the acme.sh domains to release changed since the plan ({expected} → {got}) — plan again	список старых доменов acme.sh изменился, пока вы смотрели план ({expected} → {got}). Запустите заново
-scripts/vpn-bot-cert:2476	released_emptied_renewals_no_longer_reach		{name}: released — {changes} emptied; its renewals no longer reach the bot's readers	—
-scripts/vpn-bot-cert:2489,2545	unreadable_2		unreadable	—
-scripts/vpn-bot-cert:2491	acme_sh_certificate_changed_since_plan_2	«🔐 Сертификат»	{name}: acme.sh's certificate changed since the plan ({expected} → {now}) — plan again	{name}: сертификат изменился, пока вы смотрели план ({expected} → {now}). Запустите заново
-scripts/vpn-bot-cert:2535	san_until_d_key_reloadcmd		{mark} {name} ({ecc}): SAN {san}; until {not_after} ({days_left} d); key {key_ok}; reloadcmd [{reloadcmd_kind}] {reloadcmd}	—
-scripts/vpn-bot-cert:2535	ecc	«🔐 Сертификат»	ecc	ECC
-scripts/vpn-bot-cert:2535	rsa	«🔐 Сертификат»	rsa	RSA
-scripts/vpn-bot-cert:2536	ok_3	«🔐 Сертификат»	ok	в порядке
-scripts/vpn-bot-cert:2536	not_ok		NOT OK	—
-scripts/vpn-bot-cert:2540	not_active		  {name}: not active — {why}	—
-scripts/vpn-bot-cert:2542	sync		in sync	—
-scripts/vpn-bot-cert:2545	bot_token		bot token: {fp}	—
-scripts/vpn-bot-cert:2548	verdict		verdict: {verdict}	—
-scripts/vpn-bot-cert:2553	pair_until		{dry_run} {domain}: pair {pair_sha} until {not_after}	—
-scripts/vpn-bot-cert:2553	plan		plan	—
-scripts/vpn-bot-cert:2553	deploy_3		deploy	—
-scripts/vpn-bot-cert:2561	error		    error: {error}	—
-scripts/vpn-bot-cert:2563	rollback_2		    rollback {consumer}: {text}	—
-scripts/vpn-bot-cert:2565	skipped_2		  {consumer}: skipped — {why}	—
-scripts/vpn-bot-cert:2569	release		release {dir} ({conf}):	—
+scripts/vpn-bot-cert:495,513	bearer		Bearer ***	—
+scripts/vpn-bot-cert:548	refused_vpn_bot_cert_selftest_not		{args}: refused (VPN_BOT_CERT_SELFTEST: not a stub)	—
+scripts/vpn-bot-cert:562	not_found_3		{argv}: not found	—
+scripts/vpn-bot-cert:567	timed_out_after_2		{argv}: timed out after {timeout}s	—
+scripts/vpn-bot-cert:581	selftest_refusing_write_outside_root		selftest: refusing to write {path} outside --root {root}	—
+scripts/vpn-bot-cert:591	cannot_open	«🔐 Сертификат»	cannot open {path}: {exc}	файл {path} не открывается: {exc}
+scripts/vpn-bot-cert:595	not_regular_file	«🔐 Сертификат»	{path} is not a regular file	{path} — не обычный файл
+scripts/vpn-bot-cert:597	larger_than_bytes	«🔐 Сертификат»	{path} is larger than {limit} bytes	файл {path} больше {limit} байт
+scripts/vpn-bot-cert:793	missing	«🔐 Сертификат»	{path} is missing	файла {path} нет
+scripts/vpn-bot-cert:797	refusing_write_quote_newline_into	«🔐 Сертификат»	refusing to write a quote or a newline into {key}	в значении {key} кавычка или перенос строки: так записывать нельзя
+scripts/vpn-bot-cert:863	vpn_bot_cert_deploy	«🔐 Сертификат»	vpn-bot-cert deploy	разложить сертификат
+scripts/vpn-bot-cert:934	openssl_x509	«🔐 Сертификат»	openssl x509: {out}	openssl не прочитал сертификат: {out}
+scripts/vpn-bot-cert:953	openssl_x509_pubkey_failed	«🔐 Сертификат»	openssl x509 -pubkey failed	openssl не прочитал ключ сертификата
+scripts/vpn-bot-cert:957	no_notafter	«🔐 Сертификат»	no notAfter	у сертификата нет срока окончания
+scripts/vpn-bot-cert:997	not_private_key_openssl_can_read	«🔐 Сертификат»	{key}: not a private key openssl can read	{key}: openssl не читает этот закрытый ключ
+scripts/vpn-bot-cert:1000	does_not_match_certificate	«🔐 Сертификат»	{key} does not match the certificate {cert}	ключ {key} не подходит к сертификату {cert}
+scripts/vpn-bot-cert:1003	expired	«🔐 Сертификат»	{cert} expired at {not_after}	срок сертификата {cert} истёк {not_after}
+scripts/vpn-bot-cert:1007	san_does_not_cover	«🔐 Сертификат»	{cert}: the SAN ({san}) does not cover {missing}	сертификат {cert} выпущен на имена {san}, в нём нет {missing}
+scripts/vpn-bot-cert:1031	acme_sh_has_no	«🔐 Сертификат»	{name}: acme.sh has no {name2} in {dir}	{name}: у acme.sh нет файла {name2} в {dir}
+scripts/vpn-bot-cert:1071	acme_sh_has_no_domain	«🔐 Сертификат»	acme.sh has no domain {explicit}	в acme.sh нет домена {explicit}
+scripts/vpn-bot-cert:1080	more_than_one_acme_sh_domain	«🔐 Сертификат»	more than one acme.sh domain names vpn-bot-cert deploy: {ours}	сразу несколько доменов acme.sh числятся за ботом: {ours}. Оставьте один
+scripts/vpn-bot-cert:1083	no_acme_sh_domain_bot_yet	«🔐 Сертификат»	no acme.sh domain is the bot's yet (its reloadcmd is not vpn-bot-cert deploy) — adopt it first	бот ещё не управляет сертификатом. Нажмите «Принять текущий сертификат»
+scripts/vpn-bot-cert:1136	removed_from_host_marker	«🔐 Сертификат»	removed from this host (marker {marker_dir}/{marker})	удалён с этого сервера (отметка {marker_dir}/{marker})
+scripts/vpn-bot-cert:1139	not_installed	«🔐 Сертификат»	{unit} is not installed	{unit} не установлен
+scripts/vpn-bot-cert:1141	does_not_exist	«🔐 Сертификат»	{path} does not exist	{path} не существует
+scripts/vpn-bot-cert:1221	not_readable	«🔐 Сертификат»	{hysteria_config} is not readable	файл {hysteria_config} не читается
+scripts/vpn-bot-cert:1226	hysteria_issues_own_certificate_acme_config	«🔐 Сертификат»	hysteria issues its own certificate (acme: in its config) — not this registry's	Hysteria2 сама выпускает себе сертификат (раздел acme в её настройках), бот его не ведёт
+scripts/vpn-bot-cert:1228	tls_cert_tls_key		tls.cert={fullchain} tls.key={key}	—
+scripts/vpn-bot-cert:1232	subscription_tls_cert_key_not_set	«🔐 Сертификат»	SUBSCRIPTION_TLS_CERT/KEY are not set (no public TLS port)	SUBSCRIPTION_TLS_CERT и SUBSCRIPTION_TLS_KEY не заданы: публичного TLS-порта нет
+scripts/vpn-bot-cert:1234	subscription_tls_cert_subscription_tls_key		SUBSCRIPTION_TLS_CERT={env_cert} SUBSCRIPTION_TLS_KEY={env_key}	—
+scripts/vpn-bot-cert:1239	not_read	«🔐 Сертификат»	 — not read: {skipped}	. Не прочитано: {skipped}
+scripts/vpn-bot-cert:1245	nginx_also_reads_not_laid_out	«🔐 Сертификат»	nginx also reads {foreign} — not laid out by vpn-bot-cert{unread}	nginx читает ещё и {foreign}: этот файл бот не обновляет{unread}
+scripts/vpn-bot-cert:1248	no_ssl_certificate_nginx_config	«🔐 Сертификат»	no ssl_certificate in the nginx config{unread}	в настройках nginx нет ssl_certificate{unread}
+scripts/vpn-bot-cert:1348	serves_certificate_that_fails_check	«🔐 Сертификат»	{who}: the certificate it serves does not pass the check: {why}	{who}: отдаёт сертификат, который не проходит проверку: {why}
+scripts/vpn-bot-cert:1351	no_tls_answer	«🔐 Сертификат»	{who}: no TLS answer ({why})	{who}: нет ответа по TLS ({why})
+scripts/vpn-bot-cert:1355	serves_current_certificate	«🔐 Сертификат»	{who}: serves the certificate, serial {serial}	{who}: отдаёт этот сертификат, серийный номер {serial}
+scripts/vpn-bot-cert:1357	serves_another_certificate	«🔐 Сертификат»	{who}: still serves another certificate (serial {serial}, the current one is {want})	{who}: всё ещё отдаёт другой сертификат (серийный номер {serial}, а должен быть {want})
+scripts/vpn-bot-cert:1371	not_configured_to_serve_current_pair	«🔐 Сертификат»	{who}: not set up to serve the current pair	{who}: не настроен отдавать этот сертификат
+scripts/vpn-bot-cert:1374	start_time_not_known	«🔐 Сертификат»	{who}: when it was started is not known	{who}: неизвестно, когда он запущен
+scripts/vpn-bot-cert:1377	runs_since_before_the_current_pair	«🔐 Сертификат»	{who}: it has been running since before the current pair was laid out	{who}: работает с момента до раскладки сертификата, то есть на прежнем
+scripts/vpn-bot-cert:1378	started_on_current_pair	«🔐 Сертификат»	{who}: started on the current pair, serial {serial}	{who}: запущен уже с этим сертификатом, серийный номер {serial}
+scripts/vpn-bot-cert:1404	no_tls_listener_found	«🔐 Сертификат»	{who}: no TLS listener with the registry's certificate found in its configuration	{who}: в его настройках не найден порт TLS с этим сертификатом
+scripts/vpn-bot-cert:1413	name_not_covered_not_given	«🔐 Сертификат»	{who}: the certificate does not cover this name — clients do not get it	{who}: сертификат не покрывает это имя, клиентам оно не выдаётся
+scripts/vpn-bot-cert:1450	bot_cloudflare_token_cannot_read	«🔐 Сертификат»	the bot's Cloudflare token cannot be read: {exc}	токен Cloudflare бота не читается: {exc}
+scripts/vpn-bot-cert:1452	no_cloudflare_token_set_bot_cloudflare	«🔐 Сертификат»	no Cloudflare token in {token_file} — set it in the bot («Токен Cloudflare»)	токена Cloudflare нет ({token_file}). Задайте его: «Токен Cloudflare»
+scripts/vpn-bot-cert:1457	not_private_owner_mode_refusing_use	«🔐 Сертификат»	{token_file} is not private (owner {owner}, mode {mode}) — refusing to use it	файл токена {token_file} доступен посторонним (владелец {owner}, права {mode}). Бот его не использует. Задайте токен заново: «Токен Cloudflare»
+scripts/vpn-bot-cert:1461	does_not_hold_token	«🔐 Сертификат»	{token_file} does not hold a token	в {token_file} записан не токен. Задайте его заново: «Токен Cloudflare»
+scripts/vpn-bot-cert:1541	no_fullchain_cer	«🔐 Сертификат»	no fullchain.cer	нет файла fullchain.cer
+scripts/vpn-bot-cert:1614	acme_sh_manages_no_certificate_host	«🔐 Сертификат»	acme.sh manages no certificate on this host — «Выпустить» issues one	на сервере нет сертификата acme.sh. Нажмите «Выпустить»
+scripts/vpn-bot-cert:1617	cannot_tell_which_acme_sh_domain	«🔐 Сертификат»	cannot tell which acme.sh domain is the bot's: {ambiguous}	подходят несколько доменов acme.sh, и непонятно, какой из них для бота: {ambiguous}
+scripts/vpn-bot-cert:1625	no_acme_sh_domain_serves_registry	«🔐 Сертификат»	no acme.sh domain serves the registry's readers — «Выпустить» issues one	ни один домен acme.sh не подходит службам бота. Нажмите «Выпустить»
+scripts/vpn-bot-cert:1628	no_acme_sh_cron_line_root	«🔐 Сертификат»	no acme.sh --cron line in root's crontab — nothing renews the certificate	в расписании root нет задания acme.sh: сертификат сам не продлится
+scripts/vpn-bot-cert:1633	acme_sh_still_calls_old_hook	«🔐 Сертификат»	{name}: acme.sh still calls the old hook ({reloadcmd}) — adopt it («Принять текущий сертификат»): then every reader of the registry gets the renewal	{name}: acme.sh после продления запускает старый скрипт ({reloadcmd}). Нажмите «Принять текущий сертификат»: тогда новый сертификат получат все службы
+scripts/vpn-bot-cert:1636	acme_sh_reloadcmd_renewal_does_not	«🔐 Сертификат»	{name}: acme.sh's reloadcmd is {reloadcmd} — a renewal does not reach every reader; adopt it («Принять текущий сертификат»)	{name}: после продления acme.sh запускает {reloadcmd}, и новый сертификат получат не все службы. Нажмите «Принять текущий сертификат»
+scripts/vpn-bot-cert:1637	empty	«🔐 Сертификат»	empty	ничего
+scripts/vpn-bot-cert:1645	acme_sh_also_copies_domain_certificate	«🔐 Сертификат»	{dir}: acme.sh also copies this domain's certificate to {hit} on its renewals — over the bot's; remove its install-cert (or the domain)	{dir}: этот домен acme.sh при продлении перезапишет файлы бота ({hit}). Уберите у него install-cert или удалите домен
+scripts/vpn-bot-cert:1651	days_left_until	«🔐 Сертификат»	{name}: {days} days left (until {not_after})	{name}: осталось дней: {days} (до {not_after})
+scripts/vpn-bot-cert:1655	san_does_not_cover_hysteria2_sni	«🔐 Сертификат»	{name}: the SAN ({san}) does not cover HYSTERIA2_SNI={sni}	{name}: в сертификате есть {san}, но нет имени Hysteria2 ({sni})
+scripts/vpn-bot-cert:1660	missing_2	«🔐 Сертификат»	{name}: {path} is missing	{name}: файла {path} нет
+scripts/vpn-bot-cert:1665	not_acme_sh_current_certificate	«🔐 Сертификат»	{name}: {path} is not acme.sh's current certificate{d}	{name}: в {path} лежит не текущий сертификат acme.sh{d}
+scripts/vpn-bot-cert:1667	days_left	«🔐 Сертификат»	 ({d} days left on it)	 (ему осталось дней: {d})
+scripts/vpn-bot-cert:1669	want	«🔐 Сертификат»	{name}: {path} is {owner} {mode}, want {want_owner} {want_mode}	{name}: у {path} владелец и права {owner} {mode}, а нужны {want_owner} {want_mode}
+scripts/vpn-bot-cert:1675	cannot_tell_what_reads	«🔐 Сертификат»	{name}: cannot tell what it reads — {reads}	{name}: непонятно, какой сертификат читает служба ({reads})
+scripts/vpn-bot-cert:1678	files_current_but_last_ran_another	«🔐 Сертификат»	{name}: the files are current, but its last {action} ran on another pair — «Разложить заново» acts on it again	{name}: файлы новые, но служба их ещё не взяла (команда {action} была до замены). Нажмите «Разложить заново»
+scripts/vpn-bot-cert:1683	not_helper	«🔐 Сертификат»	not the helper's	изменён не ботом
+scripts/vpn-bot-cert:1683	missing_4	«🔐 Сертификат»	missing	нет
+scripts/vpn-bot-cert:1684	validated_vpn_bot_cert_dns_hook	«🔐 Сертификат»	{name} is validated by vpn-bot-cert's DNS hook, but {path} is {what} — its renewals fail; «Проверить продление» writes it again	{name}: продление не сработает, скрипт проверки домена через DNS ({path}): {what}. Нажмите «Проверить продление», бот запишет его заново
+scripts/vpn-bot-cert:1687	no_pinned_cloudflare_zone_renewals_fail	«🔐 Сертификат»	{name}: no pinned Cloudflare zone for {dns_unpinned} — its renewals fail; «Проверить продление» pins the zones again	{name}: не запомнена зона Cloudflare для {dns_unpinned}, продление не сработает. Нажмите «Проверить продление»
+scripts/vpn-bot-cert:1691	bot_has_no_cloudflare_token_need	«🔐 Сертификат»	the bot has no Cloudflare token — «Выпустить» / «Проверить продление» need it	у бота нет токена Cloudflare. Он нужен для кнопок «Выпустить» и «Проверить продление»
+scripts/vpn-bot-cert:1695	acme_sh_renews_another_cloudflare_token	«🔐 Сертификат»	acme.sh renews with another Cloudflare token ({fp}, the bot's is {fp2}) — «Проверить продление» switches it to the bot's	acme.sh продлевает сертификат другим токеном Cloudflare ({fp}, у бота {fp2}). Нажмите «Проверить продление», и он перейдёт на токен бота
+scripts/vpn-bot-cert:1698	acme_sh_renews_switches_bot_token	«🔐 Сертификат»	acme.sh renews with {source} — «Проверить продление» switches it to the bot's token	acme.sh продлевает сертификат не токеном бота, у него {source}. Нажмите «Проверить продление», и он перейдёт на токен бота
+scripts/vpn-bot-cert:1699	global_api_key	«🔐 Сертификат»	the global API key	общий ключ API Cloudflare
+scripts/vpn-bot-cert:1699	no_saved_credential	«🔐 Сертификат»	no saved credential	нет сохранённого доступа
+scripts/vpn-bot-cert:1723	held_another_vpn_bot_cert	«🔐 Сертификат»	{lock_file} is held by another vpn-bot-cert for {wait}s	уже идёт другая операция с сертификатом ({lock_file}), ждали {wait} с. Повторите позже
+scripts/vpn-bot-cert:1767	failed_exit	«🔐 Сертификат»	{check} failed (exit {rc}): {out}	{check}: проверка не прошла (код {rc}). {out}
+scripts/vpn-bot-cert:1773	not_running_no_reload	«🔐 Сертификат»	{unit} is not running: no reload	{unit} не запущен, перечитывать нечего
+scripts/vpn-bot-cert:1774	not_running_reads_new_pair_when	«🔐 Сертификат»	{unit} is not running: it reads the new pair when it starts	{unit} не запущен. Новый сертификат он возьмёт при запуске
+scripts/vpn-bot-cert:1778	systemctl_exit_2	«🔐 Сертификат»	systemctl {action} {unit}: exit {rc}	systemctl {action} {unit}: код {rc}
+scripts/vpn-bot-cert:1780	systemctl_failed_exit	«🔐 Сертификат»	systemctl {action} {unit} failed (exit {rc}): {out}	{unit} не выполнил {action} (код {rc}). {out}
+scripts/vpn-bot-cert:1786	not_active_after	«🔐 Сертификат»	{unit} is not active after the {action}	{unit} не работает после {action}
+scripts/vpn-bot-cert:1787	reload_ok	«🔐 Сертификат»	reload {unit}: ok	{unit} перечитал настройки
+scripts/vpn-bot-cert:1788	try_restart_ok	«🔐 Сертификат»	try-restart {unit}: ok	{unit} перезапущен, если работал
+scripts/vpn-bot-cert:1789	restart_ok	«🔐 Сертификат»	restart {unit}: ok	{unit} перезапущен
+scripts/vpn-bot-cert:1810	acme_sh_certificate_changed_since_plan	«🔐 Сертификат»	{name}: acme.sh's certificate changed since the plan ({expect} → {pair_sha}) — plan again	{name}: сертификат изменился, пока вы смотрели план ({expect} → {pair_sha}). Запустите заново
+scripts/vpn-bot-cert:1859	reading_current_copies	«🔐 Сертификат»	reading the current copies: {exc}	не удалось прочитать текущие копии: {exc}
+scripts/vpn-bot-cert:1876	symlink	«🔐 Сертификат»	{path} is a symlink	{path} — символическая ссылка, а нужен файл
+scripts/vpn-bot-cert:1881	does_not_exist_host	«🔐 Сертификат»	{path}: {owner}:{group} does not exist on this host	{path}: на сервере нет пользователя или группы {owner}:{group}
+scripts/vpn-bot-cert:1897	staging	«🔐 Сертификат»	staging: {exc}	подготовка файлов: {exc}
+scripts/vpn-bot-cert:1919	install	«🔐 Сертификат»	install: {exc}	установка файлов: {exc}
+scripts/vpn-bot-cert:1976	skipped	«🔐 Сертификат»	skipped — {why}	пропущен: {why}
+scripts/vpn-bot-cert:2015	waiting_another_acme_sh	«🔐 Сертификат»	waiting for another acme.sh: {busy}	жду, пока закончит другой acme.sh: {busy}
+scripts/vpn-bot-cert:2018	acme_sh_running_already_cron_try	«🔐 Сертификат»	acme.sh is running already (its cron?): {busy} — try again once it is done	acme.sh уже работает, возможно по расписанию: {busy}. Повторите, когда он закончит
+scripts/vpn-bot-cert:2043	acme_sh_cron_holds_off_until		{name}: acme.sh --cron holds off it until the helper is done	—
+scripts/vpn-bot-cert:2063	selftest_no_vpn_bot_cert_selftest		selftest: no {rel} in VPN_BOT_CERT_SELFTEST_ACME_SRC	—
+scripts/vpn-bot-cert:2069	larger_than_bytes_2	«🔐 Сертификат»	{url}: larger than {max_download} bytes	{url}: файл больше {max_download} байт
+scripts/vpn-bot-cert:2088	cannot_download	«🔐 Сертификат»	cannot download {url}: {exc}	не удалось скачать {url}: {exc}
+scripts/vpn-bot-cert:2091	sha256_not_pinned_refusing_install	«🔐 Сертификат»	{url}: sha256 {got} is not the pinned {want} — refusing to install it	{url}: контрольная сумма не совпала ({got} вместо {want}). Файл не установлен
+scripts/vpn-bot-cert:2100	acme_sh_install_exit		acme.sh {acme_version} --install: exit {rc}	—
+scripts/vpn-bot-cert:2102	acme_sh_install_failed_exit	«🔐 Сертификат»	acme.sh --install failed (exit {rc}): {out}	acme.sh не установился (код {rc}). {out}
+scripts/vpn-bot-cert:2105	acme_sh_set_default_ca_server		acme.sh --set-default-ca --server {ca_server}: exit {rc}	—
+scripts/vpn-bot-cert:2117	acme_sh_install_cert_d_exit		acme.sh --install-cert -d {name}: exit {rc}	—
+scripts/vpn-bot-cert:2120	conf_disappeared_after_install_cert	«🔐 Сертификат»	{name}: its conf disappeared after --install-cert	{name}: acme.sh потерял настройки домена
+scripts/vpn-bot-cert:2123	acme_sh_install_cert_d_did	«🔐 Сертификат»	acme.sh --install-cert -d {name} did not leave reloadcmd={reload_cmd} and no file targets (exit {rc}): {out}	{name}: acme.sh не сохранил настройки бота ({reload_cmd}), код {rc}. {out}
+scripts/vpn-bot-cert:2133	cloudflare_token_does_not_see_zone	«🔐 Сертификат»	the Cloudflare token does not see the zone {zone}	токен Cloudflare не видит зону {zone}
+scripts/vpn-bot-cert:2140,2270	bearer_2		Bearer {token}	—
+scripts/vpn-bot-cert:2146	cloudflare_get_zones_name	«🔐 Сертификат»	Cloudflare GET /zones?name={zone}: {exc}	Cloudflare не ответил о зоне {zone}: {exc}
+scripts/vpn-bot-cert:2150	cloudflare_token_does_not_see_zone_2	«🔐 Сертификат»	the Cloudflare token does not see the zone {zone} (it needs Zone · Zone · Read and Zone · DNS · Edit)	токен Cloudflare не видит зону {zone}. Ему нужны права Zone · Zone · Read и Zone · DNS · Edit
+scripts/vpn-bot-cert:2166	zone_must_cloudflare_zone_name_several	«🔐 Сертификат»	--zone must be the Cloudflare zone's name (several: comma-separated)	нужно имя зоны Cloudflare (несколько через запятую)
+scripts/vpn-bot-cert:2170	zone_1_cloudflare_zone_names_please	«🔐 Сертификат»	--zone: 1..{max_names} Cloudflare zone names, please	нужно от 1 до {max_names} зон Cloudflare
+scripts/vpn-bot-cert:2188	not_zone	«🔐 Сертификат»	not in the zone(s) {zones}: {outside}	не входят в зоны Cloudflare {zones}: {outside}
+scripts/vpn-bot-cert:2213	not_zone_id_pairs	«🔐 Сертификат»	{zones_var} is not zone:id pairs	запомненные зоны Cloudflare повреждены ({zones_var})
+scripts/vpn-bot-cert:2216	no_pinned_cloudflare_zones_empty_pins	«🔐 Сертификат»	no pinned Cloudflare zones ({zones_var} is empty) — «Проверить продление» pins them again	зоны Cloudflare не запомнены ({zones_var}). Нажмите «Проверить продление»
+scripts/vpn-bot-cert:2219	more_than_zones	«🔐 Сертификат»	{zones_var}: more than {max_names} zones	слишком много зон Cloudflare в {zones_var}: больше {max_names}
+scripts/vpn-bot-cert:2247	symlink_refusing_write_dns_hook_there	«🔐 Сертификат»	{parent} is a symlink — refusing to write the DNS hook there	{parent} — символическая ссылка. Скрипт проверки домена туда не записан
+scripts/vpn-bot-cert:2250	not_regular_file_refusing_replace	«🔐 Сертификат»	{dns_hook_file} is not a regular file — refusing to replace it	{dns_hook_file} — не обычный файл. Он не заменён
+scripts/vpn-bot-cert:2253	vpn_bot_cert_dns_hook_written		{dns_hook_file}: vpn-bot-cert's DNS hook written	—
+scripts/vpn-bot-cert:2267	selftest_vpn_bot_cert_selftest_cf		selftest: VPN_BOT_CERT_SELFTEST_CF_API must be a fake on http://127.0.0.1	—
+scripts/vpn-bot-cert:2280	cloudflare_http	«🔐 Сертификат»	Cloudflare {method} {path}: HTTP {code}	Cloudflare вернул ошибку ({method} {path}, HTTP {code})
+scripts/vpn-bot-cert:2283	cloudflare	«🔐 Сертификат»	Cloudflare {method} {path}: {exc}	Cloudflare недоступен ({method} {path}): {exc}
+scripts/vpn-bot-cert:2288	cloudflare_not_json_answer	«🔐 Сертификат»	Cloudflare {method} {path}: not a JSON answer	Cloudflare прислал непонятный ответ ({method} {path})
+scripts/vpn-bot-cert:2291	cloudflare_not_json_object	«🔐 Сертификат»	Cloudflare {method} {path}: not a JSON object	Cloudflare прислал ответ не того вида ({method} {path})
+scripts/vpn-bot-cert:2301	no_success		no success	—
+scripts/vpn-bot-cert:2318	not_acme_challenge_name	«🔐 Сертификат»	not an ACME challenge name: {fulldomain}	{fulldomain} — не имя для проверки домена
+scripts/vpn-bot-cert:2321	not_acme_dns_01_value	«🔐 Сертификат»	not an ACME DNS-01 value	неверное значение для проверки домена
+scripts/vpn-bot-cert:2324	none_pinned_zones	«🔐 Сертификат»	{name} is in none of the pinned zones ({pinned})	{name} не входит ни в одну запомненную зону ({pinned})
+scripts/vpn-bot-cert:2334	txt_added_zone		TXT {fqdn} added in the zone {zone}	—
+scripts/vpn-bot-cert:2336	txt_zone_already		TXT {fqdn} is in the zone {zone} already	—
+scripts/vpn-bot-cert:2337	cloudflare_refused_txt_record_zone	«🔐 Сертификат»	Cloudflare refused the TXT record {fqdn} in the zone {zone}: {out}	Cloudflare не создал запись TXT {fqdn} в зоне {zone}. {out}
+scripts/vpn-bot-cert:2342	cloudflare_txt_records_zone	«🔐 Сертификат»	Cloudflare: the TXT records of {fqdn} in the zone {zone}: {out}	Cloudflare не показал записи TXT {fqdn} в зоне {zone}. {out}
+scripts/vpn-bot-cert:2350	cloudflare_kept_txt_record_zone	«🔐 Сертификат»	Cloudflare kept the TXT record {fqdn} in the zone {zone}: {out}	Cloudflare не удалил запись TXT {fqdn} в зоне {zone}. {out}
+scripts/vpn-bot-cert:2352	txt_deleted_zone		TXT {fqdn} deleted in the zone {zone}	—
+scripts/vpn-bot-cert:2352	txt_nothing_delete_zone		TXT {fqdn}: nothing to delete in the zone {zone}	—
+scripts/vpn-bot-cert:2368	acme_sh_validates_vpn_bot_cert		{name}: acme.sh validates it with vpn-bot-cert's DNS hook — zones {ids} pinned; the bot's token is read at every renewal	—
+scripts/vpn-bot-cert:2385	not_dns_name_2	«🔐 Сертификат»	not a DNS name: {name}	{name} — не имя DNS
+scripts/vpn-bot-cert:2389	1_names_please	«🔐 Сертификат»	1..{max_names} names, please	нужно от 1 до {max_names} имён
+scripts/vpn-bot-cert:2399	gone_plan_again	«🔐 Сертификат»	{name} is gone — plan again	домена {name} больше нет. Запустите заново
+scripts/vpn-bot-cert:2440	more_than_one_acme_sh_domain_2	«🔐 Сертификат»	more than one acme.sh domain is the bot's: {ours} — adopt one of them first	за ботом числятся несколько доменов acme.sh: {ours}. Сначала примите один
+scripts/vpn-bot-cert:2447	more_than_one_acme_sh_domain_3	«🔐 Сертификат»	more than one acme.sh domain could be the bot's: {cands} — adopt one first	подходят несколько доменов acme.sh: {cands}. Сначала примите один
+scripts/vpn-bot-cert:2456	rename_from_certificate_name	«🔐 Сертификат»	--rename-from {rename}: the certificate's name is {name}	старое имя {rename} не совпадает с именем сертификата ({name})
+scripts/vpn-bot-cert:2457,2759,2760,2845	none	«🔐 Сертификат»	none	нет
+scripts/vpn-bot-cert:2462	certificate_name_under_its_own_wildcard	«🔐 Сертификат»	the certificate's name {main} is under a wildcard of the request, and Let's Encrypt refuses both in one certificate — leave that wildcard out	Имя сертификата {main} уже покрыто звёздочкой из запроса, а Let's Encrypt не принимает их вместе. Уберите эту звёздочку
+scripts/vpn-bot-cert:2465	certificate_name_would_change_domain_change	«🔐 Сертификат»	the certificate's name would change ({name} → {names}): that is a domain change, not a reissue	у сертификата сменилось бы основное имя ({name} → {names}). Это смена домена, а не перевыпуск: «🌍 Смена домена»
+scripts/vpn-bot-cert:2496	acme_sh_issue_server_d_exit		acme.sh --issue --server {staging_server} -d {names}: exit {rc}	—
+scripts/vpn-bot-cert:2498	trial_issue_staging_failed	«🔐 Сертификат»	the trial issue at Let's Encrypt's staging CA failed (exit {rc}), the real one was not started: {out}	пробный выпуск в тестовом центре Let's Encrypt не прошёл (код {rc}), боевой не начинался. {out}
+scripts/vpn-bot-cert:2504	trial_issue_staging_bad_pair	«🔐 Сертификат»	the trial issue at Let's Encrypt's staging CA gave a bad pair, the real one was not started: {exc}	пробный выпуск в тестовом центре Let's Encrypt дал негодный сертификат, боевой не начинался: {exc}
+scripts/vpn-bot-cert:2534	rename_from_old_name_domain_change	«🔐 Сертификат»	--rename-from {rename}: the old name of a domain change, not the new first name	{rename}: это новое имя, а нужно старое
+scripts/vpn-bot-cert:2559	key_type_changed_since_plan_plan	«🔐 Сертификат»	{main}: the key type changed since the plan ({expect_keylength} → {now_keylength}) — plan again	{main}: тип ключа изменился, пока вы смотрели план ({expect_keylength} → {now_keylength}). Запустите заново
+scripts/vpn-bot-cert:2562	key_type_changed_while_run_waited	«🔐 Сертификат»	{main}: the key type changed while the run waited ({keylength} → {now_keylength}) — run it again	{main}: тип ключа изменился во время ожидания ({keylength} → {now_keylength}). Запустите ещё раз
+scripts/vpn-bot-cert:2572	acme_sh_issue_dns_d_keylength_2		acme.sh --issue --dns {hook} -d {names} --keylength {keylength} (zone{count} {zones}): exit {rc}	—
+scripts/vpn-bot-cert:2575	acme_sh_issue_failed_exit	«🔐 Сертификат»	acme.sh --issue failed (exit {rc}): {out}	сертификат не выпущен (код {rc}). {out}
+scripts/vpn-bot-cert:2579	acme_sh_issued_but_directory_not	«🔐 Сертификат»	acme.sh issued {main} but its directory is not there	acme.sh сообщил, что выпустил {main}, но файлов нет
+scripts/vpn-bot-cert:2613	names_zones_but_acme_sh_validates	«🔐 Сертификат»	{name}: its names are in the zones {held}, but acme.sh validates it with {le_webroot} (one CF_Zone_ID) — issue it again instead	{name}: имена лежат в зонах {held}, а acme.sh умеет проверить только одну ({le_webroot}). Вместо продления нажмите «Выпустить»
+scripts/vpn-bot-cert:2632	renewing_zones_pinned_conf		{name}: renewing with the zones pinned in its conf	—
+scripts/vpn-bot-cert:2637	renewing_acme_sh_own_saved_credential		renewing with acme.sh's own saved credential (the bot has no readable token)	—
+scripts/vpn-bot-cert:2639	acme_sh_renew_d_force_exit		acme.sh --renew -d {name} --force: exit {rc}	—
+scripts/vpn-bot-cert:2641	acme_sh_renew_failed_exit	«🔐 Сертификат»	acme.sh --renew failed (exit {rc}): {out}	сертификат не продлён (код {rc}). {out}
+scripts/vpn-bot-cert:2682	acme_sh_renews_bot_token_from		{name}: acme.sh renews with the bot's token ({token}) from now on	—
+scripts/vpn-bot-cert:2690	bot_cloudflare_token_kept_changing_while	«🔐 Сертификат»	{name}: the bot's Cloudflare token kept changing while it was written to acme.sh's conf — run again	{name}: токен Cloudflare меняли прямо во время записи. Запустите ещё раз
+scripts/vpn-bot-cert:2705	more_than_one_acme_sh_domain_4	«🔐 Сертификат»	more than one acme.sh domain names vpn-bot-cert deploy: {ours} — pass --domain	за ботом числятся несколько доменов acme.sh: {ours}. Выберите один
+scripts/vpn-bot-cert:2714	no_acme_sh_domain_adopt_none	«🔐 Сертификат»	no acme.sh domain to adopt (none copies to a registry path, names the old hook or covers HYSTERIA2_SNI) — issue one instead	подходящего сертификата acme.sh нет. Нажмите «Выпустить»
+scripts/vpn-bot-cert:2716	more_than_one_acme_sh_domain_5	«🔐 Сертификат»	more than one acme.sh domain could be the bot's: {cands} — pass --domain	подходят несколько доменов acme.sh: {cands}. Выберите один
+scripts/vpn-bot-cert:2721	already_bot_reloadcmd	«🔐 Сертификат»	{name} is already the bot's (reloadcmd {reload_cmd})	сертификат {name} уже принят ({reload_cmd})
+scripts/vpn-bot-cert:2758	acme_sh_domains_release_changed_since	«🔐 Сертификат»	the acme.sh domains to release changed since the plan ({expected} → {got}) — plan again	список старых доменов acme.sh изменился, пока вы смотрели план ({expected} → {got}). Запустите заново
+scripts/vpn-bot-cert:2776	released_emptied_renewals_no_longer_reach		{name}: released — {changes} emptied; its renewals no longer reach the bot's readers	—
+scripts/vpn-bot-cert:2789,2845	unreadable_2		unreadable	—
+scripts/vpn-bot-cert:2791	acme_sh_certificate_changed_since_plan_2	«🔐 Сертификат»	{name}: acme.sh's certificate changed since the plan ({expected} → {now}) — plan again	{name}: сертификат изменился, пока вы смотрели план ({expected} → {now}). Запустите заново
+scripts/vpn-bot-cert:2835	san_until_d_key_reloadcmd		{mark} {name} ({ecc}): SAN {san}; until {not_after} ({days_left} d); key {key_ok}; reloadcmd [{reloadcmd_kind}] {reloadcmd}	—
+scripts/vpn-bot-cert:2835	ecc	«🔐 Сертификат»	ecc	ECC
+scripts/vpn-bot-cert:2835	rsa	«🔐 Сертификат»	rsa	RSA
+scripts/vpn-bot-cert:2836	ok_3	«🔐 Сертификат»	ok	в порядке
+scripts/vpn-bot-cert:2836	not_ok		NOT OK	—
+scripts/vpn-bot-cert:2840	not_active		  {name}: not active — {why}	—
+scripts/vpn-bot-cert:2842	sync		in sync	—
+scripts/vpn-bot-cert:2845	bot_token		bot token: {fp}	—
+scripts/vpn-bot-cert:2848	verdict		verdict: {verdict}	—
+scripts/vpn-bot-cert:2853	pair_until		{dry_run} {domain}: pair {pair_sha} until {not_after}	—
+scripts/vpn-bot-cert:2853	plan		plan	—
+scripts/vpn-bot-cert:2853	deploy_3		deploy	—
+scripts/vpn-bot-cert:2861	error		    error: {error}	—
+scripts/vpn-bot-cert:2863	rollback_2		    rollback {consumer}: {text}	—
+scripts/vpn-bot-cert:2865	skipped_2		  {consumer}: skipped — {why}	—
+scripts/vpn-bot-cert:2869	release		release {dir} ({conf}):	—
+scripts/vpn-bot-cert:3032	rehearsed_staging_ca		rehearsed at the staging CA: {rehearsed}	—
+scripts/vpn-bot-cert:3036	nothing_serves_here		nothing serves it here	—
 scripts/vpn-bot-site:245	bearer		Bearer ***	—
 scripts/vpn-bot-site:320	selftest_vpn_bot_site_root_must		selftest: VPN_BOT_SITE_ROOT must be an existing directory other than /	—
 scripts/vpn-bot-site:322	selftest_vpn_bot_site_selftest_bin		selftest: VPN_BOT_SITE_SELFTEST_BIN must be a directory of stubs	—
@@ -1041,60 +1057,60 @@ scripts/wizard/vpn-bot-wizard:230	usage_vpn_bot_wizard_launch_run		usage: vpn-bo
 scripts/wizard/vpn-bot-wizard:234	active_takes_no_arguments		active takes no arguments	—
 scripts/wizard/vpn-bot-wizard:237	systemctl_list_units_failed	Мастер настройки	systemctl list-units failed	не удалось узнать, какие запуски мастера идут
 scripts/wizard/vpn-bot-wizard:241	unknown_verb		unknown verb {verb}	—
-scripts/wizard/vpn-bot-wizard-lib:214	must_integer	Мастер настройки: все режимы	must be an integer {minimum}..{maximum}	нужно целое число от {minimum} до {maximum}
-scripts/wizard/vpn-bot-wizard-lib:219	must_0_1	Мастер настройки: все режимы	must be 0 or 1	нужно 0 или 1
-scripts/wizard/vpn-bot-wizard-lib:223	must_one	Мастер настройки: все режимы	must be one of {choices}	можно только: {choices}
-scripts/wizard/vpn-bot-wizard-lib:228	must_up_distinct_lowercase_dns_names	Мастер настройки: все режимы	must be up to {max_names} distinct lowercase DNS names, comma-separated	нужно до {max_names} разных имён DNS строчными буквами через запятую
-scripts/wizard/vpn-bot-wizard-lib:233	must_dns_zone_name_lowercase	Мастер настройки: все режимы	must be a DNS zone name (lowercase)	нужно имя зоны DNS строчными буквами
-scripts/wizard/vpn-bot-wizard-lib:238	must_up_distinct_dns_zone_names	Мастер настройки: все режимы	must be up to {max_names} distinct DNS zone names (lowercase), comma-separated	нужно до {max_names} разных зон DNS строчными буквами через запятую
-scripts/wizard/vpn-bot-wizard-lib:243	must_16_lowercase_hex_characters	Мастер настройки: все режимы	must be 16 lowercase hex characters	нужно 16 шестнадцатеричных знаков
-scripts/wizard/vpn-bot-wizard-lib:247	must_unicast_ipv4_address	Мастер настройки: все режимы	must be a unicast IPv4 address	нужен обычный адрес IPv4
-scripts/wizard/vpn-bot-wizard-lib:251	must_one_lowercase_dns_name	Мастер настройки: все режимы	must be one lowercase DNS name	нужно одно имя DNS строчными буквами
-scripts/wizard/vpn-bot-wizard-lib:255	must_deploy_backup_name_backup_sha	Мастер настройки: все режимы	must be a deploy backup's name (backup-<sha>-<YYYYmmddTHHMMSS>)	нужно имя копии прежней версии
-scripts/wizard/vpn-bot-wizard-lib:259	must_reality_shortid_2_16_lowercase	Мастер настройки: все режимы	must be a REALITY shortId (2..16 lowercase hex, even length)	нужен shortId REALITY: от 2 до 16 шестнадцатеричных знаков, чётное число
-scripts/wizard/vpn-bot-wizard-lib:263	must_release_tag_vx_y_z	Мастер настройки: все режимы	must be a release tag (vX.Y.Z or app/vX.Y.Z)	нужен номер версии (vX.Y.Z или app/vX.Y.Z)
-scripts/wizard/vpn-bot-wizard-lib:265	unknown_parameter_kind		unknown parameter kind {kind}	—
-scripts/wizard/vpn-bot-wizard-lib:295	step_has_no_total_limit_size		{helper}: the {step} step has no total limit to size a wait in	—
-scripts/wizard/vpn-bot-wizard-lib:502	unknown_mode	Мастер настройки: все режимы	unknown mode {name}	неизвестный раздел мастера {name}. Обновите бота
-scripts/wizard/vpn-bot-wizard-lib:508	bad_run_id		bad run id {raw}	—
-scripts/wizard/vpn-bot-wizard-lib:519	bad_parameter_want_name_value		bad parameter {pair} (want name=value)	—
-scripts/wizard/vpn-bot-wizard-lib:522	mode_has_no_parameter		mode {mode_name} has no parameter {name}	—
-scripts/wizard/vpn-bot-wizard-lib:524	parameter_given_twice		parameter {name} given twice	—
-scripts/wizard/vpn-bot-wizard-lib:528	parameter	Мастер настройки: все режимы	parameter {name}: {exc}	параметр {name}: {exc}
-scripts/wizard/vpn-bot-wizard-lib:549	vpn_bot_wizard_selftest_1_needs		VPN_BOT_WIZARD_SELFTEST=1 needs VPN_BOT_WIZARD_ROOT	—
-scripts/wizard/vpn-bot-wizard-lib:556	selftest_refusing_write_outside		selftest: refusing to write {path} outside {fake_root}	—
-scripts/wizard/vpn-bot-wizard-lib:569	bad_artifact_name		bad artifact name {name}	—
-scripts/wizard/vpn-bot-wizard-lib:592	symlink_9	Мастер настройки: все режимы	{d} is a symlink	{d} — символическая ссылка, а нужна папка
-scripts/wizard/vpn-bot-wizard-lib:654	bearer		Bearer ***	—
-scripts/wizard/vpn-bot-wizard-lib:758	refused_vpn_bot_wizard_selftest_not		{args}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
-scripts/wizard/vpn-bot-wizard-lib:776	not_found_3		{argv}: not found	—
-scripts/wizard/vpn-bot-wizard-lib:782	timed_out_after_4		"{partial}
+scripts/wizard/vpn-bot-wizard-lib:235	must_integer	Мастер настройки: все режимы	must be an integer {minimum}..{maximum}	нужно целое число от {minimum} до {maximum}
+scripts/wizard/vpn-bot-wizard-lib:240	must_0_1	Мастер настройки: все режимы	must be 0 or 1	нужно 0 или 1
+scripts/wizard/vpn-bot-wizard-lib:244	must_one	Мастер настройки: все режимы	must be one of {choices}	можно только: {choices}
+scripts/wizard/vpn-bot-wizard-lib:249	must_up_distinct_lowercase_dns_names	Мастер настройки: все режимы	must be up to {max_names} distinct lowercase DNS names, comma-separated	нужно до {max_names} разных имён DNS строчными буквами через запятую
+scripts/wizard/vpn-bot-wizard-lib:254	must_dns_zone_name_lowercase	Мастер настройки: все режимы	must be a DNS zone name (lowercase)	нужно имя зоны DNS строчными буквами
+scripts/wizard/vpn-bot-wizard-lib:259	must_up_distinct_dns_zone_names	Мастер настройки: все режимы	must be up to {max_names} distinct DNS zone names (lowercase), comma-separated	нужно до {max_names} разных зон DNS строчными буквами через запятую
+scripts/wizard/vpn-bot-wizard-lib:264	must_16_lowercase_hex_characters	Мастер настройки: все режимы	must be 16 lowercase hex characters	нужно 16 шестнадцатеричных знаков
+scripts/wizard/vpn-bot-wizard-lib:268	must_unicast_ipv4_address	Мастер настройки: все режимы	must be a unicast IPv4 address	нужен обычный адрес IPv4
+scripts/wizard/vpn-bot-wizard-lib:272	must_one_lowercase_dns_name	Мастер настройки: все режимы	must be one lowercase DNS name	нужно одно имя DNS строчными буквами
+scripts/wizard/vpn-bot-wizard-lib:276	must_deploy_backup_name_backup_sha	Мастер настройки: все режимы	must be a deploy backup's name (backup-<sha>-<YYYYmmddTHHMMSS>)	нужно имя копии прежней версии
+scripts/wizard/vpn-bot-wizard-lib:280	must_reality_shortid_2_16_lowercase	Мастер настройки: все режимы	must be a REALITY shortId (2..16 lowercase hex, even length)	нужен shortId REALITY: от 2 до 16 шестнадцатеричных знаков, чётное число
+scripts/wizard/vpn-bot-wizard-lib:284	must_release_tag_vx_y_z	Мастер настройки: все режимы	must be a release tag (vX.Y.Z or app/vX.Y.Z)	нужен номер версии (vX.Y.Z или app/vX.Y.Z)
+scripts/wizard/vpn-bot-wizard-lib:286	unknown_parameter_kind		unknown parameter kind {kind}	—
+scripts/wizard/vpn-bot-wizard-lib:316	step_has_no_total_limit_size		{helper}: the {step} step has no total limit to size a wait in	—
+scripts/wizard/vpn-bot-wizard-lib:526	unknown_mode	Мастер настройки: все режимы	unknown mode {name}	неизвестный раздел мастера {name}. Обновите бота
+scripts/wizard/vpn-bot-wizard-lib:532	bad_run_id		bad run id {raw}	—
+scripts/wizard/vpn-bot-wizard-lib:543	bad_parameter_want_name_value		bad parameter {pair} (want name=value)	—
+scripts/wizard/vpn-bot-wizard-lib:546	mode_has_no_parameter		mode {mode_name} has no parameter {name}	—
+scripts/wizard/vpn-bot-wizard-lib:548	parameter_given_twice		parameter {name} given twice	—
+scripts/wizard/vpn-bot-wizard-lib:552	parameter	Мастер настройки: все режимы	parameter {name}: {exc}	параметр {name}: {exc}
+scripts/wizard/vpn-bot-wizard-lib:573	vpn_bot_wizard_selftest_1_needs		VPN_BOT_WIZARD_SELFTEST=1 needs VPN_BOT_WIZARD_ROOT	—
+scripts/wizard/vpn-bot-wizard-lib:580	selftest_refusing_write_outside		selftest: refusing to write {path} outside {fake_root}	—
+scripts/wizard/vpn-bot-wizard-lib:593	bad_artifact_name		bad artifact name {name}	—
+scripts/wizard/vpn-bot-wizard-lib:616	symlink_9	Мастер настройки: все режимы	{d} is a symlink	{d} — символическая ссылка, а нужна папка
+scripts/wizard/vpn-bot-wizard-lib:678	bearer		Bearer ***	—
+scripts/wizard/vpn-bot-wizard-lib:782	refused_vpn_bot_wizard_selftest_not		{args}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
+scripts/wizard/vpn-bot-wizard-lib:800	not_found_3		{argv}: not found	—
+scripts/wizard/vpn-bot-wizard-lib:806	timed_out_after_4		"{partial}
 {argv}: timed out after {timeout}s"	—
-scripts/wizard/vpn-bot-wizard-lib:871	refusing_redirect_non_https_url	Мастер настройки: все режимы	refusing a redirect to a non-https URL {newurl}	сайт перенаправил на незащищённый адрес {newurl}. Загрузка отменена
-scripts/wizard/vpn-bot-wizard-lib:881,910	refusing_non_https_url	Мастер настройки: все режимы	refusing a non-https URL {url}	адрес {url} без https. Загрузка отменена
-scripts/wizard/vpn-bot-wizard-lib:899,935	larger_than_bytes_3	Мастер настройки: все режимы	{url}: larger than {limit} bytes	{url}: больше {limit} байт
-scripts/wizard/vpn-bot-wizard-lib:954	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
-scripts/wizard/vpn-bot-wizard-lib:960	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
-scripts/wizard/vpn-bot-wizard-lib:962	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
-scripts/wizard/vpn-bot-wizard-lib:1086	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца
-scripts/wizard/vpn-bot-wizard-lib:1120	dead_man_interval_must_30_3600		dead-man interval must be 30..3600 s	—
-scripts/wizard/vpn-bot-wizard-lib:1128	description_vpn_bot_wizard_run_dead		--description=vpn-bot wizard run {run_id}: dead-man rollback	—
-scripts/wizard/vpn-bot-wizard-lib:1138	cannot_arm_dead_man	Мастер настройки: все режимы	cannot arm the dead-man: {out}	автоматический откат не включился. Ничего не изменено. {out}
-scripts/wizard/vpn-bot-wizard-lib:1159	bad_nonce		bad nonce {nonce}	—
-scripts/wizard/vpn-bot-wizard-lib:1187	bot_answer	Мастер настройки: все режимы	the bot's answer: {exc}	ответ бота не читается: {exc}
-scripts/wizard/vpn-bot-wizard-lib:1191	bot_answer_not_regular_file	Мастер настройки: все режимы	the bot's answer is not a regular file	ответ бота повреждён
-scripts/wizard/vpn-bot-wizard-lib:1193	bot_answer_owner_uid_mode_refused	Мастер настройки: все режимы	the bot's answer: owner uid {st_uid}, mode {st_mode} — refused	ответ бота записан не ботом (владелец {st_uid}, права {st_mode}). Он отклонён
-scripts/wizard/vpn-bot-wizard-lib:1197	bot_answer_too_big	Мастер настройки: все режимы	the bot's answer is too big	ответ бота слишком большой
-scripts/wizard/vpn-bot-wizard-lib:1201	bot_answer_not_json	Мастер настройки: все режимы	the bot's answer is not JSON	ответ бота повреждён: это не JSON
-scripts/wizard/vpn-bot-wizard-lib:1203	bot_answer_another_run	Мастер настройки: все режимы	the bot's answer is of another run	ответ бота от другого запуска
-scripts/wizard/vpn-bot-wizard-lib:1217	bad_ask		bad ask {what}	—
-scripts/wizard/vpn-bot-wizard-lib:1290	refusing_backup_member	Мастер настройки: все режимы	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
-scripts/wizard/vpn-bot-wizard-lib:1349	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
-scripts/wizard/vpn-bot-wizard-lib:1363	unexpected_argument_2		unexpected argument {flag}	—
-scripts/wizard/vpn-bot-wizard-lib:1365	run_n_required		--run N is required	—
-scripts/wizard/vpn-bot-wizard-lib:1373	run_as_root		run as root	—
-scripts/wizard/vpn-bot-wizard-lib:1380	no_step		{mode_name}: no {step} step	—
-scripts/wizard/vpn-bot-wizard-lib:1394	must_root_owned_not_group_other_2	Мастер настройки: все режимы	{path} must be root-owned and not group/other-writable	файл {path} могут менять посторонние. Запуск отменён
+scripts/wizard/vpn-bot-wizard-lib:895	refusing_redirect_non_https_url	Мастер настройки: все режимы	refusing a redirect to a non-https URL {newurl}	сайт перенаправил на незащищённый адрес {newurl}. Загрузка отменена
+scripts/wizard/vpn-bot-wizard-lib:905,934	refusing_non_https_url	Мастер настройки: все режимы	refusing a non-https URL {url}	адрес {url} без https. Загрузка отменена
+scripts/wizard/vpn-bot-wizard-lib:923,959	larger_than_bytes_3	Мастер настройки: все режимы	{url}: larger than {limit} bytes	{url}: больше {limit} байт
+scripts/wizard/vpn-bot-wizard-lib:978	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
+scripts/wizard/vpn-bot-wizard-lib:984	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
+scripts/wizard/vpn-bot-wizard-lib:986	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
+scripts/wizard/vpn-bot-wizard-lib:1110	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца
+scripts/wizard/vpn-bot-wizard-lib:1144	dead_man_interval_must_30_3600		dead-man interval must be 30..3600 s	—
+scripts/wizard/vpn-bot-wizard-lib:1152	description_vpn_bot_wizard_run_dead		--description=vpn-bot wizard run {run_id}: dead-man rollback	—
+scripts/wizard/vpn-bot-wizard-lib:1162	cannot_arm_dead_man	Мастер настройки: все режимы	cannot arm the dead-man: {out}	автоматический откат не включился. Ничего не изменено. {out}
+scripts/wizard/vpn-bot-wizard-lib:1183	bad_nonce		bad nonce {nonce}	—
+scripts/wizard/vpn-bot-wizard-lib:1211	bot_answer	Мастер настройки: все режимы	the bot's answer: {exc}	ответ бота не читается: {exc}
+scripts/wizard/vpn-bot-wizard-lib:1215	bot_answer_not_regular_file	Мастер настройки: все режимы	the bot's answer is not a regular file	ответ бота повреждён
+scripts/wizard/vpn-bot-wizard-lib:1217	bot_answer_owner_uid_mode_refused	Мастер настройки: все режимы	the bot's answer: owner uid {st_uid}, mode {st_mode} — refused	ответ бота записан не ботом (владелец {st_uid}, права {st_mode}). Он отклонён
+scripts/wizard/vpn-bot-wizard-lib:1221	bot_answer_too_big	Мастер настройки: все режимы	the bot's answer is too big	ответ бота слишком большой
+scripts/wizard/vpn-bot-wizard-lib:1225	bot_answer_not_json	Мастер настройки: все режимы	the bot's answer is not JSON	ответ бота повреждён: это не JSON
+scripts/wizard/vpn-bot-wizard-lib:1227	bot_answer_another_run	Мастер настройки: все режимы	the bot's answer is of another run	ответ бота от другого запуска
+scripts/wizard/vpn-bot-wizard-lib:1241	bad_ask		bad ask {what}	—
+scripts/wizard/vpn-bot-wizard-lib:1314	refusing_backup_member	Мастер настройки: все режимы	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
+scripts/wizard/vpn-bot-wizard-lib:1373	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
+scripts/wizard/vpn-bot-wizard-lib:1387	unexpected_argument_2		unexpected argument {flag}	—
+scripts/wizard/vpn-bot-wizard-lib:1389	run_n_required		--run N is required	—
+scripts/wizard/vpn-bot-wizard-lib:1397	run_as_root		run as root	—
+scripts/wizard/vpn-bot-wizard-lib:1404	no_step		{mode_name}: no {step} step	—
+scripts/wizard/vpn-bot-wizard-lib:1418	must_root_owned_not_group_other_2	Мастер настройки: все режимы	{path} must be root-owned and not group/other-writable	файл {path} могут менять посторонние. Запуск отменён
 scripts/wizard/vpn-bot-wizard-backup:84	does_not_exist_bot_not_running	Мастер настройки: бэкап	{bot_runtime} does not exist — the bot is not running	папки {bot_runtime} нет: бот не запущен
 scripts/wizard/vpn-bot-wizard-backup:87	not_directory_4	Мастер настройки: бэкап	{bot_runtime} is not a directory	{bot_runtime} — не папка
 scripts/wizard/vpn-bot-wizard-backup:102	not_directory_5	Мастер настройки: бэкап	{out_dir} is not a directory	{out_dir} — не папка
@@ -1108,11 +1124,11 @@ scripts/wizard/vpn-bot-wizard-backup:136	building_snapshot	Мастер наст
 scripts/wizard/vpn-bot-wizard-backup:140	snapshot_not_made	Мастер настройки: бэкап	the snapshot was not made: {exc}	копия не сделана: {exc}
 scripts/wizard/vpn-bot-wizard-backup:162	size_bytes_before_encryption	Мастер настройки: бэкап	size: {count} bytes (before encryption)	размер: {count} байт (до шифрования)
 scripts/wizard/vpn-bot-wizard-backup:182	snapshot_does_not_read_back	Мастер настройки: бэкап	the snapshot does not read back: {exc}	готовая копия не читается: {exc}
-scripts/wizard/vpn-bot-wizard-cert:97	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
-scripts/wizard/vpn-bot-wizard-cert:106	not_found_3		{argv}: not found	—
-scripts/wizard/vpn-bot-wizard-cert:114	timed_out_after_process_group_killed		"{partial}
+scripts/wizard/vpn-bot-wizard-cert:108	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
+scripts/wizard/vpn-bot-wizard-cert:117	not_found_3		{argv}: not found	—
+scripts/wizard/vpn-bot-wizard-cert:125	timed_out_after_process_group_killed		"{partial}
 {argv}: timed out after {timeout}s (its process group killed)"	—
-scripts/wizard/vpn-bot-wizard-cert:139	exit_3	Мастер настройки: сертификат	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-cert:150	exit_3	Мастер настройки: сертификат	exit {rc}	код выхода {rc}
 scripts/wizard/vpn-bot-wizard-cert:198	adopt_acme_sh_setup_as_no	Мастер настройки: сертификат	adopt the acme.sh setup as it is (no reissue)	принять текущий сертификат (без перевыпуска)
 scripts/wizard/vpn-bot-wizard-cert:199	issue_certificate	Мастер настройки: сертификат	issue a certificate	выпустить сертификат
 scripts/wizard/vpn-bot-wizard-cert:200	force_renewal	Мастер настройки: сертификат	force a renewal	продлить сертификат сейчас
@@ -1134,66 +1150,75 @@ scripts/wizard/vpn-bot-wizard-cert:245	zones_3	Мастер настройки: 
 scripts/wizard/vpn-bot-wizard-cert:246	zone_2	Мастер настройки: сертификат	zone {name}	зона {name}
 scripts/wizard/vpn-bot-wizard-cert:254	issue_needs_names_cloudflare_zone_bot	Мастер настройки: сертификат	issue needs the names and the Cloudflare zone (the bot passes both)	не переданы имена и зона Cloudflare. Начните заново с экрана сертификата
 scripts/wizard/vpn-bot-wizard-cert:258	bot_has_no_readable_cloudflare_token	Мастер настройки: сертификат	the bot has no readable Cloudflare token — set it first («Токен Cloudflare»)	у бота нет рабочего токена Cloudflare. Сначала задайте его: «Токен Cloudflare»
-scripts/wizard/vpn-bot-wizard-cert:260	certificate_name_would_change_domain_change	Мастер настройки: сертификат	the certificate's name would change ({name} → {names}): that is a domain change, not a reissue	у сертификата сменилось бы основное имя ({name} → {names}). Это смена домена, а не перевыпуск: «🌍 Смена домена»
-scripts/wizard/vpn-bot-wizard-cert:264	names_do_not_cover_hysteria2_sni	Мастер настройки: сертификат	the names do not cover HYSTERIA2_SNI={sni}: hysteria's clients would reject the certificate — add it to the names	среди имён нет {sni}, имени Hysteria2: её клиенты не примут сертификат. Добавьте его в список имён
-scripts/wizard/vpn-bot-wizard-cert:269	certificate_now	Мастер настройки: сертификат	Certificate now:  {current}	Сейчас: {current}
-scripts/wizard/vpn-bot-wizard-cert:270	certificate_after_let_encrypt_dns_01	Мастер настройки: сертификат	Certificate after: {main}{count} — Let's Encrypt, DNS-01 via Cloudflare ({zone}), key {keylength}	Будет: {main}{count}. Выпускает Let's Encrypt с проверкой через DNS Cloudflare ({zone}), ключ {keylength}
-scripts/wizard/vpn-bot-wizard-cert:273	cloudflare_token_bot	Мастер настройки: сертификат	The token of Cloudflare is the bot's ({fp}); {value}	Токен Cloudflare: токен бота ({fp}); {value}
-scripts/wizard/vpn-bot-wizard-cert:275	acme_sh_keeps_renewals	Мастер настройки: сертификат	acme.sh keeps it for its renewals	acme.sh сохранит его для продлений
-scripts/wizard/vpn-bot-wizard-cert:275	vpn_bot_cert_dns_hook_reads	Мастер настройки: сертификат	vpn-bot-cert's DNS hook reads it at every renewal (each name in its own zone)	при каждом продлении его читает скрипт бота (каждое имя в своей зоне)
-scripts/wizard/vpn-bot-wizard-cert:278	acme_sh_not_installed_pinned_release	Мастер настройки: сертификат	acme.sh: not installed — the pinned release 3.1.1 is installed first (sha256-checked)	acme.sh не установлен. Сначала поставим проверенную версию 3.1.1
-scripts/wizard/vpn-bot-wizard-cert:280	acme_sh_reloadcmd_no_file_targets	Мастер настройки: сертификат	acme.sh reloadcmd: {before} → {reload_cmd}, no file targets of its own	После продления acme.sh будет запускать: {before} → {reload_cmd}
-scripts/wizard/vpn-bot-wizard-cert:286	released_copies_itself_those_le_real	Мастер настройки: сертификат	Released: {dir} copies to {paths} itself — those Le_Real* paths are emptied	Старый домен acme.sh {dir} сам копирует файлы в {paths}: это будет отключено
-scripts/wizard/vpn-bot-wizard-cert:290	released_names_vpn_bot_cert_deploy	Мастер настройки: сертификат	Released: {dir} names vpn-bot-cert deploy — its reloadcmd is emptied	Старый домен acme.sh {dir} больше не будет запускать обновление служб бота
-scripts/wizard/vpn-bot-wizard-cert:292,320,343	readers	Мастер настройки: сертификат	Readers:	Службы, которые читают сертификат:
-scripts/wizard/vpn-bot-wizard-cert:294,322	note_let_encrypt_allows_5_certificates	Мастер настройки: сертификат	Note: Let's Encrypt allows 5 certificates for the same names per week.	Учтите: Let's Encrypt выпускает не больше 5 сертификатов на одни и те же имена в неделю
-scripts/wizard/vpn-bot-wizard-cert:301	no_acme_sh_domain_bot_yet_2	Мастер настройки: сертификат	no acme.sh domain is the bot's yet — adopt it first («Принять текущий сертификат»)	бот ещё не управляет сертификатом. Сначала нажмите «Принять текущий сертификат»
-scripts/wizard/vpn-bot-wizard-cert:306	certificate_now_2	Мастер настройки: сертификат	Certificate now: {current}	Сейчас: {current}
-scripts/wizard/vpn-bot-wizard-cert:307	after_acme_sh_renew_force_new	Мастер настройки: сертификат	After: acme.sh --renew --force — a NEW certificate for the same names ({names})	Будет: НОВЫЙ сертификат на те же имена ({names})
-scripts/wizard/vpn-bot-wizard-cert:312	cloudflare_token_acme_sh_bot	Мастер настройки: сертификат	Cloudflare token of acme.sh: {fp} → the bot's ({fp2}), {zone}	Токен Cloudflare в acme.sh: {fp} → токен бота ({fp2}), {zone}
-scripts/wizard/vpn-bot-wizard-cert:316	cloudflare_token_bot_unchanged	Мастер настройки: сертификат	The token of Cloudflare is the bot's ({fp}) — unchanged	Токен Cloudflare: токен бота ({fp}), без изменений
-scripts/wizard/vpn-bot-wizard-cert:319	cloudflare_token_acme_sh_own_saved	Мастер настройки: сертификат	The token of Cloudflare is acme.sh's own saved credential (the bot has none)	Токен Cloudflare: тот, что сохранён в acme.sh (у бота своего нет)
-scripts/wizard/vpn-bot-wizard-cert:331	vpn_bot_cert_dry_run	Мастер настройки: сертификат	vpn-bot-cert {verb} --dry-run: {out}	пробный запуск {verb} не прошёл. {out}
-scripts/wizard/vpn-bot-wizard-cert:333	domain_pair_until	Мастер настройки: сертификат	Domain: {domain} — pair {pair_sha}, until {not_after}	Домен: {domain}, сертификат {pair_sha} до {not_after}
-scripts/wizard/vpn-bot-wizard-cert:336	acme_sh_conf	Мастер настройки: сертификат	acme.sh conf {conf}:	Настройки acme.sh {conf}:
-scripts/wizard/vpn-bot-wizard-cert:340	released_no_longer_bot_acme_sh	Мастер настройки: сертификат	Released (no longer the bot's), acme.sh conf {conf}:	Старый домен, больше не для бота, настройки acme.sh {conf}:
-scripts/wizard/vpn-bot-wizard-cert:359,428,513	vpn_bot_cert_status_failed	Мастер настройки: сертификат	vpn-bot-cert status failed: {out}	состояние сертификата не прочитано. {out}
-scripts/wizard/vpn-bot-wizard-cert:381	action	Мастер настройки: сертификат	Action: {action_titles}	Действие: {action_titles}
-scripts/wizard/vpn-bot-wizard-cert:383	nothing_do_every_reader_already_holds	Мастер настройки: сертификат	"
+scripts/wizard/vpn-bot-wizard-cert:260	certificate_name_under_its_own_wildcard	Мастер настройки: сертификат	the certificate's name {main} is under a wildcard of the request, and Let's Encrypt refuses both in one certificate — leave that wildcard out	Имя сертификата {main} уже покрыто звёздочкой из запроса, а Let's Encrypt не принимает их вместе. Уберите эту звёздочку
+scripts/wizard/vpn-bot-wizard-cert:263	certificate_name_would_change_domain_change	Мастер настройки: сертификат	the certificate's name would change ({name} → {names}): that is a domain change, not a reissue	у сертификата сменилось бы основное имя ({name} → {names}). Это смена домена, а не перевыпуск: «🌍 Смена домена»
+scripts/wizard/vpn-bot-wizard-cert:267	names_do_not_cover_hysteria2_sni	Мастер настройки: сертификат	the names do not cover HYSTERIA2_SNI={sni}: hysteria's clients would reject the certificate — add it to the names	среди имён нет {sni}, имени Hysteria2: её клиенты не примут сертификат. Добавьте его в список имён
+scripts/wizard/vpn-bot-wizard-cert:273	certificate_now	Мастер настройки: сертификат	Certificate now:  {current}	Сейчас: {current}
+scripts/wizard/vpn-bot-wizard-cert:274	certificate_after_let_encrypt_dns_01	Мастер настройки: сертификат	Certificate after: {main}{count} — Let's Encrypt, DNS-01 via Cloudflare ({zone}), key {keylength}	Будет: {main}{count}. Выпускает Let's Encrypt с проверкой через DNS Cloudflare ({zone}), ключ {keylength}
+scripts/wizard/vpn-bot-wizard-cert:277	trial_first_at_staging	Мастер настройки: сертификат	First a trial at Let's Encrypt's staging CA, in a directory of its own: if it fails, the real certificate is not requested and nothing changes	Сначала пробный выпуск в тестовом центре Let's Encrypt, в отдельном каталоге. Если он не пройдёт, боевой не начнётся и ничего не изменится
+scripts/wizard/vpn-bot-wizard-cert:278	cloudflare_token_bot	Мастер настройки: сертификат	The token of Cloudflare is the bot's ({fp}); {value}	Токен Cloudflare: токен бота ({fp}); {value}
+scripts/wizard/vpn-bot-wizard-cert:280	acme_sh_keeps_renewals	Мастер настройки: сертификат	acme.sh keeps it for its renewals	acme.sh сохранит его для продлений
+scripts/wizard/vpn-bot-wizard-cert:280	vpn_bot_cert_dns_hook_reads	Мастер настройки: сертификат	vpn-bot-cert's DNS hook reads it at every renewal (each name in its own zone)	при каждом продлении его читает скрипт бота (каждое имя в своей зоне)
+scripts/wizard/vpn-bot-wizard-cert:283	not_requested_covered_by_wildcard	Мастер настройки: сертификат	Left out: {dropped} — the wildcard covers them, and Let's Encrypt refuses both together	Убраны из запроса: {dropped}. Их покрывает звёздочка, а вместе Let's Encrypt их не принимает
+scripts/wizard/vpn-bot-wizard-cert:287	without_wildcard_subdomains_not_covered	Мастер настройки: сертификат	Note: without *.{base} the certificate does not cover the names under {base} (a relay's, a backup address)	Без *.{base} сертификат не покрывает имена под {base}: адрес relay, резервный адрес подписки
+scripts/wizard/vpn-bot-wizard-cert:291	client_names_stay_uncovered	Мастер настройки: сертификат	Note: not covered after this: {uncovered} — clients do not get these names	Останутся непокрытыми: {uncovered}. Клиентам эти имена не выдаются
+scripts/wizard/vpn-bot-wizard-cert:294	acme_sh_not_installed_pinned_release	Мастер настройки: сертификат	acme.sh: not installed — the pinned release 3.1.1 is installed first (sha256-checked)	acme.sh не установлен. Сначала поставим проверенную версию 3.1.1
+scripts/wizard/vpn-bot-wizard-cert:296	acme_sh_reloadcmd_no_file_targets	Мастер настройки: сертификат	acme.sh reloadcmd: {before} → {reload_cmd}, no file targets of its own	После продления acme.sh будет запускать: {before} → {reload_cmd}
+scripts/wizard/vpn-bot-wizard-cert:302	released_copies_itself_those_le_real	Мастер настройки: сертификат	Released: {dir} copies to {paths} itself — those Le_Real* paths are emptied	Старый домен acme.sh {dir} сам копирует файлы в {paths}: это будет отключено
+scripts/wizard/vpn-bot-wizard-cert:306	released_names_vpn_bot_cert_deploy	Мастер настройки: сертификат	Released: {dir} names vpn-bot-cert deploy — its reloadcmd is emptied	Старый домен acme.sh {dir} больше не будет запускать обновление служб бота
+scripts/wizard/vpn-bot-wizard-cert:308,336,359	readers	Мастер настройки: сертификат	Readers:	Службы, которые читают сертификат:
+scripts/wizard/vpn-bot-wizard-cert:310,338	note_let_encrypt_allows_5_certificates	Мастер настройки: сертификат	Note: Let's Encrypt allows 5 certificates for the same names per week.	Учтите: Let's Encrypt выпускает не больше 5 сертификатов на одни и те же имена в неделю
+scripts/wizard/vpn-bot-wizard-cert:317	no_acme_sh_domain_bot_yet_2	Мастер настройки: сертификат	no acme.sh domain is the bot's yet — adopt it first («Принять текущий сертификат»)	бот ещё не управляет сертификатом. Сначала нажмите «Принять текущий сертификат»
+scripts/wizard/vpn-bot-wizard-cert:322	certificate_now_2	Мастер настройки: сертификат	Certificate now: {current}	Сейчас: {current}
+scripts/wizard/vpn-bot-wizard-cert:323	after_acme_sh_renew_force_new	Мастер настройки: сертификат	After: acme.sh --renew --force — a NEW certificate for the same names ({names})	Будет: НОВЫЙ сертификат на те же имена ({names})
+scripts/wizard/vpn-bot-wizard-cert:328	cloudflare_token_acme_sh_bot	Мастер настройки: сертификат	Cloudflare token of acme.sh: {fp} → the bot's ({fp2}), {zone}	Токен Cloudflare в acme.sh: {fp} → токен бота ({fp2}), {zone}
+scripts/wizard/vpn-bot-wizard-cert:332	cloudflare_token_bot_unchanged	Мастер настройки: сертификат	The token of Cloudflare is the bot's ({fp}) — unchanged	Токен Cloudflare: токен бота ({fp}), без изменений
+scripts/wizard/vpn-bot-wizard-cert:335	cloudflare_token_acme_sh_own_saved	Мастер настройки: сертификат	The token of Cloudflare is acme.sh's own saved credential (the bot has none)	Токен Cloudflare: тот, что сохранён в acme.sh (у бота своего нет)
+scripts/wizard/vpn-bot-wizard-cert:347	vpn_bot_cert_dry_run	Мастер настройки: сертификат	vpn-bot-cert {verb} --dry-run: {out}	пробный запуск {verb} не прошёл. {out}
+scripts/wizard/vpn-bot-wizard-cert:349	domain_pair_until	Мастер настройки: сертификат	Domain: {domain} — pair {pair_sha}, until {not_after}	Домен: {domain}, сертификат {pair_sha} до {not_after}
+scripts/wizard/vpn-bot-wizard-cert:352	acme_sh_conf	Мастер настройки: сертификат	acme.sh conf {conf}:	Настройки acme.sh {conf}:
+scripts/wizard/vpn-bot-wizard-cert:356	released_no_longer_bot_acme_sh	Мастер настройки: сертификат	Released (no longer the bot's), acme.sh conf {conf}:	Старый домен, больше не для бота, настройки acme.sh {conf}:
+scripts/wizard/vpn-bot-wizard-cert:375,444,558	vpn_bot_cert_status_failed	Мастер настройки: сертификат	vpn-bot-cert status failed: {out}	состояние сертификата не прочитано. {out}
+scripts/wizard/vpn-bot-wizard-cert:397	action	Мастер настройки: сертификат	Action: {action_titles}	Действие: {action_titles}
+scripts/wizard/vpn-bot-wizard-cert:399	nothing_do_every_reader_already_holds	Мастер настройки: сертификат	"
 Nothing to do: every reader already holds the current pair."	"
 Делать нечего: у всех служб уже текущий сертификат."
-scripts/wizard/vpn-bot-wizard-cert:396	plan_record_missing_start_run_again	Мастер настройки: сертификат	the plan's record is missing — start the run again	план этого запуска потерян. Начните заново
-scripts/wizard/vpn-bot-wizard-cert:398	plan_record_does_not_match_run	Мастер настройки: сертификат	the plan's record does not match this run	план не от этого запуска. Начните заново
-scripts/wizard/vpn-bot-wizard-cert:432	domain_changed_since_plan_start_again	Мастер настройки: сертификат	the domain changed since the plan ({domain} → {name}) — start again	после составления плана сменился домен ({domain} → {name}). Начните заново
-scripts/wizard/vpn-bot-wizard-cert:433,460,461	none	Мастер настройки: сертификат	none	нет
-scripts/wizard/vpn-bot-wizard-cert:442	acme_sh_certificate_changed_since_plan_3	Мастер настройки: сертификат	acme.sh's certificate changed since the plan ({expected} → {pair_sha}) — start again	после составления плана acme.sh сменил сертификат ({expected} → {pair_sha}). Начните заново
-scripts/wizard/vpn-bot-wizard-cert:448	key_type_changed_since_plan_start	Мастер настройки: сертификат	the key type changed since the plan ({keylength} → {keylength2}) — start again	после составления плана сменился тип ключа ({keylength} → {keylength2}). Начните заново
-scripts/wizard/vpn-bot-wizard-cert:459	acme_sh_domains_release_changed_since_2	Мастер настройки: сертификат	the acme.sh domains to release changed since the plan ({planned_release} → {fresh}) — start again	после составления плана сменился список доменов acme.sh к снятию ({planned_release} → {fresh}). Начните заново
-scripts/wizard/vpn-bot-wizard-cert:466	runs_cert	Мастер настройки: сертификат	vpn-bot-cert {action}	выполняю vpn-bot-cert {action}
-scripts/wizard/vpn-bot-wizard-cert:487	vpn_bot_cert_exit	Мастер настройки: сертификат	vpn-bot-cert {action}: exit {rc}	vpn-bot-cert {action}: код выхода {rc}
-scripts/wizard/vpn-bot-wizard-cert:493	pair_until_2	Мастер настройки: сертификат	{action_titles}: {domain} — pair {pair_sha}, until {not_after}	{action_titles}: {domain}, сертификат {pair_sha} до {not_after}
-scripts/wizard/vpn-bot-wizard-cert:501	not_touched_3	Мастер настройки: сертификат	{consumer}: not touched — {why}	{consumer}: не меняется, {why}
-scripts/wizard/vpn-bot-wizard-cert:518	not_bot_domain_reloadcmd	Мастер настройки: сертификат	{domain} is not the bot's domain (reloadcmd {reload_cmd})	сертификат {domain} не привязан к боту ({reload_cmd})
-scripts/wizard/vpn-bot-wizard-cert:522	reloadcmd	Мастер настройки: сертификат	reloadcmd is {reloadcmd}	после продления запускается не то: {reloadcmd}
-scripts/wizard/vpn-bot-wizard-cert:524	acme_sh_still_copies_itself	Мастер настройки: сертификат	acme.sh still copies to {real_paths} itself	acme.sh всё ещё сам копирует файлы в {real_paths}
-scripts/wizard/vpn-bot-wizard-cert:527	acme_sh_pair	Мастер настройки: сертификат	acme.sh's pair: {error}	сертификат acme.sh: {error}
-scripts/wizard/vpn-bot-wizard-cert:529	days_left_2	Мастер настройки: сертификат	{days_left} days left	осталось дней: {days_left}
-scripts/wizard/vpn-bot-wizard-cert:533	san_does_not_cover_2	Мастер настройки: сертификат	the SAN does not cover {missing}	в сертификате нет имён {missing}
-scripts/wizard/vpn-bot-wizard-cert:535	acme_sh_pair_still_old_one	Мастер настройки: сертификат	acme.sh's pair is still the old one	сертификат остался прежним
-scripts/wizard/vpn-bot-wizard-cert:539	certificate_does_not_cover_hysteria2_sni	Мастер настройки: сертификат	the certificate ({san}) does not cover HYSTERIA2_SNI={sni}	в сертификате ({san}) нет имени Hysteria2 ({sni})
-scripts/wizard/vpn-bot-wizard-cert:544	still_copies_registry_files_itself	Мастер настройки: сертификат	{dir} still copies to the registry's files itself	{dir} всё ещё сам пишет в файлы бота
-scripts/wizard/vpn-bot-wizard-cert:549	does_not_read_registry_files	Мастер настройки: сертификат	{name}: it does not read the registry's files ({reads})	{name}: служба читает другой сертификат ({reads})
-scripts/wizard/vpn-bot-wizard-cert:554	cannot_tell_what_reads_2	Мастер настройки: сертификат	{name}: cannot tell what it reads ({reads})	{name}: непонятно, какой сертификат читает служба ({reads})
-scripts/wizard/vpn-bot-wizard-cert:555	unknown	Мастер настройки: сертификат	unknown	неизвестно
-scripts/wizard/vpn-bot-wizard-cert:557	files_not_acme_sh_current_pair	Мастер настройки: сертификат	{name}: its files are not acme.sh's current pair	{name}: у службы не текущий сертификат
-scripts/wizard/vpn-bot-wizard-cert:560	did_not_run_current_pair	Мастер настройки: сертификат	{name}: its {action} did not run on the current pair	{name}: служба не взяла новый сертификат ({action})
-scripts/wizard/vpn-bot-wizard-cert:565	verify	Мастер настройки: сертификат	verify: {bad}	проверка: {bad}
-scripts/wizard/vpn-bot-wizard-cert:567	every_reader_holds_current_pair_days	Мастер настройки: сертификат	{name}: every reader holds the current pair, {days_left} days left	{name}: у всех служб текущий сертификат, осталось дней: {days_left}
-scripts/wizard/vpn-bot-wizard-cert:579	no_backup_taken_nothing_restore	Мастер настройки: сертификат	no backup was taken: nothing to restore (apply failed before it changed anything)	возвращать нечего: шаг остановился раньше, чем что-то изменил
-scripts/wizard/vpn-bot-wizard-cert:589	moved_aside	Мастер настройки: сертификат	moved {name} aside to {aside}	{name} убран в {aside}
-scripts/wizard/vpn-bot-wizard-cert:591	restored_file_from	Мастер настройки: сертификат	restored {count} file(s) from {name}	возвращено файлов: {count} (из {name})
-scripts/wizard/vpn-bot-wizard-cert:594	vpn_bot_cert_act	Мастер настройки: сертификат	vpn-bot-cert act: {out}	службы не взяли прежний сертификат. {out}
-scripts/wizard/vpn-bot-wizard-cert:596	every_installed_reader_acted_again_restored	Мастер настройки: сертификат	every installed reader acted on again with the restored files	все службы перечитали возвращённые файлы
+scripts/wizard/vpn-bot-wizard-cert:412	plan_record_missing_start_run_again	Мастер настройки: сертификат	the plan's record is missing — start the run again	план этого запуска потерян. Начните заново
+scripts/wizard/vpn-bot-wizard-cert:414	plan_record_does_not_match_run	Мастер настройки: сертификат	the plan's record does not match this run	план не от этого запуска. Начните заново
+scripts/wizard/vpn-bot-wizard-cert:448	domain_changed_since_plan_start_again	Мастер настройки: сертификат	the domain changed since the plan ({domain} → {name}) — start again	после составления плана сменился домен ({domain} → {name}). Начните заново
+scripts/wizard/vpn-bot-wizard-cert:449,476,477	none	Мастер настройки: сертификат	none	нет
+scripts/wizard/vpn-bot-wizard-cert:458	acme_sh_certificate_changed_since_plan_3	Мастер настройки: сертификат	acme.sh's certificate changed since the plan ({expected} → {pair_sha}) — start again	после составления плана acme.sh сменил сертификат ({expected} → {pair_sha}). Начните заново
+scripts/wizard/vpn-bot-wizard-cert:464	key_type_changed_since_plan_start	Мастер настройки: сертификат	the key type changed since the plan ({keylength} → {keylength2}) — start again	после составления плана сменился тип ключа ({keylength} → {keylength2}). Начните заново
+scripts/wizard/vpn-bot-wizard-cert:475	acme_sh_domains_release_changed_since_2	Мастер настройки: сертификат	the acme.sh domains to release changed since the plan ({planned_release} → {fresh}) — start again	после составления плана сменился список доменов acme.sh к снятию ({planned_release} → {fresh}). Начните заново
+scripts/wizard/vpn-bot-wizard-cert:481	trial_issue_running	Мастер настройки: сертификат	a trial issue at Let's Encrypt's staging CA	Пробный выпуск в тестовом центре Let's Encrypt
+scripts/wizard/vpn-bot-wizard-cert:488	trial_issue_passed	Мастер настройки: сертификат	the trial issue passed	Пробный выпуск прошёл
+scripts/wizard/vpn-bot-wizard-cert:492	runs_cert	Мастер настройки: сертификат	vpn-bot-cert {action}	выполняю vpn-bot-cert {action}
+scripts/wizard/vpn-bot-wizard-cert:513	vpn_bot_cert_exit	Мастер настройки: сертификат	vpn-bot-cert {action}: exit {rc}	vpn-bot-cert {action}: код выхода {rc}
+scripts/wizard/vpn-bot-wizard-cert:519	pair_until_2	Мастер настройки: сертификат	{action_titles}: {domain} — pair {pair_sha}, until {not_after}	{action_titles}: {domain}, сертификат {pair_sha} до {not_after}
+scripts/wizard/vpn-bot-wizard-cert:527	not_touched_3	Мастер настройки: сертификат	{consumer}: not touched — {why}	{consumer}: не меняется, {why}
+scripts/wizard/vpn-bot-wizard-cert:539	served_check_failed	Мастер настройки: сертификат	vpn-bot-cert served failed: {out}	проверка того, что отдают сервисы, не выполнилась: {out}
+scripts/wizard/vpn-bot-wizard-cert:563	not_bot_domain_reloadcmd	Мастер настройки: сертификат	{domain} is not the bot's domain (reloadcmd {reload_cmd})	сертификат {domain} не привязан к боту ({reload_cmd})
+scripts/wizard/vpn-bot-wizard-cert:567	reloadcmd	Мастер настройки: сертификат	reloadcmd is {reloadcmd}	после продления запускается не то: {reloadcmd}
+scripts/wizard/vpn-bot-wizard-cert:569	acme_sh_still_copies_itself	Мастер настройки: сертификат	acme.sh still copies to {real_paths} itself	acme.sh всё ещё сам копирует файлы в {real_paths}
+scripts/wizard/vpn-bot-wizard-cert:572	acme_sh_pair	Мастер настройки: сертификат	acme.sh's pair: {error}	сертификат acme.sh: {error}
+scripts/wizard/vpn-bot-wizard-cert:574	days_left_2	Мастер настройки: сертификат	{days_left} days left	осталось дней: {days_left}
+scripts/wizard/vpn-bot-wizard-cert:578	san_does_not_cover_2	Мастер настройки: сертификат	the SAN does not cover {missing}	в сертификате нет имён {missing}
+scripts/wizard/vpn-bot-wizard-cert:580	acme_sh_pair_still_old_one	Мастер настройки: сертификат	acme.sh's pair is still the old one	сертификат остался прежним
+scripts/wizard/vpn-bot-wizard-cert:584	certificate_does_not_cover_hysteria2_sni	Мастер настройки: сертификат	the certificate ({san}) does not cover HYSTERIA2_SNI={sni}	в сертификате ({san}) нет имени Hysteria2 ({sni})
+scripts/wizard/vpn-bot-wizard-cert:589	still_copies_registry_files_itself	Мастер настройки: сертификат	{dir} still copies to the registry's files itself	{dir} всё ещё сам пишет в файлы бота
+scripts/wizard/vpn-bot-wizard-cert:594	does_not_read_registry_files	Мастер настройки: сертификат	{name}: it does not read the registry's files ({reads})	{name}: служба читает другой сертификат ({reads})
+scripts/wizard/vpn-bot-wizard-cert:599	cannot_tell_what_reads_2	Мастер настройки: сертификат	{name}: cannot tell what it reads ({reads})	{name}: непонятно, какой сертификат читает служба ({reads})
+scripts/wizard/vpn-bot-wizard-cert:600	unknown	Мастер настройки: сертификат	unknown	неизвестно
+scripts/wizard/vpn-bot-wizard-cert:602	files_not_acme_sh_current_pair	Мастер настройки: сертификат	{name}: its files are not acme.sh's current pair	{name}: у службы не текущий сертификат
+scripts/wizard/vpn-bot-wizard-cert:605	did_not_run_current_pair	Мастер настройки: сертификат	{name}: its {action} did not run on the current pair	{name}: служба не взяла новый сертификат ({action})
+scripts/wizard/vpn-bot-wizard-cert:609	want	Мастер настройки: сертификат	{name}: {path} is {owner} {mode}, want {want_owner} {want_mode}	{name}: у {path} владелец и права {owner} {mode}, а нужны {want_owner} {want_mode}
+scripts/wizard/vpn-bot-wizard-cert:617	verify	Мастер настройки: сертификат	verify: {bad}	проверка: {bad}
+scripts/wizard/vpn-bot-wizard-cert:619	every_reader_holds_current_pair_days	Мастер настройки: сертификат	{name}: every reader holds the current pair, {days_left} days left	{name}: у всех служб текущий сертификат, осталось дней: {days_left}
+scripts/wizard/vpn-bot-wizard-cert:631	no_backup_taken_nothing_restore	Мастер настройки: сертификат	no backup was taken: nothing to restore (apply failed before it changed anything)	возвращать нечего: шаг остановился раньше, чем что-то изменил
+scripts/wizard/vpn-bot-wizard-cert:641	moved_aside	Мастер настройки: сертификат	moved {name} aside to {aside}	{name} убран в {aside}
+scripts/wizard/vpn-bot-wizard-cert:643	restored_file_from	Мастер настройки: сертификат	restored {count} file(s) from {name}	возвращено файлов: {count} (из {name})
+scripts/wizard/vpn-bot-wizard-cert:646	vpn_bot_cert_act	Мастер настройки: сертификат	vpn-bot-cert act: {out}	службы не взяли прежний сертификат. {out}
+scripts/wizard/vpn-bot-wizard-cert:648	every_installed_reader_acted_again_restored	Мастер настройки: сертификат	every installed reader acted on again with the restored files	все службы перечитали возвращённые файлы
 scripts/wizard/vpn-bot-wizard-compromise:116	not_plain_key_file	Мастер настройки: компрометация	{totp_key} is not a plain key file	{totp_key} — не обычный файл ключа
 scripts/wizard/vpn-bot-wizard-compromise:123	holds_line_not_fernet_key	Мастер настройки: компрометация	{totp_key} holds a line that is not a Fernet key	в {totp_key} есть строка, которая не похожа на ключ
 scripts/wizard/vpn-bot-wizard-compromise:157	reality_no_grace_leaked_shortid_must	Мастер настройки: компрометация	  REALITY (no grace — a leaked shortId must stop at once):	  REALITY (без переходного периода: утёкший shortId должен перестать работать сразу):
@@ -1405,145 +1430,146 @@ scripts/wizard/vpn-bot-wizard-core:1202	again	Мастер настройки: X
 scripts/wizard/vpn-bot-wizard-core:1207	rollback_incomplete	Мастер настройки: Xray / Hysteria2	rollback incomplete: {errors}	прежний сайт возвращён не полностью: {errors}
 scripts/wizard/vpn-bot-wizard-core:1209	rolled_back_2	Мастер настройки: Xray / Hysteria2	rolled back: {done}	возвращено: {done}
 scripts/wizard/vpn-bot-wizard-core:1210	nothing_had_changed_swap_never_happened	Мастер настройки: Xray / Hysteria2	nothing had changed (the swap never happened)	ничего не менялось (до замены не дошло)
-scripts/wizard/vpn-bot-wizard-domain:211	not_regular_file_3	Мастер настройки: смена домена	{env_file} is not a regular file	{env_file} — не обычный файл
-scripts/wizard/vpn-bot-wizard-domain:224	env_changed_since_plan_no_longer	Мастер настройки: смена домена	.env changed since the plan: {missing} no longer hold the planned value	.env изменился, пока вы смотрели план: {missing}. Начните заново
-scripts/wizard/vpn-bot-wizard-domain:279	cannot_read_3	Мастер настройки: смена домена	cannot read: {exc}	файл не читается: {exc}
-scripts/wizard/vpn-bot-wizard-domain:281	not_json_object	Мастер настройки: смена домена	not a JSON object	файл повреждён (не JSON)
-scripts/wizard/vpn-bot-wizard-domain:290	xray_config	Мастер настройки: смена домена	Xray's config {path}: {error}	настройки Xray {path}: {error}
-scripts/wizard/vpn-bot-wizard-domain:295	xray_inbound_servernames_not_list	Мастер настройки: смена домена	Xray inbound {tag}: serverNames is not a list	Xray, вход {tag}: список serverNames повреждён
-scripts/wizard/vpn-bot-wizard-domain:306	xray_inbound_servernames_have_no_new	Мастер настройки: смена домена	Xray inbound {tag}: serverNames {orphans} have no new counterpart there — «Добавить новый домен» first	Xray, вход {tag}: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
-scripts/wizard/vpn-bot-wizard-domain:310	xray_inbound_no_servername_would_left	Мастер настройки: смена домена	Xray inbound {tag}: no serverName would be left	Xray, вход {tag}: не осталось бы ни одного имени
-scripts/wizard/vpn-bot-wizard-domain:341	held_bot_writing_xray_config_try	Мастер настройки: смена домена	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
-scripts/wizard/vpn-bot-wizard-domain:354	before		before	—
-scripts/wizard/vpn-bot-wizard-domain:354	after		after	—
-scripts/wizard/vpn-bot-wizard-domain:364	xray_inbound_has_no_realitysettings_any	Мастер настройки: смена домена	Xray inbound {tag} has no realitySettings any more	Xray, вход {tag}: настройки REALITY пропали
-scripts/wizard/vpn-bot-wizard-domain:370	xray_inbound_servernames_not_changed_hand	Мастер настройки: смена домена	Xray inbound {tag}: serverNames are {now}, not {change} — changed by hand since the plan	Xray, вход {tag}: сейчас serverNames {now}, а ожидались {change}. Их кто-то изменил, начните заново
-scripts/wizard/vpn-bot-wizard-domain:383	xray_run_test_refused_config	Мастер настройки: смена домена	xray run -test refused the config: {out}	Xray не принял новые настройки. {out}
-scripts/wizard/vpn-bot-wizard-domain:395	xray_did_not_come_back_after	Мастер настройки: смена домена	xray did not come back after the restart: {out}	Xray не заработал после перезапуска. {out}
-scripts/wizard/vpn-bot-wizard-domain:470	vhosts_listen_which_one_edit_cannot	Мастер настройки: смена домена	{count} vhosts listen on {selfsteal}: {found} — which one to edit cannot be told	на {selfsteal} сразу несколько сайтов nginx ({count}): {found}. Непонятно, какой менять
-scripts/wizard/vpn-bot-wizard-domain:477	server_name_directives_vhost_edit_hand	Мастер настройки: смена домена	{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand	{path}: у сайта на {selfsteal} несколько server_name ({count}). Исправьте его вручную
-scripts/wizard/vpn-bot-wizard-domain:495	nginx_server_name_have_no_new	Мастер настройки: смена домена	nginx server_name {orphans} have no new counterpart — «Добавить новый домен» first	nginx: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
-scripts/wizard/vpn-bot-wizard-domain:499	nginx_no_server_name_would_left	Мастер настройки: смена домена	nginx: no server_name would be left	nginx: не осталось бы ни одного имени
-scripts/wizard/vpn-bot-wizard-domain:513	server_name_not_any_more_changed	Мастер настройки: смена домена	{path}: server_name is not {before} any more — changed since the plan	{path}: server_name уже не {before}. Его кто-то изменил, начните заново
-scripts/wizard/vpn-bot-wizard-domain:516	server_name		{text}server_name {after};{text2}	—
-scripts/wizard/vpn-bot-wizard-domain:533	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
-scripts/wizard/vpn-bot-wizard-domain:542	not_found_3		{argv}: not found	—
-scripts/wizard/vpn-bot-wizard-domain:550	timed_out_after_process_group_killed		"{partial}
+scripts/wizard/vpn-bot-wizard-domain:213	not_regular_file_3	Мастер настройки: смена домена	{env_file} is not a regular file	{env_file} — не обычный файл
+scripts/wizard/vpn-bot-wizard-domain:226	env_changed_since_plan_no_longer	Мастер настройки: смена домена	.env changed since the plan: {missing} no longer hold the planned value	.env изменился, пока вы смотрели план: {missing}. Начните заново
+scripts/wizard/vpn-bot-wizard-domain:281	cannot_read_3	Мастер настройки: смена домена	cannot read: {exc}	файл не читается: {exc}
+scripts/wizard/vpn-bot-wizard-domain:283	not_json_object	Мастер настройки: смена домена	not a JSON object	файл повреждён (не JSON)
+scripts/wizard/vpn-bot-wizard-domain:292	xray_config	Мастер настройки: смена домена	Xray's config {path}: {error}	настройки Xray {path}: {error}
+scripts/wizard/vpn-bot-wizard-domain:297	xray_inbound_servernames_not_list	Мастер настройки: смена домена	Xray inbound {tag}: serverNames is not a list	Xray, вход {tag}: список serverNames повреждён
+scripts/wizard/vpn-bot-wizard-domain:308	xray_inbound_servernames_have_no_new	Мастер настройки: смена домена	Xray inbound {tag}: serverNames {orphans} have no new counterpart there — «Добавить новый домен» first	Xray, вход {tag}: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
+scripts/wizard/vpn-bot-wizard-domain:312	xray_inbound_no_servername_would_left	Мастер настройки: смена домена	Xray inbound {tag}: no serverName would be left	Xray, вход {tag}: не осталось бы ни одного имени
+scripts/wizard/vpn-bot-wizard-domain:343	held_bot_writing_xray_config_try	Мастер настройки: смена домена	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
+scripts/wizard/vpn-bot-wizard-domain:356	before		before	—
+scripts/wizard/vpn-bot-wizard-domain:356	after		after	—
+scripts/wizard/vpn-bot-wizard-domain:366	xray_inbound_has_no_realitysettings_any	Мастер настройки: смена домена	Xray inbound {tag} has no realitySettings any more	Xray, вход {tag}: настройки REALITY пропали
+scripts/wizard/vpn-bot-wizard-domain:372	xray_inbound_servernames_not_changed_hand	Мастер настройки: смена домена	Xray inbound {tag}: serverNames are {now}, not {change} — changed by hand since the plan	Xray, вход {tag}: сейчас serverNames {now}, а ожидались {change}. Их кто-то изменил, начните заново
+scripts/wizard/vpn-bot-wizard-domain:385	xray_run_test_refused_config	Мастер настройки: смена домена	xray run -test refused the config: {out}	Xray не принял новые настройки. {out}
+scripts/wizard/vpn-bot-wizard-domain:397	xray_did_not_come_back_after	Мастер настройки: смена домена	xray did not come back after the restart: {out}	Xray не заработал после перезапуска. {out}
+scripts/wizard/vpn-bot-wizard-domain:472	vhosts_listen_which_one_edit_cannot	Мастер настройки: смена домена	{count} vhosts listen on {selfsteal}: {found} — which one to edit cannot be told	на {selfsteal} сразу несколько сайтов nginx ({count}): {found}. Непонятно, какой менять
+scripts/wizard/vpn-bot-wizard-domain:479	server_name_directives_vhost_edit_hand	Мастер настройки: смена домена	{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand	{path}: у сайта на {selfsteal} несколько server_name ({count}). Исправьте его вручную
+scripts/wizard/vpn-bot-wizard-domain:497	nginx_server_name_have_no_new	Мастер настройки: смена домена	nginx server_name {orphans} have no new counterpart — «Добавить новый домен» first	nginx: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
+scripts/wizard/vpn-bot-wizard-domain:501	nginx_no_server_name_would_left	Мастер настройки: смена домена	nginx: no server_name would be left	nginx: не осталось бы ни одного имени
+scripts/wizard/vpn-bot-wizard-domain:515	server_name_not_any_more_changed	Мастер настройки: смена домена	{path}: server_name is not {before} any more — changed since the plan	{path}: server_name уже не {before}. Его кто-то изменил, начните заново
+scripts/wizard/vpn-bot-wizard-domain:518	server_name		{text}server_name {after};{text2}	—
+scripts/wizard/vpn-bot-wizard-domain:535	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
+scripts/wizard/vpn-bot-wizard-domain:544	not_found_3		{argv}: not found	—
+scripts/wizard/vpn-bot-wizard-domain:552	timed_out_after_process_group_killed		"{partial}
 {argv}: timed out after {timeout}s (its process group killed)"	—
-scripts/wizard/vpn-bot-wizard-domain:572,1099	exit_3	Мастер настройки: смена домена	exit {rc}	код выхода {rc}
-scripts/wizard/vpn-bot-wizard-domain:604	vpn_bot_cert_status_failed	Мастер настройки: смена домена	vpn-bot-cert status failed: {out}	состояние сертификата не прочитано. {out}
+scripts/wizard/vpn-bot-wizard-domain:574,1100	exit_3	Мастер настройки: смена домена	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-domain:596	vpn_bot_cert_status_failed	Мастер настройки: смена домена	vpn-bot-cert status failed: {out}	состояние сертификата не прочитано. {out}
 scripts/wizard/vpn-bot-wizard-domain:617	no_acme_sh_domain_bot_yet_3	Мастер настройки: смена домена	no acme.sh domain is the bot's yet — «🔐 Сертификат и DNS» → adopt it first	бот ещё не управляет сертификатом. Откройте «🔐 Сертификат и DNS» и примите его
 scripts/wizard/vpn-bot-wizard-domain:619	bot_has_no_readable_cloudflare_token_2	Мастер настройки: смена домена	the bot has no readable Cloudflare token — «🔐 Сертификат и DNS» → token	у бота нет рабочего токена Cloudflare. Задайте его: «🔐 Сертификат и DNS» → «Токен Cloudflare»
 scripts/wizard/vpn-bot-wizard-domain:623	certificate_carries_no_name	Мастер настройки: смена домена	the certificate ({names}) carries no name of {old}	в сертификате ({names}) нет имён {old}
-scripts/wizard/vpn-bot-wizard-domain:632	certificate_have_no_new_counterpart_first	Мастер настройки: смена домена	the certificate's {orphans} have no new counterpart in it — «Добавить новый домен» first	в сертификате нет новых имён для {orphans}. Сначала выполните «Добавить новый домен»
-scripts/wizard/vpn-bot-wizard-domain:645	certificate_would_carry_no_name	Мастер настройки: смена домена	the certificate would carry no name	в сертификате не осталось бы имён
-scripts/wizard/vpn-bot-wizard-domain:648	not_zone_vpn_bot_cert_validates	Мастер настройки: смена домена	not in the zone(s) {zones}: {outside} — vpn-bot-cert validates a name only in a Cloudflare zone of the bot's token	не входят в зоны Cloudflare {zones}: {outside}. Сертификат можно выпустить только на имена из зон, которые видит токен бота
-scripts/wizard/vpn-bot-wizard-domain:651	names_vpn_bot_cert_issues_most	Мастер настройки: смена домена	{count} names — vpn-bot-cert issues at most {max_cert_names}	имён {count}, а в одном сертификате может быть до {max_cert_names}
-scripts/wizard/vpn-bot-wizard-domain:686	old_domain_new_one_cloudflare_zone	Мастер настройки: смена домена	the old domain, the new one and the Cloudflare zone are needed (the bot passes them)	не переданы старый домен, новый домен и зона Cloudflare. Начните с экрана «Смена домена»
-scripts/wizard/vpn-bot-wizard-domain:688	old_new_domain_same	Мастер настройки: смена домена	the old and the new domain are the same	старый и новый домен совпадают
-scripts/wizard/vpn-bot-wizard-domain:690	one_under_other_domain_change_moves	Мастер настройки: смена домена	{new} and {old}: one is under the other — a domain change moves between two separate names	{new} и {old}: один вложен в другой, а нужны два отдельных имени
-scripts/wizard/vpn-bot-wizard-domain:693	not_zone_2	Мастер настройки: смена домена	{new} is not in the zone {zone}	{new} не входит в зону {zone}
-scripts/wizard/vpn-bot-wizard-domain:695	not_zone_3	Мастер настройки: смена домена	{old} is not in the zone {old_zone}{old_zone2}	{old} не входит в зону {old_zone}{old_zone2}
-scripts/wizard/vpn-bot-wizard-domain:697	move_between_zones_names_old_domain	Мастер настройки: смена домена	 — a move between zones names the old domain's zone (old_zone)	. Если домены в разных зонах, нужна и зона старого домена
-scripts/wizard/vpn-bot-wizard-domain:708	env_still_names_first	Мастер настройки: смена домена	.env still names {old} ({still}) — «Добавить новый домен» first	в .env ещё остался {old} ({still}). Сначала выполните «Добавить новый домен»
-scripts/wizard/vpn-bot-wizard-domain:711	xray_not_installed_here_no_servernames	Мастер настройки: смена домена	Xray is not installed here ({path}): no serverNames to change	Xray не установлен ({path}): менять в нём нечего
-scripts/wizard/vpn-bot-wizard-domain:714	no_nginx_vhost_listens_no_server	Мастер настройки: смена домена	no nginx vhost listens on {selfsteal}: no server_name to change	на {selfsteal} нет сайта nginx: менять в нём нечего
-scripts/wizard/vpn-bot-wizard-domain:739	zones	Мастер настройки: смена домена	zones {zones} → {zones2}	зоны {zones} → {zones2}
-scripts/wizard/vpn-bot-wizard-domain:739	zone	Мастер настройки: смена домена	zone {zone}	зона {zone}
-scripts/wizard/vpn-bot-wizard-domain:741	add_new_domain_grace_both_work	Мастер настройки: смена домена	Add the new domain (grace: both work): {old} → {new} ({where})	Добавляем новый домен (пока работают оба): {old} → {new} ({where})
-scripts/wizard/vpn-bot-wizard-domain:741	finish_domain_change_old_names_go	Мастер настройки: смена домена	Finish the domain change (the old names go): {old} → {new} ({where})	Завершаем смену домена (старые имена уходят): {old} → {new} ({where})
-scripts/wizard/vpn-bot-wizard-domain:742	host_root	Мастер настройки: смена домена	On this host (root):	На сервере:
-scripts/wizard/vpn-bot-wizard-domain:745	certificate	Мастер настройки: смена домена	  certificate: {before}	  сертификат: {before}
-scripts/wizard/vpn-bot-wizard-domain:746	let_encrypt_dns_01_via_cloudflare	Мастер настройки: смена домена	            → {after} — Let's Encrypt, DNS-01 via Cloudflare{count}	            → {after}. Выпускает Let's Encrypt с проверкой через DNS Cloudflare{count}
-scripts/wizard/vpn-bot-wizard-domain:748	both_zones_each_name_own	Мастер настройки: смена домена	 in both zones (each name in its own: {zones})	 в обеих зонах (каждое имя в своей: {zones})
-scripts/wizard/vpn-bot-wizard-domain:750	name_new_acme_sh_domain_old	Мастер настройки: смена домена	    its name {rename_from} → {after}: a new acme.sh domain; the old one is released and moved aside (acme.sh stops renewing it)	    основное имя {rename_from} → {after}: новый домен в acme.sh, старый убирается и больше не продлевается
-scripts/wizard/vpn-bot-wizard-domain:752	readers_get_new_pair	Мастер настройки: смена домена	    readers: {readers} get the new pair	    новый сертификат получат: {readers}
-scripts/wizard/vpn-bot-wizard-domain:753	none_installed	Мастер настройки: смена домена	none installed	никто, служб нет
-scripts/wizard/vpn-bot-wizard-domain:755	certificate_unchanged	Мастер настройки: смена домена	  certificate: {cert_now} — unchanged	  сертификат: {cert_now}, без изменений
-scripts/wizard/vpn-bot-wizard-domain:758	xray_servernames	Мастер настройки: смена домена	  Xray {tag} serverNames: {before}	  Xray {tag}, serverNames: {before}
-scripts/wizard/vpn-bot-wizard-domain:760	xray_run_test_restart_xray	Мастер настройки: смена домена	            → {after} (xray run -test, restart xray)	            → {after} (проверка настроек, перезапуск Xray)
-scripts/wizard/vpn-bot-wizard-domain:763	xray_servernames_unchanged	Мастер настройки: смена домена	  Xray serverNames: unchanged	  Xray, serverNames: без изменений
-scripts/wizard/vpn-bot-wizard-domain:766	nginx_server_name	Мастер настройки: смена домена	  nginx {path} server_name: {before}	  nginx {path}, server_name: {before}
-scripts/wizard/vpn-bot-wizard-domain:768	nginx_t_reload_2	Мастер настройки: смена домена	            → {after} (nginx -t, reload)	            → {after} (проверка настроек, nginx перечитает их)
-scripts/wizard/vpn-bot-wizard-domain:770	nginx_server_name_unchanged	Мастер настройки: смена домена	  nginx server_name: {before} — unchanged	  nginx, server_name: {before}, без изменений
-scripts/wizard/vpn-bot-wizard-domain:773	env_backed_up_first_key	Мастер настройки: смена домена	  .env (backed up first): {count} key(s)	  .env (копия будет сохранена): ключей {count}
-scripts/wizard/vpn-bot-wizard-domain:775	subscription_host_follows_hysteria2_sni_bot	Мастер настройки: смена домена	    the subscription's host follows HYSTERIA2_SNI; the bot and the subscription endpoint restart after a green verify	    адрес подписок берётся из HYSTERIA2_SNI; бот и сервер подписок перезапустятся после проверки
-scripts/wizard/vpn-bot-wizard-domain:777	env_no_key_names	Мастер настройки: смена домена	  .env: no key names {old}	  .env: имени {old} там нет
-scripts/wizard/vpn-bot-wizard-domain:779	dead_man_rolls_xray_nginx_env	Мастер настройки: смена домена	  a dead-man rolls Xray, nginx and .env back in {deadman_seconds} min if the run is lost	  если запуск оборвётся, через {deadman_seconds} мин Xray, nginx и .env вернутся сами
-scripts/wizard/vpn-bot-wizard-domain:781	bot_dns_database_relays	Мастер настройки: смена домена	The bot (DNS, database, relays):	Бот (DNS, база, relay):
-scripts/wizard/vpn-bot-wizard-domain:783	bot_did_not_answer_2	Мастер настройки: смена домена	  — the bot did not answer	  бот не ответил
-scripts/wizard/vpn-bot-wizard-domain:785	nothing_change	Мастер настройки: смена домена	  nothing to change	  менять нечего
-scripts/wizard/vpn-bot-wizard-domain:792	verify_certificate_covers_both_xray_nginx	Мастер настройки: смена домена	Verify: the certificate covers both, Xray and nginx carry both, a TLS handshake on {selfsteal} with {new} and with {old} verifies, .env as planned; then from outside — DoH and a relay's agent with the new SNI. A failure rolls everything back.	Проверка: сертификат, Xray и nginx знают оба домена, на {selfsteal} отвечают и {new}, и {old}, .env как в плане; затем снаружи, через DNS и relay. Если что-то не так, всё вернётся.
-scripts/wizard/vpn-bot-wizard-domain:795	verify_certificate_without_xray_nginx_withou	Мастер настройки: смена домена	Verify: the certificate without {old}, Xray and nginx without it, a TLS handshake with {new} verifies; then from outside. A failure rolls everything back.	Проверка: в сертификате, Xray и nginx нет {old}, а {new} отвечает; затем снаружи. Если что-то не так, всё вернётся.
-scripts/wizard/vpn-bot-wizard-domain:851	bot_did_not_answer_part_plan_2	Мастер настройки: смена домена	the bot did not answer: its part of the plan (DNS, relays) is unknown	бот не ответил, и его часть плана (DNS, relay) неизвестна
-scripts/wizard/vpn-bot-wizard-domain:860	nothing_do_3	Мастер настройки: смена домена	"
+scripts/wizard/vpn-bot-wizard-domain:633	certificate_have_no_new_counterpart_first	Мастер настройки: смена домена	the certificate's {orphans} have no new counterpart in it — «Добавить новый домен» first	в сертификате нет новых имён для {orphans}. Сначала выполните «Добавить новый домен»
+scripts/wizard/vpn-bot-wizard-domain:646	certificate_would_carry_no_name	Мастер настройки: смена домена	the certificate would carry no name	в сертификате не осталось бы имён
+scripts/wizard/vpn-bot-wizard-domain:649	not_zone_vpn_bot_cert_validates	Мастер настройки: смена домена	not in the zone(s) {zones}: {outside} — vpn-bot-cert validates a name only in a Cloudflare zone of the bot's token	не входят в зоны Cloudflare {zones}: {outside}. Сертификат можно выпустить только на имена из зон, которые видит токен бота
+scripts/wizard/vpn-bot-wizard-domain:652	names_vpn_bot_cert_issues_most	Мастер настройки: смена домена	{count} names — vpn-bot-cert issues at most {max_cert_names}	имён {count}, а в одном сертификате может быть до {max_cert_names}
+scripts/wizard/vpn-bot-wizard-domain:687	old_domain_new_one_cloudflare_zone	Мастер настройки: смена домена	the old domain, the new one and the Cloudflare zone are needed (the bot passes them)	не переданы старый домен, новый домен и зона Cloudflare. Начните с экрана «Смена домена»
+scripts/wizard/vpn-bot-wizard-domain:689	old_new_domain_same	Мастер настройки: смена домена	the old and the new domain are the same	старый и новый домен совпадают
+scripts/wizard/vpn-bot-wizard-domain:691	one_under_other_domain_change_moves	Мастер настройки: смена домена	{new} and {old}: one is under the other — a domain change moves between two separate names	{new} и {old}: один вложен в другой, а нужны два отдельных имени
+scripts/wizard/vpn-bot-wizard-domain:694	not_zone_2	Мастер настройки: смена домена	{new} is not in the zone {zone}	{new} не входит в зону {zone}
+scripts/wizard/vpn-bot-wizard-domain:696	not_zone_3	Мастер настройки: смена домена	{old} is not in the zone {old_zone}{old_zone2}	{old} не входит в зону {old_zone}{old_zone2}
+scripts/wizard/vpn-bot-wizard-domain:698	move_between_zones_names_old_domain	Мастер настройки: смена домена	 — a move between zones names the old domain's zone (old_zone)	. Если домены в разных зонах, нужна и зона старого домена
+scripts/wizard/vpn-bot-wizard-domain:709	env_still_names_first	Мастер настройки: смена домена	.env still names {old} ({still}) — «Добавить новый домен» first	в .env ещё остался {old} ({still}). Сначала выполните «Добавить новый домен»
+scripts/wizard/vpn-bot-wizard-domain:712	xray_not_installed_here_no_servernames	Мастер настройки: смена домена	Xray is not installed here ({path}): no serverNames to change	Xray не установлен ({path}): менять в нём нечего
+scripts/wizard/vpn-bot-wizard-domain:715	no_nginx_vhost_listens_no_server	Мастер настройки: смена домена	no nginx vhost listens on {selfsteal}: no server_name to change	на {selfsteal} нет сайта nginx: менять в нём нечего
+scripts/wizard/vpn-bot-wizard-domain:740	zones	Мастер настройки: смена домена	zones {zones} → {zones2}	зоны {zones} → {zones2}
+scripts/wizard/vpn-bot-wizard-domain:740	zone	Мастер настройки: смена домена	zone {zone}	зона {zone}
+scripts/wizard/vpn-bot-wizard-domain:742	add_new_domain_grace_both_work	Мастер настройки: смена домена	Add the new domain (grace: both work): {old} → {new} ({where})	Добавляем новый домен (пока работают оба): {old} → {new} ({where})
+scripts/wizard/vpn-bot-wizard-domain:742	finish_domain_change_old_names_go	Мастер настройки: смена домена	Finish the domain change (the old names go): {old} → {new} ({where})	Завершаем смену домена (старые имена уходят): {old} → {new} ({where})
+scripts/wizard/vpn-bot-wizard-domain:743	host_root	Мастер настройки: смена домена	On this host (root):	На сервере:
+scripts/wizard/vpn-bot-wizard-domain:746	certificate	Мастер настройки: смена домена	  certificate: {before}	  сертификат: {before}
+scripts/wizard/vpn-bot-wizard-domain:747	let_encrypt_dns_01_via_cloudflare	Мастер настройки: смена домена	            → {after} — Let's Encrypt, DNS-01 via Cloudflare{count}	            → {after}. Выпускает Let's Encrypt с проверкой через DNS Cloudflare{count}
+scripts/wizard/vpn-bot-wizard-domain:749	both_zones_each_name_own	Мастер настройки: смена домена	 in both zones (each name in its own: {zones})	 в обеих зонах (каждое имя в своей: {zones})
+scripts/wizard/vpn-bot-wizard-domain:751	name_new_acme_sh_domain_old	Мастер настройки: смена домена	    its name {rename_from} → {after}: a new acme.sh domain; the old one is released and moved aside (acme.sh stops renewing it)	    основное имя {rename_from} → {after}: новый домен в acme.sh, старый убирается и больше не продлевается
+scripts/wizard/vpn-bot-wizard-domain:753	readers_get_new_pair	Мастер настройки: смена домена	    readers: {readers} get the new pair	    новый сертификат получат: {readers}
+scripts/wizard/vpn-bot-wizard-domain:754	none_installed	Мастер настройки: смена домена	none installed	никто, служб нет
+scripts/wizard/vpn-bot-wizard-domain:756	certificate_unchanged	Мастер настройки: смена домена	  certificate: {cert_now} — unchanged	  сертификат: {cert_now}, без изменений
+scripts/wizard/vpn-bot-wizard-domain:759	xray_servernames	Мастер настройки: смена домена	  Xray {tag} serverNames: {before}	  Xray {tag}, serverNames: {before}
+scripts/wizard/vpn-bot-wizard-domain:761	xray_run_test_restart_xray	Мастер настройки: смена домена	            → {after} (xray run -test, restart xray)	            → {after} (проверка настроек, перезапуск Xray)
+scripts/wizard/vpn-bot-wizard-domain:764	xray_servernames_unchanged	Мастер настройки: смена домена	  Xray serverNames: unchanged	  Xray, serverNames: без изменений
+scripts/wizard/vpn-bot-wizard-domain:767	nginx_server_name	Мастер настройки: смена домена	  nginx {path} server_name: {before}	  nginx {path}, server_name: {before}
+scripts/wizard/vpn-bot-wizard-domain:769	nginx_t_reload_2	Мастер настройки: смена домена	            → {after} (nginx -t, reload)	            → {after} (проверка настроек, nginx перечитает их)
+scripts/wizard/vpn-bot-wizard-domain:771	nginx_server_name_unchanged	Мастер настройки: смена домена	  nginx server_name: {before} — unchanged	  nginx, server_name: {before}, без изменений
+scripts/wizard/vpn-bot-wizard-domain:774	env_backed_up_first_key	Мастер настройки: смена домена	  .env (backed up first): {count} key(s)	  .env (копия будет сохранена): ключей {count}
+scripts/wizard/vpn-bot-wizard-domain:776	subscription_host_follows_hysteria2_sni_bot	Мастер настройки: смена домена	    the subscription's host follows HYSTERIA2_SNI; the bot and the subscription endpoint restart after a green verify	    адрес подписок берётся из HYSTERIA2_SNI; бот и сервер подписок перезапустятся после проверки
+scripts/wizard/vpn-bot-wizard-domain:778	env_no_key_names	Мастер настройки: смена домена	  .env: no key names {old}	  .env: имени {old} там нет
+scripts/wizard/vpn-bot-wizard-domain:780	dead_man_rolls_xray_nginx_env	Мастер настройки: смена домена	  a dead-man rolls Xray, nginx and .env back in {deadman_seconds} min if the run is lost	  если запуск оборвётся, через {deadman_seconds} мин Xray, nginx и .env вернутся сами
+scripts/wizard/vpn-bot-wizard-domain:782	bot_dns_database_relays	Мастер настройки: смена домена	The bot (DNS, database, relays):	Бот (DNS, база, relay):
+scripts/wizard/vpn-bot-wizard-domain:784	bot_did_not_answer_2	Мастер настройки: смена домена	  — the bot did not answer	  бот не ответил
+scripts/wizard/vpn-bot-wizard-domain:786	nothing_change	Мастер настройки: смена домена	  nothing to change	  менять нечего
+scripts/wizard/vpn-bot-wizard-domain:793	verify_certificate_covers_both_xray_nginx	Мастер настройки: смена домена	Verify: the certificate covers both, Xray and nginx carry both, a TLS handshake on {selfsteal} with {new} and with {old} verifies, .env as planned; then from outside — DoH and a relay's agent with the new SNI. A failure rolls everything back.	Проверка: сертификат, Xray и nginx знают оба домена, на {selfsteal} отвечают и {new}, и {old}, .env как в плане; затем снаружи, через DNS и relay. Если что-то не так, всё вернётся.
+scripts/wizard/vpn-bot-wizard-domain:796	verify_certificate_without_xray_nginx_withou	Мастер настройки: смена домена	Verify: the certificate without {old}, Xray and nginx without it, a TLS handshake with {new} verifies; then from outside. A failure rolls everything back.	Проверка: в сертификате, Xray и nginx нет {old}, а {new} отвечает; затем снаружи. Если что-то не так, всё вернётся.
+scripts/wizard/vpn-bot-wizard-domain:852	bot_did_not_answer_part_plan_2	Мастер настройки: смена домена	the bot did not answer: its part of the plan (DNS, relays) is unknown	бот не ответил, и его часть плана (DNS, relay) неизвестна
+scripts/wizard/vpn-bot-wizard-domain:861	nothing_do_3	Мастер настройки: смена домена	"
 
 Nothing to do: {stage}"	"
 
 Делать нечего: {stage}"
-scripts/wizard/vpn-bot-wizard-domain:861	every_name_new_domain_already_place	Мастер настройки: смена домена	every name of the new domain is already in place.	все имена нового домена уже на месте.
-scripts/wizard/vpn-bot-wizard-domain:861	nothing_host_bot_names_any_more	Мастер настройки: смена домена	nothing on this host or in the bot names {old} any more.	{old} больше нигде не упоминается.
-scripts/wizard/vpn-bot-wizard-domain:876	no_plan_run_plan_first_2	Мастер настройки: смена домена	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-domain:880	plan_another_stage_other_names	Мастер настройки: смена домена	the plan is of another stage or other names	план составлен для других имён или другого этапа. Начните заново
-scripts/wizard/vpn-bot-wizard-domain:931	vpn_bot_cert_issue	Мастер настройки: смена домена	vpn-bot-cert issue: {after}	выпускаю сертификат: {after}
-scripts/wizard/vpn-bot-wizard-domain:938	certificate_2	Мастер настройки: смена домена	the certificate: {out}	сертификат не выпущен. {out}
-scripts/wizard/vpn-bot-wizard-domain:951	old_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the old acme.sh domain {name} moved aside	старый домен acme.sh убран в {name}
-scripts/wizard/vpn-bot-wizard-domain:969,1305	xray_servernames_2	Мастер настройки: смена домена	Xray serverNames: {exc}	имена в Xray не изменены: {exc}
-scripts/wizard/vpn-bot-wizard-domain:971	xray_servernames_3	Мастер настройки: смена домена	Xray serverNames: {changes}	имена в Xray: {changes}
-scripts/wizard/vpn-bot-wizard-domain:985,1299	nginx	Мастер настройки: смена домена	nginx: {exc}	nginx: {exc}
-scripts/wizard/vpn-bot-wizard-domain:989	nginx_t_refused_vhost	Мастер настройки: смена домена	nginx -t refused the vhost: {out}	nginx не принял настройки сайта. {out}
-scripts/wizard/vpn-bot-wizard-domain:993	nginx_reload	Мастер настройки: смена домена	nginx reload: {out}	nginx не перечитал настройки. {out}
-scripts/wizard/vpn-bot-wizard-domain:995	nginx_server_name_2	Мастер настройки: смена домена	nginx server_name: {after}	имена в nginx: {after}
-scripts/wizard/vpn-bot-wizard-domain:1017	bot_step	Мастер настройки: смена домена	the bot's {what} step: {text}	бот не выполнил свой шаг «{what}»: {text}
-scripts/wizard/vpn-bot-wizard-domain:1019,1210	bot_did_not_answer	Мастер настройки: смена домена	the bot did not answer	бот не ответил
-scripts/wizard/vpn-bot-wizard-domain:1039	host_changed_since_plan_certificate_xray	Мастер настройки: смена домена	the host changed since the plan (the certificate, Xray, nginx or .env): nothing was changed — start again	сертификат, Xray, nginx или .env изменились, пока вы смотрели план. Ничего не изменено, начните заново
-scripts/wizard/vpn-bot-wizard-domain:1078	certificate_3	Мастер настройки: смена домена	the certificate {after}	сертификат {after}
-scripts/wizard/vpn-bot-wizard-domain:1079	xray_inbound	Мастер настройки: смена домена	Xray {count} inbound(s)	Xray: входов {count}
-scripts/wizard/vpn-bot-wizard-domain:1080	nginx_2		nginx	—
-scripts/wizard/vpn-bot-wizard-domain:1081	env_key	Мастер настройки: смена домена	.env {count} key(s)	.env: ключей {count}
-scripts/wizard/vpn-bot-wizard-domain:1082	bot_change	Мастер настройки: смена домена	the bot {bot} change(s)	изменений у бота: {bot}
-scripts/wizard/vpn-bot-wizard-domain:1085	applied_2	Мастер настройки: смена домена	applied: {parts}	применено: {parts}
-scripts/wizard/vpn-bot-wizard-domain:1086	nothing	Мастер настройки: смена домена	nothing	ничего
-scripts/wizard/vpn-bot-wizard-domain:1121	vpn_bot_cert_status_no_bot	Мастер настройки: смена домена	vpn-bot-cert status: no bot domain ({out})	сертификат бота не найден. {out}
-scripts/wizard/vpn-bot-wizard-domain:1131	san_does_not_cover_2	Мастер настройки: смена домена	the SAN does not cover {missing}	в сертификате нет имён {missing}
-scripts/wizard/vpn-bot-wizard-domain:1132	san_still_carries	Мастер настройки: смена домена	the SAN still carries {left}	в сертификате ещё остались {left}
-scripts/wizard/vpn-bot-wizard-domain:1133	do_not_hold_new_pair	Мастер настройки: смена домена	{stale} do not hold the new pair	новый сертификат не взяли: {stale}
-scripts/wizard/vpn-bot-wizard-domain:1134	acme_sh_pair_still_old_one	Мастер настройки: смена домена	acme.sh's pair is still the old one	сертификат остался прежним
-scripts/wizard/vpn-bot-wizard-domain:1136	certificate_4	Мастер настройки: смена домена	the certificate: {why}	сертификат: {why}
-scripts/wizard/vpn-bot-wizard-domain:1139	certificate_days_left_every_reader_holds	Мастер настройки: смена домена	the certificate: {san}, {days_left} days left, every reader holds it	сертификат: {san}, осталось дней: {days_left}, его взяли все службы
-scripts/wizard/vpn-bot-wizard-domain:1146	xray_servernames_want	Мастер настройки: смена домена	Xray {tag} serverNames {get}, want {after}	Xray, вход {tag}: имена {get}, а нужны {after}
-scripts/wizard/vpn-bot-wizard-domain:1151	xray_active_planned_servernames	Мастер настройки: смена домена	Xray is active with the planned serverNames	Xray работает с новыми именами
-scripts/wizard/vpn-bot-wizard-domain:1153	xray_not_active	Мастер настройки: смена домена	xray is not active	Xray не работает
-scripts/wizard/vpn-bot-wizard-domain:1159	nginx_server_name_want	Мастер настройки: смена домена	nginx server_name {names}, want {after}	nginx: имена {names}, а нужны {after}
-scripts/wizard/vpn-bot-wizard-domain:1163	nginx_server_name_3	Мастер настройки: смена домена	nginx server_name {after}	nginx: имена {after}
-scripts/wizard/vpn-bot-wizard-domain:1167	env_not_as_planned	Мастер настройки: смена домена	.env: {wrong} are not as planned	.env не совпадает с планом: {wrong}
-scripts/wizard/vpn-bot-wizard-domain:1174	tls_sni	Мастер настройки: смена домена	TLS {selfsteal} with SNI {name}: {why}	{selfsteal}, имя {name}: {why}
-scripts/wizard/vpn-bot-wizard-domain:1176	verified	Мастер настройки: смена домена	verified	сертификат подходит
-scripts/wizard/vpn-bot-wizard-domain:1199	verify_host_not_as_planned	Мастер настройки: смена домена	verify: the host is not as planned	проверка: сервер не совпадает с планом
-scripts/wizard/vpn-bot-wizard-domain:1209	verify_from_outside	Мастер настройки: смена домена	verify from outside: {text}	проверка снаружи: {text}
-scripts/wizard/vpn-bot-wizard-domain:1216	verify_passed_but_dead_man_could	Мастер настройки: смена домена	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
-scripts/wizard/vpn-bot-wizard-domain:1218	checked_from_outside	Мастер настройки: смена домена	checked from outside	проверено снаружи
-scripts/wizard/vpn-bot-wizard-domain:1226	subscription_endpoint_restarted	Мастер настройки: смена домена	the subscription endpoint restarted	сервер подписок перезапущен
-scripts/wizard/vpn-bot-wizard-domain:1226	restart_vpn_bot_subscription_read_env	Мастер настройки: смена домена	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
-scripts/wizard/vpn-bot-wizard-domain:1227	bot_restarts_read_env	Мастер настройки: смена домена	the bot restarts to read .env	бот перезапустится и прочитает .env
-scripts/wizard/vpn-bot-wizard-domain:1227	restart_bot_read_env	Мастер настройки: смена домена	restart the bot to read .env	перезапустите бота, чтобы он прочитал .env
-scripts/wizard/vpn-bot-wizard-domain:1231	both_names_work	Мастер настройки: смена домена	{old} + {new}: both names work	{old} + {new}: работают оба домена
-scripts/wizard/vpn-bot-wizard-domain:1232	gone_stays	Мастер настройки: смена домена	{old} is gone, {new} stays	домен {old} убран, остаётся {new}
-scripts/wizard/vpn-bot-wizard-domain:1250	new_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the new acme.sh domain {name} moved aside	новый домен acme.sh убран в {name}
-scripts/wizard/vpn-bot-wizard-domain:1256	acme_sh_domain_put_back	Мастер настройки: смена домена	the acme.sh domain {name} put back	домен acme.sh {name} возвращён
-scripts/wizard/vpn-bot-wizard-domain:1261	certificate_files	Мастер настройки: смена домена	the certificate's files	файлы сертификата
-scripts/wizard/vpn-bot-wizard-domain:1263	certificate_backup	Мастер настройки: смена домена	the certificate's backup: {exc}	копия сертификата не вернулась: {exc}
-scripts/wizard/vpn-bot-wizard-domain:1267	vpn_bot_cert_act	Мастер настройки: смена домена	vpn-bot-cert act: {out}	службы не взяли прежний сертификат. {out}
-scripts/wizard/vpn-bot-wizard-domain:1269	every_reader_acted_again	Мастер настройки: смена домена	every reader acted on again	службы перечитали сертификат
-scripts/wizard/vpn-bot-wizard-domain:1275	nothing_roll_back_host	Мастер настройки: смена домена	nothing to roll back on this host	на сервере возвращать нечего
-scripts/wizard/vpn-bot-wizard-domain:1275	already_rolled_back	Мастер настройки: смена домена	already rolled back	всё уже возвращено
-scripts/wizard/vpn-bot-wizard-domain:1295	nginx_after_restore	Мастер настройки: смена домена	nginx after the restore: {out}	nginx после возврата не заработал. {out}
-scripts/wizard/vpn-bot-wizard-domain:1297	nginx_server_name_4	Мастер настройки: смена домена	nginx server_name	имена в nginx
-scripts/wizard/vpn-bot-wizard-domain:1303	xray_servernames_4	Мастер настройки: смена домена	Xray serverNames	имена в Xray
-scripts/wizard/vpn-bot-wizard-domain:1313	dead_man_2	Мастер настройки: смена домена	 (by the dead-man)	 (автоматически)
-scripts/wizard/vpn-bot-wizard-domain:1315	rollback_incomplete_2	Мастер настройки: смена домена	rollback{who} incomplete: {errors}	возврат{who} не полный: {errors}
-scripts/wizard/vpn-bot-wizard-domain:1318	rolled_back_bot_puts_own_changes	Мастер настройки: смена домена	rolled back{who}: {done}; the bot puts its own changes back itself	возвращено{who}: {done}. Свои изменения бот вернёт сам
-scripts/wizard/vpn-bot-wizard-domain:1320	nothing_had_changed_host	Мастер настройки: смена домена	nothing had changed on this host	на сервере ничего не менялось
+scripts/wizard/vpn-bot-wizard-domain:862	every_name_new_domain_already_place	Мастер настройки: смена домена	every name of the new domain is already in place.	все имена нового домена уже на месте.
+scripts/wizard/vpn-bot-wizard-domain:862	nothing_host_bot_names_any_more	Мастер настройки: смена домена	nothing on this host or in the bot names {old} any more.	{old} больше нигде не упоминается.
+scripts/wizard/vpn-bot-wizard-domain:877	no_plan_run_plan_first_2	Мастер настройки: смена домена	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-domain:881	plan_another_stage_other_names	Мастер настройки: смена домена	the plan is of another stage or other names	план составлен для других имён или другого этапа. Начните заново
+scripts/wizard/vpn-bot-wizard-domain:932	vpn_bot_cert_issue	Мастер настройки: смена домена	vpn-bot-cert issue: {after}	выпускаю сертификат: {after}
+scripts/wizard/vpn-bot-wizard-domain:939	certificate_2	Мастер настройки: смена домена	the certificate: {out}	сертификат не выпущен. {out}
+scripts/wizard/vpn-bot-wizard-domain:952	old_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the old acme.sh domain {name} moved aside	старый домен acme.sh убран в {name}
+scripts/wizard/vpn-bot-wizard-domain:970,1319	xray_servernames_2	Мастер настройки: смена домена	Xray serverNames: {exc}	имена в Xray не изменены: {exc}
+scripts/wizard/vpn-bot-wizard-domain:972	xray_servernames_3	Мастер настройки: смена домена	Xray serverNames: {changes}	имена в Xray: {changes}
+scripts/wizard/vpn-bot-wizard-domain:986,1313	nginx	Мастер настройки: смена домена	nginx: {exc}	nginx: {exc}
+scripts/wizard/vpn-bot-wizard-domain:990	nginx_t_refused_vhost	Мастер настройки: смена домена	nginx -t refused the vhost: {out}	nginx не принял настройки сайта. {out}
+scripts/wizard/vpn-bot-wizard-domain:994	nginx_reload	Мастер настройки: смена домена	nginx reload: {out}	nginx не перечитал настройки. {out}
+scripts/wizard/vpn-bot-wizard-domain:996	nginx_server_name_2	Мастер настройки: смена домена	nginx server_name: {after}	имена в nginx: {after}
+scripts/wizard/vpn-bot-wizard-domain:1018	bot_step	Мастер настройки: смена домена	the bot's {what} step: {text}	бот не выполнил свой шаг «{what}»: {text}
+scripts/wizard/vpn-bot-wizard-domain:1020,1224	bot_did_not_answer	Мастер настройки: смена домена	the bot did not answer	бот не ответил
+scripts/wizard/vpn-bot-wizard-domain:1040	host_changed_since_plan_certificate_xray	Мастер настройки: смена домена	the host changed since the plan (the certificate, Xray, nginx or .env): nothing was changed — start again	сертификат, Xray, nginx или .env изменились, пока вы смотрели план. Ничего не изменено, начните заново
+scripts/wizard/vpn-bot-wizard-domain:1079	certificate_3	Мастер настройки: смена домена	the certificate {after}	сертификат {after}
+scripts/wizard/vpn-bot-wizard-domain:1080	xray_inbound	Мастер настройки: смена домена	Xray {count} inbound(s)	Xray: входов {count}
+scripts/wizard/vpn-bot-wizard-domain:1081	nginx_2		nginx	—
+scripts/wizard/vpn-bot-wizard-domain:1082	env_key	Мастер настройки: смена домена	.env {count} key(s)	.env: ключей {count}
+scripts/wizard/vpn-bot-wizard-domain:1083	bot_change	Мастер настройки: смена домена	the bot {bot} change(s)	изменений у бота: {bot}
+scripts/wizard/vpn-bot-wizard-domain:1086	applied_2	Мастер настройки: смена домена	applied: {parts}	применено: {parts}
+scripts/wizard/vpn-bot-wizard-domain:1087	nothing	Мастер настройки: смена домена	nothing	ничего
+scripts/wizard/vpn-bot-wizard-domain:1118	served_check_failed	Мастер настройки: смена домена	vpn-bot-cert served failed: {out}	проверка того, что отдают сервисы, не выполнилась: {out}
+scripts/wizard/vpn-bot-wizard-domain:1134	vpn_bot_cert_status_no_bot	Мастер настройки: смена домена	vpn-bot-cert status: no bot domain ({out})	сертификат бота не найден. {out}
+scripts/wizard/vpn-bot-wizard-domain:1144	san_does_not_cover_2	Мастер настройки: смена домена	the SAN does not cover {missing}	в сертификате нет имён {missing}
+scripts/wizard/vpn-bot-wizard-domain:1145	san_still_carries	Мастер настройки: смена домена	the SAN still carries {left}	в сертификате ещё остались {left}
+scripts/wizard/vpn-bot-wizard-domain:1146	do_not_hold_new_pair	Мастер настройки: смена домена	{stale} do not hold the new pair	новый сертификат не взяли: {stale}
+scripts/wizard/vpn-bot-wizard-domain:1147	acme_sh_pair_still_old_one	Мастер настройки: смена домена	acme.sh's pair is still the old one	сертификат остался прежним
+scripts/wizard/vpn-bot-wizard-domain:1149	certificate_4	Мастер настройки: смена домена	the certificate: {why}	сертификат: {why}
+scripts/wizard/vpn-bot-wizard-domain:1152	certificate_days_left_every_reader_holds	Мастер настройки: смена домена	the certificate: {san}, {days_left} days left, every reader holds it	сертификат: {san}, осталось дней: {days_left}, его взяли все службы
+scripts/wizard/vpn-bot-wizard-domain:1160	xray_servernames_want	Мастер настройки: смена домена	Xray {tag} serverNames {get}, want {after}	Xray, вход {tag}: имена {get}, а нужны {after}
+scripts/wizard/vpn-bot-wizard-domain:1165	xray_active_planned_servernames	Мастер настройки: смена домена	Xray is active with the planned serverNames	Xray работает с новыми именами
+scripts/wizard/vpn-bot-wizard-domain:1167	xray_not_active	Мастер настройки: смена домена	xray is not active	Xray не работает
+scripts/wizard/vpn-bot-wizard-domain:1173	nginx_server_name_want	Мастер настройки: смена домена	nginx server_name {names}, want {after}	nginx: имена {names}, а нужны {after}
+scripts/wizard/vpn-bot-wizard-domain:1177	nginx_server_name_3	Мастер настройки: смена домена	nginx server_name {after}	nginx: имена {after}
+scripts/wizard/vpn-bot-wizard-domain:1181	env_not_as_planned	Мастер настройки: смена домена	.env: {wrong} are not as planned	.env не совпадает с планом: {wrong}
+scripts/wizard/vpn-bot-wizard-domain:1188	tls_sni	Мастер настройки: смена домена	TLS {selfsteal} with SNI {name}: {why}	{selfsteal}, имя {name}: {why}
+scripts/wizard/vpn-bot-wizard-domain:1190	verified	Мастер настройки: смена домена	verified	сертификат подходит
+scripts/wizard/vpn-bot-wizard-domain:1213	verify_host_not_as_planned	Мастер настройки: смена домена	verify: the host is not as planned	проверка: сервер не совпадает с планом
+scripts/wizard/vpn-bot-wizard-domain:1223	verify_from_outside	Мастер настройки: смена домена	verify from outside: {text}	проверка снаружи: {text}
+scripts/wizard/vpn-bot-wizard-domain:1230	verify_passed_but_dead_man_could	Мастер настройки: смена домена	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
+scripts/wizard/vpn-bot-wizard-domain:1232	checked_from_outside	Мастер настройки: смена домена	checked from outside	проверено снаружи
+scripts/wizard/vpn-bot-wizard-domain:1240	subscription_endpoint_restarted	Мастер настройки: смена домена	the subscription endpoint restarted	сервер подписок перезапущен
+scripts/wizard/vpn-bot-wizard-domain:1240	restart_vpn_bot_subscription_read_env	Мастер настройки: смена домена	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-domain:1241	bot_restarts_read_env	Мастер настройки: смена домена	the bot restarts to read .env	бот перезапустится и прочитает .env
+scripts/wizard/vpn-bot-wizard-domain:1241	restart_bot_read_env	Мастер настройки: смена домена	restart the bot to read .env	перезапустите бота, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-domain:1245	both_names_work	Мастер настройки: смена домена	{old} + {new}: both names work	{old} + {new}: работают оба домена
+scripts/wizard/vpn-bot-wizard-domain:1246	gone_stays	Мастер настройки: смена домена	{old} is gone, {new} stays	домен {old} убран, остаётся {new}
+scripts/wizard/vpn-bot-wizard-domain:1264	new_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the new acme.sh domain {name} moved aside	новый домен acme.sh убран в {name}
+scripts/wizard/vpn-bot-wizard-domain:1270	acme_sh_domain_put_back	Мастер настройки: смена домена	the acme.sh domain {name} put back	домен acme.sh {name} возвращён
+scripts/wizard/vpn-bot-wizard-domain:1275	certificate_files	Мастер настройки: смена домена	the certificate's files	файлы сертификата
+scripts/wizard/vpn-bot-wizard-domain:1277	certificate_backup	Мастер настройки: смена домена	the certificate's backup: {exc}	копия сертификата не вернулась: {exc}
+scripts/wizard/vpn-bot-wizard-domain:1281	vpn_bot_cert_act	Мастер настройки: смена домена	vpn-bot-cert act: {out}	службы не взяли прежний сертификат. {out}
+scripts/wizard/vpn-bot-wizard-domain:1283	every_reader_acted_again	Мастер настройки: смена домена	every reader acted on again	службы перечитали сертификат
+scripts/wizard/vpn-bot-wizard-domain:1289	nothing_roll_back_host	Мастер настройки: смена домена	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-domain:1289	already_rolled_back	Мастер настройки: смена домена	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-domain:1309	nginx_after_restore	Мастер настройки: смена домена	nginx after the restore: {out}	nginx после возврата не заработал. {out}
+scripts/wizard/vpn-bot-wizard-domain:1311	nginx_server_name_4	Мастер настройки: смена домена	nginx server_name	имена в nginx
+scripts/wizard/vpn-bot-wizard-domain:1317	xray_servernames_4	Мастер настройки: смена домена	Xray serverNames	имена в Xray
+scripts/wizard/vpn-bot-wizard-domain:1327	dead_man_2	Мастер настройки: смена домена	 (by the dead-man)	 (автоматически)
+scripts/wizard/vpn-bot-wizard-domain:1329	rollback_incomplete_2	Мастер настройки: смена домена	rollback{who} incomplete: {errors}	возврат{who} не полный: {errors}
+scripts/wizard/vpn-bot-wizard-domain:1332	rolled_back_bot_puts_own_changes	Мастер настройки: смена домена	rolled back{who}: {done}; the bot puts its own changes back itself	возвращено{who}: {done}. Свои изменения бот вернёт сам
+scripts/wizard/vpn-bot-wizard-domain:1334	nothing_had_changed_host	Мастер настройки: смена домена	nothing had changed on this host	на сервере ничего не менялось
 scripts/wizard/vpn-bot-wizard-dump:77	exit_4		"{out}
 (exit {rc})"	—
 scripts/wizard/vpn-bot-wizard-dump:83	exit_5		? (exit {rc})	—
@@ -2085,42 +2111,44 @@ scripts/wizard/vpn-bot-wizard-selfcheck:655	failed_units_2	Мастер наст
 scripts/wizard/vpn-bot-wizard-selfcheck:657	no_failed_units	Мастер настройки: самопроверка	no failed units	сломанных служб нет
 scripts/wizard/vpn-bot-wizard-selfcheck:674	cannot_read_expiry	Мастер настройки: самопроверка	{label}: cannot read the expiry of {path}	{label}: не прочитан срок сертификата {path}
 scripts/wizard/vpn-bot-wizard-selfcheck:680	days_left_until_2	Мастер настройки: самопроверка	{label}: {days} days left (until {when}){extra}	{label}: осталось дней: {days} (до {when}){extra}
-scripts/wizard/vpn-bot-wizard-selfcheck:734	no_certificate_managed_here_no_reader	Мастер настройки: самопроверка	no certificate is managed here and no reader of one is installed	сертификата и служб, которым он нужен, на сервере нет
-scripts/wizard/vpn-bot-wizard-selfcheck:736	days_left_until_reloadcmd_vpn_bot	Мастер настройки: самопроверка	{name}: {days_left} days left (until {not_after}); reloadcmd = vpn-bot-cert deploy; current at {readers}	{name}: осталось дней: {days_left} (до {not_after}); продление настроено; текущий сертификат у служб: {readers}
-scripts/wizard/vpn-bot-wizard-selfcheck:739	no_reader	Мастер настройки: самопроверка	no reader	служб нет
-scripts/wizard/vpn-bot-wizard-selfcheck:752	acme_sh_has_no_reloadcmd_renewed	Мастер настройки: самопроверка	{domain}: acme.sh has no reloadcmd — a renewed certificate is not picked up by nginx/hysteria/subscription	{domain}: после продления новый сертификат никто не возьмёт. Откройте «🔐 Сертификат и DNS» и примите его
-scripts/wizard/vpn-bot-wizard-selfcheck:755	acme_sh_reloadcmd_set	Мастер настройки: самопроверка	{domain}: acme.sh reloadcmd is set	{domain}: обновление служб после продления настроено
-scripts/wizard/vpn-bot-wizard-selfcheck:760	missing_5	Мастер настройки: самопроверка	{domain}: {name} is missing in {d}	{domain}: нет файла {name} в {d}
-scripts/wizard/vpn-bot-wizard-selfcheck:772	no_acme_sh_certificate_no_tls	Мастер настройки: самопроверка	no acme.sh certificate and no TLS certificate file on this host	на сервере нет ни сертификата acme.sh, ни файла сертификата TLS
-scripts/wizard/vpn-bot-wizard-selfcheck:798	not_readable_helper_drift_not_checked	Мастер настройки: самопроверка	{deploy} is not readable — helper drift not checked	файл {deploy} не читается: служебные программы не проверены
-scripts/wizard/vpn-bot-wizard-selfcheck:801	main		main	—
-scripts/wizard/vpn-bot-wizard-selfcheck:817	required_helper_not_installed_run_deploy	Мастер настройки: самопроверка	required helper(s) not installed: {missing} — run a deploy	не установлены служебные программы: {missing}. Обновите бота
-scripts/wizard/vpn-bot-wizard-selfcheck:820	installed_copy_differs_from_checkout_next	Мастер настройки: самопроверка	installed copy differs from the checkout: {drift} — the next deploy refreshes them	установленные программы отличаются от версии бота: {drift}. Их обновит следующее обновление бота
-scripts/wizard/vpn-bot-wizard-selfcheck:823	out_repo_helper_role_match_checkout	Мастер настройки: самопроверка	{count} out-of-repo helper(s) of role {role} match the checkout	служебные программы ({role}) совпадают с версией бота: {count}
-scripts/wizard/vpn-bot-wizard-selfcheck:847	missing	Мастер настройки: самопроверка	{path} is missing	файла {path} нет
-scripts/wizard/vpn-bot-wizard-selfcheck:852	mode_want	Мастер настройки: самопроверка	{path} mode {mode} (want {max_mode})	{path}: права {mode}, а нужны {max_mode}
-scripts/wizard/vpn-bot-wizard-selfcheck:855	owner_want	Мастер настройки: самопроверка	{path} owner {owner} (want {want_owner})	{path}: владелец {owner}, а нужен {want_owner}
-scripts/wizard/vpn-bot-wizard-selfcheck:864	world_accessible_holds_bot_token	Мастер настройки: самопроверка	{env_path} is world-accessible ({mode}) — it holds the bot token	{env_path} открыт всем ({mode}), а в нём токен бота
-scripts/wizard/vpn-bot-wizard-selfcheck:867	group_writable	Мастер настройки: самопроверка	{env_path} is group-writable ({mode})	{env_path} может менять группа ({mode})
-scripts/wizard/vpn-bot-wizard-selfcheck:870	owner_want_root	Мастер настройки: самопроверка	{env_path} owner {owner} (want root)	{env_path}: владелец {owner}, а нужен root
-scripts/wizard/vpn-bot-wizard-selfcheck:875	missing_6	Мастер настройки: самопроверка	{env_path} is missing	нет файла {env_path}
-scripts/wizard/vpn-bot-wizard-selfcheck:879	permissions_as_expected	Мастер настройки: самопроверка	permissions as expected: {names}	права файлов в порядке: {names}
-scripts/wizard/vpn-bot-wizard-selfcheck:898	gib_free	Мастер настройки: самопроверка	{raw}: {free} GiB free ({pct}%)	{raw}: свободно {free} ГиБ ({pct}%)
-scripts/wizard/vpn-bot-wizard-selfcheck:900	no_filesystem_checked	Мастер настройки: самопроверка	no filesystem checked	диски не проверены
-scripts/wizard/vpn-bot-wizard-selfcheck:906	no_reboot_required	Мастер настройки: самопроверка	no reboot required	перезагрузка не нужна
-scripts/wizard/vpn-bot-wizard-selfcheck:912	reboot_required_2	Мастер настройки: самопроверка	a reboot is required{pkgs}	нужна перезагрузка{pkgs}
-scripts/wizard/vpn-bot-wizard-selfcheck:989	no_ipv4_default_route_wan_interface	Мастер настройки: самопроверка	no IPv4 default route — the WAN interface is unknown, netplan not checked	нет маршрута IPv4 по умолчанию: внешний интерфейс неизвестен, netplan не проверен
-scripts/wizard/vpn-bot-wizard-selfcheck:1037	github_unreachable	Мастер настройки: самопроверка	GitHub unreachable ({exc})	GitHub недоступен ({exc})
-scripts/wizard/vpn-bot-wizard-selfcheck:1061	version_printed_no_version	Мастер настройки: самопроверка	`{core_binaries} version` printed no version	программа {core_binaries} не назвала версию
-scripts/wizard/vpn-bot-wizard-selfcheck:1069	bot_pinned_xray_hysteria2_replaced_outside	Мастер настройки: самопроверка	the bot pinned {pin} («⬆️ Xray / Hysteria2») — replaced outside the wizard, or a reinstall put the installer's version back	бот запоминал версию {pin}, а стоит другая: её поставили в обход мастера
-scripts/wizard/vpn-bot-wizard-selfcheck:1074	update_available_xray_hysteria2	Мастер настройки: самопроверка	an update is available: {latest} («🧙 Мастер настройки → ⬆️ Xray / Hysteria2»)	есть новая версия {latest}: «🧙 Мастер настройки → ⬆️ Xray / Hysteria2»
-scripts/wizard/vpn-bot-wizard-selfcheck:1077	latest_release	Мастер настройки: самопроверка	the latest release	последняя версия
-scripts/wizard/vpn-bot-wizard-selfcheck:1079	latest_release_unknown	Мастер настройки: самопроверка	the latest release is unknown: {why}	последняя версия неизвестна: {why}
-scripts/wizard/vpn-bot-wizard-selfcheck:1080	no_tag	Мастер настройки: самопроверка	no tag	нет номера версии
-scripts/wizard/vpn-bot-wizard-selfcheck:1091	read_only_self_check_changes_nothing	Мастер настройки: самопроверка	read-only: the self-check changes nothing on the host	только проверка: на сервере ничего не меняется
-scripts/wizard/vpn-bot-wizard-selfcheck:1100	checking	Мастер настройки: самопроверка	checking {check}	проверяю: {check}
-scripts/wizard/vpn-bot-wizard-selfcheck:1104	check_itself_failed	Мастер настройки: самопроверка	the check itself failed: {name}: {exc}	сама проверка сломалась: {name}: {exc}
-scripts/wizard/vpn-bot-wizard-selfcheck:1115	no_summary_line_checks_did_not	Мастер настройки: самопроверка	no summary line: the checks did not finish	проверки не дошли до конца: нет итоговой строки
+scripts/wizard/vpn-bot-wizard-selfcheck:743	clients_get_names_certificate_does_not_cover	Мастер настройки: самопроверка	clients are given {missing}, and the certificate ({san}) does not cover it — «🔐 Сертификат и DNS» → issue it with *.{name}	клиенты получают {missing}, а сертификат ({san}) их не покрывает. Выпустите его с *.{name}: «🔐 Сертификат и DNS»
+scripts/wizard/vpn-bot-wizard-selfcheck:746	certificate_covers_every_name_clients_get	Мастер настройки: самопроверка	the certificate covers every name clients are given: {names}	сертификат покрывает все имена, которые получают клиенты: {names}
+scripts/wizard/vpn-bot-wizard-selfcheck:777	no_certificate_managed_here_no_reader	Мастер настройки: самопроверка	no certificate is managed here and no reader of one is installed	сертификата и служб, которым он нужен, на сервере нет
+scripts/wizard/vpn-bot-wizard-selfcheck:779	days_left_until_reloadcmd_vpn_bot	Мастер настройки: самопроверка	{name}: {days_left} days left (until {not_after}); reloadcmd = vpn-bot-cert deploy; current at {readers}	{name}: осталось дней: {days_left} (до {not_after}); продление настроено; текущий сертификат у служб: {readers}
+scripts/wizard/vpn-bot-wizard-selfcheck:782	no_reader	Мастер настройки: самопроверка	no reader	служб нет
+scripts/wizard/vpn-bot-wizard-selfcheck:795	acme_sh_has_no_reloadcmd_renewed	Мастер настройки: самопроверка	{domain}: acme.sh has no reloadcmd — a renewed certificate is not picked up by nginx/hysteria/subscription	{domain}: после продления новый сертификат никто не возьмёт. Откройте «🔐 Сертификат и DNS» и примите его
+scripts/wizard/vpn-bot-wizard-selfcheck:798	acme_sh_reloadcmd_set	Мастер настройки: самопроверка	{domain}: acme.sh reloadcmd is set	{domain}: обновление служб после продления настроено
+scripts/wizard/vpn-bot-wizard-selfcheck:803	missing_5	Мастер настройки: самопроверка	{domain}: {name} is missing in {d}	{domain}: нет файла {name} в {d}
+scripts/wizard/vpn-bot-wizard-selfcheck:815	no_acme_sh_certificate_no_tls	Мастер настройки: самопроверка	no acme.sh certificate and no TLS certificate file on this host	на сервере нет ни сертификата acme.sh, ни файла сертификата TLS
+scripts/wizard/vpn-bot-wizard-selfcheck:841	not_readable_helper_drift_not_checked	Мастер настройки: самопроверка	{deploy} is not readable — helper drift not checked	файл {deploy} не читается: служебные программы не проверены
+scripts/wizard/vpn-bot-wizard-selfcheck:844	main		main	—
+scripts/wizard/vpn-bot-wizard-selfcheck:860	required_helper_not_installed_run_deploy	Мастер настройки: самопроверка	required helper(s) not installed: {missing} — run a deploy	не установлены служебные программы: {missing}. Обновите бота
+scripts/wizard/vpn-bot-wizard-selfcheck:863	installed_copy_differs_from_checkout_next	Мастер настройки: самопроверка	installed copy differs from the checkout: {drift} — the next deploy refreshes them	установленные программы отличаются от версии бота: {drift}. Их обновит следующее обновление бота
+scripts/wizard/vpn-bot-wizard-selfcheck:866	out_repo_helper_role_match_checkout	Мастер настройки: самопроверка	{count} out-of-repo helper(s) of role {role} match the checkout	служебные программы ({role}) совпадают с версией бота: {count}
+scripts/wizard/vpn-bot-wizard-selfcheck:890	missing	Мастер настройки: самопроверка	{path} is missing	файла {path} нет
+scripts/wizard/vpn-bot-wizard-selfcheck:895	mode_want	Мастер настройки: самопроверка	{path} mode {mode} (want {max_mode})	{path}: права {mode}, а нужны {max_mode}
+scripts/wizard/vpn-bot-wizard-selfcheck:898	owner_want	Мастер настройки: самопроверка	{path} owner {owner} (want {want_owner})	{path}: владелец {owner}, а нужен {want_owner}
+scripts/wizard/vpn-bot-wizard-selfcheck:907	world_accessible_holds_bot_token	Мастер настройки: самопроверка	{env_path} is world-accessible ({mode}) — it holds the bot token	{env_path} открыт всем ({mode}), а в нём токен бота
+scripts/wizard/vpn-bot-wizard-selfcheck:910	group_writable	Мастер настройки: самопроверка	{env_path} is group-writable ({mode})	{env_path} может менять группа ({mode})
+scripts/wizard/vpn-bot-wizard-selfcheck:913	owner_want_root	Мастер настройки: самопроверка	{env_path} owner {owner} (want root)	{env_path}: владелец {owner}, а нужен root
+scripts/wizard/vpn-bot-wizard-selfcheck:918	missing_6	Мастер настройки: самопроверка	{env_path} is missing	нет файла {env_path}
+scripts/wizard/vpn-bot-wizard-selfcheck:922	permissions_as_expected	Мастер настройки: самопроверка	permissions as expected: {names}	права файлов в порядке: {names}
+scripts/wizard/vpn-bot-wizard-selfcheck:941	gib_free	Мастер настройки: самопроверка	{raw}: {free} GiB free ({pct}%)	{raw}: свободно {free} ГиБ ({pct}%)
+scripts/wizard/vpn-bot-wizard-selfcheck:943	no_filesystem_checked	Мастер настройки: самопроверка	no filesystem checked	диски не проверены
+scripts/wizard/vpn-bot-wizard-selfcheck:949	no_reboot_required	Мастер настройки: самопроверка	no reboot required	перезагрузка не нужна
+scripts/wizard/vpn-bot-wizard-selfcheck:955	reboot_required_2	Мастер настройки: самопроверка	a reboot is required{pkgs}	нужна перезагрузка{pkgs}
+scripts/wizard/vpn-bot-wizard-selfcheck:1032	no_ipv4_default_route_wan_interface	Мастер настройки: самопроверка	no IPv4 default route — the WAN interface is unknown, netplan not checked	нет маршрута IPv4 по умолчанию: внешний интерфейс неизвестен, netplan не проверен
+scripts/wizard/vpn-bot-wizard-selfcheck:1080	github_unreachable	Мастер настройки: самопроверка	GitHub unreachable ({exc})	GitHub недоступен ({exc})
+scripts/wizard/vpn-bot-wizard-selfcheck:1104	version_printed_no_version	Мастер настройки: самопроверка	`{core_binaries} version` printed no version	программа {core_binaries} не назвала версию
+scripts/wizard/vpn-bot-wizard-selfcheck:1112	bot_pinned_xray_hysteria2_replaced_outside	Мастер настройки: самопроверка	the bot pinned {pin} («⬆️ Xray / Hysteria2») — replaced outside the wizard, or a reinstall put the installer's version back	бот запоминал версию {pin}, а стоит другая: её поставили в обход мастера
+scripts/wizard/vpn-bot-wizard-selfcheck:1117	update_available_xray_hysteria2	Мастер настройки: самопроверка	an update is available: {latest} («🧙 Мастер настройки → ⬆️ Xray / Hysteria2»)	есть новая версия {latest}: «🧙 Мастер настройки → ⬆️ Xray / Hysteria2»
+scripts/wizard/vpn-bot-wizard-selfcheck:1120	latest_release	Мастер настройки: самопроверка	the latest release	последняя версия
+scripts/wizard/vpn-bot-wizard-selfcheck:1122	latest_release_unknown	Мастер настройки: самопроверка	the latest release is unknown: {why}	последняя версия неизвестна: {why}
+scripts/wizard/vpn-bot-wizard-selfcheck:1123	no_tag	Мастер настройки: самопроверка	no tag	нет номера версии
+scripts/wizard/vpn-bot-wizard-selfcheck:1134	read_only_self_check_changes_nothing	Мастер настройки: самопроверка	read-only: the self-check changes nothing on the host	только проверка: на сервере ничего не меняется
+scripts/wizard/vpn-bot-wizard-selfcheck:1143	checking	Мастер настройки: самопроверка	checking {check}	проверяю: {check}
+scripts/wizard/vpn-bot-wizard-selfcheck:1147	check_itself_failed	Мастер настройки: самопроверка	the check itself failed: {name}: {exc}	сама проверка сломалась: {name}: {exc}
+scripts/wizard/vpn-bot-wizard-selfcheck:1158	no_summary_line_checks_did_not	Мастер настройки: самопроверка	no summary line: the checks did not finish	проверки не дошли до конца: нет итоговой строки
 scripts/wizard/vpn-bot-wizard-site:92	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-site:101	not_found_3		{argv}: not found	—
 scripts/wizard/vpn-bot-wizard-site:131	timed_out_after_process_group_killed_2		{argv}: timed out after {timeout}s (its process group killed)	—

@@ -9,6 +9,7 @@ from models.dto import OwnedDnsRecord
 from services.cert import CertStatus
 from services.service_text import say, service_text
 from utils.display_time import DATE, when
+from utils.dns_names import fold_names
 from utils.formatting import code, h
 from utils.redact import redact_value
 
@@ -82,6 +83,8 @@ def screen_text(status: CertStatus | None, records: list[OwnedDnsRecord], *, tok
             lines.append(t("cert_domain_line", name=code(dom.get("name")), keylen=h(dom.get("keylength") or "?"),
                            until=h(when(dom.get("not_after"), DATE, label=False, empty="?")), days=h(f"{dom.get('days_left') or 0:.0f}")))
             lines.append(t("cert_san_line", san=h(", ".join(dom.get("san") or []) or "—")))
+            if status.missing_wildcard:
+                lines.append(t("cert_no_wildcard", wildcard=code(status.missing_wildcard)))
             lines.append(_reloadcmd_line(dom))
             if not status.adopted:
                 lines.append(t("cert_not_adopted"))
@@ -112,6 +115,8 @@ def screen_keyboard(status: CertStatus | None) -> InlineKeyboardMarkup:
             # Several domains could be the bot's: the superadmin picks the one to adopt.
             for i, name in enumerate(status.candidates[:MAX_PICK]):
                 rows.append(_row(t("btn_cert_adopt_domain", name=name), f"cert:adopt:{i}"))
+        if status.missing_wildcard:
+            rows.append(_row(t("btn_cert_wild", name=status.missing_wildcard), "cert:wild"))
         rows.append(_row(t("btn_cert_issue"), "cert:issue"))
         if status.adopted:
             rows.append(_row(t("btn_cert_renew"), "cert:go:renew"))
@@ -127,6 +132,9 @@ def screen_keyboard(status: CertStatus | None) -> InlineKeyboardMarkup:
 def issue_text(names: list[str], status: CertStatus | None) -> str:
     current = status.domain_name if status is not None else None
     lines = [t("cert_issue_title"), "", t("cert_issue_names", names=h(", ".join(names) or "—"))]
+    dropped = fold_names(names)[1]
+    if dropped:
+        lines.append(t("cert_issue_dropped", names=h(", ".join(dropped))))
     if current and current not in names:
         lines.append(t("cert_issue_name_change", current=code(current)))
     lines += ["", t("cert_issue_hint")]
@@ -140,6 +148,16 @@ def issue_keyboard(has_names: bool) -> InlineKeyboardMarkup:
     rows.append(_row(t("btn_cert_names"), "cert:names"))
     rows.append(_row(t("btn_cert_back"), "cert:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def offer_text(domain: str, wildcard: str) -> str:
+    """Once per domain, to the superadmins: the certificate has no ``*.<domain>``."""
+    return t("cert_offer_wildcard", domain=code(domain), wildcard=code(wildcard))
+
+
+def offer_keyboard(wildcard: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_cert_wild", name=wildcard), "cert:wild"),
+                                                 _row(t("btn_wizard_cert"), "cert:menu")])
 
 
 def token_text(

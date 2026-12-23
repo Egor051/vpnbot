@@ -8,6 +8,9 @@ the diff, then «✅ Применить» (both behind TOTP), apply → verify �
 
   «🔁 Принять текущий сертификат»  adopt the hand-made acme.sh setup (no reissue)
   «🆕 Выпустить / перевыпустить»   issue for the names shown («✏️ Другие имена» to change)
+  «🛡 Issue with a wildcard»        the same for the certificate's names and ``*.<domain>``,
+                                  at once with its plan: also from an alert, the self-check of
+                                  «Проверка из РФ» and the one-time offer
   «🔄 Проверить продление»        acme.sh --renew --force, end to end
   «📦 Разложить заново»           the current pair to a reader whose copy differs
   «🔑 Токен Cloudflare»           the bot's ONE token (services/dns.py): typed into the
@@ -179,8 +182,15 @@ async def cert_adopt_pick(callback: CallbackQuery, state: FSMContext, services: 
     await _start_run(callback, state, services, "adopt", pick=int(callback.data.rsplit(":", 1)[-1]))
 
 
+@router.callback_query(F.data == "cert:wild")
+async def cert_wildcard(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«Issue with *.<domain>»: straight to the plan; nothing is issued before «✅ Применить»."""
+    await _start_run(callback, state, services, "issue", wildcard=True)
+
+
 async def _start_run(
-    callback: CallbackQuery, state: FSMContext, services: Services, action: str, *, pick: int | None = None
+    callback: CallbackQuery, state: FSMContext, services: Services, action: str, *, pick: int | None = None,
+    wildcard: bool = False,
 ) -> None:
     try:
         if not await _guard(callback, services):
@@ -205,6 +215,8 @@ async def _start_run(
                 await safe_callback_answer(callback, t("cert_pick_stale"), show_alert=True)
                 return
             names = [candidates[pick]]
+        elif wildcard:
+            names = await cert.wildcard_names(status)
         elif action == "issue":
             names = cert.chosen_names(callback.from_user.id, status)
         else:

@@ -1786,7 +1786,7 @@ switch-off that comes late costs the hub's traffic; one that comes too early, th
 - **`fallback-url` in subscriptions** (off by default): the subscription carries
   `fallback-url: https://<hub host>:<SUBSCRIPTION_PUBLIC_PORT>/sub/<token>`. Happ reads it **only**
   for a subscription with a Provider ID. The subscription port's certificate must cover the hub's
-  host (an IPv4 host gets a warning on the screen). The DNS is the real mechanism.
+  host: while it does not (or the host is an IPv4), the header is not sent and the screen says so. The DNS is the real mechanism.
 
 ### The proxies through the hub
 
