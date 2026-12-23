@@ -105,6 +105,8 @@ def admin_group_keyboard(group: str, *, subscription_enabled: bool = False) -> I
         rows = [
             row("btn_maintenance", "admin:maintenance"),
             row("btn_db_backup", "bkp:menu"),
+            row("btn_schedule_screen", "sched:menu"),
+            row("btn_timezone", "tz:menu"),
         ]
     else:
         rows = []

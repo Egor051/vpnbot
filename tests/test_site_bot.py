@@ -380,7 +380,7 @@ def test_a_hand_made_site_without_kept_versions_offers_no_revert() -> None:
     status = SiteStatus(report(revert_to=None, releases=[], current={**report()["current"], "deployed_at": None, "run": None,
                                                                      "source": "host"}))
     text = screen_text(status)
-    assert "2026-11-26 11:38 UTC" in text
+    assert "26.11.2026 14:38 МСК" in text
     assert "site:revert" not in _callbacks(screen_keyboard(status))
     refused = SiteStatus(report(ok=False, problems=["no nginx vhost listens on 127.0.0.1:8443"]))
     assert "site:upload" not in _callbacks(screen_keyboard(refused)) and "no nginx vhost" in screen_text(refused)

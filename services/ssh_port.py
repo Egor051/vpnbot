@@ -39,7 +39,6 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
@@ -50,6 +49,7 @@ from adapters.privileged_helpers import PrivilegedHelperRunner
 from i18n import t
 from services.service_text import say
 from services.errors import InvalidOperation
+from utils.display_time import when
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ class Migration:
 
     @property
     def since_text(self) -> str:
-        return datetime.fromtimestamp(self.since, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        return when(self.since, utc=True)
 
 
 def _port(value: object) -> int:

@@ -18,6 +18,7 @@ from services.deploy_result import DEPLOY_STEPS
 from services.service_text import say, say_block, say_check, say_document, with_source
 from services.wizard import BackupChoice, Item, StatusSnapshot
 from services.wizard_modes import DEPLOY_MODES, MODES
+from utils.display_time import DATETIME_S, when
 from utils.formatting import h
 
 STATE_ICONS = {
@@ -182,26 +183,19 @@ def plan_text(run: WizardRun, snap: StatusSnapshot | None = None) -> str:
     return "\n".join(lines)
 
 
-def _when(created: str) -> str:
-    """«2026-11-20T10:00:00Z» → «2026-11-20 10:00:00 UTC» (as given when it is not that)."""
-    if len(created) == 20 and created[10] == "T" and created.endswith("Z"):
-        return f"{created[:10]} {created[11:19]} UTC"
-    return created
-
-
 def rollback_plan_warning(snap: StatusSnapshot) -> str:
     """What «✅ Применить» does to the database: kept, or back to the backup's time — the
     records after it are gone, and the exact time is said."""
     fields = snap.plan_fields
     if fields.get("db") == "restore":
-        return t("wizard_rollback_data_loss", when=h(_when(str(fields.get("data_loss_since") or fields.get("created") or "?"))),
+        return t("wizard_rollback_data_loss", when=h(when(str(fields.get("data_loss_since") or fields.get("created") or "?"), DATETIME_S, utc=True)),
                  schema_from=h(str(fields.get("schema_from", "?"))), schema_to=h(str(fields.get("schema_to", "?"))))
     return t("wizard_rollback_db_kept", schema=h(str(fields.get("schema_to", "?"))))
 
 
 def backup_line(index: int, backup: BackupChoice) -> str:
     """One deploy backup of the list: its time, its version, the schema, the DB's fate."""
-    head = f"{index + 1}. <b>{h(_when(backup.created))}</b> · <code>{h(backup.version or '?')}</code>"
+    head = f"{index + 1}. <b>{h(when(backup.created, DATETIME_S))}</b> · <code>{h(backup.version or '?')}</code>"
     if backup.subject:
         head += f" {h(backup.subject)}"
     if not backup.eligible:
@@ -210,7 +204,7 @@ def backup_line(index: int, backup: BackupChoice) -> str:
             reason = h(with_source(t("say_unknown_code"), [backup.reason or "?"]))
         return f"🚫 {head}\n   {reason}"
     schema = t("wizard_rollback_schema", schema=backup.code_schema if backup.code_schema is not None else "?")
-    fate = t("wizard_rollback_db_keep") if backup.db == "keep" else t("wizard_rollback_db_restore", when=h(_when(backup.created)))
+    fate = t("wizard_rollback_db_keep") if backup.db == "keep" else t("wizard_rollback_db_restore", when=h(when(backup.created, DATETIME_S, utc=True)))
     return f"{'✅' if backup.db == 'keep' else '⚠️'} {head}\n   {schema}; {fate}"
 
 
@@ -369,7 +363,7 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     """The result: its log (and the dump's file), and «⬅️ Назад» to the wizard. The listing of
     «↩️ Откатить версию»: one button per backup the rollback may take."""
     rows = [
-        _row(t("btn_wizard_rollback_pick", n=i + 1, when=_when(b.created)[:16], version=b.version), f"wiz:rb:{run.id}:{i}")
+        _row(t("btn_wizard_rollback_pick", n=i + 1, when=when(b.created), version=b.version), f"wiz:rb:{run.id}:{i}")
         for i, b in enumerate(backups or []) if b.eligible
     ]
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))
@@ -404,8 +398,7 @@ def history_text(runs: list[WizardRun], page: int, total: int) -> str:
         return t("wizard_history_empty")
     lines = [t("wizard_history_title", total=total)]
     for run in runs:
-        when = run.created_at[:16].replace("T", " ")
-        lines.append(f"{STATE_ICONS.get(run.state, '•')} #{run.id} · {h(mode_title(run.mode))} · {h(when)}")
+        lines.append(f"{STATE_ICONS.get(run.state, '•')} #{run.id} · {h(mode_title(run.mode))} · {h(when(run.created_at))}")
     return "\n".join(lines)
 
 

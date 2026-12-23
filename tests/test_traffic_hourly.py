@@ -586,7 +586,7 @@ def _windows(first_hour: int | None) -> TrafficWindows:
 
 def _snapshot(windows: TrafficWindows) -> DashboardSnapshot:
     return DashboardSnapshot(
-        refreshed_at="12:34:56",
+        refreshed_at="2026-11-05T09:34:56+00:00",
         users_by_role={"APPROVED_USER": 1},
         new_users_7d=0, new_users_30d=0, users_with_active_keys=1,
         pending_access_requests=0, pending_trial_requests=0,
@@ -628,7 +628,7 @@ def test_render_short_history_names_where_it_starts() -> None:
     assert lines[3:6] == [
         "    1д: 1.00 KB · 7д: 2.00 MB · 30д: 3.00 MB",
         "    90д: 4.00 MB · 180д: 5.00 MB · 365д: 6.00 MB",
-        "    (данные с 03.11.2026 12:00 UTC)",
+        "    (данные с 03.11.2026 15:00 МСК)",
     ]
     # One hour short of the full 365 days is still short.
     with use_locale("ru"):
@@ -653,6 +653,6 @@ def test_render_english() -> None:
         "  By period:",
         "    1d: 1.00 KB · 7d: 2.00 MB · 30d: 3.00 MB",
         "    90d: 4.00 MB · 180d: 5.00 MB · 365d: 6.00 MB",
-        "    (data since 03.11.2026 12:00 UTC)",
+        "    (data since 03.11.2026 15:00 MSK)",
     ]
     assert empty[2:4] == ["  By period:", "    no data for the period"]

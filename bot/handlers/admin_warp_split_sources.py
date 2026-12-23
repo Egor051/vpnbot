@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-from datetime import datetime, timezone
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
@@ -52,6 +51,7 @@ from services.warp_split_feeds import (
     WarpSplitFeedService,
     is_plain_http,
 )
+from utils.display_time import when
 from utils.formatting import code, h
 from warp.feed_state import PendingCandidate, SplitRun, SplitSource
 from warp.split_manager import filtered_note
@@ -66,12 +66,6 @@ _PREVIEW_SAMPLE = 6
 
 
 # ── rendering ─────────────────────────────────────────────────────────────────
-
-
-def _timestamp(value: int) -> str:
-    if value <= 0:
-        return t("warp_split_source_never")
-    return datetime.fromtimestamp(value, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _mode_text(source: SplitSource) -> str:
@@ -98,7 +92,7 @@ def _source_lines(sources: list[SplitSource]) -> list[str]:
                 slug=source.slug,
                 mode=_mode_text(source),
                 count=source.prefix_count,
-                updated=_timestamp(source.last_success_ts),
+                updated=when(max(0, source.last_success_ts), empty=t("warp_split_source_never")),
             )
         )
         if source.last_error:
@@ -725,7 +719,7 @@ def _history_line(run: SplitRun) -> str:
         detail = f" {metrics['prefixes_before']}→{metrics['prefixes_after']}"
     return t(
         "warp_split_history_line",
-        ts=_timestamp(run.ts),
+        ts=when(max(0, run.ts), empty=t("warp_split_source_never")),
         mode=h(say_code("split_mode", run.mode)),
         decision=h(say_code("split_decision", run.decision)),
         detail=h(f"{detail} {_reasons_said(run.reason)}".strip()),

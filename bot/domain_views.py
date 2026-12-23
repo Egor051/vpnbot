@@ -7,16 +7,12 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from i18n import t
 from services.domain_change import SHOW_DAYS, WARN_DAYS, Counter, DomainOverview, grace_days
 from services.service_text import say
+from utils.display_time import when
 from utils.formatting import code, h
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton(text=text, callback_data=data)]
-
-
-def _when(value: object) -> str:
-    text = str(value or "")
-    return text[:16].replace("T", " ") + " UTC" if len(text) >= 16 else text or "—"
 
 
 def counter_lines(counter: Counter, old: str, new: str) -> list[str]:
@@ -51,10 +47,10 @@ def screen_text(overview: DomainOverview, notice: str | None = None) -> str:
         lines += ["", t("dom_no_grace")]
         if overview.last:
             lines.append(t("dom_last_done", old=code(str(overview.last.get("old"))), new=code(str(overview.last.get("new"))),
-                           when=_when(overview.last.get("at"))))
+                           when=when(overview.last.get("at"), empty="—")))
     else:
         old, new = str(state["old"]), str(state["new"])
-        lines += ["", t("dom_grace_line", old=code(old), new=code(new), since=_when(state.get("since")),
+        lines += ["", t("dom_grace_line", old=code(old), new=code(new), since=when(state.get("since"), empty="—"),
                         days=grace_days(state) or 0)]
         if overview.counter is not None:
             lines += ["", *counter_lines(overview.counter, old, new)]

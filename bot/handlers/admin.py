@@ -96,6 +96,7 @@ from services.notes import NoteValidationError, normalize_note
 from services.protocol_availability import Protocol
 from services.relay import require_relay_for_issue
 from services.user_locks import UserLockManager
+from utils.display_time import parse_local, when, zone_label
 from utils.formatting import h
 
 router = Router()
@@ -671,7 +672,7 @@ async def admin_announcement_schedule_request(callback: CallbackQuery, state: FS
         await safe_callback_answer(callback)
         await safe_edit_message_text(
             callback.message,
-            t("announce_schedule_prompt"),
+            t("announce_schedule_prompt", zone=zone_label()),
             reply_markup=announcement_cancel_keyboard(),
         )
     except Exception as exc:
@@ -693,7 +694,7 @@ async def admin_announcement_schedule_time(message: Message, state: FSMContext, 
             return
         scheduled_at = _parse_schedule_time(message.text or "")
         if scheduled_at is None:
-            await message.answer(t("announce_invalid_time"))
+            await message.answer(t("announce_invalid_time", zone=zone_label()))
             return
         data = await state.get_data()
         if "from_chat_id" not in data or "message_id" not in data:
@@ -711,11 +712,8 @@ async def admin_announcement_schedule_time(message: Message, state: FSMContext, 
             scheduled_at=scheduled_at,
             recipient_filter=recipient_filter,
         )
-        from datetime import datetime, timezone, timedelta
-        dt = datetime.fromisoformat(scheduled_at).replace(tzinfo=timezone.utc)
-        msk_str = (dt + timedelta(hours=3)).strftime("%d.%m.%Y %H:%M")
         await message.answer(
-            t("announce_scheduled", batch_id=batch.id, total=batch.total_count, time=msk_str),
+            t("announce_scheduled", batch_id=batch.id, total=batch.total_count, time=when(scheduled_at, utc=True)),
             reply_markup=admin_group_keyboard("comms"),
         )
     except Exception as exc:
@@ -2445,18 +2443,11 @@ def _clean_note(value: str | None) -> str | None:
 
 
 def _parse_schedule_time(text: str) -> str | None:
-    """Parse "DD.MM.YYYY HH:MM" Moscow time (UTC+3) to UTC ISO string. Returns None if invalid or in the past."""
-    from datetime import datetime, timezone, timedelta
-    text = text.strip()
-    try:
-        dt_msk = datetime.strptime(text, "%d.%m.%Y %H:%M")
-    except ValueError:
-        return None
-    msk_tz = timezone(timedelta(hours=3))
-    dt_utc = dt_msk.replace(tzinfo=msk_tz).astimezone(timezone.utc)
-    if dt_utc <= datetime.now(timezone.utc):
-        return None
-    return dt_utc.replace(microsecond=0).isoformat()
+    """"DD.MM.YYYY HH:MM" of the display zone as a UTC ISO string; None: not that, or in the past."""
+    from datetime import datetime, timezone
+
+    at = parse_local(text)
+    return at.isoformat() if at is not None and at > datetime.now(timezone.utc) else None
 
 
 def _parse_mtu(text: str) -> int | None:

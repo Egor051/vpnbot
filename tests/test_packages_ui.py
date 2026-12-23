@@ -59,7 +59,7 @@ def test_the_screens_render_in_both_locales(lang: str) -> None:
         menu = pv.packages_text(main, relays, PackagesSettings("auto_security", 3, 2))
         screen = pv.host_text(main, "main")
         relay_screen = pv.host_text(None, "ru4")
-    assert "ru3" in menu and "ru4" in menu and "03:00–05:00 UTC" in menu
+    assert "ru3" in menu and "ru4" in menu and "06:00–08:00" in menu and "(03:00–05:00 UTC)" in menu
     assert "openssl" in screen and "linux-image-generic" in screen and "curl" in screen
     assert "packagecloud.io/ookla/speedtest-cli" in screen, "a broken source is a line of its own"
     assert "amneziawg is not installed by dkms" in screen and "libssl3, openssl" in screen
@@ -406,8 +406,7 @@ async def test_the_setting_cycles_behind_its_totp(tmp_path: Path) -> None:
 
 async def test_the_setting_cycles(tmp_path: Path) -> None:
     _world, services = env(tmp_path)
-    for data, expect in (("pkg:mode", ("notify", 3, 2)), ("pkg:mode", ("confirm", 3, 2)), ("pkg:win", ("confirm", 4, 2)),
-                         ("pkg:winh", ("confirm", 4, 3))):
+    for data, expect in (("pkg:mode", ("notify", 3, 2)), ("pkg:mode", ("confirm", 3, 2))):
         await admin_packages.packages_settings(Callback(data), fsm(), services)  # type: ignore[arg-type]
         got = await services.packages.settings()
         assert (got.mode, got.window_start, got.window_hours) == expect

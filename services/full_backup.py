@@ -532,6 +532,19 @@ class FullBackupService:
     async def last_backup(self) -> str | None:
         return await self.store.get_meta(META_LAST)
 
+    async def schedule(self) -> tuple[int, str | None, datetime | None]:
+        """(every how many hours — 0: no scheduled backup —, the last one sent, when the next is
+        due) for «🗓 Расписание»; it has no hour of its own: an interval after the last one."""
+        last = await self.last_backup()
+        if self.interval <= 0 or not self.scheduled or not valid_key(self.key):
+            return 0, last, None
+        following = None
+        if last:
+            with contextlib.suppress(ValueError):
+                at = datetime.fromisoformat(last)
+                following = (at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)) + timedelta(seconds=self.interval)
+        return max(1, self.interval // 3600), last, following
+
     def _read_plain(self, run_id: int) -> bytes:
         path = self.backup_path(run_id)
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)

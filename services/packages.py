@@ -52,6 +52,7 @@ from typing import Any, Protocol
 
 from models.dto import Relay, WizardRun
 from models.enums import AuditEntityType
+from services.schedule import RebootSlot, nearest_free, reboot_schedule, window_conflicts
 from services.service_text import ServiceText, say_code, service_text, with_source
 from services.audit import AuditService
 from services.errors import InvalidOperation, ServiceError
@@ -177,11 +178,6 @@ class PackagesSettings:
     def in_window(self, now: datetime) -> bool:
         hour = now.astimezone(UTC).hour
         return (hour - self.window_start) % 24 < self.window_hours
-
-    @property
-    def window_text(self) -> str:
-        end = (self.window_start + self.window_hours) % 24
-        return f"{self.window_start:02d}:00–{end:02d}:00 UTC"
 
 
 @dataclass(frozen=True, slots=True)
@@ -652,12 +648,36 @@ class PackagesService:
         return await self._save_settings(
             actor_user_id, PackagesSettings(mode, current.window_start, current.window_hours), "mode")
 
+    async def reboots(self) -> tuple[RebootSlot, ...]:
+        """The scheduled reboots of main and of the managed relays (services/schedule.py)."""
+        relays = await self.relays.managed_relays() if self.relays is not None else []
+        return reboot_schedule(relays, datetime.fromtimestamp(self.clock(), UTC))
+
     async def set_window(self, actor_user_id: int, start: int, hours: int) -> PackagesSettings:
+        """The window from *start* (the hour, UTC). One that meets a scheduled reboot of any
+        server is refused; services/schedule.py nearest_free is what the screen offers."""
         await self.users.require_superadmin(actor_user_id)
         if not (0 <= start <= 23) or hours not in WINDOW_HOURS:
             raise InvalidOperation("окно: час 0–23, длина 1, 2, 3, 4 или 6 ч", key="packages_bad_window")
+        busy = window_conflicts(start, hours, await self.reboots())
+        if busy:
+            raise InvalidOperation("окно пересекается с плановой перезагрузкой", key="packages_window_busy",
+                                   params={"names": ", ".join(slot.name for slot in busy)})
         current = await self.settings()
         return await self._save_settings(actor_user_id, PackagesSettings(current.mode, start, hours), "window")
+
+    async def fix_window(self, actor_user_id: int) -> PackagesSettings:
+        """The stored window, moved to the nearest hour that meets no reboot (as it is, when it
+        meets none any more)."""
+        await self.users.require_superadmin(actor_user_id)
+        current = await self.settings()
+        slots = await self.reboots()
+        if not window_conflicts(current.window_start, current.window_hours, slots):
+            return current
+        start = nearest_free(current.window_start, current.window_hours, slots)
+        if start is None:
+            raise InvalidOperation("свободного окна такой длины нет", key="packages_window_none")
+        return await self.set_window(actor_user_id, start, current.window_hours)
 
     # ── the checks ───────────────────────────────────────────────────────────
     def _read_state(self, path: Path) -> dict[str, Any]:

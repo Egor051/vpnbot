@@ -25,14 +25,12 @@ from repositories.trial_requests import TrialKeyRequestRepository
 from services.backend_health import BackendHealth, BackendHealthStatus
 from services.protocol_modules import ProtocolModulesService
 from warp.manager import WarpManager
-from utils.formatting import MSK_TZ
 from warp.state import WarpState
 
 
 @dataclass(frozen=True, slots=True)
 class DashboardSnapshot:
-    # Wall-clock time of the snapshot in the display zone (utils.formatting.MSK_TZ),
-    # "HH:MM:SS"; the dashboard text adds the zone label.
+    # When the snapshot was taken (ISO, UTC); the dashboard shows it in the display zone.
     refreshed_at: str
 
     # Users
@@ -197,7 +195,7 @@ class DashboardService:
         active_module_names = [m.name for m in all_modules if m.enabled]
 
         return DashboardSnapshot(
-            refreshed_at=now_dt.astimezone(MSK_TZ).strftime("%H:%M:%S"),
+            refreshed_at=now_dt.isoformat(),
             users_by_role=users_by_role,
             new_users_7d=new_7d,
             new_users_30d=new_30d,

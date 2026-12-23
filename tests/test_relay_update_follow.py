@@ -80,6 +80,7 @@ from services.tracked_ops import (
     follow,
     fresh,
 )
+from utils.display_time import TIME, when
 
 pytestmark = pytest.mark.timeout(60)
 
@@ -726,7 +727,7 @@ async def test_update_attaches_to_a_deploy_already_running(prod: Env, fake_timer
     assert plan.alerts[0][0] == t("relay_update_attaching")
     attached = plan.message.edits[-1]
     assert "🔄 " + t("deploy_step_tests") in attached and t("relay_update_confirm_code") not in attached
-    started = time.strftime("%H:%M", time.gmtime(_now() - 300))
+    started = when(_now() - 300, TIME)
     assert t("relay_update_attached", time=started) in attached
     stored = await _stored(services)
     assert stored is not None and stored.data == {"command": "update"}

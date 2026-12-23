@@ -2526,19 +2526,18 @@ services/protocol_install.py:140	ufw_2	Модули: установка прот
 services/protocol_install.py:143	installing	Модули: установка протокола	installing {proto}	устанавливаю {proto}
 services/protocol_install.py:144	ufw_3	Модули: установка протокола	UFW: {summary}	UFW: {summary}
 services/protocol_install.py:144	ufw_rules_not_applied	Модули: установка протокола	the UFW rules are not applied: {summary}	правила UFW не применены: {summary}
-services/full_backup.py:553	offsite_backup_encryption_key	Бэкап и восстановление	❌ OFFSITE_BACKUP_ENCRYPTION_KEY: —	❌ OFFSITE_BACKUP_ENCRYPTION_KEY: —
-services/full_backup.py:568	sha256_b	Бэкап и восстановление	"{name}
+services/full_backup.py:566	offsite_backup_encryption_key	Бэкап и восстановление	❌ OFFSITE_BACKUP_ENCRYPTION_KEY: —	❌ OFFSITE_BACKUP_ENCRYPTION_KEY: —
+services/full_backup.py:581	sha256_b	Бэкап и восстановление	"{name}
 sha256 {sha}… · {count} B"	"{name}
 sha256 {sha}… · {count} Б"
-services/full_backup.py:584	kib	Бэкап и восстановление	📤 {name} ({count} KiB): {sent}/{count2}	📤 {name} ({count} КиБ): {sent}/{count2}
-services/full_backup.py:613	setup_wizard_helpers_not_installed_deploy	Бэкап и восстановление	the setup wizard's helpers are not installed (the deploy installs them)	служебные скрипты мастера не установлены — их поставит следующий деплой
-services/full_backup.py:738	restoring_backup		restoring a backup	—
-services/full_backup.py:739	ufw_3	Бэкап и восстановление	UFW: {summary}	UFW: {summary}
-services/full_backup.py:739	ufw_rules_not_applied	Бэкап и восстановление	the UFW rules are not applied: {summary}	правила UFW не применены: {summary}
-services/full_backup.py:742	ufw_rules_not_applied_2	Бэкап и восстановление	the UFW rules are not applied: {name}	правила UFW не применены: {name}
-services/packages.py:184	00_00_utc	«📦 Пакеты»	{window_start}:00–{end}:00 UTC	{window_start}:00–{end}:00 UTC
-services/packages.py:501	upgrade_unit_ended_without_verdict	«📦 Пакеты»	the upgrade's unit ended without a verdict	итог она записать не успела
-services/packages.py:752,822	scope_security_all		scope: security | all	—
+services/full_backup.py:597	kib	Бэкап и восстановление	📤 {name} ({count} KiB): {sent}/{count2}	📤 {name} ({count} КиБ): {sent}/{count2}
+services/full_backup.py:626	setup_wizard_helpers_not_installed_deploy	Бэкап и восстановление	the setup wizard's helpers are not installed (the deploy installs them)	служебные скрипты мастера не установлены — их поставит следующий деплой
+services/full_backup.py:751	restoring_backup		restoring a backup	—
+services/full_backup.py:752	ufw_3	Бэкап и восстановление	UFW: {summary}	UFW: {summary}
+services/full_backup.py:752	ufw_rules_not_applied	Бэкап и восстановление	the UFW rules are not applied: {summary}	правила UFW не применены: {summary}
+services/full_backup.py:755	ufw_rules_not_applied_2	Бэкап и восстановление	the UFW rules are not applied: {name}	правила UFW не применены: {name}
+services/packages.py:497	upgrade_unit_ended_without_verdict	«📦 Пакеты»	the upgrade's unit ended without a verdict	итог она записать не успела
+services/packages.py:772,842	scope_security_all		scope: security | all	—
 services/relays.py:225	pending_confirm		PENDING CONFIRM	—
 services/relays.py:437	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
 services/relays.py:438	via		 via={via}	—
@@ -2617,7 +2616,6 @@ services/backend_health.py:17	ambiguous_orphan_awg_config_peer	Диагност�
 services/backend_health.py:18	ambiguous_orphan_awg_runtime_peer	Диагностика: почему протокол работает с ограничениями	ambiguous orphan AWG runtime peer	в работающем AWG есть ключ, которого нет в базе. Перезапустите AWG, потом бота
 services/backend_health.py:19	bot_managed_orphan_awg_config_peer	Диагностика: почему протокол работает с ограничениями	bot-managed orphan AWG config peer has no public key	в конфиге AWG есть ключ бота без открытого ключа. Удалите его из конфига и перезапустите бота
 services/backend_health.py:20	hy2_auth_healthz_does_not_answer	Диагностика: почему протокол работает с ограничениями	hy2_auth /healthz does not answer	служба hy2_auth не отвечает. Проверьте, что она запущена
-services/ssh_port.py:95	y_m_d_h_m_utc		%Y-%m-%d %H:%M UTC	—
 services/ssh_port.py:100	not_port_3		not a port: {value}	—
 services/ssh_port.py:108	not_json_2	SSH-порт	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
 services/ssh_port.py:110	not_json_object	SSH-порт	not a JSON object	файл повреждён (не JSON)

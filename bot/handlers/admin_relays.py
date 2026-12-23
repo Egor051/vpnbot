@@ -86,6 +86,7 @@ from bot.keyboards.admin_relays import (
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import STATES, ProgressMessage, Timer, steps_of
+from bot.schedule_views import conflict_line
 from bot.fallback import fallback_state_line
 from bot.relay_roles import mode_line
 from bot.relays import (
@@ -107,7 +108,14 @@ from services.key_bundles import ReconcileOutcome, ReconcileSummary, RelayMember
 from services.relay_health import LEVEL_ICONS
 from services.relay_operator_keys import parse_operator_key, refusal_reason
 from services.relay_pairing import format_ports
-from services.relay_reboot import REBOOT_OFFSET_DEFAULT, format_next, parse_offset, reboot_status_of, slot_time
+from services.relay_reboot import (
+    REBOOT_OFFSET_DEFAULT,
+    format_next,
+    parse_offset,
+    reboot_clock,
+    reboot_days,
+    reboot_status_of,
+)
 from services.relay_sshd_override import remove_button
 from services.service_text import said_params, say, say_sentence, service_text
 from services.relays import (
@@ -130,6 +138,7 @@ from services.relays import (
     host_is_ipv4,
     parse_relay_host,
 )
+from utils.display_time import TIME, when
 from utils.formatting import code, h
 from utils.redact import redact_text
 
@@ -1842,7 +1851,7 @@ async def _relay_update_run(
             await _store_op(services, relay_id, screen, actor=actor, command=command, started_at=started,
                             previous=previous)
             footer = (t("relay_update_resumed") if resumed is not None
-                      else t("relay_update_attached", time=h(_utc_hhmm(started))))
+                      else t("relay_update_attached", time=h(when(started, TIME))))
             result = await _follow_deploy(actor, services, view, poller, relay, rollback=rollback,
                                           started_at=started, confirmed=attach is not None, cause=None,
                                           wait_first=attach is not None, footer=footer, previous=previous,
@@ -1888,12 +1897,6 @@ async def _show_result(screen: _DeployScreen, services: Services, relay_id: int,
         logger.warning("relay %s: the deploy's result could not be shown — kept for the next start", relay_id)
         return
     await _drop_op(services, relay_id)
-
-
-def _utc_hhmm(stamp: int) -> str:
-    from datetime import UTC, datetime
-
-    return datetime.fromtimestamp(stamp, UTC).strftime("%H:%M")
 
 
 async def resume_relay_deploy(bot: Any, services: Services, op: Any) -> None:
@@ -2405,7 +2408,8 @@ async def relay_reboot_set(callback: CallbackQuery, state: FSMContext, services:
         await state.update_data(relay_id=relay.id)
         await safe_callback_answer(callback)
         await _message(callback).answer(
-            t("relay_reboot_ask", name=code(relay.name), auto=auto,
+            t("relay_reboot_ask", name=code(relay.name), auto=auto, main=reboot_clock(0),
+              ex30=reboot_clock(30, utc=False), ex90=reboot_clock(90, utc=False),
               current=reboot_current_text(reboot_status_of(relay.agent.last_status))),
             reply_markup=relay_cancel_keyboard(f"admin:relay:{relay.id}:ag:rbt"),
         )
@@ -2438,23 +2442,35 @@ async def relay_reboot_input(message: Message, state: FSMContext, services: Serv
                                          reply_markup=relay_back_keyboard(relay_id))
             return
         await state.clear()
-        lines = [t("relay_reboot_done", name=h(outcome.relay.name), time=slot_time(minutes), minutes=minutes)]
+        lines = [t("relay_reboot_done", name=h(outcome.relay.name), time=reboot_clock(minutes), minutes=minutes,
+                   days=reboot_days(minutes))]
         if not outcome.applied:
             lines.append(t("relay_reboot_done_pending"))
         elif outcome.reboot is not None and outcome.reboot.next_run is not None:
             lines.append(t("relay_reboot_done_next", next=h(format_next(outcome.reboot.next_run) or "")))
+        lines += await _window_conflict(services)
         await safe_edit_message_text(progress, "\n".join(lines), reply_markup=relay_back_keyboard(relay_id))
     except Exception as exc:
         await answer_message_error(message, exc)
 
 
+async def _window_conflict(services: Services) -> list[str]:
+    """The new slots against the maintenance window (services/schedule.py): said right here, with
+    where to change it — a warning, the reboot is set."""
+    packages = getattr(services, "packages", None)
+    if packages is None:
+        return []
+    line = conflict_line(await packages.settings(), await packages.reboots())
+    return ["", line + " " + t("sched_conflict_where")] if line else []
+
+
 def _reboot_push_line(push: RebootPush) -> str:
     name = h(f"{push.relay.label} · {push.relay.name}")
     if push.unchanged:
-        return t("relay_reboot_auto_unchanged", name=name, time=slot_time(push.minutes))
+        return t("relay_reboot_auto_unchanged", name=name, time=reboot_clock(push.minutes))
     if push.outcome is not None:
         key = "relay_reboot_auto_set" if push.outcome.applied else "relay_reboot_auto_set_pending"
-        return t(key, name=name, time=slot_time(push.minutes), minutes=push.minutes)
+        return t(key, name=name, time=reboot_clock(push.minutes), minutes=push.minutes)
     error = service_error_text(push.error) if push.error is not None else t("internal_error")
     return t("relay_reboot_auto_failed", name=name, error=h(error))
 
@@ -2476,10 +2492,11 @@ async def relay_reboot_auto(callback: CallbackQuery, state: FSMContext, services
         except Exception as exc:
             await show_callback_error(callback, exc, relay_back_keyboard(relay_id))
             return
-        lines = [t("relay_reboot_auto_title")]
+        lines = [t("relay_reboot_auto_title", main=reboot_clock(0))]
         lines.extend(_reboot_push_line(push) for push in pushes)
         if not pushes:
             lines.append(t("relay_reboot_auto_none"))
+        lines += await _window_conflict(services)
         await _edit(callback, "\n".join(lines), relay_back_keyboard(relay_id))
     except Exception as exc:
         await answer_callback_error(callback, exc)

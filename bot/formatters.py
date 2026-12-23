@@ -2,7 +2,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from datetime import datetime, timezone
+from datetime import datetime
 import ipaddress
 from urllib.parse import quote
 from html import escape
@@ -52,13 +52,13 @@ if TYPE_CHECKING:
     # bot.availability / bot.protocol_texts reach those services through
     # services.key_bundles — a runtime import here would close that cycle.
     from bot.availability import Availability
+from services.relay_reboot import server_restart_when
+from utils.display_time import DATE, DATETIME_S, TIME_S, when
 from utils.formatting import (
     code,
     format_bytes,
     format_expiry_date,
     format_greeting_name,
-    format_msk_datetime,
-    format_msk_time,
     format_user_display,
     h,
 )
@@ -166,7 +166,8 @@ def key_display_label(key: VpnKey, viewer_user_id: int | None = None) -> str:
 
 def main_menu_text(user: TgUser) -> str:
     name = format_greeting_name(user.id, user.first_name, user.username)
-    return t("main_menu_text", name=name, rules=t("usage_rules"), warning=t("server_restart_warning"))
+    return t("main_menu_text", name=name, rules=t("usage_rules"),
+             warning=t("server_restart_warning", when=server_restart_when()))
 
 
 def settings_intro_text() -> str:
@@ -227,7 +228,7 @@ def personal_cabinet_text(
         f"{t('field_name')}: {h(user.first_name or t('not_specified'))}",
         f"{t('field_username')}: {h(username)}",
         f"{t('field_role')}: {h(role_text(user.role))}",
-        f"{t('field_registered')}: {h(format_msk_datetime(user.created_at))}",
+        f"{t('field_registered')}: {h(when(user.created_at, DATETIME_S))}",
         "",
         cabinet_active_keys_line(
             {Protocol.XRAY: active_xray, Protocol.AWG: active_awg, Protocol.HYSTERIA2: active_hysteria2},
@@ -248,7 +249,7 @@ def key_list_card(key: VpnKey, *, viewer_user_id: int) -> str:
         # instead of the card spending a whole row on a word the button repeats.
         f"<b>{key_title(key)} · {h(status_text(key.status))}</b>",
         f"{t('field_label')}: {code(label)}",
-        f"{t('field_created')}: {h(format_msk_datetime(key.created_at))}",
+        f"{t('field_created')}: {h(when(key.created_at, DATETIME_S))}",
     ]
     if key.expires_at:
         parts.append(f"{t('field_expires')}: {h(format_expiry_date(key.expires_at))}")
@@ -308,7 +309,7 @@ def bundle_card_text(bundle: KeyBundle, *, viewer_user_id: int) -> str:
             # entry's own button — the two entities keep reading identically.
             f"<b>{h(bundle_title(bundle))} · {h(bundle_status_text(bundle.status))}</b>",
             f"{t('field_label')}: {code(bundle.label)}",
-            f"{t('field_created')}: {h(format_msk_datetime(bundle.created_at))}",
+            f"{t('field_created')}: {h(when(bundle.created_at, DATETIME_S))}",
             f"{t('field_note')}: {h(short_note(note))}",
         ]
     )
@@ -370,8 +371,8 @@ def key_detail_text(key: VpnKey, *, viewer_user_id: int) -> str:
         f"<b>{key_title(key)}</b>",
         f"{t('field_status')}: {h(status_text(key.status))}",
         f"{t('field_label')}: {code(label)}",
-        f"{t('field_created')}: {h(format_msk_datetime(key.created_at))}",
-        f"{t('field_updated')}: {h(format_msk_datetime(key.updated_at))}",
+        f"{t('field_created')}: {h(when(key.created_at, DATETIME_S))}",
+        f"{t('field_updated')}: {h(when(key.updated_at, DATETIME_S))}",
     ]
     if key.expires_at:
         lines.append(f"{t('field_expires')}: {h(format_expiry_date(key.expires_at))}")
@@ -483,7 +484,7 @@ def traffic_stale_mark(figures: TrafficFigures) -> str:
     if not figures.stale:
         return ""
     if figures.last_success_at:
-        return t("stats_stale_mark", at=format_msk_datetime(figures.last_success_at))
+        return t("stats_stale_mark", at=when(figures.last_success_at, DATETIME_S))
     return t("stats_stale_mark_no_time")
 
 
@@ -509,7 +510,7 @@ def traffic_figures_lines(figures: TrafficFigures) -> list[str]:
     lines.append(f"{t('field_downloaded')}: {h(format_bytes(figures.downloaded_bytes))}")
     lines.append(f"{t('field_uploaded')}: {h(format_bytes(figures.uploaded_bytes))}")
     if figures.last_success_at:
-        lines.append(f"{t('field_updated_at')}: {h(format_msk_datetime(figures.last_success_at))}")
+        lines.append(f"{t('field_updated_at')}: {h(when(figures.last_success_at, DATETIME_S))}")
     if figures.stale and figures.unavailable_reason:
         lines.append(f"{t('field_reason')}: {h(reason_said(figures.unavailable_reason))}")
     return lines
@@ -542,9 +543,9 @@ def admin_stats_page_text(views: list[KeyTrafficStatsView], page: int, *, viewer
         traffic = traffic_figures_inline(traffic_figures(stats))
         updated = ""
         if stats and stats.last_success_at:
-            updated = t("stats_updated_fmt", at=format_msk_datetime(stats.last_success_at))
+            updated = t("stats_updated_fmt", at=when(stats.last_success_at, DATETIME_S))
         elif stats and stats.last_attempt_at:
-            updated = t("stats_attempt_fmt", at=format_msk_datetime(stats.last_attempt_at))
+            updated = t("stats_attempt_fmt", at=when(stats.last_attempt_at, DATETIME_S))
         label = key_display_label(view.key, viewer_user_id=viewer_user_id)
         line = (
             f"{h(key_type_label(view.key))} · {code(label)} · "
@@ -846,16 +847,16 @@ def _proxy_stats_access_lines(access: ProxyAccessStatsItem, *, include_id: bool)
     lines = [
         f"<b>{h(title)}</b>",
         f"• {t('proxy_stat_status')}: {h(say_code('proxy_status', access.status.value))}",
-        f"• {t('proxy_stat_issued')}: {h(_format_proxy_datetime(access.created_at))}",
+        f"• {t('proxy_stat_issued')}: {h(when(access.created_at))}",
     ]
     if access.activated_at:
-        lines.append(f"• {t('proxy_stat_activated')}: {h(_format_proxy_datetime(access.activated_at))}")
+        lines.append(f"• {t('proxy_stat_activated')}: {h(when(access.activated_at))}")
     if access.last_shown_at:
-        lines.append(f"• {t('proxy_stat_last_shown')}: {h(_format_proxy_datetime(access.last_shown_at))}")
+        lines.append(f"• {t('proxy_stat_last_shown')}: {h(when(access.last_shown_at))}")
     if access.revoked_at:
-        lines.append(f"• {t('proxy_stat_revoked')}: {h(_format_proxy_datetime(access.revoked_at))}")
+        lines.append(f"• {t('proxy_stat_revoked')}: {h(when(access.revoked_at))}")
     if access.deleted_at:
-        lines.append(f"• {t('proxy_stat_deleted')}: {h(_format_proxy_datetime(access.deleted_at))}")
+        lines.append(f"• {t('proxy_stat_deleted')}: {h(when(access.deleted_at))}")
     if access.access_type == ProxyAccessType.SOCKS5:
         if access.host:
             lines.append(f"• {t('proxy_field_host')}: {code(access.host)}")
@@ -881,20 +882,8 @@ def _proxy_stats_error_line(access: ProxyAccessStatsItem) -> str:
     time_value = access.updated_at or access.created_at
     return (
         f"• {h(_proxy_type_title(access.access_type))} #{h(access.id)} — "
-        f"{h(say_code('proxy_status', access.status.value))}, {h(_format_proxy_datetime(time_value))}"
+        f"{h(say_code('proxy_status', access.status.value))}, {h(when(time_value))}"
     )
-
-
-def _format_proxy_datetime(value: str | None) -> str:
-    if not value:
-        return t("no_data")
-    try:
-        dt = datetime.fromisoformat(value)
-    except ValueError:
-        return str(value)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _proxy_type_title(access_type: ProxyAccessType) -> str:
@@ -1001,7 +990,7 @@ def proxy_admin_combined_text(
 
     lines.extend(["", t("proxy_admin_users_header")])
     if stats.last_issued_at:
-        lines.append(t("proxy_admin_last_issued", at=h(_format_proxy_datetime(stats.last_issued_at))))
+        lines.append(t("proxy_admin_last_issued", at=h(when(stats.last_issued_at))))
     if not stats.users:
         lines.append(t("proxy_stats_no_users"))
     for row in stats.users:
@@ -1033,7 +1022,7 @@ def system_diagnostics_text(
     *,
     disabled_modules: list[ProtocolModule] | None = None,
 ) -> str:
-    ts = result.timestamp[:19].replace("T", " ") + " UTC"
+    ts = when(result.timestamp, DATETIME_S)
     lines = [
         t("diag_title", overall=h(say_code("health", result.overall))),
         f"<i>{h(ts)}</i>",
@@ -1050,10 +1039,10 @@ def system_diagnostics_text(
         for m in disabled_modules:
             label = PROTOCOL_DISPLAY.get(m.name, m.name)
             if m.uninstalled_at:
-                ts_part = f" ({m.uninstalled_at[:10]})"
+                ts_part = f" ({when(m.uninstalled_at, DATE, label=False)})"
                 lines.append(f"🗑 {h(label)}: {h(t('module_status_uninstalled_short'))}{h(ts_part)}")
                 continue
-            ts_part = t("diag_module_disabled_since", date=m.disabled_at[:10]) if m.disabled_at else ""
+            ts_part = t("diag_module_disabled_since", date=when(m.disabled_at, DATE, label=False)) if m.disabled_at else ""
             lines.append(f"✗ {h(label)}: {h(t('diag_module_disabled'))}{h(ts_part)}")
     return "\n".join(lines)
 
@@ -1077,11 +1066,11 @@ def announcement_batches_text(batches: list[AnnouncementBatch]) -> str:
             f"{t('announce_batch_skipped')}: {h(batch.skipped_count - blocked)}",
             f"{t('announce_batch_blocked')}: {h(blocked)}",
             f"{t('announce_batch_pending')}: {h(pending)}",
-            f"{t('field_created')}: {h(format_msk_datetime(batch.created_at))}",
-            f"{t('field_updated')}: {h(format_msk_datetime(batch.updated_at))}",
+            f"{t('field_created')}: {h(when(batch.created_at, DATETIME_S))}",
+            f"{t('field_updated')}: {h(when(batch.updated_at, DATETIME_S))}",
         ]
         if batch.scheduled_at:
-            entry.append(f"{t('announce_batch_scheduled')}: {h(format_msk_datetime(batch.scheduled_at))}")
+            entry.append(f"{t('announce_batch_scheduled')}: {h(when(batch.scheduled_at, DATETIME_S))}")
         lines.extend(entry)
     return "\n".join(lines)
 
@@ -1093,7 +1082,7 @@ def access_request_text(request: AccessRequest) -> str:
         f"{t('field_tg_id')}: {code(request.telegram_user_id)}\n"
         f"{t('field_username')}: {h(username)}\n"
         f"{t('field_status')}: {h(say_code('request_status', request.status.value))}\n"
-        f"{t('field_created')}: {h(format_msk_datetime(request.requested_at))}"
+        f"{t('field_created')}: {h(when(request.requested_at, DATETIME_S))}"
     )
 
 
@@ -1105,7 +1094,7 @@ def access_request_decision_confirm_text(request: AccessRequest, action: str) ->
         f"{t('field_tg_id')}: {code(request.telegram_user_id)}\n"
         f"{t('field_username')}: {h(username)}\n"
         f"{t('field_status')}: {h(say_code('request_status', request.status.value))}\n"
-        f"{t('field_created')}: {h(format_msk_datetime(request.requested_at))}"
+        f"{t('field_created')}: {h(when(request.requested_at, DATETIME_S))}"
     )
 
 
@@ -1129,7 +1118,7 @@ def user_card_text(
         f"{t('field_tg_id')}: {code(user.telegram_user_id)}",
         f"{t('field_username')}: {h(username)}",
         f"{t('field_role')}: {h(role_text(user.role))}",
-        f"{t('field_updated')}: {h(format_msk_datetime(user.updated_at))}",
+        f"{t('field_updated')}: {h(when(user.updated_at, DATETIME_S))}",
     ]
     if user.note:
         lines.append(f"{t('field_note')}: {h(user.note)}")
@@ -1191,7 +1180,7 @@ def unblock_user_confirm_text(warning: UnblockUserWarning) -> str:
         for reason in warning.reasons:
             lines.append(f"• {h(reason)}")
         if warning.last_block_error_at:
-            lines.append(t("unblock_warning_last_error", at=format_msk_datetime(warning.last_block_error_at)))
+            lines.append(t("unblock_warning_last_error", at=when(warning.last_block_error_at, DATETIME_S)))
         lines.append(t("unblock_no_auto_fix"))
     else:
         lines.extend(["", t("unblock_confirm_success")])
@@ -1250,7 +1239,7 @@ def _human_audit_line(item: dict[str, object], users: dict[int, User]) -> str:
     owner_suffix = ""
     if owner_user_id is not None and actor_id is not None and int(owner_user_id) != int(actor_id):  # type: ignore[call-overload]
         owner_suffix = t("audit_owner_suffix", owner=owner_text)
-    time_text = h(format_msk_datetime(str(item.get("created_at") or "")))
+    time_text = h(when(str(item.get("created_at") or ""), DATETIME_S))
     if action == "xray_key_created":
         suffix = (t("audit_created_xray", label=label) if label else t("audit_created_xray_nolabel")) + owner_suffix
     elif action == "awg_key_created":
@@ -1320,8 +1309,7 @@ def dashboard_traffic_lines(snap: DashboardSnapshot) -> list[str]:
                 )
             )
         if windows.history_starts_inside and windows.first_hour_utc is not None:
-            since = datetime.fromtimestamp(windows.first_hour_utc * 3600, tz=timezone.utc)
-            lines.append(t("dashboard_traffic_since", since=h(since.strftime("%d.%m.%Y %H:%M"))))
+            lines.append(t("dashboard_traffic_since", since=h(when(windows.first_hour_utc * 3600))))
     lines.append(t("dashboard_traffic_avg", avg=h(format_bytes(t_.avg_per_key_bytes))))
     if snap.top_users:
         lines.append(t("dashboard_traffic_top"))
@@ -1332,8 +1320,7 @@ def dashboard_traffic_lines(snap: DashboardSnapshot) -> list[str]:
 
 
 def dashboard_text(snap: DashboardSnapshot) -> str:
-    # refreshed_at is already in the display zone; the label says which (Z04-044).
-    lines: list[str] = [t("dashboard_title", time=h(t("fmt_msk_datetime", value=snap.refreshed_at))), ""]
+    lines: list[str] = [t("dashboard_title", time=h(when(snap.refreshed_at, TIME_S))), ""]
 
     # Users
     approved = snap.users_by_role.get("APPROVED_USER", 0)
@@ -1566,7 +1553,7 @@ def server_status_text(status: ServerStatus, online: OnlineClients) -> str:
     # cold cache or a status built without a time renders no mark at all.
     title = f"<b>📊 {t('server_status_title')}</b>"
     if status.sampled_at is not None:
-        updated = t("server_status_updated_at", time=h(format_msk_time(status.sampled_at)))
+        updated = t("server_status_updated_at", time=h(when(status.sampled_at, TIME_S)))
         title = f"{title}  <i>{updated}</i>"
 
     cpu_line = f"⚙️ CPU: {h(cpu)}"

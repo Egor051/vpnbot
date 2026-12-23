@@ -1,11 +1,11 @@
 
 from datetime import datetime, timezone
 
+from utils.display_time import DATETIME_S, when
 from utils.formatting import (
     code,
     format_bytes,
     format_greeting_name,
-    format_msk_datetime,
     format_user_display,
     h,
     pre,
@@ -75,27 +75,27 @@ def test_format_bytes_negative_treated_as_zero() -> None:
     assert format_bytes(-100) == "0 B"
 
 
-def test_format_msk_datetime_none_returns_no_data() -> None:
-    assert format_msk_datetime(None) == "нет данных"
+def test_when_none_returns_no_data() -> None:
+    assert when(None, DATETIME_S) == "нет данных"
 
 
-def test_format_msk_datetime_empty_string_returns_no_data() -> None:
-    assert format_msk_datetime("") == "нет данных"
+def test_when_empty_string_returns_no_data() -> None:
+    assert when("", DATETIME_S) == "нет данных"
 
 
-def test_format_msk_datetime_invalid_returns_raw() -> None:
-    assert format_msk_datetime("not-a-date") == "not-a-date"
+def test_when_invalid_returns_raw() -> None:
+    assert when("not-a-date", DATETIME_S) == "not-a-date"
 
 
-def test_format_msk_datetime_naive_iso() -> None:
-    result = format_msk_datetime("2026-01-15T10:00:00")
+def test_when_naive_iso() -> None:
+    result = when("2026-01-15T10:00:00", DATETIME_S)
     assert "15.01.2026" in result
     assert "МСК" in result
 
 
-def test_format_msk_datetime_utc_converts_to_msk() -> None:
+def test_when_utc_converts_to_msk() -> None:
     # UTC+3 = MSK; 07:00 UTC → 10:00 MSK
-    result = format_msk_datetime("2026-01-15T07:00:00+00:00")
+    result = when("2026-01-15T07:00:00+00:00", DATETIME_S)
     assert "15.01.2026" in result
     assert "10:00:00" in result
     assert "МСК" in result
@@ -169,11 +169,11 @@ def test_format_greeting_name_html_in_username_escaped() -> None:
     assert "&lt;script&gt;" in result
 
 
-def test_format_msk_datetime_reads_a_naive_timestamp_as_utc() -> None:
+def test_when_reads_a_naive_timestamp_as_utc() -> None:
     """Every stored timestamp is UTC (adapters/clock.py); one without an offset is UTC
     too — like format_expiry_date and hour_utc_from_iso read it — never Moscow time."""
-    assert "10:00:00" in format_msk_datetime("2026-01-15T07:00:00")
-    assert format_msk_datetime("2026-01-15T07:00:00") == format_msk_datetime("2026-01-15T07:00:00+00:00")
+    assert "10:00:00" in when("2026-01-15T07:00:00", DATETIME_S)
+    assert when("2026-01-15T07:00:00", DATETIME_S) == when("2026-01-15T07:00:00+00:00", DATETIME_S)
 
 
 def test_formatters_follow_the_active_locale() -> None:
@@ -185,13 +185,13 @@ def test_formatters_follow_the_active_locale() -> None:
     assert format_expiry_date("2026-01-15T22:30:00+00:00") == "16 января 2026"  # MSK = UTC+3
     with i18n.use_locale("en"):
         assert format_bytes(None) == "no data"
-        assert format_msk_datetime(None) == "no data"
-        assert format_msk_datetime("2026-01-15T07:00:00+00:00") == "15.01.2026 10:00:00 MSK"
+        assert when(None, DATETIME_S) == "no data"
+        assert when("2026-01-15T07:00:00+00:00", DATETIME_S) == "15.01.2026 10:00:00 MSK"
         assert format_expiry_date(None) == "permanent"
         assert format_expiry_date("2026-01-15T22:30:00+00:00") == "16 January 2026"
         assert format_user_display(None, None) == "unknown user"
         rendered = " ".join(
             (format_bytes(None), format_expiry_date(None), format_expiry_date("2026-03-01T00:00:00+00:00"),
-             format_msk_datetime("2026-01-15T07:00:00+00:00"), format_user_display(None, None))
+             when("2026-01-15T07:00:00+00:00", DATETIME_S), format_user_display(None, None))
         )
         assert not any("а" <= ch <= "я" or "А" <= ch <= "Я" for ch in rendered), rendered

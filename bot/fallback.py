@@ -27,7 +27,8 @@ from services.fallback import (
     SwitchReport,
 )
 from services.proxy_endpoint import ProxyEndpoint, ProxyEndpoints
-from utils.formatting import code, format_msk_datetime, h
+from utils.display_time import DATETIME_S, when
+from utils.formatting import code, h
 
 
 def fallback_state_line(overview: FallbackOverview) -> str:
@@ -50,7 +51,7 @@ def _name_line(name: FailoverName, mode_on: bool) -> str:
             "fb_name_applied",
             state=t("fb_name_state_failover") if name.applied == FAILOVER else t("fb_name_state_normal"),
             ip=code(name.applied_ipv4 or "?"),
-            at=h(format_msk_datetime(name.applied_at) if name.applied_at else "?"),
+            at=h(when(name.applied_at, DATETIME_S) if name.applied_at else "?"),
         )
     line = f"{icon} {code(name.name)} — {where}"
     if name.last_error:
@@ -66,7 +67,7 @@ def fallback_text(overview: FallbackOverview, notice: str | None = None) -> str:
     state_key = {"on": "fb_state_on", "off": "fb_state_off", "partial": "fb_state_partial"}[overview.state]
     lines.append(t(state_key, count=len(overview.pending)))
     if overview.mode_at:
-        lines.append(t("fb_state_since", at=h(format_msk_datetime(overview.mode_at))))
+        lines.append(t("fb_state_since", at=h(when(overview.mode_at, DATETIME_S))))
     lines.append("")
     if overview.hub is not None:
         lines.append(t(

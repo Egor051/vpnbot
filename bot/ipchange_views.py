@@ -8,6 +8,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from services.ip_change import IpOverview, LinksCandidate, LinksOverview, Observation
+from utils.display_time import when
 from utils.formatting import code, h
 
 
@@ -18,11 +19,6 @@ def _row(text: str, data: str) -> list[InlineKeyboardButton]:
 def name_tag(name: str) -> str:
     """The short, stable tag of a candidate name in callback data."""
     return hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
-
-
-def _when(value: str | None) -> str:
-    text = value or ""
-    return text[:16].replace("T", " ") + " UTC" if len(text) >= 16 else text or "—"
 
 
 def observation_lines(obs: Observation) -> list[str]:
@@ -47,7 +43,7 @@ def screen_text(overview: IpOverview, notice: str | None = None) -> str:
         lines += ["", notice]
     lines.append("")
     if overview.expected:
-        lines.append(t("ipc_expected_line", expected=code(overview.expected), when=_when(overview.expected_at),
+        lines.append(t("ipc_expected_line", expected=code(overview.expected), when=when(overview.expected_at, empty="—"),
                        source=h(overview.expected_source or "—")))
     else:
         lines.append(t("ipc_expected_none"))

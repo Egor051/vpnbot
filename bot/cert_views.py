@@ -8,6 +8,7 @@ from i18n import t
 from models.dto import OwnedDnsRecord
 from services.cert import CertStatus
 from services.service_text import say, service_text
+from utils.display_time import DATE, when
 from utils.formatting import code, h
 from utils.redact import redact_value
 
@@ -79,7 +80,7 @@ def screen_text(status: CertStatus | None, records: list[OwnedDnsRecord], *, tok
             lines.append(t("cert_none"))
         else:
             lines.append(t("cert_domain_line", name=code(dom.get("name")), keylen=h(dom.get("keylength") or "?"),
-                           until=h(str(dom.get("not_after") or "?")[:10]), days=h(f"{dom.get('days_left') or 0:.0f}")))
+                           until=h(when(dom.get("not_after"), DATE, label=False, empty="?")), days=h(f"{dom.get('days_left') or 0:.0f}")))
             lines.append(t("cert_san_line", san=h(", ".join(dom.get("san") or []) or "—")))
             lines.append(_reloadcmd_line(dom))
             if not status.adopted:

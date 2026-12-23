@@ -25,7 +25,6 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, service_error_text, show_callback_error
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.packages_views import (
-    WINDOW_STARTS,
     back_keyboard,
     host_keyboard,
     host_text,
@@ -41,7 +40,7 @@ from bot.wizard_views import mode_title, run_view
 from i18n import t
 from models.dto import WizardRun
 from services.errors import InvalidOperation, ServiceError
-from services.packages import MODES, WINDOW_HOURS, HostPackages, PackagesService, RunningChain
+from services.packages import MODES, HostPackages, PackagesService, RunningChain
 from services.wizard import WizardService
 from utils.formatting import h
 
@@ -289,30 +288,20 @@ async def packages_queue(callback: CallbackQuery, state: FSMContext, services: S
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.in_({"pkg:mode", "pkg:win", "pkg:winh"}))
+@router.callback_query(F.data == "pkg:mode")
 async def packages_settings(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """The mode / the window's start / its length: the next value (TOTP: auto installs without asking)."""
+    """The mode: the next one (TOTP: auto installs without asking). The window is a list of its
+    own (bot/handlers/admin_schedule.py)."""
     try:
         if not await _guard(callback, services):
             return
-        assert callback.data is not None and callback.from_user is not None
+        assert callback.from_user is not None
         if not await require_totp(callback, state, services, action="packages_settings"):
             return
         service = _service(services)
         current = await service.settings()
-        if callback.data == "pkg:mode":
-            nxt = MODES[(MODES.index(current.mode) + 1) % len(MODES)]
-            settings = await service.set_mode(callback.from_user.id, nxt)
-            answer = t("packages_mode_set", mode=mode_label(settings.mode))
-        elif callback.data == "pkg:win":
-            start = next((s for s in WINDOW_STARTS if s > current.window_start), WINDOW_STARTS[0])
-            settings = await service.set_window(callback.from_user.id, start, current.window_hours)
-            answer = t("packages_window_set", window=settings.window_text)
-        else:
-            hours = next((x for x in WINDOW_HOURS if x > current.window_hours), WINDOW_HOURS[0])
-            settings = await service.set_window(callback.from_user.id, current.window_start, hours)
-            answer = t("packages_window_set", window=settings.window_text)
-        await safe_callback_answer(callback, answer)
+        settings = await service.set_mode(callback.from_user.id, MODES[(MODES.index(current.mode) + 1) % len(MODES)])
+        await safe_callback_answer(callback, t("packages_mode_set", mode=mode_label(settings.mode)))
         await _show_menu(callback, service)
     except Exception as exc:
         await answer_callback_error(callback, exc)

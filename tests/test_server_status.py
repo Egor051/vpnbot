@@ -982,9 +982,9 @@ def test_snapshot_averaged_net_avg_peak_trend_track_sparkline_window() -> None:
 def test_the_updated_mark_carries_the_zone_label_in_english() -> None:
     """Z04-044: the mark is in the display zone and says so, in the viewer's language."""
     import i18n
-    from utils.formatting import format_msk_time
+    from utils.display_time import TIME_S, when
 
     with i18n.use_locale("en"):
-        assert format_msk_time(datetime(2026, 6, 21, 21, 0, 0, tzinfo=timezone.utc)) == "00:00:00 MSK"
+        assert when(datetime(2026, 6, 21, 21, 0, 0, tzinfo=timezone.utc), TIME_S) == "00:00:00 MSK"
         # A naive value is UTC, like every stored timestamp.
-        assert format_msk_time(datetime(2026, 6, 21, 21, 0, 0)) == "00:00:00 MSK"
+        assert when(datetime(2026, 6, 21, 21, 0, 0), TIME_S) == "00:00:00 MSK"

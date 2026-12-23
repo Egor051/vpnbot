@@ -119,6 +119,12 @@ class TotpStates(StatesGroup):
     reissue_code = State()
 
 
+class DisplayZoneStates(StatesGroup):
+    """«🕒 Часовой пояс» (bot/handlers/admin_schedule.py): an offset or a zone's name, typed."""
+
+    zone = State()
+
+
 class RelaySshPortStates(StatesGroup):
     """«🔑 SSH-порт relay» (bot/handlers/ssh_port.py): the new port, typed."""
 

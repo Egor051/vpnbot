@@ -9,7 +9,8 @@ STRINGS: dict[str, str] = {
     # ── value formatting (utils/formatting.py) ─────────────────────────────────
     "fmt_expiry_permanent": "бессрочный",
     "fmt_expiry_date": "{day} {month} {year}",
-    "fmt_msk_datetime": "{value} МСК",
+    # The label of UTC+3 (utils/display_time.py); every other offset is «UTC+5».
+    "tz_msk": "МСК",
     "fmt_unknown_user": "неизвестный пользователь",
     "fmt_month_1": "января",
     "fmt_month_2": "февраля",
@@ -56,7 +57,7 @@ STRINGS: dict[str, str] = {
     "one_key_one_device": "<b>⚠️ 1 КЛЮЧ ➜ 1 УСТРОЙСТВО</b>",
     "note_create_warning": "<b>Рекомендуем не оставлять поле пустым, чтобы не запутаться в ключах.</b>",
     "server_restart_warning": (
-        "<b>⚠️ Сервер перезагружается по числам, кратным пяти, в 04:00 по МСК. "
+        "<b>⚠️ Сервер перезагружается {when}. "
         "Перезагрузка занимает несколько десятков секунд, в это время соединение может кратковременно прерваться.</b>"
     ),
     # ── common field labels ───────────────────────────────────────────────────
@@ -465,7 +466,7 @@ STRINGS: dict[str, str] = {
         "приходит в любом случае."
     ),
     "faq_server_restart": (
-        "Да, это штатное поведение. Сервер перезагружается по числам, кратным пяти, в 04:00 по МСК. "
+        "Да, это штатное поведение. Сервер перезагружается {when}. "
         "Перезагрузка занимает несколько десятков секунд — соединение кратковременно прерывается "
         "и восстанавливается автоматически."
     ),
@@ -545,14 +546,14 @@ STRINGS: dict[str, str] = {
     "announce_sent": "Объявление отправлено.\nПолучателей: {total}\nУспешно: {success}\nОшибок: {failed}\nЗаблокировали бота (пропущены): {blocked}",
     "announce_cancelled": "Отменено",
     "announce_stale": "Объявление уже отправлено или устарело.",
-    "announce_schedule_prompt": "Введите дату и время отправки в формате ДД.ММ.ГГГГ ЧЧ:ММ (московское время):",
-    "announce_invalid_time": "Неверный формат или время в прошлом.\nВведите дату и время в формате ДД.ММ.ГГГГ ЧЧ:ММ (московское время):",
+    "announce_schedule_prompt": "Введите дату и время отправки в формате ДД.ММ.ГГГГ ЧЧ:ММ ({zone}):",
+    "announce_invalid_time": "Неверный формат или время в прошлом.\nВведите дату и время в формате ДД.ММ.ГГГГ ЧЧ:ММ ({zone}):",
     "announce_session_expired": "Сессия устарела, начните заново.",
     "announce_scheduled": (
         "Объявление запланировано.\n"
         "Рассылка #{batch_id}\n"
         "Получателей: {total}\n"
-        "Время отправки: {time} МСК"
+        "Время отправки: {time}"
     ),
     "announce_update_list": "Обновляю список...",
     "batch_cancelled": "Рассылка #{id} отменена.",
@@ -866,7 +867,7 @@ STRINGS: dict[str, str] = {
     "relay_attach_pending": "⏳ Код подключения агента действует до {until} — «⏳ Код подключения агента».",
     "relay_agent_block": "SSH: {ssh} · цель: {target} · {ports}",
     "relay_agent_status_none": "Статус агента ещё не запрашивался — «🔍 Проверить сейчас».",
-    "relay_agent_status_at": "Статус агента от {at} UTC:",
+    "relay_agent_status_at": "Статус агента от {at}:",
     "relay_agent_status_live": "• DNAT сейчас на {target}",
     "relay_agent_status_units": "• юниты: {units}",
     "relay_agent_status_check": "• проверка на relay: код {rc}",
@@ -1852,7 +1853,7 @@ STRINGS: dict[str, str] = {
     "dashboard_traffic_total": "  Итого (всё время): <b>{total}</b>  (Xray: {xray} | AWG: {awg} | Hy2: {hy2})",
     "dashboard_traffic_period": "  За период:",
     "dashboard_traffic_window": "{days}д: {value}",
-    "dashboard_traffic_since": "    (данные с {since} UTC)",
+    "dashboard_traffic_since": "    (данные с {since})",
     "dashboard_traffic_no_data": "    нет данных за период",
     "dashboard_traffic_avg": "  Среднее на ключ: {avg}",
     "dashboard_traffic_top": "  Топ-5 за всё время:",
@@ -2567,30 +2568,30 @@ STRINGS: dict[str, str] = {
     "btn_relay_reboot_set": "✏️ Задать сдвиг",
     "btn_relay_reboot_auto": "⚙️ Авто для всех relay",
     "dangerous_relay_reboot": "изменение времени плановой перезагрузки relay",
-    "relay_agent_status_reboot": "• плановая перезагрузка: {time} UTC (01:00 + {offset} мин{default}), следующая — {next}",
+    "relay_agent_status_reboot": "• плановая перезагрузка: {time}, сдвиг {offset} мин{default}, следующая — {next}",
     "relay_agent_status_reboot_default": ", по умолчанию",
     "relay_agent_status_reboot_no_next": "не запланирована",
-    "relay_agent_status_reboot_not_installed": "• плановая перезагрузка: {time} UTC (01:00 + {offset} мин{default}) — таймер появится с ближайшим обновлением relay",
+    "relay_agent_status_reboot_not_installed": "• плановая перезагрузка: {time}, сдвиг {offset} мин{default} — таймер появится с ближайшим обновлением relay",
     "relay_reboot_warn_invalid": "⚠️ <b>RELAY_REBOOT_OFFSET_MIN в .env relay — не число от 0 до 360</b>: деплой relay остановится. Задайте сдвиг кнопкой «🔁 Перезагрузка по расписанию».",
     "relay_reboot_warn_stopped": "⚠️ <b>таймер плановой перезагрузки не работает</b> (<code>{enabled}/{active}</code>) — relay не перезагрузится и не подхватит обновления ядра; следующий деплой включит его.",
-    "relay_reboot_warn_pending": "• systemd пока планирует перезагрузку на {calendar} UTC — новое время вступит в силу с обновлением relay",
-    "relay_reboot_screen": "🔁 <b>Плановая перезагрузка — {name}</b>\n\nДни 5, 10, 15, 20, 25, 30. Основной сервер перезагружается в 01:00 UTC, каждый relay — позже на свой сдвиг, чтобы main, hub и edge не уходили в перезагрузку одновременно.\n\nСейчас: {current}\nПредложение бота: {auto_time} UTC (сдвиг {auto} мин) — по порядку relay, hub последним.\n\nПерезагрузка пропускается, если на relay в этот момент идёт обновление, откат, деплой или переезд SSH-порта; следующая — через 5 дней.",
-    "relay_reboot_current": "{time} UTC (сдвиг {offset} мин{default})",
+    "relay_reboot_warn_pending": "• systemd пока планирует перезагрузку на {calendar} — новое время вступит в силу с обновлением relay",
+    "relay_reboot_screen": "🔁 <b>Плановая перезагрузка — {name}</b>\n\nПерезагрузки: {days}. Основной сервер — в {main_time}, каждый relay — позже на свой сдвиг, чтобы main, hub и edge не уходили в перезагрузку одновременно.\n\nСейчас: {current}\nПредложение бота: {auto_time} (сдвиг {auto} мин) — по порядку relay, hub последним.\n\nПерезагрузка пропускается, если на relay в этот момент идёт обновление, откат, деплой или переезд SSH-порта; следующая — через 5 дней.",
+    "relay_reboot_current": "{time} (сдвиг {offset} мин{default})",
     "relay_reboot_current_unknown": "неизвестно — агент старше 11 или статус ещё не получен",
     "relay_reboot_current_invalid": "в .env не число от 0 до 360",
-    "relay_reboot_ask": "✏️ <b>Сдвиг перезагрузки relay {name}</b>\n\nОтправьте число минут после 01:00 UTC — от 0 до 360. Например: 30 → 01:30 UTC, 90 → 02:30 UTC.\nСейчас: {current}. Предложение бота: {auto} мин.",
+    "relay_reboot_ask": "✏️ <b>Сдвиг перезагрузки relay {name}</b>\n\nОтправьте, на сколько минут позже основного сервера ({main}) перезагружать этот relay — от 0 до 360. Например: 30 → {ex30}, 90 → {ex90}.\nСейчас: {current}. Предложение бота: {auto} мин.",
     "relay_reboot_working": "⏳ Задаю время перезагрузки на relay {name}…",
-    "relay_reboot_done": "✅ relay {name}: плановая перезагрузка в {time} UTC (сдвиг {minutes} мин), дни 5, 10, 15, 20, 25, 30.",
+    "relay_reboot_done": "✅ relay {name}: плановая перезагрузка в {time} (сдвиг {minutes} мин), {days}.",
     "relay_reboot_done_next": "Следующая: {next}.",
     "relay_reboot_done_pending": "Таймера на relay ещё нет: время записано в .env и вступит в силу с ближайшим обновлением relay.",
     "relay_reboot_failed": "❌ Время перезагрузки не изменено: {error}",
     "relay_reboot_agent_old": "Агент relay {name} ({version}) ещё не умеет менять время перезагрузки. Сначала «⬆️ Обновить агент».",
     "relay_reboot_bad_offset": "Сдвиг — целое число минут от 0 до {max}, а не «{value}».",
     "relay_reboot_auto_working": "⏳ Расставляю плановые перезагрузки relay по порядку…",
-    "relay_reboot_auto_title": "🔁 <b>Плановая перезагрузка relay</b> (основной сервер — 01:00 UTC):",
-    "relay_reboot_auto_set": "✅ {name}: {time} UTC (сдвиг {minutes} мин)",
-    "relay_reboot_auto_set_pending": "✅ {name}: {time} UTC (сдвиг {minutes} мин) — вступит в силу с обновлением relay",
-    "relay_reboot_auto_unchanged": "☑️ {name}: {time} UTC — уже так",
+    "relay_reboot_auto_title": "🔁 <b>Плановая перезагрузка relay</b> (основной сервер — {main}):",
+    "relay_reboot_auto_set": "✅ {name}: {time} (сдвиг {minutes} мин)",
+    "relay_reboot_auto_set_pending": "✅ {name}: {time} (сдвиг {minutes} мин) — вступит в силу с обновлением relay",
+    "relay_reboot_auto_unchanged": "☑️ {name}: {time} — уже так",
     "relay_reboot_auto_failed": "⚠️ {name}: {error}",
     "relay_reboot_auto_none": "Нет relay с агентом.",
     "dangerous_relay_sshd_override": "перенос чужой настройки входа по SSH на relay в /root/attic",
@@ -2745,7 +2746,7 @@ STRINGS: dict[str, str] = {
     "relay_update_followed": "ℹ️ Связь обрывалась, итог получен уже после неё.",
     "relay_update_unconfirmed": "❌ Деплой на relay не подтвердился: связь оборвалась до его запуска ({error}).",
     "relay_update_follow_timeout": "⚠️ Итог деплоя неизвестен: за {minutes} мин relay так и не сообщил результат. Проверьте карточку relay и «📄 Лог».",
-    "relay_update_attached": "Деплой на relay уже идёт (запущен в {time} UTC) — показываю его ход, новый не запускаю.",
+    "relay_update_attached": "Деплой на relay уже идёт (запущен в {time}) — показываю его ход, новый не запускаю.",
     "relay_update_attaching": "Деплой уже идёт на relay — подключаюсь к нему…",
     "relay_update_resumed": "Бот перезапускался — продолжаю следить за деплоем.",
     "relay_ssh_host_key_changed_hub": "Ключ хоста hub ({hub}) или relay за ним не совпадает с закреплённым — это не тот сервер (или он переустановлен).",
@@ -3890,6 +3891,57 @@ STRINGS: dict[str, str] = {
     "packages_unavailable": "Пакеты ОС не подключены.",
     "packages_bad_scope": "Объём обновления: только безопасность или все пакеты.",
     "packages_bad_mode": "Нет такого режима.",
+    # ── the schedule and the time zone (docs/timezone.md) ─────────────────────
+    "reboot_days": "дни 5, 10, 15, 20, 25, 30",
+    "reboot_days_before": "накануне 5, 10, 15, 20, 25 и 30 числа",
+    "server_restart_when": "по числам, кратным пяти, в {time} по {zone}",
+    "server_restart_when_before": "накануне чисел, кратных пяти, в {time} по {zone}",
+    "btn_schedule_screen": "🗓 Расписание",
+    "btn_schedule_fix": "🛠 Исправить: ближайшее свободное окно",
+    "btn_schedule_reload": "🔃 Обновить экран",
+    "btn_timezone": "🕒 Часовой пояс",
+    "btn_timezone_other": "✏️ Другой пояс",
+    "btn_window_hours": "{hours} ч",
+    "sched_title": "🗓 <b>Расписание</b>",
+    "sched_zone": "Время — {zone}, в скобках UTC. Таймеры на серверах работают по UTC.",
+    "sched_window": "🔧 <b>Окно обновлений:</b> {window}\nРежим: {mode}",
+    "sched_conflict": "⚠️ В окно обновлений попадает плановая перезагрузка: <b>{names}</b>.",
+    "sched_conflict_free": "Ближайшее свободное: {window}.",
+    "sched_conflict_where": "Изменить: «Админ-панель → Обслуживание → 🗓 Расписание».",
+    "sched_fixed": "Окно перенесено",
+    "sched_reboots": "🔁 <b>Плановые перезагрузки</b> — {days}:",
+    "sched_reboot_line": "• {name}: {time}",
+    "sched_reboot_next": ", ближайшая {next}",
+    "sched_reboot_none": "• {name}: не запланирована",
+    "sched_reboot_unknown": "• {name}: неизвестно — агент старше 11 или статус ещё не получен",
+    "sched_hub": "hub",
+    "sched_backup": "💾 <b>Бэкап:</b> каждые {hours} ч, последний {last}",
+    "sched_backup_next": ", следующий около {next}",
+    "sched_backup_off": "💾 <b>Бэкап по расписанию:</b> выключен",
+    "sched_daily": "🩺 <b>Каждый день на основном сервере</b> (момент внутри промежутка случайный):",
+    "sched_daily_line": "• {what}: {when}",
+    "sched_daily_host_check": "проверка состояния хоста",
+    "sched_daily_pkg_check": "проверка обновлений ОС",
+    "sched_daily_ip2asn": "обновление базы сетей (ASN)",
+    "window_title": "🔧 <b>Окно обновлений</b>",
+    "window_now": "Сейчас: {window}",
+    "window_hint": (
+        "В этом окне бот сам ставит обновления безопасности, если включён режим «безопасность — сам, в окне».\n"
+        "Выберите длину, затем начало (время — {zone}). ⛔ — в это окно попадает плановая перезагрузка."
+    ),
+    "tz_title": "🕒 <b>Часовой пояс</b>",
+    "tz_now": "Сейчас: {zone}\nМестное время: {time}\nUTC: {utc}",
+    "tz_hint": (
+        "В этом поясе бот показывает всем пользователям все времена и читает введённые. "
+        "Сроки ключей, запланированные объявления, окно обновлений и таймеры не сдвигаются: меняется только показ.\n"
+        "«✏️ Другой пояс» принимает сдвиг (+5:30) или название (Europe/Berlin) — тогда учитывается летнее время."
+    ),
+    "tz_ask": "Отправьте сдвиг от UTC (например, <code>+5:30</code>) или название пояса (<code>Europe/Berlin</code>).",
+    "tz_bad": "Не знаю пояса «{value}». Нужен сдвиг от -12 до +14 (например, +5:30) или название, как Europe/Berlin.",
+    "tz_set": "Часовой пояс: {zone}",
+    "tz_unavailable": "Настройка часового пояса недоступна.",
+    "packages_window_busy": "В это окно попадает плановая перезагрузка: {names}. Обновление и перезагрузка помешают друг другу.",
+    "packages_window_none": "Свободного окна такой длины нет — выберите окно короче.",
     "packages_bad_window": "Окно обслуживания: час 0–23, длина 1, 2, 3, 4 или 6 ч.",
     "packages_relay_busy": "Обновление пакетов уже идёт на {name} — дождитесь отчёта.",
     "relay_packages_refused": "{name}: обновление пакетов не начато — {error}",
@@ -3915,8 +3967,7 @@ STRINGS: dict[str, str] = {
     "btn_packages_relays_security": "⬆️ Безопасность на всех relay",
     "btn_packages_relays_all": "⬆️ Все пакеты на всех relay",
     "btn_packages_mode": "⚙️ Режим: {mode}",
-    "btn_packages_window": "🕒 Окно с {window} UTC",
-    "btn_packages_window_hours": "⏱ {hours} ч",
+    "btn_packages_window": "🔧 Окно обновлений",
     "btn_packages_refresh": "🔄 Проверить сейчас",
     "btn_packages_security": "⬆️ Только безопасность",
     "btn_packages_all": "⬆️ Все пакеты",

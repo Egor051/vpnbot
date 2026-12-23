@@ -30,7 +30,6 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from aiogram import Bot
@@ -40,6 +39,7 @@ from i18n import t
 from models.dto import Relay
 from services.service_text import say
 from services.relays import agent_uninstalled
+from utils.display_time import moment, when
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -108,13 +108,8 @@ def net_status_of(status: Mapping[str, Any] | None) -> NetStatus | None:
 
 
 def since_text(since: int | None) -> str:
-    """A relay's unix time as «2026-12-19 10:05 UTC»; «?» when unknown."""
-    if since is None:
-        return "?"
-    try:
-        return datetime.fromtimestamp(since, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    except (OverflowError, OSError, ValueError):
-        return "?"
+    """A relay's unix time in the display zone; «?» when unknown."""
+    return when(since, empty="?") if moment(since) is not None else "?"
 
 
 def net_card_line(status: Mapping[str, Any] | None) -> str | None:

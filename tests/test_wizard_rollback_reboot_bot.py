@@ -109,9 +109,9 @@ def test_the_list_says_what_happens_to_the_database_and_when() -> None:
     snap = _listing()
     text = final_text(run, snap)
     assert t("wizard_rollback_list_title") in text
-    assert "2026-11-21 10:00:00 UTC" in text and "aaaaaaa" in text
+    assert "21.11.2026 13:00:00 МСК" in text and "aaaaaaa" in text
     assert t("wizard_rollback_db_keep") in text
-    assert t("wizard_rollback_db_restore", when="2026-11-20 10:00:00 UTC") in text
+    assert t("wizard_rollback_db_restore", when="20.11.2026 13:00:00 МСК (10:00 UTC)") in text
     assert t("wizard_rollback_reason_unknown_version") in text
     assert "feat: &lt;b&gt;old&lt;/b&gt;" in text, "the commit subject is escaped"
     assert t("wizard_rollback_pick_hint") in text
@@ -143,7 +143,7 @@ def test_the_plan_names_the_data_loss_with_the_backups_exact_time() -> None:
                    {"event": "plan", "text": "===== ROLLBACK PLAN =====", "db": "restore",
                     "data_loss_since": "2026-11-20T10:00:00Z", "schema_from": 48, "schema_to": 47, "noop": False})
     text = plan_text(run, snap)
-    assert t("wizard_rollback_data_loss", when="2026-11-20 10:00:00 UTC", schema_from="48", schema_to="47") in text
+    assert t("wizard_rollback_data_loss", when="20.11.2026 13:00:00 МСК (10:00 UTC)", schema_from="48", schema_to="47") in text
     assert "ROLLBACK PLAN" in text
 
 

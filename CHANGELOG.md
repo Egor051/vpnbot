@@ -60,6 +60,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   before it is skipped and told. «🔄 Проверить сейчас» works for main too, every host shows how old its check
   is, and «🔃 Обновить экран» reads the menu again.
 
+- **One time zone for the whole bot, and a schedule screen** («🛠 Обслуживание» → «🕒 Часовой пояс»,
+  «🗓 Расписание»; docs/timezone.md). Every time people see or type is in one zone: UTC+3 by default, another
+  offset or an IANA zone by a superadmin. It was Moscow time on some screens and UTC on others. Storage and
+  timers stay in UTC, and a change of the zone moves no key's term, announcement or window. The schedule shows
+  the upgrade window, the scheduled reboots of main and every relay, the backup and the daily checks.
+- **The upgrade window is a list, and never meets a reboot.** A window into which the scheduled reboot of any
+  server falls is refused with the nearest free one; a saved one that meets it shows a warning and «🛠 Исправить».
+
 ### Changed
 
 - The self-check's messages `wizard_item_*` moved to the common catalogue as `svc_*`: one way to translate

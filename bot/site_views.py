@@ -7,6 +7,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from i18n import t
 from services.site import MAX_ARCHIVE_BYTES, SiteStatus
 from services.service_text import say
+from utils.display_time import when
 from utils.formatting import code, h
 from utils.redact import redact_value
 
@@ -35,18 +36,13 @@ def size_text(n: object) -> str:
     return t("site_size_mib", n=f"{value / (1 << 20):.1f}")
 
 
-def _when(value: object) -> str:
-    text = str(value or "")
-    return text[:16].replace("T", " ") + " UTC" if len(text) >= 16 else text or "—"
-
-
 def _version_lines(status: SiteStatus) -> list[str]:
     cur = status.current
     tree = str(cur.get("tree") or "")[:12] or "?"
     if cur.get("deployed_at"):
-        origin = t("site_version_deployed", when=_when(cur.get("deployed_at")), run=cur.get("run") or "?")
+        origin = t("site_version_deployed", when=when(cur.get("deployed_at"), empty="—"), run=cur.get("run") or "?")
     else:
-        origin = t("site_version_by_hand", when=_when(cur.get("newest_mtime")))
+        origin = t("site_version_by_hand", when=when(cur.get("newest_mtime"), empty="—"))
     lines = [
         t("site_version_line", sha=code(tree), origin=origin),
         t("site_pages_line", pages=cur.get("pages", 0), files=cur.get("files", 0), size=size_text(cur.get("bytes"))),

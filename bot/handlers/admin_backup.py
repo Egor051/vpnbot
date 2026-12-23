@@ -49,6 +49,7 @@ from services.full_backup import (
     valid_key,
 )
 from services.wizard import WizardService
+from utils.display_time import when
 from utils.formatting import code, h
 
 router = Router()
@@ -93,7 +94,7 @@ async def menu_text(services: Services) -> str:
         lines.append(t("bkp_auto_on", hours=max(1, settings.offsite_backup_interval // 3600)))
     else:
         lines.append(t("bkp_auto_off"))
-    lines.append(t("bkp_last", when=h(await svc.last_backup() or "—")))
+    lines.append(t("bkp_last", when=h(when(await svc.last_backup(), empty="—"))))
     lines += ["", t("bkp_restore_note")]
     return "\n".join(lines)
 
@@ -202,7 +203,7 @@ def _restored_parts(info: SnapshotInfo) -> str:
 
 def legacy_text(info: SnapshotInfo) -> list[str]:
     """An old offsite artifact: what it restores, what it only keeps, what it leaves out."""
-    created = h(info.created_at or "?")
+    created = h(when(info.created_at, empty="?"))
     if info.legacy == "db":
         lines = [t("bkp_legacy_db", created=created)]
     elif info.legacy == "recovery":
@@ -230,7 +231,7 @@ def accepted_text(info: SnapshotInfo, actor: int) -> str:
         lines += ["", t("bkp_restore_planning")]
         return "\n".join(lines)
     lines = [
-        t("bkp_restore_accepted", created=h(info.created_at), host=h(info.hostname or "?"), ip=h(info.ipv4 or "?")),
+        t("bkp_restore_accepted", created=h(when(info.created_at)), host=h(info.hostname or "?"), ip=h(info.ipv4 or "?")),
         t("bkp_restore_db", schema=info.schema_version or "?", users=info.users, keys=info.keys, relays=info.relays),
         t("bkp_restore_protocols", protocols=h(", ".join(info.protocols) or "—")),
         t("bkp_restore_admins", ids=code(", ".join(map(str, admins)) or "—")),
