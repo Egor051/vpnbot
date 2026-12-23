@@ -48,6 +48,7 @@ from services.relay_failover import MAIN, FailoverState, RelayFailoverService, f
 from services.relay_health import AdminsUnreachable, ProbeResult, deliver_to_admins, stage_text, tls_probe
 from services.relay_net import MetaStore, since_text
 from services.relay_pairing import valid_dns_name
+from services.template_text import template_title
 from services.relays import AGENT_FAILOVER, RelayService, agent_older_than, relay_ipv4
 from utils.formatting import h
 
@@ -661,7 +662,7 @@ class RuChecks(_Alerts):
                     continue
                 short, fewest = short + count, min(fewest, len(ways))
                 bad |= dict.fromkeys(f"{check_title(check)} — {stage_text(check.stage)}" for check in seen if not check.ok)
-            title = t(f"bundle_kind_{template.kind}") if template.builtin else h(template.name)
+            title = h(template_title(template))
             if empty:
                 found.append(Problem(f"empty:{template.id}", "rf_ru_problem_no_path", {"template": title, "count": empty}))
             if not short:

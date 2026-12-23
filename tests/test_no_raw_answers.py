@@ -46,6 +46,7 @@ ALLOWED = {
     ("bot/relays.py", "reason"): "a phrase of the bot's own (probe_reason_text), given by the caller",
     ("bot/site_views.py", "status.hy2.get('detail')"): "a path or an address",
     ("services/relay_health.py", "reason"): "a phrase of the bot's own (probe_reason_text)",
+    ("services/template_text.py", "run.text"): "the admin's own description of a template",
     ("warp/split_manager.py", "reason"): "a phrase of the bot's own (warp_split_guard_*)",
 }
 

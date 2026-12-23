@@ -1,14 +1,15 @@
 """Subscription and key templates (docs/key-templates.md).
 
-* the two built-ins ARE today's basic / extended: the same composition, and the
-  subscription they serve is byte for byte what it was (also through the endpoint's
-  own store), with «👁 в базовых» still hiding a server from basic ones;
+* the two seeded templates ARE the old basic / extended while nobody changed them: the
+  same composition, and the subscription they serve is byte for byte what it was (also
+  through the endpoint's own store), with «👁 в базовых» still hiding a server from basic
+  ones. Changing, restoring and deleting them: tests/test_template_editing.py;
 * {rand} is drawn once per key and stored: two fetches serve the same names;
 * a name template is checked on save (unknown placeholder, {n} in a single key,
   length, percent-encoding), never at render;
 * «применить к существующим» runs each subscription atomically: a failed create is
-  rolled back and the others go on; a move re-points them; a template in use cannot
-  be deleted; a rename of a template in use asks first;
+  rolled back and the others go on; a move re-points them; a rename of a template in
+  use asks first;
 * who sees a template / a single key type, by role.
 
 Real SQLite, the real bundle / Xray / Hysteria2 services and the real renderer
@@ -45,6 +46,7 @@ from services.errors import AccessDenied, InvalidOperation
 from services.key_bundles import ReconcileOutcome, bundle_composition, template_composition
 from services.key_naming import SingleNames, bundle_name_style, key_display_name
 from services.key_templates import (
+    FACTORY_MEMBERS,
     MEMBERS_MAX,
     ROUTE_DIRECT,
     ROUTE_EXTERNAL,
@@ -128,19 +130,20 @@ def _names(links: list[str]) -> list[str]:
     return [unquote(urlsplit(link).fragment) for link in links]
 
 
-# ── the built-ins are today's basic and extended ─────────────────────────────
+# ── the seeded templates are the old basic and extended ──────────────────────
 
 
 @pytest.mark.parametrize("kind", ["basic", "extended"])
 @pytest.mark.parametrize("relays", [(), ("ru1",), ("ru1", "ru2")], ids=["no_relay", "one_relay", "two_relays"])
-def test_a_builtin_expands_to_exactly_the_kinds_composition(kind: str, relays: tuple[str, ...]) -> None:
-    template = BundleTemplate(id=1, name=kind, kind=kind, members=parse_members(BUILTIN_TEMPLATE_MEMBERS[kind]),
-                              slug=kind, builtin=True)
+def test_a_factory_list_expands_to_exactly_the_kinds_composition(kind: str, relays: tuple[str, ...]) -> None:
+    assert parse_members(BUILTIN_TEMPLATE_MEMBERS[kind]) == FACTORY_MEMBERS[kind], "what v49 seeded"
+    template = BundleTemplate(id=1, name=kind, kind=kind, members=FACTORY_MEMBERS[kind], slug=kind)
+    assert template.factory == kind and template.unnamed
     assert template_composition(template, relays) == bundle_composition(KeyBundleKind(kind), relays=relays)
 
 
 @pytest.mark.parametrize("kind", [KeyBundleKind.BASIC, KeyBundleKind.EXTENDED])
-async def test_a_builtin_subscription_is_served_byte_for_byte_as_today(estate: _TplEstate, kind: KeyBundleKind) -> None:
+async def test_a_seeded_templates_subscription_is_served_byte_for_byte_as_today(estate: _TplEstate, kind: KeyBundleKind) -> None:
     await estate.add_relay("ru1", in_subscriptions=True)
     bundle = await estate.create(kind)  # the wizard's path: no template given
 
@@ -178,10 +181,10 @@ def test_a_route_by_role_takes_the_relays_of_that_role_only() -> None:
 
 
 @pytest.mark.parametrize("source", ["basic", "extended"])
-async def test_a_copy_of_a_builtin_serves_what_the_builtin_serves(estate: _TplEstate, source: str) -> None:
+async def test_a_copy_serves_what_its_source_serves(estate: _TplEstate, source: str) -> None:
     await estate.add_relay("ru1", in_subscriptions=True)
     copy = await estate.make(source)
-    assert not copy.builtin and all(member.name is None for member in copy.members)
+    assert copy.factory is None and all(member.name is None for member in copy.members)
     builtin_bundle = await estate.create(KeyBundleKind(source))
     copy_bundle = await estate.create_from(copy)
 
@@ -386,20 +389,15 @@ async def test_a_kind_change_applied_keeps_the_subscription_on_its_template(esta
     assert [r.outcome for r in again.results] == [ReconcileOutcome.NOOP]
 
 
-async def test_an_explicit_kind_takes_the_subscription_off_the_admins_template(estate: _TplEstate) -> None:
-    """The bulk move to the basic kind, on a subscription whose own template is a basic one of other
-    members: it becomes the built-in, so the next top-up keeps what this run created."""
+async def test_a_sync_keeps_every_subscription_on_its_own_template(estate: _TplEstate) -> None:
+    """The bulk sync brings each subscription to the template it has, never to its kind's."""
     template = await estate.make("basic", name="Только HY2", members=[TemplateMember("hysteria2", ROUTE_DIRECT)])
     bundle = await estate.create_from(template)
 
-    summary = await estate.service.reconcile_all(actor_user_id=ADMIN, target_kind=KeyBundleKind.BASIC)
-    assert [r.outcome for r in summary.results] == [ReconcileOutcome.APPLIED]
-    assert (await estate.bundle(bundle.id)).template_id == (await estate.builtin("basic")).id
-    held = {key.key_type for key in await estate.children(bundle.id)}
-    assert held == {VpnKeyType.XRAY, VpnKeyType.HYSTERIA2}
-    topped = await estate.service.reconcile_all(actor_user_id=ADMIN)
-    assert [r.outcome for r in topped.results] == [ReconcileOutcome.NOOP]
-    assert {key.key_type for key in await estate.children(bundle.id)} == held
+    summary = await estate.service.reconcile_all(actor_user_id=ADMIN)
+    assert [r.outcome for r in summary.results] == [ReconcileOutcome.NOOP]
+    assert (await estate.bundle(bundle.id)).template_id == template.id
+    assert {key.key_type for key in await estate.children(bundle.id)} == {VpnKeyType.HYSTERIA2}
 
 
 async def test_more_members_than_the_reader_takes_are_refused_at_save(estate: _TplEstate) -> None:
@@ -444,17 +442,8 @@ async def test_a_revoked_subscription_does_not_pin_its_template(estate: _TplEsta
     await estate.db.conn.execute("UPDATE key_bundles SET status = 'revoked' WHERE id = ?", (bundle.id,))
     await estate.db.commit()
     await estate.svc.delete(ADMIN, template.id)
-    assert (await estate.bundle(bundle.id)).template_id == (await estate.builtin("basic")).id
-
-
-async def test_a_builtin_keeps_its_members_and_cannot_be_deleted(estate: _TplEstate) -> None:
-    basic = await estate.builtin("basic")
-    saved = await estate.svc.update(ADMIN, basic.id, description="как раньше", members=[
-        TemplateMember("hysteria2", "direct", "{proto}")])
-    assert saved.members == basic.members and saved.description == "как раньше"
-    with pytest.raises(InvalidOperation) as exc:
-        await estate.svc.delete(ADMIN, basic.id)
-    assert exc.value.key == "tpl_err_builtin"
+    left = await estate.bundle(bundle.id)
+    assert left.template_id is None and left.kind is KeyBundleKind.BASIC
 
 
 async def test_only_a_superadmin_edits_templates(estate: _TplEstate) -> None:
@@ -501,7 +490,7 @@ async def test_templates_and_single_types_are_offered_by_role(estate: _TplEstate
     assert "xray_http_multi" not in await estate.svc.single_offered(OWNER)
     assert "xray_http_multi" in await estate.svc.single_offered(ADMIN)
 
-    # «Создать ключ»: the same filter, and a built-in kept to admins is not offered.
+    # «Создать ключ»: the same filter for the seeded ones.
     await estate.svc.update(ADMIN, (await estate.builtin("basic")).id, visibility="admins")
     services = SimpleNamespace(key_templates=estate.svc)
     offer = await _bundle_offer(services, OWNER, FULL_AVAILABILITY)  # type: ignore[arg-type]
@@ -520,7 +509,7 @@ async def test_a_template_is_offered_only_while_it_would_hold_a_key(estate: _Tpl
     async def offered() -> set[int]:
         offer = await _bundle_offer(services, OWNER, FULL_AVAILABILITY)  # type: ignore[arg-type]
         assert offer is not None
-        return {tpl.id for tpl in offer if not tpl.builtin}
+        return {tpl.id for tpl in offer if tpl.slug is None}
 
     assert await offered() == set()
     await estate.relays.update(ADMIN, (await estate.relay("ru1")).id, in_subscriptions=True)
@@ -569,12 +558,12 @@ async def test_a_hidden_template_cannot_be_picked_by_a_replayed_button(
     assert calls == ["note"]
 
 
-@pytest.mark.parametrize("source", ["custom", "builtin"])
+@pytest.mark.parametrize("source", ["custom", "seeded"])
 async def test_a_template_hidden_while_the_wizard_is_open_is_not_issued(
     estate: _TplEstate, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
     """The choice is checked again at «Создать»: the wizard may have stood open while the
-    admin kept the template (the admin's own, or a built-in: stored by its kind) to admins."""
+    admin kept the template (picked by its id, or by its kind in a wizard of an older bot) to admins."""
     from bot.handlers import keys as handlers
 
     template = await estate.make("basic", name="Для всех") if source == "custom" else await estate.builtin("basic")
@@ -720,8 +709,12 @@ async def test_the_editor_makes_a_template_and_applies_it(estate: _TplEstate, mo
 
     new = _Callback("tpl:new")
     await panel.tpl_new(new, services)  # type: ignore[arg-type]
-    made = [row.template for row in await estate.svc.templates(ADMIN) if not row.template.builtin]
-    assert len(made) == 1 and made[0].kind == "extended"  # a copy of the default
+    assert t("tpl_new_ask") in new.message.edits[-1][0]
+    assert all(row.template.slug for row in await estate.svc.templates(ADMIN)), "nothing is made yet"
+    new = _Callback("tpl:newb:extended")
+    await panel.tpl_new_from(new, services)  # type: ignore[arg-type]
+    made = [row.template for row in await estate.svc.templates(ADMIN) if row.template.slug is None]
+    assert len(made) == 1 and made[0].kind == "extended" and made[0].visibility == "admins"
     card_text = new.message.edits[-1][0]
     assert t("tpl_card_preview") in card_text and "xray_tcp@main" in card_text
 

@@ -33,7 +33,7 @@ from bot.formatters import (
     traffic_figures_inline,
     traffic_stale_mark,
 )
-from bot.protocol_texts import bundle_awg_notice, bundle_kind_description, bundle_kinds
+from bot.protocol_texts import bundle_awg_notice
 from config.settings import Settings
 from i18n import t
 from models.dto import KeyBundle, KeyTrafficStatsView, VpnKey
@@ -44,10 +44,9 @@ from services.key_bundles import (
     KeyBundleCreateResult,
     member_protocol,
     served_children,
-    template_composition,
 )
-from services.key_templates import BundleTemplate
 from services.relay import EMPTY_RELAYS, RelaySnapshot
+from services.template_text import template_title
 from utils.display_time import DATETIME_S, when
 from utils.formatting import code, format_bytes, format_expiry_date, h
 
@@ -150,48 +149,8 @@ def bundle_kind_label(kind: KeyBundleKind) -> str:
     return t(f"bundle_kind_{kind.value}")
 
 
-def bundle_kind_prompt(
-    available: Availability,
-    *,
-    relay_labels: Sequence[str] = (),
-    relays: RelaySnapshot = EMPTY_RELAYS,
-    kinds: Sequence[KeyBundleKind] | None = None,
-    templates: Sequence[BundleTemplate] = (),
-) -> str:
-    """The kind-choice screen of the create wizard: every offered kind, explained.
-
-    Each description is built from the composition filtered by *available*
-    (:func:`bot.protocol_texts.bundle_kind_description`), so a switched-off
-    protocol is never promised; the kinds themselves come from
-    :func:`bot.protocol_texts.bundle_kinds` and match :func:`bundle_kind_keyboard`'s
-    buttons.
-
-    *relay_labels* are the relays new bundles get members through (enabled and
-    «в подписках», in relay order); each kind then also carries a copy of its
-    members through each of them, which is said once below the descriptions.
-
-    *kinds* narrows the built-in kinds to those the user may pick (a built-in an
-    admin keeps to admins is not described); *templates* are the admin's own
-    templates offered to this user (docs/key-templates.md), described after the
-    built-ins by their description or, without one, by what they hold now through
-    *relays*.
-    """
-    shown = bundle_kinds(available) if kinds is None else tuple(k for k in bundle_kinds(available) if k in kinds)
-    blocks = "\n\n".join(
-        [
-            f"<b>{t(f'bundle_kind_{kind.value}')}</b>\n{bundle_kind_description(kind, available)}"
-            for kind in shown
-        ]
-        + [f"<b>{h(template.name)}</b>\n{bundle_template_description(template, available, relays)}" for template in templates]
-    )
-    text = f"{t('bundle_kind_prompt')}\n\n{blocks}"
-    if relay_labels:
-        text += f"\n\n{t('bundle_kind_relay_note', relays=h(', '.join(relay_labels)))}"
-    return text
-
-
 async def bundle_template_name(services: Services, bundle: KeyBundle) -> str | None:
-    """The name of the admin's own template *bundle* was built from; None for a built-in.
+    """The title of the template *bundle* belongs to; None without one.
 
     Best effort: a card is never refused for it — a lookup error shows the kind.
     """
@@ -203,38 +162,7 @@ async def bundle_template_name(services: Services, bundle: KeyBundle) -> str | N
     except Exception:
         logger.debug("bundle %s: template lookup failed", bundle.id, exc_info=True)
         return None
-    return template.name if template is not None and not template.builtin else None
-
-
-def template_available(
-    template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS
-) -> bool:
-    """Whether *template* would hold at least one key now: its slots as a create expands
-    them (*relays*: a member through a relay counts only while that relay is enabled and
-    «в подписках»), then their protocols against the switches."""
-    if not available.subscription_enabled:
-        return False
-    return any(member_protocol(member) in available.protocols for member in _slots(template, relays))
-
-
-def _slots(template: BundleTemplate, relays: RelaySnapshot) -> tuple[BundleMember, ...]:
-    return template_composition(template, [relay.name for relay in relays.for_subscriptions], relays.locations)
-
-
-def bundle_template_description(
-    template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS
-) -> str:
-    """An admin template on the choice screen: its description, else what it holds now."""
-    if template.description:
-        return h(template.description)
-    labels: list[str] = []
-    for member in _slots(template, relays):
-        if member_protocol(member) not in available.protocols:
-            continue
-        label = create_type_label(member.key_type.value, member.transport, member.xhttp_profile)
-        if label not in labels:
-            labels.append(label)
-    return h(", ".join(labels))
+    return template_title(template) if template is not None else None
 
 
 def bundle_has_vless(keys: list[VpnKey]) -> bool:
@@ -303,7 +231,7 @@ def bundle_detail_text(
 ) -> str:
     """The full bundle screen: card, what is inside it, its traffic, its notices.
 
-    *template_name* is the admin's own template the subscription was built from
+    *template_name* is the template the subscription belongs to
     (:func:`bundle_template_name`); it replaces the kind in the kind row.
 
     «Состав» is what the subscription SERVES — :func:`_composition_block`, with

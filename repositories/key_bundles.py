@@ -158,19 +158,18 @@ class KeyBundleRepository:
         await self.db.commit()
 
     async def set_kind(
-        self, bundle_id: int, kind: KeyBundleKind | str, *, now: str, template_id: int | None = None
+        self, bundle_id: int, kind: KeyBundleKind | str, *, now: str, template_id: int | None
     ) -> None:
         """Change a bundle's kind and template — only the admin composition reconcile does
-        this. *template_id* None: the built-in template of *kind*.
+        this. *template_id* None: no template (the kind is its composition).
 
         Validated here for the same reason as in :meth:`create`: the column has
         no CHECK, so this and ``create`` are the only guards on its vocabulary.
         """
         kind = KeyBundleKind(kind)
         cursor = await self.db.conn.execute(
-            "UPDATE key_bundles SET kind = ?, updated_at = ?, "
-            "template_id = COALESCE(?, (SELECT id FROM bundle_templates WHERE slug = ?)) WHERE id = ?",
-            (kind.value, now, template_id, kind.value, bundle_id),
+            "UPDATE key_bundles SET kind = ?, updated_at = ?, template_id = ? WHERE id = ?",
+            (kind.value, now, template_id, bundle_id),
         )
         await self.db.commit()
         if cursor.rowcount == 0:

@@ -1,15 +1,13 @@
 # Subscription and key templates
 
-What an all-in-one subscription holds and what the client calls its keys used to be fixed in the
-code («Базовая» / «Расширенная»). They are now templates the superadmin edits in the bot; the two
-old kinds are the two built-in templates, and a subscription made from them is served byte for byte
-as before.
+What an all-in-one subscription holds, what the client calls its keys and what a user reads when
+choosing is a template the superadmin edits in the bot. Two are there from the start, «Базовая» and
+«Расширенная»; they can be changed, put back to their factory look and deleted like any other.
 
 Russian version: [key-templates.ru.md](key-templates.ru.md).
 
-**Nothing changes until the admin changes it.** After the deploy there are only the two built-ins
-(«Расширенная» the default), every issued subscription belongs to the built-in of its kind, every
-single key keeps its name, and «Создать ключ» looks exactly as before.
+**Nothing changes until the admin changes it.** Subscriptions of an untouched «Базовая» or
+«Расширенная» are served byte for byte as before templates, and every single key keeps its name.
 
 ## Where it is
 
@@ -18,8 +16,9 @@ Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок �
 
 | Screen | What it does |
 |---|---|
-| the list | every template (⭐ the default, 🔒 a built-in, the number of active subscriptions), «➕ Новый шаблон» (a copy of the default), «🔤 Плейсхолдеры», «🔑 Одиночные ключи» |
-| a template | its style, who sees it, the members in order, **the names a sample key of each member gets now** (with the relays «в подписках» now); rename, description, members, style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», delete |
+| the list | every template (⭐ the default, the number of active subscriptions), «➕ Новый шаблон» (empty or a factory composition), «🔤 Плейсхолдеры», «🔑 Одиночные ключи» |
+| a template | its style, who sees it, the members in order, **the names a sample key of each member gets now** (with the relays «в подписках» now); rename, description, members, style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
+| «📝 Описание» | the text on the «Выберите вид подписки» screen, one per language, previewed before it is saved |
 | «🧱 Состав» | add a member (the key, then the route), move it up / down, give it a name template or back to the style's name, remove it |
 
 ## A template
@@ -30,12 +29,11 @@ A template is a name, a description, a **style** (basic / extended) and an order
 * a key: VLESS TCP, XHTTP base / multi / antisib, Hysteria2;
 * a route: **напрямую** (main), **через relay X** (that relay only), or **через каждый relay «в
   подписках»** (one copy per relay that is enabled and «в подписках», at the place of the first such
-  member — what the built-ins do), **через любой внутренний relay** / **через любой внешний relay**
+  member — what the factory compositions do), **через любой внутренний relay** / **через любой внешний relay**
   (the same, only for the relays of that role, [relay-roles.md](relay-roles.md); a relay without a
   role belongs to neither, and a changed role reaches issued subscriptions through «🔁 Применить к
   существующим»);
-* a **name template**, or none: then the key is named by the style's rule, exactly as a key of the
-  built-in of that style.
+* a **name template**, or none: then the key is named by the style's rule.
 
 The order of the members is the order the client lists the profiles in. A relay gives a subscription
 members only while it is enabled and «в подписках», pinned ones included: the relay card's
@@ -44,12 +42,49 @@ subscription's own template routes through that relay — and adds nothing to a 
 template has none.
 
 The **style** is what a subscription made from the template is: a basic one hides a server switched
-out of «👁 в базовых» (the PR-3 alert's «скрыть сервер из базовых подписок» works on templates as on
-the built-ins) and shows no colour legend; a member without a name template is named by that kind's
-rule.
+out of «👁 в базовых» (the «скрыть сервер из базовых подписок» button of the alert about an
+unreachable server acts on every template of this style) and shows no colour legend; a member without
+a name template is named by that kind's rule.
 
-The two built-ins keep their members, names and style; only their description and who sees them
-change. A copy of a built-in serves exactly what the built-in serves until a member is named.
+### A new template
+
+«➕ Новый шаблон» asks what to start from: **empty**, **Базовая (заводская)** or **Расширенная
+(заводская)**. The factory compositions live in the code (`services/key_templates.FACTORY_MEMBERS`)
+and are there even when «Базовая» and «Расширенная» themselves are changed or deleted. Only admins see
+a new template at first: open it with «👁 Кому доступен» when it is ready. An empty template is offered
+to nobody, cannot be the default and takes no subscriptions.
+
+«📋 Копировать» on a card is something else: a copy of that very template, descriptions included.
+
+### The factory look
+
+«↩️ Вернуть заводской вид» is on a changed «Базовая» or «Расширенная». The members, the key names, the
+order, the style and the name become the factory ones (the name stays when another template took it);
+the description, who sees it and the default mark stay. Issued subscriptions show the old names and
+order at their next update; their keys change only through «🔁 Применить к существующим».
+
+## The description on the choice screen
+
+Under each template's name the «Выберите вид подписки» screen shows its description. The admin's own is
+shown for any template, Russian and English apart; without one in the user's language the automatic text
+in that language is shown (the template's protocols).
+
+* «📝 Описание» → the language → the bot sends the current text to be copied and changed.
+* Up to 500 characters; line breaks and emoji stay. Formatting is bold, italic and a link, with
+  Telegram's own tools or as `**bold**`, `__italic__`, `[text](https://example.com)`; `\` in front of a
+  mark keeps it a character. HTML is just text.
+* `{protocols}` — this template's protocols switched on now. Any other placeholder is an error before
+  the save.
+* Before the save the bot shows the whole screen as a user will see it. It must fit one Telegram message
+  (4096 characters): a description that makes it too long is not saved.
+* «↩️ Вернуть автоматическое» drops the admin's text. A description does not affect issued
+  subscriptions and keys.
+
+What the screen says about relays it counts itself, from the real composition of the templates shown:
+the same for all — one note at the bottom; different — a line under each, under the admin's own
+description too; a template without a relay — nothing. A relay hidden «в базовых» is not named for a
+basic subscription. «Каждый ключ» is said only when every key really has a copy through each relay
+named, otherwise «Есть ключи через relay: …».
 
 ## Names
 
@@ -88,10 +123,8 @@ is not offered is refused. AmneziaWG is not in the list: its config file carries
 
 Every approved user, or admins only. «Создать ключ» → «All-in-One» offers the templates the user may
 pick that would hold a key now (the default first; a member through a relay counts only while that
-relay is enabled and «в подписках»): while only the built-ins are offered the screen is
-today's kind choice; an admin's own template adds a button with its name and its description under the
-built-ins. A replayed button of a template the user may not pick is refused. The subscription's card
-shows the name of the admin's template it was made from.
+relay is enabled and «в подписках»). A replayed button of a template the user may not pick is refused.
+The subscription's card shows the name of its template.
 
 ## A change of a template in use
 
@@ -103,37 +136,42 @@ Issued subscriptions are **never changed automatically**:
   bulk run at a time, shared with «🔗 All-in-One» and the relay card). Each subscription changes
   atomically through `KeyBundleService` — a key that cannot be created rolls back what was created
   for that subscription, which stays as it was, and the others go on; the report lists the failures,
-  a re-run finishes them;
+  a re-run finishes them. A bot that restarts in the middle goes on by itself, in the same message;
 * a change of the **names or the order** of the keys they already have reaches them at their next
   subscription update — the save asks first («Изменятся имена… Сохранить?»). Removing a member counts:
   until «Применить» its key is still served, last and under the kind's name;
-* «🔗 All-in-One» → every subscription to basic / extended puts them on that built-in template, also
-  the ones made from a template of the same kind;
-* a template with active subscriptions cannot be deleted: «↪️ Перенести подписки» moves them to
-  another template (the same plan and per-subscription apply). A revoked subscription does not pin a
-  template: it goes back to the built-in of its kind when the template is deleted. The default and the
-  built-ins cannot be deleted.
+* «↪️ Перенести подписки» moves them to another template (the same plan and per-subscription apply);
+* the **delete** of a template with active subscriptions is «Перенести подписки в … и удалить»: a plan,
+  TOTP, the move, and the template is deleted once nothing uses it. When a subscription could not move,
+  the template stays and a repeat finishes. The default template first gives the mark to another one.
+  The last template cannot be deleted. A revoked subscription does not pin a template.
 
 Every change is in the audit log (`key_template_*`, `key_placeholder_*`, `key_single_type_saved`).
 
 ## Storage
 
-Schema v49: the table `bundle_templates` (the two built-ins are seeded), `key_bundles.template_id`
-(ON DELETE RESTRICT; every existing subscription gets the built-in of its kind) and
+Schema v49: the table `bundle_templates` («Базовая» and «Расширенная» are seeded), `key_bundles.template_id`
+(ON DELETE RESTRICT; every existing subscription gets the template of its kind) and
 `vpn_keys.name_rand` (every existing key gets one). The placeholders and the single key types are two
 `schema_meta` values. The subscription endpoint reads the template and the placeholders in the same
 pass as the bundle; the deploy restarts `vpn-bot-subscription` with the bot.
 
+Schema v51: `bundle_templates.description_en` (the English description; `description` is the Russian
+one) and `builtin = 0` everywhere: no template is locked any more. The descriptions of an admin's own
+templates were shown to everybody, so the migration writes them to both languages. The description of
+«Базовая» and «Расширенная» was seen by the admin only — now the users with Russian see it too.
+
 ## Rollback
 
-A template is undone in the bot: move its subscriptions back to a built-in and delete it. Nothing of
-this needs a version rollback; one to a release before v49 is a lower schema, so it restores the
-database of that release's deploy backup ([version-rollback.md](version-rollback.md)) — with
+Changes are undone in the bot: «↩️ Вернуть заводской вид» and «🔁 Применить к существующим», an own
+template by its delete with a move. Nothing of this needs a version rollback; one to a release with a
+schema below 51 restores the database of that release's deploy backup ([version-rollback.md](version-rollback.md)) — with
 everything written after it.
 
 ## After the deploy
 
-* «🧩 Шаблоны» lists «Базовая» and «⭐ Расширенная» with the number of their subscriptions;
-* a built-in's preview shows today's names; an existing subscription's link serves the same profiles
-  under the same names as before;
-* «Создать ключ» → «All-in-One» shows the same two choices as before.
+* «🧩 Шаблоны» lists the same templates with the same numbers of subscriptions, without 🔒;
+* an existing subscription's link serves the same profiles under the same names in the same order as
+  before;
+* «Создать ключ» → «All-in-One» shows the same choices; a description «Базовая» or «Расширенная» had is
+  now shown here too.

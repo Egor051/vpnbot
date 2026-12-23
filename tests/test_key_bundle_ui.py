@@ -41,7 +41,7 @@ from bot.handlers.keys import (
     _bundle_kind,
     _create_confirm_screen,
     create_key_bundle_ack,
-    create_key_bundle_kind,
+    create_key_bundle_template,
     create_key_choose_bundle,
     create_key_confirm,
     create_key_menu,
@@ -1318,7 +1318,7 @@ def test_choosing_a_kind_starts_the_note_step_and_reaches_the_service() -> None:
         callback = _Callback("keys:create:bundle:kind:basic")
         state = _State({"key_type": "bundle", "transport": "tcp", "cancel_target": "keys:create"})
         state.state = CreateKeyStates.waiting_bundle_kind
-        await create_key_bundle_kind(callback, state, services)  # type: ignore[arg-type]
+        await create_key_bundle_template(callback, state, services)  # type: ignore[arg-type]
 
         assert state.state == CreateKeyStates.waiting_note
         assert state.data["bundle_kind"] == "basic"

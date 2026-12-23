@@ -11,8 +11,12 @@ placeholders, the single keys and the visibility by role.
   subscription atomically through KeyBundleService, a report of the failures). A change
   of NAMES only reaches them at their next fetch — and the save asks for that
   confirmation first (:class:`NeedsConfirmation`).
-* A template with subscriptions cannot be deleted: its subscriptions move to another
-  template first (the same per-subscription apply).
+* Every template can be changed and deleted. One with subscriptions is deleted together
+  with a move of them to another template (the same per-subscription apply, then the
+  delete once nothing is left); the default one after another became the default; the
+  last one never.
+* A template may be empty while nobody can get it: it is offered to no one, cannot be
+  the default and takes no subscriptions.
 """
 
 from __future__ import annotations
@@ -20,9 +24,10 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from adapters.clock import ClockProvider
+from i18n import t
 from models.enums import AuditEntityType, UserRole
 from repositories.key_templates import KeyTemplateRepository
 from services.audit import AuditService
@@ -37,6 +42,7 @@ from services.key_bundles import (
 )
 from services.key_naming import PREFERENCE_MARKS, NameStyle, SingleNames, style_display_name
 from services.key_templates import (
+    FACTORY_MEMBERS,
     GROUP_ROUTES,
     KINDS,
     MEMBERS,
@@ -60,17 +66,23 @@ from services.key_templates import (
     render_name,
 )
 from services.relay import RelayCatalog
+from services.template_text import LANGUAGES, clean_description, template_title, titles_of
 from services.users import UserService
 
 logger = logging.getLogger(__name__)
 
 NAME_MAX = 40
-DESCRIPTION_MAX = 200
+# One Telegram message: the choice screen with every template's description must fit it.
+SCREEN_MAX = 4096
+# What a new template can start from: nothing, or a factory composition (in the code, so
+# it is there whatever became of the two templates once seeded from it).
+BASE_EMPTY = "empty"
+BASES: tuple[str, ...] = (BASE_EMPTY, *KINDS)
 # The single keys a user may be offered (AWG has no link name: its config file keeps its own).
 SINGLE_MEMBERS: tuple[str, ...] = MEMBERS
 # The kind's naming rule written as a name template: a hint the editor shows for a
 # member named «по стилю», and a starting point to type one's own name from.
-BUILTIN_NAME_TEXT: dict[tuple[str, str], str] = {
+STYLE_NAME_TEXT: dict[tuple[str, str], str] = {
     ("basic", "hysteria2"): "{label}_{relay}{flag}(alt.)",
     ("basic", "*"): "{label}_{relay}{flag}",
     ("extended", "*"): "{label}_{relay}{mark}",
@@ -111,8 +123,8 @@ def visible_to(visibility: str, role: UserRole) -> bool:
     return visibility == "approved" and role is UserRole.APPROVED_USER
 
 
-def builtin_name_text(kind: str, member: str) -> str:
-    return BUILTIN_NAME_TEXT.get((kind, member)) or BUILTIN_NAME_TEXT[kind, "*"]
+def style_name_text(kind: str, member: str) -> str:
+    return STYLE_NAME_TEXT.get((kind, member)) or STYLE_NAME_TEXT[kind, "*"]
 
 
 class KeyTemplateService:
@@ -136,13 +148,16 @@ class KeyTemplateService:
         self.relays = relays
         self.single_names = single_names
         self.flag = flag
+        # How long the choice screen with these templates is (bot/bundle_choice.py, the
+        # longest of the languages); None: nobody shows one. Set by bot/app.py.
+        self.choice_length: Callable[[Sequence[BundleTemplate]], Awaitable[int]] | None = None
 
     # ── reading ──────────────────────────────────────────────────────────────
 
     async def templates(self, actor_user_id: int) -> list[TemplateRow]:
         await self.users.require_superadmin(actor_user_id)
         usage = await self.repo.usage()
-        return [TemplateRow(t, usage.get(t.id, 0)) for t in await self.repo.list_all()]
+        return [TemplateRow(tpl, usage.get(tpl.id, 0)) for tpl in await self.repo.list_all()]
 
     async def template(self, actor_user_id: int, template_id: int) -> TemplateRow:
         await self.users.require_superadmin(actor_user_id)
@@ -150,10 +165,11 @@ class KeyTemplateService:
         return TemplateRow(template, (await self.repo.usage()).get(template.id, 0))
 
     async def offered(self, user_id: int) -> list[BundleTemplate]:
-        """The templates «Создать ключ» offers *user_id*: by visibility, the default first."""
+        """The templates «Создать ключ» offers *user_id*: by visibility, none that is empty;
+        the default first, then by age."""
         role = (await self.users.get_user(user_id)).role
-        shown = [t for t in await self.repo.list_all() if visible_to(t.visibility, role)]
-        return sorted(shown, key=lambda t: (not t.is_default, not t.builtin, t.id))
+        shown = [tpl for tpl in await self.repo.list_all() if tpl.members and visible_to(tpl.visibility, role)]
+        return sorted(shown, key=lambda tpl: (not tpl.is_default, tpl.id))
 
     async def single_types(self) -> dict[str, SingleType]:
         raw = await self.repo.single_types_raw()
@@ -185,74 +201,122 @@ class KeyTemplateService:
     # ── the templates ────────────────────────────────────────────────────────
 
     async def create(
-        self, actor_user_id: int, *, name: str, description: str = "", kind: str = "extended",
-        visibility: str = "approved", members: Sequence[TemplateMember] = (),
+        self, actor_user_id: int, *, name: str, description: str = "", description_en: str = "",
+        kind: str = "extended", visibility: str = "approved", members: Sequence[TemplateMember] = (),
+        source: BundleTemplate | None = None,
     ) -> BundleTemplate:
+        """*source*: the template this one copies."""
         await self.users.require_superadmin(actor_user_id)
-        clean = await self._checked(name=name, description=description, kind=kind, visibility=visibility,
-                                    members=members)
-        made = await self.repo.create(name=clean[0], description=clean[1], kind=kind, visibility=visibility,
-                                      members=tuple(members), now=self.clock.now(), actor=actor_user_id)
+        new = await self._checked(BundleTemplate(
+            id=0, name=name, kind=kind, members=tuple(members), description=description,
+            description_en=description_en, visibility=visibility), was=source)
+        await self._check_screen(None, new)
+        made = await self.repo.create(
+            name=new.name, description=new.description, description_en=new.description_en, kind=new.kind,
+            visibility=new.visibility, members=new.members, now=self.clock.now(), actor=actor_user_id)
         await self._audit(actor_user_id, "key_template_created", made, {})
         return made
 
+    async def create_from(self, actor_user_id: int, base: str) -> BundleTemplate:
+        """«Новый шаблон»: an empty one, or a factory composition (:data:`BASES`). Seen by
+        the admins only until the admin opens it to everybody: it is not finished yet."""
+        await self.users.require_superadmin(actor_user_id)
+        if base not in BASES:
+            raise InvalidOperation("unknown base", key="tpl_err_missing")
+        return await self.create(
+            actor_user_id, name=await self._free_name(t("tpl_new_name")), kind=base if base in KINDS else "extended",
+            visibility="admins", members=FACTORY_MEMBERS.get(base, ()))
+
     async def copy(self, actor_user_id: int, template_id: int) -> BundleTemplate:
-        """A copy to edit. A member named «по стилю» stays so: the copy of a built-in
-        serves exactly what the built-in does until the admin names a member."""
+        """A copy to edit, descriptions included. A member named «по стилю» stays so."""
         await self.users.require_superadmin(actor_user_id)
         source = await self._get(template_id)
-        members = source.members
-        base = f"{source.name} (copy)"[:NAME_MAX]
-        name, i = base, 2
-        while await self.repo.name_taken(name):
-            name, i = f"{base[: NAME_MAX - 4]} {i}", i + 1
-        return await self.create(actor_user_id, name=name, description=source.description, kind=source.kind,
-                                 visibility=source.visibility, members=members)
+        name = await self._free_name(f"{template_title(source)[: NAME_MAX - 8]} (copy)")
+        return await self.create(actor_user_id, name=name, description=source.description,
+                                 description_en=source.description_en, kind=source.kind,
+                                 visibility=source.visibility, members=source.members, source=source)
 
     async def update(
         self, actor_user_id: int, template_id: int, *, name: str | None = None, description: str | None = None,
-        kind: str | None = None, visibility: str | None = None, members: Sequence[TemplateMember] | None = None,
-        confirmed: bool = False,
+        description_en: str | None = None, kind: str | None = None, visibility: str | None = None,
+        members: Sequence[TemplateMember] | None = None, confirmed: bool = False,
     ) -> BundleTemplate:
-        """Save a change. A built-in keeps its name, kind and members. In use and the names
-        or the order of the ISSUED keys change: :class:`NeedsConfirmation` unless *confirmed*
-        — those subscriptions show it at their next fetch. A change of the members
-        themselves reaches them only through :meth:`apply`."""
+        """Save a change. In use and the names or the order of the ISSUED keys change:
+        :class:`NeedsConfirmation` unless *confirmed* — those subscriptions show it at their
+        next fetch. A change of the members themselves reaches them only through :meth:`apply`."""
         await self.users.require_superadmin(actor_user_id)
         old = await self._get(template_id)
-        new_members = tuple(members) if members is not None else old.members
-        if old.builtin:
-            new_members, name, kind = old.members, old.name, old.kind
-        new = BundleTemplate(
-            id=old.id, name=name if name is not None else old.name, kind=kind or old.kind, members=new_members,
-            slug=old.slug, description=description if description is not None else old.description,
-            builtin=old.builtin, is_default=old.is_default, visibility=visibility or old.visibility,
-        )
-        clean = await self._checked(name=new.name, description=new.description, kind=new.kind,
-                                    visibility=new.visibility, members=new.members, other_than=old.id)
         in_use = (await self.repo.usage()).get(old.id, 0)
+        new = await self._checked(replace(
+            old, name=name if name is not None else old.name, kind=kind or old.kind,
+            members=tuple(members) if members is not None else old.members,
+            description=description if description is not None else old.description,
+            description_en=description_en if description_en is not None else old.description_en,
+            visibility=visibility or old.visibility,
+        ), was=old, in_use=in_use)
+        await self._check_screen(old, new)
         if in_use and not confirmed and await self._presentation_changes(old, new):
             raise NeedsConfirmation(in_use)
-        await self.repo.update(old.id, name=clean[0], description=clean[1], kind=new.kind,
-                               visibility=new.visibility, members=new.members, now=self.clock.now())
+        await self.repo.update(old.id, name=new.name, description=new.description, description_en=new.description_en,
+                               kind=new.kind, visibility=new.visibility, members=new.members, now=self.clock.now())
         saved = await self._get(old.id)
         await self._audit(actor_user_id, "key_template_updated", saved, {
             "subscriptions": in_use, "members_changed": [m.member + "@" + m.route for m in old.members]
             != [m.member + "@" + m.route for m in new.members],
+            "changed": [f for f in ("name", "kind", "visibility", "description", "description_en", "members")
+                        if getattr(old, f) != getattr(new, f)],
         })
         return saved
+
+    async def with_description(self, actor_user_id: int, template_id: int, language: str, text: str) -> BundleTemplate:
+        """The template as it would be with *text* for a description in *language* — checked
+        like a save, nothing written: what the preview shows."""
+        await self.users.require_superadmin(actor_user_id)
+        if language not in LANGUAGES:
+            raise InvalidOperation("unknown language", key="tpl_err_missing")
+        old = await self._get(template_id)
+        clean = clean_description(text)
+        if not clean:
+            raise TemplateError("an empty description", key="tpl_err_desc_empty")
+        new = replace(old, description=clean) if language == "ru" else replace(old, description_en=clean)
+        await self._check_screen(old, new)
+        return new
+
+    async def set_description(self, actor_user_id: int, template_id: int, language: str, text: str) -> BundleTemplate:
+        """Save the description in *language*; '' — back to the automatic one."""
+        if language not in LANGUAGES:
+            raise InvalidOperation("unknown language", key="tpl_err_missing")
+        if language == "ru":
+            return await self.update(actor_user_id, template_id, description=text)
+        return await self.update(actor_user_id, template_id, description_en=text)
+
+    async def restore(self, actor_user_id: int, template_id: int) -> BundleTemplate:
+        """«↩️ Вернуть заводской вид» of a seeded template: its members, its style and its
+        name (unless another template took that one). Its descriptions, who sees it and the
+        default stay. The caller asked for the confirmation: subscriptions show the kind's
+        own names at their next fetch, their keys change only through :meth:`apply`."""
+        await self.users.require_superadmin(actor_user_id)
+        old = await self._get(template_id)
+        if old.slug not in FACTORY_MEMBERS:
+            raise InvalidOperation("not a seeded template", key="tpl_err_not_factory")
+        titles = titles_of(replace(old, name=old.slug))
+        free = not any(titles & titles_of(tpl) for tpl in await self.repo.list_all() if tpl.id != old.id)
+        return await self.update(actor_user_id, old.id, name=old.slug if free else old.name, kind=old.slug,
+                                 members=FACTORY_MEMBERS[old.slug], confirmed=True)
 
     async def set_default(self, actor_user_id: int, template_id: int) -> None:
         await self.users.require_superadmin(actor_user_id)
         template = await self._get(template_id)
+        if not template.members:
+            raise InvalidOperation("an empty template", key="tpl_err_empty")
         await self.repo.set_default(template.id, now=self.clock.now())
         await self._audit(actor_user_id, "key_template_default", template, {})
 
     async def delete(self, actor_user_id: int, template_id: int) -> None:
         await self.users.require_superadmin(actor_user_id)
         template = await self._get(template_id)
-        if template.builtin:
-            raise InvalidOperation("a built-in template", key="tpl_err_builtin")
+        if len(await self.repo.list_all()) == 1:
+            raise InvalidOperation("the last template", key="tpl_err_last")
         if template.is_default:
             raise InvalidOperation("the default template", key="tpl_err_default")
         count = (await self.repo.usage()).get(template.id, 0)
@@ -274,7 +338,7 @@ class KeyTemplateService:
             marker = next((r.label for r in relays.for_subscriptions if r.name == slot.relay), slot.relay or "")
             label = f"{_label_prefix(slot.member)}_{SAMPLE_RAND[:5]}"
             if slot.name is None:
-                # The style's name: the very rule a key of a built-in is named by.
+                # The style's name: the very rule such a key is named by.
                 name = style_display_name(label, slot.member, marker if slot.relay else None,
                                           NameStyle(template.kind), self.flag)
             else:
@@ -293,13 +357,17 @@ class KeyTemplateService:
     async def apply(
         self, actor_user_id: int, template_id: int, *, target_id: int | None = None,
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
-        should_stop: Callable[[], bool] | None = None,
+        should_stop: Callable[[], bool] | None = None, delete: bool = False,
     ) -> ReconcileSummary:
         """Bring every active subscription of *template_id* to the template's composition —
         or, with *target_id*, move them to that template. Each subscription atomically
         (KeyBundleService.reconcile_composition: a failed create is rolled back and the
         subscription stays as it was); one failure never stops the rest. *should_stop*
-        (the bot is shutting down) is asked between subscriptions only."""
+        (the bot is shutting down) is asked between subscriptions only. *delete* («Перенести и
+        удалить»): the template is deleted once nothing uses it (:meth:`gone` tells) — a
+        subscription that could not move keeps it, and a repeat finishes."""
+        if delete and target_id is None:
+            raise InvalidOperation("where to", key="tpl_err_in_use", params={"count": 0})
         report = await self._each(actor_user_id, template_id, target_id, dry_run=False, on_progress=on_progress,
                                   should_stop=should_stop)
         template = await self._get(template_id)
@@ -309,7 +377,13 @@ class KeyTemplateService:
             "failed": [r.bundle_id for r in report.with_outcome(ReconcileOutcome.FAILED, ReconcileOutcome.PARTIAL,
                                                                  ReconcileOutcome.SKIPPED)],
         })
+        if delete and not report.remaining and not template.is_default and await self.repo.delete(template.id):
+            await self._audit(actor_user_id, "key_template_deleted", template, {"moved_to": target_id})
         return report
+
+    async def gone(self, actor_user_id: int, template_id: int) -> bool:
+        await self.users.require_superadmin(actor_user_id)
+        return await self.repo.get(template_id) is None
 
     async def _each(
         self, actor_user_id: int, template_id: int, target_id: int | None, *, dry_run: bool,
@@ -319,6 +393,8 @@ class KeyTemplateService:
         await self.users.require_superadmin(actor_user_id)
         template = await self._get(template_id)
         target = await self._get(target_id) if target_id is not None else template
+        if not target.members:
+            raise InvalidOperation("an empty template", key="tpl_err_empty")
         bundle_ids = await self.repo.bundles_of(template.id)
         results: list[ReconcileResult] = []
         for i, bundle_id in enumerate(bundle_ids, start=1):
@@ -366,7 +442,8 @@ class KeyTemplateService:
     async def delete_placeholder(self, actor_user_id: int, name: str) -> None:
         """Refused while a template or a single key's name uses it."""
         await self.users.require_superadmin(actor_user_id)
-        users = [t.name for t in await self.repo.list_all() for m in t.members if m.name and name in placeholders_in(m.name)]
+        users = [template_title(tpl) for tpl in await self.repo.list_all()
+                 for m in tpl.members if m.name and name in placeholders_in(m.name)]
         users += [f"single:{m}" for m, st in (await self.single_types()).items() if st.name and name in placeholders_in(st.name)]
         if users:
             raise InvalidOperation("placeholder in use", key="tpl_err_ph_in_use",
@@ -400,20 +477,45 @@ class KeyTemplateService:
             raise NotFound("template not found", key="tpl_err_missing")
         return template
 
-    async def _checked(
-        self, *, name: str, description: str, kind: str, visibility: str, members: Sequence[TemplateMember],
-        other_than: int | None = None,
-    ) -> tuple[str, str]:
-        clean_name, clean_desc = " ".join(name.split()), description.strip()
-        if not clean_name or len(clean_name) > NAME_MAX:
+    async def _free_name(self, base: str) -> str:
+        """*base*, or *base* with the first number that makes it free."""
+        taken = {title for tpl in await self.repo.list_all() for title in titles_of(tpl)}
+        name, i = base[:NAME_MAX], 2
+        while name.casefold() in taken:
+            name, i = f"{base[: NAME_MAX - 5]} {i}", i + 1
+        return name
+
+    async def _check_screen(self, old: BundleTemplate | None, new: BundleTemplate) -> None:
+        """The choice screen with *new* (in place of *old*) fits one Telegram message. A screen
+        that is too long already may be saved shorter, never longer."""
+        if self.choice_length is None:
+            return
+        others = [tpl for tpl in await self.repo.list_all() if old is None or tpl.id != old.id]
+        got = await self.choice_length([*others, new])
+        if got > SCREEN_MAX and got > await self.choice_length([*others, old] if old is not None else others):
+            raise TemplateError("the choice screen", key="tpl_err_screen", params={"max": SCREEN_MAX, "got": got})
+
+    async def _checked(self, new: BundleTemplate, *, was: BundleTemplate | None = None, in_use: int = 0) -> BundleTemplate:
+        """*new* as it is stored; :class:`TemplateError` when it cannot be saved. *was*: the
+        template it comes from — a description that did not change is not checked again (an old
+        one may break today's rules, and is shown all the same). *in_use*: its active
+        subscriptions — with any, or as the default, it cannot be empty."""
+        name, members = " ".join(new.name.split()), new.members
+        if not name or len(name) > NAME_MAX:
             raise TemplateError("template name", key="tpl_err_tname", params={"max": NAME_MAX})
-        if len(clean_desc) > DESCRIPTION_MAX:
-            raise TemplateError("description", key="tpl_err_desc", params={"max": DESCRIPTION_MAX})
-        if await self.repo.name_taken(clean_name, other_than=other_than):
-            raise TemplateError("name taken", key="tpl_err_tname_taken", params={"name": clean_name})
-        if kind not in KINDS or visibility not in VISIBILITIES:
+        checked = replace(
+            new, name=name,
+            description=new.description if was is not None and was.description == new.description
+            else clean_description(new.description),
+            description_en=new.description_en if was is not None and was.description_en == new.description_en
+            else clean_description(new.description_en),
+        )
+        titles = titles_of(checked)
+        if any(titles & titles_of(tpl) for tpl in await self.repo.list_all() if tpl.id != new.id):
+            raise TemplateError("name taken", key="tpl_err_tname_taken", params={"name": template_title(checked)})
+        if new.kind not in KINDS or new.visibility not in VISIBILITIES:
             raise TemplateError("kind or visibility", key="tpl_err_members")
-        if not members:
+        if not members and (in_use or new.is_default):
             raise TemplateError("no members", key="tpl_err_no_members")
         # The reader's own limit (parse_members): a longer list could not be read back.
         if len(members) > MEMBERS_MAX:
@@ -434,7 +536,7 @@ class KeyTemplateService:
             if m.name is not None:
                 check_name_template(m.name, custom)
                 self._check_everywhere(m.name, m.member, m.route, placeholders)
-        return clean_name, clean_desc
+        return checked
 
     def _check_everywhere(
         self, text: str, member: str, route: str, placeholders: Sequence[Placeholder], *, with_main: bool = False
@@ -467,7 +569,7 @@ class KeyTemplateService:
         That is what they show at their NEXT fetch (the renderer reads the template live). A
         member added or removed gets or loses its key only through «применить», but the key of
         a removed one is served until then: last, and without the template's name."""
-        if old.members == new.members:
+        if old.members == new.members and old.kind == new.kind:
             return False
         issued = await self.repo.issued_slots(old.id)
         relays = self.relays.snapshot

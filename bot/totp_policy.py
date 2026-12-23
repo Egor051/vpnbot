@@ -101,13 +101,15 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     ),
     "admin_backup.backup_menu": "view: the backup and restore screen",
     # ── All-in-One ──────────────────────────────────────────────────────────────
-    "admin_bundles.admin_bundles_panel": "view: the bulk operations",
+    "admin_bundles.admin_bundles_panel": "view: the bulk operation and the way to the templates",
+    "admin_bundles.admin_bundles_removed": "view: an alert under a button of an older bot; nothing is planned or written",
     "admin_bundles.admin_bundles_plan": "view: a dry run (nothing written); the run is gated (bundles_reconcile)",
     # ── templates (docs/key-templates.md): offers and names; the apply / move is gated ─
     "admin_key_templates.tpl_menu": "view: the templates",
     "admin_key_templates.tpl_card": "view: a template, its members and the preview of its names",
-    "admin_key_templates.tpl_new": (
-        "safe: a new template (a copy of the default) — offered to no subscription until picked; audited"
+    "admin_key_templates.tpl_new": "view: what a new template starts from",
+    "admin_key_templates.tpl_new_from": (
+        "safe: a new template, empty or a factory composition — only admins see it, no subscription uses it; audited"
     ),
     "admin_key_templates.tpl_copy": "safe: a copy of a template — no subscription uses it yet; audited",
     "admin_key_templates.tpl_visibility": (
@@ -115,11 +117,23 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     ),
     "admin_key_templates.tpl_kind": "safe: the template's style for NEW subscriptions; existing ones change only by the gated apply",
     "admin_key_templates.tpl_default": "safe: which template is offered first; nothing issued changes; audited",
-    "admin_key_templates.tpl_delete_ask": "view: the confirmation of a delete",
+    "admin_key_templates.tpl_restore_ask": "view: the confirmation of the factory look",
+    "admin_key_templates.tpl_restore": (
+        "safe: a seeded template's members and names for NEW subscriptions; issued ones change display names only, "
+        "their keys by the gated apply; audited"
+    ),
+    "admin_key_templates.tpl_delete_ask": (
+        "view: the next step of a delete; the move of a used template's subscriptions is gated (key_templates_apply)"
+    ),
+    "admin_key_templates.tpl_delete_default": "safe: which template is offered first (its predecessor is being deleted); audited",
     "admin_key_templates.tpl_delete": "safe: a template no active subscription uses is deleted; audited",
-    "admin_key_templates.tpl_edit_ask": "step: asks for the template's name or description",
+    "admin_key_templates.tpl_edit_ask": "step: asks for the template's name",
     "admin_key_templates.tpl_name_input": "safe: the template's own name (a label on the admin's and the user's buttons)",
-    "admin_key_templates.tpl_desc_input": "safe: the template's description (a text on the choice screen)",
+    "admin_key_templates.tpl_description": "view: the descriptions on the choice screen, by language",
+    "admin_key_templates.tpl_description_ask": "step: asks for a description",
+    "admin_key_templates.tpl_desc_input": "step: the preview of the choice screen; nothing is saved",
+    "admin_key_templates.tpl_description_save": "safe: the template's description (a text on the choice screen); audited",
+    "admin_key_templates.tpl_description_auto": "safe: back to the automatic description on the choice screen; audited",
     "admin_key_templates.tpl_members": "view: the members editor",
     "admin_key_templates.tpl_member": "view: one member",
     "admin_key_templates.tpl_member_change": (

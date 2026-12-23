@@ -4,14 +4,17 @@ docs/key-templates.md. Opened from «🔗 All-in-One». The logic is
 services/key_templates_admin.KeyTemplateService; here are the screens:
 
 * the list, a template's card (its members and a preview of the names a sample key
-  gets), new = a copy of the default, copy, rename / describe, who sees it, its
-  style, the default, delete (refused for a built-in, the default, or one in use);
+  gets); new: empty or a factory composition; copy, rename, who sees it, its style, the
+  default, «↩️ Вернуть заводской вид» of the two seeded ones;
+* its description on the choice screen, one per language: the current text is sent to be
+  copied and changed, then the whole screen is shown as a user will see it, then saved;
 * the members editor: add (member, then route), up / down, a member's name template,
   back to the style's name, remove;
-* «применить к существующим (N)» and «перенести подписки»: a dry-run plan first (what
-  each subscription gets created / revoked), then «Выполнить» — dangerous (TOTP,
-  ``key_templates_apply``), run in the background through the SAME runner as the
-  All-in-One bulk runs (one at a time), with the same progress message and report;
+* «применить к существующим (N)», «перенести подписки» and the delete of a template in
+  use (a move, then the delete): a dry-run plan first (what each subscription gets
+  created / revoked), then «Выполнить» — dangerous (TOTP, ``key_templates_apply``), run in
+  the background through the SAME runner as the All-in-One bulk run (one at a time), with
+  the same progress message and report, continued after a restart of the bot;
 * a change of the names of a template in use asks first: its subscriptions show
   the new names at their next fetch;
 * the placeholders and the single key types (who may issue each, its name).
@@ -28,32 +31,40 @@ from typing import Any
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InaccessibleMessage, Message
+from aiogram.types import CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
+from bot.bundle_choice import automatic_description, choice_text, offered_now, screen_context
 from bot.bundles import require_subscription_ui
 from bot.container import Services
 from bot.fsm.states import KeyTemplateStates
 from bot.guards import require_superadmin
 from bot.handlers.admin_bundles import (
+    BULK_OP,
     ProgressReporter,
+    drop_run,
+    lost_members_block,
     reconcile_issue_blocks,
     reconcile_plan_steps_text,
     reconcile_report_text,
+    run_bulk,
+    run_reconcile,
     runner,
 )
 from bot.handlers.common import (
     InvalidCallbackData,
     answer_callback_error,
     answer_message_error,
+    recipient_locale,
     service_error_text,
 )
 from bot.keyboards import admin_key_templates as kb
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import Timer
+from bot.stored_message import StoredMessage
 from bot.totp_gate import require_totp
-from i18n import t
-from services.errors import InvalidOperation
+from i18n import t, use_locale
+from services.errors import InvalidOperation, ServiceError
 from services.key_bundles import ReconcileOutcome, ReconcileResult, ReconcileSummary
 from services.key_templates import (
     BUILTIN_PLACEHOLDERS,
@@ -76,16 +87,20 @@ from services.key_templates_admin import (
     NeedsConfirmation,
     SingleType,
     TemplateRow,
-    builtin_name_text,
+    style_name_text,
 )
-from utils.formatting import code, h
+from services.template_text import DESCRIPTION_MAX, LANGUAGES, from_message, own_description, plain, template_title
+from services.tracked_ops import TrackedOp
+from utils.formatting import code, h, pre
 
 router = Router()
 logger = logging.getLogger(__name__)
 
 _PENDING = "tpl_pending"
+_PENDING_DESCRIPTION = "tpl_pending_description"
 _LIST_LIMIT = 15
 _PREVIEW_LIMIT = 20
+_DESCRIPTION_SHOWN = 120
 _INPUT_MAX = 400
 _RELAY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 # «имя = значение» or «имя@сервер = значение» (сервер: main or a relay's name).
@@ -145,53 +160,52 @@ def _member_index(template: BundleTemplate, index: int) -> int:
     return index
 
 
-def _editable(template: BundleTemplate) -> BundleTemplate:
-    if template.builtin:
-        raise InvalidOperation("a built-in template", key="tpl_err_builtin")
-    return template
-
-
 # ── text ─────────────────────────────────────────────────────────────────────
-
-
-def _template_title(template: BundleTemplate) -> str:
-    return t(f"bundle_kind_{template.kind}") if template.builtin else template.name
 
 
 def menu_text(rows: list[TemplateRow]) -> str:
     lines = [t("tpl_menu_title"), "", t("tpl_menu_intro"), ""]
     for row in rows:
         tpl = row.template
-        marks = ("⭐ " if tpl.is_default else "") + ("🔒 " if tpl.builtin else "")
-        lines.append(t("tpl_menu_row", marks=marks, name=h(_template_title(tpl)),
-                       who=t(f"tpl_vis_{tpl.visibility}"), count=row.subscriptions))
+        lines.append(t("tpl_menu_row", marks="⭐ " if tpl.is_default else "", name=h(template_title(tpl)),
+                       who=t(f"tpl_vis_{tpl.visibility}"), count=row.subscriptions)
+                     + (f" — {t('tpl_empty_mark')}" if not tpl.members else ""))
     return "\n".join(lines)
 
 
 def _member_line(i: int, template: BundleTemplate, member: TemplateMember) -> str:
     name = code(member.name) if member.name is not None else t("tpl_name_style", text=code(
-        builtin_name_text(template.kind, member.member)))
+        style_name_text(template.kind, member.member)))
     return f"{i}. {h(kb.member_label(member.member))} · {h(kb.route_label(member.route))} — {name}"
+
+
+def _description_line(template: BundleTemplate, language: str) -> str:
+    """«📝 RU: …» on the card: the words of the admin's description, or that it is automatic."""
+    own = plain(own_description(template, language)).replace("\n", " ")
+    shown = own if len(own) <= _DESCRIPTION_SHOWN else own[: _DESCRIPTION_SHOWN - 1] + "…"
+    return t("tpl_card_desc", language=language.upper(), text=h(shown) if own else t("tpl_desc_auto"))
 
 
 def card_text(row: TemplateRow, preview: list[tuple[str, str]]) -> str:
     tpl = row.template
-    lines = [t("tpl_card_title", name=h(_template_title(tpl)))]
-    if tpl.builtin:
-        lines.append(t("tpl_card_builtin"))
-    if tpl.description:
-        lines.append(h(tpl.description))
-    lines += [
+    lines = [
+        t("tpl_card_title", name=h(template_title(tpl))),
+        *[_description_line(tpl, language) for language in LANGUAGES],
         "",
         t("tpl_card_fields", kind=t(f"bundle_kind_{tpl.kind}"), who=t(f"tpl_vis_{tpl.visibility}"),
           default=t("tpl_yes") if tpl.is_default else t("tpl_no"), count=row.subscriptions),
         "",
-        t("tpl_card_members"),
-        *[_member_line(i, tpl, m) for i, m in enumerate(tpl.members, start=1)],
-        "",
-        t("tpl_card_preview"),
-        *[f"• {h(slot)}: {code(name) if name else t('tpl_preview_empty')}" for slot, name in preview[:_PREVIEW_LIMIT]],
     ]
+    if tpl.members:
+        lines += [
+            t("tpl_card_members"),
+            *[_member_line(i, tpl, m) for i, m in enumerate(tpl.members, start=1)],
+            "",
+            t("tpl_card_preview"),
+            *[f"• {h(slot)}: {code(name) if name else t('tpl_preview_empty')}" for slot, name in preview[:_PREVIEW_LIMIT]],
+        ]
+    else:
+        lines.append(t("tpl_card_empty"))
     if len(preview) > _PREVIEW_LIMIT:
         lines.append(t("aio_list_more", count=len(preview) - _PREVIEW_LIMIT))
     if row.subscriptions:
@@ -214,6 +228,7 @@ def plan_text(title: str, summary: ReconcileSummary) -> str:
         noop=len(summary.with_outcome(ReconcileOutcome.NOOP)),
         skipped=len(summary.with_outcome(ReconcileOutcome.SKIPPED)),
     )]
+    parts.extend(lost_members_block(summary))
     if planned:
         lines = [_plan_line(result) for result in planned]
         shown = lines[:_LIST_LIMIT]
@@ -279,25 +294,34 @@ async def tpl_card(callback: CallbackQuery, services: Services, state: FSMContex
 
 @router.callback_query(F.data == "tpl:new")
 async def tpl_new(callback: CallbackQuery, services: Services) -> None:
-    """A new template: a copy of the default, to edit."""
+    """A new template: what to start from."""
     try:
         svc = await _enter(callback, services)
-        if svc is None or callback.from_user is None:
+        if svc is None:
             return
-        default = next((row.template for row in await svc.templates(callback.from_user.id) if row.template.is_default),
-                       None)
-        if default is None:
-            raise InvalidOperation("no default template", key="tpl_err_missing")
-        made = await svc.copy(callback.from_user.id, default.id)
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, t("tpl_new_ask"), reply_markup=kb.new_template_keyboard())
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:newb:(empty|basic|extended)$"))
+async def tpl_new_from(callback: CallbackQuery, services: Services) -> None:
+    """Make it: empty, or with a factory composition; only the admins see it at first."""
+    try:
+        svc = await _enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        made = await svc.create_from(callback.from_user.id, callback.data.removeprefix("tpl:newb:"))
         await safe_callback_answer(callback, t("tpl_created"))
-        await _show_card(callback.message, svc, callback.from_user.id, made.id)
+        await _show_card(callback.message, svc, callback.from_user.id, made.id, t("tpl_created_hidden"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
 @router.callback_query(F.data.startswith("tpl:copy:"))
 async def tpl_copy(callback: CallbackQuery, services: Services) -> None:
-    """A copy of this template (a built-in's names written out as templates)."""
+    """A copy of this template (names by the style stay by the style)."""
     try:
         svc = await _enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
@@ -337,7 +361,7 @@ async def tpl_kind(callback: CallbackQuery, services: Services) -> None:
             return
         (template_id,) = _ints(callback.data, "tpl:kind:", 1)
         row = await svc.template(callback.from_user.id, template_id)
-        tpl = _editable(row.template)
+        tpl = row.template
         await svc.update(callback.from_user.id, template_id, kind="basic" if tpl.kind == "extended" else "extended")
         await safe_callback_answer(callback, t("tpl_saved"))
         await _show_card(callback.message, svc, callback.from_user.id, template_id)
@@ -360,30 +384,109 @@ async def tpl_default(callback: CallbackQuery, services: Services) -> None:
         await answer_callback_error(callback, exc)
 
 
+@router.callback_query(F.data.regexp(r"^tpl:rst:\d{1,9}$"))
+async def tpl_restore_ask(callback: CallbackQuery, services: Services) -> None:
+    """«↩️ Вернуть заводской вид» of a seeded template: what changes, then the confirmation."""
+    try:
+        svc = await _enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        (template_id,) = _ints(callback.data, "tpl:rst:", 1)
+        row = await svc.template(callback.from_user.id, template_id)
+        text = t("tpl_restore_ask", name=h(template_title(row.template)))
+        if row.subscriptions:
+            text += "\n\n" + t("tpl_restore_in_use", count=row.subscriptions)
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, text, reply_markup=kb.template_restore_keyboard(template_id))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:rstok:\d{1,9}$"))
+async def tpl_restore(callback: CallbackQuery, services: Services) -> None:
+    try:
+        svc = await _enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        (template_id,) = _ints(callback.data, "tpl:rstok:", 1)
+        await svc.restore(callback.from_user.id, template_id)
+        await safe_callback_answer(callback, t("tpl_saved"))
+        await _show_card(callback.message, svc, callback.from_user.id, template_id, t("tpl_restored"))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+# ── delete ───────────────────────────────────────────────────────────────────
+
+
+async def _show_delete(message: Message | InaccessibleMessage | None, svc: KeyTemplateService, actor: int,
+                       template_id: int) -> None:
+    """The next step of a delete: another default, where its subscriptions go, or the confirmation."""
+    rows = await svc.templates(actor)
+    row = next((row for row in rows if row.template.id == template_id), None)
+    if row is None:
+        raise InvalidOperation("template gone", key="tpl_err_missing")
+    if len(rows) == 1:
+        raise InvalidOperation("the last template", key="tpl_err_last")
+    name = h(template_title(row.template))
+    targets = [r.template for r in rows if r.template.id != template_id and r.template.members]
+    if (row.template.is_default or row.subscriptions) and not targets:
+        raise InvalidOperation("no template to use instead", key="tpl_err_no_target")
+    if row.template.is_default:
+        text, markup = t("tpl_delete_default_ask", name=name), kb.targets_keyboard(template_id, targets, "tpl:dd")
+    elif row.subscriptions:
+        text = t("tpl_delete_move_ask", name=name, count=row.subscriptions)
+        markup = kb.targets_keyboard(template_id, targets, "tpl:dmp", label="btn_tpl_delete_move", count=row.subscriptions)
+    else:
+        text, markup = t("tpl_delete_ask", name=name), kb.template_delete_keyboard(template_id)
+    await safe_edit_message_text(message, text, reply_markup=markup)
+
+
 @router.callback_query(F.data.startswith("tpl:del:"))
 async def tpl_delete_ask(callback: CallbackQuery, services: Services) -> None:
-    """The confirmation of a delete."""
+    """«🗑 Удалить»: the first of :func:`_show_delete`'s steps."""
     try:
         svc = await _enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         (template_id,) = _ints(callback.data, "tpl:del:", 1)
-        row = await svc.template(callback.from_user.id, template_id)
+        await _show_delete(callback.message, svc, callback.from_user.id, template_id)
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, t("tpl_delete_ask", name=h(row.template.name)),
-                                     reply_markup=kb.template_delete_keyboard(template_id))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:dd:\d{1,9}:\d{1,9}$"))
+async def tpl_delete_default(callback: CallbackQuery, services: Services) -> None:
+    """The delete of the default template: another one becomes the default, then the next step."""
+    try:
+        svc = await _enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        template_id, new_default = _ints(callback.data, "tpl:dd:", 2)
+        if template_id == new_default:
+            raise InvalidCallbackData(t("invalid_callback_btn"))
+        await svc.set_default(callback.from_user.id, new_default)
+        await _show_delete(callback.message, svc, callback.from_user.id, template_id)
+        await safe_callback_answer(callback, t("tpl_saved"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
 @router.callback_query(F.data.startswith("tpl:delok:"))
 async def tpl_delete(callback: CallbackQuery, services: Services) -> None:
-    """Delete — refused for a built-in, the default, or a template with subscriptions."""
+    """Delete a template no subscription uses. One that got a subscription or became the
+    default since the button was drawn goes back to the step that handles it."""
     try:
         svc = await _enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         (template_id,) = _ints(callback.data, "tpl:delok:", 1)
+        row = await svc.template(callback.from_user.id, template_id)
+        if row.template.is_default or row.subscriptions:
+            await _show_delete(callback.message, svc, callback.from_user.id, template_id)
+            await safe_callback_answer(callback)
+            return
         await svc.delete(callback.from_user.id, template_id)
         rows = await svc.templates(callback.from_user.id)
         await safe_callback_answer(callback, t("tpl_deleted"))
@@ -392,24 +495,21 @@ async def tpl_delete(callback: CallbackQuery, services: Services) -> None:
         await answer_callback_error(callback, exc)
 
 
-# ── typed name / description ─────────────────────────────────────────────────
+# ── typed name ───────────────────────────────────────────────────────────────
 
 
-@router.callback_query(F.data.regexp(r"^tpl:ed:\d{1,9}:[nd]$"))
+@router.callback_query(F.data.regexp(r"^tpl:ed:\d{1,9}:n$"))
 async def tpl_edit_ask(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """Ask for the new name (n) or description (d)."""
+    """Ask for the new name."""
     try:
         svc = await _enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        _, _, raw_id, field = callback.data.split(":")
-        row = await svc.template(callback.from_user.id, int(raw_id))
-        if field == "n":
-            _editable(row.template)
-        await state.set_state(KeyTemplateStates.name if field == "n" else KeyTemplateStates.description)
+        row = await svc.template(callback.from_user.id, int(callback.data.split(":")[2]))
+        await state.set_state(KeyTemplateStates.name)
         await state.update_data(tpl_id=row.template.id)
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, t("tpl_name_ask" if field == "n" else "tpl_desc_ask"),
+        await safe_edit_message_text(callback.message, t("tpl_name_ask"),
                                      reply_markup=kb.input_cancel_keyboard(f"tpl:t:{row.template.id}"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -417,26 +517,13 @@ async def tpl_edit_ask(callback: CallbackQuery, state: FSMContext, services: Ser
 
 @router.message(KeyTemplateStates.name)
 async def tpl_name_input(message: Message, state: FSMContext, services: Services) -> None:
-    await _field_input(message, state, services, "name")
-
-
-@router.message(KeyTemplateStates.description)
-async def tpl_desc_input(message: Message, state: FSMContext, services: Services) -> None:
-    await _field_input(message, state, services, "description")
-
-
-async def _field_input(message: Message, state: FSMContext, services: Services, field: str) -> None:
     try:
         svc = await _enter_message(message, state, services)
         if svc is None or message.from_user is None:
             return
         template_id = int((await state.get_data()).get("tpl_id") or 0)
-        text = (message.text or "")[:_INPUT_MAX]
         try:
-            if field == "name":
-                await svc.update(message.from_user.id, template_id, name=text)
-            else:
-                await svc.update(message.from_user.id, template_id, description="" if text.strip() == "-" else text)
+            await svc.update(message.from_user.id, template_id, name=(message.text or "")[:_INPUT_MAX])
         except InvalidOperation as exc:
             await message.answer(f"{h(service_error_text(exc))}\n{t('tpl_try_again')}",
                                  reply_markup=kb.input_cancel_keyboard(f"tpl:t:{template_id}"))
@@ -448,13 +535,138 @@ async def _field_input(message: Message, state: FSMContext, services: Services, 
         await answer_message_error(message, exc)
 
 
+# ── the description on the choice screen ─────────────────────────────────────
+
+
+@router.callback_query(F.data.regexp(r"^tpl:ed:\d{1,9}:d$"))
+async def tpl_description(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """«📝 Описание»: in which language."""
+    try:
+        svc = await _enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        await _drop_input(state)
+        tpl = (await svc.template(callback.from_user.id, int(callback.data.split(":")[2]))).template
+        text = "\n".join([t("tpl_desc_title", name=h(template_title(tpl))), "", t("tpl_desc_intro"), "",
+                          *[_description_line(tpl, language) for language in LANGUAGES]])
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, text, reply_markup=kb.description_keyboard(tpl))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:dl:\d{1,9}:(ru|en)$"))
+async def tpl_description_ask(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """Send the current text (the admin's, else the automatic one) to copy, and ask for the new one."""
+    try:
+        svc = await _enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        _, _, raw_id, language = callback.data.split(":")
+        tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
+        current = own_description(tpl, language)
+        if not current:
+            available, relays, _main = await screen_context(services)
+            with use_locale(language):
+                current = automatic_description(tpl, available, relays)
+        await state.set_state(KeyTemplateStates.description)
+        await state.update_data(tpl_id=tpl.id, tpl_lang=language)
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(
+            callback.message, t("tpl_desc_ask", language=t(f"tpl_lang_{language}"), max=DESCRIPTION_MAX),
+            reply_markup=kb.description_input_keyboard(tpl, language),
+        )
+        if current and isinstance(callback.message, Message):
+            await callback.message.answer(pre(current))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:da:\d{1,9}:(ru|en)$"))
+async def tpl_description_auto(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """«↩️ Вернуть автоматическое»."""
+    try:
+        svc = await _enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        await _drop_input(state)
+        _, _, raw_id, language = callback.data.split(":")
+        await svc.set_description(callback.from_user.id, int(raw_id), language, "")
+        await safe_callback_answer(callback, t("tpl_saved"))
+        await _show_card(callback.message, svc, callback.from_user.id, int(raw_id))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+async def _choice_preview(services: Services, svc: KeyTemplateService, actor: int, template: BundleTemplate,
+                          language: str) -> tuple[str, bool]:
+    """The choice screen in *language* with *template* as it would be saved, as the people it
+    is meant for see it; and whether it is on their screen now."""
+    available, relays, main = await screen_context(services)
+    templates = [template if row.template.id == template.id else row.template for row in await svc.templates(actor)]
+    if template.visibility == "approved":
+        templates = [tpl for tpl in templates if tpl.visibility == "approved"]
+    shown = offered_now(templates, available, relays)
+    offered = any(tpl.id == template.id for tpl in shown)
+    with use_locale(language):
+        return choice_text(shown if offered else [*shown, template], available, relays, main_basic_visible=main), offered
+
+
+@router.message(KeyTemplateStates.description)
+async def tpl_desc_input(message: Message, state: FSMContext, services: Services) -> None:
+    """The typed description: checked, then the whole screen as a user will see it, and «Сохранить»."""
+    try:
+        svc = await _enter_message(message, state, services)
+        if svc is None or message.from_user is None:
+            return
+        data = await state.get_data()
+        template_id, language = int(data.get("tpl_id") or 0), str(data.get("tpl_lang") or "")
+        text = from_message(message.text or "", message.entities)
+        try:
+            tpl = await svc.with_description(message.from_user.id, template_id, language, text)
+        except InvalidOperation as exc:
+            await message.answer(f"{h(service_error_text(exc))}\n{t('tpl_try_again')}",
+                                 reply_markup=kb.input_cancel_keyboard(f"tpl:ed:{template_id}:d"))
+            return
+        screen, offered = await _choice_preview(services, svc, message.from_user.id, tpl, language)
+        # The input stays open: another text gives another preview, until saved or cancelled.
+        await state.update_data(**{_PENDING_DESCRIPTION: {
+            "id": template_id, "language": language, "text": own_description(tpl, language)}})
+        await message.answer(screen)
+        ask = t("tpl_desc_confirm")
+        await message.answer(ask if offered else f"{ask}\n\n{t('tpl_desc_not_offered')}",
+                             reply_markup=kb.description_confirm_keyboard(template_id))
+    except Exception as exc:
+        await answer_message_error(message, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:ds:\d{1,9}$"))
+async def tpl_description_save(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«Сохранить» under the preview: the text it showed (checked again)."""
+    try:
+        svc = await _enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        (template_id,) = _ints(callback.data, "tpl:ds:", 1)
+        pending: Any = (await state.get_data()).get(_PENDING_DESCRIPTION)
+        if not isinstance(pending, dict) or pending.get("id") != template_id:
+            raise InvalidOperation("nothing to confirm", key="tpl_nothing_pending")
+        await svc.set_description(callback.from_user.id, template_id, str(pending.get("language")), str(pending.get("text")))
+        await _drop_input(state)
+        await state.update_data(**{_PENDING_DESCRIPTION: None})
+        await safe_callback_answer(callback, t("tpl_saved"))
+        await _show_card(callback.message, svc, callback.from_user.id, template_id)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
 # ── members ──────────────────────────────────────────────────────────────────
 
 
 async def _show_members(message: Message | InaccessibleMessage | None, svc: KeyTemplateService, actor: int,
                         template_id: int, prefix: str = "") -> None:
-    tpl = _editable((await svc.template(actor, template_id)).template)
-    lines = [t("tpl_members_title", name=h(tpl.name)), "",
+    tpl = (await svc.template(actor, template_id)).template
+    lines = [t("tpl_members_title", name=h(template_title(tpl))), "",
              *[_member_line(i, tpl, m) for i, m in enumerate(tpl.members, start=1)], "", t("tpl_members_hint")]
     text = "\n".join(lines)
     await safe_edit_message_text(message, f"{prefix}\n\n{text}" if prefix else text,
@@ -499,7 +711,8 @@ async def tpl_members(callback: CallbackQuery, services: Services, state: FSMCon
 
 async def _show_member(message: Message | InaccessibleMessage | None, svc: KeyTemplateService, actor: int,
                        template_id: int, index: int) -> None:
-    tpl = _editable((await svc.template(actor, template_id)).template)
+    row = await svc.template(actor, template_id)
+    tpl = row.template
     index = _member_index(tpl, index)
     member = tpl.members[index]
     custom = list(await svc.placeholders())
@@ -510,7 +723,8 @@ async def _show_member(message: Message | InaccessibleMessage | None, svc: KeyTe
         "",
         _placeholders_help(custom),
     ])
-    await safe_edit_message_text(message, text, reply_markup=kb.member_keyboard(tpl, index))
+    removable = len(tpl.members) > 1 or not (tpl.is_default or row.subscriptions)
+    await safe_edit_message_text(message, text, reply_markup=kb.member_keyboard(tpl, index, removable=removable))
 
 
 @router.callback_query(F.data.startswith("tpl:mi:"))
@@ -536,7 +750,7 @@ async def tpl_member_change(callback: CallbackQuery, services: Services, state: 
         if svc is None or callback.from_user is None or callback.data is None:
             return
         _, verb, raw_id, raw_index = callback.data.split(":")
-        tpl = _editable((await svc.template(callback.from_user.id, int(raw_id))).template)
+        tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
         index = _member_index(tpl, int(raw_index))
         members = list(tpl.members)
         target = index
@@ -569,7 +783,7 @@ async def tpl_member_add(callback: CallbackQuery, services: Services) -> None:
         if svc is None or callback.from_user is None or callback.data is None:
             return
         (template_id,) = _ints(callback.data, "tpl:ma:", 1)
-        tpl = _editable((await svc.template(callback.from_user.id, template_id)).template)
+        tpl = (await svc.template(callback.from_user.id, template_id)).template
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, t("tpl_member_add_ask"),
                                      reply_markup=kb.member_add_keyboard(tpl.id))
@@ -587,7 +801,7 @@ async def tpl_member_add_route(callback: CallbackQuery, services: Services) -> N
         template_id, member_index = _ints(callback.data, "tpl:ma:", 2)
         if member_index >= len(MEMBERS):
             raise InvalidCallbackData(t("invalid_callback_btn"))
-        tpl = _editable((await svc.template(callback.from_user.id, template_id)).template)
+        tpl = (await svc.template(callback.from_user.id, template_id)).template
         relays = [relay.name for relay in services.relays.snapshot.relays]
         await safe_callback_answer(callback)
         await safe_edit_message_text(
@@ -617,7 +831,7 @@ async def tpl_member_add_done(callback: CallbackQuery, services: Services, state
             if not _RELAY_RE.match(name) or name not in {r.name for r in services.relays.snapshot.relays}:
                 raise InvalidCallbackData(t("invalid_callback_btn"))
             route = ROUTE_RELAY_PREFIX + name
-        tpl = _editable((await svc.template(callback.from_user.id, int(raw_id))).template)
+        tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
         members = [*tpl.members, TemplateMember(MEMBERS[member_index], route, None)]
         if not await _save_members(callback, state, svc, tpl, members, back=f"tpl:m:{tpl.id}"):
             return
@@ -635,7 +849,7 @@ async def tpl_member_name_ask(callback: CallbackQuery, state: FSMContext, servic
         if svc is None or callback.from_user is None or callback.data is None:
             return
         template_id, index = _ints(callback.data, "tpl:mn:", 2)
-        tpl = _editable((await svc.template(callback.from_user.id, template_id)).template)
+        tpl = (await svc.template(callback.from_user.id, template_id)).template
         index = _member_index(tpl, index)
         await state.set_state(KeyTemplateStates.member_name)
         await state.update_data(tpl_id=tpl.id, tpl_member=index)
@@ -658,7 +872,7 @@ async def tpl_member_name_input(message: Message, state: FSMContext, services: S
         data = await state.get_data()
         template_id, index = int(data.get("tpl_id") or 0), int(data.get("tpl_member") or 0)
         back = kb.input_cancel_keyboard(f"tpl:mi:{template_id}:{index}")
-        tpl = _editable((await svc.template(message.from_user.id, template_id)).template)
+        tpl = (await svc.template(message.from_user.id, template_id)).template
         if not 0 <= index < len(tpl.members):
             await state.set_state(None)
             raise InvalidOperation("member gone", key="tpl_err_missing")
@@ -706,14 +920,15 @@ async def tpl_confirm_names(callback: CallbackQuery, state: FSMContext, services
 # ── apply to existing / move ─────────────────────────────────────────────────
 
 
-async def _plan(callback: CallbackQuery, svc: KeyTemplateService, template_id: int, target_id: int | None) -> None:
+async def _plan(callback: CallbackQuery, svc: KeyTemplateService, template_id: int, target_id: int | None,
+                *, delete: bool = False) -> None:
     if callback.from_user is None:
         return
     if runner.running:
         await safe_callback_answer(callback, t("aio_already_running"), show_alert=True)
         return
+    title = await _run_title(svc, callback.from_user.id, template_id, target_id, delete=delete)
     await safe_callback_answer(callback, t("aio_planning"))
-    title = await _run_title(svc, callback.from_user.id, template_id, target_id)
     try:
         summary = await svc.plan_apply(callback.from_user.id, template_id, target_id=target_id)
     except Exception as exc:
@@ -721,20 +936,24 @@ async def _plan(callback: CallbackQuery, svc: KeyTemplateService, template_id: i
         await safe_edit_message_text(callback.message, t("aio_failed", title=h(title), error=h(service_error_text(exc))),
                                      reply_markup=kb.template_back_keyboard(template_id))
         return
+    if delete and not summary.results:  # its subscriptions are gone since the button was drawn
+        await _show_delete(callback.message, svc, callback.from_user.id, template_id)
+        return
     has_changes = bool(summary.with_outcome(ReconcileOutcome.PLANNED))
     await safe_edit_message_text(
         callback.message, plan_text(title, summary),
-        reply_markup=kb.apply_confirm_keyboard(template_id, target_id) if has_changes
+        reply_markup=kb.apply_confirm_keyboard(template_id, target_id, delete=delete) if has_changes
         else kb.template_back_keyboard(template_id),
     )
 
 
-async def _run_title(svc: KeyTemplateService, actor: int, template_id: int, target_id: int | None) -> str:
+async def _run_title(svc: KeyTemplateService, actor: int, template_id: int, target_id: int | None, *,
+                     delete: bool = False) -> str:
     source = (await svc.template(actor, template_id)).template
     if target_id is None:
-        return t("tpl_apply_title", name=_template_title(source))
+        return t("tpl_apply_title", name=template_title(source))
     target = (await svc.template(actor, target_id)).template
-    return t("tpl_move_title", name=_template_title(source), target=_template_title(target))
+    return t("tpl_delete_title" if delete else "tpl_move_title", name=template_title(source), target=template_title(target))
 
 
 @router.callback_query(F.data.startswith("tpl:ap:"))
@@ -758,45 +977,51 @@ async def tpl_move_targets(callback: CallbackQuery, services: Services) -> None:
         if svc is None or callback.from_user is None or callback.data is None:
             return
         (template_id,) = _ints(callback.data, "tpl:mv:", 1)
-        targets = [row.template for row in await svc.templates(callback.from_user.id) if row.template.id != template_id]
+        targets = [row.template for row in await svc.templates(callback.from_user.id)
+                   if row.template.id != template_id and row.template.members]
+        if not targets:
+            raise InvalidOperation("no template to move to", key="tpl_err_no_target")
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, t("tpl_move_ask"),
-                                     reply_markup=kb.move_targets_keyboard(template_id, targets))
+                                     reply_markup=kb.targets_keyboard(template_id, targets, "tpl:mvp"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.startswith("tpl:mvp:"))
+@router.callback_query(F.data.startswith("tpl:mvp:") | F.data.startswith("tpl:dmp:"))
 async def tpl_move_plan(callback: CallbackQuery, services: Services) -> None:
-    """The plan of a move (nothing written)."""
+    """The plan of a move — or of a move and the delete (``dmp``). Nothing written."""
     try:
         svc = await _enter(callback, services)
         if svc is None or callback.data is None:
             return
-        template_id, target_id = _ints(callback.data, "tpl:mvp:", 2)
+        prefix = callback.data[: len("tpl:mvp:")]
+        template_id, target_id = _ints(callback.data, prefix, 2)
         if template_id == target_id:
             raise InvalidCallbackData(t("invalid_callback_btn"))
-        await _plan(callback, svc, template_id, target_id)
+        await _plan(callback, svc, template_id, target_id, delete=prefix == "tpl:dmp:")
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.startswith("tpl:apr:") | F.data.startswith("tpl:mvr:"))
+@router.callback_query(F.data.startswith("tpl:apr:") | F.data.startswith("tpl:mvr:") | F.data.startswith("tpl:dmr:"))
 async def tpl_apply_run(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
-    """Run the confirmed apply / move in the background. Dangerous (TOTP): it creates
-    and revokes keys in every subscription of the template."""
+    """Run the confirmed apply / move / move and delete in the background. Dangerous (TOTP): it
+    creates and revokes keys in every subscription of the template."""
     try:
         svc = await _enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None or callback.message is None:
             return
-        if callback.data.startswith("tpl:apr:"):
-            (template_id,) = _ints(callback.data, "tpl:apr:", 1)
-            target_id: int | None = None
+        prefix = callback.data[: len("tpl:apr:")]
+        target_id: int | None = None
+        if prefix == "tpl:apr:":
+            (template_id,) = _ints(callback.data, prefix, 1)
         else:
-            template_id, target_id = _ints(callback.data, "tpl:mvr:", 2)
+            template_id, target_id = _ints(callback.data, prefix, 2)
             if template_id == target_id:
                 raise InvalidCallbackData(t("invalid_callback_btn"))
-        title = await _run_title(svc, callback.from_user.id, template_id, target_id)
+        delete = prefix == "tpl:dmr:"
+        title = await _run_title(svc, callback.from_user.id, template_id, target_id, delete=delete)
         if not await require_totp(callback, state, services, action="key_templates_apply"):
             return
     except Exception as exc:
@@ -806,32 +1031,87 @@ async def tpl_apply_run(callback: CallbackQuery, services: Services, state: FSMC
     if runner.running:
         await safe_callback_answer(callback, t("aio_already_running"), show_alert=True)
         return
-    runner.start(run_apply(svc, callback.message, callback.from_user.id, template_id, target_id, title))
+    runner.start(run_apply(services, svc, StoredMessage(callback.message), callback.from_user.id, template_id, target_id,
+                           title, delete=delete))
     await safe_callback_answer(callback, t("aio_started"))
 
 
 async def run_apply(
+    services: Services,
     svc: KeyTemplateService,
-    message: Message | InaccessibleMessage,
+    screen: StoredMessage,
     actor_user_id: int,
     template_id: int,
     target_id: int | None,
     title: str,
     *,
+    delete: bool = False,
     timer: Timer | None = None,
 ) -> None:
-    """The background run: progress while it goes, the report when done. Never raises."""
-    progress = ProgressReporter(message, title, timer=timer)
-    try:
-        await progress.start()
-        summary = await progress.view.run(svc.apply(
-            actor_user_id, template_id, target_id=target_id, on_progress=progress, should_stop=runner.stop_requested,
-        ))
-        await progress.finish(reconcile_report_text(h(title), summary), kb.template_back_keyboard(template_id))
-    except Exception as exc:
-        logger.exception("Template apply failed")
-        await progress.finish(t("aio_failed", title=h(title), error=h(service_error_text(exc))),
-                              kb.template_back_keyboard(template_id), ok=False)
+    """The background run (bot/handlers/admin_bundles.run_bulk). Never raises."""
+
+    async def work(progress: ProgressReporter) -> ReconcileSummary:
+        return await svc.apply(actor_user_id, template_id, target_id=target_id, on_progress=progress,
+                               should_stop=runner.stop_requested, delete=delete)
+
+    async def result(summary: ReconcileSummary) -> tuple[str, InlineKeyboardMarkup]:
+        text = reconcile_report_text(h(title), summary)
+        if not delete:
+            return text, kb.template_back_keyboard(template_id)
+        if await svc.gone(actor_user_id, template_id):
+            return f"{text}\n\n{t('tpl_deleted_after_move')}", kb.menu_back_keyboard()
+        return f"{text}\n\n{t('tpl_not_deleted')}", kb.template_back_keyboard(template_id)
+
+    await run_bulk(services, screen, actor_user_id,
+                   {"what": "apply", "template": template_id, "target": target_id, "delete": delete},
+                   title, work, result, kb.template_back_keyboard(template_id), timer=timer)
+
+
+async def resume_bulk_run(bot: Any, services: Services, op: TrackedOp) -> None:
+    """After a restart of the bot: the bulk run it was in the middle of goes on in its message
+    (services/tracked_ops.py). What is done already is not done twice: each subscription is
+    looked at again, and one in shape is left alone."""
+    svc = services.key_templates
+    screen = StoredMessage(bot=bot, chat_id=op.chat_id if op.chat_id is not None else op.initiator, message_id=op.message_id)
+    with use_locale(await recipient_locale(services, op.initiator)):
+        if op.data.get("what") == "sync":
+            run = run_reconcile(services, screen, op.initiator)
+        elif op.data.get("what") == "apply" and svc is not None:
+            try:
+                template_id, delete = int(op.data["template"]), bool(op.data.get("delete"))
+                target_id = int(op.data["target"]) if op.data.get("target") is not None else None
+                if delete and await svc.gone(op.initiator, template_id):  # stopped after the last step
+                    await drop_run(services)
+                    await screen.edit(None, t("tpl_deleted_after_move"), reply_markup=kb.menu_back_keyboard())
+                    return
+                title = await _run_title(svc, op.initiator, template_id, target_id, delete=delete)
+            except (KeyError, TypeError, ValueError, ServiceError) as exc:
+                logger.warning("the bulk run cannot go on after the restart: %s", type(exc).__name__)
+                await drop_run(services)
+                error = service_error_text(exc) if isinstance(exc, ServiceError) else t("tpl_err_missing")
+                await screen.edit(None, t("aio_failed", title=t("tpl_run_title"), error=h(error)),
+                                  reply_markup=kb.menu_back_keyboard())
+                return
+            run = run_apply(services, svc, screen, op.initiator, template_id, target_id, title, delete=delete)
+        else:
+            await drop_run(services)
+            return
+        if runner.running:  # started by hand in the meantime: that one is the stored run now
+            run.close()
+            return
+        runner.start(run)
+
+
+def install_bulk_resumer(bot: Any, services: Services) -> None:
+    """Register :func:`resume_bulk_run` with services.tracked_ops (bot/app.py)."""
+    ops = getattr(services, "tracked_ops", None)
+    if ops is None:
+        return
+
+    async def resume(op: TrackedOp) -> None:
+        await resume_bulk_run(bot, services, op)
+
+    ops.register(BULK_OP, resume)
 
 
 # ── placeholders ─────────────────────────────────────────────────────────────

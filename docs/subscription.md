@@ -60,15 +60,15 @@ Canonical references live where every other feature's do:
 
 ### Two kinds of all-in-one
 
-The kind is chosen in the create wizard (a screen after the AmneziaWG notice that explains
-both) and stored in `key_bundles.kind`. A user cannot change it afterwards; the only way to
-change it is the superadmin's bulk reconcile, see
-[Bringing existing bundles in line](#bringing-existing-bundles-in-line).
+A bundle is made from a **template** ([key-templates.md](key-templates.md)), chosen in the create
+wizard (a screen after the AmneziaWG notice that describes each) and recorded in
+`key_bundles.template_id`. The template's style is the bundle's kind, stored in `key_bundles.kind`.
+A user cannot change either afterwards; the superadmin moves subscriptions between templates.
 
-The two kinds are the two built-in **templates** ([key-templates.md](key-templates.md)): a bundle
-records its template in `key_bundles.template_id`, and a bundle of a built-in is served exactly as
-described here. An admin's own template sets the members, their order and their display names; the
-endpoint reads it (and the placeholders) in the same pass as the bundle.
+Two templates are there from the start, «Базовая» (basic) and «Расширенная» (extended). As long as
+their members are not changed, their bundles are served exactly as described here. A changed one, or
+an admin's own, sets the members, their order and their display names; the endpoint reads it (and
+the placeholders) in the same pass as the bundle.
 
 | | basic | extended |
 |---|---|---|
@@ -131,16 +131,20 @@ existing bundles by itself (one relay's members are added and removed by the «�
 buttons on its page, [above](#two-kinds-of-all-in-one)). The superadmin brings them in
 line from the admin panel → «🧩 Протоколы и маршрутизация» → **«🔗 All-in-One»** (shown only while `SUBSCRIPTION_ENABLED=true`):
 
-- **«Перевести все подписки в базовый вид»** — every active bundle gets the composition a
-  **new basic** bundle would get right now: VLESS (TCP) and Hysteria2, plus their copies through
-  every relay that is enabled and «в подписках» («🛰 Relay»). The **VLESS (HTTP) children are deleted** (backend client, DB row,
-  traffic archived to the deleted-key totals, audit — the same path as deleting a key), the
-  missing members are created, and the kind becomes `basic`.
-- **«Дополнить все подписки по текущим настройкам»** — the same without changing the kind:
-  e.g. adds the keys of a protocol switched on after the subscriptions were issued.
+- **«🔄 Синхронизировать подписки с настройками»** — every active bundle gets the composition its
+  own [template](key-templates.md) would give a new bundle right now: missing members are created
+  (e.g. the keys of a protocol switched on after the subscriptions were issued), and children the
+  composition no longer holds are **deleted** (backend client, DB row, traffic archived to the
+  deleted-key totals, audit — the same path as deleting a key).
 
-Both start with a **dry run** over every active bundle — «bundles N, keys to create X, to
-delete Y», plus the bundles that will be skipped and why — and change nothing until confirmed.
+Moving the subscriptions of one template to another (for instance every «Расширенная» to
+«Базовая») is «🧩 Шаблоны» → the template's card → «↪️ Перенести подписки»
+([key-templates.md](key-templates.md#a-change-of-a-template-in-use)).
+
+The run starts with a **dry run** over every active bundle — «bundles N, keys to create X, to
+delete Y», plus the bundles that will be skipped and why — and changes nothing until confirmed. When
+keys are to be deleted, «⚠️ Ключи пропадут из подписок» lists the servers and the protocols, each
+with the number of subscriptions that lose it.
 The run then goes bundle by bundle in the background, editing a progress message at most once
 every 3 s; one bundle's error does not stop the rest, and the final report lists what changed,
 what was skipped (with the reason) and what failed.
@@ -166,8 +170,8 @@ Rules for each bundle:
 - Every VLESS key created or deleted is one Xray config apply (with `XRAY_APPLY_MODE=restart`,
   one Xray restart), exactly like creating or deleting a standalone key.
 - **Stopping the bot mid-run** (restart, deploy) lets the run finish the bundle it is on and
-  stops it before the database closes (up to 60 s); the report counts the bundles not reached —
-  run the operation again for them.
+  stops it before the database closes (up to 60 s). The run is stored, and the restarted bot
+  continues it in the same message.
 
 ### Fail-closed behaviour
 
@@ -254,10 +258,10 @@ guard before any service is reached. There is **no new button in the main menu**
 
 | Where | What |
 |---|---|
-| **Create key** | An «All-in-One» option next to VLESS / AmneziaWG / Hysteria2. After the AmneziaWG notice it asks for the **kind** (basic / extended, both explained), then reuses the ordinary create wizard (note → expiry → confirm). The result screen lists what the bundle actually contains and names any protocol left out because its backend is off. Admins create a bundle through this same wizard; the admin «issue a key to a user» flow has no all-in-one option. |
+| **Create key** | An «All-in-One» option next to VLESS / AmneziaWG / Hysteria2. After the AmneziaWG notice it asks for the **template** (each described, in the user's language), then reuses the ordinary create wizard (note → expiry → confirm). The result screen lists what the bundle actually contains and names any protocol left out because its backend is off. Admins create a bundle through this same wizard; the admin «issue a key to a user» flow has no all-in-one option. |
 | **My keys** | An ordinary entry in the list, sorted by creation date among the keys and numbered from the same running count as them. |
 | **Bundle card** | The same five actions a key card has — Config · Stats · Revoke · Note · Delete — plus a line saying AmneziaWG is issued as a **separate key**. |
-| **Admin panel → «🧩 Протоколы» → «🔗 All-in-One»** | Superadmin only: the two bulk operations of [Bringing existing bundles in line](#bringing-existing-bundles-in-line). |
+| **Admin panel → «🧩 Протоколы» → «🔗 All-in-One»** | Superadmin only: the templates and the bulk sync of [Bringing existing bundles in line](#bringing-existing-bundles-in-line). |
 
 - **Config** shows `https://<host>[:<port>]/sub/<token>`. The host is **not a setting of its
   own**: it is `HYSTERIA2_SNI` (falling back to `HYSTERIA2_HOST`), because the endpoint

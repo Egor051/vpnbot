@@ -14,8 +14,9 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from bot.formatters import bundle_status_text, bundle_title
 from i18n import t
 from models.dto import KeyBundle
-from models.enums import KeyBundleKind, KeyBundleStatus
+from models.enums import KeyBundleStatus
 from services.key_templates import BundleTemplate
+from services.template_text import template_title
 
 # The bundle is usable (and revocable) only while it is active; a revoked one
 # keeps stats/note/delete exactly like a revoked key does.
@@ -79,41 +80,19 @@ def bundle_awg_ack_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def bundle_kind_keyboard(
-    kinds: Sequence[KeyBundleKind] = (KeyBundleKind.BASIC, KeyBundleKind.EXTENDED),
-) -> InlineKeyboardMarkup:
-    """The kind choice of the all-in-one wizard: one row per offered kind, cancel.
-
-    *kinds* is what :func:`bot.protocol_texts.bundle_kinds` offers right now, the
-    same list the prompt above it describes.
-    """
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=t(f"bundle_kind_{kind.value}"),
-                    callback_data=f"keys:create:bundle:kind:{kind.value}",
-                )
-            ]
-            for kind in kinds
-        ]
-        + [[InlineKeyboardButton(text=t("btn_cancel"), callback_data="cancel")]]
-    )
-
-
 def bundle_template_keyboard(templates: Sequence[BundleTemplate]) -> InlineKeyboardMarkup:
-    """The template choice of the all-in-one wizard once an admin template is offered.
+    """The template choice of the all-in-one wizard: one row each in the order given, then cancel.
 
-    A built-in keeps its kind's label («Базовая» / «Расширенная»), an admin's own
-    template shows its name; one row each in the order given, then cancel. Only the
-    template id travels in the callback — the handler checks the user may pick it.
+    Only the template's id travels in the callback — the handler checks the user may pick it.
+    A template without one (bot/bundle_choice.seeded_templates: no template store) goes by its kind.
     """
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=t(f"bundle_kind_{template.kind}") if template.builtin else template.name,
-                    callback_data=f"keys:create:bundle:tpl:{template.id}",
+                    text=template_title(template),
+                    callback_data=f"keys:create:bundle:tpl:{template.id}" if template.id
+                    else f"keys:create:bundle:kind:{template.kind}",
                 )
             ]
             for template in templates
