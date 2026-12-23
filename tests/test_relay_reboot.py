@@ -900,3 +900,11 @@ async def test_auto_for_all_relays(world: Any, panel_services: Any) -> None:
     text = callback.message.last_text
     assert t("relay_reboot_auto_unchanged", name=f"{first.label} · {first.name}", time="01:30") in text
     assert t("relay_reboot_auto_set", name=f"{second.label} · {second.name}", time="02:00", minutes=60) in text
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("the database is locked")
+
+    world.service.auto_reboot_offsets = broken
+    failed = _Callback(f"admin:relay:{first.id}:ag:rbt:auto")
+    await panel.relay_reboot_auto(failed, _State(), panel_services)  # type: ignore[arg-type]
+    assert failed.message.last_text.startswith("❌ "), "«работаю…» never stays hanging"

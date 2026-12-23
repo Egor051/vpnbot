@@ -433,7 +433,8 @@ MODES: dict[str, Mode] = {
     "packages": Mode(
         helper="vpn-bot-wizard-packages",
         read_only=False,
-        params={"scope": Param("enum", "security", choices=("security", "all"))},
+        params={"scope": Param("enum", "security", choices=("security", "all")), "repair": Param("bool", "0"),
+                "check": Param("bool", "0")},
         timeouts={"plan": 900, "apply": 5400, "verify": 300, "rollback": 60},
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY — the listeners, WARP's routes and

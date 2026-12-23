@@ -106,9 +106,12 @@ class _State:
 class _Callback:
     def __init__(self, data: str, user_id: int = 100) -> None:
         self.from_user = SimpleNamespace(id=user_id, username="user", first_name="User")
-        self.message = SimpleNamespace(edits=[])
+        self.message = SimpleNamespace(edits=[], answers=[], answer=self._message_answer)
         self.data = data
         self.answers: list[tuple[str, bool | None]] = []
+
+    async def _message_answer(self, text: str, **_: object) -> None:
+        self.message.answers.append(text)
 
     async def answer(self, text: str | None = None, show_alert: bool | None = None, **kwargs: object) -> None:
         self.answers.append((text or "", show_alert))
@@ -598,9 +601,7 @@ def test_old_key_config_callback_after_revoke_is_safely_rejected(monkeypatch: py
             _RateLimiter(),
             None,
         )  # type: ignore[arg-type]
-        assert callback.answers == [
-            ("", None),
-            ("Конфигурация доступна только для активного ключа", True),
-        ]
+        assert callback.answers == [("", None)]
+        assert callback.message.answers == ["Конфигурация доступна только для активного ключа"]
 
     asyncio.run(run())

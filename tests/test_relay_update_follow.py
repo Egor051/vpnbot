@@ -17,7 +17,10 @@ bot/handlers/admin_relays.py ``_follow_deploy``) instead of drawing ❌:
   old answer with the new text;
 * «Обновить» / «Откатить» attach to a deploy already running on the relay;
 * a relay behind the hub is followed through the hub;
-* every outcome is audited exactly once.
+* every outcome is audited exactly once;
+* a second run right after this one («already at vX») never takes its verdict: the followed run
+  is pinned by its ``started_at`` and found in ``past`` — or, from an agent before 16, by the
+  commit the later run began from; a noop shows no steps.
 
 Everything runs on the fake clock (tests/fake_timer.py) against the fake ssh client.
 """
@@ -58,10 +61,12 @@ from services.relays import (
     UPDATE_UNREACHABLE_LIMIT_SECONDS,
     RelayDeployDetached,
     judge_update,
+    own_update,
     unit_gone_update,
 )
 from services.tracked_ops import (
     FINISHED,
+    GONE_POLLS,
     MAX_AGE_SECONDS,
     MAX_OPS,
     META_KEY,
@@ -85,6 +90,21 @@ REFUSED = RelaySshError("ssh: connect refused", key="relay_ssh_failed",
 Answer = Callable[[], AgentReply]
 
 
+_epoch = 0
+
+
+@pytest.fixture(autouse=True)
+def _one_moment() -> None:
+    """The test's «now»: a relay writes a run's ``started_at`` once, so every answer about it has
+    the same one. Read from the clock at each answer it moved with the second — another run."""
+    global _epoch
+    _epoch = int(time.time())
+
+
+def _now() -> int:
+    return _epoch
+
+
 # ── the relay: a deploy that goes on after its session died ──────────────────
 
 
@@ -94,7 +114,7 @@ def status(state: str, *, age: int = 0, kind: str = "update", unit: str | None =
     before 12, which does not say)."""
 
     def make() -> AgentReply:
-        update = {"state": state, "kind": kind, "started_at": int(time.time()) - age, **extra}
+        update = {"state": state, "kind": kind, "started_at": _now() - age, **extra}
         payload: dict[str, Any] = {"ok": True, "update": update}
         if unit is not None:
             payload["unit"] = unit
@@ -397,7 +417,7 @@ async def test_a_quick_retry_never_takes_the_previous_runs_verdict(prod: Env, fa
     verdict (Codex review of PR #411); this run's «running», then its «succeeded», are."""
     await _agent_v(prod, "12")
     services = _svc(prod)
-    old = {"state": "succeeded", "kind": "update", "started_at": int(time.time()) - 30, "message": "updated to v9.0.0"}
+    old = {"state": "succeeded", "kind": "update", "started_at": _now() - 30, "message": "updated to v9.0.0"}
 
     def previous() -> AgentReply:
         return AgentReply(0, {"ok": True, "update": dict(old), "unit": "inactive"})
@@ -422,7 +442,7 @@ async def test_a_restart_after_the_audit_never_audits_the_run_again(prod: Env, f
     await _agent_v(prod, "12")
     services = _svc(prod)
     done = AgentReply(0, {"ok": True, "update": {"state": "succeeded", "kind": "update",
-                                                 "started_at": int(time.time()), "message": "updated to v9.1.0"}})
+                                                 "started_at": _now(), "message": "updated to v9.1.0"}})
     relay = Relay(prod, [status("running")], ends_with=done)
     relay.status_gate = asyncio.Event()
     _run, task = await _start(prod, services, relay, fake_timer)
@@ -570,7 +590,7 @@ class FakeBot:
 
 
 def _op(*, age: int = 60, command: str = "update", message_id: int | None = 77) -> TrackedOp:
-    return TrackedOp(kind=ui.DEPLOY_OP_KIND, target="1", started_at=int(time.time()) - age, initiator=ADMIN,
+    return TrackedOp(kind=ui.DEPLOY_OP_KIND, target="1", started_at=_now() - age, initiator=ADMIN,
                      chat_id=ADMIN, message_id=message_id, data={"command": command})
 
 
@@ -632,13 +652,17 @@ async def test_a_restart_after_it_failed_shows_the_failure(prod: Env, fake_timer
 
 async def test_a_unit_killed_without_a_verdict_is_a_failure(prod: Env, fake_timer: Any) -> None:
     """update.json still «running» but the agent (12) says its unit is gone (killed, the
-    relay rebooted): the failure ``update`` itself reports then — not a wait of 4 hours."""
+    relay rebooted): the failure ``update`` itself reports then — not a wait of 4 hours.
+    Believed after three answers in a row over a minute (services/tracked_ops.py steady)."""
     await _agent_v(prod, "12")
     services = _svc(prod)
     bot = FakeBot()
-    Relay(prod, [status("running", age=50, progress=PROGRESS, unit="inactive")], running=True)
+    relay = Relay(prod, [status("running", age=50, progress=PROGRESS, unit="inactive")], running=True)
     task = await _resumed(services, bot, _op())
-    await task
+    await fake_timer.parked(2)
+    assert not task.done() and _deploy_audits(prod) == [], "one answer is not believed"
+    await fake_timer.drive(task, POLL)
+    assert relay.requests().count("update-status") >= GONE_POLLS
     final = bot.edits[-1][2]
     assert t("relay_agent_update_failed_cause") in final and "vpn-relay-update" in final
     [audit] = _deploy_audits(prod)
@@ -679,7 +703,7 @@ async def test_a_restart_follows_a_rollback_as_a_rollback(prod: Env, fake_timer:
 async def test_a_relay_deleted_meanwhile_drops_the_watch(prod: Env, fake_timer: Any) -> None:
     services = _svc(prod)
     bot = FakeBot()
-    op = TrackedOp(kind=ui.DEPLOY_OP_KIND, target="999", started_at=int(time.time()), initiator=ADMIN,
+    op = TrackedOp(kind=ui.DEPLOY_OP_KIND, target="999", started_at=_now(), initiator=ADMIN,
                    chat_id=ADMIN, message_id=77, data={"command": "update"})
     await services.tracked_ops.put(op)
     await ui.resume_relay_deploy(bot, services, op)
@@ -702,7 +726,7 @@ async def test_update_attaches_to_a_deploy_already_running(prod: Env, fake_timer
     assert plan.alerts[0][0] == t("relay_update_attaching")
     attached = plan.message.edits[-1]
     assert "🔄 " + t("deploy_step_tests") in attached and t("relay_update_confirm_code") not in attached
-    started = time.strftime("%H:%M", time.gmtime(int(time.time()) - 300))
+    started = time.strftime("%H:%M", time.gmtime(_now() - 300))
     assert t("relay_update_attached", time=started) in attached
     stored = await _stored(services)
     assert stored is not None and stored.data == {"command": "update"}
@@ -761,7 +785,7 @@ async def test_a_deploy_started_between_the_plan_and_the_confirmation_is_followe
     the run attaches to it — and its own update.json is never taken for «the previous run»."""
     await _agent_v(prod, "12")
     services = _svc(prod)
-    began = int(time.time()) - 30
+    began = _now() - 30
     relay = Relay(prod, [status("running", started_at=began), status("running", started_at=began),
                          status("succeeded", started_at=began, message="updated to v9.1.0")], running=True)
     run = Callback("admin:relay:1:ag:up:ok")
@@ -810,7 +834,219 @@ async def test_a_drop_during_a_rollback_follows_the_rollback(prod: Env, fake_tim
     assert stored == []
 
 
+# ── a second run right after this one (2026-12-23) ───────────────────────────
+OLD, NEW = "a" * 40, "b" * 40
+STEP_TITLES = ("deploy_step_tests", "deploy_step_verify")
+
+
+def _noop_after(began: int, **extra: Any) -> dict[str, Any]:
+    """update.json of a second ``update``: a second long, a minute later."""
+    return {"state": "noop", "kind": "update", "started_at": began + 60, "finished_at": began + 61, "from_commit": NEW,
+            "release": "v9.1.0", "message": "already at or past v9.1.0", "msg": "already_past", "args": {"latest": "v9.1.0"},
+            **extra}
+
+
+def _was(began: int, state: str = "succeeded", **extra: Any) -> dict[str, Any]:
+    return {"state": state, "kind": "update", "started_at": began, "from_commit": OLD, "release": "v9.1.0",
+            **({"to_commit": NEW, "message": "updated to v9.1.0"} if state == "succeeded" else {}), **extra}
+
+
+def _answers(update: dict[str, Any], unit: str = "inactive") -> Answer:
+    return lambda: AgentReply(0, {"ok": True, "update": dict(update), "unit": unit})
+
+
+@pytest.mark.parametrize("agent", ["16", "15"], ids=["past", "agent_before_past"])
+async def test_a_later_noop_never_takes_the_place_of_this_runs_success(prod: Env, fake_timer: Any, agent: str) -> None:
+    """THE bug of 2026-12-23: the session died, a second ``update`` («already at vX», a second
+    long) replaced update.json before the bot asked again — the screen said «noop» over green
+    steps and nobody ever audited the deploy that had succeeded."""
+    await _agent_v(prod, agent)
+    services = _svc(prod)
+    began = _now()
+    later = _noop_after(began, **({"past": [_was(began)]} if agent == "16" else {}))
+    relay = Relay(prod, [_answers(_was(began, "running", progress=PROGRESS), "active"), _answers(later)])
+    run, task = await _start(prod, services, relay, fake_timer)
+    await fake_timer.advance(POLL)  # seen running: pinned
+    stored = await _stored(services)
+    assert stored is not None and stored.data["run"]["started_at"] == began and stored.data["run"]["from_commit"] == OLD
+    await _cut(relay, fake_timer)
+    await fake_timer.drive(task, POLL)
+    final = run.message.edits[-1]
+    assert "✅" in final and "already at" not in final and "❌" not in final
+    [audit] = _deploy_audits(prod)
+    assert audit["ok"] is True and audit["result"]["state"] == "succeeded" and audit["result"]["to_commit"] == NEW
+    assert audit["result"]["started_at"] == began
+
+
+async def test_a_live_sessions_answer_about_another_run_gives_way_to_its_own(prod: Env, fake_timer: Any) -> None:
+    await _agent_v(prod, "16")
+    services = _svc(prod)
+    began = _now()
+    answer = AgentReply(0, {"ok": True, "update": _noop_after(began, past=[_was(began)])})
+    relay = Relay(prod, [_answers(_was(began, "running", progress=PROGRESS), "active")], ends_with=answer)
+    run, task = await _start(prod, services, relay, fake_timer)
+    await fake_timer.advance(POLL)
+    relay.cut()
+    await task
+    assert "updated to v9.1.0" in run.message.edits[-1]
+    assert [a["result"]["state"] for a in _deploy_audits(prod)] == ["succeeded"]
+
+
+@pytest.mark.parametrize("agent", ["16", "15"], ids=["past", "agent_before_past"])
+async def test_a_restarted_bot_still_finds_the_run_it_followed(prod: Env, fake_timer: Any, agent: str) -> None:
+    await _agent_v(prod, agent)
+    services = _svc(prod)
+    bot = FakeBot()
+    began = _now() - 90
+    later = _noop_after(began, **({"past": [_was(began)]} if agent == "16" else {}))
+    Relay(prod, [_answers(later)], running=True)
+    op = TrackedOp(kind=ui.DEPLOY_OP_KIND, target="1", started_at=began, initiator=ADMIN, chat_id=ADMIN, message_id=77,
+                   data={"command": "update", "run": {"started_at": began, "kind": "update", "from_commit": OLD, "release": "v9.1.0"}})
+    task = await _resumed(services, bot, op)
+    await task
+    assert [(a["ok"], a["result"]["state"]) for a in _deploy_audits(prod)] == [(True, "succeeded")]
+    assert "already at" not in bot.edits[-1][2]
+
+
+async def test_nothing_to_update_shows_no_steps(prod: Env, fake_timer: Any) -> None:
+    await _agent_v(prod, "16")
+    services = _svc(prod)
+    noop = _noop_after(_now() - 60)
+    relay = Relay(prod, [_answers(noop)], ends_with=AgentReply(0, {"ok": True, "update": noop}))
+    with use_locale("ru"):
+        run, task = await _start(prod, services, relay, fake_timer)
+        relay.cut()
+        await task
+        final = run.message.edits[-1]
+        assert "✅ Уже стоит последняя версия (v9.1.0)" in final
+        assert not [key for key in STEP_TITLES if t(key) in final], "no deploy ran: there are no steps to show"
+    assert [a["result"]["state"] for a in _deploy_audits(prod)] == ["noop"]
+
+
+async def test_the_success_reads_updated_to_the_release(prod: Env, fake_timer: Any) -> None:
+    await _agent_v(prod, "16")
+    services = _svc(prod)
+    said = {"rollback": {"text": "updated", "msg": "updated", "args": {}}, "latest": "v9.1.0"}
+    done = _was(_now(), msg="to", args=said)
+    relay = Relay(prod, [_answers(_was(done["started_at"], "running"), "active")],
+                  ends_with=AgentReply(0, {"ok": True, "update": done}))
+    with use_locale("ru"):
+        run, task = await _start(prod, services, relay, fake_timer)
+        relay.cut()
+        await task
+    assert "✅ Обновлено до v9.1.0" in run.message.edits[-1]
+
+
+def test_own_update() -> None:
+    run = {"started_at": 100, "kind": "update", "from_commit": OLD, "release": "v9.1.0"}
+    mine = _was(100)
+    assert own_update(mine, run) == mine
+    assert own_update(_noop_after(100, past=[mine]), run) == mine
+    assert (own_update(_noop_after(100, past=[_was(100, "running")]), run) or {})["state"] == "failed", "it wrote no verdict"
+    guessed = own_update(_noop_after(100), run)
+    assert guessed is not None and (guessed["state"], guessed["to_commit"]) == ("succeeded", NEW)
+    unmoved = own_update(_noop_after(100, from_commit=OLD), run)
+    assert unmoved is not None and unmoved["state"] == "failed", "the checkout never moved"
+    begins = {"state": "running", "started_at": 160}
+    assert own_update(begins, run) is None, "the later run has not said yet where it began"
+    # Not seen running: the first run after the one before the start.
+    before = _was(10)
+    assert own_update(_noop_after(100, past=[mine, before]), None, started_at=100, previous=10) == mine
+    assert (own_update(_noop_after(100, past=[before]), None, started_at=100, previous=10) or {})["state"] == "noop"
+
+
+async def test_a_systemd_silent_for_a_moment_is_not_a_failed_deploy(prod: Env, fake_timer: Any) -> None:
+    await _agent_v(prod, "16")
+    services = _svc(prod)
+    bot = FakeBot()
+    began = _now() - 60
+    going = _was(began, "running", progress=PROGRESS)
+    Relay(prod, [_answers(going, "inactive"), _answers(going, "inactive"), _answers(going, "active"),
+                 _answers(_was(began))], running=True)
+    task = await _resumed(services, bot, _op())
+    await fake_timer.parked(2)
+    await fake_timer.drive(task, POLL)
+    assert [a["ok"] for a in _deploy_audits(prod)] == [True]
+
+
+# ── the packages summary in the relay's status ───────────────────────────────
+async def test_a_fresh_packages_summary_is_kept_and_an_older_poll_never_replaces_it(prod: Env) -> None:
+    await _agent_v(prod, "16")
+
+    async def kept() -> dict[str, Any]:
+        agent = (await prod.relay()).agent
+        assert agent is not None
+        return dict(agent.last_status or {})
+
+    async def poll(checked_at: int) -> None:
+        prod.client.replies["status"] = AgentReply(0, {"ok": True, "agent": "16", "check": {"rc": 0}, "packages": {
+            "checked_at": checked_at, "digest": str(checked_at), "reboot_skip": {"at": 5, "keys": ["dpkg_audit"]}}})
+        await prod.service.agent_status(ADMIN, 1)
+
+    await poll(100)
+    assert await prod.service.record_packages(1, {"checked_at": 200, "digest": "200"}) is True
+    status = await kept()
+    assert status["packages"] == {"checked_at": 200, "digest": "200", "reboot_skip": {"at": 5, "keys": ["dpkg_audit"]}}
+    assert status["check"] == {"rc": 0} and status["agent"] == "16", "nothing else of the status changed"
+    await poll(100)
+    assert (await kept())["packages"]["digest"] == "200", "a poll that left before the check"
+    assert await prod.service.record_packages(1, {"checked_at": 150, "digest": "150"}) is False
+    await poll(300)
+    assert (await kept())["packages"]["digest"] == "300"
+    assert await prod.service.record_packages(99, {"checked_at": 400}) is False
+
+
 # ── a relay behind the hub ────────────────────────────────────────────────────
+
+
+async def test_a_followed_success_confirms_the_input_filter_and_records_the_status(tmp_path: Path) -> None:
+    """The same as after a session that lived: the status, input-confirm, the record."""
+    from test_relay_jump import PENDING, World
+
+    world = await World().start(tmp_path)
+    try:
+        world.client.answer("status", AgentReply(0, {"ok": True, "agent": "16", "input_status": PENDING}))
+        world.client.answer("input-confirm", AgentReply(0, {"ok": True, "input_status": "CONFIRMED by ssh-session"}))
+        await world.service.finish_followed(ADMIN, world.ru1.id, "update", _was(100))
+        assert [request for _, request, *_ in world.client.requests()][:2] == ["status", "input-confirm"]
+        relay = await world.repo.get_by_id(world.ru1.id)
+        assert relay is not None and relay.agent is not None and relay.agent.agent_version == "16"
+    finally:
+        await world.close()
+
+
+async def test_the_packages_of_a_relay_behind_the_hub_are_followed_through_it(tmp_path: Path) -> None:
+    from test_relay_jump import HUB_IP, NOW, RU_IP, World
+
+    world = await World().start(tmp_path)
+    try:
+        await world.repo.record_agent_status(world.ru1.id, {"agent": "16"}, now=NOW, agent_version="16")
+        await world.service.set_via_hub(ADMIN, world.ru1.id, True)
+        world.client.calls.clear()
+        world.client.errors = [DROPPED]
+        with pytest.raises(RelayDeployDetached):
+            await world.service.packages_upgrade(ADMIN, world.ru1.id, "all", repair=True)
+        said = {"run": {"state": "running", "started_at": 5}, "unit": "unknown", "alive": True}
+        world.client.answer("pkg-status", AgentReply(0, {"ok": True, **said}))
+        assert await world.service.packages_status(world.ru1.id) == said
+        assert world.client.requests() == [(RU_IP, "pkg-upgrade scope=all repair=1", HUB_IP), (RU_IP, "pkg-status", HUB_IP)]
+    finally:
+        await world.close()
+
+
+async def test_a_repair_needs_an_agent_that_knows_it(tmp_path: Path) -> None:
+    from test_relay_jump import NOW, World
+
+    world = await World().start(tmp_path)
+    try:
+        await world.repo.record_agent_status(world.ru1.id, {"agent": "15"}, now=NOW, agent_version="15")
+        for _ in range(2):
+            with pytest.raises(ServiceError) as caught:
+                await world.service.packages_upgrade(ADMIN, world.ru1.id, "all", repair=True)
+            assert caught.value.key == "relay_agent_outdated", "refused before the relay is asked, and not left busy"
+        assert world.client.calls == []
+    finally:
+        await world.close()
 
 
 async def test_a_relay_behind_the_hub_is_followed_through_the_hub(tmp_path: Path) -> None:
@@ -1005,7 +1241,7 @@ async def test_tracked_ops_are_bounded_and_survive_a_damaged_value() -> None:
 async def test_resume_on_startup_hands_each_kind_to_its_resumer() -> None:
     meta = _Meta()
     ops = TrackedOps(meta)
-    now = int(time.time())
+    now = _now()
     await ops.put(TrackedOp(kind="mine", target="1", started_at=now, initiator=1))
     await ops.put(TrackedOp(kind="nobody", target="2", started_at=now, initiator=1))
     resumed: list[str] = []

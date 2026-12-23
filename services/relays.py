@@ -203,6 +203,8 @@ AGENT_ROLLBACK = 7
 # 14 — the OS packages: `packages` in status, pkg-check, pkg-upgrade, pkg-status (docs/packages.md).
 AGENT_PACKAGES = 14
 AGENT_UPDATE_UNIT = 12
+# 16 — `pkg-upgrade … repair=1`, `pkg-status` with `alive` / `end`, `past` in update.json.
+AGENT_PACKAGES_REPAIR = 16
 # 15 — an internal relay chooses its upstream itself (docs/relay-roles.md): `failover` in status,
 # failover-set / -off / -return, probe, `apply … opt=`.
 AGENT_FAILOVER = 15
@@ -664,6 +666,60 @@ def judge_update(
     return STALE
 
 
+# What tells one run of an update from another, kept while it is followed (the pin).
+UPDATE_RUN_KEYS = ("started_at", "kind", "from_commit", "release")
+
+
+def update_run(update: Mapping[str, Any]) -> dict[str, Any]:
+    """The pin of the run an update.json tells of (:data:`UPDATE_RUN_KEYS`)."""
+    return {k: update[k] for k in UPDATE_RUN_KEYS if update.get(k) is not None}
+
+
+def _stamp(update: Mapping[str, Any]) -> int:
+    value = update.get("started_at")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def own_update(update: Mapping[str, Any], run: Mapping[str, Any] | None, *, started_at: int = 0,
+               previous: int | None = None) -> dict[str, Any] | None:
+    """The update.json of ONE run out of an answer that may already tell of a later one.
+
+    A second ``update`` right after a finished one («already at vX», a second long) replaces
+    update.json; its ``noop`` was taken for the first run's verdict, whose success nobody ever
+    saw or audited (2026-12-23). *run*: the pin of the run that is followed (seen running) —
+    only its own ``started_at`` counts. The later file carries it in ``past`` (agent 16+); an
+    older agent's does not: then the commit the later run began FROM tells how this one ended.
+    None: the later run has not said it yet — ask again. Not pinned yet: the first run after
+    *previous* is the one the bot started."""
+    raw = update.get("past")
+    past = [r for r in raw if isinstance(r, Mapping)] if isinstance(raw, list) else []
+    if run is None:
+        if previous is not None:
+            later = [r for r in past if _stamp(r) > previous and _stamp(r) >= started_at - UPDATE_CLOCK_SKEW_SECONDS]
+            if later:
+                return _ended_run(min(later, key=_stamp))
+        return dict(update)
+    if _stamp(update) <= _stamp(run):
+        return dict(update)
+    for old in past:
+        if _stamp(old) == _stamp(run):
+            return _ended_run(old)
+    began_from = update.get("from_commit")
+    if not isinstance(began_from, str) or not began_from:
+        return None if update.get("state") == "running" else unit_gone_update(run)
+    if run.get("from_commit") and began_from != run["from_commit"]:
+        release = str(run.get("release") or update.get("release") or began_from[:12])
+        word = "rolled back" if update_kind(run) == "rollback" else "updated"
+        return {**run, "state": "succeeded", "to_commit": began_from, "message": f"{word} to {release}", "msg": "to",
+                "args": {"rollback": {"text": word, "msg": word.replace(" ", "_"), "args": {}}, "latest": release}}
+    return unit_gone_update(run)
+
+
+def _ended_run(run: Mapping[str, Any]) -> dict[str, Any]:
+    """A run another one followed: it is over — «running» there is a run that wrote no verdict."""
+    return dict(run) if run.get("state") in UPDATE_DONE_STATES else unit_gone_update(run)
+
+
 def unit_gone_update(update: Mapping[str, Any]) -> dict[str, Any]:
     """update.json still "running" though its unit is gone: the failure ``update`` itself
     reports in that case (scripts/vpn-relay-agent cmd_update)."""
@@ -689,6 +745,16 @@ def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
             "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys",
             "reboot", "net", "packages", "optional_tcp", "failover")
     return {k: payload[k] for k in keep if k in payload}
+
+
+def newer_packages(kept: object, came: object) -> object:
+    """The newer of two packages summaries by their ``checked_at``; *came* when it is as new,
+    or when one of them is none (an agent that says nothing of the packages any more)."""
+    def at(value: object) -> int:
+        stamp = value.get("checked_at") if isinstance(value, Mapping) else None
+        return stamp if isinstance(stamp, int) and not isinstance(stamp, bool) else 0
+
+    return kept if isinstance(came, Mapping) and at(kept) > at(came) else came
 
 
 def only_input_filter_failures(lines: Iterable[str]) -> bool:
@@ -1989,15 +2055,17 @@ class RelayService:
                 raise direct from None
 
     async def update_agent(self, actor_user_id: int, relay_id: int, *, started_at: int | None = None,
-                           on_audited: Callable[[], Awaitable[None]] | None = None) -> AgentReply:
+                           on_audited: Callable[[], Awaitable[None]] | None = None,
+                           seen: Callable[[], Mapping[str, Any] | None] | None = None) -> AgentReply:
         """``update`` on the relay: deploy.sh of the newest release tag (minutes — its
         pytest gate runs on the relay). *started_at*: when the caller started it (unix
         seconds, the one it keeps to follow it — :class:`RelayDeployDetached`)."""
         return await self._deploy_command(actor_user_id, relay_id, "update", "relay_agent_update",
-                                          started_at=started_at, on_audited=on_audited)
+                                          started_at=started_at, on_audited=on_audited, seen=seen)
 
     async def rollback_agent(self, actor_user_id: int, relay_id: int, *, started_at: int | None = None,
-                             on_audited: Callable[[], Awaitable[None]] | None = None) -> AgentReply:
+                             on_audited: Callable[[], Awaitable[None]] | None = None,
+                             seen: Callable[[], Mapping[str, Any] | None] | None = None) -> AgentReply:
         """``rollback`` on the relay: back to the PREVIOUS release (the newest release tag
         behind its checkout) with the same engine — deploy.sh with DEPLOY_ROLLBACK=1, its
         tests, its own rollback on a failure. An agent older than :data:`AGENT_ROLLBACK`
@@ -2007,11 +2075,12 @@ class RelayService:
             raise RelayAgentError("агент без rollback", key="relay_rollback_agent_old",
                                   params={"version": agent_release(relay.agent)})
         return await self._deploy_command(actor_user_id, relay_id, "rollback", "relay_agent_rollback",
-                                          started_at=started_at, on_audited=on_audited)
+                                          started_at=started_at, on_audited=on_audited, seen=seen)
 
     async def _deploy_command(
         self, actor_user_id: int, relay_id: int, command: str, action: str, *, started_at: int | None = None,
         on_audited: Callable[[], Awaitable[None]] | None = None,
+        seen: Callable[[], Mapping[str, Any] | None] | None = None,
     ) -> AgentReply:
         """``update`` / ``rollback``: one long agent call that runs deploy.sh on the relay.
 
@@ -2021,7 +2090,8 @@ class RelayService:
         agent older than ``update-status`` cannot be followed: its ssh error is the answer,
         as before. *on_audited*: called right after the audit row is written (the caller
         marks its tracked run, so a restart before the result is shown never audits it
-        again)."""
+        again). *seen*: the pin of the run the caller saw running next to this call: an answer
+        that tells of another run gives way to that one's own verdict (:func:`own_update`)."""
         await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id)
         started = int(time.time()) if started_at is None else started_at
@@ -2043,6 +2113,7 @@ class RelayService:
             # ssh itself was killed by a signal (the bot's own stop): the session died.
             raise RelayDeployDetached(command=command, started_at=started, cause=RelaySshError(
                 "ssh-соединение оборвалось", key="relay_ssh_dropped"))
+        reply = self._own_reply(reply, seen() if seen is not None else None)
         await self._audit(actor_user_id, action, relay.id,
                           {"name": relay.name, "ok": reply.ok, "result": reply.payload.get("update") or reply.error},
                           on_audited=on_audited)
@@ -2057,6 +2128,19 @@ class RelayService:
         self._require_ok(reply)
         await self._status_after_deploy(actor_user_id, relay)
         return reply
+
+    @staticmethod
+    def _own_reply(reply: AgentReply, run: Mapping[str, Any] | None) -> AgentReply:
+        """*reply* with the verdict of *run* — the run this call was seen running."""
+        said = reply.payload.get("update")
+        if run is None or not isinstance(said, Mapping) or _stamp(said) <= _stamp(run):
+            return reply
+        own = own_update(said, run)
+        if own is None:
+            return reply
+        ok = own.get("state") in ("succeeded", "noop")
+        return AgentReply(returncode=0 if ok else 4, payload={**reply.payload, "ok": ok, "update": own},
+                          learned_host_key=reply.learned_host_key)
 
     async def _status_after_deploy(self, actor_user_id: int | None, relay: Relay) -> None:
         try:
@@ -2339,17 +2423,37 @@ class RelayService:
         data = reply.payload.get("packages")
         return dict(data) if isinstance(data, Mapping) else {}
 
-    async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str) -> dict[str, Any]:
+    async def record_packages(self, relay_id: int, summary: Mapping[str, Any]) -> bool:
+        """The packages summary a check of this very relay just gave, into its last status —
+        the rest of the status is as old as it was. An older one never replaces a newer
+        (:func:`newer_packages`)."""
+        async with self._lock:
+            current = await self.relays.get_by_id(relay_id)
+            if current is None or current.agent is None or agent_uninstalled(current.agent):
+                return False
+            kept = (current.agent.last_status or {}).get("packages")
+            if newer_packages(kept, summary) is not summary:
+                return False
+            # Not a part of a check: the last reboot that was skipped.
+            skipped = {"reboot_skip": kept["reboot_skip"]} if isinstance(kept, Mapping) and "reboot_skip" in kept else {}
+            return await self.relays.patch_agent_status(relay_id, "packages", {**skipped, **summary})
+
+    async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str, *,
+                               repair: bool = False) -> dict[str, Any]:
         """``pkg-upgrade scope=…`` (agent 14+): the upgrade starts in the relay's own unit —
         {"started_at", "scope"} — or :class:`RelayPackagesRefused` with the agent's reason.
         A session cut before the answer: :class:`RelayDeployDetached` (follow ``pkg-status``).
-        *actor_user_id* None: the bot itself (the maintenance window)."""
+        *actor_user_id* None: the bot itself (the maintenance window). *repair* (agent 16+):
+        `dpkg --configure -a` first."""
         if scope not in ("security", "all"):
             raise InvalidOperation("scope: security | all", key="packages_bad_scope")
         if actor_user_id is not None:
             await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id)
-        command = f"pkg-upgrade scope={scope}"
+        if repair and agent_older_than(relay.agent, AGENT_PACKAGES_REPAIR):
+            self._busy.discard(relay.id)
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        command = f"pkg-upgrade scope={scope}" + (" repair=1" if repair else "")
         asked_at = int(time.time())
         try:
             try:
@@ -2383,7 +2487,8 @@ class RelayService:
         return dict(started) if isinstance(started, Mapping) else {}
 
     async def packages_status(self, relay_id: int) -> dict[str, Any] | None:
-        """``pkg-status`` for a follower (the bot's own watch, no actor): {"run", "unit"};
+        """``pkg-status`` for a follower (the bot's own watch, no actor): {"run", "unit"} and,
+        from agent 16, ``alive`` / ``end`` (scripts/vpn-pkg-update status);
         None from an agent that does not know it. Raises the ssh error while the relay
         cannot be reached."""
         relay = await self._require_managed(relay_id)
@@ -2393,7 +2498,10 @@ class RelayService:
         self._require_ok(reply, relay)
         run = reply.payload.get("run")
         unit = reply.payload.get("unit")
-        return {"run": dict(run) if isinstance(run, Mapping) else {}, "unit": str(unit)[:32] if isinstance(unit, str) else ""}
+        alive, end = reply.payload.get("alive"), reply.payload.get("end")
+        return {"run": dict(run) if isinstance(run, Mapping) else {}, "unit": str(unit)[:32] if isinstance(unit, str) else "",
+                **({"alive": alive} if isinstance(alive, bool) else {}),
+                **({"end": dict(end)} if isinstance(end, Mapping) else {})}
 
     async def detach_agent(self, actor_user_id: int, relay_id: int, *, uninstall: bool) -> DetachReport:
         """Forget the relay's agent: the agent columns are cleared, the relay and its
@@ -3317,8 +3425,14 @@ class RelayService:
                 or current.agent.host_key != relay.agent.host_key
             ):
                 return False
+            status = _slim(reply.payload)
+            # A status that left the relay before a fresh check of its packages was kept
+            # (record_packages) must not bring the old summary back.
+            kept = (current.agent.last_status or {}).get("packages")
+            if (packages := newer_packages(kept, status.get("packages"))) is not None:
+                status["packages"] = packages
             return await self.relays.record_agent_status(
-                relay.id, _slim(reply.payload), now=self.clock.now(), agent_version=str(reply.payload.get("agent", ""))
+                relay.id, status, now=self.clock.now(), agent_version=str(reply.payload.get("agent", ""))
             )
 
     @staticmethod

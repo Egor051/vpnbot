@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from typing import Any
@@ -356,6 +357,16 @@ def _utf16_len(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
+# The callbacks this process has answered, while they are being handled (weak: an entry goes
+# with its callback). Telegram shows only the first answer.
+_ANSWERED: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
+
+
+def callback_answered(callback: CallbackQuery) -> bool:
+    """*callback* has had its one answer: another alert would never be seen."""
+    return _ANSWERED.get(id(callback)) is callback
+
+
 async def safe_callback_answer(
     callback: CallbackQuery,
     text: str | None = None,
@@ -376,6 +387,8 @@ async def safe_callback_answer(
             return False
         logger.warning("Telegram callback query answer failed", exc_info=True)
         raise
+    with suppress(TypeError):  # a test's stub without weak references
+        _ANSWERED[id(callback)] = callback
     if details:
         await _send_details(callback, details)
     return True

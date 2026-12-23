@@ -7,7 +7,10 @@ relays' (their agent runs the same file) and the daily check (vpn-pkg-check.serv
 
 Parameter ``scope``: ``security`` (only the packages whose new version is published in a
 security archive; held ones left out) or ``all`` (`apt-get upgrade --with-new-pkgs`: never
-removes a package).
+removes a package). ``repair`` = 1: `dpkg --configure -a` first — what a broken run left
+half-configured — then the scope's upgrade; a red dpkg_audit does not block it. ``check`` = 1:
+only the fresh check («🔄 Проверить сейчас»): a plan with nothing to confirm, and nothing is
+ever applied.
 
   plan      a fresh check: apt-get update (a broken source is a yellow line, not a failure),
             the simulated upgrade, what the scope installs, held and kept-back packages,
@@ -123,7 +126,14 @@ def step_plan(ctx: Any) -> int:
     packages = data["packages"]
     names = engine.selected(packages, scope, data["held"])
     chosen = [p for p in packages if p["name"] in set(names)]
+    repair = ctx.params.get("repair") == "1"
+    only_check = ctx.params.get("check") == "1"
     items: list[dict[str, str]] = engine.scope_preflight(data, scope)
+    broken = repair and any(i["key"] == "dpkg_audit" and i["level"] == "red" for i in items)
+    if repair or only_check:
+        # Repaired first, or only looked at: neither is a reason to stop.
+        items = [{**i, "level": "yellow"} if i["level"] == "red" and (only_check or i["key"] == "dpkg_audit") else i
+                 for i in items]
     if not data["ok"]:
         items.append({"level": "red", "key": "apt", "text": data["error"]})
     update = data["update"]
@@ -156,12 +166,14 @@ def step_plan(ctx: Any) -> int:
     # selection are of every package (engine.check: total, selected).
     count = count_of(data, scope, names)
     total = int(data.get("total") or len(packages))
-    noop = not count and not blocked
+    noop = only_check or (not count and not broken and not blocked)
     c = data["counts"]
     lines = [phrase("scope_2", "scope: {scope}", scope=scope),
              phrase("available_security_kernel_other", "available: security {security}, kernel {kernel}, other {other}",
                     security=c['security'], kernel=c['kernel'], other=c['other']),
              phrase("install_package", "to install: {count} package(s)", count=count)]
+    if repair:
+        lines.append(phrase("repair_first", "first: dpkg --configure -a — the packages a broken run left half-configured"))
     shown = chosen[:SHOWN]
     lines += [package_line(p) for p in shown]
     if count > len(shown):
@@ -174,6 +186,8 @@ def step_plan(ctx: Any) -> int:
     lines += item_lines
     if blocked:
         lines.append(phrase("blocked_red_item_above_must_fixed", "BLOCKED: the red item(s) above must be fixed first — nothing to confirm"))
+    elif only_check:
+        lines.append(phrase("only_checked", "only checked — nothing is installed"))
     elif noop:
         lines.append(phrase("nothing_install", "nothing to install"))
     else:
@@ -183,8 +197,11 @@ def step_plan(ctx: Any) -> int:
 
 
 def step_apply(ctx: Any) -> int:
+    if ctx.params.get("check") == "1":
+        raise lib.WizardError(phrase("check_never_applies", "this run only checks — it installs nothing"), 3)
     engine, host = host_of(ctx)
-    rc = engine.run_upgrade(host, ctx.params["scope"], started=int(time.time()), say=ctx.say)
+    rc = engine.run_upgrade(host, ctx.params["scope"], started=int(time.time()), say=ctx.say,
+                            repair=ctx.params.get("repair") == "1")
     state = engine.read_json(host.path(engine.RUN_FILE))
     if rc != 0:
         why = str(state.get("message") or phrase("exit_3", "exit {rc}", rc=rc))

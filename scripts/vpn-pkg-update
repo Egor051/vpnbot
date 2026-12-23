@@ -29,21 +29,31 @@
           long operations → the facts after: reboot-required and why (kernel, glibc,
           systemd), the new kernel and amneziawg's dkms state for it (a reboot is BLOCKED
           when the module is not installed for it), `systemctl --failed`,
-          `systemctl is-system-running`, `dpkg --audit`.
+          `systemctl is-system-running`, `dpkg --audit` → the check again (check.json is what
+          is LEFT, not what was before the run; its failure never changes the verdict).
+        ``installed`` grows with the run. A run that breaks (an exception, SIGTERM) still writes
+        its verdict: failed, `crashed` / `stopped`, the step (``failed_step``) and the cause.
+        --repair: `dpkg --configure -a` first — what a broken run left half-configured —, then
+        the run as usual; without it a red dpkg_audit refuses.
         Exit 0 ok / noop, 1 failed.
-    vpn-pkg-update start --scope security|all
+    vpn-pkg-update start --scope security|all [--repair]
         the pre-checks, then `run` in the transient unit vpn-pkg-update.service (systemd-run,
         not waited for); {"started_at"} or {"refused": <key>, "message"} (exit 3). A relay's
         agent starts an upgrade this way and follows it with `status`.
     vpn-pkg-update status
-        run.json and whether vpn-pkg-update.service still runs (``unit``).
+        run.json and whether vpn-pkg-update.service still runs (``unit``: systemd's own word, or
+        «unknown» — systemctl did not say, as while systemd itself is upgraded: that proves
+        nothing). While run.json says «running», ``alive``: its process is there; unit ended and
+        process gone, ``end``: why, from the journal (oom-kill, signal, reboot …).
     vpn-pkg-update reboot-guard
         main's even-day-reboot.service asks it first (ExecCondition=, the drop-in
         10-vpn-bot-guard.conf), a relay's through `vpn-relay-reboot check`: exit 1 — systemd
         skips that reboot — while the dpkg lock is held, run.json says an upgrade runs (its
-        process still alive, or «starting» for under STARTING_HOLDS_S), or amneziawg is used
-        and not installed by dkms for the newest kernel, not the running one; exit 0
-        otherwise. {"busy", "reasons"} on stdout.
+        process still alive, or «starting» for under STARTING_HOLDS_S), the last upgrade broke
+        off or `dpkg --audit` is not empty (a reboot into half-configured packages; `--repair`
+        ends it), or amneziawg is used and not installed by dkms for the newest kernel, not the
+        running one; exit 0 otherwise. {"busy", "reasons"} on stdout. Asked by systemd, a skip is
+        kept in reboot-skip.json: the bot tells of it.
 
 The pre-checks (a red one refuses): the dpkg lock held (a package manager runs — often
 unattended-upgrades), `dpkg --audit` not empty (half-configured packages), less than
@@ -68,6 +78,7 @@ import json
 import os
 import re
 import select
+import signal
 import subprocess  # noqa: S404 — fixed argv lists, never a shell
 import sys
 import tempfile
@@ -146,6 +157,7 @@ STATE_DIR = "/var/lib/vpn-pkg-update"
 CHECK_FILE = f"{STATE_DIR}/check.json"
 RUN_FILE = f"{STATE_DIR}/run.json"
 RUN_LOG = f"{STATE_DIR}/run.log"
+REBOOT_SKIP_FILE = f"{STATE_DIR}/reboot-skip.json"
 UNIT = "vpn-pkg-update"
 SELF_PATH = "/usr/local/sbin/vpn-pkg-update"
 REBOOT_FLAG = "/var/run/reboot-required"
@@ -187,6 +199,13 @@ SIM_TIMEOUT = 300
 LOCK_WAIT = 120
 RESTART_TIMEOUT = 120
 SAVE_EVERY = 2.0
+# `systemctl is-active` in one word: these say the unit runs, these that it ended. Anything else
+# — an error, a timeout, nothing — says NOTHING of it (systemd is being upgraded, its bus is
+# away): «unknown», never «ended».
+UNIT_RUNS = ("active", "activating", "reloading", "refreshing", "deactivating")
+UNIT_ENDED = ("inactive", "failed")
+# A run that broke: its process is gone with «running» in run.json, or it wrote one of these.
+BROKEN_REASONS = ("crashed", "stopped")
 SAFE_PATH = "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 APT_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
@@ -861,6 +880,10 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
     data["unattended"] = unattended(host)
     data["reboot"] = reboot_facts(host)
     data["kernel"] = kernel_facts(host)
+    run = read_json(host.path(RUN_FILE))
+    interrupted = broken_run(host, run)
+    data["repair"] = {"audit": any(i["key"] == "dpkg_audit" and i["level"] == "red" for i in data["preflight"]),
+                      "interrupted": interrupted, "scope": "all" if interrupted and run.get("scope") == "all" else "security"}
     return data
 
 
@@ -934,7 +957,9 @@ def restart_services(host: Host, progress: Progress) -> dict[str, list[str]]:
     return done
 
 
-def finish(progress: Progress, state: str, *, reason: str = "", message: str = "") -> int:
+def finish(progress: Progress, state: str, *, reason: str = "", message: str = "", step: str = "") -> int:
+    if state == "failed":
+        progress.state["failed_step"] = step or str(progress.state.get("step") or "")
     progress.state.update(state=state, reason=reason, message=message[: TEXT_CHARS * 2], finished_at=int(time.time()),
                           step="done")
     progress.save(force=True)
@@ -942,32 +967,115 @@ def finish(progress: Progress, state: str, *, reason: str = "", message: str = "
     return 0 if state in ("ok", "noop") else 1
 
 
-def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Callable[[str], None] | None = None) -> int:
-    """THE upgrade (module docstring); run.json says how it went."""
+# The run of this process, for the signal that stops it (stop_on_sigterm).
+_CURRENT: list[Progress] = []
+
+
+def stop_on_sigterm() -> None:
+    """SIGTERM (`systemctl stop`, a shutdown) in the CLI's `run`: the verdict is written at once
+    — systemd kills what does not end soon, and a run without a verdict tells nobody why."""
+
+    def stop(_signum: int, _frame: object) -> None:
+        if _CURRENT:
+            progress = _CURRENT.pop()
+            finish(progress, "failed", reason="stopped",
+                   message=phrase("upgrade_stopped", "the upgrade was stopped (SIGTERM) at «{step}»",
+                                  step=str(progress.state.get("step") or "")))
+        raise SystemExit(1)
+
+    signal.signal(signal.SIGTERM, stop)
+
+
+def recheck(host: Host, progress: Progress, *, broken: str = "") -> None:
+    """The check after a run (its lists are fresh: the run updated them): check.json says what
+    is LEFT. *broken*: the step the run broke off at — run.json does not say it yet. Whatever
+    goes wrong here is a line of the log, never the run's verdict."""
+    progress.step("recheck", phrase("check_after_upgrade", "what is left to upgrade"))
+    try:
+        data = check(host, refresh=False)
+        if not data["ok"]:
+            progress.note(f"the check after the upgrade failed: {data['error']}")
+            return
+        data["refreshed"] = True
+        data["sources_broken"] = progress.state.get("sources_broken") or []
+        if broken:
+            data["repair"].update(interrupted=broken, scope=progress.state["scope"])
+        write_json(host.path(CHECK_FILE), data)
+    except Exception as exc:
+        progress.note(f"the check after the upgrade failed: {type(exc).__name__}: {exc}")
+
+
+def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Callable[[str], None] | None = None,
+                repair: bool = False) -> int:
+    """THE upgrade (module docstring); run.json says how it went — also when it broke."""
     if scope not in SCOPES:
         raise ValueError(f"scope {scope!r}")
     state: dict[str, Any] = {"v": VERSION, "scope": scope, "started_at": started or int(time.time()), "state": "running",
-                             "step": "preflight", "pid": os.getpid(), "planned": 0, "done": 0}
+                             "step": "preflight", "pid": os.getpid(), "planned": 0, "done": 0, "installed": [],
+                             **({"repair": True} if repair else {})}
     progress = Progress(host, state, say)
+    _CURRENT[:] = [progress]
+    try:
+        try:
+            verdict, reason, message = _upgrade(host, scope, state, progress, repair=repair)
+        except Exception as exc:
+            verdict, reason = "failed", "crashed"
+            message = phrase("upgrade_crashed", "the upgrade broke off at «{step}»: {name}: {exc}",
+                             step=str(state.get("step") or ""), name=type(exc).__name__, exc=scrub(str(exc))[:TEXT_CHARS])
+        step = str(state.get("step") or "")
+        if state.pop("changed", False):
+            recheck(host, progress, broken=step if reason in BROKEN_REASONS else "")
+        return finish(progress, verdict, reason=reason, message=message, step=step)
+    finally:
+        _CURRENT.clear()
+
+
+def repair_packages(host: Host, state: dict[str, Any], progress: Progress) -> None:
+    """`dpkg --configure -a`: what a broken run left unpacked is set up (the host's conffiles
+    stay). Whether it helped, the pre-checks say next."""
+    progress.step("repair", phrase("dpkg_configure_a", "dpkg --configure -a"))
+    repaired: list[str] = []
+    state["repaired"] = repaired
+
+    def on_line(line: str) -> None:
+        with contextlib.suppress(OSError):
+            progress.note(line)
+            if line.startswith("Setting up ") and len(line.split()) > 2 and len(repaired) < MAX_PACKAGES:
+                repaired.append(line.split()[2][:128])
+            progress.save()
+
+    state["repair_rc"] = host.stream(["dpkg", "--force-confdef", "--force-confold", "--configure", "-a"],
+                                     env=APT_ENV, on_line=on_line)
+
+
+def _upgrade(host: Host, scope: str, state: dict[str, Any], progress: Progress, *, repair: bool) -> tuple[str, str, str]:
+    """run_upgrade's work: (the verdict, the reason, the message). ``changed`` in *state*: the
+    packages may differ from the last check — it is made again."""
     state["failed_before"] = failed_units(host)
     progress.step("preflight", phrase("pre_checks", "pre-checks ({scope})", scope=scope))
     items = preflight(host, kernel=False)
+    if repair and not any(i["level"] == "red" and i["key"] != "dpkg_audit" for i in items):
+        state["changed"] = True
+        repair_packages(host, state, progress)
+        progress.step("preflight", phrase("pre_checks", "pre-checks ({scope})", scope=scope))
+        items = preflight(host, kernel=False)
     state["preflight"] = items
     reds = [i for i in items if i["level"] == "red"]
     if reds:
-        return finish(progress, "failed", reason=reds[0]["key"], message="; ".join(i["text"] for i in reds))
+        return "failed", reds[0]["key"], "; ".join(i["text"] for i in reds)
     progress.step("update", phrase("apt_get_update", "apt-get update"))
     rc, out = host.run(["apt-get", "update", "-q"], timeout=UPDATE_TIMEOUT, env=APT_ENV)
     broken, reached = parse_update(out)
     state["sources_broken"] = broken
     if reached == 0 and rc != 0:
-        return finish(progress, "failed", reason="apt_update", message=phrase("apt_get_update_reached_no_source", "apt-get update reached no source: {out}",
-                                                                              out=tail(out)))
+        return "failed", "apt_update", phrase("apt_get_update_reached_no_source", "apt-get update reached no source: {out}",
+                                              out=tail(out))
     rc, out = host.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"],
                        timeout=SIM_TIMEOUT, env=APT_ENV)
     if rc != 0:
-        return finish(progress, "failed", reason="apt_simulate", message=phrase("apt_get_upgrade_failed", "apt-get -s upgrade failed: {out}",
-                                                                                out=tail(out)))
+        return "failed", "apt_simulate", phrase("apt_get_upgrade_failed", "apt-get -s upgrade failed: {out}",
+                                                out=tail(out))
+    state["changed"] = True
     packages = parse_simulation(out, limit=None)  # the selection sees every package
     held = held_packages(host)
     names = selected(packages, scope, held)
@@ -977,11 +1085,11 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
     if not names:
         state.update(installed=[], conffiles=[], restarts={}, reboot=reboot_facts(host), kernel=kernel_facts(host),
                      failed_units=failed_units(host), system_state=system_state(host))
-        return finish(progress, "noop", message=phrase("nothing_upgrade", "nothing to upgrade ({scope})", scope=scope))
+        return "noop", "", phrase("nothing_upgrade", "nothing to upgrade ({scope})", scope=scope)
     kernel = any(p["kernel"] for p in packages if p["name"] in set(names))
     disk = [i for i in preflight(host, kernel=kernel) if i["level"] == "red" and i["key"].startswith("disk")]
     if disk:
-        return finish(progress, "failed", reason=disk[0]["key"], message=disk[0]["text"])
+        return "failed", disk[0]["key"], disk[0]["text"]
     before = dist_files(host)
     if scope == "security":
         argv = ["apt-get", *APT_OPTS, "install", "--only-upgrade", *names]
@@ -989,24 +1097,28 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
         argv = ["apt-get", *APT_OPTS, "--with-new-pkgs", "upgrade"]
     progress.step("upgrade", phrase("apt_get_package", "apt-get: {count} package(s) ({scope})",
                                     count=len(names), scope=scope))
-    installed: list[str] = []
+    installed: list[str] = []  # the first MAX_PACKAGES, in run.json as they are set up
+    state["installed"] = installed
     conffiles: set[str] = set()
 
     def on_line(line: str) -> None:
-        progress.note(line)
-        if line.startswith("Setting up "):
-            parts = line.split()
-            if len(parts) >= 3:
-                installed.append(f"{parts[2]} {parts[3].strip('()') if len(parts) > 3 else ''}".strip()[:160])
-                state["done"] = len(installed)
-        m = _CONFFILE_RE.search(line)
-        if m:
-            conffiles.add(m.group("path")[:TEXT_CHARS])
-        progress.save()
+        # An error of our own files (a full disk) must not reach apt: it would lose its output's
+        # reader in the middle of dpkg.
+        with contextlib.suppress(OSError):
+            if line.startswith("Setting up "):
+                parts = line.split()
+                if len(parts) >= 3:
+                    state["done"] += 1
+                    if len(installed) < MAX_PACKAGES:
+                        installed.append(f"{parts[2]} {parts[3].strip('()') if len(parts) > 3 else ''}".strip()[:160])
+            m = _CONFFILE_RE.search(line)
+            if m:
+                conffiles.add(m.group("path")[:TEXT_CHARS])
+            progress.note(line)
+            progress.save()
 
     rc = host.stream(argv, env=APT_ENV, on_line=on_line)
     apt_tail = " | ".join(list(progress.tail)[-3:])
-    state["installed"] = installed[:MAX_PACKAGES]
     conffiles |= {p for p in dist_files(host) - before}
     state["conffiles"] = sorted(conffiles)[:MAX_CONFFILES]
     state["apt_rc"] = rc
@@ -1020,31 +1132,36 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
     _arc, aout = host.run(["dpkg", "--audit"], timeout=120)
     state["dpkg_audit"] = tail(aout, 3) if aout.strip() else ""
     if rc != 0:
-        return finish(progress, "failed", reason="apt_failed", message=phrase("apt_get_exited", "apt-get exited {rc}: {apt_tail}",
-                                                                              rc=rc, apt_tail=apt_tail))
+        state["step"] = "upgrade"
+        return "failed", "apt_failed", phrase("apt_get_exited", "apt-get exited {rc}: {apt_tail}", rc=rc, apt_tail=apt_tail)
     if state["dpkg_audit"]:
-        return finish(progress, "failed", reason="dpkg_audit", message=phrase("dpkg_audit_after_run", "dpkg --audit after the run: {dpkg_audit}",
-                                                                              dpkg_audit=state['dpkg_audit']))
-    return finish(progress, "ok", message=phrase("package_set_up", "{count} package(s) set up ({scope})",
-                                                 count=len(installed), scope=scope))
+        return "failed", "dpkg_audit", phrase("dpkg_audit_after_run", "dpkg --audit after the run: {dpkg_audit}",
+                                              dpkg_audit=state['dpkg_audit'])
+    return "ok", "", phrase("package_set_up", "{count} package(s) set up ({scope})", count=state["done"], scope=scope)
 
 
 # --------------------------------------------------------------------------- #
 # start / status (a relay's agent)
 # --------------------------------------------------------------------------- #
 def unit_active(host: Host) -> str:
+    """The upgrade's unit in systemd's own word — «unknown» when systemctl gave none of them."""
     _, out = host.run(["systemctl", "is-active", f"{UNIT}.service"], timeout=15)
-    return (out.strip().splitlines() or ["unknown"])[-1][:32]
+    said = [ln.strip() for ln in out.splitlines() if ln.strip() in UNIT_RUNS + UNIT_ENDED]
+    return said[-1] if said else "unknown"
 
 
-def start(host: Host, scope: str) -> tuple[int, dict[str, Any]]:
+def start(host: Host, scope: str, *, repair: bool = False) -> tuple[int, dict[str, Any]]:
     if scope not in SCOPES:
         return 2, {"refused": "scope", "message": phrase("scope_one", "scope {scope}: one of {scopes}",
                                                          scope=repr(scope), scopes=', '.join(SCOPES))}
-    if unit_active(host) in ("active", "activating", "reloading"):
-        return 3, {"refused": "running", "message": phrase("upgrade_runs_already", "an upgrade runs already"), "run": read_json(host.path(RUN_FILE))}
+    unit = unit_active(host)
+    run = read_json(host.path(RUN_FILE))
+    if unit in UNIT_RUNS or (run.get("state") == "running" and upgrade_process_alive(host, run.get("pid"))):
+        return 3, {"refused": "running", "message": phrase("upgrade_runs_already", "an upgrade runs already"), "run": run}
+    if unit == "unknown":
+        return 3, {"refused": "systemd", "message": phrase("systemd_does_not_answer", "systemd does not answer now — nothing was started; try again in a minute")}
     items = preflight(host, kernel=False)
-    reds = [i for i in items if i["level"] == "red"]
+    reds = [i for i in items if i["level"] == "red" and not (repair and i["key"] == "dpkg_audit")]
     if reds:
         return 3, {"refused": reds[0]["key"], "message": "; ".join(i["text"] for i in reds), "preflight": items}
     started = int(time.time())
@@ -1053,7 +1170,8 @@ def start(host: Host, scope: str) -> tuple[int, dict[str, Any]]:
     self_path = SELF_PATH if not SELFTEST else str(Path(__file__).resolve())
     rc, out = host.run(["systemd-run", f"--unit={UNIT}", "--collect", "--quiet", "-p", "OOMPolicy=continue",
                         "-p", "Nice=5", f"--description=vpn-pkg-update: the OS packages ({scope})",
-                        self_path, "run", "--scope", scope, "--started", str(started)], timeout=60)
+                        self_path, "run", "--scope", scope, "--started", str(started),
+                        *(["--repair"] if repair else [])], timeout=60)
     if rc != 0:
         write_json(host.path(RUN_FILE), {"v": VERSION, "scope": scope, "started_at": started, "state": "failed",
                                          "reason": "unit", "message": phrase("systemd_run_failed", "systemd-run failed: {out}",
@@ -1063,11 +1181,53 @@ def start(host: Host, scope: str) -> tuple[int, dict[str, Any]]:
     return 0, {"started_at": started, "scope": scope}
 
 
+_RESULT_RE = re.compile(r"Failed with result '(?P<result>[a-z-]{1,32})'")
+_EXITED_RE = re.compile(r"Main process exited, code=(?P<code>[a-z]+), status=(?P<status>\S+)")
+_OOM_RE = re.compile(r"killed by the OOM killer|Failed with result 'oom-kill'")
+
+
+def boot_time(host: Host) -> int:
+    """When this host booted (unix seconds, /proc/stat); 0 unknown."""
+    m = re.search(r"^btime (\d+)$", read_text(host.path(PROC) / "stat", 1 << 20), re.M)
+    return int(m.group(1)) if m else 0
+
+
+def unit_end(host: Host, started: object) -> dict[str, str]:
+    """Why the upgrade's unit ended without a verdict: ``result`` — systemd's word (oom-kill,
+    signal, exit-code, timeout …), «reboot» when the host booted since, "" unknown — and the
+    journal's ``line`` that says so. The unit itself is gone at once (--collect): the journal
+    keeps what systemd said of it."""
+    since = started if isinstance(started, int) and not isinstance(started, bool) and started > 0 else 0
+    if since and boot_time(host) > since:
+        return {"result": "reboot", "line": ""}
+    rc, out = host.run(["journalctl", "-u", f"{UNIT}.service", "--since", f"@{since}", "-o", "cat", "--no-pager",
+                        "-n", "200"], timeout=30)
+    if rc != 0:
+        return {"result": "", "line": ""}
+    result = line = ""
+    for raw in out.splitlines():
+        text_line = scrub(raw.strip())[:TEXT_CHARS]
+        if (m := _RESULT_RE.search(text_line)) is not None:
+            result = m.group("result") if result != "oom-kill" else result
+            line = line or text_line
+        elif _EXITED_RE.search(text_line) is not None:
+            line = text_line
+        if _OOM_RE.search(text_line) is not None:
+            result, line = "oom-kill", text_line
+    return {"result": result, "line": line}
+
+
 def status(host: Host) -> dict[str, Any]:
     """The unit FIRST: run.json is written before the unit ends, so a unit seen gone and a
     file read after it is never a «running» the run finished in between."""
     unit = unit_active(host)
-    return {"run": read_json(host.path(RUN_FILE)), "unit": unit}
+    run = read_json(host.path(RUN_FILE))
+    said: dict[str, Any] = {"run": run, "unit": unit}
+    if run.get("state") == "running":
+        said["alive"] = upgrade_process_alive(host, run.get("pid"))
+        if not said["alive"] and unit in UNIT_ENDED:
+            said["end"] = unit_end(host, run.get("started_at"))
+    return said
 
 
 # How long a run.json «starting» (written before systemd-run) holds the reboot: the unit
@@ -1082,6 +1242,8 @@ def upgrade_process_alive(host: Host, pid: object) -> bool:
     """Is *pid* still the upgrade's process? A pid reused by another program is not."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
+    if pid == os.getpid():
+        return True  # this very run asks (recheck)
     try:
         with open(host.path(PROC) / str(pid) / "cmdline", "rb") as fh:
             raw = fh.read(4096)
@@ -1091,9 +1253,20 @@ def upgrade_process_alive(host: Host, pid: object) -> bool:
                for arg in raw.split(b"\0")[:4])
 
 
+def broken_run(host: Host, run: Mapping[str, Any]) -> str:
+    """The step the last upgrade broke off at ("" — it did not): «running» without its
+    process, or a verdict of BROKEN_REASONS. The next run that ends clears it."""
+    state = run.get("state")
+    if ((state == "running" and not upgrade_process_alive(host, run.get("pid")))
+            or (state == "failed" and run.get("reason") in BROKEN_REASONS)):
+        return str(run.get("failed_step") or run.get("step") or "upgrade")[:32]
+    return ""
+
+
 def reboot_guard(host: Host) -> list[dict[str, str]]:
     """Why the scheduled reboot must skip this run (empty: reboot). A run killed by a reboot
-    in the middle of dpkg leaves half-configured packages, and one into a kernel without
+    in the middle of dpkg leaves half-configured packages, a reboot into half-configured ones
+    may not come back, and one into a kernel without
     amneziawg takes awg0 and WARP down until somebody builds it, so the guard of
     even-day-reboot.service (ExecCondition=: main's drop-in, and a relay's through
     vpn-relay-reboot check) asks this first."""
@@ -1111,6 +1284,15 @@ def reboot_guard(host: Host) -> list[dict[str, str]]:
     elif (state == "starting" and isinstance(started, int)
           and 0 <= time.time() - started < STARTING_HOLDS_S):
         reasons.append({"key": "upgrade", "text": phrase("os_packages_upgrade_being_started", "an OS packages upgrade is being started")})
+    if not reasons:
+        step = broken_run(host, run)
+        if step:
+            reasons.append({"key": "interrupted", "text": phrase("last_upgrade_broke_off", "the last OS packages upgrade broke off at «{step}» — finish it first",
+                                                                 step=step)})
+        rc, out = host.run(["dpkg", "--audit"], timeout=120)
+        if rc not in (0, 127) or (rc == 0 and out.strip()):
+            reasons.append({"key": "dpkg_audit", "text": phrase("dpkg_reports_packages_not_installed_configur", "dpkg reports packages not installed or configured ({out}) — `dpkg --configure -a` first",
+                                                                out=tail(out, 2) or phrase("exit_3", "exit {rc}", rc=rc))})
     if not reasons:
         # Asked now, not read from the last report: dkms may have built the module since.
         kernel = kernel_facts(host)
@@ -1130,8 +1312,10 @@ def main(argv: Sequence[str]) -> int:
     r = sub.add_parser("run")
     r.add_argument("--scope", required=True, choices=SCOPES)
     r.add_argument("--started", type=int, default=0)
+    r.add_argument("--repair", action="store_true")
     s = sub.add_parser("start")
     s.add_argument("--scope", required=True)
+    s.add_argument("--repair", action="store_true")
     sub.add_parser("status")
     sub.add_parser("reboot-guard", help="exit 1 while an upgrade runs or the next kernel lacks amneziawg (even-day-reboot.service's ExecCondition=)")
     args = parser.parse_args(argv)
@@ -1153,17 +1337,23 @@ def main(argv: Sequence[str]) -> int:
         print(json.dumps(data or coded({"ok": False, "error": phrase("no_check_yet", "no check yet")}), sort_keys=True))
         return 0 if data else 1
     if args.cmd == "run":
-        rc = run_upgrade(host, args.scope, started=args.started or None)
+        stop_on_sigterm()
+        rc = run_upgrade(host, args.scope, started=args.started or None, repair=args.repair)
         print(json.dumps(read_json(host.path(RUN_FILE)), sort_keys=True))
         return rc
     if args.cmd == "start":
-        rc, payload = start(host, args.scope)
+        rc, payload = start(host, args.scope, repair=args.repair)
         print(json.dumps(coded(payload), sort_keys=True))
         return rc
     if args.cmd == "reboot-guard":
         # Exit 1 = a failed condition: systemd skips this reboot (not an error); the next
         # slot comes five days later. The line lands in the journal of the reboot unit.
         reasons = reboot_guard(host)
+        if reasons and os.environ.get("INVOCATION_ID"):
+            # systemd asks (the reboot's ExecCondition=), not a person at the shell: the bot
+            # tells that this reboot was skipped.
+            with contextlib.suppress(OSError):
+                write_json(host.path(REBOOT_SKIP_FILE), {"at": int(time.time()), "reasons": reasons})
         print(json.dumps(coded({"busy": bool(reasons), "reasons": reasons}), sort_keys=True))
         return 1 if reasons else 0
     print(json.dumps(coded(status(host)), sort_keys=True))

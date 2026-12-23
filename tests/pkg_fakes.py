@@ -15,6 +15,7 @@ Every stub logs its argv to $CALLS. What it answers comes from a file next to th
   pkg-unit                       `systemctl is-active vpn-pkg-update.service`
   restart-fail                   units whose `systemctl restart` fails (one per line)
   systemd-run-rc                 systemd-run's exit code
+  journal                        `journalctl -u vpn-pkg-update.service`
 """
 
 from __future__ import annotations
@@ -146,6 +147,7 @@ case "$*" in
   *) : ;;
 esac
 ''',
+    "journalctl": 'cat "$SD/journal" 2>/dev/null || true\n',
     "systemd-run": 'exit "$(cat "$SD/systemd-run-rc" 2>/dev/null || echo 0)"\n',
 }
 

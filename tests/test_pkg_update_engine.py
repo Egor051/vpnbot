@@ -16,6 +16,9 @@ tests/pkg_fakes.py's apt world (VPN_PKG_UPDATE_SELFTEST: a fake root, stubs firs
   facts after: reboot-required and why, the new kernel and amneziawg's dkms state for it
   (not installed: the reboot is BLOCKED), failed units, is-system-running; apt failing → failed.
 * unattended-upgrades: enabled or not, what its last runs installed.
+* A run that breaks says where: an exception, SIGTERM and a dead process are told apart from a
+  systemd that does not answer; the packages set up so far are in run.json; `--repair` starts
+  with `dpkg --configure -a`; after every run the check is made again.
 """
 
 from __future__ import annotations
@@ -23,8 +26,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -179,8 +184,8 @@ class PkgHost:
     def put(self, name: str, text: str) -> None:
         (self.sd / name).write_text(text, encoding="utf-8")
 
-    def run(self, *args: str) -> tuple[int, dict[str, Any]]:
-        env = {
+    def environ(self) -> dict[str, str]:
+        return {
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "VPN_PKG_UPDATE_SELFTEST": "1",
             "VPN_PKG_UPDATE_ROOT": str(self.root),
@@ -189,8 +194,10 @@ class PkgHost:
             "CALLS": str(self.calls),
             "ROOTFS": str(self.root),
         }
-        done = subprocess.run([sys.executable, "-I", str(ENGINE), *args], capture_output=True, text=True, env=env,
-                              timeout=50, check=False)
+
+    def run(self, *args: str, **extra: str) -> tuple[int, dict[str, Any]]:
+        done = subprocess.run([sys.executable, "-I", str(ENGINE), *args], capture_output=True, text=True,
+                              env={**self.environ(), **extra}, timeout=50, check=False)
         try:
             payload = json.loads(done.stdout) if done.stdout.strip() else {}
         except ValueError:
@@ -202,6 +209,15 @@ class PkgHost:
 
     def file(self, path: str) -> Path:
         return self.root / path.lstrip("/")
+
+    def json(self, path: str) -> dict[str, Any]:
+        return json.loads(self.file(path).read_text(encoding="utf-8"))
+
+    def inside(self, monkeypatch: pytest.MonkeyPatch) -> Any:
+        """The engine's Host over this fake one, in the test's own process: the stubs only."""
+        for key, value in self.environ().items():
+            monkeypatch.setenv(key, value)
+        return eng.Host(root=str(self.root), resolve=lambda name: str(self.bin / name) if (self.bin / name).exists() else None)
 
 
 @pytest.fixture
@@ -582,11 +598,30 @@ def test_the_reboot_guard_waits_for_a_running_upgrade(host: PkgHost, argv: tuple
     assert rc == 1 and [r["key"] for r in data["reasons"]] == ["upgrade"]
 
 
-def test_a_stale_run_file_does_not_stop_the_reboot(host: PkgHost) -> None:
-    _running(host, "running")  # its process is gone (a crash, the last reboot)
-    assert host.run("reboot-guard")[0] == 0
+def test_a_run_that_broke_off_holds_the_reboot(host: PkgHost) -> None:
+    """A run killed in the middle of dpkg left who knows what: finished first, then rebooted."""
+    _running(host, "running")  # its process is gone (a kill, the last reboot)
+    rc, data = host.run("reboot-guard")
+    assert rc == 1 and [r["key"] for r in data["reasons"]] == ["interrupted"] and "install" in data["reasons"][0]["text"]
     _process(host, 4242, "/usr/sbin/nginx")  # the pid now names somebody else
+    assert host.run("reboot-guard")[0] == 1
+    _running(host, "ok", pid=None)  # the next run ended well
     assert host.run("reboot-guard")[0] == 0
+
+
+def test_the_reboot_waits_for_a_clean_dpkg(host: PkgHost) -> None:
+    host.put("dpkg-audit", "The following packages are only half configured:\n openssl\n")
+    rc, data = host.run("reboot-guard")
+    assert rc == 1 and [r["key"] for r in data["reasons"]] == ["dpkg_audit"]
+
+
+def test_a_skipped_reboot_is_kept_for_the_bot_only_when_systemd_asked(host: PkgHost) -> None:
+    host.put("dpkg-audit", " openssl\n")
+    assert host.run("reboot-guard")[0] == 1
+    assert not host.file(eng.REBOOT_SKIP_FILE).exists(), "a person looked: nothing was skipped"
+    assert host.run("reboot-guard", INVOCATION_ID="0" * 32)[0] == 1
+    kept = host.json(eng.REBOOT_SKIP_FILE)
+    assert [r["key"] for r in kept["reasons"]] == ["dpkg_audit"] and abs(kept["at"] - time.time()) < 60
 
 
 @pytest.mark.parametrize(("dkms", "skips"), [
@@ -646,3 +681,155 @@ def test_a_long_simulation_still_counts_and_selects_every_security_package(host:
     argv = (host.sd / "apt-run-argv").read_text(encoding="utf-8").split()
     assert argv[-4:] == ["install", "--only-upgrade", "openssl", "libssl3"]
     assert run["planned"] == 2
+
+
+# --------------------------------------------------------------------------- #
+# A run that breaks, and one that only looks broken
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("said", [
+    pytest.param("Failed to connect to bus: Connection refused\n", id="no_bus"),
+    pytest.param("unknown\n", id="unknown"),
+    pytest.param("\n", id="empty"),
+])
+def test_a_systemd_that_does_not_answer_is_not_a_unit_that_ended(host: PkgHost, said: str) -> None:
+    """systemd was in the upgraded set: for a while `is-active` had nothing to say."""
+    host.put("pkg-unit", said)
+    _running(host, "running")
+    _, data = host.run("status")
+    assert data["unit"] == "unknown" and data["alive"] is False and "end" not in data
+    rc, refused = host.run("start", "--scope", "all")
+    assert rc == 3 and refused["refused"] == "systemd" and host.called("systemd-run") == []
+
+
+def test_a_living_process_is_an_upgrade_that_runs(host: PkgHost) -> None:
+    _running(host, "running")
+    _process(host, 4242, "/usr/bin/python3", "/usr/local/sbin/vpn-pkg-update", "run")
+    _, data = host.run("status")
+    assert data["unit"] == "inactive" and data["alive"] is True and "end" not in data
+    rc, refused = host.run("start", "--scope", "all")
+    assert rc == 3 and refused["refused"] == "running"
+
+
+@pytest.mark.parametrize(("journal", "result"), [
+    pytest.param("vpn-pkg-update.service: A process of this unit has been killed by the OOM killer.\n"
+                 "vpn-pkg-update.service: Main process exited, code=killed, status=9/KILL\n"
+                 "vpn-pkg-update.service: Failed with result 'oom-kill'.\n", "oom-kill", id="oom"),
+    pytest.param("vpn-pkg-update.service: Main process exited, code=killed, status=9/KILL\n"
+                 "vpn-pkg-update.service: Failed with result 'signal'.\n", "signal", id="killed"),
+    pytest.param("Setting up libc6 (2.35) ...\n", "", id="nothing_said"),
+])
+def test_why_the_unit_ended(host: PkgHost, journal: str, result: str) -> None:
+    host.put("journal", journal)
+    _running(host, "running")
+    _, data = host.run("status")
+    assert data["end"]["result"] == result and bool(data["end"]["line"]) is bool(result)
+
+
+def test_a_host_that_rebooted_says_so(host: PkgHost) -> None:
+    _running(host, "running", age=600)
+    host.file("/proc/stat").write_text(f"cpu 1 2 3\nbtime {int(time.time()) - 60}\n", encoding="utf-8")
+    assert host.run("status")[1]["end"] == {"result": "reboot", "line": ""}
+
+
+def test_an_exception_is_a_verdict_with_its_step(host: PkgHost, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_: Any) -> None:
+        raise RuntimeError("no needrestart today")
+
+    inside = host.inside(monkeypatch)
+    monkeypatch.setattr(eng, "restart_services", broken)
+    assert eng.run_upgrade(inside, "all") == 1
+    run = host.json(eng.RUN_FILE)
+    assert run["state"] == "failed" and run["reason"] == "crashed" and run["failed_step"] == "restart"
+    assert "RuntimeError: no needrestart today" in run["message"] and len(run["installed"]) == 5
+    assert host.json(eng.CHECK_FILE)["repair"] == {"audit": False, "interrupted": "restart", "scope": "all"}
+    assert host.run("reboot-guard")[1]["reasons"][0]["key"] == "interrupted"
+
+
+def test_a_stopped_run_writes_its_verdict(host: PkgHost) -> None:
+    host.stub("apt-get", fk.STUBS["apt-get"].replace('cat "$SD/apt-run" 2>/dev/null', 'echo "Setting up libc6 (1) ..."; exec sleep 5'))
+    with subprocess.Popen([sys.executable, "-I", str(ENGINE), "run", "--scope", "all"], env=host.environ(),
+                          stdout=subprocess.DEVNULL) as proc:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not (host.sd / "apt-run-env").exists():
+            time.sleep(0.05)
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=20) == 1
+    run = host.json(eng.RUN_FILE)
+    assert run["state"] == "failed" and run["reason"] == "stopped" and run["failed_step"] == "upgrade"
+
+
+def test_the_installed_packages_are_saved_as_they_come(host: PkgHost, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+    write = eng.write_json
+
+    def watched(path: Path, data: dict[str, Any]) -> None:
+        if path.name == "run.json" and data.get("state") == "running" and data.get("step") == "upgrade":
+            seen.append(len(data["installed"]))
+        write(path, data)
+
+    inside = host.inside(monkeypatch)
+    monkeypatch.setattr(eng, "write_json", watched)
+    monkeypatch.setattr(eng, "SAVE_EVERY", 0.0)
+    assert eng.run_upgrade(inside, "all") == 0
+    assert seen[0] == 0 and seen[-1] == 5 and {1, 2, 3, 4} <= set(seen), "a killed run leaves what it had set up"
+
+
+def _nothing_left_after_the_run(host: PkgHost, extra: str = "") -> None:
+    host.stub("apt-get", fk.STUBS["apt-get"].replace(
+        'cat "$SD/apt-run" 2>/dev/null', f'cat "$SD/apt-run" 2>/dev/null; echo "Reading package lists..." > "$SD/apt-sim"{extra}'))
+
+
+def test_a_run_makes_the_check_again(host: PkgHost) -> None:
+    """The screen showed the numbers of before the upgrade and no «reboot required»."""
+    assert host.run("check", "--refresh", "--out", eng.CHECK_FILE)[1]["counts"]["security"] == 3
+    _nothing_left_after_the_run(host)
+    host.put("apt-run-touch", "/var/run/reboot-required\n")
+    assert host.run("run", "--scope", "all")[0] == 0
+    after = host.json(eng.CHECK_FILE)
+    assert after["counts"] == {"security": 0, "kernel": 0, "other": 0, "kernel_security": 0}
+    assert after["reboot"]["required"] is True and after["refreshed"] is True
+    assert after["repair"] == {"audit": False, "interrupted": "", "scope": "security"}
+
+
+def test_a_failed_check_after_the_run_keeps_the_verdict(host: PkgHost) -> None:
+    host.run("check", "--refresh", "--out", eng.CHECK_FILE)
+    before = host.file(eng.CHECK_FILE).read_text(encoding="utf-8")
+    _nothing_left_after_the_run(host, '; echo 100 > "$SD/apt-sim-rc"')
+    rc, run = host.run("run", "--scope", "all")
+    assert rc == 0 and run["state"] == "ok" and host.file(eng.CHECK_FILE).read_text(encoding="utf-8") == before
+
+
+def _dpkg_that_can_be_repaired(host: PkgHost, *, helps: bool = True) -> None:
+    host.put("dpkg-audit", " openssl\n")
+    host.stub("dpkg", 'case "$*" in\n  *--configure*) echo "Setting up openssl (3.0.2) ..."; '
+                      + ('rm -f "$SD/dpkg-audit" ;;' if helps else ":  ;;")
+                      + '\n  *) cat "$SD/dpkg-audit" 2>/dev/null || true ;;\nesac\n')
+
+
+def test_repair_configures_what_a_broken_run_left_then_upgrades(host: PkgHost) -> None:
+    _dpkg_that_can_be_repaired(host)
+    assert host.run("check")[1]["repair"]["audit"] is True
+    assert host.run("start", "--scope", "security")[1]["refused"] == "dpkg_audit"
+    rc, started = host.run("start", "--scope", "security", "--repair")
+    assert rc == 0, started
+    assert host.called("systemd-run")[0].endswith(f"--started {started['started_at']} --repair")
+    rc, run = host.run("run", "--scope", "security", "--repair")
+    assert rc == 0 and run["state"] == "ok" and run["repaired"] == ["openssl"] and run["repair"] is True
+    calls = host.calls.read_text(encoding="utf-8").splitlines()
+    configure = next(i for i, c in enumerate(calls) if c.startswith("dpkg ") and "--configure -a" in c)
+    install = next(i for i, c in enumerate(calls) if c.startswith("apt-get ") and " install " in c)
+    assert configure < install and "--force-confold" in calls[configure]
+
+
+def test_a_repair_that_does_not_help_installs_nothing(host: PkgHost) -> None:
+    _dpkg_that_can_be_repaired(host, helps=False)
+    rc, run = host.run("run", "--scope", "security", "--repair")
+    assert rc == 1 and run["reason"] == "dpkg_audit" and not (host.sd / "apt-run-argv").exists()
+    assert host.json(eng.CHECK_FILE)["repair"]["audit"] is True
+
+
+def test_repair_waits_for_the_dpkg_lock_like_any_run(host: PkgHost) -> None:
+    _dpkg_that_can_be_repaired(host)
+    with fk.dpkg_locked(host.root):
+        rc, run = host.run("run", "--scope", "security", "--repair")
+    assert rc == 1 and run["reason"] == "dpkg_lock" and not [c for c in host.called("dpkg") if "--configure" in c]

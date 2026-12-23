@@ -42,9 +42,9 @@ from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
 from bot.messages import send_html_or_plain
 from bot.rotation_views import core_new_version_keyboard, core_new_version_text
+from bot.packages_report import PackagesReporter
 from bot.packages_views import notice_keyboard as packages_notice_keyboard
 from bot.packages_views import notice_text as packages_notice_text
-from bot.packages_views import report_text as packages_report_text
 from bot.wizard_notifier import TelegramWizardNotifier
 from bot.middlewares.access import BlockedUserMiddleware
 from bot.middlewares.config_cleanup import ConfigDocumentCleanupMiddleware
@@ -125,7 +125,7 @@ from services.fallback import FallbackService, ProxyAlert
 from services.domain_change import DomainChangeService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
-from services.packages import PackagesNotice, PackagesService, RelayRunReport
+from services.packages import PackagesNotice, PackagesService
 from services.reality_rotation import RealityRotationService
 from services.ip_change import IpChangeService
 from adapters.egress_ip import egress_ipv4
@@ -1320,24 +1320,9 @@ async def _build_app(
         # Raises when no admin got it: the notice is then not remembered and is told again.
         await deliver_to_admins(bot, settings.admin_ids, packages_notice_text(notice), packages_notice_keyboard(notice))
 
-    async def _packages_report(report: RelayRunReport) -> None:
-        """A relay's upgrade: its progress edits the message that started it; its end is a
-        message of its own (the next relay's progress takes the first one over) — to the
-        superadmins when the bot started it (the maintenance window)."""
-        text = packages_report_text(report)
-        if report.kind == "progress":
-            if report.chat_id is not None and report.message_id is not None:
-                with suppress(Exception):
-                    await bot.edit_message_text(text, chat_id=report.chat_id, message_id=report.message_id)
-            return
-        if report.chat_id is not None:
-            await bot.send_message(report.chat_id, text)
-        else:
-            await broadcast_to_admins(bot, settings.admin_ids, text, None)
-
     # A new set of updates / a reboot required, once each (the mode says whether); a relay's run.
     packages_service.notify = _packages_notify
-    packages_service.report = _packages_report
+    packages_service.report = PackagesReporter(bot, settings.admin_ids)
 
     async def _fallback_proxy_alert(alert: ProxyAlert) -> None:
         await broadcast_to_admins(bot, settings.admin_ids, proxy_alert_text(alert), fallback_open_keyboard())

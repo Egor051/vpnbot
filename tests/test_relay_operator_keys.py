@@ -665,6 +665,14 @@ async def test_apply_to_all(world: Any, panel_services: Any) -> None:
     text = callback.message.last_text
     assert t("relay_ssh_key_all_added", name=f"{second.label} · {second.name}") in text
     assert first.name not in text.split("\n", 1)[1]
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("the database is locked")
+
+    world.service.add_authorized_key_everywhere = broken
+    failed = _Callback(f"admin:relay:{first.id}:ag:keyall:{key.tag}")
+    await panel.relay_ssh_key_all(failed, _State(), panel_services)  # type: ignore[arg-type]
+    assert failed.message.last_text.startswith("❌ "), "«работаю…» never stays hanging"
     stale = _Callback(f"admin:relay:{first.id}:ag:keyall:0000000000")
     await panel.relay_ssh_key_all(stale, _State(), panel_services)  # type: ignore[arg-type]
     assert stale.alerts == [t("relay_ssh_key_stale")]

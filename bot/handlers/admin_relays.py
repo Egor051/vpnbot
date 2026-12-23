@@ -60,7 +60,7 @@ from bot.handlers.admin_bundles import (
     reconcile_report_text,
 )
 from bot.handlers.admin_bundles import runner as bundle_runner
-from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
+from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text, show_callback_error
 from bot.keyboards.admin_relays import (
     SUBS_ADD,
     SUBS_REMOVE,
@@ -1264,24 +1264,46 @@ class UpdatePoller:
       land after the final ✅ and put «🔄 тесты» back on the result.)
     * An agent that does not know ``update-status`` (``fetch`` answers None) turns the
       view into its one line (:meth:`legacy_view`) and polling ends.
+    * *mine* says whether an answer tells of the run this view shows: the progress of
+      another one (a previous deploy that never wrote its end) is not drawn, and the first
+      answer of this run pins it (:attr:`run_seen`, *on_run* — services/relays.py own_update).
     """
 
     def __init__(self, view: ProgressMessage, fetch: Callable[[], Awaitable[dict[str, Any] | None]],
-                 legacy_line: str) -> None:
+                 legacy_line: str, *, mine: Callable[[dict[str, Any]], bool] | None = None,
+                 on_run: Callable[[dict[str, Any]], Awaitable[None]] | None = None) -> None:
         self.view = view
         self.fetch = fetch
         self.legacy_line = legacy_line
         self.legacy = False
         self.seen = False  # a real progress of the deploy arrived (its steps are not a guess)
         self.last: dict[str, Any] | None = None  # the last update.json read
+        self.mine = mine
+        self.on_run = on_run
+        self.run_seen: dict[str, Any] | None = None  # the pin of this run, once seen running
         self._stop = asyncio.Event()
 
     def stop(self) -> None:
         self._stop.set()
 
+    async def pin(self, update: dict[str, Any]) -> None:
+        """This run was seen running (its commit and release come a moment after its start).
+        Pinned for good: a later run never takes its place."""
+        from services.relays import update_run
+
+        run = update_run(update)
+        if "started_at" in run and self.own(update) and run != self.run_seen:
+            self.run_seen = run
+            if self.on_run is not None:
+                await self.on_run(run)
+
     def legacy_view(self) -> None:
         self.legacy = True
         self.view.steps = steps_of([(LEGACY_STEP, self.legacy_line)], **{LEGACY_STEP: "run"})
+
+    def own(self, update: dict[str, Any]) -> bool:
+        """Not the answer of another run than the pinned one."""
+        return self.run_seen is None or update.get("started_at") == self.run_seen.get("started_at")
 
     async def run(self) -> None:
         while not await self.view.timer.wait(self._stop, UPDATE_POLL_SECONDS):
@@ -1296,6 +1318,10 @@ class UpdatePoller:
                 await self.view.push(force=True)
                 return
             self.last = update
+            if not self.own(update) or (self.mine is not None and "started_at" in update and not self.mine(update)):
+                continue
+            if update.get("state") == "running":
+                await self.pin(update)
             if apply_deploy_progress(self.view, update.get("progress")):
                 self.seen = True
 
@@ -1528,6 +1554,13 @@ async def _store_op(services: Services, relay_id: int, screen: _DeployScreen, *,
     await store()
 
 
+async def _mark_run(services: Services, relay_id: int, run: dict[str, Any]) -> None:
+    """The pin of the followed run (services/relays.py own_update): a restart keeps it."""
+    ops = _tracked(services)
+    if ops is not None:
+        await ops.annotate(DEPLOY_OP_KIND, str(relay_id), {"run": run})
+
+
 async def _mark_audited(services: Services, relay_id: int) -> None:
     """The run's audit row is written: a resumed follower never writes another."""
     ops = _tracked(services)
@@ -1563,15 +1596,15 @@ def _success_notice(update: dict[str, Any], *, rollback: bool) -> str:
     return notice
 
 
-def _done_steps(view: ProgressMessage, poller: UpdatePoller, update: dict[str, Any]) -> None:
+def _done_steps(view: ProgressMessage, poller: UpdatePoller, update: dict[str, Any]) -> bool:
+    """The steps of a deploy that ended well; False — there was nothing to deploy, so there
+    are no steps to show (what the list holds then is another deploy's, or nothing)."""
+    if update.get("state") == "noop":
+        return False
     if poller.legacy:
         view.steps = steps_of(deploy_step_titles())
-    if update.get("state") == "noop":
-        for step in view.steps:
-            if step.state in ("wait", "run"):
-                step.state = "skip"
-    else:
-        view.complete()
+    view.complete()
+    return True
 
 
 async def _failed_notice(services: Services, view: ProgressMessage, poller: UpdatePoller, relay: Relay,
@@ -1605,13 +1638,14 @@ async def _run_update(
     try:
         try:
             reply = await view.run(call(actor, relay.id, started_at=started_at,
-                                        on_audited=lambda: _mark_audited(services, relay.id)))
+                                        on_audited=lambda: _mark_audited(services, relay.id),
+                                        seen=lambda: poller.run_seen))
         finally:
             # Before any final state: a poll answer from now on is dropped.
             poller.stop()
         raw_update = reply.payload.get("update")
         update: dict[str, Any] = raw_update if isinstance(raw_update, dict) else {}
-        _done_steps(view, poller, update)
+        shown = _done_steps(view, poller, update)
         notice = _success_notice(update, rollback=rollback)
     except NotFound:
         return None
@@ -1624,8 +1658,8 @@ async def _run_update(
             poller.last, command="rollback" if rollback else "update", started_at=exc.started_at,
             previous=previous) == RUNNING
         return await _follow_deploy(actor, services, view, poller, relay, rollback=rollback,
-                                    started_at=exc.started_at, confirmed=confirmed, cause=exc.cause,
-                                    previous=previous)
+                                    started_at=exc.started_at, confirmed=confirmed or poller.run_seen is not None,
+                                    cause=exc.cause, previous=previous)
     except RelayUpdateFailed as exc:
         notice, shown, rows = await _failed_notice(services, view, poller, relay, exc)
     except ServiceError as exc:
@@ -1640,6 +1674,7 @@ async def _follow_deploy(
     actor: int, services: Services, view: ProgressMessage, poller: UpdatePoller, relay: Relay, *,
     rollback: bool, started_at: int, confirmed: bool, cause: ServiceError | None, wait_first: bool = True,
     footer: str | None = None, previous: int | None = None, audited: bool = False,
+    run: dict[str, Any] | None = None,
 ) -> tuple[str, list[list[InlineKeyboardButton]]] | None:
     """The deploy goes on without the session that started it: ``update-status`` every
     :data:`UPDATE_POLL_SECONDS` until it is over (services/tracked_ops.py :func:`follow`),
@@ -1648,15 +1683,18 @@ async def _follow_deploy(
     meanwhile: nothing is shown (CancelledError) — the next start picks it up again.
     *footer*: the line under the steps while it is followed (attached, resumed); by
     default «связь потеряна» (relay_update_detached). *previous*: :func:`_store_op`'s;
-    *audited*: this run's audit row was written before a restart (none is written again)."""
+    *audited*: this run's audit row was written before a restart (none is written again).
+    *run*: its pin, when it was seen running already — the verdict is that run's own, also when
+    a later one has replaced update.json (services/relays.py own_update)."""
     from services.relays import (
         UPDATE_FOLLOW_LIMIT_SECONDS,
         UPDATE_START_GRACE_SECONDS,
         UPDATE_UNREACHABLE_LIMIT_SECONDS,
         judge_update,
+        own_update,
         unit_gone_update,
     )
-    from services.tracked_ops import FINISHED, OUTCOME_FINISHED, OUTCOME_UNCONFIRMED, follow
+    from services.tracked_ops import FINISHED, OUTCOME_FINISHED, OUTCOME_UNCONFIRMED, RUNNING, follow, steady
 
     command = "rollback" if rollback else "update"
     ops = _tracked(services)
@@ -1666,27 +1704,40 @@ async def _follow_deploy(
     view.footer = footer or t("relay_update_detached" if confirmed else "relay_update_detached_checking")
     await view.push(force=True)
 
+    if run is not None:
+        poller.run_seen = run
+
     async def fetch() -> dict[str, Any] | None:
         answer = await services.relays.update_status(actor, relay.id)
         if answer is None:
             return {legacy_marker: True}
         update, unit = answer
-        return {**update, "_unit": unit} if update else None
+        if not update:
+            return None
+        own = own_update(update, poller.run_seen, started_at=started_at, previous=previous)
+        # A later run replaced this one's verdict and does not say yet how it ended.
+        return {**update, "_unknown": True} if own is None else {**own, "_unit": unit}
 
     def judge(status: Any) -> str:
         if status.get(legacy_marker):
             return FINISHED
+        if status.get("_unknown"):
+            return RUNNING
         return judge_update(status, command=command, started_at=started_at, unit=status.get("_unit"),
                             previous=previous)
 
     async def on_status(status: Any) -> None:
         view.footer = footer or t("relay_update_detached")
+        if status.get("_unknown"):
+            return
+        await poller.pin(status)
         if apply_deploy_progress(view, status.get("progress")):
             poller.seen = True
 
     stop = ops.stop_event if ops is not None else None
     result = await view.run(follow(
-        fetch, judge, timer=view.timer, interval=UPDATE_POLL_SECONDS, limit=UPDATE_FOLLOW_LIMIT_SECONDS,
+        fetch, steady(judge, lambda status: status.get("state") == "running", now=view.timer.now),
+        timer=view.timer, interval=UPDATE_POLL_SECONDS, limit=UPDATE_FOLLOW_LIMIT_SECONDS,
         start_grace=UPDATE_START_GRACE_SECONDS, unreachable_limit=UPDATE_UNREACHABLE_LIMIT_SECONDS,
         confirmed=confirmed, on_status=on_status, stop=stop, first_at_once=not wait_first,
     ))
@@ -1711,7 +1762,7 @@ async def _follow_deploy(
             reply = await services.relays.finish_followed(actor, relay.id, command, status, **once)
             update = reply.payload.get("update")
             final = update if isinstance(update, dict) else {}
-            _done_steps(view, poller, final)
+            shown = _done_steps(view, poller, final)
             notice = _success_notice(final, rollback=rollback) + "\n" + t("relay_update_followed")
         elif result.outcome == OUTCOME_UNCONFIRMED:
             await services.relays.abandon_followed(actor, relay.id, command, outcome="unconfirmed",
@@ -1756,21 +1807,31 @@ async def _relay_update_run(
         relay = await services.relays.get(actor, relay_id)
         previous: int | None = None  # the update.json before this run: never its verdict
         audited = False
+        pinned: dict[str, Any] | None = None
         if resumed is None and attach is None and not _legacy_agent(relay):
             attach, previous = await services.relays.deploy_probe(actor, relay_id)
         if resumed is not None:
             stamp = resumed.data.get("previous")
             previous = stamp if isinstance(stamp, int) and not isinstance(stamp, bool) else None
             audited = resumed.data.get("audited") is True
-        if attach is not None:
-            from services.relays import update_kind
+            kept = resumed.data.get("run")
+            pinned = dict(kept) if isinstance(kept, dict) and isinstance(kept.get("started_at"), int) else None
+        from services.relays import judge_update, update_kind, update_run
+        from services.tracked_ops import RUNNING
 
+        if attach is not None:
             rollback = update_kind(attach) == "rollback"
+            pinned = update_run(attach)
         view = _update_view(None, relay, rollback=rollback)
         view.edit = screen.edit
         view.markup = _update_log_keyboard(relay_id)
-        poller = UpdatePoller(view, lambda: services.relays.update_progress(actor, relay_id), _legacy_line(relay))
         command = "rollback" if rollback else "update"
+        started = int(time.time())
+        poller = UpdatePoller(
+            view, lambda: services.relays.update_progress(actor, relay_id), _legacy_line(relay),
+            mine=lambda update: judge_update(update, command=command, started_at=started, previous=previous) == RUNNING,
+            on_run=lambda run: _mark_run(services, relay_id, run),
+        )
         result: tuple[str, list[list[InlineKeyboardButton]]] | None
         if resumed is not None or attach is not None:
             started = int(resumed.started_at) if resumed is not None else int((attach or {})["started_at"])
@@ -1785,10 +1846,9 @@ async def _relay_update_run(
             result = await _follow_deploy(actor, services, view, poller, relay, rollback=rollback,
                                           started_at=started, confirmed=attach is not None, cause=None,
                                           wait_first=attach is not None, footer=footer, previous=previous,
-                                          audited=audited)
+                                          audited=audited, run=pinned)
             await _show_result(screen, services, relay_id, result)
         else:
-            started = int(time.time())
             await _store_op(services, relay_id, screen, actor=actor, command=command, started_at=started,
                             previous=previous)
             if _legacy_agent(relay):
@@ -2271,7 +2331,11 @@ async def relay_ssh_key_all(callback: CallbackQuery, state: FSMContext, services
         await safe_callback_answer(callback)
         await _edit(callback, t("relay_ssh_key_all_working", fingerprint=code(key.fingerprint)),
                     InlineKeyboardMarkup(inline_keyboard=[]))
-        pushes = await services.relays.add_authorized_key_everywhere(actor, key, skip_relay_id=relay_id)
+        try:
+            pushes = await services.relays.add_authorized_key_everywhere(actor, key, skip_relay_id=relay_id)
+        except Exception as exc:
+            await show_callback_error(callback, exc, relay_back_keyboard(relay_id))
+            return
         lines = [t("relay_ssh_key_all_title", fingerprint=code(key.fingerprint))]
         lines.extend(_ssh_key_push_line(push) for push in pushes)
         if not pushes:
@@ -2407,7 +2471,11 @@ async def relay_reboot_auto(callback: CallbackQuery, state: FSMContext, services
             return
         await safe_callback_answer(callback)
         await _edit(callback, t("relay_reboot_auto_working"), InlineKeyboardMarkup(inline_keyboard=[]))
-        pushes = await services.relays.auto_reboot_offsets(callback.from_user.id)
+        try:
+            pushes = await services.relays.auto_reboot_offsets(callback.from_user.id)
+        except Exception as exc:
+            await show_callback_error(callback, exc, relay_back_keyboard(relay_id))
+            return
         lines = [t("relay_reboot_auto_title")]
         lines.extend(_reboot_push_line(push) for push in pushes)
         if not pushes:
@@ -2618,6 +2686,9 @@ async def relay_host_key_confirm(callback: CallbackQuery, state: FSMContext, ser
             await _edit(
                 callback, t("relay_connect_failed", error=h(service_error_text(exc))), pairing_retry_keyboard(pairing_id)
             )
+            return
+        except Exception as exc:
+            await show_callback_error(callback, exc, pairing_retry_keyboard(pairing_id))
             return
         await _edit(callback, outcome_text(outcome), relay_back_keyboard(outcome.relay.id))
     except Exception as exc:

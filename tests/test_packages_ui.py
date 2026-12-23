@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,13 +21,22 @@ from typing import Any
 
 import pytest
 from test_admin_wizard_handlers import Callback, FakeTotp, FakeWizard, Users, fsm, wizard_run
-from test_packages_service import ADMIN, CHECK, World, managed, summary
+from test_packages_service import ADMIN, CHECK, World, managed, run_status, summary
 
 from bot import packages_views as pv
 from bot.fsm.states import TotpStates
-from bot.handlers import admin_packages
+from bot.handlers import admin_packages, common
 from i18n import t, use_locale
-from services.packages import HostPackages, PackagesNotice, PackagesSettings, RelayRunReport, main_packages
+from services.errors import ServiceError
+from services.packages import (
+    TRACK_KIND,
+    HostPackages,
+    PackagesNotice,
+    PackagesSettings,
+    RelayRunReport,
+    main_packages,
+)
+from services.tracked_ops import TrackedOp
 
 pytestmark = pytest.mark.timeout(30)
 
@@ -66,9 +77,44 @@ def pv_host(relay_id: int) -> HostPackages:
 def test_the_host_keyboard() -> None:
     main = replace(host(), reboot_required=True)
     data = [b.callback_data for row in pv.host_keyboard(main, "main").inline_keyboard for b in row]
-    assert data == ["pkg:go:main:security", "pkg:go:main:all", "wiz:start:reboot", "pkg:menu"]
+    assert data == ["pkg:chk:main", "pkg:go:main:security", "pkg:go:main:all", "wiz:start:reboot", "pkg:menu"]
     data = [b.callback_data for row in pv.host_keyboard(pv_host(3), "3").inline_keyboard for b in row]
     assert data == ["pkg:chk:3", "pkg:go:3:security", "pkg:go:3:all", "pkg:menu"], "a relay: no reboot button"
+    broken = replace(pv_host(3), repair=True, repair_scope="all")
+    data = [b.callback_data for row in pv.host_keyboard(broken, "3").inline_keyboard for b in row]
+    assert data[:2] == ["pkg:chk:3", "pkg:fix:3:all"] and t("packages_repair_line") in pv.host_text(broken, "ru3")
+
+
+def test_the_menu_says_how_old_each_check_is() -> None:
+    now = int(time.time())
+    main = replace(host(), checked_at=now - 5 * 60)
+    relay = replace(pv_host(3), checked_at=now - 3 * 3600)
+    text = pv.packages_text(main, [(managed(3, "ru3", summary()), relay)], PackagesSettings())
+    assert t("packages_ago_minutes", n=5) in text and t("packages_ago_hours", n=3) in text
+    first = pv.packages_keyboard(main, [], PackagesSettings()).inline_keyboard[0][0]
+    assert (first.text, first.callback_data) == (t("btn_packages_reload"), "pkg:menu")
+    assert [pv.ago_text(now - s) for s in (-30, 5, 3 * 86400)] == [
+        t("packages_ago_now"), t("packages_ago_now"), t("packages_ago_days", n=3)]
+
+
+def test_a_skipped_reboot_notice_offers_to_finish() -> None:
+    broken = replace(pv_host(3), repair=True, repair_scope="all", reboot_skip_at=1766000000, reboot_skip=("dpkg_audit",))
+    notice = PackagesNotice("reboot_skipped", broken, PackagesSettings("off"))
+    assert [b.callback_data for row in pv.notice_keyboard(notice).inline_keyboard for b in row] == ["pkg:fix:3:all", "pkg:h:3"]
+    assert t("say_packages_skip_dpkg_audit") in pv.notice_text(notice)
+
+
+@pytest.mark.parametrize(("over", "offers"), [
+    pytest.param({"kind": "done", "run": {"state": "failed", "reason": "unit"}}, True, id="killed"),
+    pytest.param({"kind": "refused", "reason": "dpkg_audit"}, True, id="half_configured"),
+    pytest.param({"kind": "done", "run": {"state": "failed", "reason": "disk"}}, False, id="no_space"),
+    pytest.param({"kind": "done", "run": {"state": "ok"}}, False, id="ok"),
+])
+def test_the_report_offers_to_finish_only_what_can_be(over: dict[str, Any], offers: bool) -> None:
+    markup = pv.report_keyboard(report(**over))
+    assert markup is not None
+    data = [b.callback_data for row in markup.inline_keyboard for b in row]
+    assert data == (["pkg:fix:3:security"] if offers else []) + ["pkg:menu"]
 
 
 @pytest.mark.parametrize(("mode", "buttons"), [
@@ -163,6 +209,7 @@ def _private(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(admin_packages, "ensure_private_callback", ok)
     monkeypatch.setattr(admin_packages, "safe_edit_message_text", edit)
     monkeypatch.setattr(admin_packages, "safe_callback_answer", answer)
+    monkeypatch.setattr(common, "safe_edit_message_text", edit)
 
 
 def env(tmp_path: Path, *, totp: bool = False, superadmin: bool = True, relays: list[Any] | None = None) -> Any:
@@ -266,6 +313,87 @@ async def test_all_relays_go_the_edges_first_and_the_hub_last(tmp_path: Path) ->
         world.relays.upgrade[relay_id] = RelayPackagesRefused("busy", refused="busy", relay=str(relay_id))
     await admin_packages.packages_all_relays(Callback("pkg:all:security"), fsm(), services)  # type: ignore[arg-type]
     assert [c.split()[1] for c in world.relays.calls if c.startswith("upgrade")] == ["3", "5", "2"]
+
+
+async def test_a_refusal_after_the_screen_said_starting_takes_its_place(tmp_path: Path) -> None:
+    """2026-12-23: «запускается — отчёт появится здесь» stayed for ever; the start had been refused."""
+    world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
+
+    async def refused(*_: Any, **__: Any) -> None:
+        raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
+
+    world.svc.start_relays = refused
+    for data, handler in (("pkg:go:3:all", admin_packages.packages_go), ("pkg:all:all", admin_packages.packages_all_relays)):
+        cb = Callback(data)
+        await handler(cb, fsm(), services)  # type: ignore[arg-type]
+        assert len(cb.message.edits) == 2 and cb.message.edits[-1] == "❌ " + t("relay_agent_unavailable")
+
+
+async def test_while_a_relay_upgrades_another_one_is_offered_the_queue(tmp_path: Path) -> None:
+    world, services = env(tmp_path, relays=[managed(3, "ru3", summary()), managed(5, "ru5", summary())])
+    await world.tracked.put(TrackedOp(kind=TRACK_KIND, target="3", started_at=int(world.clock[0]), initiator=UID, chat_id=UID,
+                                      message_id=99, data={"scope": "all", "name": "ru3", "actor": UID, "queue": []}))
+    cb = Callback("pkg:go:5:all")
+    await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
+    assert len(cb.message.edits) == 1, "never «запускается»"
+    assert "ru3" in cb.message.edits[0] and t("packages_busy_offer") in cb.message.edits[0]
+    cb = Callback("pkg:q:5:all")
+    await admin_packages.packages_queue(cb, fsm(), services)  # type: ignore[arg-type]
+    assert "ru5" in cb.message.edits[-1]
+    (op,) = await world.tracked.all()
+    assert [(e["id"], e["scope"], e["message_id"]) for e in op.data["queue"]] == [(5, "all", 10)]
+    cb = Callback("pkg:go:5:security")
+    await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
+    assert t("packages_busy_covered") in cb.message.edits[-1], "it waits already: no second offer"
+    assert not [c for c in world.relays.calls if c.startswith("upgrade")]
+
+
+async def test_a_second_press_leaves_the_progress_message_alone(tmp_path: Path) -> None:
+    world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
+    await world.tracked.put(TrackedOp(kind=TRACK_KIND, target="3", started_at=int(world.clock[0]), initiator=UID, chat_id=UID,
+                                      message_id=10, data={"scope": "all", "name": "ru3", "actor": UID, "queue": []}))
+    cb = Callback("pkg:go:3:all")
+    await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
+    assert cb.message.edits == [] and cb.alerts == [(t("packages_relay_busy", name="ru3"), True)]
+
+
+async def test_two_presses_at_once_start_one_upgrade(tmp_path: Path) -> None:
+    world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
+    world.relays.statuses[3] = [run_status("ok")]
+    first, second = Callback("pkg:go:3:all"), Callback("pkg:go:3:all")
+    await asyncio.gather(*(admin_packages.packages_go(cb, fsm(), services) for cb in (first, second)))  # type: ignore[arg-type]
+    await world.settle()
+    assert len([c for c in world.relays.calls if c.startswith("upgrade")]) == 1
+    assert not [e for cb in (first, second) for e in cb.message.edits if e.startswith("❌")]
+
+
+async def test_the_queue_button_after_the_chain_ended_starts_at_once(tmp_path: Path) -> None:
+    world, services = env(tmp_path, relays=[managed(5, "ru5", summary())])
+    world.relays.statuses[5] = [run_status("ok")]
+    cb = Callback("pkg:q:5:all:fix")
+    await admin_packages.packages_queue(cb, fsm(), services)  # type: ignore[arg-type]
+    await world.settle()
+    assert [c for c in world.relays.calls if c.startswith("upgrade")] == [f"upgrade 5 all {UID} repair"]
+
+
+async def test_repair_goes_to_the_agent_and_to_the_wizard(tmp_path: Path) -> None:
+    world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
+    world.relays.statuses[3] = [run_status("ok")]
+    await admin_packages.packages_go(Callback("pkg:fix:3:security"), fsm(), services)  # type: ignore[arg-type]
+    await world.settle()
+    assert f"upgrade 3 security {UID} repair" in world.relays.calls
+    await admin_packages.packages_go(Callback("pkg:fix:main:all"), fsm(), services)  # type: ignore[arg-type]
+    assert services.wizard.raw == [{"scope": "all", "repair": "1"}]
+
+
+async def test_mains_check_only_checks(tmp_path: Path) -> None:
+    _world, services = env(tmp_path, totp=True)
+    cb = Callback("pkg:chk:main")
+    await admin_packages.packages_check_main(cb, services)  # type: ignore[arg-type]
+    assert services.wizard.raw == [{"scope": "all", "check": "1"}], "nothing is installed: no code asked"
+    _world, services = env(tmp_path, superadmin=False)
+    await admin_packages.packages_check_main(Callback("pkg:chk:main"), services)  # type: ignore[arg-type]
+    assert services.wizard.raw == []
 
 
 async def test_the_setting_cycles_behind_its_totp(tmp_path: Path) -> None:

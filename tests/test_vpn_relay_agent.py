@@ -1038,6 +1038,26 @@ def test_update_at_the_newest_release_is_a_noop(repo_host: tuple[Host, Path]) ->
     assert _deploys(host) == []
 
 
+def test_a_second_update_keeps_how_the_first_one_ended(repo_host: tuple[Host, Path]) -> None:
+    """2026-12-23: «already at vX» a moment after a deploy erased its «succeeded»."""
+    host, _ = repo_host
+    assert _run_update(host)[1]["update"]["state"] == "succeeded"
+    first = _update_state(host)
+    assert "past" not in first
+    rc, payload = host.run("update")
+    assert rc == 0 and payload["update"]["state"] == "noop"
+    (kept,) = payload["update"]["past"]
+    assert (kept["state"], kept["started_at"], kept["to_commit"]) == ("succeeded", first["started_at"], first["to_commit"])
+    assert "progress" not in kept
+
+
+def test_past_runs_are_few_and_slim() -> None:
+    older = [{"state": "succeeded", "started_at": n, "excerpt": ["x"] * 50} for n in range(5)]
+    kept = agent.past_runs({"state": "failed", "started_at": 9, "progress": {"x": 1}, "past": older})
+    assert [r["started_at"] for r in kept] == [9, 0, 1] and all(set(r) <= set(agent.UPDATE_PAST_KEYS) for r in kept)
+    assert agent.past_runs(None) == [] and agent.past_runs({"state": "x"}) == []
+
+
 def test_update_never_goes_backwards(repo_host: tuple[Host, Path]) -> None:
     host, origin = repo_host
     app = host.root / "opt/vpn-service"
@@ -1561,7 +1581,7 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
 
 
 def test_the_agent_says_version_15() -> None:
-    assert agent.AGENT_VERSION == "15" and "input-filter" in agent.COMMANDS
+    assert agent.AGENT_VERSION == "16" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback",
             "authorized-key-add", "reboot-offset-set", "pkg-check", "pkg-upgrade", "pkg-status",
             "failover-set", "failover-off", "failover-return", "probe"} <= set(agent.COMMANDS)

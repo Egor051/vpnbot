@@ -19,6 +19,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -306,10 +307,48 @@ async def test_a_unit_that_died_without_a_final_line_is_failed(world: World) -> 
     await svc.poll_once()
     assert (await svc.get(run.id)).active  # inside the launch grace
     await world.age(run.id, 5)
+    clock = Later(svc)
+    for seconds in (0, 20, 20):
+        clock.ahead += seconds
+        await svc.poll_once()
+        assert (await svc.get(run.id)).active, "three passes, but not a minute"
+    world.alive(run.id, "active")  # systemd was only restarting itself
     await svc.poll_once()
+    world.alive(run.id, "inactive")
+    for _ in range(3):
+        clock.ahead += 31
+        assert (await svc.get(run.id)).active, "the count began again"
+        await svc.poll_once()
     dead = await svc.get(run.id)
-    assert dead.state == "failed" and "without a final status" in dead.summary
+    assert dead.state == "failed" and "without a final status at step «apply»" in dead.summary
     assert world.notifier.kinds()[-1] == "finished"
+
+
+class Later:
+    """The service's clock, *ahead* seconds later than now."""
+
+    def __init__(self, svc: Any) -> None:
+        self.ahead = 0
+        svc.clock = self
+
+    def now(self) -> str:
+        return (datetime.now(timezone.utc) + timedelta(seconds=self.ahead)).replace(microsecond=0).isoformat()
+
+
+@pytest.mark.parametrize(("journal", "cause"), [
+    ("x.service: Failed with result 'oom-kill'.", "it was killed: out of memory (OOM)"),
+    ("x.service: Failed with result 'signal'.", "systemd says «signal»"),
+    ("", "the journal does not say why"),
+], ids=["oom", "signal", "silent"])
+async def test_a_dead_run_says_why(world: World, journal: str, cause: str) -> None:
+    svc = world.service()
+
+    async def run(args: list[str], **_: Any) -> ShellResult:
+        assert args[0] == "journalctl" and args[-1].endswith("7.service")
+        return ShellResult(tuple(args), 0, journal, "")
+
+    svc.shell = SimpleNamespace(run=run)
+    assert await svc._unit_end(7) == cause
 
 
 async def test_systemctl_silence_is_not_a_verdict(world: World) -> None:

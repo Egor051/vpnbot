@@ -119,6 +119,7 @@ class Wizard:
         self.schedulers: list[Any] = []
         self.ticks: list[Any] = []
         self.after: dict[str, Any] = {}
+        self.finished: dict[str, Any] = {}
 
     async def start(self, actor: int | None, mode: str, params: dict[str, object] | None = None, *,
                     chat_id: int | None = None, message_id: int | None = None, origin: str = "manual",
@@ -141,6 +142,9 @@ class Wizard:
     def register_after_success(self, mode: str, hook: Any) -> None:
         self.after[mode] = hook
 
+    def register_after_finish(self, mode: str, hook: Any) -> None:
+        self.finished[mode] = hook
+
 
 class Relays:
     """The agents: ``upgrade[relay_id]`` — a started_at or an exception; ``statuses[relay_id]``
@@ -155,6 +159,7 @@ class Relays:
         self.tracked: TrackedOps | None = None
         self.checks: dict[int, dict[str, Any]] = {}
         self.calls: list[str] = []
+        self.recorded: dict[int, dict[str, Any]] = {}
 
     async def managed_relays(self) -> list[Any]:
         return list(self.relays)
@@ -163,8 +168,12 @@ class Relays:
         self.calls.append(f"check {relay_id} {refresh}")
         return dict(self.checks.get(relay_id, {}))  # the engine's check (RelayService.packages_check)
 
-    async def packages_upgrade(self, actor: int | None, relay_id: int, scope: str) -> dict[str, Any]:
-        self.calls.append(f"upgrade {relay_id} {scope} {actor}")
+    async def record_packages(self, relay_id: int, kept: dict[str, Any]) -> bool:
+        self.recorded[relay_id] = kept
+        return True
+
+    async def packages_upgrade(self, actor: int | None, relay_id: int, scope: str, *, repair: bool = False) -> dict[str, Any]:
+        self.calls.append(f"upgrade {relay_id} {scope} {actor}" + (" repair" if repair else ""))
         answer = self.upgrade.get(relay_id, STARTED)
         if isinstance(answer, Exception):
             raise answer
@@ -172,7 +181,7 @@ class Relays:
 
     async def packages_status(self, relay_id: int) -> dict[str, Any] | None:
         assert self.tracked is not None
-        if any(op.target == str(relay_id) for op in await self.tracked.all()):
+        if any(op.target == str(relay_id) and op.data.get("pending") is not True for op in await self.tracked.all()):
             self.calls.append(f"status {relay_id}")
             answers = self.statuses.get(relay_id) or [{"run": {}, "unit": "inactive"}]
             answer = answers.pop(0) if len(answers) > 1 else answers[0]
@@ -579,7 +588,7 @@ async def test_two_chains_never_start_together(tmp_path: Path) -> None:
     gate = asyncio.Event()
     plain = world.relays.packages_upgrade
 
-    async def slow(actor: int | None, relay_id: int, scope: str) -> dict[str, Any]:
+    async def slow(actor: int | None, relay_id: int, scope: str, **_: Any) -> dict[str, Any]:
         await gate.wait()
         return await plain(actor, relay_id, scope)
 
@@ -735,6 +744,11 @@ def test_judge_run() -> None:
     assert judge_run(run_status("failed", started_at=1000), 1000) == FINISHED
     assert judge_run(run_status("running", started_at=1000), 1000) == RUNNING
     assert judge_run(run_status("running", started_at=1000, unit="inactive"), 1000) == FINISHED
+    assert judge_run(run_status("running", started_at=1000, unit="failed"), 1000) == FINISHED
+    for unit in ("unknown", "", "Failed to connect to bus", "deactivating"):
+        assert judge_run(run_status("running", started_at=1000, unit=unit), 1000) == RUNNING, "systemd did not say it ended"
+    alive = {**run_status("running", started_at=1000, unit="inactive"), "alive": True}
+    assert judge_run(alive, 1000) == RUNNING, "its process lives, whatever systemd says"
     assert judge_run(run_status("starting", started_at=1000, unit="inactive"), 1000) == STALE
     assert judge_run(run_status("starting", started_at=1000, unit="activating"), 1000) == RUNNING
 

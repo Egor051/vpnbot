@@ -920,10 +920,15 @@ def test_regular_user_cannot_start_announcement(monkeypatch: pytest.MonkeyPatch)
     class Callback:
         def __init__(self) -> None:
             self.from_user = SimpleNamespace(id=2)
-            self.message = SimpleNamespace(chat=SimpleNamespace(type=ChatType.PRIVATE), edit_text=self.edit_text)
+            self.message = SimpleNamespace(chat=SimpleNamespace(type=ChatType.PRIVATE), edit_text=self.edit_text,
+                                           answer=self.message_answer)
             self.data = "admin:announce"
             self.answers: list[tuple[str, bool | None]] = []
             self.edits: list[object] = []
+            self.messages: list[str] = []
+
+        async def message_answer(self, text: str, **_: object) -> None:
+            self.messages.append(text)
 
         async def answer(self, text: str | None = None, show_alert: bool | None = None, **kwargs: object) -> None:
             self.answers.append((text or "", show_alert))
@@ -945,7 +950,7 @@ def test_regular_user_cannot_start_announcement(monkeypatch: pytest.MonkeyPatch)
         await admin_announcement_start(callback, State(), services)  # type: ignore[arg-type]
 
         assert callback.edits == []
-        assert callback.answers[-1] == ("Недостаточно прав", True)
+        assert callback.messages == ["Недостаточно прав"], "the button had its answer: the refusal is a message"
 
     asyncio.run(run())
 

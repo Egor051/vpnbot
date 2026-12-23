@@ -205,6 +205,14 @@ class TrackedOps:
             ops = [o for o in await self._load() if not (o.kind == op.kind and o.target == op.target)]
             await self._save([*ops, op])
 
+    async def swap(self, op: TrackedOp, new: TrackedOp | None) -> None:
+        """*op* gives its place to *new* (None: to nothing) in ONE write: a bot that stops now
+        finds the one or the other, never both and never none."""
+        async with self._lock:
+            gone = {(op.kind, op.target)} | ({(new.kind, new.target)} if new is not None else set())
+            kept = [o for o in await self._load() if (o.kind, o.target) not in gone]
+            await self._save([*kept, new] if new is not None else kept)
+
     async def annotate(self, kind: str, target: str, data: Mapping[str, Any]) -> None:
         """Merge *data* into the stored operation's (nothing when none is stored)."""
         async with self._lock:
@@ -226,6 +234,33 @@ class TrackedOps:
 
 
 # ── following one operation ──────────────────────────────────────────────────
+# A unit seen gone while its run still says «running» is believed after this many answers in a
+# row, over at least this long: one word of a systemd that is itself being upgraded, or an
+# answer read between the unit's end and its verdict, is not the end of the operation.
+GONE_POLLS = 3
+GONE_SECONDS = 60.0
+
+
+def steady(
+    judge: Callable[[Mapping[str, Any]], str], gone: Callable[[Mapping[str, Any]], bool], *, now: Callable[[], float],
+) -> Callable[[Mapping[str, Any]], str]:
+    """*judge*, with a ``finished`` that rests only on the operation's unit being *gone* held
+    back (``running``) until GONE_POLLS answers in a row said so for GONE_SECONDS."""
+    count = 0
+    first = 0.0
+
+    def judged(status: Mapping[str, Any]) -> str:
+        nonlocal count, first
+        verdict = judge(status)
+        if verdict != FINISHED or not gone(status):
+            count = 0
+            return verdict
+        if count == 0:
+            first = now()
+        count += 1
+        return FINISHED if count >= GONE_POLLS and now() - first >= GONE_SECONDS else RUNNING
+
+    return judged
 
 
 def fresh(status_started: object, op_started: int, *, skew: int) -> bool:

@@ -180,8 +180,8 @@ def test_backend_diagnostics_handler_is_admin_only(monkeypatch: pytest.MonkeyPat
 
         await admin_backend_diagnostics(callback, services)  # type: ignore[arg-type]
 
-        assert callback.message.edits == []
-        assert callback.answers[-1] == ("Недостаточно прав", True)
+        # The button had its answer: the refusal is a message, and no diagnostics are shown.
+        assert callback.message.edits == [("Недостаточно прав", None)]
 
     asyncio.run(run())
 
