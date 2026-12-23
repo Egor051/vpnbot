@@ -461,6 +461,7 @@ startup. Current tables:
 | [docs/xray-xhttp-inbound.md](docs/xray-xhttp-inbound.md) | One-time server-side setup for the VLESS (HTTP) / XHTTP transport. |
 | [docs/relay.md](docs/relay.md) | L4 relays ("via relay" keys): topology, DNS, one relay model (with or without an agent), installing a relay with one command, the relay screen in the admin panel, the health monitor, limitations. |
 | [docs/relay-roles.md](docs/relay-roles.md) | Internal (in Russia) and external relays: an internal relay probes its upstreams and fails over by itself, proxies and backup subscription URLs through it, the checks made from Russia. |
+| [docs/releasing.md](docs/releasing.md) | Making a release: the release PR (the version, the changelog, the release text), what the `Release` workflow does after the merge, what to do when it fails. |
 | [docs/backend-config-sync.md](docs/backend-config-sync.md) | The co-owned Xray/AmneziaWG configs: ownership split, tracked skeletons, drift gate, merge installer, bootstrap. |
 | [docs/security/privilege-separation-plan.md](docs/security/privilege-separation-plan.md) | Non-root privilege-separation architecture and helper contracts. |
 

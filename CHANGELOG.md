@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
+  When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
+  Russian text of `docs/releases/vX.Y.Z.md`, `install.sh` and `SHA256SUMS`. The tag appears last, when the
+  finished draft is published, so a failure on the way leaves nothing the servers could see. A commit
+  merged after the release one does not move the tag. `Run workflow` repeats a failed release, or shows
+  what would go out (`dry_run`, on by default).
+
+### Changed
+
+- `release-installer.yml` is the spare way now, for a tag made by hand; both workflows build the files with
+  `scripts/release.py installer`. It refuses a tag that has a draft release.
+
+### Fixed
+
+- **CI of a `main` commit is no longer cancelled by the next merge.** GitHub keeps one waiting run per
+  concurrency group and cancels it when another arrives, even with `cancel-in-progress` off: commits merged
+  within minutes got no CI result. Every `main` commit has a group of its own.
+
 ## [3.6.0](https://github.com/Egor051/vpnbot/releases/tag/v3.6.0) — 2026-12-23
 
 ### Added

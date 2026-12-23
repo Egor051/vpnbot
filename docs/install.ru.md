@@ -13,7 +13,7 @@
 curl -fsSLO https://github.com/Egor051/vpnbot/releases/latest/download/install.sh && curl -fsSLO https://github.com/Egor051/vpnbot/releases/latest/download/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && sudo bash install.sh
 ```
 
-Оба файла прикладываются к каждому релизу `v*` workflow `.github/workflows/release-installer.yml`.
+Оба файла к каждому релизу прикладывает workflow `.github/workflows/release.yml` ([releasing.ru.md](releasing.ru.md)).
 Контрольная сумма ловит оборванную или перепутанную загрузку; от скомпрометированного аккаунта
 GitHub она не защищает (этого не может ничто, что лежит там же). Никогда не запускайте скрипт с
 ветки через `curl … | bash`: запускать нужно выпущенный файл, который вы проверили.
