@@ -106,7 +106,7 @@ def test_a_key_that_is_not_fernets_is_refused(plain: bytes) -> None:
 @pytest.mark.parametrize(
     ("edit", "key"),
     [
-        (lambda n, b: b"vpnbot-full 2\n" if n == "FORMAT" else b, "fbk_err_format_new"),
+        (lambda n, b: f"vpnbot-full {fb.FORMAT_VERSION + 1}\n".encode() if n == "FORMAT" else b, "fbk_err_format_new"),
         (lambda n, b: b"something else\n" if n == "FORMAT" else b, "fbk_err_not_full"),
         (lambda n, b: b"EVIL\n" if n == "files/etc/vpn-bot/totp.key" else b, "fbk_err_damaged"),
         (lambda n, b: b[:200] + bytes([b[200] ^ 1]) + b[201:] if n == "db/vpn.db" else b, "fbk_err_damaged"),

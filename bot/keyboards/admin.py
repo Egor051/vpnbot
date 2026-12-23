@@ -104,7 +104,7 @@ def admin_group_keyboard(group: str, *, subscription_enabled: bool = False) -> I
     elif group == "ops":
         rows = [
             row("btn_maintenance", "admin:maintenance"),
-            row("btn_db_backup", "admin:backup"),
+            row("btn_db_backup", "bkp:menu"),
         ]
     else:
         rows = []
@@ -173,16 +173,6 @@ def maintenance_disable_confirm_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [InlineKeyboardButton(text=t("btn_maintenance_disable_confirm"), callback_data="admin:maintenance:disable:ok")],
             [InlineKeyboardButton(text=t("btn_cancel"), callback_data="admin:maintenance")],
-        ]
-    )
-
-
-def backup_confirm_keyboard() -> InlineKeyboardMarkup:
-    """The backup sends the database to every admin: confirm first."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=t("btn_backup_confirm"), callback_data="admin:backup:ok")],
-            [InlineKeyboardButton(text=t("btn_cancel"), callback_data="admin:grp:ops")],
         ]
     )
 

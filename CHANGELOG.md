@@ -35,8 +35,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   MPTCP switch. `deploy/host/invariants.list` pins the values for role relay, so host-check
   catches drift. docs/host-state.md.
 
+### Security
+
+- **Pillow is no longer a dependency** (CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9, published on
+  2026-12-22 with no fixed release: the dependency audit of every branch turned red, and every
+  other CI job waits for it). It was there for one thing, the PNG of a connection QR code;
+  `utils/qr.py` now writes that image with the standard library (1-bit greyscale, the same pixels
+  as before, a smaller file). No exception was added to the audit. The bot never called the
+  vulnerable function. A test keeps Pillow out of the requirements and the pinned sets.
+
 ### Fixed
 
+- **Backups: one format, one file, one channel.** A superadmin got both formats every
+  `OFFSITE_BACKUP_INTERVAL`: the offsite loop (`services/offsite_backup.py`, started by `main.py`)
+  sent three files (`vpnbot_backup_*.db.enc`, `vpnbot_recovery_*.tar.gz.enc`,
+  `vpnbot_system_*.tar.gz.enc`) and the wizard's scheduled full backup sent
+  `vpnbot_full_*.tar.gz.enc` (it logged nothing, so it was not seen in bot.log). The loop, its
+  module and the panel's «💾 Бэкап БД» (which sent the three to every admin) are deleted; the full
+  snapshot is the only backup and the panel's button, now «💾 Бэкап и восстановление», opens its
+  screen. The snapshot (format 2) carries everything the three did: what the old system bundle
+  held beyond the restorable entries (sshd, `/etc/systemd`, crontabs, UFW, fail2ban, sysctl,
+  `/etc/passwd` + `/etc/group`, `/usr/local/sbin`, …) and `OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS` are
+  **kept, never restored** — for a rebuild by hand, dropped first when the size is short. It is
+  built from the INSTALLED protocols: a missing config of an installed protocol is a warning (the
+  manifest, the run's log, bot.log), a removed protocol's config is skipped quietly. «♻️
+  Восстановить из бэкапа» also takes each of the three old files alone and says what it restores
+  (the database; `.env` and the protocols' configs; the certificate, ACME, `/etc/vpn-bot`, nginx,
+  the decoy) — a partial restore that removes nothing: the recovery bundle's env file becomes
+  `.env` whatever its name was (`OFFSITE_BACKUP_ENV_PATH`), its `DB_PATH` never replaces this
+  host's, and `/etc/hysteria` it creates is hysteria's, as its service reads it. The kept part is
+  also dropped before the snapshot's members pass the reader's 96 MiB (uncompressed), so a backup
+  near the limit stays restorable. MTProxy's managed files are in the backup also when only
+  `MTPROTO_MANAGED_DIR` or `MTPROTO_CONFIG_DIR` names where they are. `OFFSITE_BACKUP_INCLUDE_CONFIGS`, `_ENV_PATH`,
+  `_INCLUDE_SYSTEM`, `_SYSTEM_PATHS`, `_SYSTEM_EXCLUDE`, `_SYSTEM_EXCLUDE_EXTRA`,
+  `_INCLUDE_FULL` are no longer read (one deprecation warning at start). docs/backup-restore.md.
 - **A relay without a personal SSH key is no longer made key-only, and its SSH port no longer
   moves** (he3, 2026-12-18: 22 → 54321 and `00-vpnrelay-keyonly.conf` while root's
   `authorized_keys` held only `command=` lines — the agent's and the jump key — a relay only the bot
@@ -441,6 +473,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   makes systemd stop the deploy unit with deploy.sh in it; and when a deploy still ends without a result
   line, «⬆️ Обновить бота» and «⬆️ Обновить агент» ask systemd (`systemctl show`, the unit's journal) and
   the bot says «деплой убит нехваткой памяти (OOM)» (`oom_killed`).
+- **CI: the first-setup and restore jobs no longer pass or fail by the runner they land on.** Some
+  GitHub-hosted runners run their own `egress-outbound-proxy.service` on 127.0.0.2:443, and xray's
+  0.0.0.0:443 cannot be bound beside it: the install rightly stopped at `xray_start` (run
+  51145339273). Before root's network is closed, both jobs now send the runner's names to its direct
+  resolver, stop that one unit, and check that port 443 is free and that GitHub is still reached
+  (`tests/e2e/runner_proxy.sh`); if not, everything is put back and the job says so. A runner without
+  the unit gets a stand-in at the same address, so every run takes the same path. The installer is
+  unchanged: on a server a taken 443 still stops the install, whoever holds it.
 - **CI: the rollback drill no longer passes or fails by the runner it lands on.** Some GitHub-hosted
   runners carry `/etc/systemd/resolved.conf.d/90-egress-proxy.conf` from their own egress-proxy setup;
   its `DNS=` beats the repo's `10-vpn-bot.conf`, so Phase 1 rightly stopped on «BEATEN resolved

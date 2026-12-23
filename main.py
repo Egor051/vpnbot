@@ -61,7 +61,6 @@ async def main() -> None:
     from services.domain_change import domain_counter_loop
     from services.ip_change import ip_drift_loop
     from services.key_expiry import key_expiry_loop
-    from services.offsite_backup import offsite_backup_loop
     from services.relay_health import relay_health_loop
     from services.scheduled_announcements import scheduled_announcements_loop
     from services.warp_split_feeds import warp_split_feeds_loop
@@ -78,7 +77,6 @@ async def main() -> None:
         hysteria_stats_task: asyncio.Task[None] | None = None
         hysteria_health_task: asyncio.Task[None] | None = None
         expiry_task: asyncio.Task[None] | None = None
-        backup_task: asyncio.Task[None] | None = None
         anomaly_task: asyncio.Task[None] | None = None
         scheduled_announcements_task: asyncio.Task[None] | None = None
         fsm_cleanup_task: asyncio.Task[None] | None = None
@@ -151,17 +149,6 @@ async def main() -> None:
                     name="anomaly-detector",
                 )
                 logger.info("Anomaly detector started (interval=%ds)", settings.anomaly_check_interval)
-            if settings.offsite_backup_interval > 0 and services.offsite_backup.enabled:
-                backup_task = asyncio.create_task(
-                    offsite_backup_loop(
-                        services.offsite_backup,
-                        bot,
-                        settings.admin_ids,
-                        settings.offsite_backup_interval,
-                    ),
-                    name="offsite-backup",
-                )
-                logger.info("Offsite backup scheduler started (interval=%ds)", settings.offsite_backup_interval)
             if settings.scheduled_announcements_interval > 0:
                 scheduled_announcements_task = asyncio.create_task(
                     scheduled_announcements_loop(
@@ -316,9 +303,6 @@ async def main() -> None:
             if expiry_task is not None:
                 expiry_task.cancel()
                 await asyncio.gather(expiry_task, return_exceptions=True)
-            if backup_task is not None:
-                backup_task.cancel()
-                await asyncio.gather(backup_task, return_exceptions=True)
             if anomaly_task is not None:
                 anomaly_task.cancel()
                 await asyncio.gather(anomaly_task, return_exceptions=True)

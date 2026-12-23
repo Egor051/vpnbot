@@ -319,7 +319,7 @@ sudo systemctl restart hysteria-server      # рвёт живые QUIC-сесс�
 | Выдача / отзыв / удаление | `HYSTERIA2_HOST`, `HYSTERIA2_SNI` | Чистые записи в `vpn.db`; действуют на следующем handshake. |
 | Админ-**диагностика** (`systemctl is-active`) | `HYSTERIA2_SERVICE_NAME`, `HYSTERIA2_AUTH_SERVICE_NAME` | Проверяет `hysteria-server` и `vpnbot-hy2-auth`. |
 | **Backend-health** `Hysteria2: OK/DEGRADED` | `HYSTERIA2_HEALTH_INTERVAL` (>0) | Только liveness data plane — **никогда не блокирует** выдачу/отзыв (в отличие от Xray/AWG). |
-| Офсайтовый **бандл восстановления** | `OFFSITE_BACKUP_INCLUDE_CONFIGS=true` | Кладёт `HYSTERIA2_CONFIG_PATH` (`/etc/hysteria/config.yaml`). |
+| Офсайтовый **полный бэкап** | `OFFSITE_BACKUP_ENCRYPTION_KEY` (Hysteria2 установлен) | Восстанавливает `/etc/hysteria` (конфиг, сертификат, зеркало masquerade); `HYSTERIA2_CONFIG_PATH` вне него хранится, но не восстанавливается. Отсутствующий конфиг установленного протокола — предупреждение ([backup-restore.ru.md](backup-restore.ru.md)). |
 | Per-key **трафик**, счётчик **онлайна**, revoke-**/kick**, аномалия по одновременным конн. | `HYSTERIA2_STATS_SECRET` (+ `ANOMALY_HYSTERIA2_MAX_CONN` для аномалии) | Доступно только из Traffic Stats API; бот не может это синтезировать. |
 
 > **Единственная асимметрия — намеренная:** отметка `Hysteria2: DEGRADED` **информационная** и не

@@ -10,7 +10,9 @@ These tests fail when:
   a protocol's configuration in config/settings.py — that is neither in the registry nor
   deliberately left out (NOT_STATE, with its reason);
 * the bot's reader (services/full_backup.py) and the helpers disagree on the format, or the
-  restore creates a service account differently from vpn-bot-protocol-install.
+  restore creates a service account differently from vpn-bot-protocol-install;
+* a path one of the three OLD offsite artifacts carried (the database, the recovery bundle, the
+  system bundle — v3.5.1) is not in the one backup that replaced them.
 """
 
 from __future__ import annotations
@@ -90,7 +92,7 @@ def test_registry_names_every_piece_the_move_needs(registry: dict[str, object]) 
 
 def test_every_entry_has_a_restore_policy_and_a_reason(registry: dict[str, object]) -> None:
     for e in _entries(registry):
-        assert e["restore"] in ("replace", "mirror", "env"), e
+        assert e["restore"] in ("replace", "mirror", "env", "archive"), e
         assert e["kind"] in ("file", "dir"), e
         assert e["path"].startswith("/") and e["what"], e
     not_state = registry["not_state"]
@@ -198,3 +200,115 @@ def test_the_helpers_are_registered_for_deploy_and_install() -> None:
     for name in ("vpn-bot-wizard-snapshot", "vpn-bot-wizard-backup", "vpn-bot-wizard-restore"):
         assert f'"scripts/wizard/{name}|/usr/local/sbin/{name}|required"' in deploy, name
         assert f"  scripts/wizard/{name}\n" in install, name
+
+
+# --------------------------------------------------------------------------- #
+# The three old offsite artifacts (v3.5.1, services/offsite_backup.py — removed) and the
+# one backup that replaced them. Their sets, as config/settings.py and bot/app.py built them:
+# --------------------------------------------------------------------------- #
+OLD_RECOVERY_BUNDLE = (  # .env + the protocols' configs (their defaults)
+    "/opt/vpn-service/.env",
+    "/usr/local/etc/xray/config.json",
+    "/etc/amnezia/amneziawg/awg0.conf",
+    "/etc/mtproxy/vpn-bot/managed-secrets.json",
+    "/etc/mtproxy/vpn-bot/mtproxy.env",
+    "/etc/amnezia/out-warp.conf",
+    "/etc/hysteria/config.yaml",
+)
+OLD_SYSTEM_BUNDLE = (  # DEFAULT_OFFSITE_SYSTEM_PATHS
+    "/root/.acme.sh", "/etc/vpn-bot", "/etc/hysteria", "/etc/nginx/conf.d", "/etc/nginx/nginx.conf",
+    "/etc/danted.conf", "/etc/sysctl.d", "/etc/sysctl.conf", "/etc/ufw/user.rules", "/etc/ufw/user6.rules",
+    "/etc/default/ufw", "/etc/fail2ban/jail.local", "/etc/ssh", "/root/.ssh/authorized_keys", "/etc/systemd",
+    "/var/spool/cron/crontabs", "/etc/cron.d", "/etc/logrotate.d", "/etc/sudoers.d", "/etc/passwd", "/etc/group",
+    "/etc/netplan", "/etc/amnezia", "/usr/local/sbin", "/etc/apt/sources.list.d", "/var/www",
+)
+
+
+def _entry_covering(path: str, registry: dict[str, object]) -> dict[str, str] | None:
+    best = None
+    for entry in _entries(registry):
+        base = entry["path"].rstrip("/")
+        if (path == base or path.startswith(base + "/")) and (best is None or len(base) > len(best["path"])):
+            best = entry
+    return best
+
+
+@pytest.mark.parametrize("path", OLD_RECOVERY_BUNDLE + OLD_SYSTEM_BUNDLE)
+def test_no_path_of_the_three_old_artifacts_is_lost(registry: dict[str, object], path: str) -> None:
+    """Every path the old recovery and system bundles carried is in the one backup — the
+    database is the special "db" piece (the first of the three files)."""
+    assert _entry_covering(path, registry) is not None, f"{path} was in the old offsite backup and is in no entry"
+
+
+def test_the_old_db_file_is_the_snapshots_db(registry: dict[str, object]) -> None:
+    assert "db" in registry["special"]  # type: ignore[operator]
+
+
+def test_what_the_system_bundle_carried_and_a_restore_must_not_write_is_kept_not_restored(
+        registry: dict[str, object]) -> None:
+    """SSH, UFW, systemd, the UID map, the helpers: kept for a rebuild, never laid out."""
+    for path in ("/etc/ssh", "/etc/ufw/user.rules", "/etc/systemd", "/etc/passwd", "/usr/local/sbin",
+                 "/etc/sudoers.d", "/etc/netplan", "/var/spool/cron/crontabs"):
+        entry = _entry_covering(path, registry)
+        assert entry is not None and entry["restore"] == "archive", (path, entry)
+
+
+def test_the_rest_of_etc_vpn_bot_leaves_its_own_entries_and_not_state_out(tmp_path: Path) -> None:
+    """/etc/vpn-bot as a whole was in the system bundle: what no entry of its own holds is
+    kept — and claim.json and the rendered env files stay out."""
+    from full_backup_fakes import make_source, take_backup
+
+    source = make_source(tmp_path / "a")
+    source.write("/etc/vpn-bot/operator-notes.txt", "kept\n", 0o600)
+    source.write("/etc/vpn-bot/env/subscription.env", "SECRET=1\n", 0o640)
+    import io
+    import tarfile
+
+    with tarfile.open(fileobj=io.BytesIO(take_backup(source)), mode="r:gz") as tar:
+        manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
+    by_path = {r["path"]: r["entry"] for r in manifest["files"]}
+    assert by_path["/etc/vpn-bot/operator-notes.txt"] == "vpn_bot_etc"
+    assert by_path["/etc/vpn-bot/totp.key"] == "totp_key" and by_path["/etc/vpn-bot/tls/privkey.pem"] == "tls"
+    assert "/etc/vpn-bot/claim.json" not in by_path and "/etc/vpn-bot/env/subscription.env" not in by_path
+    assert not any(p.startswith("/etc/vpn-bot/env") for p in by_path)
+
+
+@pytest.mark.parametrize(("env", "paths"), [
+    pytest.param("MTPROTO_MANAGED_SECRETS_PATH=/srv/mtproxy/managed-secrets.json\n",
+                 ["/srv/mtproxy/managed-secrets.json"], id="its_own_path"),
+    pytest.param("MTPROTO_MANAGED_DIR=/srv/mtp\n",
+                 ["/srv/mtp/managed-secrets.json", "/srv/mtp/mtproxy.env"], id="under_a_moved_dir"),
+    pytest.param("MTPROTO_CONFIG_DIR=/srv/mtproxy\n",
+                 ["/srv/mtproxy/vpn-bot/managed-secrets.json", "/srv/mtproxy/vpn-bot/mtproxy.env"],
+                 id="under_a_moved_config_dir"),
+])
+def test_mtproxys_managed_files_outside_the_registry_are_in_the_backup(tmp_path: Path, env: str,
+                                                                        paths: list[str]) -> None:
+    """The old recovery bundle carried MTProxy's managed secrets and env wherever .env put them
+    (deploy/run-mtproxy-managed opens them to start the proxy): so does the one backup."""
+    import io
+    import tarfile
+
+    from full_backup_fakes import make_source, take_backup
+
+    source = make_source(tmp_path / "a")
+    env_file = source.file("/opt/vpn-service/.env")
+    env_file.write_text(env_file.read_text(encoding="utf-8") + env, encoding="utf-8")
+    for path in paths:
+        source.write(path, "kept\n", 0o600)
+    with tarfile.open(fileobj=io.BytesIO(take_backup(source)), mode="r:gz") as tar:
+        manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
+    assert set(paths) <= {r["path"] for r in manifest["files"]}
+
+
+def test_the_bots_copy_of_the_registry_is_the_helpers(registry: dict[str, object]) -> None:
+    """services/full_backup.py keeps a copy of the registry (the bot inspects and converts
+    backups without running the helper): it must be the helper's, entry for entry."""
+    helper = [(e["key"], e["path"], e["kind"], e["restore"]) for e in _entries(registry)]
+    assert list(fb.REGISTRY) == helper
+    not_state = registry["not_state"]
+    assert isinstance(not_state, dict)
+    assert set(fb.NOT_STATE) == set(not_state)
+    extra = registry["extra"]
+    assert isinstance(extra, dict) and extra["key"] == fb.EXTRA_KEY and extra["restore"] == "archive"
+    assert (registry["format"], registry["version"]) == (fb.FORMAT_NAME, fb.FORMAT_VERSION)

@@ -43,7 +43,11 @@ offsite key) and staged the plaintext in its RuntimeDirectory
             snapshot laid back (and every path the restore created removed), the old database
             back, the claim back, the units started as they were
 
-SSH, UFW and the network configuration are never touched. Stdlib only, every command an
+SSH, UFW and the network configuration are never touched: what the snapshot keeps of them (its
+"archive" entries) is listed in the plan and never laid out. An OLD-format backup (the database
+alone, the recovery bundle, the system bundle — converted by the bot: services/backup_legacy.py)
+restores only what it covers: no database — the database step is skipped and the claim stays
+open; no .env — this host's stays; nothing is removed; a file keeps this host's mode and owner. Stdlib only, every command an
 argv list. TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub
 commands); VPN_BOT_WIZARD_RESTORE_FAIL=<step> fails right after that step (tests only).
 """
@@ -330,6 +334,7 @@ def set_env_key(text: str, key: str, value: str) -> str:
 
 def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
     manifest = snap.manifest
+    legacy = snap.legacy
     blocking: list[str] = []
     warnings: list[str] = []
     env_now = env_text_now()
@@ -340,27 +345,35 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
     backup_id = (manifest.get("bot") or {}).get("id")
     if here_id is None:
         blocking.append("this host's .env has no valid BOT_TOKEN")
+    elif legacy and backup_id is None:
+        warnings.append("an old-format backup carries no bot id: make sure it is this bot's")
     elif backup_id != here_id:
         blocking.append(f"the backup is of ANOTHER bot (id {backup_id}); this host runs bot {here_id} — refused")
     code_schema = snapshot.code_schema_version()
     db = manifest.get("db") if isinstance(manifest.get("db"), dict) else {}
     backup_schema = db.get("schema_version")
-    if code_schema is None:
-        blocking.append("the checkout's CURRENT_SCHEMA_VERSION cannot be read")
-    elif not isinstance(backup_schema, int):
-        blocking.append("the backup's database has no schema_version")
-    elif backup_schema > code_schema:
-        blocking.append(f"the backup's database is schema v{backup_schema}, this bot knows v{code_schema}: "
-                        "update the bot first («⬆️ Обновить бота»)")
-    check = db_quick_check(snap.db_image)
-    if check != "ok":
-        blocking.append(f"the backup's database fails quick_check: {check}")
+    if snap.has_db:
+        if code_schema is None:
+            blocking.append("the checkout's CURRENT_SCHEMA_VERSION cannot be read")
+        elif not isinstance(backup_schema, int):
+            blocking.append("the backup's database has no schema_version")
+        elif backup_schema > code_schema:
+            blocking.append(f"the backup's database is schema v{backup_schema}, this bot knows v{code_schema}: "
+                            "update the bot first («⬆️ Обновить бота»)")
+        check = db_quick_check(snap.db_image)
+        if check != "ok":
+            blocking.append(f"the backup's database fails quick_check: {check}")
     diff = snapshot.diff(snap)
-    # .env: names only — the values are secrets.
-    backup_env = snapshot.env_values(snap.env_text())
-    merged_env = snapshot.merge_env(snap.env_text(), env_now)
-    env_changed = sorted(k for k in set(backup_env) | set(current)
-                         if k not in snapshot.HOST_LOCAL_ENV_KEYS and backup_env.get(k) != current.get(k))
+    # .env: names only — the values are secrets. A backup without one (an old database or
+    # system artifact) leaves this host's .env as it is.
+    if snap.has_env:
+        backup_env = snapshot.env_values(snap.env_text())
+        merged_env = snapshot.merge_env(snap.env_text(), env_now, also=() if snap.has_db else ("DB_PATH",))
+        local = (*snapshot.HOST_LOCAL_ENV_KEYS, *(() if snap.has_db else ("DB_PATH",)))
+        env_changed = sorted(k for k in set(backup_env) | set(current)
+                             if k not in local and backup_env.get(k) != current.get(k))
+    else:
+        merged_env, env_changed, local = env_now, [], snapshot.HOST_LOCAL_ENV_KEYS
     # Protocols.
     protos = manifest.get("protocols") if isinstance(manifest.get("protocols"), dict) else {}
     here = engine_status()
@@ -401,7 +414,8 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
     if ip_old and not ip_new:
         warnings.append("this host's WAN IPv4 is unknown: the IP change after the restore is not started")
     sup = manifest.get("superadmins") if isinstance(manifest.get("superadmins"), dict) else {}
-    accounts = snapshot.socks5_accounts(snap.db_image)
+    accounts = snapshot.socks5_accounts(snap.db_image) if snap.has_db else []
+    kept = [str(r["path"]) for r in snap.archive_records() if r.get("type") == "file"]
     plan: dict[str, Any] = {
         "source_sha": source_sha,
         "created_at": manifest.get("created_at"),
@@ -413,11 +427,18 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
         "claim_open": lib.host_path(CLAIM_FILE).exists(),
         "files": {k: sorted(v) for k, v in diff.items()},
         "env_changed": env_changed,
+        "env_local": list(local),
         "env_sha": hashlib.sha256(merged_env.encode()).hexdigest(),
         "protocols": {"install": install, "present": present, "off": off},
         "socks5_accounts": len(accounts),
         "relays": int(db.get("relays") or 0),
-        "relays_agent": relays_with_agent(snap.db_image),
+        "relays_agent": relays_with_agent(snap.db_image) if snap.has_db else 0,
+        "has_db": snap.has_db,
+        "has_env": snap.has_env,
+        "kept": len(kept),
+        "kept_entries": sorted({str(r.get("entry")) for r in snap.archive_records()}),
+        "legacy": {"kind": str(legacy.get("kind") or ""), "covers": list(legacy.get("covers") or []),
+                   "dropped": list(legacy.get("dropped") or [])[:50]} if legacy else None,
         "relays_pinned": int(db.get("relays_pinned") or 0),
         "ip_old": ip_old,
         "ip_new": ip_new,
@@ -431,18 +452,31 @@ def make_plan(snap: Any, source_sha: str) -> dict[str, Any]:
     return plan
 
 
+LEGACY_TITLE = {"db": "the database alone", "recovery": "the recovery bundle (.env and the protocols' configs)",
+                "system": "the system bundle (the host's state)"}
+
+
 def plan_text(plan: Mapping[str, Any]) -> str:
     files = plan["files"]
     schema = plan["schema"]
     sup = plan["superadmins"]
     protos = plan["protocols"]
-    lines = [f"Restore the backup of {plan['created_at']} (host {plan['source_host'] or '?'}, bot {plan['bot_id']}).", ""]
-    lines.append(f"Database: schema v{schema['backup']} → v{schema['code']}"
-                 + (" (migrated by init_db.py)" if schema["backup"] != schema["code"] else " (as is)")
-                 + f"; {plan['relays']} relay(s), {plan['relays_pinned']} pinned host key(s)")
-    lines.append(f"Superadmins after the restore: ADMIN_IDS {', '.join(map(str, sup['admin_ids'])) or '—'}; "
-                 f"claimed {', '.join(map(str, sup['claimed'])) or '—'}"
-                 + ("; the pending claim is closed" if plan["claim_open"] else ""))
+    legacy = plan.get("legacy") or {}
+    if legacy:
+        lines = [f"Restore an OLD-format backup of {plan['created_at'] or '?'}: {LEGACY_TITLE.get(legacy['kind'], '?')}.",
+                 f"It restores only: {', '.join(legacy['covers']) or 'nothing'}; everything else on this host stays as it is "
+                 "(nothing is removed; the files keep this host's modes and owners).", ""]
+    else:
+        lines = [f"Restore the backup of {plan['created_at']} (host {plan['source_host'] or '?'}, bot {plan['bot_id']}).", ""]
+    if plan.get("has_db", True):
+        lines.append(f"Database: schema v{schema['backup']} → v{schema['code']}"
+                     + (" (migrated by init_db.py)" if schema["backup"] != schema["code"] else " (as is)")
+                     + f"; {plan['relays']} relay(s), {plan['relays_pinned']} pinned host key(s)")
+        lines.append(f"Superadmins after the restore: ADMIN_IDS {', '.join(map(str, sup['admin_ids'])) or '—'}; "
+                     f"claimed {', '.join(map(str, sup['claimed'])) or '—'}"
+                     + ("; the pending claim is closed" if plan["claim_open"] else ""))
+    else:
+        lines.append("Database: not in this backup — this host's stays")
     lines.append(f"Files: {len(files['replace'])} replaced, {len(files['create'])} created, "
                  f"{len(files['remove'])} removed, {len(files['same'])} unchanged")
     for kind in ("replace", "create", "remove"):
@@ -450,10 +484,19 @@ def plan_text(plan: Mapping[str, Any]) -> str:
             lines.append(f"  {kind:7} {path}")
         if len(files[kind]) > 12:
             lines.append(f"  {kind:7} … and {len(files[kind]) - 12} more")
-    lines.append(f".env: {len(plan['env_changed'])} key(s) take the backup's value"
-                 + (f" ({', '.join(plan['env_changed'][:20])}{', …' if len(plan['env_changed']) > 20 else ''})"
-                    if plan["env_changed"] else "")
-                 + f"; {', '.join(snapshot.HOST_LOCAL_ENV_KEYS)} stay this host's")
+    if plan.get("has_env", True):
+        lines.append(f".env: {len(plan['env_changed'])} key(s) take the backup's value"
+                     + (f" ({', '.join(plan['env_changed'][:20])}{', …' if len(plan['env_changed']) > 20 else ''})"
+                        if plan["env_changed"] else "")
+                     + f"; {', '.join(plan.get('env_local') or snapshot.HOST_LOCAL_ENV_KEYS)} stay this host's")
+    else:
+        lines.append(".env: not in this backup — this host's stays")
+    if plan.get("kept"):
+        lines.append(f"Kept in the backup, NOT restored: {plan['kept']} file(s) of "
+                     f"{', '.join(plan.get('kept_entries') or [])} (SSH, UFW, systemd, the UID map … — for a rebuild)")
+    if legacy and legacy.get("dropped"):
+        lines.append(f"Not restored (this host's own or in no registry entry): {', '.join(legacy['dropped'][:8])}"
+                     + (" …" if len(legacy["dropped"]) > 8 else ""))
     lines.append(f"Protocols: install {', '.join(protos['install']) or '—'}; already here {', '.join(protos['present']) or '—'}"
                  + (f"; turned off (not installable by the bot) {', '.join(protos['off'])}" if protos["off"] else ""))
     if plan["socks5_accounts"]:
@@ -665,7 +708,8 @@ HY2_UID = 992
 
 def ensure_accounts(ctx: Any, snap: Any, journal: dict[str, Any]) -> list[str]:
     """Create the service accounts the backup's files name and this host lacks. Returns them."""
-    named = {str(r.get("owner")) for r in snap.file_records()} | {str(r.get("group")) for r in snap.file_records()}
+    records = snap.restorable_records()
+    named = {str(r.get("owner")) for r in records} | {str(r.get("group")) for r in records}
     made: list[str] = []
     if BOT_USER in named and not account_exists(BOT_USER):
         if not group_exists(BOT_USER):
@@ -740,6 +784,34 @@ def restart_services(ctx: Any, journal: dict[str, Any]) -> list[str]:
     return failed
 
 
+def replace_db(ctx: Any, snap: Any, plan: Mapping[str, Any], journal: dict[str, Any], pre: Any) -> None:
+    """rst_db: the backup's database in place (the old one kept for a rollback), migrated by the
+    checkout's init_db.py, the wizard's runs of THIS host carried over."""
+    ctx.say("the database: replaced, migrated")
+    env = snapshot.env_values(plan["merged_env"])
+    target = lib.host_path(snapshot.db_path(env))
+    old = lib.host_path(journal["pre_db_path"])
+    keep_db = run_dir(ctx.run_id) / "pre-restore.db"
+    if old.is_file():
+        snapshot.write_snapshot(keep_db, snapshot.snapshot_db(old), mode=0o600)
+    else:
+        pre_snap = snapshot.read(pre.data)
+        snapshot.write_snapshot(keep_db, pre_snap.db_image, mode=0o600)
+    journal["pre_db"] = str(keep_db)
+    journal["db_path"] = snapshot.unroot(target)
+    journal["db_replaced"] = True
+    save_journal(ctx.run_id, journal)
+    write_db(target, snapshot.rollback_journal_image(snap.db_image))
+    migrate(ctx)
+    carry_over_runs(target, keep_db)
+    rc, out = ctx.run([tool("vpn-bot-db-perms", "/usr/local/sbin/vpn-bot-db-perms")], timeout=60)
+    if rc != 0:
+        raise Failed(f"vpn-bot-db-perms: {out.strip()[-200:]}")
+    got, want = schema_of(target), snapshot.code_schema_version()
+    if got != want:
+        raise Failed(f"the database is schema v{got} after the migration, the checkout v{want}")
+
+
 def step_apply(ctx: Any) -> int:
     saved = load_artifact(ctx.run_id, PLAN_ARTIFACT)
     if saved is None:
@@ -792,39 +864,22 @@ def step_apply(ctx: Any) -> int:
             journal["layout"] = "started"
             save_journal(ctx.run_id, journal)
             try:
-                snapshot.lay_out(snap, env_text=plan["merged_env"], layout=layout)
+                snapshot.lay_out(snap, env_text=plan["merged_env"] if snap.has_env else None, layout=layout)
             finally:
                 journal["created"] = layout.created
                 journal["pending_owner"] = layout.pending_owner
                 save_journal(ctx.run_id, journal)
-            with contextlib.suppress(FileNotFoundError):
-                lib.fence(claim)
-                claim.unlink()
-                ctx.log.write("the pending claim is closed")
-        with progress.step("rst_db"):
-            ctx.say("the database: replaced, migrated")
-            env = snapshot.env_values(plan["merged_env"])
-            target = lib.host_path(snapshot.db_path(env))
-            old = lib.host_path(journal["pre_db_path"])
-            keep_db = run_dir(ctx.run_id) / "pre-restore.db"
-            if old.is_file():
-                snapshot.write_snapshot(keep_db, snapshot.snapshot_db(old), mode=0o600)
-            else:
-                pre_snap = snapshot.read(pre.data)
-                snapshot.write_snapshot(keep_db, pre_snap.db_image, mode=0o600)
-            journal["pre_db"] = str(keep_db)
-            journal["db_path"] = snapshot.unroot(target)
-            journal["db_replaced"] = True
-            save_journal(ctx.run_id, journal)
-            write_db(target, snapshot.rollback_journal_image(snap.db_image))
-            migrate(ctx)
-            carry_over_runs(target, keep_db)
-            rc, out = ctx.run([tool("vpn-bot-db-perms", "/usr/local/sbin/vpn-bot-db-perms")], timeout=60)
-            if rc != 0:
-                raise Failed(f"vpn-bot-db-perms: {out.strip()[-200:]}")
-            got, want = schema_of(target), snapshot.code_schema_version()
-            if got != want:
-                raise Failed(f"the database is schema v{got} after the migration, the checkout v{want}")
+            # The superadmins come with the database: a backup without one keeps the claim open.
+            if snap.has_db:
+                with contextlib.suppress(FileNotFoundError):
+                    lib.fence(claim)
+                    claim.unlink()
+                    ctx.log.write("the pending claim is closed")
+        if not snap.has_db:
+            progress.skip("rst_db")
+        else:
+            with progress.step("rst_db"):
+                replace_db(ctx, snap, plan, journal, pre)
         install = list(plan["protocols"]["install"])
         if install:
             with progress.step("rst_protocols"):
@@ -832,14 +887,14 @@ def step_apply(ctx: Any) -> int:
                     protocol_install(ctx, proto, journal)
         else:
             progress.skip("rst_protocols")
-        if snapshot.socks5_accounts(snap.db_image) and engine_status().get("socks5") == "installed":
+        if snap.has_db and snapshot.socks5_accounts(snap.db_image) and engine_status().get("socks5") == "installed":
             with progress.step("rst_accounts"):
                 created = create_accounts(ctx, snap, journal)
                 ctx.say(f"SOCKS5: {created} account(s) created")
         else:
             progress.skip("rst_accounts")
         with progress.step("rst_start"):
-            paths = [str(r["path"]) for r in snap.file_records()]
+            paths = [str(r["path"]) for r in snap.restorable_records()]
             still = snapshot.fix_owners(snap, paths)
             if still:
                 item(ctx, "yellow", "owners", f"{len(still)} path(s) keep root: their owner does not exist here "
@@ -1012,7 +1067,7 @@ def step_rollback(ctx: Any) -> int:
             try:
                 snapshot.lay_out(pre_snap, env_text=None, layout=snapshot.Layout())
                 remove_created(journal.get("created") or [], {str(r["path"]) for r in pre_snap.file_records()})
-                snapshot.fix_owners(pre_snap, [str(r["path"]) for r in pre_snap.file_records()])
+                snapshot.fix_owners(pre_snap, [str(r["path"]) for r in pre_snap.restorable_records()])
             except (snapshot.SnapshotError, OSError) as exc:
                 problems.append(f"the files: {exc}")
         for name in reversed(journal.get("users_created") or []):

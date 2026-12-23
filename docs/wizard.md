@@ -528,8 +528,8 @@ successful first-superadmin claim ([install.md](install.md)):
   code); a redeemed code has `used_at` and never matches again. «🔐 Безопасность» shows
   how many are left. «🔑 Перевыпустить резервные коды» needs a **TOTP** code (a backup
   code is not enough) and invalidates the old ones.
-* `/etc/vpn-bot` is part of the offsite system bundle, so the key travels with the
-  encrypted backups.
+* The key (`/etc/vpn-bot/totp.key`) is in the full backup (entry `totp_key`), so it travels
+  with the encrypted backups and a restore brings it back.
 
 ### Checking a code
 

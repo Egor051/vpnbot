@@ -314,7 +314,7 @@ When `HYSTERIA2_ENABLED=true`, Hysteria2 reaches operational parity with Xray/AW
 | Issue / revoke / delete | `HYSTERIA2_HOST`, `HYSTERIA2_SNI` | Pure `vpn.db` writes; effective on the next handshake. |
 | Admin **diagnostics** (`systemctl is-active`) | `HYSTERIA2_SERVICE_NAME`, `HYSTERIA2_AUTH_SERVICE_NAME` | Checks `hysteria-server` and `vpnbot-hy2-auth`. |
 | **Backend-health** `Hysteria2: OK/DEGRADED` | `HYSTERIA2_HEALTH_INTERVAL` (>0) | Data-plane liveness only — **never blocks** issue/revoke (unlike Xray/AWG). |
-| Off-site **recovery bundle** | `OFFSITE_BACKUP_INCLUDE_CONFIGS=true` | Bundles `HYSTERIA2_CONFIG_PATH` (`/etc/hysteria/config.yaml`). |
+| Off-site **full backup** | `OFFSITE_BACKUP_ENCRYPTION_KEY` (Hysteria2 installed) | Restores `/etc/hysteria` (config, certificate, masquerade mirror); a `HYSTERIA2_CONFIG_PATH` outside it is kept, not restored. A missing config of the installed protocol is a warning ([backup-restore.md](backup-restore.md)). |
 | Per-key **traffic**, **online** count, revoke-**/kick**, concurrent-conn anomaly | `HYSTERIA2_STATS_SECRET` (+ `ANOMALY_HYSTERIA2_MAX_CONN` for anomaly) | Only obtainable from the Traffic Stats API; the bot cannot synthesise it. |
 
 > **The one asymmetry that is by design:** a `Hysteria2: DEGRADED` mark is **informational** and
