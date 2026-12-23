@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from bot.formatters import (
-    admin_proxy_stats_text,
     mtproto_proxy_text,
     mtproto_secret_class_line,
     proxy_admin_combined_text,
@@ -186,7 +185,7 @@ def test_the_admin_sees_the_class_never_the_secret(cls: str) -> None:
         assert "MTPROTO_SECRET" in line
 
 
-def test_both_proxy_panels_show_the_secret_class() -> None:
+def test_the_proxy_panel_shows_the_secret_class() -> None:
     runtime = ProxyRuntimeStats(mtproto_enabled=True, mtproto_host="203.0.113.7", mtproto_port=8443,
                                 mtproto_mode="static", mtproto_secret_class="invalid")
     stats = ProxyAdminStats(
@@ -197,8 +196,7 @@ def test_both_proxy_panels_show_the_secret_class() -> None:
     )
     lifecycle = ProxyLifecycleStats(socks5_issued=0, socks5_active=0, socks5_revoked=0,
                                     mtproto_issued=0, mtproto_active=0, mtproto_deactivated=0)
-    for text in (admin_proxy_stats_text(stats), proxy_admin_combined_text(lifecycle, stats)):
-        assert t("mtproto_secret_class_invalid") in text
+    assert t("mtproto_secret_class_invalid") in proxy_admin_combined_text(lifecycle, stats)
     managed = replace(stats, runtime=ProxyRuntimeStats(mtproto_enabled=True, mtproto_mode="managed"))
     assert t("mtproto_secret_class_line", value="").rstrip() not in proxy_admin_combined_text(lifecycle, managed)
 

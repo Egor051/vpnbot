@@ -43,7 +43,6 @@ NOT_SHOWN = frozenset({"len", "bool", "isinstance", "any", "all"})
 ALLOWED = {
     ("bot/deploy_views.py", "warning.text"): "the branch of the English interface",
     ("bot/dns_views.py", "dep.detail"): "the names of units and relays",
-    ("bot/formatters.py", "status.reason"): "backend_diagnostics_text: no screen shows it",
     ("bot/relays.py", "reason"): "a phrase of the bot's own (probe_reason_text), given by the caller",
     ("bot/site_views.py", "status.hy2.get('detail')"): "a path or an address",
     ("services/relay_health.py", "reason"): "a phrase of the bot's own (probe_reason_text)",
