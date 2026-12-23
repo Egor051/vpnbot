@@ -118,6 +118,10 @@ via `systemd-run`) — needrestart may restart the bot or the agent's connection
 - the output streams into `/var/lib/vpn-pkg-update/run.log` (at most 8 MiB; the last lines in
   `run.json`, which the bot shows as progress).
 
+`vpn-pkg-update` answers in English and puts a code with its arguments beside every text (`msg` / `args`,
+[docs/relay.md](relay.md#the-agent-vpn-relay-agent)); the bot shows the phrase in its own language, and
+apt's own output goes into «Технические подробности».
+
 The report: the packages set up, the conffiles kept, the services restarted (a failed restart: red),
 a unit that failed since the run and did not fail before (red), `systemctl --failed`,
 `systemctl is-system-running`, a reboot required and why, the new kernel and its amneziawg module.

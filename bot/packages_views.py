@@ -20,9 +20,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from i18n import t
 from models.dto import Relay
 from services.packages import HostPackages, PackagesNotice, PackagesSettings, RelayRunReport, reason_text
-from services.service_text import say_code
-from utils.formatting import code, h
-from utils.redact import redact_value
+from services.service_text import say, say_code, say_sentence, service_text
+from utils.formatting import h
 
 WINDOW_STARTS = (0, 1, 2, 3, 4, 5, 21, 22, 23)
 SHOWN_NAMES = 15
@@ -52,7 +51,7 @@ def reasons_text(reasons: Sequence[str]) -> str:
 def host_line(host: HostPackages) -> str:
     name = h(host.host)
     if not host.ok:
-        return t("packages_host_error", name=name, error=h(host.error or "?"))
+        return t("packages_host_error", name=name, error=h(say(host.error or "?")))
     if host.total == 0:
         line = t("packages_host_ok", name=name)
     else:
@@ -108,7 +107,7 @@ def host_text(host: HostPackages | None, name: str, notice: str | None = None) -
     else:
         lines.append(t("packages_checked", when=_when(host.checked_at)))
         if not host.ok:
-            lines.append(t("packages_error", error=h(host.error or "?")))
+            lines.append(t("packages_error", error=h(say(host.error or "?"))))
         elif host.total == 0:
             lines.append(t("packages_nothing"))
         else:
@@ -118,7 +117,7 @@ def host_text(host: HostPackages | None, name: str, notice: str | None = None) -
                 names = host.names.get(cls, ())
                 lines.append(t(f"packages_class_{cls}", n=count, names=_names(names, count) if names else "—"))
         for source in host.sources_broken:
-            lines.append(t("packages_broken_line", source=h(source)))
+            lines.append(t("packages_broken_line", source=h(say(source))))
         if host.broken_count and not host.sources_broken:
             lines.append(t("packages_broken_count_line", n=host.broken_count))
         if host.unattended:
@@ -128,7 +127,7 @@ def host_text(host: HostPackages | None, name: str, notice: str | None = None) -
         if host.reboot_required:
             lines.append(t("packages_reboot_line", reasons=reasons_text(host.reboot_reasons)))
         if host.reboot_blocked:
-            lines.append(t("packages_reboot_blocked", why=h(host.reboot_why or t("packages_reboot_blocked_dkms"))))
+            lines.append(t("packages_reboot_blocked", why=h(say(host.reboot_why) or t("packages_reboot_blocked_dkms"))))
     lines += ["", t("packages_host_hint_main") if name == "main" else t("packages_host_hint_relay")]
     if notice:
         lines += ["", notice]
@@ -154,7 +153,7 @@ def notice_text(notice: PackagesNotice) -> str:
     if notice.kind == "reboot":
         lines = [t("packages_notice_reboot", name=name, reasons=reasons_text(host.reboot_reasons))]
         if host.reboot_blocked:
-            lines.append(t("packages_reboot_blocked", why=h(host.reboot_why or t("packages_reboot_blocked_dkms"))))
+            lines.append(t("packages_reboot_blocked", why=h(say(host.reboot_why) or t("packages_reboot_blocked_dkms"))))
         lines.append(t("packages_notice_reboot_main") if host.relay_id is None else t("packages_notice_reboot_relay"))
         return "\n".join(lines)
     lines = [t("packages_notice_updates", name=name, security=host.security_total, kernel=host.kernel, other=host.other)]
@@ -227,7 +226,7 @@ def run_lines(run: Mapping[str, Any]) -> list[str]:
         lines.append(t("packages_run_reboot_relay", reasons=reasons_text([str(r) for r in reboot.get("reasons") or []])))
     kernel = _mapping(run.get("kernel"))
     if kernel.get("reboot_blocked"):
-        lines.append(t("packages_reboot_blocked", why=h(str(kernel.get("why") or ""))))
+        lines.append(t("packages_reboot_blocked", why=h(say(service_text(kernel, "why")) or t("packages_reboot_blocked_dkms"))))
     return lines
 
 
@@ -240,7 +239,7 @@ def report_text(report: RelayRunReport) -> str:
                    done=_num(run.get("done")), planned=_num(run.get("planned")))]
     elif report.kind == "refused":
         lines = [t("packages_relay_refused", name=name, scope=scope, reason=refusal_text(report.reason)),
-                 code(redact_value(report.error[:300])) if report.error else ""]
+                 h(say_sentence(report.error, general=t("say_see_details"))) if report.error else ""]
     elif report.kind == "lost":
         lines = [t("packages_relay_lost", name=name, scope=scope, outcome=h(say_code("packages_outcome", report.outcome)))]
         if report.waiting:
@@ -256,7 +255,7 @@ def report_text(report: RelayRunReport) -> str:
             lines = [t("packages_relay_done_noop", name=name, scope=scope)]
         else:
             lines = [t("packages_relay_done_failed", name=name, scope=scope, reason=h(say_code("packages_fail", run.get("reason") or "failed")),
-                       message=h(redact_value(str(run.get("message") or "")[:300])))]
+                       message=h(say(service_text(run, "message"))))]
         lines += run_lines(run)
     if report.remaining:
         lines.append(t("packages_relay_remaining", n=report.remaining))

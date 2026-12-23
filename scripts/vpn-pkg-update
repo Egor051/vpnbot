@@ -77,6 +77,67 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
+
 VERSION = 1
 SELFTEST = os.environ.get("VPN_PKG_UPDATE_SELFTEST") == "1"
 _ROOT = os.environ.get("VPN_PKG_UPDATE_ROOT", "") if SELFTEST else ""
@@ -374,7 +435,7 @@ def write_json(path: Path, data: Mapping[str, Any]) -> None:
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, sort_keys=True)
+            json.dump(coded(data), fh, sort_keys=True)
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     except BaseException:
@@ -644,30 +705,31 @@ def preflight(host: Host, *, kernel: bool) -> list[dict[str, str]]:
     if held:
         who = package_processes(host)
         items.append({"level": "red", "key": "dpkg_lock",
-                      "text": "a package manager runs now" + (f" ({', '.join(who)})" if who else "")
-                              + " — the dpkg lock is held; try again when it ends"})
+                      "text": phrase("package_manager_runs_now_dpkg_lock", "a package manager runs now{who} — the dpkg lock is held; try again when it ends",
+                                     who=f" ({', '.join(who)})" if who else "")})
     else:
-        items.append({"level": "green", "key": "dpkg_lock", "text": "no package manager is running"})
+        items.append({"level": "green", "key": "dpkg_lock", "text": phrase("no_package_manager_running", "no package manager is running")})
     rc, out = host.run(["dpkg", "--audit"], timeout=120)
     if rc == 0 and not out.strip():
-        items.append({"level": "green", "key": "dpkg_audit", "text": "dpkg: every package is installed and configured"})
+        items.append({"level": "green", "key": "dpkg_audit", "text": phrase("dpkg_every_package_installed_configured", "dpkg: every package is installed and configured")})
     else:
         items.append({"level": "red", "key": "dpkg_audit",
-                      "text": f"dpkg reports packages not installed or configured ({tail(out, 2) or f'exit {rc}'}) — "
-                              "`dpkg --configure -a` first"})
+                      "text": phrase("dpkg_reports_packages_not_installed_configur", "dpkg reports packages not installed or configured ({out}) — `dpkg --configure -a` first",
+                                     out=tail(out, 2) or phrase("exit_3", "exit {rc}", rc=rc))})
     for which, minimum, needed in (("/", DISK_MIN_ROOT, True), (BOOT, DISK_MIN_BOOT, kernel)):
         if not needed:
             continue
         free = free_bytes(host, which)
         if free is None:
             items.append({"level": "yellow", "key": "disk" if which == "/" else "disk:boot",
-                          "text": f"free space on {which}: unknown"})
+                          "text": phrase("free_space_unknown", "free space on {which}: unknown", which=which)})
         elif free < minimum:
             items.append({"level": "red", "key": "disk" if which == "/" else "disk:boot",
-                          "text": f"{free >> 20} MiB free on {which} — at least {minimum >> 20} MiB are needed"})
+                          "text": phrase("mib_free_least_mib_needed", "{free} MiB free on {which} — at least {minimum} MiB are needed",
+                                         free=free >> 20, which=which, minimum=minimum >> 20)})
         else:
             items.append({"level": "green", "key": "disk" if which == "/" else "disk:boot",
-                          "text": f"{free >> 20} MiB free on {which}"})
+                          "text": phrase("mib_free", "{free} MiB free on {which}", free=free >> 20, which=which)})
     return items
 
 
@@ -720,14 +782,14 @@ def kernel_facts(host: Host) -> dict[str, Any]:
         facts.update(dkms="", reboot_blocked=False, why="")
         return facts
     if drc == 127:
-        state = "missing"
+        state: str = phrase("missing_4", "missing")
     else:
         state = dkms_states(dout).get(newest, "") if newest else ""
     facts["dkms"] = state or "none"
     blocked = bool(facts["new"]) and state != "installed"
     facts["reboot_blocked"] = blocked
-    facts["why"] = (f"amneziawg is not installed by dkms for {newest} ({state or 'nothing built'}) — after a reboot "
-                    f"into it awg0 and WARP would not come back; `dkms autoinstall -k {newest}` first"
+    facts["why"] = (phrase("amneziawg_not_installed_dkms_after_reboot", "amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; `dkms autoinstall -k {newest}` first",
+                           newest=newest, dkms=state or phrase("nothing_built", "nothing built"))
                     if blocked else "")
     return facts
 
@@ -785,7 +847,8 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
     everything = parse_simulation(out, limit=None) if rc == 0 else []
     if rc != 0:
         data["ok"] = False
-        data["error"] = f"apt-get -s upgrade failed (exit {rc}): {tail(out)}"
+        data["error"] = phrase("apt_get_upgrade_failed_exit", "apt-get -s upgrade failed (exit {rc}): {out}",
+                               rc=rc, out=tail(out))
     data["packages"] = everything[:MAX_PACKAGES]
     data["total"] = len(everything)
     data["counts"] = counts(everything)
@@ -862,11 +925,12 @@ def restart_services(host: Host, progress: Progress) -> dict[str, list[str]]:
         if _NO_RESTART_RE.match(unit):
             done["skipped"].append(unit)
             continue
-        progress.note(f"restart {unit} (needrestart: it runs an old library)")
+        progress.note(phrase("restart_needrestart_runs_old_library", "restart {unit} (needrestart: it runs an old library)",
+                             unit=unit))
         rrc, rout = host.run(["systemctl", "restart", unit], timeout=RESTART_TIMEOUT)
         (done["restarted"] if rrc == 0 else done["failed"]).append(unit)
         if rrc != 0:
-            progress.note(f"restart {unit} failed: {tail(rout, 2)}")
+            progress.note(phrase("restart_failed", "restart {unit} failed: {out}", unit=unit, out=tail(rout, 2)))
     return done
 
 
@@ -886,22 +950,24 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
                              "step": "preflight", "pid": os.getpid(), "planned": 0, "done": 0}
     progress = Progress(host, state, say)
     state["failed_before"] = failed_units(host)
-    progress.step("preflight", f"pre-checks ({scope})")
+    progress.step("preflight", phrase("pre_checks", "pre-checks ({scope})", scope=scope))
     items = preflight(host, kernel=False)
     state["preflight"] = items
     reds = [i for i in items if i["level"] == "red"]
     if reds:
         return finish(progress, "failed", reason=reds[0]["key"], message="; ".join(i["text"] for i in reds))
-    progress.step("update", "apt-get update")
+    progress.step("update", phrase("apt_get_update", "apt-get update"))
     rc, out = host.run(["apt-get", "update", "-q"], timeout=UPDATE_TIMEOUT, env=APT_ENV)
     broken, reached = parse_update(out)
     state["sources_broken"] = broken
     if reached == 0 and rc != 0:
-        return finish(progress, "failed", reason="apt_update", message=f"apt-get update reached no source: {tail(out)}")
+        return finish(progress, "failed", reason="apt_update", message=phrase("apt_get_update_reached_no_source", "apt-get update reached no source: {out}",
+                                                                              out=tail(out)))
     rc, out = host.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"],
                        timeout=SIM_TIMEOUT, env=APT_ENV)
     if rc != 0:
-        return finish(progress, "failed", reason="apt_simulate", message=f"apt-get -s upgrade failed: {tail(out)}")
+        return finish(progress, "failed", reason="apt_simulate", message=phrase("apt_get_upgrade_failed", "apt-get -s upgrade failed: {out}",
+                                                                                out=tail(out)))
     packages = parse_simulation(out, limit=None)  # the selection sees every package
     held = held_packages(host)
     names = selected(packages, scope, held)
@@ -911,7 +977,7 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
     if not names:
         state.update(installed=[], conffiles=[], restarts={}, reboot=reboot_facts(host), kernel=kernel_facts(host),
                      failed_units=failed_units(host), system_state=system_state(host))
-        return finish(progress, "noop", message=f"nothing to upgrade ({scope})")
+        return finish(progress, "noop", message=phrase("nothing_upgrade", "nothing to upgrade ({scope})", scope=scope))
     kernel = any(p["kernel"] for p in packages if p["name"] in set(names))
     disk = [i for i in preflight(host, kernel=kernel) if i["level"] == "red" and i["key"].startswith("disk")]
     if disk:
@@ -921,7 +987,8 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
         argv = ["apt-get", *APT_OPTS, "install", "--only-upgrade", *names]
     else:
         argv = ["apt-get", *APT_OPTS, "--with-new-pkgs", "upgrade"]
-    progress.step("upgrade", f"apt-get: {len(names)} package(s) ({scope})")
+    progress.step("upgrade", phrase("apt_get_package", "apt-get: {count} package(s) ({scope})",
+                                    count=len(names), scope=scope))
     installed: list[str] = []
     conffiles: set[str] = set()
 
@@ -943,9 +1010,9 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
     conffiles |= {p for p in dist_files(host) - before}
     state["conffiles"] = sorted(conffiles)[:MAX_CONFFILES]
     state["apt_rc"] = rc
-    progress.step("restart", "needrestart: the services that run an old library")
+    progress.step("restart", phrase("needrestart_services_run_old_library", "needrestart: the services that run an old library"))
     state["restarts"] = restart_services(host, progress)
-    progress.step("after", "the host after the upgrade")
+    progress.step("after", phrase("host_after_upgrade", "the host after the upgrade"))
     state["reboot"] = reboot_facts(host)
     state["kernel"] = kernel_facts(host)
     state["failed_units"] = failed_units(host)
@@ -953,10 +1020,13 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Call
     _arc, aout = host.run(["dpkg", "--audit"], timeout=120)
     state["dpkg_audit"] = tail(aout, 3) if aout.strip() else ""
     if rc != 0:
-        return finish(progress, "failed", reason="apt_failed", message=f"apt-get exited {rc}: {apt_tail}")
+        return finish(progress, "failed", reason="apt_failed", message=phrase("apt_get_exited", "apt-get exited {rc}: {apt_tail}",
+                                                                              rc=rc, apt_tail=apt_tail))
     if state["dpkg_audit"]:
-        return finish(progress, "failed", reason="dpkg_audit", message=f"dpkg --audit after the run: {state['dpkg_audit']}")
-    return finish(progress, "ok", message=f"{len(installed)} package(s) set up ({scope})")
+        return finish(progress, "failed", reason="dpkg_audit", message=phrase("dpkg_audit_after_run", "dpkg --audit after the run: {dpkg_audit}",
+                                                                              dpkg_audit=state['dpkg_audit']))
+    return finish(progress, "ok", message=phrase("package_set_up", "{count} package(s) set up ({scope})",
+                                                 count=len(installed), scope=scope))
 
 
 # --------------------------------------------------------------------------- #
@@ -969,9 +1039,10 @@ def unit_active(host: Host) -> str:
 
 def start(host: Host, scope: str) -> tuple[int, dict[str, Any]]:
     if scope not in SCOPES:
-        return 2, {"refused": "scope", "message": f"scope {scope!r}: one of {', '.join(SCOPES)}"}
+        return 2, {"refused": "scope", "message": phrase("scope_one", "scope {scope}: one of {scopes}",
+                                                         scope=repr(scope), scopes=', '.join(SCOPES))}
     if unit_active(host) in ("active", "activating", "reloading"):
-        return 3, {"refused": "running", "message": "an upgrade runs already", "run": read_json(host.path(RUN_FILE))}
+        return 3, {"refused": "running", "message": phrase("upgrade_runs_already", "an upgrade runs already"), "run": read_json(host.path(RUN_FILE))}
     items = preflight(host, kernel=False)
     reds = [i for i in items if i["level"] == "red"]
     if reds:
@@ -985,9 +1056,10 @@ def start(host: Host, scope: str) -> tuple[int, dict[str, Any]]:
                         self_path, "run", "--scope", scope, "--started", str(started)], timeout=60)
     if rc != 0:
         write_json(host.path(RUN_FILE), {"v": VERSION, "scope": scope, "started_at": started, "state": "failed",
-                                         "reason": "unit", "message": f"systemd-run failed: {tail(out, 2)}",
+                                         "reason": "unit", "message": phrase("systemd_run_failed", "systemd-run failed: {out}",
+                                                                             out=tail(out, 2)),
                                          "finished_at": int(time.time())})
-        return 1, {"refused": "unit", "message": f"systemd-run failed: {tail(out, 2)}"}
+        return 1, {"refused": "unit", "message": phrase("systemd_run_failed", "systemd-run failed: {out}", out=tail(out, 2))}
     return 0, {"started_at": started, "scope": scope}
 
 
@@ -1028,15 +1100,17 @@ def reboot_guard(host: Host) -> list[dict[str, str]]:
     reasons: list[dict[str, str]] = []
     if any(lock_held(host.path(p)) for p in DPKG_LOCKS):
         who = package_processes(host)
-        reasons.append({"key": "dpkg_lock", "text": "the dpkg lock is held" + (f" ({', '.join(who)})" if who else "")})
+        reasons.append({"key": "dpkg_lock", "text": phrase("dpkg_lock_held", "the dpkg lock is held{who}",
+                                                           who=f" ({', '.join(who)})" if who else "")})
     run = read_json(host.path(RUN_FILE))
     state = run.get("state")
     started = run.get("started_at")
     if state == "running" and upgrade_process_alive(host, run.get("pid")):
-        reasons.append({"key": "upgrade", "text": f"an OS packages upgrade runs (pid {run.get('pid')})"})
+        reasons.append({"key": "upgrade", "text": phrase("os_packages_upgrade_runs_pid", "an OS packages upgrade runs (pid {pid})",
+                                                         pid=run.get('pid'))})
     elif (state == "starting" and isinstance(started, int)
           and 0 <= time.time() - started < STARTING_HOLDS_S):
-        reasons.append({"key": "upgrade", "text": "an OS packages upgrade is being started"})
+        reasons.append({"key": "upgrade", "text": phrase("os_packages_upgrade_being_started", "an OS packages upgrade is being started")})
     if not reasons:
         # Asked now, not read from the last report: dkms may have built the module since.
         kernel = kernel_facts(host)
@@ -1072,11 +1146,11 @@ def main(argv: Sequence[str]) -> int:
                 print("vpn-pkg-update: --out must be an absolute path", file=sys.stderr)
                 return 2
             write_json(host.path(args.out), data)
-        print(json.dumps(data, sort_keys=True))
+        print(json.dumps(coded(data), sort_keys=True))
         return 0 if data["ok"] else 1
     if args.cmd == "last":
         data = read_json(host.path(CHECK_FILE))
-        print(json.dumps(data or {"ok": False, "error": "no check yet"}, sort_keys=True))
+        print(json.dumps(data or coded({"ok": False, "error": phrase("no_check_yet", "no check yet")}), sort_keys=True))
         return 0 if data else 1
     if args.cmd == "run":
         rc = run_upgrade(host, args.scope, started=args.started or None)
@@ -1084,15 +1158,15 @@ def main(argv: Sequence[str]) -> int:
         return rc
     if args.cmd == "start":
         rc, payload = start(host, args.scope)
-        print(json.dumps(payload, sort_keys=True))
+        print(json.dumps(coded(payload), sort_keys=True))
         return rc
     if args.cmd == "reboot-guard":
         # Exit 1 = a failed condition: systemd skips this reboot (not an error); the next
         # slot comes five days later. The line lands in the journal of the reboot unit.
         reasons = reboot_guard(host)
-        print(json.dumps({"busy": bool(reasons), "reasons": reasons}, sort_keys=True))
+        print(json.dumps(coded({"busy": bool(reasons), "reasons": reasons}), sort_keys=True))
         return 1 if reasons else 0
-    print(json.dumps(status(host), sort_keys=True))
+    print(json.dumps(coded(status(host)), sort_keys=True))
     return 0
 
 

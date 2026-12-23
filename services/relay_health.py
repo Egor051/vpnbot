@@ -78,6 +78,7 @@ from aiogram.types import InlineKeyboardMarkup
 from config.settings import Settings
 from i18n import t
 from models.dto import Relay
+from services.service_text import said_params
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -123,6 +124,13 @@ async def tls_probe(host: str, port: int, sni: str, *, timeout: float = PROBE_TI
 QUIC_GREASE_VERSION = bytes.fromhex("1a2a3a4a")
 QUIC_MIN_DATAGRAM = 1200
 UDP_PROBE_TIMEOUT_SECONDS = 4.5
+
+
+def stage_text(stage: str) -> str:
+    """The stage a probe failed at, in words."""
+    if stage.startswith("port:"):
+        return t("rf_stage_port", port=h(stage[5:]))
+    return t(f"rf_stage_{stage}") if stage in ("dns", "tcp", "tls", "cert", "http", "cut") else t("rf_stage_unknown")
 
 
 def quic_vn_request(dcid: bytes, scid: bytes) -> bytes:
@@ -384,7 +392,7 @@ def health_reason(probe: ProbeResult, *, port: int, udp_port: int | None = None)
     agent = probe.agent
     if agent is not None and not agent.ok:
         if agent.error_key:
-            return t("relay_reason_agent_unreachable", error=h(t(agent.error_key, **agent.error_params)))
+            return t("relay_reason_agent_unreachable", error=h(t(agent.error_key, **said_params(agent.error_params))))
         return t("relay_reason_agent_check", rc=agent.rc)
     udp = "✓" if probe.udp else "—"
     if agent is not None:

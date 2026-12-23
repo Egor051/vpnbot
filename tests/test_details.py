@@ -21,7 +21,7 @@ from services.service_text import DETAILS_CLOSE, DETAILS_OPEN, say
 from utils.formatting import h
 
 ENGLISH = "brand new phrase <of> a helper"
-GENERAL = "сервер ответил ошибкой, её текст — в технических подробностях"
+GENERAL = "сервер ответил ошибкой. Её текст — в технических подробностях"
 BLOCK = "<blockquote expandable><b>Технические подробности</b>\nbrand new phrase &lt;of&gt; a helper</blockquote>"
 
 

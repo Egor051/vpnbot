@@ -43,6 +43,11 @@ from utils.redact import redact_text
 # html.escape produces them. bot/details.py is the reader.
 DETAILS_OPEN = "\ue000"
 DETAILS_CLOSE = "\ue001"
+DETAILS_SPLIT = "\ue002"  # between the block's title and the source text
+
+# Before a code that is a key of the bot's own error (services/errors.py), not of a helper's
+# phrase: :func:`error_said`. No answer can send it (_CODE).
+_OWN = "!"
 
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _ARG_NAME = re.compile(r"[a-z_][a-z0-9_]{0,31}")
@@ -65,8 +70,9 @@ _WORD = re.compile(r"(?<![\w./=:@$-])[A-Za-z]?[a-z]{2,}(?![\w/=@$-]|\.\w)")
 _ERROR_NAME = re.compile(r"\b[A-Z][A-Za-z]+(?:Error|Expired|Exception)\b")
 # Arguments that are commands and names on purpose: shown as they are.
 _VERBATIM = frozenset({"cmd", "argv", "command", "remedy", "unit", "units", "path", "paths", "file", "files", "names", "name"})
-# An argument that is a unit's state rather than a word of the phrase.
-_STATE_ARGS = frozenset({"state", "unit_state", "active"})
+# An argument that is a state rather than a word of the phrase → its group of codes.
+_STATE_ARGS = {"state": "unit_state", "unit_state": "unit_state", "active": "unit_state", "dkms": "dkms_state",
+               "kind": "proof_kind"}
 # The parameters of a service error that hold what a helper or another program said. The
 # others are names, numbers and what the admin typed: never taken for a phrase.
 _SAID_PARAMS = frozenset({"error", "detail", "reason", "rollback", "summary", "why", "message", "output"})
@@ -74,7 +80,7 @@ _SAID_PARAMS = frozenset({"error", "detail", "reason", "rollback", "summary", "w
 # Errors of other programs met often enough to name the cause and the first thing to do:
 # what the text has → say_hint_<name>. The first match wins.
 _HINTS: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(pattern, re.IGNORECASE), name) for pattern, name in (
-    (r"no space left on device|disk quota exceeded", "disk_full"),
+    (r"no space left on device|disk quota exceeded|enough free space", "disk_full"),
     (r"could not get lock|dpkg frontend lock|is another process using it", "apt_lock"),
     (r"dpkg was interrupted", "dpkg_interrupted"),
     (r"unmet dependencies|held broken packages", "apt_conflict"),
@@ -148,8 +154,19 @@ def service_text(record: Mapping[str, object], key: str = "text") -> ServiceText
     ``message``, ``<key>_msg``/``<key>_args`` next to any other key."""
     raw = record.get(key)
     prefix = "" if key in ("text", "message") else f"{key}_"
+    if not isinstance(raw, str) or not raw:
+        return ServiceText("")  # a code without its text is left over from an earlier answer
+    if isinstance(raw, ServiceText):
+        return raw  # an answer the bot made itself, in the place of a relay's
     msg, args = _message(record.get(f"{prefix}msg"), record.get(f"{prefix}args"))
-    return ServiceText(raw if isinstance(raw, str) else "", msg, args)
+    return ServiceText(raw, msg, args)
+
+
+def error_said(exc: BaseException) -> ServiceText:
+    """A service's error as a text for another error or a report: ``str(exc)`` for the log and
+    the audit, the error's own catalogue string for the reader."""
+    key, params = getattr(exc, "key", None), getattr(exc, "params", None)
+    return ServiceText(str(exc), f"{_OWN}{key}" if key else "", params if isinstance(params, Mapping) else None)
 
 
 def service_texts(record: Mapping[str, object], key: str) -> list[ServiceText]:
@@ -277,6 +294,11 @@ class _Sources(list[str]):
 def _fill(msg: str, args: Mapping[str, object], sources: _Sources | None, depth: int) -> str | None:
     """``svc_<msg>`` with its arguments in the reader's language; None when the bot does not
     know the code or an argument is missing. *sources* None: other programs' texts stay in place."""
+    if msg.startswith(_OWN):
+        key = msg.removeprefix(_OWN)
+        said_args = {name: _said_argument(name, value, sources, depth) if name in _SAID_PARAMS and isinstance(value, str)
+                     else value for name, value in args.items()}
+        return t(key, **said_args) if t(key) != key else None
     key = f"svc_{msg}"
     template = t(key)  # t() returns the key itself for a phrase it does not know
     if template == key:
@@ -294,14 +316,15 @@ def _fill(msg: str, args: Mapping[str, object], sources: _Sources | None, depth:
 
 def _said_argument(name: str, value: object, sources: _Sources | None, depth: int) -> str:
     text = value if isinstance(value, str) else str(value)
-    if name in _STATE_ARGS and (state := t(f"say_unit_state_{text}")) != f"say_unit_state_{text}":
+    group = _STATE_ARGS.get(name)
+    if group is not None and (state := t(f"say_{group}_{text}")) != f"say_{group}_{text}":
         return state
     if depth < _MAX_DEPTH and (known := _known(text, sources, depth + 1)) is not None:
         return known
     if sources is None or name in _VERBATIM or not _is_foreign(text):
         return text
     sources.keep(text)
-    return _hint(text) or t("say_see_details")
+    return _spaced(text, _hint(text) or t("say_see_details"))
 
 
 def _known_phrase(text: str, sources: _Sources | None, depth: int) -> str | None:
@@ -381,34 +404,42 @@ def with_source(phrase: str, sources: Iterable[str]) -> str:
         return phrase
     if len(text) > _MAX_SOURCE_CHARS:  # the cause of a failure is usually at the end
         text = f"…{text[-_MAX_SOURCE_CHARS:]}"
-    text = text.replace(DETAILS_OPEN, "").replace(DETAILS_CLOSE, "")
+    text = text.replace(DETAILS_OPEN, "").replace(DETAILS_CLOSE, "").replace(DETAILS_SPLIT, "")
     # The title goes along: the message can be sent after the reader's language is no longer set.
-    return f"{phrase}{DETAILS_OPEN}{t('say_details_title')}\n{text}{DETAILS_CLOSE}"
+    return f"{phrase}{DETAILS_OPEN}{t('say_details_title')}{DETAILS_SPLIT}{text}{DETAILS_CLOSE}"
 
 
 def say(value: object, *, general: str = "") -> str:
     """*value* — what a helper said — for a message in the reader's language.
 
-    Plain text: the caller escapes it, as it did the English one. *general*: what to say
+    Plain text without secrets: the caller escapes it, as it did the English one. *general*: what to say
     when the bot does not know the phrase and no hint fits (a context can be more exact than
     the common «сервер ответил ошибкой»)."""
     text = value if isinstance(value, str) else "" if value is None else str(value)
     if not _translated() or not text.strip():
-        return str.__str__(text)
+        # In English a helper's text is shown as it is; the bot's own error is Russian in the log.
+        own = isinstance(text, ServiceText) and text.msg.startswith(_OWN)
+        return redact_text((own and _known(text, None, 0)) or str.__str__(text))
     sources = _Sources()
     said = _known(text, sources, 0)
     if said is None:
         plain = str.__str__(text)
         if not _is_english(plain):
-            return plain
+            return redact_text(plain)
         said = _hint(plain) or general or t("say_unknown")
         sources = _Sources([plain])
-    return with_source(said, sources)
+    return with_source(redact_text(said), sources)
 
 
 def say_all(values: Iterable[object], separator: str = "; ") -> str:
     """Several answers in a row, each said by itself."""
     return separator.join(say(value) for value in values)
+
+
+def say_sentence(value: object, *, general: str = "") -> str:
+    """:func:`say` for a line of its own: with a capital letter."""
+    said = say(value, general=general)
+    return said[:1].upper() + said[1:]
 
 
 def said_params(params: Mapping[str, object]) -> dict[str, object]:

@@ -258,6 +258,66 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
 # 2: input-confirm, jump, jump-off; input_status and jump in the facts.
 # 3: ssh-port-finish / -keep / -resume / -set; ssh_migration in the facts; update-status
 # and update.json's `progress`.
@@ -550,13 +610,13 @@ def valid_dns_name(value: str) -> bool:
 def parse_ports(raw: str) -> list[int]:
     items = raw.split(",")
     if not raw or len(items) > MAX_PORTS:
-        raise Refused("ports: 1..8 comma-separated ports")
+        raise Refused(phrase("ports_1_8_comma_separated_ports", "ports: 1..8 comma-separated ports"))
     ports: list[int] = []
     for item in items:
         if not re.fullmatch(r"[1-9][0-9]{0,4}", item) or int(item) > 65535:
-            raise Refused(f"ports: {item!r} is not a port in 1..65535")
+            raise Refused(phrase("ports_not_port_1_65535", "ports: {item} is not a port in 1..65535", item=repr(item)))
         if int(item) in ports:
-            raise Refused(f"ports: {item} twice")
+            raise Refused(phrase("ports_twice", "ports: {item} twice", item=item))
         ports.append(int(item))
     return sorted(ports)
 
@@ -576,17 +636,19 @@ def parse_opens(raw: str) -> list[tuple[str, int]]:
     IPv4, each port 1..65535, unique, at most MAX_JUMP_OPEN — sorted."""
     items = raw.split(",")
     if not raw or len(items) > MAX_JUMP_OPEN:
-        raise Refused(f"open: 1..{MAX_JUMP_OPEN} host:port entries")
+        raise Refused(phrase("open_1_host_port_entries", "open: 1..{max_jump_open} host:port entries",
+                             max_jump_open=MAX_JUMP_OPEN))
     seen: list[tuple[str, int]] = []
     for item in items:
         host, sep, port = item.rpartition(":")
         host = host.lower()
         if not sep or not (valid_dns_name(host) or valid_ipv4(host)):
-            raise Refused(f"open: {item!r} is not <dns name or ipv4>:<port>")
+            raise Refused(phrase("open_not_dns_name_ipv4_port", "open: {item} is not <dns name or ipv4>:<port>",
+                                 item=repr(item)))
         if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
-            raise Refused(f"open: {item!r} — the port is not in 1..65535")
+            raise Refused(phrase("open_port_not_1_65535", "open: {item} — the port is not in 1..65535", item=repr(item)))
         if (host, int(port)) in seen:
-            raise Refused(f"open: {host}:{port} twice")
+            raise Refused(phrase("open_twice", "open: {host}:{port} twice", host=host, port=port))
         seen.append((host, int(port)))
     return sorted(seen)
 
@@ -596,23 +658,23 @@ def ed25519_blob(blob: str) -> str:
     try:
         raw = base64.b64decode(blob, validate=True)
     except (ValueError, binascii.Error):
-        raise Refused("key: not base64") from None
+        raise Refused(phrase("key_not_base64", "key: not base64")) from None
     if len(raw) != 51 or not raw.startswith(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"):
-        raise Refused("key: not an ssh-ed25519 public key")
+        raise Refused(phrase("key_not_ssh_ed25519_public_key", "key: not an ssh-ed25519 public key"))
     return blob
 
 
 def parse_request(raw: str | None) -> tuple[str, dict[str, str]]:
     """The whitelisted command and its named arguments, or Refused."""
     if raw is None:
-        raise Refused("no command (this key only runs the relay agent)")
+        raise Refused(phrase("no_command_key_only_runs_relay", "no command (this key only runs the relay agent)"))
     if len(raw) > MAX_REQUEST or not raw.isascii() or not raw.isprintable():
-        raise Refused("malformed request")
+        raise Refused(phrase("malformed_request", "malformed request"))
     for name, pattern in WHITELIST.items():
         match = pattern.fullmatch(raw)
         if match is not None:
             return name, {k: v for k, v in match.groupdict().items() if v is not None}
-    raise Refused("not an agent command")
+    raise Refused(phrase("not_agent_command", "not an agent command"))
 
 
 # --------------------------------------------------------------------------- #
@@ -657,7 +719,8 @@ def run(
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(list(args), 124, "", f"{args[0]}: timeout after {timeout}s")
     if check and result.returncode != 0:
-        raise Failed(f"{Path(args[0]).name} exit {result.returncode}: {tail(result.stderr or result.stdout)}")
+        raise Failed(phrase("exit", "{name} exit {returncode}: {out}",
+                            name=Path(args[0]).name, returncode=result.returncode, out=tail(result.stderr or result.stdout)))
     return result
 
 
@@ -780,7 +843,7 @@ def write_atomic(path: Path, text: str, mode: int = 0o600, *, owner: tuple[int, 
 
 
 def write_json(path: Path, data: dict[str, Any], mode: int = 0o600) -> None:
-    write_atomic(path, json.dumps(data, indent=2, sort_keys=True) + "\n", mode)
+    write_atomic(path, json.dumps(coded(data), indent=2, sort_keys=True) + "\n", mode)
 
 
 @contextlib.contextmanager
@@ -792,7 +855,7 @@ def exclusive(lock: Path | None = None) -> Iterator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Busy("another agent call is running") from None
+            raise Busy(phrase("another_agent_call_running", "another agent call is running")) from None
         yield
     finally:
         os.close(fd)
@@ -839,7 +902,7 @@ def read_env() -> str:
     try:
         return ENV_FILE.read_text(encoding="utf-8")
     except OSError as exc:
-        raise Failed(f"{ENV_FILE} is unreadable: {exc}") from None
+        raise Failed(phrase("unreadable", "{env_file} is unreadable: {exc}", env_file=ENV_FILE, exc=exc)) from None
 
 
 # --------------------------------------------------------------------------- #
@@ -1000,14 +1063,15 @@ def netcheck() -> dict[str, Any]:
     "error": …} when the helper is missing or says nothing usable."""
     out = run([NETCHECK_HELPER, "check"], timeout=30)
     if out.returncode not in (0, 3, 4):
-        return {"result": "unknown", "error": tail(out.stderr or out.stdout or f"exit {out.returncode}")[:200]}
+        return {"result": "unknown", "error": tail(out.stderr or out.stdout or phrase("exit_2", "exit {returncode}",
+                                                                                      returncode=out.returncode))[:200]}
     raw = out.stdout[:NET_MAX]
     try:
         data = json.loads(raw)
     except ValueError:
         data = None
     if not isinstance(data, dict) or data.get("result") not in NET_RESULTS:
-        return {"result": "unknown", "error": "the network check said nothing usable"}
+        return {"result": "unknown", "error": phrase("network_check_said_nothing_usable", "the network check said nothing usable")}
 
     def text(value: Any, limit: int = 160) -> str:
         return str(value)[:limit] if isinstance(value, str | int | float) else ""
@@ -1034,13 +1098,13 @@ def net_refusal(net: dict[str, Any]) -> str:
     shows under its reason (deploy_reason_dns / deploy_reason_egress)."""
     if net.get("result") == "egress":
         reached = sum(1 for item in net.get("tcp", []) if item.get("ok"))
-        return (f"this relay reaches {reached} of {len(net.get('tcp', []))} independent networks "
-                f"(unreachable: {', '.join(net.get('unreachable', [])) or '—'}) — its hoster's network is down; "
-                "nothing was changed")
+        return (phrase("relay_reaches_independent_networks_unreachab", "this relay reaches {reached} of {count} independent networks (unreachable: {unreachable}) — its hoster's network is down; nothing was changed",
+                       reached=reached, count=len(net.get('tcp', [])),
+                       unreachable=', '.join(net.get('unreachable', [])) or '—'))
     if net.get("result") == "dns":
-        error = net.get("dns", {}).get("error") or "no answer"
-        return f"this relay does not resolve {net.get('name') or 'github.com'} ({error}) — its DNS does not work; " \
-               "nothing was changed"
+        error = net.get("dns", {}).get("error") or phrase("no_answer", "no answer")
+        return phrase("relay_does_not_resolve_dns_does", "this relay does not resolve {name} ({error}) — its DNS does not work; nothing was changed",
+                      name=net.get('name') or 'github.com', error=error)
     return ""
 
 
@@ -1091,7 +1155,7 @@ def _failover(*args: str, timeout: int) -> tuple[int, dict[str, Any]]:
     out = run([FAILOVER_HELPER, *args], timeout=timeout)
     data = _pkg_json(out.stdout[:FAILOVER_MAX]) or {}
     if not data:
-        data = {"error": tail(out.stderr or out.stdout or f"exit {out.returncode}")[:300]}
+        data = {"error": tail(out.stderr or out.stdout or phrase("exit_2", "exit {returncode}", returncode=out.returncode))[:300]}
     return out.returncode, data
 
 
@@ -1216,14 +1280,14 @@ def facts(*, with_check: bool) -> dict[str, Any]:
 def pairing() -> dict[str, Any]:
     data = read_json(PAIRING_FILE)
     if data is None or not isinstance(data.get("token_sha256"), str):
-        raise Denied("this relay has no pairing (run scripts/install.sh with a pairing code)")
+        raise Denied(phrase("relay_has_no_pairing_run_scripts", "this relay has no pairing (run scripts/install.sh with a pairing code)"))
     return data
 
 
 def require_paired() -> dict[str, Any]:
     data = pairing()
     if not data.get("paired_at"):
-        raise Denied("not paired yet: hello first")
+        raise Denied(phrase("not_paired_yet_hello_first", "not paired yet: hello first"))
     return data
 
 
@@ -1235,7 +1299,7 @@ def stdin_token() -> str:
     line = raw[:-1] if raw.endswith(b"\n") else raw
     line = line[:-1] if line.endswith(b"\r") else line
     if len(raw) > MAX_HELLO_STDIN or re.fullmatch(_TOKEN_RE.encode("ascii"), line) is None:
-        raise Refused("hello: no pairing token on stdin")
+        raise Refused(phrase("hello_no_pairing_token_stdin", "hello: no pairing token on stdin"))
     return line.decode("ascii")
 
 
@@ -1245,11 +1309,11 @@ def cmd_hello(args: dict[str, str]) -> dict[str, Any]:
         data = pairing()
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         if not hmac.compare_digest(digest, str(data["token_sha256"])):
-            raise Denied("token does not match this relay's pairing code")
+            raise Denied(phrase("token_does_not_match_relay_pairing", "token does not match this relay's pairing code"))
         if not data.get("paired_at"):
             exp = data.get("exp")
             if not isinstance(exp, int) or time.time() > exp + HELLO_GRACE_SECONDS:
-                raise Denied("the pairing code has expired — issue a new one in the bot and re-run the installer")
+                raise Denied(phrase("pairing_code_has_expired_issue_new", "the pairing code has expired — issue a new one in the bot and re-run the installer"))
             data["paired_at"] = int(time.time())
             write_json(PAIRING_FILE, data)
         return {"paired_at": data["paired_at"], **facts(with_check=False)}
@@ -1289,21 +1353,23 @@ def restore_text(path: Path, text: str | None) -> None:
 def cmd_apply(args: dict[str, str]) -> dict[str, Any]:
     target = args["target"]
     if not valid_dns_name(target):
-        raise Refused(f"target: {target!r} is not a DNS name")
+        raise Refused(phrase("target_not_dns_name", "target: {target} is not a DNS name", target=repr(target)))
     tcp, udp = parse_ports(args["tcp"]), parse_ports(args["udp"])
     with exclusive():
         require_paired()
         clash = sorted(set(tcp) & set(ssh_ports()))
         if clash:
-            raise Refused(f"tcp {clash} is where sshd listens — forwarding it would lock the bot out")
+            raise Refused(phrase("tcp_where_sshd_listens_forwarding_would", "tcp {clash} is where sshd listens — forwarding it would lock the bot out",
+                                 clash=clash))
         if not resolve(target):
-            raise Failed(f"{target} does not resolve to an IPv4 address on the relay — nothing changed")
+            raise Failed(phrase("does_not_resolve_ipv4_address_relay", "{target} does not resolve to an IPv4 address on the relay — nothing changed",
+                                target=target))
         before = read_env()
         optional = parse_ports(args["opt"]) if args.get("opt", "none") != "none" else []
         if "opt" not in args:
             optional = [port for port in optional_tcp(before) if port in tcp]
         if 443 in optional or not set(optional) <= set(tcp):
-            raise Refused("opt: only forwarded tcp ports other than 443")
+            raise Refused(phrase("opt_only_forwarded_tcp_ports_other", "opt: only forwarded tcp ports other than 443"))
         # apply rewrites the last-known address for the NEW name; a rollback whose old
         # name does not resolve right now needs the old one back, or it is refused (20).
         cache_before = read_text_or_none(UPSTREAM_STATE)
@@ -1336,10 +1402,11 @@ def cmd_apply(args: dict[str, str]) -> dict[str, Any]:
             restore_text(UPSTREAM_STATE, cache_before)
             back = run([APPLY_HELPER, "apply"], timeout=120)
             failed = applied if applied.returncode != 0 or checked is None else checked
-            restored = "restored" if back.returncode == 0 else f"RESTORE FAILED, rc {back.returncode}"
+            restored = phrase("restored_2", "restored") if back.returncode == 0 else phrase("restore_failed_rc", "RESTORE FAILED, rc {returncode}",
+                                                                      returncode=back.returncode)
             raise Failed(
-                f"the new forward did not work (vpn-relay-apply exit {failed.returncode}), rolled back "
-                f"({restored}): {tail(failed.stdout + failed.stderr)}"
+                phrase("new_forward_did_not_work_vpn", "the new forward did not work (vpn-relay-apply exit {returncode}), rolled back ({restored}): {out}",
+                       returncode=failed.returncode, restored=restored, out=tail(failed.stdout + failed.stderr))
             )
         return {"applied": {"target": target, "tcp": tcp, "udp": udp}, **facts(with_check=False)}
 
@@ -1348,7 +1415,7 @@ def cmd_check_sni(args: dict[str, str]) -> dict[str, Any]:
     """`check-sni sni=<name>` — see the module docstring."""
     sni = args["sni"].lower()
     if not valid_dns_name(sni):
-        raise Refused(f"sni: {sni!r} is not a DNS name")
+        raise Refused(phrase("sni_not_dns_name", "sni: {sni} is not a DNS name", sni=repr(sni)))
     with exclusive():
         require_paired()
         before = read_env()
@@ -1363,8 +1430,8 @@ def cmd_check_sni(args: dict[str, str]) -> dict[str, Any]:
         )
         if not kept:
             write_atomic(ENV_FILE, before)
-            raise Failed(f"the check with sni={sni} did not pass (vpn-relay-apply exit {checked.returncode}), "
-                         f".env put back: {tail(checked.stdout + checked.stderr)}")
+            raise Failed(phrase("check_sni_did_not_pass_vpn", "the check with sni={sni} did not pass (vpn-relay-apply exit {returncode}), .env put back: {out}",
+                                sni=sni, returncode=checked.returncode, out=tail(checked.stdout + checked.stderr)))
         return {"check_sni": sni, "changed": True, "tls": _tls_verdict(checked, sni),
                 "check": {"rc": checked.returncode, "lines": _check_lines(checked)}, **facts(with_check=False)}
 
@@ -1372,9 +1439,9 @@ def cmd_check_sni(args: dict[str, str]) -> dict[str, Any]:
 def _failover_done(rc: int, data: dict[str, Any]) -> dict[str, Any]:
     if rc == 0 and data.get("ok") is True:
         return failover_facts()
-    error = str(data.get("error") or f"vpn-relay-failover exit {rc}")[:300]
+    error = str(data.get("error") or phrase("vpn_relay_failover_exit", "vpn-relay-failover exit {rc}", rc=rc))[:300]
     if rc == E_REFUSED:
-        raise Refused(f"failover: {error}")
+        raise Refused(phrase("failover", "failover: {error}", error=error))
     if rc == E_BUSY:
         raise Busy(error)
     raise Failed(error, extra={"failover": failover_facts(), "refused": str(data.get("reason") or "")[:32],
@@ -1415,10 +1482,10 @@ def cmd_probe(args: dict[str, str]) -> dict[str, Any]:
     targets = args["targets"].split(",")
     rc, data = _failover("probe", *targets, timeout=60)
     if rc == E_REFUSED:
-        raise Refused(f"probe: {str(data.get('error') or '')[:300]}")
+        raise Refused(phrase("probe", "probe: {error}", error=str(data.get('error') or '')[:300]))
     rows = data.get("targets")
     if rc != 0 or not isinstance(rows, dict):
-        raise Failed(str(data.get("error") or f"vpn-relay-failover exit {rc}")[:300])
+        raise Failed(str(data.get("error") or phrase("vpn_relay_failover_exit", "vpn-relay-failover exit {rc}", rc=rc))[:300])
     found: dict[str, Any] = {}
     for target in targets:
         raw = rows.get(target)
@@ -1459,9 +1526,10 @@ def cmd_input_filter(args: dict[str, str]) -> dict[str, Any]:
             if done.returncode != 0:
                 write_atomic(ENV_FILE, before)
                 back = run([APPLY_HELPER, "apply"], timeout=180)
-                restored = "restored" if back.returncode == 0 else f"RESTORE FAILED, rc {back.returncode}"
-                raise Failed(f"vpn-relay-apply apply exit {done.returncode} with RELAY_INPUT_FILTER=off — .env put "
-                             f"back ({restored}): {tail(done.stdout + done.stderr)}")
+                restored = phrase("restored_2", "restored") if back.returncode == 0 else phrase("restore_failed_rc", "RESTORE FAILED, rc {returncode}",
+                                                                          returncode=back.returncode)
+                raise Failed(phrase("vpn_relay_apply_apply_exit_relay", "vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=off — .env put back ({restored}): {out}",
+                                    returncode=done.returncode, restored=restored, out=tail(done.stdout + done.stderr)))
             return {"input_filter": {"state": "off", "committed": True}, "input_status": input_status()}
         staged = env_with(before, {"RELAY_INPUT_FILTER": "on"})
         write_atomic(INPUT_STAGE, staged)
@@ -1473,9 +1541,10 @@ def cmd_input_filter(args: dict[str, str]) -> dict[str, Any]:
             # nft applies in one transaction, but a dead-man may be armed: the live .env
             # (the filter as it was) is applied again, which disarms it.
             back = run([APPLY_HELPER, "apply"], timeout=180)
-            restored = "restored" if back.returncode == 0 else f"RESTORE FAILED, rc {back.returncode}"
-            raise Failed(f"vpn-relay-apply apply exit {done.returncode} with RELAY_INPUT_FILTER=on — the live .env "
-                         f"applied again ({restored}): {tail(done.stdout + done.stderr)}",
+            restored = phrase("restored_2", "restored") if back.returncode == 0 else phrase("restore_failed_rc", "RESTORE FAILED, rc {returncode}",
+                                                                      returncode=back.returncode)
+            raise Failed(phrase("vpn_relay_apply_apply_exit_relay_2", "vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=on — the live .env applied again ({restored}): {out}",
+                                returncode=done.returncode, restored=restored, out=tail(done.stdout + done.stderr)),
                          extra={"input_filter": {"state": "off", "committed": False, "lines": lines}})
         status = input_status(INPUT_STAGE)
         committed = _input_confirmed(status)
@@ -1513,9 +1582,11 @@ def cmd_update(_: dict[str, str]) -> dict[str, Any]:
             # The unit ended without writing its verdict (killed, crashed): say so,
             # never the stale "running" line as if it were the cause.
             result = {**result, "state": "failed", "reason": "failed",
-                      "message": f"the update unit ended without a result (exit {done.returncode}): "
-                                 f"{tail(done.stderr, 3) or 'see journalctl -u vpn-relay-update'}"}
-        raise Failed(str(result.get("message") or f"update unit exit {done.returncode}"), extra={"update": result})
+                      "message": phrase("update_unit_ended_without_result_exit", "the update unit ended without a result (exit {returncode}): {out}",
+                                        returncode=done.returncode,
+                                        out=tail(done.stderr, 3) or phrase("see_journalctl_u_vpn_relay_update", "see journalctl -u vpn-relay-update"))}
+        raise Failed(str(result.get("message") or phrase("update_unit_exit", "update unit exit {returncode}",
+                                                         returncode=done.returncode)), extra={"update": result})
     return {"update": result}
 
 
@@ -1528,9 +1599,11 @@ def cmd_rollback(_: dict[str, str]) -> dict[str, Any]:
     if done.returncode != 0 or result.get("state") == "failed":
         if result.get("state") != "failed":
             result = {**result, "state": "failed", "reason": "failed", "kind": "rollback",
-                      "message": f"the rollback unit ended without a result (exit {done.returncode}): "
-                                 f"{tail(done.stderr, 3) or 'see journalctl -u vpn-relay-update'}"}
-        raise Failed(str(result.get("message") or f"rollback unit exit {done.returncode}"), extra={"update": result})
+                      "message": phrase("rollback_unit_ended_without_result_exit", "the rollback unit ended without a result (exit {returncode}): {out}",
+                                        returncode=done.returncode,
+                                        out=tail(done.stderr, 3) or phrase("see_journalctl_u_vpn_relay_update", "see journalctl -u vpn-relay-update"))}
+        raise Failed(str(result.get("message") or phrase("rollback_unit_exit", "rollback unit exit {returncode}",
+                                                         returncode=done.returncode)), extra={"update": result})
     return {"update": result}
 
 
@@ -1556,7 +1629,8 @@ def cmd_uninstall(_: dict[str, str]) -> dict[str, Any]:
         done = _transient("vpn-relay-uninstall", "--internal-uninstall", 300)
     result = read_json(UNINSTALL_RESULT) or {}
     if done.returncode != 0 or not result.get("ok"):
-        raise Failed(str(result.get("message") or tail(done.stderr) or f"uninstall unit exit {done.returncode}"))
+        raise Failed(str(result.get("message") or tail(done.stderr) or phrase("uninstall_unit_exit", "uninstall unit exit {returncode}",
+                                                                              returncode=done.returncode)))
     return {"uninstall": result}
 
 
@@ -1567,7 +1641,8 @@ def cmd_input_confirm(_: dict[str, str]) -> dict[str, Any]:
     done = run([APPLY_HELPER, "input-confirm"], timeout=60)
     lines = [ln for ln in (done.stdout + done.stderr).splitlines() if ln.strip()][-12:]
     if done.returncode != 0:
-        raise Failed(f"vpn-relay-apply input-confirm exit {done.returncode}: {tail(done.stdout + done.stderr, 3)}")
+        raise Failed(phrase("vpn_relay_apply_input_confirm_exit", "vpn-relay-apply input-confirm exit {returncode}: {out}",
+                            returncode=done.returncode, out=tail(done.stdout + done.stderr, 3)))
     return {"input_confirm": {"rc": done.returncode, "lines": lines}, "input_status": input_status()}
 
 
@@ -1624,10 +1699,11 @@ def write_jump_line(path: Path, line: str | None, blob: str | None) -> bool:
     except FileNotFoundError:
         if line is None:
             return False
-        raise Failed(f"{path} does not exist — not a relay this agent was installed on") from None
+        raise Failed(phrase("does_not_exist_not_relay_agent", "{path} does not exist — not a relay this agent was installed on",
+                            path=path)) from None
     lines = original.splitlines(keepends=True)
     if blob is not None and any(blob in old and not is_jump_line(old) for old in lines):
-        raise Refused("this key already has another line in authorized_keys — refusing to make it a jump key")
+        raise Refused(phrase("key_already_has_another_line_authorized", "this key already has another line in authorized_keys — refusing to make it a jump key"))
     kept: list[str] = []
     placed = line is None
     for old in lines:
@@ -1654,7 +1730,8 @@ def sshd_forwarding() -> dict[str, str]:
     """The effective forwarding settings of this sshd (`sshd -T`), Failed when it cannot tell."""
     out = run(["sshd", "-T"], timeout=20)
     if out.returncode != 0:
-        raise Failed(f"sshd -T failed (exit {out.returncode}): {tail(out.stderr or out.stdout, 2)}")
+        raise Failed(phrase("sshd_t_failed_exit", "sshd -T failed (exit {returncode}): {out}",
+                            returncode=out.returncode, out=tail(out.stderr or out.stdout, 2)))
     found: dict[str, str] = {}
     for line in out.stdout.splitlines():
         key, _, value = line.strip().partition(" ")
@@ -1669,12 +1746,11 @@ def require_local_forwarding() -> None:
     tcp = found.get("allowtcpforwarding", "?")
     unix = found.get("allowstreamlocalforwarding", "?")
     if found.get("disableforwarding") == "yes" or tcp == "no":
-        raise Failed(f"sshd forwards nothing here (allowtcpforwarding {tcp}, disableforwarding "
-                     f"{found.get('disableforwarding', '?')}) — the jump would not work")
+        raise Failed(phrase("sshd_forwards_nothing_here_allowtcpforwardin", "sshd forwards nothing here (allowtcpforwarding {tcp}, disableforwarding {disableforwarding}) — the jump would not work",
+                            tcp=tcp, disableforwarding=found.get('disableforwarding', '?')))
     if tcp != "local" or unix != "no":
-        raise Failed(f"sshd forwards more than local TCP here (allowtcpforwarding {tcp}, allowstreamlocalforwarding "
-                     f"{unix}): a jump key could open listeners on this host — deploy this relay first "
-                     "(scripts/deploy.sh installs /etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf)")
+        raise Failed(phrase("sshd_forwards_more_than_local_tcp", "sshd forwards more than local TCP here (allowtcpforwarding {tcp}, allowstreamlocalforwarding {unix}): a jump key could open listeners on this host — deploy this relay first (scripts/deploy.sh installs /etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf)",
+                            tcp=tcp, unix=unix))
 
 
 def cmd_jump(args: dict[str, str]) -> dict[str, Any]:
@@ -1698,13 +1774,13 @@ def cmd_jump_off(_: dict[str, str]) -> dict[str, Any]:
 
 def _port(raw: str) -> int:
     if not re.fullmatch(r"[1-9][0-9]{0,4}", raw) or int(raw) > 65535:
-        raise Refused(f"port: {raw!r} is not in 1..65535")
+        raise Refused(phrase("port_not_1_65535", "port: {raw} is not in 1..65535", raw=repr(raw)))
     return int(raw)
 
 
 def _since(raw: str) -> int:
     if not re.fullmatch(r"[1-9][0-9]{0,11}", raw):
-        raise Refused(f"since: {raw!r} is not a migration start")
+        raise Refused(phrase("since_not_migration_start", "since: {raw} is not a migration start", raw=repr(raw)))
     return int(raw)
 
 
@@ -1732,8 +1808,8 @@ def require_personal_key(what: str) -> None:
     """Failed (no_personal_key) while root has no key of a person's (module docstring)."""
     if personal_keys(authorized_keys_path()) == 0:
         raise Failed(
-            f"root's authorized_keys has no key without command= (only the agent's / the jump key): {what} would "
-            "leave a key-only relay nobody but the bot can enter — add your own key first; nothing changed",
+            phrase("root_authorized_keys_has_no_key", "root's authorized_keys has no key without command= (only the agent's / the jump key): {what} would leave a key-only relay nobody but the bot can enter — add your own key first; nothing changed",
+                   what=what),
             extra={"ssh_port": {"refused": "no_personal_key"}, "personal_keys": 0},
         )
 
@@ -1799,7 +1875,8 @@ def reboot_facts(env: str) -> dict[str, Any]:
 
 def _reboot_minutes(raw: str) -> int:
     if not re.fullmatch(r"(?:0|[1-9][0-9]{0,2})", raw) or int(raw) > REBOOT_OFFSET_MAX:
-        raise Refused(f"minutes: {raw!r} is not in 0..{REBOOT_OFFSET_MAX} (minutes after 01:00 UTC)")
+        raise Refused(phrase("minutes_not_0_minutes_after_01", "minutes: {raw} is not in 0..{reboot_offset_max} (minutes after 01:00 UTC)",
+                             raw=repr(raw), reboot_offset_max=REBOOT_OFFSET_MAX))
     return int(raw)
 
 
@@ -1820,8 +1897,8 @@ def cmd_pkg_check(args: dict[str, str]) -> dict[str, Any]:
             done = run([PKG_HELPER, "check", "--refresh", "--out", PKG_CHECK_OUT], timeout=900)
         data = _pkg_json(done.stdout)
         if data is None:
-            raise Failed(f"the packages check said nothing usable (exit {done.returncode}): "
-                         f"{tail(done.stderr or done.stdout, 3)}")
+            raise Failed(phrase("packages_check_said_nothing_usable_exit", "the packages check said nothing usable (exit {returncode}): {out}",
+                                returncode=done.returncode, out=tail(done.stderr or done.stdout, 3)))
         return {"packages": data}
     raw = read_text_or_none(PKG_CHECK_FILE)
     return {"packages": (_pkg_json(raw) if raw else None) or {}}
@@ -1839,11 +1916,12 @@ def cmd_pkg_upgrade(args: dict[str, str]) -> dict[str, Any]:
         if refusal:
             raise Failed(refusal, extra={"refused": net["result"], "net": net})
         if unit_state(f"{UPDATE_UNIT}.service") in ("active", "activating", "reloading"):
-            raise Failed("an update of this relay runs now — the packages wait for it", extra={"refused": "busy"})
+            raise Failed(phrase("update_relay_runs_now_packages_wait", "an update of this relay runs now — the packages wait for it"), extra={"refused": "busy"})
         done = run([PKG_HELPER, "start", "--scope", args["scope"]], timeout=120)
     data = _pkg_json(done.stdout) or {}
     if done.returncode != 0:
-        message = str(data.get("message") or tail(done.stderr or done.stdout, 3) or f"exit {done.returncode}")
+        message = str(data.get("message") or tail(done.stderr or done.stdout, 3) or phrase("exit_2", "exit {returncode}",
+                                                                                           returncode=done.returncode))
         raise Failed(message[:400], extra={"refused": str(data.get("refused") or "failed")[:32],
                                            **({"run": data["run"]} if isinstance(data.get("run"), dict) else {})})
     return {"started": data}
@@ -1855,8 +1933,8 @@ def cmd_pkg_status(_: dict[str, str]) -> dict[str, Any]:
     done = run([PKG_HELPER, "status"], timeout=30)
     data = _pkg_json(done.stdout)
     if data is None:
-        raise Failed(f"the packages engine said nothing usable (exit {done.returncode}): "
-                     f"{tail(done.stderr or done.stdout, 3)}")
+        raise Failed(phrase("packages_engine_said_nothing_usable_exit", "the packages engine said nothing usable (exit {returncode}): {out}",
+                            returncode=done.returncode, out=tail(done.stderr or done.stdout, 3)))
     raw_run = data.get("run")
     run_state = raw_run if isinstance(raw_run, dict) else {}
     return {"run": run_state, "unit": str(data.get("unit") or "")[:32]}
@@ -1881,12 +1959,14 @@ def cmd_reboot_offset_set(args: dict[str, str]) -> dict[str, Any]:
             old_dropin = None
         except OSError as exc:
             write_atomic(ENV_FILE, before)
-            raise Failed(f"{REBOOT_DROPIN} is unreadable: {exc} ({REBOOT_OFFSET_KEY} restored)") from None
+            raise Failed(phrase("unreadable_restored", "{reboot_dropin} is unreadable: {exc} ({reboot_offset_key} restored)",
+                                reboot_dropin=REBOOT_DROPIN, exc=exc, reboot_offset_key=REBOOT_OFFSET_KEY)) from None
         rendered = run([REBOOT_HELPER, "render", "--template", str(template), "--env", str(ENV_FILE)], timeout=30)
         if rendered.returncode != 0 or "[Timer]" not in rendered.stdout:
             write_atomic(ENV_FILE, before)
-            raise Failed(f"vpn-relay-reboot render exit {rendered.returncode} ({REBOOT_OFFSET_KEY} restored): "
-                         f"{tail(rendered.stdout + rendered.stderr, 3)}")
+            raise Failed(phrase("vpn_relay_reboot_render_exit_restored", "vpn-relay-reboot render exit {returncode} ({reboot_offset_key} restored): {out}",
+                                returncode=rendered.returncode, reboot_offset_key=REBOOT_OFFSET_KEY,
+                                out=tail(rendered.stdout + rendered.stderr, 3)))
         # A try-restart that stops the timer and then fails to start it leaves it stopped:
         # the rollback starts it again if it ran before, or the relay would not reboot at
         # all until the next boot.
@@ -1897,7 +1977,8 @@ def cmd_reboot_offset_set(args: dict[str, str]) -> dict[str, Any]:
                                ("try-restart", ["systemctl", "try-restart", REBOOT_TIMER])):
                 done = run(argv, timeout=60)
                 if done.returncode != 0:
-                    raise Failed(f"systemctl {what} exit {done.returncode}: {tail(done.stdout + done.stderr, 3)}")
+                    raise Failed(phrase("systemctl_exit", "systemctl {what} exit {returncode}: {out}",
+                                        what=what, returncode=done.returncode, out=tail(done.stdout + done.stderr, 3)))
         except (Failed, OSError) as exc:
             write_atomic(ENV_FILE, before)
             _restore(REBOOT_DROPIN, old_dropin, 0o644)
@@ -1906,9 +1987,11 @@ def cmd_reboot_offset_set(args: dict[str, str]) -> dict[str, Any]:
             if was_active:
                 again = run(["systemctl", "start", REBOOT_TIMER], timeout=60)
                 if again.returncode != 0:
-                    restarted = (f"; {REBOOT_TIMER} did not start again (exit {again.returncode}): "
-                                 f"{tail(again.stdout + again.stderr, 2)}")
-            raise Failed(f"{exc} — {REBOOT_OFFSET_KEY} and the timer's drop-in restored{restarted}") from None
+                    restarted = (phrase("did_not_start_again_exit", "; {reboot_timer} did not start again (exit {returncode}): {out}",
+                                        reboot_timer=REBOOT_TIMER, returncode=again.returncode,
+                                        out=tail(again.stdout + again.stderr, 2)))
+            raise Failed(phrase("timer_drop_restored", "{exc} — {reboot_offset_key} and the timer's drop-in restored{restarted}",
+                                exc=exc, reboot_offset_key=REBOOT_OFFSET_KEY, restarted=restarted)) from None
     return {"reboot_applied": True, "reboot": reboot_facts(read_env())}
 
 
@@ -1918,17 +2001,19 @@ def cmd_ssh_port_finish(args: dict[str, str]) -> dict[str, Any]:
     require_paired()
     session = _session()
     if session is None:
-        raise Refused("not an ssh session: there is no port it came in on")
+        raise Refused(phrase("not_ssh_session_there_no_port", "not an ssh session: there is no port it came in on"))
     addr, local_port = session
     if local_port != port:
-        raise Refused(f"this session came in on {local_port}, not on {port}: call it on the new port")
-    require_personal_key("closing the old SSH port")
+        raise Refused(phrase("session_came_not_call_new_port", "this session came in on {local_port}, not on {port}: call it on the new port",
+                             local_port=local_port, port=port))
+    require_personal_key(phrase("closing_old_ssh_port", "closing the old SSH port"))
     with exclusive():
         done = _ssh_port_helper(["confirm-session", "--port", str(port), "--since", str(since),
                                  "--local-port", str(local_port), "--addr", addr])
     lines = _helper_lines(done)
     if done.returncode != 0:
-        raise Failed(f"vpn-bot-ssh-port confirm-session exit {done.returncode}: {tail(done.stdout + done.stderr, 3)}",
+        raise Failed(phrase("vpn_bot_ssh_port_confirm_session", "vpn-bot-ssh-port confirm-session exit {returncode}: {out}",
+                            returncode=done.returncode, out=tail(done.stdout + done.stderr, 3)),
                      extra={"ssh_port": {"rc": done.returncode, "lines": lines}})
     return {"ssh_port": {"rc": 0, "lines": lines}, **facts(with_check=False)}
 
@@ -1939,8 +2024,9 @@ def _cmd_ssh_port_hold(args: dict[str, str], *, hold: bool) -> dict[str, Any]:
     with exclusive():
         done = _ssh_port_helper(["hold" if hold else "unhold", "--since", str(since)], timeout=60)
     if done.returncode != 0:
-        raise Failed(f"vpn-bot-ssh-port {'hold' if hold else 'unhold'} exit {done.returncode}: "
-                     f"{tail(done.stdout + done.stderr, 3)}")
+        raise Failed(phrase("vpn_bot_ssh_port_exit", "vpn-bot-ssh-port {hold} exit {returncode}: {out}",
+                            hold=phrase("hold", "hold") if hold else phrase("unhold", "unhold"), returncode=done.returncode,
+                            out=tail(done.stdout + done.stderr, 3)))
     return {"ssh_port": {"rc": 0, "lines": _helper_lines(done)}, "ssh_migration": ssh_migration()}
 
 
@@ -1961,11 +2047,12 @@ def cmd_ssh_port_set(args: dict[str, str]) -> dict[str, Any]:
     with exclusive():
         before = read_env()
         if port in ports_of(env_value(before, "RELAY_FORWARD_TCP_PORTS")):
-            raise Refused(f"tcp {port} is forwarded by this relay — it cannot be the SSH port")
+            raise Refused(phrase("tcp_forwarded_relay_cannot_ssh_port", "tcp {port} is forwarded by this relay — it cannot be the SSH port",
+                                 port=port))
         if port not in ssh_ports():
             # A new port starts a migration; back to a port ssh still listens on (a
             # cancel, the rollback of «Довести») is never held back.
-            require_personal_key(f"moving SSH to {port}")
+            require_personal_key(phrase("moving_ssh", "moving SSH to {port}", port=port))
         write_atomic(ENV_FILE, env_with(before, {"SSH_PORT": str(port)}))
         # The port this session came in on stays open: the bot manages the relay
         # through it until it has proved the new one.
@@ -1973,8 +2060,8 @@ def cmd_ssh_port_set(args: dict[str, str]) -> dict[str, Any]:
         done = _ssh_port_helper(["begin", *(["--keep", str(session[1])] if session else [])])
         if done.returncode != 0:
             write_atomic(ENV_FILE, before)
-            raise Failed(f"vpn-bot-ssh-port begin exit {done.returncode} (SSH_PORT restored): "
-                         f"{tail(done.stdout + done.stderr, 3)}")
+            raise Failed(phrase("vpn_bot_ssh_port_begin_exit", "vpn-bot-ssh-port begin exit {returncode} (SSH_PORT restored): {out}",
+                                returncode=done.returncode, out=tail(done.stdout + done.stderr, 3)))
     return {"ssh_port": {"rc": 0, "lines": _helper_lines(done)}, **facts(with_check=False)}
 
 
@@ -2068,7 +2155,8 @@ def host_check_rows(*, fresh: bool) -> tuple[list[dict[str, str]], str]:
     if fresh:
         out = run([HOST_CHECK], timeout=240)
         if out.returncode not in (0, 1, 4):
-            raise Failed(f"vpn-bot-host-check exit {out.returncode}: {tail(out.stderr or out.stdout, 3)}")
+            raise Failed(phrase("vpn_bot_host_check_exit", "vpn-bot-host-check exit {returncode}: {out}",
+                                returncode=out.returncode, out=tail(out.stderr or out.stdout, 3)))
         return parse_host_check_rows(out.stdout), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     data = read_json(HOST_CHECK_STATE) or {}
     rows = data.get("rows")
@@ -2168,52 +2256,53 @@ def parse_operator_key(raw: str) -> dict[str, Any]:
     reason in ``authorized_key.refused`` (the bot's parse_operator_key, the same rules)."""
     # A private key first, whatever else is wrong with the text (a whole one is many lines).
     if any(marker in raw for marker in PRIVATE_KEY_MARKERS):
-        raise _key_refused("private", "that is a PRIVATE key — send the public one (the .pub line)")
+        raise _key_refused("private", phrase("private_key_send_public_one_pub", "that is a PRIVATE key — send the public one (the .pub line)"))
     text = raw[:-1] if raw.endswith("\n") else raw
     text = text[:-1] if text.endswith("\r") else text
     if len(text) > MAX_KEY_STDIN or not text.strip() or any(c in text for c in "\r\n\x00"):
-        raise _key_refused("one_line", "send ONE public key line: <type> <base64> [comment]")
+        raise _key_refused("one_line", phrase("send_one_public_key_line_type", "send ONE public key line: <type> <base64> [comment]"))
     fields = text.strip().split(None, 2)
     ktype = fields[0]
     if ktype not in OPERATOR_KEY_TYPES:
         if _ANY_KEY_TYPE.fullmatch(ktype):
-            raise _key_refused("type", f"{ktype} is not accepted: ssh-ed25519, ecdsa-sha2-nistp256/384/521, "
-                                       f"ssh-rsa of {RSA_MIN_BITS}+ bits")
+            raise _key_refused("type", phrase("not_accepted_ssh_ed25519_ecdsa_sha2", "{ktype} is not accepted: ssh-ed25519, ecdsa-sha2-nistp256/384/521, ssh-rsa of {rsa_min_bits}+ bits",
+                                              ktype=ktype, rsa_min_bits=RSA_MIN_BITS))
         if any(_ANY_KEY_TYPE.fullmatch(word) for word in text.split()[1:]):
-            raise _key_refused("options", "a line with options (command=, from=, …) is not accepted: send the "
-                                          "bare key, <type> <base64> [comment]")
-        raise _key_refused("format", "not a public key line: <type> <base64> [comment]")
+            raise _key_refused("options", phrase("line_options_command_from_not_accepted", "a line with options (command=, from=, …) is not accepted: send the bare key, <type> <base64> [comment]"))
+        raise _key_refused("format", phrase("not_public_key_line_type_base64", "not a public key line: <type> <base64> [comment]"))
     blob = fields[1] if len(fields) > 1 else ""
     comment = fields[2].strip() if len(fields) > 2 else ""
     if len(blob) > MAX_KEY_STDIN or _KEY_BLOB.fullmatch(blob) is None:
-        raise _key_refused("format", "the key's base64 is not valid")
+        raise _key_refused("format", phrase("key_base64_not_valid", "the key's base64 is not valid"))
     try:
         parts = _wire_strings(base64.b64decode(blob, validate=True))
     except (ValueError, binascii.Error):
-        raise _key_refused("format", "the key's base64 is not a key") from None
+        raise _key_refused("format", phrase("key_base64_not_key", "the key's base64 is not a key")) from None
     if not parts or parts[0] != ktype.encode("ascii"):
-        raise _key_refused("format", f"the key's data is not {ktype}")
+        raise _key_refused("format", phrase("key_data_not", "the key's data is not {ktype}", ktype=ktype))
     if ktype == "ssh-ed25519":
         if len(parts) != 2 or len(parts[1]) != 32:
-            raise _key_refused("format", "not an ed25519 key")
+            raise _key_refused("format", phrase("not_ed25519_key", "not an ed25519 key"))
         bits = 256
     elif ktype == "ssh-rsa":
         if len(parts) != 3:
-            raise _key_refused("format", "not an RSA key")
+            raise _key_refused("format", phrase("not_rsa_key", "not an RSA key"))
         exponent, modulus = int.from_bytes(parts[1], "big"), int.from_bytes(parts[2], "big")
         bits = modulus.bit_length()
         if exponent < 3 or exponent % 2 == 0 or modulus % 2 == 0 or bits > RSA_MAX_BITS:
-            raise _key_refused("format", "not an RSA key")
+            raise _key_refused("format", phrase("not_rsa_key", "not an RSA key"))
         if bits < RSA_MIN_BITS:
-            raise _key_refused("rsa_short", f"ssh-rsa of {bits} bits: at least {RSA_MIN_BITS} are needed")
+            raise _key_refused("rsa_short", phrase("ssh_rsa_bits_least_needed", "ssh-rsa of {bits} bits: at least {rsa_min_bits} are needed",
+                                                   bits=bits, rsa_min_bits=RSA_MIN_BITS))
     else:
         curve = ktype.rsplit("-", 1)[1]
         if (len(parts) != 3 or parts[1] != curve.encode("ascii") or len(parts[2]) != _EC_POINT_LEN[curve]
                 or parts[2][:1] != b"\x04"):
-            raise _key_refused("format", f"not an ECDSA {curve} key")
+            raise _key_refused("format", phrase("not_ecdsa_key", "not an ECDSA {curve} key", curve=curve))
         bits = int(curve[len("nistp"):])
     if comment and (len(comment) > MAX_KEY_COMMENT or not comment.isprintable()):
-        raise _key_refused("format", f"the comment is longer than {MAX_KEY_COMMENT} characters or holds control ones")
+        raise _key_refused("format", phrase("comment_longer_than_characters_holds_control", "the comment is longer than {max_key_comment} characters or holds control ones",
+                                            max_key_comment=MAX_KEY_COMMENT))
     line = f"{ktype} {blob}" + (f" {comment}" if comment else "")
     return {"type": ktype, "blob": blob, "comment": comment, "bits": bits, "line": line}
 
@@ -2223,11 +2312,12 @@ def stdin_key_line() -> str:
     stream = getattr(sys.stdin, "buffer", None)
     raw = stream.read(MAX_KEY_STDIN + 1) if stream is not None else b""
     if len(raw) > MAX_KEY_STDIN:
-        raise _key_refused("one_line", f"more than {MAX_KEY_STDIN} bytes on stdin: send ONE public key line")
+        raise _key_refused("one_line", phrase("more_than_bytes_stdin_send_one", "more than {max_key_stdin} bytes on stdin: send ONE public key line",
+                                              max_key_stdin=MAX_KEY_STDIN))
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
-        raise _key_refused("format", "the key line is not UTF-8") from None
+        raise _key_refused("format", phrase("key_line_not_utf_8", "the key line is not UTF-8")) from None
 
 
 def keygen_fingerprint(line: str) -> tuple[str, int, str]:
@@ -2239,8 +2329,8 @@ def keygen_fingerprint(line: str) -> tuple[str, int, str]:
         out = run(["ssh-keygen", "-l", "-E", "sha256", "-f", str(path)], timeout=30)
     match = _KEYGEN_LINE.fullmatch(out.stdout.strip()) if out.returncode == 0 else None
     if match is None:
-        raise _key_refused("keygen", f"ssh-keygen -l does not accept the key (exit {out.returncode}): "
-                                     f"{tail(out.stderr or out.stdout, 2)}")
+        raise _key_refused("keygen", phrase("ssh_keygen_l_does_not_accept", "ssh-keygen -l does not accept the key (exit {returncode}): {out}",
+                                            returncode=out.returncode, out=tail(out.stderr or out.stdout, 2)))
     return match[2], int(match[1]), match[3]
 
 
@@ -2251,20 +2341,21 @@ def add_key_line(path: Path, key: dict[str, Any]) -> bool:
         with open(path, "rb") as fh:
             data = fh.read(AUTHORIZED_KEYS_MAX + 1)
     except FileNotFoundError:
-        raise Failed(f"{path} does not exist — not a relay this agent was installed on") from None
+        raise Failed(phrase("does_not_exist_not_relay_agent", "{path} does not exist — not a relay this agent was installed on",
+                            path=path)) from None
     if len(data) > AUTHORIZED_KEYS_MAX:
-        raise Failed(f"{path} is larger than {AUTHORIZED_KEYS_MAX} bytes — not touched")
+        raise Failed(phrase("larger_than_bytes_not_touched", "{path} is larger than {authorized_keys_max} bytes — not touched",
+                            path=path, authorized_keys_max=AUTHORIZED_KEYS_MAX))
     try:
         original = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise Failed(f"{path} is not UTF-8 — not touched") from None
+        raise Failed(phrase("not_utf_8_not_touched", "{path} is not UTF-8 — not touched", path=path)) from None
     for old in original.splitlines():
         stripped = old.strip()
         if stripped.startswith("#") or key["blob"] not in stripped.split():
             continue
         if "command=" in old[: old.find(key["blob"])].lower():
-            raise _key_refused("bot_key", "this key is in authorized_keys behind command= (the bot's agent or jump "
-                                          "key): it never becomes a shell key")
+            raise _key_refused("bot_key", phrase("key_authorized_keys_behind_command_bot", "this key is in authorized_keys behind command= (the bot's agent or jump key): it never becomes a shell key"))
         return False
     text = original + ("\n" if original and not original.endswith("\n") else "") + key["line"] + "\n"
     write_atomic(path, text, 0o600, owner=(0, 0))
@@ -2284,7 +2375,7 @@ def cmd_authorized_key_add(_: dict[str, str]) -> dict[str, Any]:
     require_paired()
     fingerprint, bits, label = keygen_fingerprint(key["line"])
     if fingerprint != key_sha256(key["blob"]):
-        raise _key_refused("keygen", "ssh-keygen's fingerprint is not the key's")
+        raise _key_refused("keygen", phrase("ssh_keygen_fingerprint_not_key", "ssh-keygen's fingerprint is not the key's"))
     path = authorized_keys_path()
     with exclusive(JUMP_LOCK_FILE):
         added = add_key_line(path, key)
@@ -2319,26 +2410,28 @@ def cmd_sshd_override_off(args: dict[str, str]) -> dict[str, Any]:
     """Move one foreign sshd override to the attic — see the module docstring."""
     path = args["path"]
     if not _SSHD_DROPIN_RE.fullmatch(path) or "/" in path[len(SSHD_DROPIN_DIR) + 1:]:
-        raise Refused(f"path: {path!r} is not a file directly in {SSHD_DROPIN_DIR}")
+        raise Refused(phrase("path_not_file_directly", "path: {path} is not a file directly in {sshd_dropin_dir}",
+                             path=repr(path), sshd_dropin_dir=SSHD_DROPIN_DIR))
     name = Path(path).name
     if name in repo_sshd_dropins():
-        raise Refused(f"{path} is the repo's own drop-in (deploy/host/ssh/{name}) — not a foreign override")
+        raise Refused(phrase("repo_own_drop_deploy_host_ssh", "{path} is the repo's own drop-in (deploy/host/ssh/{name}) — not a foreign override",
+                             path=path, name=name))
     require_paired()
     with exclusive():
         if personal_keys(authorized_keys_path()) == 0:
             raise Failed(
-                "root's authorized_keys has no key without command= (only the agent's / the jump key): with "
-                "key-only login you would lose your way in — add your own key first",
+                phrase("root_authorized_keys_has_no_key_2", "root's authorized_keys has no key without command= (only the agent's / the jump key): with key-only login you would lose your way in — add your own key first"),
                 extra={"sshd_override": {"refused": "no_personal_key"}},
             )
         rows, _ = host_check_rows(fresh=True)
         found = {o["path"]: o for o in foreign_overrides(rows)}
         if path not in found:
-            raise Refused(f"vpn-bot-host-check does not report {path} beating an sshd auth key — nothing to move")
+            raise Refused(phrase("vpn_bot_host_check_does_not", "vpn-bot-host-check does not report {path} beating an sshd auth key — nothing to move",
+                                 path=path))
         keys: list[str] = list(found[path]["keys"])
         src = P(path)
         if not os.path.lexists(src) or src.is_dir():
-            raise Failed(f"{path} is not a file on this host", extra={"sshd_override": {"refused": "gone"}})
+            raise Failed(phrase("not_file_host", "{path} is not a file on this host", path=path), extra={"sshd_override": {"refused": "gone"}})
         ATTIC.mkdir(mode=0o700, parents=True, exist_ok=True)
         dst = ATTIC / f"{name}.{int(time.time())}"
         n = 1
@@ -2357,22 +2450,24 @@ def cmd_sshd_override_off(args: dict[str, str]) -> dict[str, Any]:
                     back_t = run(["sshd", "-t"], timeout=20)
                     back_r = reload_sshd() if back_t.returncode == 0 else back_t
                     if back_r.returncode != 0:
-                        restored = f"put back, but sshd -t / reload exit {back_r.returncode}"
+                        restored = phrase("put_back_but_sshd_t_reload", "put back, but sshd -t / reload exit {returncode}",
+                                          returncode=back_r.returncode)
             except OSError as exc:
-                restored = f"PUT BACK FAILED: {exc} — the file is at {moved_to}"
+                restored = phrase("put_back_failed_file", "PUT BACK FAILED: {exc} — the file is at {moved_to}",
+                                  exc=exc, moved_to=moved_to)
             return Failed(f"{why} — {path} {restored}", extra={"sshd_override": {"path": path, "rolled_back": restored}})
 
         tested = run(["sshd", "-t"], timeout=20)
         if tested.returncode != 0:
-            raise put_back(f"sshd -t failed without {name} (exit {tested.returncode}): "
-                           f"{tail(tested.stderr or tested.stdout, 3)}", reloaded=False)
+            raise put_back(phrase("sshd_t_failed_without_exit", "sshd -t failed without {name} (exit {returncode}): {out}",
+                                  name=name, returncode=tested.returncode, out=tail(tested.stderr or tested.stdout, 3)), reloaded=False)
         reloaded = reload_sshd()
         if reloaded.returncode != 0:
-            raise put_back(f"reloading ssh failed (exit {reloaded.returncode}): "
-                           f"{tail(reloaded.stderr or reloaded.stdout, 3)}", reloaded=True)
+            raise put_back(phrase("reloading_ssh_failed_exit", "reloading ssh failed (exit {returncode}): {out}",
+                                  returncode=reloaded.returncode, out=tail(reloaded.stderr or reloaded.stdout, 3)), reloaded=True)
         have = sshd_effective()
         if have is None:
-            raise put_back("sshd -T failed after the reload", reloaded=True)
+            raise put_back(phrase("sshd_t_failed_after_reload", "sshd -T failed after the reload"), reloaded=True)
         want = repo_sshd_expect()
         wrong = [k for k in keys if k in want and k in have and have[k] != want[k]]
         still: list[str] = []
@@ -2384,7 +2479,7 @@ def cmd_sshd_override_off(args: dict[str, str]) -> dict[str, Any]:
             unexplained = [k for k in wrong if not any(k in o["keys"] for o in others.values())]
             if unexplained:
                 shown = ", ".join(k + " " + have.get(k, "?") for k in unexplained)
-                raise put_back(f"sshd -T still shows {shown} without it", reloaded=True)
+                raise put_back(phrase("sshd_t_still_shows_without", "sshd -T still shows {shown} without it", shown=shown), reloaded=True)
             still = sorted(others)
     return {"sshd_override": {"path": path, "moved_to": moved_to, "keys": keys, "still_beaten_by": still},
             "sshd_drift": sshd_drift()}
@@ -2397,11 +2492,11 @@ def cmd_update_log(_: dict[str, str]) -> dict[str, Any]:
     progress = update.get("progress") if isinstance(update.get("progress"), dict) else {}
     log = update.get("log") or (progress or {}).get("log") or ""
     if not isinstance(log, str) or not DEPLOY_LOG_RE.fullmatch(log):
-        raise Failed("no deploy log is known for the last update", extra={"update_log": {"log": ""}})
+        raise Failed(phrase("no_deploy_log_known_last_update", "no deploy log is known for the last update"), extra={"update_log": {"log": ""}})
     try:
         fd = os.open(P(log), os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as exc:
-        raise Failed(f"{log} cannot be read: {exc}", extra={"update_log": {"log": log}}) from None
+        raise Failed(phrase("cannot_read", "{log} cannot be read: {exc}", log=log, exc=exc), extra={"update_log": {"log": log}}) from None
     with os.fdopen(fd, "rb") as fh:
         fh.seek(0, os.SEEK_END)
         size = fh.tell()
@@ -2740,13 +2835,13 @@ def internal_update(rollback: bool = False) -> int:
                                  "finished_at": int(time.time()) if state != "running" else None, **extra}, 0o644)
 
     if installer_relay() is None:
-        note("failed", "this is not a relay installed by install.sh — refusing", reason="preflight")
+        note("failed", phrase("not_relay_installed_install_sh_refusing", "this is not a relay installed by install.sh — refusing"), reason="preflight")
         return 1
-    note("running", "fetching release tags")
+    note("running", phrase("fetching_release_tags", "fetching release tags"))
     git = ["git", "-C", str(APP_DIR)]
     old = run([*git, "rev-parse", "HEAD"], timeout=15).stdout.strip()
     if not re.fullmatch(r"[0-9a-f]{40}", old):
-        note("failed", f"{APP_DIR} is not a git checkout", reason="preflight")
+        note("failed", phrase("not_git_checkout", "{app_dir} is not a git checkout", app_dir=APP_DIR), reason="preflight")
         return 1
     # THE NETWORK CHECK first: a relay without DNS or egress is refused before any change,
     # with the cause named (dns / egress) — not a bare «git fetch failed».
@@ -2759,27 +2854,29 @@ def internal_update(rollback: bool = False) -> int:
     fetched = fetch_releases(git)
     if fetched.returncode != 0:
         error = fetched.stderr or fetched.stdout
-        note("failed", f"git fetch failed: {tail(error)}", from_commit=old, step="fetch",
+        note("failed", phrase("git_fetch_failed", "git fetch failed: {out}", out=tail(error)), from_commit=old, step="fetch",
              reason="dns" if _DNS_ERROR.search(error) else "fetch", excerpt=tail(error, 4).splitlines())
         return 1
     if rollback:
         found = previous_release(git, old)
         if found is None:
-            note("noop", f"no release tag behind {old[:12]} — nothing to roll back to", from_commit=old)
+            note("noop", phrase("no_release_tag_behind_nothing_roll", "no release tag behind {old} — nothing to roll back to",
+                                old=old[:12]), from_commit=old)
             return 0
         latest, target = found
     else:
         picked = latest_release(run([*git, *TAG_LIST], timeout=15).stdout)
         if picked is None:
-            note("noop", "no release tag (v*) in the repository", from_commit=old)
+            note("noop", phrase("no_release_tag_v_repository", "no release tag (v*) in the repository"), from_commit=old)
             return 0
         latest = picked
         target = run([*git, "rev-parse", f"{latest}^{{commit}}"], timeout=15).stdout.strip()
         if target == old or run([*git, "merge-base", "--is-ancestor", target, old], timeout=15).returncode == 0:
-            note("noop", f"already at or past {latest}", from_commit=old, release=latest)
+            note("noop", phrase("already_past", "already at or past {latest}", latest=latest), from_commit=old, release=latest)
             return 0
         if run([*git, "merge-base", "--is-ancestor", old, target], timeout=15).returncode != 0:
-            note("failed", f"{old[:12]} is not an ancestor of {latest} — not moving sideways", from_commit=old,
+            note("failed", phrase("not_ancestor_not_moving_sideways", "{old} is not an ancestor of {latest} — not moving sideways",
+                                  old=old[:12], latest=latest), from_commit=old,
                  release=latest, reason="preflight")
             return 1
     redeploy = APP_DIR / REDEPLOY
@@ -2788,17 +2885,19 @@ def internal_update(rollback: bool = False) -> int:
     except OSError:
         knows_ref = False
     if not knows_ref:
-        note("failed", f"{redeploy} of this checkout cannot deploy a release (no DEPLOY_REF) — "
-             "deploy the relay once by hand: sudo DEPLOY_REF=main bash scripts/redeploy.sh",
+        note("failed", phrase("checkout_cannot_deploy_release_no_deploy", "{redeploy} of this checkout cannot deploy a release (no DEPLOY_REF) — deploy the relay once by hand: sudo DEPLOY_REF=main bash scripts/redeploy.sh",
+                              redeploy=redeploy),
              from_commit=old, release=latest, reason="preflight")
         return 1
     env = {"DEPLOY_REF": latest, "REDEPLOY_ATTACH": "pipe"}
     if rollback:
         # redeploy.sh runs origin/main's deploy.sh, which knows the way back (no hand-over).
         env["DEPLOY_ROLLBACK"] = "1"
-        running = f"rolling back to {latest} (scripts/redeploy.sh, DEPLOY_REF={latest} DEPLOY_ROLLBACK=1)"
+        running = phrase("rolling_back_scripts_redeploy_sh_deploy", "rolling back to {latest} (scripts/redeploy.sh, DEPLOY_REF={latest} DEPLOY_ROLLBACK=1)",
+                         latest=latest)
     else:
-        running = f"deploying {latest} (scripts/redeploy.sh, DEPLOY_REF={latest})"
+        running = phrase("deploying_scripts_redeploy_sh_deploy_ref", "deploying {latest} (scripts/redeploy.sh, DEPLOY_REF={latest})",
+                         latest=latest)
     note("running", running, from_commit=old, release=latest)
 
     def progress(output: str) -> None:
@@ -2836,33 +2935,41 @@ def internal_update(rollback: bool = False) -> int:
         where["warnings"] = verdict_of["warnings"]
     now = run([*git, "rev-parse", "HEAD"], timeout=15).stdout.strip()
     if done.returncode == 0 and now == target:
-        note("succeeded", f"{'rolled back' if rollback else 'updated'} to {latest}", from_commit=old, to_commit=target,
+        note("succeeded", phrase("to", "{rollback} to {latest}",
+                                 rollback=phrase("rolled_back", "rolled back") if rollback else phrase("updated", "updated"),
+                                 latest=latest), from_commit=old, to_commit=target,
              release=latest, **where)
         return 0
     if done.returncode == 0 and now == old and rollback:
         # A wrapper or a deploy.sh that does not know DEPLOY_ROLLBACK: "ahead of", a no-op.
-        note("failed", f"the rollback to {latest} did not move the checkout (a redeploy.sh/deploy.sh without "
-             f"DEPLOY_ROLLBACK?): {_deploy_reason(output)}", from_commit=old, release=latest, **where,
+        note("failed", phrase("rollback_did_not_move_checkout_redeploy", "the rollback to {latest} did not move the checkout (a redeploy.sh/deploy.sh without DEPLOY_ROLLBACK?): {out}",
+                              latest=latest, out=_deploy_reason(output)), from_commit=old, release=latest, **where,
              reason="preflight", step=verdict_of["step"], excerpt=verdict_of["excerpt"] or tail(output, 4).splitlines(),
              findings=verdict_of["findings"])
         return 1
     if done.returncode == 0 and now == old:
-        note("noop", f"deploy.sh found nothing to deploy for {latest}: {_deploy_reason(output)}",
+        note("noop", phrase("deploy_sh_found_nothing_deploy", "deploy.sh found nothing to deploy for {latest}: {out}",
+                            latest=latest, out=_deploy_reason(output)),
              from_commit=old, release=latest, **where)
         return 0
     if done.returncode == 124:
-        quiet = f"{UPDATE_QUIET_LIMIT // 60} min" if UPDATE_QUIET_LIMIT >= 60 else f"{UPDATE_QUIET_LIMIT} s"
-        verdict = (f"printed nothing for {quiet} — it looks hung, the agent stopped waiting "
-                   "(it may still run: systemctl status vpn-bot-deploy)")
+        quiet = phrase("min", "{update_quiet_limit} min", update_quiet_limit=UPDATE_QUIET_LIMIT // 60) if UPDATE_QUIET_LIMIT >= 60 else f"{UPDATE_QUIET_LIMIT} s"
+        verdict = (phrase("printed_nothing_looks_hung_agent_stopped", "printed nothing for {quiet} — it looks hung, the agent stopped waiting (it may still run: systemctl status vpn-bot-deploy)",
+                          quiet=quiet))
     elif verdict_of["reason"] == "oom_killed":
-        verdict = f"was killed for lack of memory (OOM: systemd stopped {DV_DEPLOY_UNIT}, exit {done.returncode})"
+        verdict = phrase("killed_lack_memory_oom_systemd_stopped", "was killed for lack of memory (OOM: systemd stopped {dv_deploy_unit}, exit {returncode})",
+                         dv_deploy_unit=DV_DEPLOY_UNIT, returncode=done.returncode)
     elif ROLLBACK_REPORT in output:
-        verdict = f"failed and rolled back (exit {done.returncode})"
+        verdict = phrase("failed_rolled_back_exit", "failed and rolled back (exit {returncode})", returncode=done.returncode)
     elif DEPLOY_OK in output:
-        verdict = f"reported DEPLOY OK but the checkout is at {now[:12] or '?'}, not {target[:12]}"
+        verdict = phrase("reported_deploy_ok_but_checkout_not", "reported DEPLOY OK but the checkout is at {now}, not {target}",
+                         now=now[:12] or '?', target=target[:12])
     else:
-        verdict = f"stopped before any change (exit {done.returncode})"
-    note("failed", f"the {'rollback to' if rollback else 'deploy of'} {latest} {verdict}: {_deploy_reason(output)}",
+        verdict = phrase("stopped_before_any_change_exit", "stopped before any change (exit {returncode})",
+                         returncode=done.returncode)
+    note("failed", phrase("the", "the {rollback} {latest} {verdict}: {out}",
+                          rollback=phrase("rollback", "rollback to") if rollback else phrase("deploy", "deploy of"),
+                          latest=latest, verdict=verdict, out=_deploy_reason(output)),
          from_commit=old, release=latest, **({"now_commit": now} if now != old else {}), **where,
          reason=verdict_of["reason"] or "failed", step=verdict_of["step"],
          excerpt=verdict_of["excerpt"] or tail(output, 4).splitlines(), findings=verdict_of["findings"])
@@ -2909,7 +3016,7 @@ def internal_uninstall() -> int:
     steps: list[str] = []
     install = installer_relay()
     if install is None:
-        write_json(UNINSTALL_RESULT, {"ok": False, "message": "this is not a relay installed by install.sh — refusing"})
+        write_json(UNINSTALL_RESULT, {"ok": False, "message": phrase("not_relay_installed_install_sh_refusing", "this is not a relay installed by install.sh — refusing")})
         return 1
     # Read once, before anything is removed (the checkout may go at the end): timers,
     # then the oneshots, vpn-relay.service last (its ExecStop removes the tables).
@@ -2925,12 +3032,13 @@ def internal_uninstall() -> int:
     # way left for the bot to finish the job.
     left = [f"{family} {table}" for family, table in TABLES if not table_gone(family, table)]
     if left:
-        message = (f"table {', '.join(left)} could not be removed — the units are stopped, but the key, "
-                   "the pairing and the helpers stay so the bot can retry uninstall")
+        message = (phrase("table_could_not_removed_units_stopped", "table {left} could not be removed — the units are stopped, but the key, the pairing and the helpers stay so the bot can retry uninstall",
+                          left=', '.join(left)))
         write_json(UNINSTALL_RESULT, {"ok": False, "message": message, "steps": steps})
         journal(message)
         return 1
-    steps.append(f"units stopped and disabled ({', '.join(units)}), tables removed")
+    steps.append(phrase("units_stopped_disabled_tables_removed", "units stopped and disabled ({units}), tables removed",
+                        units=', '.join(units)))
     for unit in units:
         with contextlib.suppress(FileNotFoundError):
             (UNIT_DIR / unit).unlink()
@@ -2939,9 +3047,10 @@ def internal_uninstall() -> int:
         SYSCTL_FILE.unlink()
     before = str(install.get("ip_forward_before", "0"))
     run(["sysctl", "-q", "-w", f"net.ipv4.ip_forward={'1' if before == '1' else '0'}"], timeout=10)
-    steps.append(f"sysctl file removed, ip_forward={before}")
+    steps.append(phrase("sysctl_file_removed_ip_forward", "sysctl file removed, ip_forward={before}", before=before))
     keys = authorized_keys_path()
-    steps.append(f"{strip_agent_keys(keys)} agent/jump key line(s) removed from {keys}")
+    steps.append(phrase("agent_jump_key_line_removed_from", "{strip_agent_keys} agent/jump key line(s) removed from {keys}",
+                        strip_agent_keys=strip_agent_keys(keys), keys=keys))
     for path in (P(APPLY_HELPER), STATE_DIR, VAR_DIR):
         if path.is_dir():
             shutil.rmtree(path, ignore_errors=True)
@@ -2950,9 +3059,10 @@ def internal_uninstall() -> int:
                 path.unlink()
     if install.get("created_app_dir") is True and APP_DIR.is_dir():
         shutil.rmtree(APP_DIR, ignore_errors=True)
-        steps.append(f"{APP_DIR} removed")
+        steps.append(phrase("removed", "{app_dir} removed", app_dir=APP_DIR))
     backups = install.get("adoption_backup")
-    message = "relay uninstalled" + (f"; the pre-install relay is kept in {backups}" if backups else "")
+    message = phrase("relay_uninstalled", "relay uninstalled{backups}",
+                     backups=phrase("pre_install_relay_kept", "; the pre-install relay is kept in {backups}", backups=backups) if backups else "")
     with contextlib.suppress(FileNotFoundError):
         P(AGENT_PATH).unlink()
     write_json(UNINSTALL_RESULT, {"ok": True, "message": message, "steps": steps})
@@ -2964,7 +3074,7 @@ def internal_uninstall() -> int:
 # Entry
 # --------------------------------------------------------------------------- #
 def emit(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
+    sys.stdout.write(json.dumps(coded(payload), sort_keys=True) + "\n")
     sys.stdout.flush()
 
 
@@ -2977,7 +3087,7 @@ def main(argv: Sequence[str]) -> int:
             return internal_uninstall()
         return internal_update(rollback=argv[1] == "--internal-rollback")
     if len(argv) != 1:
-        emit({"ok": False, "error": "arguments are not accepted; the request comes from SSH_ORIGINAL_COMMAND"})
+        emit({"ok": False, "error": phrase("arguments_not_accepted_request_comes_from", "arguments are not accepted; the request comes from SSH_ORIGINAL_COMMAND")})
         return E_REFUSED
     caller = (os.environ.get("SSH_CONNECTION") or "local").split(" ")[0]
     name = "?"
@@ -2985,7 +3095,7 @@ def main(argv: Sequence[str]) -> int:
         name, args = parse_request(os.environ.get("SSH_ORIGINAL_COMMAND"))
         payload = COMMANDS[name](args)
     except Refused as exc:
-        rc, payload = E_REFUSED, {**exc.extra, "ok": False, "error": f"refused: {exc}"}
+        rc, payload = E_REFUSED, {**exc.extra, "ok": False, "error": phrase("refused", "refused: {exc}", exc=exc)}
     except Denied as exc:
         rc, payload = E_DENIED, {"ok": False, "error": str(exc)}
     except Busy as exc:

@@ -34,6 +34,7 @@ from bot.handlers import relay_hardening as ui
 from bot.handlers import ssh_port as sshp
 from bot.wizard_views import menu_keyboard
 from i18n import t
+from services.service_text import say
 from services.errors import InvalidOperation
 from services.relay_hardening import LATER_META_KEY, RelayHardeningMonitor, parse_callback
 from services.relay_ssh import AgentReply, RelaySshError
@@ -366,7 +367,7 @@ async def test_the_wizard_leads_back_to_it(prod: Env) -> None:
     services = _services(prod)
     screen = Callback("admin:rfilt")
     await ui.relay_filter_list(screen, services)  # type: ignore[arg-type]
-    assert t("relay_filter_line", name="ru1", status=OFF) in screen.message.edits[-1]
+    assert t("relay_filter_line", name="ru1", status=say(OFF)) in screen.message.edits[-1]
     # «Довести» opened here keeps the wizard as its origin (bot/nav.py): «к карточке
     # relay» → «Назад» comes back to the wizard.
     assert "rhard:go:1~w" in _buttons(screen.message.markups[-1])

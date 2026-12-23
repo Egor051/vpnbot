@@ -41,6 +41,7 @@ from bot.progress import ProgressMessage, render_steps, steps_of
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from models.dto import Relay
+from services.service_text import say_sentence
 from services.errors import ServiceError
 from services.relay_hardening import warning_line as hardening_warning_line
 from services.relays import agent_uninstalled, hardening_of
@@ -170,7 +171,7 @@ async def _relay_screen(services: Services, actor: int, relay_id: int, notice: s
             lines += ["", render_steps(t("relay_ssh_port_plan_title"), steps_of(ssh_port_steps())).strip()]
         status = _plan(relay).get("status")
         if status:
-            lines.append(f"<i>{h(str(status))}</i>")
+            lines.append(f"<i>{h(say_sentence(status))}</i>")
     return "\n".join(lines), relay_ssh_keyboard(relay)
 
 

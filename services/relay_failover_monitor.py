@@ -41,10 +41,11 @@ from config.settings import Settings
 from i18n import t
 from models.dto import Relay
 from repositories.key_templates import KeyTemplateRepository
+from services.service_text import say
 from services.errors import ServiceError
 from services.relay import RelaySnapshot, basic_visible_child, relay_available
 from services.relay_failover import MAIN, FailoverState, RelayFailoverService, failover_report, failover_state, forwarded
-from services.relay_health import AdminsUnreachable, ProbeResult, deliver_to_admins, tls_probe
+from services.relay_health import AdminsUnreachable, ProbeResult, deliver_to_admins, stage_text, tls_probe
 from services.relay_net import MetaStore, since_text
 from services.relay_pairing import valid_dns_name
 from services.relays import AGENT_FAILOVER, RelayService, agent_older_than, relay_ipv4
@@ -86,13 +87,6 @@ def _row(key: str, data: str) -> list[InlineKeyboardButton]:
 def roles_keyboard(*first: tuple[str, str]) -> InlineKeyboardMarkup:
     """*first* ((i18n key, callback) buttons), then the roles' screen."""
     return InlineKeyboardMarkup(inline_keyboard=[*(_row(key, data) for key, data in first), _row("btn_rf_open", "admin:rf")])
-
-
-def stage_text(stage: str) -> str:
-    """The stage a probe failed at, in words."""
-    if stage.startswith("port:"):
-        return t("rf_stage_port", port=h(stage[5:]))
-    return t(f"rf_stage_{stage}") if stage in ("dns", "tcp", "tls", "cert", "http", "cut") else t("rf_stage_unknown")
 
 
 def upstream_text(name: str) -> str:
@@ -216,7 +210,7 @@ class RelayFailoverMonitor(_Alerts):
         told = str(entry.get("trouble") or "")
         common = {"label": h(relay.label), "name": h(relay.name)}
         if trouble and trouble != told:
-            await self._send(t(f"rf_alert_{trouble}", upstreams=upstreams_text(state), error=h(state.error or "—"), **common),
+            await self._send(t(f"rf_alert_{trouble}", upstreams=upstreams_text(state), error=h(say(state.error or "—")), **common),
                              roles_keyboard())
             entry["trouble"], entry["oks"] = trouble, 0
             logger.warning("Relay %s: %s — told", relay.name, trouble)
@@ -336,7 +330,7 @@ class RelayFailoverMonitor(_Alerts):
         lines = [t(head, target=h(target.name), **common), ""]
         if moved:
             lines.append(t("rf_names_moved", target=h(target.name), names=h(", ".join(moved))))
-        lines += [t("rf_name_failed", name=h(name), error=h(error)) for name, error in failed]
+        lines += [t("rf_name_failed", name=h(name), error=h(say(error))) for name, error in failed]
         if failed:
             lines.append(t("rf_names_retry"))
         if not moved and not failed:
