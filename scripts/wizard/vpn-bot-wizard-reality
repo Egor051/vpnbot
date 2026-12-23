@@ -494,7 +494,7 @@ def breakage_lines(plan: dict[str, Any], bot: dict[str, Any] | None) -> list[str
         lines.append(phrase("subscriptions_follow_themselves_once_bot_sub", "  subscriptions follow by themselves once the bot and the subscription endpoint restart"))
     if plan["new_sid"]:
         if plan["grace"]:
-            lines.append(phrase("shortid_grace_links_old_one_keep", "  shortId {old_sid} → {new_sid} with a grace: links with the old one keep working until «Завершить grace»; the keys' stored shortId moves to the new one, so subscriptions switch at once and links imported by hand on the next re-import",
+            lines.append(phrase("shortid_grace_links_old_one_keep", "  shortId {old_sid} → {new_sid} with a grace: links with the old one keep working until «Завершить переходный период»; the keys' stored shortId moves to the new one, so subscriptions switch at once and links imported by hand on the next re-import",
                                 old_sid=plan['old_sid'], new_sid=plan['new_sid']))
         elif not plan["key"]:
             lines.append(phrase("shortid_without_grace_links_old_one", "  shortId {old_sid} → {new_sid} without a grace: links with the old one stop at once — {standalone} standalone key(s) of {owners} user(s)",
@@ -971,7 +971,7 @@ def step_verify(ctx: Any) -> int:
         steps_event(ctx, states)
     scrub(ctx)
     head = (phrase("shortid_dropped", "shortId {old_sid} dropped", old_sid=plan['old_sid']) if plan["stage"] == "finish" else phrase("reality_rotated", "REALITY rotated: {value}",
-                                                                                          value="; ".join(x for x in (phrase("public_key_2", "public key {public_after}", public_after=plan['public_after']) if plan["key"] else "", phrase("shortid_3", "shortId {new_sid}{grace}", new_sid=plan['new_sid'], grace=phrase("old_works_until_grace", " (the old {old_sid} works until «Завершить grace»)", old_sid=plan['old_sid']) if plan["grace"] else "") if plan["new_sid"] else "") if x)))
+                                                                                          value="; ".join(x for x in (phrase("public_key_2", "public key {public_after}", public_after=plan['public_after']) if plan["key"] else "", phrase("shortid_3", "shortId {new_sid}{grace}", new_sid=plan['new_sid'], grace=phrase("old_works_until_grace", " (the old {old_sid} works until «Завершить переходный период»)", old_sid=plan['old_sid']) if plan["grace"] else "") if plan["new_sid"] else "") if x)))
     ctx.event("result", text="; ".join([head, *parts]), verdict="ok", public_after=plan["public_after"],
               new_sid=plan["new_sid"], old_sid=plan["old_sid"])
     return 0

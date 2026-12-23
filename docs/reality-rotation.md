@@ -13,7 +13,7 @@ A REALITY client needs the server's **public key** (`pbk`) and **one of its shor
 |---|---|---|
 | private key | `config.json` of Xray, `inbounds[*].streamSettings.realitySettings.privateKey` — **one per inbound** | **none**: the moment Xray restarts with a new key, every link that carries the old `pbk` stops |
 | public key | `.env` `XRAY_REALITY_PUBLIC_KEY` (legacy alias `XRAY_PUBLIC_KEY`) | links render it from `.env` on every request: subscriptions follow once the bot and the subscription endpoint restart |
-| shortIds | `config.json`, `realitySettings.shortIds` — **a list** | **yes**: the new shortId is added next to the old one; the old one goes at «🏁 Завершить grace» |
+| shortIds | `config.json`, `realitySettings.shortIds` — **a list** | **yes**: the new shortId is added next to the old one; the old one goes at «🏁 Завершить переходный период» |
 | a key's shortId | `vpn_keys.payload.short_id` of every key — written when the key is issued, **also** with `XRAY_MANAGE_SHORT_IDS=false` | the links and the subscriptions render it from there, so a new `XRAY_SHORT_ID` alone would change nothing: the bot moves the keys that store the old shared shortId to the new one |
 
 Keys with their own shortId (`XRAY_MANAGE_SHORT_IDS=true`, `short_id_managed`) keep it: only the shared
@@ -28,9 +28,9 @@ The public key, the shared shortId, the grace (old → new, since), how many lin
 | Button | Run |
 |---|---|
 | 🔁 Ключ и shortId | `stage=rotate key=1 sid=1 grace=1` |
-| 🔁 Только shortId (с grace) | `stage=rotate key=0 sid=1 grace=1` (not offered while a grace is open) |
+| 🔁 Только shortId (с переходным периодом) | `stage=rotate key=0 sid=1 grace=1` (not offered while a grace is open) |
 | 🔁 Только ключ | `stage=rotate key=1 sid=0` |
-| 🏁 Завершить grace | `stage=finish old_sid=<the old one>` |
+| 🏁 Завершить переходный период | `stage=finish old_sid=<the old one>` |
 | 📣 Разослать «обновите ключ» | the owners of the links imported by hand, one message each, a button per key |
 
 Every button and «✅ Применить» ask for the TOTP code (`wizard_reality`; the broadcast — `reality_notice`).

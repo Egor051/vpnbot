@@ -222,13 +222,13 @@ class AnnouncementService:
             raise RuntimeError("Announcement ledger is not configured")
         batch = await self.announcements.get_batch(announcement_id)
         if batch is None:
-            raise NotFound("Объявление не найдено")
+            raise NotFound("Объявление не найдено", key="err_announcement_not_found")
         if batch.status == "cancelled":
-            raise InvalidOperation("Объявление отменено")
+            raise InvalidOperation("Объявление отменено", key="err_announcement_cancelled")
         if batch.status == "completed" or batch.completed_at is not None:
-            raise InvalidOperation("Объявление уже завершено")
+            raise InvalidOperation("Объявление уже завершено", key="err_announcement_finished")
         if batch.status not in {"pending", "sending", "failed", "scheduled"}:
-            raise InvalidOperation("Объявление нельзя возобновить в текущем статусе")
+            raise InvalidOperation("Объявление нельзя возобновить в текущем статусе", key="err_announcement_resume_state")
         return await self._send_batch(bot=bot, batch=batch, retry_failed=retry_failed)
 
     async def schedule_to_all(
@@ -276,17 +276,17 @@ class AnnouncementService:
             raise RuntimeError("Announcement ledger is not configured")
         batch = await self.announcements.get_batch(announcement_id)
         if batch is None:
-            raise NotFound("Объявление не найдено")
+            raise NotFound("Объявление не найдено", key="err_announcement_not_found")
         if batch.status == "cancelled":
             return AnnouncementCancelResult(batch=batch, changed=False)
         if batch.status == "completed" or batch.completed_at is not None:
-            raise InvalidOperation("Объявление уже завершено")
+            raise InvalidOperation("Объявление уже завершено", key="err_announcement_finished")
         if batch.status not in {"pending", "sending", "failed", "scheduled"}:
-            raise InvalidOperation("Нельзя отменить объявление в текущем статусе")
+            raise InvalidOperation("Нельзя отменить объявление в текущем статусе", key="err_announcement_cancel_state")
         await self.announcements.mark_cancelled(batch.id, self._now())
         cancelled = await self.announcements.get_batch(batch.id)
         if cancelled is None:
-            raise NotFound("Объявление не найдено")
+            raise NotFound("Объявление не найдено", key="err_announcement_not_found")
         return AnnouncementCancelResult(batch=cancelled, changed=True)
 
     async def _send_without_ledger(
@@ -515,7 +515,7 @@ class AnnouncementService:
         await self.announcements.refresh_batch_counts(announcement_id, self._now())
         batch = await self.announcements.get_batch(announcement_id)
         if batch is None:
-            raise NotFound("Объявление не найдено")
+            raise NotFound("Объявление не найдено", key="err_announcement_not_found")
         grouped = await self.announcements.delivery_user_ids_grouped(announcement_id)
         delivered = grouped.get("sent", ())
         failed = grouped.get("failed", ())

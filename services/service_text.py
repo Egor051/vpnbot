@@ -22,7 +22,8 @@ phrase), and the source text travels with it, between two marks, to the end of t
 message: «Технические подробности», a collapsed block (bot/details.py puts it there when
 the message is sent).
 
-In the English interface the helper's text is shown as it is.
+In the English interface the helper's text is shown as it is, with the names of the bot's
+buttons, which the helpers know in Russian, in English.
 
 The input is another host's: every length, depth and count here has a limit, and a text is
 matched by plain searches of its literal parts, so no answer can make it slow.
@@ -38,7 +39,7 @@ from itertools import islice
 from pathlib import Path
 from typing import SupportsIndex
 
-from i18n import resolve_locale, service_en, t
+from i18n import en, resolve_locale, ru, service_en, t
 from utils.redact import redact_text
 
 # Around a source text inside a phrase: from the private use area, so neither a helper nor
@@ -46,6 +47,8 @@ from utils.redact import redact_text
 DETAILS_OPEN = "\ue000"
 DETAILS_CLOSE = "\ue001"
 DETAILS_SPLIT = "\ue002"  # between the block's title and the source text
+
+_CARRIED = re.compile(f"{DETAILS_OPEN}[^{DETAILS_CLOSE}]*{DETAILS_CLOSE}")
 
 # Before a code that is a key of the bot's own error (services/errors.py), not of a helper's
 # phrase: :func:`error_said`. No answer can send it (_CODE).
@@ -68,6 +71,10 @@ _MAX_SOURCE_CHARS = 1500
 _MIN_LETTERS = 4
 _CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 _BUTTON = re.compile(r"«[^»]*»")  # a helper names the bot's buttons in Russian
+# The same with a quote inside: «📣 Разослать «обновите ключ»». A button of a menu: «🧙 Мастер настройки → …».
+_MENTION = re.compile(r"«((?:[^«»]|«[^«»]*»)*)»")
+_ICON = re.compile(r"^[^\w«]+")
+_BUTTON_TAIL = re.compile(r"\s*(?:\([^()]*\)|\{\w+\}| / .*)$")  # a count, a value, a second name
 # Two English words in a row — a phrase, not a name, a path or an option.
 _PROSE = re.compile(r"(?<![\w./=:-])[A-Za-z][a-z']+[,;:]? [a-z][a-z']+(?![\w/=-]|\.\w)")
 # One plain English word, and the name of a Python error: enough for an answer as a whole.
@@ -91,6 +98,7 @@ _OUTPUTS = frozenset({"out", "output", "tail", "exc", "err", "error", "errors", 
 # An argument that is a state rather than a word of the phrase → the keys of its names.
 _STATE_ARGS = {"state": "say_unit_state_", "unit_state": "say_unit_state_", "active": "say_unit_state_",
                "dkms": "say_dkms_state_", "kind": "say_proof_kind_", "check": "say_check_", "scope": "say_word_",
+               "purpose": "say_dns_purpose_",
                "run_state": "say_run_state_", "run_mode": "wizard_mode_",
                "rollback_reason": "wizard_rollback_reason_"}
 # Several codes in one argument («hy2, subs») → their group.
@@ -296,6 +304,24 @@ def recognise(text: str) -> ServiceText | None:
 def _translated() -> bool:
     """Whether the reader's language is not the helpers' own."""
     return resolve_locale() != "en"
+
+
+@lru_cache(maxsize=1)
+def _buttons() -> Mapping[str, str]:
+    """The names of the bot's buttons: Russian → English, without the icon and what follows the name."""
+    return {_ICON.sub("", _BUTTON_TAIL.sub("", text)): _ICON.sub("", _BUTTON_TAIL.sub("", en.STRINGS[key]))
+            for key, text in reversed(ru.STRINGS.items()) if key.startswith(("btn_", "wizard_mode_")) and key in en.STRINGS}
+
+
+def _in_english(text: str) -> str:
+    """A helper's text for the English interface: «⬆️ Обновить агент» is «⬆️ Update the agent» there."""
+    def named(match: re.Match[str]) -> str:
+        parts = []
+        for part in match.group(1).split(" → "):
+            icon = found.group() if (found := _ICON.match(part)) else ""
+            parts.append(icon + _buttons().get(part.removeprefix(icon), part.removeprefix(icon)))
+        return f"«{' → '.join(parts)}»"
+    return _MENTION.sub(named, text) if _CYRILLIC.search(text) else text
 
 
 def _is_foreign(text: str) -> bool:
@@ -562,6 +588,11 @@ def with_source(phrase: str, sources: Iterable[str]) -> str:
     return f"{phrase}{DETAILS_OPEN}{t('say_details_title')}{DETAILS_SPLIT}{text}{DETAILS_CLOSE}"
 
 
+def shown_length(text: str) -> int:
+    """The length of a message without the source texts it carries: they get the room that is left."""
+    return len(_CARRIED.sub("", text))
+
+
 def say(value: object, *, general: str = "") -> str:
     """*value* — what a helper said — for a message in the reader's language.
 
@@ -572,7 +603,7 @@ def say(value: object, *, general: str = "") -> str:
     if not _translated() or not text.strip():
         # In English a helper's text is shown as it is; the bot's own error is Russian in the log.
         own = isinstance(text, ServiceText) and text.msg.startswith(_OWN)
-        return redact_text((own and _known(text, None, 0)) or str.__str__(text))
+        return redact_text((own and _known(text, None, 0)) or _in_english(str.__str__(text)))
     sources = _Sources()
     said = _known(text, sources, 0)
     if said is None:
@@ -582,6 +613,13 @@ def say(value: object, *, general: str = "") -> str:
         said = _hint(plain) or general or t("say_unknown")
         sources = _Sources([plain])
     return with_source(redact_text(said), sources)
+
+
+def say_short(value: object, limit: int) -> str:
+    """:func:`say` for one line of a message: at most *limit* characters of what is shown at once.
+    Cut after it is said: half a phrase without a code (a stored error) is not recognised."""
+    body, mark, source = say(value).partition(DETAILS_OPEN)
+    return body[:limit] + mark + source
 
 
 def say_all(values: Iterable[object], separator: str = "; ") -> str:
@@ -624,6 +662,8 @@ def say_document(text: str, *, limit: int) -> str:
             found = None  # a phrase of one line over a text of many
         whole = _fill(found.msg, found.args, sources, 0) if isinstance(found, ServiceText) else None
         said = whole if whole is not None else _said_lines(said.split("\n"), sources, limit)
+    else:
+        said = _in_english(said)
     return _block(with_source(redact_text(said), sources), limit)
 
 

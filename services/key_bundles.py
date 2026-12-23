@@ -1616,7 +1616,10 @@ class KeyBundleService:
                 relay=member.relay,
             )
             return result.key
-        raise InvalidOperation(f"Протокол {member.key_type.value} не входит в all-in-one подписку")
+        raise InvalidOperation(
+            f"Протокол {member.key_type.value} не входит в all-in-one подписку",
+            key="err_protocol_not_in_bundle", params={"value": member.key_type.value},
+        )
 
     async def _revoke_child(self, actor_user_id: int, key: VpnKey) -> None:
         if key.key_type is VpnKeyType.XRAY:
@@ -1625,7 +1628,10 @@ class KeyBundleService:
         if key.key_type is VpnKeyType.HYSTERIA2:
             await self.hysteria.revoke(actor_user_id, key.id)
             return
-        raise InvalidOperation(f"Протокол {key.key_type.value} не входит в all-in-one подписку")
+        raise InvalidOperation(
+            f"Протокол {key.key_type.value} не входит в all-in-one подписку",
+            key="err_protocol_not_in_bundle", params={"value": key.key_type.value},
+        )
 
     async def _delete_child(self, actor_user_id: int, key: VpnKey) -> None:
         if key.key_type is VpnKeyType.XRAY:
@@ -1634,7 +1640,10 @@ class KeyBundleService:
         if key.key_type is VpnKeyType.HYSTERIA2:
             await self.hysteria.delete_hysteria2_key(actor_user_id, key.id)
             return
-        raise InvalidOperation(f"Протокол {key.key_type.value} не входит в all-in-one подписку")
+        raise InvalidOperation(
+            f"Протокол {key.key_type.value} не входит в all-in-one подписку",
+            key="err_protocol_not_in_bundle", params={"value": key.key_type.value},
+        )
 
     # ── rollback ──────────────────────────────────────────────────────
 
@@ -1723,7 +1732,7 @@ class KeyBundleService:
                 )
             except sqlite3.IntegrityError:
                 logger.warning("Коллизия метки бандла %s, повтор", label)
-        raise InvalidOperation("Не удалось сгенерировать уникальную метку подписки")
+        raise InvalidOperation("Не удалось сгенерировать уникальную метку подписки", key="err_bundle_no_unique_label")
 
     async def _rotate_token_best_effort(self, bundle_id: int) -> bool:
         try:

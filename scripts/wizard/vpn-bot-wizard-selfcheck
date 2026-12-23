@@ -1071,7 +1071,7 @@ def check_core(ctx: Any, items: Items) -> None:
         latest = tags.get(component)
         if latest and lib.version_tuple(latest) > lib.version_tuple(have):
             level = "yellow"
-            notes.append(phrase("update_available_xray_hysteria2", "an update is available: {latest} («🧙 Мастер → ⬆️ Xray / Hysteria2»)",
+            notes.append(phrase("update_available_xray_hysteria2", "an update is available: {latest} («🧙 Мастер настройки → ⬆️ Xray / Hysteria2»)",
                                 latest=latest))
         elif latest:
             notes.append(phrase("latest_release", "the latest release"))

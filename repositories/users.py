@@ -166,7 +166,7 @@ class UserRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise NotFound("Пользователь не найден")
+            raise NotFound("Пользователь не найден", key="err_user_not_found")
 
     async def count_users(self) -> int:
         """Return the total number of users."""
@@ -336,7 +336,7 @@ class UserRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise NotFound("Пользователь не найден")
+            raise NotFound("Пользователь не найден", key="err_user_not_found")
 
     async def set_language(self, telegram_user_id: int, language: str | None, now: str) -> None:
         """Set a user's language override, raising NotFound if the user is absent."""
@@ -346,7 +346,7 @@ class UserRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise NotFound("Пользователь не найден")
+            raise NotFound("Пользователь не найден", key="err_user_not_found")
 
     async def set_expiry_notifications_enabled(self, telegram_user_id: int, enabled: bool, now: str) -> None:
         """Toggle a user's expiry-reminder opt-out, raising NotFound if absent."""
@@ -356,7 +356,7 @@ class UserRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise NotFound("Пользователь не найден")
+            raise NotFound("Пользователь не найден", key="err_user_not_found")
 
     async def reset_trial_quota(self, telegram_user_id: int, now: str) -> None:
         """Reset a user's trial quota by recording the current reset time."""

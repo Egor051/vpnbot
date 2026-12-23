@@ -6,6 +6,19 @@ from services.errors import InvalidOperation
 
 BackendType = VpnKeyType | ProxyAccessType
 
+# Why a backend is degraded: English for the log, said in the reader's language on the
+# diagnostics screen (services/service_text.py recognises the text).
+STARTUP_FAILED = "startup reconciliation failed"
+DRIFT_FAILED = "startup drift reconciliation failed"
+CREATE_NOT_UNDONE = "post-apply mark_active failed and compensation failed"
+STARTUP_NOT_UNDONE = "startup pending_apply mark_active failed and rollback failed"
+ROLLBACK_NOT_RECORDED = "startup pending_apply rollback succeeded but DB status update failed"
+UNKNOWN_XRAY_CLIENT = "ambiguous orphan client in Xray config"
+UNKNOWN_AWG_PEER = "ambiguous orphan AWG config peer"
+UNKNOWN_AWG_RUNTIME_PEER = "ambiguous orphan AWG runtime peer"
+AWG_PEER_WITHOUT_KEY = "bot-managed orphan AWG config peer has no public key"
+HY2_AUTH_SILENT = "hy2_auth /healthz does not answer"
+
 
 @dataclass(frozen=True, slots=True)
 class BackendHealthStatus:

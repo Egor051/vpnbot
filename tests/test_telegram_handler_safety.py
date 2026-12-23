@@ -434,7 +434,7 @@ def test_admin_unblock_confirm_after_warning_includes_manual_check(monkeypatch) 
 
         assert users.unblock_calls == 1
         assert "Пользователь разблокирован" in edits[-1]
-        assert "Проверьте Xray/AWG runtime" in edits[-1]
+        assert "Проверьте службы Xray и AWG" in edits[-1]
 
     asyncio.run(run())
 
@@ -473,7 +473,7 @@ def test_admin_unblock_confirm_without_warning_uses_normal_success_text(monkeypa
         await admin_unblock_user_confirm(callback, SimpleNamespace(users=Users(), trial_access=_FakeTrialAccess()))  # type: ignore[arg-type]
 
         assert "Пользователь разблокирован" in edits[-1]
-        assert "Проверьте Xray/AWG runtime" not in edits[-1]
+        assert "Проверьте службы Xray и AWG" not in edits[-1]
 
     asyncio.run(run())
 

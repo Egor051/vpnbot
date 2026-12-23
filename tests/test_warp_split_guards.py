@@ -317,7 +317,7 @@ class TestMalformedEntries:
 
     async def test_unparseable_entry_is_refused(self, tmp_path: Path) -> None:
         manager, shell = _manager(tmp_path)
-        await _expect_refusal(manager, shell, [*BASELINE, "not-a-cidr"], "invalid CIDR")
+        await _expect_refusal(manager, shell, [*BASELINE, "not-a-cidr"], "not a network address")
 
     async def test_an_empty_list_is_refused(self, tmp_path: Path) -> None:
         manager, shell = _manager(tmp_path)

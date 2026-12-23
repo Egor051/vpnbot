@@ -27,7 +27,7 @@ from aiogram.types import BufferedInputFile, Message
 
 from bot.container import Services
 from bot.guards import require_superadmin
-from bot.handlers.common import answer_message_error
+from bot.handlers.common import answer_message_error, service_error_text
 from bot.private_chat import ensure_private_message
 from bot.totp_gate import require_totp_message
 from i18n import t
@@ -138,9 +138,9 @@ async def warp_split_add_cmd(message: Message, services: Services, state: FSMCon
         await message.answer(_format_add_report(results, changed=changed))
 
     except WarpSplitError as exc:
-        await message.answer(t("warp_split_apply_error", error=h(exc)))
+        await message.answer(t("warp_split_apply_error", error=h(service_error_text(exc))))
     except InvalidOperation as exc:
-        await message.answer(t("warp_split_reject", error=h(exc)))
+        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -206,9 +206,9 @@ async def warp_split_del_cmd(message: Message, services: Services, state: FSMCon
         await message.answer(_format_del_report(results, changed=outcome.changed))
 
     except WarpSplitError as exc:
-        await message.answer(t("warp_split_reject", error=h(exc)))
+        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))))
     except InvalidOperation as exc:
-        await message.answer(t("warp_split_reject", error=h(exc)))
+        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -244,7 +244,7 @@ async def warp_split_reload_cmd(message: Message, services: Services, state: FSM
         await message.answer(note)
 
     except WarpSplitError as exc:
-        await message.answer(t("warp_split_reload_error", error=h(exc)))
+        await message.answer(t("warp_split_reload_error", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_message_error(message, exc)
 

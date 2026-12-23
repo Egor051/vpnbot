@@ -299,7 +299,7 @@ def test_degraded_backend_refusal_is_shown_in_the_actor_locale() -> None:
         phrase, details = split_details(service_error_text(caught.value))
     # The log's text names the reason in English; the reader gets a phrase, and the reason under it.
     assert "(reconcile failed)" in str(caught.value) and "reconcile failed" not in phrase
-    assert phrase.startswith("AWG-операции временно заблокированы") and "reconcile failed" in details
+    assert phrase.startswith("Действия с AWG временно заблокированы") and "reconcile failed" in details
 
 
 def test_xray_apply_failed_recovered_when_client_present(tmp_path: Path) -> None:

@@ -21,7 +21,14 @@ from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from bot.formatters import key_config_card, key_note_for_viewer
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
-from services.backend_health import BackendHealth
+from services.backend_health import (
+    AWG_PEER_WITHOUT_KEY,
+    CREATE_NOT_UNDONE,
+    DRIFT_FAILED,
+    UNKNOWN_AWG_PEER,
+    UNKNOWN_AWG_RUNTIME_PEER,
+    BackendHealth,
+)
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.notes import normalize_note
 from services.protocol_availability import ModuleToggles
@@ -541,14 +548,14 @@ class AwgService:
             public_key = await self.adapter.generate_public_key(private_key)
             if await self.vpn_keys.find_by_public_key(public_key) is None:
                 return private_key, public_key
-        raise InvalidOperation("Не удалось сгенерировать уникальный AWG public key")
+        raise InvalidOperation("Не удалось сгенерировать уникальный AWG public key", key="err_awg_no_unique_key")
 
     async def _generate_unique_label(self, telegram_user_id: int, username: str | None) -> str:
         for _ in range(5):
             label = self.ids.generated_key_name("awg")
             if await self.vpn_keys.find_by_email_label(label) is None:
                 return label
-        raise InvalidOperation("Не удалось сгенерировать уникальный label для AWG-ключа")
+        raise InvalidOperation("Не удалось сгенерировать уникальный label для AWG-ключа", key="err_awg_no_unique_label")
 
     async def _remove_awg_access(self, key: VpnKey) -> None:
         public_key = self._stored_awg_public_key(key)
@@ -557,7 +564,8 @@ class AwgService:
         if not public_key:
             raise InvalidOperation(
                 "Нельзя безопасно удалить AWG peer: в БД нет public key, "
-                "и восстановить его из managed block не удалось."
+                "и восстановить его из managed block не удалось.",
+                key="err_awg_delete_unsafe",
             )
         await self.adapter.remove_peer(key_id=key.id, public_key=public_key)
 
@@ -579,7 +587,7 @@ class AwgService:
         try:
             await self.adapter.remove_peer(key_id=key_id, public_key=public_key)
         except Exception as compensation_error:
-            self.backend_health.mark_degraded(VpnKeyType.AWG, "post-apply mark_active failed and compensation failed")
+            self.backend_health.mark_degraded(VpnKeyType.AWG, CREATE_NOT_UNDONE)
             logger.critical(
                 "AWG create compensation failed after DB mark_active failure for key_id=%s",
                 key_id,
@@ -657,7 +665,7 @@ class AwgService:
         except Exception as exc:
             summary["failed"] += 1
             await self._mark_awg_degraded(
-                "startup drift reconciliation failed",
+                DRIFT_FAILED,
                 details={"error_type": type(exc).__name__},
             )
         return summary
@@ -745,7 +753,10 @@ class AwgService:
         for key in active_keys:
             public_key, client_ip, preshared_key = self._awg_restore_values(key, require_private=False)
             if not public_key or not client_ip:
-                raise InvalidOperation("AWG active key cannot be restored: missing public key or client IP in DB")
+                raise InvalidOperation(
+                    "AWG active key cannot be restored: missing public key or client IP in DB",
+                    key="err_awg_restore_no_data",
+                )
             config_peer = self.adapter.find_peer(public_key=public_key, client_ip=client_ip)
             runtime_present = public_key in runtime_public_keys
             if config_peer is None:
@@ -771,7 +782,7 @@ class AwgService:
             if not runtime_present:
                 await self.adapter.sync_runtime_from_config()
                 if not await self.adapter.verify_runtime_peer(public_key):
-                    raise InvalidOperation("AWG runtime sync completed but active peer is still missing")
+                    raise InvalidOperation("AWG runtime sync completed but active peer is still missing", key="err_awg_peer_missing")
                 recovered += 1
                 runtime_public_keys.add(public_key)
                 await self._write_audit_best_effort(
@@ -816,7 +827,7 @@ class AwgService:
             if managed_key_id is not None or AWG_MANAGED_LABEL_RE.fullmatch(managed_label):
                 if not public_key:
                     await self._mark_awg_degraded(
-                        "bot-managed orphan AWG config peer has no public key",
+                        AWG_PEER_WITHOUT_KEY,
                         details={"client_ip": client_ip},
                     )
                     return {"recovered": recovered, "failed": 1}
@@ -837,7 +848,7 @@ class AwgService:
                 continue
 
             await self._mark_awg_degraded(
-                "ambiguous orphan AWG config peer",
+                UNKNOWN_AWG_PEER,
                 details={
                     "public_key_fingerprint": self._fingerprint(public_key),
                     "client_ip": client_ip,
@@ -879,7 +890,7 @@ class AwgService:
                 continue
 
             await self._mark_awg_degraded(
-                "ambiguous orphan AWG runtime peer",
+                UNKNOWN_AWG_RUNTIME_PEER,
                 details={"public_key_fingerprint": self._fingerprint(public_key)},
             )
             return {"recovered": recovered, "failed": 1}
@@ -898,12 +909,12 @@ class AwgService:
         if require_private:
             self._required_private_key(key)
             if not public_key or not client_ip:
-                raise InvalidOperation("AWG key cannot be restored: missing public key or client IP in DB")
+                raise InvalidOperation("AWG key cannot be restored: missing public key or client IP in DB", key="err_awg_restore_no_data")
             self._required_client_ip(key)
         elif client_ip:
             self._required_client_ip(key)
         elif not public_key:
-            raise InvalidOperation("AWG key cannot be reconciled: missing public key and client IP in DB")
+            raise InvalidOperation("AWG key cannot be reconciled: missing public key and client IP in DB", key="err_awg_reconcile_no_data")
         return public_key, client_ip, preshared_key
 
     def _runtime_public_keys(self, runtime_peers: list[dict[str, str]]) -> set[str]:
@@ -953,7 +964,7 @@ class AwgService:
             return
         owner = await self.vpn_keys.find_by_public_key(fallback_public_key)
         if owner is not None and owner.id != key.id:
-            raise InvalidOperation("Unsafe AWG reconcile fallback public key belongs to another DB row")
+            raise InvalidOperation("Unsafe AWG reconcile fallback public key belongs to another DB row", key="err_awg_reconcile_foreign")
         await self.adapter.remove_peer(key_id=key.id, public_key=fallback_public_key)
 
     def _managed_key_id_from_peer(self, peer: dict[str, str]) -> int | None:
@@ -1120,13 +1131,16 @@ class AwgService:
             network = ipaddress.ip_network(self.settings.awg_network, strict=False)
             server_address = ipaddress.ip_address(self.settings.awg_server_address.split("/", 1)[0])
         except ValueError as exc:
-            raise InvalidOperation("AWG_NETWORK и AWG_SERVER_ADDRESS должны быть корректными IPv4-значениями") from exc
+            raise InvalidOperation(
+                "AWG_NETWORK и AWG_SERVER_ADDRESS должны быть корректными IPv4-значениями",
+                key="err_awg_network_bad",
+            ) from exc
         if network.version != 4 or server_address.version != 4:
-            raise InvalidOperation("AWG_NETWORK сейчас поддерживает только IPv4")
+            raise InvalidOperation("AWG_NETWORK сейчас поддерживает только IPv4", key="err_awg_network_ipv4_only")
         if server_address not in network:
-            raise InvalidOperation("AWG_SERVER_ADDRESS должен входить в AWG_NETWORK")
+            raise InvalidOperation("AWG_SERVER_ADDRESS должен входить в AWG_NETWORK", key="err_awg_address_outside")
         if server_address == network.network_address or server_address == network.broadcast_address:
-            raise InvalidOperation("AWG_SERVER_ADDRESS не должен быть network или broadcast address")
+            raise InvalidOperation("AWG_SERVER_ADDRESS не должен быть network или broadcast address", key="err_awg_address_reserved")
 
     def _ensure_server_address_matches_config(self, server_config: object) -> None:
         raw_address = getattr(server_config, "address", None)
@@ -1141,13 +1155,16 @@ class AwgService:
             try:
                 interface = ipaddress.ip_interface(value)
             except ValueError as exc:
-                raise InvalidOperation("Address в AWG config должен содержать корректные IP-интерфейсы") from exc
+                raise InvalidOperation(
+                    "Address в AWG config должен содержать корректные IP-интерфейсы",
+                    key="err_awg_config_address_bad",
+                ) from exc
             if interface.version == 4:
                 config_addresses.append(interface.ip)
         if not config_addresses:
-            raise InvalidOperation("В Address AWG config не найден IPv4-адрес сервера")
+            raise InvalidOperation("В Address AWG config не найден IPv4-адрес сервера", key="err_awg_config_no_ipv4")
         if expected not in config_addresses:
-            raise InvalidOperation("AWG_SERVER_ADDRESS не совпадает с IPv4 Address в AWG config")
+            raise InvalidOperation("AWG_SERVER_ADDRESS не совпадает с IPv4 Address в AWG config", key="err_awg_address_differs")
 
     def _format_config(self, key: VpnKey, *, viewer_user_id: int | None = None) -> str:
         link = self._build_amnezia_link(key)
@@ -1232,25 +1249,25 @@ class AwgService:
             return None
         mtu = parse_awg_mtu(value)
         if mtu is None:
-            raise InvalidOperation("AWG-конфигурация повреждена: некорректный MTU клиента")
+            raise InvalidOperation("AWG-конфигурация повреждена: некорректный MTU клиента", key="err_awg_client_mtu_bad")
         return mtu
 
     def _required_private_key(self, key: VpnKey) -> str:
         private_key = str(key.payload.get("private_key") or "")
         if not private_key:
-            raise InvalidOperation("AWG-конфигурация повреждена: отсутствует private key клиента")
+            raise InvalidOperation("AWG-конфигурация повреждена: отсутствует private key клиента", key="err_awg_client_key_missing")
         if "\n" in private_key or "\r" in private_key:
-            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента")
+            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента", key="err_awg_client_key_bad")
         if any(character.isspace() for character in private_key):
-            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента")
+            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента", key="err_awg_client_key_bad")
         if private_key.upper() in {"...", "<KEY>", "<PRIVATE_KEY>", "PRIVATE_KEY", "CHANGE_ME"}:
-            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента")
+            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента", key="err_awg_client_key_bad")
         try:
             decoded = base64.b64decode(private_key, validate=True)
         except (binascii.Error, ValueError) as exc:
-            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента") from exc
+            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента", key="err_awg_client_key_bad") from exc
         if len(decoded) != 32:
-            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента")
+            raise InvalidOperation("AWG-конфигурация повреждена: некорректный private key клиента", key="err_awg_client_key_bad")
         return private_key
 
     def _required_client_ip(self, key: VpnKey) -> str:
@@ -1258,19 +1275,22 @@ class AwgService:
         try:
             parsed = ipaddress.ip_address(client_ip)
         except ValueError as exc:
-            raise InvalidOperation("AWG-конфигурация повреждена: некорректный IP клиента") from exc
+            raise InvalidOperation("AWG-конфигурация повреждена: некорректный IP клиента", key="err_awg_client_ip_bad") from exc
         if parsed.version != 4:
-            raise InvalidOperation("AWG-конфигурация повреждена: IP клиента должен быть IPv4")
+            raise InvalidOperation("AWG-конфигурация повреждена: IP клиента должен быть IPv4", key="err_awg_client_not_ipv4")
         return client_ip
 
     def _server_public_key(self, config_public_key: str | None) -> str:
         public_key = self.settings.awg_server_public_key or config_public_key
         if not public_key:
-            raise InvalidOperation("Для AWG не задан AWG_SERVER_PUBLIC_KEY и PublicKey отсутствует в server config")
+            raise InvalidOperation(
+                "Для AWG не задан AWG_SERVER_PUBLIC_KEY и PublicKey отсутствует в server config",
+                key="err_awg_no_server_key",
+            )
         return public_key
 
     def _endpoint_port(self, config_listen_port: int | None) -> int:
         port = self.settings.awg_endpoint_port or config_listen_port
         if not port:
-            raise InvalidOperation("Для AWG не задан AWG_ENDPOINT_PORT и ListenPort отсутствует в server config")
+            raise InvalidOperation("Для AWG не задан AWG_ENDPOINT_PORT и ListenPort отсутствует в server config", key="err_awg_no_port")
         return port

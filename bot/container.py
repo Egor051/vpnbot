@@ -132,7 +132,7 @@ class Services:
     # None only in lightweight test doubles.
     relay_hardening: RelayHardeningMonitor | None = None
     # A foreign sshd override on a relay (services/relay_sshd_override.py): tells the
-    # superadmins once per file and mtime, with «🧹 Убрать чужой override»; resolves the
+    # superadmins once per file and mtime, with «🧹 Убрать чужую настройку входа»; resolves the
     # button's path. None only in lightweight test doubles.
     sshd_override: SshdOverrideMonitor | None = None
     # A relay whose root has no personal key (services/relay_personal_key.py): tells the

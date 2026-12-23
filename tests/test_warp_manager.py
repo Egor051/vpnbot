@@ -28,10 +28,11 @@ from conftest import wait_until_lock_contended
 
 import warp.manager as manager_module
 from db.database import Database
+from i18n import t
 from models.dto import ShellResult
 from repositories.warp_settings import WarpSettingsRepository
 from warp.health import HealthSnapshot
-from warp.manager import WarpError, WarpManager, _helper_error_message, _noop_route
+from warp.manager import WarpError, WarpManager, _helper_error, _noop_route
 from warp.state import WarpState
 
 NOW = 1_767_225_600
@@ -911,19 +912,22 @@ async def test_broadcast_continues_after_one_failure(world: World, caplog: pytes
 @pytest.mark.parametrize(
     ("result", "expected"),
     [
-        (ShellResult((), 1, "out", "err"), "base: err"),
-        (ShellResult((), 1, " out \n", ""), "base: out"),
-        (ShellResult((), 1, "  ", "\n"), "base"),
+        (ShellResult((), 1, "out", "err"), "err"),
+        (ShellResult((), 1, " out \n", ""), "out"),
+        (ShellResult((), 1, "  ", "\n"), None),
     ],
 )
-def test_helper_error_message(result: ShellResult, expected: str) -> None:
+def test_helper_error(result: ShellResult, expected: str | None) -> None:
     # Arrange — parametrised
 
     # Act
-    message = _helper_error_message(result, "base")
+    error = _helper_error(result, "warp_err_up_failed")
 
-    # Assert
-    assert message == expected
+    # Assert: the whole text for the log, and the parts for the reader's language
+    base = t("warp_err_up_failed")
+    assert str(error) == (f"{base}: {expected}" if expected else base)
+    assert error.key == ("warp_err_with_detail" if expected else "warp_err_up_failed")
+    assert error.params.get("detail") == expected
 
 
 # Invariant: the persisted state type is the WarpState dataclass (the admin

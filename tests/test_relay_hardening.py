@@ -268,7 +268,7 @@ async def test_an_unreachable_relay_leaves_the_rollback_to_the_dead_man(prod: En
     with pytest.raises(RelayAgentError) as exc:
         await prod.service.harden(ADMIN, 1)
     assert exc.value.key == "relay_harden_filter_failed_deadman"
-    assert "dead-man" in t(exc.value.key, **exc.value.params)
+    assert "автооткат снимет его" in t(exc.value.key, **exc.value.params)
     assert not [r for r in sim.asked() if r.startswith("ssh-port")]
 
 

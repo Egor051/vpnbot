@@ -25,26 +25,24 @@ from bot.details import place_details
 from bot.handlers.common import service_error_text
 from bot.handlers.relay_hardening import filter_screen
 from bot.handlers.ssh_port import relay_ssh_line
-from i18n import service_ru, use_locale
+from i18n import en, service_en, service_ru, use_locale
 from models.dto import Relay, RelayAgent
-from scripts.service_phrases import english_words, keep_english, read_table
+from scripts.service_phrases import english_words, keep_english
 from services.packages import RelayRunReport, main_packages
 from services.relay_failover import failover_state
 from services.relay_net import net_status_of, render_alert
 from services.relays import CheckResult, PairingCheckFailed, RelayFailoverRefused, RelayPackagesRefused, unit_gone_update
-from services.service_text import DETAILS_CLOSE, DETAILS_OPEN, say_sentence, service_text
+from services.service_text import DETAILS_CLOSE, DETAILS_OPEN, say, say_sentence, service_text
 from utils.formatting import h
 
 pytestmark = pytest.mark.timeout(30)
 
 KEEP = keep_english()
-# The English words still in ru.py itself: listed in the audit, each with its replacement.
-LISTED = frozenset(row.code.removeprefix("word:") for row in read_table() if row.code.startswith("word:"))
 _DETAILS = re.compile(r"<blockquote expandable>(.*?)</blockquote>", re.DOTALL)
 # The data of a rendered screen: hosts and domains, times, hashes and keys, paths, units and
 # interfaces of the project, a route as `ip` prints it, a copy's name.
 _DATA = re.compile(
-    r"https?://\S+|(?<![\w<])/[\w./@*+-]+|'[^'\n]*'|\b\d{4}-?\d\d-?\d\dT[\d:]+Z?(?:-\w+)?|\bvia \S+ dev \w+"
+    r"https?://\S+|\bdocs/[\w.-]+|(?<![\w<])/[\w./@*+-]+|'[^'\n]*'|\b\d{4}-?\d\d-?\d\dT[\d:]+Z?(?:-\w+)?|\bvia \S+ dev \w+"
     r"|\b(?=[a-z]*\d)[0-9a-f]{6,64}\b|\b[\w-]{43}(?!\w)|\b[\w-]+(?:\.[\w-]+)+\b|\bbackup-[\w-]+"
     r"|\b(?:he\d|HE\d|eth0|awg0|vless-in|vpn-[a-z-]+)\b")
 # A command to run on the server, up to the next Russian word or the end of the sentence.
@@ -61,7 +59,7 @@ def shown(text: str) -> tuple[str, str]:
 def english_left(text: str) -> list[str]:
     visible, _ = shown(text)
     visible = _DATA.sub(" ", _COMMAND.sub(" ", visible))
-    return [word for word in english_words(visible, KEEP) if word.lower() not in LISTED]
+    return english_words(visible, KEEP)
 
 
 def without_codes(answer: Any) -> Any:
@@ -184,8 +182,17 @@ def test_a_russian_screen_has_no_english(screen: Callable[[], str]) -> None:
 def test_an_english_screen_has_no_russian(screen: Callable[[], str]) -> None:
     with use_locale("en"):
         text = screen()
-    visible = re.sub(r"«[^»]*»", "", shown(text)[0])  # a helper names the bot's Russian buttons
-    assert not _CYRILLIC_WORD.findall(visible), visible
+    assert not _CYRILLIC_WORD.findall(shown(text)[0])
+
+
+def test_the_english_catalogue_has_no_russian() -> None:
+    """A button a helper names in Russian is named in English when it is said."""
+    with use_locale("en"):
+        left = {key: say(text) for key, text in service_en.PHRASES.items() if _CYRILLIC_WORD.search(say(text))}
+    left |= {key: text for key, text in {**en.STRINGS, **service_en.CODES}.items() if _CYRILLIC_WORD.search(text)}
+    # The language's own name, a line install.sh prints in Russian, the screens of the fallback mode.
+    allowed = ("lang_name_ru", "relay_host_key_check", "fb_", "btn_fb_")
+    assert not [key for key in left if not key.startswith(allowed)]
 
 
 def test_what_is_not_translated_stays_in_the_details() -> None:

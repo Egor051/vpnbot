@@ -413,9 +413,9 @@ async def send_awg_config(
         else:
             await message.answer(text, reply_markup=reply_markup)
         document_reply_markup = None
-        document_caption = cap_telegram_html(f"{h(title)}\nФайл конфигурации: {h(filename)}", limit=1024)
+        document_caption = cap_telegram_html(f"{h(title)}\n{t('config_file_caption', name=h(filename))}", limit=1024)
     else:
-        text = cap_telegram_html(f"{h(title)}\nКонфиг отправлен файлом, потому что он слишком длинный для сообщения.")
+        text = cap_telegram_html(f"{h(title)}\n{t('config_sent_as_file')}")
         if edit_text:
             await safe_edit_message_text(message, text, reply_markup=reply_markup)
         else:

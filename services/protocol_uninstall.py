@@ -581,7 +581,7 @@ class ProtocolUninstallService:
     async def _require_superadmin(self, actor_id: int) -> None:
         require = getattr(self._users, "require_superadmin", None)
         if require is None:
-            raise InvalidOperation("Protocol RBAC не подключён")
+            raise InvalidOperation("Protocol RBAC не подключён", key="err_protocol_rights_off")
         await require(actor_id)
 
     async def _write_audit(self, actor_id: int, action: str, details: dict[str, object]) -> None:
@@ -614,7 +614,7 @@ def resolve_helper_path(settings: Settings) -> Path:
 
 def _check_name(name: str) -> None:
     if name not in PROTOCOL_NAMES:
-        raise InvalidOperation(f"Неизвестный протокол: {name}")
+        raise InvalidOperation(f"Неизвестный протокол: {name}", key="err_unknown_protocol", params={"name": name})
 
 
 def _helper_failure(action: str, rc: int, data: Mapping[str, Any]) -> UninstallError:

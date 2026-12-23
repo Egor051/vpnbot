@@ -41,6 +41,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the plan and report of «Удалить с сервера». A finding is titled with the name of its check («открытые
   порты» instead of `listeners`), and the block of `deploy.sh` is one sentence with the block in the details.
   `tests/test_russian_wizard.py` shows 250 answers of the helpers in Russian, with their codes and without.
+- **Deploys, diagnostics, WARP, the proxies and service errors are in Russian.** A failed deploy says the cause,
+  the step and what the host check found, with the lines of its log in the details; the host check's alert says
+  «перебито другим файлом» instead of `BEATEN`. The diagnostics, the proxy screens, the WARP panel, its sources
+  and history, and the anomaly alerts have no English statuses. 84 service errors that showed their log text got
+  a catalogue string. The English words of `i18n/ru.py` are translated and some buttons have new names:
+  «Завершить grace» → «Завершить переходный период», «Перенести manual → feed» → «Перенести в источники»,
+  «Security на всех relay» → «Безопасность на всех relay», «Диагностика backend» → «Диагностика серверов».
+- **English stays out by tests** (`tests/test_no_raw_answers.py`, `tests/test_russian_admin_screens.py`;
+  the rule is in CONTRIBUTING.md). A helper's text put into a message as it is, a service error without a
+  catalogue string, an English word in `i18n/ru.py` outside `i18n/keep_english.txt` or a Russian literal in the
+  code fails the tests.
 
 ### Changed
 
@@ -51,6 +62,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The English interface has no Russian parts.** The anomaly alerts on a single key, the reasons of missing
+  traffic figures and the names of buttons inside the helpers' answers were in Russian there.
 - **CI of a `main` commit is no longer cancelled by the next merge.** GitHub keeps one waiting run per
   concurrency group and cancels it when another arrives, even with `cancel-in-progress` off: commits merged
   within minutes got no CI result. Every `main` commit has a group of its own.

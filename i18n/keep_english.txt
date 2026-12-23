@@ -54,6 +54,7 @@ cron
 apt
 apt-get
 dpkg
+dkms
 unattended-upgrades
 git
 GitHub
@@ -162,6 +163,7 @@ URL
 QR
 ID
 UID
+UUID
 UTC
 GB
 cgroup
@@ -236,6 +238,8 @@ modprobe
 needrestart
 setcap
 groupdel
+userdel
+logrotate
 warp-failsafe
 hysteria-server
 vpnbot-hy2-auth
@@ -254,6 +258,9 @@ ip -4 -br addr show
 [Interface] Address
 danted (external)
 network raw
+out-warp
+true
+false
 раньше dest
 packet-up / stream-one, extra
 PROXY protocol (Xray xver)
@@ -265,3 +272,7 @@ add или subtract
 install-cert
 списка prefixes
 + db
+нужно auto
+XHTTP base
+XHTTP multi
+XHTTP antisib

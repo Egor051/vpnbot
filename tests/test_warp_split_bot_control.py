@@ -81,7 +81,7 @@ class TestCidrValidationAdd:
         mgr = _make_manager(tmp_path)
         results, _ = mgr.process_add_tokens(["0.0.0.0/0"], set())
         assert results[0].status == "rejected"
-        assert "full-tunnel" in results[0].note.lower() or "тумблер" in results[0].note.lower()
+        assert "переключатель" in results[0].note
 
     def test_awg_client_subnet_rejected(self, tmp_path: Path) -> None:
         mgr = _make_manager(tmp_path)

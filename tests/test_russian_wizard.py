@@ -82,8 +82,14 @@ def test_every_finding_has_a_russian_title() -> None:
 
 
 def test_the_english_bot_shows_the_answers_as_they_are() -> None:
+    """…and names the bot's buttons, which the helpers know in Russian, as they are there."""
+    russian = re.compile(r"[А-Яа-яЁё]")
     with use_locale("en"):
-        assert all(say(service_text(answer)) == answer["text"] for answer in answers())
+        said = [(answer["text"], say(service_text(answer))) for answer in answers()]
+        assert say("press «⬆️ Обновить агент»; «🧙 Мастер настройки → ⬆️ Xray / Hysteria2»; «нет такой»") == (
+            "press «⬆️ Update the agent»; «🧙 Setup wizard → ⬆️ Xray / Hysteria2»; «нет такой»")
+    assert all(text == shown for text, shown in said if not russian.search(text))
+    assert not [shown for _, shown in said if russian.search(shown)]
 
 
 DEPLOY_OK = ("===== DEPLOY OK =====\n  deployed         : a1b2c3d -> b2c3d4e\n  schema_version   : 41 -> 42 (target 42)\n"

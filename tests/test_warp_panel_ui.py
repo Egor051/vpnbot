@@ -110,13 +110,13 @@ def test_text_on_shows_active_count() -> None:
     state = WarpState(enabled=True, routes_count=2)
     text = warp_main_text(state, _split_status("on", n_list=3, n_table=3))
     assert "3 CIDR" in text
-    assert "table T" in text  # the routes-not-tunnel hint
+    assert "а не туннелем" in text  # the routes-not-tunnel hint
 
 
 def test_text_off_shows_disabled() -> None:
     state = WarpState(enabled=True, routes_count=2)
     text = warp_main_text(state, _split_status("off", n_table=0, n_list=2))
-    assert "direct" in text.lower()
+    assert "напрямую" in text
 
 
 def test_text_drift_shown_as_warning() -> None:

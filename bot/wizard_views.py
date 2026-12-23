@@ -15,7 +15,7 @@ from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
 from models.dto import WizardRun
 from services.deploy_result import DEPLOY_STEPS
-from services.service_text import say, say_block, say_check, say_document
+from services.service_text import say, say_block, say_check, say_document, with_source
 from services.wizard import BackupChoice, Item, StatusSnapshot
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.formatting import h
@@ -207,7 +207,7 @@ def backup_line(index: int, backup: BackupChoice) -> str:
     if not backup.eligible:
         reason = t(f"wizard_rollback_reason_{backup.reason}")
         if reason == f"wizard_rollback_reason_{backup.reason}":
-            reason = h(backup.reason or "?")
+            reason = h(with_source(t("say_unknown_code"), [backup.reason or "?"]))
         return f"🚫 {head}\n   {reason}"
     schema = t("wizard_rollback_schema", schema=backup.code_schema if backup.code_schema is not None else "?")
     fate = t("wizard_rollback_db_keep") if backup.db == "keep" else t("wizard_rollback_db_restore", when=h(_when(backup.created)))
@@ -382,7 +382,7 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
         # The counter, «Завершить» and «обновите ключ» live on the mode's screen.
         rows.append(_row(t("btn_wizard_domain"), "dom:menu"))
     if run.mode == "reality":
-        # «Завершить grace» and «📣 Разослать «обновите ключ»» live on the mode's screen.
+        # «Завершить переходный период» and «📣 Разослать «обновите ключ»» live on the mode's screen.
         rows.append(_row(t("btn_wizard_reality"), "rea:menu"))
     if run.mode == "compromise":
         # The ONE broadcast («📣 Разослать») lives on the mode's screen.
