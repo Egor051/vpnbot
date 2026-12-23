@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from i18n import ru, service_en, service_ru, use_locale
+from scripts.service_phrases import SH_LINES
 from services.service_text import say, service_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,12 +148,11 @@ def test_a_long_argument_is_cut(block: dict[str, Any]) -> None:
     assert len(answer["args"]["out"]) == 300 and len(answer["text"]) > 5000
 
 
-def test_the_lines_of_a_bash_helper_are_its_own() -> None:
+@pytest.mark.parametrize("helper", SH_LINES, ids=[Path(source).name for source in SH_LINES])
+def test_the_lines_of_a_bash_helper_are_its_own(helper: str) -> None:
     """A state the bot shows as the helper says it (SH_LINES): reworded there, it would be unknown here."""
-    lines = {source: code for source, code, _, _, _ in TABLE if source.startswith("scripts/vpn-relay-apply") and code}
-    assert lines
-    source = (ROOT / "scripts/vpn-relay-apply").read_text(encoding="utf-8").replace("${ME}", "vpn-relay-apply").replace("\\`", "`")
-    for row, code, _, now, _ in TABLE:
-        if row.startswith("scripts/vpn-relay-apply") and code:
-            for piece in re.split(r"\{[a-z]+\}|(?=; confirm from)", now):
-                assert len(piece) < 4 or piece in source, (code, piece)
+    source = (ROOT / helper).read_text(encoding="utf-8")
+    source = source.replace("${ME}", Path(helper).name).replace("\\`", "`").replace('\\"', '"').replace("\\$", "$")
+    for code, template in SH_LINES[helper]:
+        for piece in re.split(r"\{[a-z0-9_]+\}|(?=; confirm from)", template):
+            assert len(piece) < 4 or piece.removeprefix(": ") in source, (code, piece)

@@ -138,6 +138,84 @@ SH_LINES: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("input_probe_failed", f" — main probe did not confirm it: {{reason}}{_CONFIRM_WAY}"),
         ("input_probe_skipped", f" — no main probe: {{reason}}{_CONFIRM_WAY}"),
     ),
+    "deploy/helpers/vpn-bot-protocol-uninstall": (
+        ("uninstall_owns_xray_config_logs_but_shared", "owns the Xray config and logs, but is a shared system account"),
+        ("uninstall_reality_self_steal_decoy_site_shar", "the REALITY self-steal / decoy site is shared with the host (vpn-bot-protocol-install puts it in place, never removes it)"),
+        ("uninstall_certificates_acme_sh_also_serve_su", "certificates and acme.sh also serve the subscription endpoint and Hysteria2"),
+        ("uninstall_installed_deploy_sh_managed_host_f", "installed by deploy.sh (MANAGED_HOST_FILES); missingok, inert without /var/log/xray"),
+        ("uninstall_directories_hold_warp_egress_out_w", "the directories hold the WARP egress (out-warp) config too"),
+        ("uninstall_warp_egress_interface_not_awg_serv", "WARP egress interface, not the AWG server"),
+        ("uninstall_awg_quick_out_warp_needs_them", "awg-quick@out-warp needs them"),
+        ("uninstall_warp_egress_warp_routes_only_wants", "WARP egress; warp-routes only Wants= the AWG unit, which stays masked"),
+        ("uninstall_package_files_removed_apt_get_purg", "package files: removed by apt-get purge dante-server, not by hand"),
+        ("uninstall_tracked_repository_source_runtime", "tracked in the repository (the source of the runtime copy)"),
+        ("uninstall_tracked_repository_source_installe", "tracked in the repository (the source of the installed copy)"),
+        ("uninstall_skips_hysteria2_copy_without_etc_h", "skips the Hysteria2 copy without /etc/hysteria and the restart without the unit"),
+        ("uninstall_shared_nginx_subscription_endpoint", "shared with nginx and the subscription endpoint"),
+        ("uninstall_masquerade_self_steal_target_share", "the masquerade's self-steal target, shared with Xray and the host (vpn-bot-protocol-install puts it in place, never removes it)"),
+        ("uninstall_bot_own_account_vpnbot_hy2_auth", "the bot's own account: vpnbot-hy2-auth runs as it (protected by the deny-list)"),
+        ("uninstall_not_clean_absolute_path", "not a clean absolute path"),
+        ("uninstall_global_deny_list", "on the global deny-list"),
+        ("uninstall_dangling_symlink", "dangling symlink"),
+        ("uninstall_symlink", "is a symlink (-> {target})"),
+        ("uninstall_parent_directory_symlink_realpath", "a parent directory is a symlink (realpath leaves the prefix)"),
+        ("uninstall_neither_regular_file_nor_directory", "neither a regular file nor a directory"),
+        ("uninstall_matches_awg_file_pattern_but_not", "matches the AWG file pattern but is not a regular file"),
+        ("uninstall_tracked_repository", "tracked in the repository"),
+        ("uninstall_cannot_tell_whether_tracked_git_un", "cannot tell whether it is tracked in {app_dir} (git unavailable)"),
+        ("uninstall_owned_package_dpkg", "owned by the package {owner} (dpkg -S)"),
+        ("uninstall_unit_global_deny_list", "unit {unit} is on the global deny-list"),
+        ("uninstall_sits_under_symlink", "{dir}: is or sits under a symlink"),
+        ("uninstall_apt_get_purge_failed", "apt-get -s purge {pkg} failed"),
+        ("uninstall_apt_get_purge_would_also_remove", "apt-get purge {pkg} would also remove: {extra}"),
+        ("uninstall_would_also_remove", "would also remove {extra}"),
+        ("uninstall_dpkg_status_not_ii", "dpkg status '{status}', not 'ii'"),
+        ("uninstall_protected_account_uid", "protected account (uid {uid})"),
+        ("uninstall_user_uid_protected", "user {name} (uid {uid}) is protected"),
+        ("uninstall_shell_not_socks5_system_user_shell", "shell {shell} is not SOCKS5_SYSTEM_USER_SHELL {want}"),
+        ("uninstall_owns_files_outside_manifest_e_g", "owns files outside the manifest, e.g. {file}"),
+        ("uninstall_has_running_processes", "has running processes"),
+        ("uninstall_clear_exited_non_zero_verification", "{helper} clear exited non-zero ({out}); the verification below decides"),
+        ("uninstall_iptables_save_not_found_hysteria2", "iptables-save not found: the Hysteria2 mangle rules could not be verified"),
+        ("uninstall_changed_under_helper_symlink_deny", "{path} changed under the helper (symlink or deny-list) — refusing to remove it"),
+        ("uninstall_rm_rf_failed", "rm -rf {path} failed: {out}"),
+        ("uninstall_rm_f_failed", "rm -f {path} failed: {out}"),
+        ("uninstall_still_exists_after_removal", "{path} still exists after removal"),
+        ("uninstall_cannot_create", "cannot create {path}"),
+        ("uninstall_mktemp_failed", "mktemp failed"),
+        ("uninstall_not_enough_space_need_bytes_have", "not enough space in {dir}: need ~{need} bytes, have {free}"),
+        ("uninstall_unexpected_archive_member", "unexpected archive member '{member}'"),
+        ("uninstall_tar_failed", "tar failed: {out}"),
+        ("uninstall_tar_tzf_cannot_read_archive", "tar -tzf cannot read the archive"),
+        ("uninstall_archive_check_missing_from_archive", "archive check: {member} is missing from the archive"),
+        ("uninstall_cannot_move_archive_into_place", "cannot move the archive into place"),
+        ("uninstall_mangle_rules_hysteria2_fwmark_tagg", "mangle rules of the Hysteria2 fwmark tagger are still installed: {rules}"),
+        ("uninstall_systemctl_failed", "systemctl {action} {unit} failed: {out}"),
+        ("uninstall_systemctl_daemon_reload_failed", "systemctl daemon-reload failed: {out}"),
+        ("uninstall_still_active_after_stop", "{unit} is still active after stop"),
+        ("uninstall_apt_get_purge_failed_2", "apt-get purge {pkg} failed: {out}"),
+        ("uninstall_still_installed_after_purge", "{pkg} is still installed after purge"),
+        ("uninstall_changed_uid_since_plan", "{name} changed uid since the plan"),
+        ("uninstall_protected", "{name} is protected"),
+        ("uninstall_userdel_failed", "userdel {name} failed: {out}"),
+        ("uninstall_mktemp_next_env_failed", "mktemp next to .env failed"),
+        ("uninstall_cannot_find_line", "cannot find the {key} line"),
+        ("uninstall_edit_would_change_more_than_one", "the edit would change more than the one {key} line"),
+        ("uninstall_append_would_change_more_than_one", "the append would change more than one line"),
+        ("uninstall_cannot_keep_owner_env", "cannot keep the owner of .env"),
+        ("uninstall_cannot_keep_mode_env", "cannot keep the mode of .env"),
+        ("uninstall_cannot_move_edited_env_into_place", "cannot move the edited .env into place"),
+        ("uninstall_mktemp_failed_2", "mktemp in {dir} failed"),
+        ("uninstall_cannot_write", "cannot write {path}"),
+        ("uninstall_interrupted_signal_step", "interrupted by a signal at step {step}"),
+        ("uninstall_interrupted_signal", "interrupted by a signal"),
+        ("uninstall_restore_password", "restore password of {name}"),
+        ("uninstall_symlink_2", "{path}: is a symlink (-> {target})"),
+        ("uninstall_another_uninstall_running", "another uninstall is running"),
+        ("uninstall_cannot_open", "cannot open {path}"),
+        ("uninstall_host_changed_since_plan_made_confi", "the host changed since the plan was made — confirm the new plan"),
+        ("uninstall_must_run_as_root_sudo_n", "must run as root (sudo -n {cmd} ...)"),
+    ),
 }
 # What a line printed to stderr means in these: the step's failure cause, which the
 # entry point takes from the step's output (the ``step`` event's text).
@@ -194,6 +272,11 @@ CODES: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "net_result": ("scripts/vpn-relay-netcheck", "Карточка relay: сеть", ("ok", "dns", "egress", "unknown")),
     "system_state": ("systemctl is-system-running", "Отчёт по пакетам: состояние systemd",
                      ("running", "degraded", "starting", "initializing", "maintenance", "stopping", "offline", "unknown")),
+    "ufw_what": ("scripts/vpn-bot-ufw-apply", "UFW: сообщение о смене правил", ("incoming policy", "ufw")),
+    "ufw_state": ("scripts/vpn-bot-ufw-apply", "UFW: сообщение о смене правил",
+                  ("allow", "deny", "reject", "active", "inactive", "unknown")),
+    "run_state": ("services/wizard.py", "Первичная настройка: чем закончился запуск мастера",
+                  ("succeeded", "rolled_back", "failed", "cancelled")),
     "proof_kind": ("scripts/vpn-bot-ssh-port", "SSH-порт: чем подтверждён переезд", ("journal", "bot", "agent", "relay-probe")),
     "dkms_state": ("dkms status", "Пакеты: почему заблокирована перезагрузка", ("missing", "added", "built", "installed")),
     "unit_state": ("systemctl is-active", "Модули, мастер, карточка relay: состояние службы",
@@ -403,6 +486,11 @@ def _is_answer_print(call: ast.Call, source: str) -> bool:
     return source in LINE_OUTPUT or (source.startswith(STEP_OUTPUT) and to_stderr)
 
 
+def _is_coded(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == CODED
+            and len(node.args) == 2)
+
+
 def python_phrases(text: str, source: str = "") -> list[Phrase]:
     """The phrases of one Python source, in order. A phrase inside ``phrase("code", …)`` has its code."""
     tree = ast.parse(text)
@@ -418,12 +506,14 @@ def python_phrases(text: str, source: str = "") -> list[Phrase]:
         if node in seen:
             continue
         if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id == CODED and len(node.args) == 2:
+            if _is_coded(node):
                 code, template = node.args
                 if isinstance(code, ast.Constant) and isinstance(template, ast.Constant):
                     seen.update((code, template))
                     args = [(k.arg or "", ast.unparse(k.value), k.value) for k in node.keywords]
                     found.append(Phrase(node, str(template.value), args, node.lineno, code=str(code.value)))
+            continue
+        if any(_is_coded(inner) for inner in ast.walk(node)):  # «"; " + phrase(…)»: the phrase counts, not the sum
             continue
         parts = _parts(node)
         if parts is None:

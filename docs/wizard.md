@@ -137,6 +137,14 @@ general phrase, with the helper's English in the collapsed «Техническ�
 the end of the message. The English templates live in the helper (`MESSAGES`) and equal
 `i18n/service_en.py`; a test keeps the two in step.
 
+Every other line of the wizard goes the same way: plans, progress, failed steps, results and
+the reasons in `reboot.json`. A helper builds a phrase with `phrase("<code>", "English {x}", x=…)`
+from `vpn-bot-wizard-lib`, and the event carries `msg`/`args` next to `text` (`why` →
+`why_msg`/`why_args`). A plan is said line by line: a diff, a command or a config line stays as it
+is. The title of a finding is the name of its check (`say_check_<key>` in `i18n/service_ru.py`).
+The block `deploy.sh` prints (`===== DEPLOY OK =====`, the rollback's plan and report) becomes one
+sentence, the block itself goes into the details.
+
 #### The `warp` items: intent against fact
 
 The check looks for a **discrepancy between what the bot was told and what the kernel

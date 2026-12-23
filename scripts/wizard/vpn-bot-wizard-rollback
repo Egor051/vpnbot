@@ -56,6 +56,7 @@ def _load(name: str, module_name: str) -> ModuleType:
 
 
 lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 update = _load("vpn-bot-wizard-update", "vpn_bot_wizard_update")
 MODE = "rollback"
 BACKUP_DIR = "/var/backups/vpn-bot"
@@ -143,13 +144,17 @@ def choice(ctx: Any, raw: dict[str, str]) -> dict[str, Any]:
 
 
 def list_text(choices: list[dict[str, Any]], head: dict[str, str]) -> str:
-    lines = [f"running {head.get('sha', '?')[:7]} (schema {head.get('live_schema', '?')}); deploy backups, newest first:"]
+    lines = [phrase("running_schema_deploy_backups_newest_first", "running {sha} (schema {live_schema}); deploy backups, newest first:",
+                    sha=head.get('sha', '?')[:7], live_schema=head.get('live_schema', '?'))]
     for c in choices:
         mark = "✓" if c["eligible"] else "✗"
-        db = {"keep": "DB kept", "restore": f"DB back to {c['created']} — newer records are lost"}.get(c["db"], c["reason"])
-        lines.append(f"{mark} {c['created']} {c['version'] or '?'} {c['subject']} — schema {c['code_schema'] or '?'}; {db}")
+        db = {"keep": phrase("db_kept", "DB kept"), "restore": phrase("db_back_newer_records_lost", "DB back to {created} — newer records are lost",
+                                                   created=c['created'])}.get(c["db"], c["reason"])
+        lines.append(phrase("schema", "{mark} {created} {version} {subject} — schema {code_schema}; {db}",
+                            mark=mark, created=c['created'], version=c['version'] or '?', subject=c['subject'],
+                            code_schema=c['code_schema'] or '?', db=db))
     if not choices:
-        lines.append("(no deploy backup in /var/backups/vpn-bot)")
+        lines.append(phrase("no_deploy_backup_var_backups_vpn", "(no deploy backup in /var/backups/vpn-bot)"))
     return "\n".join(lines)
 
 
@@ -178,19 +183,20 @@ def redeploy(ctx: Any, archive: str, *, check: bool, timeout: int) -> tuple[int,
     env = {"REDEPLOY_ATTACH": "pipe", "ROLLBACK_ARCHIVE": f"{archive}.tar.gz"}
     if check:
         env["CHECK"] = "1"
-    ctx.say("CHECK=1 ROLLBACK_ARCHIVE (the plan, read-only)" if check else
-            "ROLLBACK_ARCHIVE: deploy.sh stops and restarts the bot; the run continues in its own unit")
+    ctx.say(phrase("check_1_rollback_archive_plan_read", "CHECK=1 ROLLBACK_ARCHIVE (the plan, read-only)") if check else
+            phrase("rollback_archive_deploy_sh_stops_restarts", "ROLLBACK_ARCHIVE: deploy.sh stops and restarts the bot; the run continues in its own unit"))
     rc, out = update.run_streaming(ctx, ["bash", f"{app()}/scripts/redeploy.sh"], env=env, timeout=timeout)
     return int(rc), str(out)
 
 
 def step_plan(ctx: Any) -> int:
     archive = ctx.params.get("archive", "")
-    ctx.say("ROLLBACK_LIST=1 deploy.sh (the deploy backups, read-only)")
+    ctx.say(phrase("rollback_list_1_deploy_sh_deploy", "ROLLBACK_LIST=1 deploy.sh (the deploy backups, read-only)"))
     rc, head, raw, out = list_backups(ctx)
     if rc != 0 or not head:
         tail = "\n".join(out.strip().splitlines()[-8:])
-        ctx.event("plan", text=f"the list of deploy backups failed (exit {rc}):\n{tail}")
+        ctx.event("plan", text=phrase("list_deploy_backups_failed_exit", "the list of deploy backups failed (exit {rc}):\n{tail}",
+                                      rc=rc, tail=tail))
         return 1
     choices = [choice(ctx, r) for r in raw[:MAX_LISTED]]
     if not archive:
@@ -199,8 +205,9 @@ def step_plan(ctx: Any) -> int:
         return 0
     picked = next((c for c in choices if c["name"] == archive), None)
     if picked is None or not picked["eligible"]:
-        why = "not in /var/backups/vpn-bot (rotated away?)" if picked is None else picked["reason"]
-        ctx.event("plan", text=f"{archive}: cannot be taken — {why}", reason="refused", refused=why)
+        why = phrase("not_var_backups_vpn_bot_rotated", "not in /var/backups/vpn-bot (rotated away?)") if picked is None else picked["reason"]
+        ctx.event("plan", text=phrase("cannot_taken", "{archive}: cannot be taken — {rollback_reason}",
+                                         archive=archive, rollback_reason=why), reason="refused", refused=why)
         return 1
     path = archive_path(archive)
     rc, check = redeploy(ctx, archive, check=True, timeout=lib.mode_of(MODE).budget("plan") - 60)
@@ -209,7 +216,8 @@ def step_plan(ctx: Any) -> int:
     if rc != 0 or not block:
         verdict = update.deploy_verdict(check, rc)
         tail = "\n".join(check.strip().splitlines()[-10:])
-        ctx.event("plan", text=f"deploy.sh refused the rollback (exit {rc}):\n{tail}",
+        ctx.event("plan", text=phrase("deploy_sh_refused_rollback_exit", "deploy.sh refused the rollback (exit {rc}):\n{tail}",
+                                      rc=rc, tail=tail),
                   **update._failure_fields(verdict, "checks"))
         return 1
     _, head_sha = git(ctx, "rev-parse", "HEAD")
@@ -233,39 +241,43 @@ def step_apply(ctx: Any) -> int:
     archive = ctx.params.get("archive", "")
     plan = read_plan(ctx)
     if not archive or plan.get("archive") != archive:
-        return refuse(ctx, "no plan recorded for this backup — nothing was rolled back; start the rollback again")
+        return refuse(ctx, phrase("no_plan_recorded_backup_nothing_rolled", "no plan recorded for this backup — nothing was rolled back; start the rollback again"))
     path = archive_path(archive)
     try:
         digest = sha256_of(path)
     except OSError:
-        return refuse(ctx, f"{archive} is gone since the plan (rotated by a deploy?) — nothing was rolled back")
+        return refuse(ctx, phrase("gone_since_plan_rotated_deploy_nothing", "{archive} is gone since the plan (rotated by a deploy?) — nothing was rolled back",
+                                  archive=archive))
     if digest != plan.get("sha256"):
-        return refuse(ctx, f"{archive} changed since the plan — nothing was rolled back; start the rollback again")
+        return refuse(ctx, phrase("changed_since_plan_nothing_rolled_back", "{archive} changed since the plan — nothing was rolled back; start the rollback again",
+                                  archive=archive))
     _, head = git(ctx, "rev-parse", "HEAD")
     if head.strip() != plan.get("head"):
-        return refuse(ctx, "the checkout moved since the plan (a deploy?) — nothing was rolled back; start the rollback again")
+        return refuse(ctx, phrase("checkout_moved_since_plan_deploy_nothing", "the checkout moved since the plan (a deploy?) — nothing was rolled back; start the rollback again"))
     rc, out = redeploy(ctx, archive, check=False, timeout=lib.mode_of(MODE).budget("apply") - 120)
     update.save(ctx, DEPLOY_LOG, out)
     update.save(ctx, VERDICT_FILE, json.dumps(update.deploy_verdict(out, rc)))
     if ROLLBACK_OK in out:
         return 0
-    print(f"deploy.sh did not report ROLLBACK OK (exit {rc})", file=sys.stderr)
+    print(phrase("deploy_sh_did_not_report_rollback", "deploy.sh did not report ROLLBACK OK (exit {rc})", rc=rc), file=sys.stderr)
     return 1
 
 
 def step_verify(ctx: Any) -> int:
     out = update.read_artifact(ctx, DEPLOY_LOG)
     if ROLLBACK_OK not in out:
-        print("no ROLLBACK OK in the deploy output", file=sys.stderr)
+        print(phrase("no_rollback_ok_deploy_output", "no ROLLBACK OK in the deploy output"), file=sys.stderr)
         return 1
     target = read_plan(ctx).get("target", "")
     _, head = git(ctx, "rev-parse", "HEAD")
     if target and head.strip() != target:
-        print(f"the checkout is at {head.strip()[:12]}, the plan was {target[:12]}", file=sys.stderr)
+        print(phrase("checkout_plan", "the checkout is at {head}, the plan was {target}",
+                     head=head.strip()[:12], target=target[:12]), file=sys.stderr)
         return 1
     _, state = ctx.run(["systemctl", "is-active", BOT_UNIT])
     if state.strip() != "active":
-        print(f"{BOT_UNIT} is {state.strip() or 'unknown'} after the rollback", file=sys.stderr)
+        print(phrase("after_rollback", "{bot_unit} is {state} after the rollback",
+                     bot_unit=BOT_UNIT, state=state.strip() or phrase("unknown", "unknown")), file=sys.stderr)
         return 1
     ctx.event("result", text=update.report_block(out, ROLLBACK_OK), verdict="rollback_ok")
     return 0
@@ -282,8 +294,8 @@ def step_rollback(ctx: Any) -> int:
     if block:
         ctx.event("result", text=block + f"\n{BOT_UNIT}: {state.strip() or 'unknown'}", verdict="rolled_back", **cause)
         return 0 if running else 1
-    ctx.event("result", text=f"no ROLLBACK REPORT: deploy.sh stopped before it changed anything, or did not finish — "
-              f"read the run log. {BOT_UNIT}: {state.strip() or 'unknown'}", verdict="no_report", **cause)
+    ctx.event("result", text=phrase("no_rollback_report_deploy_sh_stopped", "no ROLLBACK REPORT: deploy.sh stopped before it changed anything, or did not finish — read the run log. {bot_unit}: {state}",
+                                    bot_unit=BOT_UNIT, state=state.strip() or phrase("unknown", "unknown")), verdict="no_report", **cause)
     return 1
 
 

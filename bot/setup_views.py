@@ -13,6 +13,7 @@ from bot.progress import Step, render_steps
 from i18n import t
 from repositories.protocol_modules import PROTOCOL_DISPLAY
 from services.first_setup import PROTOCOL_CHOICES, STEPS, SetupView
+from services.service_text import say
 from utils.formatting import h
 
 
@@ -25,7 +26,7 @@ def steps_of(view: SetupView) -> list[Step]:
     for key in STEPS:
         state = view.states.get(key, "wait")
         out.append(Step(key=key, title=t(f"setup_step_{key}"), state=state if state in ("wait", "run", "ok", "fail", "skip")
-                        else "wait", note=view.notes.get(key, "") if state in ("ok", "skip", "fail") else ""))
+                        else "wait", note=say(view.notes.get(key, ""), general=t("say_see_details")) if state in ("ok", "skip", "fail") else ""))
     return out
 
 
@@ -38,9 +39,9 @@ def setup_text(view: SetupView) -> str:
     elif view.finished == "cancelled":
         lines.append(t("setup_cancelled"))
     elif view.waiting == "retry":
-        lines.append(t("setup_failed", step=t(f"setup_step_{view.step}"), why=h(view.note[:400])))
+        lines.append(t("setup_failed", step=t(f"setup_step_{view.step}"), why=h(say(view.note))))
     elif view.waiting == "run":
-        lines.append(t("setup_waiting_run", step=t(f"setup_step_{view.step}"), note=h(view.note or "")))
+        lines.append(t("setup_waiting_run", step=t(f"setup_step_{view.step}"), note=h(say(view.note))))
     elif view.input_needed:
         prompt = t(f"setup_ask_{view.step}", domain=h(view.domain))
         if view.step == "protocols":

@@ -53,6 +53,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "dump"
 ARTIFACT = "dump.txt"
 XRAY_CONFIG = "/usr/local/etc/xray/config.json"
@@ -121,7 +122,7 @@ def last_error_line(lines: list[str], pattern: re.Pattern[str], epoch_of: Callab
                 return f"last ERROR line (time unreadable): {line[:200]}"
             age = max(0.0, time.time() - ts)
             if age < 3600:
-                ago = f"{age / 60:.0f} min"
+                ago = phrase("min_2", "{age} min", age=format(age / 60, ".0f"))
             elif age < 172800:
                 ago = f"{age / 3600:.1f} h"
             else:
@@ -168,7 +169,7 @@ def build(ctx: Any) -> str:
     env = lib.env_file_values(lib.host_path(f"{lib.APP_DIR}/.env"))
     app = str(lib.host_path(lib.APP_DIR))
     parts = [f"vpn-bot diagnostic dump — run {ctx.run_id}, {lib.iso_now()} (redacted)\n"]
-    ctx.say("versions")
+    ctx.say(phrase("versions", "versions"))
     os_release = ""
     try:
         for line in lib.host_path("/etc/os-release").read_text(encoding="utf-8").splitlines():
@@ -185,7 +186,7 @@ def build(ctx: Any) -> str:
         f"systemd: {first_line(ctx, ['systemctl', '--version'])}",
         f"node role: {env.get('NODE_ROLE', '') or 'main'}",
     ])))
-    ctx.say("checkout and schema")
+    ctx.say(phrase("checkout_schema", "checkout and schema"))
     parts.append(section("checkout", "\n".join([
         # 12 hex digits: a full 40-digit SHA reads as a secret to redact_text and would show as ***.
         f"HEAD: {cmd(ctx, ['git', '-C', app, 'rev-parse', '--short=12', 'HEAD']).strip()}",
@@ -193,7 +194,7 @@ def build(ctx: Any) -> str:
         f"dirty: {'yes' if cmd(ctx, ['git', '-C', app, 'status', '--porcelain']).strip() else 'no'}",
     ])))
     parts.append(section("schema", schema_versions(env)))
-    ctx.say("units, listeners, ip rules")
+    ctx.say(phrase("units_listeners_ip_rules", "units, listeners, ip rules"))
     parts.append(section("units", cmd(ctx, [
         "systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager",
         "vpn-bot*", "vpnbot*", "xray*", "hysteria*", "awg-quick@*", "warp*", "danted*", "mtproxy*", "nginx*",
@@ -202,7 +203,7 @@ def build(ctx: Any) -> str:
     parts.append(section("listeners", cmd(ctx, ["ss", "-Hltnu"])))
     parts.append(section("ip rule", cmd(ctx, ["ip", "rule", "show"])))
     parts.append(section("ip -6 rule", cmd(ctx, ["ip", "-6", "rule", "show"])))
-    ctx.say("log tails")
+    ctx.say(phrase("log_tails", "log tails"))
     log_dir = lib.host_path(env.get("LOG_DIR", "").strip() or f"{lib.APP_DIR}/logs")
     bot_lines = tail(log_dir / "bot.log", n)
     parts.append(section(
@@ -219,7 +220,7 @@ def build(ctx: Any) -> str:
 
 
 def step_plan(ctx: Any) -> int:
-    ctx.event("plan", text="read-only: collects a redacted diagnostic dump; nothing on the host changes", read_only=True)
+    ctx.event("plan", text=phrase("read_only_collects_redacted_diagnostic_dump", "read-only: collects a redacted diagnostic dump; nothing on the host changes"), read_only=True)
     return 0
 
 
@@ -228,7 +229,7 @@ def step_apply(ctx: Any) -> int:
     path = lib.artifact_path(ctx.run_id, ARTIFACT)
     lib.write_private(path, text.encode("utf-8"))
     ctx.event("artifact", name=ARTIFACT, path=str(path), size=len(text.encode("utf-8")))
-    print(f"dump written: {path} ({len(text)} chars)")
+    print(phrase("dump_written", "dump written: {path} ({count} chars)", path=path, count=len(text)))
     return 0
 
 
@@ -237,13 +238,13 @@ def step_verify(ctx: Any) -> int:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
-        print(f"dump missing: {exc}", file=sys.stderr)
+        print(phrase("dump_missing", "dump missing: {exc}", exc=exc), file=sys.stderr)
         return 1
     if not text.strip():
-        print("dump is empty", file=sys.stderr)
+        print(phrase("dump_empty", "dump is empty"), file=sys.stderr)
         return 1
     if lib.redact_text(text) != text:
-        print("dump still matches a secret pattern — refusing to hand it out", file=sys.stderr)
+        print(phrase("dump_still_matches_secret_pattern_refusing", "dump still matches a secret pattern — refusing to hand it out"), file=sys.stderr)
         return 1
     return 0
 

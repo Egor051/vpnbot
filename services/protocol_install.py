@@ -141,5 +141,4 @@ class ProtocolInstallService:
         if self.firewall is None:
             return None
         result_fw = await self.firewall.apply(f"installing {proto}")
-        prefix = "UFW: " if result_fw.ok else "UFW (failed): "
-        return prefix + result_fw.summary
+        return f"UFW: {result_fw.summary}" if result_fw.ok else f"the UFW rules are not applied: {result_fw.summary}"

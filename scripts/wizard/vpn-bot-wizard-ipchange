@@ -76,6 +76,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "ipchange"
 HELPER = "vpn-bot-wizard-ipchange"
 ENV_FILE = f"{lib.APP_DIR}/.env"
@@ -209,7 +210,7 @@ def route_spec(ctx: Any, endpoint: str, table: int | None) -> str | None:
 def wanted_spec(dev: str | None, gw: str | None) -> str | None:
     if not dev:
         return None
-    return f"via {gw} dev {dev}" if gw else f"dev {dev}"
+    return f"via {gw} dev {dev}" if gw else phrase("dev", "dev {dev}", dev=dev)
 
 
 def warp_facts(ctx: Any, env: dict[str, str], dev: str | None, gw: str | None) -> dict[str, Any]:
@@ -302,61 +303,67 @@ def host_digest(f: dict[str, Any]) -> str:
 # The plan's text (English, like every mode's plan)
 # --------------------------------------------------------------------------- #
 def table_name(t: object) -> str:
-    return "main" if t is None else f"table {t}"
+    return "main" if t is None else phrase("table", "table {t}", t=t)
 
 
 def plan_text(f: dict[str, Any], bot: dict[str, Any] | None, blocking: list[str], warnings: list[str]) -> str:
     wan = f["wan"]
-    lines = [f"Change of the main server's address: {f['old']} → {f['new']}"]
+    lines = [phrase("change_main_server_address", "Change of the main server's address: {old} → {new}",
+                    old=f['old'], new=f['new'])]
     addrs = wan.get("addresses")
-    lines.append(f"WAN {wan.get('dev') or '?'}: {', '.join(addrs) if addrs else 'no global IPv4'}"
-                 + (f", gateway {wan['gw']}" if wan.get("gw") else ""))
-    lines += ["", "On this host (root):"]
+    lines.append(phrase("wan", "The WAN {dev}: {addrs}{gw}",
+                        dev=wan.get('dev') or '?',
+                        addrs=', '.join(addrs) if addrs else phrase("no_global_ipv4", "no global IPv4"),
+                        gw=phrase("gateway", ", gateway {gw}", gw=wan['gw']) if wan.get("gw") else ""))
+    lines += ["", phrase("host_root", "On this host (root):")]
     if f["env"]:
-        lines.append(f"  .env (backed up first): {len(f['env'])} key(s)")
+        lines.append(phrase("env_backed_up_first_key", "  .env (backed up first): {count} key(s)", count=len(f['env'])))
         lines += [f"    {c['key']}: {c['before']} → {c['after']}" for c in f["env"]]
     else:
-        lines.append(f"  .env: no key holds {f['old']}")
+        lines.append(phrase("env_no_key_holds", "  .env: no key holds {old}", old=f['old']))
     if f["env_names"]:
-        lines.append("  .env, not touched (DNS names — their A records are the bot's): " + ", ".join(f["env_names"]))
+        lines.append(phrase("env_not_touched_dns_names_their", "  .env, not touched (DNS names — their A records are the bot's): {env_names}",
+                            env_names=", ".join(f["env_names"])))
     warp = f.get("warp") or {}
     if not warp:
-        lines.append("  WARP: not up here — no anti-loop route to move")
+        lines.append(phrase("warp_not_up_here_no_anti", "  WARP: not up here — no anti-loop route to move"))
     else:
         changes = route_changes(f)
-        head = f"  WARP anti-loop {warp['endpoint']}/32 ({warp['iface']}, main + table {warp['table']})"
+        head = phrase("warp_anti_loop_32_main_table", "  WARP anti-loop {endpoint}/32 ({iface}, main + table {table})",
+                      endpoint=warp['endpoint'], iface=warp['iface'], table=warp['table'])
         if not changes:
-            lines.append(head + ": already via the WAN's gateway — unchanged")
+            lines.append(phrase("already_via_wan_gateway_unchanged", "{head}: already via the WAN's gateway — unchanged",
+                                head=head))
         else:
             lines.append(head + ":")
             lines += [f"    {table_name(r['table'])}: {r['before'] or 'missing'} → {r['after']}" for r in changes]
     if f["env"] or route_changes(f):
-        lines.append(f"  a dead-man rolls the host back in {DEADMAN_SECONDS // 60} min if the run is lost")
+        lines.append(phrase("dead_man_rolls_host_back_min", "  a dead-man rolls the host back in {deadman_seconds} min if the run is lost",
+                            deadman_seconds=DEADMAN_SECONDS // 60))
     if f["ufw"]:
-        lines.append(f"  UFW: {len(f['ufw'])} rule line(s) carry {f['old']} — not changed (UFW is computed by "
-                     "vpn-bot-ufw-apply: deploy/host/ufw/extra.list, or a rule by hand):")
+        lines.append(phrase("ufw_rule_line_carry_not_changed", "  UFW: {count} rule line(s) carry {old} — not changed (UFW is computed by vpn-bot-ufw-apply: deploy/host/ufw/extra.list, or a rule by hand):",
+                            count=len(f['ufw']), old=f['old']))
         lines += [f"    {hit}" for hit in f["ufw"][:MAX_HITS]]
     else:
-        lines.append(f"  UFW: no rule carries {f['old']}")
+        lines.append(phrase("ufw_no_rule_carries", "  UFW: no rule carries {old}", old=f['old']))
     if f["files"]:
-        lines.append(f"  host files that still name {f['old']} — not changed here, fix them by hand:")
+        lines.append(phrase("host_files_still_name_not_changed", "  host files that still name {old} — not changed here, fix them by hand:",
+                            old=f['old']))
         lines += [f"    {hit}" for hit in f["files"][:MAX_HITS]]
         if len(f["files"]) > MAX_HITS:
-            lines.append(f"    … and {len(f['files']) - MAX_HITS} more")
-    lines += ["", "The bot (DNS, database):"]
+            lines.append(phrase("more_2", "    … and {count} more", count=len(f['files']) - MAX_HITS))
+    lines += ["", phrase("bot_dns_database", "The bot (DNS, database):")]
     if bot is None:
-        lines.append("  — the bot did not answer")
+        lines.append(phrase("bot_did_not_answer_2", "  — the bot did not answer"))
     else:
-        lines += [f"  {line}" for line in bot.get("lines") or []] or ["  nothing to change"]
+        lines += [f"  {line}" for line in bot.get("lines") or []] or [phrase("nothing_change", "  nothing to change")]
     for w in warnings:
         lines.append(f"⚠ {w}")
     for b in blocking:
         lines.append(f"⛔ {b}")
     if not blocking:
-        lines += ["", "Verify: the new address on the WAN, .env and the routes as planned, a listener on "
-                      f"{f['xray_port']}/tcp; then from outside — a relay's agent sees {f['new']} and reaches "
-                      f"{f['xray_port']}. Green: vpn-bot-subscription and the bot restart to read .env; a failure "
-                      "rolls everything back."]
+        lines += ["", phrase("verify_new_address_wan_env_routes", "Verify: the new address on the WAN, .env and the routes as planned, a listener on {xray_port}/tcp; then from outside — a relay's agent sees {new} and reaches {xray_port}. Green: vpn-bot-subscription and the bot restart to read .env; a failure rolls everything back.",
+                             xray_port=f['xray_port'], new=f['new'])]
     return "\n".join(lines)
 
 
@@ -365,26 +372,28 @@ def judge(f: dict[str, Any], bot: dict[str, Any] | None) -> tuple[list[str], lis
     warnings: list[str] = []
     old, new = f["old"], f["new"]
     if not old or not new:
-        blocking.append("both addresses are needed: old and new")
+        blocking.append(phrase("both_addresses_needed_old_new", "both addresses are needed: old and new"))
     elif old == new:
-        blocking.append("the old and the new address are the same")
+        blocking.append(phrase("old_new_address_same", "the old and the new address are the same"))
     addrs = f["wan"].get("addresses")
     public = public_of(addrs)
     if addrs is None:
-        warnings.append("the WAN's addresses could not be read")
+        warnings.append(phrase("wan_addresses_could_not_read", "the WAN's addresses could not be read"))
     elif public and new not in addrs:
-        blocking.append(f"{new} is not on {f['wan'].get('dev')} ({', '.join(addrs)}): the host has not brought "
-                        "the new address up (a static netplan still holds the old one?) — fix the network first")
+        blocking.append(phrase("not_host_has_not_brought_new", "{new} is not on {dev} ({addrs}): the host has not brought the new address up (a static netplan still holds the old one?) — fix the network first",
+                               new=new, dev=f['wan'].get('dev'), addrs=', '.join(addrs)))
     elif not public:
-        warnings.append(f"{f['wan'].get('dev')} has no public address (NAT?): {new} cannot be checked on the host")
+        warnings.append(phrase("has_no_public_address_nat_cannot", "{dev} has no public address (NAT?): {new} cannot be checked on the host",
+                               dev=f['wan'].get('dev'), new=new))
     if addrs and old in addrs:
-        warnings.append(f"{old} is still on {f['wan'].get('dev')}: the hoster has not taken it away yet")
+        warnings.append(phrase("still_hoster_has_not_taken_away", "{old} is still on {dev}: the hoster has not taken it away yet",
+                               old=old, dev=f['wan'].get('dev')))
     netplan = [hit for hit in f["files"] if hit.startswith("/etc/netplan/")]
     if netplan:
-        warnings.append(f"netplan holds {old} as a static address: the next reboot brings the OLD address back — "
-                        "change it (or switch to dhcp4) by hand")
+        warnings.append(phrase("netplan_holds_as_static_address_next", "netplan holds {old} as a static address: the next reboot brings the OLD address back — change it (or switch to dhcp4) by hand",
+                               old=old))
     if bot is None:
-        blocking.append("the bot did not answer: its part of the plan (DNS, database) is unknown")
+        blocking.append(phrase("bot_did_not_answer_part_plan_3", "the bot did not answer: its part of the plan (DNS, database) is unknown"))
     else:
         blocking += [str(b) for b in bot.get("blocking") or []]
         warnings += [str(w) for w in bot.get("warnings") or []]
@@ -436,7 +445,8 @@ def step_plan(ctx: Any) -> int:
     noop = not blocking and not host_changes and not bot_changes
     text = plan_text(f, bot, blocking, warnings)
     if noop:
-        text += f"\n\nNothing to do: nothing on this host or in the bot names {f['old']} any more."
+        text += phrase("nothing_do_nothing_host_bot_names", "\n\nNothing to do: nothing on this host or in the bot names {old} any more.",
+                       old=f['old'])
     digest = host_digest(f)
     save_json(ctx, PLAN_ARTIFACT, {
         "old": f["old"], "new": f["new"], "host": digest, "env": f["env"], "routes": route_changes(f),
@@ -450,9 +460,9 @@ def step_plan(ctx: Any) -> int:
 def load_plan(ctx: Any) -> dict[str, Any]:
     plan = load_json(ctx, PLAN_ARTIFACT)
     if plan is None:
-        raise lib.WizardError("no plan of this run: plan it first")
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first"))
     if plan.get("old") != ctx.params["old"] or plan.get("new") != ctx.params["new"]:
-        raise lib.WizardError("the plan is of other addresses")
+        raise lib.WizardError(phrase("plan_other_addresses", "the plan is of other addresses"))
     return plan
 
 
@@ -463,7 +473,7 @@ def rewrite_env(ctx: Any, changes: list[dict[str, Any]]) -> None:
     lib.fence(path)
     st = os.stat(path, follow_symlinks=False)
     if not stat.S_ISREG(st.st_mode):
-        raise lib.WizardError(f"{ENV_FILE} is not a regular file")
+        raise lib.WizardError(phrase("not_regular_file_3", "{env_file} is not a regular file", env_file=ENV_FILE))
     text = path.read_text(encoding="utf-8", errors="surrogateescape")
     wanted = {c["key"]: (c["before"], c["after"]) for c in changes}
     out: list[str] = []
@@ -476,7 +486,8 @@ def rewrite_env(ctx: Any, changes: list[dict[str, Any]]) -> None:
         out.append(line)
     missing = set(wanted) - done
     if missing:
-        raise lib.WizardError(f".env changed since the plan: {', '.join(sorted(missing))} no longer hold the old address")
+        raise lib.WizardError(phrase("env_changed_since_plan_no_longer_2", ".env changed since the plan: {missing} no longer hold the old address",
+                                     missing=', '.join(sorted(missing))))
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".env.ipchange.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as fh:
@@ -513,8 +524,7 @@ def step_apply(ctx: Any) -> int:
     states = dict.fromkeys(STEPS, "wait")
     steps_event(ctx, states)
     if host_digest(f) != plan["host"]:
-        ctx.event("result", text="the host changed since the plan (.env or the WARP route): nothing was changed — "
-                                 "start again", verdict="failed")
+        ctx.event("result", text=phrase("host_changed_since_plan_env_warp", "the host changed since the plan (.env or the WARP route): nothing was changed — start again"), verdict="failed")
         return 1
     journal: dict[str, Any] = {"run": ctx.run_id, "env_backup": None, "routes": [], "deadman": False}
     save_json(ctx, JOURNAL_ARTIFACT, journal)
@@ -538,7 +548,7 @@ def step_apply(ctx: Any) -> int:
             ctx.event("result", text=f".env: {exc}", verdict="failed")
             return 1
         states["ipc_env"] = "ok"
-        ctx.say(f".env: {', '.join(c['key'] for c in plan['env'])} → {ctx.params['new']}")
+        ctx.say(phrase("env_2", ".env: {env} → {new}", env=', '.join(c['key'] for c in plan['env']), new=ctx.params['new']))
     else:
         states["ipc_env"] = "skip"
     steps_event(ctx, states)
@@ -555,11 +565,14 @@ def step_apply(ctx: Any) -> int:
             if rc != 0 or route_spec(ctx, endpoint, route["table"]) != route["after"]:
                 states["ipc_warp"] = "fail"
                 steps_event(ctx, states)
-                ctx.event("result", text=f"WARP anti-loop ({table_name(route['table'])}): {out.strip()[-200:] or 'not in place'}",
+                ctx.event("result", text=phrase("warp_anti_loop", "WARP anti-loop ({table}): {out}",
+                                                table=table_name(route['table']),
+                                                out=out.strip()[-200:] or phrase("not_place", "not in place")),
                           verdict="failed")
                 return 1
         states["ipc_warp"] = "ok"
-        ctx.say(f"WARP anti-loop {endpoint}/32 → {routes[0]['after']} (main + table {f['warp']['table']})")
+        ctx.say(phrase("warp_anti_loop_32_main_table_2", "WARP anti-loop {endpoint}/32 → {after} (main + table {table})",
+                       endpoint=endpoint, after=routes[0]['after'], table=f['warp']['table']))
     else:
         states["ipc_warp"] = "skip"
     steps_event(ctx, states)
@@ -573,19 +586,15 @@ def step_apply(ctx: Any) -> int:
         if answer is None or not answer.get("ok"):
             states["ipc_dns"] = "fail"
             steps_event(ctx, states)
-            why = (answer or {}).get("text") or "the bot did not answer"
-            ctx.event("result", text=f"the bot's DNS step: {why}", verdict="failed")
+            why = (answer or {}).get("text") or phrase("bot_did_not_answer", "the bot did not answer")
+            ctx.event("result", text=phrase("bot_dns_step", "the bot's DNS step: {why}", why=why), verdict="failed")
             return 1
         states["ipc_dns"] = "ok"
     else:
         states["ipc_dns"] = "skip"
     steps_event(ctx, states)
-    ctx.event("result", text="applied: " + ", ".join(
-        part for part in (
-            f".env {len(plan['env'])} key(s)" if plan["env"] else "",
-            f"WARP {len(routes)} route(s)" if routes else "",
-            f"the bot {plan.get('bot')} change(s)" if plan.get("bot") else "",
-        ) if part) or "nothing", verdict="ok")
+    ctx.event("result", text=phrase("applied_3", "applied: {value}",
+                                    value="; ".join(part for part in (phrase("env_key", ".env {count} key(s)", count=len(plan['env'])) if plan["env"] else "", phrase("warp_route", "WARP {count} route(s)", count=len(routes)) if routes else "", phrase("bot_change", "the bot {bot} change(s)", bot=plan.get('bot')) if plan.get("bot") else "") if part) or phrase("nothing", "nothing")), verdict="ok")
     return 0
 
 
@@ -595,32 +604,40 @@ def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
     addrs = f["wan"].get("addresses")
     public = public_of(addrs)
     if addrs is not None and public and ctx.params["new"] not in addrs:
-        item(ctx, "red", "wan", f"{ctx.params['new']} is not on {f['wan'].get('dev')} ({', '.join(addrs)})")
+        item(ctx, "red", "wan", phrase("not_4", "{new} is not on {dev} ({addrs})",
+                                       new=ctx.params['new'], dev=f['wan'].get('dev'), addrs=', '.join(addrs)))
         good = False
     else:
-        item(ctx, "green", "wan", f"WAN {f['wan'].get('dev')}: {', '.join(addrs or []) or '—'}")
+        item(ctx, "green", "wan", phrase("wan_2", "WAN {dev}: {addrs}",
+                                         dev=f['wan'].get('dev'), addrs=', '.join(addrs or []) or '—'))
     env = app_env()
     wrong = [c["key"] for c in plan["env"] if env.get(c["key"]) != ctx.params["new"]]
     if wrong:
-        item(ctx, "red", "env", f".env: {', '.join(wrong)} do not hold {ctx.params['new']}")
+        item(ctx, "red", "env", phrase("env_do_not_hold", ".env: {wrong} do not hold {new}",
+                                       wrong=', '.join(wrong), new=ctx.params['new']))
         good = False
     elif plan["env"]:
-        item(ctx, "green", "env", f".env: {', '.join(c['key'] for c in plan['env'])} = {ctx.params['new']}")
+        item(ctx, "green", "env", phrase("env_3", ".env: {env} = {new}",
+                                         env=', '.join(c['key'] for c in plan['env']), new=ctx.params['new']))
     warp = plan.get("warp") or {}
     for route in plan.get("routes") or []:
         have = route_spec(ctx, warp.get("endpoint", ""), route["table"])
         if have != route["after"]:
-            item(ctx, "red", "warp", f"WARP anti-loop ({table_name(route['table'])}): {have or 'missing'}, "
-                                     f"want {route['after']}")
+            item(ctx, "red", "warp", phrase("warp_anti_loop_want", "WARP anti-loop ({table}): {have}, want {after}",
+                                            table=table_name(route['table']), have=have or phrase("missing_4", "missing"),
+                                            after=route['after']))
             good = False
     if plan.get("routes"):
-        item(ctx, "green" if good else "yellow", "warp", f"WARP anti-loop {warp.get('endpoint')}/32: {plan['routes'][0]['after']}")
+        item(ctx, "green" if good else "yellow", "warp", phrase("warp_anti_loop_32", "WARP anti-loop {endpoint}/32: {after}",
+                                                                endpoint=warp.get('endpoint'),
+                                                                after=plan['routes'][0]['after']))
     listening = listens(ctx, f["xray_port"])
     if listening is False:
-        item(ctx, "red", "listen", f"nothing listens on {f['xray_port']}/tcp")
+        item(ctx, "red", "listen", phrase("nothing_listens_tcp_3", "nothing listens on {xray_port}/tcp",
+                                          xray_port=f['xray_port']))
         good = False
     elif listening:
-        item(ctx, "green", "listen", f"{f['xray_port']}/tcp is listening")
+        item(ctx, "green", "listen", phrase("tcp_listening", "{xray_port}/tcp is listening", xray_port=f['xray_port']))
     return good
 
 
@@ -636,7 +653,7 @@ def step_verify(ctx: Any) -> int:
     if not verify_host(ctx, plan):
         states["ipc_check"] = "fail"
         steps_event(ctx, states)
-        ctx.event("result", text="verify: the host is not as planned", verdict="failed")
+        ctx.event("result", text=phrase("verify_host_not_as_planned", "verify: the host is not as planned"), verdict="failed")
         return 1
     states["ipc_check"] = "ok"
     states["ipc_external"] = "run"
@@ -646,23 +663,24 @@ def step_verify(ctx: Any) -> int:
     if answer is None or not answer.get("ok"):
         states["ipc_external"] = "fail"
         steps_event(ctx, states)
-        ctx.event("result", text=f"verify from outside: {(answer or {}).get('text') or 'the bot did not answer'}",
+        ctx.event("result", text=phrase("verify_from_outside", "verify from outside: {text}",
+                                        text=(answer or {}).get('text') or phrase("bot_did_not_answer", "the bot did not answer")),
                   verdict="failed")
         return 1
     states["ipc_external"] = "ok"
     steps_event(ctx, states)
     if journal.get("deadman") and not lib.deadman_disarm(ctx.run_id, log=ctx.log):
-        ctx.event("result", text="verify passed, but the dead-man could not be disarmed — rolling back", verdict="failed")
+        ctx.event("result", text=phrase("verify_passed_but_dead_man_could", "verify passed, but the dead-man could not be disarmed — rolling back"), verdict="failed")
         return 1
-    parts = [str((answer or {}).get("text") or "checked from outside")]
+    parts = [str((answer or {}).get("text") or phrase("checked_from_outside", "checked from outside"))]
     if plan["env"]:
         states["ipc_restart"] = "run"
         steps_event(ctx, states)
         src, _ = ctx.run(["systemctl", "try-restart", SUBSCRIPTION_UNIT])
         brc, _ = ctx.run(["systemctl", "try-restart", "--no-block", BOT_UNIT])
         states["ipc_restart"] = "ok" if src == 0 and brc == 0 else "fail"
-        parts.append(("the subscription endpoint restarted" if src == 0 else "restart vpn-bot-subscription to read .env")
-                     + ("; the bot restarts to read .env" if brc == 0 else "; restart the bot to read .env"))
+        parts.append((phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if src == 0 else phrase("restart_vpn_bot_subscription_read_env", "restart vpn-bot-subscription to read .env"))
+                     + ("; " + phrase("bot_restarts_read_env", "the bot restarts to read .env") if brc == 0 else "; " + phrase("restart_bot_read_env", "restart the bot to read .env")))
     else:
         states["ipc_restart"] = "skip"
     steps_event(ctx, states)
@@ -673,7 +691,7 @@ def step_verify(ctx: Any) -> int:
 def step_rollback(ctx: Any) -> int:
     journal = load_json(ctx, JOURNAL_ARTIFACT)
     if journal is None or journal.get("rolled_back"):
-        ctx.event("result", text="nothing to roll back on this host" if journal is None else "already rolled back",
+        ctx.event("result", text=phrase("nothing_roll_back_host", "nothing to roll back on this host") if journal is None else phrase("already_rolled_back", "already rolled back"),
                   verdict="ok")
         return 0
     errors: list[str] = []
@@ -682,9 +700,11 @@ def step_rollback(ctx: Any) -> int:
         endpoint, table, before = route["endpoint"], route["table"], route.get("before")
         rc, out = replace_route(ctx, endpoint, before, table) if before else delete_route(ctx, endpoint, table)
         if rc != 0 and before:
-            errors.append(f"WARP anti-loop ({table_name(table)}): {out.strip()[-160:]}")
+            errors.append(phrase("warp_anti_loop", "WARP anti-loop ({table}): {out}",
+                                 table=table_name(table), out=out.strip()[-160:]))
         else:
-            done.append(f"WARP {table_name(table)}: {before or 'removed'}")
+            done.append(phrase("warp", "WARP {table}: {before}",
+                               table=table_name(table), before=before or phrase("removed_2", "removed")))
     archive = journal.get("env_backup")
     if archive:
         try:
@@ -697,12 +717,14 @@ def step_rollback(ctx: Any) -> int:
     journal["rolled_back"] = not errors
     journal["rollback_errors"] = errors
     save_json(ctx, JOURNAL_ARTIFACT, journal)
-    who = " (by the dead-man)" if ctx.deadman else ""
+    who = phrase("dead_man_2", " (by the dead-man)") if ctx.deadman else ""
     if errors:
-        ctx.event("result", text=f"rollback{who} incomplete: " + "; ".join(errors), verdict="failed")
+        ctx.event("result", text=phrase("rollback_incomplete_2", "rollback{who} incomplete: {errors}",
+                                        who=who, errors="; ".join(errors)), verdict="failed")
         return 1
-    ctx.event("result", text=f"rolled back{who}: " + (", ".join(done) or "nothing had changed on this host")
-              + "; the bot puts its DNS records back itself", verdict="ok")
+    ctx.event("result", text=phrase("rolled_back_bot_puts_dns_records", "rolled back{who}: {done}; the bot puts its DNS records back itself",
+                                    who=who,
+                                    done="; ".join(done) or phrase("nothing_had_changed_host", "nothing had changed on this host")), verdict="ok")
     return 0
 
 

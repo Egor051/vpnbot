@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from i18n import t
 from repositories.protocol_modules import PROTOCOL_DISPLAY
 from services.protocol_uninstall import UninstallPlan, UninstallReport
+from services.service_text import say
 from utils.formatting import format_bytes, h
 
 # Telegram caps a message at 4096 characters; keep a margin for the keyboard text.
@@ -96,7 +97,7 @@ def uninstall_plan_text(plan: UninstallPlan) -> str:
             continue
         if state in ("skip", "refuse"):
             if state == "skip":
-                kept.append(f"• {h(path)} — {h(str(f.get('reason', '')))}")
+                kept.append(f"• {h(path)} — {h(say(f.get('reason')))}")
             continue
         size = format_bytes(_int(f.get("size")))
         if f.get("group") == "awg":
@@ -127,7 +128,7 @@ def uninstall_plan_text(plan: UninstallPlan) -> str:
         elif state == "absent":
             absent.append(f"• {h(name)}")
         elif state == "skip":
-            kept.append(f"• {h(name)} — {h(str(pkg.get('reason', '')))}")
+            kept.append(f"• {h(name)} — {h(say(pkg.get('reason')))}")
 
     users: list[str] = []
     for user in plan.users:
@@ -139,7 +140,7 @@ def uninstall_plan_text(plan: UninstallPlan) -> str:
         elif state == "absent":
             absent.append(f"• {h(name)}")
         elif state == "keep":
-            kept.append(f"• {h(name)} — {h(str(user.get('reason', '')))}")
+            kept.append(f"• {h(name)} — {h(say(user.get('reason')))}")
 
     def section(title_key: str, items: list[str]) -> None:
         if items:
@@ -156,19 +157,19 @@ def uninstall_plan_text(plan: UninstallPlan) -> str:
         lines += ["", t("module_uninstall_section_env"),
                   "• " + t(f"module_uninstall_env_{plan.env_state}", var=h(plan.env_key))]
     section("module_uninstall_section_absent", absent)
-    shared = [f"• {h(str(s.get('what', '')))} — {h(str(s.get('reason', '')))}" for s in plan.skipped_shared]
+    shared = [f"• {h(str(s.get('what', '')))} — {h(say(s.get('reason')))}" for s in plan.skipped_shared]
     section("module_uninstall_section_shared", shared)
     section("module_uninstall_section_kept", kept)
 
-    warnings = [f"• {h(w)}" for w in plan.warnings]
+    warnings = [f"• {h(say(w))}" for w in plan.warnings]
     for w in plan.bot_warnings:
         if w.startswith("relays:"):
             warnings.append("• " + t("module_uninstall_relays_warning", relays=h(w.split(":", 1)[1])))
         else:
-            warnings.append(f"• {h(w)}")
+            warnings.append(f"• {h(say(w))}")
     section("module_uninstall_section_warnings", warnings)
     if plan.blocking:
-        section("module_uninstall_section_blocking", [f"• {h(b)}" for b in plan.blocking])
+        section("module_uninstall_section_blocking", [f"• {h(say(b))}" for b in plan.blocking])
         lines += ["", t("module_uninstall_blocked_note")]
         return _fit(lines)
 
@@ -185,7 +186,7 @@ def uninstall_plan_text(plan: UninstallPlan) -> str:
 def _item_line(item: dict[str, object]) -> str:
     detail = str(item.get("detail", "") or "")
     text = f"• {h(str(item.get('kind', '')))} {h(str(item.get('item', '')))}"
-    return text + (f" — {h(detail)}" if detail else "")
+    return text + (f" — {h(say(detail))}" if detail else "")
 
 
 def _step(step: str) -> str:
@@ -215,13 +216,13 @@ def uninstall_report_text(report: UninstallReport) -> str:
     section("module_uninstall_section_absent_count", report.already_absent)
     section("module_uninstall_section_skipped_count", report.skipped)
     if report.errors:
-        lines += ["", t("module_uninstall_section_errors"), *_cut([f"• {h(e)}" for e in report.errors], 5)]
+        lines += ["", t("module_uninstall_section_errors"), *_cut([f"• {h(say(e))}" for e in report.errors], 5)]
     if report.rollback_errors:
         lines += ["", t("module_uninstall_section_rollback_errors"),
-                  *_cut([f"• {h(e)}" for e in report.rollback_errors], 5)]
+                  *_cut([f"• {h(say(e))}" for e in report.rollback_errors], 5)]
     if report.firewall_ok is not None:
         key = "module_firewall_ok" if report.firewall_ok else "module_firewall_failed"
-        lines += ["", t(key, summary=h(report.firewall))]
+        lines += ["", t(key, summary=h(say(report.firewall)))]
     if report.backup:
         lines += ["", t("module_uninstall_report_backup", path=h(report.backup))]
     if report.rollback_command and (report.ok or report.rollback_errors):

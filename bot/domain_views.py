@@ -6,6 +6,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from services.domain_change import SHOW_DAYS, WARN_DAYS, Counter, DomainOverview, grace_days
+from services.service_text import say
 from utils.formatting import code, h
 
 
@@ -31,7 +32,7 @@ def counter_lines(counter: Counter, old: str, new: str) -> list[str]:
     if counter.loglevel and counter.loglevel.lower() not in ("info", "debug"):
         lines.append(t("dom_counter_loglevel", level=code(counter.loglevel)))
     if counter.stats_error:
-        lines.append(t("dom_counter_no_stats", error=h(counter.stats_error)))
+        lines.append(t("dom_counter_no_stats", error=h(say(counter.stats_error))))
     return lines
 
 
@@ -43,7 +44,7 @@ def screen_text(overview: DomainOverview, notice: str | None = None) -> str:
     if overview.cert_names:
         lines.append(t("dom_cert_line", names=code(", ".join(overview.cert_names))))
     else:
-        lines.append(t("dom_cert_none", error=h(overview.cert_error or "—")))
+        lines.append(t("dom_cert_none", error=h(say(overview.cert_error or "—"))))
     lines.append(t("dom_sni_line", xray=code(overview.xray_sni or "—"), hy2=code(overview.hysteria2_sni or "—")))
     state = overview.state
     if state is None:

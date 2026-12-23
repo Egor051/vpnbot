@@ -25,7 +25,7 @@ from bot.details import place_details
 from bot.handlers.common import service_error_text
 from bot.handlers.relay_hardening import filter_screen
 from bot.handlers.ssh_port import relay_ssh_line
-from i18n import use_locale
+from i18n import service_ru, use_locale
 from models.dto import Relay, RelayAgent
 from scripts.service_phrases import english_words, keep_english, read_table
 from services.packages import RelayRunReport, main_packages
@@ -41,10 +41,14 @@ KEEP = keep_english()
 # The English words still in ru.py itself: listed in the audit, each with its replacement.
 LISTED = frozenset(row.code.removeprefix("word:") for row in read_table() if row.code.startswith("word:"))
 _DETAILS = re.compile(r"<blockquote expandable>(.*?)</blockquote>", re.DOTALL)
-# The data of a rendered screen: the relay's name, addresses and domains, a time, a unit of the project.
-_DATA = re.compile(r"\b(?:he\d|HE\d)\b|\d{4}-\d\d-\d\dT[\d:]+Z?|\b[\w-]+(?:\.[\w-]+)+\b|\b(?:vpn-[a-z-]+|awg0)\b")
+# The data of a rendered screen: hosts and domains, times, hashes and keys, paths, units and
+# interfaces of the project, a route as `ip` prints it, a copy's name.
+_DATA = re.compile(
+    r"https?://\S+|(?<![\w<])/[\w./@*+-]+|'[^'\n]*'|\b\d{4}-?\d\d-?\d\dT[\d:]+Z?(?:-\w+)?|\bvia \S+ dev \w+"
+    r"|\b(?=[a-z]*\d)[0-9a-f]{6,64}\b|\b[\w-]{43}(?!\w)|\b[\w-]+(?:\.[\w-]+)+\b|\bbackup-[\w-]+"
+    r"|\b(?:he\d|HE\d|eth0|awg0|vless-in|vpn-[a-z-]+)\b")
 # A command to run on the server, up to the next Russian word or the end of the sentence.
-_COMMAND = re.compile(r"\b(?:journalctl|systemctl|dkms|dpkg|apt|apt-get)\b[\w .:=/@+-]*?(?=\s*[А-Яа-яЁё(,;«]|\. |$)", re.ASCII | re.MULTILINE)
+_COMMAND = re.compile(r"\b(?:sudo|journalctl|systemctl|dkms|dpkg|apt|apt-get)\b[\w .:=/@+-]*?(?=\s*[А-Яа-яЁё(,;«]|\. |$)", re.ASCII | re.MULTILINE)
 _CYRILLIC_WORD = re.compile(r"[А-Яа-яЁё]{2,}")
 
 
@@ -214,6 +218,12 @@ def test_the_examples_of_the_task() -> None:
         unit = SCREENS["packages_unit"]()
     assert "upgrade" not in progress and "25" in progress
     assert "unit" not in shown(unit)[0]
+
+
+def test_no_phrase_of_the_catalogue_has_an_english_word() -> None:
+    texts = {**service_ru.PHRASES, **service_ru.CODES}
+    left = {key: words for key, text in texts.items() if (words := english_left(re.sub(r"\{\w+\}", " 1 ", text).replace("app/v", "")))}
+    assert not left, "translate the word, or add the term to i18n/keep_english.txt"
 
 
 def test_the_check_sees_an_english_phrase() -> None:

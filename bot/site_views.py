@@ -6,6 +6,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from services.site import MAX_ARCHIVE_BYTES, SiteStatus
+from services.service_text import say
 from utils.formatting import code, h
 from utils.redact import redact_value
 
@@ -107,7 +108,7 @@ def screen_text(status: SiteStatus | None, *, error: str | None = None, notice: 
     problems = status.problems
     if problems:
         lines += ["", t("site_problems_title")]
-        lines += [f"⛔ {h(_shown(p))}" for p in problems[:_MAX_PROBLEMS]]
+        lines += [f"⛔ {h(say(p))}" for p in problems[:_MAX_PROBLEMS]]
     return "\n".join(lines)
 
 

@@ -33,6 +33,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from functools import lru_cache
+from html import escape
+from itertools import islice
 from pathlib import Path
 from typing import SupportsIndex
 
@@ -55,8 +57,11 @@ _FIELD = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 _MAX_ARGS = 24
 _MAX_ARG_CHARS = 2000
 _MAX_DEPTH = 4
-_MAX_LINES = 400
+_MAX_LINES = 60  # of an answer; one with more is the output of a program
 _MAX_JOINED = 4
+# Where a text put together of phrases is cut, the coarsest first.
+_SEPARATORS = ("\n", "; ", " — ", ": ", " → ", ", ")
+_MAX_PARTS = 12  # of one line put together of phrases
 _MAX_PHRASE_CHARS = 4000
 _MAX_SOURCE_CHARS = 1500
 # A template with fewer letters of its own fits almost any text («{path}: {exc}»).
@@ -68,11 +73,28 @@ _PROSE = re.compile(r"(?<![\w./=:-])[A-Za-z][a-z']+[,;:]? [a-z][a-z']+(?![\w/=-]
 # One plain English word, and the name of a Python error: enough for an answer as a whole.
 _WORD = re.compile(r"(?<![\w./=:@$-])[A-Za-z]?[a-z]{2,}(?![\w/=@$-]|\.\w)")
 _ERROR_NAME = re.compile(r"\b[A-Z][A-Za-z]+(?:Error|Expired|Exception)\b")
+# Where a phrase added to another one can start: « (…)», «, …», «; …», « — …».
+_PAIR = re.compile(r"[ ,;(]")
+_MAX_PAIRS = 12
+# The mark in front of a line of a list: «⛔ », «- », «🟢 ».
+_MARK = re.compile(r"(?:[^\w\s«\"'`(\[{</.$—–]+\s+)+")
+# «BLOCKING: »: a word of a phrase, never the start of an argument.
+_HEADING = re.compile(r"[A-Z]{4,}: ")
+# «linux-image (new) → 6.8 [security] [kernel]»: a state in brackets after a name.
+_BRACKETS = re.compile(r"[(<\[][a-z]{2,12}[)>\]]")
 # Arguments that are commands and names on purpose: shown as they are.
-_VERBATIM = frozenset({"cmd", "argv", "command", "remedy", "unit", "units", "path", "paths", "file", "files", "names", "name"})
-# An argument that is a state rather than a word of the phrase → its group of codes.
-_STATE_ARGS = {"state": "unit_state", "unit_state": "unit_state", "active": "unit_state", "dkms": "dkms_state",
-               "kind": "proof_kind"}
+_VERBATIM = frozenset({"cmd", "subject", "argv", "command", "remedy", "unit", "units", "path", "paths", "file", "files", "names", "name", "entry"})
+# Arguments that are one name: a text of several phrases never fits them.
+_NAMES = frozenset({"cmd", "unit", "path", "file", "name", "names", "component", "domain", "dir", "service", "host", "old", "new", "tag"})
+# Arguments that can hold several lines: what another program printed.
+_OUTPUTS = frozenset({"out", "output", "tail", "exc", "err", "error", "errors", "detail", "text", "bad", "why", "reason", "said"})
+# An argument that is a state rather than a word of the phrase → the keys of its names.
+_STATE_ARGS = {"state": "say_unit_state_", "unit_state": "say_unit_state_", "active": "say_unit_state_",
+               "dkms": "say_dkms_state_", "kind": "say_proof_kind_", "check": "say_check_", "scope": "say_word_",
+               "run_state": "say_run_state_", "run_mode": "wizard_mode_",
+               "rollback_reason": "wizard_rollback_reason_"}
+# Several codes in one argument («hy2, subs») → their group.
+_LIST_ARGS = {"cats": "category", "categories": "category"}
 # The parameters of a service error that hold what a helper or another program said. The
 # others are names, numbers and what the admin typed: never taken for a phrase.
 _SAID_PARAMS = frozenset({"error", "detail", "reason", "rollback", "summary", "why", "message", "output"})
@@ -169,6 +191,12 @@ def error_said(exc: BaseException) -> ServiceText:
     return ServiceText(str(exc), f"{_OWN}{key}" if key else "", params if isinstance(params, Mapping) else None)
 
 
+def said_error(exc: BaseException) -> str:
+    """:func:`error_said` as plain text, for a note that is stored and shown later."""
+    said = error_said(exc)
+    return (said.msg and _known(said, None, 0)) or str.__str__(said)
+
+
 def service_texts(record: Mapping[str, object], key: str) -> list[ServiceText]:
     """A list of texts with its codes: ``<key>_msgs`` holds one ``{msg, args}`` (or null) per text."""
     raw, codes = record.get(key), record.get(f"{key}_msgs")
@@ -183,27 +211,26 @@ def service_texts(record: Mapping[str, object], key: str) -> list[ServiceText]:
 
 
 # ── recognising a text without a code ────────────────────────────────────────
-_Template = tuple[str, tuple[str, ...], tuple[str, ...]]  # the code, its literal parts, the names between them
+# How many letters are its own, its code, its literal parts, the names between them.
+_Template = tuple[int, str, tuple[str, ...], tuple[str, ...]]
 
 
 @lru_cache(maxsize=1)
-def _templates() -> tuple[dict[str, list[_Template]], list[_Template]]:
-    """The English phrases, the most specific first: by their first character, and those
-    that begin with an argument."""
-    found: list[tuple[int, _Template]] = []
+def _templates() -> dict[tuple[str, str], list[_Template]]:
+    """The English phrases, the most specific first, by how they begin (two characters at
+    most) and end (one): a text is compared only with those it can have been made from."""
+    found: list[_Template] = []
     for key, text in service_en.PHRASES.items():
         pieces = _FIELD.split(text.strip().replace("{{", "\x01").replace("}}", "\x02"))
         literals = tuple(p.replace("\x01", "{").replace("\x02", "}") for p in pieces[::2])
         letters = sum(c.isalpha() for literal in literals for c in literal)
         if letters >= _MIN_LETTERS or len(literals) == 1:
-            found.append((letters, (key.removeprefix("svc_"), literals, tuple(pieces[1::2]))))
-    found.sort(key=lambda item: -item[0])
-    by_first: dict[str, list[_Template]] = {}
-    open_start: list[_Template] = []
-    for _, template in found:
-        start = template[1][0]
-        (by_first.setdefault(start[0], []) if start else open_start).append(template)
-    return by_first, open_start
+            found.append((letters, key.removeprefix("svc_"), literals, tuple(pieces[1::2])))
+    found.sort(key=lambda template: -template[0])
+    by_ends: dict[tuple[str, str], list[_Template]] = {}
+    for template in found:
+        by_ends.setdefault((template[2][0][:2], template[2][-1][-1:]), []).append(template)
+    return by_ends
 
 
 def _match(literals: Sequence[str], names: Sequence[str], text: str) -> dict[str, object] | None:
@@ -223,11 +250,28 @@ def _match(literals: Sequence[str], names: Sequence[str], text: str) -> dict[str
         values.append(text[at:found])
         at = found + len(literal)
     values.append(text[at:end])
+    for i in reversed(range(len(literals) - 2)):
+        if not literals[i + 1]:  # «{version}{note}»: the note is a phrase of its own, the version is what is before it
+            values[i : i + 2] = _split_pair(values[i + 1])
+    if not first and _HEADING.match(text):
+        return None  # «{path}: not found» over «BLOCKING: …: not found»
     args: dict[str, object] = {}
     for name, value in zip(names, values, strict=True):
         if args.setdefault(name, value) != value:
             return None
+        if name in _NAMES and any(mark in f"{value} " for mark in ("; ", " — ", ": ", "\n")):
+            return None  # «{unit} restarted» over two phrases, the second of which ends so
+        if "\n" in value and name not in _OUTPUTS:
+            return None
     return args
+
+
+def _split_pair(text: str) -> tuple[str, str]:
+    """Two arguments with nothing between them: the second starts where a known phrase does."""
+    for found in islice(_PAIR.finditer(text), _MAX_PAIRS):
+        if recognise(text[found.start():].strip()) is not None:
+            return text[: found.start()], text[found.start():]
+    return text, ""
 
 
 @lru_cache(maxsize=256)
@@ -235,15 +279,15 @@ def recognise(text: str) -> ServiceText | None:
     """The phrase *text* was made from, or None. *text*: one phrase, without outer spaces."""
     if not text or len(text) > _MAX_PHRASE_CHARS:
         return None
-    by_first, open_start = _templates()
+    templates = _templates()
     best: tuple[int, ServiceText] | None = None
-    for group in (by_first.get(text[0], ()), open_start):
-        for code, literals, names in group:
+    for ends in {(head, tail) for head in (text[:2], text[0], "") for tail in (text[-1], "")}:
+        for letters, code, literals, names in templates.get(ends, ()):
+            if best is not None and letters <= best[0]:
+                break
             args = _match(literals, names, text)
             if args is not None:
-                own = sum(map(len, literals))
-                if best is None or own > best[0]:
-                    best = own, ServiceText(text, code, args)
+                best = letters, ServiceText(text, code, args)
                 break
     return best[1] if best is not None else None
 
@@ -257,14 +301,16 @@ def _translated() -> bool:
 def _is_foreign(text: str) -> bool:
     """An English phrase, not a name, a number, a path — and not a text of the bot's own."""
     own = _BUTTON.sub("", text)
-    return bool(_PROSE.search(own)) and not _CYRILLIC.search(own)
+    if not _PROSE.search(own) or _CYRILLIC.search(own):
+        return False
+    return any(" " in part for part in own.strip().split(", "))  # «hysteria, nginx, subscription»: names
 
 
 @lru_cache(maxsize=1)
 def _kept() -> frozenset[str]:
     """The terms that stay English in the Russian interface (i18n/keep_english.txt), lower-cased."""
     lines = Path(service_en.__file__).with_name("keep_english.txt").read_text(encoding="utf-8").splitlines()
-    return frozenset(word.lower() for line in lines if not line.startswith("#") for word in line.split())
+    return frozenset(line.lower() for line in lines if line and " " not in line and not line.startswith("#"))
 
 
 def _is_english(text: str) -> bool:
@@ -316,22 +362,107 @@ def _fill(msg: str, args: Mapping[str, object], sources: _Sources | None, depth:
 
 def _said_argument(name: str, value: object, sources: _Sources | None, depth: int) -> str:
     text = value if isinstance(value, str) else str(value)
-    group = _STATE_ARGS.get(name)
-    if group is not None and (state := t(f"say_{group}_{text}")) != f"say_{group}_{text}":
+    key = _STATE_ARGS.get(name, "") + text
+    if name in _STATE_ARGS and (state := t(key)) != key:
         return state
-    if depth < _MAX_DEPTH and (known := _known(text, sources, depth + 1)) is not None:
+    if (group := _LIST_ARGS.get(name)) is not None:
+        codes = text.split(", ")
+        named = [t(f"say_{group}_{code}") for code in codes]
+        if any(name != f"say_{group}_{code}" for name, code in zip(named, codes, strict=True)):
+            return ", ".join(name if name != f"say_{group}_{code}" else _word(code) or code
+                             for name, code in zip(named, codes, strict=True))
+    if name not in _VERBATIM and depth < _MAX_DEPTH and (known := _known(text, sources, depth + 1)) is not None:
         return known
-    if sources is None or name in _VERBATIM or not _is_foreign(text):
+    foreign = _is_english(text) if name in _OUTPUTS else _is_foreign(text)
+    if sources is None or name in _VERBATIM or not foreign:
         return text
     sources.keep(text)
     return _spaced(text, _hint(text) or t("say_see_details"))
 
 
-def _known_phrase(text: str, sources: _Sources | None, depth: int) -> str | None:
-    """One phrase without a code, found by its text; None when the bot does not know it."""
-    found = recognise(text.strip())
+def _known_phrase(text: str, sources: _Sources | None, depth: int, separators: Sequence[str] = _SEPARATORS) -> str | None:
+    """One phrase without a code, found by its text; None when the bot does not know it.
+
+    The mark of a list («⛔ », «- », «🟢 ») stays in front. A text put together of phrases and
+    names («hysteria: unchanged», «a: b; c») is known by its parts, cut at one of *separators*."""
+    body = text.strip()
+    if (mark := _MARK.match(body)) is not None and not _starts_with(recognise(body), mark[0].strip()):
+        said = _known_phrase(body[mark.end():], sources, depth, separators)
+        if said is not None:
+            return _spaced(text, mark[0] + said)
+    if (word := _word(body)) is not None:
+        return _spaced(text, word)
+    found = recognise(body)
+    subject, colon, rest = body.partition(": ")
+    inner = recognise(rest) if colon and " " not in subject else None
+    if inner is not None and (found is None or found.msg == inner.msg):
+        # «disk: 900 MiB free on /» fits «{size} free on /» too — with «disk: » in the size.
+        found, subject = inner, f"{_subject(subject)}: "
+    else:
+        subject = ""
     said = _fill(found.msg, found.args, sources, depth) if found is not None else None
-    return _spaced(text, said) if said is not None else None
+    if said is not None:
+        return _spaced(text, subject + said)
+    if (said := _known_pieces(body, sources, depth, separators)) is not None:
+        return _spaced(text, said)
+    marked = body if _is_foreign(body) else _BRACKETS.sub(lambda state: _word(state[0]) or state[0], body)
+    return _spaced(text, marked) if marked != body else None
+
+
+def _starts_with(found: ServiceText | None, mark: str) -> bool:
+    """Whether the mark is the phrase's own («⚠ deployed …»)."""
+    return found is not None and service_en.PHRASES[f"svc_{found.msg}"].strip().startswith(mark)
+
+
+def _known_pieces(text: str, sources: _Sources | None, depth: int, separators: Sequence[str]) -> str | None:
+    """*text* cut at the separator that leaves the least of it in English. A piece is cut
+    further only at the separators after it, so the work stays small."""
+    best: tuple[int, int] | None = None
+    for at, separator in enumerate(separators):
+        parts = text.split(separator)
+        if not 1 < len(parts) <= (_MAX_LINES if separator == "\n" else _MAX_PARTS):
+            continue
+        rest = separators[at + 1:]
+        # A comma is inside sentences too: there every other part must be a name.
+        if separator == ", " and any(_is_foreign(part) and recognise(part.strip()) is None for part in parts):
+            continue
+        said = _known_parts(parts, separator, None, depth, rest)
+        if said is not None and (best is None or _english_words(said) < best[0]):
+            best = _english_words(said), at
+        if separator == "\n" or (best is not None and not best[0]):
+            break  # lines are lines; and nothing is left to say better
+    if best is None:
+        return None
+    separator = separators[best[1]]
+    return _known_parts(text.split(separator), separator, sources, depth, separators[best[1] + 1:])
+
+
+def _word(text: str) -> str | None:
+    """A state in one word where a name or a phrase could be («none», «(unset)», «all»)."""
+    bare = text.strip("()<>[]")
+    if not bare or len(bare) > 16 or (said := t(f"say_word_{bare.lower()}")) == f"say_word_{bare.lower()}":
+        return None
+    return text.replace(bare, said)
+
+
+def _subject(name: str) -> str:
+    """The name of a check («busy», «disk:boot») in the reader's language; any other name as it is."""
+    key = f"say_check_{re.sub(r'[^a-z0-9]+', '_', name)}"
+    return said if (said := t(key)) != key else name
+
+
+def say_check(name: str) -> str:
+    """The title of a finding: the check's name, and after it what it is about
+    («disk:boot», «core:xray», «listen:0.0.0.0:443»)."""
+    if not _translated():
+        return name
+    whole = _subject(name)
+    check, colon, about = name.partition(":")
+    if whole != name or not colon:
+        return whole
+    parts = about.split(":")
+    said = [_subject(part) for part in parts]
+    return f"{_subject(check)}: {' '.join(said) if said != parts else about}"
 
 
 def _known(value: str, sources: _Sources | None, depth: int) -> str | None:
@@ -341,51 +472,73 @@ def _known(value: str, sources: _Sources | None, depth: int) -> str | None:
         if said is not None:
             return _spaced(str.__str__(value), said)
     text = str.__str__(value)
-    separator = next((mark for mark in ("\n", "; ") if mark in text), None)
-    if separator is None:
-        return _known_phrase(text, sources, depth)
-    parts = text.split(separator)
-    # Phrases joined into one text. A phrase that ends with an argument fits the whole of it
-    # («already at or past {latest}»), so the parts go first when each is a phrase.
-    if len(parts) <= _MAX_LINES and all(recognise(part.strip()) for part in parts):
-        each = [_known_phrase(part, sources, depth) for part in parts]
-        if None not in each:
-            return separator.join(said for said in each if said is not None)
-    said = _known_phrase(text, sources, depth)
-    return said if said is not None else _known_parts(parts, separator, sources, depth)
+    for at, separator in enumerate(_SEPARATORS[:2]):
+        parts = text.split(separator)
+        # Phrases joined into one text. A phrase that ends with an argument fits the whole of it
+        # («already at or past {latest}»), so the parts go first when each is a phrase or a name.
+        if 1 < len(parts) <= _MAX_LINES and any(recognise(part.strip()) for part in parts) and all(
+                not _is_foreign(part) or _known_phrase(part, None, depth) is not None for part in parts):
+            return _known_parts(parts, separator, sources, depth, _SEPARATORS[at + 1:])
+    return _known_phrase(text, sources, depth)
 
 
-def _known_parts(parts: Sequence[str], separator: str, sources: _Sources | None, depth: int) -> str | None:
+def _known_parts(parts: Sequence[str], separator: str, sources: _Sources | None, depth: int,
+                 separators: Sequence[str]) -> str | None:
     """Phrases joined into one text («a; b; c», lines): each by itself, when at least one is
     known. A phrase can have the separator inside, so the longest known run of parts goes first."""
-    if len(parts) > _MAX_LINES:
-        return None
     out: list[str] = []
     kept = _Sources() if sources is not None else None
     any_known = False
     at = 0
     while at < len(parts):
-        for end in range(min(len(parts), at + _MAX_JOINED), at, -1):
-            text = separator.join(parts[at:end])
-            said = _known_phrase(text, kept, depth) if text.strip() else None
-            if said is not None:
-                any_known = True
+        said, end = _known_run(parts, at, separator, kept, depth, separators)
+        if said is not None:
+            any_known = True
+            if end < 0:  # «… — a tail»: a phrase that brings its own separator («; the IP change follows»)
+                out[-1] += said
+            else:
                 out.append(said)
-                at = end
-                break
-        else:
-            part = parts[at]
-            if kept is not None and _is_foreign(part):
-                kept.keep(part.strip())
-                part = _spaced(part, _hint(part) or t("say_see_details"))
-            out.append(part)
-            at += 1
+            at = abs(end)
+            continue
+        part = _subject(parts[at]) if at == 0 and separator == ": " else parts[at]
+        if kept is not None and _is_foreign(part):
+            kept.keep(part.strip())
+            part = _spaced(part, _hint(part) or t("say_see_details"))
+        out.append(part)
+        at += 1
     if not any_known:
         return None
     if sources is not None:
         for source in kept or ():
             sources.keep(source)
-    return separator.join(out)
+    details = t("say_see_details")
+    return separator.join(line for i, line in enumerate(out) if i == 0 or line != out[i - 1] or line != details)
+
+
+def _known_run(parts: Sequence[str], at: int, separator: str, kept: _Sources | None, depth: int,
+               separators: Sequence[str]) -> tuple[str | None, int]:
+    """The phrase that starts at the part *at*, and the part after it — negative when the phrase
+    has the separator in front of it as its own."""
+    for end in range(min(len(parts), at + _MAX_JOINED), at, -1):
+        joined = end - at > 1
+        if end - at == len(parts):
+            continue  # the caller has tried the text as one phrase
+        if joined and all(recognise(part.strip()) is not None for part in parts[at:end]):
+            continue  # «already at {version}» fits both of them, the second in the version
+        text = separator.join(parts[at:end])
+        if not text.strip():
+            continue
+        said = _known_phrase(text, kept, depth, () if joined else separators)
+        if said is not None:
+            return said, end
+        tail = recognise(f"{separator.strip()} {text}") if at and separator.strip() else None
+        if tail is not None and (said := _fill(tail.msg, tail.args, kept, depth)) is not None:
+            return said, -end
+    return None, at
+
+
+def _english_words(text: str) -> int:
+    return sum(word.lower() not in _kept() for word in _WORD.findall(_BUTTON.sub("", text)))
 
 
 def _spaced(source: str, said: str) -> str:
@@ -459,20 +612,40 @@ def say_code(group: str, code: object) -> str:
     return with_source(t("say_unknown_code"), [raw]) if _translated() else raw
 
 
-def say_document(text: str) -> str:
-    """A text of many lines — a plan, a report — for a ``<pre>`` block: every known line in the
-    reader's language, the rest (a diff, a command, a config) as it is."""
-    if not _translated():
-        return str.__str__(text)
-    whole = _fill(text.msg, text.args, None, 0) if isinstance(text, ServiceText) and text.msg else None
-    if whole is not None:
-        return whole
-    lines = str.__str__(text).split("\n")
-    if len(lines) > _MAX_LINES:
-        return "\n".join([*(_line(line) for line in lines[:_MAX_LINES]), *lines[_MAX_LINES:]])
-    return "\n".join(_line(line) for line in lines)
+def say_document(text: str, *, limit: int) -> str:
+    """A text of many lines — a plan, a report — as a ``<pre>`` block, escaped and cut to
+    *limit*: every known line in the reader's language, the rest (a diff, a command, a config)
+    as it is; what other programs said inside a known line goes to the details."""
+    sources = _Sources()
+    said = str.__str__(text)
+    if _translated():
+        found = text if isinstance(text, ServiceText) and text.msg else recognise(said.strip())
+        if found is not text and found is not None and "\n" not in service_en.PHRASES[f"svc_{found.msg}"]:
+            found = None  # a phrase of one line over a text of many
+        whole = _fill(found.msg, found.args, sources, 0) if isinstance(found, ServiceText) else None
+        said = whole if whole is not None else _said_lines(said.split("\n"), sources, limit)
+    return _block(with_source(redact_text(said), sources), limit)
 
 
-def _line(line: str) -> str:
-    said = _known(line, None, 1) if line.strip() else None
-    return line if said is None else said
+def _said_lines(lines: Sequence[str], sources: _Sources, limit: int) -> str:
+    """Each line by itself, and no more of them than the message has room for."""
+    out: list[str] = []
+    size = 0
+    for line in lines:
+        out.append(_known_phrase(line, sources, 1) or line if line.strip() else line)
+        size += len(out[-1]) + 1
+        if size > limit:
+            break
+    return "\n".join(out)
+
+
+def say_block(text: object, *, limit: int, general: str = "") -> str:
+    """:func:`say` for a ``<pre>`` block, as :func:`say_document` makes it."""
+    return _block(say(text, general=general), limit)
+
+
+def _block(said: str, limit: int) -> str:
+    body, mark, source = said.partition(DETAILS_OPEN)
+    if len(body) > limit:
+        body = f"{body[:limit]}\n…"
+    return f"<pre>{escape(body, quote=False)}</pre>{escape(mark + source, quote=False)}"

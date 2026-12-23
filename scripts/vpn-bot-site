@@ -111,6 +111,66 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import quote
 
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
 SELFTEST = os.environ.get("VPN_BOT_SITE_SELFTEST") == "1"
 HELPER_VERSION = 1
 
@@ -249,7 +309,7 @@ class Ctx:
     def event(self, **fields: Any) -> None:
         """A JSON line the wizard's mode reads as it comes (``{"event": "step", ...}``)."""
         if self.json_out:
-            print(json.dumps(fields, sort_keys=True), flush=True)
+            print(json.dumps(coded(fields), sort_keys=True), flush=True)
 
 
 def make_ctx(json_out: bool) -> Ctx:
@@ -320,7 +380,7 @@ def helper_lock(ctx: Ctx) -> Iterator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused("another vpn-bot-site run holds its lock") from None
+            raise Refused(phrase("another_vpn_bot_site_run_holds", "another vpn-bot-site run holds its lock")) from None
         yield
     finally:
         os.close(fd)
@@ -352,7 +412,7 @@ def write_file(ctx: Ctx, path: Path, data: bytes, mode: int, *, uid: int | None 
 def ensure_dir(ctx: Ctx, path: Path, mode: int) -> None:
     fence(ctx, path)
     if path.is_symlink():
-        raise Cannot(f"{ctx.unroot(path)} is a symlink")
+        raise Cannot(phrase("symlink", "{path} is a symlink", path=ctx.unroot(path)))
     path.mkdir(mode=mode, parents=True, exist_ok=True)
     os.chmod(path, mode)
 
@@ -427,9 +487,10 @@ def root_owned_dir(ctx: Ctx, path: Path) -> str | None:
     except OSError as exc:
         return f"{ctx.unroot(path)}: {exc.strerror}"
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-        return f"{ctx.unroot(path)} is not a directory"
+        return phrase("not_directory", "{path} is not a directory", path=ctx.unroot(path))
     if not SELFTEST and (st.st_uid != 0 or st.st_mode & 0o022):
-        return f"{ctx.unroot(path)} must be root-owned and writable by root only (uid {st.st_uid}, mode {st.st_mode & 0o7777:04o})"
+        return phrase("must_root_owned_writable_root_only", "{path} must be root-owned and writable by root only (uid {st_uid}, mode {st_mode})",
+                      path=ctx.unroot(path), st_uid=st.st_uid, st_mode=format(st.st_mode & 0o7777, "04o"))
     return None
 
 
@@ -593,10 +654,12 @@ def discover(ctx: Ctx) -> tuple[Site | None, list[str]]:
             if any(d.args[0] in SELFSTEAL_LISTENS for d in listens):
                 found.append((f, server))
     if not found:
-        return None, [f"no nginx vhost listens on {SELFSTEAL_ADDR} (the REALITY self-steal) — install Xray from the bot first"]
+        return None, [phrase("no_nginx_vhost_listens_reality_self", "no nginx vhost listens on {selfsteal_addr} (the REALITY self-steal) — install Xray from the bot first",
+                             selfsteal_addr=SELFSTEAL_ADDR)]
     if len(found) > 1:
-        return None, [f"{len(found)} nginx vhosts listen on {SELFSTEAL_ADDR}: "
-                      + ", ".join(ctx.unroot(f) for f, _ in found) + " — which one is the site cannot be told"]
+        return None, [phrase("nginx_vhosts_listen_which_one_site", "{count} nginx vhosts listen on {selfsteal_addr}: {found} — which one is the site cannot be told",
+                             count=len(found), selfsteal_addr=SELFSTEAL_ADDR,
+                             found=", ".join(ctx.unroot(f) for f, _ in found))]
     f, server = found[0]
     assert server.children is not None
     roots = [d.args[0] for d in server.children if d.name == "root" and d.args]
@@ -605,38 +668,44 @@ def discover(ctx: Ctx) -> tuple[Site | None, list[str]]:
             roots += [d.args[0] for d in loc.children if d.name == "root" and d.args]
     vhost = ctx.unroot(f)
     if not roots:
-        return None, [f"{vhost}: the vhost on {SELFSTEAL_ADDR} has no `root`"]
+        return None, [phrase("vhost_has_no_root", "{vhost}: the vhost on {selfsteal_addr} has no `root`",
+                             vhost=vhost, selfsteal_addr=SELFSTEAL_ADDR)]
     if len(set(roots)) > 1:
-        return None, [f"{vhost}: more than one `root` ({', '.join(sorted(set(roots)))})"]
+        return None, [phrase("more_than_one_root", "{vhost}: more than one `root` ({roots})",
+                             vhost=vhost, roots=', '.join(sorted(set(roots))))]
     docroot = roots[0]
     names = [n.lower() for d in server.children if d.name == "server_name" for n in d.args]
     domain = next((n for n in names if _DNS_NAME_RE.match(n)), "")
     if not domain:
         env_sni = read_env(ctx).get("HYSTERIA2_SNI", "").strip().lower()
         domain = env_sni if _DNS_NAME_RE.match(env_sni) else ""
-    problems = []
+    problems: list[str] = []
     if "$" in docroot:
-        problems.append(f"{vhost}: root {docroot} is not a literal path")
+        problems.append(phrase("root_not_literal_path", "{vhost}: root {docroot} is not a literal path",
+                               vhost=vhost, docroot=docroot))
     elif not docroot.startswith("/") or os.path.normpath(docroot) != docroot.rstrip("/") or \
             not docroot.startswith(DOCROOT_BASE + "/") or docroot.rstrip("/") == DOCROOT_BASE:
-        problems.append(f"{vhost}: root {docroot} is not a directory below {DOCROOT_BASE}/ — the helper swaps only there")
+        problems.append(phrase("root_not_directory_below_helper_swaps", "{vhost}: root {docroot} is not a directory below {docroot_base}/ — the helper swaps only there",
+                               vhost=vhost, docroot=docroot, docroot_base=DOCROOT_BASE))
     docroot = docroot.rstrip("/")
     if not domain:
-        problems.append(f"{vhost}: no server_name and no HYSTERIA2_SNI — the site's domain (its SNI) cannot be told")
+        problems.append(phrase("no_server_name_no_hysteria2_sni", "{vhost}: no server_name and no HYSTERIA2_SNI — the site's domain (its SNI) cannot be told",
+                               vhost=vhost))
     if any(d.name == "listen" and d.args and d.args[0] in SELFSTEAL_LISTENS and "proxy_protocol" in d.args
            for d in server.children):
         # Xray's REALITY with xver sends a PROXY header first: openssl / curl on loopback
         # cannot speak it, so neither the checks before the change nor verify could tell a
         # working site from a broken one.
-        problems.append(f"{vhost}: the vhost on {SELFSTEAL_ADDR} expects the PROXY protocol (Xray `xver`) — "
-                        "the helper's checks cannot reach it directly")
+        problems.append(phrase("vhost_expects_proxy_protocol_xray_xver", "{vhost}: the vhost on {selfsteal_addr} expects the PROXY protocol (Xray `xver`) — the helper's checks cannot reach it directly",
+                               vhost=vhost, selfsteal_addr=SELFSTEAL_ADDR))
     host_root = ctx.host(docroot)
     exists = host_root.exists() or host_root.is_symlink()
     if not problems:
         if host_root.is_symlink():
-            problems.append(f"{docroot} is a symlink — the helper swaps a directory, not a link")
+            problems.append(phrase("symlink_helper_swaps_directory_not_link", "{docroot} is a symlink — the helper swaps a directory, not a link",
+                                   docroot=docroot))
         elif exists and not host_root.is_dir():
-            problems.append(f"{docroot} exists and is not a directory")
+            problems.append(phrase("exists_not_directory", "{docroot} exists and is not a directory", docroot=docroot))
         else:
             why = root_owned_dir(ctx, host_root.parent)
             if why:
@@ -770,9 +839,9 @@ def member_path(raw: str, *, is_dir: bool) -> str | None:
     """The checked relative path of an archive entry; "" for the archive's own top ("./"),
     None for junk that is skipped (__MACOSX/, .DS_Store, Thumbs.db)."""
     if "\x00" in raw or "\\" in raw:
-        raise Refused(f"{raw[:120]!r}: a backslash or NUL in the name")
+        raise Refused(phrase("backslash_nul_name", "{raw}: a backslash or NUL in the name", raw=repr(raw[:120])))
     if raw.startswith("/"):
-        raise Refused(f"{raw[:120]!r}: an absolute path")
+        raise Refused(phrase("absolute_path", "{raw}: an absolute path", raw=repr(raw[:120])))
     parts = raw.split("/")
     while parts and parts[0] == ".":
         parts.pop(0)
@@ -784,18 +853,22 @@ def member_path(raw: str, *, is_dir: bool) -> str | None:
         return None
     for p in parts:
         if p in ("", ".", ".."):
-            raise Refused(f"{raw[:120]!r}: `..`, `.` or an empty part in the path")
+            raise Refused(phrase("empty_part_path", "{raw}: `..`, `.` or an empty part in the path", raw=repr(raw[:120])))
         if not _NAME_RE.match(p):
-            raise Refused(f"{raw[:120]!r}: {p[:60]!r} is not a plain name ([A-Za-z0-9_] then [A-Za-z0-9._~-]; no hidden names)")
+            raise Refused(phrase("not_plain_name_za_z0_9", "{raw}: {p} is not a plain name ([A-Za-z0-9_] then [A-Za-z0-9._~-]; no hidden names)",
+                                 raw=repr(raw[:120]), p=repr(p[:60])))
     if len(parts) > MAX_DEPTH:
-        raise Refused(f"{raw[:120]!r}: deeper than {MAX_DEPTH} levels")
+        raise Refused(phrase("deeper_than_levels", "{raw}: deeper than {max_depth} levels",
+                             raw=repr(raw[:120]), max_depth=MAX_DEPTH))
     rel = "/".join(parts)
     if len(rel) > MAX_PATH:
-        raise Refused(f"{raw[:120]!r}: a path longer than {MAX_PATH}")
+        raise Refused(phrase("path_longer_than", "{raw}: a path longer than {max_path}",
+                             raw=repr(raw[:120]), max_path=MAX_PATH))
     if not is_dir:
         ext = os.path.splitext(parts[-1])[1].lower()
         if ext not in STATIC_EXT:
-            raise Refused(f"{rel}: not a static file of the site ({', '.join(sorted(STATIC_EXT))})")
+            raise Refused(phrase("not_static_file_site", "{rel}: not a static file of the site ({static_ext})",
+                                 rel=rel, static_ext=', '.join(sorted(STATIC_EXT))))
     return rel
 
 
@@ -807,18 +880,22 @@ class _Budget:
     def file(self, rel: str, declared: int) -> None:
         self.files += 1
         if self.files > MAX_FILES:
-            raise Refused(f"more than {MAX_FILES} files")
+            raise Refused(phrase("more_than_files", "more than {max_files} files", max_files=MAX_FILES))
         if declared > MAX_FILE_BYTES:
-            raise Refused(f"{rel}: {declared} bytes, more than {MAX_FILE_BYTES} per file")
+            raise Refused(phrase("bytes_more_than_per_file", "{rel}: {declared} bytes, more than {max_file_bytes} per file",
+                                 rel=rel, declared=declared, max_file_bytes=MAX_FILE_BYTES))
         if self.size + max(declared, 0) > MAX_TOTAL_BYTES:
-            raise Refused(f"more than {MAX_TOTAL_BYTES} bytes unpacked")
+            raise Refused(phrase("more_than_bytes_unpacked", "more than {max_total_bytes} bytes unpacked",
+                                 max_total_bytes=MAX_TOTAL_BYTES))
 
     def add(self, rel: str, n: int, written: int) -> None:
         self.size += n
         if written > MAX_FILE_BYTES:
-            raise Refused(f"{rel}: more than {MAX_FILE_BYTES} bytes")
+            raise Refused(phrase("more_than_bytes", "{rel}: more than {max_file_bytes} bytes",
+                                 rel=rel, max_file_bytes=MAX_FILE_BYTES))
         if self.size > MAX_TOTAL_BYTES:
-            raise Refused(f"more than {MAX_TOTAL_BYTES} bytes unpacked")
+            raise Refused(phrase("more_than_bytes_unpacked", "more than {max_total_bytes} bytes unpacked",
+                                 max_total_bytes=MAX_TOTAL_BYTES))
 
 
 def _mkdirs(base: Path, rel: str) -> Path:
@@ -829,7 +906,7 @@ def _mkdirs(base: Path, rel: str) -> Path:
             os.mkdir(cur, 0o755)
         except FileExistsError:
             if cur.is_symlink() or not cur.is_dir():
-                raise Refused(f"{rel}: a file and a directory of the same name") from None
+                raise Refused(phrase("file_directory_same_name", "{rel}: a file and a directory of the same name", rel=rel)) from None
         else:
             os.chmod(cur, 0o755)  # noqa: S103 — a directory of the site: nginx reads it
     return cur
@@ -843,7 +920,8 @@ def _write_member(base: Path, rel: str, src: IO[bytes], budget: _Budget, declare
     try:
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     except FileExistsError:
-        raise Refused(f"{rel}: twice in the archive (or a file and a directory of the same name)") from None
+        raise Refused(phrase("twice_archive_file_directory_same_name", "{rel}: twice in the archive (or a file and a directory of the same name)",
+                             rel=rel)) from None
     written = 0
     with os.fdopen(fd, "wb") as out:
         while True:
@@ -852,7 +930,7 @@ def _write_member(base: Path, rel: str, src: IO[bytes], budget: _Budget, declare
                 break
             written += len(chunk)
             if declared >= 0 and written > declared:
-                raise Refused(f"{rel}: more data than its header says")
+                raise Refused(phrase("more_data_than_header_says", "{rel}: more data than its header says", rel=rel))
             budget.add(rel, len(chunk), written)
             out.write(chunk)
     os.chmod(target, 0o644)
@@ -873,7 +951,8 @@ class _Limited(io.RawIOBase):
         data = self.inner.read(len(b))
         self.seen += len(data)
         if self.seen > self.limit:
-            raise Refused(f"more than {MAX_TOTAL_BYTES} bytes unpacked")
+            raise Refused(phrase("more_than_bytes_unpacked", "more than {max_total_bytes} bytes unpacked",
+                                 max_total_bytes=MAX_TOTAL_BYTES))
         b[: len(data)] = data
         return len(data)
 
@@ -883,11 +962,11 @@ def _unpack_zip(archive: Path, dest: Path, budget: _Budget) -> int:
     try:
         zf = zipfile.ZipFile(archive)
     except (zipfile.BadZipFile, OSError) as exc:
-        raise Refused(f"not a readable zip: {exc}") from None
+        raise Refused(phrase("not_readable_zip", "not a readable zip: {exc}", exc=exc)) from None
     with zf:
         infos = zf.infolist()
         if len(infos) > MAX_FILES * 2:
-            raise Refused(f"more than {MAX_FILES} files")
+            raise Refused(phrase("more_than_files", "more than {max_files} files", max_files=MAX_FILES))
         seen: set[str] = set()
         for info in infos:
             mode = info.external_attr >> 16
@@ -896,23 +975,25 @@ def _unpack_zip(archive: Path, dest: Path, budget: _Budget) -> int:
             # Python's writestr: permissions only) the entry is a file or, by its name, a dir.
             if info.create_system == 3 and stat.S_IFMT(mode):
                 if stat.S_ISLNK(mode):
-                    raise Refused(f"{info.filename[:120]!r}: a symlink")
+                    raise Refused(phrase("symlink_2", "{filename}: a symlink", filename=repr(info.filename[:120])))
                 if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
-                    raise Refused(f"{info.filename[:120]!r}: not a regular file or a directory")
+                    raise Refused(phrase("not_regular_file_directory", "{filename}: not a regular file or a directory",
+                                         filename=repr(info.filename[:120])))
             if info.flag_bits & 0x1:
-                raise Refused(f"{info.filename[:120]!r}: encrypted")
+                raise Refused(phrase("encrypted", "{filename}: encrypted", filename=repr(info.filename[:120])))
             rel = member_path(info.filename, is_dir=is_dir)
             if not rel:
                 skipped += rel is None
                 continue
             if rel in seen:
-                raise Refused(f"{rel}: twice in the archive")
+                raise Refused(phrase("twice_archive", "{rel}: twice in the archive", rel=rel))
             seen.add(rel)
             if is_dir:
                 _mkdirs(dest, rel)
                 continue
             if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                raise Refused(f"{rel}: compression method {info.compress_type} (only stored / deflated)")
+                raise Refused(phrase("compression_method_only_stored_deflated", "{rel}: compression method {compress_type} (only stored / deflated)",
+                                     rel=rel, compress_type=info.compress_type))
             budget.file(rel, info.file_size)
             try:
                 with zf.open(info) as src:
@@ -942,21 +1023,23 @@ def _unpack_tar_gz(archive: Path, dest: Path, budget: _Budget) -> int:
                     # (512 bytes each) would otherwise make ~130 000 directories here.
                     entries += 1
                     if entries > MAX_FILES * 2:
-                        raise Refused(f"more than {MAX_FILES * 2} entries in the archive")
+                        raise Refused(phrase("more_than_entries_archive", "more than {max_files} entries in the archive",
+                                             max_files=MAX_FILES * 2))
                     if member.issym():
-                        raise Refused(f"{member.name[:120]!r}: a symlink")
+                        raise Refused(phrase("symlink_3", "{name}: a symlink", name=repr(member.name[:120])))
                     if member.islnk():
-                        raise Refused(f"{member.name[:120]!r}: a hard link")
+                        raise Refused(phrase("hard_link", "{name}: a hard link", name=repr(member.name[:120])))
                     if member.issparse():
-                        raise Refused(f"{member.name[:120]!r}: a sparse file")
+                        raise Refused(phrase("sparse_file", "{name}: a sparse file", name=repr(member.name[:120])))
                     if not (member.isreg() or member.isdir()):
-                        raise Refused(f"{member.name[:120]!r}: not a regular file or a directory (a device, a FIFO, …)")
+                        raise Refused(phrase("not_regular_file_directory_device_fifo", "{name}: not a regular file or a directory (a device, a FIFO, …)",
+                                             name=repr(member.name[:120])))
                     rel = member_path(member.name, is_dir=member.isdir())
                     if not rel:
                         skipped += rel is None
                         continue
                     if rel in seen and not member.isdir():
-                        raise Refused(f"{rel}: twice in the archive")
+                        raise Refused(phrase("twice_archive", "{rel}: twice in the archive", rel=rel))
                     seen.add(rel)
                     if member.isdir():
                         _mkdirs(dest, rel)
@@ -964,10 +1047,10 @@ def _unpack_tar_gz(archive: Path, dest: Path, budget: _Budget) -> int:
                     budget.file(rel, member.size)
                     src = tar.extractfile(member)
                     if src is None:
-                        raise Refused(f"{rel}: unreadable member")
+                        raise Refused(phrase("unreadable_member", "{rel}: unreadable member", rel=rel))
                     _write_member(dest, rel, src, budget, member.size)
     except (tarfile.TarError, OSError, EOFError, zlib_error()) as exc:
-        raise Refused(f"not a readable tar.gz: {exc}") from None
+        raise Refused(phrase("not_readable_tar_gz", "not a readable tar.gz: {exc}", exc=exc)) from None
     return skipped
 
 
@@ -978,7 +1061,7 @@ def archive_kind(path: Path) -> str:
         return "zip"
     if head[:2] == b"\x1f\x8b":
         return "tar.gz"
-    raise Refused("the file is neither a zip nor a tar.gz (by its first bytes)")
+    raise Refused(phrase("file_neither_zip_nor_tar_gz", "the file is neither a zip nor a tar.gz (by its first bytes)"))
 
 
 def unpack(ctx: Ctx, archive: Path, dest: Path) -> Unpacked:
@@ -1001,7 +1084,7 @@ def unpack(ctx: Ctx, archive: Path, dest: Path) -> Unpacked:
             top = entries[0]
             unwrapped = entries[0].name + "/"
     if not (top / "index.html").is_file():
-        raise Refused("no index.html at the top of the archive (or in its one folder)")
+        raise Refused(phrase("no_index_html_top_archive_one", "no index.html at the top of the archive (or in its one folder)"))
     os.chmod(top, 0o755)  # noqa: S103 — a directory of the site: nginx reads it
     return Unpacked(tree=top, unwrapped=unwrapped, skipped=skipped, files=budget.files, size=budget.size)
 
@@ -1018,24 +1101,28 @@ def take_upload(ctx: Ctx, digest: str, work: Path) -> tuple[Path, str]:
     try:
         dfd = os.open(updir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError as exc:
-        raise Refused(f"{UPLOAD_DIR}: {exc.strerror} — send the archive to the bot again") from None
+        raise Refused(phrase("send_archive_bot_again", "{upload_dir}: {exc} — send the archive to the bot again",
+                             upload_dir=UPLOAD_DIR, exc=exc.strerror)) from None
     try:
         try:
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
         except OSError as exc:
-            raise Refused(f"{UPLOAD_FILE}: {exc.strerror} — send the archive to the bot again") from None
+            raise Refused(phrase("send_archive_bot_again_2", "{upload_file}: {exc} — send the archive to the bot again",
+                                 upload_file=UPLOAD_FILE, exc=exc.strerror)) from None
         with os.fdopen(fd, "rb") as fh:
             st = os.fstat(fh.fileno())
             if not stat.S_ISREG(st.st_mode):
-                raise Refused(f"{UPLOAD_FILE} is not a regular file")
+                raise Refused(phrase("not_regular_file_2", "{upload_file} is not a regular file", upload_file=UPLOAD_FILE))
             if st.st_size <= 0 or st.st_size > MAX_ARCHIVE_BYTES:
-                raise Refused(f"{UPLOAD_FILE}: {st.st_size} bytes (1..{MAX_ARCHIVE_BYTES})")
+                raise Refused(phrase("bytes_1", "{upload_file}: {st_size} bytes (1..{max_archive_bytes})",
+                                     upload_file=UPLOAD_FILE, st_size=st.st_size, max_archive_bytes=MAX_ARCHIVE_BYTES))
             data = fh.read(MAX_ARCHIVE_BYTES + 1)
         if len(data) > MAX_ARCHIVE_BYTES:
-            raise Refused(f"{UPLOAD_FILE}: more than {MAX_ARCHIVE_BYTES} bytes")
+            raise Refused(phrase("more_than_bytes_2", "{upload_file}: more than {max_archive_bytes} bytes",
+                                 upload_file=UPLOAD_FILE, max_archive_bytes=MAX_ARCHIVE_BYTES))
         sha = hashlib.sha256(data).hexdigest()
         if not sha.startswith(digest):
-            raise Refused("the upload is not the archive this run was started for (its sha256 differs) — send it again")
+            raise Refused(phrase("upload_not_archive_run_started_sha256", "the upload is not the archive this run was started for (its sha256 differs) — send it again"))
         archive = work / "archive"
         write_file(ctx, archive, data, 0o600)
         with contextlib.suppress(OSError):
@@ -1116,7 +1203,7 @@ class Check:
 def check_nginx(ctx: Ctx) -> Check:
     rc, out = run(ctx, ["systemctl", "is-active", NGINX_UNIT])
     active = rc == 0 and out.strip().splitlines()[-1:] == ["active"]
-    return Check(f"unit:{NGINX_UNIT}", active, f"{NGINX_UNIT} {'active' if active else 'NOT active'}")
+    return Check(f"unit:{NGINX_UNIT}", active, phrase("unit_active", "{unit} active", unit=NGINX_UNIT) if active else phrase("unit_not_active", "{unit} NOT active", unit=NGINX_UNIT))
 
 
 def check_tls(ctx: Ctx, domain: str) -> Check:
@@ -1126,8 +1213,9 @@ def check_tls(ctx: Ctx, domain: str) -> Check:
     alpn = bool(re.search(r"^ALPN protocol:\s*h2\b", out, re.MULTILINE))
     verified = rc == 0 and ("Verification: OK" in out or "Verify return code: 0" in out)
     return Check("tls", alpn and verified, f"{SELFSTEAL_ADDR} SNI {domain}: " + ", ".join([
-        "the domain's certificate" if verified else "certificate NOT verified for the domain",
-        "ALPN h2" if alpn else "no ALPN h2"]))
+        phrase("tls_domain_certificate", "the domain's certificate") if verified else
+        phrase("certificate_not_verified_domain", "certificate NOT verified for the domain"),
+        "ALPN h2" if alpn else phrase("no_alpn_h2", "no ALPN h2")]))
 
 
 def check_pages(ctx: Ctx, domain: str, pages: Sequence[str]) -> list[Check]:
@@ -1145,8 +1233,10 @@ def check_pages(ctx: Ctx, domain: str, pages: Sequence[str]) -> list[Check]:
         for n, page in enumerate(batch):
             code, version = answers[n] if n < len(answers) else ("000", "")
             ok = code == "200" and version == "2"
-            checks.append(Check(f"page:{page}", ok, f"GET {page} → {code if code != '000' else 'no answer'}"
-                                + (f" over HTTP/{version}" if version and version != "0" else "")))
+            checks.append(Check(f"page:{page}", ok, (
+                phrase("page_no_answer", "GET {path} → no answer", path=page) if code == "000"
+                else phrase("page_answers", "GET {path} → {code} over HTTP/{version}", path=page, code=code, version=version)
+                if version and version != "0" else f"GET {page} → {code}")))
         if rc != 0 and len(answers) < len(batch):
             ctx.log(f"curl exit {rc}: {out.strip()[-300:]}")
     return checks
@@ -1209,11 +1299,13 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
     plan.update(docroot=site.docroot, domain=site.domain, vhost=site.vhost)
     journal = load_journal(ctx)
     if journal.get("state") in ("applying", "applied", "committing"):
-        plan["blocking"].append(f"run #{journal.get('run')} left an unfinished change of the site — `vpn-bot-site recover` first")
+        plan["blocking"].append(phrase("run_left_unfinished_change_site_vpn", "run #{run} left an unfinished change of the site — `vpn-bot-site recover` first",
+                                       run=journal.get('run')))
     state = load_state(ctx)
     current = scan_tree(ctx.host(site.docroot)) if site.exists else Tree()
     if not current.complete:
-        plan["blocking"].append(f"{site.docroot}: more than {SCAN_MAX_FILES} files or {SCAN_MAX_BYTES} bytes — not a decoy site this helper replaces")
+        plan["blocking"].append(phrase("more_than_files_bytes_not_decoy", "{docroot}: more than {scan_max_files} files or {scan_max_bytes} bytes — not a decoy site this helper replaces",
+                                       docroot=site.docroot, scan_max_files=SCAN_MAX_FILES, scan_max_bytes=SCAN_MAX_BYTES))
     cur = current_record(state)
     plan["current"] = {**_tree_json(current), "exists": site.exists, "deployed_at": cur.get("deployed_at"),
                        "known": bool(cur) and cur.get("tree") == current.digest}
@@ -1233,10 +1325,10 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
             write_file(ctx, work / "upload.json", json.dumps(meta, sort_keys=True).encode(), 0o600)
         meta = load_json(work / "upload.json")
         if not meta.get("tree_rel") or not str(meta.get("archive", "")).startswith(digest):
-            raise Refused("this run has no unpacked archive — start it again")
+            raise Refused(phrase("run_has_no_unpacked_archive_start", "this run has no unpacked archive — start it again"))
         new_root = work / str(meta["tree_rel"])
         if not os.path.realpath(new_root).startswith(os.path.realpath(work) + "/"):
-            raise Refused("the run's unpacked tree is outside its directory")
+            raise Refused(phrase("run_unpacked_tree_outside_directory", "the run's unpacked tree is outside its directory"))
         new = scan_tree(new_root)
         plan["new"] = {**_tree_json(new), "archive": meta["archive"], "unwrapped": meta.get("unwrapped") or "",
                        "skipped": meta.get("skipped") or 0, "source": "upload"}
@@ -1244,7 +1336,7 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
     elif action == "revert":
         target = revert_target(state)
         if target is None:
-            plan["blocking"].append("no kept version to go back to (the first deploy keeps the one it replaces)")
+            plan["blocking"].append(phrase("no_kept_version_go_back_first", "no kept version to go back to (the first deploy keeps the one it replaces)"))
             return _seal(plan)
         rel_dir = ctx.host(f"{RELEASES_DIR}/{target['id']}")
         new = scan_tree(rel_dir)
@@ -1252,9 +1344,11 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
                        "archive": target.get("archive"), "source": "revert"}
         plan["source_dir"] = ctx.unroot(rel_dir)
         if new.digest != target.get("tree"):
-            plan["warnings"].append(f"the kept version {target['id']} differs from what was recorded when it was kept")
+            plan["warnings"].append(phrase("kept_version_differs_from_what_recorded", "the kept version {id} differs from what was recorded when it was kept",
+                                           id=target['id']))
         if not (rel_dir / "index.html").is_file():
-            plan["blocking"].append(f"the kept version {target['id']} has no index.html")
+            plan["blocking"].append(phrase("kept_version_has_no_index_html", "the kept version {id} has no index.html",
+                                           id=target['id']))
     else:
         raise Refused(f"unknown action {action!r}")
     plan["diff"] = _diff(current, new)
@@ -1273,7 +1367,7 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
                    "removed": [p for p in pool_before if p not in set(pool_after)] if changed else [],
                    "keys_moved": moved, "keys_with_spx": with_spx}
     if enabled and not pool_after:
-        plan["blocking"].append("the new site has no page a spiderX path can name, and XRAY_SPIDER_X_POOL is in use")
+        plan["blocking"].append(phrase("new_site_has_no_page_spiderx", "the new site has no page a spiderX path can name, and XRAY_SPIDER_X_POOL is in use"))
     # The store after commit: the replaced tree is added (when there was one), the version
     # a revert takes is removed from it, the oldest go past KEEP_RELEASES (commit's prune).
     taken = plan["new"].get("release")
@@ -1284,12 +1378,14 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
                      "drop": [str(r["id"]) for r in after[: max(0, n_after - KEEP_RELEASES)]]}
     plan["hy2"] = hy2_layout(ctx)
     if plan["hy2"]["layout"] == "file":
-        plan["warnings"].append(f"Hysteria2's masquerade reads its own copy ({plan['hy2']['detail'] or '?'}, type: file): "
-                                "it shows the new site only once deploy/vpn-bot-decoy-freshen.sh mirrored it")
+        plan["warnings"].append(phrase("hysteria2_masquerade_reads_own_copy_type", "Hysteria2's masquerade reads its own copy ({detail}, type: file): it shows the new site only once deploy/vpn-bot-decoy-freshen.sh mirrored it",
+                                       detail=plan['hy2']['detail'] or '?'))
     elif plan["hy2"]["layout"] == "other":
-        plan["warnings"].append(f"Hysteria2's masquerade proxies to {plan['hy2']['detail']}, not to {SELFSTEAL_ADDR}")
+        plan["warnings"].append(phrase("hysteria2_masquerade_proxies_not", "Hysteria2's masquerade proxies to {detail}, not to {selfsteal_addr}",
+                                       detail=plan['hy2']['detail'], selfsteal_addr=SELFSTEAL_ADDR))
     if current.symlinks:
-        plan["warnings"].append(f"the live site has {len(current.symlinks)} symlink(s): they are kept with the old version, the new one has none")
+        plan["warnings"].append(phrase("live_site_has_symlink_they_kept", "the live site has {count} symlink(s): they are kept with the old version, the new one has none",
+                                       count=len(current.symlinks)))
     if new.files and new.digest == current.digest:
         plan["nothing_to_do"] = True
     if not plan["blocking"] and not plan["nothing_to_do"]:
@@ -1299,15 +1395,16 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
         tls = check_tls(ctx, site.domain)
         plan["checks"] = [nginx.as_json(), tls.as_json()]
         if not nginx.ok:
-            plan["blocking"].append(f"{NGINX_UNIT} is not active — the site has nobody serving it")
+            plan["blocking"].append(phrase("not_active_site_has_nobody_serving", "{nginx_unit} is not active — the site has nobody serving it",
+                                           nginx_unit=NGINX_UNIT))
         elif not tls.ok:
-            plan["blocking"].append(f"the self-steal does not answer as it must before the change ({tls.text}) — "
-                                    "fix the certificate first («🔐 Сертификат и DNS»)")
+            plan["blocking"].append(phrase("self_steal_does_not_answer_as", "the self-steal does not answer as it must before the change ({text}) — fix the certificate first («🔐 Сертификат и DNS»)",
+                                           text=tls.text))
         elif site.exists:
             (root_page,) = check_pages(ctx, site.domain, ["/"])
             plan["checks"].append(root_page.as_json())
             if not root_page.ok:
-                plan["warnings"].append(f"the live site answers {root_page.text}")
+                plan["warnings"].append(phrase("live_site_answers", "the live site answers {text}", text=root_page.text))
     plan["release_id"] = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{(current.digest or '0' * 12)[:12]}"
     return _seal(plan)
 
@@ -1347,13 +1444,15 @@ def step_stage(ctx: Ctx, plan: Mapping[str, Any], journal: dict[str, Any]) -> No
             target_dir = stage if rel == "." else stage / rel
             for d in sorted(dirs):
                 if os.path.islink(os.path.join(cur, d)):
-                    raise StepFailed("site_stage", f"{rel}/{d}: a symlink in the unpacked tree")
+                    raise StepFailed("site_stage", phrase("symlink_unpacked_tree", "{rel}/{d}: a symlink in the unpacked tree",
+                                                          rel=rel, d=d))
                 os.mkdir(target_dir / d, 0o755)
                 os.chmod(target_dir / d, 0o755)  # noqa: S103 — a directory of the site: nginx reads it
             for f in sorted(files):
                 s = Path(cur) / f
                 if not stat.S_ISREG(os.lstat(s).st_mode):
-                    raise StepFailed("site_stage", f"{rel}/{f}: not a regular file in the unpacked tree")
+                    raise StepFailed("site_stage", phrase("not_regular_file_unpacked_tree", "{rel}/{f}: not a regular file in the unpacked tree",
+                                                          rel=rel, f=f))
                 shutil.copyfile(s, target_dir / f, follow_symlinks=False)
                 os.chmod(target_dir / f, 0o644)
         os.chmod(stage, 0o755)  # noqa: S103 — a directory of the site: nginx reads it
@@ -1361,7 +1460,7 @@ def step_stage(ctx: Ctx, plan: Mapping[str, Any], journal: dict[str, Any]) -> No
         copy_tree(ctx, src, stage)
     tree = scan_tree(stage)
     if tree.digest != plan["new"]["tree"]:
-        raise StepFailed("site_stage", "the staged tree is not the planned one")
+        raise StepFailed("site_stage", phrase("staged_tree_not_planned_one", "the staged tree is not the planned one"))
     fault(ctx, "site_stage")
 
 
@@ -1424,7 +1523,7 @@ def rollback_journal(ctx: Ctx, journal: dict[str, Any]) -> list[str]:
             journal["env"] = None
             save_journal(ctx, journal)
         except OSError as exc:
-            errors.append(f".env not restored: {exc}")
+            errors.append(phrase("env_not_restored", ".env not restored: {exc}", exc=exc))
     if "state_before" in journal:
         # commit had begun: state.json back as it was (no file: none again).
         try:
@@ -1438,7 +1537,7 @@ def rollback_journal(ctx: Ctx, journal: dict[str, Any]) -> list[str]:
             del journal["state_before"]
             save_journal(ctx, journal)
         except OSError as exc:
-            errors.append(f"state.json not restored: {exc}")
+            errors.append(phrase("state_json_not_restored", "state.json not restored: {exc}", exc=exc))
     docroot = ctx.host(str(journal["docroot"]))
     stage = ctx.host(str(journal["stage"]))
     old_at = journal.get("old_at")
@@ -1471,13 +1570,13 @@ def rollback_journal(ctx: Ctx, journal: dict[str, Any]) -> list[str]:
             planned_new = journal.get("new_tree")
             if planned_new and scan_tree(docroot).digest == planned_new:
                 if not exchange(ctx, stage, docroot):
-                    errors.append("cannot exchange back: no RENAME_EXCHANGE")
+                    errors.append(phrase("cannot_exchange_back_no_rename_exchange", "cannot exchange back: no RENAME_EXCHANGE"))
         journal["swap"] = None
         save_journal(ctx, journal)
         if stage.exists() or stage.is_symlink():
             remove_tree(ctx, stage)
     except OSError as exc:
-        errors.append(f"the site not swapped back: {exc}")
+        errors.append(phrase("site_not_swapped_back", "the site not swapped back: {exc}", exc=exc))
     return errors
 
 
@@ -1491,7 +1590,7 @@ def cleanup_work(ctx: Ctx, run_id: int) -> None:
 # --------------------------------------------------------------------------- #
 def out(ctx: Ctx, result: Mapping[str, Any], text: str) -> None:
     if ctx.json_out:
-        print(json.dumps(result, sort_keys=True), flush=True)
+        print(json.dumps(coded(result), sort_keys=True), flush=True)
     else:
         print(text)
 
@@ -1533,11 +1632,13 @@ def cmd_status(ctx: Ctx) -> int:
     target = revert_target(state)
     result["revert_to"] = target["id"] if target else None
     result["ok"] = site is not None and not problems
-    text = [f"site: {result.get('docroot', '?')} ({result.get('domain', '?')})"]
+    text: list[str] = [phrase("site", "site: {docroot} ({domain})",
+                              docroot=result.get('docroot', '?'), domain=result.get('domain', '?'))]
     if "current" in result:
         c = result["current"]
-        text.append(f"version: {str(c['tree'])[:12] or '?'} · {c['pages']} page(s), {c['files']} file(s) · "
-                    f"deployed {c['deployed_at'] or 'by hand'}")
+        text.append(phrase("version_page_file_deployed", "version: {tree} · {pages} page(s), {files} file(s) · deployed {deployed_at}",
+                           tree=str(c['tree'])[:12] or '?', pages=c['pages'], files=c['files'],
+                           deployed_at=c['deployed_at'] or phrase("hand_2", "by hand")))
     text += [f"problem: {p}" for p in problems]
     text.append(f"kept: {', '.join(r['id'] for r in result['releases']) or 'none'}")
     out(ctx, result, "\n".join(text))
@@ -1594,7 +1695,7 @@ def cmd_apply(ctx: Ctx, run_id: int, expect: str) -> int:
     with helper_lock(ctx):
         saved = load_json(work_dir(ctx, run_id) / "plan.json")
         if not saved:
-            raise Refused("no plan of this run — plan it first")
+            raise Refused(phrase("no_plan_run_plan_first", "no plan of this run — plan it first"))
         new = saved.get("new") or {}
         digest = str(new.get("archive") or "")[:16] if saved.get("action") == "deploy" else ""
         plan = make_plan(ctx, run_id, str(saved.get("action")), digest=digest)
@@ -1602,11 +1703,11 @@ def cmd_apply(ctx: Ctx, run_id: int, expect: str) -> int:
             out(ctx, {"ok": False, "error": "blocked", "blocking": plan["blocking"]}, "\n".join(plan["blocking"]))
             return EXIT_REFUSED
         if plan["sha256"] != expect:
-            out(ctx, {"ok": False, "error": "plan_changed", "detail": "the site, the archive or the pool changed since the plan"},
-                "the plan changed: nothing was done — plan it again")
+            out(ctx, {"ok": False, "error": "plan_changed", "detail": phrase("site_archive_pool_changed_since_plan", "the site, the archive or the pool changed since the plan")},
+                phrase("plan_changed_nothing_done_plan_again", "the plan changed: nothing was done — plan it again"))
             return EXIT_REFUSED
         if plan["nothing_to_do"]:
-            out(ctx, {"ok": True, "nothing_to_do": True}, "nothing to do: the site already is this version")
+            out(ctx, {"ok": True, "nothing_to_do": True}, phrase("nothing_do_site_already_version", "nothing to do: the site already is this version"))
             return EXIT_OK
         site = Site(docroot=plan["docroot"], domain=plan["domain"], vhost=plan["vhost"], exists=plan["current"]["exists"])
         stage, old_path = stage_paths(site, run_id)
@@ -1638,40 +1739,45 @@ def cmd_apply(ctx: Ctx, run_id: int, expect: str) -> int:
             if not errors:
                 cleanup_work(ctx, run_id)
             out(ctx, {"ok": False, "error": "step_failed", "failed_step": current_step, "detail": detail,
-                      "rollback_errors": errors}, f"{current_step} failed: {detail}; rolled back"
-                + (f" INCOMPLETELY: {'; '.join(errors)}" if errors else ""))
+                      "rollback_errors": errors}, phrase("failed_rolled_back", "{current_step} failed: {detail}; rolled back{errors}",
+                                                         current_step=current_step, detail=detail,
+                                                         errors=phrase("incompletely", " INCOMPLETELY: {errors}", errors='; '.join(errors)) if errors else ""))
             return EXIT_ROLLED_BACK if not errors else EXIT_ROLLBACK_FAILED
         journal["state"] = "applied"
         save_journal(ctx, journal)
     out(ctx, {"ok": True, "atomic": journal.get("atomic", True), "env_changed": env_changed, "docroot": plan["docroot"],
               "tree": plan["new"]["tree"], "pool": plan["spx"]["after"] if env_changed else None},
-        f"the site is {plan['new']['tree'][:12]} ({'one atomic exchange' if journal.get('atomic', True) else 'two renames'})")
+        phrase("site_2", "the site is {tree} ({atomic})",
+               tree=plan['new']['tree'][:12],
+               atomic=phrase("one_atomic_exchange", "one atomic exchange") if journal.get('atomic', True) else phrase("two_renames", "two renames")))
     return EXIT_OK
 
 
 def cmd_verify(ctx: Ctx, run_id: int) -> int:
     plan = load_json(work_dir(ctx, run_id) / "plan.json")
     if not plan:
-        raise Refused("no plan of this run")
+        raise Refused(phrase("no_plan_run", "no plan of this run"))
     journal = load_journal(ctx)
     checks: list[Check] = []
     docroot = ctx.host(str(plan["docroot"]))
     tree = scan_tree(docroot)
     checks.append(Check("tree", tree.digest == plan["new"]["tree"],
-                        f"{plan['docroot']} is {tree.digest[:12] or '?'}" + ("" if tree.digest == plan["new"]["tree"]
-                                                                            else f", the plan's is {plan['new']['tree'][:12]}")))
+                        phrase("site_files_are", "the files in {docroot}: {digest}{digest2}",
+                               docroot=plan['docroot'], digest=tree.digest[:12] or '?',
+                               digest2="" if tree.digest == plan["new"]["tree"] else phrase("plan_3", ", the plan's is {tree}", tree=plan['new']['tree'][:12]))))
     checks.append(check_nginx(ctx))
     checks.append(check_tls(ctx, str(plan["domain"])))
     pages = tree.pages()
     if "/" not in pages:
-        checks.append(Check("page:/", False, "the site has no index.html"))
+        checks.append(Check("page:/", False, phrase("site_has_no_index_html", "the site has no index.html")))
     checks += check_pages(ctx, str(plan["domain"]), pages)
     spx = plan.get("spx") or {}
     if spx.get("changed"):
         now = parse_pool(read_env(ctx).get(POOL_KEY))
         checks.append(Check("spx_pool", now == list(spx["after"]),
-                            f"{POOL_KEY}: {len(now)} path(s) of the new site" if now == list(spx["after"])
-                            else f"{POOL_KEY} is not the planned pool"))
+                            phrase("path_new_site", "{pool_key}: {count} path(s) of the new site",
+                                   pool_key=POOL_KEY, count=len(now)) if now == list(spx["after"])
+                            else phrase("not_planned_pool", "{pool_key} is not the planned pool", pool_key=POOL_KEY)))
     ok = all(c.ok for c in checks)
     out(ctx, {"ok": ok, "checks": [c.as_json() for c in checks], "journal": journal.get("state")},
         "\n".join(f"{'ok ' if c.ok else 'FAIL'} {c.key}: {c.text}" for c in checks))
@@ -1694,10 +1800,11 @@ def cmd_commit(ctx: Ctx, run_id: int) -> int:
     with helper_lock(ctx):
         journal = load_journal(ctx)
         if journal.get("run") != run_id or journal.get("state") not in ("applied", "committing"):
-            raise Refused(f"no applied change of run #{run_id} to commit (journal: {journal.get('state') or 'none'})")
+            raise Refused(phrase("no_applied_change_run_commit_journal", "no applied change of run #{run_id} to commit (journal: {state})",
+                                 run_id=run_id, state=journal.get('state') or phrase("none", "none")))
         plan = load_json(work_dir(ctx, run_id) / "plan.json")
         if not plan:
-            raise Refused("no plan of this run")
+            raise Refused(phrase("no_plan_run", "no plan of this run"))
         state = load_state(ctx)
         journal["state"] = "committing"
         journal["state_before"] = load_json(ctx.host(STATE_FILE))
@@ -1743,18 +1850,21 @@ def cmd_commit(ctx: Ctx, run_id: int) -> int:
             try:
                 remove_tree(ctx, ctx.host(f"{RELEASES_DIR}/{taken}"))
             except OSError as exc:
-                warnings.append(f"the kept copy {taken} could not be removed: {exc}")
+                warnings.append(phrase("kept_copy_could_not_removed", "the kept copy {taken} could not be removed: {exc}",
+                                       taken=taken, exc=exc))
         dropped = prune(ctx, state)
         if dropped:
             try:
                 save_state(ctx, state)
             except OSError as exc:
-                warnings.append(f"state.json after the prune: {exc}")
+                warnings.append(phrase("state_json_after_prune", "state.json after the prune: {exc}", exc=exc))
         cleanup_work(ctx, run_id)
     spx = plan.get("spx") or {}
     out(ctx, {"ok": True, "kept": journal.get("old_at"), "dropped": dropped, "warnings": warnings,
               "pool_changed": bool(spx.get("changed")), "pool": spx.get("after") if spx.get("changed") else None},
-        f"committed; kept {journal.get('old_at') or 'nothing'}; dropped {', '.join(dropped) or 'nothing'}")
+        phrase("committed_kept_dropped", "committed; kept {old_at}; dropped {dropped}",
+               old_at=journal.get('old_at') or phrase("nothing", "nothing"),
+               dropped=', '.join(dropped) or phrase("nothing", "nothing")))
     return EXIT_OK
 
 
@@ -1765,7 +1875,7 @@ def cmd_rollback(ctx: Ctx, run_id: int | None) -> int:
                 journal.get("state") in ("committed", "rolled_back", "recovered"):
             if run_id is not None:
                 cleanup_work(ctx, run_id)
-            out(ctx, {"ok": True, "nothing_to_do": True, "journal": journal.get("state")}, "nothing to roll back")
+            out(ctx, {"ok": True, "nothing_to_do": True, "journal": journal.get("state")}, phrase("nothing_roll_back", "nothing to roll back"))
             return EXIT_OK
         errors = rollback_journal(ctx, journal)
         journal["state"] = ("rolled_back" if run_id is not None else "recovered") if not errors else "rollback_failed"
@@ -1774,7 +1884,8 @@ def cmd_rollback(ctx: Ctx, run_id: int | None) -> int:
         if not errors:
             cleanup_work(ctx, int(journal.get("run") or 0))
     out(ctx, {"ok": not errors, "rollback_errors": errors, "run": journal.get("run")},
-        "rolled back" if not errors else "rollback incomplete: " + "; ".join(errors))
+        phrase("rolled_back", "rolled back") if not errors else phrase("rollback_incomplete", "rollback incomplete: {errors}",
+                                                errors="; ".join(errors)))
     return EXIT_OK if not errors else EXIT_ROLLBACK_FAILED
 
 
@@ -1845,7 +1956,7 @@ def _fail(ctx: Ctx | None, code: int, kind: str, detail: str) -> int:
     if ctx is not None:
         ctx.log(f"{kind}: {detail}")
         if ctx.json_out:
-            print(json.dumps({"ok": False, "error": kind, "detail": redact(detail), "blocking": [redact(detail)]}), flush=True)
+            print(json.dumps(coded({"ok": False, "error": kind, "detail": detail, "blocking": [detail]}, redact)), flush=True)
             return code
     print(f"vpn-bot-site: {kind}: {redact(detail)}", file=sys.stderr)
     return code

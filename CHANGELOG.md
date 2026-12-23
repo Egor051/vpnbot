@@ -34,6 +34,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   «Пакеты ОС» say the state, the cause and what to press: «✅ Уже стоит последняя версия (v3.6.0)» instead of
   `noop — already at or past v3.6.0`. A relay with an older agent reads the same before its update.
   `tests/test_russian_screens.py` renders these screens and fails on an English word outside the terms.
+- **The wizard is in Russian** (`vpn-bot-wizard-*`, `vpn-bot-cert`, `vpn-bot-site`, `vpn-bot-ssh-port`,
+  `vpn-bot-ufw-apply`, `vpn-bot-protocol-install`). Plans, progress, findings, failed steps and results of
+  every mode carry codes: the certificate, the site, the domain and the IP, the backup and the restore, the
+  protocols, Xray and Hysteria2, the keys, the reboot and the packages; so do the notes of the first setup and
+  the plan and report of «Удалить с сервера». A finding is titled with the name of its check («открытые
+  порты» instead of `listeners`), and the block of `deploy.sh` is one sentence with the block in the details.
+  `tests/test_russian_wizard.py` shows 250 answers of the helpers in Russian, with their codes and without.
 
 ### Changed
 

@@ -271,9 +271,9 @@ def parse_status(text: str) -> StatusSnapshot:
             snap.step = step
             snap.step_states[step] = state
             if state == "fail":
-                snap.failed_step_text = str(rec.get("text") or "")
+                snap.failed_step_text = service_text(rec)
         elif kind == "progress":
-            snap.progress.append(str(rec.get("text") or ""))
+            snap.progress.append(service_text(rec))
         elif kind == "deploy":
             progress = rec.get("progress")
             if isinstance(progress, dict):
@@ -281,7 +281,7 @@ def parse_status(text: str) -> StatusSnapshot:
         elif kind == "steps":
             snap.helper_steps = _helper_steps(rec.get("steps"), rec.get("order"))
         elif kind == "plan":
-            snap.plan_text = str(rec.get("text") or "")
+            snap.plan_text = service_text(rec)
             snap.plan_noop = bool(rec.get("noop"))
             snap.plan_fields = {
                 k: rec[k] for k in _PLAN_FIELDS
@@ -313,7 +313,7 @@ def parse_status(text: str) -> StatusSnapshot:
             if all(isinstance(v, str) and len(v) <= 32 for v in fields.values()):
                 snap.core = {k: str(v) for k, v in fields.items()}
         elif kind == "result":
-            snap.result_text = str(rec.get("text") or "")
+            snap.result_text = service_text(rec)
             snap.result_verdict = str(rec.get("verdict") or "") or None
             if rec.get("reason"):
                 snap.deploy_failure = deploy_failure_from(rec)
@@ -322,7 +322,7 @@ def parse_status(text: str) -> StatusSnapshot:
             outcome = str(rec.get("outcome") or "")
             if outcome in ("planned", "succeeded", "rolled_back", "failed"):
                 snap.outcome = outcome
-                snap.finish_summary = str(rec.get("summary") or "")
+                snap.finish_summary = service_text(rec, "summary")
     return snap
 
 
