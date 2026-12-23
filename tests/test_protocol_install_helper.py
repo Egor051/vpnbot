@@ -13,6 +13,7 @@ import importlib.machinery
 import importlib.util
 import json
 import re
+import socket
 import subprocess
 import sys
 import tarfile
@@ -377,6 +378,104 @@ def test_a_real_failure_rolls_back(host: InstallHost, fail: str, step: str) -> N
     assert rc == EXIT_ROLLED_BACK and res["failed_step"] == step, res
     assert host.snapshot(skip=("/etc/vpn-bot/tls",)) == host_without(before, "/etc/vpn-bot/tls")
     assert "nginx" not in host.packages(), "a package installed by the run is purged again"
+
+
+@pytest.mark.parametrize(("proto", "unit", "step"), [
+    ("xray", "xray.service", "xray_start"),
+    ("socks5", "danted.service", "socks_start"),
+])
+def test_a_unit_that_dies_at_its_start_says_why(host: InstallHost, proto: str, unit: str, step: str) -> None:
+    """«not active after the start» alone tells the admin nothing: the unit's own last
+    words are in the error and in the install log — systemd's lines are not them."""
+    host.dies(unit, (
+        f"Started {unit} - the service.\n"
+        "Failed to start: failed to listen TCP on 8001: address already in use (Bearer abcdefghijklmnopqrstuvwxyz)\n"
+        f"{unit}: Main process exited, code=exited, status=255/EXCEPTION\n"
+        f"{unit}: Failed with result 'exit-code'.\n"
+        f"{unit}: Scheduled restart job, restart counter is at 5.\n"
+    ))
+    rc, res = host.install(proto)
+    assert rc == EXIT_ROLLED_BACK and res["failed_step"] == step, res
+    assert "failed to listen TCP on 8001: address already in use" in res["detail"], res["detail"]
+    assert "restart counter" not in res["detail"]
+    log = host.file("/var/log/vpn-bot-protocol-install.log").read_text()
+    assert "address already in use" in log
+    assert "abcdefghijklmnopqrstuvwxyz" not in log + res["detail"]
+
+
+def _outgoing(server: socket.socket) -> tuple[socket.socket, socket.socket, int]:
+    """An open connection to *server*: its two ends and the local port the client got."""
+    client = socket.create_connection(server.getsockname())
+    accepted, _ = server.accept()
+    return client, accepted, client.getsockname()[1]
+
+
+def test_a_lingering_outgoing_connection_takes_a_port_too() -> None:
+    """What no list of listeners shows and still ends xray's start with «address already in
+    use» (exit 255, five times in a second): a connection whose LOCAL port it is, its
+    TIME_WAIT included."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        assert PI.port_busy("127.0.0.1", server.getsockname()[1]) is True, "a listener"
+        client, accepted, port = _outgoing(server)
+        assert PI.port_busy("127.0.0.1", port) is True, "an open connection"
+        client.close()
+        accepted.close()
+        assert PI.port_busy("127.0.0.1", port) is True, "TIME_WAIT"
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    assert PI.port_busy("127.0.0.1", port) is False
+
+
+class _Log:
+    """The two things wait_free_ports asks of a run: its log and `ss`."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def log(self, line: str) -> None:
+        self.lines.append(line)
+
+
+def test_the_start_waits_for_a_taken_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, answers, slept = _Log(), iter([True, True, False]), []
+    monkeypatch.setattr(PI, "run", lambda *a, **k: (0, "TIME-WAIT 0 0 127.0.0.1:8001 127.0.0.1:8081"))
+    PI.wait_free_ports(ctx, "xray_start", [("127.0.0.1", 8001)], busy=lambda h, p: next(answers), sleep=slept.append)
+    assert slept == [1.0, 1.0] and "127.0.0.1:8001 is taken" in ctx.lines[0] and "free after 2 s" in ctx.lines[-1]
+    quiet = _Log()
+    PI.wait_free_ports(quiet, "xray_start", [("127.0.0.1", 8001)], busy=lambda h, p: False, sleep=slept.append)
+    assert quiet.lines == [] and len(slept) == 2, "nothing to wait for, nothing to say"
+
+
+def test_a_port_that_stays_taken_is_named_with_its_holder(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[list[str]] = []
+
+    def run(ctx: object, argv: list[str], **_: object) -> tuple[int, str]:
+        asked.append(argv)
+        return 0, 'LISTEN 0 511   0.0.0.0:443  0.0.0.0:*  users:(("apache2",pid=7,fd=4))\n'
+
+    monkeypatch.setattr(PI, "run", run)
+    with pytest.raises(PI.StepFailed, match=r"0\.0\.0\.0:443 is taken by something else: LISTEN .*apache2") as failed:
+        PI.wait_free_ports(_Log(), "xray_start", [("127.0.0.1", 8001), ("0.0.0.0", 443)],  # noqa: S104 — an address compared, nothing binds
+                           busy=lambda h, p: p == 443, limit=3, sleep=lambda s: None)
+    assert failed.value.step == "xray_start"
+    assert asked == [["ss", "-Htanp", "sport = :443"]] * 2, "once at the start, once at the end"
+
+
+def test_the_ports_come_from_the_config() -> None:
+    skeleton = json.loads((ROOT / "deploy" / "xray" / "config.skeleton.json").read_text(encoding="utf-8"))
+    config = PI.render_xray_config(skeleton, domain=DOMAIN, private_key="k", short_id="00", xhttp_path="/p", send_through=None)
+    assert PI.config_ports(PI.serialize_config(config).decode("utf-8")) == [("0.0.0.0", 443), ("127.0.0.1", 10085), ("127.0.0.1", 8001)]  # noqa: S104 — an address compared, nothing binds
+    odd = {"inbounds": [{"port": "443-450"}, {"port": 0}, {"port": 53, "listen": "::"}, {"listen": "/run/x.sock"}, 7, {"port": 80}]}
+    assert PI.config_ports(json.dumps(odd)) == [("0.0.0.0", 80)]  # noqa: S104 — an address compared, nothing binds
+    assert PI.config_ports("{") == PI.config_ports("[]") == PI.config_ports("{}") == []
+
+
+def test_a_unit_that_dies_without_a_word_still_fails_the_step(host: InstallHost) -> None:
+    host.dies("xray.service", "")
+    rc, res = host.install()
+    assert rc == EXIT_ROLLED_BACK and res["failed_step"] == "xray_start"
+    assert res["detail"] == "xray.service is not active after the start"
 
 
 def test_a_download_other_than_the_pin_or_the_dgst_is_refused(host: InstallHost) -> None:

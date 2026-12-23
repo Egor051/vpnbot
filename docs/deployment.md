@@ -552,7 +552,9 @@ The real kernel and systemd run in CI: `tests/e2e/run_phase1_oom_e2e.sh` (job `p
 | `[deploy:result ok]` / `[deploy:result noop]` | green / nothing to deploy |
 | `[deploy:result failed step=<name> reason=<class>]` | why it stopped — on every way out: a `FAIL`, an error under `set -e`, a rollback |
 
-`<class>` is one of `busy` (another deploy holds the lock), `fetch`, `preflight` (a precondition
+`<class>` is one of `busy` (another deploy holds the lock), `fetch`, `dns` / `egress` (git fetch failed
+because the host resolves no names / reaches too few networks — [the network check](relay.md#when-the-relays-network-is-broken);
+a fetch is tried 3 times on a network error first), `preflight` (a precondition
 before the tests), `no_venv` (no ensurepip / the test venv cannot be built), `tests`, `tests_oom`
 (pytest went over [its memory limit](#the-memory-limit-of-the-phase-1-tests)), `checks` (a
 Phase 1 gate), `upstream` (a relay: the upstream stopped answering after the restart), `rolled_back`,

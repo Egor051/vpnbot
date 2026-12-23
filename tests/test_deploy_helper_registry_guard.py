@@ -526,7 +526,15 @@ def test_relay_helper_is_registered_for_the_relay_role_only() -> None:
         "required",
         "relay",
     )
-    relay_only = ("vpn-relay-apply", "vpn-relay-agent", "vpn-relay-reboot")
+    # THE network check (docs/relay.md «When the relay's network is broken»): the agent runs
+    # it for every status and before every update — `required` on a relay.
+    assert registry["vpn-relay-netcheck"] == (
+        "scripts/vpn-relay-netcheck",
+        "/usr/local/sbin/vpn-relay-netcheck",
+        "required",
+        "relay",
+    )
+    relay_only = ("vpn-relay-apply", "vpn-relay-agent", "vpn-relay-reboot", "vpn-relay-netcheck")
     others = {name: entry[3] for name, entry in registry.items() if name not in relay_only}
     # The host invariants check and the SSH port helper run on both roles
     # (vpn-bot-host-check.service and vpn-bot-ssh-port.service are MANAGED_HOST_FILES

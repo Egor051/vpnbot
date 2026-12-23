@@ -46,6 +46,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Installing xray no longer fails on a port that is taken for a moment.** xray ended with «address
+  already in use» (exit 255), systemd used up its five tries within a second and the installation — or
+  a whole restore — was rolled back. An outgoing connection whose local port it is, even a closed one in
+  TIME_WAIT, is enough. The installer now waits for xray's ports (up to 75 s); one that stays taken is
+  named in the error together with who holds it.
+- **A service that dies at its start says why.** When xray, hysteria2, SOCKS5 or nginx was not active after
+  its start, the protocol installer said only that. It now adds the unit's own last words (redacted) and
+  puts the unit's journal and the listening ports in the install log; the end-to-end CI jobs print them too.
+- **A relay without DNS or egress is named as such, before any change.** An update on a relay
+  whose hoster broke its DNS or its outbound routes went on to git fetch, tried it once and ended as
+  a bare «git fetch не прошёл». Now ONE network check, `scripts/vpn-relay-netcheck` (installed on
+  relays by the deploy, `OUT_OF_REPO_HELPERS`; stdlib; it never touches the host's DNS), resolves
+  `github.com` and connects by IP to three independent networks at once with a 3 s timeout:
+  `dns`, `egress` (more than half unreachable; it wins over dns) or `ok`. Agent 13 runs it before
+  every `update` / `rollback` and refuses on `dns` («на сервере не работает DNS») or `egress` («у
+  сервера нет связи с большей частью интернета — проблема у хостера») before any change; tries git
+  fetch up to 3 times on a network error, as deploy.sh now does with its own fetches (a failure
+  named by the same check); carries the report in `status` (`net`), shown on the relay's card. The
+  new reasons are one list in deploy.sh's `DEPLOY_FAIL_REASONS`, the verdict block, the bot's
+  `deploy_result` and i18n; an older agent's «Could not resolve host» reads as `dns`. The
+  superadmins get ONE alert after 3 failed statuses in a row (since when, what is unreachable,
+  updates refused meanwhile, «🙈 Скрыть из базовых подписок» — never done by itself) and ONE on the
+  recovery, neither repeated nor lost across a restart (`schema_meta` `relay_net_alerts`). Knobs in
+  the relay's `.env`: `RELAY_NETCHECK_NAME`, `RELAY_NETCHECK_TARGETS`, `RELAY_NETCHECK_TIMEOUT`.
+  docs/relay.md «When the relay's network is broken».
 - **A relay update cut by a dropped ssh session no longer shows ❌ while the deploy goes on.** The
   bot restarting under redeploy.sh (systemd's SIGTERM kills its ssh too), the network or the relay's
   sshd cut the session of «Обновить агент» / «Откатить релиз». The screen said «❌ SSH: —», though

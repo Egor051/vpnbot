@@ -540,7 +540,9 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
 | `[deploy:result ok]` / `[deploy:result noop]` | зелёный / нечего деплоить |
 | `[deploy:result failed step=<name> reason=<class>]` | почему остановился — на любом выходе: `FAIL`, ошибка под `set -e`, откат |
 
-`<class>` — один из `busy` (lock держит другой деплой), `fetch`, `preflight` (предусловие до
+`<class>` — один из `busy` (lock держит другой деплой), `fetch`, `dns` / `egress` (git fetch не прошёл,
+потому что хост не резолвит имена / достаёт слишком мало сетей — [проверка сети](relay.ru.md#если-у-relay-не-работает-сеть);
+перед этим fetch трижды повторяется при сетевой ошибке), `preflight` (предусловие до
 тестов), `no_venv` (нет ensurepip / test venv не собрать), `tests`, `tests_oom` (pytest превысил
 [лимит памяти](#лимит-памяти-тестов-phase-1)), `checks` (гейт Phase 1),
 `upstream` (relay: после рестарта upstream перестал отвечать), `rolled_back`, `failed`. Handover
