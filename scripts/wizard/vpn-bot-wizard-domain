@@ -89,6 +89,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "domain"
 HELPER = "vpn-bot-wizard-domain"
 ENV_FILE = f"{lib.APP_DIR}/.env"
@@ -207,7 +208,7 @@ def rewrite_env(changes: list[dict[str, str]]) -> None:
     lib.fence(path)
     st = os.stat(path, follow_symlinks=False)
     if not stat.S_ISREG(st.st_mode):
-        raise lib.WizardError(f"{ENV_FILE} is not a regular file")
+        raise lib.WizardError(phrase("not_regular_file_3", "{env_file} is not a regular file", env_file=ENV_FILE))
     text = path.read_text(encoding="utf-8", errors="surrogateescape")
     wanted = {c["key"]: (c["before"], c["after"]) for c in changes}
     out: list[str] = []
@@ -220,7 +221,8 @@ def rewrite_env(changes: list[dict[str, str]]) -> None:
         out.append(line)
     missing = set(wanted) - done
     if missing:
-        raise lib.WizardError(f".env changed since the plan: {', '.join(sorted(missing))} no longer hold the planned value")
+        raise lib.WizardError(phrase("env_changed_since_plan_no_longer", ".env changed since the plan: {missing} no longer hold the planned value",
+                                     missing=', '.join(sorted(missing))))
     atomic_replace(path, "".join(out).encode("utf-8", errors="surrogateescape"), st)
 
 
@@ -274,9 +276,9 @@ def xray_facts(env: dict[str, str]) -> dict[str, Any]:
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return {"path": unroot(path), "present": True, "error": f"cannot read: {exc}"}
+        return {"path": unroot(path), "present": True, "error": phrase("cannot_read_3", "cannot read: {exc}", exc=exc)}
     if not isinstance(config, dict):
-        return {"path": unroot(path), "present": True, "error": "not a JSON object"}
+        return {"path": unroot(path), "present": True, "error": phrase("not_json_object", "not a JSON object")}
     return {"path": unroot(path), "present": True, "inbounds": reality_inbounds(config)}
 
 
@@ -285,12 +287,13 @@ def xray_changes(xr: dict[str, Any], env: dict[str, str], old: str, new: str, st
     changes: list[dict[str, Any]] = []
     blocking: list[str] = []
     if not xr.get("present") or xr.get("error"):
-        return changes, ([f"Xray's config {xr['path']}: {xr['error']}"] if xr.get("error") else [])
+        return changes, ([phrase("xray_config", "Xray's config {path}: {error}", path=xr['path'], error=xr['error'])] if xr.get("error") else [])
     sni = (env.get("XRAY_SNI") or env.get("XRAY_SERVER_NAME") or "").strip().lower()
     for inbound in xr.get("inbounds") or []:
         before = inbound["names"]
         if before is None:
-            blocking.append(f"Xray inbound {inbound['tag']}: serverNames is not a list")
+            blocking.append(phrase("xray_inbound_servernames_not_list", "Xray inbound {tag}: serverNames is not a list",
+                                   tag=inbound['tag']))
             continue
         if stage == "add":
             adds = [m for m in (mapped(n, old, new) for n in before) if m and m not in before]
@@ -300,11 +303,12 @@ def xray_changes(xr: dict[str, Any], env: dict[str, str], old: str, new: str, st
         else:
             orphans = [n for n in before if under(n, old) and (mapped(n, old, new) or "") not in before]
             if orphans:
-                blocking.append(f"Xray inbound {inbound['tag']}: serverNames {', '.join(orphans)} have no new "
-                                "counterpart there — «Добавить новый домен» first")
+                blocking.append(phrase("xray_inbound_servernames_have_no_new", "Xray inbound {tag}: serverNames {orphans} have no new counterpart there — «Добавить новый домен» first",
+                                       tag=inbound['tag'], orphans=', '.join(orphans)))
             after = [n for n in before if not under(n, old)]
             if not after:
-                blocking.append(f"Xray inbound {inbound['tag']}: no serverName would be left")
+                blocking.append(phrase("xray_inbound_no_servername_would_left", "Xray inbound {tag}: no serverName would be left",
+                                       tag=inbound['tag']))
         if after != before:
             changes.append({"tag": inbound["tag"], "index": inbound["index"], "before": before, "after": after})
     return changes, blocking
@@ -334,7 +338,8 @@ def xray_locked(config: Path) -> Iterator[None]:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise lib.WizardError(f"{unroot(path)} is held (the bot is writing Xray's config) — try again") from None
+                        raise lib.WizardError(phrase("held_bot_writing_xray_config_try", "{path} is held (the bot is writing Xray's config) — try again",
+                                                     path=unroot(path))) from None
                     time.sleep(0.2)
         yield
     finally:
@@ -356,13 +361,14 @@ def write_server_names(ctx: Any, env: dict[str, str], changes: list[dict[str, An
             inbound = inbounds[change["index"]] if change["index"] < len(inbounds) else None
             reality = ((inbound or {}).get("streamSettings") or {}).get("realitySettings")
             if not isinstance(reality, dict):
-                raise lib.WizardError(f"Xray inbound {change['tag']} has no realitySettings any more")
+                raise lib.WizardError(phrase("xray_inbound_has_no_realitysettings_any", "Xray inbound {tag} has no realitySettings any more",
+                                             tag=change['tag']))
             now = reality.get("serverNames")
             if now == change[field]:
                 continue
             if now != change[other]:
-                raise lib.WizardError(f"Xray inbound {change['tag']}: serverNames are {now}, not {change[other]} — "
-                                      "changed by hand since the plan")
+                raise lib.WizardError(phrase("xray_inbound_servernames_not_changed_hand", "Xray inbound {tag}: serverNames are {now}, not {change} — changed by hand since the plan",
+                                             tag=change['tag'], now=now, change=change[other]))
             reality["serverNames"] = list(change[field])
             touched += 1
         if not touched:
@@ -374,7 +380,8 @@ def write_server_names(ctx: Any, env: dict[str, str], changes: list[dict[str, An
                 fh.write(data)
             rc, out = ctx.run(["xray", "run", "-test", "-config", unroot(Path(tmp))], timeout=60)
             if rc != 0:
-                raise lib.WizardError(f"xray run -test refused the config: {out.strip()[-300:]}")
+                raise lib.WizardError(phrase("xray_run_test_refused_config", "xray run -test refused the config: {out}",
+                                             out=out.strip()[-300:]))
             os.chmod(tmp, stat.S_IMODE(st.st_mode))
             if os.geteuid() == 0 and not lib.SELFTEST:
                 os.chown(tmp, st.st_uid, st.st_gid)
@@ -385,7 +392,8 @@ def write_server_names(ctx: Any, env: dict[str, str], changes: list[dict[str, An
             raise
     rc, out = ctx.run(["systemctl", "restart", XRAY_UNIT], timeout=90)
     if rc != 0 or not unit_active(ctx, XRAY_UNIT):
-        raise lib.WizardError(f"xray did not come back after the restart: {out.strip()[-200:]}")
+        raise lib.WizardError(phrase("xray_did_not_come_back_after", "xray did not come back after the restart: {out}",
+                                     out=out.strip()[-200:]))
 
 
 def unit_active(ctx: Any, unit: str) -> bool:
@@ -459,13 +467,15 @@ def nginx_facts() -> dict[str, Any]:
     if not found:
         return {"present": False}
     if len(found) > 1:
-        return {"present": True, "error": f"{len(found)} vhosts listen on {SELFSTEAL}: "
-                + ", ".join(unroot(p) for p, _ in found) + " — which one to edit cannot be told"}
+        return {"present": True, "error": phrase("vhosts_listen_which_one_edit_cannot", "{count} vhosts listen on {selfsteal}: {found} — which one to edit cannot be told",
+                                                 count=len(found), selfsteal=SELFSTEAL,
+                                                 found=", ".join(unroot(p) for p, _ in found))}
     path, server = found[0]
     directives = [d for d in server["directives"] if d["name"] == "server_name"]
     if len(directives) != 1:
         return {"present": True, "path": unroot(path),
-                "error": f"{unroot(path)}: {len(directives)} server_name directives in the {SELFSTEAL} vhost — edit it by hand"}
+                "error": phrase("server_name_directives_vhost_edit_hand", "{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand",
+                                path=unroot(path), count=len(directives), selfsteal=SELFSTEAL)}
     names = [n.lower() for n in directives[0]["args"]]
     return {"present": True, "path": unroot(path), "names": names}
 
@@ -482,10 +492,11 @@ def nginx_after(ng: dict[str, Any], old: str, new: str, stage: str) -> tuple[lis
     else:
         orphans = [n for n in before if under(n, old) and (mapped(n, old, new) or "") not in before]
         if orphans:
-            return None, [f"nginx server_name {', '.join(orphans)} have no new counterpart — «Добавить новый домен» first"]
+            return None, [phrase("nginx_server_name_have_no_new", "nginx server_name {orphans} have no new counterpart — «Добавить новый домен» first",
+                                 orphans=', '.join(orphans))]
         after = [n for n in before if not under(n, old)]
         if not after:
-            return None, ["nginx: no server_name would be left"]
+            return None, [phrase("nginx_no_server_name_would_left", "nginx: no server_name would be left")]
     return (after if after != before else None), []
 
 
@@ -499,7 +510,8 @@ def write_server_name(path: Path, before: list[str], after: list[str]) -> None:
         if any(d["name"] == "listen" and d["args"] and d["args"][0] in SELFSTEAL_LISTENS for d in server["directives"]):
             hits += [d for d in server["directives"] if d["name"] == "server_name"]
     if len(hits) != 1 or [n.lower() for n in hits[0]["args"]] != before:
-        raise lib.WizardError(f"{unroot(path)}: server_name is not {' '.join(before)} any more — changed since the plan")
+        raise lib.WizardError(phrase("server_name_not_any_more_changed", "{path}: server_name is not {before} any more — changed since the plan",
+                                     path=unroot(path), before=' '.join(before)))
     d = hits[0]
     text = text[: d["start"]] + "server_name " + " ".join(after) + ";" + text[d["end"]:]
     atomic_replace(path, text.encode("utf-8"), st)
@@ -557,7 +569,8 @@ def cert_call(ctx: Any, *args: str, timeout: int = 120) -> tuple[int, dict[str, 
 
 
 def cert_failure(obj: dict[str, Any], rest: str, rc: int) -> str:
-    return str(obj.get("refused") or obj.get("error") or (rest.splitlines()[-1] if rest else f"exit {rc}"))
+    return str(obj.get("refused") or obj.get("error") or (rest.splitlines()[-1] if rest else phrase("exit_3", "exit {rc}",
+                                                                                                    rc=rc)))
 
 
 def bot_domain(st: dict[str, Any]) -> dict[str, Any] | None:
@@ -588,7 +601,8 @@ def covers(san: list[str], name: str) -> bool:
 def cert_facts(ctx: Any) -> dict[str, Any]:
     rc, st, rest = cert_call(ctx, "status")
     if rc != 0 or "consumers" not in st:
-        return {"error": f"vpn-bot-cert status failed: {cert_failure(st, rest, rc)}"}
+        return {"error": phrase("vpn_bot_cert_status_failed", "vpn-bot-cert status failed: {out}",
+                                out=cert_failure(st, rest, rc))}
     dom = bot_domain(st) if st.get("adopted") else None
     return {"status": st, "domain": dom}
 
@@ -600,13 +614,14 @@ def cert_plan(cf: dict[str, Any], old: str, new: str, zones: list[str],
         return None, [str(cf["error"])]
     st, dom = cf["status"], cf["domain"]
     if dom is None:
-        return None, ["no acme.sh domain is the bot's yet — «🔐 Сертификат и DNS» → adopt it first"]
+        return None, [phrase("no_acme_sh_domain_bot_yet_3", "no acme.sh domain is the bot's yet — «🔐 Сертификат и DNS» → adopt it first")]
     if not (st.get("token") or {}).get("fp"):
-        return None, ["the bot has no readable Cloudflare token — «🔐 Сертификат и DNS» → token"]
+        return None, [phrase("bot_has_no_readable_cloudflare_token_2", "the bot has no readable Cloudflare token — «🔐 Сертификат и DNS» → token")]
     names = [str(n).lower() for n in dom.get("names") or [dom["name"]]]
     blocking: list[str] = []
     if not any(under(n, old) for n in names):
-        blocking.append(f"the certificate ({', '.join(names)}) carries no name of {old}")
+        blocking.append(phrase("certificate_carries_no_name", "the certificate ({names}) carries no name of {old}",
+                               names=', '.join(names), old=old))
     rename_from = None
     if stage == "add":
         adds = [m for m in (mapped(n, old, new) for n in names) if m and m not in names]
@@ -614,8 +629,8 @@ def cert_plan(cf: dict[str, Any], old: str, new: str, zones: list[str],
     else:
         orphans = [n for n in names if under(n, old) and (mapped(n, old, new) or "") not in names]
         if orphans:
-            blocking.append(f"the certificate's {', '.join(orphans)} have no new counterpart in it — "
-                            "«Добавить новый домен» first")
+            blocking.append(phrase("certificate_have_no_new_counterpart_first", "the certificate's {orphans} have no new counterpart in it — «Добавить новый домен» first",
+                                   orphans=', '.join(orphans)))
         kept = [n for n in names if not under(n, old)]
         main = names[0]
         if under(main, old):
@@ -627,13 +642,14 @@ def cert_plan(cf: dict[str, Any], old: str, new: str, zones: list[str],
         else:
             after = kept
         if not after:
-            blocking.append("the certificate would carry no name")
+            blocking.append(phrase("certificate_would_carry_no_name", "the certificate would carry no name"))
     outside = [n for n in after if not any(in_zone(n, z) for z in zones)]
     if outside:
-        blocking.append(f"not in the zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}: {', '.join(outside)} — "
-                        "vpn-bot-cert validates a name only in a Cloudflare zone of the bot's token")
+        blocking.append(phrase("not_zone_vpn_bot_cert_validates", "not in the zone(s) {zones}: {outside} — vpn-bot-cert validates a name only in a Cloudflare zone of the bot's token",
+                               zones=', '.join(zones), outside=', '.join(outside)))
     if len(after) > MAX_CERT_NAMES:
-        blocking.append(f"{len(after)} names — vpn-bot-cert issues at most {MAX_CERT_NAMES}")
+        blocking.append(phrase("names_vpn_bot_cert_issues_most", "{count} names — vpn-bot-cert issues at most {max_cert_names}",
+                               count=len(after), max_cert_names=MAX_CERT_NAMES))
     if after == names and rename_from is None:
         return None, blocking
     acme_dirs = [str(d.get("dir")) for d in st.get("domains") or []]
@@ -667,16 +683,18 @@ def facts(ctx: Any) -> dict[str, Any]:
     blocking: list[str] = []
     warnings: list[str] = []
     if not old or not new or not zone:
-        blocking.append("the old domain, the new one and the Cloudflare zone are needed (the bot passes them)")
+        blocking.append(phrase("old_domain_new_one_cloudflare_zone", "the old domain, the new one and the Cloudflare zone are needed (the bot passes them)"))
     elif old == new:
-        blocking.append("the old and the new domain are the same")
+        blocking.append(phrase("old_new_domain_same", "the old and the new domain are the same"))
     elif under(new, old) or under(old, new):
-        blocking.append(f"{new} and {old}: one is under the other — a domain change moves between two separate names")
+        blocking.append(phrase("one_under_other_domain_change_moves", "{new} and {old}: one is under the other — a domain change moves between two separate names",
+                               new=new, old=old))
     elif not in_zone(new, zone):
-        blocking.append(f"{new} is not in the zone {zone}")
+        blocking.append(phrase("not_zone_2", "{new} is not in the zone {zone}", new=new, zone=zone))
     elif not in_zone(old, old_zone):
-        blocking.append(f"{old} is not in the zone {old_zone}" + ("" if old_zone != zone else
-                        " — a move between zones names the old domain's zone (old_zone)"))
+        blocking.append(phrase("not_zone_3", "{old} is not in the zone {old_zone}{old_zone2}",
+                               old=old, old_zone=old_zone,
+                               old_zone2="" if old_zone != zone else phrase("move_between_zones_names_old_domain", " — a move between zones names the old domain's zone (old_zone)")))
     xchanges, xblock = xray_changes(xr, env, old, new, stage)
     blocking += xblock
     nafter, nblock = nginx_after(ng, old, new, stage)
@@ -687,11 +705,14 @@ def facts(ctx: Any) -> dict[str, Any]:
     if stage == "finish":
         still = [k for k in SNI_KEYS if under(env.get(k) or "", old)]
         if still:
-            blocking.append(f".env still names {old} ({', '.join(still)}) — «Добавить новый домен» first")
+            blocking.append(phrase("env_still_names_first", ".env still names {old} ({still}) — «Добавить новый домен» first",
+                                   old=old, still=', '.join(still)))
     if not xr.get("present"):
-        warnings.append(f"Xray is not installed here ({xr['path']}): no serverNames to change")
+        warnings.append(phrase("xray_not_installed_here_no_servernames", "Xray is not installed here ({path}): no serverNames to change",
+                               path=xr['path']))
     if not ng.get("present"):
-        warnings.append(f"no nginx vhost listens on {SELFSTEAL}: no server_name to change")
+        warnings.append(phrase("no_nginx_vhost_listens_no_server", "no nginx vhost listens on {selfsteal}: no server_name to change",
+                               selfsteal=SELFSTEAL))
     return {
         "stage": stage, "old": old, "new": new, "zone": zone, "old_zone": p.get("old_zone", ""), "zones": zones,
         "env": echanges, "xray": xchanges,
@@ -715,57 +736,64 @@ def host_changes(f: dict[str, Any]) -> bool:
 
 def plan_text(f: dict[str, Any], bot: dict[str, Any] | None, blocking: list[str], warnings: list[str]) -> str:
     old, new = f["old"], f["new"]
-    title = "Add the new domain (grace: both work)" if f["stage"] == "add" else "Finish the domain change (the old names go)"
-    where = f"zones {f['zones'][1]} → {f['zones'][0]}" if len(f["zones"]) > 1 else f"zone {f['zone'] or '—'}"
-    lines = [f"{title}: {old} → {new} ({where})", "", "On this host (root):"]
+    where = phrase("zones", "zones {zones} → {zones2}", zones=f['zones'][1], zones2=f['zones'][0]) if len(f["zones"]) > 1 else phrase("zone", "zone {zone}",
+                                                                                          zone=f['zone'] or '—')
+    title = phrase("add_new_domain_grace_both_work", "Add the new domain (grace: both work): {old} → {new} ({where})", old=old, new=new, where=where) if f["stage"] == "add" else phrase("finish_domain_change_old_names_go", "Finish the domain change (the old names go): {old} → {new} ({where})", old=old, new=new, where=where)
+    lines = [title, "", phrase("host_root", "On this host (root):")]
     cert = f.get("cert")
     if cert:
-        lines.append(f"  certificate: {', '.join(cert['before'])}")
-        lines.append(f"            → {', '.join(cert['after'])} — Let's Encrypt, DNS-01 via Cloudflare"
-                     + (f" in both zones (each name in its own: {', '.join(f['zones'])})" if len(f["zones"]) > 1 else ""))
+        lines.append(phrase("certificate", "  certificate: {before}", before=', '.join(cert['before'])))
+        lines.append(phrase("let_encrypt_dns_01_via_cloudflare", "            → {after} — Let's Encrypt, DNS-01 via Cloudflare{count}",
+                            after=', '.join(cert['after']),
+                            count=phrase("both_zones_each_name_own", " in both zones (each name in its own: {zones})", zones=', '.join(f['zones'])) if len(f["zones"]) > 1 else ""))
         if cert.get("rename_from"):
-            lines.append(f"    its name {cert['rename_from']} → {cert['after'][0]}: a new acme.sh domain; the old one is "
-                         "released and moved aside (acme.sh stops renewing it)")
-        lines.append(f"    readers: {', '.join(cert['readers']) or 'none installed'} get the new pair")
+            lines.append(phrase("name_new_acme_sh_domain_old", "    its name {rename_from} → {after}: a new acme.sh domain; the old one is released and moved aside (acme.sh stops renewing it)",
+                                rename_from=cert['rename_from'], after=cert['after'][0]))
+        lines.append(phrase("readers_get_new_pair", "    readers: {readers} get the new pair",
+                            readers=', '.join(cert['readers']) or phrase("none_installed", "none installed")))
     else:
-        lines.append(f"  certificate: {', '.join(f.get('cert_now') or []) or '—'} — unchanged")
+        lines.append(phrase("certificate_unchanged", "  certificate: {cert_now} — unchanged",
+                            cert_now=', '.join(f.get('cert_now') or []) or '—'))
     for change in f["xray"]:
-        lines.append(f"  Xray {change['tag']} serverNames: {', '.join(change['before'])}")
-        lines.append(f"            → {', '.join(change['after'])} (xray run -test, restart xray)")
+        lines.append(phrase("xray_servernames", "  Xray {tag} serverNames: {before}",
+                            tag=change['tag'], before=', '.join(change['before'])))
+        lines.append(phrase("xray_run_test_restart_xray", "            → {after} (xray run -test, restart xray)",
+                            after=', '.join(change['after'])))
     if not f["xray"]:
-        lines.append("  Xray serverNames: unchanged")
+        lines.append(phrase("xray_servernames_unchanged", "  Xray serverNames: unchanged"))
     ng = f["nginx"]
     if ng.get("after"):
-        lines.append(f"  nginx {ng['path']} server_name: {' '.join(ng['before'])}")
-        lines.append(f"            → {' '.join(ng['after'])} (nginx -t, reload)")
+        lines.append(phrase("nginx_server_name", "  nginx {path} server_name: {before}",
+                            path=ng['path'], before=' '.join(ng['before'])))
+        lines.append(phrase("nginx_t_reload_2", "            → {after} (nginx -t, reload)", after=' '.join(ng['after'])))
     else:
-        lines.append(f"  nginx server_name: {' '.join(ng.get('before') or []) or '—'} — unchanged")
+        lines.append(phrase("nginx_server_name_unchanged", "  nginx server_name: {before} — unchanged",
+                            before=' '.join(ng.get('before') or []) or '—'))
     if f["env"]:
-        lines.append(f"  .env (backed up first): {len(f['env'])} key(s)")
+        lines.append(phrase("env_backed_up_first_key", "  .env (backed up first): {count} key(s)", count=len(f['env'])))
         lines += [f"    {c['key']}: {c['before']} → {c['after']}" for c in f["env"]]
-        lines.append("    the subscription's host follows HYSTERIA2_SNI; the bot and the subscription endpoint "
-                     "restart after a green verify")
+        lines.append(phrase("subscription_host_follows_hysteria2_sni_bot", "    the subscription's host follows HYSTERIA2_SNI; the bot and the subscription endpoint restart after a green verify"))
     elif f["stage"] == "add":
-        lines.append(f"  .env: no key names {old}")
+        lines.append(phrase("env_no_key_names", "  .env: no key names {old}", old=old))
     if f["xray"] or ng.get("after") or f["env"]:
-        lines.append(f"  a dead-man rolls Xray, nginx and .env back in {DEADMAN_SECONDS // 60} min if the run is lost")
-    lines += ["", "The bot (DNS, database, relays):"]
+        lines.append(phrase("dead_man_rolls_xray_nginx_env", "  a dead-man rolls Xray, nginx and .env back in {deadman_seconds} min if the run is lost",
+                            deadman_seconds=DEADMAN_SECONDS // 60))
+    lines += ["", phrase("bot_dns_database_relays", "The bot (DNS, database, relays):")]
     if bot is None:
-        lines.append("  — the bot did not answer")
+        lines.append(phrase("bot_did_not_answer_2", "  — the bot did not answer"))
     else:
-        lines += [f"  {line}" for line in bot.get("lines") or []] or ["  nothing to change"]
+        lines += [f"  {line}" for line in bot.get("lines") or []] or [phrase("nothing_change", "  nothing to change")]
     for w in warnings:
         lines.append(f"⚠ {w}")
     for b in blocking:
         lines.append(f"⛔ {b}")
     if not blocking:
         if f["stage"] == "add":
-            lines += ["", f"Verify: the certificate covers both, Xray and nginx carry both, a TLS handshake on {SELFSTEAL} "
-                          f"with {new} and with {old} verifies, .env as planned; then from outside — DoH and a relay's "
-                          "agent with the new SNI. A failure rolls everything back."]
+            lines += ["", phrase("verify_certificate_covers_both_xray_nginx", "Verify: the certificate covers both, Xray and nginx carry both, a TLS handshake on {selfsteal} with {new} and with {old} verifies, .env as planned; then from outside — DoH and a relay's agent with the new SNI. A failure rolls everything back.",
+                                 selfsteal=SELFSTEAL, new=new, old=old)]
         else:
-            lines += ["", f"Verify: the certificate without {old}, Xray and nginx without it, a TLS handshake with {new} "
-                          "verifies; then from outside. A failure rolls everything back."]
+            lines += ["", phrase("verify_certificate_without_xray_nginx_withou", "Verify: the certificate without {old}, Xray and nginx without it, a TLS handshake with {new} verifies; then from outside. A failure rolls everything back.",
+                                 old=old, new=new)]
     return "\n".join(lines)
 
 
@@ -820,7 +848,7 @@ def step_plan(ctx: Any) -> int:
     blocking, warnings = list(f["blocking"]), list(f["warnings"])
     if not f["blocking"]:
         if bot is None:
-            blocking.append("the bot did not answer: its part of the plan (DNS, relays) is unknown")
+            blocking.append(phrase("bot_did_not_answer_part_plan_2", "the bot did not answer: its part of the plan (DNS, relays) is unknown"))
         else:
             blocking += [str(b) for b in bot.get("blocking") or []]
             warnings += [str(w) for w in bot.get("warnings") or []]
@@ -829,8 +857,8 @@ def step_plan(ctx: Any) -> int:
     noop = not blocking and not host_changes(f) and not bot_changes and not bot_dns
     text = plan_text(f, bot, blocking, warnings)
     if noop:
-        text += "\n\nNothing to do: " + ("every name of the new domain is already in place." if f["stage"] == "add"
-                                          else f"nothing on this host or in the bot names {f['old']} any more.")
+        text += phrase("nothing_do_3", "\n\nNothing to do: {stage}",
+                       stage=phrase("every_name_new_domain_already_place", "every name of the new domain is already in place.") if f["stage"] == "add" else phrase("nothing_host_bot_names_any_more", "nothing on this host or in the bot names {old} any more.", old=f['old']))
     digest = host_digest(f)
     save_json(ctx, PLAN_ARTIFACT, {
         "stage": f["stage"], "old": f["old"], "new": f["new"], "zone": f["zone"], "old_zone": f["old_zone"], "host": digest,
@@ -845,11 +873,11 @@ def step_plan(ctx: Any) -> int:
 def load_plan(ctx: Any) -> dict[str, Any]:
     plan = load_json(ctx, PLAN_ARTIFACT)
     if plan is None:
-        raise lib.WizardError("no plan of this run: plan it first")
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first"))
     p = ctx.params
     if ((plan.get("stage"), plan.get("old"), plan.get("new"), plan.get("zone"), plan.get("old_zone", ""))
             != (p["stage"], p["old"], p["new"], p["zone"], p.get("old_zone", ""))):
-        raise lib.WizardError("the plan is of another stage or other names")
+        raise lib.WizardError(phrase("plan_another_stage_other_names", "the plan is of another stage or other names"))
     return plan
 
 
@@ -900,14 +928,14 @@ def do_cert(ctx: Any, run: Apply, cert: dict[str, Any]) -> bool:
         args += ["--expect-keylength", str(cert["keylength"])]
     if cert.get("rename_from"):
         args += ["--rename-from", str(cert["rename_from"])]
-    ctx.say(f"vpn-bot-cert issue: {', '.join(cert['after'])}")
+    ctx.say(phrase("vpn_bot_cert_issue", "vpn-bot-cert issue: {after}", after=', '.join(cert['after'])))
     rc, report, rest = cert_call(ctx, *args, timeout=CERT_TIMEOUT)
     # A domain the run created (a rename): moved aside by a rollback, or acme.sh renews it.
     created = [str(d) for d in acme_dirs() if str(d) not in cert["acme_dirs_before"]]
     run.journal["cert"]["created"] = created
     run.save()
     if rc != 0:
-        run.fail("dom_cert", f"the certificate: {cert_failure(report, rest, rc)}")
+        run.fail("dom_cert", phrase("certificate_2", "the certificate: {out}", out=cert_failure(report, rest, rc)))
         return False
     renamed = report.get("renamed_from") if isinstance(report.get("renamed_from"), dict) else None
     if renamed and renamed.get("dir"):
@@ -920,7 +948,7 @@ def do_cert(ctx: Any, run: Apply, cert: dict[str, Any]) -> bool:
             shutil.move(str(src), str(dst))
             run.journal["cert"]["aside"].append({"from": str(renamed["dir"]), "to": unroot(dst)})
             run.save()
-            ctx.say(f"the old acme.sh domain {src.name} moved aside")
+            ctx.say(phrase("old_acme_sh_domain_moved_aside", "the old acme.sh domain {name} moved aside", name=src.name))
     return True
 
 
@@ -938,9 +966,10 @@ def do_xray(ctx: Any, run: Apply, env: dict[str, str]) -> bool:
     try:
         write_server_names(ctx, env, changes, field="after")
     except (OSError, ValueError, lib.WizardError) as exc:
-        run.fail("dom_xray", f"Xray serverNames: {exc}")
+        run.fail("dom_xray", phrase("xray_servernames_2", "Xray serverNames: {exc}", exc=exc))
         return False
-    ctx.say("Xray serverNames: " + "; ".join(f"{c['tag']} → {', '.join(c['after'])}" for c in changes))
+    ctx.say(phrase("xray_servernames_3", "Xray serverNames: {changes}",
+                   changes="; ".join(f"{c['tag']} → {', '.join(c['after'])}" for c in changes)))
     return True
 
 
@@ -953,17 +982,17 @@ def do_nginx(ctx: Any, run: Apply) -> bool:
     try:
         write_server_name(path, ng["before"], ng["after"])
     except (OSError, lib.WizardError) as exc:
-        run.fail("dom_nginx", f"nginx: {exc}")
+        run.fail("dom_nginx", phrase("nginx", "nginx: {exc}", exc=exc))
         return False
     rc, out = ctx.run(["nginx", "-t"], timeout=30)
     if rc != 0:
-        run.fail("dom_nginx", f"nginx -t refused the vhost: {out.strip()[-300:]}")
+        run.fail("dom_nginx", phrase("nginx_t_refused_vhost", "nginx -t refused the vhost: {out}", out=out.strip()[-300:]))
         return False
     rc, out = ctx.run(["systemctl", "reload", "nginx"], timeout=60)
     if rc != 0:
-        run.fail("dom_nginx", f"nginx reload: {out.strip()[-200:]}")
+        run.fail("dom_nginx", phrase("nginx_reload", "nginx reload: {out}", out=out.strip()[-200:]))
         return False
-    ctx.say(f"nginx server_name: {' '.join(ng['after'])}")
+    ctx.say(phrase("nginx_server_name_2", "nginx server_name: {after}", after=' '.join(ng['after'])))
     return True
 
 
@@ -985,7 +1014,9 @@ def ask_step(ctx: Any, run: Apply, what: str, step: str, timeout: int) -> bool:
     answer = lib.ask_bot(ctx, what, timeout=timeout, **ask_fields(ctx, digest=run.plan.get("bot_digest") or ""))
     bot_items(ctx, answer)
     if answer is None or not answer.get("ok"):
-        run.fail(step, f"the bot's {what} step: {(answer or {}).get('text') or 'the bot did not answer'}")
+        run.fail(step, phrase("bot_step", "the bot's {what} step: {text}",
+                              what=what,
+                              text=(answer or {}).get('text') or phrase("bot_did_not_answer", "the bot did not answer")))
         return False
     run.state(step, "ok")
     return True
@@ -1005,8 +1036,7 @@ def step_apply(ctx: Any) -> int:
     f = facts(ctx)
     run = Apply(ctx, plan)
     if host_digest(f) != plan["host"]:
-        ctx.event("result", text="the host changed since the plan (the certificate, Xray, nginx or .env): nothing was "
-                                 "changed — start again", verdict="failed")
+        ctx.event("result", text=phrase("host_changed_since_plan_certificate_xray", "the host changed since the plan (the certificate, Xray, nginx or .env): nothing was changed — start again"), verdict="failed")
         return 1
     env = app_env()
     if "dom_dns" in run.states:
@@ -1045,14 +1075,15 @@ def step_apply(ctx: Any) -> int:
     else:
         run.state("dom_bot", "skip")
     parts = [
-        f"the certificate {', '.join(plan['cert']['after'])}" if plan.get("cert") else "",
-        f"Xray {len(plan['xray'])} inbound(s)" if plan["xray"] else "",
+        phrase("certificate_3", "the certificate {after}", after=', '.join(plan['cert']['after'])) if plan.get("cert") else "",
+        phrase("xray_inbound", "Xray {count} inbound(s)", count=len(plan['xray'])) if plan["xray"] else "",
         "nginx" if (plan["nginx"] or {}).get("after") else "",
-        f".env {len(plan['env'])} key(s)" if plan["env"] else "",
-        f"the bot {int(plan.get('bot') or 0) + int(plan.get('bot_dns') or 0)} change(s)"
+        phrase("env_key", ".env {count} key(s)", count=len(plan['env'])) if plan["env"] else "",
+        phrase("bot_change", "the bot {bot} change(s)", bot=int(plan.get('bot') or 0) + int(plan.get('bot_dns') or 0))
         if plan.get("bot") or plan.get("bot_dns") else "",
     ]
-    ctx.event("result", text="applied: " + (", ".join(p for p in parts if p) or "nothing"), verdict="ok")
+    ctx.event("result", text=phrase("applied_2", "applied: {parts}",
+                                    parts="; ".join(p for p in parts if p) or phrase("nothing", "nothing")), verdict="ok")
     return 0
 
 
@@ -1065,7 +1096,7 @@ def tls_ok(ctx: Any, name: str) -> tuple[bool, str]:
     rc, out = ctx.run(["openssl", "s_client", "-connect", SELFSTEAL, "-servername", name, "-verify_hostname", name,
                        "-verify_return_error", "-brief"], timeout=TLS_TIMEOUT, stdin_text="")
     ok = rc == 0 and ("Verification: OK" in out or "Verify return code: 0 (ok)" in out)
-    tail = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), f"exit {rc}")
+    tail = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), phrase("exit_3", "exit {rc}", rc=rc))
     return ok, tail[:200]
 
 
@@ -1087,7 +1118,8 @@ def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
     dom = bot_domain(st) if rc == 0 and st.get("adopted") else None
     if cert:
         if dom is None:
-            item(ctx, "red", "cert", f"vpn-bot-cert status: no bot domain ({cert_failure(st, rest, rc)})")
+            item(ctx, "red", "cert", phrase("vpn_bot_cert_status_no_bot", "vpn-bot-cert status: no bot domain ({out})",
+                                            out=cert_failure(st, rest, rc)))
             good = False
         else:
             san = [str(n) for n in dom.get("san") or []]
@@ -1096,47 +1128,52 @@ def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
             stale = [c["name"] for c in st.get("consumers") or [] if c.get("installed") and c.get("in_sync") is not True]
             if missing or left or stale or dom.get("pair_sha") == cert.get("pair_sha"):
                 why = "; ".join(x for x in (
-                    f"the SAN does not cover {', '.join(missing)}" if missing else "",
-                    f"the SAN still carries {', '.join(left)}" if left else "",
-                    f"{', '.join(stale)} do not hold the new pair" if stale else "",
-                    "acme.sh's pair is still the old one" if dom.get("pair_sha") == cert.get("pair_sha") else "",
+                    phrase("san_does_not_cover_2", "the SAN does not cover {missing}", missing=', '.join(missing)) if missing else "",
+                    phrase("san_still_carries", "the SAN still carries {left}", left=', '.join(left)) if left else "",
+                    phrase("do_not_hold_new_pair", "{stale} do not hold the new pair", stale=', '.join(stale)) if stale else "",
+                    phrase("acme_sh_pair_still_old_one", "acme.sh's pair is still the old one") if dom.get("pair_sha") == cert.get("pair_sha") else "",
                 ) if x)
-                item(ctx, "red", "cert", f"the certificate: {why}")
+                item(ctx, "red", "cert", phrase("certificate_4", "the certificate: {why}", why=why))
                 good = False
             else:
-                item(ctx, "green", "cert", f"the certificate: {', '.join(san)}, {dom.get('days_left')} days left, every "
-                                           "reader holds it")
+                item(ctx, "green", "cert", phrase("certificate_days_left_every_reader_holds", "the certificate: {san}, {days_left} days left, every reader holds it",
+                                                  san=', '.join(san), days_left=dom.get('days_left')))
     env = app_env()
     xr = xray_facts(env)
     by_tag = {i["tag"]: i["names"] for i in xr.get("inbounds") or []}
     for change in plan["xray"]:
         if by_tag.get(change["tag"]) != change["after"]:
-            item(ctx, "red", "xray", f"Xray {change['tag']} serverNames {by_tag.get(change['tag'])}, want {change['after']}")
+            item(ctx, "red", "xray", phrase("xray_servernames_want", "Xray {tag} serverNames {get}, want {after}",
+                                            tag=change['tag'], get=by_tag.get(change['tag']), after=change['after']))
             good = False
     if plan["xray"]:
         if unit_active(ctx, XRAY_UNIT):
-            item(ctx, "green" if good else "yellow", "xray", "Xray is active with the planned serverNames")
+            item(ctx, "green" if good else "yellow", "xray", phrase("xray_active_planned_servernames", "Xray is active with the planned serverNames"))
         else:
-            item(ctx, "red", "xray", "xray is not active")
+            item(ctx, "red", "xray", phrase("xray_not_active", "xray is not active"))
             good = False
     ng = plan["nginx"] or {}
     if ng.get("after"):
         now = nginx_facts()
         if now.get("names") != ng["after"]:
-            item(ctx, "red", "nginx", f"nginx server_name {now.get('names') or now.get('error')}, want {ng['after']}")
+            item(ctx, "red", "nginx", phrase("nginx_server_name_want", "nginx server_name {names}, want {after}",
+                                             names=now.get('names') or now.get('error'), after=ng['after']))
             good = False
         else:
-            item(ctx, "green", "nginx", f"nginx server_name {' '.join(ng['after'])}")
+            item(ctx, "green", "nginx", phrase("nginx_server_name_3", "nginx server_name {after}",
+                                               after=' '.join(ng['after'])))
     wrong = [c["key"] for c in plan["env"] if env.get(c["key"]) != c["after"]]
     if wrong:
-        item(ctx, "red", "env", f".env: {', '.join(wrong)} are not as planned")
+        item(ctx, "red", "env", phrase("env_not_as_planned", ".env: {wrong} are not as planned", wrong=', '.join(wrong)))
         good = False
     elif plan["env"]:
         item(ctx, "green", "env", ".env: " + ", ".join(f"{c['key']}={c['after']}" for c in plan["env"]))
     if nginx_facts().get("present"):
         for name in probe_names(plan, dom):
             ok, why = tls_ok(ctx, name)
-            item(ctx, "green" if ok else "red", "tls", f"TLS {SELFSTEAL} with SNI {name}: {'verified' if ok else why}")
+            item(ctx, "green" if ok else "red", "tls", phrase("tls_sni", "TLS {selfsteal} with SNI {name}: {why}",
+                                                              selfsteal=SELFSTEAL, name=name,
+                                                              why=phrase("verified", "verified") if ok else why))
             good = good and ok
     return good
 
@@ -1159,7 +1196,7 @@ def step_verify(ctx: Any) -> int:
     if not verify_host(ctx, plan):
         states["dom_check"] = "fail"
         steps_event(ctx, states)
-        ctx.event("result", text="verify: the host is not as planned", verdict="failed")
+        ctx.event("result", text=phrase("verify_host_not_as_planned", "verify: the host is not as planned"), verdict="failed")
         return 1
     states["dom_check"] = "ok"
     states["dom_external"] = "run"
@@ -1169,15 +1206,16 @@ def step_verify(ctx: Any) -> int:
     if answer is None or not answer.get("ok"):
         states["dom_external"] = "fail"
         steps_event(ctx, states)
-        ctx.event("result", text=f"verify from outside: {(answer or {}).get('text') or 'the bot did not answer'}",
+        ctx.event("result", text=phrase("verify_from_outside", "verify from outside: {text}",
+                                        text=(answer or {}).get('text') or phrase("bot_did_not_answer", "the bot did not answer")),
                   verdict="failed")
         return 1
     states["dom_external"] = "ok"
     steps_event(ctx, states)
     if journal.get("deadman") and not lib.deadman_disarm(ctx.run_id, log=ctx.log):
-        ctx.event("result", text="verify passed, but the dead-man could not be disarmed — rolling back", verdict="failed")
+        ctx.event("result", text=phrase("verify_passed_but_dead_man_could", "verify passed, but the dead-man could not be disarmed — rolling back"), verdict="failed")
         return 1
-    parts = [str((answer or {}).get("text") or "checked from outside")]
+    parts = [str((answer or {}).get("text") or phrase("checked_from_outside", "checked from outside"))]
     if "dom_restart" in states:
         if plan["env"]:
             states["dom_restart"] = "run"
@@ -1185,13 +1223,13 @@ def step_verify(ctx: Any) -> int:
             src, _ = ctx.run(["systemctl", "try-restart", SUBSCRIPTION_UNIT])
             brc, _ = ctx.run(["systemctl", "try-restart", "--no-block", BOT_UNIT])
             states["dom_restart"] = "ok" if src == 0 and brc == 0 else "fail"
-            parts.append(("the subscription endpoint restarted" if src == 0 else "restart vpn-bot-subscription to read .env")
-                         + ("; the bot restarts to read .env" if brc == 0 else "; restart the bot to read .env"))
+            parts.append((phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if src == 0 else phrase("restart_vpn_bot_subscription_read_env", "restart vpn-bot-subscription to read .env"))
+                         + ("; " + phrase("bot_restarts_read_env", "the bot restarts to read .env") if brc == 0 else "; " + phrase("restart_bot_read_env", "restart the bot to read .env")))
         else:
             states["dom_restart"] = "skip"
         steps_event(ctx, states)
-    head = (f"{plan['old']} + {plan['new']}: both names work" if plan["stage"] == "add"
-            else f"{plan['old']} is gone, {plan['new']} stays")
+    head = (phrase("both_names_work", "{old} + {new}: both names work", old=plan['old'], new=plan['new']) if plan["stage"] == "add"
+            else phrase("gone_stays", "{old} is gone, {new} stays", old=plan['old'], new=plan['new']))
     ctx.event("result", text=f"{head}; " + "; ".join(parts), verdict="ok")
     return 0
 
@@ -1209,32 +1247,32 @@ def rollback_cert(ctx: Any, cert: dict[str, Any], errors: list[str], done: list[
             with contextlib.suppress(FileNotFoundError):
                 shutil.rmtree(dst)
             shutil.move(str(src), str(dst))
-            done.append(f"the new acme.sh domain {src.name} moved aside")
+            done.append(phrase("new_acme_sh_domain_moved_aside", "the new acme.sh domain {name} moved aside", name=src.name))
     for aside in reversed(cert.get("aside") or []):
         src, dst = lib.host_path(aside["to"]), lib.host_path(aside["from"])
         if src.is_dir() and not dst.exists():
             lib.fence(dst)
             shutil.move(str(src), str(dst))
-            done.append(f"the acme.sh domain {dst.name} put back")
+            done.append(phrase("acme_sh_domain_put_back", "the acme.sh domain {name} put back", name=dst.name))
     archive = cert.get("backup")
     if archive:
         try:
             lib.restore_backup(Path(archive), log=ctx.log)
-            done.append("the certificate's files")
+            done.append(phrase("certificate_files", "the certificate's files"))
         except (OSError, lib.WizardError, ValueError) as exc:
-            errors.append(f"the certificate's backup: {exc}")
+            errors.append(phrase("certificate_backup", "the certificate's backup: {exc}", exc=exc))
             return
         rc, report, rest = cert_call(ctx, "act", timeout=CERT_TIMEOUT)
         if rc != 0:
-            errors.append(f"vpn-bot-cert act: {cert_failure(report, rest, rc)}")
+            errors.append(phrase("vpn_bot_cert_act", "vpn-bot-cert act: {out}", out=cert_failure(report, rest, rc)))
         else:
-            done.append("every reader acted on again")
+            done.append(phrase("every_reader_acted_again", "every reader acted on again"))
 
 
 def step_rollback(ctx: Any) -> int:
     journal = load_json(ctx, JOURNAL_ARTIFACT)
     if journal is None or journal.get("rolled_back"):
-        ctx.event("result", text="nothing to roll back on this host" if journal is None else "already rolled back",
+        ctx.event("result", text=phrase("nothing_roll_back_host", "nothing to roll back on this host") if journal is None else phrase("already_rolled_back", "already rolled back"),
                   verdict="ok")
         return 0
     errors: list[str] = []
@@ -1254,17 +1292,17 @@ def step_rollback(ctx: Any) -> int:
             if rc == 0:
                 rc, out = ctx.run(["systemctl", "reload", "nginx"], timeout=60)
             if rc != 0:
-                errors.append(f"nginx after the restore: {out.strip()[-160:]}")
+                errors.append(phrase("nginx_after_restore", "nginx after the restore: {out}", out=out.strip()[-160:]))
             else:
-                done.append("nginx server_name")
+                done.append(phrase("nginx_server_name_4", "nginx server_name"))
         except (OSError, lib.WizardError, ValueError) as exc:
-            errors.append(f"nginx: {exc}")
+            errors.append(phrase("nginx", "nginx: {exc}", exc=exc))
     if journal.get("xray"):
         try:
             write_server_names(ctx, app_env(), journal["xray"], field="before")
-            done.append("Xray serverNames")
+            done.append(phrase("xray_servernames_4", "Xray serverNames"))
         except (OSError, ValueError, lib.WizardError) as exc:
-            errors.append(f"Xray serverNames: {exc}")
+            errors.append(phrase("xray_servernames_2", "Xray serverNames: {exc}", exc=exc))
     if journal.get("cert"):
         rollback_cert(ctx, journal["cert"], errors, done)
     if journal.get("deadman") and not ctx.deadman:
@@ -1272,12 +1310,14 @@ def step_rollback(ctx: Any) -> int:
     journal["rolled_back"] = not errors
     journal["rollback_errors"] = errors
     save_json(ctx, JOURNAL_ARTIFACT, journal)
-    who = " (by the dead-man)" if ctx.deadman else ""
+    who = phrase("dead_man_2", " (by the dead-man)") if ctx.deadman else ""
     if errors:
-        ctx.event("result", text=f"rollback{who} incomplete: " + "; ".join(errors), verdict="failed")
+        ctx.event("result", text=phrase("rollback_incomplete_2", "rollback{who} incomplete: {errors}",
+                                        who=who, errors="; ".join(errors)), verdict="failed")
         return 1
-    ctx.event("result", text=f"rolled back{who}: " + (", ".join(done) or "nothing had changed on this host")
-              + "; the bot puts its own changes back itself", verdict="ok")
+    ctx.event("result", text=phrase("rolled_back_bot_puts_own_changes", "rolled back{who}: {done}; the bot puts its own changes back itself",
+                                    who=who,
+                                    done="; ".join(done) or phrase("nothing_had_changed_host", "nothing had changed on this host")), verdict="ok")
     return 0
 
 

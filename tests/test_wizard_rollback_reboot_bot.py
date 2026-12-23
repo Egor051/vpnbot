@@ -413,10 +413,11 @@ async def test_an_aborted_safe_reboot_is_told_once(world: World, tmp_path: Path)
     await post.tick()
     assert told == [] and await post.pending_reboot() == 9
     (world.state_dir / "reboot.json").write_text(
-        json.dumps({"run": 9, "state": "aborted", "reason": "busy: vpn-bot-wizard-10.service <x>"}), encoding="utf-8")
+        json.dumps({"run": 9, "state": "aborted", "reason": "busy: running now: vpn-bot-wizard-10.service <x>"}), encoding="utf-8")
     await post.tick()
     await post.tick()
-    assert told == [t("wizard_reboot_aborted", id=9, reason="busy: vpn-bot-wizard-10.service &lt;x&gt;")]
+    assert len(told) == 1 and "сейчас работает" in told[0] and "vpn-bot-wizard-10.service &lt;x&gt;" in told[0]
+    assert "running now" not in told[0], "the reason is said in the reader's language"
     assert await post.pending_reboot() is None
 
 
@@ -426,7 +427,7 @@ def test_the_postboot_alert_says_which_boot_and_what_deviates() -> None:
                           notes=[t("wizard_postboot_after_reboot", id=7)])
     text = postboot_alert_text(run, snap)
     assert t("wizard_postboot_title", id=3) in text and t("wizard_postboot_after_reboot", id=7) in text
-    assert "egress" in text and "via out-warp" in text and "🔴" in text
+    assert "выход в интернет" in text and "via out-warp" in text and "🔴" in text
     green = StatusSnapshot(items=[Item("green", "boot", "ok")], notes=[t("wizard_postboot_after_boot")])
     assert t("wizard_postboot_all_green") in postboot_alert_text(run, green)
 

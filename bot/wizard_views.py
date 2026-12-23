@@ -10,12 +10,12 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import nav
-from bot.deploy_views import deploy_failure_text, deploy_warnings_text
+from bot.deploy_views import deploy_failure_text, deploy_report, deploy_warnings_text
 from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
 from models.dto import WizardRun
 from services.deploy_result import DEPLOY_STEPS
-from services.service_text import say
+from services.service_text import say, say_block, say_check, say_document
 from services.wizard import BackupChoice, Item, StatusSnapshot
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.formatting import h
@@ -41,11 +41,6 @@ def mode_title(key: str) -> str:
 
 def state_label(state: str) -> str:
     return f"{STATE_ICONS.get(state, '•')} {t(f'wizard_state_{state}')}"
-
-
-def _pre(text: str) -> str:
-    body = text if len(text) <= _MAX_PRE else text[:_MAX_PRE] + "\n…"
-    return f"<pre>{h(body)}</pre>"
 
 
 def _current_step(snap: StatusSnapshot | None) -> str:
@@ -163,7 +158,7 @@ def progress_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines.append(steps)
     if snap.progress:
         lines.append("")
-        lines.extend(f"• {h(p)}" for p in snap.progress[-6:])
+        lines.extend(f"• {h(say(p))}" for p in snap.progress[-6:])
     if run.mode == "update" and run.phase == "execute":
         lines += ["", t("wizard_update_restart_note")]
     return "\n".join(lines)
@@ -171,7 +166,7 @@ def progress_text(run: WizardRun, snap: StatusSnapshot) -> str:
 
 def plan_text(run: WizardRun, snap: StatusSnapshot | None = None) -> str:
     body = (snap.plan_text if snap is not None and snap.plan_text else run.summary) or "—"
-    lines = [header(run, snap), "", t("wizard_plan_title"), _pre(body)]
+    lines = [header(run, snap), "", t("wizard_plan_title"), deploy_report(body) or say_document(body, limit=_MAX_PRE)]
     if run.mode == "rollback" and snap is not None:
         lines.append(rollback_plan_warning(snap))
     if run.mode in DEPLOY_MODES:
@@ -232,7 +227,7 @@ def rollback_list_text(run: WizardRun, snap: StatusSnapshot) -> str:
 def _items_block(items: list[Item]) -> str:
     order = {"red": 0, "yellow": 1, "green": 2}
     return "\n".join(
-        f"{LEVEL_ICONS[i.level]} <b>{h(i.key)}</b>: {h(say(i.text))}" for i in sorted(items, key=lambda i: order[i.level])
+        f"{LEVEL_ICONS[i.level]} <b>{h(say_check(i.key))}</b>: {h(say(i.text))}" for i in sorted(items, key=lambda i: order[i.level])
     )
 
 
@@ -254,11 +249,11 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         if snap.items:
             lines += ["", _items_block(snap.items)]
         if snap.result_text:
-            lines += ["", _pre(snap.result_text)]
+            lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
     elif snap.result_text:
-        lines += ["", _pre(snap.result_text)]
+        lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
     elif run.summary:
-        lines += ["", _pre(run.summary)]
+        lines += ["", deploy_report(run.summary) or say_block(run.summary, limit=_MAX_PRE)]
     if run.mode in DEPLOY_MODES and (snap.deploy_progress is not None or snap.earlier_deploy_progress is not None):
         # The steps as the deploy left them — closed with ✅ / ❌.
         steps = deploy_steps_view(snap)
@@ -280,7 +275,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if run.mode in DEPLOY_MODES and run.state in ("failed", "rolled_back") and snap.deploy_failure is not None:
         lines += ["", deploy_failure_text(snap.deploy_failure)]
     if snap.notes:
-        lines += [""] + [h(note) for note in snap.notes]
+        lines += [""] + [h(say(note)) for note in snap.notes]
     if run.state in ("failed", "rolled_back"):
         lines += ["", t("wizard_failed_hint")]
     return "\n".join(lines)
@@ -298,7 +293,7 @@ def postboot_alert_text(run: WizardRun, snap: StatusSnapshot) -> str:
     """The report after a boot: which boot (the notes), then the deviations — or that all is
     green (it is sent then only after a safe reboot, or with «всегда»)."""
     lines = [t("wizard_postboot_title", id=run.id)]
-    lines += [h(note) for note in snap.notes]
+    lines += [h(say(note)) for note in snap.notes]
     if run.state != "succeeded":
         lines += ["", t("wizard_scheduled_failed", id=run.id, state=state_label(run.state))]
         return "\n".join(lines)

@@ -440,7 +440,7 @@ def test_a_healthy_failsafe_is_green(host: RebootHost) -> None:
     host.set("failsafe-enabled", "enabled\n")
     host.set("failsafe-log", "host egress not via out-warp (WAN eth0) — healthy, no action\n")
     item = _postboot(host, 43)["failsafe"]
-    assert item["level"] == "green" and "healthy, no action" in item["text"]
+    assert item["level"] == "green" and "healthy, nothing to revert" in item["text"]
 
 
 def test_another_kernel_than_the_gate_expected_is_yellow(host: RebootHost) -> None:

@@ -166,7 +166,7 @@ def test_the_english_interface_shows_the_helpers_text() -> None:
     with use_locale("en"):
         for text in ("already at or past v3.6.0", "some brand new phrase", "nginx: [emerg] x"):
             assert say(text) == text
-        assert say_document("some plan\nalready at or past v1") == "some plan\nalready at or past v1"
+        assert say_document("a <plan>\nalready at or past v1", limit=2500) == "<pre>a &lt;plan&gt;\nalready at or past v1</pre>"
         assert say_code("packages_step", "code_of_tomorrow") == "code_of_tomorrow"
 
 
@@ -181,7 +181,8 @@ def test_a_state_or_a_step_is_named() -> None:
 
 def test_a_document_is_said_line_by_line() -> None:
     text = "- old line of a diff\n  already at or past v3.6.0\n+ new line of a diff"
-    assert say_document(text) == "- old line of a diff\n  уже стоит последняя версия (v3.6.0)\n+ new line of a diff"
+    assert say_document(text, limit=2500) == (
+        "<pre>- old line of a diff\n  уже стоит последняя версия (v3.6.0)\n+ new line of a diff</pre>")
 
 
 def test_only_what_was_said_is_translated_in_the_parameters_of_an_error() -> None:
@@ -194,7 +195,7 @@ def test_a_hostile_text_is_cheap() -> None:
     started = time.monotonic()
     for text in ("a; " * 20000, "refused: " * 400, "\n" * 5000, "(" * 3000 + ")" * 3000, "relay  has " * 300):
         say(text)
-        say_document(text)
+        say_document(text, limit=2500)
     assert time.monotonic() - started < 10  # ~0.3 s on a usual host
 
 

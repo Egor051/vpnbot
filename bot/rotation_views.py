@@ -12,6 +12,7 @@ from services.compromise import CATEGORIES, Preview
 from adapters.github_releases import version_tuple
 from services.core_update import CoreOverview, CoreSettings, CoreState, ReleasePage
 from services.reality_rotation import RealityOverview
+from services.service_text import say
 from utils.formatting import code, h
 
 
@@ -164,7 +165,7 @@ def core_component_text(o: CoreOverview, notice: str | None = None) -> str:
         line += " " + (t("core_pinned_same") if s.pinned == s.version else t("core_pinned_other", pinned=code(s.pinned)))
     lines.append(line)
     if o.error:
-        lines.append(t("core_releases_unknown", error=h(o.error[:300])))
+        lines.append(t("core_releases_unknown", error=h(say(o.error))))
     else:
         if o.stable is not None:
             lines.append(t("core_stable", version=code(o.stable.tag), date=o.stable.published or "—",

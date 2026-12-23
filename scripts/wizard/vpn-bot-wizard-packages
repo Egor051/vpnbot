@@ -59,6 +59,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "packages"
 ENGINE_NAME = "vpn-pkg-update"
 SHOWN = 40
@@ -71,7 +72,8 @@ def _load_engine() -> ModuleType:
     for path in (here / ENGINE_NAME, here.parent / ENGINE_NAME):
         if path.is_file():
             return _load("vpn_pkg_update", path, check=lib.lib_ok_to_load)
-    raise lib.WizardError(f"{ENGINE_NAME} is not installed next to the wizard (deploy installs it)", 3)
+    raise lib.WizardError(phrase("not_installed_next_wizard_deploy_installs", "{engine_name} is not installed next to the wizard (deploy installs it)",
+                                 engine_name=ENGINE_NAME), 3)
 
 
 def host_of(ctx: Any) -> Any:
@@ -115,7 +117,7 @@ def count_of(data: dict[str, Any], scope: str, names: list[str]) -> int:
 def step_plan(ctx: Any) -> int:
     engine, host = host_of(ctx)
     scope = ctx.params["scope"]
-    ctx.say("apt-get update and a simulated upgrade …")
+    ctx.say(phrase("apt_get_update_simulated_upgrade", "apt-get update and a simulated upgrade …"))
     data = engine.check(host, refresh=True)
     engine.write_json(host.path(engine.CHECK_FILE), data)
     packages = data["packages"]
@@ -127,21 +129,27 @@ def step_plan(ctx: Any) -> int:
     update = data["update"]
     if not update.get("ok", True):
         items.append({"level": "yellow", "key": "apt_update",
-                      "text": f"apt-get update reached no source — the lists may be old ({update.get('error') or 'no detail'})"})
+                      "text": phrase("apt_get_update_reached_no_source_2", "apt-get update reached no source — the lists may be old ({error})",
+                                     error=update.get('error') or phrase("no_detail", "no detail"))})
     for source in data["sources_broken"]:
-        items.append({"level": "yellow", "key": "source", "text": f"{source['source']}: {source['reason'] or 'failed'} — left out"})
+        items.append({"level": "yellow", "key": "source", "text": phrase("left_out_2", "{source}: {reason} — left out",
+                                                                         source=source['source'],
+                                                                         reason=source['reason'] or phrase("failed_2", "failed"))})
     uu = data["unattended"]
     if uu.get("enabled"):
         items.append({"level": "green", "key": "unattended",
-                      "text": "unattended-upgrades is on: it installs security updates by itself"
-                              + (f" (last run {uu['last_run']})" if uu.get("last_run") else "")})
+                      "text": phrase("unattended_upgrades_installs_security_update", "unattended-upgrades is on: it installs security updates by itself{last_run}",
+                                     last_run=phrase("last_run", " (last run {last_run})", last_run=uu['last_run']) if uu.get("last_run") else "")})
     if data["held"]:
-        items.append({"level": "yellow", "key": "held", "text": "held, left as they are: " + ", ".join(data["held"][:12])})
+        items.append({"level": "yellow", "key": "held", "text": phrase("held_left_as_they", "held, left as they are: {held}",
+                                                                       held=", ".join(data["held"][:12]))})
     if data["kept_back"]:
-        items.append({"level": "yellow", "key": "kept_back", "text": "kept back by apt: " + ", ".join(data["kept_back"][:12])})
+        items.append({"level": "yellow", "key": "kept_back", "text": phrase("kept_back_apt", "kept back by apt: {kept_back}",
+                                                                            kept_back=", ".join(data["kept_back"][:12]))})
     if data["reboot"]["required"]:
         items.append({"level": "yellow", "key": "reboot",
-                      "text": "a reboot is required already (" + ", ".join(data["reboot"]["reasons"]) + ")"})
+                      "text": phrase("reboot_required_already", "a reboot is required already ({reasons})",
+                                     reasons=", ".join(data["reboot"]["reasons"]))})
     item_lines = emit(ctx, items)
     blocked = any(i["level"] == "red" for i in items)
     # The kept list is the first MAX_PACKAGES of the simulation; the counts and the run's
@@ -150,24 +158,26 @@ def step_plan(ctx: Any) -> int:
     total = int(data.get("total") or len(packages))
     noop = not count and not blocked
     c = data["counts"]
-    lines = [f"scope: {scope}",
-             f"available: security {c['security']}, kernel {c['kernel']}, other {c['other']}",
-             f"to install: {count} package(s)"]
+    lines = [phrase("scope_2", "scope: {scope}", scope=scope),
+             phrase("available_security_kernel_other", "available: security {security}, kernel {kernel}, other {other}",
+                    security=c['security'], kernel=c['kernel'], other=c['other']),
+             phrase("install_package", "to install: {count} package(s)", count=count)]
     shown = chosen[:SHOWN]
     lines += [package_line(p) for p in shown]
     if count > len(shown):
-        lines.append(f"  … and {count - len(shown)} more")
+        lines.append(phrase("more_3", "  … and {count} more", count=count - len(shown)))
     left = total - count
     if left > 0:
-        lines.append(f"not in this run: {left} package(s)" + (" (not security, or held)" if scope == "security" else " (held)"))
+        lines.append(phrase("not_run_package", "not in this run: {left} package(s){scope}",
+                            left=left,
+                            scope=phrase("not_security_held", " (not security, or held)") if scope == "security" else phrase("held", " (held)")))
     lines += item_lines
     if blocked:
-        lines.append("BLOCKED: the red item(s) above must be fixed first — nothing to confirm")
+        lines.append(phrase("blocked_red_item_above_must_fixed", "BLOCKED: the red item(s) above must be fixed first — nothing to confirm"))
     elif noop:
-        lines.append("nothing to install")
+        lines.append(phrase("nothing_install", "nothing to install"))
     else:
-        lines.append("apply: apt-get, non-interactive; a changed conffile keeps your version (the package's is listed); "
-                     "the services on needrestart's list are restarted — the bot too; a reboot is offered when required")
+        lines.append(phrase("apply_apt_get_non_interactive_changed", "apply: apt-get, non-interactive; a changed conffile keeps your version (the package's is listed); the services on needrestart's list are restarted — the bot too; a reboot is offered when required"))
     ctx.event("plan", text="\n".join(lines), blocked=blocked, noop=noop, count=count, scope=scope)
     return 1 if blocked else 0
 
@@ -177,10 +187,11 @@ def step_apply(ctx: Any) -> int:
     rc = engine.run_upgrade(host, ctx.params["scope"], started=int(time.time()), say=ctx.say)
     state = engine.read_json(host.path(engine.RUN_FILE))
     if rc != 0:
-        why = str(state.get("message") or f"exit {rc}")
-        ctx.event("result", text=f"the upgrade failed ({state.get('reason') or 'failed'}): {why}", verdict="failed",
+        why = str(state.get("message") or phrase("exit_3", "exit {rc}", rc=rc))
+        ctx.event("result", text=phrase("upgrade_failed", "the upgrade failed ({reason}): {why}",
+                                        reason=state.get('reason') or phrase("failed_2", "failed"), why=why), verdict="failed",
                   reason=str(state.get("reason") or ""))
-        print(f"upgrade failed: {why}", file=sys.stderr)
+        print(phrase("upgrade_failed_2", "upgrade failed: {why}", why=why), file=sys.stderr)
         return 1
     return 0
 
@@ -189,42 +200,51 @@ def verify_items(state: dict[str, Any]) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     installed = _seq(state.get("installed"))
     if state.get("state") == "noop":
-        items.append({"level": "green", "key": "upgrade", "text": "nothing was to install"})
+        items.append({"level": "green", "key": "upgrade", "text": phrase("nothing_install_2", "nothing was to install")})
     else:
-        items.append({"level": "green", "key": "upgrade", "text": f"{len(installed)} package(s) set up"})
+        items.append({"level": "green", "key": "upgrade", "text": phrase("package_set_up_2", "{count} package(s) set up",
+                                                                         count=len(installed))})
     conffiles = _seq(state.get("conffiles"))
     if conffiles:
         items.append({"level": "yellow", "key": "conffiles",
-                      "text": "your version kept (the package's is next to it as .dpkg-dist): " + ", ".join(conffiles[:10])})
+                      "text": phrase("your_version_kept_package_next_as", "your version kept (the package's is next to it as .dpkg-dist): {conffiles}",
+                                     conffiles=", ".join(conffiles[:10]))})
     restarts = _obj(state.get("restarts"))
     if restarts.get("missing"):
         items.append({"level": "yellow", "key": "restart",
-                      "text": "needrestart is not installed: the services keep the old libraries until they restart"})
+                      "text": phrase("needrestart_not_installed_services_keep_old", "needrestart is not installed: the services keep the old libraries until they restart")})
     if restarts.get("restarted"):
-        items.append({"level": "green", "key": "restart", "text": "restarted: " + ", ".join(restarts["restarted"][:12])})
+        items.append({"level": "green", "key": "restart", "text": phrase("restarted_2", "restarted: {restarted}",
+                                                                         restarted=", ".join(restarts["restarted"][:12]))})
     if restarts.get("failed"):
-        items.append({"level": "red", "key": "restart", "text": "a restart failed: " + ", ".join(restarts["failed"][:12])})
+        items.append({"level": "red", "key": "restart", "text": phrase("restart_failed_2", "a restart failed: {failed}",
+                                                                       failed=", ".join(restarts["failed"][:12]))})
     if restarts.get("skipped"):
         items.append({"level": "yellow", "key": "restart",
-                      "text": "run an old library, not restarted here (a reboot takes them): " + ", ".join(restarts["skipped"][:8])})
+                      "text": phrase("run_old_library_not_restarted_here", "run an old library, not restarted here (a reboot takes them): {skipped}",
+                                     skipped=", ".join(restarts["skipped"][:8]))})
     before = set(state.get("failed_before") or [])
     failed = [u for u in (state.get("failed_units") or []) if isinstance(u, str)]
     new = [u for u in failed if u not in before]
     if new:
-        items.append({"level": "red", "key": "units", "text": "failed since the upgrade: " + ", ".join(new[:10])})
+        items.append({"level": "red", "key": "units", "text": phrase("failed_since_upgrade", "failed since the upgrade: {new}",
+                                                                     new=", ".join(new[:10]))})
     if failed and len(new) < len(failed):
         items.append({"level": "yellow", "key": "units",
-                      "text": "failed before it already: " + ", ".join(u for u in failed if u in before)})
+                      "text": phrase("failed_before_already", "failed before it already: {failed}",
+                                     failed=", ".join(u for u in failed if u in before))})
     system = str(state.get("system_state") or "unknown")
     items.append({"level": "green" if system == "running" else "yellow", "key": "system",
-                  "text": f"systemctl is-system-running: {system}"})
+                  "text": phrase("systemctl_system_running", "systemctl is-system-running: {system}", system=system)})
     reboot = _obj(state.get("reboot"))
     if reboot.get("required"):
         items.append({"level": "yellow", "key": "reboot",
-                      "text": "a reboot is required (" + ", ".join(reboot.get("reasons") or ["other"]) + ") — «🔁 Безопасный ребут»"})
+                      "text": phrase("reboot_required", "a reboot is required ({reasons}) — «🔁 Безопасный ребут»",
+                                     reasons=", ".join(reboot.get("reasons") or [phrase("other", "other")]))})
     kernel = _obj(state.get("kernel"))
     if kernel.get("reboot_blocked"):
-        items.append({"level": "yellow", "key": "dkms", "text": f"the reboot is BLOCKED: {kernel.get('why')}"})
+        items.append({"level": "yellow", "key": "dkms", "text": phrase("reboot_blocked", "the reboot is BLOCKED: {why}",
+                                                                       why=kernel.get('why'))})
     return items
 
 
@@ -232,7 +252,8 @@ def step_verify(ctx: Any) -> int:
     engine, host = host_of(ctx)
     state = engine.read_json(host.path(engine.RUN_FILE))
     if state.get("state") not in ("ok", "noop"):
-        print(f"run.json says {state.get('state') or 'nothing'}: {state.get('message') or ''}", file=sys.stderr)
+        print(phrase("run_json_says", "run.json says {state}: {message}",
+                     state=state.get('state') or phrase("nothing", "nothing"), message=state.get('message') or ''), file=sys.stderr)
         return 1
     emit(ctx, verify_items(state))
     reboot = _obj(state.get("reboot"))
@@ -245,7 +266,7 @@ def step_verify(ctx: Any) -> int:
 
 def step_rollback(ctx: Any) -> int:
     ctx.event("result", verdict="failed",
-              text="the OS packages are not rolled back — apt has no undo; the run's report and its log say what changed")
+              text=phrase("os_packages_not_rolled_back_apt", "the OS packages are not rolled back — apt has no undo; the run's report and its log say what changed"))
     return 1
 
 

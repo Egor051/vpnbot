@@ -1177,7 +1177,7 @@ def test_a_name_outside_the_zones_or_a_zone_the_token_cannot_see_is_refused_befo
     host.cloudflare(cf, zones={ZONE: ZONE_ID})  # the token sees example.net only
     host.next_pair([*TWO_ZONES, "x.example.com"])
     proc = host.cert("issue", "--names", ",".join([*TWO_ZONES, "x.example.com"]), "--zone", f"{ZONE},{ZONE2}")
-    assert proc.returncode == 3 and "not in the zones" in proc.stderr and "x.example.com" in proc.stderr
+    assert proc.returncode == 3 and "not in the zone(s)" in proc.stderr and "x.example.com" in proc.stderr
     proc = host.cert("issue", "--names", ",".join(TWO_ZONES), "--zone", f"{ZONE},{ZONE2}")
     assert proc.returncode == 3 and f"does not see the zone {ZONE2}" in proc.stderr
     for bad in (f"{ZONE},not a zone", ",", ",".join(f"z{i}.example" for i in range(11))):

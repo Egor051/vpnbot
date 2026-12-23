@@ -38,7 +38,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from adapters.privileged_helpers import PrivilegedHelperRunner
 from i18n import t
 from services.errors import InvalidOperation
-from services.service_text import say
+from services.service_text import say, say_code
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -175,14 +175,25 @@ def confirm_keyboard(s: DeadmanState) -> InlineKeyboardMarkup:
     )
 
 
+def changes_text(changes: str) -> str:
+    """«incoming policy: allow → deny; ufw: inactive → active» in the reader's language."""
+    out = []
+    for change in changes.split("; "):
+        what, colon, states = change.partition(": ")
+        before, arrow, after = states.partition(" → ")
+        out.append(f"{say_code('ufw_what', what)}: {say_code('ufw_state', before)} → {say_code('ufw_state', after)}"
+                   if colon and arrow else change)
+    return "; ".join(out)
+
+
 def render_pending(s: DeadmanState) -> str:
-    return t("ufw_deadman_pending", changes=h(s.changes), ports=h(s.ssh_ports or "?"), deadline=h(s.deadline_iso))
+    return t("ufw_deadman_pending", changes=h(changes_text(s.changes)), ports=h(s.ssh_ports or "?"), deadline=h(s.deadline_iso))
 
 
 def render_done(s: DeadmanState) -> str:
     if s.state == "confirmed":
-        return t("ufw_deadman_confirmed", changes=h(s.changes), proof=h(say(s.proof or "?")), at=h(s.done_iso))
-    return t("ufw_deadman_reverted", changes=h(s.changes), at=h(s.done_iso))
+        return t("ufw_deadman_confirmed", changes=h(changes_text(s.changes)), proof=h(say(s.proof or "?")), at=h(s.done_iso))
+    return t("ufw_deadman_reverted", changes=h(changes_text(s.changes)), at=h(s.done_iso))
 
 
 class MetaStore(Protocol):

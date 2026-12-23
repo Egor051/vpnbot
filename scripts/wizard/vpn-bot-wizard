@@ -62,6 +62,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 
 
 def parse(argv: list[str]) -> tuple[str, int, str, dict[str, str]]:
@@ -103,9 +104,10 @@ def launch(mode: str, run_id: int, phase: str, params: dict[str, str]) -> int:
     require_root()
     busy = lib.active_wizard_units()
     if busy is None:
-        raise lib.WizardError("systemctl list-units failed — cannot tell whether a run is active", 3)
+        raise lib.WizardError(phrase("systemctl_list_units_failed_cannot_tell", "systemctl list-units failed — cannot tell whether a run is active"), 3)
     if busy:
-        raise lib.WizardError(f"another wizard unit is active: {', '.join(busy)}", 3)
+        raise lib.WizardError(phrase("another_wizard_unit_active", "another wizard unit is active: {busy}",
+                                     busy=', '.join(busy)), 3)
     with lib.global_lock():
         pass
     lib.ensure_dirs()
@@ -135,8 +137,10 @@ def launch(mode: str, run_id: int, phase: str, params: dict[str, str]) -> int:
     ]
     rc, out = lib.run_cmd(argv, log=log)
     if rc != 0:
-        status.emit("finished", phase=phase, outcome="failed", summary=f"systemd-run failed: {out.strip()[-300:]}")
-        raise lib.WizardError(f"systemd-run failed (exit {rc}): {out.strip()[-300:]}", 3)
+        status.emit("finished", phase=phase, outcome="failed", summary=phrase("systemd_run_failed", "systemd-run failed: {out}",
+                                                                              out=out.strip()[-300:]))
+        raise lib.WizardError(phrase("systemd_run_failed_exit", "systemd-run failed (exit {rc}): {out}",
+                                     rc=rc, out=out.strip()[-300:]), 3)
     print(f"vpn-bot-wizard: launched {unit} ({mode}, {phase})")
     return 0
 
@@ -189,7 +193,8 @@ def run(mode_name: str, run_id: int, phase: str, params: dict[str, str]) -> int:
         raise
     except Exception as exc:
         # Whatever broke, the bot must read an end, never wait for one.
-        status.emit("finished", phase=phase, outcome="failed", summary=f"runner crashed: {type(exc).__name__}: {exc}")
+        status.emit("finished", phase=phase, outcome="failed", summary=phrase("runner_crashed", "runner crashed: {name}: {exc}",
+                                                                              name=type(exc).__name__, exc=exc))
         log.write(f"=== run {run_id} {phase}: runner crashed: {exc!r}")
         return 1
 
@@ -229,7 +234,7 @@ def main(argv: list[str]) -> int:
                 raise lib.WizardError("active takes no arguments", 2)
             busy = lib.active_wizard_units()
             if busy is None:
-                raise lib.WizardError("systemctl list-units failed", 3)
+                raise lib.WizardError(phrase("systemctl_list_units_failed", "systemctl list-units failed"), 3)
             print("\n".join(busy))
             return 0
         if verb not in ("launch", "run"):

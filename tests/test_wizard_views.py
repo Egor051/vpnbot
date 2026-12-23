@@ -64,7 +64,7 @@ def test_an_item_is_shown_in_the_readers_language() -> None:
     assert en == english
     with use_locale("ru"):
         text = final_text(run(state="succeeded", active=False), StatusSnapshot(items=[item]))
-    assert "🔴 <b>warp:egress</b>: VLESS/SOCKS5 уходят в eth0" in text
+    assert "🔴 <b>WARP: выход прокси</b>: VLESS/SOCKS5 уходят в eth0" in text
 
 
 @pytest.mark.parametrize("text", [

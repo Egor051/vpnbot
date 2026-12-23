@@ -7,6 +7,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from i18n import t
 from models.dto import OwnedDnsRecord
 from services.cert import CertStatus
+from services.service_text import say, service_text
 from utils.formatting import code, h
 from utils.redact import redact_value
 
@@ -38,7 +39,7 @@ def _reloadcmd_line(dom: dict[str, object]) -> str:
 def _consumer_line(c: dict[str, object]) -> str:
     name = h(c.get("name"))
     if not c.get("installed"):
-        return t("cert_consumer_inactive", name=name, why=h(c.get("why") or ""))
+        return t("cert_consumer_inactive", name=name, why=h(say(c.get("why"))))
     action = t(f"cert_action_{str(c.get('action') or '').replace('-', '_')}", unit=code(c.get("unit") or ""))
     if c.get("in_sync") is True and c.get("took_current") is not False:
         return t("cert_consumer_ok", name=name, action=action)
@@ -55,7 +56,7 @@ def _records_block(records: list[OwnedDnsRecord]) -> list[str]:
     lines = []
     for r in records:
         extra = t("cert_record_adopted") if r.adopted else ""
-        error = f" — ⚠️ {h(r.last_error[:120])}" if r.last_error else ""
+        error = f" — ⚠️ {h(say(r.last_error))}" if r.last_error else ""
         lines.append(t("cert_record_line", name=code(r.name), content=code(r.content or "?"),
                        purpose=t(f"cert_purpose_{r.purpose}"), extra=extra) + error)
     return lines
@@ -97,7 +98,7 @@ def screen_text(status: CertStatus | None, records: list[OwnedDnsRecord], *, tok
         lines += ["", t("cert_problems_title")]
         order = {"red": 0, "yellow": 1}
         for p in sorted(status.problems, key=lambda p: order.get(str(p.get("level")), 2))[:_MAX_PROBLEMS]:
-            lines.append(f"{LEVEL_ICONS.get(str(p.get('level')), '•')} {h(redact_value(str(p.get('text') or '')))}")
+            lines.append(f"{LEVEL_ICONS.get(str(p.get('level')), '•')} {h(say(service_text(p)))}")
     return "\n".join(lines)
 
 

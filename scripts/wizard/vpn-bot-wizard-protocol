@@ -60,6 +60,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "protocol"
 INSTALL_HELPER = "/usr/local/sbin/vpn-bot-protocol-install"
 PLAN_ARTIFACT = "protocol-plan.json"
@@ -183,25 +184,42 @@ ACTION_MARKS = {"create": "+", "install": "+", "start": "▶", "deploy": "⇢", 
                 "set": "~", "remove": "−", "keep": "=", "skip": "·"}
 
 
+def change_text(change: dict[str, Any]) -> str:
+    """One change of the plan: what it is about, and the installer's note on it."""
+    target = change.get("target")
+    texts = {
+        "file": phrase("change_file", "file {path}", path=target),
+        "dir": phrase("change_dir", "directory {path}", path=target),
+        "package": phrase("change_package", "package {name}", name=target),
+        "user": phrase("change_user", "user {name}", name=target),
+        "env": phrase("change_env", ".env key {name}", name=target),
+        "service": phrase("change_service", "service {unit}", unit=target),
+        "cert": phrase("change_cert", "cert {cmd}", cmd=target),
+        "download": phrase("change_download", "download {path}", path=target),
+        "marker": phrase("change_marker", "marker {path}", path=target),
+    }
+    text = texts.get(str(change.get("kind")), f"{change.get('kind')} {target}")
+    return f"{text} — {change['detail']}" if change.get("detail") else text
+
+
 def plan_text(plan: dict[str, Any]) -> str:
-    lines = [f"{plan.get('protocol')} — {plan.get('state')}, domain {plan.get('domain') or '?'}", ""]
+    lines = [phrase("domain", "{protocol} — {state}, domain {domain}",
+                    protocol=plan.get('protocol'), state=plan.get('state'), domain=plan.get('domain') or '?'), ""]
     changes = plan.get("changes") or []
     acting = [c for c in changes if c.get("action") not in ("keep", "skip")]
     kept = [c for c in changes if c.get("action") in ("keep", "skip")]
     if acting:
-        lines.append("Changes:")
+        lines.append(phrase("changes_2", "Changes:"))
         for c in acting:
             mark = ACTION_MARKS.get(str(c.get("action")), "•")
-            detail = f" — {c['detail']}" if c.get("detail") else ""
-            lines.append(f"  {mark} {c.get('kind')} {c.get('target')}{detail}")
+            lines.append(f"  {mark} {change_text(c)}")
     if kept:
-        lines.append("Kept as it is:")
+        lines.append(phrase("kept_as", "Kept as it is:"))
         for c in kept:
-            detail = f" — {c['detail']}" if c.get("detail") else ""
-            lines.append(f"  = {c.get('kind')} {c.get('target')}{detail}")
+            lines.append(f"  = {change_text(c)}")
     env = plan.get("env") or []
     if env:
-        lines.append(".env (backed up first):")
+        lines.append(phrase("env_backed_up_first", ".env (backed up first):"))
         for e in env:
             lines.append(f"  {e.get('key')}: {e.get('old') or '(unset)'} → {e.get('new')}")
     for w in plan.get("warnings") or []:
@@ -210,8 +228,11 @@ def plan_text(plan: dict[str, Any]) -> str:
         lines.append(f"⛔ {b}")
     release = plan.get("release")
     if isinstance(release, dict):
-        lines.append(f"Release: {release.get('version')} {release.get('asset')}, sha256 {str(release.get('sha256'))[:16]}…")
-    lines.append(f"Backup: {plan.get('backup_dir')}/<proto>-<UTC ts>.tar.gz · plan {str(plan.get('sha256'))[:12]}")
+        lines.append(phrase("release_sha256", "Release: {version} {asset}, sha256 {sha256}…",
+                            version=release.get('version'), asset=release.get('asset'),
+                            sha256=str(release.get('sha256'))[:16]))
+    lines.append(phrase("backup_proto_utc_ts_tar_gz", "Backup: {backup_dir}/<proto>-<UTC ts>.tar.gz · plan {sha256}",
+                        backup_dir=plan.get('backup_dir'), sha256=str(plan.get('sha256'))[:12]))
     return "\n".join(lines)
 
 
@@ -224,7 +245,8 @@ def step_plan(ctx: Any) -> int:
     rc, objects, rest = stream(ctx, helper_argv("plan", *proto_args(ctx), "--json"), timeout=240)
     plan = result_of(objects)
     if not plan.get("sha256"):
-        ctx.event("plan", text=f"plan failed (exit {rc}): {plan.get('detail') or rest.splitlines()[-1:] or ''}")
+        ctx.event("plan", text=phrase("plan_failed_exit", "plan failed (exit {rc}): {detail}",
+                                      rc=rc, detail=plan.get('detail') or rest.splitlines()[-1:] or ''))
         return 1
     lib.write_private(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT), json.dumps({
         "sha256": plan["sha256"], "proto": ctx.params["proto"], "domain": plan.get("domain") or "",
@@ -241,9 +263,9 @@ def load_plan(ctx: Any) -> dict[str, Any]:
     try:
         data = json.loads(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise lib.WizardError("no plan of this run: plan it first") from None
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first")) from None
     if data.get("proto") != ctx.params["proto"]:
-        raise lib.WizardError("the plan is of another protocol")
+        raise lib.WizardError(phrase("plan_another_protocol", "the plan is of another protocol"))
     return dict(data)
 
 
@@ -269,17 +291,20 @@ def step_apply(ctx: Any) -> int:
     steps_event(ctx, states)
     result = result_of(objects)
     if rc == 0 and result.get("ok"):
-        text = "nothing to do: the protocol is installed" if result.get("nothing_to_do") else \
-            f"installed {ctx.params['proto']} for {result.get('domain')}; backup {result.get('backup')}"
+        text = phrase("nothing_do_protocol_installed", "nothing to do: the protocol is installed") if result.get("nothing_to_do") else \
+            phrase("installed_backup", "installed {proto} for {domain}; backup {backup}",
+                   proto=ctx.params['proto'], domain=result.get('domain'), backup=result.get('backup'))
         ctx.event("result", text=text, verdict="ok")
         return 0
     if result.get("error") == "plan_changed":
-        text = "the host changed since the plan: nothing was installed — plan it again"
+        text = phrase("host_changed_since_plan_nothing_installed", "the host changed since the plan: nothing was installed — plan it again")
     elif result.get("error") == "step_failed":
-        text = f"step {result.get('failed_step')} failed: {result.get('detail')}; rolled back" + (
-            f" INCOMPLETELY: {'; '.join(result.get('rollback_errors') or [])}" if result.get("rollback_errors") else "")
+        text = phrase("step_failed_rolled_back", "step {failed_step} failed: {detail}; rolled back{rollback_errors}",
+                      failed_step=result.get('failed_step'), detail=result.get('detail'),
+                      rollback_errors=phrase("incompletely_2", " INCOMPLETELY: {rollback_errors}", rollback_errors='; '.join(result.get('rollback_errors') or [])) if result.get("rollback_errors") else "")
     else:
-        text = f"refused (exit {rc}): {result.get('detail') or '; '.join(result.get('blocking') or []) or rest[-300:]}"
+        text = phrase("refused_exit", "refused (exit {rc}): {detail}",
+                      rc=rc, detail=result.get('detail') or '; '.join(result.get('blocking') or []) or rest[-300:])
     ctx.event("result", text=text, verdict="failed")
     return 1
 
@@ -295,21 +320,24 @@ def step_verify(ctx: Any) -> int:
     for c in checks:
         ctx.event("item", level="green" if c.get("ok") else "red", key=str(c.get("key")), text=str(c.get("text")))
     if rc != 0 or not result.get("ok"):
-        bad = [str(c.get("text")) for c in checks if not c.get("ok")] or [rest[-300:] or f"exit {rc}"]
-        ctx.event("result", text="verify: " + "; ".join(bad), verdict="failed")
+        bad = [str(c.get("text")) for c in checks if not c.get("ok")] or [rest[-300:] or phrase("exit_3", "exit {rc}", rc=rc)]
+        ctx.event("result", text=phrase("verify", "verify: {bad}", bad="; ".join(bad)), verdict="failed")
         return 1
     if not planned.get("nothing_to_do"):
         crc, _, crest = stream(ctx, helper_argv("commit", ctx.params["proto"], "--json"), timeout=60)
         if crc != 0:
-            ctx.event("result", text=f"verify ok, but the install could not be committed: {crest[-200:]}", verdict="failed")
+            ctx.event("result", text=phrase("verify_ok_but_install_could_not", "verify ok, but the install could not be committed: {crest}",
+                                            crest=crest[-200:]), verdict="failed")
             return 1
     restarted = ""
     if planned.get("env"):
         # The bot reads .env at start: XRAY_* take effect with a restart. --no-block: this
         # unit does not wait for the bot it restarts (the new process reports the run).
         rrc, _ = lib.run_cmd(["systemctl", "try-restart", "--no-block", BOT_UNIT], log=ctx.log)
-        restarted = "; the bot restarts to read the new .env" if rrc == 0 else "; restart the bot to read the new .env"
-    ctx.event("result", text=f"{ctx.params['proto']} works: {len(checks)} check(s) green{restarted}", verdict="ok")
+        restarted = "; " + (phrase("bot_restarts_read_new_env", "the bot restarts to read the new .env") if rrc == 0
+                            else phrase("restart_bot_read_new_env", "restart the bot to read the new .env"))
+    ctx.event("result", text=phrase("works_check_green", "{proto} works: {count} check(s) green{restarted}",
+                                    proto=ctx.params['proto'], count=len(checks), restarted=restarted), verdict="ok")
     return 0
 
 
@@ -317,10 +345,11 @@ def step_rollback(ctx: Any) -> int:
     rc, objects, rest = stream(ctx, helper_argv("rollback", ctx.params["proto"], "--json"), timeout=ROLLBACK_TIMEOUT)
     result = result_of(objects)
     if rc == 0 and result.get("ok"):
-        ctx.event("result", text="rolled back: nothing of this install is left" if not result.get("nothing_to_do")
-                  else "nothing to roll back", verdict="ok")
+        ctx.event("result", text=phrase("rolled_back_nothing_install_left", "rolled back: nothing of this install is left") if not result.get("nothing_to_do")
+                  else phrase("nothing_roll_back", "nothing to roll back"), verdict="ok")
         return 0
-    ctx.event("result", text=f"rollback incomplete (exit {rc}): {'; '.join(result.get('rollback_errors') or []) or rest[-300:]}",
+    ctx.event("result", text=phrase("rollback_incomplete_exit", "rollback incomplete (exit {rc}): {rollback_errors}",
+                                    rc=rc, rollback_errors='; '.join(result.get('rollback_errors') or []) or rest[-300:]),
               verdict="failed")
     return 1
 

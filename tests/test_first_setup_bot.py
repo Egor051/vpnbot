@@ -26,6 +26,7 @@ from bot.setup_views import offer_keyboard, setup_keyboard, setup_text
 from db.database import Database
 from i18n import t, use_locale
 from services.first_setup import STEPS, SetupView
+from services.service_text import DETAILS_OPEN
 from test_admin_fallback_ui import FakeCallback, FakeMessage, _fsm
 from test_first_setup import ADMIN, DOMAIN, HOST_IP, TOKEN, FakeUsers, World
 
@@ -276,7 +277,8 @@ async def test_a_failed_step_offers_retry_and_the_retry_runs_it_again(setup_worl
     view = await svc.current()  # type: ignore[assignment]
     assert view is not None and view.waiting == "retry"
     assert _callbacks(setup_keyboard(view))[0] == f"setup:retry:{view.run_id}"
-    assert "nginx: reload failed" in setup_text(view)
+    text = setup_text(view)
+    assert "закончился ошибкой: nginx" in text and "reload failed" in text.partition(DETAILS_OPEN)[2]
 
     retry = _cb(f"setup:retry:{view.run_id}")
     await handlers.setup_retry(retry, _fsm(), services)  # type: ignore[arg-type]
@@ -322,14 +324,15 @@ def test_every_state_renders_with_the_buttons_it_needs(locale: str) -> None:
         assert "setup:go:7" in cbs and "setup:proto:hysteria2:7" in cbs and cbs[-1] == "setup:cancel:7"
         assert t("setup_protocols_chosen", chosen="VLESS").split(":")[0] in setup_text(protocols)
 
-        running = _view(step="install", waiting="run", note="waiting for run #3 (protocol)",
+        running = _view(step="install", waiting="run", note="waiting for the run #3 (protocol)",
                         states={**{s: "ok" for s in STEPS[:5]}, "install": "run"}, notes={"dns": "a <b> note"})
         text = setup_text(running)
-        assert "waiting for run #3" in text and "a &lt;b&gt; note" in text, "notes are escaped"
+        waiting = {"en": "waiting for the run #3 (protocol)", "ru": "жду, пока закончится запуск #3 (📦 Установка протокола)"}[locale]
+        assert waiting in text and "a &lt;b&gt; note" in text, "notes are escaped"
         assert _callbacks(setup_keyboard(running)) == ["setup:show:7", "setup:cancel:7"]
 
-        failed = _view(step="ufw", waiting="retry", note="ufw <failed>")
-        assert "ufw &lt;failed&gt;" in setup_text(failed)
+        failed = _view(step="ufw", waiting="retry", note="ufw <x1>")
+        assert "ufw &lt;x1&gt;" in setup_text(failed)
         assert _callbacks(setup_keyboard(failed)) == ["setup:retry:7", "setup:cancel:7"]
 
         for end, key in (("succeeded", "setup_done"), ("cancelled", "setup_cancelled")):

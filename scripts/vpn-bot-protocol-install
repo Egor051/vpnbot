@@ -107,6 +107,66 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
 SELFTEST = os.environ.get("VPN_BOT_PROTOCOL_INSTALL_SELFTEST") == "1"
 HELPER_VERSION = 1
 PROTOCOLS = ("xray", "hysteria2", "socks5")
@@ -358,14 +418,14 @@ MANIFESTS: Mapping[str, Manifest] = {
         paths=(XRAY_BIN, XRAY_SHARE, XRAY_ETC, XRAY_LOG_DIR),
         env_settings=XRAY_ENV_SETTINGS,
         shared=(
-            Shared("user nobody", "runs Xray and owns its config and logs; a shared system account"),
+            Shared(phrase("user_nobody", "user nobody"), phrase("runs_xray_owns_config_logs_shared", "runs Xray and owns its config and logs; a shared system account")),
             Shared(
-                "nginx", "the REALITY self-steal target on 127.0.0.1:8443 and the decoy site, shared with the host",
+                "nginx", phrase("reality_self_steal_target_127_0", "the REALITY self-steal target on 127.0.0.1:8443 and the decoy site, shared with the host"),
                 paths=(NGINX_SITE_CONF, SITE_ROOT), packages=(NGINX_PACKAGE,), units=(NGINX_UNIT,),
             ),
-            Shared("/etc/vpn-bot/tls", "the certificate's registry (vpn-bot-cert): nginx reads the pair there",
+            Shared("/etc/vpn-bot/tls", phrase("certificate_registry_vpn_bot_cert_nginx", "the certificate's registry (vpn-bot-cert): nginx reads the pair there"),
                    paths=(TLS_FULLCHAIN, TLS_PRIVKEY)),
-            Shared("/etc/logrotate.d/xray", "installed by deploy.sh (MANAGED_HOST_FILES)"),
+            Shared("/etc/logrotate.d/xray", phrase("installed_deploy_sh_managed_host_files", "installed by deploy.sh (MANAGED_HOST_FILES)")),
         ),
     ),
     "hysteria2": Manifest(
@@ -382,13 +442,13 @@ MANIFESTS: Mapping[str, Manifest] = {
         env_settings=HY2_ENV_SETTINGS,
         shared=(
             Shared(
-                "nginx", "the masquerade proxies to the self-steal on 127.0.0.1:8443 (the decoy site)",
+                "nginx", phrase("masquerade_proxies_self_steal_127_0", "the masquerade proxies to the self-steal on 127.0.0.1:8443 (the decoy site)"),
                 paths=(NGINX_SITE_CONF, SITE_ROOT), packages=(NGINX_PACKAGE,), units=(NGINX_UNIT,),
             ),
-            Shared("/etc/vpn-bot/tls", "the certificate's registry: vpn-bot-cert lays the pair out to /etc/hysteria",
+            Shared("/etc/vpn-bot/tls", phrase("certificate_registry_vpn_bot_cert_lays", "the certificate's registry: vpn-bot-cert lays the pair out to /etc/hysteria"),
                    paths=(TLS_FULLCHAIN, TLS_PRIVKEY)),
-            Shared("user vpn-bot", "vpnbot-hy2-auth runs as the bot's user and reads vpn.db (deploy/create-vpn-bot-user.sh)"),
-            Shared("/usr/local/sbin/acme-reload.sh", "the old renewal hook, deploy.sh's"),
+            Shared(phrase("user_vpn_bot", "user vpn-bot"), phrase("vpnbot_hy2_auth_runs_as_bot", "vpnbot-hy2-auth runs as the bot's user and reads vpn.db (deploy/create-vpn-bot-user.sh)")),
+            Shared("/usr/local/sbin/acme-reload.sh", phrase("old_renewal_hook_deploy_sh", "the old renewal hook, deploy.sh's")),
         ),
     ),
     "socks5": Manifest(
@@ -401,7 +461,7 @@ MANIFESTS: Mapping[str, Manifest] = {
         env_flag="SOCKS5_ENABLED",
         env_settings=SOCKS_ENV_SETTINGS,
         shared=(
-            Shared("/etc/danted.conf", "the package's conffile: written here, removed by apt-get purge dante-server",
+            Shared("/etc/danted.conf", phrase("package_conffile_written_here_removed_apt", "the package's conffile: written here, removed by apt-get purge dante-server"),
                    paths=()),
         ),
     ),
@@ -716,35 +776,37 @@ def warp_send_through(ctx: Ctx) -> str | None:
 def repo_file(ctx: Ctx, rel: str) -> Path:
     path = ctx.repo / rel
     if not path.is_file() or path.is_symlink():
-        raise Cannot(f"{rel}: not a regular file in the checkout {ctx.repo}")
+        raise Cannot(phrase("not_regular_file_checkout", "{rel}: not a regular file in the checkout {repo}",
+                            rel=rel, repo=ctx.repo))
     if not SELFTEST and os.geteuid() == 0:
         st = path.stat()
         if st.st_uid != 0 or st.st_mode & 0o022:
-            raise Refused(f"{path} must be root-owned and not group/other-writable "
-                          f"(it is uid {st.st_uid} gid {st.st_gid} mode {st.st_mode & 0o7777:04o})")
+            raise Refused(phrase("must_root_owned_not_group_other", "{path} must be root-owned and not group/other-writable (it is uid {st_uid} gid {st_gid} mode {st_mode})",
+                                 path=path, st_uid=st.st_uid, st_gid=st.st_gid, st_mode=format(st.st_mode & 0o7777, "04o")))
     return path
 
 
 def site_files(ctx: Ctx) -> list[tuple[str, bytes]]:
     base = ctx.repo / REPO_SITE
     if not base.is_dir():
-        raise Cannot(f"{REPO_SITE}: missing in the checkout")
+        raise Cannot(phrase("missing_checkout", "{repo_site}: missing in the checkout", repo_site=REPO_SITE))
     out = []
     for p in sorted(base.rglob("*")):
         if p.is_symlink():
-            raise Refused(f"{p}: a symlink in the decoy site")
+            raise Refused(phrase("symlink_decoy_site", "{p}: a symlink in the decoy site", p=p))
         if p.is_file():
             rel = p.relative_to(base).as_posix()
             out.append((rel, repo_file(ctx, f"{REPO_SITE}/{rel}").read_bytes()))
     if not out:
-        raise Cannot(f"{REPO_SITE}: empty")
+        raise Cannot(phrase("empty_2", "{repo_site}: empty", repo_site=REPO_SITE))
     return out
 
 
 def selfsteal_conf(ctx: Ctx, domain: str) -> bytes:
     text = repo_file(ctx, REPO_SELFSTEAL).read_text(encoding="utf-8")
     if not text.startswith(SELFSTEAL_HEADER):
-        raise Cannot(f"{REPO_SELFSTEAL}: does not start with its managed header")
+        raise Cannot(phrase("does_not_start_managed_header", "{repo_selfsteal}: does not start with its managed header",
+                            repo_selfsteal=REPO_SELFSTEAL))
     return text.replace("@DOMAIN@", domain).replace("@SITE_ROOT@", SITE_ROOT).encode()
 
 
@@ -787,7 +849,8 @@ def render_xray_config(skeleton: dict[str, Any], *, domain: str, private_key: st
 
     config = fill(json.loads(json.dumps(skeleton)))
     if missing:
-        raise Cannot(f"{REPO_SKELETON}: placeholder(s) this installer does not know: {', '.join(sorted(set(missing)))}")
+        raise Cannot(phrase("placeholder_installer_does_not_know", "{repo_skeleton}: placeholder(s) this installer does not know: {missing}",
+                            repo_skeleton=REPO_SKELETON, missing=', '.join(sorted(set(missing)))))
     for inbound in config.get("inbounds", []):
         reality = (inbound.get("streamSettings") or {}).get("realitySettings")
         if inbound.get("tag") == XRAY_INBOUND_TAG and isinstance(reality, dict):
@@ -805,20 +868,21 @@ def serialize_config(config: dict[str, Any]) -> bytes:
 
 def check_skeleton(skeleton: dict[str, Any]) -> list[str]:
     """What the installer relies on in the skeleton; a skeleton that moved is refused."""
-    bad = []
+    bad: list[str] = []
     tags = {i.get("tag"): i for i in skeleton.get("inbounds", []) if isinstance(i, dict)}
     vless = tags.get(XRAY_INBOUND_TAG)
     if vless is None or str(vless.get("port")) != XRAY_PUBLIC_PORT:
-        bad.append(f"inbound {XRAY_INBOUND_TAG} on :{XRAY_PUBLIC_PORT}")
+        bad.append(phrase("inbound", "inbound {xray_inbound_tag} on :{xray_public_port}",
+                          xray_inbound_tag=XRAY_INBOUND_TAG, xray_public_port=XRAY_PUBLIC_PORT))
     else:
         reality = (vless.get("streamSettings") or {}).get("realitySettings") or {}
         if reality.get("target") != REALITY_TARGET:
-            bad.append(f"REALITY target {REALITY_TARGET}")
+            bad.append(phrase("reality_target", "REALITY target {reality_target}", reality_target=REALITY_TARGET))
     api = tags.get("api")
     if api is None or f"{api.get('listen')}:{api.get('port')}" != XRAY_API:
-        bad.append(f"api inbound on {XRAY_API}")
+        bad.append(phrase("api_inbound", "api inbound on {xray_api}", xray_api=XRAY_API))
     if XRAY_XHTTP_TAG not in tags:
-        bad.append(f"inbound {XRAY_XHTTP_TAG}")
+        bad.append(phrase("inbound_2", "inbound {xray_xhttp_tag}", xray_xhttp_tag=XRAY_XHTTP_TAG))
     return bad
 
 
@@ -836,7 +900,7 @@ def parse_x25519(out: str) -> tuple[str, str]:
         elif name in ("password", "publickey", "public key"):
             pub = value
     if not _KEY_RE.match(priv) or not _KEY_RE.match(pub):
-        raise Cannot("xray x25519 printed no key pair this installer can read")
+        raise Cannot(phrase("xray_x25519_printed_no_key_pair", "xray x25519 printed no key pair this installer can read"))
     return priv, pub
 
 
@@ -901,7 +965,8 @@ def cert_status(ctx: Ctx) -> dict[str, Any]:
                 data = json.loads(line)
                 if isinstance(data, dict):
                     return data
-    raise Cannot(f"vpn-bot-cert status gave no report (exit {rc}): {out.strip()[-200:]}")
+    raise Cannot(phrase("vpn_bot_cert_status_gave_no", "vpn-bot-cert status gave no report (exit {rc}): {out}",
+                        rc=rc, out=out.strip()[-200:]))
 
 
 def covers(san: Sequence[str], name: str) -> bool:
@@ -918,24 +983,28 @@ def cert_domain(ctx: Ctx, wanted: str | None) -> tuple[str | None, list[str]]:
     try:
         st = cert_status(ctx)
     except Cannot as exc:
-        return None, [f"the certificate's status cannot be read: {exc}"]
+        return None, [phrase("certificate_status_cannot_read", "the certificate's status cannot be read: {exc}", exc=exc)]
     if not st.get("adopted") or not st.get("domain"):
-        return None, ["the bot has no certificate yet: issue or adopt one in «🔐 Сертификат и DNS» first"]
+        return None, [phrase("bot_has_no_certificate_yet_issue", "the bot has no certificate yet: issue or adopt one in «🔐 Сертификат и DNS» first")]
     name = str(st["domain"])
     dom = next((d for d in st.get("domains", []) if d.get("name") == name and d.get("dir") == st.get("target_dir")),
                next((d for d in st.get("domains", []) if d.get("name") == name), None))
     if not isinstance(dom, dict) or dom.get("key_ok") is not True:
-        return None, [f"the certificate of {name} is not usable: {(dom or {}).get('error') or 'no key pair'}"]
+        return None, [phrase("certificate_not_usable", "the certificate of {name} is not usable: {error}",
+                             name=name, error=(dom or {}).get('error') or phrase("no_key_pair", "no key pair"))]
     san = [str(s) for s in dom.get("san") or []]
     days = dom.get("days_left")
-    blocking = []
+    blocking: list[str] = []
     if not isinstance(days, (int, float)) or days < CERT_MIN_DAYS:
-        blocking.append(f"the certificate of {name} expires in {days} day(s): renew it first")
+        blocking.append(phrase("certificate_expires_day_renew_first", "the certificate of {name} expires in {days} day(s): renew it first",
+                               name=name, days=days))
     domain = wanted or next((s for s in san if not s.startswith("*.")), name)
     if not _DNS_NAME_RE.match(domain):
-        blocking.append(f"{domain!r} is not a DNS name the protocol can serve")
+        blocking.append(phrase("not_dns_name_protocol_can_serve", "{domain} is not a DNS name the protocol can serve",
+                               domain=repr(domain)))
     elif not covers(san, domain):
-        blocking.append(f"the certificate ({', '.join(san)}) does not cover {domain}")
+        blocking.append(phrase("certificate_does_not_cover", "the certificate ({san}) does not cover {domain}",
+                               san=', '.join(san), domain=domain))
     return domain, blocking
 
 
@@ -950,7 +1019,7 @@ def dpkg_status(ctx: Ctx, pkg: str) -> str:
 def installed_packages(ctx: Ctx) -> set[str]:
     rc, out = run(ctx, ["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${Package}\n"])
     if rc != 0:
-        raise Cannot(f"dpkg-query failed (exit {rc})")
+        raise Cannot(phrase("dpkg_query_failed_exit", "dpkg-query failed (exit {rc})", rc=rc))
     pkgs = set()
     for line in out.splitlines():
         parts = line.split()
@@ -980,7 +1049,8 @@ def not_active(ctx: Ctx, unit: str) -> str:
     name = unit.removesuffix(".service")
     systemds = re.compile(rf"(?:{re.escape(unit)}: |(?:Started|Starting|Stopped|Stopping|Failed to start) {re.escape(name)}\b)")
     said = [ln.strip() for ln in out.splitlines() if ln.strip() and not systemds.match(ln.strip())] if rc == 0 else []
-    return f"{unit} is not active after the start" + (f": {redact(said[-1])[:300]}" if said else "")
+    return phrase("not_active_after_start", "{unit} is not active after the start{said}",
+                  unit=unit, said=f": {redact(said[-1])[:300]}" if said else "")
 
 
 _IPV4_RE = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}")
@@ -1029,8 +1099,9 @@ def wait_free_ports(ctx: Ctx, step: str, ports: Sequence[tuple[str, int]], *, bu
         if waited == 0 or waited >= limit:
             _, out = run(ctx, ["ss", "-Htanp", f"sport = :{port}"], timeout=30)
         if waited >= limit:
-            holder = next((" ".join(ln.split()) for ln in out.splitlines() if ln.strip()), "ss shows nobody")
-            raise StepFailed(step, f"{host}:{port} is taken by something else: {redact(holder)[:200]}")
+            holder = next((" ".join(ln.split()) for ln in out.splitlines() if ln.strip()), phrase("ss_shows_nobody", "ss shows nobody"))
+            raise StepFailed(step, phrase("taken_something_else", "{host}:{port} is taken by something else: {holder}",
+                                          host=host, port=port, holder=redact(holder)[:200]))
         sleep(1.0)
         waited += 1.0
     if waited:
@@ -1133,42 +1204,49 @@ def plan_nginx(ctx: Ctx, plan: Plan, domain: str) -> None:
         plan.add("nginx_pkg", "package", NGINX_PACKAGE, "keep", "installed")
     else:
         plan.add("nginx_pkg", "package", NGINX_PACKAGE, "install",
-                 "apt-get install nginx; policy-rc.d keeps it stopped, its default site (:80) is disabled")
+                 phrase("apt_get_install_nginx_policy_rc", "apt-get install nginx; policy-rc.d keeps it stopped, its default site (:80) is disabled"))
         if status not in ("", "un", "pn"):
-            plan.warnings.append(f"nginx's dpkg status is '{status}', not installed: apt-get will repair it")
+            plan.warnings.append(phrase("nginx_dpkg_status_not_installed_apt", "nginx's dpkg status is '{status}', not installed: apt-get will repair it",
+                                        status=status))
     foreign = foreign_selfsteal(ctx)
     plan.facts["foreign_selfsteal"] = foreign
     if installed and unit_active(ctx, NGINX_UNIT):
         plan.add("nginx_start", "service", NGINX_UNIT, "keep", "active")
     else:
-        plan.add("nginx_start", "service", NGINX_UNIT, "start", "enable --now (no vhost of ours yet)")
+        plan.add("nginx_start", "service", NGINX_UNIT, "start", phrase("enable_now_no_vhost_ours_yet", "enable --now (no vhost of ours yet)"))
     if foreign:
-        plan.add("nginx_site", "file", NGINX_SITE_CONF, "skip", f"{foreign} already serves {SELFSTEAL_LISTEN}: kept")
-        plan.warnings.append(f"nginx already serves {SELFSTEAL_LISTEN} from {foreign}: that vhost stays the REALITY target")
+        plan.add("nginx_site", "file", NGINX_SITE_CONF, "skip", phrase("already_serves_kept", "{foreign} already serves {selfsteal_listen}: kept",
+                                                                       foreign=foreign, selfsteal_listen=SELFSTEAL_LISTEN))
+        plan.warnings.append(phrase("nginx_already_serves_from_vhost_stays", "nginx already serves {selfsteal_listen} from {foreign}: that vhost stays the REALITY target",
+                                    selfsteal_listen=SELFSTEAL_LISTEN, foreign=foreign))
         plan_cert(plan)
         return
     site_root = ctx.host(SITE_ROOT)
     if site_root.is_symlink() or (site_root.exists() and not site_root.is_dir()):
-        plan.blocking.append(f"{SITE_ROOT} exists and is not a directory")
+        plan.blocking.append(phrase("exists_not_directory_2", "{site_root} exists and is not a directory",
+                                    site_root=SITE_ROOT))
     elif site_root.is_dir():
-        plan.add("nginx_site", "dir", SITE_ROOT, "keep", "the decoy site is there")
+        plan.add("nginx_site", "dir", SITE_ROOT, "keep", phrase("decoy_site_there", "the decoy site is there"))
     else:
-        plan.add("nginx_site", "dir", SITE_ROOT, "create", f"the decoy site from {REPO_SITE}")
+        plan.add("nginx_site", "dir", SITE_ROOT, "create", phrase("decoy_site_from", "the decoy site from {repo_site}",
+                                                                  repo_site=REPO_SITE))
     conf = ctx.host(NGINX_SITE_CONF)
     want = selfsteal_conf(ctx, domain)
     if conf.is_symlink():
-        plan.blocking.append(f"{NGINX_SITE_CONF} is a symlink")
+        plan.blocking.append(phrase("symlink_4", "{nginx_site_conf} is a symlink", nginx_site_conf=NGINX_SITE_CONF))
     elif conf.is_file():
         have = conf.read_bytes()
         if have == want:
-            plan.add("nginx_site", "file", NGINX_SITE_CONF, "keep", "as in the repo")
+            plan.add("nginx_site", "file", NGINX_SITE_CONF, "keep", phrase("as_repo", "as in the repo"))
         elif have.startswith(SELFSTEAL_HEADER.encode()):
-            plan.add("nginx_site", "file", NGINX_SITE_CONF, "replace", "ours, another domain or an older template")
+            plan.add("nginx_site", "file", NGINX_SITE_CONF, "replace", phrase("ours_another_domain_older_template", "ours, another domain or an older template"))
         else:
-            plan.blocking.append(f"{NGINX_SITE_CONF} exists and is not this installer's")
+            plan.blocking.append(phrase("exists_not_installer", "{nginx_site_conf} exists and is not this installer's",
+                                        nginx_site_conf=NGINX_SITE_CONF))
     else:
         plan.add("nginx_site", "file", NGINX_SITE_CONF, "create",
-                 f"listen {SELFSTEAL_LISTEN} ssl http2, TLSv1.3, server_name {domain}, root {SITE_ROOT}")
+                 phrase("listen_ssl_http2_tlsv1_3_server", "listen {selfsteal_listen} ssl http2, TLSv1.3, server_name {domain}, root {site_root}",
+                        selfsteal_listen=SELFSTEAL_LISTEN, domain=domain, site_root=SITE_ROOT))
     plan_cert(plan)
 
 
@@ -1176,8 +1254,9 @@ def plan_cert(plan: Plan) -> None:
     """vpn-bot-cert deploy once nginx (a reader of the registry) is new, started or gets a
     new vhost; an nginx that was there and serving already holds the pair."""
     if any(plan.acts(s) for s in ("nginx_pkg", "nginx_start", "nginx_site")):
-        plan.add("cert", "cert", "vpn-bot-cert deploy", "deploy",
-                 f"the registry's pair to the nginx reader ({TLS_FULLCHAIN}, {TLS_PRIVKEY})")
+        plan.add("cert", "cert", phrase("vpn_bot_cert_deploy", "vpn-bot-cert deploy"), "deploy",
+                 phrase("registry_pair_nginx_reader", "the registry's pair to the nginx reader ({tls_fullchain}, {tls_privkey})",
+                        tls_fullchain=TLS_FULLCHAIN, tls_privkey=TLS_PRIVKEY))
 
 
 def plan_xray(ctx: Ctx, plan: Plan, domain: str) -> None:
@@ -1186,15 +1265,18 @@ def plan_xray(ctx: Ctx, plan: Plan, domain: str) -> None:
                       ("XRAY_PUBLIC_PORT", XRAY_PUBLIC_PORT), ("XRAY_SERVER_PORT", XRAY_PUBLIC_PORT)):
         have = env.get(key, "")
         if have and have.removesuffix(".service") != want:
-            plan.blocking.append(f".env {key}={have}: this installer lays out {want} (the skeleton's layout)")
+            plan.blocking.append(phrase("env_installer_lays_out_skeleton_layout", ".env {key}={have}: this installer lays out {want} (the skeleton's layout)",
+                                        key=key, have=have, want=want))
     for key, want in (("XRAY_INBOUND_TAG", XRAY_INBOUND_TAG), ("XRAY_XHTTP_INBOUND_TAG", XRAY_XHTTP_TAG),
                       ("XRAY_STATS_SERVER", XRAY_API)):
         have = env.get(key, "")
         if have and have != want:
-            plan.blocking.append(f".env {key}={have}: the generated config uses {want}")
+            plan.blocking.append(phrase("env_generated_config_uses", ".env {key}={have}: the generated config uses {want}",
+                                        key=key, have=have, want=want))
     xhttp_path = env.get("XRAY_XHTTP_PATH") or XRAY_DEFAULT_XHTTP_PATH
     if not re.fullmatch(r"/[A-Za-z0-9._~/-]{0,200}", xhttp_path):
-        plan.blocking.append(f".env XRAY_XHTTP_PATH={xhttp_path!r} is not a URL path")
+        plan.blocking.append(phrase("env_xray_xhttp_path_not_url", ".env XRAY_XHTTP_PATH={xhttp_path} is not a URL path",
+                                    xhttp_path=repr(xhttp_path)))
     plan.facts["xhttp_path"] = xhttp_path
 
     arch = machine()
@@ -1206,16 +1288,18 @@ def plan_xray(ctx: Ctx, plan: Plan, domain: str) -> None:
         plan.state = "partial"
     # xray_bin
     if ctx.host(XRAY_BIN).is_symlink():
-        plan.blocking.append(f"{XRAY_BIN} is a symlink")
+        plan.blocking.append(phrase("symlink_5", "{xray_bin} is a symlink", xray_bin=XRAY_BIN))
     elif present[XRAY_BIN]:
-        plan.add("xray_bin", "file", XRAY_BIN, "keep", "installed (an upgrade is not this installer's job)")
+        plan.add("xray_bin", "file", XRAY_BIN, "keep", phrase("installed_upgrade_not_installer_job", "installed (an upgrade is not this installer's job)"))
     elif asset is None:
-        plan.blocking.append(f"no pinned Xray release for the architecture {arch}")
+        plan.blocking.append(phrase("no_pinned_xray_release_architecture", "no pinned Xray release for the architecture {arch}",
+                                    arch=arch))
     else:
         plan.facts["release"] = {"version": XRAY_VERSION, "asset": asset[0], "sha256": asset[1]}
         plan.add("xray_bin", "download", f"{XRAY_RELEASE_BASE}/{asset[0]}", "install",
-                 f"Xray {XRAY_VERSION}, sha256 {asset[1][:16]}… (pinned) = the release's .dgst")
-        plan.add("xray_bin", "file", XRAY_BIN, "create", "root:root 0755")
+                 phrase("xray_sha256_pinned_release_dgst", "Xray {xray_version}, sha256 {asset}… (pinned) = the release's .dgst",
+                        xray_version=XRAY_VERSION, asset=asset[1][:16]))
+        plan.add("xray_bin", "file", XRAY_BIN, "create", phrase("root_root_0755", "root:root 0755"))
     share = ctx.host(XRAY_SHARE)
     if share.is_dir():
         plan.add("xray_bin", "dir", XRAY_SHARE, "keep")
@@ -1225,34 +1309,38 @@ def plan_xray(ctx: Ctx, plan: Plan, domain: str) -> None:
     for path, data in xray_unit_sources(ctx).items():
         h = ctx.host(path)
         if h.is_symlink():
-            plan.blocking.append(f"{path} is a symlink")
+            plan.blocking.append(phrase("symlink", "{path} is a symlink", path=path))
         elif h.is_file():
-            plan.add("xray_units", "file", path, "keep", "as in the repo" if h.read_bytes() == data else "differs: kept")
+            plan.add("xray_units", "file", path, "keep", phrase("as_repo", "as in the repo") if h.read_bytes() == data else phrase("differs_kept", "differs: kept"))
         else:
-            plan.add("xray_units", "file", path, "create", "root:root 0644")
+            plan.add("xray_units", "file", path, "create", phrase("root_root_0644", "root:root 0644"))
     # xray_config
     etc = ctx.host(XRAY_ETC)
     if etc.is_symlink() or (etc.exists() and not etc.is_dir()):
-        plan.blocking.append(f"{XRAY_ETC} is not a directory")
+        plan.blocking.append(phrase("not_directory_2", "{xray_etc} is not a directory", xray_etc=XRAY_ETC))
     if ctx.host(XRAY_CONFIG).is_symlink():
-        plan.blocking.append(f"{XRAY_CONFIG} is a symlink")
+        plan.blocking.append(phrase("symlink_6", "{xray_config} is a symlink", xray_config=XRAY_CONFIG))
     elif ctx.host(XRAY_CONFIG).exists():
-        plan.add("xray_config", "file", XRAY_CONFIG, "keep", "the live config (its clients and REALITY key) stays")
+        plan.add("xray_config", "file", XRAY_CONFIG, "keep", phrase("live_config_clients_reality_key_stays", "the live config (its clients and REALITY key) stays"))
     else:
         skeleton_bad = check_skeleton(json.loads(repo_file(ctx, REPO_SKELETON).read_text(encoding="utf-8")))
         if skeleton_bad:
-            plan.blocking.append(f"{REPO_SKELETON} no longer has: {', '.join(skeleton_bad)}")
+            plan.blocking.append(phrase("no_longer_has", "{repo_skeleton} no longer has: {skeleton_bad}",
+                                        repo_skeleton=REPO_SKELETON, skeleton_bad=', '.join(skeleton_bad)))
         send = warp_send_through(ctx)
         plan.facts["send_through"] = send
         plan.add("xray_config", "file", XRAY_CONFIG, "create",
-                 f"from {REPO_SKELETON}: a new x25519 pair, one shortId, serverNames [{domain}], target {REALITY_TARGET}, "
-                 f"XHTTP on 127.0.0.1:{XRAY_XHTTP_LOOPBACK_PORT} {xhttp_path}, api {XRAY_API}"
-                 + (f", sendThrough {send} (WARP)" if send else "") + f"; {XRAY_USER}:{config_group(ctx)} 0640")
+                 phrase("from_new_x25519_pair_one_shortid", "from {repo_skeleton}: a new x25519 pair, one shortId, serverNames [{domain}], target {reality_target}, XHTTP on 127.0.0.1:{xray_xhttp_loopback_port} {xhttp_path}, api {xray_api}{send}; {xray_user}:{config_group} 0640",
+                        repo_skeleton=REPO_SKELETON, domain=domain, reality_target=REALITY_TARGET,
+                        xray_xhttp_loopback_port=XRAY_XHTTP_LOOPBACK_PORT, xhttp_path=xhttp_path, xray_api=XRAY_API,
+                        send=phrase("sendthrough_warp", ", sendThrough {send} (WARP)", send=send) if send else "",
+                        xray_user=XRAY_USER, config_group=config_group(ctx)))
     # xray_logs
     if ctx.host(XRAY_LOG_DIR).is_dir():
         plan.add("xray_logs", "dir", XRAY_LOG_DIR, "keep")
     else:
-        plan.add("xray_logs", "dir", XRAY_LOG_DIR, "create", f"{XRAY_USER}:{FALLBACK_GROUP} 0700, access.log, error.log")
+        plan.add("xray_logs", "dir", XRAY_LOG_DIR, "create", phrase("0700_access_log_error_log", "{xray_user}:{fallback_group} 0700, access.log, error.log",
+                                                                    xray_user=XRAY_USER, fallback_group=FALLBACK_GROUP))
     # env: only for a config generated here (the live config's keys are not known here)
     config_new = any(c.step == "xray_config" and c.action == "create" for c in plan.changes)
     wanted = {
@@ -1269,19 +1357,20 @@ def plan_xray(ctx: Ctx, plan: Plan, domain: str) -> None:
         for key in sorted(plan.env_updates):
             plan.add("env", "env", key, "set", f"{plan.env_current[key] or '(unset)'} → {plan.env_updates[key]}")
         if env.get("XRAY_MANAGE_SHORT_IDS") and env_bool(env["XRAY_MANAGE_SHORT_IDS"]):
-            plan.warnings.append("XRAY_MANAGE_SHORT_IDS=true: the bot adds a shortId per key; the generated one stays")
+            plan.warnings.append(phrase("xray_manage_short_ids_true_bot", "XRAY_MANAGE_SHORT_IDS=true: the bot adds a shortId per key; the generated one stays"))
     else:
         missing = [k for k in ("XRAY_PUBLIC_HOST", "XRAY_SNI", "XRAY_REALITY_PUBLIC_KEY") if not env.get(k)]
         if missing and present[XRAY_CONFIG]:
-            plan.warnings.append(f"config.json is kept, but .env has no {', '.join(missing)}: set them by hand")
+            plan.warnings.append(phrase("config_json_kept_but_env_has", "config.json is kept, but .env has no {missing}: set them by hand",
+                                        missing=', '.join(missing)))
     # xray_start
     if present[f"{UNIT_DIR}/{XRAY_UNIT}"] and unit_active(ctx, XRAY_UNIT):
         plan.add("xray_start", "service", XRAY_UNIT, "keep", "active")
     else:
-        plan.add("xray_start", "service", XRAY_UNIT, "start", "enable --now")
+        plan.add("xray_start", "service", XRAY_UNIT, "start", phrase("enable_now", "enable --now"))
     # marker
     if ctx.host(f"{MARKER_DIR}/xray").is_file():
-        plan.add("marker", "marker", f"{MARKER_DIR}/xray", "remove", "a reinstall: the protocol is back on the host")
+        plan.add("marker", "marker", f"{MARKER_DIR}/xray", "remove", phrase("reinstall_protocol_back_host", "a reinstall: the protocol is back on the host"))
 
 
 def warp_deployed(ctx: Ctx) -> bool:
@@ -1302,7 +1391,7 @@ def plan_env(ctx: Ctx, plan: Plan, wanted: Mapping[str, str]) -> None:
 
 def plan_marker(ctx: Ctx, plan: Plan) -> None:
     if ctx.host(f"{MARKER_DIR}/{plan.protocol}").is_file():
-        plan.add("marker", "marker", f"{MARKER_DIR}/{plan.protocol}", "remove", "a reinstall: the protocol is back on the host")
+        plan.add("marker", "marker", f"{MARKER_DIR}/{plan.protocol}", "remove", phrase("reinstall_protocol_back_host", "a reinstall: the protocol is back on the host"))
 
 
 def uid_taken(ctx: Ctx, uid: int) -> bool:
@@ -1320,32 +1409,33 @@ def uid_taken(ctx: Ctx, uid: int) -> bool:
 def plan_users(ctx: Ctx, plan: Plan, *, bot_user: bool, hysteria: bool) -> None:
     if bot_user:
         if user_exists(ctx, BOT_USER):
-            plan.add("users", "user", BOT_USER, "keep", "the bot's account is there")
+            plan.add("users", "user", BOT_USER, "keep", phrase("bot_account_there", "the bot's account is there"))
         else:
             plan.add("users", "user", BOT_USER, "create",
-                     f"system user and group {BOT_USER}, {BOT_HOME}, {NOLOGIN} (shared: never removed); "
-                     f"vpn-bot-db-perms hands vpn.db to it")
+                     phrase("system_user_group_shared_never_removed", "system user and group {bot_user}, {bot_home}, {nologin} (shared: never removed); vpn-bot-db-perms hands vpn.db to it",
+                            bot_user=BOT_USER, bot_home=BOT_HOME, nologin=NOLOGIN))
     if hysteria:
         if user_exists(ctx, HY2_USER):
-            plan.add("users", "user", HY2_USER, "keep", "the account is there")
+            plan.add("users", "user", HY2_USER, "keep", phrase("account_there", "the account is there"))
         elif uid_taken(ctx, HY2_UID):
             # Not a blocker any more: vpnbot-hy2-warp-mark looks the account's uid up
             # by name when it runs (Z11-032), so another uid is tagged just the same.
             plan.add("users", "user", HY2_USER, "create",
-                     f"system user (uid {HY2_UID} is taken: another uid; vpnbot-hy2-warp-mark finds it by name)")
+                     phrase("system_user_uid_taken_another_uid", "system user (uid {hy2_uid} is taken: another uid; vpnbot-hy2-warp-mark finds it by name)",
+                            hy2_uid=HY2_UID))
             plan.facts["hy2_uid"] = ""
         else:
-            plan.add("users", "user", HY2_USER, "create", f"system user uid {HY2_UID} (vpnbot-hy2-warp-mark's HYUID), "
-                     f"no home, {NOLOGIN}")
+            plan.add("users", "user", HY2_USER, "create", phrase("system_user_uid_vpnbot_hy2_warp", "system user uid {hy2_uid} (vpnbot-hy2-warp-mark's HYUID), no home, {nologin}",
+                                                                 hy2_uid=HY2_UID, nologin=NOLOGIN))
             plan.facts["hy2_uid"] = str(HY2_UID)
 
 
 def plan_file(ctx: Ctx, plan: Plan, step: str, path: str, want: bytes, note: str) -> None:
     h = ctx.host(path)
     if h.is_symlink():
-        plan.blocking.append(f"{path} is a symlink")
+        plan.blocking.append(phrase("symlink", "{path} is a symlink", path=path))
     elif h.is_file():
-        plan.add(step, "file", path, "keep", "as in the repo" if h.read_bytes() == want else "differs: kept")
+        plan.add(step, "file", path, "keep", phrase("as_repo", "as in the repo") if h.read_bytes() == want else phrase("differs_kept", "differs: kept"))
     else:
         plan.add(step, "file", path, "create", note)
 
@@ -1368,7 +1458,8 @@ def hy2_config_text(ctx: Ctx, secret: str) -> bytes:
     deploy/hysteria/install-config.sh installs (the same file, the same one substitution)."""
     text = repo_file(ctx, REPO_HY2_CONFIG).read_text(encoding="utf-8")
     if text.count(HY2_SECRET_PLACEHOLDER) != 1:
-        raise Cannot(f"{REPO_HY2_CONFIG}: expected exactly one {HY2_SECRET_PLACEHOLDER}")
+        raise Cannot(phrase("expected_exactly_one", "{repo_hy2_config}: expected exactly one {hy2_secret_placeholder}",
+                            repo_hy2_config=REPO_HY2_CONFIG, hy2_secret_placeholder=HY2_SECRET_PLACEHOLDER))
     return text.replace(HY2_SECRET_PLACEHOLDER, json.dumps(secret)).encode()
 
 
@@ -1379,8 +1470,8 @@ def plan_hysteria2(ctx: Ctx, plan: Plan, domain: str) -> None:
                       ("HYSTERIA2_SERVICE_NAME", "hysteria-server"), ("HYSTERIA2_AUTH_SERVICE_NAME", "vpnbot-hy2-auth")):
         have = env.get(key, "")
         if have and have.removesuffix(".service") != want:
-            plan.blocking.append(f".env {key}={have}: deploy/hysteria/config.yaml and the units use {want} "
-                                 "(the deploy's drift check compares every key of that file)")
+            plan.blocking.append(phrase("env_deploy_hysteria_config_yaml_units", ".env {key}={have}: deploy/hysteria/config.yaml and the units use {want} (the deploy's drift check compares every key of that file)",
+                                        key=key, have=have, want=want))
     with_mark = warp_deployed(ctx)
     plan.facts["warp"] = with_mark
     probes = installed_probes("hysteria2")
@@ -1390,29 +1481,31 @@ def plan_hysteria2(ctx: Ctx, plan: Plan, domain: str) -> None:
     arch = machine()
     asset = pinned_hy2_assets().get(arch)
     if ctx.host(HY2_BIN).is_symlink():
-        plan.blocking.append(f"{HY2_BIN} is a symlink")
+        plan.blocking.append(phrase("symlink_7", "{hy2_bin} is a symlink", hy2_bin=HY2_BIN))
     elif ctx.host(HY2_BIN).exists():
-        plan.add("hy2_bin", "file", HY2_BIN, "keep", "installed (an upgrade is not this installer's job)")
+        plan.add("hy2_bin", "file", HY2_BIN, "keep", phrase("installed_upgrade_not_installer_job", "installed (an upgrade is not this installer's job)"))
     elif asset is None:
-        plan.blocking.append(f"no pinned Hysteria2 release for the architecture {arch}")
+        plan.blocking.append(phrase("no_pinned_hysteria2_release_architecture", "no pinned Hysteria2 release for the architecture {arch}",
+                                    arch=arch))
     else:
         plan.facts["release"] = {"version": HY2_VERSION, "asset": asset[0], "sha256": asset[1]}
         plan.add("hy2_bin", "download", f"{HY2_RELEASE_BASE}/{asset[0]}", "install",
-                 f"Hysteria2 {HY2_VERSION}, sha256 {asset[1][:16]}… (pinned) = the release's {HY2_HASHES}")
-        plan.add("hy2_bin", "file", HY2_BIN, "create", "root:root 0755")
+                 phrase("hysteria2_sha256_pinned_release", "Hysteria2 {hy2_version}, sha256 {asset}… (pinned) = the release's {hy2_hashes}",
+                        hy2_version=HY2_VERSION, asset=asset[1][:16], hy2_hashes=HY2_HASHES))
+        plan.add("hy2_bin", "file", HY2_BIN, "create", phrase("root_root_0755", "root:root 0755"))
     for path, (data, mode) in hy2_sources(ctx, with_mark).items():
-        plan_file(ctx, plan, "hy2_units", path, data, f"root:root {mode:04o}")
+        plan_file(ctx, plan, "hy2_units", path, data, phrase("root_root", "root:root {mode}", mode=format(mode, "04o")))
     etc = ctx.host(HY2_ETC)
     if etc.is_symlink() or (etc.exists() and not etc.is_dir()):
-        plan.blocking.append(f"{HY2_ETC} is not a directory")
+        plan.blocking.append(phrase("not_directory_3", "{hy2_etc} is not a directory", hy2_etc=HY2_ETC))
     if ctx.host(HY2_CONFIG).exists():
-        plan.add("hy2_config", "file", HY2_CONFIG, "keep", "the live config (its stats secret) stays")
+        plan.add("hy2_config", "file", HY2_CONFIG, "keep", phrase("live_config_stats_secret_stays", "the live config (its stats secret) stays"))
     else:
         hy2_config_text(ctx, "x" * 48)  # the template is usable
         plan.add("hy2_config", "file", HY2_CONFIG, "create",
-                 f"from {REPO_HY2_CONFIG}: UDP :{HY2_PUBLIC_PORT}, auth http://{HY2_AUTH_LISTEN}, trafficStats "
-                 f"{HY2_STATS_LISTEN} with a new secret, masquerade proxy → https://{SELFSTEAL_LISTEN}; "
-                 f"{HY2_USER}:{HY2_USER} 0600")
+                 phrase("from_udp_auth_http_trafficstats_new", "from {repo_hy2_config}: UDP :{hy2_public_port}, auth http://{hy2_auth_listen}, trafficStats {hy2_stats_listen} with a new secret, masquerade proxy → https://{selfsteal_listen}; {hy2_user}:{hy2_user} 0600",
+                        repo_hy2_config=REPO_HY2_CONFIG, hy2_public_port=HY2_PUBLIC_PORT, hy2_auth_listen=HY2_AUTH_LISTEN,
+                        hy2_stats_listen=HY2_STATS_LISTEN, selfsteal_listen=SELFSTEAL_LISTEN, hy2_user=HY2_USER))
     config_new = any(c.step == "hy2_config" and c.action == "create" for c in plan.changes)
     wanted = {"HYSTERIA2_ENABLED": "true", "HYSTERIA2_HOST": domain, "HYSTERIA2_SNI": domain}
     if config_new:
@@ -1421,26 +1514,28 @@ def plan_hysteria2(ctx: Ctx, plan: Plan, domain: str) -> None:
     plan_marker(ctx, plan)
     starts = [u for u in (HY2_AUTH_UNIT, HY2_UNIT) if not (unit_loaded(ctx, u) and unit_active(ctx, u))]
     for unit in starts:
-        plan.add("hy2_start", "service", unit, "start", "enable --now" if unit == HY2_AUTH_UNIT else "enable")
+        plan.add("hy2_start", "service", unit, "start", phrase("enable_now", "enable --now") if unit == HY2_AUTH_UNIT else "enable")
     for unit in (HY2_AUTH_UNIT, HY2_UNIT):
         if unit not in starts:
             plan.add("hy2_start", "service", unit, "keep", "active")
     if starts or config_new or not ctx.host(HY2_CERT).is_file():
-        plan.add("hy2_cert", "cert", "vpn-bot-cert deploy", "deploy",
-                 f"the registry's pair to the hysteria reader ({HY2_CERT}, {HY2_KEY}); it restarts hysteria-server")
+        plan.add("hy2_cert", "cert", phrase("vpn_bot_cert_deploy", "vpn-bot-cert deploy"), "deploy",
+                 phrase("registry_pair_hysteria_reader_restarts_hyste", "the registry's pair to the hysteria reader ({hy2_cert}, {hy2_key}); it restarts hysteria-server",
+                        hy2_cert=HY2_CERT, hy2_key=HY2_KEY))
     if with_mark:
         if unit_loaded(ctx, HY2_MARK_UNIT) and unit_active(ctx, HY2_MARK_UNIT):
             plan.add("warp", "service", HY2_MARK_UNIT, "keep", "active")
         else:
             plan.add("warp", "service", HY2_MARK_UNIT, "start",
-                     "WARP is deployed: hysteria's packets follow its policy table (vpnbot-hy2-warp-mark apply)")
+                     phrase("warp_deployed_hysteria_packets_follow_policy", "WARP is deployed: hysteria's packets follow its policy table (vpnbot-hy2-warp-mark apply)"))
 
 
 def socks_conf_text(ctx: Ctx, port: str, external: str) -> bytes:
     text = repo_file(ctx, REPO_SOCKS_CONF).read_text(encoding="utf-8")
     body = text.replace("<SOCKS5_PORT>", port).replace("<WAN_INTERFACE>", external)
     if re.search(r"<[A-Z_]+>", "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))):
-        raise Cannot(f"{REPO_SOCKS_CONF}: a placeholder this installer does not fill")
+        raise Cannot(phrase("placeholder_installer_does_not_fill", "{repo_socks_conf}: a placeholder this installer does not fill",
+                            repo_socks_conf=REPO_SOCKS_CONF))
     return (f"{SOCKS_HEADER}\n# external: {external}\n" + body).encode()
 
 
@@ -1455,10 +1550,11 @@ def plan_socks5(ctx: Ctx, plan: Plan, domain: str) -> None:
     for key, want in (("SOCKS5_SERVICE_NAME", "danted"),):
         have = env.get(key, "")
         if have and have.removesuffix(".service") != want:
-            plan.blocking.append(f".env {key}={have}: the package's unit is {want}")
+            plan.blocking.append(phrase("env_package_unit", ".env {key}={have}: the package's unit is {want}",
+                                        key=key, have=have, want=want))
     port = env.get("SOCKS5_PORT", "31337") or "31337"
     if not port.isdigit() or not 1 <= int(port) <= 65535:
-        plan.blocking.append(f".env SOCKS5_PORT={port!r} is not a port")
+        plan.blocking.append(phrase("env_socks5_port_not_port", ".env SOCKS5_PORT={port} is not a port", port=repr(port)))
     probes = installed_probes("socks5")
     present = [p for p in probes if ctx.host(p).exists()]
     plan.state = "installed" if len(present) == len(probes) else "partial" if present else "absent"
@@ -1467,41 +1563,44 @@ def plan_socks5(ctx: Ctx, plan: Plan, domain: str) -> None:
     if installed:
         plan.add("socks_pkg", "package", SOCKS_PACKAGE, "keep", "installed")
     else:
-        plan.add("socks_pkg", "package", SOCKS_PACKAGE, "install", "apt-get install dante-server; policy-rc.d keeps it stopped")
+        plan.add("socks_pkg", "package", SOCKS_PACKAGE, "install", phrase("apt_get_install_dante_server_policy", "apt-get install dante-server; policy-rc.d keeps it stopped"))
     # external: the WARP tunnel address when WARP proxy egress is on (the bot's rule for
     # Xray's sendThrough, warp/proxy_egress.py), else the WAN device.
     tunnel = warp_send_through(ctx)
     external = tunnel or wan_interface(ctx) or ""
     plan.facts["socks_external"] = external
     if not external:
-        plan.blocking.append("no default route: the WAN device for danted's `external:` is not known")
+        plan.blocking.append(phrase("no_default_route_wan_device_danted", "no default route: the WAN device for danted's `external:` is not known"))
     conf = ctx.host(SOCKS_CONF)
     want_conf = socks_conf_text(ctx, port, external or "eth0")
     if conf.is_symlink():
-        plan.blocking.append(f"{SOCKS_CONF} is a symlink")
+        plan.blocking.append(phrase("symlink_8", "{socks_conf} is a symlink", socks_conf=SOCKS_CONF))
     elif not installed or not conf.exists():
         plan.add("socks_config", "file", SOCKS_CONF, "create",
-                 f"from {REPO_SOCKS_CONF}: port {port}, external {external or '?'}, socksmethod username")
+                 phrase("from_port_external_socksmethod_username", "from {repo_socks_conf}: port {port}, external {external}, socksmethod username",
+                        repo_socks_conf=REPO_SOCKS_CONF, port=port, external=external or '?'))
     elif conf.read_bytes() == want_conf:
-        plan.add("socks_config", "file", SOCKS_CONF, "keep", "as the installer writes it")
+        plan.add("socks_config", "file", SOCKS_CONF, "keep", phrase("as_installer_writes", "as the installer writes it"))
     elif conf.read_bytes().startswith(SOCKS_HEADER.encode()):
-        plan.add("socks_config", "file", SOCKS_CONF, "replace", "ours, another port or external")
+        plan.add("socks_config", "file", SOCKS_CONF, "replace", phrase("ours_another_port_external", "ours, another port or external"))
     else:
-        plan.add("socks_config", "file", SOCKS_CONF, "keep", "an operator's danted.conf: kept")
-        plan.warnings.append(f"{SOCKS_CONF} is not this installer's: kept as it is")
+        plan.add("socks_config", "file", SOCKS_CONF, "keep", phrase("operator_danted_conf_kept", "an operator's danted.conf: kept"))
+        plan.warnings.append(phrase("not_installer_kept_as", "{socks_conf} is not this installer's: kept as it is",
+                                    socks_conf=SOCKS_CONF))
     plan_file(ctx, plan, "socks_dropin", SOCKS_DROPIN, repo_file(ctx, REPO_SOCKS_DROPIN).read_bytes(),
-              "the WARP ordering drop-in (deploy.sh's MANAGED_HOST_FILES entry, gate=SOCKS5 — the same bytes)")
+              phrase("warp_ordering_drop_deploy_sh_managed", "the WARP ordering drop-in (deploy.sh's MANAGED_HOST_FILES entry, gate=SOCKS5 — the same bytes)"))
     plan_env(ctx, plan, {"SOCKS5_ENABLED": "true", "SOCKS5_HOST": domain})
     plan_marker(ctx, plan)
     if installed and unit_active(ctx, SOCKS_UNIT) and not plan.acts("socks_config"):
         plan.add("socks_start", "service", SOCKS_UNIT, "keep", "active")
     else:
-        plan.add("socks_start", "service", SOCKS_UNIT, "start", "enable, restart")
+        plan.add("socks_start", "service", SOCKS_UNIT, "start", phrase("enable_restart", "enable, restart"))
 
 
 def compute_plan(ctx: Ctx, proto: str, wanted_domain: str | None) -> Plan:
     if wanted_domain is not None and wanted_domain and not _DNS_NAME_RE.match(wanted_domain):
-        raise Refused(f"--domain {wanted_domain!r} is not a lowercase DNS name")
+        raise Refused(phrase("domain_not_lowercase_dns_name", "--domain {wanted_domain} is not a lowercase DNS name",
+                             wanted_domain=repr(wanted_domain)))
     domain, blocking = cert_domain(ctx, wanted_domain or None)
     plan = Plan(protocol=proto, domain=domain)
     plan.blocking += blocking
@@ -1516,7 +1615,7 @@ def compute_plan(ctx: Ctx, proto: str, wanted_domain: str | None) -> Plan:
     elif proto == "socks5":
         plan_socks5(ctx, plan, domain)
     if not ctx.host(ENV_FILE).is_file():
-        plan.blocking.append(f"{ENV_FILE} does not exist")
+        plan.blocking.append(phrase("does_not_exist_2", "{env_file} does not exist", env_file=ENV_FILE))
     return plan
 
 
@@ -1602,7 +1701,8 @@ def backup(ctx: Ctx, proto: str, plan: Plan) -> str:
         names = set(tar.getnames())
     missing = [m for m in members if m not in names]
     if missing:
-        raise Cannot(f"backup check: {', '.join(missing)} missing from {archive}")
+        raise Cannot(phrase("backup_check_missing_from", "backup check: {missing} missing from {archive}",
+                            missing=', '.join(missing), archive=archive))
     ctx.log(f"backup {archive}: {len(members)} path(s), sha256 {sha256_bytes(data)[:16]}")
     return archive
 
@@ -1615,7 +1715,8 @@ def fault(ctx: Ctx, step: str) -> None:
 def systemctl(ctx: Ctx, step: str, *args: str) -> None:
     rc, out = run(ctx, ["systemctl", *args])
     if rc != 0:
-        raise StepFailed(step, f"systemctl {' '.join(args)} failed (exit {rc}): {out.strip()[-300:]}")
+        raise StepFailed(step, phrase("systemctl_failed_exit_2", "systemctl {args} failed (exit {rc}): {out}",
+                                      args=' '.join(args), rc=rc, out=out.strip()[-300:]))
 
 
 def step_nginx_pkg(ctx: Ctx, plan: Plan, journal: Journal) -> None:
@@ -1637,20 +1738,23 @@ def step_nginx_start(ctx: Ctx, plan: Plan, journal: Journal) -> None:
     journal.add("nginx_start", "service", unit=NGINX_UNIT, was_enabled=enabled, was_active=unit_active(ctx, NGINX_UNIT))
     systemctl(ctx, "nginx_start", "enable", "--now", "--", NGINX_UNIT)
     if not unit_active(ctx, NGINX_UNIT):
-        raise StepFailed("nginx_start", f"{NGINX_UNIT} is not active after enable --now")
+        raise StepFailed("nginx_start", phrase("not_active_after_enable_now", "{nginx_unit} is not active after enable --now",
+                                               nginx_unit=NGINX_UNIT))
     fault(ctx, "nginx_start")
 
 
 def step_cert(ctx: Ctx, plan: Plan, journal: Journal) -> None:
     if not plan.acts("cert"):
         return
-    journal.add("cert", "deploy", note="the registry's pair: shared, not undone by a rollback")
+    journal.add("cert", "deploy", note=phrase("registry_pair_shared_not_undone_rollback", "the registry's pair: shared, not undone by a rollback"))
     rc, out = run(ctx, cert_argv(ctx, "deploy", "--json"), timeout=600)
     if rc != 0:
-        raise StepFailed("cert", f"vpn-bot-cert deploy failed (exit {rc}): {out.strip()[-300:]}")
+        raise StepFailed("cert", phrase("vpn_bot_cert_deploy_failed_exit", "vpn-bot-cert deploy failed (exit {rc}): {out}",
+                                        rc=rc, out=out.strip()[-300:]))
     for path in (TLS_FULLCHAIN, TLS_PRIVKEY):
         if not ctx.host(path).is_file():
-            raise StepFailed("cert", f"{path} is not there after vpn-bot-cert deploy")
+            raise StepFailed("cert", phrase("not_there_after_vpn_bot_cert", "{path} is not there after vpn-bot-cert deploy",
+                                            path=path))
     fault(ctx, "cert")
 
 
@@ -1681,7 +1785,8 @@ def step_nginx_site(ctx: Ctx, plan: Plan, journal: Journal) -> None:
             write_file(ctx, conf, selfsteal_conf(ctx, plan.domain), 0o644)
     rc, out = run(ctx, ["nginx", "-t", "-q"])
     if rc != 0:
-        raise StepFailed("nginx_site", f"nginx -t refused the self-steal vhost (exit {rc}): {out.strip()[-300:]}")
+        raise StepFailed("nginx_site", phrase("nginx_t_refused_self_steal_vhost", "nginx -t refused the self-steal vhost (exit {rc}): {out}",
+                                              rc=rc, out=out.strip()[-300:]))
     systemctl(ctx, "nginx_site", "reload", "--", NGINX_UNIT)
     journal.add("nginx_site", "reloaded", unit=NGINX_UNIT)
     fault(ctx, "nginx_site")
@@ -1721,7 +1826,8 @@ def fetch(ctx: Ctx, url: str) -> bytes:
     with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
         data: bytes = response.read(MAX_DOWNLOAD + 1)
     if len(data) > MAX_DOWNLOAD:
-        raise Cannot(f"{url}: larger than {MAX_DOWNLOAD} bytes")
+        raise Cannot(phrase("larger_than_bytes_2", "{url}: larger than {max_download} bytes",
+                            url=url, max_download=MAX_DOWNLOAD))
     return data
 
 
@@ -1759,19 +1865,22 @@ def step_xray_bin(ctx: Ctx, plan: Plan, journal: Journal) -> None:
         data = fetch(ctx, url)
         dgst = fetch(ctx, f"{url}.dgst").decode("utf-8", errors="replace")
     except (OSError, ValueError) as exc:
-        raise StepFailed("xray_bin", f"cannot download {url}: {exc}") from None
+        raise StepFailed("xray_bin", phrase("cannot_download", "cannot download {url}: {exc}", url=url, exc=exc)) from None
     got = sha256_bytes(data)
     published = dgst_sha256(dgst)
     if got != want:
-        raise StepFailed("xray_bin", f"{asset}: sha256 {got} is not the pinned {want} — refusing to install it")
+        raise StepFailed("xray_bin", phrase("sha256_not_pinned_refusing_install_2", "{asset}: sha256 {got} is not the pinned {want} — refusing to install it",
+                                            asset=asset, got=got, want=want))
     if published != got:
-        raise StepFailed("xray_bin", f"{asset}: the release's .dgst says {published}, the download is {got}")
+        raise StepFailed("xray_bin", phrase("release_dgst_says_download", "{asset}: the release's .dgst says {published}, the download is {got}",
+                                            asset=asset, published=published, got=got))
     ctx.log(f"{asset}: sha256 {got} = the pin = the .dgst")
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             members = {i.filename: i for i in zf.infolist()}
             if "xray" not in members or any(n not in members for n in XRAY_GEO):
-                raise StepFailed("xray_bin", f"{asset} does not hold xray and {', '.join(XRAY_GEO)}")
+                raise StepFailed("xray_bin", phrase("does_not_hold_xray", "{asset} does not hold xray and {xray_geo}",
+                                                    asset=asset, xray_geo=', '.join(XRAY_GEO)))
             payload = {name: zf.read(members[name]) for name in ("xray", *XRAY_GEO)}
     except zipfile.BadZipFile as exc:
         raise StepFailed("xray_bin", f"{asset}: {exc}") from None
@@ -1786,7 +1895,8 @@ def step_xray_bin(ctx: Ctx, plan: Plan, journal: Journal) -> None:
             write_file(ctx, share / name, payload[name], 0o644)
     rc, out = run(ctx, [xray_exe(ctx), "version"])
     if rc != 0:
-        raise StepFailed("xray_bin", f"{XRAY_BIN} version failed (exit {rc}): {out.strip()[-200:]}")
+        raise StepFailed("xray_bin", phrase("version_failed_exit", "{xray_bin} version failed (exit {rc}): {out}",
+                                            xray_bin=XRAY_BIN, rc=rc, out=out.strip()[-200:]))
     fault(ctx, "xray_bin")
 
 
@@ -1817,14 +1927,14 @@ def step_xray_config(ctx: Ctx, plan: Plan, journal: Journal, generated: dict[str
     assert plan.domain is not None
     rc, out = run(ctx, [xray_exe(ctx), "x25519"])
     if rc != 0:
-        raise StepFailed("xray_config", f"xray x25519 failed (exit {rc})")
+        raise StepFailed("xray_config", phrase("xray_x25519_failed_exit", "xray x25519 failed (exit {rc})", rc=rc))
     try:
         private, public = parse_x25519(out)
         derived = x25519_public(private)
     except (Cannot, ValueError) as exc:
         raise StepFailed("xray_config", str(exc)) from None
     if derived != public:
-        raise StepFailed("xray_config", "xray x25519 printed a public key that is not the private key's")
+        raise StepFailed("xray_config", phrase("xray_x25519_printed_public_key_not", "xray x25519 printed a public key that is not the private key's"))
     short_id = secrets.token_hex(8)
     skeleton = json.loads(repo_file(ctx, REPO_SKELETON).read_text(encoding="utf-8"))
     config = render_xray_config(skeleton, domain=plan.domain, private_key=private, short_id=short_id,
@@ -1840,7 +1950,8 @@ def step_xray_config(ctx: Ctx, plan: Plan, journal: Journal, generated: dict[str
     try:
         rc, out = run(ctx, [xray_exe(ctx), "run", "-test", "-config", str(tmp)])
         if rc != 0:
-            raise StepFailed("xray_config", f"xray run -test refused the generated config (exit {rc}): {out.strip()[-300:]}")
+            raise StepFailed("xray_config", phrase("xray_run_test_refused_generated_config", "xray run -test refused the generated config (exit {rc}): {out}",
+                                                   rc=rc, out=out.strip()[-300:]))
         os.replace(tmp, ctx.host(XRAY_CONFIG))
         if SELFTEST:
             set_owner(ctx, ctx.host(XRAY_CONFIG), *owner)
@@ -1869,14 +1980,14 @@ def step_env(ctx: Ctx, plan: Plan, journal: Journal, generated: Mapping[str, str
     updates = {k: (generated.get(k, "") if v == "<generated>" else v) for k, v in plan.env_updates.items()}
     empty = [k for k, v in updates.items() if not v]
     if empty:
-        raise StepFailed("env", f"no generated value for {', '.join(empty)}")
+        raise StepFailed("env", phrase("no_generated_value", "no generated value for {empty}", empty=', '.join(empty)))
     f = ctx.host(ENV_FILE)
     st = os.stat(f)
     old = f.read_text(encoding="utf-8")
     new = edit_env_text(old, updates)
     # Only the planned keys may change: every other line byte for byte.
     if read_env_text(new) != {**read_env_text(old), **updates}:
-        raise StepFailed("env", "the edit of .env would change more than the planned keys")
+        raise StepFailed("env", phrase("edit_env_would_change_more_than", "the edit of .env would change more than the planned keys"))
     journal.add("env", "edited", path=ENV_FILE, keys=sorted(updates))
     owner = owner_of(ctx, f)
     write_file(ctx, f, new.encode("utf-8"), st.st_mode & 0o7777, tuple(owner.split(":", 1)))  # type: ignore[arg-type]
@@ -1936,11 +2047,13 @@ def step_users(ctx: Ctx, plan: Plan, journal: Journal) -> None:
             if group_new:
                 rc, out = run(ctx, ["groupadd", "--system", BOT_USER])
                 if rc != 0:
-                    raise StepFailed("users", f"groupadd {BOT_USER} failed (exit {rc}): {out.strip()[-200:]}")
+                    raise StepFailed("users", phrase("groupadd_failed_exit", "groupadd {bot_user} failed (exit {rc}): {out}",
+                                                     bot_user=BOT_USER, rc=rc, out=out.strip()[-200:]))
             rc, out = run(ctx, ["useradd", "--system", "--gid", BOT_USER, "--home-dir", BOT_HOME, "--no-create-home",
                                 "--shell", NOLOGIN, BOT_USER])
             if rc != 0:
-                raise StepFailed("users", f"useradd {BOT_USER} failed (exit {rc}): {out.strip()[-200:]}")
+                raise StepFailed("users", phrase("useradd_failed_exit", "useradd {bot_user} failed (exit {rc}): {out}",
+                                                 bot_user=BOT_USER, rc=rc, out=out.strip()[-200:]))
             # vpnbot-hy2-auth (User=vpn-bot) opens vpn.db read-only: the helper of
             # vpn-bot.service's ExecStartPre hands the database to the bot's user.
             # vpn-bot-db-perms hands the data directory AND the database to the bot's user.
@@ -1949,7 +2062,8 @@ def step_users(ctx: Ctx, plan: Plan, journal: Journal) -> None:
                 journal.add("users", "db_owner", path=path, owner=owner_of(ctx, h) if h.exists() else "")
             rc, out = run(ctx, ["vpn-bot-db-perms" if SELFTEST else DB_PERMS_HELPER])
             if rc != 0:
-                raise StepFailed("users", f"vpn-bot-db-perms failed (exit {rc}): {out.strip()[-200:]}")
+                raise StepFailed("users", phrase("vpn_bot_db_perms_failed_exit", "vpn-bot-db-perms failed (exit {rc}): {out}",
+                                                 rc=rc, out=out.strip()[-200:]))
         elif name == HY2_USER:
             journal.add("users", "user_created", name=name, group=HY2_USER)
             argv = ["useradd", "--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent",
@@ -1958,7 +2072,8 @@ def step_users(ctx: Ctx, plan: Plan, journal: Journal) -> None:
                 argv += ["--uid", str(plan.facts["hy2_uid"])]
             rc, out = run(ctx, [*argv, HY2_USER])
             if rc != 0:
-                raise StepFailed("users", f"useradd {HY2_USER} failed (exit {rc}): {out.strip()[-200:]}")
+                raise StepFailed("users", phrase("useradd_failed_exit_2", "useradd {hy2_user} failed (exit {rc}): {out}",
+                                                 hy2_user=HY2_USER, rc=rc, out=out.strip()[-200:]))
     fault(ctx, "users")
 
 
@@ -1968,7 +2083,7 @@ def fetch_checked(ctx: Ctx, step: str, url: str, want: str, sums_url: str, sums_
         data = fetch(ctx, url)
         sums = fetch(ctx, sums_url).decode("utf-8", errors="replace")
     except (OSError, ValueError) as exc:
-        raise StepFailed(step, f"cannot download {url}: {exc}") from None
+        raise StepFailed(step, phrase("cannot_download", "cannot download {url}: {exc}", url=url, exc=exc)) from None
     got = sha256_bytes(data)
     published = None
     for line in sums.splitlines():
@@ -1976,9 +2091,11 @@ def fetch_checked(ctx: Ctx, step: str, url: str, want: str, sums_url: str, sums_
         if len(parts) == 2 and parts[1].rsplit("/", 1)[-1] == sums_name and _SHA_RE.match(parts[0].lower()):
             published = parts[0].lower()
     if got != want:
-        raise StepFailed(step, f"{sums_name}: sha256 {got} is not the pinned {want} — refusing to install it")
+        raise StepFailed(step, phrase("sha256_not_pinned_refusing_install_3", "{sums_name}: sha256 {got} is not the pinned {want} — refusing to install it",
+                                      sums_name=sums_name, got=got, want=want))
     if published != got:
-        raise StepFailed(step, f"{sums_name}: the release's {sums_url.rsplit('/', 1)[-1]} says {published}, the download is {got}")
+        raise StepFailed(step, phrase("release_says_download", "{sums_name}: the release's {rsplit} says {published}, the download is {got}",
+                                      sums_name=sums_name, rsplit=sums_url.rsplit('/', 1)[-1], published=published, got=got))
     ctx.log(f"{sums_name}: sha256 {got} = the pin = the release's sums")
     return data
 
@@ -1992,7 +2109,8 @@ def step_hy2_bin(ctx: Ctx, plan: Plan, journal: Journal) -> None:
     write_file(ctx, ctx.host(HY2_BIN), data, 0o755)
     rc, out = run(ctx, ["hysteria" if SELFTEST else HY2_BIN, "version"])
     if rc != 0:
-        raise StepFailed("hy2_bin", f"{HY2_BIN} version failed (exit {rc}): {out.strip()[-200:]}")
+        raise StepFailed("hy2_bin", phrase("version_failed_exit_2", "{hy2_bin} version failed (exit {rc}): {out}",
+                                           hy2_bin=HY2_BIN, rc=rc, out=out.strip()[-200:]))
     fault(ctx, "hy2_bin")
 
 
@@ -2053,15 +2171,17 @@ def step_hy2_start(ctx: Ctx, plan: Plan, journal: Journal) -> None:
 def step_hy2_cert(ctx: Ctx, plan: Plan, journal: Journal) -> None:
     if not plan.acts("hy2_cert"):
         return
-    journal.add("hy2_cert", "deploy", note="the registry's pair: shared, not undone (the reader's files go with /etc/hysteria)")
+    journal.add("hy2_cert", "deploy", note=phrase("registry_pair_shared_not_undone_reader", "the registry's pair: shared, not undone (the reader's files go with /etc/hysteria)"))
     if not unit_active(ctx, HY2_UNIT):
         journal.add("hy2_cert", "service", unit=HY2_UNIT, was_enabled="enabled", was_active=False)
     rc, out = run(ctx, cert_argv(ctx, "deploy", "--json"), timeout=600)
     if rc != 0:
-        raise StepFailed("hy2_cert", f"vpn-bot-cert deploy failed (exit {rc}): {out.strip()[-300:]}")
+        raise StepFailed("hy2_cert", phrase("vpn_bot_cert_deploy_failed_exit", "vpn-bot-cert deploy failed (exit {rc}): {out}",
+                                            rc=rc, out=out.strip()[-300:]))
     for path in (HY2_CERT, HY2_KEY):
         if not ctx.host(path).is_file():
-            raise StepFailed("hy2_cert", f"{path} is not there after vpn-bot-cert deploy")
+            raise StepFailed("hy2_cert", phrase("not_there_after_vpn_bot_cert", "{path} is not there after vpn-bot-cert deploy",
+                                                path=path))
     if not unit_active(ctx, HY2_UNIT):
         systemctl(ctx, "hy2_cert", "restart", "--", HY2_UNIT)
     if not unit_active(ctx, HY2_UNIT):
@@ -2092,7 +2212,8 @@ def step_socks_config(ctx: Ctx, plan: Plan, journal: Journal) -> None:
         write_file(ctx, ctx.host(SOCKS_CONF), data, 0o644)
         rc, out = run(ctx, ["danted" if SELFTEST else SOCKS_BIN, "-V", "-f", str(ctx.host(SOCKS_CONF))])
         if rc != 0:
-            raise StepFailed("socks_config", f"danted -V refused {SOCKS_CONF} (exit {rc}): {out.strip()[-300:]}")
+            raise StepFailed("socks_config", phrase("danted_v_refused_exit", "danted -V refused {socks_conf} (exit {rc}): {out}",
+                                                    socks_conf=SOCKS_CONF, rc=rc, out=out.strip()[-300:]))
     fault(ctx, "socks_config")
 
 
@@ -2129,13 +2250,15 @@ def apt_install(ctx: Ctx, journal: Journal, step: str, package: str) -> None:
         after = installed_packages(ctx)
         journal.add(step, "installed", packages=sorted(after - before))
         if rc != 0:
-            raise StepFailed(step, f"apt-get install {package} failed (exit {rc}): {out.strip()[-300:]}")
+            raise StepFailed(step, phrase("apt_get_install_failed_exit", "apt-get install {package} failed (exit {rc}): {out}",
+                                          package=package, rc=rc, out=out.strip()[-300:]))
     finally:
         if created_policy:
             with contextlib.suppress(OSError):
                 remove_path(ctx, policy)
     if package not in installed_packages(ctx):
-        raise StepFailed(step, f"{package} is not installed after apt-get install")
+        raise StepFailed(step, phrase("not_installed_after_apt_get_install", "{package} is not installed after apt-get install",
+                                      package=package))
 
 
 STEPS: tuple[str, ...] = ("nginx_pkg", "nginx_start", "cert", "nginx_site", "xray_bin", "xray_units", "xray_logs",
@@ -2192,7 +2315,7 @@ def locks(ctx: Ctx) -> Iterator[None]:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise Refused("another protocol install or uninstall is running") from None
+                raise Refused(phrase("another_protocol_install_uninstall_running", "another protocol install or uninstall is running")) from None
         yield
     finally:
         for fd in fds:
@@ -2205,7 +2328,7 @@ def cmd_apply(ctx: Ctx, proto: str, expect: str, domain: str | None, progress: C
     with locks(ctx):
         plan = compute_plan(ctx, proto, domain)
         if plan.sha256 != expect:
-            return {"ok": False, "error": "plan_changed", "detail": "the host no longer matches the confirmed plan",
+            return {"ok": False, "error": "plan_changed", "detail": phrase("host_no_longer_matches_confirmed_plan", "the host no longer matches the confirmed plan"),
                     "plan": plan.as_json()}
         if plan.blocking:
             return {"ok": False, "error": "blocked", "blocking": plan.blocking}
@@ -2244,10 +2367,10 @@ def restore_from_archive(ctx: Ctx, archive: str, rel: str) -> None:
     with tarfile.open(ctx.host(archive), mode="r:gz") as tar:
         members = [m for m in tar.getmembers() if m.name == rel or m.name.startswith(rel + "/")]
         if not members:
-            raise Cannot(f"{rel} is not in {archive}")
+            raise Cannot(phrase("not_3", "{rel} is not in {archive}", rel=rel, archive=archive))
         for m in members:
             if ".." in Path(m.name).parts or m.name.startswith("/"):
-                raise Cannot(f"refusing a backup member {m.name!r}")
+                raise Cannot(phrase("refusing_backup_member", "refusing a backup member {name}", name=repr(m.name)))
             dst = ctx.host("/" + m.name)
             fence(ctx, dst)
             if m.isdir():
@@ -2313,7 +2436,7 @@ def rollback_journal(ctx: Ctx, journal: Journal) -> list[str]:
                 if user_exists(ctx, name):
                     rc, _ = run(ctx, ["userdel", name])
                     if rc != 0:
-                        errors.append(f"userdel {name}: exit {rc}")
+                        errors.append(phrase("userdel_exit", "userdel {name}: exit {rc}", name=name, rc=rc))
                 group = str(entry.get("group") or "")
                 if group and group_exists(ctx, group):
                     run(ctx, ["groupdel", group])
@@ -2334,7 +2457,8 @@ def rollback_journal(ctx: Ctx, journal: Journal) -> list[str]:
                     rc, _ = run(ctx, ["apt-get", "purge", "-y", "-q", *pkgs], timeout=APT_TIMEOUT,
                                   env={"DEBIAN_FRONTEND": "noninteractive"})
                     if rc != 0:
-                        errors.append(f"apt-get purge {' '.join(pkgs)}: exit {rc}")
+                        errors.append(phrase("apt_get_purge_exit", "apt-get purge {pkgs}: exit {rc}",
+                                             pkgs=' '.join(pkgs), rc=rc))
         except (OSError, KeyError, Cannot, tarfile.TarError) as exc:
             errors.append(f"{entry.get('step')}/{kind} {entry.get('path') or entry.get('unit') or ''}: {exc}")
     if reload_needed:
@@ -2342,7 +2466,7 @@ def rollback_journal(ctx: Ctx, journal: Journal) -> list[str]:
         if unit_active(ctx, NGINX_UNIT):
             rc, _ = run(ctx, ["systemctl", "reload", "--", NGINX_UNIT])
             if rc != 0:
-                errors.append("systemctl reload nginx failed after the rollback")
+                errors.append(phrase("systemctl_reload_nginx_failed_after_rollback", "systemctl reload nginx failed after the rollback"))
     journal.data["rollback_errors"] = errors
     journal.set_state("rolled_back")
     ctx.log("rollback complete" if not errors else f"ROLLBACK INCOMPLETE: {'; '.join(errors)}")
@@ -2394,10 +2518,12 @@ def udp_listeners(ctx: Ctx) -> set[str]:
 def verify_selfsteal(ctx: Ctx, check: Checks, domain: str) -> None:
     """nginx serves the domain on 127.0.0.1:8443: its certificate, TLS 1.3, ALPN h2, 200."""
     active = unit_active(ctx, NGINX_UNIT)
-    check(f"unit:{NGINX_UNIT}", active, f"{NGINX_UNIT} {'active' if active else 'NOT active'}")
+    check(f"unit:{NGINX_UNIT}", active, phrase("unit_active", "{unit} active", unit=NGINX_UNIT) if active else phrase("unit_not_active", "{unit} NOT active", unit=NGINX_UNIT))
     ok = listening(listeners(ctx), SELFSTEAL_LISTEN)
-    check(f"listen:{SELFSTEAL_LISTEN}", ok, f"nginx self-steal listens on {SELFSTEAL_LISTEN}" if ok
-          else f"nothing listens on {SELFSTEAL_LISTEN} (nginx self-steal)")
+    check(f"listen:{SELFSTEAL_LISTEN}", ok, phrase("nginx_self_steal_listens", "nginx self-steal listens on {selfsteal_listen}",
+                                                   selfsteal_listen=SELFSTEAL_LISTEN) if ok
+          else phrase("nothing_listens_nginx_self_steal", "nothing listens on {selfsteal_listen} (nginx self-steal)",
+                      selfsteal_listen=SELFSTEAL_LISTEN))
     # Not -brief: OpenSSL 3's brief summary leaves the negotiated ALPN out.
     rc, out = run(ctx, ["openssl", "s_client", "-connect", SELFSTEAL_LISTEN, "-servername", domain, "-alpn", "h2",
                         "-verify_hostname", domain, "-verify_return_error"], timeout=30, stdin="")
@@ -2405,27 +2531,31 @@ def verify_selfsteal(ctx: Ctx, check: Checks, domain: str) -> None:
     alpn = bool(re.search(r"^ALPN protocol:\s*h2\b", out, re.MULTILINE))
     verified = rc == 0 and ("Verification: OK" in out or "Verify return code: 0" in out)
     check("tls", tls13 and alpn and verified,
-          f"127.0.0.1:8443 SNI {domain}: " + ", ".join([
-              "certificate of the domain" if verified else "certificate NOT verified for the domain",
-              "TLSv1.3" if tls13 else "not TLSv1.3", "ALPN h2" if alpn else "no ALPN h2"]))
+          phrase("127_0_0_1_8443_sni", "127.0.0.1:8443 SNI {domain}: {value}",
+                 domain=domain,
+                 value=", ".join([phrase("certificate_domain", "certificate of the domain") if verified else phrase("certificate_not_verified_domain", "certificate NOT verified for the domain"), phrase("tlsv1_3", "TLSv1.3") if tls13 else phrase("not_tlsv1_3", "not TLSv1.3"), phrase("alpn_h2", "ALPN h2") if alpn else phrase("no_alpn_h2", "no ALPN h2")])))
     rc, out = run(ctx, ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code} %{http_version}", "--http2", "--max-time",
                         "15", "--resolve", f"{domain}:8443:127.0.0.1", f"https://{domain}:8443/"], timeout=30)
     code, _, version = (out.strip().splitlines()[-1] if out.strip() else "").partition(" ")
     check("http", rc == 0 and code == "200" and version == "2",
-          f"GET https://{domain}:8443/ → {code or 'no answer'}" + (f" over HTTP/{version}" if version else ""))
+          phrase("get_https_8443", "GET https://{domain}:8443/ → {code}{version}",
+                 domain=domain, code=code or phrase("no_answer", "no answer"),
+                 version=phrase("over_http", " over HTTP/{version}", version=version) if version else ""))
 
 
 def verify_xray(ctx: Ctx, check: Checks, domain: str) -> None:
     env = ctx.env()
     rc, out = run(ctx, [xray_exe(ctx), "run", "-test", "-config", str(ctx.host(XRAY_CONFIG))])
-    check("xray_config", rc == 0, "xray run -test: ok" if rc == 0 else f"xray run -test: exit {rc} {out.strip()[-200:]}")
+    check("xray_config", rc == 0, phrase("xray_run_test_ok", "xray run -test: ok") if rc == 0 else phrase("xray_run_test_exit", "xray run -test: exit {rc} {out}",
+                                                                              rc=rc, out=out.strip()[-200:]))
     active = unit_active(ctx, XRAY_UNIT)
-    check(f"unit:{XRAY_UNIT}", active, f"{XRAY_UNIT} {'active' if active else 'NOT active'}")
+    check(f"unit:{XRAY_UNIT}", active, phrase("unit_active", "{unit} active", unit=XRAY_UNIT) if active else phrase("unit_not_active", "{unit} NOT active", unit=XRAY_UNIT))
     found = listeners(ctx)
-    for addr, who in ((f"0.0.0.0:{XRAY_PUBLIC_PORT}", "xray vless-in"), (XRAY_API, "xray api"),
-                      (f"127.0.0.1:{XRAY_XHTTP_LOOPBACK_PORT}", "xray xhttp")):
+    for addr, who in ((f"0.0.0.0:{XRAY_PUBLIC_PORT}", phrase("xray_vless", "xray vless-in")), (XRAY_API, phrase("xray_api", "xray api")),
+                      (f"127.0.0.1:{XRAY_XHTTP_LOOPBACK_PORT}", phrase("xray_xhttp", "xray xhttp"))):
         ok = listening(found, addr)
-        check(f"listen:{addr}", ok, f"{who} listens on {addr}" if ok else f"nothing listens on {addr} ({who})")
+        check(f"listen:{addr}", ok, phrase("listens", "{who} listens on {addr}", who=who, addr=addr) if ok else phrase("nothing_listens_2", "nothing listens on {addr} ({who})",
+                                                                                 addr=addr, who=who))
     try:
         config = json.loads(ctx.host(XRAY_CONFIG).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -2434,10 +2564,13 @@ def verify_xray(ctx: Ctx, check: Checks, domain: str) -> None:
     vless = next((i for i in config.get("inbounds", []) if isinstance(i, dict) and i.get("tag") == XRAY_INBOUND_TAG), {})
     reality = (vless.get("streamSettings") or {}).get("realitySettings") or {}
     names = reality.get("serverNames") or []
-    check("server_names", domain in names, f"serverNames {names} {'include' if domain in names else 'do NOT include'} {domain}")
+    check("server_names", domain in names, phrase("servernames", "serverNames {names} {domain} {domain2}",
+                                                  names=names,
+                                                  domain=phrase("include", "include") if domain in names else phrase("do_not_include", "do NOT include"),
+                                                  domain2=domain))
     sid = env.get("XRAY_SHORT_ID", "")
     ok_sid = bool(sid) and sid in (reality.get("shortIds") or [])
-    check("short_id", ok_sid, "XRAY_SHORT_ID is a shortId of vless-in" if ok_sid else "XRAY_SHORT_ID is not in shortIds")
+    check("short_id", ok_sid, phrase("xray_short_id_shortid_vless", "XRAY_SHORT_ID is a shortId of vless-in") if ok_sid else phrase("xray_short_id_not_shortids", "XRAY_SHORT_ID is not in shortIds"))
     priv = str(reality.get("privateKey") or "")
     pub = env.get("XRAY_REALITY_PUBLIC_KEY", "")
     if priv:
@@ -2446,50 +2579,60 @@ def verify_xray(ctx: Ctx, check: Checks, domain: str) -> None:
         except ValueError:
             derived = ""
         check("public_key", bool(pub) and derived == pub,
-              "XRAY_REALITY_PUBLIC_KEY is the public half of the REALITY key" if derived == pub and pub
-              else "XRAY_REALITY_PUBLIC_KEY does NOT match the REALITY private key")
+              phrase("xray_reality_public_key_public_half", "XRAY_REALITY_PUBLIC_KEY is the public half of the REALITY key") if derived == pub and pub
+              else phrase("xray_reality_public_key_does_not", "XRAY_REALITY_PUBLIC_KEY does NOT match the REALITY private key"))
     verify_selfsteal(ctx, check, domain)
 
 
 def verify_hysteria2(ctx: Ctx, check: Checks, domain: str) -> None:
     for unit in (HY2_UNIT, HY2_AUTH_UNIT):
         active = unit_active(ctx, unit)
-        check(f"unit:{unit}", active, f"{unit} {'active' if active else 'NOT active'}")
+        check(f"unit:{unit}", active, phrase("unit_active", "{unit} active", unit=unit) if active else phrase("unit_not_active", "{unit} NOT active", unit=unit))
     udp = udp_listeners(ctx)
     ok = any(a in udp for a in (f"*:{HY2_PUBLIC_PORT}", f"0.0.0.0:{HY2_PUBLIC_PORT}", f"[::]:{HY2_PUBLIC_PORT}"))
-    check(f"listen:udp/{HY2_PUBLIC_PORT}", ok, f"hysteria listens on UDP :{HY2_PUBLIC_PORT}" if ok
-          else f"nothing listens on UDP :{HY2_PUBLIC_PORT}")
+    check(f"listen:udp/{HY2_PUBLIC_PORT}", ok, phrase("hysteria_listens_udp", "hysteria listens on UDP :{hy2_public_port}",
+                                                      hy2_public_port=HY2_PUBLIC_PORT) if ok
+          else phrase("nothing_listens_udp", "nothing listens on UDP :{hy2_public_port}", hy2_public_port=HY2_PUBLIC_PORT))
     found = listeners(ctx)
-    for addr, who in ((HY2_AUTH_LISTEN, "vpnbot-hy2-auth"), (HY2_STATS_LISTEN, "hysteria trafficStats")):
+    for addr, who in ((HY2_AUTH_LISTEN, "vpnbot-hy2-auth"), (HY2_STATS_LISTEN, phrase("hysteria_trafficstats", "hysteria trafficStats"))):
         ok = listening(found, addr)
-        check(f"listen:{addr}", ok, f"{who} listens on {addr}" if ok else f"nothing listens on {addr} ({who})")
+        check(f"listen:{addr}", ok, phrase("listens", "{who} listens on {addr}", who=who, addr=addr) if ok else phrase("nothing_listens_2", "nothing listens on {addr} ({who})",
+                                                                                 addr=addr, who=who))
     rc, out = run(ctx, ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10",
                         f"http://{HY2_AUTH_LISTEN}/healthz"], timeout=20)
     code = out.strip().splitlines()[-1] if out.strip() else ""
     check("auth_health", rc == 0 and code == "200",
-          f"vpnbot-hy2-auth /healthz → {code or 'no answer'}" + ("" if code == "200" else " (vpn.db not readable?)"))
+          phrase("vpnbot_hy2_auth_healthz", "vpnbot-hy2-auth /healthz → {code}{code2}",
+                 code=code or phrase("no_answer", "no answer"),
+                 code2="" if code == "200" else phrase("vpn_db_not_readable", " (vpn.db not readable?)")))
     try:
         st = cert_status(ctx)
         reader: dict[str, Any] = next((c for c in st.get("consumers", []) if c.get("name") == "hysteria"), {})
         in_sync = bool(reader.get("installed")) and reader.get("in_sync") is True
     except Cannot:
         in_sync = False
-    check("cert:hysteria", in_sync, f"{HY2_CERT} holds the bot's certificate" if in_sync
-          else f"{HY2_CERT} is not the registry's pair (vpn-bot-cert status)")
+    check("cert:hysteria", in_sync, phrase("holds_bot_certificate", "{hy2_cert} holds the bot's certificate",
+                                           hy2_cert=HY2_CERT) if in_sync
+          else phrase("not_registry_pair_vpn_bot_cert", "{hy2_cert} is not the registry's pair (vpn-bot-cert status)",
+                      hy2_cert=HY2_CERT))
     if warp_deployed(ctx):
         active = unit_active(ctx, HY2_MARK_UNIT)
-        check(f"unit:{HY2_MARK_UNIT}", active, f"{HY2_MARK_UNIT} {'active' if active else 'NOT active'} (WARP is deployed)")
+        check(f"unit:{HY2_MARK_UNIT}", active, phrase("warp_deployed", "{hy2_mark_unit} {active} (WARP is deployed)",
+                                                      hy2_mark_unit=HY2_MARK_UNIT,
+                                                      active=phrase("active", "active") if active else phrase("not_active_3", "NOT active")))
     verify_selfsteal(ctx, check, domain)
 
 
 def verify_socks5(ctx: Ctx, check: Checks) -> None:
     port = ctx.env().get("SOCKS5_PORT", "31337") or "31337"
     rc, out = run(ctx, ["danted" if SELFTEST else SOCKS_BIN, "-V", "-f", str(ctx.host(SOCKS_CONF))])
-    check("socks_config", rc == 0, "danted -V: ok" if rc == 0 else f"danted -V: exit {rc} {out.strip()[-200:]}")
+    check("socks_config", rc == 0, phrase("danted_v_ok", "danted -V: ok") if rc == 0 else phrase("danted_v_exit", "danted -V: exit {rc} {out}",
+                                                                          rc=rc, out=out.strip()[-200:]))
     active = unit_active(ctx, SOCKS_UNIT)
-    check(f"unit:{SOCKS_UNIT}", active, f"{SOCKS_UNIT} {'active' if active else 'NOT active'}")
+    check(f"unit:{SOCKS_UNIT}", active, phrase("unit_active", "{unit} active", unit=SOCKS_UNIT) if active else phrase("unit_not_active", "{unit} NOT active", unit=SOCKS_UNIT))
     ok = listening(listeners(ctx), f"0.0.0.0:{port}")
-    check(f"listen:{port}", ok, f"danted listens on :{port}" if ok else f"nothing listens on TCP :{port}")
+    check(f"listen:{port}", ok, phrase("danted_listens", "danted listens on :{port}", port=port) if ok else phrase("nothing_listens_tcp", "nothing listens on TCP :{port}",
+                                                                               port=port))
 
 
 def verify(ctx: Ctx, proto: str, wanted_domain: str | None) -> dict[str, Any]:
@@ -2551,13 +2694,14 @@ def host_mount_namespace_argv(argv: Sequence[str]) -> list[str] | None:
 
 def emit(obj: dict[str, Any], as_json: bool, text: str) -> None:
     if as_json:
-        print(json.dumps(obj, ensure_ascii=False, sort_keys=True))
+        print(json.dumps(coded(obj), ensure_ascii=False, sort_keys=True))
     else:
         print(text)
 
 
 def plan_lines(plan: Plan) -> str:
-    lines = [f"{plan.protocol}: {plan.state}, domain {plan.domain or '?'}, plan {plan.sha256[:12]}"]
+    lines: list[str] = [phrase("domain_plan", "{protocol}: {state}, domain {domain}, plan {sha256}",
+                    protocol=plan.protocol, state=plan.state, domain=plan.domain or '?', sha256=plan.sha256[:12])]
     for c in plan.changes:
         lines.append(f"  [{c.step}] {c.action:8} {c.kind} {c.target}" + (f" — {c.detail}" if c.detail else ""))
     lines += [f"  BLOCKING: {b}" for b in plan.blocking] + [f"  warning: {w}" for w in plan.warnings]
@@ -2628,13 +2772,13 @@ def main(argv: Sequence[str]) -> int:
                 data = journal.load()
                 if data.get("state") == "committed":
                     emit({"ok": False, "error": "committed"}, args.json,
-                         "the last install is committed (verified): remove the protocol with vpn-bot-protocol-uninstall")
+                         phrase("last_install_committed_verified_remove_proto", "the last install is committed (verified): remove the protocol with vpn-bot-protocol-uninstall"))
                     return EXIT_REFUSED
                 if not data or data.get("state") == "rolled_back":
-                    emit({"ok": True, "nothing_to_do": True}, args.json, "nothing to roll back")
+                    emit({"ok": True, "nothing_to_do": True}, args.json, phrase("nothing_roll_back", "nothing to roll back"))
                     return EXIT_OK
                 errors = rollback_journal(ctx, journal)
-            emit({"ok": not errors, "rollback_errors": errors}, args.json, "\n".join(errors) or "rolled back")
+            emit({"ok": not errors, "rollback_errors": errors}, args.json, "\n".join(errors) or phrase("rolled_back", "rolled back"))
             return EXIT_OK if not errors else EXIT_ROLLBACK_FAILED
         if args.verb == "commit":
             with locks(ctx):
@@ -2642,16 +2786,17 @@ def main(argv: Sequence[str]) -> int:
                 data = journal.load()
                 if data.get("state") != "applied":
                     emit({"ok": False, "error": "not_applied", "state": data.get("state")}, args.json,
-                         f"nothing to commit (journal state {data.get('state')})")
+                         phrase("nothing_commit_journal_state", "nothing to commit (journal state {state})",
+                                state=data.get('state')))
                     return EXIT_REFUSED
                 journal.set_state("committed")
             emit({"ok": True}, args.json, "committed")
             return EXIT_OK
     except Refused as exc:
-        emit({"ok": False, "error": "refused", "detail": str(exc)}, args.json, f"refused: {exc}")
+        emit({"ok": False, "error": "refused", "detail": str(exc)}, args.json, phrase("refused", "refused: {exc}", exc=exc))
         return EXIT_REFUSED
     except Cannot as exc:
-        emit({"ok": False, "error": "cannot", "detail": str(exc)}, args.json, f"cannot: {exc}")
+        emit({"ok": False, "error": "cannot", "detail": str(exc)}, args.json, phrase("cannot", "cannot: {exc}", exc=exc))
         return EXIT_CANNOT
     return EXIT_USAGE
 

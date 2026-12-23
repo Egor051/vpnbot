@@ -545,5 +545,5 @@ def test_a_certificate_name_in_neither_zone_blocks_the_plan(host: DomainHost) ->
     with FakeBot(host, 23, ADD_ANSWERS) as bot:
         proc = host.phase(23, "plan", new=FAR, zone=NEW_ZONE, old_zone=ZONE)
     assert proc.returncode != 0
-    assert f"not in the zones {NEW_ZONE}, {ZONE}: cdn.example.com" in _plan(host, 23)["text"]
+    assert f"not in the zone(s) {NEW_ZONE}, {ZONE}: cdn.example.com" in _plan(host, 23)["text"]
     assert not bot.asked

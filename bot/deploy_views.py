@@ -12,11 +12,38 @@ with findings: one line per ``[deploy:warn]``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
-from i18n import t
+from i18n import resolve_locale, t
 from services.deploy_result import DEPLOY_STEPS, DeployFailure, DeployWarning, HostFinding, MemoryLimitStop
+from services.service_text import say, with_source
 from utils.formatting import code, h
+
+
+# The reports deploy.sh prints for a person (scripts/deploy.sh): what each says in one line of
+# the bot, and the line of the report that names the versions.
+_REPORTS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple((marker, key, re.compile(pattern, re.MULTILINE)) for marker, key, pattern in (
+    ("===== DEPLOY OK", "deploy_report_ok", r"^ *deployed +: (?P<old>\S+) -> (?P<new>\S+)"),
+    ("===== ROLLBACK OK", "deploy_report_rollback_ok", r"^ *rolled back +: (?P<old>\S+) -> (?P<new>\S+)"),
+    ("===== ROLLBACK REPORT", "deploy_report_undone", r"(?!)"),  # it names no versions
+    ("===== ROLLBACK PLAN", "deploy_report_rollback_plan",
+     r"^ *running +: (?P<old>\S+)[^\n]*\n *back to +: (?P<new>\S+)"),
+))
+
+
+def deploy_report(text: str) -> str | None:
+    """A report of deploy.sh in the reader's language, the report itself in the technical
+    details (escaped); None for any other text — and in English, where it is shown as it is."""
+    if resolve_locale() == "en":
+        return None
+    for marker, key, versions in _REPORTS:
+        if marker in text:
+            found = versions.search(text)
+            said = [t(key, old=found["old"], new=found["new"]) if found else t(f"{key}_plain")]
+            said += [say(line) for line in text.splitlines() if line.startswith("⚠ ")]  # the wizard's own note
+            return h(with_source("\n".join(said), [str.__str__(text)]))
+    return None
 
 
 def step_title(step: str) -> str:
