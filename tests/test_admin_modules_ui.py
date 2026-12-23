@@ -176,7 +176,7 @@ async def test_an_error_after_the_answer_goes_into_the_message(tmp_path: Path) -
         assert callback.message.sent, "the error is in the message"
         text, markup = callback.message.sent[-1]
         assert text == service_error_text(InvalidOperation(
-            "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде."))
+            "Очистка протокола не подключена", key="err_protocol_cleanup_off"))
         assert markup is not None
 
         async def boom(name: str, actor_id: int) -> None:

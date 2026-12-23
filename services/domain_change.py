@@ -650,7 +650,7 @@ class DomainChangeService:
             owners = len({o for o, _k, _t in keys})
             if stage == "add":
                 lines.append(f"standalone keys (direct and relay): {len(keys)} of {owners} user(s) carry the SNI {old} — "
-                             "they keep working in the grace; «📣 Разослать «обновите ключ»» before «Завершить»")
+                             "they keep working in the grace; «📣 Разослать «обновите ключ»» before «🏁 Завершить переезд»")
             else:
                 state = await self.state()
                 since = (state or {}).get("since")
@@ -730,7 +730,7 @@ class DomainChangeService:
             sni = self._check_sni_of(relay)
             if sni is None or self._agent_version(relay) < AGENT_CHECK_SNI:
                 warnings.append(f"relay {relay.name}: its agent is older than check-sni — its TLS check keeps the old "
-                                "name (it works in the grace); «⬆️ Обновить агент», then run «Завершить» to move it")
+                                "name (it works in the grace); «⬆️ Обновить агент», then run «🏁 Завершить переезд» to move it")
             elif under(sni, old) and (after := mapped(sni, old, new)):
                 relay_steps.append({"id": relay.id, "name": relay.name, "what": "sni", "before": sni, "after": after})
                 lines.append(f"relay {relay.name}: RELAY_CHECK_SNI {sni} → {after} (its verified TLS check to main "

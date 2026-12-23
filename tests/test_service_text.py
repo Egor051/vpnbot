@@ -24,6 +24,7 @@ from services.service_text import (
     say_all,
     say_code,
     say_document,
+    say_short,
     service_text,
     service_texts,
 )
@@ -116,6 +117,15 @@ def test_several_phrases_in_one_text_are_said_each() -> None:
 
 
 # ── what the bot does not know ──
+def test_a_line_is_cut_after_it_is_said() -> None:
+    stored = "the upgrade's unit ended without a verdict — journalctl -u vpn-pkg-update on the relay"
+    assert say_short(stored, 12) == say(stored)[:12]
+    unknown = "a trouble nobody has translated " * 9
+    assert say_short(unknown, 10) == say(unknown)[:10] + marked(unknown.strip())
+    with use_locale("en"):
+        assert say_short(unknown, 10) == unknown[:10]
+
+
 def test_an_unknown_phrase_is_general_with_its_text_in_the_details() -> None:
     english = "some brand new phrase of a newer helper"
     assert say(english) == "сервер ответил ошибкой. Её текст — в технических подробностях" + marked(english)

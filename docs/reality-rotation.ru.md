@@ -13,7 +13,7 @@
 |---|---|---|
 | приватный ключ | `config.json` Xray, `inbounds[*].streamSettings.realitySettings.privateKey` — **один на inbound** | **нет**: как только Xray перезапустился с новым ключом, все ссылки со старым `pbk` перестают работать |
 | публичный ключ | `.env` `XRAY_REALITY_PUBLIC_KEY` (старое имя `XRAY_PUBLIC_KEY`) | ссылки берут его из `.env` при каждом запросе: подписки обновятся после перезапуска бота и сервера подписок |
-| shortIds | `config.json`, `realitySettings.shortIds` — **список** | **есть**: новый shortId добавляется рядом со старым; старый уходит по «🏁 Завершить grace» |
+| shortIds | `config.json`, `realitySettings.shortIds` — **список** | **есть**: новый shortId добавляется рядом со старым; старый уходит по «🏁 Завершить переходный период» |
 | shortId ключа | `vpn_keys.payload.short_id` каждого ключа — записывается при выдаче, **в том числе** при `XRAY_MANAGE_SHORT_IDS=false` | ссылки и подписки берут его оттуда, поэтому одна смена `XRAY_SHORT_ID` ничего бы для них не изменила: бот переводит ключи со старым общим shortId на новый |
 
 Ключи со своим shortId (`XRAY_MANAGE_SHORT_IDS=true`, `short_id_managed`) его сохраняют: ротируется
@@ -29,9 +29,9 @@ HTTP-ключи следуют за `vless-in`.
 | Кнопка | Прогон |
 |---|---|
 | 🔁 Ключ и shortId | `stage=rotate key=1 sid=1 grace=1` |
-| 🔁 Только shortId (с grace) | `stage=rotate key=0 sid=1 grace=1` (не предлагается, пока идёт grace) |
+| 🔁 Только shortId (с переходным периодом) | `stage=rotate key=0 sid=1 grace=1` (не предлагается, пока идёт grace) |
 | 🔁 Только ключ | `stage=rotate key=1 sid=0` |
-| 🏁 Завершить grace | `stage=finish old_sid=<старый>` |
+| 🏁 Завершить переходный период | `stage=finish old_sid=<старый>` |
 | 📣 Разослать «обновите ключ» | владельцам ссылок, импортированных вручную: одно сообщение каждому, кнопка на каждый ключ |
 
 Каждая кнопка и «✅ Применить» спрашивают код TOTP (`wizard_reality`; рассылка — `reality_notice`).

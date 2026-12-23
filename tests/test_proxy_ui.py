@@ -191,10 +191,10 @@ def test_socks5_proxy_text_contains_credentials_and_url() -> None:
         }
     )
 
-    assert "Host:" in text
-    assert "Port:" in text
-    assert "Login:" in text
-    assert "Password:" in text
+    assert "Сервер:" in text
+    assert "Порт:" in text
+    assert "Логин:" in text
+    assert "Пароль:" in text
     assert "URL:" in text
 
 
@@ -277,8 +277,8 @@ def test_proxy_admin_combined_shows_status_stats_and_traffic_note() -> None:
 
     assert "SOCKS5" in text
     assert "MTProto" in text
-    assert "issued: 2" in text
-    assert "active: 1" in text
+    assert "выдано: 2" in text
+    assert "активны: 1" in text
     assert "0123456789abcdef" not in text
     assert t("proxy_stats_traffic_note") in text
 
@@ -316,12 +316,12 @@ def test_user_proxy_stats_socks5_omits_password() -> None:
     )
 
     assert "SOCKS5" in text
-    assert "active" in text
+    assert "Статус: активен" in text
     assert "203.0.113.43" in text
     assert "31337" in text
     assert "vpn_socks_100_abcd" in text
     assert "secret-password" not in text
-    assert "Password:" not in text
+    assert "Пароль:" not in text
 
 
 def test_user_proxy_stats_mtproto_omits_secret_and_links() -> None:
@@ -353,7 +353,7 @@ def test_user_proxy_stats_mtproto_omits_secret_and_links() -> None:
     )
 
     assert "MTProto" in text
-    assert "managed" in text
+    assert "личные секреты" in text
     assert "f3bff43850e88441" in text
     assert raw_secret not in text
     assert "t.me/proxy" not in text
@@ -406,7 +406,7 @@ def test_user_proxy_stats_does_not_show_old_apply_failed_when_no_recent_slot() -
 
     text = user_proxy_stats_text(ProxyUserStats(owner_user_id=100, accesses=accesses), FULL_AVAILABILITY)
 
-    assert text.count("apply_failed") == 3
+    assert text.count("не удалось создать") == 3
     assert "Старые неудачные попытки скрыты: 3" in text
     assert "#3" not in text
     assert "#4" in text
@@ -483,7 +483,7 @@ def test_proxy_admin_combined_shows_users_and_no_raw_credentials() -> None:
     assert "@username" in text
     assert "SOCKS5 #10" in text
     assert "MTProto #11" in text
-    assert "failed: 1" in text
+    assert "с ошибкой: 1" in text
     assert "secret-password" not in text
     assert "0123456789abcdef0123456789abcdef" not in text
     assert "t.me/proxy" not in text

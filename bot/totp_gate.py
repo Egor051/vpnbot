@@ -31,8 +31,8 @@ it reaches :func:`require_totp`, :func:`require_totp_in_place`,
 fails on a handler that is neither.
 
 IN PLACE (:func:`require_totp_in_place`): one message, one confirmation. A screen whose
-own job is to confirm (the plan of «⬆️ Обновить бота», «Обновить агент», «Убрать чужой
-override») does not get a second message with a code prompt and a «▶️ Продолжить» after
+own job is to confirm (the plan of «⬆️ Обновить бота», «Обновить агент», «Убрать чужую
+настройку входа») does not get a second message with a code prompt and a «▶️ Продолжить» after
 it: the prompt goes into THAT message («введите код — он и есть подтверждение» and
 «✖️ Отмена»), and a correct code starts the action right there through its resume
 function (:func:`register_resume`, keyed by the button the code stands for). A wrong
@@ -91,7 +91,7 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "relay_ssh_port": "dangerous_relay_ssh_port",
     # «Довести relay до нормы» (bot/handlers/relay_hardening.py): the input filter on, SSH off 22.
     "relay_harden": "dangerous_relay_harden",
-    # «🧹 Убрать чужой override» (bot/handlers/relay_sshd.py): a file of sshd_config.d to the attic.
+    # «🧹 Убрать чужую настройку входа» (bot/handlers/relay_sshd.py): a file of sshd_config.d to the attic.
     "relay_sshd_override": "dangerous_relay_sshd_override",
     # «🔑 Добавить мой SSH-ключ» (bot/handlers/admin_relays.py): a shell key into root's
     # authorized_keys on a relay — on one, or on every relay at once.

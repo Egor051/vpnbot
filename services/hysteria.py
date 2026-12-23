@@ -346,7 +346,7 @@ class HysteriaService:
         async with self._lock:
             key = await self._get_key(key_id)
             if key.key_type != VpnKeyType.HYSTERIA2 or key.status != VpnKeyStatus.ACTIVE:
-                raise InvalidOperation("Hysteria2-ключ не активен")
+                raise InvalidOperation("Hysteria2-ключ не активен", key="err_hy2_not_active")
             payload = {**key.payload, "secret": secrets.token_hex(24)}
             await self.vpn_keys.update_payload(key.id, payload, dict(key.public_payload), self.clock.now())
         await self._kick_best_effort(key.email_label)
@@ -374,7 +374,7 @@ class HysteriaService:
             label = self.ids.hysteria2_label()
             if await self.vpn_keys.find_by_email_label(label) is None:
                 return label
-        raise InvalidOperation("Не удалось сгенерировать уникальную метку для Hysteria2-ключа")
+        raise InvalidOperation("Не удалось сгенерировать уникальную метку для Hysteria2-ключа", key="err_hy2_no_unique_label")
 
     def connection_link(self, key: VpnKey) -> str:
         """Return the ``hysteria2://`` URI for ``key`` — the string the user connects with.

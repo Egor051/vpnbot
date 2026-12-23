@@ -98,7 +98,7 @@ class AccessApprovalService:
         async with self.requests.db.transaction():
             request = await self.requests.get_by_id(request_id)
             if request is None:
-                raise NotFound("Заявка не найдена")
+                raise NotFound("Заявка не найдена", key="err_request_not_found")
             changed = await self.requests.set_status_if_pending(
                 request_id,
                 AccessRequestStatus.APPROVED,
@@ -124,7 +124,7 @@ class AccessApprovalService:
                 )
             refreshed = await self.requests.get_by_id(request_id)
             if refreshed is None:
-                raise NotFound("Заявка не найдена")
+                raise NotFound("Заявка не найдена", key="err_request_not_found")
             return refreshed, changed
 
     async def reject(self, actor_user_id: int, request_id: int) -> tuple[AccessRequest, bool]:
@@ -133,7 +133,7 @@ class AccessApprovalService:
         async with self.requests.db.transaction():
             request = await self.requests.get_by_id(request_id)
             if request is None:
-                raise NotFound("Заявка не найдена")
+                raise NotFound("Заявка не найдена", key="err_request_not_found")
             changed = await self.requests.set_status_if_pending(
                 request_id,
                 AccessRequestStatus.REJECTED,
@@ -151,7 +151,7 @@ class AccessApprovalService:
                 )
             refreshed = await self.requests.get_by_id(request_id)
             if refreshed is None:
-                raise NotFound("Заявка не найдена")
+                raise NotFound("Заявка не найдена", key="err_request_not_found")
             return refreshed, changed
 
     async def count_pending(self, actor_user_id: int) -> int:
@@ -169,12 +169,12 @@ class AccessApprovalService:
         await self.users.require_moderator_or_admin(actor_user_id)
         request = await self.requests.get_by_id(request_id)
         if request is None:
-            raise NotFound("Заявка не найдена")
+            raise NotFound("Заявка не найдена", key="err_request_not_found")
         return request
 
     async def check_access(self, actor_user_id: int) -> UserRole:
         """Return the user's role, raising if the user is blocked."""
         user = await self.users.get_user(actor_user_id)
         if is_blocked_user(user):
-            raise InvalidOperation("Пользователь заблокирован")
+            raise InvalidOperation("Пользователь заблокирован", key="err_user_blocked")
         return user.role

@@ -1787,7 +1787,7 @@ scripts/wizard/vpn-bot-wizard-reality:486	what_breaks	Мастер настро�
 scripts/wizard/vpn-bot-wizard-reality:488	link_still_carries_shortid_stops_working	Мастер настройки: ротация REALITY	  a link that still carries the shortId {old_sid} stops working ({standalone} key(s) imported by hand, {owners} user(s), were told to re-import)	  ссылки со старым shortId {old_sid} перестанут работать (ключей, добавленных вручную: {standalone}, пользователей: {owners}; им уже предлагали обновить ключ)
 scripts/wizard/vpn-bot-wizard-reality:492	key_has_no_grace_one_privatekey	Мастер настройки: ротация REALITY	  the key has NO grace (one privateKey per inbound): every VLESS link imported by hand stops working the moment Xray restarts — {standalone} standalone key(s) (direct and relay) of {owners} user(s); «📣 Разослать» after the run tells them, with a button to the new link	  у ключа НЕТ переходного периода: все ссылки VLESS, добавленные вручную, перестанут работать сразу после перезапуска Xray. Отдельных ключей {standalone}, пользователей {owners}. После запуска нажмите «📣 Разослать»: они получат кнопку с новой ссылкой
 scripts/wizard/vpn-bot-wizard-reality:494	subscriptions_follow_themselves_once_bot_sub	Мастер настройки: ротация REALITY	  subscriptions follow by themselves once the bot and the subscription endpoint restart	  подписки обновятся сами после перезапуска бота и сервера подписок
-scripts/wizard/vpn-bot-wizard-reality:497	shortid_grace_links_old_one_keep	Мастер настройки: ротация REALITY	  shortId {old_sid} → {new_sid} with a grace: links with the old one keep working until «Завершить grace»; the keys' stored shortId moves to the new one, so subscriptions switch at once and links imported by hand on the next re-import	  shortId {old_sid} → {new_sid} с переходным периодом: старые ссылки работают до «Завершить grace». Подписки перейдут на новый сразу, ссылки, добавленные вручную, после повторного добавления
+scripts/wizard/vpn-bot-wizard-reality:497	shortid_grace_links_old_one_keep	Мастер настройки: ротация REALITY	  shortId {old_sid} → {new_sid} with a grace: links with the old one keep working until «Завершить переходный период»; the keys' stored shortId moves to the new one, so subscriptions switch at once and links imported by hand on the next re-import	  shortId {old_sid} → {new_sid} с переходным периодом: старые ссылки работают до «Завершить переходный период». Подписки перейдут на новый сразу, ссылки, добавленные вручную, после повторного добавления
 scripts/wizard/vpn-bot-wizard-reality:500	shortid_without_grace_links_old_one	Мастер настройки: ротация REALITY	  shortId {old_sid} → {new_sid} without a grace: links with the old one stop at once — {standalone} standalone key(s) of {owners} user(s)	  shortId {old_sid} → {new_sid} без переходного периода: старые ссылки перестанут работать сразу. Отдельных ключей {standalone}, пользователей {owners}
 scripts/wizard/vpn-bot-wizard-reality:524	xray_inbound_has_no_realitysettings_any	Мастер настройки: ротация REALITY	Xray inbound {tag} has no realitySettings any more	Xray, вход {tag}: настройки REALITY пропали
 scripts/wizard/vpn-bot-wizard-reality:530	xray_inbound_reality_key_shortids_changed	Мастер настройки: ротация REALITY	Xray inbound {tag}: its REALITY key or shortIds changed by hand since the plan	Xray, вход {tag}: ключ REALITY или shortIds кто-то изменил, пока вы смотрели план. Начните заново
@@ -1846,7 +1846,7 @@ scripts/wizard/vpn-bot-wizard-reality:960	verify_passed_but_dead_man_could	Ма�
 scripts/wizard/vpn-bot-wizard-reality:973	reality_rotated	Мастер настройки: ротация REALITY	REALITY rotated: {value}	REALITY обновлён: {value}
 scripts/wizard/vpn-bot-wizard-reality:974	public_key_2	Мастер настройки: ротация REALITY	public key {public_after}	публичный ключ {public_after}
 scripts/wizard/vpn-bot-wizard-reality:974	shortid_3	Мастер настройки: ротация REALITY	shortId {new_sid}{grace}	shortId {new_sid}{grace}
-scripts/wizard/vpn-bot-wizard-reality:974	old_works_until_grace	Мастер настройки: ротация REALITY	 (the old {old_sid} works until «Завершить grace»)	 (старый {old_sid} работает до «Завершить grace»)
+scripts/wizard/vpn-bot-wizard-reality:974	old_works_until_grace	Мастер настройки: ротация REALITY	 (the old {old_sid} works until «Завершить переходный период»)	 (старый {old_sid} работает до «Завершить переходный период»)
 scripts/wizard/vpn-bot-wizard-reality:985	subscription_endpoint_restarted	Мастер настройки: ротация REALITY	the subscription endpoint restarted	сервер подписок перезапущен
 scripts/wizard/vpn-bot-wizard-reality:986	restart_vpn_bot_subscription_read_env	Мастер настройки: ротация REALITY	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
 scripts/wizard/vpn-bot-wizard-reality:987	bot_restarts_read_env	Мастер настройки: ротация REALITY	the bot restarts to read .env	бот перезапустится и прочитает .env
@@ -2102,7 +2102,7 @@ scripts/wizard/vpn-bot-wizard-selfcheck:989	no_ipv4_default_route_wan_interface	
 scripts/wizard/vpn-bot-wizard-selfcheck:1037	github_unreachable	Мастер настройки: самопроверка	GitHub unreachable ({exc})	GitHub недоступен ({exc})
 scripts/wizard/vpn-bot-wizard-selfcheck:1061	version_printed_no_version	Мастер настройки: самопроверка	`{core_binaries} version` printed no version	программа {core_binaries} не назвала версию
 scripts/wizard/vpn-bot-wizard-selfcheck:1069	bot_pinned_xray_hysteria2_replaced_outside	Мастер настройки: самопроверка	the bot pinned {pin} («⬆️ Xray / Hysteria2») — replaced outside the wizard, or a reinstall put the installer's version back	бот запоминал версию {pin}, а стоит другая: её поставили в обход мастера
-scripts/wizard/vpn-bot-wizard-selfcheck:1074	update_available_xray_hysteria2	Мастер настройки: самопроверка	an update is available: {latest} («🧙 Мастер → ⬆️ Xray / Hysteria2»)	есть новая версия {latest}: «🧙 Мастер» → «⬆️ Xray / Hysteria2»
+scripts/wizard/vpn-bot-wizard-selfcheck:1074	update_available_xray_hysteria2	Мастер настройки: самопроверка	an update is available: {latest} («🧙 Мастер настройки → ⬆️ Xray / Hysteria2»)	есть новая версия {latest}: «🧙 Мастер настройки → ⬆️ Xray / Hysteria2»
 scripts/wizard/vpn-bot-wizard-selfcheck:1077	latest_release	Мастер настройки: самопроверка	the latest release	последняя версия
 scripts/wizard/vpn-bot-wizard-selfcheck:1079	latest_release_unknown	Мастер настройки: самопроверка	the latest release is unknown: {why}	последняя версия неизвестна: {why}
 scripts/wizard/vpn-bot-wizard-selfcheck:1080	no_tag	Мастер настройки: самопроверка	no tag	нет номера версии
@@ -2304,7 +2304,7 @@ scripts/wizard/vpn-bot-wizard-update:544	schema_migration_live	Мастер на
 scripts/wizard/vpn-bot-wizard-update:547	schema_no_migration_live	Мастер настройки: обновление бота	schema: no migration ({schema_tip}, live {schema_live})	база не изменится ({schema_tip}, сейчас {schema_live})
 scripts/wizard/vpn-bot-wizard-update:552	already_origin_main_nothing_deploy	Мастер настройки: обновление бота	already at origin/main — nothing to deploy	уже стоит последняя версия, обновлять нечего
 scripts/wizard/vpn-bot-wizard-update:562	check_deploy_sh_phase_1_ok	Мастер настройки: обновление бота	CHECK (deploy.sh Phase 1): OK — the full report is in the run log	Проверка новой версии прошла. Полный отчёт в журнале запуска
-scripts/wizard/vpn-bot-wizard-update:565	check_deploy_sh_phase_1_failed	Мастер настройки: обновление бота	CHECK (deploy.sh Phase 1): FAILED (exit {rc})	Проверка новой версии (Phase 1) НЕ прошла (код {rc})
+scripts/wizard/vpn-bot-wizard-update:565	check_deploy_sh_phase_1_failed	Мастер настройки: обновление бота	CHECK (deploy.sh Phase 1): FAILED (exit {rc})	Проверка новой версии НЕ прошла (код {rc})
 scripts/wizard/vpn-bot-wizard-update:615	no_plan_recorded_run_nothing_deployed	Мастер настройки: обновление бота	no plan recorded for this run — nothing deployed; start the update again	у этого запуска нет плана. Ничего не установлено, начните обновление заново
 scripts/wizard/vpn-bot-wizard-update:618	git_fetch_origin_main_failed_exit_2	Мастер настройки: обновление бота	git fetch origin main failed (exit {rc}) — nothing deployed	не удалось получить новую версию с GitHub (код {rc}). Ничего не установлено
 scripts/wizard/vpn-bot-wizard-update:624	origin_main_moved_after_plan_nothing	Мастер настройки: обновление бота	origin/main moved after the plan ({target} → {now}) — nothing deployed; start the update again to see the new plan	пока вы смотрели план, вышла ещё одна версия ({target} → {now}). Ничего не установлено, начните обновление заново
@@ -2336,7 +2336,7 @@ services/domain_change.py:558	bot_answer_bytes_over	Мастер настрой�
 services/domain_change.py:631	fallback_mode_failover_set_points_hub	Мастер настройки: смена домена	the fallback mode is ON: the failover set points at the hub — switch it off first	включён режим фолбэка: имена указывают на hub. Сначала выключите его
 services/domain_change.py:643	relay_has_no_agent_if_relay	Мастер настройки: смена домена	relay {name} has no agent: if its RELAY_CHECK_SNI or upstream name is under {old}, change it on the relay	relay {name} без агента: если его RELAY_CHECK_SNI или имя главного сервера в домене {old}, поменяйте их на самом relay
 services/domain_change.py:646	relay_own_host_under_record_not	Мастер настройки: смена домена	relay {name}'s own host {host} is under {old}: its A record is not the bot's — its keys keep working while the name resolves	хост relay {name} ({host}) — в домене {old}, а его A-запись ведёт не бот: ключи работают, пока имя находится в DNS
-services/domain_change.py:652	standalone_keys_direct_relay_user_carry	Мастер настройки: смена домена	standalone keys (direct and relay): {count} of {owners} user(s) carry the SNI {old} — they keep working in the grace; «📣 Разослать «обновите ключ»» before «Завершить»	отдельные ключи (прямые и через relay): {count} шт. у {owners} польз. со старым SNI {old}. В переходный период они работают; перед «Завершить» нажмите «📣 Разослать «обновите ключ»»
+services/domain_change.py:652	standalone_keys_direct_relay_user_carry	Мастер настройки: смена домена	standalone keys (direct and relay): {count} of {owners} user(s) carry the SNI {old} — they keep working in the grace; «📣 Разослать «обновите ключ»» before «🏁 Завершить переезд»	отдельные ключи (прямые и через relay): {count} шт. у {owners} польз. со старым SNI {old}. В переходный период они работают; перед «🏁 Завершить переезд» нажмите «📣 Разослать «обновите ключ»»
 services/domain_change.py:659	standalone_key_user_were_issued_before	Мастер настройки: смена домена	{count} standalone key(s) of {count2} user(s) were issued before the grace: their links carry {old} and stop working now	{count} отдельных ключей у {count2} польз. выданы до переезда: в их ссылках {old}, и они перестанут работать
 services/domain_change.py:662	subscriptions_their_links_take_new_sni	Мастер настройки: смена домена	subscriptions: their links take the new SNI on the next refresh; the subscription URL's host stays {old} in the clients that imported it — counted on the screen	подписки: ссылки получат новый SNI при следующем обновлении; адрес самой подписки у тех, кто её уже добавил, остаётся {old} — их число на экране
 services/domain_change.py:679	main_server_ipv4_unknown_fallback_mode	Мастер настройки: смена домена	the main server's IPv4 is unknown (the fallback mode's main address)	неизвестен IPv4 главного сервера (адрес main из режима фолбэка)
@@ -2352,7 +2352,7 @@ services/domain_change.py:716	bot_has_no_cloudflare_token_dns	Мастер на�
 services/domain_change.py:720	direct_links	Мастер настройки: смена домена	direct links: {direct} → {direct_after}	прямые ссылки: {direct} → {direct_after}
 services/domain_change.py:728	relay_forwards	Мастер настройки: смена домена	relay {name}{is_hub}: forwards to {target_host} → {target}	relay {name}{is_hub}: пересылает на {target_host} → {target}
 services/domain_change.py:728	hub	Мастер настройки: смена домена	 (hub)	 (hub)
-services/domain_change.py:732	relay_agent_older_than_check_sni	Мастер настройки: смена домена	relay {name}: its agent is older than check-sni — its TLS check keeps the old name (it works in the grace); «⬆️ Обновить агент», then run «Завершить» to move it	relay {name}: старый агент не умеет менять имя проверки TLS. В переходный период это не мешает; нажмите «⬆️ Обновить агент», потом «Завершить»
+services/domain_change.py:732	relay_agent_older_than_check_sni	Мастер настройки: смена домена	relay {name}: its agent is older than check-sni — its TLS check keeps the old name (it works in the grace); «⬆️ Обновить агент», then run «🏁 Завершить переезд» to move it	relay {name}: старый агент не умеет менять имя проверки TLS. В переходный период это не мешает; нажмите «⬆️ Обновить агент», потом «🏁 Завершить переезд»
 services/domain_change.py:736	relay_relay_check_sni_verified_tls	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI {sni} → {after} (its verified TLS check to main with the new name is the outside check)	relay {name}: RELAY_CHECK_SNI {sni} → {after} (его проверка TLS с новым именем — это и есть проверка снаружи)
 services/domain_change.py:740	relay_relay_check_sni_not_set	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI (not set) → {new} — the outside check of the new name	relay {name}: RELAY_CHECK_SNI (не был задан) → {new} — проверка нового имени снаружи
 services/domain_change.py:742	no_relay_agent_verify_cannot_check	Мастер настройки: смена домена	no relay with an agent: verify cannot check the new name from outside (the host's own TLS check only)	нет relay с агентом: новое имя проверит только сам сервер, снаружи проверить некому
@@ -2442,7 +2442,7 @@ services/ip_change.py:879	no_relay_sees_reachable_after_min	Мастер нас�
 services/ip_change.py:893	run	Мастер настройки: смена IP	run #{id}	запуск #{id}
 services/reality_rotation.py:192	key_still_store_shortid_their_links	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid} — their links would break	{count} ключей ещё со старым shortId {old_sid}: их ссылки перестанут работать
 services/reality_rotation.py:193	keys_storing_shortid	Мастер настройки: ротация REALITY	keys storing the shortId {old_sid}: {count}	ключей с shortId {old_sid}: {count}
-services/reality_rotation.py:196	shortid_grace_open_grace_first	Мастер настройки: ротация REALITY	a shortId grace is open — «Завершить grace» first	идёт переходный период shortId — сначала «Завершить grace»
+services/reality_rotation.py:196	shortid_grace_open_grace_first	Мастер настройки: ротация REALITY	a shortId grace is open — «Завершить переходный период» first	идёт переходный период shortId — сначала «Завершить переходный период»
 services/reality_rotation.py:198	keys_storing_shared_shortid_they_get	Мастер настройки: ротация REALITY	keys storing the shared shortId {old_sid}: {count} — they get {new_sid} (their links and subscriptions render it from there)	ключей с общим shortId {old_sid}: {count} — они получат {new_sid} (он же попадёт в их ссылки и подписки)
 services/reality_rotation.py:202	keys_their_own_managed_shortid_not	Мастер настройки: ротация REALITY	keys with their own (managed) shortId: {managed} — not touched	ключей со своим shortId: {managed} — не трогаем
 services/reality_rotation.py:203	links_imported_hand_standalone_xray_key	Мастер настройки: ротация REALITY	links imported by hand: {count} standalone xray key(s) of {owners} user(s)	ссылки, добавленные вручную: {count} отдельных ключей Xray у {owners} польз.
@@ -2560,14 +2560,14 @@ services/relay_ssh.py:244	jump_key_open		jump key={fields} open={entries}	—
 services/relay_ssh.py:267	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
 services/relay_ssh.py:306	sha256	Карточка relay: связь по SSH	SHA256:{digest} ({key_labels})	SHA256:{digest} ({key_labels})
 services/relay_ssh.py:540	ssh	Карточка relay: связь по SSH	ssh: {last}	ssh: {last}
-services/host_check.py:99	row_field_not_string		row field {name} is not a string	—
-services/host_check.py:108	not_json_2	Состояние хоста	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
-services/host_check.py:110	not_json_object	Состояние хоста	not a JSON object	файл повреждён (не JSON)
-services/host_check.py:115	generated_role_rows_missing		generated_at, role or rows missing	—
-services/host_check.py:119	row_not_object		a row is not an object	—
-services/host_check.py:243	not_found_vpn_bot_host_check	Состояние хоста	{path} not found — vpn-bot-host-check has not run on this host yet	{path} не найден: проверка хоста на этом сервере ещё не запускалась
-services/host_check.py:246	cannot_read_2	Состояние хоста	cannot read {path}: {exc}	файл {path} не читается: {exc}
-services/host_check.py:251	not_host_check_state_file	Состояние хоста	{path} is not a host check state file: {exc}	{path} — не файл проверки хоста: {exc}
+services/host_check.py:100	row_field_not_string		row field {name} is not a string	—
+services/host_check.py:109	not_json_2	Состояние хоста	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
+services/host_check.py:111	not_json_object	Состояние хоста	not a JSON object	файл повреждён (не JSON)
+services/host_check.py:116	generated_role_rows_missing		generated_at, role or rows missing	—
+services/host_check.py:120	row_not_object		a row is not an object	—
+services/host_check.py:252	not_found_vpn_bot_host_check	Состояние хоста	{path} not found — vpn-bot-host-check has not run on this host yet	{path} не найден: проверка хоста на этом сервере ещё не запускалась
+services/host_check.py:255	cannot_read_2	Состояние хоста	cannot read {path}: {exc}	файл {path} не читается: {exc}
+services/host_check.py:260	not_host_check_state_file	Состояние хоста	{path} is not a host check state file: {exc}	{path} — не файл проверки хоста: {exc}
 services/health.py:68	non_posix_cannot_check_process_uid	Диагностика при запуске и в админке	Non-POSIX: cannot check process UID	это не Linux: пользователя процесса не проверить
 services/health.py:77	bot_running_as_root_expected_xray	Диагностика при запуске и в админке	Bot running as root — expected for XRAY_APPLY_MODE=api	бот запущен от root — так и должно быть при XRAY_APPLY_MODE=api
 services/health.py:83	bot_running_as_root_must_run	Диагностика при запуске и в админке	Bot running as root — must run as vpn-bot in production	бот запущен от root, а должен — от пользователя vpn-bot
@@ -2589,6 +2589,16 @@ services/health.py:236	active_2	Диагностика при запуске и 
 services/health.py:242	not_active_rc	Диагностика при запуске и в админке	{service_name}: not active (rc={returncode})	{service_name}: не работает (код {returncode})
 services/health.py:267	skipped_revocations_since_last_restart	Диагностика при запуске и в админке	Skipped revocations since last restart: {skipped}	Пропущено отзывов доступа с последнего перезапуска: {skipped}
 services/health.py:268	auto_revoke_expiry_revoke_skipped_because	Диагностика при запуске и в админке	Auto-revoke or expiry-revoke was skipped because a backend was degraded. Check logs for key_id details.	Автоматический отзыв доступа пропущен: протокол был в состоянии ошибки. Какие это ключи — в логе (key_id).
+services/backend_health.py:11	startup_reconciliation_failed	Диагностика: почему протокол работает с ограничениями	startup reconciliation failed	при запуске бота не удалось сверить ключи с базой. Перезапустите бота
+services/backend_health.py:12	startup_drift_reconciliation_failed	Диагностика: почему протокол работает с ограничениями	startup drift reconciliation failed	при запуске бота не удалось сверить конфиг с базой. Перезапустите бота
+services/backend_health.py:13	post_apply_mark_active_failed_compensation	Диагностика: почему протокол работает с ограничениями	post-apply mark_active failed and compensation failed	новый ключ применён, но не записан в базу, и убрать его не удалось. Проверьте конфиг и перезапустите бота
+services/backend_health.py:14	startup_pending_apply_mark_active_failed	Диагностика: почему протокол работает с ограничениями	startup pending_apply mark_active failed and rollback failed	доступ применён, но не записан в базу, и убрать его не удалось. Проверьте конфиг и перезапустите бота
+services/backend_health.py:15	startup_pending_apply_rollback_succeeded_but	Диагностика: почему протокол работает с ограничениями	startup pending_apply rollback succeeded but DB status update failed	доступ убран с сервера, но база это не записала. Перезапустите бота
+services/backend_health.py:16	ambiguous_orphan_client_xray_config	Диагностика: почему протокол работает с ограничениями	ambiguous orphan client in Xray config	в конфиге Xray есть ключ, которого нет в базе. Удалите его из конфига и перезапустите бота
+services/backend_health.py:17	ambiguous_orphan_awg_config_peer	Диагностика: почему протокол работает с ограничениями	ambiguous orphan AWG config peer	в конфиге AWG есть ключ, которого нет в базе. Удалите его из конфига и перезапустите бота
+services/backend_health.py:18	ambiguous_orphan_awg_runtime_peer	Диагностика: почему протокол работает с ограничениями	ambiguous orphan AWG runtime peer	в работающем AWG есть ключ, которого нет в базе. Перезапустите AWG, потом бота
+services/backend_health.py:19	bot_managed_orphan_awg_config_peer	Диагностика: почему протокол работает с ограничениями	bot-managed orphan AWG config peer has no public key	в конфиге AWG есть ключ бота без открытого ключа. Удалите его из конфига и перезапустите бота
+services/backend_health.py:20	hy2_auth_healthz_does_not_answer	Диагностика: почему протокол работает с ограничениями	hy2_auth /healthz does not answer	служба hy2_auth не отвечает. Проверьте, что она запущена
 services/ssh_port.py:95	y_m_d_h_m_utc		%Y-%m-%d %H:%M UTC	—
 services/ssh_port.py:100	not_port_3		not a port: {value}	—
 services/ssh_port.py:108	not_json_2	SSH-порт	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
@@ -2606,16 +2616,16 @@ services/ufw.py:132	not_json_object	UFW: сообщение о смене пра
 services/ufw.py:135	state		state {state}	—
 services/ufw.py:255	cannot_read_2	UFW: сообщение о смене правил, модули, мастер	cannot read {path}: {exc}	файл {path} не читается: {exc}
 services/ufw.py:260	not_dead_man_state	UFW: сообщение о смене правил, модули, мастер	{path} is not a dead-man state: {exc}	{path} — не файл автоотката: {exc}
-services/warp_split_feeds.py:351	source_enabled_but_has_never_produced	WARP split: источники списка	source '{slug}' is enabled but has never produced a usable prefix set (no cache) — the list was left unchanged rather than applied without it	Источник «{slug}» включён, но ни разу не дал годного списка подсетей. Список оставлен как был
-services/warp_split_feeds.py:403	after_subtracting_list_came_prefixes_limit	WARP split: источники списка	after subtracting {pairs} the list came to {count} prefixes (limit {limit})	после вычитания {pairs} в списке {count} префиксов (предел {limit})
-services/warp_split_feeds.py:407	merged_list_came_prefixes_limit	WARP split: источники списка	the merged list came to {count} prefixes (limit {limit})	в общем списке {count} префиксов (предел {limit})
-services/warp_split_feeds.py:409	nothing_applied_either_raise_warp_split	WARP split: источники списка	{cause}. Nothing was applied. Either raise WARP_SPLIT_MAX_PREFIXES, or turn the subtraction off and take the base source whole.	{cause}. Ничего не применено. Поднимите WARP_SPLIT_MAX_PREFIXES или выключите вычитание, чтобы взять основной источник целиком.
-services/warp_split_feeds.py:830	there_no_change_waiting_approval	WARP split: источники списка	there is no change waiting for approval	Нет изменений, которые ждут решения
-services/warp_split_feeds.py:834	merge_no_longer_produces_list_card	WARP split: источники списка	the merge no longer produces the list this card described — nothing was applied; refresh the sources and decide again	Список уже не тот, что был в карточке. Ничего не применено: обновите источники и решите заново
-services/warp_split_feeds.py:844	merge_changed_while_approval_being_applied	WARP split: источники списка	the merge changed while the approval was being applied — nothing was written; refresh the sources and decide again	Пока изменение применялось, список поменялся. Ничего не записано: обновите источники и решите заново
-services/warp_split_feeds.py:1253	source_slug_already_exists	WARP split: источники списка	a source with slug '{slug}' already exists	Источник «{slug}» уже есть
-warp/split_manager.py:430,517	no_output	WARP split: применение списка	no output	нет вывода
-warp/split_manager.py:518	state_helper_failed_rc	WARP split: применение списка	state helper '{verb}' failed (rc={returncode}): {detail}	Состояние WARP split не изменилось ({verb}, код {returncode}): {detail}
+services/warp_split_feeds.py:352	source_enabled_but_has_never_produced	WARP split: источники списка	source '{slug}' is enabled but has never produced a usable prefix set (no cache) — the list was left unchanged rather than applied without it	Источник «{slug}» включён, но ни разу не дал годного списка подсетей. Список оставлен как был
+services/warp_split_feeds.py:405	after_subtracting_list_came_prefixes_limit	WARP split: источники списка	after subtracting {pairs} the list came to {count} prefixes (limit {limit})	после вычитания {pairs} в списке {count} префиксов (предел {limit})
+services/warp_split_feeds.py:409	merged_list_came_prefixes_limit	WARP split: источники списка	the merged list came to {count} prefixes (limit {limit})	в общем списке {count} префиксов (предел {limit})
+services/warp_split_feeds.py:411	nothing_applied_either_raise_warp_split	WARP split: источники списка	{cause}. Nothing was applied. Either raise WARP_SPLIT_MAX_PREFIXES, or turn the subtraction off and take the base source whole.	{cause}. Ничего не применено. Поднимите WARP_SPLIT_MAX_PREFIXES или выключите вычитание, чтобы взять основной источник целиком.
+services/warp_split_feeds.py:832	there_no_change_waiting_approval	WARP split: источники списка	there is no change waiting for approval	Нет изменений, которые ждут решения
+services/warp_split_feeds.py:836	merge_no_longer_produces_list_card	WARP split: источники списка	the merge no longer produces the list this card described — nothing was applied; refresh the sources and decide again	Список уже не тот, что был в карточке. Ничего не применено: обновите источники и решите заново
+services/warp_split_feeds.py:847	merge_changed_while_approval_being_applied	WARP split: источники списка	the merge changed while the approval was being applied — nothing was written; refresh the sources and decide again	Пока изменение применялось, список поменялся. Ничего не записано: обновите источники и решите заново
+services/warp_split_feeds.py:1257	source_slug_already_exists	WARP split: источники списка	a source with slug '{slug}' already exists	Источник «{slug}» уже есть
+warp/split_manager.py:431,517	no_output	WARP split: применение списка	no output	нет вывода
+warp/split_manager.py:519	state_helper_failed_rc	WARP split: применение списка	state helper '{verb}' failed (rc={returncode}): {detail}	Состояние WARP split не изменилось ({verb}, код {returncode}): {detail}
 warp/split_merge.py:108	more_than_ipv4_prefixes_one_document	WARP split: источники списка	{kind}: more than {max_feed_networks} IPv4 prefixes in one document — refused rather than built (the last good copy stays in use)	{kind}: в источнике больше {max_feed_networks} префиксов IPv4, он не принят. Работает последняя хорошая копия
 warp/split_merge.py:256	invalid_json	WARP split: источники списка	invalid JSON: {exc}	источник отдал не JSON: {exc}
 warp/split_merge.py:258	expected_json_object_top_level	WARP split: источники списка	expected a JSON object at the top level	в источнике не тот формат: нужен объект JSON
@@ -2768,6 +2778,76 @@ services/wizard.py	run_state:succeeded	Первичная настройка: ч
 services/wizard.py	run_state:rolled_back	Первичная настройка: чем закончился запуск мастера	rolled_back	откатом изменений
 services/wizard.py	run_state:failed	Первичная настройка: чем закончился запуск мастера	failed	ошибкой
 services/wizard.py	run_state:cancelled	Первичная настройка: чем закончился запуск мастера	cancelled	отменой
+models/enums.py	proxy_status:pending_apply	Прокси: статус доступа	pending_apply	создаётся
+models/enums.py	proxy_status:active	Прокси: статус доступа	active	активен
+models/enums.py	proxy_status:apply_failed	Прокси: статус доступа	apply_failed	не удалось создать
+models/enums.py	proxy_status:pending_revoke	Прокси: статус доступа	pending_revoke	отзывается
+models/enums.py	proxy_status:revoked	Прокси: статус доступа	revoked	отозван
+models/enums.py	proxy_status:revoke_failed	Прокси: статус доступа	revoke_failed	не удалось отозвать
+models/enums.py	proxy_status:inactive	Прокси: статус доступа	inactive	неактивен
+models/enums.py	proxy_status:pending_delete	Прокси: статус доступа	pending_delete	удаляется
+models/enums.py	proxy_status:delete_failed	Прокси: статус доступа	delete_failed	не удалось удалить
+models/enums.py	proxy_status:deleted	Прокси: статус доступа	deleted	удалён
+models/enums.py	request_status:pending	Заявка на доступ: статус	pending	ждёт решения
+models/enums.py	request_status:approved	Заявка на доступ: статус	approved	одобрена
+models/enums.py	request_status:rejected	Заявка на доступ: статус	rejected	отклонена
+services/announcements.py	batch_status:scheduled	Рассылка: статус	scheduled	запланирована
+services/announcements.py	batch_status:pending	Рассылка: статус	pending	ждёт отправки
+services/announcements.py	batch_status:sending	Рассылка: статус	sending	отправляется
+services/announcements.py	batch_status:completed	Рассылка: статус	completed	отправлена
+services/announcements.py	batch_status:failed	Рассылка: статус	failed	не отправлена
+services/announcements.py	batch_status:cancelled	Рассылка: статус	cancelled	отменена
+services/health.py	health:ok	Диагностика: общий итог	ok	всё в порядке
+services/health.py	health:warning	Диагностика: общий итог	warning	есть предупреждения
+services/health.py	health:degraded	Диагностика: общий итог	degraded	работает с ограничениями
+services/health.py	health:failed	Диагностика: общий итог	failed	есть ошибки
+adapters/warp_feed_fetcher.py	feed_status:ok	WARP split: чем закончилась загрузка источника	ok	загружен
+adapters/warp_feed_fetcher.py	feed_status:not-modified	WARP split: чем закончилась загрузка источника	not-modified	без изменений
+adapters/warp_feed_fetcher.py	feed_status:cached	WARP split: чем закончилась загрузка источника	cached	из прошлой загрузки
+adapters/warp_feed_fetcher.py	feed_status:error	WARP split: чем закончилась загрузка источника	error	не загрузился
+adapters/warp_feed_fetcher.py	feed_status:empty	WARP split: чем закончилась загрузка источника	empty	пустой ответ
+scripts/vpn-bot-host-check	host_verdict:BEATEN	Проверка хоста: что не так	BEATEN	перебито другим файлом
+scripts/vpn-bot-host-check	host_verdict:MISMATCH	Проверка хоста: что не так	MISMATCH	не как в репозитории
+scripts/vpn-bot-host-check	host_verdict:LATENT	Проверка хоста: что не так	LATENT	сейчас верно, но может измениться
+scripts/vpn-bot-host-check	host_family:sshd	Проверка хоста: о чём находка	sshd	SSH
+scripts/vpn-bot-host-check	host_family:sysctl	Проверка хоста: о чём находка	sysctl	sysctl
+scripts/vpn-bot-host-check	host_family:unit	Проверка хоста: о чём находка	unit	служба
+scripts/vpn-bot-host-check	host_family:masked	Проверка хоста: о чём находка	masked	отключённая служба
+scripts/vpn-bot-host-check	host_family:ufw	Проверка хоста: о чём находка	ufw	UFW
+scripts/vpn-bot-host-check	host_family:ssh-port	Проверка хоста: о чём находка	ssh-port	SSH-порт
+scripts/vpn-bot-host-check	host_family:account	Проверка хоста: о чём находка	account	учётная запись
+scripts/vpn-bot-host-check	host_family:conffile	Проверка хоста: о чём находка	conffile	настройки пакета
+scripts/vpn-bot-host-check	host_family:invariant	Проверка хоста: о чём находка	invariant	обязательное значение
+scripts/vpn-bot-host-check	host_family:logrotate	Проверка хоста: о чём находка	logrotate	logrotate
+scripts/vpn-bot-host-check	host_family:pristine	Проверка хоста: о чём находка	pristine	файл из пакета
+scripts/vpn-bot-host-check	host_family:proc	Проверка хоста: о чём находка	proc	процесс
+scripts/vpn-bot-host-check	host_family:registry	Проверка хоста: о чём находка	registry	список файлов бота
+scripts/vpn-bot-host-check	host_family:sudo	Проверка хоста: о чём находка	sudo	sudo
+scripts/vpn-bot-host-check	host_family:accepted	Проверка хоста: о чём находка	accepted	принятые отличия
+repositories/dns_records.py	dns_purpose:host	Смена домена: зачем нужна A-запись	host	адрес сервера
+repositories/dns_records.py	dns_purpose:fallback_origin	Смена домена: зачем нужна A-запись	fallback_origin	адрес для режима фолбэка
+services/warp_split_feeds.py	split_mode:off	WARP split: режим обновления	off	выключен
+services/warp_split_feeds.py	split_mode:review	WARP split: режим обновления	review	ручная проверка
+services/warp_split_feeds.py	split_mode:auto	WARP split: режим обновления	auto	автоматический
+services/warp_split_feeds.py	split_decision:applied	WARP split: история обновлений	applied	применено
+services/warp_split_feeds.py	split_decision:queued	WARP split: история обновлений	queued	ждёт подтверждения
+services/warp_split_feeds.py	split_decision:nochange	WARP split: история обновлений	nochange	без изменений
+services/warp_split_feeds.py	split_decision:rejected	WARP split: история обновлений	rejected	отклонено
+services/warp_split_feeds.py	split_decision:failed	WARP split: история обновлений	failed	не удалось
+services/warp_split_feeds.py	split_reason:mode-off	WARP split: история обновлений, причина	mode-off	обновление выключено
+services/warp_split_feeds.py	split_reason:merge-failed	WARP split: история обновлений, причина	merge-failed	список не собрался
+services/warp_split_feeds.py	split_reason:identical	WARP split: история обновлений, причина	identical	список тот же
+services/warp_split_feeds.py	split_reason:auto-applied	WARP split: история обновлений, причина	auto-applied	само
+services/warp_split_feeds.py	split_reason:approved	WARP split: история обновлений, причина	approved	подтвердил администратор
+services/warp_split_feeds.py	split_reason:declined	WARP split: история обновлений, причина	declined	отклонил администратор
+services/warp_split_feeds.py	split_reason:guard	WARP split: история обновлений, причина	guard	сработала защита
+services/warp_split_feeds.py	split_reason:shrink-add	WARP split: история обновлений, причина	shrink-add	источник сильно уменьшился
+services/warp_split_feeds.py	split_reason:shrink-subtract	WARP split: история обновлений, причина	shrink-subtract	вычитаемый источник сильно уменьшился
+services/warp_split_feeds.py	split_reason:growth	WARP split: история обновлений, причина	growth	список сильно вырос
+services/warp_split_feeds.py	split_reason:empty-source	WARP split: история обновлений, причина	empty-source	источник пуст
+services/warp_split_feeds.py	split_reason:stale-source	WARP split: история обновлений, причина	stale-source	источник давно не обновлялся
+services/warp_split_feeds.py	split_reason:streak	WARP split: история обновлений, причина	streak	ждём повтора
+services/warp_split_feeds.py	split_reason:review-mode	WARP split: история обновлений, причина	review-mode	режим ручной проверки
 scripts/vpn-bot-ssh-port	proof_kind:journal	SSH-порт: чем подтверждён переезд	journal	журнал sshd
 scripts/vpn-bot-ssh-port	proof_kind:bot	SSH-порт: чем подтверждён переезд	bot	администратор
 scripts/vpn-bot-ssh-port	proof_kind:agent	SSH-порт: чем подтверждён переезд	agent	бот
@@ -3362,218 +3442,3 @@ deploy/helpers/vpn-bot-protocol-uninstall:477		Модули: удаление п
 deploy/helpers/vpn-bot-protocol-uninstall:482		Модули: удаление протокола	tracked in the repository	причина по-русски по коду; сама строка — в «Технических подробностях»
 deploy/helpers/vpn-bot-protocol-uninstall:483		Модули: удаление протокола	cannot tell whether it is tracked in ${APP_DIR} (git unavailable)	причина по-русски по коду; сама строка — в «Технических подробностях»
 deploy/helpers/vpn-bot-protocol-uninstall:488		Модули: удаление протокола	owned by the package ${owner} (dpkg -S)	причина по-русски по коду; сама строка — в «Технических подробностях»
-services/access_approval.py:172		Ответ на действие: ошибка сервиса без ключа каталога	Заявка не найдена	Заявка не найдена
-services/access_approval.py:179		Ответ на действие: ошибка сервиса без ключа каталога	Пользователь заблокирован	Пользователь заблокирован
-services/access_approval.py:101		Ответ на действие: ошибка сервиса без ключа каталога	Заявка не найдена	Заявка не найдена
-services/access_approval.py:127		Ответ на действие: ошибка сервиса без ключа каталога	Заявка не найдена	Заявка не найдена
-services/access_approval.py:136		Ответ на действие: ошибка сервиса без ключа каталога	Заявка не найдена	Заявка не найдена
-services/access_approval.py:154		Ответ на действие: ошибка сервиса без ключа каталога	Заявка не найдена	Заявка не найдена
-services/announcements.py:225		Ответ на действие: ошибка сервиса без ключа каталога	Объявление не найдено	Объявление не найдено
-services/announcements.py:227		Ответ на действие: ошибка сервиса без ключа каталога	Объявление отменено	Объявление отменено
-services/announcements.py:229		Ответ на действие: ошибка сервиса без ключа каталога	Объявление уже завершено	Объявление уже завершено
-services/announcements.py:231		Ответ на действие: ошибка сервиса без ключа каталога	Объявление нельзя возобновить в текущем статусе	Объявление нельзя возобновить в текущем статусе
-services/announcements.py:279		Ответ на действие: ошибка сервиса без ключа каталога	Объявление не найдено	Объявление не найдено
-services/announcements.py:283		Ответ на действие: ошибка сервиса без ключа каталога	Объявление уже завершено	Объявление уже завершено
-services/announcements.py:285		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя отменить объявление в текущем статусе	Нельзя отменить объявление в текущем статусе
-services/announcements.py:289		Ответ на действие: ошибка сервиса без ключа каталога	Объявление не найдено	Объявление не найдено
-services/announcements.py:518		Ответ на действие: ошибка сервиса без ключа каталога	Объявление не найдено	Объявление не найдено
-services/awg.py:544		Ответ на действие: ошибка сервиса без ключа каталога	Не удалось сгенерировать уникальный AWG public key	Не удалось создать уникальный открытый ключ AWG. Повторите.
-services/awg.py:551		Ответ на действие: ошибка сервиса без ключа каталога	Не удалось сгенерировать уникальный label для AWG-ключа	Не удалось создать уникальную метку AWG-ключа. Повторите.
-services/awg.py:558		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя безопасно удалить AWG peer: в БД нет public key, и восстановить его из managed block не удалось.	AWG-ключ нельзя безопасно удалить: в базе нет его открытого ключа, и в конфиге AWG он не нашёлся.
-services/awg.py:956		Ответ на действие: ошибка сервиса без ключа каталога	Unsafe AWG reconcile fallback public key belongs to another DB row	Сверка AWG остановлена: открытый ключ из конфига принадлежит другой записи в базе.
-services/awg.py:1125		Ответ на действие: ошибка сервиса без ключа каталога	AWG_NETWORK сейчас поддерживает только IPv4	AWG_NETWORK сейчас поддерживает только IPv4
-services/awg.py:1127		Ответ на действие: ошибка сервиса без ключа каталога	AWG_SERVER_ADDRESS должен входить в AWG_NETWORK	AWG_SERVER_ADDRESS должен входить в AWG_NETWORK
-services/awg.py:1129		Ответ на действие: ошибка сервиса без ключа каталога	AWG_SERVER_ADDRESS не должен быть network или broadcast address	AWG_SERVER_ADDRESS не может быть адресом сети или широковещательным адресом
-services/awg.py:1148		Ответ на действие: ошибка сервиса без ключа каталога	В Address AWG config не найден IPv4-адрес сервера	В конфиге AWG (Address) нет IPv4-адреса сервера
-services/awg.py:1150		Ответ на действие: ошибка сервиса без ключа каталога	AWG_SERVER_ADDRESS не совпадает с IPv4 Address в AWG config	AWG_SERVER_ADDRESS не совпадает с IPv4-адресом (Address) в конфиге AWG
-services/awg.py:1235		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: некорректный MTU клиента	AWG-конфигурация повреждена: некорректный MTU клиента
-services/awg.py:1241		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: отсутствует private key клиента	Конфигурация AWG повреждена: нет закрытого ключа клиента
-services/awg.py:1243		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: некорректный private key клиента	Конфигурация AWG повреждена: неверный закрытый ключ клиента
-services/awg.py:1245		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: некорректный private key клиента	Конфигурация AWG повреждена: неверный закрытый ключ клиента
-services/awg.py:1247		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: некорректный private key клиента	Конфигурация AWG повреждена: неверный закрытый ключ клиента
-services/awg.py:1253		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: некорректный private key клиента	Конфигурация AWG повреждена: неверный закрытый ключ клиента
-services/awg.py:1263		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: IP клиента должен быть IPv4	AWG-конфигурация повреждена: IP клиента должен быть IPv4
-services/awg.py:1269		Ответ на действие: ошибка сервиса без ключа каталога	Для AWG не задан AWG_SERVER_PUBLIC_KEY и PublicKey отсутствует в server config	Не задан AWG_SERVER_PUBLIC_KEY, и в конфиге сервера AWG нет PublicKey
-services/awg.py:1275		Ответ на действие: ошибка сервиса без ключа каталога	Для AWG не задан AWG_ENDPOINT_PORT и ListenPort отсутствует в server config	Не задан AWG_ENDPOINT_PORT, и в конфиге сервера AWG нет ListenPort
-services/awg.py:748		Ответ на действие: ошибка сервиса без ключа каталога	AWG active key cannot be restored: missing public key or client IP in DB	AWG-ключ не восстановить: в базе нет его открытого ключа или IP клиента
-services/awg.py:901		Ответ на действие: ошибка сервиса без ключа каталога	AWG key cannot be restored: missing public key or client IP in DB	AWG-ключ не восстановить: в базе нет его открытого ключа или IP клиента
-services/awg.py:1123		Ответ на действие: ошибка сервиса без ключа каталога	AWG_NETWORK и AWG_SERVER_ADDRESS должны быть корректными IPv4-значениями	AWG_NETWORK и AWG_SERVER_ADDRESS должны быть корректными IPv4-значениями
-services/awg.py:1251		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: некорректный private key клиента	Конфигурация AWG повреждена: неверный закрытый ключ клиента
-services/awg.py:1261		Ответ на действие: ошибка сервиса без ключа каталога	AWG-конфигурация повреждена: некорректный IP клиента	AWG-конфигурация повреждена: некорректный IP клиента
-services/awg.py:774		Ответ на действие: ошибка сервиса без ключа каталога	AWG runtime sync completed but active peer is still missing	Конфиг AWG применён, но ключ в работающем AWG так и не появился
-services/awg.py:906		Ответ на действие: ошибка сервиса без ключа каталога	AWG key cannot be reconciled: missing public key and client IP in DB	AWG-ключ не сверить: в базе нет ни его открытого ключа, ни IP клиента
-services/awg.py:1144		Ответ на действие: ошибка сервиса без ключа каталога	Address в AWG config должен содержать корректные IP-интерфейсы	В конфиге AWG (Address) неверные адреса интерфейса
-services/hysteria.py:377		Ответ на действие: ошибка сервиса без ключа каталога	Не удалось сгенерировать уникальную метку для Hysteria2-ключа	Не удалось сгенерировать уникальную метку для Hysteria2-ключа
-services/hysteria.py:349		Ответ на действие: ошибка сервиса без ключа каталога	Hysteria2-ключ не активен	Hysteria2-ключ не активен
-services/key_bundles.py:1619		Ответ на действие: ошибка сервиса без ключа каталога	Протокол {value} не входит в all-in-one подписку	Протокол {value} не входит в подписку All-in-One
-services/key_bundles.py:1628		Ответ на действие: ошибка сервиса без ключа каталога	Протокол {value} не входит в all-in-one подписку	Протокол {value} не входит в подписку All-in-One
-services/key_bundles.py:1637		Ответ на действие: ошибка сервиса без ключа каталога	Протокол {value} не входит в all-in-one подписку	Протокол {value} не входит в подписку All-in-One
-services/key_bundles.py:1726		Ответ на действие: ошибка сервиса без ключа каталога	Не удалось сгенерировать уникальную метку подписки	Не удалось сгенерировать уникальную метку подписки
-services/mtproto.py:772		Ответ на действие: ошибка сервиса без ключа каталога	Не удалось сгенерировать уникальный MTProto secret	Не удалось создать уникальный секрет MTProto. Повторите.
-services/mtproto.py:866		Ответ на действие: ошибка сервиса без ключа каталога	MTProto access data is incomplete; contact admin	Данные MTProto-доступа неполные. Напишите администратору.
-services/mtproto.py:568		Ответ на действие: ошибка сервиса без ключа каталога	MTProto runtime secret fingerprint mismatch; contact admin	Секрет в работающем MTProto не совпадает с записанным. Напишите администратору.
-services/mtproto.py:827		Ответ на действие: ошибка сервиса без ключа каталога	MTProto managed mode не подключён	Управляемый режим MTProto не подключён
-services/mtproto.py:846		Ответ на действие: ошибка сервиса без ключа каталога	MTProto managed adapter не подключён	Управляемый режим MTProto не подключён
-services/mtproto.py:520		Ответ на действие: ошибка сервиса без ключа каталога	MTProto access fingerprint mismatch; contact admin	Секрет MTProto-доступа не совпадает с записанным. Напишите администратору.
-services/mtproto.py:316		Ответ на действие: ошибка сервиса без ключа каталога	MTProto-доступ уже создаётся или отзывается	MTProto-доступ уже создаётся или отзывается
-services/mtproto.py:410		Ответ на действие: ошибка сервиса без ключа каталога	MTProto revoke failed; raw secret was redacted. Contact admin.	MTProto-доступ не удалось отозвать. Напишите администратору.
-services/mtproto.py:339		Ответ на действие: ошибка сервиса без ключа каталога	MTProto apply failed; raw secret was redacted. Contact admin.	MTProto-доступ не удалось создать. Напишите администратору.
-services/protocol_modules.py:155		Ответ на действие: ошибка сервиса без ключа каталога	Protocol RBAC не подключён	Проверка прав для протоколов не подключена
-services/protocol_modules.py:164		Ответ на действие: ошибка сервиса без ключа каталога	Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде.	Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде.
-services/protocol_modules.py:173		Ответ на действие: ошибка сервиса без ключа каталога	Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде.	Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде.
-services/protocol_uninstall.py:617		Ответ на действие: ошибка сервиса без ключа каталога	Неизвестный протокол: {name}	Неизвестный протокол: {name}
-services/protocol_uninstall.py:584		Ответ на действие: ошибка сервиса без ключа каталога	Protocol RBAC не подключён	Проверка прав для протоколов не подключена
-services/socks5.py:483		Ответ на действие: ошибка сервиса без ключа каталога	Не удалось сгенерировать уникальный SOCKS5 login	Не удалось создать уникальный логин SOCKS5. Повторите.
-services/socks5.py:477		Ответ на действие: ошибка сервиса без ключа каталога	SOCKS5_LOGIN_PREFIX слишком длинный для Linux login	SOCKS5_LOGIN_PREFIX слишком длинный для имени пользователя Linux
-services/socks5.py:540		Ответ на действие: ошибка сервиса без ключа каталога	SOCKS5_PORT не настроен	SOCKS5_PORT не настроен
-services/socks5.py:518		Ответ на действие: ошибка сервиса без ключа каталога	SOCKS5-доступ не активен	SOCKS5-доступ не активен
-services/socks5.py:524		Ответ на действие: ошибка сервиса без ключа каталога	SOCKS5 {login}: {redact_value}	SOCKS5 {login}: не удалось. Ответ сервера — в «Технических подробностях»: {redact_value}
-services/socks5.py:392		Ответ на действие: ошибка сервиса без ключа каталога	SOCKS5 {login}: {redact_value}	SOCKS5 {login}: не удалось. Ответ сервера — в «Технических подробностях»: {redact_value}
-services/socks5.py:125		Ответ на действие: ошибка сервиса без ключа каталога	SOCKS5 apply failed; raw password was redacted. Contact admin.	SOCKS5-доступ не удалось создать. Напишите администратору.
-services/users.py:114		Ответ на действие: ошибка сервиса без ключа каталога	Неподдерживаемый язык	Неподдерживаемый язык
-services/users.py:161		Ответ на действие: ошибка сервиса без ключа каталога	Для блокировки используйте block_user, чтобы отозвать доступ	Чтобы заблокировать пользователя, нажмите «Заблокировать»: доступ отзовётся вместе с блокировкой
-services/users.py:163		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя изменить роль superadmin из ADMIN_IDS	Нельзя изменить роль superadmin из ADMIN_IDS
-services/users.py:166		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя изменить роль superadmin	Нельзя изменить роль superadmin
-services/users.py:196		Ответ на действие: ошибка сервиса без ключа каталога	Пользователь заблокирован. Сначала разблокируйте пользователя.	Пользователь заблокирован. Сначала разблокируйте пользователя.
-services/users.py:204		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя одобрить пользователя в текущей роли	Нельзя одобрить пользователя в текущей роли
-services/users.py:218		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя отклонить пользователя в текущей роли	Нельзя отклонить пользователя в текущей роли
-services/users.py:395		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя изменить роль superadmin из ADMIN_IDS	Нельзя изменить роль superadmin из ADMIN_IDS
-services/users.py:398		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя изменить роль superadmin	Нельзя изменить роль superadmin
-services/users.py:421		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя изменить роль superadmin из ADMIN_IDS	Нельзя изменить роль superadmin из ADMIN_IDS
-services/users.py:424		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя изменить роль superadmin	Нельзя изменить роль superadmin
-services/users.py:231		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя заблокировать superadmin из ADMIN_IDS	Нельзя заблокировать superadmin из ADMIN_IDS
-services/users.py:234		Ответ на действие: ошибка сервиса без ключа каталога	Нельзя заблокировать superadmin	Нельзя заблокировать superadmin
-services/users.py:236		Ответ на действие: ошибка сервиса без ключа каталога	Модератор не может заблокировать другого модератора	Модератор не может заблокировать другого модератора
-services/warp_split_feeds.py:830		Ответ на действие: ошибка сервиса без ключа каталога	there is no change waiting for approval	Нет изменений, которые ждут решения
-services/warp_split_feeds.py:833		Ответ на действие: ошибка сервиса без ключа каталога	the merge no longer produces the list this card described — nothing was applied; refresh the sources and decide again	Список уже не тот, что был в карточке. Ничего не применено: обновите источники и решите заново
-services/warp_split_feeds.py:1253		Ответ на действие: ошибка сервиса без ключа каталога	a source with slug '{slug}' already exists	Источник «{slug}» уже есть
-services/warp_split_feeds.py:350		Ответ на действие: ошибка сервиса без ключа каталога	source '{slug}' is enabled but has never produced a usable prefix set (no cache) — the list was left unchanged rather than applied without it	Источник «{slug}» включён, но ни разу не дал годного списка подсетей. Список оставлен как был
-services/warp_split_feeds.py:843		Ответ на действие: ошибка сервиса без ключа каталога	the merge changed while the approval was being applied — nothing was written; refresh the sources and decide again	Пока изменение применялось, список поменялся. Ничего не записано: обновите источники и решите заново
-services/xray.py:1398		Ответ на действие: ошибка сервиса без ключа каталога	Не удалось сгенерировать уникальные Xray-идентификаторы	Не удалось сгенерировать уникальные Xray-идентификаторы
-services/xray.py:1237		Ответ на действие: ошибка сервиса без ключа каталога	Xray active key cannot be restored: missing UUID or email label in DB	Ключ Xray не восстановить: в базе нет его UUID или метки
-services/xray.py:1239		Ответ на действие: ошибка сервиса без ключа каталога	Xray active key cannot be restored: missing short_id in DB/settings	Ключ Xray не восстановить: нет shortId ни в базе, ни в настройках
-repositories/announcements.py:293		Ответ на действие: ошибка сервиса без ключа каталога	Announcement delivery {announcement_id}/{user_id} is not in pending/failed state	Отправка объявления {announcement_id} пользователю {user_id} уже завершена
-repositories/proxy_accesses.py:486		Ответ на действие: ошибка сервиса без ключа каталога	Proxy access {access_id} is already revoked or deleted	Прокси-доступ #{access_id} уже отозван или удалён
-repositories/proxy_accesses.py:506		Ответ на действие: ошибка сервиса без ключа каталога	Proxy access {access_id} is already inactive, revoked or deleted	Прокси-доступ #{access_id} уже неактивен, отозван или удалён
-repositories/proxy_accesses.py:526		Ответ на действие: ошибка сервиса без ключа каталога	Proxy access {access_id} is already deleted	Прокси-доступ #{access_id} уже удалён
-repositories/users.py:169		Ответ на действие: ошибка сервиса без ключа каталога	Пользователь не найден	Пользователь не найден
-repositories/users.py:339		Ответ на действие: ошибка сервиса без ключа каталога	Пользователь не найден	Пользователь не найден
-repositories/users.py:349		Ответ на действие: ошибка сервиса без ключа каталога	Пользователь не найден	Пользователь не найден
-repositories/users.py:359		Ответ на действие: ошибка сервиса без ключа каталога	Пользователь не найден	Пользователь не найден
-repositories/vpn_keys.py:716		Ответ на действие: ошибка сервиса без ключа каталога	VPN key {key_id} is already revoked or deleted	VPN-ключ #{key_id} уже отозван или удалён
-repositories/vpn_keys.py:730		Ответ на действие: ошибка сервиса без ключа каталога	VPN key {key_id} is already deleted	VPN-ключ #{key_id} уже удалён
-warp/split_manager.py:518		Ответ на действие: ошибка сервиса без ключа каталога	state helper '{verb}' failed (rc={returncode}): {detail}	Состояние WARP split не изменилось ({verb}, код {returncode}): {detail}
-i18n/ru.py	word:all-direct	Строки каталога: warp_split_err_del_to_empty	all-direct	весь трафик напрямую
-i18n/ru.py	word:anomaly	Строки каталога: relay_paired	anomaly	поиск аномалий
-i18n/ru.py	word:anti-loop	Строки каталога: install_step_ipc_warp	anti-loop	маршрут против петли
-i18n/ru.py	word:antisib	Строки каталога: tpl_member_xray_http_antisib	antisib	название профиля — оставить
-i18n/ru.py	word:apply	Строки каталога: ufw_deadman_reverted, warp_split_report_unchanged_identical, relay_harden_step_filter_on, dangerous_fallback_proxy_reconcile, setup_ufw_failed	apply	применение
-i18n/ru.py	word:auth	Строки каталога: install_step_hy2_start	auth	проверка доступа
-i18n/ru.py	word:auto	Строки каталога: dns_ttl_auto, dns_err_bad_ttl	auto	авто
-i18n/ru.py	word:backend	Строки каталога: btn_backend_diagnostics, backend_degraded_blocked, aio_reason_backend_degraded	backend	сервер протокола
-i18n/ru.py	word:base	Строки каталога: tpl_member_xray_http_base	base	название профиля — оставить
-i18n/ru.py	word:batch	Строки каталога: announce_scheduled, batch_cancelled, batch_already_cancelled	batch	рассылка
-i18n/ru.py	word:beaten	Строки каталога: host_check_alert, host_check_cleared	beaten	перебито
-i18n/ru.py	word:callback	Строки каталога: invalid_callback_btn	callback	кнопка устарела или повреждена
-i18n/ru.py	word:check	Строки каталога: relay_reason_agent_check, relay_agent_status_check	check	проверка
-i18n/ru.py	word:checkout	Строки каталога: relay_pair_no_installer	checkout	копия репозитория
-i18n/ru.py	word:claim	Строки каталога: bkp_restore_note, install_step_cmp_claim, cmp_cat_totp	claim	привязка владельца
-i18n/ru.py	word:client	Строки каталога: modules_panel_title, module_disable_confirm1	client	клиент
-i18n/ru.py	word:collapse	Строки каталога: warp_split_preview_subtract	collapse	объединение
-i18n/ru.py	word:collection	Строки каталога: deploy_tests_oom_collecting	collection	убрать (уже сказано по-русски)
-i18n/ru.py	word:config	Строки каталога: unblock_vpn_check_warning, user_blocked_with_errors	config	конфиг
-i18n/ru.py	word:dd	Строки каталога: mtproto_variant2, mtproto_try_note, mtproto_secret_class_dd, mtproto_secret_class_ee, proxy_confirm_mtproto_managed	dd	префикс ссылки — в <code>
-i18n/ru.py	word:dead-man	Строки каталога: relay_harden_alert, relay_harden_plan_note, relay_harden_step_filter_on, relay_harden_filter_failed_deadman, dangerous_ufw_confirm	dead-man	автооткат
-i18n/ru.py	word:degraded	Строки каталога: backend_degraded_blocked, aio_reason_backend_degraded	degraded	с ошибкой
-i18n/ru.py	word:detector	Строки каталога: relay_paired	detector	поиск аномалий
-i18n/ru.py	word:diff	Строки каталога: cert_title, site_title, ipc_title, dom_title, dom_finish_what	diff	список отличий
-i18n/ru.py	word:digest	Строки каталога: core_hint	digest	контрольная сумма
-i18n/ru.py	word:direct	Строки каталога: warp_routes_off	direct	напрямую
-i18n/ru.py	word:dry	Строки каталога: aio_step_plan	dry	пробный прогон
-i18n/ru.py	word:ee	Строки каталога: mtproto_secret_class_ee	ee	префикс ссылки — в <code>
-i18n/ru.py	word:egress	Строки каталога: ipc_egress_line, ipc_no_signal_line, ipc_drift_alert	egress	адрес, который видит интернет
-i18n/ru.py	word:endpoint	Строки каталога: warp_split_guard_endpoint, install_step_ipc_restart, install_step_dom_restart	endpoint	адрес сервера WARP; сервер подписок
-i18n/ru.py	word:exit	Строки каталога: relay_reason_agent_check, relay_agent_status_check	exit	код выхода
-i18n/ru.py	word:fallback	Строки каталога: warp_routes_fallback	fallback	запасной путь
-i18n/ru.py	word:false	Строки каталога: module_uninstall_env_set_false, module_uninstall_env_append, module_uninstall_env_already_false, module_env_off_alert	false	нет
-i18n/ru.py	word:feed	Строки каталога: btn_warp_split_migrate, warp_split_source_scope_inert, warp_split_migrated	feed	источник
-i18n/ru.py	word:file	Строки каталога: site_hy2_file	file	параметр — в <code>
-i18n/ru.py	word:firewall	Строки каталога: module_firewall_failed, relay_check_failed_pairing, modules_panel_title, module_disable_confirm1	firewall	файрвол
-i18n/ru.py	word:flag	Строки каталога: tpl_name_help	flag	плейсхолдер — в <code>
-i18n/ru.py	word:flaky	Строки каталога: deploy_reason_tests_oom	flaky	нестабильный тест
-i18n/ru.py	word:full-tunnel	Строки каталога: warp_split_err_del_to_empty, warp_split_err_default_route, warp_split_note_default_route	full-tunnel	полный туннель
-i18n/ru.py	word:grace	Строки каталога: rea_grace_line, rea_standalone_line, rea_hint, btn_rea_sid, btn_rea_finish, rea_err_grace_open … ещё 2	grace	переходный период
-i18n/ru.py	word:handshake	Строки каталога: warp_label_handshake	handshake	Рукопожатие
-i18n/ru.py	word:health	Строки каталога: relays_list_line, relay_field_health	health	Состояние
-i18n/ru.py	word:health-check	Строки каталога: relay_paired_health_on, relay_paired_health_off	health-check	Проверка состояния
-i18n/ru.py	word:helper	Строки каталога: wizard_not_installed, wizard_launch_failed	helper	служебный скрипт
-i18n/ru.py	word:hex	Строки каталога: mtproto_secret_class_plain	hex	шестнадцатеричный
-i18n/ru.py	word:host	Строки каталога: relay_host_changed, relay_suggest_source_ip, err_relay_host_required, warp_split_note_host_bits, ipc_links_title, ipc_links_impact … ещё 3	host	хост
-i18n/ru.py	word:host-check	Строки каталога: deploy_fail_findings, relay_sshd_override_plan, relay_harden_step_sshd_check	host-check	проверка хоста
-i18n/ru.py	word:inet	Строки каталога: relay_filter_intro	inet	команда — в <code>
-i18n/ru.py	word:info	Строки каталога: dom_counter_loglevel	info	параметр Xray — в <code>
-i18n/ru.py	word:ips	Строки каталога: relay_field_source_ips, btn_relay_edit_src, btn_relay_add_source_ip, relay_suggest_source_ip, relay_edit_src_prompt, relay_pairing_attach … ещё 3	ips	IP-адреса источника
-i18n/ru.py	word:kill-switch	Строки каталога: btn_warp_killswitch_enable, btn_warp_killswitch_disable, warp_settings_killswitch, warp_killswitch_hint, warp_alert_down_killswitch, warp_killswitch_on_confirm … ещё 2	kill-switch	блокировка при обрыве
-i18n/ru.py	word:label	Строки каталога: tpl_name_help	label	плейсхолдер — в <code>
-i18n/ru.py	word:latent	Строки каталога: host_check_alert	latent	сработает позже
-i18n/ru.py	word:legacy	Строки каталога: warp_killswitch_hint	legacy	прежний режим
-i18n/ru.py	word:link-local	Строки каталога: warp_split_guard_link_local	link-local	локальные адреса канала (link-local)
-i18n/ru.py	word:lock	Строки каталога: deploy_reason_busy, packages_refused_dpkg_lock	lock	блокировка
-i18n/ru.py	word:loglevel	Строки каталога: dom_counter_loglevel	loglevel	параметр Xray — в <code>
-i18n/ru.py	word:loopback	Строки каталога: warp_split_guard_loopback	loopback	этот же сервер (loopback)
-i18n/ru.py	word:managed	Строки каталога: modules_panel_title, module_disable_confirm1	managed	управляемый режим
-i18n/ru.py	word:manual	Строки каталога: btn_warp_split_migrate, warp_split_source_scope_inert, warp_split_migrate_confirm, warp_split_migrate_none, warp_split_migrated	manual	ручной список
-i18n/ru.py	word:mark	Строки каталога: tpl_name_help	mark	плейсхолдер — в <code>
-i18n/ru.py	word:memory.peak	Строки каталога: deploy_tests_oom_peak_unknown	memory.peak	убрать (уже сказано по-русски)
-i18n/ru.py	word:mismatch	Строки каталога: host_check_alert, host_check_cleared	mismatch	не совпадает
-i18n/ru.py	word:mode	Строки каталога: mtproto_static_note	mode	режим
-i18n/ru.py	word:multi	Строки каталога: tpl_member_xray_http_multi	multi	название профиля — оставить
-i18n/ru.py	word:multicast	Строки каталога: warp_split_guard_multicast	multicast	групповая рассылка (multicast)
-i18n/ru.py	word:observer	Строки каталога: warp_killswitch_hint, warp_config_saved_observer_button, warp_config_saved_observer_manual, warp_err_iface_restart_unavailable	observer	режим наблюдения
-i18n/ru.py	word:only	Строки каталога: dns_proxied_off	only	только DNS
-i18n/ru.py	word:origin	Строки каталога: cert_purpose_fallback_origin, dns_owner_fallback_origin	origin	адрес главного сервера
-i18n/ru.py	word:out-warp	Строки каталога: warp_err_up_failed, warp_err_routes_not_installed	out-warp	имя интерфейса — в <code>
-i18n/ru.py	word:override	Строки каталога: btn_relay_sshd_override, relay_sshd_override_alert_hint, relay_sshd_override_hint, relay_sshd_override_working, relay_sshd_override_agent_old, relay_sshd_override_manual	override	чужая настройка входа
-i18n/ru.py	word:padding	Строки каталога: mtproto_variant2, proxy_confirm_mtproto_managed	padding	случайное дополнение
-i18n/ru.py	word:pairing	Строки каталога: dangerous_relay_connect, dangerous_relay_pair, relay_host_key_check, relay_host_key_rejected, relay_host_key_stale	pairing	подключение relay
-i18n/ru.py	word:per-login	Строки каталога: proxy_socks5_traffic_note	per-login	по каждому логину
-i18n/ru.py	word:phase	Строки каталога: host_check_alert, deploy_reason_checks, deploy_reason_rolled_back, deploy_reason_tests_oom, deploy_step_checks, deploy_warn_flaky_tests … ещё 2	phase	проверка до изменений; установка
-i18n/ru.py	word:pre-release	Строки каталога: core_hint, core_prerelease, core_component_hint, btn_core_pre, core_versions_legend	pre-release	предварительная версия
-i18n/ru.py	word:profile	Строки каталога: tpl_name_help	profile	плейсхолдер — в <code>
-i18n/ru.py	word:proto	Строки каталога: tpl_name_help	proto	плейсхолдер — в <code>
-i18n/ru.py	word:proxy	Строки каталога: btn_dns_proxy_on, btn_dns_proxy_off, dns_proxied_on	proxy	через Cloudflare
-i18n/ru.py	word:rand	Строки каталога: tpl_name_help, tpl_err_rand_len	rand	плейсхолдер — в <code>
-i18n/ru.py	word:reflog	Строки каталога: wizard_rollback_reason_unknown_version	reflog	история git
-i18n/ru.py	word:reload	Строки каталога: relay_sshd_override_step, cert_action_reload	reload	перечитать конфиг
-i18n/ru.py	word:restart	Строки каталога: cert_action_restart	restart	перезапустить
-i18n/ru.py	word:restrict	Строки каталога: relay_ssh_key_options	restrict	параметр ключа — в <code>
-i18n/ru.py	word:review	Строки каталога: warp_split_hold_review	review	ручная проверка
-i18n/ru.py	word:revoke	Строки каталога: proxy_confirm_mtproto_static	revoke	отзыв
-i18n/ru.py	word:root-helper	Строки каталога: wizard_title, cert_title, cert_err_not_installed, site_title, site_err_not_installed	root-helper	служебный скрипт
-i18n/ru.py	word:route	Строки каталога: tpl_name_help	route	маршрут по умолчанию
-i18n/ru.py	word:run	Строки каталога: aio_step_plan	run	пробный прогон
-i18n/ru.py	word:runtime	Строки каталога: unblock_vpn_check_warning, user_blocked_with_errors, backend_degraded_blocked	runtime	работающая служба
-i18n/ru.py	word:scope	Строки каталога: warp_split_source_scope_inert, warp_split_migrate_confirm	scope	область действия
-i18n/ru.py	word:secret	Строки каталога: mtproto_managed_note, proxy_confirm_mtproto_managed, proxy_confirm_mtproto_static, modules_panel_title, module_disable_confirm1	secret	секрет
-i18n/ru.py	word:security	Строки каталога: packages_bad_scope, packages_host_line, packages_mode_auto_security, btn_packages_relays_security, btn_packages_security, packages_class_security … ещё 5	security	безопасность
-i18n/ru.py	word:sentinel	Строки каталога: warp_split_err_del_to_empty	sentinel	служебный префикс
-i18n/ru.py	word:slug	Строки каталога: warp_split_source_add_usage	slug	короткое имя
-i18n/ru.py	word:source	Строки каталога: relay_field_source_ips, btn_relay_edit_src, btn_relay_add_source_ip, relay_suggest_source_ip, relay_edit_src_prompt, relay_pairing_attach … ещё 5	source	IP-адреса источника
-i18n/ru.py	word:sshd-override	Строки каталога: dangerous_relay_sshd_override, relay_sshd_override_title, relay_harden_what_sshd, relay_harden_step_sshd_check	sshd-override	чужая настройка входа по SSH
-i18n/ru.py	word:standalone	Строки каталога: dangerous_ipc_notice, ipc_links_ip, ipc_note_notice, ipc_links_impact, ipc_links_confirm, ipc_links_switched … ещё 2	standalone	отдельный ключ
-i18n/ru.py	word:static	Строки каталога: mtproto_static_note, static_mtproto_block_warning, modules_panel_title, module_disable_confirm1	static	общий режим
-i18n/ru.py	word:static-mtproto	Строки каталога: unblock_reason_static_mtproto	static-mtproto	общий MTProto
-i18n/ru.py	word:status	Строки каталога: cert_err_status, site_err_status	status	команда — в <code>
-i18n/ru.py	word:table	Строки каталога: warp_routes_hint, relay_filter_intro	table	таблица
-i18n/ru.py	word:target	Строки каталога: core_component_hint	target	параметр REALITY — в <code>
-i18n/ru.py	word:test	Строки каталога: deploy_reason_no_venv	test	окружение для тестов
-i18n/ru.py	word:type	Строки каталога: site_hy2_file	type	параметр — в <code>
-i18n/ru.py	word:uninstall	Строки каталога: relay_managed_uninstalled, btn_relay_detach_uninstall, relay_detach_confirm, relay_detached_uninstalled, relay_detach_uninstall_failed, relay_unreachable … ещё 4	uninstall	удаление; снятие с сервера
-i18n/ru.py	word:update-status	Строки каталога: relay_update_followed	update-status	убрать (уже сказано по-русски)
-i18n/ru.py	word:user	Строки каталога: modules_panel_title, module_disable_confirm1	user	пользователь
-i18n/ru.py	word:userdel	Строки каталога: module_uninstall_section_users	userdel	команда — в <code>
-i18n/ru.py	word:username	Строки каталога: field_username, notify_admin_new_request	username	Имя пользователя
-i18n/ru.py	word:vpnbot-full	Строки каталога: fbk_err_not_full	vpnbot-full	имя формата — в <code>
-i18n/ru.py	word:vs	Строки каталога: btn_faq_revoke_delete	vs	или
-i18n/ru.py	word:warp-split	Строки каталога: warp_split_applied, warp_split_reloaded, warp_split_report_applied_add, warp_split_report_applied_del	warp-split	WARP split
-i18n/ru.py	word:xhttp-inbound	Строки каталога: err_xhttp_not_configured	xhttp-inbound	inbound XHTTP

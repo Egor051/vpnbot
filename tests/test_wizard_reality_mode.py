@@ -186,7 +186,7 @@ def test_the_plan_says_what_breaks(host: CoreHost) -> None:
     with FakeBot(host, 37, ANSWERS):
         events = run_phase(host, 37, "reality", "plan", "key=1", "sid=1", "grace=1")
     text = next(e for e in events if e["event"] == "plan")["text"]
-    assert "NO grace" in text and "2 standalone key(s)" in text and "until «Завершить grace»" in text
+    assert "NO grace" in text and "2 standalone key(s)" in text and "until «Завершить переходный период»" in text
     assert f"public {PUB} → " in text
 
 

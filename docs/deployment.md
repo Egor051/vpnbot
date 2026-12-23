@@ -570,7 +570,8 @@ plain words, the step, the lines of the deploy log that tell it and where the fu
 relay agent before v3.2.1 hands only its one-line message) gets its step read from that text too —
 a `[deploy:result …]` line in it, else its reason through `REASON_STEPS` (services/deploy_result.py,
 the inverse of `deploy_fail_reason`, pinned by a test); when nothing tells it, the bot says «шаг
-неизвестен» and marks no step.
+неизвестен» and marks no step. The cause, the step and the findings are said in the bot's language;
+the lines of the deploy log are English and go into the collapsed «Технические подробности» there.
 
 ### The way back: `ROLLBACK_ARCHIVE`, `ROLLBACK_LIST`, `DEPLOY_ROLLBACK`
 

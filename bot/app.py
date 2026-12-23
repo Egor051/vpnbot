@@ -86,7 +86,7 @@ from services.auto_refresh import LiveRefreshManager
 from services.announcements import AnnouncementService
 from services.audit import AuditService
 from services.awg import AwgService
-from services.backend_health import BackendHealth
+from services.backend_health import HY2_AUTH_SILENT, STARTUP_FAILED, BackendHealth
 from services.dashboard import DashboardService
 from services.hysteria import HysteriaService
 from services.key_bundle_views import KeyBundleViewService
@@ -256,7 +256,7 @@ async def _hysteria_health_loop(
                 if await probe.healthy():
                     backend_health.mark_healthy(VpnKeyType.HYSTERIA2)
                 else:
-                    backend_health.mark_degraded(VpnKeyType.HYSTERIA2, "hy2_auth /healthz недоступен")
+                    backend_health.mark_degraded(VpnKeyType.HYSTERIA2, HY2_AUTH_SILENT)
             except Exception:
                 logger.warning("Hysteria2 health probe failed", exc_info=True)
         await asyncio.sleep(interval)
@@ -1520,13 +1520,13 @@ async def _startup_reconcile_keys(services: Services) -> None:
     backend_health = getattr(services, "backend_health", None)
     if backend_health is not None:
         if xray_summary.get("failed", 0):
-            backend_health.mark_degraded(VpnKeyType.XRAY, "startup reconciliation failed")
+            backend_health.mark_degraded(VpnKeyType.XRAY, STARTUP_FAILED)
         if awg_summary.get("failed", 0):
-            backend_health.mark_degraded(VpnKeyType.AWG, "startup reconciliation failed")
+            backend_health.mark_degraded(VpnKeyType.AWG, STARTUP_FAILED)
         if mtproto_summary.get("fatal", 0):
-            backend_health.mark_degraded(ProxyAccessType.MTPROTO, "startup reconciliation failed")
+            backend_health.mark_degraded(ProxyAccessType.MTPROTO, STARTUP_FAILED)
         if socks5_summary.get("failed", 0):
-            backend_health.mark_degraded(ProxyAccessType.SOCKS5, "startup reconciliation failed")
+            backend_health.mark_degraded(ProxyAccessType.SOCKS5, STARTUP_FAILED)
     logger.info(
         "Startup access reconciliation: xray=%s xray_labels=%s awg=%s mtproto=%s socks5=%s",
         xray_summary,

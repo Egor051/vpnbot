@@ -13,7 +13,13 @@ from models.dto import ProxyAccess, TelegramUserProfile
 from models.enums import AuditEntityType, ProxyAccessStatus, ProxyAccessType, UserRole
 from repositories.proxy_accesses import ProxyAccessRepository
 from services.audit import AuditService
-from services.backend_health import BackendHealth
+from services.backend_health import (
+    CREATE_NOT_UNDONE,
+    ROLLBACK_NOT_RECORDED,
+    STARTUP_FAILED,
+    STARTUP_NOT_UNDONE,
+    BackendHealth,
+)
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.proxy_endpoint import ProxyEndpoints, mtproto_links
 from utils.mtproto_secret import normalized as normalized_mtproto_secret
@@ -217,7 +223,7 @@ class MtProtoService:
             except Exception as exc:
                 summary["failed"] += 1
                 summary["fatal"] += 1
-                self.backend_health.mark_degraded(ProxyAccessType.MTPROTO, "startup reconciliation failed")
+                self.backend_health.mark_degraded(ProxyAccessType.MTPROTO, STARTUP_FAILED)
                 logger.critical(
                     "MTProto startup reconciliation failed; backend degraded error_type=%s",
                     type(exc).__name__,
@@ -313,7 +319,7 @@ class MtProtoService:
                         active = self._with_current_payload(existing_live)
                         await self._mark_shown(active, actor_user_id)
                         return self._with_current_payload(await self._get_access(existing_live.id))
-                    raise InvalidOperation("MTProto-доступ уже создаётся или отзывается") from exc
+                    raise InvalidOperation("MTProto-доступ уже создаётся или отзывается", key="err_mtproto_in_progress") from exc
                 try:
                     desired = await self._desired_managed_secrets(extra=access)
                     result = await self._managed_adapter().apply_managed_secrets(desired)
@@ -336,7 +342,10 @@ class MtProtoService:
                         },
                     )
                     if error != str(exc):
-                        raise InvalidOperation("MTProto apply failed; raw secret was redacted. Contact admin.") from None
+                        raise InvalidOperation(
+                            "MTProto apply failed; raw secret was redacted. Contact admin.",
+                            key="err_mtproto_create_failed",
+                        ) from None
                     raise
 
                 try:
@@ -407,7 +416,10 @@ class MtProtoService:
                     },
                 )
                 if error != str(exc):
-                    raise InvalidOperation("MTProto revoke failed; raw secret was redacted. Contact admin.") from None
+                    raise InvalidOperation(
+                        "MTProto revoke failed; raw secret was redacted. Contact admin.",
+                        key="err_mtproto_revoke_failed",
+                    ) from None
                 raise
             await self.accesses.mark_revoked(access.id, actor_user_id, self.clock.now(), reason=reason)
             await self._write_audit_best_effort(
@@ -517,7 +529,7 @@ class MtProtoService:
             fingerprint = self._access_fingerprint(access)
             expected_fingerprint = mtproto_secret_fingerprint(secret)
             if fingerprint != expected_fingerprint:
-                raise InvalidOperation("MTProto access fingerprint mismatch; contact admin")
+                raise InvalidOperation("MTProto access fingerprint mismatch; contact admin", key="err_mtproto_mismatch")
             result.append(
                 MtProxyManagedSecret(
                     secret=secret,
@@ -565,7 +577,7 @@ class MtProtoService:
             return True
 
         if mtproto_secret_fingerprint(store_item.secret) != fingerprint:
-            raise InvalidOperation("MTProto runtime secret fingerprint mismatch; contact admin")
+            raise InvalidOperation("MTProto runtime secret fingerprint mismatch; contact admin", key="err_mtproto_runtime_mismatch")
         secret = store_item.secret
         payload = self._payload(secret=secret, mode="managed")
         public_payload = self._public_payload(mode="managed", fingerprint=fingerprint)
@@ -627,7 +639,7 @@ class MtProtoService:
         except Exception as rollback_error:
             self.backend_health.mark_degraded(
                 ProxyAccessType.MTPROTO,
-                "startup pending_apply mark_active failed and rollback failed",
+                STARTUP_NOT_UNDONE,
             )
             logger.critical(
                 "MTProto startup pending_apply compensation failed for access_id=%s fingerprint=%s error_type=%s rollback_error_type=%s",
@@ -660,7 +672,7 @@ class MtProtoService:
         except Exception:
             self.backend_health.mark_degraded(
                 ProxyAccessType.MTPROTO,
-                "startup pending_apply rollback succeeded but DB status update failed",
+                ROLLBACK_NOT_RECORDED,
             )
             logger.warning(
                 "MTProto startup pending_apply rollback succeeded, but DB status update failed access_id=%s",
@@ -698,7 +710,7 @@ class MtProtoService:
         except Exception as rollback_error:
             self.backend_health.mark_degraded(
                 ProxyAccessType.MTPROTO,
-                "post-apply mark_active failed and rollback failed",
+                CREATE_NOT_UNDONE,
             )
             logger.critical(
                 "MTProto create rollback failed after DB mark_active failure for access_id=%s fingerprint=%s error_type=%s rollback_error_type=%s",
@@ -769,7 +781,7 @@ class MtProtoService:
                 continue
             if await self.accesses.find_by_secret_fingerprint(fingerprint) is None:
                 return secret
-        raise InvalidOperation("Не удалось сгенерировать уникальный MTProto secret")
+        raise InvalidOperation("Не удалось сгенерировать уникальный MTProto secret", key="err_mtproto_no_unique_secret")
 
     def _payload(self, *, secret: str, mode: str) -> dict[str, object]:
         link, link_dd = self._links(secret)
@@ -824,7 +836,7 @@ class MtProtoService:
         if self.settings.mtproto_mode == "static" and not self.settings.mtproto_secret:
             raise InvalidOperation("MTProto Proxy не настроен", key="err_mtproto_not_configured")
         if self.settings.mtproto_mode == "managed" and self.adapter is None:
-            raise InvalidOperation("MTProto managed mode не подключён")
+            raise InvalidOperation("MTProto managed mode не подключён", key="err_mtproto_managed_off")
 
     async def _get_access(self, access_id: int) -> ProxyAccess:
         access = await self.accesses.get_by_id(access_id)
@@ -843,7 +855,7 @@ class MtProtoService:
 
     def _managed_adapter(self) -> MtProxyAdapter:
         if self.adapter is None:
-            raise InvalidOperation("MTProto managed adapter не подключён")
+            raise InvalidOperation("MTProto managed adapter не подключён", key="err_mtproto_managed_off")
         return self.adapter
 
     def _access_mode(self, access: ProxyAccess) -> str:
@@ -863,7 +875,7 @@ class MtProtoService:
             return secret
         if self._access_mode(access) == "static":
             return str(self.settings.mtproto_secret or "")
-        raise InvalidOperation("MTProto access data is incomplete; contact admin")
+        raise InvalidOperation("MTProto access data is incomplete; contact admin", key="err_mtproto_incomplete")
 
     def _access_secret_optional(self, access: ProxyAccess) -> str:
         try:

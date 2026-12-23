@@ -23,6 +23,7 @@ from repositories.key_bundles import KeyBundleRepository
 from repositories.relays import RelayRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.relay import RelaySnapshot
+from services.service_text import error_said, say_short
 from utils.redact import redact_value
 
 logger = logging.getLogger(__name__)
@@ -49,13 +50,13 @@ _ALERT_ERROR_CHARS = 120
 
 
 def _alert_error(error: str) -> str:
-    """The auto-revoke error as alert text: cut, then HTML-escaped.
+    """The auto-revoke error as alert text: said in the reader's language, cut, then HTML-escaped.
 
     Alerts are sent with parse_mode=HTML, and an exception text with a ``<`` or
     ``&`` would make Telegram refuse the whole alert. Escaped after the cut, so
     the cut never splits an entity.
     """
-    return html.escape(error[:_ALERT_ERROR_CHARS])
+    return html.escape(say_short(error, _ALERT_ERROR_CHARS))
 
 
 _XRAY_TS_RE = re.compile(r"^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})")
@@ -634,9 +635,6 @@ class AnomalyDetectionService:
         if self.bot is None:
             return
 
-        def _window_str(seconds: int) -> str:
-            return f"{seconds // 60} мин" if seconds % 60 == 0 else f"{seconds} сек"
-
         using_concurrent = self._concurrent_window_seconds > 0 and trigger_ips != all_ips
         ips_for_display = trigger_ips if using_concurrent else all_ips
         # Group the unique raw IPs by their normalized network so the alert reads
@@ -650,35 +648,40 @@ class AnomalyDetectionService:
         )
 
         if using_concurrent:
-            all_net_total = len({ip_asn.normalize_ip(ip) for ip in all_ips})
-            count_line = (
-                f"За последние {_window_str(self._concurrent_window_seconds)}: "
-                f"<b>{len(net_counts)} уник. сетей</b> ({len(ips_for_display)} IP) "
-                f"(всего за {_window_str(self._window_seconds)}: "
-                f"{all_net_total} сетей / {len(all_ips)} IP)"
+            count_line = t(
+                "anomaly_bundle_counts_concurrent",
+                window=_window_label(self._concurrent_window_seconds),
+                nets=len(net_counts),
+                ips=len(ips_for_display),
+                full_window=_window_label(self._window_seconds),
+                all_nets=len({ip_asn.normalize_ip(ip) for ip in all_ips}),
+                all_ips=len(all_ips),
+            )
+            networks_line = t(
+                "anomaly_bundle_networks_window",
+                window=_window_label(self._concurrent_window_seconds),
+                groups=groups_str,
             )
         else:
-            count_line = (
-                f"За последние {_window_str(self._window_seconds)}: "
-                f"<b>{len(net_counts)} уник. сетей</b> ({len(ips_for_display)} IP)"
+            count_line = t(
+                "anomaly_bundle_counts",
+                window=_window_label(self._window_seconds),
+                nets=len(net_counts),
+                ips=len(ips_for_display),
             )
+            networks_line = t("anomaly_bundle_networks", groups=groups_str)
 
         owner_str = f"@{key.username}" if key.username else f"user_id={key.owner_user_id}"
-        net_label = (
-            f"Сети ({_window_str(self._concurrent_window_seconds)})"
-            if using_concurrent
-            else "Сети"
-        )
         lines = [
-            f"⚠️ <b>Аномалия: ключ #{key.id} ({key.key_type.value.upper()})</b>",
+            t("anomaly_key_title", id=key.id, protocol=key.key_type.value.upper()),
             count_line,
-            f"Владелец: {owner_str}",
-            f"{net_label}: <code>{groups_str}</code>",
+            t("anomaly_bundle_owner", owner=owner_str),
+            networks_line,
         ]
         if auto_revoked:
-            lines.append("🔒 <b>Ключ автоматически отозван</b>")
+            lines.append(t("anomaly_key_revoked"))
         elif revoke_error:
-            lines.append(f"⚠️ Авто-отзыв не удался: {_alert_error(revoke_error)}")
+            lines.append(t("anomaly_key_revoke_failed", error=_alert_error(revoke_error)))
         await self._send_alert_to_admins("\n".join(lines))
 
     # ------------------------------------------------------ Hysteria2 (conn count)
@@ -738,14 +741,14 @@ class AnomalyDetectionService:
             return
         owner_str = f"@{key.username}" if key.username else f"user_id={key.owner_user_id}"
         lines = [
-            f"⚠️ <b>Аномалия: ключ #{key.id} (HYSTERIA2)</b>",
-            f"Одновременных соединений: <b>{conn_count}</b> (порог: {self._hysteria2_max_conn})",
-            f"Владелец: {owner_str}",
+            t("anomaly_key_title", id=key.id, protocol="HYSTERIA2"),
+            t("anomaly_key_conns", count=conn_count, threshold=self._hysteria2_max_conn),
+            t("anomaly_bundle_owner", owner=owner_str),
         ]
         if auto_revoked:
-            lines.append("🔒 <b>Ключ автоматически отозван</b>")
+            lines.append(t("anomaly_key_revoked"))
         elif revoke_error:
-            lines.append(f"⚠️ Авто-отзыв не удался: {_alert_error(revoke_error)}")
+            lines.append(t("anomaly_key_revoke_failed", error=_alert_error(revoke_error)))
         await self._send_alert_to_admins("\n".join(lines))
 
     async def _fire_bundle_hysteria_alert(
@@ -808,7 +811,8 @@ class AnomalyDetectionService:
             # characters, and a secret cut in half no longer matches a redaction
             # pattern. (The log line above gets the full text, which the logging
             # formatter redacts as a whole.)
-            return False, redact_value(str(exc))
+            said = error_said(exc)
+            return False, said if said.msg else redact_value(str(exc))
 
     async def _send_alert_to_admins(self, text: str) -> None:
         if self.bot is None:

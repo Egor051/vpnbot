@@ -268,7 +268,7 @@ def test_system_diagnostics_text_no_secrets() -> None:
     assert _HEX_SECRET_AWG not in text
     assert "bot-secret" not in text
     assert "AWG" in text
-    assert "DEGRADED" in text or "degraded" in text
+    assert t("say_health_degraded") in text
 
 
 def test_system_diagnostics_text_overall_shown() -> None:
@@ -276,7 +276,7 @@ def test_system_diagnostics_text_overall_shown() -> None:
     items = [HealthCheckItem(name="a", status="failed", severity="critical", message="Fatal error")]
     result = build_result(items)
     text = system_diagnostics_text(result)
-    assert "FAILED" in text
+    assert t("say_health_failed") in text
     assert "Fatal error" in text
 
 
@@ -713,7 +713,7 @@ def test_admin_diagnostics_handler_uses_run_bot_health(monkeypatch: pytest.Monke
         assert len(callback.message.edits) == 1
         text, _ = callback.message.edits[0]
         # The title is localized now (it was a hard-coded English «Diagnostics»).
-        assert text.splitlines()[0] == t("diag_title", overall="OK")
+        assert text.splitlines()[0] == t("diag_title", overall=t("say_health_ok"))
         assert "Non-root OK" in text
 
     asyncio.run(run())

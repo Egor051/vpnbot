@@ -45,6 +45,8 @@ from services.online_clients import OnlineClients
 from services.relay import RelaySnapshot, RelayUnavailable, relay_link_host
 from services.protocol_availability import Protocol
 from services.server_status import ServerStatus
+from services.service_text import say, say_code
+from services.traffic_stats import reason_said
 
 if TYPE_CHECKING:
     # Type-only: services/{xray,awg,hysteria}.py import this module, and
@@ -501,7 +503,7 @@ def traffic_figures_lines(figures: TrafficFigures) -> list[str]:
     if not figures.known:
         lines = [t("stats_not_available_yet")]
         if figures.unavailable_reason:
-            lines.append(f"{t('field_reason')}: {h(figures.unavailable_reason)}")
+            lines.append(f"{t('field_reason')}: {h(reason_said(figures.unavailable_reason))}")
         return lines
     lines = []
     if figures.stale:
@@ -511,7 +513,7 @@ def traffic_figures_lines(figures: TrafficFigures) -> list[str]:
     if figures.last_success_at:
         lines.append(f"{t('field_updated_at')}: {h(format_msk_datetime(figures.last_success_at))}")
     if figures.stale and figures.unavailable_reason:
-        lines.append(f"{t('field_reason')}: {h(figures.unavailable_reason)}")
+        lines.append(f"{t('field_reason')}: {h(reason_said(figures.unavailable_reason))}")
     return lines
 
 
@@ -713,10 +715,10 @@ def socks5_proxy_text(payload: dict[str, object]) -> str:
     reached at NOW (services/proxy_endpoint.py: the hub's IPv4 in the fallback mode)."""
     lines = [
         "<b>SOCKS5</b>",
-        f"Host: {code(payload.get('host') or '')}",
-        f"Port: {code(payload.get('port') or '')}",
-        f"Login: {code(payload.get('login') or '')}",
-        f"Password: {code(payload.get('password') or '')}",
+        f"{t('proxy_field_host')}: {code(payload.get('host') or '')}",
+        f"{t('proxy_field_port')}: {code(payload.get('port') or '')}",
+        f"{t('proxy_field_login')}: {code(payload.get('login') or '')}",
+        f"{t('proxy_field_password')}: {code(payload.get('password') or '')}",
         f"URL: {code(payload.get('url') or '')}",
     ]
     link = str(payload.get("tg_link") or "")
@@ -766,8 +768,8 @@ def mtproto_proxy_text(payload: dict[str, object]) -> str:
             "",
             *links,
             "",
-            f"Server: {code(payload.get('host') or '')}",
-            f"Port: {code(payload.get('port') or '')}",
+            f"{t('proxy_field_host')}: {code(payload.get('host') or '')}",
+            f"{t('proxy_field_port')}: {code(payload.get('port') or '')}",
             "",
             *notes,
         ]
@@ -937,7 +939,7 @@ def _proxy_stats_access_lines(access: ProxyAccessStatsItem, *, include_id: bool)
         title = f"{title} #{access.id}"
     lines = [
         f"<b>{h(title)}</b>",
-        f"• {t('proxy_stat_status')}: {h(access.status.value)}",
+        f"• {t('proxy_stat_status')}: {h(say_code('proxy_status', access.status.value))}",
         f"• {t('proxy_stat_issued')}: {h(_format_proxy_datetime(access.created_at))}",
     ]
     if access.activated_at:
@@ -950,22 +952,22 @@ def _proxy_stats_access_lines(access: ProxyAccessStatsItem, *, include_id: bool)
         lines.append(f"• {t('proxy_stat_deleted')}: {h(_format_proxy_datetime(access.deleted_at))}")
     if access.access_type == ProxyAccessType.SOCKS5:
         if access.host:
-            lines.append(f"• Host: {code(access.host)}")
+            lines.append(f"• {t('proxy_field_host')}: {code(access.host)}")
         if access.port is not None:
-            lines.append(f"• Port: {code(access.port)}")
+            lines.append(f"• {t('proxy_field_port')}: {code(access.port)}")
         if access.login:
-            lines.append(f"• Login: {code(access.login)}")
+            lines.append(f"• {t('proxy_field_login')}: {code(access.login)}")
         return lines
     mode = access.mtproto_mode or "static"
-    lines.append(f"• {t('proxy_stat_type')}: {h(mode)}")
+    lines.append(f"• {t('proxy_stat_type')}: {h(_mtproto_mode(mode))}")
     if access.mtproto_source:
-        lines.append(f"• Source: {h(access.mtproto_source)}")
+        lines.append(f"• {t('proxy_field_source')}: {code(access.mtproto_source)}")
     if access.secret_fingerprint:
         lines.append(f"• Fingerprint: {code(access.secret_fingerprint)}")
     if access.host:
-        lines.append(f"• Host: {code(access.host)}")
+        lines.append(f"• {t('proxy_field_host')}: {code(access.host)}")
     if access.port is not None:
-        lines.append(f"• Port: {code(access.port)}")
+        lines.append(f"• {t('proxy_field_port')}: {code(access.port)}")
     return lines
 
 
@@ -973,7 +975,7 @@ def _proxy_stats_error_line(access: ProxyAccessStatsItem) -> str:
     time_value = access.updated_at or access.created_at
     return (
         f"• {h(_proxy_type_title(access.access_type))} #{h(access.id)} — "
-        f"{h(access.status.value)}, {h(_format_proxy_datetime(time_value))}"
+        f"{h(say_code('proxy_status', access.status.value))}, {h(_format_proxy_datetime(time_value))}"
     )
 
 
@@ -1020,15 +1022,19 @@ def _proxy_type_order(access_type: ProxyAccessType) -> int:
 def _runtime_value(value: bool | None) -> str:
     if value is None:
         return t("unavailable")
-    return "yes" if value else "no"
+    return t("word_yes" if value else "word_no")
 
 
 def _yes_no(value: bool) -> str:
-    return "yes" if value else "no"
+    return t("word_yes" if value else "word_no")
 
 
 def _count_or_unavailable(value: int | None) -> str:
     return str(value) if value is not None else t("unavailable")
+
+
+def _mtproto_mode(mode: str) -> str:
+    return t("proxy_mode_managed" if mode == "managed" else "proxy_mode_static")
 
 
 def _status_display_order() -> tuple[ProxyAccessStatus, ...]:
@@ -1066,21 +1072,14 @@ def proxy_admin_combined_text(
     if "socks5" in module_off:
         lines.append(t("proxy_admin_module_off"))
     if runtime is not None:
-        lines.append(f"• enabled: {h(_yes_no(runtime.socks5_enabled))}")
+        lines.append(t("proxy_admin_enabled", value=h(_yes_no(runtime.socks5_enabled))))
         if runtime.socks5_enabled:
-            lines.append(
-                f"• host: {code(runtime.socks5_host or t('not_set'))}"
-                f" | port: {code(runtime.socks5_port if runtime.socks5_port is not None else t('not_set'))}"
-            )
-            lines.append(
-                f"• service: {h(_runtime_value(runtime.socks5_systemd_active))}"
-                f" | listening: {h(_runtime_value(runtime.socks5_port_listening))}"
-            )
-    lines.append(
-        f"• issued: {h(lifecycle.socks5_issued)}"
-        f" | active: {h(lifecycle.socks5_active)}"
-        f" | revoked: {h(lifecycle.socks5_revoked)}"
-    )
+            lines.append(t("proxy_admin_address", host=code(runtime.socks5_host or t("not_set")),
+                           port=code(runtime.socks5_port if runtime.socks5_port is not None else t("not_set"))))
+            lines.append(t("proxy_admin_service", service=h(_runtime_value(runtime.socks5_systemd_active)),
+                           listening=h(_runtime_value(runtime.socks5_port_listening))))
+    lines.append(t("proxy_admin_issued", issued=h(lifecycle.socks5_issued), active=h(lifecycle.socks5_active),
+                   revoked=h(lifecycle.socks5_revoked)))
     pending_statuses = frozenset({ProxyAccessStatus.PENDING_APPLY, ProxyAccessStatus.PENDING_REVOKE, ProxyAccessStatus.PENDING_DELETE})
     failed_statuses = frozenset({ProxyAccessStatus.APPLY_FAILED, ProxyAccessStatus.REVOKE_FAILED, ProxyAccessStatus.DELETE_FAILED})
     socks5_counts = stats.type_status_counts.get(ProxyAccessType.SOCKS5, {})
@@ -1088,60 +1087,48 @@ def proxy_admin_combined_text(
     socks5_failed = sum(v for s, v in socks5_counts.items() if s in failed_statuses)
     socks5_deleted = socks5_counts.get(ProxyAccessStatus.DELETED, 0)
     if socks5_pending:
-        lines.append(f"• pending: {h(socks5_pending)}")
+        lines.append(t("proxy_admin_pending", n=h(socks5_pending)))
     if socks5_deleted:
-        lines.append(f"• deleted: {h(socks5_deleted)}")
+        lines.append(t("proxy_admin_deleted", n=h(socks5_deleted)))
     if socks5_failed:
-        lines.append(f"• failed: {h(socks5_failed)}")
+        lines.append(t("proxy_admin_failed", n=h(socks5_failed)))
 
     lines.extend(["", "<b>MTProto</b>"])
     if "mtproto" in module_off:
         lines.append(t("proxy_admin_module_off"))
     if runtime is not None:
-        lines.append(f"• enabled: {h(_yes_no(runtime.mtproto_enabled))}")
+        lines.append(t("proxy_admin_enabled", value=h(_yes_no(runtime.mtproto_enabled))))
         if runtime.mtproto_enabled:
-            lines.append(f"• mode: {h(runtime.mtproto_mode)}")
+            lines.append(t("proxy_admin_mode", value=h(_mtproto_mode(runtime.mtproto_mode))))
             if runtime.mtproto_mode == "static":
                 lines.append(mtproto_secret_class_line(runtime.mtproto_secret_class))
-            lines.append(
-                f"• host: {code(runtime.mtproto_host or t('not_set'))}"
-                f" | port: {code(runtime.mtproto_port if runtime.mtproto_port is not None else t('not_set'))}"
-            )
-            lines.append(
-                f"• service: {h(_runtime_value(runtime.mtproto_systemd_active))}"
-                f" | listening: {h(_runtime_value(runtime.mtproto_port_listening))}"
-            )
-    lines.append(
-        f"• issued: {h(lifecycle.mtproto_issued)}"
-        f" | active: {h(lifecycle.mtproto_active)}"
-        f" | deactivated: {h(lifecycle.mtproto_deactivated)}"
-    )
+            lines.append(t("proxy_admin_address", host=code(runtime.mtproto_host or t("not_set")),
+                           port=code(runtime.mtproto_port if runtime.mtproto_port is not None else t("not_set"))))
+            lines.append(t("proxy_admin_service", service=h(_runtime_value(runtime.mtproto_systemd_active)),
+                           listening=h(_runtime_value(runtime.mtproto_port_listening))))
+    lines.append(t("proxy_admin_issued_mtproto", issued=h(lifecycle.mtproto_issued), active=h(lifecycle.mtproto_active),
+                   deactivated=h(lifecycle.mtproto_deactivated)))
     if lifecycle.mtproto_managed_issued:
-        managed_str = (
-            f"managed: {h(lifecycle.mtproto_managed_issued)} issued,"
-            f" {h(lifecycle.mtproto_managed_active)} active"
-        )
-        if lifecycle.mtproto_managed_revoked:
-            managed_str += f", {h(lifecycle.mtproto_managed_revoked)} revoked"
-        lines.append(f"• {managed_str}")
+        lines.append(t("proxy_admin_managed", issued=h(lifecycle.mtproto_managed_issued),
+                       active=h(lifecycle.mtproto_managed_active), revoked=h(lifecycle.mtproto_managed_revoked)))
     if lifecycle.mtproto_legacy_static:
-        lines.append(f"• legacy/static records: {h(lifecycle.mtproto_legacy_static)}")
+        lines.append(t("proxy_admin_static", n=h(lifecycle.mtproto_legacy_static)))
     if runtime is not None and runtime.mtproto_runtime_secret_count is not None:
-        lines.append(f"• runtime secrets: {h(runtime.mtproto_runtime_secret_count)}")
+        lines.append(t("proxy_admin_runtime_secrets", n=h(runtime.mtproto_runtime_secret_count)))
     mtproto_counts = stats.type_status_counts.get(ProxyAccessType.MTPROTO, {})
     mtproto_pending = sum(v for s, v in mtproto_counts.items() if s in pending_statuses)
     mtproto_failed = sum(v for s, v in mtproto_counts.items() if s in failed_statuses)
     mtproto_deleted = mtproto_counts.get(ProxyAccessStatus.DELETED, 0)
     if mtproto_pending:
-        lines.append(f"• pending: {h(mtproto_pending)}")
+        lines.append(t("proxy_admin_pending", n=h(mtproto_pending)))
     if mtproto_deleted:
-        lines.append(f"• deleted: {h(mtproto_deleted)}")
+        lines.append(t("proxy_admin_deleted", n=h(mtproto_deleted)))
     if mtproto_failed:
-        lines.append(f"• failed: {h(mtproto_failed)}")
+        lines.append(t("proxy_admin_failed", n=h(mtproto_failed)))
 
     lines.extend(["", t("proxy_admin_users_header")])
     if stats.last_issued_at:
-        lines.append(f"• last issued: {h(_format_proxy_datetime(stats.last_issued_at))}")
+        lines.append(t("proxy_admin_last_issued", at=h(_format_proxy_datetime(stats.last_issued_at))))
     if not stats.users:
         lines.append(t("proxy_stats_no_users"))
     for row in stats.users:
@@ -1151,9 +1138,9 @@ def proxy_admin_combined_text(
             for ref in row.active_accesses
         ) or t("none")
         lines.append(f"👤 {code(row.telegram_user_id)} {username}")
-        lines.append(f"  active: {h(active)}")
+        lines.append(t("proxy_admin_user_active", value=h(active)))
         if row.failed_count:
-            lines.append(f"  failed: {h(row.failed_count)}")
+            lines.append(t("proxy_admin_user_failed", n=h(row.failed_count)))
     if stats.hidden_users > 0:
         lines.append(t("proxy_stats_hidden_users", n=stats.hidden_users))
     lines.extend(["", t("proxy_stats_traffic_note")])
@@ -1207,18 +1194,17 @@ def system_diagnostics_text(
     *,
     disabled_modules: list[ProtocolModule] | None = None,
 ) -> str:
-    overall = result.overall.upper()
     ts = result.timestamp[:19].replace("T", " ") + " UTC"
     lines = [
-        t("diag_title", overall=h(overall)),
+        t("diag_title", overall=h(say_code("health", result.overall))),
         f"<i>{h(ts)}</i>",
         "",
     ]
     for item in result.checks:
         icon = _STATUS_ICONS.get(item.status, "?")
-        lines.append(f"{icon} {h(item.message)}")
+        lines.append(f"{icon} {h(say(item.message))}")
         if item.details:
-            lines.append(f"  └ {h(item.details)}")
+            lines.append(f"  └ {h(say(item.details))}")
     if disabled_modules:
         lines.append("")
         lines.append(t("diag_disabled_modules"))
@@ -1226,10 +1212,10 @@ def system_diagnostics_text(
             label = PROTOCOL_DISPLAY.get(m.name, m.name)
             if m.uninstalled_at:
                 ts_part = f" ({m.uninstalled_at[:10]})"
-                lines.append(f"🗑 {h(label)}: UNINSTALLED — {h(t('module_status_uninstalled_short'))}{h(ts_part)}")
+                lines.append(f"🗑 {h(label)}: {h(t('module_status_uninstalled_short'))}{h(ts_part)}")
                 continue
             ts_part = t("diag_module_disabled_since", date=m.disabled_at[:10]) if m.disabled_at else ""
-            lines.append(f"✗ {h(label)}: DISABLED{h(ts_part)}")
+            lines.append(f"✗ {h(label)}: {h(t('diag_module_disabled'))}{h(ts_part)}")
     return "\n".join(lines)
 
 
@@ -1245,7 +1231,7 @@ def announcement_batches_text(batches: list[AnnouncementBatch]) -> str:
         entry = [
             "",
             t("announce_batch_title", id=h(batch.id)),
-            f"{t('field_status')}: {h(batch.status)}",
+            f"{t('field_status')}: {h(say_code('batch_status', batch.status))}",
             f"{t('announce_batch_total')}: {h(batch.total_count)}",
             f"{t('announce_batch_sent')}: {h(batch.success_count)}",
             f"{t('announce_batch_failed')}: {h(batch.failed_count)}",
@@ -1271,7 +1257,7 @@ def access_request_text(request: AccessRequest) -> str:
         f"{t('request_title', id=request.id)}\n"
         f"{t('field_tg_id')}: {code(request.telegram_user_id)}\n"
         f"{t('field_username')}: {h(username)}\n"
-        f"{t('field_status')}: {h(request.status.value)}\n"
+        f"{t('field_status')}: {h(say_code('request_status', request.status.value))}\n"
         f"{t('field_created')}: {h(format_msk_datetime(request.requested_at))}"
     )
 
@@ -1283,7 +1269,7 @@ def access_request_decision_confirm_text(request: AccessRequest, action: str) ->
         f"{t('decision_confirm_title', action=action_text)}\n"
         f"{t('field_tg_id')}: {code(request.telegram_user_id)}\n"
         f"{t('field_username')}: {h(username)}\n"
-        f"{t('field_status')}: {h(request.status.value)}\n"
+        f"{t('field_status')}: {h(say_code('request_status', request.status.value))}\n"
         f"{t('field_created')}: {h(format_msk_datetime(request.requested_at))}"
     )
 
@@ -1643,17 +1629,17 @@ def _sparkline(values: tuple[float, ...]) -> str:
 
 
 def _format_uptime(seconds: float) -> str:
-    """Render an uptime duration as ``Xд Yч Zм`` (omitting zero leading units)."""
+    """Render an uptime duration as ``Xд Yч Zм`` in the reader's language (omitting zero leading units)."""
     total = int(seconds)
     days, rem = divmod(total, 86400)
     hours, rem = divmod(rem, 3600)
     minutes = rem // 60
     parts: list[str] = []
     if days:
-        parts.append(f"{days}д")
+        parts.append(t("uptime_days", n=days))
     if hours or days:
-        parts.append(f"{hours}ч")
-    parts.append(f"{minutes}м")
+        parts.append(t("uptime_hours", n=hours))
+    parts.append(t("uptime_minutes", n=minutes))
     return " ".join(parts)
 
 

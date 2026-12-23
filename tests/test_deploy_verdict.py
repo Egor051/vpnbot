@@ -28,11 +28,12 @@ from types import ModuleType
 import pytest
 
 from bot.deploy_views import deploy_failure_text, deploy_warnings_text
-from i18n import t
+from i18n import t, use_locale
 from services.deploy_result import (
     DEPLOY_REASONS,
     DEPLOY_STEPS,
     REASON_STEPS,
+    DeployFailure,
     DeployWarning,
     deploy_failure_from,
     deploy_warnings_from,
@@ -205,7 +206,9 @@ def test_the_failure_block_escapes_and_names_cause_step_lines_and_log() -> None:
         "reason": "upstream", "step": "verify", "excerpt": ["FAIL: <TCP> & co"], "log": "/root/deploy-1.log",
     }))
     assert t("deploy_reason_upstream") in text and t("deploy_step_verify") in text
-    assert "FAIL: &lt;TCP&gt; &amp; co" in text and "<pre>" in text and "/root/deploy-1.log" in text
+    assert "FAIL: &lt;TCP&gt; &amp; co" in text and "/root/deploy-1.log" in text
+    with use_locale("en"):
+        assert "<pre>FAIL: &lt;TCP&gt; &amp; co</pre>" in deploy_failure_text(DeployFailure("tests", excerpt=("FAIL: <TCP> & co",)))
     assert "⚠️" in deploy_warnings_text((DeployWarning("upstream_preexisting", "a<b"),))
     assert "a&lt;b" in deploy_warnings_text((DeployWarning("unknown_code", "a<b"),))
 

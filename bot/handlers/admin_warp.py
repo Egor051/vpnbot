@@ -24,6 +24,7 @@ from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
+from services.service_text import say
 from utils.formatting import code, h
 from warp.config_validator import WarpConfigError, validate_amnezia_config
 from warp.manager import WarpManager
@@ -51,7 +52,7 @@ def _split_routes_value(split_status: SplitStatus) -> str:
         table = "?" if split_status.n_table is None else str(split_status.n_table)
         return t(
             "warp_routes_drift",
-            marker=split_status.intended_state,
+            marker=t("dashboard_warp_on" if split_status.intended_state == "on" else "dashboard_warp_off"),
             table=table,
             count=split_status.n_list,
         )
@@ -88,7 +89,7 @@ def warp_main_text(
         lines.append(t("warp_routes_hint"))
     if last_error:
         lines.append("")
-        lines.append(t("warp_last_error", error=h(last_error)))
+        lines.append(t("warp_last_error", error=h(say(last_error))))
     return "\n".join(lines)
 
 
@@ -425,7 +426,7 @@ async def warp_upload_receive(message: Message, state: FSMContext, services: Ser
             validate_amnezia_config(config_text)
         except WarpConfigError as exc:
             await message.answer(
-                t("warp_config_invalid", error=h(str(exc))),
+                t("warp_config_invalid", error=h(say(str(exc)))),
                 reply_markup=upload_keyboard,
             )
             return

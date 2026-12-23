@@ -483,7 +483,10 @@ class ProxyAccessRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise InvalidTransition(f"Proxy access {access_id} is already revoked or deleted")
+            raise InvalidTransition(
+                f"Proxy access {access_id} is already revoked or deleted",
+                key="err_proxy_already_revoked", params={"access_id": access_id},
+            )
 
     async def mark_inactive(self, access_id: int, actor_user_id: int, now: str, *, reason: str | None = None) -> None:
         """Mark a proxy access as inactive, raising if already inactive, revoked, or deleted."""
@@ -503,7 +506,10 @@ class ProxyAccessRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise InvalidTransition(f"Proxy access {access_id} is already inactive, revoked or deleted")
+            raise InvalidTransition(
+                f"Proxy access {access_id} is already inactive, revoked or deleted",
+                key="err_proxy_already_inactive", params={"access_id": access_id},
+            )
 
     async def mark_deleted(self, access_id: int, actor_user_id: int, now: str, *, reason: str | None = None) -> None:
         """Mark a proxy access as deleted, raising if already deleted."""
@@ -523,7 +529,10 @@ class ProxyAccessRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise InvalidTransition(f"Proxy access {access_id} is already deleted")
+            raise InvalidTransition(
+                f"Proxy access {access_id} is already deleted",
+                key="err_proxy_already_deleted", params={"access_id": access_id},
+            )
 
     async def lifecycle_stats(self) -> ProxyLifecycleStats:
         """Return aggregate proxy lifecycle counts broken down by type, status, and MTProto mode."""

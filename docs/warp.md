@@ -536,7 +536,7 @@ Note the consequence of a scope: if the same prefixes also exist as *manual*
 entries — which is the case on a host whose list was originally seeded by hand from
 `goog.json` — the scoped subtraction is inert, because the manual copies
 re-introduce exactly the ranges being carved out. The panel offers **«Перенести
-manual → feed»**, which drops the manual prefixes an enabled add-source already
+в источники»**, which drops the manual prefixes an enabled add-source already
 covers. It is a manual action with a delta preview and a confirmation; nothing is
 migrated automatically.
 

@@ -415,7 +415,7 @@ def test_a_test_over_the_limit_stops_phase1_with_tests_oom_and_no_rerun(tmp_path
     text = deploy_failure_text(failure)
     assert t("deploy_reason_tests_oom") in text
     assert t("deploy_tests_oom_at", n=2, total="3", nodeid=code("tests/test_m.py::test_hog")) in text
-    assert t("deploy_tests_oom_limit", memory_max=code("640M"), swap_max=code("512M"), peak="1152 MiB") in text
+    assert t("deploy_tests_oom_limit", memory_max=code("640M"), swap_max=code("512M"), peak=t("deploy_tests_oom_peak_mib", n=1152)) in text
 
 
 def test_the_russian_message_names_the_test_n_of_m(tmp_path: Path) -> None:

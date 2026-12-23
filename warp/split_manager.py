@@ -37,6 +37,7 @@ from adapters.privileged_helpers import PrivilegedHelperRunner
 from adapters.shell_runner import ShellRunner
 from i18n import t
 from services.errors import InvalidOperation
+from services.service_text import say
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -429,7 +430,8 @@ class WarpSplitManager:
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "no output").strip()[:256]
             await self._restore_previous(previous, detail)
-            raise WarpSplitError(t("warp_split_err_helper_failed", rc=result.returncode, detail=detail))
+            said: dict[str, object] = {"rc": result.returncode, "detail": detail}
+            raise WarpSplitError(t("warp_split_err_helper_failed", **said), key="warp_split_err_helper_failed", params=said)
 
         new_entries = set(cidr_list)
         outcome = ApplyOutcome(
@@ -458,30 +460,28 @@ class WarpSplitManager:
         and re-applies the old list.
         """
         if previous is None or not previous.strip():
-            await self._alert(t("warp_split_alert_no_previous", detail=h(detail)))
+            await self._alert("warp_split_alert_no_previous", detail=detail)
             return
         try:
             restore = await self._runner.run(
                 self._apply_helper_path, [], input_text=previous, timeout=30.0
             )
         except Exception as exc:
-            await self._alert(
-                t("warp_split_alert_rollback_crashed", error=h(exc), detail=h(detail))
-            )
+            await self._alert("warp_split_alert_rollback_crashed", error=str(exc), detail=detail)
             return
         if restore.returncode != 0:
-            await self._alert(
-                t("warp_split_alert_rollback_failed", rc=restore.returncode, detail=h(detail))
-            )
+            await self._alert("warp_split_alert_rollback_failed", rc=str(restore.returncode), detail=detail)
         else:
-            await self._alert(t("warp_split_alert_restored", detail=h(detail)))
+            await self._alert("warp_split_alert_restored", detail=detail)
 
-    async def _alert(self, text: str) -> None:
-        logger.error("%s", text)
+    async def _alert(self, key: str, **said: str) -> None:
+        """The alert *key*: what the helper said is whole in the log and said in the reader's
+        language in the message."""
+        logger.error("%s", t(key, **said))
         if self._on_alert is None:
             return
         try:
-            await self._on_alert(text)
+            await self._on_alert(t(key, **{name: h(say(value)) for name, value in said.items()}))
         except Exception:
             logger.warning("warp-split: alert delivery failed", exc_info=True)
 
@@ -515,7 +515,10 @@ class WarpSplitManager:
         result = await self._runner.run(self._state_helper_path, [verb], timeout=60.0)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "no output").strip()[:256]
-            raise WarpSplitError(f"state helper '{verb}' failed (rc={result.returncode}): {detail}")
+            raise WarpSplitError(
+                f"state helper '{verb}' failed (rc={result.returncode}): {detail}",
+                key="err_split_state_failed", params={"verb": verb, "returncode": result.returncode, "detail": detail},
+            )
 
     # ── status (always works — both on and off, never raises) ───────────────────
 
@@ -653,7 +656,7 @@ class WarpSplitManager:
             try:
                 net = ipaddress.ip_network(token, strict=False)
             except ValueError as exc:
-                raise WarpSplitError(t("warp_split_err_invalid_cidr", token=token, error=exc)) from exc
+                raise WarpSplitError(t("warp_split_err_invalid_cidr", token=token)) from exc
             if net.version != 4:
                 raise WarpSplitError(t("warp_split_err_ipv4_only", token=token))
             if net.prefixlen == 0:
@@ -835,9 +838,9 @@ def _validate_add(
 
     try:
         net = ipaddress.ip_network(token, strict=False)
-    except ValueError as exc:
+    except ValueError:
         result.status = "rejected"
-        result.note = t("warp_split_note_invalid_cidr", error=exc)
+        result.note = t("warp_split_note_invalid_cidr")
         return
 
     if net.version != 4:
@@ -900,9 +903,9 @@ def _validate_del(token: str, result: CidrResult, current: set[str]) -> None:
 
     try:
         net = ipaddress.ip_network(token, strict=False)
-    except ValueError as exc:
+    except ValueError:
         result.status = "not_found"
-        result.note = t("warp_split_note_invalid_cidr", error=exc)
+        result.note = t("warp_split_note_invalid_cidr")
         return
 
     if net.version != 4:

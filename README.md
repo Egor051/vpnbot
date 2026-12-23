@@ -381,7 +381,7 @@ operations remain in [docs/operations.md](docs/operations.md).
 The bot marks a backend DEGRADED when reconciliation cannot prove that SQLite and the server
 runtime are safe to mutate automatically. DEGRADED is backend-specific — e.g. Xray DEGRADED
 blocks only Xray create/revoke/delete; other backends keep working unless they are also
-DEGRADED. The admin panel's `Диагностика backend` shows `OK`/`DEGRADED` per backend with a
+DEGRADED. The admin panel's `Диагностика серверов` shows `OK`/`DEGRADED` per backend with a
 non-secret reason. Recovery procedures for each backend are in
 [docs/operations.md](docs/operations.md#degraded-recovery).
 

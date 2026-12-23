@@ -11,7 +11,7 @@ from models.dto import ProxyAccess, TelegramUserProfile
 from models.enums import AuditEntityType, ProxyAccessStatus, ProxyAccessType, UserRole
 from repositories.proxy_accesses import ProxyAccessRepository
 from services.audit import AuditService
-from services.backend_health import BackendHealth
+from services.backend_health import CREATE_NOT_UNDONE, BackendHealth
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.proxy_endpoint import ProxyEndpoints, socks5_tg_link, socks5_url
 from services.user_locks import UserLockManager
@@ -122,7 +122,10 @@ class Socks5Service:
                         details={"owner_user_id": profile.telegram_user_id, "login": login, "error": error},
                     )
                     if error != str(exc):
-                        raise InvalidOperation("SOCKS5 apply failed; raw password was redacted. Contact admin.") from None
+                        raise InvalidOperation(
+                            "SOCKS5 apply failed; raw password was redacted. Contact admin.",
+                            key="err_socks5_create_failed",
+                        ) from None
                     raise
                 try:
                     await self.accesses.mark_active(access.id, self.clock.now(), payload=payload, public_payload=public_payload)
@@ -389,7 +392,10 @@ class Socks5Service:
                         access, login, "startup reconciliation: Linux user not found"
                     )
                 except Exception as exc:
-                    raise InvalidOperation(f"SOCKS5 {login}: {self._redact_value(str(exc), password)}") from None
+                    raise InvalidOperation(
+                        f"SOCKS5 {login}: {self._redact_value(str(exc), password)}",
+                        key="err_socks5_failed", params={"login": login, "error": self._redact_value(str(exc), password)},
+                    ) from None
                 await self.accesses.mark_active(
                     access.id,
                     self.clock.now(),
@@ -474,13 +480,13 @@ class Socks5Service:
         prefix = self.settings.socks5_login_prefix
         max_suffix_len = 32 - len(prefix) - len(str(owner_user_id)) - 1
         if max_suffix_len < 4:
-            raise InvalidOperation("SOCKS5_LOGIN_PREFIX слишком длинный для Linux login")
+            raise InvalidOperation("SOCKS5_LOGIN_PREFIX слишком длинный для Linux login", key="err_socks5_prefix_long")
         for _ in range(10):
             suffix = secrets.token_hex(min(4, max_suffix_len // 2))
             login = f"{prefix}{owner_user_id}_{suffix}"
             if await self.accesses.find_by_socks5_login(login) is None and not await self.adapter.exists(login):
                 return login
-        raise InvalidOperation("Не удалось сгенерировать уникальный SOCKS5 login")
+        raise InvalidOperation("Не удалось сгенерировать уникальный SOCKS5 login", key="err_socks5_no_unique_login")
 
     def _payload(self, login: str, password: str) -> dict[str, object]:
         self._port()
@@ -515,13 +521,16 @@ class Socks5Service:
         async with self._lock:
             access = await self._get_access(access_id)
             if access.status != ProxyAccessStatus.ACTIVE or access.access_type != ProxyAccessType.SOCKS5:
-                raise InvalidOperation("SOCKS5-доступ не активен")
+                raise InvalidOperation("SOCKS5-доступ не активен", key="err_socks5_not_active")
             login = str(access.payload.get("login") or "")
             password = self._generate_password()
             try:
                 await self.adapter.set_password(login, password)
             except Exception as exc:
-                raise InvalidOperation(f"SOCKS5 {login}: {self._redact_value(str(exc), password)}") from None
+                raise InvalidOperation(
+                    f"SOCKS5 {login}: {self._redact_value(str(exc), password)}",
+                    key="err_socks5_failed", params={"login": login, "error": self._redact_value(str(exc), password)},
+                ) from None
             payload = {**access.payload, **self._payload(login, password)}
             await self.accesses.update_payloads(access.id, self.clock.now(), payload=payload,
                                                 public_payload={**access.public_payload, **self._public_payload(login)})
@@ -537,7 +546,7 @@ class Socks5Service:
 
     def _port(self) -> int:
         if self.settings.socks5_port is None:
-            raise InvalidOperation("SOCKS5_PORT не настроен")
+            raise InvalidOperation("SOCKS5_PORT не настроен", key="err_socks5_no_port")
         return self.settings.socks5_port
 
     def _ensure_enabled(self) -> None:
@@ -587,7 +596,7 @@ class Socks5Service:
             except Exception as lock_error:
                 self.backend_health.mark_degraded(
                     ProxyAccessType.SOCKS5,
-                    "post-apply mark_active failed and compensation failed",
+                    CREATE_NOT_UNDONE,
                 )
                 logger.critical(
                     "SOCKS5 create compensation failed after DB mark_active failure for access_id=%s login=%s",

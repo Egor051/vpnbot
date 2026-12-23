@@ -32,7 +32,7 @@ from bot.handlers.admin_warp_split import (
     _format_add_report,
     _format_del_report,
 )
-from bot.handlers.common import answer_callback_error, answer_message_error
+from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.keyboards.warp_split_keyboard import (
     split_clamp_page,
     split_page_slice,
@@ -197,7 +197,7 @@ async def warp_split_add_receive(message: Message, state: FSMContext, services: 
         await _answer_panel(message, services, prefix=report)
     except InvalidOperation as exc:
         await state.clear()
-        await _answer_panel(message, services, prefix=t("warp_split_reject", error=h(exc)))
+        await _answer_panel(message, services, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await state.clear()
         await answer_message_error(message, exc)
@@ -237,7 +237,7 @@ async def warp_split_del_execute(callback: CallbackQuery, services: Services, st
         await _render_panel(callback, services, 0, prefix=_format_del_report(results, changed=changed))
     except InvalidOperation as exc:
         # guard-reject / del-to-empty / helper failure — show it, don't crash.
-        await _render_panel(callback, services, 0, prefix=t("warp_split_reject", error=h(exc)))
+        await _render_panel(callback, services, 0, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -292,6 +292,6 @@ async def warp_split_apply(callback: CallbackQuery, services: Services, state: F
             note += "\n" + filtered_note(outcome.filtered)
         await _render_panel(callback, services, 0, prefix=note)
     except InvalidOperation as exc:
-        await _render_panel(callback, services, 0, prefix=t("warp_split_apply_error", error=h(exc)))
+        await _render_panel(callback, services, 0, prefix=t("warp_split_apply_error", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_callback_error(callback, exc)

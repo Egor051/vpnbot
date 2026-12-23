@@ -77,7 +77,7 @@ STRINGS: dict[str, str] = {
     "field_updated_at": "Обновлено",
     "field_reason": "Причина",
     "field_tg_id": "Telegram ID",
-    "field_username": "Username",
+    "field_username": "Имя пользователя",
     "field_role": "Роль",
     "field_name": "Имя",
     "field_current_role": "Текущая роль",
@@ -158,12 +158,14 @@ STRINGS: dict[str, str] = {
     "unblock_no_auto_fix": "Разблокировка восстановит доступ к боту, но не восстановит доступ Xray/AWG на сервере автоматически.",
     "unblock_reason_revoke_errors": "предыдущая блокировка завершилась с ошибками отзыва: {count}",
     "unblock_reason_live_access": "ключей/доступов в статусах, где доступ мог сохраниться: {count}",
-    "unblock_reason_static_mtproto": "static-MTProto деактивирован, но общий секрет работает до ротации MTPROTO_SECRET: {count}",
+    "unblock_reason_static_mtproto": (
+        "общий MTProto-доступ отключён, но общий секрет работает до ротации MTPROTO_SECRET: {count}"
+    ),
     "unblock_confirm_success": "После подтверждения пользователь снова получит доступ к боту.",
     "unblock_success": "Пользователь разблокирован. Незавершённые диалоги сброшены, сценарии начнутся заново.",
     "unblock_vpn_check_warning": (
-        "Внимание: перед разблокировкой были признаки неполного отзыва VPN-доступа. "
-        "Проверьте Xray/AWG runtime и config вручную."
+        "Внимание: перед разблокировкой были признаки неполного отзыва VPN-доступа. Проверьте службы Xray и AWG и "
+        "их конфиги вручную."
     ),
     # ── audit log ─────────────────────────────────────────────────────────────
     "audit_title": "<b>Логи действий</b>",
@@ -190,21 +192,20 @@ STRINGS: dict[str, str] = {
     "proxy_no_accesses": "<b>Прокси</b>\n\nУ вас пока нет прокси-доступов.",
     "proxy_unavailable": "<b>Прокси</b>\n\nПрокси сейчас недоступны.",
     "mtproto_managed_note": (
-        "Это индивидуальный MTProto-доступ. "
-        "При блокировке пользователя этот MTProto secret будет отозван."
+        "Это индивидуальный MTProto-доступ. При блокировке пользователя этот секрет MTProto будет отозван."
     ),
-    "mtproto_static_note": (
-        "Это общий MTProto-доступ. "
-        "Индивидуальный серверный отзыв в static mode невозможен."
-    ),
+    "mtproto_static_note": "Это общий MTProto-доступ. Отозвать его у одного пользователя нельзя: секрет один на всех.",
     "mtproto_variant1": "Вариант 1 — обычный, попробуйте сначала:",
-    "mtproto_variant2": "Вариант 2 — с random padding dd, если первый не работает:",
-    "mtproto_try_note": "Сначала попробуйте первый вариант. Если он не работает или плохо грузит медиа — попробуйте второй вариант с dd.",
+    "mtproto_variant2": "Вариант 2 — со случайным дополнением (префикс <code>dd</code>), если первый не работает:",
+    "mtproto_try_note": (
+        "Сначала попробуйте первый вариант. Если он не работает или плохо грузит медиа — попробуйте второй, с "
+        "префиксом <code>dd</code>."
+    ),
     "mtproto_single_link": "Ссылка на прокси:",
     "mtproto_secret_class_line": "• статический секрет: {value}",
-    "mtproto_secret_class_plain": "32 hex-символа",
-    "mtproto_secret_class_dd": "с префиксом dd (ссылки строятся без него)",
-    "mtproto_secret_class_ee": "fake-TLS (ee): одна ссылка, без варианта dd",
+    "mtproto_secret_class_plain": "32 шестнадцатеричных символа",
+    "mtproto_secret_class_dd": "с префиксом <code>dd</code> (ссылки строятся без него)",
+    "mtproto_secret_class_ee": "fake-TLS (<code>ee</code>): одна ссылка, без варианта <code>dd</code>",
     "mtproto_secret_class_invalid": "⚠️ формат не распознан — статические ссылки выключены; исправьте MTPROTO_SECRET",
     "mtproto_secret_class_empty": "не задан",
     "socks5_tg_link": "➕ Добавить прокси в Telegram",
@@ -222,7 +223,9 @@ STRINGS: dict[str, str] = {
     "proxy_stats_no_users": "Пользователей с прокси-доступами нет.",
     "proxy_stats_hidden_users": "Скрыто ещё пользователей: {n}.",
     "proxy_stats_traffic_note": "Трафик: учёт по каждому пользователю для SOCKS5/MTProto сейчас недоступен; приблизительные цифры не показываются.",
-    "proxy_socks5_traffic_note": "Трафик: статистика трафика недоступна для этого типа прокси без индивидуального (per-login) учёта в Dante.",
+    "proxy_socks5_traffic_note": (
+        "Трафик: статистика трафика недоступна для этого типа прокси : Dante не считает его по логинам."
+    ),
     "proxy_runtime_unavailable": "Состояние на сервере: недоступно",
     # ── proxy stat access lines ───────────────────────────────────────────────
     "proxy_stat_status": "Статус",
@@ -516,7 +519,7 @@ STRINGS: dict[str, str] = {
     "notify_admin_new_request": (
         "<b>Новая заявка на доступ</b>\n"
         "Telegram ID: <code>{user_id}</code>\n"
-        "Username: {username}\n"
+        "Имя пользователя: {username}\n"
         "Заявка: #{request_id}"
     ),
     # ── admin handler ─────────────────────────────────────────────────────────
@@ -546,10 +549,15 @@ STRINGS: dict[str, str] = {
     "announce_schedule_prompt": "Введите дату и время отправки в формате ДД.ММ.ГГГГ ЧЧ:ММ (московское время):",
     "announce_invalid_time": "Неверный формат или время в прошлом.\nВведите дату и время в формате ДД.ММ.ГГГГ ЧЧ:ММ (московское время):",
     "announce_session_expired": "Сессия устарела, начните заново.",
-    "announce_scheduled": "Объявление запланировано.\nBatch #{batch_id}\nПолучателей: {total}\nВремя отправки: {time} МСК",
+    "announce_scheduled": (
+        "Объявление запланировано.\n"
+        "Рассылка #{batch_id}\n"
+        "Получателей: {total}\n"
+        "Время отправки: {time} МСК"
+    ),
     "announce_update_list": "Обновляю список...",
-    "batch_cancelled": "Batch #{id} отменён.",
-    "batch_already_cancelled": "Batch #{id} уже был отменён.",
+    "batch_cancelled": "Рассылка #{id} отменена.",
+    "batch_already_cancelled": "Рассылка #{id} уже была отменена.",
     "batch_resume_sending": "Восстанавливаю отправку...",
     "batch_processed": "Рассылка #{id} обработана.\nПолучателей: {total}; успешно: {success}; ошибок: {failed}; заблокировали бота (пропущены): {blocked}.",
     "request_already_processed_msg": "Заявка уже была обработана.",
@@ -565,8 +573,17 @@ STRINGS: dict[str, str] = {
     "user_already_unblocked": "Пользователь уже не заблокирован.",
     "user_role_changed_since": "Роль пользователя уже изменилась — действие не выполнено. Ниже актуальные действия.",
     "user_blocked_success": "Пользователь заблокирован.\nОтключено VPN-ключей: {keys}\nОтключено прокси-доступов: {proxies}\nОшибок: 0\nТеперь пользователю доступен только /start для повторной заявки.",
-    "user_blocked_with_errors": "Пользователь заблокирован в боте, но не весь серверный доступ удалось отключить автоматически.\nОтключено VPN-ключей: {keys}\nОтключено прокси-доступов: {proxies}\nОшибок: {errors}\nПроверьте Xray/AWG/SOCKS5/MTProto runtime и config вручную.",
-    "static_mtproto_block_warning": "⚠️ MTProto работает в режиме static: общий секрет продолжает работать для всех пользователей. Чтобы лишить доступа — смените MTPROTO_SECRET и перезапустите прокси.",
+    "user_blocked_with_errors": (
+        "Пользователь заблокирован в боте, но не весь серверный доступ удалось отключить автоматически.\n"
+        "Отключено VPN-ключей: {keys}\n"
+        "Отключено прокси-доступов: {proxies}\n"
+        "Ошибок: {errors}\n"
+        "Проверьте службы Xray, AWG, SOCKS5 и MTProto и их конфиги вручную."
+    ),
+    "static_mtproto_block_warning": (
+        "⚠️ MTProto работает с общим секретом: он продолжает работать для всех пользователей. Чтобы лишить доступа "
+        "— смените MTPROTO_SECRET и перезапустите прокси."
+    ),
     "notify_user_blocked": "Ваш доступ был заблокирован администратором.",
     "action_stale": "Действие устарело, начните выдачу заново",
     "action_stale_msg": "Действие устарело, начните выдачу заново.",
@@ -657,17 +674,18 @@ STRINGS: dict[str, str] = {
     # ── инварианты хоста (scripts/vpn-bot-host-check, docs/host-state.ru.md) ────
     "host_check_alert": (
         "🛑 <b>Состояние хоста: на сервере {role} изменения</b>\n"
-        "Проверка {at}: BEATEN/MISMATCH {fatal}, LATENT {latent}. Новое:\n"
-        "{lines}\n\n"
-        "BEATEN/MISMATCH — значение из репозитория не действует; следующий деплой остановится в Phase 1. "
-        "LATENT — сейчас верно, но перевернётся, если убрать файл-победитель. "
+        "Проверка {at}: не действует: {fatal}, сработает позже: {latent}. Новое:\n"
+        "{lines}\n"
+        "\n"
+        "«Не действует» — значение из репозитория перебито другим файлом, следующее обновление остановится до "
+        "начала изменений. «Сработает позже» — сейчас верно, но изменится, если убрать файл, который действует. "
         "Строки: /var/lib/vpn-bot-host-check/last.json, docs/host-state.ru.md."
     ),
-    "host_check_alert_line": "• <b>{verdict}</b> {family} <code>{setting}</code> — {text}",
+    "host_check_finding": "• {setting} ({family}): {verdict}{text}",
     "host_check_alert_more": "• … и ещё {count} (см. last.json)",
     "host_check_cleared": (
         "✅ <b>Состояние хоста: сервер {role} снова в норме</b>\n"
-        "Проверка {at}: BEATEN/MISMATCH больше нет."
+        "Проверка {at}: все значения из репозитория действуют."
     ),
     # ── SSH port migration (SSH_PORT, docs/host-state.md#the-ssh-port) ──────────
     "ssh_port_started": (
@@ -699,8 +717,10 @@ STRINGS: dict[str, str] = {
     ),
     "ufw_deadman_confirmed": "✅ <b>UFW: смена подтверждена</b>\n{changes}\nДоказательство: {proof} ({at}).",
     "ufw_deadman_reverted": (
-        "↩️ <b>UFW: смена откатилась</b>\n{changes}\n"
-        "Доказательства не было — прежняя политика вернулась ({at}). Следующий apply попробует снова."
+        "↩️ <b>UFW: смена откатилась</b>\n"
+        "{changes}\n"
+        "Доказательства не было — прежняя политика вернулась ({at}). Бот попробует снова при следующем применении "
+        "правил."
     ),
     "btn_ufw_confirm": "✅ Подтвердить: SSH отвечает",
     "ufw_confirmed_alert": "Принято: смена UFW остаётся.",
@@ -709,8 +729,8 @@ STRINGS: dict[str, str] = {
     "ufw_confirm_failed": "vpn-bot-ufw-apply не принял подтверждение — подробности в журнале бота.",
     "module_firewall_ok": "🧱 UFW: {summary}",
     "module_firewall_failed": (
-        "⚠️ UFW не приведён к набору: {summary}. Протокол переключён; firewall догонит следующий деплой "
-        "(подробности в bot.log)."
+        "⚠️ UFW не приведён к набору: {summary}. Протокол переключён; правила UFW исправит следующее обновление "
+        "бота (подробности в bot.log)."
     ),
     "module_uninstall_ufw_by_helper": (
         "• правила протокола снимет vpn-bot-ufw-apply сразу после удаления: маркер выводит модуль из набора UFW"
@@ -720,7 +740,12 @@ STRINGS: dict[str, str] = {
     "relays_title": "<b>🛰 Relay</b>",
     "relays_intro": "Relay — промежуточный сервер, который пересылает трафик на этот сервер; ключ «через relay» отличается от прямого только адресом в ссылке и меткой в названии. Здесь все relay — и поставленные ботом, и настроенные вручную. Relay с агентом бот обслуживает сам по SSH (обновление, порты и цель, снятие с хоста); relay без агента работает как прежде — агента можно подключить на его странице, ключи не меняются. Новый relay добавляется одной командой: «➕ Добавить relay».",
     "relays_empty": "Relay пока нет. «➕ Добавить relay» выдаст одну команду для нового сервера — после этого relay можно будет выбрать при создании ключа.",
-    "relays_list_line": "{icon} <b>{label}</b> · {name} → {host}\n{state} · {subs} · {basic} · активных ключей: {keys}\nHealth: {health}\nУправление: {managed}",
+    "relays_list_line": (
+        "{icon} <b>{label}</b> · {name} → {host}\n"
+        "{state} · {subs} · {basic} · активных ключей: {keys}\n"
+        "Состояние: {health}\n"
+        "Управление: {managed}"
+    ),
     "relay_state_on": "включён",
     "relay_state_off": "выключен",
     "relay_subs_on": "в подписках",
@@ -731,23 +756,23 @@ STRINGS: dict[str, str] = {
     "relay_name_immutable": "(не меняется)",
     "relay_field_label": "Метка в названии ключа",
     "relay_field_host": "Хост для ссылок",
-    "relay_field_source_ips": "Source IPs",
+    "relay_field_source_ips": "IP-адреса источника",
     "relay_field_state": "Состояние",
     "relay_field_subs": "Подписки",
     "relay_field_keys": "Активных ключей",
-    "relay_field_health": "Health",
+    "relay_field_health": "Состояние",
     "relay_field_note": "Заметка",
     "btn_relay_add": "➕ Добавить relay",
     "btn_relays_back": "⬅️ К списку relay",
     "btn_relay_edit_host": "✏️ Хост ссылок",
-    "btn_relay_edit_src": "✏️ Source IPs",
+    "btn_relay_edit_src": "✏️ IP-адреса источника",
     "btn_relay_edit_label": "✏️ Переименовать",
     "btn_relay_edit_note": "✏️ Заметка",
     "btn_relay_disable": "⏸ Выключить",
     "btn_relay_enable": "▶️ Включить",
     "btn_relay_check": "🔍 Проверить сейчас",
     "btn_relay_delete": "🗑 Удалить",
-    "btn_relay_add_source_ip": "➕ Добавить {ip} в source IPs",
+    "btn_relay_add_source_ip": "➕ Добавить {ip} к адресам источника",
     "btn_relay_delete_confirm": "🗑 Удалить relay",
     "btn_relay_delete_with_keys": "🗑 Удалить ключи и relay",
     "btn_relay_disable_instead": "⏸ Отключить вместо удаления",
@@ -758,18 +783,19 @@ STRINGS: dict[str, str] = {
     "relay_saved_short": "Сохранено",
     "relay_unchanged": "Ничего не изменилось.",
     "relay_host_changed": (
-        "✅ Host изменён на {host}.\n\n"
-        "Подписки уже указывают на новый адрес. Одиночные relay-ключи ({count} шт.) нужно "
-        "переимпортировать — в их ссылках остался старый адрес. Чтобы этого избегать, используйте DNS-имя."
+        "✅ Хост изменён на {host}.\n"
+        "\n"
+        "Подписки уже указывают на новый адрес. Одиночные relay-ключи ({count} шт.) нужно переимпортировать — в их "
+        "ссылках остался старый адрес. Чтобы этого избегать, используйте DNS-имя."
     ),
     "relay_suggest_source_ip": (
-        "ℹ️ Host — IPv4-адрес {ip}, которого нет в source IPs. Обычно relay отправляет трафик "
-        "с того же адреса — его можно добавить кнопкой ниже."
+        "ℹ️ Хост — IPv4-адрес {ip}, которого нет среди адресов источника. Обычно relay отправляет трафик с того же "
+        "адреса — его можно добавить кнопкой ниже."
     ),
     "relay_edit_host_prompt": "Новый хост для ссылок «{label}» (сейчас {value}): DNS-имя (лучше) или IPv4-адрес. Подписки подхватят его сами, одиночные ключи придётся переимпортировать.",
     "relay_edit_src_prompt": (
-        "Новые source IPs для «{label}» (сейчас {value}): IPv4 или CIDR через запятую. "
-        "Список заменяется целиком."
+        "Новые IP-адреса источника для «{label}» (сейчас {value}): IPv4 или CIDR через запятую. Список заменяется "
+        "целиком."
     ),
     "relay_edit_label_prompt": "Новое название (метка) для «{label}» (сейчас {value}) — так relay показывается в списках и в названии ключей, сразу перед флагом: до 16 символов, можно эмодзи, например <code>🇷🇺➜</code>. Имя {name} в ключах не меняется.",
     "relay_edit_note_prompt": (
@@ -811,7 +837,7 @@ STRINGS: dict[str, str] = {
     ),
     "err_relay_label_taken": "Метка «{value}» уже занята другим relay.",
     "err_relay_host_invalid": "«{value}» — не DNS-имя и не IPv4-адрес (IPv6 не поддерживается).",
-    "err_relay_host_required": "Укажите host relay.",
+    "err_relay_host_required": "Укажите хост relay.",
     "err_relay_source_ips_invalid": (
         "«{value}» — не IPv4-адрес и не CIDR-сеть. Пример: 203.0.113.7 или 203.0.113.0/28 "
         "(IPv6 не поддерживается)."
@@ -831,12 +857,12 @@ STRINGS: dict[str, str] = {
     "relay_reason_udp_down": "UDP {port} (Hysteria2) через relay не проходит",
     "relay_reason_tcp_udp_down": "TCP {port} и UDP {udp_port} через relay не проходят — ключи через relay не работают",
     "relay_reason_agent_unreachable": "трафик проходит, но агент не отвечает: {error}",
-    "relay_reason_agent_check": "трафик проходит, но проверка на самом relay (vpn-relay-apply check) не прошла: exit {rc}",
+    "relay_reason_agent_check": "трафик проходит, но проверка на самом relay не прошла, код {rc}",
     "relay_alert_warn": "🟡 <b>Relay «{label}» ({name}): {reason}</b>\nКлючи через relay работают; управлять relay из бота не получится, пока агент не ответит.\nПроверка: {host}:{port}",
     "relay_field_managed": "Управление",
     "relay_managed_agent": "агент {version}",
     "relay_managed_none": "⚠️ без агента",
-    "relay_managed_uninstalled": "⚠️ на relay выполнен uninstall, запись осталась",
+    "relay_managed_uninstalled": "⚠️ с relay всё снято, запись осталась",
     "relay_no_agent_hint": "Relay настроен вручную: бот меняет его поля, но не может обновить relay, сменить цель или порты и снять его с хоста. «🔗 Подключить агент» выдаст одну команду для этого сервера — имя, хост для ссылок, метка и ключи не изменятся.",
     "relay_attach_pending": "⏳ Код подключения агента действует до {until} — «⏳ Код подключения агента».",
     "relay_agent_block": "SSH: {ssh} · цель: {target} · {ports}",
@@ -844,7 +870,7 @@ STRINGS: dict[str, str] = {
     "relay_agent_status_at": "Статус агента от {at} UTC:",
     "relay_agent_status_live": "• DNAT сейчас на {target}",
     "relay_agent_status_units": "• юниты: {units}",
-    "relay_agent_status_check": "• vpn-relay-apply check: exit {rc}",
+    "relay_agent_status_check": "• проверка на relay: код {rc}",
     "relay_agent_status_version": "• версия: {version}",
     "relay_agent_status_update": "• последнее обновление: {state} — {message}",
     "relay_agent_status_input": "• входной фильтр: {status}",
@@ -870,7 +896,7 @@ STRINGS: dict[str, str] = {
     "btn_relay_agent_forward": "⚙️ Порты / цель",
     "btn_relay_detach": "🔌 Отключить агент",
     "btn_relay_detach_keep": "🔌 Отключить, relay не трогать",
-    "btn_relay_detach_uninstall": "🧹 Отключить и снять с relay (uninstall)",
+    "btn_relay_detach_uninstall": "🧹 Отключить и снять с relay",
     "btn_relay_delete_uninstall": "🗑 Снять с relay и удалить",
     "btn_relay_delete_with_keys_uninstall": "🗑 Снять с relay, удалить ключи и relay",
     "btn_relay_delete_record": "🗑 Удалить только запись",
@@ -887,23 +913,46 @@ STRINGS: dict[str, str] = {
     "relay_add_target_prompt_none": "<b>Шаг 3 из 3: куда пересылать</b>\n\nRelay <b>{name}</b> (ссылки → {host}) пересылает трафик на основной сервер по DNS-имени (не по IP). Отправьте DNS-имя этого сервера (например <code>vpn.example.com</code>).",
     "relay_attach_target_prompt": "Relay «{label}» пересылает трафик на основной сервер по DNS-имени. Отправьте DNS-имя этого сервера (например <code>vpn.example.com</code>) — его получит агент.",
     "relay_pairing_new": "🛰 <b>Новый relay {name}</b>\nСсылки → <code>{host}</code> · цель: <code>{target}</code> · {ports} · код действует до {until}\n\n1. На новом сервере (Ubuntu 24.04, root) выполните одну строку:\n{command}\n\n2. Установщик спросит только этот код (он уже в строке) и в конце напечатает адрес relay для SSH.\n3. Нажмите «🔌 Подключить» и отправьте этот адрес — бот подключится по SSH, проверит TCP и UDP и добавит relay.",
-    "relay_pairing_attach": "🔗 <b>Агент для relay «{label}» ({name})</b>\nЦель: <code>{target}</code> · {ports} · код действует до {until}\n\nИмя, хост для ссылок, метка и ключи relay не изменятся.\n\n1. На этом relay (root) выполните одну строку — установщик примет relay, настроенный вручную (старые файлы и таблицы уходят в /var/backups/vpn-relay/, пересылка не прерывается):\n{command}\n\n2. Нажмите «🔌 Подключить» и отправьте адрес relay для SSH, который напечатает установщик. Он должен совпадать с хостом relay или входить в его source IPs — другой сервер бот не примет.",
+    "relay_pairing_attach": (
+        "🔗 <b>Агент для relay «{label}» ({name})</b>\n"
+        "Цель: <code>{target}</code> · {ports} · код действует до {until}\n"
+        "\n"
+        "Имя, хост для ссылок, метка и ключи relay не изменятся.\n"
+        "\n"
+        "1. На этом relay (root) выполните одну строку — установщик примет relay, настроенный вручную (старые "
+        "файлы и таблицы уходят в /var/backups/vpn-relay/, пересылка не прерывается):\n"
+        "{command}\n"
+        "\n"
+        "2. Нажмите «🔌 Подключить» и отправьте адрес relay для SSH, который напечатает установщик. Он должен "
+        "совпадать с хостом relay или входить в его IP-адреса источника — другой сервер бот не примет."
+    ),
     "relay_pairing_cancelled": "Код отменён",
     "relay_ask_address": "Отправьте адрес relay для SSH: <code>IP</code> или <code>IP:ssh-порт</code> (или DNS-имя). Его напечатал установщик в конце.",
     "relay_connecting": "⏳ Подключаюсь к relay по SSH, проверяю TCP и UDP…",
-    "relay_paired": "✅ <b>Relay «{label}» ({name}) добавлен</b>\nСсылки → <code>{host}</code> · SSH: <code>{ssh}</code>\nПроверка через relay: {checks}\nSource IP (исключены из anomaly detector): {sources}\n{health}",
-    "relay_paired_health_on": "Health-check: каждые {interval} с — трафик и агент, алерт суперадминам при смене состояния.",
-    "relay_paired_health_off": "Health-check выключен (RELAY_HEALTH_INTERVAL=0 в .env) — алертов не будет.",
+    "relay_paired": (
+        "✅ <b>Relay «{label}» ({name}) добавлен</b>\n"
+        "Ссылки → <code>{host}</code> · SSH: <code>{ssh}</code>\n"
+        "Проверка через relay: {checks}\n"
+        "IP-адреса источника (не считаются подозрительными): {sources}\n"
+        "{health}"
+    ),
+    "relay_paired_health_on": (
+        "Проверка состояния: каждые {interval} с — трафик и агент, алерт суперадминам при смене состояния."
+    ),
+    "relay_paired_health_off": "Проверка состояния выключена (RELAY_HEALTH_INTERVAL=0 в .env) — алертов не будет.",
     "relay_paired_host_mismatch": "⚠️ Хост для ссылок {host} сейчас указывает на {resolved}, а не на этот relay. Пока A-запись не исправлена, ключи через relay не заработают.",
     "relay_host_unresolved": "ничего (имя не резолвится)",
     "relay_attached": "✅ <b>Агент подключён к relay «{label}» ({name})</b>\nИмя, хост для ссылок (<code>{host}</code>), метка и ключи не изменились.\nSSH: <code>{ssh}</code> · проверка через relay: {checks}\n{sources}\n{health}",
-    "relay_attached_sources_added": "Source IPs дополнены: {sources}",
-    "relay_attached_sources_same": "Source IPs не изменились.",
+    "relay_attached_sources_added": "Добавлены IP-адреса источника: {sources}",
+    "relay_attached_sources_same": "IP-адреса источника не изменились.",
     "relay_checks": "TCP: {tcp}, UDP: {udp}",
     "relay_checks_via_hub": "TCP: {tcp}, UDP: {udp} (проверил сам relay, через hub)",
     "relay_checks_ok": "проходит",
     "relay_checks_fail": "не проходит",
-    "relay_check_failed_pairing": "❌ Relay ответил, но трафик через него не доходит до этого сервера: {checks}.\nНичего не изменено. Проверьте firewall основного сервера и провайдера relay, затем подключите снова.",
+    "relay_check_failed_pairing": (
+        "❌ Relay ответил, но трафик через него не доходит до этого сервера: {checks}.\n"
+        "Ничего не изменено. Проверьте файрвол основного сервера и провайдера relay, затем подключите снова."
+    ),
     "relay_connect_failed": "❌ Не удалось подключить: {error}\nНичего не изменено.",
     "relay_reauth": "Подтверждение TOTP истекло — начните действие заново кнопкой.",
     "relay_check_result": "{icon} {host}: {reason}",
@@ -925,41 +974,51 @@ STRINGS: dict[str, str] = {
     "deploy_fail_cause": "<b>Причина:</b> {cause}",
     "deploy_fail_step": "Шаг деплоя: {step}",
     "deploy_fail_step_unknown": "Шаг деплоя: неизвестен (ни маркер деплоя, ни текст итога его не называют)",
-    "deploy_fail_lines": "Строки из деплой-лога:",
-    "deploy_fail_findings": "<b>Находки проверки хоста (host-check):</b>",
-    "deploy_finding_beaten": "• {setting}: {file}:{line} = {value} побеждает значение репо {repo_value} из {repo_file}",
-    "deploy_finding_other": "• {verdict} {family} {setting}: {text}",
+    "deploy_fail_lines": "Строки из лога обновления — в технических подробностях.",
+    "deploy_fail_findings": "<b>Что нашла проверка хоста:</b>",
+    "deploy_finding_beaten": "• {setting}: действует {value} из {file}:{line}, а в репозитории — {repo_value} ({repo_file})",
+    "deploy_tests_oom_peak_mib": "{n} МиБ",
     "deploy_fail_log": "Полный лог на сервере: {path}",
-    "deploy_reason_busy": "уже идёт другой деплой (занят lock) — дождитесь его конца и повторите",
+    "deploy_reason_busy": "уже идёт другой деплой (блокировка занята) — дождитесь его конца и повторите",
     "deploy_reason_fetch": "git fetch не прошёл — нет доступа к репозиторию с сервера",
     "deploy_reason_dns": "на сервере не работает DNS (имена не резолвятся; ничего не изменено)",
     "deploy_reason_egress": "у сервера нет связи с большей частью интернета — проблема у хостера (ничего не изменено)",
     "deploy_reason_preflight": "не выполнено предусловие деплоя (до тестов; ничего не изменено)",
-    "deploy_reason_no_venv": "не удалось собрать test venv (нет ensurepip / python3-venv или PyPI недоступен; ничего не изменено)",
+    "deploy_reason_no_venv": (
+        "не удалось подготовить окружение для тестов (нет ensurepip / python3-venv или PyPI недоступен; ничего не "
+        "изменено)"
+    ),
     "deploy_reason_tests": "тесты релиза не прошли на сервере (ruff / compileall / pytest; ничего не изменено)",
-    "deploy_reason_checks": "проверка Phase 1 остановила деплой (дрейф, хостовые файлы, SSH и т. п.; ничего не изменено)",
+    "deploy_reason_checks": (
+        "проверка перед установкой остановила обновление (дрейф, хостовые файлы, SSH и т. п.; ничего не изменено)"
+    ),
     "deploy_reason_upstream": "после рестарта upstream (main) перестал отвечать с relay — деплой откачен",
-    "deploy_reason_rolled_back": "шаг Phase 2 не прошёл — деплой откачен к прежней версии",
+    "deploy_reason_rolled_back": "установка не прошла — возвращена прежняя версия",
     "deploy_reason_failed": "деплой завершился с ошибкой",
     "deploy_reason_timeout": "деплой не закончился за отведённое время (он может ещё идти: systemctl status vpn-bot-deploy)",
-    "deploy_reason_tests_oom": "тесты: превышен лимит памяти — pytest убит в своём cgroup (прод не затронут), без повтора: это не flaky-тест; Phase 1 остановлен, ничего не изменено",
+    "deploy_reason_tests_oom": (
+        "тесты: превышен лимит памяти — pytest убит в своём cgroup (прод не затронут), без повтора: это не "
+        "случайный сбой теста; обновление остановлено, ничего не изменено"
+    ),
     "deploy_reason_oom_killed": "деплой убит нехваткой памяти (OOM): systemd остановил vpn-bot-deploy, и итог деплоя не напечатан",
     "deploy_reason_stalled": "деплой слишком долго ничего не выводил — похоже, завис; ожидание прервано, сам деплой не остановлен (systemctl status vpn-bot-deploy)",
     "deploy_fail_step_oom_killed": "Шаг деплоя: деплой убит нехваткой памяти (OOM), до маркера итога он не дошёл (journalctl -u vpn-bot-deploy)",
     "deploy_tests_oom_at": "Тесты: превышен лимит памяти на тесте {n} из {total}: {nodeid}",
-    "deploy_tests_oom_collecting": "Тесты: превышен лимит памяти ещё при сборке тестов (collection)",
+    "deploy_tests_oom_collecting": "Тесты: превышен лимит памяти ещё при сборке тестов",
     "deploy_tests_oom_before": "Тесты: превышен лимит памяти до начала первого теста",
     "deploy_tests_oom_limit": "Лимит: MemoryMax={memory_max}, MemorySwapMax={swap_max}; пик: {peak}",
-    "deploy_tests_oom_peak_unknown": "неизвестен (нет memory.peak)",
+    "deploy_tests_oom_peak_unknown": "неизвестен (ядро его не сообщает)",
     "deploy_step_preflight": "проверки перед деплоем",
     "deploy_step_fetch": "загрузка ревизии",
     "deploy_step_tests": "тесты",
-    "deploy_step_checks": "проверки Phase 1",
+    "deploy_step_checks": "проверки перед установкой",
     "deploy_step_backup": "бэкап",
     "deploy_step_install": "установка",
     "deploy_step_restart": "рестарт",
     "deploy_step_verify": "проверка после рестарта",
-    "deploy_warn_flaky_tests": "НЕСТАБИЛЬНЫЕ ТЕСТЫ: упали в Phase 1 и прошли при повторе только их — деплой продолжен, тесты надо чинить",
+    "deploy_warn_flaky_tests": (
+        "НЕСТАБИЛЬНЫЕ ТЕСТЫ: упали и прошли при повторе только их — деплой продолжен, тесты надо чинить"
+    ),
     "deploy_warn_upstream_preexisting": "upstream недоступен и до, и после деплоя (не из-за деплоя: main не отвечает с этого relay)",
     "deploy_warn_conntrack_missing": "На relay не поставился пакет <code>conntrack</code>: после переключения на другой апстрим клиенты переподключатся не сразу, а по своим тайм-аутам. Следующее обновление relay попробует ещё раз",
     "deploy_warn_no_personal_key": "<b>В authorized_keys root на relay нет вашего личного ключа</b> — вход только по ключу НЕ включён и SSH-порт НЕ перенесён, пока вы не добавите свой ключ («🔑 Добавить мой SSH-ключ» на странице relay)",
@@ -969,22 +1028,46 @@ STRINGS: dict[str, str] = {
     "relay_agent_forward_done": "✅ Пересылка изменена.",
     "relay_agent_forward_failed": "❌ Не применено: {error}",
     "relay_agent_forward_format": "Формат: <code>vpn.example.com tcp=443 udp=443</code>",
-    "relay_detach_confirm": "🔌 <b>Отключить агент relay «{label}» ({name})?</b>\nRelay и его ключи останутся; бот перестанет управлять им по SSH (обновление, порты, снятие с хоста) — как relay, настроенным вручную. Агента можно подключить снова.\n\n«🧹 Отключить и снять с relay» ещё и выполнит uninstall на relay: пересылка там снимется, и ключи через relay перестанут работать, пока relay не настроят заново.",
+    "relay_detach_confirm": (
+        "🔌 <b>Отключить агент relay «{label}» ({name})?</b>\n"
+        "Relay и его ключи останутся; бот перестанет управлять им по SSH (обновление, порты, снятие с хоста) — как "
+        "relay, настроенным вручную. Агента можно подключить снова.\n"
+        "\n"
+        "«🧹 Отключить и снять с relay» ещё и удалит с relay всё, что поставил бот: пересылка там снимется, и ключи "
+        "через relay перестанут работать, пока relay не настроят заново."
+    ),
     "relay_detaching": "Отключаю…",
     "relay_detached": "🔌 Агент relay «{label}» отключён. Relay и ключи на месте; на самом relay ничего не снято.",
-    "relay_detached_uninstalled": "🧹 Агент relay «{label}» отключён, на relay выполнен uninstall: пересылки там больше нет. Relay и ключи остались в списке — выключите или удалите relay, если он больше не нужен.",
-    "relay_detach_uninstall_failed": "❌ Relay не выполнил uninstall: {error}\nАгент не отключён. Его можно отключить без uninstall.",
-    "relay_unreachable": "❌ Relay не выполнил uninstall: {error}\n\nНичего не удалено. Если relay уже не существует, можно удалить только запись — на самом relay ничего не снимется (пересылка на этот сервер останется, пока её не снимут вручную, docs/relay.md).",
-    "relay_delete_uninstall_first": "Сначала на relay выполнится uninstall (пересылка на этот сервер, юниты, агент и ключ бота уходят), затем удаляется запись.",
+    "relay_detached_uninstalled": (
+        "🧹 Агент relay «{label}» отключён, с relay всё снято: пересылки там больше нет. Relay и ключи остались в "
+        "списке — выключите или удалите relay, если он больше не нужен."
+    ),
+    "relay_detach_uninstall_failed": (
+        "❌ Снять с relay не удалось: {error}\n"
+        "Агент не отключён. Его можно отключить, ничего не снимая."
+    ),
+    "relay_unreachable": (
+        "❌ Снять с relay не удалось: {error}\n"
+        "\n"
+        "Ничего не удалено. Если relay уже не существует, можно удалить только запись — на самом relay ничего не "
+        "снимется (пересылка на этот сервер останется, пока её не снимут вручную, docs/relay.md)."
+    ),
+    "relay_delete_uninstall_first": (
+        "Сначала с relay снимается всё, что поставил бот (пересылка на этот сервер, юниты, агент и ключ бота), "
+        "затем удаляется запись."
+    ),
     "relay_delete_no_agent_note": "У relay нет агента: удаляется только запись, на самом relay ничего не снимается.",
     "relay_deleted_record_only": "На самом relay ничего не снято — сделайте это вручную (docs/relay.md).",
-    "relay_delete_resume_hint": "Uninstall на relay уже выполнен; повторное удаление его не повторит.",
-    "relay_attach_other_server": "{value} — это другой сервер: он не совпадает с хостом relay «{name}» ({host}) и не входит в его source IPs. Агент не подключён. Выполните команду на самом relay и отправьте его адрес.",
+    "relay_delete_resume_hint": "С relay уже всё снято; повторное удаление этого не повторит.",
+    "relay_attach_other_server": (
+        "{value} — это другой сервер: он не совпадает с хостом relay «{name}» ({host}) и не входит в его IP-адреса "
+        "источника. Агент не подключён. Выполните команду на самом relay и отправьте его адрес."
+    ),
     "relay_agent_already": "У relay {name} уже есть агент.",
     "relay_busy": "Relay {name} сейчас занят другой операцией агента — попробуйте через минуту.",
     "dangerous_relay_edit": "изменение relay",
     "dangerous_relay_delete": "удаление relay",
-    "dangerous_relay_connect": "подключение relay по pairing-коду",
+    "dangerous_relay_connect": "подключение relay по коду подключения",
     "dangerous_relay_detach": "отключение агента relay",
     # ── all-in-one kinds ──────────────────────────────────────────────────────
     "field_bundle_kind": "Вид",
@@ -1066,7 +1149,7 @@ STRINGS: dict[str, str] = {
     "trial_no_access": "Нет доступа к этому ключу.",
     "ensure_send_start": "Сначала отправьте /start, чтобы создать заявку на доступ",
     "access_not_approved": "Доступ ещё не одобрен. Дождитесь решения администратора.",
-    "invalid_callback_btn": "Некорректная callback-кнопка",
+    "invalid_callback_btn": "Кнопка устарела или повреждена",
     "revoke_context_stale": "Контекст отзыва устарел, откройте список ключей заново",
     "delete_context_stale": "Контекст удаления устарел, откройте список ключей заново",
     "trial_admin_notify": (
@@ -1088,14 +1171,16 @@ STRINGS: dict[str, str] = {
         "Будет создан персональный Linux-пользователь Dante и пароль для SOCKS5-доступа."
     ),
     "proxy_confirm_mtproto_managed": (
-        "<b>Подтвердите выдачу MTProto</b>\n\n"
-        "Будет создан индивидуальный MTProto secret. После применения MTProxy пользователь получит обычную ссылку "
-        "и ссылку с random padding dd."
+        "<b>Подтвердите выдачу MTProto</b>\n"
+        "\n"
+        "Будет создан индивидуальный секрет MTProto. После применения MTProxy пользователь получит обычную ссылку "
+        "и ссылку со случайным дополнением (<code>dd</code>)."
     ),
     "proxy_confirm_mtproto_static": (
-        "<b>Подтвердите выдачу MTProto</b>\n\n"
-        "Бот покажет статические ссылки Telegram MTProto Proxy. "
-        "При общем secret индивидуальный серверный revoke для MTProto невозможен."
+        "<b>Подтвердите выдачу MTProto</b>\n"
+        "\n"
+        "Бот покажет статические ссылки Telegram MTProto Proxy. Секрет общий: отозвать доступ у одного "
+        "пользователя на сервере нельзя."
     ),
     # ── keyboard buttons (common) ─────────────────────────────────────────────
     "btn_my_keys": "🔑 Мои ключи",
@@ -1112,7 +1197,7 @@ STRINGS: dict[str, str] = {
     "btn_faq_connect": "Как подключиться?",
     "btn_faq_trouble": "Почему не работает?",
     "btn_faq_key_statuses": "Что значат статусы ключа?",
-    "btn_faq_revoke_delete": "Отозвать vs удалить ключ?",
+    "btn_faq_revoke_delete": "Отозвать или удалить ключ?",
     "btn_faq_expired": "Что делать, если ключ истёк?",
     "btn_faq_device": "1 ключ ➜ 1 устройство?",
     "btn_faq_stats": "Как посмотреть статистику?",
@@ -1169,7 +1254,7 @@ STRINGS: dict[str, str] = {
     "btn_proxy_status": "🌐 Прокси: статус и статистика",
     "btn_modules": "⚙️ Модули протоколов",
     "btn_maintenance": "🛠 Режим обслуживания",
-    "btn_backend_diagnostics": "🔍 Диагностика backend",
+    "btn_backend_diagnostics": "🔍 Диагностика серверов",
     "btn_action_logs": "📜 Логи действий",
     "btn_issue_key_to_user": "🔑 Выдать ключ пользователю",
     "btn_trial_accesses": "🧪 Пробные доступы",
@@ -1212,6 +1297,20 @@ STRINGS: dict[str, str] = {
     "anomaly_bundle_hysteria_conns": (
         "Одновременных соединений (HYSTERIA2): <b>{count}</b> (порог: {threshold})"
     ),
+    "anomaly_key_title": "⚠️ <b>Аномалия: ключ #{id} ({protocol})</b>",
+    "anomaly_key_conns": "Одновременных соединений: <b>{count}</b> (порог: {threshold})",
+    "anomaly_key_revoked": "🔒 <b>Ключ автоматически отозван</b>",
+    "anomaly_key_revoke_failed": "⚠️ Авто-отзыв не удался: {error}",
+    "stats_err_backend": "Не удалось получить данные от службы. Повторите позже.",
+    "stats_err_awg_no_key": "В базе нет открытого ключа AWG, трафик не посчитать.",
+    "stats_err_awg_not_running": "Работающий AWG не знает этого ключа, трафик не посчитать.",
+    "stats_err_xray_no_label": "В базе нет метки ключа Xray, трафик не посчитать.",
+    "stats_err_hy2_no_label": "В базе нет метки ключа Hysteria2, трафик не посчитать.",
+    "uptime_days": "{n}д",
+    "uptime_hours": "{n}ч",
+    "uptime_minutes": "{n}м",
+    "config_file_caption": "Файл конфигурации: {name}",
+    "config_sent_as_file": "Конфиг отправлен файлом, потому что он слишком длинный для сообщения.",
     "anomaly_window_minutes": "{value} мин",
     "anomaly_window_seconds": "{value} сек",
     # ── server status panel ───────────────────────────────────────────────────
@@ -1295,36 +1394,41 @@ STRINGS: dict[str, str] = {
     "btn_module_enable_confirm": "Включить протокол",
     "btn_modules_back": "← К модулям",
     "modules_panel_title": (
-        "<b>⚙️ Модули протоколов</b>\n\n"
-        "<b>Выключить</b> — снимает доступ каждого клиента протокола на сервере (Xray client, AWG peer, "
-        "Dante user, MTProto secret в managed-режиме) и в боте: ключи Xray/AWG/Hysteria2 удаляются из базы "
-        "(трафик архивируется), прокси-доступы SOCKS5/MTProto остаются в базе помеченными удалёнными. "
-        "Сам сервис протокола, его конфиги, бинарники, юниты и правила firewall на сервере при этом остаются — "
-        "протокол можно включить обратно в любой момент.\n"
-        "⚠️ MTProto в режиме static: общий секрет продолжает работать — чтобы лишить доступа, "
-        "смените MTPROTO_SECRET и перезапустите прокси.\n\n"
-        "<b>Выключить и удалить с сервера</b> — после того же снятия доступа удаляет с сервера то, что "
-        "перечислено в манифесте протокола: юниты, файлы и каталоги, правила UFW, пакеты, служебных пользователей. "
-        "Сначала показывается план с размерами и путём бэкапа, при ошибке всё откатывается из бэкапа. "
-        "Общие части хоста (nginx, сертификаты, WARP, SSH) не трогаются. Вернуть удалённый протокол "
-        "можно только переустановкой.\n\n"
+        "<b>⚙️ Модули протоколов</b>\n"
+        "\n"
+        "<b>Выключить</b> — снимает доступ каждого клиента протокола на сервере (клиент Xray, peer AWG, "
+        "пользователь Dante, личный секрет MTProto) и в боте: ключи Xray/AWG/Hysteria2 удаляются из базы (трафик "
+        "архивируется), прокси-доступы SOCKS5/MTProto остаются в базе помеченными удалёнными. Сам сервис "
+        "протокола, его конфиги, бинарники, юниты и правила файрвола на сервере при этом остаются — протокол можно "
+        "включить обратно в любой момент.\n"
+        "⚠️ MTProto с общим секретом: секрет продолжает работать — чтобы лишить доступа, смените MTPROTO_SECRET и "
+        "перезапустите прокси.\n"
+        "\n"
+        "<b>Выключить и удалить с сервера</b> — после того же снятия доступа удаляет с сервера то, что перечислено "
+        "в манифесте протокола: юниты, файлы и каталоги, правила UFW, пакеты, служебных пользователей. Сначала "
+        "показывается план с размерами и путём бэкапа, при ошибке всё откатывается из бэкапа. Общие части хоста "
+        "(nginx, сертификаты, WARP, SSH) не трогаются. Вернуть удалённый протокол можно только переустановкой.\n"
+        "\n"
         "✅ включён · ❌ выключен · 🗑 удалён с сервера"
     ),
     "module_disable_confirm1": (
-        "<b>⚠️ Выключение протокола {label}</b>\n\n"
+        "<b>⚠️ Выключение протокола {label}</b>\n"
+        "\n"
         "<b>Только выключить</b>:\n"
-        "• снимет доступ каждого клиента на сервере (Xray client, AWG peer, Dante user, "
-        "MTProto secret в managed-режиме)\n"
-        "• безвозвратно удалит ключи Xray/AWG/Hysteria2 из базы бота (трафик архивируется), "
-        "а прокси-доступы SOCKS5/MTProto пометит удалёнными (записи останутся в базе)\n"
+        "• снимет доступ каждого клиента на сервере (клиент Xray, peer AWG, пользователь Dante, личный секрет "
+        "MTProto)\n"
+        "• безвозвратно удалит ключи Xray/AWG/Hysteria2 из базы бота (трафик архивируется), а прокси-доступы "
+        "SOCKS5/MTProto пометит удалёнными (записи останутся в базе)\n"
         "• уберёт все кнопки и упоминания протокола\n"
-        "• сервис, конфиги, бинарники, юниты и firewall на сервере оставит как есть — протокол можно "
-        "включить обратно; общий секрет MTProto в режиме static продолжит работать, пока вы не смените "
-        "MTPROTO_SECRET и не перезапустите прокси\n\n"
+        "• сервис, конфиги, бинарники, юниты и файрвол на сервере оставит как есть — протокол можно включить "
+        "обратно; общий секрет MTProto продолжит работать, пока вы не смените MTPROTO_SECRET и не перезапустите "
+        "прокси\n"
+        "\n"
         "<b>Выключить и удалить с сервера</b>:\n"
         "• всё то же самое, а затем — удаление с сервера строго по манифесту протокола\n"
         "• сначала план (что будет удалено, что пропущено как общее, путь бэкапа), потом отдельное подтверждение\n"
-        "• вернуть протокол можно только переустановкой\n\n"
+        "• вернуть протокол можно только переустановкой\n"
+        "\n"
         "Что сделать?"
     ),
     "module_disable_confirm2": (
@@ -1366,7 +1470,7 @@ STRINGS: dict[str, str] = {
     "module_uninstall_section_files": "<b>Файлы и каталоги</b>",
     "module_uninstall_section_ufw": "<b>Правила UFW</b>",
     "module_uninstall_section_packages": "<b>Пакеты (apt-get purge)</b>",
-    "module_uninstall_section_users": "<b>Пользователи (userdel, без -r)</b>",
+    "module_uninstall_section_users": "<b>Пользователи (домашние каталоги остаются)</b>",
     "module_uninstall_section_env": "<b>.env</b>",
     "module_uninstall_section_absent": "<b>Уже отсутствует</b>",
     "module_uninstall_section_shared": "<b>Пропущено как общее</b>",
@@ -1376,9 +1480,9 @@ STRINGS: dict[str, str] = {
     "module_uninstall_unit_template": "{unit} — шаблон, удаляется вместе со своим файлом",
     "module_uninstall_dir_line": "{path}/ — каталог целиком: {entries} объектов, {size}",
     "module_uninstall_awg_group": "{count} файлов по шаблону AWG в {dir} ({size}): {names}",
-    "module_uninstall_env_set_false": "{var}=false — заменяется ровно одна строка",
-    "module_uninstall_env_append": "{var}=false — дописывается одна строка",
-    "module_uninstall_env_already_false": "{var} уже false",
+    "module_uninstall_env_set_false": "<code>{var}=false</code> — заменяется ровно одна строка",
+    "module_uninstall_env_append": "<code>{var}=false</code> — дописывается одна строка",
+    "module_uninstall_env_already_false": "<code>{var}=false</code> уже стоит",
     "module_uninstall_marker_line": "Маркер: <code>{path}</code>",
     "module_uninstall_relays_warning": (
         "В базе есть relay ({relays}): после удаления Xray их VLESS-ключи перестанут работать."
@@ -1429,8 +1533,8 @@ STRINGS: dict[str, str] = {
     "module_enable_blocked_uninstalled": "Протокол удалён с сервера, нужна переустановка.",
     "backend_uninstalled_blocked": "{label} удалён с сервера: операции невозможны до переустановки.",
     "backend_degraded_blocked": (
-        "{label}-операции временно заблокированы: backend degraded ({reason}). "
-        "Проверьте конфиг/runtime на сервере и перезапустите бота после восстановления."
+        "Действия с {label} временно заблокированы: служба работает с ошибкой ({reason}). Проверьте конфиг и "
+        "службу на сервере, затем перезапустите бота."
     ),
     "module_status_uninstalled_short": "удалён с сервера",
     "module_uninstall_step_backup": "бэкап",
@@ -1484,7 +1588,7 @@ STRINGS: dict[str, str] = {
         "VLESS-ключа применяет конфиг Xray."
     ),
     "aio_plan_nothing": "Изменять нечего.",
-    "aio_step_plan": "Проверка (dry run)",
+    "aio_step_plan": "Проверка без изменений",
     "aio_step_apply": "Применение к подпискам",
     "aio_step_report": "Отчёт",
     "aio_steps_title": "<b>Шаги</b>",
@@ -1515,7 +1619,7 @@ STRINGS: dict[str, str] = {
     "aio_reason_mixed_expiry": "у ключей разные сроки действия",
     "aio_reason_expired": "срок действия истёк",
     "aio_reason_inactive_child": "ключ участника не активен",
-    "aio_reason_backend_degraded": "backend в состоянии degraded",
+    "aio_reason_backend_degraded": "служба работает с ошибкой",
     # ── WARP routing module ───────────────────────────────────────────────────
     "btn_warp": "📡 WARP-туннель",
     "btn_warp_upload": "📤 Загрузить конфиг",
@@ -1527,8 +1631,8 @@ STRINGS: dict[str, str] = {
     "btn_warp_iface_restart": "🔁 Применить конфиг (перезапуск туннеля)",
     "btn_warp_settings": "⚙️ Настройки",
     "btn_warp_split": "🌐 Split-маршруты",
-    "btn_warp_killswitch_enable": "🛡 Включить kill-switch",
-    "btn_warp_killswitch_disable": "🛡 Выключить kill-switch",
+    "btn_warp_killswitch_enable": "🛡 Включить блокировку при обрыве",
+    "btn_warp_killswitch_disable": "🛡 Выключить блокировку при обрыве",
     "warp_title": "📡 <b>Скрытие исходящего IP</b>",
     "warp_settings_title": "⚙️ <b>Настройки WARP</b>",
     "warp_status_disabled": "Статус: 🔴 Выключен",
@@ -1541,21 +1645,21 @@ STRINGS: dict[str, str] = {
     "warp_label_module": "Модуль:",
     "warp_label_tunnel": "Туннель:",
     "warp_label_routes": "Маршруты:",
-    "warp_label_handshake": "Handshake:",
+    "warp_label_handshake": "Рукопожатие:",
     "warp_label_fails": "Провалов подряд:",
     "warp_module_on": "✅ Включён",
     "warp_module_off": "🔴 Выключен",
     "warp_tunnel_up": "🟢 Активен",
     "warp_tunnel_down": "🔴 Недоступен",
     "warp_routes_active": "✅ Активны ({count} CIDR)",
-    "warp_routes_fallback": "⚠️ Fallback (трафик → прямо)",
+    "warp_routes_fallback": "⚠️ Запасной путь (трафик идёт напрямую)",
     "warp_routes_inactive": "⏸ Неактивны",
-    "warp_routes_off": "⚪ Выключены (весь трафик direct)",
+    "warp_routes_off": "⚪ Выключены (весь трафик напрямую)",
     "warp_routes_unverified": "(факт. таблица не прочитана)",
-    "warp_routes_drift": "⚠️ Рассинхрон (маркер: {marker}, в таблице: {table}, в списке: {count})",
+    "warp_routes_drift": "⚠️ Рассинхрон (задано: {marker}, в таблице: {table}, в списке: {count})",
     "warp_routes_hint": (
-        "ℹ️ Кнопки Вкл/Выкл/Перезапустить управляют split-<b>маршрутами</b> (table T), "
-        "а не туннелем: интерфейс <code>out-warp</code> ведёт systemd."
+        "ℹ️ Кнопки Вкл/Выкл/Перезапустить управляют <b>маршрутами</b> split, а не туннелем: интерфейс "
+        "<code>out-warp</code> ведёт systemd."
     ),
     "warp_handshake_never": "нет данных",
     "warp_ago_seconds": "{n} сек назад",
@@ -1565,14 +1669,14 @@ STRINGS: dict[str, str] = {
     "warp_settings_config": "Конфиг:",
     "warp_settings_iface": "Интерфейс:",
     "warp_settings_routes": "Маршрутов:",
-    "warp_settings_killswitch": "Kill-switch:",
+    "warp_settings_killswitch": "Блокировка при обрыве:",
     "warp_killswitch_on": "🛡 включён",
     "warp_killswitch_off": "⚪ выключен",
     "warp_killswitch_hint": (
-        "🛡 Kill-switch: при обрыве туннеля трафик <b>блокируется</b>, а не уходит "
-        "напрямую с реальным IP. По умолчанию выключен.\n"
-        "ℹ️ Действует в legacy-режиме (когда маршрутами управляет бот). В observer-"
-        "режиме маршрутами владеет systemd — блокировку обеспечивает <code>warp-failsafe</code>."
+        "🛡 Блокировка при обрыве: если туннель упал, трафик <b>блокируется</b>, а не уходит напрямую с реальным "
+        "IP. По умолчанию выключен.\n"
+        "ℹ️ Работает, когда маршрутами управляет бот. Если ими управляет systemd, блокировку обеспечивает "
+        "<code>warp-failsafe</code>."
     ),
     "warp_upload_prompt": (
         "Отправьте файл конфигурации AmneziaWG (<code>.conf</code>) как документ.\n\n"
@@ -1610,15 +1714,14 @@ STRINGS: dict[str, str] = {
     ),
     # warp/manager.py: errors and admin alerts of the WARP tunnel (audit Z11-027)
     "warp_err_remove_failed": "Не удалось удалить файлы конфига WARP",
+    "warp_err_with_detail": "{what}: {detail}",
     "warp_err_awg_quick_missing": (
         "Бинарник awg-quick не найден. Установите AmneziaWG на сервере, "
         "чтобы использовать WARP-туннель."
     ),
     "warp_err_no_config": "Конфиг WARP не загружен.",
-    "warp_err_up_failed": "Не удалось поднять интерфейс out-warp",
-    "warp_err_routes_not_installed": (
-        "Интерфейс out-warp поднят, но маршруты не установлены — маскировка не активна"
-    ),
+    "warp_err_up_failed": "Не удалось поднять интерфейс WARP",
+    "warp_err_routes_not_installed": "Интерфейс WARP поднят, но маршруты не установлены — маскировка не активна",
     "warp_err_install_failed": "Не удалось установить конфиг WARP",
     "warp_alert_down_observer": (
         "🔴 <b>WARP-туннель недоступен</b>\n"
@@ -1628,7 +1731,7 @@ STRINGS: dict[str, str] = {
     ),
     "warp_alert_down_killswitch": (
         "🔴 <b>WARP-туннель недоступен</b>\n"
-        "Kill-switch включён — трафик заблокирован (не уходит напрямую с реальным IP)."
+        "Блокировка при обрыве включена — трафик заблокирован (не уходит напрямую с реальным IP)."
     ),
     "warp_alert_down_direct": "🔴 <b>WARP-туннель недоступен</b>\nМаршруты сняты — трафик идёт напрямую.",
     "warp_alert_recovered_observer": "🟢 <b>WARP-туннель восстановлен</b>\nСвязь с туннелем снова в норме.",
@@ -1648,17 +1751,17 @@ STRINGS: dict[str, str] = {
     ),
     "warp_alert_routes_restored": (
         "🟢 <b>WARP-правила маршрутизации восстановлены</b>\n"
-        "Source-правила снова на месте — клиентский трафик снова маскируется."
+        "Правила по адресу источника снова на месте — клиентский трафик снова маскируется."
     ),
     # warp/split_manager.py: guards, refusals, rollback alerts, per-prefix notes
-    "warp_split_guard_loopback": "loopback (127.0.0.0/8)",
-    "warp_split_guard_link_local": "link-local (169.254.0.0/16)",
-    "warp_split_guard_multicast": "multicast (224.0.0.0/4)",
+    "warp_split_guard_loopback": "сам сервер (127.0.0.0/8)",
+    "warp_split_guard_link_local": "локальные адреса канала (169.254.0.0/16)",
+    "warp_split_guard_multicast": "групповая рассылка (224.0.0.0/4)",
     "warp_split_guard_warp_tunnel": "диапазон WARP-туннеля (172.16.0.0/12) — сломает туннель",
     "warp_split_guard_awg_subnet": "подсеть клиентов AWG ({network})",
     "warp_split_guard_wan": "сеть сервера на {iface} ({network}) — сломает SSH",
     "warp_split_guard_gateway": "шлюз по умолчанию ({gateway}) — сломает аплинк сервера",
-    "warp_split_guard_endpoint": "WARP endpoint ({endpoint}) — создаст петлю маршрутизации",
+    "warp_split_guard_endpoint": "адрес сервера WARP ({endpoint}) — создаст петлю маршрутизации",
     "warp_split_special_this_network": "«эта сеть» (0.0.0.0/8)",
     "warp_split_special_cgnat": "общее пространство CGNAT (100.64.0.0/10)",
     "warp_split_special_private": "частная сеть (192.168.0.0/16)",
@@ -1677,16 +1780,16 @@ STRINGS: dict[str, str] = {
         "все записи ({count}) — из специальных диапазонов, "
         "а пустой список не записывается"
     ),
-    "warp_split_err_helper_failed": "хелпер применения завершился с ошибкой (rc={rc}): {detail}",
+    "warp_split_err_helper_failed": "список не применён (код {rc}): {detail}",
     "warp_split_err_del_to_empty": (
-        "удаление опустошит список — отказано. "
-        "Для full-tunnel: выключи split (systemctl disable vpn-bot-warp-split). "
-        "Для all-direct: оставь хотя бы один sentinel-префикс."
+        "удаление опустошит список — отказано. Чтобы весь трафик шёл через WARP, выключите split. Чтобы весь шёл "
+        "напрямую, оставьте хотя бы один служебный префикс."
     ),
-    "warp_split_err_invalid_cidr": "{token}: невалидный CIDR ({error})",
+    "warp_split_err_invalid_cidr": "{token}: это не адрес сети (CIDR)",
     "warp_split_err_ipv4_only": "{token}: поддерживается только IPv4",
     "warp_split_err_default_route": (
-        "{token}: маршрут по умолчанию отклонён — для full-tunnel используй тумблер WARP-модуля"
+        "{token}: маршрут по умолчанию отклонён — чтобы весь трафик шёл через WARP, используйте переключатель "
+        "модуля WARP"
     ),
     "warp_split_err_too_broad": (
         "{token}: маска короче /{min_prefixlen} (WARP_SPLIT_MIN_PREFIXLEN) — "
@@ -1706,10 +1809,12 @@ STRINGS: dict[str, str] = {
         "Применение WARP split не удалось, прежний список восстановлен. Причина: {detail}"
     ),
     "warp_split_note_no_mask": "нет маски — укажи, напр. {token}/32",
-    "warp_split_note_invalid_cidr": "невалидный CIDR: {error}",
+    "warp_split_note_invalid_cidr": "это не адрес сети (CIDR)",
     "warp_split_note_ipv4_only": "только IPv4 (IPv6 не поддерживается)",
-    "warp_split_note_host_bits": "host-биты скорректированы: {token} → {canonical}",
-    "warp_split_note_default_route": "0.0.0.0/0 отклонён — для full-tunnel используй тумблер WARP-модуля",
+    "warp_split_note_host_bits": "адрес приведён к началу сети: {token} → {canonical}",
+    "warp_split_note_default_route": (
+        "0.0.0.0/0 отклонён — чтобы весь трафик шёл через WARP, используйте переключатель модуля WARP"
+    ),
     "warp_split_note_too_broad": (
         "маска короче /{min_prefixlen} (WARP_SPLIT_MIN_PREFIXLEN) — "
         "слишком большой блок для split-правила"
@@ -1718,20 +1823,18 @@ STRINGS: dict[str, str] = {
     "warp_config_installed": "✅ Конфиг установлен, маршрутов: {count}",
     "warp_config_saved_observer_button": (
         "✅ Конфиг сохранён, маршрутов: {count}.\n"
-        "⚠️ Туннель пока работает на прежнем конфиге: им управляет systemd (observer-режим), "
-        "новый начнёт действовать после перезапуска <code>{unit}</code>. "
-        "Кнопка ниже перезапустит его — трафик WARP ненадолго прервётся."
+        "⚠️ Туннель пока работает на прежнем конфиге: им управляет systemd, новый начнёт действовать после "
+        "перезапуска <code>{unit}</code>. Кнопка ниже перезапустит его — трафик WARP ненадолго прервётся."
     ),
     "warp_config_saved_observer_manual": (
         "✅ Конфиг сохранён, маршрутов: {count}.\n"
-        "⚠️ Туннель пока работает на прежнем конфиге: им управляет systemd (observer-режим), "
-        "новый начнёт действовать после перезапуска <code>{unit}</code>. "
-        "В этом режиме у бота нет права на перезапуск; на сервере: "
-        "<code>sudo systemctl restart {unit}</code>."
+        "⚠️ Туннель пока работает на прежнем конфиге: им управляет systemd, новый начнёт действовать после "
+        "перезапуска <code>{unit}</code>. В этом режиме у бота нет права на перезапуск; на сервере: <code>sudo "
+        "systemctl restart {unit}</code>."
     ),
     "warp_iface_restarted": "✅ <code>{unit}</code> перезапущен: туннель работает на новом конфиге.",
     "warp_err_iface_restart_unavailable": (
-        "бот не может перезапустить {unit} (не observer-режим или бот запущен не от root)"
+        "бот не может перезапустить {unit} (маршрутами управляет сам бот, или бот запущен не от root)"
     ),
     "warp_err_iface_restart_failed": "не удалось перезапустить {unit}: {detail}",
     "warp_delete_confirm": "Удалить конфиг WARP и выключить модуль?",
@@ -1773,7 +1876,7 @@ STRINGS: dict[str, str] = {
     "warp_split_no_cidr": "Не найдено ни одного CIDR. Пришлите префикс(ы) или нажмите «Отмена».",
     "warp_split_delete_confirm": "Удалить префикс {cidr} из списка split-маршрутов?",
     "warp_split_apply_empty": "Список пуст — применять нечего. Добавьте хотя бы один префикс.",
-    "warp_split_applied": "🔄 Маршрутизация WARP-split перезапущена. Применено префиксов: {count}.",
+    "warp_split_applied": "🔄 Маршрутизация WARP split перезапущена. Применено префиксов: {count}.",
     "warp_split_reject": "Отказ: {error}",
     "warp_split_apply_error": "Ошибка применения: {error}",
     "warp_split_list_empty": "Список split-маршрутов пуст или файл не существует.",
@@ -1794,10 +1897,7 @@ STRINGS: dict[str, str] = {
         "Добавьте хотя бы один префикс командой /warp_split_add."
     ),
     "warp_split_reload_error": "Ошибка перезагрузки: {error}",
-    "warp_split_reloaded": (
-        "Маршрутизация WARP-split перезапущена.\n"
-        "Применено {count} префиксов из текущего файла."
-    ),
+    "warp_split_reloaded": "Маршрутизация WARP split перезапущена.\nПрименено {count} префиксов из текущего файла.",
     "warp_split_report_added": "✓ добавлен {cidr}",
     "warp_split_report_added_note": "✓ добавлен {cidr} ({note})",
     "warp_split_report_dup": "— уже есть {cidr}",
@@ -1807,10 +1907,10 @@ STRINGS: dict[str, str] = {
     "warp_split_report_from_feed": "— не удалён {cidr}: приходит из фида {origin}. Исключите его кнопкой 🚫 в «Split-маршрутах»",
     "warp_split_report_more": "… и ещё {count} (отчёт сокращён)",
     "warp_split_report_unchanged": "Список не изменён.",
-    "warp_split_report_applied_add": "Применено: +{count} префиксов, маршрутизация WARP-split перезапущена.",
-    "warp_split_report_applied_del": "Применено: -{count} префиксов, маршрутизация WARP-split перезапущена.",
+    "warp_split_report_applied_add": "Применено: +{count} префиксов, маршрутизация WARP split перезапущена.",
+    "warp_split_report_applied_del": "Применено: -{count} префиксов, маршрутизация WARP split перезапущена.",
     "warp_split_report_unchanged_identical": (
-        "Список не изменился — файл уже содержит ровно эти префиксы, apply не вызывался."
+        "Список не изменился — файл уже содержит ровно эти префиксы, применять нечего."
     ),
     # ── split: источники префиксов ────────────────────────────────────────────
     "btn_warp_split_sources": "📡 Источники",
@@ -1820,7 +1920,7 @@ STRINGS: dict[str, str] = {
     "btn_warp_split_source_off": "⛔ Выкл",
     "btn_warp_split_source_add": "➕ Добавить URL",
     "btn_warp_split_source_del": "🗑 Удалить",
-    "btn_warp_split_migrate": "📥 Перенести manual → feed",
+    "btn_warp_split_migrate": "📥 Перенести в источники",
     "warp_split_sources_title": "<b>Источники префиксов</b> — всего: {count}",
     "warp_split_sources_empty": "Источников нет. «➕ Добавить URL» — чтобы подключить первый.",
     "warp_split_source_line": (
@@ -1839,15 +1939,14 @@ STRINGS: dict[str, str] = {
         "он вычитает именно GCP-диапазоны."
     ),
     "warp_split_source_scope_inert": (
-        "ℹ️ Вычитание со scope сейчас ни на что не влияет: те же префиксы лежат ещё и "
-        "в manual, а manual-копии возвращают ровно то, что вычитается. "
-        "Используйте «📥 Перенести manual → feed»."
+        "ℹ️ Вычитание из одного источника сейчас ни на что не влияет: те же префиксы лежат ещё и в ручном списке, "
+        "и он возвращает то, что вычитается. Нажмите «📥 Перенести в источники»."
     ),
     "warp_split_preview_title": "<b>Предпросмотр изменений</b>",
     "warp_split_preview_counts": "Было: {before} · станет: {after} ({delta})",
     "warp_split_preview_subtract": (
-        "Эффект вычитания: −{addresses} адресов / {prefixes} префиксов "
-        "(до вычитания {before}, после {after}, после collapse {collapsed})"
+        "Эффект вычитания: −{addresses} адресов / {prefixes} префиксов (до вычитания {before}, после {after}, "
+        "после объединения {collapsed})"
     ),
     "warp_split_preview_added": "Добавятся ({count}): {sample}",
     "warp_split_preview_removed": "Уберутся ({count}): {sample}",
@@ -1871,8 +1970,7 @@ STRINGS: dict[str, str] = {
         "<code>subtract:slug</code>, чтобы источник вычитался, а не добавлялся."
     ),
     "warp_split_source_add_usage": (
-        "Нужно минимум четыре строки: slug, название, URL, формат. Попробуйте ещё раз "
-        "или нажмите «Отмена»."
+        "Нужно минимум четыре строки: короткое имя, название, URL, формат. Попробуйте ещё раз или нажмите «Отмена»."
     ),
     "warp_split_source_added": (
         "Источник <code>{slug}</code> добавлен и пока выключен. Включите его и нажмите "
@@ -1896,13 +1994,11 @@ STRINGS: dict[str, str] = {
     "warp_split_excluded": "Префикс {cidr} добавлен в исключения.",
     "warp_split_origin_manual": "вручную",
     "warp_split_migrate_confirm": (
-        "Из manual будут убраны префиксы, которые уже покрыты включёнными источниками "
-        "({count} шт.). Это нужно, чтобы заработало вычитание со scope. Продолжить?"
+        "Из ручного списка будут убраны префиксы, которые уже покрыты включёнными источниками ({count} шт.). Это "
+        "нужно, чтобы заработало вычитание из одного источника. Продолжить?"
     ),
-    "warp_split_migrate_none": (
-        "Нечего переносить: ни один manual-префикс не покрыт включёнными источниками."
-    ),
-    "warp_split_migrated": "Перенесено из manual в feed: {count} префикс(ов).",
+    "warp_split_migrate_none": "Нечего переносить: ни один префикс ручного списка не покрыт включёнными источниками.",
+    "warp_split_migrated": "Перенесено из ручного списка в источники, префиксов: {count}.",
     # ── поднадзорное автообновление (карточка, причины удержания, история) ────
     "btn_warp_split_pending_apply": "✅ Применить",
     "btn_warp_split_pending_reject": "🚫 Отклонить",
@@ -1948,8 +2044,7 @@ STRINGS: dict[str, str] = {
     ),
     "warp_split_hold_streak": "один и тот же кандидат ещё не встретился нужное число раз подряд",
     "warp_split_hold_review": (
-        "режим review: любое изменение применяется руками. Подозрительного в этом не "
-        "найдено."
+        "режим ручной проверки: любое изменение подтверждаете вы. Подозрительного в этом не найдено."
     ),
     "warp_split_alert_feed_failed": "⚠️ Источник WARP split <code>{slug}</code> не загрузился: {error}",
     "warp_split_exclude_invalid": "некорректный IPv4 CIDR для исключения: {cidr}",
@@ -1990,6 +2085,100 @@ STRINGS: dict[str, str] = {
     # doubles as the developer/log message (str(exc)).
     "err_user_not_found": "Пользователь не найден",
     "err_key_not_found": "Ключ не найден",
+    "err_awg_restore_no_data": "AWG-ключ не восстановить: в базе нет его открытого ключа или IP клиента.",
+    "err_awg_reconcile_no_data": "AWG-ключ не сверить: в базе нет ни его открытого ключа, ни IP клиента.",
+    "err_awg_peer_missing": "Конфиг AWG применён, но ключ в работающем AWG так и не появился.",
+    "err_awg_client_not_ipv4": "Конфиг AWG повреждён: IP клиента должен быть IPv4.",
+    "err_awg_client_ip_bad": "Конфиг AWG повреждён: неверный IP клиента.",
+    "err_awg_client_mtu_bad": "Конфиг AWG повреждён: неверный MTU клиента.",
+    "err_awg_client_key_bad": "Конфиг AWG повреждён: неверный закрытый ключ клиента.",
+    "err_awg_client_key_missing": "Конфиг AWG повреждён: нет закрытого ключа клиента.",
+    "err_awg_network_bad": "AWG_NETWORK и AWG_SERVER_ADDRESS в .env должны быть адресами IPv4.",
+    "err_awg_network_ipv4_only": "AWG_NETWORK поддерживает только IPv4.",
+    "err_awg_address_outside": "AWG_SERVER_ADDRESS должен входить в AWG_NETWORK.",
+    "err_awg_address_reserved": "AWG_SERVER_ADDRESS не может быть адресом сети или широковещательным адресом.",
+    "err_awg_address_differs": "AWG_SERVER_ADDRESS не совпадает с адресом сервера в конфиге AWG.",
+    "err_awg_config_address_bad": "В конфиге AWG неверный адрес интерфейса.",
+    "err_awg_config_no_ipv4": "В конфиге AWG нет IPv4-адреса сервера.",
+    "err_awg_reconcile_foreign": (
+        "Сверка AWG остановлена: открытый ключ из конфига принадлежит другому ключу в базе."
+    ),
+    "err_awg_no_port": "Порт AWG неизвестен: в .env нет AWG_ENDPOINT_PORT, а в конфиге сервера — ListenPort.",
+    "err_awg_no_server_key": (
+        "Открытый ключ сервера AWG неизвестен: в .env нет AWG_SERVER_PUBLIC_KEY, в конфиге сервера его тоже нет."
+    ),
+    "err_awg_no_unique_key": "Не удалось создать уникальный ключ AWG. Повторите.",
+    "err_awg_no_unique_label": "Не удалось создать уникальную метку AWG-ключа. Повторите.",
+    "err_awg_delete_unsafe": (
+        "AWG-ключ нельзя безопасно удалить: в базе нет его открытого ключа, и в конфиге AWG он не нашёлся."
+    ),
+    "err_announcement_delivery_done": (
+        "Отправка объявления #{announcement_id} пользователю {user_id} уже завершена."
+    ),
+    "err_hy2_not_active": "Hysteria2-ключ не активен.",
+    "err_mtproto_incomplete": "Данные MTProto-доступа неполные. Напишите администратору.",
+    "err_mtproto_mismatch": "Секрет MTProto-доступа не совпадает с записанным. Напишите администратору.",
+    "err_mtproto_runtime_mismatch": (
+        "Секрет в работающем MTProto не совпадает с записанным. Напишите администратору."
+    ),
+    "err_mtproto_create_failed": "MTProto-доступ не удалось создать. Напишите администратору.",
+    "err_mtproto_revoke_failed": "MTProto-доступ не удалось отозвать. Напишите администратору.",
+    "err_mtproto_managed_off": "Личные секреты MTProto на этом сервере не настроены.",
+    "err_mtproto_in_progress": "MTProto-доступ уже создаётся или отзывается. Подождите минуту.",
+    "err_mtproto_no_unique_secret": "Не удалось создать уникальный секрет MTProto. Повторите.",
+    "err_protocol_rights_off": "Проверка прав для протоколов не подключена. Перезапустите бота.",
+    "err_protocol_cleanup_off": (
+        "Протокол нельзя выключить безопасно: отзыв доступа на сервере не подключён. Перезапустите бота."
+    ),
+    "err_proxy_already_deleted": "Прокси-доступ #{access_id} уже удалён.",
+    "err_proxy_already_inactive": "Прокси-доступ #{access_id} уже неактивен, отозван или удалён.",
+    "err_proxy_already_revoked": "Прокси-доступ #{access_id} уже отозван или удалён.",
+    "err_socks5_create_failed": "SOCKS5-доступ не удалось создать. Напишите администратору.",
+    "err_socks5_failed": "SOCKS5 {login}: не удалось ({error}).",
+    "err_socks5_not_active": "SOCKS5-доступ не активен.",
+    "err_socks5_prefix_long": "SOCKS5_LOGIN_PREFIX в .env слишком длинный для имени пользователя Linux.",
+    "err_socks5_no_port": "SOCKS5_PORT не задан в .env.",
+    "err_socks5_no_unique_login": "Не удалось создать уникальный логин SOCKS5. Повторите.",
+    "err_key_already_deleted": "VPN-ключ #{key_id} уже удалён.",
+    "err_key_already_revoked": "VPN-ключ #{key_id} уже отозван или удалён.",
+    "err_xray_restore_no_uuid": "Ключ Xray не восстановить: в базе нет его UUID или метки.",
+    "err_xray_restore_no_short_id": "Ключ Xray не восстановить: нет shortId ни в базе, ни в настройках.",
+    "err_xray_no_unique_id": "Не удалось создать уникальный ключ Xray. Повторите.",
+    "err_feed_exists": "Источник «{slug}» уже есть.",
+    "err_feed_no_cache": (
+        "Источник «{slug}» включён, но ещё ни разу не дал годного списка подсетей. Список WARP split оставлен как был."
+    ),
+    "err_split_state_failed": "Состояние WARP split не изменилось ({verb}, код {returncode}): {detail}",
+    "err_split_merge_changed": (
+        "Пока изменение применялось, список поменялся. Ничего не записано: обновите источники и решите заново."
+    ),
+    "err_split_card_stale": (
+        "Список уже не тот, что был в карточке. Ничего не применено: обновите источники и решите заново."
+    ),
+    "err_split_nothing_waiting": "Нет изменений, которые ждут решения.",
+    "err_role_use_block": (
+        "Чтобы заблокировать пользователя, нажмите «Заблокировать»: доступ отзовётся вместе с блокировкой."
+    ),
+    "err_request_not_found": "Заявка не найдена.",
+    "err_moderator_blocks_moderator": "Модератор не может заблокировать другого модератора.",
+    "err_hy2_no_unique_label": "Не удалось создать уникальную метку Hysteria2-ключа. Повторите.",
+    "err_bundle_no_unique_label": "Не удалось создать уникальную метку подписки. Повторите.",
+    "err_unknown_protocol": "Неизвестный протокол: {name}",
+    "err_superadmin_block": "Нельзя заблокировать superadmin.",
+    "err_superadmin_block_env": "Нельзя заблокировать superadmin из ADMIN_IDS.",
+    "err_superadmin_role": "Нельзя изменить роль superadmin.",
+    "err_superadmin_role_env": "Нельзя изменить роль superadmin из ADMIN_IDS.",
+    "err_approve_wrong_role": "Нельзя одобрить пользователя в его нынешней роли.",
+    "err_reject_wrong_role": "Нельзя отклонить пользователя в его нынешней роли.",
+    "err_announcement_cancel_state": "Нельзя отменить объявление в его нынешнем статусе.",
+    "err_language_unsupported": "Этот язык не поддерживается.",
+    "err_announcement_not_found": "Объявление не найдено.",
+    "err_announcement_resume_state": "Нельзя возобновить объявление в его нынешнем статусе.",
+    "err_announcement_cancelled": "Объявление отменено.",
+    "err_announcement_finished": "Объявление уже завершено.",
+    "err_user_blocked": "Пользователь заблокирован.",
+    "err_user_blocked_unblock_first": "Пользователь заблокирован. Сначала разблокируйте его.",
+    "err_protocol_not_in_bundle": "Протокол {value} не входит в подписку All-in-One.",
     "err_insufficient_rights": "Недостаточно прав",
     "err_rate_limited": "Слишком часто. Повторите через {seconds} сек.",
     "err_access_blocked": "Доступ заблокирован",
@@ -2013,7 +2202,7 @@ STRINGS: dict[str, str] = {
     "err_fp_unsupported": "Неподдерживаемый fingerprint",
     "err_hy2_disabled": "Hysteria2 сейчас отключён",
     "err_vless_http_disabled": "VLESS (HTTP) сейчас отключён",
-    "err_xhttp_not_configured": "Транспорт VLESS (HTTP) недоступен: XHTTP-inbound не настроен",
+    "err_xhttp_not_configured": "Транспорт VLESS (HTTP) недоступен: inbound XHTTP не настроен",
     "err_subscription_disabled": "All-in-one подписка сейчас отключена",
     "err_bundle_not_found": "Подписка не найдена",
     "err_bundle_no_backends": "Нет включённых протоколов для all-in-one подписки",
@@ -2073,11 +2262,36 @@ STRINGS: dict[str, str] = {
     "dashboard_activity_announcements": "  Объявлений за 30д: {count}",
     "dashboard_activity_recent": "  Последние:",
     "proxy_admin_title": "<b>Прокси — статус и статистика</b>",
+    "word_yes": "да",
+    "word_no": "нет",
+    "proxy_field_host": "Сервер",
+    "proxy_field_port": "Порт",
+    "proxy_field_login": "Логин",
+    "proxy_field_password": "Пароль",
+    "proxy_field_source": "Источник",
+    "proxy_mode_managed": "личные секреты",
+    "proxy_mode_static": "общий секрет",
+    "proxy_admin_enabled": "• включён: {value}",
+    "proxy_admin_address": "• адрес: {host} | порт: {port}",
+    "proxy_admin_service": "• служба работает: {service} | порт открыт: {listening}",
+    "proxy_admin_issued": "• выдано: {issued} | активны: {active} | отозваны: {revoked}",
+    "proxy_admin_issued_mtproto": "• выдано: {issued} | активны: {active} | отключены: {deactivated}",
+    "proxy_admin_managed": "• с личным секретом — выдано: {issued}, активны: {active}, отозваны: {revoked}",
+    "proxy_admin_mode": "• режим: {value}",
+    "proxy_admin_static": "• с общим секретом: {n}",
+    "proxy_admin_runtime_secrets": "• секретов в работающем MTProto: {n}",
+    "proxy_admin_pending": "• в процессе: {n}",
+    "proxy_admin_deleted": "• удалены: {n}",
+    "proxy_admin_failed": "• с ошибкой: {n}",
+    "proxy_admin_last_issued": "• последняя выдача: {at}",
+    "proxy_admin_user_active": "  активны: {value}",
+    "proxy_admin_user_failed": "  с ошибкой: {n}",
+    "diag_module_disabled": "модуль выключен",
     "proxy_admin_users_header": "<b>Пользователи</b>",
     "proxy_admin_module_off": "• ⛔ модуль выключен в «Модулях протоколов» — новые доступы не выдаются",
     "diag_title": "<b>Диагностика</b>  <b>{overall}</b>",
     "diag_disabled_modules": "<b>Отключённые модули:</b>",
-    "diag_module_disabled_since": " (отключён {date})",
+    "diag_module_disabled_since": " (с {date})",
     "btn_group_people": "👥 Люди и доступ",
     "btn_group_mon": "📊 Мониторинг",
     "btn_group_comms": "📢 Рассылки",
@@ -2108,7 +2322,9 @@ STRINGS: dict[str, str] = {
     "maintenance_disable_confirm": "Завершить режим обслуживания? Всем пользователям уйдёт уведомление.",
     "btn_maintenance_disable_confirm": "✅ Завершить и уведомить",
     "btn_module_env_off": "ℹ️ .env",
-    "module_env_off_alert": "{label} выключен в .env ({flag}=false). Переключатель модуля его не включит: измените .env и перезапустите бота.",
+    "module_env_off_alert": (
+        "{label} выключен в .env ({flag}). Переключатель модуля его не включит: измените .env и перезапустите бота."
+    ),
     "warp_disable_confirm": "Выключить маршрутизацию WARP? Весь трафик пойдёт напрямую, список split сохранится.",
     "warp_restart_confirm": "Перезапустить маршрутизацию WARP? Маршруты будут сброшены и применены заново — короткий разрыв возможен.",
     "warp_iface_restart_confirm": (
@@ -2116,8 +2332,13 @@ STRINGS: dict[str, str] = {
         "Трафик WARP прервётся на несколько секунд, пока интерфейс поднимается."
     ),
     "warp_restart_routes_off": "Маршруты WARP выключены — перезапускать нечего. Используйте «Включить».",
-    "warp_killswitch_on_confirm": "Включить kill-switch? При падении тоннеля трафик WARP-маршрутов будет блокироваться, а не уходить напрямую.",
-    "warp_killswitch_off_confirm": "Выключить kill-switch? При падении тоннеля трафик пойдёт напрямую с реального IP сервера.",
+    "warp_killswitch_on_confirm": (
+        "Включить блокировку при обрыве? При падении тоннеля трафик WARP-маршрутов будет блокироваться, а не "
+        "уходить напрямую."
+    ),
+    "warp_killswitch_off_confirm": (
+        "Выключить блокировку при обрыве? При падении тоннеля трафик пойдёт напрямую с реального IP сервера."
+    ),
     "btn_relay_subs_add": "➕ Добавить в подписки",
     "btn_relay_subs_rm": "➖ Убрать из подписок",
     "btn_relay_subs_run": "✅ Выполнить",
@@ -2196,8 +2417,16 @@ STRINGS: dict[str, str] = {
     # The setup wizard and the TOTP second factor (docs/wizard.md).
     "btn_wizard": "🧙 Мастер настройки",
     "btn_security": "🔐 Безопасность",
-    "wizard_title": "🧙 <b>Мастер настройки</b>\n\nКаждый режим — фиксированный набор root-helper'ов: сначала план (что изменится), затем применение, проверка и откат при сбое. Запуск идёт в отдельном systemd-юните и переживает перезапуск бота.",
-    "wizard_not_installed": "⚠️ Helper'ы мастера не установлены на этом сервере (/usr/local/sbin/vpn-bot-wizard). Их ставит следующий деплой.",
+    "wizard_title": (
+        "🧙 <b>Мастер настройки</b>\n"
+        "\n"
+        "Каждый режим — фиксированный набор служебных скриптов: сначала план (что изменится), затем применение, "
+        "проверка и откат при сбое. Запуск идёт в отдельном systemd-юните и переживает перезапуск бота."
+    ),
+    "wizard_not_installed": (
+        "⚠️ Служебные скрипты мастера не установлены на этом сервере (/usr/local/sbin/vpn-bot-wizard). Их ставит "
+        "следующий деплой."
+    ),
     "wizard_unavailable": "Мастер настройки не подключён.",
     "wizard_active_line": "⏳ Сейчас идёт запуск #{id}: {mode}. Пока он не завершится, новый не начнётся.",
     "wizard_daily_line_on": "⏰ Ежедневная самопроверка: <b>включена</b> (сообщение — только при отклонениях).",
@@ -2245,7 +2474,7 @@ STRINGS: dict[str, str] = {
     "wizard_param_invalid": "Параметр «{name}» не подходит по типу или диапазону.",
     "wizard_unknown_mode": "Нет такого режима мастера.",
     "wizard_busy": "Уже идёт запуск #{id} ({mode}). Одновременно — только один.",
-    "wizard_launch_failed": "Не удалось запустить helper мастера: {detail}",
+    "wizard_launch_failed": "Не удалось запустить скрипт мастера: {detail}",
     "wizard_run_not_found": "Запуск не найден.",
     "wizard_not_awaiting": "Этот запуск не ждёт подтверждения.",
     "wizard_log_missing": "Лог этого запуска недоступен.",
@@ -2254,10 +2483,10 @@ STRINGS: dict[str, str] = {
     "dangerous_relay_delete_keys": "удаление relay вместе с его ключами",
     "dangerous_wizard_dump": "диагностический дамп сервера",
     "dangerous_wizard_update": "обновление бота",
-    "dangerous_relay_pair": "выпуск pairing-кода relay",
+    "dangerous_relay_pair": "выпуск кода подключения relay",
     "dangerous_relay_update": "обновление relay",
     "dangerous_relay_apply": "смена портов/цели relay",
-    "dangerous_relay_uninstall": "uninstall на relay (снятие с хоста)",
+    "dangerous_relay_uninstall": "снятие с relay всего, что поставил бот",
     "btn_wizard_relay": "🛰 Relay",
     "btn_wizard_relay_ssh_port": "🔑 SSH-порт relay",
     "dangerous_relay_ssh_port": "SSH-порт relay",
@@ -2270,12 +2499,26 @@ STRINGS: dict[str, str] = {
     "btn_relay_harden_to_card": "🛰 К карточке relay",
     "relay_harden_what_ssh": "SSH на 22",
     "relay_harden_what_filter": "входной фильтр выключен",
-    "relay_harden_alert": "<b>⚠️ relay {name}: {what} — довести до нормы?</b>\n\nУстановщик оставляет новый relay на текущем SSH-порту и без входного фильтра, чтобы первый деплой не отрезал бота; к норме (SSH {port}, фильтр включён) его потом никто не переводит.\n«🛡 Довести до нормы»: сначала входной фильтр (подтверждение новой ssh-сессией бота, dead-man 5 мин), затем переезд SSH на {port} (22 закрывается только после проверки нового порта). Каждый шаг откатывается при неуспехе.\n«Позже» — больше не спрошу. Вернуться: «🧙 Мастер» → «🔑 SSH-порт relay» / «🛡 Входной фильтр relay» или карточка relay.",
+    "relay_harden_alert": (
+        "<b>⚠️ relay {name}: {what} — довести до нормы?</b>\n"
+        "\n"
+        "Установщик оставляет новый relay на текущем SSH-порту и без входного фильтра, чтобы первый деплой не "
+        "отрезал бота; к норме (SSH {port}, фильтр включён) его потом никто не переводит.\n"
+        "«🛡 Довести до нормы»: сначала входной фильтр (подтверждение новой ssh-сессией бота, автооткат через 5 "
+        "мин), затем переезд SSH на {port} (22 закрывается только после проверки нового порта). Каждый шаг "
+        "откатывается при неуспехе.\n"
+        "«Позже» — больше не спрошу. Вернуться: «🧙 Мастер» → «🔑 SSH-порт relay» / «🛡 Входной фильтр relay» или "
+        "карточка relay."
+    ),
     "relay_harden_card_line": "⚠️ <b>Не доведён до нормы:</b> {what} — «🛡 Довести до нормы»",
     "relay_harden_title": "<b>🛡 Довести relay {name} до нормы</b>",
     "relay_harden_plan_steps": "Осталось: {what}. Шаги:",
-    "relay_harden_plan_note": "Шаги идут по очереди; каждый атомарный и откатывается при неуспехе. Фильтр — раньше порта: он закрывает всё, кроме SSH, и откатывается сам (dead-man), поэтому если переезд на {port} не удастся (например, порт закрыт у провайдера), relay останется с фильтром на 22.",
-    "relay_harden_step_filter_on": "входной фильтр: включение (apply, dead-man 5 мин)",
+    "relay_harden_plan_note": (
+        "Шаги идут по очереди; каждый атомарный и откатывается при неуспехе. Фильтр — раньше порта: он закрывает "
+        "всё, кроме SSH, и откатывается сам, поэтому если переезд на {port} не удастся (например, порт закрыт у "
+        "провайдера), relay останется с фильтром на 22."
+    ),
+    "relay_harden_step_filter_on": "входной фильтр: включение (автооткат через 5 мин)",
     "relay_harden_step_filter_confirm": "входной фильтр: подтверждение новой ssh-сессией бота",
     "relay_harden_step_ssh_set": "SSH: слушать 22 и {port}",
     "relay_harden_step_ssh_finish": "SSH: проверка {port} и закрытие 22",
@@ -2286,7 +2529,10 @@ STRINGS: dict[str, str] = {
     "relay_harden_nothing": "relay {name} уже в норме: SSH не на 22, входной фильтр включён.",
     "relay_harden_agent_old": "Агент на relay {name} — {version}: он этого не умеет. Сначала обновите агент («⬆️ Обновить агент»), потом «🛡 Довести до нормы».",
     "relay_harden_filter_failed": "входной фильтр на {name} не подтвердился ({error}) — откачен: RELAY_INPUT_FILTER=off, таблица снята.",
-    "relay_harden_filter_failed_deadman": "входной фильтр на {name} не подтвердился ({error}), и откатить его сразу не удалось — dead-man снимет его сам в течение 5 минут; .env relay не менялся.",
+    "relay_harden_filter_failed_deadman": (
+        "входной фильтр на {name} не подтвердился ({error}), и откатить его сразу не удалось — автооткат снимет "
+        "его в течение 5 минут; .env relay не менялся."
+    ),
     "relay_harden_ssh_failed": "переезд SSH на {port} не удался ({error}) — откачен: SSH снова только на 22.",
     "relay_harden_ssh_failed_stuck": "переезд SSH на {port} не удался ({error}), и откат тоже ({rollback}). Проверьте «🔑 SSH-порт relay».",
     # A foreign sshd override on a relay (services/relay_sshd_override.py, bot/handlers/relay_sshd.py).
@@ -2310,7 +2556,9 @@ STRINGS: dict[str, str] = {
     "relay_ssh_key_one_line": "Нужна одна строка публичного ключа: тип, base64 и (необязательно) комментарий.",
     "relay_ssh_key_private": "Это ПРИВАТНЫЙ ключ — сообщение удалено. Никогда не отправляйте его; если он мог попасть в чужие руки, создайте новый. Отправьте строку из файла .pub.",
     "relay_ssh_key_format": "Это не публичный SSH-ключ: нужна строка вида «ssh-ed25519 AAAA… комментарий».",
-    "relay_ssh_key_options": "Строка с опциями (command=, from=, restrict …) не принимается: отправьте сам ключ — «тип base64 комментарий».",
+    "relay_ssh_key_options": (
+        "Строка с опциями (command=, from= и другие) не принимается: отправьте сам ключ — «тип base64 комментарий»."
+    ),
     "relay_ssh_key_type": "Тип {type} не принимается: только ssh-ed25519, ecdsa-sha2-nistp256/384/521 и ssh-rsa от 3072 бит.",
     "relay_ssh_key_rsa_short": "Ключ ssh-rsa на {bits} бит слишком короткий: нужно не меньше {min}. Лучше создайте ssh-ed25519.",
     "relay_ssh_key_keygen": "ssh-keygen на relay {name} не принял ключ: {error}",
@@ -2346,19 +2594,38 @@ STRINGS: dict[str, str] = {
     "relay_reboot_auto_unchanged": "☑️ {name}: {time} UTC — уже так",
     "relay_reboot_auto_failed": "⚠️ {name}: {error}",
     "relay_reboot_auto_none": "Нет relay с агентом.",
-    "dangerous_relay_sshd_override": "перенос чужого sshd-override на relay в /root/attic",
+    "dangerous_relay_sshd_override": "перенос чужой настройки входа по SSH на relay в /root/attic",
     "dangerous_fallback_proxy_notice": "рассылка пользователям с прокси о новом адресе",
-    "dangerous_fallback_proxy_reconcile": "доведение прокси до hub (apply агента на hub)",
-    "btn_relay_sshd_override": "🧹 Убрать чужой override: {name}",
-    "relay_sshd_override_alert": "<b>⚠️ relay {name}: чужой файл {path} снова открывает вход по паролю</b>\nОн перебивает ключи входа репо ({keys}). Обычно его кладёт панель хостера при «сбросе пароля». Пока он там, деплой relay останавливается в Phase 1.",
-    "relay_sshd_override_alert_hint": "«🧹 Убрать чужой override» перенесёт файл в /root/attic (не удалит), проверит sshd -t, перезагрузит ssh и проверит sshd -T; при любом сбое вернёт как было.",
-    "relay_sshd_override_hint": "Это чужой файл в sshd_config.d (не из репо): он перебивает ключ входа репо. «🧹 Убрать чужой override» перенесёт его в /root/attic и перезагрузит ssh — с откатом при сбое.",
-    "relay_sshd_override_title": "<b>🧹 Чужой sshd-override на relay {name}</b>",
-    "relay_sshd_override_plan": "Файл {path} перебивает ключи входа репо.\nЧто будет: агент заново запустит host-check и уберёт файл, только если тот его назовёт; перенесёт его в {attic} (не удалит), проверит sshd -t, перезагрузит ssh и сверит sshd -T со значениями репо. Любой сбой — файл возвращается на место.\nПредусловие: в authorized_keys root есть ваш личный ключ (строка без command=) — иначе отказ, чтобы вы не потеряли вход.",
+    "dangerous_fallback_proxy_reconcile": "доведение прокси до hub (правила на hub применяет агент)",
+    "btn_relay_sshd_override": "🧹 Убрать чужую настройку входа: {name}",
+    "relay_sshd_override_alert": (
+        "<b>⚠️ relay {name}: чужой файл {path} снова открывает вход по паролю</b>\n"
+        "Он перебивает ключи входа репо ({keys}). Обычно его кладёт панель хостера при «сбросе пароля». Пока он "
+        "там, обновление relay останавливается до начала изменений."
+    ),
+    "relay_sshd_override_alert_hint": (
+        "«🧹 Убрать чужую настройку входа» перенесёт файл в /root/attic (не удалит), проверит sshd -t, перезагрузит "
+        "ssh и проверит sshd -T; при любом сбое вернёт как было."
+    ),
+    "relay_sshd_override_hint": (
+        "Это чужой файл в sshd_config.d (не из репо): он перебивает ключ входа репо. «🧹 Убрать чужую настройку "
+        "входа» перенесёт его в /root/attic и перезагрузит ssh — с откатом при сбое."
+    ),
+    "relay_sshd_override_title": "<b>🧹 Чужая настройка входа по SSH на relay {name}</b>",
+    "relay_sshd_override_plan": (
+        "Файл {path} перебивает ключи входа репо.\n"
+        "Что будет: агент заново проверит хост и уберёт файл, только если тот его назовёт; перенесёт его в {attic} "
+        "(не удалит), проверит sshd -t, перезагрузит ssh и сверит sshd -T со значениями репо. Любой сбой — файл "
+        "возвращается на место.\n"
+        "Предусловие: в authorized_keys root есть ваш личный ключ (строка без command=) — иначе отказ, чтобы вы не "
+        "потеряли вход."
+    ),
     "relay_sshd_override_confirm_hint": "Подтвердить?",
     "relay_sshd_override_confirm_code": "Подтверждение — код TOTP.",
-    "relay_sshd_override_step": "перенос {path} в /root/attic, sshd -t, reload ssh, sshd -T",
-    "relay_sshd_override_working": "Убираю чужой override…",
+    "relay_sshd_override_step": (
+        "перенос {path} в /root/attic, проверка sshd -t, ssh перечитает настройки, проверка sshd -T"
+    ),
+    "relay_sshd_override_working": "Убираю чужую настройку входа…",
     "relay_sshd_override_done": "✅ {path} перенесён в {moved}; sshd проверен и перезагружен, вход снова только по ключу.",
     "relay_sshd_override_still": "⚠️ Ключ всё ещё перебивает другой чужой файл: {paths} — уберите и его.",
     "relay_sshd_override_failed": "❌ Не удалось: {error}",
@@ -2375,12 +2642,22 @@ STRINGS: dict[str, str] = {
     "relay_personal_key_alert": "🔒 <b>Relay {label} ({name}): нет вашего личного SSH-ключа!</b>\n\nВ authorized_keys root только ключи бота (command=) — шелла с ними нет ни у кого. Пока ключа нет, деплой relay <b>не включит</b> вход только по ключу и <b>не перенесёт</b> SSH-порт, агент откажет в смене порта.\n\n<b>Добавьте свой публичный ключ</b> кнопкой ниже, иначе после отключения пароля на relay сможет войти только бот.",
     "relay_no_personal_key": "На relay {name} в authorized_keys root нет вашего личного ключа (только ключи бота с command=): смена SSH-порта оставила бы relay, куда может войти только бот. Добавьте свой ключ. Ничего не изменено.",
     "relay_sshd_override_no_key": "на relay {name} в authorized_keys root нет вашего личного ключа (только ключи агента и jump) — добавьте свой ключ, иначе потеряете вход. Ничего не изменено.",
-    "relay_sshd_override_agent_old": "агент на relay {name} — {version}: он не умеет убирать override. Уберите {path} вручную (см. ниже), затем обновите агент.",
+    "relay_sshd_override_agent_old": (
+        "агент на relay {name} — {version}: он не умеет убирать чужую настройку входа. Уберите {path} вручную (см. "
+        "ниже), затем обновите агент."
+    ),
     "relay_sshd_override_bad_path": "{path} — не чужой файл в /etc/ssh/sshd_config.d.",
     "relay_sshd_override_stale": "Кнопка устарела: этот файл боту больше не известен. Откройте карточку relay или «🛡 Довести до нормы» — там свежая проверка.",
-    "relay_sshd_override_manual": "Агент relay ({version}) ещё не умеет убирать override, а обновление, которое принесёт новый агент, останавливается именно на нём. Один раз — вручную, по ssh со своим ключом:\n<pre>mkdir -m 700 -p /root/attic\n{commands}\nsshd -t &amp;&amp; systemctl reload ssh</pre>затем «⬆️ Обновить агент». Дальше бот уберёт такой файл сам, кнопкой.",
-    "relay_harden_what_sshd": "чужой sshd-override ({count})",
-    "relay_harden_step_sshd_check": "проверка чужих sshd-override (host-check) и их перенос в /root/attic",
+    "relay_sshd_override_manual": (
+        "Агент relay ({version}) ещё не умеет убирать чужую настройку входа, а обновление, которое принесёт новый "
+        "агент, останавливается именно на ней. Один раз — вручную, по ssh со своим ключом:\n"
+        "<pre>mkdir -m 700 -p /root/attic\n"
+        "{commands}\n"
+        "sshd -t &amp;&amp; systemctl reload ssh</pre>затем «⬆️ Обновить агент». Дальше бот уберёт такой файл сам, "
+        "кнопкой."
+    ),
+    "relay_harden_what_sshd": "чужая настройка входа по SSH ({count})",
+    "relay_harden_step_sshd_check": "проверка чужих настроек входа по SSH и их перенос в /root/attic",
     "relay_update_log_missing": "лог обновления на relay недоступен: {error}",
     "relay_update_log_old_agent": "Агент relay ({version}) не отдаёт лог обновления. Лог — на самом relay: /root/deploy-*.log.",
     "relay_update_log_caption": "📄 Лог обновления relay {name} ({path}, конец файла; секреты отредактированы)",
@@ -2395,7 +2672,10 @@ STRINGS: dict[str, str] = {
     "wizard_step_verify": "проверка",
     "wizard_step_rollback": "откат",
     "wizard_run_header_new": "🧙 <b>{mode}</b>\nСостояние: {state}",
-    "wizard_update_plan_note": "Деплой origin/main через scripts/redeploy.sh: сначала проверка (Phase 1: тесты и гейты, ничего не меняет), затем установка и перезапуск. Любой сбой после начала изменений — откат к прежней версии.",
+    "wizard_update_plan_note": (
+        "Деплой origin/main через scripts/redeploy.sh: сначала проверка (тесты; ничего не меняет), затем установка "
+        "и перезапуск. Любой сбой после начала изменений — откат к прежней версии."
+    ),
     "wizard_update_confirm_hint": "Подтвердить? Это единственное подтверждение — дальше запуск идёт сам.",
     "wizard_update_confirm_code": "Подтверждение — код TOTP; дальше запуск идёт сам.",
     "btn_wizard_back": "⬅️ Назад",
@@ -2404,7 +2684,11 @@ STRINGS: dict[str, str] = {
     "btn_relay_update_cancel": "✖️ Отмена",
     "relay_update_already_running": "Обновление этого relay уже идёт — запуск #{id}. Итог придёт в том же сообщении.",
     "relay_filter_title": "<b>🛡 Входной фильтр relay</b>",
-    "relay_filter_intro": "Входной фильтр relay (table inet vpnrelay_input) пропускает внутрь только SSH, ICMP и явно разрешённое; новый relay ставится без него. «🛡 Довести» включает его (подтверждение новой ssh-сессией бота) и уводит SSH с 22.",
+    "relay_filter_intro": (
+        "Входной фильтр relay (таблица <code>inet vpnrelay_input</code>) пропускает внутрь только SSH, ICMP и явно "
+        "разрешённое; новый relay ставится без него. «🛡 Довести» включает его (подтверждение новой ssh-сессией "
+        "бота) и уводит SSH с 22."
+    ),
     "relay_filter_line": "• {name} — фильтр: {status}",
     "relay_filter_line_unknown": "• {name} — фильтр: неизвестно (нет статуса агента)",
     "relay_filter_none": "Нет relay с агентом.",
@@ -2436,7 +2720,10 @@ STRINGS: dict[str, str] = {
     "relay_ssh_port_resumed": "↩️ Переезд продолжается: relay ждёт подтверждения закрытия старого порта.",
     "relay_ssh_port_set_done": "✅ Relay слушает и старый порт, и {port}. Закрыть старый — «Подтвердить».",
     "relay_ssh_port_failed": "❌ Не выполнено, на relay ничего не закрыто: {error}",
-    "relay_agent_uninstalled": "На relay уже выполнен uninstall — пересылки там больше нет. Осталось удалить запись («🗑 Удалить») или отключить агент.",
+    "relay_agent_uninstalled": (
+        "С relay уже всё снято — пересылки там больше нет. Осталось удалить запись («🗑 Удалить») или отключить "
+        "агент."
+    ),
     "relay_agent_unavailable": "Управление relay не подключено.",
     "relay_agent_not_managed": "У этого relay нет агента — подключите его на странице relay.",
     "relay_agent_refused": "Relay отказал: {error}",
@@ -2456,7 +2743,7 @@ STRINGS: dict[str, str] = {
     "relay_ssh_dropped": "SSH-соединение оборвалось.",
     "relay_update_detached_checking": "⚠️ Связь с relay оборвалась — проверяю, идёт ли деплой на сервере…",
     "relay_update_detached": "⚠️ Связь с relay потеряна, деплой продолжается на сервере — слежу за ним.",
-    "relay_update_followed": "ℹ️ Итог получен уже после обрыва связи (update-status relay).",
+    "relay_update_followed": "ℹ️ Связь обрывалась, итог получен уже после неё.",
     "relay_update_unconfirmed": "❌ Деплой на relay не подтвердился: связь оборвалась до его запуска ({error}).",
     "relay_update_follow_timeout": "⚠️ Итог деплоя неизвестен: за {minutes} мин relay так и не сообщил результат. Проверьте карточку relay и «📄 Лог».",
     "relay_update_attached": "Деплой на relay уже идёт (запущен в {time} UTC) — показываю его ход, новый не запускаю.",
@@ -2473,7 +2760,7 @@ STRINGS: dict[str, str] = {
     "relay_agent_outdated": "Агент на «{name}» не знает этого запроса — обновите его («⬆️ Обновить агент»).",
     "relay_pair_check_failed": "Проверка через relay не прошла: {checks}",
     "relay_pair_no_commit": "Не удалось определить коммит бота (.git).",
-    "relay_pair_no_installer": "В checkout бота нет scripts/install.sh.",
+    "relay_pair_no_installer": "В копии репозитория бота нет scripts/install.sh.",
     "relay_pair_bad_address": "Адрес relay: IP, IP:порт или DNS-имя (получено «{value}»).",
     "relay_pair_private_address": "{value} — не публичный адрес: отправьте адрес, по которому relay доступен снаружи.",
     "relay_pair_name_pending": "Для имени «{value}» уже выпущен код — подключите или отмените его.",
@@ -2758,7 +3045,13 @@ STRINGS: dict[str, str] = {
     "dangerous_wizard_cert": "изменение сертификата (выпуск, продление, принятие, раскладка)",
     "dangerous_dns_token": "токен Cloudflare",
     "cert_unavailable": "Сертификат и DNS недоступны в этом процессе.",
-    "cert_title": "🔐 <b>Сертификат и DNS</b>\n\nTLS-сертификат домена выпускает и продлевает acme.sh, раскладывает по потребителям — бот (root-helper <code>vpn-bot-cert</code>). Любое изменение — запуск мастера: сначала план с diff, затем подтверждение.",
+    "cert_title": (
+        "🔐 <b>Сертификат и DNS</b>\n"
+        "\n"
+        "TLS-сертификат домена выпускает и продлевает acme.sh, раскладывает по потребителям — бот (служебный "
+        "скрипт <code>vpn-bot-cert</code>). Любое изменение — запуск мастера: сначала план со списком отличий, "
+        "затем подтверждение."
+    ),
     "cert_status_unavailable": "Статус сертификата недоступен.",
     "cert_none": "Сертификата, которым управляет acme.sh, на этом сервере нет.",
     "cert_domain_line": "<b>Сертификат:</b> {name} ({keylen}) — до {until}, осталось {days} дн.",
@@ -2777,8 +3070,8 @@ STRINGS: dict[str, str] = {
     "cert_consumer_differs": "🟡 {name}: копия отличается от acme.sh ({action})",
     "cert_consumer_unknown": "⚪ {name}: сравнить не с чем ({action})",
     "cert_consumer_inactive": "⏸ {name}: не активен — {why}",
-    "cert_action_restart": "restart {unit}",
-    "cert_action_reload": "nginx -t, reload {unit}",
+    "cert_action_restart": "перезапустить {unit}",
+    "cert_action_reload": "проверить nginx -t, {unit} перечитает настройки",
     "cert_action_try_restart": "перезапуск {unit}, если он запущен",
     "cert_token_set": "<b>Токен Cloudflare:</b> 🔑 {fp}",
     "cert_token_none": "<b>Токен Cloudflare:</b> не задан",
@@ -2789,7 +3082,7 @@ STRINGS: dict[str, str] = {
     "cert_records_none": "— нет",
     "cert_record_line": "• {name} → {content} ({purpose}{extra})",
     "cert_record_adopted": ", принята",
-    "cert_purpose_fallback_origin": "origin режима фолбэка",
+    "cert_purpose_fallback_origin": "адрес основного сервера для режима фолбэка",
     "cert_purpose_host": "имя сервера",
     "cert_problems_title": "<b>Замечания</b>",
     "btn_cert_adopt": "🔁 Принять текущий сертификат",
@@ -2819,8 +3112,8 @@ STRINGS: dict[str, str] = {
     "cert_token_delete_by_hand": "⚠️ Не удалось удалить сообщение с токеном — удалите его вручную.",
     "cert_token_saved": "✅ Токен {fp} сохранён: зона {zone}, права проверены.",
     "cert_token_deleted": "Токен удалён.",
-    "cert_err_not_installed": "Root-helper {path} не установлен — выполните деплой.",
-    "cert_err_status": "vpn-bot-cert status не ответил: {error}",
+    "cert_err_not_installed": "Скрипт {path} не установлен — обновите бота.",
+    "cert_err_status": "vpn-bot-cert не ответил: {error}",
     "cert_err_bad_name": "Не DNS-имя: {value}",
     "cert_err_names_count": "Нужно от 1 до {max} имён.",
     "cert_err_no_name": "Нет имени для проверки зоны: ни у сертификата, ни в HYSTERIA2_SNI. Сначала задайте имена: «🆕 Выпустить / перевыпустить» → «✏️ Другие имена».",
@@ -2859,7 +3152,7 @@ STRINGS: dict[str, str] = {
     "dns_record_read_only": "Тип {type} бот не меняет — только показывает.",
     "dns_owned_line": "🤖 <b>Запись бота</b>: {what} ({name}).",
     "dns_owner_host": "домен сервера, который бот поддерживает сам (смена IP, смена домена)",
-    "dns_owner_fallback_origin": "origin режима фолбэка — hub пересылает трафик на этот адрес",
+    "dns_owner_fallback_origin": "адрес основного сервера для режима фолбэка — hub пересылает трафик на этот адрес",
     "dns_owner_failover": "имя набора переключения фолбэка — бот переключает его между main и hub",
     "dns_owner_relay_name": "имя внутреннего relay или прокси — бот переводит его на живой relay",
     "dns_dependents_title": "🔗 <b>От записи зависят:</b>",
@@ -2884,15 +3177,15 @@ STRINGS: dict[str, str] = {
     "btn_dns_edit_name": "✏️ Имя",
     "btn_dns_edit_content": "✏️ Значение",
     "btn_dns_edit_ttl": "⏱ TTL",
-    "btn_dns_proxy_on": "☁️ Включить proxy",
-    "btn_dns_proxy_off": "☁️ Выключить proxy",
+    "btn_dns_proxy_on": "☁️ Включить прокси Cloudflare",
+    "btn_dns_proxy_off": "☁️ Выключить прокси Cloudflare",
     "btn_dns_delete": "🗑 Удалить",
     "btn_dns_apply": "✅ Применить",
     "btn_dns_apply_owned": "⚠️ Применить — понимаю, что это сломает",
-    "dns_ttl_auto": "TTL auto",
+    "dns_ttl_auto": "TTL авто",
     "dns_ttl_seconds": "TTL {seconds} с",
-    "dns_proxied_on": "☁️ proxy",
-    "dns_proxied_off": "DNS only",
+    "dns_proxied_on": "☁️ через Cloudflare",
+    "dns_proxied_off": "только DNS",
     "dns_add_type": "Тип новой записи в зоне <code>{zone}</code>:",
     "dns_ask_name": "Имя записи: <code>@</code> — сама зона {zone}, <code>www</code> — www.зона, или полное имя.",
     "dns_ask_ttl": "TTL в секундах (60–86400), например <code>300</code>, <code>5m</code>, <code>1h</code>, или <code>auto</code>.",
@@ -2950,7 +3243,7 @@ STRINGS: dict[str, str] = {
     "install_step_hy2_bin": "hysteria: бинарь релиза (sha256)",
     "install_step_hy2_units": "hysteria: юниты systemd",
     "install_step_hy2_config": "hysteria: config.yaml (секрет статистики)",
-    "install_step_hy2_start": "hysteria: auth-эндпоинт",
+    "install_step_hy2_start": "Hysteria2: проверка доступа",
     "install_step_hy2_cert": "сертификат → hysteria, запуск",
     "install_step_warp": "WARP: маркировка трафика hysteria",
     "install_step_socks_pkg": "SOCKS5: пакет dante-server",
@@ -2964,7 +3257,14 @@ STRINGS: dict[str, str] = {
     "btn_wizard_site": "🌐 Сайт",
     "dangerous_wizard_site": "выкладка или откат сайта-приманки",
     "site_unavailable": "Сайт недоступен в этом процессе.",
-    "site_title": "🌐 <b>Сайт-приманка</b>\n\nСтатический сайт, который nginx отдаёт на 127.0.0.1:8443: его видит каждый, кто не прошёл REALITY (self-steal), и его же показывает маскировка Hysteria2. Выкладывает и откатывает его root-helper <code>vpn-bot-site</code>; любое изменение — запуск мастера: сначала план с diff, затем подтверждение. Конфигурацию nginx и сертификат выкладка не меняет.",
+    "site_title": (
+        "🌐 <b>Сайт-приманка</b>\n"
+        "\n"
+        "Статический сайт, который nginx отдаёт на 127.0.0.1:8443: его видит каждый, кто не прошёл REALITY "
+        "(self-steal), и его же показывает маскировка Hysteria2. Выкладывает и откатывает его служебный скрипт "
+        "<code>vpn-bot-site</code>; любое изменение — запуск мастера: сначала план со списком отличий, затем "
+        "подтверждение. Конфигурацию nginx и сертификат выкладка не меняет."
+    ),
     "site_status_unavailable": "Состояние сайта недоступно.",
     "site_where_line": "<b>Каталог:</b> {docroot} · <b>домен:</b> {domain}",
     "site_version_line": "<b>Версия:</b> {sha} — {origin}",
@@ -2979,7 +3279,10 @@ STRINGS: dict[str, str] = {
     "site_spx_ok": "spiderX: ✅ пул из {n} путей — все они страницы сайта",
     "site_spx_partial": "spiderX: пул из {n} путей — все есть на сайте, но это не список его страниц; следующая выкладка пересчитает пул",
     "site_hy2_proxy": "Hysteria2: маскировка проксирует на 127.0.0.1:8443 — тот же сайт",
-    "site_hy2_file": "Hysteria2: 🟡 маскировка читает свою копию {dir} (type: file) — новый сайт попадёт туда только через vpn-bot-decoy-freshen.sh",
+    "site_hy2_file": (
+        "Hysteria2: 🟡 маскировка читает свою копию {dir} (<code>type: file</code>) — новый сайт попадёт туда "
+        "только через vpn-bot-decoy-freshen.sh"
+    ),
     "site_hy2_other": "Hysteria2: 🟡 маскировка проксирует на {target}, а не на этот сайт",
     "site_unfinished_line": "🟡 Предыдущая выкладка не завершилась — следующий запуск сначала откатит её.",
     "site_problems_title": "<b>Почему выкладка сейчас невозможна</b>",
@@ -2995,8 +3298,8 @@ STRINGS: dict[str, str] = {
     "site_size_b": "{n} Б",
     "site_size_kib": "{n} КиБ",
     "site_size_mib": "{n} МиБ",
-    "site_err_not_installed": "Root-helper {path} не установлен — выполните деплой.",
-    "site_err_status": "vpn-bot-site status не ответил: {error}",
+    "site_err_not_installed": "Скрипт {path} не установлен — обновите бота.",
+    "site_err_status": "vpn-bot-site не ответил: {error}",
     "site_err_empty": "Файл пустой.",
     "site_err_too_large": "Архив больше {max} МиБ — Bot API не отдаст боту такой файл.",
     "site_err_not_archive": "Это не zip и не tar.gz (тип определяется по первым байтам файла, а не по имени).",
@@ -3010,23 +3313,32 @@ STRINGS: dict[str, str] = {
     "btn_wizard_ipchange": "🌐 Смена IP",
     "dangerous_wizard_ipchange": "смена IP-адреса основного сервера",
     "dangerous_links_to_name": "перевод прямых ссылок на DNS-имя",
-    "dangerous_ipc_notice": "рассылка «обновите ключ» владельцам standalone-ключей",
+    "dangerous_ipc_notice": "рассылка «обновите ключ» владельцам отдельных ключей",
     "install_step_ipc_env": ".env: ключи со старым адресом",
-    "install_step_ipc_warp": "WARP: anti-loop маршрут через новый шлюз",
+    "install_step_ipc_warp": "WARP: маршрут к серверу WARP через новый шлюз",
     "install_step_ipc_dns": "бот: A-записи и failover-набор",
     "install_step_ipc_check": "хост: новый адрес, .env, маршруты, слушатель",
     "install_step_ipc_external": "снаружи: relay видит новый адрес",
-    "install_step_ipc_restart": "перезапуск бота и endpoint подписок",
-    "ipc_title": "🌐 <b>Смена IP основного сервера</b>\n\nКогда хостер переносит сервер на другой IPv4, перестаёт работать всё, что называет старый: ссылки с адресом, A-записи бота, failover-набор, маршрут WARP. Смена — запуск мастера: сначала план с diff, затем подтверждение; ошибка откатывает всё.",
+    "install_step_ipc_restart": "перезапуск бота и сервера подписок",
+    "ipc_title": (
+        "🌐 <b>Смена IP основного сервера</b>\n"
+        "\n"
+        "Когда хостер переносит сервер на другой IPv4, перестаёт работать всё, что называет старый: ссылки с "
+        "адресом, A-записи бота, failover-набор, маршрут WARP. Смена — запуск мастера: сначала план со списком "
+        "отличий, затем подтверждение; ошибка откатывает всё."
+    ),
     "ipc_expected_line": "Ожидаемый адрес: {expected} (сохранён {when}, источник: {source})",
     "ipc_expected_none": "Ожидаемый адрес: ещё неизвестен (его сохраняет первая проверка).",
     "ipc_wan_line": "На WAN ({device}): {addresses}",
-    "ipc_egress_line": "Egress (как видит интернет): {egress}",
+    "ipc_egress_line": "Внешний адрес (его видит интернет): {egress}",
     "ipc_drift_line": "⚠️ <b>Адрес сменился</b>: {expected} → {observed}",
-    "ipc_no_signal_line": "ℹ️ Нет сигнала: на интерфейсе частный адрес, а egress-проба не ответила.",
+    "ipc_no_signal_line": "ℹ️ Нет сигнала: на интерфейсе частный адрес, а проверка внешнего адреса не ответила.",
     "ipc_same_line": "✅ Сервер по-прежнему на {expected}.",
     "ipc_links_name": "Прямые ссылки: DNS-имя {host} — смена адреса переносит только его A-запись.",
-    "ipc_links_ip": "Прямые ссылки: адрес из .env — смена адреса меняет все ссылки, standalone-ключи придётся переимпортировать. «🔗 Ссылки на DNS-имя» избавляет от этого.",
+    "ipc_links_ip": (
+        "Прямые ссылки: адрес из .env — смена адреса меняет все ссылки, отдельные ключи придётся "
+        "переимпортировать. «🔗 Ссылки на DNS-имя» избавляет от этого."
+    ),
     "ipc_notice_pending": "📣 Владельцев ключей со старым адресом, ещё не оповещённых: {owners}.",
     "btn_ipc_plan": "▶️ Составить план: {old} → {new}",
     "btn_ipc_accept": "✅ {new} — ожидаемый",
@@ -3038,8 +3350,21 @@ STRINGS: dict[str, str] = {
     "ipc_ask_new": "Пришлите новый IPv4-адрес основного сервера (например, <code>203.0.113.7</code>). Сначала будет план; до «✅ Применить» ничего не меняется.",
     "ipc_starting": "Составляю план переезда на {new}…",
     "ipc_accepted": "✅ {address} теперь ожидаемый адрес: детектор больше о нём не сообщает.",
-    "ipc_drift_alert": "🌐 <b>Адрес основного сервера сменился</b>\n\nОжидался: {expected}\nСейчас: {observed}\nНа WAN ({device}): {wan}\nEgress: {egress}\n\nСсылки со старым адресом, A-записи бота и failover-набор указывают в никуда. «🌐 Запустить смену IP» составит план (до подтверждения ничего не меняется).",
-    "ipc_note_notice": "📣 У {owners} пользователей есть standalone-ключи, ссылки которых содержат старый адрес, — «🌐 Смена IP → 📣 Разослать «обновите ключ»».",
+    "ipc_drift_alert": (
+        "🌐 <b>Адрес основного сервера сменился</b>\n"
+        "\n"
+        "Ожидался: {expected}\n"
+        "Сейчас: {observed}\n"
+        "На WAN ({device}): {wan}\n"
+        "Внешний адрес: {egress}\n"
+        "\n"
+        "Ссылки со старым адресом, A-записи бота и failover-набор указывают в никуда. «🌐 Запустить смену IP» "
+        "составит план (до подтверждения ничего не меняется)."
+    ),
+    "ipc_note_notice": (
+        "📣 У {owners} пользователей есть отдельные ключи, ссылки которых содержат старый адрес, — «🌐 Смена IP → 📣 "
+        "Разослать «обновите ключ»»."
+    ),
     "ipc_note_undone": "Бот вернул свои DNS-изменения: {n} (на {old}).",
     "ipc_note_undo_failed": "Бот вернул DNS-изменений: {n}, но не все: {errors}",
     "ipc_unavailable": "Смена IP недоступна в этом процессе.",
@@ -3051,10 +3376,20 @@ STRINGS: dict[str, str] = {
     "ipc_err_name_unmanaged": "Бот не управляет {value}: при смене адреса его A-запись не переедет. Выберите имя из failover-набора или принадлежащее боту.",
     "ipc_err_run_active": "Идёт смена IP: ссылки остаются такими, какими их видел её план, до её отчёта.",
     "ipc_err_links_same": "Прямые ссылки уже указывают на {value}.",
-    "ipc_links_title": "🔗 <b>Ссылки на DNS-имя</b>\n\nСсылки, у которых host — имя, переживают смену адреса: переезжает только его A-запись. Предлагаются имена, которые бот переписывает сам: из failover-набора (в режиме фолбэка они ещё и переключаются на hub) и принадлежащие боту.",
+    "ipc_links_title": (
+        "🔗 <b>Ссылки на DNS-имя</b>\n"
+        "\n"
+        "Ссылки, у которых адрес сервера — имя, переживают смену адреса: переезжает только его A-запись. "
+        "Предлагаются имена, которые бот переписывает сам: из failover-набора (в режиме фолбэка они ещё и "
+        "переключаются на hub) и принадлежащие боту."
+    ),
     "ipc_links_now_name": "Сейчас: прямые ссылки указывают на {host}.",
     "ipc_links_now_ip": "Сейчас: прямые ссылки указывают на {host} (из .env).",
-    "ipc_links_impact": "Переключение меняет host у всех прямых ссылок VLESS/Hysteria2. Подписки обновятся сами; standalone прямые ключи — {keys} у {owners} пользователей — импортированы с адресом: их владельцы сразу получат «обновите ключ». Ключи через relay и AWG не меняются.",
+    "ipc_links_impact": (
+        "Переключение меняет адрес сервера у всех прямых ссылок VLESS/Hysteria2. Подписки обновятся сами; "
+        "отдельные прямые ключи — {keys} у {owners} пользователей — импортированы с адресом: их владельцы сразу "
+        "получат «обновите ключ». Ключи через relay и AWG не меняются."
+    ),
     "ipc_links_no_candidates": "Кандидатов нет: failover-набор пуст и у бота нет своих A-записей. Сначала настройте режим фолбэка (его имена) или домен первичной настройки.",
     "ipc_links_not_resolving": "⚠️ Имя, которое сейчас не резолвится в основной сервер (в режиме фолбэка — в hub), выбрать нельзя.",
     "ipc_cand_in_set": "failover-набор: бот переписывает его, в режиме фолбэка оно переключается на hub",
@@ -3063,10 +3398,19 @@ STRINGS: dict[str, str] = {
     "btn_ipc_links_back": "↩️ Вернуть адрес из .env",
     "btn_ipc_links_go": "✅ Перевести ссылки",
     "btn_ipc_links_back_go": "✅ Вернуть адрес",
-    "ipc_links_confirm": "Перевести прямые ссылки на {host}?\n\n• все прямые ссылки VLESS/Hysteria2 получат host {host}; подписки — при следующем обновлении;\n• standalone прямые ключи ({keys} у {owners} пользователей) остаются с адресом, с которым их импортировали, — их владельцы сразу получат «обновите ключ» с кнопкой;\n• ключи через relay и AWG не меняются.",
+    "ipc_links_confirm": (
+        "Перевести прямые ссылки на {host}?\n"
+        "\n"
+        "• все прямые ссылки VLESS/Hysteria2 получат адрес {host}; подписки — при следующем обновлении;\n"
+        "• отдельные прямые ключи ({keys} у {owners} пользователей) остаются с адресом, с которым их "
+        "импортировали, — их владельцы сразу получат «обновите ключ» с кнопкой;\n"
+        "• ключи через relay и AWG не меняются."
+    ),
     "ipc_links_not_in_set": "⚠️ Имени нет в failover-наборе: смена IP его перепишет, но в режиме фолбэка прямые ссылки на hub не переедут.",
     "ipc_links_back_confirm": "Вернуть прямые ссылки на адрес из .env ({address})? Ключи, импортированные с {host}, продолжат работать, пока имя резолвится; новые ссылки получат адрес и сломаются при следующей смене адреса.",
-    "ipc_links_switched": "✅ Прямые ссылки указывают на {host}. «Обновите ключ» уходит владельцам {keys} standalone-ключей.",
+    "ipc_links_switched": (
+        "✅ Прямые ссылки указывают на {host}. «Обновите ключ» уходит владельцам отдельных ключей ({keys})."
+    ),
     "ipc_links_reverted": "Прямые ссылки снова указывают на адрес из .env.",
     "ipc_links_gone": "Это имя больше нельзя выбрать (оно изменилось) — откройте экран заново.",
     "ipc_notice_ip": "🌐 Адрес VPN-сервера сменился. Ключи {keys} содержат старый адрес и больше не подключаются: откройте ключ и импортируйте его ссылку (или QR) заново. Подписки обновятся сами.",
@@ -3095,8 +3439,15 @@ STRINGS: dict[str, str] = {
     "install_step_dom_bot": "бот: relay, failover-набор, ссылки",
     "install_step_dom_check": "хост: сертификат, Xray, nginx, TLS",
     "install_step_dom_external": "снаружи: DoH и проверка relay",
-    "install_step_dom_restart": "перезапуск бота и endpoint подписок",
-    "dom_title": "🌐 <b>Смена домена</b>\n\nДомен сервера переезжает в два шага. <b>«Добавить новый домен»</b> — переходный период: сертификат покрывает оба имени, REALITY и nginx принимают оба, ссылки и подписки отдают новое; старые ссылки продолжают работать. <b>«Завершить»</b> — старые имена уходят из serverNames, nginx, сертификата и DNS бота. Каждый шаг — запуск мастера: план с diff, подтверждение, откат при ошибке.",
+    "install_step_dom_restart": "перезапуск бота и сервера подписок",
+    "dom_title": (
+        "🌐 <b>Смена домена</b>\n"
+        "\n"
+        "Домен сервера переезжает в два шага. <b>«Добавить новый домен»</b> — переходный период: сертификат "
+        "покрывает оба имени, REALITY и nginx принимают оба, ссылки и подписки отдают новое; старые ссылки "
+        "продолжают работать. <b>«🏁 Завершить переезд»</b> — старые имена уходят из serverNames, nginx, сертификата и DNS "
+        "бота. Каждый шаг — запуск мастера: план со списком отличий, подтверждение, откат при ошибке."
+    ),
     "dom_cert_line": "Сертификат: {names}",
     "dom_cert_none": "Сертификат бота не прочитан: {error}",
     "dom_sni_line": "XRAY_SNI: {xray} · HYSTERIA2_SNI (и хост подписки): {hy2}",
@@ -3106,9 +3457,18 @@ STRINGS: dict[str, str] = {
     "dom_counter_title": "📊 <b>Кто ещё приходит со старым именем</b> (последние {days} дн.; старый {old} / новый {new}):",
     "dom_counter_empty": "— данных пока нет",
     "dom_counter_day": "{day}: XHTTP {xo} / {xn} · подписки {so} / {sn}",
-    "dom_counter_keys": "Standalone-ключи (прямые и relay), выданные до переезда: {keys} у {owners} польз. — в их ссылках старый SNI.",
-    "dom_counter_blind": "ℹ️ SNI клиентов VLESS-Vision и Hysteria2 Xray и Hysteria не пишут никуда — их счётчик не видит; виден только XHTTP (error.log Xray) и подписки (Host запроса).",
-    "dom_counter_loglevel": "⚠️ loglevel Xray = {level}: строк realName нет — XHTTP не считается (нужен info).",
+    "dom_counter_keys": (
+        "Отдельные ключи (прямые и relay), выданные до переезда: {keys} у {owners} польз. — в их ссылках старый "
+        "SNI."
+    ),
+    "dom_counter_blind": (
+        "ℹ️ SNI клиентов VLESS-Vision и Hysteria2 Xray и Hysteria не пишут никуда — их счётчик не видит; виден "
+        "только XHTTP (error.log Xray) и подписки (имя сервера в запросе)."
+    ),
+    "dom_counter_loglevel": (
+        "⚠️ <code>loglevel</code> Xray = {level}: строк realName нет — XHTTP не считается (нужен "
+        "<code>info</code>)."
+    ),
     "dom_counter_no_stats": "⚠️ Счётчик Xray недоступен: {error}",
     "btn_dom_add": "➕ Добавить новый домен",
     "btn_dom_notify": "📣 Разослать «обновите ключ» ({owners})",
@@ -3118,9 +3478,15 @@ STRINGS: dict[str, str] = {
     "dom_ask_new": "Пришлите новый домен (одно имя, например <code>example.net</code>). Сейчас домен сертификата — {old}; все его имена получат пару в новом домене. Новый домен должен быть в зоне Cloudflare токена бота — в той же, что и старый, или в другой (токен должен править обе).",
     "dom_starting": "⏳ Составляю план переезда на {new}…",
     "dom_finish_title": "🏁 <b>Завершить переезд {old} → {new}?</b>",
-    "dom_finish_counts": "За последние {days} дн.: XHTTP-подключений со старым SNI — {xo}, подписок через старый хост — {so}. Standalone-ключей со старым SNI: {keys} у {owners} польз.",
+    "dom_finish_counts": (
+        "За последние {days} дн.: XHTTP-подключений со старым SNI — {xo}, подписок через старый хост — {so}. "
+        "Отдельных ключей со старым SNI: {keys} у {owners} польз."
+    ),
     "dom_finish_warn_users": "⚠️ Они перестанут работать после завершения: ключи со старым SNI — сразу, подписки со старым хостом — перестанут обновляться. Сначала разошлите «обновите ключ».",
-    "dom_finish_what": "Уйдёт только старое: {old} из serverNames Xray, server_name nginx, SAN сертификата (перевыпуск), A-записи бота и failover-набор. {new} не трогается. Дальше — план с diff и ещё одно подтверждение.",
+    "dom_finish_what": (
+        "Уйдёт только старое: {old} из serverNames Xray, server_name nginx, SAN сертификата (перевыпуск), A-записи "
+        "бота и failover-набор. {new} не трогается. Дальше — план со списком отличий и ещё одно подтверждение."
+    ),
     "dom_notify_confirm": "📣 Отправить «обновите ключ» {owners} пользователям ({keys} ключей со старым SNI)? По сообщению на владельца, кнопка на каждый ключ.",
     "dom_notice_keys": "🌐 Домен VPN-сервера сменился: {old} → {host}. Переимпортируйте ключи {keys} (откройте ключ — ссылка или QR). До завершения переезда старая ссылка работает, после — перестанет.",
     "dom_note_grace": "⏳ Переходный период начался: {old} и {new} работают оба. Счётчик миграции — на экране «🌐 Смена домена».",
@@ -3173,7 +3539,7 @@ STRINGS: dict[str, str] = {
     "setup_totp_not_on": "TOTP ещё не включён: включите его или пропустите шаг.",
     "setup_no_host_address": "Не найден глобальный IPv4-адрес этого сервера для A-записи.",
     "setup_cannot_install": "Протокол {name} нельзя установить из бота.",
-    "setup_ufw_failed": "vpn-bot-ufw-apply apply не сошёлся: {summary}",
+    "setup_ufw_failed": "правила UFW не применены: {summary}",
     "setup_running": "Запущено: шаги идут сами, отчёты прогонов придут отдельными сообщениями.",
     "setup_done": "✅ Готово: протоколы установлены, самопроверка зелёная. Ключи — в админ-панели.",
     "setup_cancelled": "🚫 Первичная настройка отменена.",
@@ -3217,9 +3583,9 @@ STRINGS: dict[str, str] = {
     "bkp_auto_off": "⏰ Автоматически: выключено",
     "bkp_last": "Последний полный бэкап: {when}",
     "bkp_restore_note": (
-        "♻️ Восстановление — на свежей установке (после claim) или на этой: бот остановится, состояние из бэкапа "
-        "встанет на место, протоколы установятся, БД мигрирует; при сбое всё вернётся как было. Если адрес "
-        "другой — следом сама запустится «🌐 Смена IP», затем relay перепривяжутся."
+        "♻️ Восстановление — на свежей установке (после привязки владельца) или на этой: бот остановится, "
+        "состояние из бэкапа встанет на место, протоколы установятся, БД мигрирует; при сбое всё вернётся как "
+        "было. Если адрес другой — следом сама запустится «🌐 Смена IP», затем relay перепривяжутся."
     ),
     "btn_bkp_download": "📥 Скачать полный бэкап",
     "btn_bkp_restore": "♻️ Восстановить из бэкапа",
@@ -3268,7 +3634,7 @@ STRINGS: dict[str, str] = {
     "fbk_err_key_format": "Это не ключ Fernet (44 символа base64url).",
     "fbk_err_decrypt": "Не расшифровать: чужой ключ или повреждённый файл.",
     "fbk_err_too_old": "Бэкапу {days} дн. — старше {max} дн., такой не принимается.",
-    "fbk_err_not_full": "Это не полный бэкап бота (нет формата vpnbot-full).",
+    "fbk_err_not_full": "Это не полный бэкап бота: у файла другой формат.",
     "fbk_err_damaged": "Бэкап повреждён: не сходится содержимое или sha256.",
     "fbk_err_too_large": "Бэкап больше {max} МБ.",
     "fbk_err_format_new": "Формат бэкапа v{got} новее, чем знает бот (v{max}) — сначала обновите бота.",
@@ -3294,7 +3660,9 @@ STRINGS: dict[str, str] = {
     "wizard_rollback_db_restore": "⚠️ база откатится к {when}: более новые записи пропадут",
     "wizard_rollback_data_loss": "⚠️ <b>Потеря данных.</b> Целевая версия работает со схемой {schema_to}, живая база — {schema_from}: база восстанавливается из бэкапа, снятого <b>{when}</b>. Все записи после этого момента — ключи, пользователи, оплаты, настройки — пропадут.",
     "wizard_rollback_db_kept": "🗄 База сохраняется: целевая версия работает со схемой {schema}, как сейчас — ни одна запись не теряется.",
-    "wizard_rollback_reason_unknown_version": "неизвестно, какую версию он хранит (нет .meta, git reflog так далеко не помнит)",
+    "wizard_rollback_reason_unknown_version": (
+        "неизвестно, какую версию он хранит (нет .meta, история git так далеко не помнит)"
+    ),
     "wizard_rollback_reason_missing_commit": "его версии нет в рабочей копии",
     "wizard_rollback_reason_current": "он хранит версию, которая работает сейчас",
     "wizard_rollback_reason_not_older": "его версия не старше работающей (вперёд — «⬆️ Обновить бота»)",
@@ -3323,7 +3691,11 @@ STRINGS: dict[str, str] = {
     # ── «↩️ Откатить релиз» relay (docs/relay.ru.md) ───────────────────────────
     "btn_relay_agent_rollback": "↩️ Откатить релиз",
     "relay_rollback_title": "<b>↩️ Откат relay {name}</b>",
-    "relay_rollback_plan_note": "Назад к ПРЕДЫДУЩЕМУ релизу (новейшему релизу позади версии relay — его выбирает агент): тот же деплой, что при обновлении, тесты на самом relay, собственный откат при сбое. Host-файлы relay остаются как есть.",
+    "relay_rollback_plan_note": (
+        "Назад к ПРЕДЫДУЩЕМУ релизу (новейшему релизу позади версии relay — его выбирает агент): тот же деплой, "
+        "что при обновлении, тесты на самом relay, собственный откат при сбое. Системные файлы relay остаются как "
+        "есть."
+    ),
     "relay_agent_rolling_back": "Откатываю relay…",
     "relay_agent_rolled_back": "↩️ {message}",
     "relay_rollback_agent_old": "Агент relay ({version}) не умеет откат — сначала обновите агент.",
@@ -3331,7 +3703,7 @@ STRINGS: dict[str, str] = {
     # ── TOTP: the gaps of the review (bot/totp_gate.py, bot/totp_policy.py) ─────
     "dangerous_protocol_enable": "включение протокола (бэкенд начинает обслуживать, файрвол открывает порты)",
     "dangerous_warp_routes": "маршруты WARP (включение, выключение, перезапуск)",
-    "dangerous_warp_killswitch": "kill-switch WARP",
+    "dangerous_warp_killswitch": "блокировка при обрыве WARP",
     "dangerous_warp_config": "конфиг туннеля WARP (загрузка, замена, удаление)",
     "dangerous_warp_split": "список split WARP и его источники",
     "dangerous_maintenance": "режим обслуживания и его рассылка всем пользователям",
@@ -3340,23 +3712,30 @@ STRINGS: dict[str, str] = {
     "dangerous_user_block": "блокировка или разблокировка пользователя",
     "dangerous_bundles_reconcile": "массовый прогон по всем подпискам (All-in-One)",
     "dangerous_ssh_port_confirm": "подтверждение нового SSH-порта сервера (старый закрывается)",
-    "dangerous_ufw_confirm": "подтверждение изменения правил UFW (dead-man снимается)",
+    "dangerous_ufw_confirm": "подтверждение изменения правил UFW (автооткат отменяется)",
     "totp_gate_repeat_command": "Теперь отправьте команду ещё раз.",
     # ── pairing relay: отпечаток ключа хоста (docs/relay.ru.md) ─────────────────
     "relay_host_key_probing": "⏳ Подключаюсь к relay по SSH, получаю ключ хоста…",
     "relay_host_key_check": (
-        "🔑 <b>Ключ хоста relay</b> {ssh}\n\n{fingerprint}\n\n"
-        "Сравните с отпечатком, который установщик напечатал на relay в конце "
-        "(«Отпечаток SSH-ключа этого relay»). Совпадает символ в символ?\n\n"
-        "Пока вы не ответили, ключ не сохранён и код pairing на relay не отправлен."
+        "🔑 <b>Ключ хоста relay</b> {ssh}\n"
+        "\n"
+        "{fingerprint}\n"
+        "\n"
+        "Сравните с отпечатком, который установщик напечатал на relay в конце («Отпечаток SSH-ключа этого relay»). "
+        "Совпадает символ в символ?\n"
+        "\n"
+        "Пока вы не ответили, ключ не сохранён и код подключения на relay не отправлен."
     ),
     "btn_relay_host_key_ok": "✅ Совпадает",
     "btn_relay_host_key_no": "❌ Нет",
     "relay_host_key_rejected": (
-        "❌ Pairing отменён: отпечаток {fingerprint} не подтверждён. Ключ не сохранён.\n\n"
+        "❌ Подключение отменено: отпечаток {fingerprint} не подтверждён. Ключ не сохранён.\n"
+        "\n"
         "Проверьте адрес relay. Чтобы подключить его, выпустите новый код и запустите установщик на relay заново."
     ),
-    "relay_host_key_stale": "Эта кнопка относится к другому ключу или pairing уже завершён — отправьте адрес relay заново.",
+    "relay_host_key_stale": (
+        "Эта кнопка относится к другому ключу или подключение уже завершено — отправьте адрес relay заново."
+    ),
     "relay_host_key_unconfirmed": "Отпечаток ключа relay не подтверждён — отправьте адрес relay заново.",
     # ── «🔑 Ротация REALITY», «🚨 Компрометация», «⬆️ Xray / Hysteria2» (docs/reality-rotation.md,
     # docs/compromise.md, docs/core-update.md) ─────────────────────────────────
@@ -3381,7 +3760,7 @@ STRINGS: dict[str, str] = {
     "install_step_rea_restart": "перезапуск бота и подписок",
     "install_step_cmp_reality": "REALITY: новый ключ и shortId",
     "install_step_cmp_totp": "TOTP: перешифровка ключа",
-    "install_step_cmp_claim": "claim: оставшийся файл",
+    "install_step_cmp_claim": "оставшийся файл привязки владельца",
     "install_step_cmp_bot": "пароли и токены (бот)",
     "install_step_cmp_check": "проверка хоста",
     "install_step_cmp_bot_check": "проверка бота",
@@ -3398,30 +3777,36 @@ STRINGS: dict[str, str] = {
     "rea_public_line": "Публичный ключ: {pbk}",
     "rea_sid_line": "Общий shortId: {sid}",
     "rea_managed_line": "XRAY_MANAGE_SHORT_IDS=true: ключи со своим shortId его сохраняют — ротируется только общий.",
-    "rea_grace_line": "⏳ Grace: старый shortId {old} ещё работает рядом с {new} (с {since}).",
-    "rea_standalone_line": "Ссылки, импортированные вручную: {keys} отдельных VLESS-ключей у {owners} пользователей. Новый КЛЮЧ ломает их сразу (privateKey один на inbound — grace нет); подписки обновятся сами.",
+    "rea_grace_line": "⏳ Переходный период: старый shortId {old} ещё работает рядом с {new} (с {since}).",
+    "rea_standalone_line": (
+        "Ссылки, импортированные вручную: {keys} отдельных VLESS-ключей у {owners} пользователей. Новый КЛЮЧ "
+        "ломает их сразу (privateKey один на inbound — переходного периода нет); подписки обновятся сами."
+    ),
     "rea_notice_line": "📣 Ждёт рассылки: «обновите ключ» — {keys} ключей у {owners} пользователей.",
-    "rea_hint": "Каждая кнопка сначала строит план (что изменится и что сломается), за TOTP. Новый shortId оставляет старый до «🏁 Завершить grace».",
+    "rea_hint": (
+        "Каждая кнопка сначала строит план (что изменится и что сломается), за TOTP. Новый shortId оставляет "
+        "старый до «🏁 Завершить переходный период»."
+    ),
     "btn_rea_both": "🔁 Ключ и shortId",
-    "btn_rea_sid": "🔁 Только shortId (с grace)",
+    "btn_rea_sid": "🔁 Только shortId (с переходным периодом)",
     "btn_rea_key": "🔁 Только ключ",
-    "btn_rea_finish": "🏁 Завершить grace (старый shortId уйдёт)",
+    "btn_rea_finish": "🏁 Завершить переходный период (старый shortId уйдёт)",
     "btn_rea_notify": "📣 Разослать «обновите ключ» ({keys})",
     "rea_notify_confirm": "📣 Разослать «обновите ключ» {owners} пользователям — {keys} ссылок, импортированных вручную? В каждом сообщении — кнопка к новой ссылке.",
     "rea_notice_keys": "🔑 На сервере сменился ключ REALITY. Ваши ключи {keys}, импортированные вручную, больше не подключаются: откройте ключ и импортируйте ссылку заново. Подписки обновятся сами.",
     "rea_notice_keys_grace": "🔑 На сервере сменился shortId REALITY. Ваши ключи {keys} пока работают, но скоро импортируйте их ссылку заново: старый shortId перестанет работать. Подписки обновятся сами.",
     "rea_unavailable": "Ротация REALITY в этом боте не подключена.",
     "rea_err_nothing": "Ротировать нечего: выберите ключ, shortId или оба.",
-    "rea_err_grace_open": "Идёт grace shortId — сначала «🏁 Завершить grace».",
-    "rea_err_no_grace": "Grace shortId не идёт.",
+    "rea_err_grace_open": "Идёт переходный период shortId — сначала «🏁 Завершить переходный период».",
+    "rea_err_no_grace": "Переходного периода shortId сейчас нет.",
     "rea_err_no_notice": "Рассылать нечего.",
     "cmp_title": "<b>🚨 Компрометация</b>",
     "cmp_hint": "Отметьте, что могло утечь. ОДИН прогон меняет всё отмеченное (сначала план, за TOTP), ОДНА рассылка после него сообщает каждому затронутому пользователю, что импортировать заново.",
     "cmp_cat_hy2": "пароли Hysteria2",
     "cmp_cat_socks5": "пароли SOCKS5",
     "cmp_cat_subs": "токены подписок",
-    "cmp_cat_reality": "REALITY (ключ + shortId, без grace)",
-    "cmp_cat_totp": "ключ TOTP (перешифровка) и claim",
+    "cmp_cat_reality": "REALITY (ключ + shortId, без переходного периода)",
+    "cmp_cat_totp": "ключ TOTP (перешифровка) и файл привязки владельца",
     "cmp_preview_line": "👥 Затронет <b>{users}</b> пользователей — каждый получит одно сообщение с новыми ссылками.",
     "cmp_preview_none": "Ничего не отмечено.",
     "cmp_pending_line": "📣 Ждёт рассылки: {users} пользователей.",
@@ -3446,7 +3831,15 @@ STRINGS: dict[str, str] = {
     "core_line_absent": "{name}: не установлен",
     "core_pinned_same": "📌 закреплена",
     "core_pinned_other": "⚠️ бот закрепил {pinned}",
-    "core_hint": "Выберите ядро: последняя стабильная версия, последний pre-release, любая версия из списка (в том числе понижение) или бинарник, сохранённый на сервере (откат без скачивания). План скачивает релиз и проверяет sha256 (файл контрольных сумм релиза и digest GitHub), отказывает в версии, которая сломает включённую в конфиге функцию, предупреждает о понижении и pre-release. «✅ Применить» проверяет новый бинарник с живым конфигом ДО подмены, сохраняет прежний, подменяет атомарно, перезапускает и проверяет: процесс, порт, API, журнал, рукопожатие тестового клиента; при сбое возвращает прежний бинарник. Юниты не трогаются. За TOTP.",
+    "core_hint": (
+        "Выберите ядро: последняя стабильная версия, последняя предварительная версия, любая версия из списка (в "
+        "том числе понижение) или бинарник, сохранённый на сервере (откат без скачивания). План скачивает релиз и "
+        "проверяет sha256 (файл контрольных сумм релиза и данные GitHub), отказывает в версии, которая сломает "
+        "включённую в конфиге функцию, предупреждает о понижении и о предварительной версии. «✅ Применить» "
+        "проверяет новый бинарник с живым конфигом ДО подмены, сохраняет прежний, подменяет атомарно, "
+        "перезапускает и проверяет: процесс, порт, API, журнал, рукопожатие тестового клиента; при сбое возвращает "
+        "прежний бинарник. Юниты не трогаются. За TOTP."
+    ),
     "core_unavailable": "Обновление ядер в этом боте не подключено.",
     "core_err_component": "Неизвестное ядро.",
     "core_err_not_installed": "Это ядро не установлено — установите его в «Модулях протоколов».",
@@ -3465,19 +3858,24 @@ STRINGS: dict[str, str] = {
     "core_component_title": "<b>⬆️ {name}</b>",
     "core_installed": "Установлена: {version}",
     "core_stable": "{mark} Последняя стабильная: {version} ({date})",
-    "core_prerelease": "🧪 Последний pre-release: {version} ({date}) — апстрим не назвал её стабильной",
+    "core_prerelease": "🧪 Последняя предварительная версия: {version} ({date}) — апстрим не назвал её стабильной",
     "core_releases_unknown": "⚠️ Список релизов не прочитан: {error}",
     "core_kept_title": "🗄 Сохранены на сервере (откат без скачивания):",
     "core_kept_line": "• {version} — {size} МиБ, сохранён {saved}, sha256 {sha}…",
     "core_kept_none": "🗄 Прежних бинарников на сервере пока нет: они сохраняются при обновлении.",
-    "core_component_hint": "⬆️ — новее установленной, ⬇️ — понижение (план предупредит), 🧪 — pre-release. Версию, которой мало для функции, включённой в живом конфиге (XHTTP, REALITY target, bbrProfile…), план откажется ставить.",
+    "core_component_hint": (
+        "⬆️ — новее установленной, ⬇️ — понижение (план предупредит), 🧪 — предварительная версия. Версию, которой "
+        "мало для функции, включённой в живом конфиге (XHTTP, цель REALITY, bbrProfile…), план откажется ставить."
+    ),
     "btn_core_stable": "{mark} {version} — стабильная",
-    "btn_core_pre": "🧪 {version} — pre-release",
+    "btn_core_pre": "🧪 {version} — предварительная",
     "btn_core_all": "📜 Все версии",
     "btn_core_kept": "↩️ {version} — без скачивания",
     "btn_core_back": "⬅️ Назад",
     "core_versions_title": "<b>Версии {name}</b> — страница {page}",
-    "core_versions_legend": "⬆️ новее установленной · ⬇️ понижение · ✅ установлена · 🧪 pre-release. Нажмите версию — будет план.",
+    "core_versions_legend": (
+        "⬆️ новее установленной · ⬇️ понижение · ✅ установлена · 🧪 предварительная. Нажмите версию — будет план."
+    ),
     "core_versions_none": "На этой странице нет версий.",
     "core_new_version": "⬆️ Вышла новая стабильная версия {name}: {version}.\nОбновить — «🧙 Мастер настройки → ⬆️ Xray / Hysteria2» (план, проверка с живым конфигом, откат при сбое). Уведомление выключается там же.",
     "core_err_github": "GitHub не ответил: {error}",
@@ -3491,13 +3889,13 @@ STRINGS: dict[str, str] = {
     "dangerous_packages_relay": "обновление пакетов ОС relay",
     "dangerous_packages_settings": "режим обновления пакетов ОС",
     "packages_unavailable": "Пакеты ОС не подключены.",
-    "packages_bad_scope": "Объём обновления: только security или все пакеты.",
+    "packages_bad_scope": "Объём обновления: только безопасность или все пакеты.",
     "packages_bad_mode": "Нет такого режима.",
     "packages_bad_window": "Окно обслуживания: час 0–23, длина 1, 2, 3, 4 или 6 ч.",
     "packages_relay_busy": "Обновление пакетов на relay уже идёт — дождитесь его отчёта.",
     "relay_packages_refused": "{name}: обновление пакетов не начато — {error}",
     "packages_title": "<b>📦 Пакеты ОС</b>",
-    "packages_host_line": "{name}: 🔒 security {security} · 🐧 ядро {kernel} · прочие {other}",
+    "packages_host_line": "{name}: 🔒 безопасность {security} · 🐧 ядро {kernel} · прочие {other}",
     "packages_host_ok": "{name}: ✅ всё обновлено",
     "packages_host_error": "{name}: ❌ проверка не удалась — {error}",
     "packages_host_none": "{name}: нет данных — проверки ещё не было (или агент relay старше 14: «⬆️ Обновить агент»)",
@@ -3508,20 +3906,20 @@ STRINGS: dict[str, str] = {
     "packages_mode_off": "выкл",
     "packages_mode_notify": "только уведомлять",
     "packages_mode_confirm": "по подтверждению",
-    "packages_mode_auto_security": "авто security в окне",
+    "packages_mode_auto_security": "безопасность — сам, в окне",
     "packages_hint": (
         "Проверка идёт сама раз в сутки (apt-get update и пробный апгрейд — ничего не ставится). "
         "Установка: план → TOTP → «✅ Применить»; конфиги остаются ваши (новые версии — рядом, .dpkg-dist), "
         "службы со старыми библиотеками перезапускаются (бот тоже). Relay — по одному, отчёт по каждому."
     ),
     "btn_packages_host": "📦 {name}",
-    "btn_packages_relays_security": "⬆️ Security на всех relay",
+    "btn_packages_relays_security": "⬆️ Безопасность на всех relay",
     "btn_packages_relays_all": "⬆️ Все пакеты на всех relay",
     "btn_packages_mode": "⚙️ Режим: {mode}",
     "btn_packages_window": "🕒 Окно с {window} UTC",
     "btn_packages_window_hours": "⏱ {hours} ч",
     "btn_packages_refresh": "🔄 Проверить сейчас",
-    "btn_packages_security": "⬆️ Только security",
+    "btn_packages_security": "⬆️ Только безопасность",
     "btn_packages_all": "⬆️ Все пакеты",
     "btn_packages_reboot": "🔁 Безопасный ребут",
     "btn_packages_back": "⬅️ К пакетам",
@@ -3530,13 +3928,13 @@ STRINGS: dict[str, str] = {
     "packages_checked": "Проверено: {when}",
     "packages_error": "❌ Проверка не удалась: {error}",
     "packages_nothing": "✅ Обновлять нечего.",
-    "packages_class_security": "🔒 security ({n}): {names}",
+    "packages_class_security": "🔒 безопасность ({n}): {names}",
     "packages_class_kernel": "🐧 ядро ({n}): {names}",
     "packages_class_other": "📦 прочие ({n}): {names}",
     "packages_more": " и ещё {n}",
     "packages_broken_line": "⚠️ источник apt не работает и пропущен: {source}",
     "packages_broken_count_line": "⚠️ источников apt с ошибкой: {n} — подробности в «🔄 Проверить сейчас»",
-    "packages_uu_on": "🤖 unattended-upgrades включён: security он ставит сам, бот в окне их не ставит",
+    "packages_uu_on": "🤖 unattended-upgrades включён: обновления безопасности он ставит сам, бот в окне их не ставит",
     "packages_uu_last": " (последний запуск {at})",
     "packages_reboot_line": "🔁 Нужна перезагрузка: {reasons}",
     "packages_reboot_blocked": "⛔ Перезагрузка заблокирована: {why}",
@@ -3546,7 +3944,7 @@ STRINGS: dict[str, str] = {
     "packages_refreshing": "⏳ Проверяю пакеты на {name} (apt-get update) — это может занять пару минут…",
     "packages_refreshed": "✅ Проверка обновлена.",
     "packages_refresh_failed": "❌ Проверить не удалось: {error}",
-    "packages_scope_security": "только security",
+    "packages_scope_security": "только безопасность",
     "packages_scope_all": "все пакеты",
     "packages_relay_started": "⏳ {name}: обновление пакетов ({scope}) запускается — отчёт появится здесь.",
     "packages_relays_started": "⏳ Обновление пакетов ({scope}) на relay: {n}, по одному — отчёт по каждому появится здесь.",
@@ -3568,7 +3966,7 @@ STRINGS: dict[str, str] = {
     "packages_run_reboot_relay": "🔁 Нужна перезагрузка ({reasons}) — relay перезагрузится в своё окно по расписанию",
     "packages_refused_busy": "на relay идёт обновление — пакеты подождут",
     "packages_refused_running": "обновление пакетов уже идёт",
-    "packages_refused_dpkg_lock": "менеджер пакетов уже работает (dpkg lock) — например, unattended-upgrades",
+    "packages_refused_dpkg_lock": "менеджер пакетов уже работает (база dpkg занята) — например, unattended-upgrades",
     "packages_refused_dpkg_audit": "dpkg сообщает о недонастроенных пакетах — сначала dpkg --configure -a",
     "packages_refused_disk": "мало места на диске",
     "packages_refused_outdated": "агент relay устарел — «⬆️ Обновить агент»",
@@ -3580,9 +3978,11 @@ STRINGS: dict[str, str] = {
     "packages_reason_other": "другие пакеты",
     "packages_mode_set": "Режим: {mode}",
     "packages_window_set": "Окно обслуживания: {window}",
-    "packages_notice_updates": "📦 <b>{name}</b>: есть обновления пакетов — 🔒 security {security} · 🐧 ядро {kernel} · прочие {other}",
-    "packages_notice_uu": "unattended-upgrades на этом сервере ставит security сам.",
-    "packages_notice_auto": "Security будут установлены автоматически в окно {window}.",
+    "packages_notice_updates": (
+        "📦 <b>{name}</b>: есть обновления пакетов — 🔒 безопасность {security} · 🐧 ядро {kernel} · прочие {other}"
+    ),
+    "packages_notice_uu": "unattended-upgrades на этом сервере ставит обновления безопасности сам.",
+    "packages_notice_auto": "Обновления безопасности установятся сами в окно {window}.",
     "packages_notice_reboot": "🔁 <b>{name}</b>: нужна перезагрузка — {reasons}",
     "packages_notice_reboot_main": "«🔁 Безопасный ребут» сначала проверит, что модуль amneziawg собран для ядра, которое загрузится.",
     "packages_notice_reboot_relay": "Relay перезагрузится в своё окно по расписанию.",
@@ -3642,7 +4042,7 @@ STRINGS: dict[str, str] = {
     "tpl_preview_empty": "(пусто)",
     "tpl_card_in_use": "Изменения состава не трогают выданные подписки — для них есть «🔁 Применить к существующим». Изменение только имён и порядка подписки получат при следующем обновлении, после подтверждения.",
     "tpl_name_style": "имя по стилю ({text})",
-    "tpl_name_help": "Плейсхолдеры: {builtin}. Свои: {own}.\nrand — случайный тег ключа (хранится, не меняется между обновлениями), rand:N — его первые N символов; proto — протокол, profile — профиль XHTTP, route — main или имя relay, relay — метка relay, flag — флаг страны выхода, mark — цветной кружок, n — номер в подписке, label — внутренняя метка ключа.",
+    "tpl_name_help": "Плейсхолдеры: {builtin}. Свои: {own}.\n<code>{{rand}}</code> — случайный тег ключа (хранится, не меняется между обновлениями), <code>{{rand:N}}</code> — его первые N символов; <code>{{proto}}</code> — протокол, <code>{{profile}}</code> — профиль XHTTP, <code>{{route}}</code> — main или имя relay, <code>{{relay}}</code> — метка relay, <code>{{flag}}</code> — флаг страны выхода, <code>{{mark}}</code> — цветной кружок, <code>{{n}}</code> — номер в подписке, <code>{{label}}</code> — внутренняя метка ключа.",
     "tpl_name_ask": "Пришлите новое название шаблона (до 40 символов).",
     "tpl_desc_ask": "Пришлите описание шаблона (до 200 символов) — его увидят при выборе. «-» — без описания.",
     "tpl_try_again": "Пришлите ещё раз или нажмите «Отмена».",
@@ -3682,7 +4082,7 @@ STRINGS: dict[str, str] = {
     "tpl_err_name_long": "Шаблон имени длиннее {max} символов.",
     "tpl_err_name_control": "В шаблоне имени есть управляющие символы.",
     "tpl_err_braces": "Непарные фигурные скобки в шаблоне имени.",
-    "tpl_err_rand_len": "rand:N — N от 1 до {max}.",
+    "tpl_err_rand_len": "{{rand:N}}: N — от 1 до {max}.",
     "tpl_err_unknown": "Неизвестный плейсхолдер: {{{name}}}.",
     "tpl_err_ph_name": "Недопустимое имя плейсхолдера: {name} (латиница, цифры и _, с буквы; не совпадает со встроенными).",
     "tpl_err_ph_value": "Значение плейсхолдера: до {max} символов, без фигурных скобок и управляющих символов.",

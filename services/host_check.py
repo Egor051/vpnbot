@@ -40,9 +40,10 @@ from typing import Protocol
 
 from aiogram import Bot
 
-from i18n import t
+from i18n import resolve_locale, t
 from services.relay_health import broadcast_to_admins
-from utils.formatting import h
+from services.service_text import say_code, shown_length, with_source
+from utils.formatting import code, h
 
 logger = logging.getLogger(__name__)
 
@@ -159,22 +160,30 @@ class MetaStore(Protocol):
     async def set_meta(self, key: str, value: str) -> None: ...
 
 
+def finding_said(verdict: str, family: str, key: str, path: str, text: str) -> str:
+    """One finding for a message: what it is about, the verdict in words, the file. The check's
+    own text is English: shown as it is there, in the technical details elsewhere."""
+    if resolve_locale() == "en":
+        where = f" [{code(path)}]" if path and path != "-" and path not in text else ""
+        return t("host_check_finding", verdict=h(verdict), family=h(family), setting=code(key), text=f" — {h(text)}{where}")
+    name = f"say_host_family_{family.replace('-', '_')}"
+    title = t(name)
+    row = f"{verdict} {family} {key}: {text}"
+    return t("host_check_finding", verdict=h(say_code("host_verdict", verdict)), family=h(title if title != name else family),
+             setting=code(key), text=(f" — {code(path)}" if path and path != "-" else "") + h(with_source("", [row])))
+
+
 def _line(finding: Finding) -> str:
     text = finding.text if len(finding.text) <= MAX_TEXT else finding.text[: MAX_TEXT - 1] + "…"
-    return t(
-        "host_check_alert_line",
-        verdict=h(finding.verdict),
-        family=h(finding.family),
-        setting=h(finding.key),
-        text=h(text),
-    )
+    return finding_said(finding.verdict, finding.family, finding.key, finding.path, text)
 
 
 def render_alert(report: HostCheckReport, new: list[Finding]) -> str:
     """The message for rows that just turned BEATEN/MISMATCH or LATENT.
 
     Rows are listed in order (the fatal ones first) while the whole message, with the
-    «… and N more» line for the rest, stays within TELEGRAM_MESSAGE_LIMIT.
+    «… and N more» line for the rest, stays within TELEGRAM_MESSAGE_LIMIT; the technical
+    details take the room that is left (bot/details.py).
     """
     fatal = sum(1 for f in report.findings if f.verdict in FATAL_VERDICTS)
     latent = sum(1 for f in report.findings if f.verdict == "LATENT")
@@ -195,7 +204,7 @@ def render_alert(report: HostCheckReport, new: list[Finding]) -> str:
     lines: list[str] = []
     for finding in new[:MAX_LISTED]:
         candidate = [*lines, _line(finding)]
-        if len(message(candidate + more(len(new) - len(candidate)))) > TELEGRAM_MESSAGE_LIMIT:
+        if shown_length(message(candidate + more(len(new) - len(candidate)))) > TELEGRAM_MESSAGE_LIMIT:
             break
         lines = candidate
     return message(lines + more(len(new) - len(lines)))

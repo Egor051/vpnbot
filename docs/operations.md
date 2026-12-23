@@ -304,7 +304,7 @@ failure.
 
 **Admin diagnostics in the bot (on-demand):**
 
-Open the admin panel in Telegram → *📊 Мониторинг* → *Диагностика backend*. This runs a live read-only health
+Open the admin panel in Telegram → *📊 Мониторинг* → *Диагностика серверов*. This runs a live read-only health
 check and shows:
 
 ```

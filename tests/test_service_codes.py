@@ -61,7 +61,7 @@ def test_every_state_step_and_reason_has_a_name() -> None:
         group, _, value = code.partition(":")
         if not value or group == "word" or will_be == NOT_SHOWN:
             continue
-        name = re.sub(r"[^a-z0-9]+", "_", value)
+        name = re.sub(r"[^a-z0-9]+", "_", value.lower())
         group = group.removesuffix("_state") if group == "relay_update_state" else group
         keys = [f"{prefix}{name}" for prefix in OWN_KEYS.get(group, ())] or [f"say_{group}_{name}"]
         if not any(key in ru.STRINGS or key in service_ru.CODES for key in keys):

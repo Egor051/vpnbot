@@ -5,6 +5,7 @@ import logging
 from adapters.awg_config import AwgConfigAdapter
 from adapters.hysteria_stats import HysteriaStatsAdapter
 from adapters.xray_stats import XrayStatsAdapter
+from i18n import t
 from models.dto import KeyTrafficStatsView, TrafficStats, VpnKey
 from models.enums import UserRole, VpnKeyStatus, VpnKeyType
 from repositories.traffic_stats import (
@@ -16,10 +17,30 @@ from repositories.traffic_stats import (
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.errors import AccessDenied, NotFound
+from services.service_text import say
 from services.users import UserService
 
 logger = logging.getLogger(__name__)
 PUBLIC_BACKEND_STATS_ERROR = "Не удалось получить данные от backend"
+_AWG_NO_KEY = "У AWG-ключа нет public key для сопоставления статистики"
+_AWG_NOT_RUNNING = "AWG peer не найден в выводе transfer"
+_XRAY_NO_LABEL = "У Xray-ключа нет email/label для сопоставления статистики"
+_HY2_NO_LABEL = "У Hysteria2-ключа нет label для сопоставления статистики"
+# The reasons as they are stored in the database (traffic_stats.unavailable_reason) → what
+# the reader sees (:func:`reason_said`).
+_REASON_KEYS = {
+    PUBLIC_BACKEND_STATS_ERROR: "stats_err_backend",
+    _AWG_NO_KEY: "stats_err_awg_no_key",
+    _AWG_NOT_RUNNING: "stats_err_awg_not_running",
+    _XRAY_NO_LABEL: "stats_err_xray_no_label",
+    _HY2_NO_LABEL: "stats_err_hy2_no_label",
+}
+
+
+def reason_said(reason: str) -> str:
+    """A stored reason in the reader's language."""
+    key = _REASON_KEYS.get(reason)
+    return t(key) if key else say(reason)
 
 
 class TrafficStatsService:
@@ -289,7 +310,7 @@ class TrafficStatsService:
         if not key.public_key:
             return await self.stats.upsert_unavailable(
                 key_id=key.id,
-                reason="У AWG-ключа нет public key для сопоставления статистики",
+                reason=_AWG_NO_KEY,
                 now=now,
                 source="awg/wg transfer",
             )
@@ -303,7 +324,7 @@ class TrafficStatsService:
             # reappears.
             return await self.stats.upsert_unavailable(
                 key_id=key.id,
-                reason="AWG peer не найден в выводе transfer",
+                reason=_AWG_NOT_RUNNING,
                 now=now,
                 source="awg/wg transfer",
             )
@@ -330,7 +351,7 @@ class TrafficStatsService:
         if not key.email_label:
             return await self.stats.upsert_unavailable(
                 key_id=key.id,
-                reason="У Xray-ключа нет email/label для сопоставления статистики",
+                reason=_XRAY_NO_LABEL,
                 now=now,
                 source="xray statsquery",
             )
@@ -366,7 +387,7 @@ class TrafficStatsService:
         if not key.email_label:
             return await self.stats.upsert_unavailable(
                 key_id=key.id,
-                reason="У Hysteria2-ключа нет label для сопоставления статистики",
+                reason=_HY2_NO_LABEL,
                 now=now,
                 source=source,
             )

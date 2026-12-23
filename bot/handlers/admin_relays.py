@@ -1434,7 +1434,7 @@ def _close_failed(view: ProgressMessage, poller: UpdatePoller, step: str) -> boo
 
 
 def _override_rows(relay: Relay, paths: tuple[str, ...]) -> list[list[InlineKeyboardButton]]:
-    """«🧹 Убрать чужой override» for each foreign sshd override the result names."""
+    """«🧹 Убрать чужую настройку входа» for each foreign sshd override the result names."""
     if agent_older_than(relay.agent, AGENT_SSHD_OVERRIDE):
         return []
     # The button comes from the service; its callback carries this screen's origin.

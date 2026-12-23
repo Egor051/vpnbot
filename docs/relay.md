@@ -1210,7 +1210,7 @@ finding(s)», and only a hand could fix it.
 file directly in `sshd_config.d` that the repo does not install beats a repo login key»
 (`passwordauthentication`, `kbdinteractiveauthentication`, `permitrootlogin`, `permitemptypasswords`,
 `pubkeyauthentication`, `authenticationmethods` — the list of deploy.sh's
-`HOST_CHECK_SSHD_AUTH_KEYS`) — the button **«🧹 Убрать чужой override»**.
+`HOST_CHECK_SSHD_AUTH_KEYS`) — the button **«🧹 Убрать чужую настройку входа»**.
 
 **What the button does** (TOTP `relay_sshd_override`, the code in the same message; agent 5,
 `sshd-override-off path=<file>`):
@@ -1257,7 +1257,7 @@ jump line — both with `command=`, neither gives a shell. Password login off, n
 a relay only the bot could enter.
 
 **The rule.** A *personal* key is an `authorized_keys` line without `command=` in its options
-(the same rule as «🧹 Убрать чужой override»). One counter for every path:
+(the same rule as «🧹 Убрать чужую настройку входа»). One counter for every path:
 `vpn-bot-ssh-port personal-keys` (deploy.sh, the host check and `install.sh` ask it; the agent
 keeps a copy, `tests/test_relay_personal_key.py` holds the two together). While a relay has
 **none**:
@@ -1380,7 +1380,7 @@ main server has no page of its own.
   per relay, 1–16 characters on one line, emoji welcome (`🇷🇺➜`), glued to the flag with no `_`.
   The **name** (`^[a-z0-9][a-z0-9-]{0,31}$`, what keys carry in `vpn_keys.relay`) never changes;
   a name any key row still carries — in any status — is never given to a new relay;
-- **«✏️ Source IPs»**, **«✏️ Заметка»**, **on/off** ([below](#switching-a-relay-off)),
+- **«✏️ IP-адреса источника»**, **«✏️ Заметка»**, **on/off** ([below](#switching-a-relay-off)),
   **«➕ Добавить в подписки» / «➖ Убрать из подписок»**
   ([below](#in-subscriptions-an-action-on-every-subscription)), **«👁 В базовых: да/нет»**
   ([below](#in-basic-a-servers-visibility-in-basic-subscriptions)),
