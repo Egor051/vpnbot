@@ -110,13 +110,13 @@ def test_text_on_shows_active_count() -> None:
     state = WarpState(enabled=True, routes_count=2)
     text = warp_main_text(state, _split_status("on", n_list=3, n_table=3))
     assert "3 CIDR" in text
-    assert "table T" in text  # the routes-not-tunnel hint
+    assert "а не туннелем" in text  # the routes-not-tunnel hint
 
 
 def test_text_off_shows_disabled() -> None:
     state = WarpState(enabled=True, routes_count=2)
     text = warp_main_text(state, _split_status("off", n_table=0, n_list=2))
-    assert "direct" in text.lower()
+    assert "напрямую" in text
 
 
 def test_text_drift_shown_as_warning() -> None:
@@ -177,9 +177,14 @@ class _Callback:
         self.message = _Message()
         self.data = data
         self.answers: list[tuple[str, bool | None]] = []
+        self.sent: list[str] = []
+        self.bot = self
 
     async def answer(self, text: str | None = None, show_alert: bool | None = None, **kw: object) -> None:
         self.answers.append((text or "", show_alert))
+
+    async def send_message(self, chat_id: int, text: str) -> None:
+        self.sent.append(text)
 
 
 def _services(split: _FakeSplit, warp: _FakeWarp, *, superadmin: bool = True) -> SimpleNamespace:
@@ -362,7 +367,9 @@ def test_a_failed_restart_is_shown(monkeypatch) -> None:
     warp = _ObserverWarp(observer=True, can_restart=True, fail=WarpError("restarting failed: boom"))
     cb = _Callback("admin:warp:iface_restart:ok")
     asyncio.run(mod.warp_iface_restart(cb, _services(_FakeSplit(_split_status()), warp)))  # type: ignore[arg-type]
-    assert any("boom" in (text or "") for text, _ in cb.answers)
+    alert = cb.answers[-1][0]
+    assert alert and "boom" not in alert, "the alert is in Russian"
+    assert "restarting failed: boom" in cb.sent[-1], "the cause comes in the technical details"
 
 
 def test_the_restart_is_superadmin_only(monkeypatch) -> None:

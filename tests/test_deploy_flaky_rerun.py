@@ -162,7 +162,7 @@ def test_the_agent_carries_the_warning_and_the_bot_says_it_loud() -> None:
     verdict = agent.deploy_verdict(out, 0)
     assert verdict["warnings"] == [{"code": "flaky_tests", "text": "flaky: tests/test_a.py::test_x"}]
     text = deploy_warnings_text(deploy_warnings_from(verdict["warnings"]))
-    assert text == "⚠️ " + t("deploy_warn_flaky_tests") + ": flaky: tests/test_a.py::test_x"
+    assert text.startswith("⚠️ " + t("deploy_warn_flaky_tests")) and "flaky: tests/test_a.py::test_x" in text
     from i18n.en import STRINGS as EN
 
     assert "deploy_warn_flaky_tests" in EN

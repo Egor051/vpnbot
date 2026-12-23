@@ -733,11 +733,11 @@ def selfcheck(host: Host, lib: ModuleType) -> ModuleType:
 
 
 def test_selfcheck_item_messages_match_the_bots_english(selfcheck: ModuleType) -> None:
-    from i18n import en, ru
+    from i18n import service_en, service_ru
 
     for msg, text in selfcheck.MESSAGES.items():
-        assert en.STRINGS[f"wizard_item_{msg}"] == text, msg
-        assert f"wizard_item_{msg}" in ru.STRINGS, msg
+        assert service_en.PHRASES[f"svc_{msg}"] == text, msg
+        assert f"svc_{msg}" in service_ru.PHRASES, msg
 
 
 @pytest.mark.parametrize(

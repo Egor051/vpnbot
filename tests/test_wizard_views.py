@@ -6,8 +6,8 @@
   becomes the run's message (so the report after a restart lands somewhere).
 * The dump's file follows the report; the scheduled alert goes to every superadmin.
 * An item that names a message (``msg``/``args``) is shown in the reader's language;
-  a message this bot does not know, or arguments that do not fill it, fall back to the
-  helper's English text.
+  a message this bot does not know, or arguments that do not fill it, become a general
+  phrase with the helper's text in the technical details.
 """
 
 from __future__ import annotations
@@ -19,10 +19,12 @@ import pytest
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import EditMessageText
 
+from bot.details import place_details
 from bot.wizard_notifier import TelegramWizardNotifier
-from bot.wizard_views import final_text, item_text, plan_text, progress_text, run_view, scheduled_alert_text
+from bot.wizard_views import final_text, plan_text, progress_text, run_view, scheduled_alert_text
 from i18n import use_locale
 from models.dto import WizardRun
+from services.service_text import ServiceText, say
 from services.wizard import Item, StatusSnapshot, parse_status
 
 pytestmark = pytest.mark.timeout(30)
@@ -50,24 +52,39 @@ def test_helper_text_is_escaped_everywhere() -> None:
 
 
 def test_an_item_is_shown_in_the_readers_language() -> None:
-    args = (("addr", "172.16.0.2"), ("protos", "VLESS/SOCKS5"), ("wan", "eth0"))
-    item = Item("red", "warp:egress", "English fallback", "warp_egress_no_snat", args)
+    english = ("VLESS/SOCKS5 leave into eth0 with source 172.16.0.2 and no SNAT — the traffic does not get out; "
+               "hy2 may still work")
+    args = {"addr": "172.16.0.2", "protos": "VLESS/SOCKS5", "wan": "eth0"}
+    item = Item("red", "warp:egress", ServiceText(english, "warp_egress_no_snat", args))
     with use_locale("ru"):
-        ru = item_text(item)
+        ru = say(item.text)
     with use_locale("en"):
-        en = item_text(item)
+        en = say(item.text)
     assert ru == "VLESS/SOCKS5 уходят в eth0 с адресом 172.16.0.2 без SNAT — трафик не выходит; hy2 при этом может работать"
-    assert en.startswith("VLESS/SOCKS5 leave into eth0 with source 172.16.0.2 and no SNAT")
+    assert en == english
     with use_locale("ru"):
         text = final_text(run(state="succeeded", active=False), StatusSnapshot(items=[item]))
-    assert "🔴 <b>warp:egress</b>: VLESS/SOCKS5 уходят в eth0" in text
+    assert "🔴 <b>WARP: выход прокси</b>: VLESS/SOCKS5 уходят в eth0" in text
 
 
-def test_an_unknown_message_or_missing_arguments_fall_back_to_the_helpers_text() -> None:
-    assert item_text(Item("yellow", "x", "plain <text>", "no_such_message", ())) == "plain <text>"
-    assert item_text(Item("red", "warp", "fallback", "warp_down", ())) == "fallback"  # {iface} unfilled
-    assert item_text(Item("green", "disk", "no msg at all")) == "no msg at all"
-    snap = StatusSnapshot(items=[Item("red", "warp", "x", "warp_down", (("iface", "<b>"),))])
+@pytest.mark.parametrize("text", [
+    pytest.param(ServiceText("brand new <phrase>", "no_such_message"), id="unknown_code"),
+    pytest.param(ServiceText("brand new <phrase>", "warp_down"), id="unfilled"),  # no {iface}
+    pytest.param("brand new <phrase>", id="no_code"),
+])
+def test_an_item_the_bot_does_not_know_keeps_its_text_in_the_details(text: str) -> None:
+    snap = StatusSnapshot(items=[Item("yellow", "x", text)])
+    with use_locale("ru"):
+        shown = place_details(final_text(run(state="succeeded", active=False), snap))
+    body, _, details = shown.partition("<blockquote expandable>")
+    assert "<b>x</b>: сервер ответил ошибкой" in body and "phrase" not in body
+    assert details == "<b>Технические подробности</b>\nbrand new &lt;phrase&gt;</blockquote>"
+    with use_locale("en"):
+        assert "<b>x</b>: brand new &lt;phrase&gt;" in final_text(run(state="succeeded", active=False), snap)
+
+
+def test_the_arguments_of_an_item_are_escaped() -> None:
+    snap = StatusSnapshot(items=[Item("red", "warp", ServiceText("x", "warp_down", {"iface": "<b>"}))])
     assert "&lt;b&gt;" in final_text(run(state="succeeded", active=False), snap)  # arguments are escaped too
 
 

@@ -69,6 +69,10 @@ Exit codes: 0 ok; 1 a reader failed and its group was rolled back; 2 usage; 3 re
 adopt, no token, a bad pair, another domain, a pair other than the planned one); 5 cannot (a tool or
 a file).
 
+The text of an answer is English, for the log; next to it are the code and its arguments
+(`error` → `error_msg`/`error_args`), and the bot says the phrase by them
+([wizard.md](wizard.md#-самопроверка-read-only)).
+
 ### `deploy`: atomic, group by group
 
 1. **The source** is acme.sh's own pair of the domain: `fullchain.cer` + `<domain>.key` in

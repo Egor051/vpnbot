@@ -378,7 +378,9 @@ def test_a_new_kernel_without_the_amneziawg_module_blocks_the_reboot(host: PkgHo
     _, data = host.run("check")
     kernel = data["kernel"]
     assert kernel == {"running": "5.15.0-130-generic", "newest": "5.15.0-131-generic", "new": True, "awg_used": True,
-                      "dkms": "none", "reboot_blocked": True, "why": kernel["why"]}
+                      "dkms": "none", "reboot_blocked": True, "why": kernel["why"],
+                      "why_msg": "amneziawg_not_installed_dkms_after_reboot", "why_args": kernel["why_args"]}
+    assert kernel["why_args"]["newest"] == "5.15.0-131-generic"
     assert "dkms autoinstall -k 5.15.0-131-generic" in kernel["why"]
     host.put("dkms", fk.DKMS_BOTH)
     _, data = host.run("check")

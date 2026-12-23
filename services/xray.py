@@ -25,7 +25,12 @@ from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
 from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
-from services.backend_health import BackendHealth
+from services.backend_health import (
+    CREATE_NOT_UNDONE,
+    DRIFT_FAILED,
+    UNKNOWN_XRAY_CLIENT,
+    BackendHealth,
+)
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_naming import XHTTP_DEFAULT_PROFILE as XHTTP_DEFAULT_PROFILE
 from services.key_naming import XHTTP_PROFILES as XHTTP_PROFILES
@@ -936,7 +941,7 @@ class XrayService:
                     remove_short_id=short_id_managed and short_id_inserted,
                 )
         except Exception as compensation_error:
-            self.backend_health.mark_degraded(VpnKeyType.XRAY, "post-apply mark_active failed and compensation failed")
+            self.backend_health.mark_degraded(VpnKeyType.XRAY, CREATE_NOT_UNDONE)
             logger.critical(
                 "Xray create compensation failed after DB mark_active failure for key_id=%s",
                 key_id,
@@ -1011,7 +1016,7 @@ class XrayService:
         except Exception as exc:
             summary["failed"] += 1
             await self._mark_xray_degraded(
-                "startup drift reconciliation failed",
+                DRIFT_FAILED,
                 details={"error_type": type(exc).__name__},
             )
         return summary
@@ -1213,7 +1218,7 @@ class XrayService:
                 continue
 
             await self._mark_xray_degraded(
-                "ambiguous orphan client in Xray config",
+                UNKNOWN_XRAY_CLIENT,
                 details={
                     "managed_label": False,
                     "uuid_fingerprint": self._fingerprint(uuid_value),
@@ -1234,9 +1239,12 @@ class XrayService:
         # XHTTP clients never carry a flow; TCP keeps the flow stored at creation.
         flow = self._key_flow(key)
         if not uuid_value or not email_label:
-            raise InvalidOperation("Xray active key cannot be restored: missing UUID or email label in DB")
+            raise InvalidOperation("Xray active key cannot be restored: missing UUID or email label in DB", key="err_xray_restore_no_uuid")
         if not short_id:
-            raise InvalidOperation("Xray active key cannot be restored: missing short_id in DB/settings")
+            raise InvalidOperation(
+                "Xray active key cannot be restored: missing short_id in DB/settings",
+                key="err_xray_restore_no_short_id",
+            )
         return uuid_value, email_label, short_id, flow, short_id_managed, transport
 
     def _xray_active_identities(self, active_keys: list[VpnKey]) -> tuple[set[str], set[str]]:
@@ -1395,7 +1403,7 @@ class XrayService:
             )
             if by_uuid is None and by_label is None:
                 return uuid_value, email_label
-        raise InvalidOperation("Не удалось сгенерировать уникальные Xray-идентификаторы")
+        raise InvalidOperation("Не удалось сгенерировать уникальные Xray-идентификаторы", key="err_xray_no_unique_id")
 
     @staticmethod
     def _spx_suffix(spider_x: str | None) -> str:

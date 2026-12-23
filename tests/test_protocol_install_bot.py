@@ -206,7 +206,7 @@ def test_the_plan_screen_lists_the_steps_to_come() -> None:
              {"event": "plan", "text": "Changes:\n  + package nginx"}]
     snap = parse_status("\n".join(json.dumps(line) for line in lines))
     text = plan_text(_run("planned", "plan", active=True, plan_ready=True), snap)
-    assert "+ package nginx" in text and "⚪ nginx" in text
+    assert "+ пакет nginx" in text and "⚪ nginx" in text
 
 
 def test_the_panel_offers_install_for_a_protocol_not_on_the_host() -> None:

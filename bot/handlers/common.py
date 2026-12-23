@@ -24,6 +24,7 @@ from i18n import t
 from models.dto import KeyTrafficStatsView, Relay, TelegramUserProfile, VpnKey
 from models.enums import UserRole, VpnKeyType
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
+from services.service_text import said_params, say
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -230,14 +231,14 @@ def service_error_text(exc: Exception) -> str:
     When a service error carries an i18n ``key`` it is rendered in the actor's
     active locale; otherwise the exception's own (Russian) message is shown, so
     un-migrated raises degrade to the pre-i18n behaviour rather than leaking a
-    raw identifier or an internal error.
-    """
+    raw identifier or an internal error. What a helper said — the text of a
+    keyless error, an ``error`` parameter — is said in the reader's language too
+    (services/service_text.py)."""
     if isinstance(exc, _SAFE_EXCEPTIONS):
         key = getattr(exc, "key", None)
         if key:
-            params = getattr(exc, "params", None) or {}
-            return t(key, **params)
-        return str(exc)
+            return t(key, **said_params(getattr(exc, "params", None) or {}))
+        return say(str(exc))
     return t("internal_error")
 
 

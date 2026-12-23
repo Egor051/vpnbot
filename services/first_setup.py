@@ -42,6 +42,7 @@ from adapters.clock import ClockProvider
 from models.dto import WizardRun
 from repositories.wizard_runs import WizardRunRepository
 from services.errors import InvalidOperation, ServiceError
+from services.service_text import said_error
 from services.wizard_modes import MODES
 from utils.dns_names import is_dns_name
 
@@ -474,12 +475,14 @@ class FirstSetupService:
             view.notes["last_run"] = str(run.id)
             if run.state == "succeeded":
                 return True
-            self._fail(view, step, f"run #{run.id} {run.state}: {run.summary[:200]}")
+            run_state = run.state
+            self._fail(view, step, f"the run #{run.id} ended as {run_state}: {run.summary[:200]}")
             return False
         active = await self.wizard.active()
         if active is not None:
             view.waiting = "run"
-            view.note = f"waiting for run #{active.id} ({active.mode})"
+            run_mode = active.mode
+            view.note = f"waiting for the run #{active.id} ({run_mode})"
             return None
         # The unit of the run before may outlive its last status line by a moment, and the
         # launcher refuses while any wizard unit is active: wait for it (tick() retries).
@@ -570,7 +573,7 @@ class FirstSetupService:
             raise SetupError("адрес сервера не найден", key="setup_no_host_address")
         result = await self.dns.upsert_a(actor, view.domain, target, purpose=DNS_PURPOSE)
         change = getattr(result, "change", "written")
-        self._mark(view, "dns", "ok", f"{view.domain} → {target} ({change}; was {', '.join(resolved) or 'none'})")
+        self._mark(view, "dns", "ok", f"{view.domain} → {target} ({change}; before: {', '.join(resolved) or 'none'})")
         return True
 
     async def _step_cert(self, view: SetupView, actor: int) -> bool:
@@ -585,7 +588,7 @@ class FirstSetupService:
             candidates = [c for c in (getattr(status, "candidates", []) or []) if c]
             adopt = (not getattr(status, "adopted", False)) and view.domain in candidates
             action, names = ("adopt", [view.domain]) if adopt else ("issue", [view.domain])
-            view.notes["cert"] = f"{action} {view.domain}"
+            view.notes["cert"] = f"the current certificate of {view.domain} is taken over" if adopt else f"a certificate for {view.domain} is issued"
             cert = self.cert
 
             async def start() -> WizardRun:
@@ -668,10 +671,10 @@ class FirstSetupService:
             return False
         counts = dict(re.findall(r"(green|yellow|red)=(\d+)", run.summary))
         if int(counts.get("red", "0")):
-            self._fail(view, "selfcheck", f"self-check: {run.summary}")
+            self._fail(view, "selfcheck", f"the self-check: {_counts(run.summary)}")
             view.child = None
             return False
-        self._mark(view, "selfcheck", "ok", run.summary or "green")
+        self._mark(view, "selfcheck", "ok", _counts(run.summary) if run.summary else "green")
         view.note = "done"
         return True
 
@@ -681,8 +684,17 @@ async def _never() -> WizardRun:  # pragma: no cover — a step only waits for a
 
 
 def _err(exc: Exception) -> str:
-    key = getattr(exc, "key", None)
-    return f"{key}: {exc}" if key else str(exc)
+    """The cause as the admin reads it: the error's own catalogue string (the log has its text)."""
+    return said_error(exc)
+
+
+def _counts(summary: str) -> str:
+    """«green=5 yellow=1 red=0» of a self-check as a phrase the bot can say (service_text)."""
+    found = dict(re.findall(r"(green|yellow|red)=(\d+)", summary))
+    if len(found) != 3:
+        return summary
+    green, yellow, red = found["green"], found["yellow"], found["red"]
+    return f"green {green}, yellow {yellow}, red {red}"
 
 
 def _cert_covers(status: Any, domain: str) -> bool:

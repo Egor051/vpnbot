@@ -68,6 +68,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "update"
 CHECK_LOG = "check.log"
 DEPLOY_LOG = "deploy.log"
@@ -478,7 +479,7 @@ def redeploy(ctx: Any, *, check: bool) -> tuple[int, str]:
         env["CHECK"] = "1"
     if ctx.params.get("force") == "1":
         env["FORCE"] = "1"
-    ctx.say("CHECK=1 redeploy (Phase 1, read-only)" if check else "redeploy: deploy.sh restarts the bot; the run continues in its own unit")
+    ctx.say(phrase("check_1_redeploy_phase_1_read", "CHECK=1 redeploy (Phase 1, read-only)") if check else phrase("redeploy_deploy_sh_restarts_bot_run", "redeploy: deploy.sh restarts the bot; the run continues in its own unit"))
     return run_streaming(ctx, ["bash", f"{app()}/scripts/redeploy.sh"], env=env, quiet=DEPLOY_QUIET_LIMIT)
 
 
@@ -509,10 +510,11 @@ def report_block(text: str, marker: str) -> str:
 
 # --------------------------------------------------------------------------- #
 def step_plan(ctx: Any) -> int:
-    ctx.say("git fetch origin main")
+    ctx.say(phrase("git_fetch_origin_main", "git fetch origin main"))
     rc, out = git(ctx, "fetch", "origin", "main", timeout=300)
     if rc != 0:
-        ctx.event("plan", text=f"git fetch origin main failed (exit {rc}):\n{out[-800:]}")
+        ctx.event("plan", text=phrase("git_fetch_origin_main_failed_exit", "git fetch origin main failed (exit {rc}):\n{out}",
+                                      rc=rc, out=out[-800:]))
         return 1
     _, head = git(ctx, "rev-parse", "--short", "HEAD")
     _, tip = git(ctx, "rev-parse", "--short", "origin/main")
@@ -527,37 +529,42 @@ def step_plan(ctx: Any) -> int:
     schema_head, schema_tip, schema_live = schema_of(ctx, "HEAD"), schema_of(ctx, "origin/main"), live_schema()
     n = int(count.strip()) if count.strip().isdigit() else 0
     local_only = int(ahead.strip()) if ahead.strip().isdigit() else 0
-    lines = [f"HEAD {head} → origin/main {tip}: {n} commit(s)"]
+    lines = [phrase("head_origin_main_commit", "HEAD {head} → origin/main {tip}: {n} commit(s)", head=head, tip=tip, n=n)]
     lines += [f"  {c}" for c in log.strip().splitlines()]
     if n > MAX_COMMITS:
-        lines.append(f"  … and {n - MAX_COMMITS} more")
+        lines.append(phrase("more_6", "  … and {n} more", n=n - MAX_COMMITS))
     if local_only:
         # HEAD..origin/main does not see these (git rev-list: A..B is ^A B), and
         # deploy.sh resets the checkout to origin/main: they are dropped.
         lines.append(
-            f"⚠ the checkout has {local_only} commit(s) that are NOT on origin/main — "
-            "the deploy resets it to origin/main and they are gone"
+            phrase("checkout_has_commit_not_origin_main", "⚠ the checkout has {local_only} commit(s) that are NOT on origin/main — the deploy resets it to origin/main and they are gone",
+                   local_only=local_only)
         )
     if schema_tip != schema_head:
-        lines.append(f"schema migration: {schema_head} → {schema_tip} (live {schema_live})")
+        lines.append(phrase("schema_migration_live", "schema migration: {schema_head} → {schema_tip} (live {schema_live})",
+                            schema_head=schema_head, schema_tip=schema_tip, schema_live=schema_live))
     else:
-        lines.append(f"schema: no migration ({schema_tip}, live {schema_live})")
+        lines.append(phrase("schema_no_migration_live", "schema: no migration ({schema_tip}, live {schema_live})",
+                            schema_tip=schema_tip, schema_live=schema_live))
     # The same test deploy.sh makes (HEAD == origin/main), never "no incoming commits":
     # a checkout AHEAD of origin/main has none and is still not at origin/main.
     if head_full.strip() and head_full.strip() == target.strip() and ctx.params.get("force") != "1":
-        lines.append("already at origin/main — nothing to deploy")
+        lines.append(phrase("already_origin_main_nothing_deploy", "already at origin/main — nothing to deploy"))
         ctx.event("plan", text="\n".join(lines), noop=True, commits=0, schema_from=schema_head, schema_to=schema_tip)
         return 0
     since = time.time()
     rc, out = redeploy(ctx, check=True)
     save(ctx, CHECK_LOG, out)
     phase1_ok = rc == 0 and PHASE1_REPORT in out
+    cause: dict[str, Any] = {}
     verdict = run_verdict(ctx, out, rc, since)
     if phase1_ok:
-        lines.append("CHECK (deploy.sh Phase 1): OK — the full report is in the run log")
+        lines.append(phrase("check_deploy_sh_phase_1_ok", "CHECK (deploy.sh Phase 1): OK — the full report is in the run log"))
     else:
-        tail = "\n".join(out.strip().splitlines()[-12:])
-        lines.append(f"CHECK (deploy.sh Phase 1): FAILED (exit {rc})\n{tail}")
+        tail = [line[:DV_EXCERPT_CHARS] for line in out.strip().splitlines()[-8:]]
+        lines.append(phrase("check_deploy_sh_phase_1_failed", "CHECK (deploy.sh Phase 1): FAILED (exit {rc})", rc=rc))
+        cause = _failure_fields(verdict, "failed")
+        cause["excerpt"] = cause["excerpt"] or tail
     ctx.event(
         "plan",
         text="\n".join(lines),
@@ -566,7 +573,7 @@ def step_plan(ctx: Any) -> int:
         schema_from=schema_head,
         schema_to=schema_tip,
         check_ok=phase1_ok,
-        **({} if phase1_ok else _failure_fields(verdict, "failed")),
+        **cause,
     )
     return 0 if phase1_ok else 1
 
@@ -605,16 +612,17 @@ def refuse_moved(ctx: Any, text: str, verdict: str) -> int:
 def step_apply(ctx: Any) -> int:
     target = planned_target(ctx)
     if not target:
-        return refuse_moved(ctx, "no plan recorded for this run — nothing deployed; start the update again", "no_plan")
+        return refuse_moved(ctx, phrase("no_plan_recorded_run_nothing_deployed", "no plan recorded for this run — nothing deployed; start the update again"), "no_plan")
     rc, out = git(ctx, "fetch", "origin", "main", timeout=300)
     if rc != 0:
-        return refuse_moved(ctx, f"git fetch origin main failed (exit {rc}) — nothing deployed", "fetch_failed")
+        return refuse_moved(ctx, phrase("git_fetch_origin_main_failed_exit_2", "git fetch origin main failed (exit {rc}) — nothing deployed",
+                                        rc=rc), "fetch_failed")
     _, now = git(ctx, "rev-parse", "origin/main")
     if now.strip() != target:
         return refuse_moved(
             ctx,
-            f"origin/main moved after the plan ({target[:7]} → {now.strip()[:7]}) — nothing deployed; "
-            "start the update again to see the new plan",
+            phrase("origin_main_moved_after_plan_nothing", "origin/main moved after the plan ({target} → {now}) — nothing deployed; start the update again to see the new plan",
+                   target=target[:7], now=now.strip()[:7]),
             "target_moved",
         )
     since = time.time()
@@ -623,7 +631,7 @@ def step_apply(ctx: Any) -> int:
     save(ctx, VERDICT_FILE, json.dumps(run_verdict(ctx, out, rc, since)))
     if DEPLOY_OK in out or NOTHING_TO_DEPLOY in out:
         return 0
-    print(f"redeploy did not report DEPLOY OK (exit {rc})", file=sys.stderr)
+    print(phrase("redeploy_did_not_report_deploy_ok", "redeploy did not report DEPLOY OK (exit {rc})", rc=rc), file=sys.stderr)
     return 1
 
 
@@ -646,15 +654,17 @@ def step_verify(ctx: Any) -> int:
         deployed = re.search(r"deployed\s*:\s*\S+\s*->\s*([0-9a-f]{4,64})", out)
         target = planned_target(ctx)
         if deployed and target and not target.startswith(deployed.group(1)):
-            block += f"\n⚠ deployed {deployed.group(1)}, the plan was for {target[:7]} (origin/main moved during the deploy)"
+            block += phrase("deployed_plan_origin_main_moved_during", "\n⚠ deployed {deployed}, the plan was for {target} (origin/main moved during the deploy)",
+                            deployed=deployed.group(1), target=target[:7])
     elif NOTHING_TO_DEPLOY in out:
-        block = "HEAD already at origin/main — nothing to deploy"
+        block = phrase("head_already_origin_main_nothing_deploy", "HEAD already at origin/main — nothing to deploy")
     else:
-        print("no DEPLOY OK in the deploy output", file=sys.stderr)
+        print(phrase("no_deploy_ok_deploy_output", "no DEPLOY OK in the deploy output"), file=sys.stderr)
         return 1
     _, state = ctx.run(["systemctl", "is-active", BOT_UNIT])
     if state.strip() != "active":
-        print(f"{BOT_UNIT} is {state.strip() or 'unknown'} after the deploy", file=sys.stderr)
+        print(phrase("after_deploy", "{bot_unit} is {state} after the deploy",
+                     bot_unit=BOT_UNIT, state=state.strip() or phrase("unknown", "unknown")), file=sys.stderr)
         return 1
     warnings = saved_verdict(ctx)["warnings"]
     ctx.event("result", text=block, verdict="deploy_ok", **({"warnings": warnings} if warnings else {}))
@@ -674,7 +684,8 @@ def step_rollback(ctx: Any) -> int:
         return 0 if running else 1
     ctx.event(
         "result",
-        text=f"no ROLLBACK REPORT: deploy.sh stopped before Phase 2 (nothing changed) or did not finish — read the run log. {BOT_UNIT}: {state.strip() or 'unknown'}",
+        text=phrase("no_rollback_report_deploy_sh_stopped_2", "no ROLLBACK REPORT: deploy.sh stopped before Phase 2 (nothing changed) or did not finish — read the run log. {bot_unit}: {state}",
+                    bot_unit=BOT_UNIT, state=state.strip() or phrase("unknown", "unknown")),
         verdict="no_report",
         **cause,
     )

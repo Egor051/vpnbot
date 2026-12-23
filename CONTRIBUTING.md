@@ -196,6 +196,34 @@ order; `make test-rss` is the peak-memory gate of the `tests-host-like` job.
 - Read all paths and settings from `config/settings.py`; do not hardcode paths.
 - Keep backend adapters free of Telegram/bot logic; keep bot handlers free of
   infrastructure calls.
+- A helper, the relay agent or a deploy script answers with a code and its parameters, not only with
+  a phrase (see below).
+
+### Texts from Outside the Catalogues
+
+The interface has two languages; the root helpers, the relay agent and `deploy.sh` have one, English, and it
+is for the log. A phrase of theirs never goes into a message as it is:
+
+1. **The helper sends a code and parameters next to the English text**: `phrase("<code>", "English {x}", x=…)`
+   from `scripts/wizard/vpn-bot-wizard-lib` (the relay agent and the package helpers carry the same block), so
+   the answer has `msg` and `args` beside `message`, `<key>_msg` / `<key>_args` beside any other key. The text
+   stays: older bots and the log read it. A helper that only prints lines is recognised by their text.
+2. **The bot says it through `services/service_text.py`**: `say()` for a text, `say_code()` for a state, a step or
+   a verdict, `service_error_text()` for an exception. A code the bot does not know becomes a general phrase, and
+   the source text goes to the collapsed «Технические подробности», so the cause is never lost. The output of
+   other programs (apt, git, nginx, Xray, Cloudflare) is not translated: say the cause and what to do first, and
+   give the output to the details.
+3. **A new phrase or code** goes into `i18n/service_en.py` (the helper's own template) and `i18n/service_ru.py`;
+   `python scripts/service_phrases.py --write` renews `docs/service-phrases.tsv`. The Russian text says what happened, what it
+   means and what to press; it is not a word-for-word translation.
+4. **A service error** is raised with `key=` (and `params=`) of a string in `i18n/ru.py` and `i18n/en.py`; its own text is
+   for the log.
+5. **An English term that stays English in Russian** (a protocol, a program, a file, a variable) is listed in
+   `i18n/keep_english.txt`. In doubt, keep the English term.
+
+`tests/test_service_codes.py` holds every code of the sources against both catalogues, `tests/test_russian_*.py`
+render the screens with typical answers, `tests/test_no_raw_answers.py` refuses a raw `message`, `error` or `why` in a
+message and a Russian literal in the code.
 
 ## Commit Message Format
 

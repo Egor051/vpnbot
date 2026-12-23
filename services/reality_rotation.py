@@ -14,7 +14,7 @@ through the wizard (services/wizard_asks.py):
   verify  no key stores the old shortId any more
 
 When the run ends without success :meth:`after_finish` puts every journaled key back. On success:
-a grace is recorded (``reality_grace``: old, new, since) — «🏁 Завершить grace» starts
+a grace is recorded (``reality_grace``: old, new, since) — «🏁 Завершить переходный период» starts
 ``stage=finish``; and the notice to the owners of standalone keys is armed (``reality_notice``) —
 «📣 Разослать» sends it (services/ip_change.py: one message per owner, a button per key).
 """
@@ -193,7 +193,7 @@ class RealityRotationService:
             lines.append(f"keys storing the shortId {old_sid}: {len(stored)}")
         else:
             if f.get("sid") and await self.grace() is not None:
-                blocking.append("a shortId grace is open — «Завершить grace» first")
+                blocking.append("a shortId grace is open — «Завершить переходный период» first")
             if f.get("sid"):
                 lines.append(f"keys storing the shared shortId {old_sid}: {len(stored)} — they get {f.get('new_sid')} "
                              "(their links and subscriptions render it from there)")

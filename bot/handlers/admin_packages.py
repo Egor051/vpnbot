@@ -78,7 +78,7 @@ async def _host(service: PackagesService, target: str) -> tuple[HostPackages | N
     for relay, host in await service.relays_overview():
         if str(relay.id) == target:
             return host, relay.name
-    raise ServiceError("relay не найден", key="relay_not_found")
+    raise ServiceError("relay не найден", key="err_relay_not_found")
 
 
 @router.callback_query(F.data == "pkg:menu")

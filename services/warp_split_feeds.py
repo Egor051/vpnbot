@@ -47,6 +47,7 @@ from adapters.warp_feed_fetcher import FeedFetchError, WarpFeedFetcher
 from db.database import Database
 from i18n import t
 from repositories.warp_split_sources import WarpSplitSourceRepository
+from services.service_text import error_said, say, say_code, say_short
 from utils.formatting import h
 from warp.feed_state import PendingCandidate, SplitRun, SplitSource
 from warp.split_analysis import (
@@ -350,7 +351,8 @@ class WarpSplitFeedService:
                 raise WarpFeedError(
                     f"source '{source.slug}' is enabled but has never produced a usable "
                     "prefix set (no cache) — the list was left unchanged rather than "
-                    "applied without it"
+                    "applied without it",
+                    key="err_feed_no_cache", params={"slug": source.slug},
                 )
             contributions.append(
                 SourceContribution(
@@ -431,7 +433,7 @@ class WarpSplitFeedService:
         # Escaped: the sinks send with parse_mode=HTML, and an error quoting a URL
         # with `&` or a `<` would make Telegram refuse the whole message.
         alerts = [
-            t("warp_split_alert_feed_failed", slug=h(item.slug), error=h(item.error or ""))
+            t("warp_split_alert_feed_failed", slug=h(item.slug), error=h(say(item.error or "")))
             for item in refreshed
             if not item.ok
         ]
@@ -439,10 +441,10 @@ class WarpSplitFeedService:
         try:
             plan = await self.build_plan()
         except WarpFeedError as exc:
-            alerts.append(h(exc))
+            alerts.append(h(say(error_said(exc))))
             await self._send_alerts(alerts)
             return RefreshResult(
-                sources=tuple(refreshed), blocked_reason=str(exc), alerts=tuple(alerts)
+                sources=tuple(refreshed), blocked_reason=error_said(exc), alerts=tuple(alerts)
             )
 
         if not apply:
@@ -452,12 +454,12 @@ class WarpSplitFeedService:
         try:
             outcome = await self.apply_plan(plan, actor_user_id=actor_user_id)
         except WarpFeedError as exc:
-            alerts.append(h(exc))
+            alerts.append(h(say(error_said(exc))))
             await self._send_alerts(alerts)
             return RefreshResult(
                 sources=tuple(refreshed),
                 plan=plan,
-                blocked_reason=str(exc),
+                blocked_reason=error_said(exc),
                 alerts=tuple(alerts),
             )
 
@@ -643,7 +645,7 @@ class WarpSplitFeedService:
             # Keyed by the message, not just by "merge failed": two different
             # operands going missing are two different problems, and the cooldown
             # must not let the second hide behind the first.
-            await self._alert(f"merge:{str(exc)[:80]}", h(exc))
+            await self._alert(f"merge:{str(exc)[:80]}", h(say(error_said(exc))))
             return await self._record(
                 CycleResult(
                     mode=self._mode,
@@ -827,12 +829,13 @@ class WarpSplitFeedService:
         """
         pending = await self._repo.pending()
         if pending is None:
-            raise WarpFeedError("there is no change waiting for approval")
+            raise WarpFeedError("there is no change waiting for approval", key="err_split_nothing_waiting")
         plan = await self.build_plan()
         if list_hash(plan.prefixes) != pending.list_hash:
             raise WarpFeedStaleCandidate(
                 "the merge no longer produces the list this card described — "
-                "nothing was applied; refresh the sources and decide again"
+                "nothing was applied; refresh the sources and decide again",
+                key="err_split_card_stale",
             )
 
         expected = pending.list_hash
@@ -842,7 +845,8 @@ class WarpSplitFeedService:
             if list_hash(current_plan.prefixes) != expected:
                 raise WarpFeedStaleCandidate(
                     "the merge changed while the approval was being applied — "
-                    "nothing was written; refresh the sources and decide again"
+                    "nothing was written; refresh the sources and decide again",
+                    key="err_split_merge_changed",
                 )
             return current_plan.candidate
 
@@ -920,7 +924,7 @@ class WarpSplitFeedService:
         detail: str,
     ) -> CycleResult:
         """A guard refused the candidate: alert, record, queue nothing."""
-        await self._alert(f"rejected:{analysis.list_hash[:12]}", f"⛔ {h(detail)}")
+        await self._alert(f"rejected:{analysis.list_hash[:12]}", f"⛔ {h(say(detail))}")
         logger.warning("warp-split: candidate rejected by a guard: %s", detail)
         return await self._record(
             CycleResult(
@@ -1250,7 +1254,7 @@ class WarpSplitFeedService:
         if not url.strip().lower().startswith("https://"):
             raise WarpFeedError(t("warp_split_source_https_only"))
         if await self._repo.get_source(slug) is not None:
-            raise WarpFeedError(f"a source with slug '{slug}' already exists")
+            raise WarpFeedError(f"a source with slug '{slug}' already exists", key="err_feed_exists", params={"slug": slug})
         existing = {source.slug: source.mode for source in await self._repo.list_sources()}
         try:
             validate_source_relations(
@@ -1367,7 +1371,7 @@ class WarpSplitFeedService:
                         "warp_split_alert_fail_streak",
                         slug=item.slug,
                         count=source.fail_streak,
-                        error=h((item.error or "")[:200]),
+                        error=h(say_short(item.error or "", 200)),
                     ),
                 )
             age = None if source.last_success_ts <= 0 else now - source.last_success_ts
@@ -1395,7 +1399,7 @@ class WarpSplitFeedService:
     def _card_text(self, analysis: ChangeAnalysis) -> str:
         """The approval card: why it is held, what it would change, by source."""
         lines = [
-            t("warp_split_card_title", mode=self._mode),
+            t("warp_split_card_title", mode=say_code("split_mode", self._mode)),
             "",
             *(f"• {_hold_text(hold)}" for hold in analysis.holds),
             "",

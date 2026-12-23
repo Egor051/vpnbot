@@ -223,7 +223,6 @@ STRINGS: dict[str, str] = {
     "proxy_stats_hidden_users": "More users hidden: {n}.",
     "proxy_stats_traffic_note": "Traffic: per-user traffic accounting for SOCKS5/MTProto is unavailable; no estimated figures are shown.",
     "proxy_socks5_traffic_note": "Traffic: stats unavailable for this proxy type without per-login Dante accounting.",
-    "proxy_runtime_unavailable": "Server-side status: unavailable",
     # ── proxy stat access lines ───────────────────────────────────────────────
     "proxy_stat_status": "Status",
     "proxy_stat_issued": "Issued",
@@ -652,7 +651,7 @@ STRINGS: dict[str, str] = {
         "LATENT — right now, but it flips once the winning file is gone. "
         "Rows: /var/lib/vpn-bot-host-check/last.json, docs/host-state.md."
     ),
-    "host_check_alert_line": "• <b>{verdict}</b> {family} <code>{setting}</code> — {text}",
+    "host_check_finding": "• <b>{verdict}</b> {family} {setting}{text}",
     "host_check_alert_more": "• … and {count} more (see last.json)",
     "host_check_cleared": (
         "✅ <b>Host state: the {role} server is back in line</b>\n"
@@ -889,6 +888,10 @@ STRINGS: dict[str, str] = {
     "relay_attached": "✅ <b>Agent connected to relay «{label}» ({name})</b>\nThe name, the host for links (<code>{host}</code>), the marker and the keys did not change.\nSSH: <code>{ssh}</code> · check through the relay: {checks}\n{sources}\n{health}",
     "relay_attached_sources_added": "Source IPs extended with: {sources}",
     "relay_attached_sources_same": "Source IPs did not change.",
+    "relay_checks": "TCP: {tcp}, UDP: {udp}",
+    "relay_checks_via_hub": "TCP: {tcp}, UDP: {udp} (the relay's own check, via the hub)",
+    "relay_checks_ok": "ok",
+    "relay_checks_fail": "FAIL",
     "relay_check_failed_pairing": "❌ The relay answered, but traffic through it does not reach this server: {checks}.\nNothing was changed. Check the main server's firewall and the relay provider's, then connect again.",
     "relay_connect_failed": "❌ Could not connect: {error}\nNothing was changed.",
     "relay_reauth": "The TOTP confirmation expired — start the action again with its button.",
@@ -898,16 +901,23 @@ STRINGS: dict[str, str] = {
     "relay_update_plan_note": "A deploy of the newest release on the relay: the tests run on the relay itself (~13 min on 1 vCPU; skipped right after a green CHECK=1). Any failure rolls the relay back to the previous version.",
     "btn_relay_update_confirm": "✅ Confirm",
     "relay_agent_updating": "Updating the agent…",
-    "relay_agent_updated": "⬆️ Update: {state} — {message}",
+    "relay_agent_updated": "✅ Update: {message}",
     "relay_agent_update_failed": "❌ The update failed: {error}",
     "relay_agent_update_failed_cause": "❌ The relay update did not go through.",
+    "deploy_report_ok": "✅ The update is installed: {old} → {new}.",
+    "deploy_report_ok_plain": "✅ The update is installed.",
+    "deploy_report_rollback_ok": "✅ The previous version is back: {old} → {new}.",
+    "deploy_report_rollback_ok_plain": "✅ The previous version is back.",
+    "deploy_report_undone_plain": "↩️ The update failed, the previous version is back.",
+    "deploy_report_rollback_plan": "{old} runs now. The rollback puts {new} back.",
+    "deploy_report_rollback_plan_plain": "A rollback to an earlier version of the bot.",
     "deploy_fail_cause": "<b>Cause:</b> {cause}",
     "deploy_fail_step": "Deploy step: {step}",
     "deploy_fail_step_unknown": "Deploy step: unknown (neither the deploy's marker nor the result's text names it)",
     "deploy_fail_lines": "Lines from the deploy log:",
     "deploy_fail_findings": "<b>Host check findings:</b>",
     "deploy_finding_beaten": "• {setting}: {file}:{line} = {value} beats the repo value {repo_value} of {repo_file}",
-    "deploy_finding_other": "• {verdict} {family} {setting}: {text}",
+    "deploy_tests_oom_peak_mib": "{n} MiB",
     "deploy_fail_log": "Full log on the server: {path}",
     "deploy_reason_busy": "another deploy is already running (the lock is held) — wait for it to finish and retry",
     "deploy_reason_fetch": "git fetch failed — the server cannot reach the repository",
@@ -1191,6 +1201,20 @@ STRINGS: dict[str, str] = {
     "anomaly_bundle_hysteria_conns": (
         "Concurrent connections (HYSTERIA2): <b>{count}</b> (threshold: {threshold})"
     ),
+    "anomaly_key_title": "⚠️ <b>Anomaly: key #{id} ({protocol})</b>",
+    "anomaly_key_conns": "Concurrent connections: <b>{count}</b> (limit: {threshold})",
+    "anomaly_key_revoked": "🔒 <b>The key was revoked automatically</b>",
+    "anomaly_key_revoke_failed": "⚠️ Auto-revoke failed: {error}",
+    "stats_err_backend": "Could not get the data from the service. Try again later.",
+    "stats_err_awg_no_key": "The database has no public key of this AWG key, its traffic cannot be counted.",
+    "stats_err_awg_not_running": "The running AWG does not know this key, its traffic cannot be counted.",
+    "stats_err_xray_no_label": "The database has no label of this Xray key, its traffic cannot be counted.",
+    "stats_err_hy2_no_label": "The database has no label of this Hysteria2 key, its traffic cannot be counted.",
+    "uptime_days": "{n}d",
+    "uptime_hours": "{n}h",
+    "uptime_minutes": "{n}m",
+    "config_file_caption": "Configuration file: {name}",
+    "config_sent_as_file": "The config is sent as a file: it is too long for a message.",
     "anomaly_window_minutes": "{value} min",
     "anomaly_window_seconds": "{value} sec",
     # ── server status panel ───────────────────────────────────────────────────
@@ -1533,7 +1557,7 @@ STRINGS: dict[str, str] = {
     "warp_routes_inactive": "⏸ Inactive",
     "warp_routes_off": "⚪ Disabled (all traffic direct)",
     "warp_routes_unverified": "(actual table not read)",
-    "warp_routes_drift": "⚠️ Out of sync (marker: {marker}, in table: {table}, in list: {count})",
+    "warp_routes_drift": "⚠️ Out of sync (set to: {marker}, in table: {table}, in list: {count})",
     "warp_routes_hint": (
         "ℹ️ The On/Off/Restart buttons control the split <b>routes</b> (table T), "
         "not the tunnel: the <code>out-warp</code> interface is owned by systemd."
@@ -1591,6 +1615,7 @@ STRINGS: dict[str, str] = {
     ),
     # warp/manager.py: errors and admin alerts of the WARP tunnel (audit Z11-027)
     "warp_err_remove_failed": "Could not remove the WARP config files",
+    "warp_err_with_detail": "{what}: {detail}",
     "warp_err_awg_quick_missing": (
         "The awg-quick binary was not found. Install AmneziaWG on the server "
         "to use the WARP tunnel."
@@ -1664,7 +1689,7 @@ STRINGS: dict[str, str] = {
         "For full-tunnel: turn split off (systemctl disable vpn-bot-warp-split). "
         "For all-direct: keep at least one sentinel prefix."
     ),
-    "warp_split_err_invalid_cidr": "{token}: invalid CIDR ({error})",
+    "warp_split_err_invalid_cidr": "{token}: not a network address (CIDR)",
     "warp_split_err_ipv4_only": "{token}: only IPv4 is supported",
     "warp_split_err_default_route": (
         "{token}: default route rejected — use the WARP module toggle for full-tunnel"
@@ -1685,7 +1710,7 @@ STRINGS: dict[str, str] = {
     ),
     "warp_split_alert_restored": "WARP split apply failed, previous list restored. Reason: {detail}",
     "warp_split_note_no_mask": "no mask — give one, e.g. {token}/32",
-    "warp_split_note_invalid_cidr": "invalid CIDR: {error}",
+    "warp_split_note_invalid_cidr": "not a network address (CIDR)",
     "warp_split_note_ipv4_only": "IPv4 only (IPv6 is not supported)",
     "warp_split_note_host_bits": "host bits corrected: {token} → {canonical}",
     "warp_split_note_default_route": "0.0.0.0/0 rejected — use the WARP module toggle for full-tunnel",
@@ -1965,6 +1990,108 @@ STRINGS: dict[str, str] = {
     # ── service-layer error messages (P7-003) ─────────────────────────────────
     "err_user_not_found": "User not found",
     "err_key_not_found": "Key not found",
+    "err_awg_restore_no_data": (
+        "The AWG key cannot be restored: the database has no public key or client IP for it."
+    ),
+    "err_awg_reconcile_no_data": (
+        "The AWG key cannot be checked: the database has neither its public key nor the client IP."
+    ),
+    "err_awg_peer_missing": "The AWG config was applied, but the key is still missing from the running AWG.",
+    "err_awg_client_not_ipv4": "The AWG config is damaged: the client IP must be IPv4.",
+    "err_awg_client_ip_bad": "The AWG config is damaged: the client IP is not valid.",
+    "err_awg_client_mtu_bad": "The AWG config is damaged: the client MTU is not valid.",
+    "err_awg_client_key_bad": "The AWG config is damaged: the client's private key is not valid.",
+    "err_awg_client_key_missing": "The AWG config is damaged: the client's private key is missing.",
+    "err_awg_network_bad": "AWG_NETWORK and AWG_SERVER_ADDRESS in .env must be IPv4 values.",
+    "err_awg_network_ipv4_only": "AWG_NETWORK supports IPv4 only.",
+    "err_awg_address_outside": "AWG_SERVER_ADDRESS must be inside AWG_NETWORK.",
+    "err_awg_address_reserved": "AWG_SERVER_ADDRESS cannot be the network or the broadcast address.",
+    "err_awg_address_differs": "AWG_SERVER_ADDRESS differs from the server's address in the AWG config.",
+    "err_awg_config_address_bad": "The interface address in the AWG config is not valid.",
+    "err_awg_config_no_ipv4": "The AWG config has no IPv4 address of the server.",
+    "err_awg_reconcile_foreign": (
+        "The AWG check stopped: the public key in the config belongs to another key in the database."
+    ),
+    "err_awg_no_port": (
+        "The AWG port is unknown: AWG_ENDPOINT_PORT is not in .env and ListenPort is not in the server config."
+    ),
+    "err_awg_no_server_key": (
+        "The AWG server's public key is unknown: neither AWG_SERVER_PUBLIC_KEY in .env nor the server config has it."
+    ),
+    "err_awg_no_unique_key": "Could not create a unique AWG key. Try again.",
+    "err_awg_no_unique_label": "Could not create a unique label for the AWG key. Try again.",
+    "err_awg_delete_unsafe": (
+        "The AWG key cannot be deleted safely: the database has no public key for it and the AWG config does not show one."
+    ),
+    "err_announcement_delivery_done": (
+        "The delivery of announcement #{announcement_id} to user {user_id} is already finished."
+    ),
+    "err_hy2_not_active": "The Hysteria2 key is not active.",
+    "err_mtproto_incomplete": "The data of the MTProto access is incomplete. Contact the administrator.",
+    "err_mtproto_mismatch": (
+        "The secret of the MTProto access differs from the recorded one. Contact the administrator."
+    ),
+    "err_mtproto_runtime_mismatch": (
+        "The secret in the running MTProto differs from the recorded one. Contact the administrator."
+    ),
+    "err_mtproto_create_failed": "The MTProto access could not be created. Contact the administrator.",
+    "err_mtproto_revoke_failed": "The MTProto access could not be revoked. Contact the administrator.",
+    "err_mtproto_managed_off": "Personal MTProto secrets are not set up on this server.",
+    "err_mtproto_in_progress": "The MTProto access is already being created or revoked. Wait a minute.",
+    "err_mtproto_no_unique_secret": "Could not create a unique MTProto secret. Try again.",
+    "err_protocol_rights_off": "The rights check of the protocols is not wired. Restart the bot.",
+    "err_protocol_cleanup_off": (
+        "The protocol cannot be switched off safely: revoking the access on the server is not wired. Restart the bot."
+    ),
+    "err_proxy_already_deleted": "Proxy access #{access_id} is already deleted.",
+    "err_proxy_already_inactive": "Proxy access #{access_id} is already inactive, revoked or deleted.",
+    "err_proxy_already_revoked": "Proxy access #{access_id} is already revoked or deleted.",
+    "err_socks5_create_failed": "The SOCKS5 access could not be created. Contact the administrator.",
+    "err_socks5_failed": "SOCKS5 {login} failed ({error}).",
+    "err_socks5_not_active": "The SOCKS5 access is not active.",
+    "err_socks5_prefix_long": "SOCKS5_LOGIN_PREFIX in .env is too long for a Linux user name.",
+    "err_socks5_no_port": "SOCKS5_PORT is not set in .env.",
+    "err_socks5_no_unique_login": "Could not create a unique SOCKS5 login. Try again.",
+    "err_key_already_deleted": "VPN key #{key_id} is already deleted.",
+    "err_key_already_revoked": "VPN key #{key_id} is already revoked or deleted.",
+    "err_xray_restore_no_uuid": "The Xray key cannot be restored: the database has no UUID or label for it.",
+    "err_xray_restore_no_short_id": (
+        "The Xray key cannot be restored: neither the database nor the settings have a shortId."
+    ),
+    "err_xray_no_unique_id": "Could not create a unique Xray key. Try again.",
+    "err_feed_exists": "The source «{slug}» already exists.",
+    "err_feed_no_cache": (
+        "The source «{slug}» is on, but it has never given a usable list of subnets. The WARP split list was left as it was."
+    ),
+    "err_split_state_failed": "The state of WARP split did not change ({verb}, exit {returncode}): {detail}",
+    "err_split_merge_changed": (
+        "The list changed while the approval was being applied. Nothing was written: refresh the sources and decide again."
+    ),
+    "err_split_card_stale": (
+        "The list is no longer the one in the card. Nothing was applied: refresh the sources and decide again."
+    ),
+    "err_split_nothing_waiting": "No change is waiting for a decision.",
+    "err_role_use_block": "To block the user, press «Block»: the access is revoked with it.",
+    "err_request_not_found": "The request is not found.",
+    "err_moderator_blocks_moderator": "A moderator cannot block another moderator.",
+    "err_hy2_no_unique_label": "Could not create a unique label for the Hysteria2 key. Try again.",
+    "err_bundle_no_unique_label": "Could not create a unique label for the subscription. Try again.",
+    "err_unknown_protocol": "Unknown protocol: {name}",
+    "err_superadmin_block": "A superadmin cannot be blocked.",
+    "err_superadmin_block_env": "A superadmin from ADMIN_IDS cannot be blocked.",
+    "err_superadmin_role": "The role of a superadmin cannot be changed.",
+    "err_superadmin_role_env": "The role of a superadmin from ADMIN_IDS cannot be changed.",
+    "err_approve_wrong_role": "The user cannot be approved in their current role.",
+    "err_reject_wrong_role": "The user cannot be rejected in their current role.",
+    "err_announcement_cancel_state": "The announcement cannot be cancelled in its current state.",
+    "err_language_unsupported": "This language is not supported.",
+    "err_announcement_not_found": "The announcement is not found.",
+    "err_announcement_resume_state": "The announcement cannot be resumed in its current state.",
+    "err_announcement_cancelled": "The announcement is cancelled.",
+    "err_announcement_finished": "The announcement is already finished.",
+    "err_user_blocked": "The user is blocked.",
+    "err_user_blocked_unblock_first": "The user is blocked. Unblock them first.",
+    "err_protocol_not_in_bundle": "The protocol {value} is not a part of the All-in-One subscription.",
     "err_insufficient_rights": "Insufficient permissions",
     "err_rate_limited": "Too many requests. Try again in {seconds} s.",
     "err_access_blocked": "Access blocked",
@@ -2048,11 +2175,36 @@ STRINGS: dict[str, str] = {
     "dashboard_activity_announcements": "  Announcements in 30d: {count}",
     "dashboard_activity_recent": "  Latest:",
     "proxy_admin_title": "<b>Proxy — status and statistics</b>",
+    "word_yes": "yes",
+    "word_no": "no",
+    "proxy_field_host": "Host",
+    "proxy_field_port": "Port",
+    "proxy_field_login": "Login",
+    "proxy_field_password": "Password",
+    "proxy_field_source": "Source",
+    "proxy_mode_managed": "managed (a secret of one's own)",
+    "proxy_mode_static": "static (one shared secret)",
+    "proxy_admin_enabled": "• enabled: {value}",
+    "proxy_admin_address": "• host: {host} | port: {port}",
+    "proxy_admin_service": "• service: {service} | listening: {listening}",
+    "proxy_admin_issued": "• issued: {issued} | active: {active} | revoked: {revoked}",
+    "proxy_admin_issued_mtproto": "• issued: {issued} | active: {active} | deactivated: {deactivated}",
+    "proxy_admin_managed": "• managed: {issued} issued, {active} active, {revoked} revoked",
+    "proxy_admin_mode": "• mode: {value}",
+    "proxy_admin_static": "• legacy/static records: {n}",
+    "proxy_admin_runtime_secrets": "• runtime secrets: {n}",
+    "proxy_admin_pending": "• pending: {n}",
+    "proxy_admin_deleted": "• deleted: {n}",
+    "proxy_admin_failed": "• failed: {n}",
+    "proxy_admin_last_issued": "• last issued: {at}",
+    "proxy_admin_user_active": "  active: {value}",
+    "proxy_admin_user_failed": "  failed: {n}",
+    "diag_module_disabled": "module off",
     "proxy_admin_users_header": "<b>Users</b>",
     "proxy_admin_module_off": "• ⛔ module is switched off in «Protocol modules» — no new accesses are issued",
     "diag_title": "<b>Diagnostics</b>  <b>{overall}</b>",
     "diag_disabled_modules": "<b>Disabled modules:</b>",
-    "diag_module_disabled_since": " (disabled {date})",
+    "diag_module_disabled_since": " (since {date})",
     "btn_group_people": "👥 People and access",
     "btn_group_mon": "📊 Monitoring",
     "btn_group_comms": "📢 Broadcasts",
@@ -2210,45 +2362,6 @@ STRINGS: dict[str, str] = {
     "wizard_plan_confirm_hint": "Apply? The plan is valid for 30 minutes.",
     "wizard_selfcheck_counts": "🟢 {green} · 🟡 {yellow} · 🔴 {red}",
     # Self-check items the helper names by message (scripts/wizard/vpn-bot-wizard-selfcheck MESSAGES; same English text).
-    "wizard_item_warp_not_deployed": "WARP is not deployed on this host — nothing to check",
-    "wizard_item_warp_disabled": "WARP is turned off by the administrator (warp_settings.enabled = 0)",
-    "wizard_item_warp_disabled_up": "WARP is turned off by the administrator (warp_settings.enabled = 0); {iface} is up all the same — systemd keeps it, the bot does not watch it",
-    "wizard_item_warp_down": "WARP is turned on, but {iface} has no fwmark table (interface down?)",
-    "wizard_item_warp_down_unknown": "WARP is deployed, but {iface} has no fwmark table (interface down?); warp_settings could not be read",
-    "wizard_item_warp_direct_ok": "split is off — all traffic goes direct; table {table} has no route via {iface}",
-    "wizard_item_warp_direct_drift": "split is off (marker present), but table {table} still has {count} route(s) via {iface} — traffic goes into WARP against the intent",
-    "wizard_item_warp_direct_default": "split is off (marker present), but table {table} has a default route via {iface} — «off» turned into a full tunnel",
-    "wizard_item_warp_selective_ok": "selective split: {count} prefix(es) via {iface} in table {table}, as in the list",
-    "wizard_item_warp_selective_drift": "selective split: the list has {want} prefix(es), table {table} has {count} via {iface}",
-    "wizard_item_warp_selective_default": "selective split, but table {table} has a default route via {iface} — a full tunnel instead of the {want} listed prefix(es)",
-    "wizard_item_warp_full_ok": "full tunnel (no split list): table {table} has a default route via {iface}",
-    "wizard_item_warp_full_missing": "full tunnel (no split list), but table {table} has no default route via {iface} — traffic sent into WARP has no way out",
-    "wizard_item_warp_rule_ok": "ip rule from {subnet} looks up table {table}",
-    "wizard_item_warp_rule_missing": "no ip rule from {subnet} looks up table {table} — AWG clients bypass WARP",
-    "wizard_item_warp_rule_missing_direct": "no ip rule from {subnet} looks up table {table}: harmless while split is off, but turning it on will not route AWG clients into WARP",
-    "wizard_item_warp_clients_nat_ok": "AWG clients ({subnet}) leave into WARP masqueraded on {iface}",
-    "wizard_item_warp_clients_nat_missing": "AWG clients ({subnet}) leave into WARP without SNAT — no MASQUERADE on {iface} (-o {iface} -j MASQUERADE)",
-    "wizard_item_warp_clients_nat_unreadable": "the nat table could not be read (iptables -t nat -S) — the SNAT of AWG clients into WARP was not checked",
-    "wizard_item_warp_egress_no_address": "WARP_PROXY_EGRESS is on, but {conf} has no IPv4 [Interface] Address — the bot emits no sendThrough, the proxies egress from the host IP",
-    "wizard_item_warp_egress_unused": "WARP_PROXY_EGRESS is on, but neither xray (sendThrough) nor danted (external) is bound to {addr} — the proxies egress from the host IP",
-    "wizard_item_warp_egress_addrs_unreadable": "the interface addresses could not be read (ip -4 -br addr show) — the egress of the proxies was not checked",
-    "wizard_item_warp_egress_addr_missing": "{who} cannot send a single packet: address {addr} is not on {iface}",
-    "wizard_item_warp_egress_iface_down": "{who} cannot send a single packet: {iface} (address {addr}) is down",
-    "wizard_item_warp_egress_no_wan": "no IPv4 default route in the main table — the egress of {who} from {addr} was not checked",
-    "wizard_item_warp_egress_nat_unreadable": "the nat table could not be read (iptables -t nat -S) — the egress of {who} from {addr} was not checked",
-    "wizard_item_warp_egress_direct_ok": "split is off: {protos} from {addr} leave via {wan} with MASQUERADE (probe {probe})",
-    "wizard_item_warp_egress_no_snat": "{protos} leave into {wan} with source {addr} and no SNAT — the traffic does not get out; hy2 may still work",
-    "wizard_item_warp_egress_direct_via_warp": "split is off, but {protos} from {addr} still leave via {iface} (probe {probe})",
-    "wizard_item_warp_egress_route": "{protos} from {addr}: a probe to {probe} resolves to {got}, expected {want}",
-    "wizard_item_warp_egress_warp_no_nat": "{protos} from {addr} leave via {iface}, but {addr} is not the tunnel address {tunnel} and nothing masquerades it there (-o {iface} -j MASQUERADE) — WARP drops the packets",
-    "wizard_item_warp_egress_selective_ok": "selective split: {protos} from {addr} reach the listed prefixes via {iface} (probe {probe_in}) and the rest via {wan} with MASQUERADE (probe {probe})",
-    "wizard_item_warp_egress_full_ok": "full tunnel: {protos} from {addr} leave via {iface} (probe {probe})",
-    "wizard_item_legacy_relay_env": "obsolete in .env, not read by the bot (relays live in the database): {names} — delete them",
-    "wizard_item_legacy_relay_env_none": "no obsolete RELAY_* variables in .env",
-    "wizard_item_netplan_dhcp": "{iface} gets its address by DHCP (dhcp4 in {file}): a new address from the hoster is taken up by itself",
-    "wizard_item_netplan_static": "{iface} has a static address in {file} ({addresses}): if the hoster moves the server to another IP, the host keeps the old one and loses the network — the bot cannot see or fix that; change netplan from the hoster's console (or use dhcp4 if the hoster gives the address by DHCP)",
-    "wizard_item_netplan_absent": "the network is not configured by netplan here — not checked",
-    "wizard_item_netplan_no_wan": "netplan does not describe {iface} — not checked",
     "wizard_dump_ready": "📦 The dump is collected and redacted — the file is below.",
     "wizard_failed_hint": "Details are in the log («📄 Log»).",
     "wizard_scheduled_alert": "🩺 <b>Daily self-check</b> (run #{id}): something deviates.",
@@ -2299,7 +2412,7 @@ STRINGS: dict[str, str] = {
     "relay_harden_failed": "❌ Failed: {error}",
     "relay_harden_later_done": "OK, relay {name} — later. Not asked again; the way back: «🧙 Wizard» → «🔑 Relay SSH port» / «🛡 Relay input filter», or the relay's card.",
     "relay_harden_nothing": "relay {name} is at the defaults already: SSH not on 22, the input filter on.",
-    "relay_harden_agent_old": "The agent on relay {name} is {version}: it cannot do this. Update the agent first («⬆️ Обновить агент»), then «🛡 Bring to the defaults».",
+    "relay_harden_agent_old": "The agent on relay {name} is {version}: it cannot do this. Update the agent first («⬆️ Update the agent»), then «🛡 Bring to the defaults».",
     "relay_harden_filter_failed": "the input filter on {name} was not confirmed ({error}) — rolled back: RELAY_INPUT_FILTER=off, the table removed.",
     "relay_harden_filter_failed_deadman": "the input filter on {name} was not confirmed ({error}) and could not be rolled back right away — the dead-man removes it within 5 minutes; the relay's .env was not changed.",
     "relay_harden_ssh_failed": "the SSH move to {port} failed ({error}) — rolled back: SSH on 22 alone again.",
@@ -2485,7 +2598,7 @@ STRINGS: dict[str, str] = {
     "relay_hub_route_no_hub": "This relay is managed through the hub, but there is no hub (or it has no agent) — assign one in «🛟 Fallback mode».",
     "relay_jump_too_many": "Too many relays behind the hub ({count}): the jump line holds at most 32.",
     "relay_via_hub_is_hub": "«{name}» is the hub itself: the bot reaches it directly.",
-    "relay_agent_outdated": "The agent on «{name}» does not know this request — update it («⬆️ Обновить агент»).",
+    "relay_agent_outdated": "The agent on «{name}» does not know this request — update it («⬆️ Update the agent»).",
     "relay_pair_check_failed": "The check through the relay failed: {checks}",
     "relay_pair_no_commit": "Could not tell the bot's commit (.git).",
     "relay_pair_no_installer": "The bot's checkout has no scripts/install.sh.",
@@ -3340,7 +3453,7 @@ STRINGS: dict[str, str] = {
     "relay_rollback_title": "<b>↩️ Rolling relay {name} back</b>",
     "relay_rollback_plan_note": "Back to the PREVIOUS release (the newest release behind the relay's version — the agent picks it): the same deploy as an update, its tests on the relay, its own rollback on a failure. The relay's host files stay as they are.",
     "relay_agent_rolling_back": "Rolling the relay back…",
-    "relay_agent_rolled_back": "↩️ Rollback: {state} — {message}",
+    "relay_agent_rolled_back": "↩️ Rollback: {message}",
     "relay_rollback_agent_old": "The relay's agent ({version}) has no rollback — update the agent first.",
     "dangerous_relay_rollback": "rolling a relay back to its previous release",
     # ── TOTP: the gaps of the review (bot/totp_gate.py, bot/totp_policy.py) ─────
@@ -3515,7 +3628,7 @@ STRINGS: dict[str, str] = {
     "packages_host_line": "{name}: 🔒 security {security} · 🐧 kernel {kernel} · other {other}",
     "packages_host_ok": "{name}: ✅ up to date",
     "packages_host_error": "{name}: ❌ the check failed — {error}",
-    "packages_host_none": "{name}: no data — no check yet (or the relay's agent is older than 14: «⬆️ Обновить агент»)",
+    "packages_host_none": "{name}: no data — no check yet (or the relay's agent is older than 14: «⬆️ Update the agent»)",
     "packages_broken_count": "⚠️ apt sources with an error: {n}",
     "packages_uu_short": "🤖 unattended-upgrades",
     "packages_reboot_short": "🔁 reboot required",
@@ -3526,7 +3639,7 @@ STRINGS: dict[str, str] = {
     "packages_mode_auto_security": "auto security in the window",
     "packages_hint": (
         "The check runs by itself daily (apt-get update and a simulated upgrade — nothing is installed). "
-        "An upgrade: plan → TOTP → «✅ Применить»; your configs stay (the new versions next to them, .dpkg-dist), "
+        "An upgrade: plan → TOTP → «✅ Apply»; your configs stay (the new versions next to them, .dpkg-dist), "
         "the services on old libraries are restarted (the bot too). Relays go one at a time, a report each."
     ),
     "btn_packages_host": "📦 {name}",
@@ -3556,7 +3669,7 @@ STRINGS: dict[str, str] = {
     "packages_reboot_line": "🔁 A reboot is required: {reasons}",
     "packages_reboot_blocked": "⛔ The reboot is blocked: {why}",
     "packages_reboot_blocked_dkms": "the amneziawg module is not built for the new kernel",
-    "packages_host_hint_main": "An upgrade is a wizard run: a plan with a fresh check first, then «✅ Применить».",
+    "packages_host_hint_main": "An upgrade is a wizard run: a plan with a fresh check first, then «✅ Apply».",
     "packages_host_hint_relay": "Before an upgrade the agent checks the relay's network (DNS and the way out) — without it, nothing starts.",
     "packages_refreshing": "⏳ Checking the packages on {name} (apt-get update) — this can take a couple of minutes…",
     "packages_refreshed": "✅ The check is fresh.",
@@ -3586,7 +3699,7 @@ STRINGS: dict[str, str] = {
     "packages_refused_dpkg_lock": "a package manager runs already (the dpkg lock) — unattended-upgrades, say",
     "packages_refused_dpkg_audit": "dpkg reports packages not configured — dpkg --configure -a first",
     "packages_refused_disk": "too little free disk space",
-    "packages_refused_outdated": "the relay's agent is outdated — «⬆️ Обновить агент»",
+    "packages_refused_outdated": "the relay's agent is outdated — «⬆️ Update the agent»",
     "packages_refused_other": "an error on the relay",
     "packages_reason_kernel": "the kernel",
     "packages_reason_glibc": "glibc (systemd is degraded until the reboot)",
@@ -3657,7 +3770,7 @@ STRINGS: dict[str, str] = {
     "tpl_preview_empty": "(empty)",
     "tpl_card_in_use": "A change of members does not touch issued subscriptions — «🔁 Apply to existing» does. A change of names and order only reaches them at their next update, after a confirmation.",
     "tpl_name_style": "the style's name ({text})",
-    "tpl_name_help": "Placeholders: {builtin}. Your own: {own}.\nrand is the key's random tag (stored, the same at every update), rand:N its first N characters; proto the protocol, profile the XHTTP profile, route main or the relay's name, relay the relay's marker, flag the exit country's flag, mark the coloured circle, n the number in the subscription, label the key's internal label.",
+    "tpl_name_help": "Placeholders: {builtin}. Your own: {own}.\n<code>{{rand}}</code> — the key's random tag (stored, the same at every update), <code>{{rand:N}}</code> — its first N characters; <code>{{proto}}</code> — the protocol, <code>{{profile}}</code> — the XHTTP profile, <code>{{route}}</code> — main or the relay's name, <code>{{relay}}</code> — the relay's marker, <code>{{flag}}</code> — the exit country's flag, <code>{{mark}}</code> — the coloured circle, <code>{{n}}</code> — the number in the subscription, <code>{{label}}</code> — the key's internal label.",
     "tpl_name_ask": "Send the template's new name (up to 40 characters).",
     "tpl_desc_ask": "Send the template's description (up to 200 characters) — shown at the choice. «-» for none.",
     "tpl_try_again": "Send it again or press «Cancel».",

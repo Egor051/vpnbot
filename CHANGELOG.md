@@ -18,16 +18,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/service-phrases.tsv`). The root helpers, the relay agent and the deploy scripts answer in English,
   and the bot shows that inside Russian messages. The script finds every such phrase in the sources, with
   the bot's own English answers to them, the state, step and reason codes, the service errors without a
-  catalogue key and the English words of `i18n/ru.py`; the table says where each is shown and what the reader will see instead. Nothing on the
-  screens changes yet. `i18n/keep_english.txt` lists the terms that stay English.
+  catalogue key and the English words of `i18n/ru.py`; the table says where each is shown and what the
+  reader will see instead. `i18n/keep_english.txt` lists the terms that stay English.
+
+- **Answers of the root helpers and the relay agent in the reader's language** (`services/service_text.py`,
+  `i18n/service_ru.py`). A helper sends a code with its arguments and the bot says the phrase; an answer
+  without a code (a relay with an older agent) is recognised by its text. What the bot does not know becomes
+  a general phrase or the usual cause (no disk space, DNS, a busy apt, a rejected Cloudflare token), and the
+  source text goes into a collapsed «Технические подробности» at the end of the message, so no cause is
+  lost. The states and steps of the packages report, the relay card and the wizard have names. Logs and the
+  audit keep the English text.
+- **The relay and packages screens are in Russian** (`vpn-relay-agent`, `vpn-relay-failover`,
+  `vpn-relay-netcheck`, `vpn-pkg-update`). Their answers, `update.json` and `run.json` carry codes, and the
+  relay card, «Обновить агент», the input filter, the SSH port, «Роли и failover», the network alerts and
+  «Пакеты ОС» say the state, the cause and what to press: «✅ Уже стоит последняя версия (v3.6.0)» instead of
+  `noop — already at or past v3.6.0`. A relay with an older agent reads the same before its update.
+  `tests/test_russian_screens.py` renders these screens and fails on an English word outside the terms.
+- **The wizard is in Russian** (`vpn-bot-wizard-*`, `vpn-bot-cert`, `vpn-bot-site`, `vpn-bot-ssh-port`,
+  `vpn-bot-ufw-apply`, `vpn-bot-protocol-install`). Plans, progress, findings, failed steps and results of
+  every mode carry codes: the certificate, the site, the domain and the IP, the backup and the restore, the
+  protocols, Xray and Hysteria2, the keys, the reboot and the packages; so do the notes of the first setup and
+  the plan and report of «Удалить с сервера». A finding is titled with the name of its check («открытые
+  порты» instead of `listeners`), and the block of `deploy.sh` is one sentence with the block in the details.
+  `tests/test_russian_wizard.py` shows 250 answers of the helpers in Russian, with their codes and without.
+- **Deploys, diagnostics, WARP, the proxies and service errors are in Russian.** A failed deploy says the cause,
+  the step and what the host check found, with the lines of its log in the details; the host check's alert says
+  «перебито другим файлом» instead of `BEATEN`. The diagnostics, the proxy screens, the WARP panel, its sources
+  and history, and the anomaly alerts have no English statuses. 84 service errors that showed their log text got
+  a catalogue string. The English words of `i18n/ru.py` are translated and some buttons have new names:
+  «Завершить grace» → «Завершить переходный период», «Перенести manual → feed» → «Перенести в источники»,
+  «Security на всех relay» → «Безопасность на всех relay», «Диагностика backend» → «Диагностика серверов».
+- **English stays out by tests** (`tests/test_no_raw_answers.py`, `tests/test_russian_admin_screens.py`;
+  the rule is in CONTRIBUTING.md). A helper's text put into a message as it is, a service error without a
+  catalogue string, an English word in `i18n/ru.py` outside `i18n/keep_english.txt` or a Russian literal in the
+  code fails the tests.
 
 ### Changed
 
+- The self-check's messages `wizard_item_*` moved to the common catalogue as `svc_*`: one way to translate
+  what a helper says, not two.
 - `release-installer.yml` is the spare way now, for a tag made by hand; both workflows build the files with
   `scripts/release.py installer`. It refuses a tag that has a draft release.
 
 ### Fixed
 
+- **The English interface has no Russian parts.** The anomaly alerts on a single key, the reasons of missing
+  traffic figures and the names of buttons inside the helpers' answers were in Russian there.
 - **CI of a `main` commit is no longer cancelled by the next merge.** GitHub keeps one waiting run per
   concurrency group and cancels it when another arrives, even with `cancel-in-progress` off: commits merged
   within minutes got no CI result. Every `main` commit has a group of its own.

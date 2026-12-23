@@ -713,7 +713,10 @@ class VpnKeyRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise InvalidTransition(f"VPN key {key_id} is already revoked or deleted")
+            raise InvalidTransition(
+                f"VPN key {key_id} is already revoked or deleted",
+                key="err_key_already_revoked", params={"key_id": key_id},
+            )
 
     async def mark_deleted(self, key_id: int, actor_user_id: int, now: str) -> None:
         """Mark a VPN key as deleted, raising if already deleted."""
@@ -727,7 +730,7 @@ class VpnKeyRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise InvalidTransition(f"VPN key {key_id} is already deleted")
+            raise InvalidTransition(f"VPN key {key_id} is already deleted", key="err_key_already_deleted", params={"key_id": key_id})
 
     async def soft_delete_key(self, key_id: int, actor_user_id: int, now: str) -> None:
         """Soft-delete a VPN key by marking it deleted."""

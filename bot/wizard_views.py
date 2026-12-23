@@ -10,11 +10,12 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import nav
-from bot.deploy_views import deploy_failure_text, deploy_warnings_text
+from bot.deploy_views import deploy_failure_text, deploy_report, deploy_warnings_text
 from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
 from models.dto import WizardRun
 from services.deploy_result import DEPLOY_STEPS
+from services.service_text import say, say_block, say_check, say_document, with_source
 from services.wizard import BackupChoice, Item, StatusSnapshot
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.formatting import h
@@ -40,11 +41,6 @@ def mode_title(key: str) -> str:
 
 def state_label(state: str) -> str:
     return f"{STATE_ICONS.get(state, '•')} {t(f'wizard_state_{state}')}"
-
-
-def _pre(text: str) -> str:
-    body = text if len(text) <= _MAX_PRE else text[:_MAX_PRE] + "\n…"
-    return f"<pre>{h(body)}</pre>"
 
 
 def _current_step(snap: StatusSnapshot | None) -> str:
@@ -96,7 +92,7 @@ def update_confirm_keyboard() -> InlineKeyboardMarkup:
 
 def _steps_line(snap: StatusSnapshot) -> str:
     marks = {"start": "⏳", "ok": "✅", "fail": "❌"}
-    parts = [f"{marks.get(snap.step_states[s], '•')} {s}" for s in STEP_ORDER if s in snap.step_states]
+    parts = [f"{marks.get(snap.step_states[s], '•')} {h(t(f'wizard_step_{s}'))}" for s in STEP_ORDER if s in snap.step_states]
     return " · ".join(parts)
 
 
@@ -162,7 +158,7 @@ def progress_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines.append(steps)
     if snap.progress:
         lines.append("")
-        lines.extend(f"• {h(p)}" for p in snap.progress[-6:])
+        lines.extend(f"• {h(say(p))}" for p in snap.progress[-6:])
     if run.mode == "update" and run.phase == "execute":
         lines += ["", t("wizard_update_restart_note")]
     return "\n".join(lines)
@@ -170,7 +166,7 @@ def progress_text(run: WizardRun, snap: StatusSnapshot) -> str:
 
 def plan_text(run: WizardRun, snap: StatusSnapshot | None = None) -> str:
     body = (snap.plan_text if snap is not None and snap.plan_text else run.summary) or "—"
-    lines = [header(run, snap), "", t("wizard_plan_title"), _pre(body)]
+    lines = [header(run, snap), "", t("wizard_plan_title"), deploy_report(body) or say_document(body, limit=_MAX_PRE)]
     if run.mode == "rollback" and snap is not None:
         lines.append(rollback_plan_warning(snap))
     if run.mode in DEPLOY_MODES:
@@ -211,7 +207,7 @@ def backup_line(index: int, backup: BackupChoice) -> str:
     if not backup.eligible:
         reason = t(f"wizard_rollback_reason_{backup.reason}")
         if reason == f"wizard_rollback_reason_{backup.reason}":
-            reason = h(backup.reason or "?")
+            reason = h(with_source(t("say_unknown_code"), [backup.reason or "?"]))
         return f"🚫 {head}\n   {reason}"
     schema = t("wizard_rollback_schema", schema=backup.code_schema if backup.code_schema is not None else "?")
     fate = t("wizard_rollback_db_keep") if backup.db == "keep" else t("wizard_rollback_db_restore", when=h(_when(backup.created)))
@@ -228,29 +224,10 @@ def rollback_list_text(run: WizardRun, snap: StatusSnapshot) -> str:
     return "\n".join(lines)
 
 
-def item_text(item: Item) -> str:
-    """The item in the reader's language (``wizard_item_<msg>``), else the helper's text.
-
-    A message this bot does not know, or arguments that do not fill it, fall back to
-    the English ``text`` the helper wrote — a helper newer than the bot must not break
-    the report. Plain text: the caller escapes it."""
-    if item.msg:
-        key = f"wizard_item_{item.msg}"
-        template = t(key)  # t() returns the key itself for a message it does not know
-        if template != key:
-            try:
-                # Always formatted (t() skips it without kwargs): a placeholder the
-                # arguments do not fill is a fallback, never a raw "{iface}" in chat.
-                return template.format_map(dict(item.args))
-            except (KeyError, IndexError, ValueError):
-                pass
-    return item.text
-
-
 def _items_block(items: list[Item]) -> str:
     order = {"red": 0, "yellow": 1, "green": 2}
     return "\n".join(
-        f"{LEVEL_ICONS[i.level]} <b>{h(i.key)}</b>: {h(item_text(i))}" for i in sorted(items, key=lambda i: order[i.level])
+        f"{LEVEL_ICONS[i.level]} <b>{h(say_check(i.key))}</b>: {h(say(i.text))}" for i in sorted(items, key=lambda i: order[i.level])
     )
 
 
@@ -272,11 +249,11 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         if snap.items:
             lines += ["", _items_block(snap.items)]
         if snap.result_text:
-            lines += ["", _pre(snap.result_text)]
+            lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
     elif snap.result_text:
-        lines += ["", _pre(snap.result_text)]
+        lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
     elif run.summary:
-        lines += ["", _pre(run.summary)]
+        lines += ["", deploy_report(run.summary) or say_block(run.summary, limit=_MAX_PRE)]
     if run.mode in DEPLOY_MODES and (snap.deploy_progress is not None or snap.earlier_deploy_progress is not None):
         # The steps as the deploy left them — closed with ✅ / ❌.
         steps = deploy_steps_view(snap)
@@ -298,7 +275,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if run.mode in DEPLOY_MODES and run.state in ("failed", "rolled_back") and snap.deploy_failure is not None:
         lines += ["", deploy_failure_text(snap.deploy_failure)]
     if snap.notes:
-        lines += [""] + [h(note) for note in snap.notes]
+        lines += [""] + [h(say(note)) for note in snap.notes]
     if run.state in ("failed", "rolled_back"):
         lines += ["", t("wizard_failed_hint")]
     return "\n".join(lines)
@@ -316,7 +293,7 @@ def postboot_alert_text(run: WizardRun, snap: StatusSnapshot) -> str:
     """The report after a boot: which boot (the notes), then the deviations — or that all is
     green (it is sent then only after a safe reboot, or with «всегда»)."""
     lines = [t("wizard_postboot_title", id=run.id)]
-    lines += [h(note) for note in snap.notes]
+    lines += [h(say(note)) for note in snap.notes]
     if run.state != "succeeded":
         lines += ["", t("wizard_scheduled_failed", id=run.id, state=state_label(run.state))]
         return "\n".join(lines)
@@ -405,7 +382,7 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
         # The counter, «Завершить» and «обновите ключ» live on the mode's screen.
         rows.append(_row(t("btn_wizard_domain"), "dom:menu"))
     if run.mode == "reality":
-        # «Завершить grace» and «📣 Разослать «обновите ключ»» live on the mode's screen.
+        # «Завершить переходный период» and «📣 Разослать «обновите ключ»» live on the mode's screen.
         rows.append(_row(t("btn_wizard_reality"), "rea:menu"))
     if run.mode == "compromise":
         # The ONE broadcast («📣 Разослать») lives on the mode's screen.

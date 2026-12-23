@@ -130,11 +130,20 @@ Changes nothing. Each check is a green / yellow / red item:
 | `core` — per installed core (xray, hysteria): `<binary> version` against the version the bot pinned (`schema_meta` `core_versions`, `mode=ro`) and the latest GitHub release (cached 12 h in `core-releases.json`) | — | an update is available, or the binary is not the pinned one ([core-update.md](core-update.md)); GitHub unreachable is green with the reason |
 
 Each item is shown in the reader's language: the helper writes `msg` and `args` next
-to the English `text`, and the bot renders the i18n message `wizard_item_<msg>` with
-them. `text` stays the log line and the fallback — a message the bot does not know,
-or arguments that do not fill it, show the helper's English as before. The English
-templates live in the helper (`MESSAGES`) and equal `i18n/en.py`; a test keeps the two
-in step. Today the `warp` items use it; the other checks still write English only.
+to the English `text`, and the bot renders the i18n message `svc_<msg>` with them
+(`i18n/service_ru.py`, `services/service_text.py`). `text` stays the log line. An item
+without a code is recognised by its text; one the bot does not know at all is shown as a
+general phrase, with the helper's English in the collapsed «Технические подробности» at
+the end of the message. The English templates live in the helper (`MESSAGES`) and equal
+`i18n/service_en.py`; a test keeps the two in step.
+
+Every other line of the wizard goes the same way: plans, progress, failed steps, results and
+the reasons in `reboot.json`. A helper builds a phrase with `phrase("<code>", "English {x}", x=…)`
+from `vpn-bot-wizard-lib`, and the event carries `msg`/`args` next to `text` (`why` →
+`why_msg`/`why_args`). A plan is said line by line: a diff, a command or a config line stays as it
+is. The title of a finding is the name of its check (`say_check_<key>` in `i18n/service_ru.py`).
+The block `deploy.sh` prints (`===== DEPLOY OK =====`, the rollback's plan and report) becomes one
+sentence, the block itself goes into the details.
 
 #### The `warp` items: intent against fact
 
@@ -411,7 +420,7 @@ length, in both mode tables). No button of its own in the menu: «🔑 Рота�
 public key, the shared shortId, the grace, the links imported by hand) and starts the runs from there. A
 private key is ONE per inbound — a new key has no grace and breaks every link imported by hand at once (the
 plan says so, with the count); a shortId is a list — the new one is added next to the old one until «🏁
-Завершить grace». The keys' stored shortId (`payload.short_id`, which the links and the subscriptions render)
+Завершить переходный период». The keys' stored shortId (`payload.short_id`, which the links and the subscriptions render)
 moves through `ask_bot`. verify: `xray run -test` before the swap, the listener, `s_client`, a handshake of
 xray as a client on loopback with the new key and shortId. Dangerous: TOTP before the plan and before apply.
 apply arms a dead-man. Everything about it: [reality-rotation.md](reality-rotation.md).
@@ -593,7 +602,7 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Relay: issue a pairing code — a new relay or an agent for an existing one | «➕ Добавить relay», «🔗 Подключить агент» |
 | Relay: complete a pairing | «🔌 Подключить» (the typed address checks the elevation again) |
 | Relay: update a relay's agent | «⬆️ Обновить агент» — the code in the same message is the confirmation |
-| Relay: move a foreign sshd override to `/root/attic` ([relay.md](relay.md#a-foreign-sshd-override)) | «🧹 Убрать чужой override» — the code in the same message |
+| Relay: move a foreign sshd override to `/root/attic` ([relay.md](relay.md#a-foreign-sshd-override)) | «🧹 Убрать чужую настройку входа» — the code in the same message |
 | Relay: change a relay's ports / target | «⚙️ Порты / цель» (the typed step checks the elevation again) |
 | Relay: disconnect the agent | «🔌 Отключить агент» |
 | Relay: uninstall on the relay (delete of a relay with an agent, «🧹 Отключить и снять с relay») | the final button |
@@ -613,13 +622,13 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Domain change: «обновите ключ» to the owners of keys with the old SNI | «✅ Разослать» |
 | Certificate and DNS: the bot's Cloudflare token | «✏️ Задать токен» (the typed token checks the elevation again), «🗑 Удалить токен» |
 | Backup: the full snapshot into the chat ([backup-restore.md](backup-restore.md)) | «📥 Скачать полный бэкап» |
-| REALITY rotation: a run of the `reality` mode — key, shortId, both, the end of the grace ([reality-rotation.md](reality-rotation.md)) | «🔁 Ключ и shortId», «🔁 Только shortId», «🔁 Только ключ», «🏁 Завершить grace», and «✅ Применить» of the plan |
+| REALITY rotation: a run of the `reality` mode — key, shortId, both, the end of the grace ([reality-rotation.md](reality-rotation.md)) | «🔁 Ключ и shortId», «🔁 Только shortId», «🔁 Только ключ», «🏁 Завершить переходный период», and «✅ Применить» of the plan |
 | REALITY rotation: «обновите ключ» to the owners of links imported by hand | «✅ Разослать» |
 | Compromise: the run of the ticked secrets ([compromise.md](compromise.md)) | «▶️ Составить план» and «✅ Применить» of the plan |
 | Compromise: the one broadcast of the new links | «✅ Разослать» |
 | Xray / Hysteria2: the update of a core ([core-update.md](core-update.md)) | «⬆️ Обновить …» (the plan downloads the release) and «✅ Применить» of the plan |
-| OS packages: an upgrade of the main server ([packages.md](packages.md)) | «⬆️ Только security» / «⬆️ Все пакеты» (before the plan) and «✅ Применить» of the plan |
-| OS packages: an upgrade of a relay, or of every relay | «⬆️ Только security» / «⬆️ Все пакеты» of a relay, «⬆️ Security на всех relay» / «⬆️ Все пакеты на всех relay» |
+| OS packages: an upgrade of the main server ([packages.md](packages.md)) | «⬆️ Только безопасность» / «⬆️ Все пакеты» (before the plan) and «✅ Применить» of the plan |
+| OS packages: an upgrade of a relay, or of every relay | «⬆️ Только безопасность» / «⬆️ Все пакеты» of a relay, «⬆️ Безопасность на всех relay» / «⬆️ Все пакеты на всех relay» |
 | OS packages: the mode and the maintenance window | «⚙️ Режим», «🕒 Окно», «⏱ … ч» |
 | Restore: a full backup laid over this host | «♻️ Восстановить из бэкапа» (before the document; the document and the key check the elevation again) and «✅ Применить» of the plan |
 | Fallback mode: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
@@ -640,7 +649,7 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 A correct code **elevates** the user for 5 minutes: inside that window nothing is asked
 again. Elevations live in the bot process only — a restart drops them. The prompt
 turns into «▶️ Продолжить», which presses the original button again. **In place**
-(`require_totp_in_place`: «Обновить бота», «Обновить агент», «Убрать чужой override») the code is
+(`require_totp_in_place`: «Обновить бота», «Обновить агент», «Убрать чужую настройку входа») the code is
 asked in the same message as the plan, and a correct code starts the action right there — one
 message, one confirmation; a wrong one keeps the screen and adds the error, «✖️ Отмена» drops the
 prompt. Future dangerous

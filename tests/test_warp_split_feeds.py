@@ -20,6 +20,7 @@ import pytest
 from adapters.warp_feed_fetcher import FeedFetchError, FeedPayload
 from db.database import Database
 from i18n import t
+from services.service_text import say
 from models.dto import ShellResult
 from repositories.warp_split_sources import WarpSplitSourceRepository
 from services.warp_split_feeds import WarpFeedError, WarpSplitFeedService
@@ -440,7 +441,7 @@ class TestRollback:
             # Two helper calls: the failed write, then the restore of the old list.
             assert shell.apply_calls == ["1.2.3.0/24\n9.9.9.0/24\n", "1.2.3.0/24\n"]
             assert manager.list_path.read_text(encoding="utf-8") == "1.2.3.0/24\n"
-            assert alerts and alerts[-1] == t("warp_split_alert_restored", detail="validation failed")
+            assert alerts and alerts[-1] == t("warp_split_alert_restored", detail=say("validation failed"))
         finally:
             await db.close()
 
@@ -841,7 +842,8 @@ class TestAlertEscaping:
                 list_hash = "0123456789abcdef"
 
             await service._reject((), _Analysis(), "overlaps <AWG> & more")  # type: ignore[arg-type]
-            assert sent == ["⛔ overlaps &lt;AWG&gt; &amp; more"]
+            (text,) = sent
+            assert text.startswith("⛔ ") and "overlaps &lt;AWG&gt; &amp; more" in text and "<AWG>" not in text
         finally:
             await db.close()
 

@@ -7,15 +7,18 @@ from contextvars import ContextVar, Token
 
 from i18n import en as _en_module
 from i18n import ru as _ru_module
+from i18n import service_en as _service_en
+from i18n import service_ru as _service_ru
 
 # Both catalogues are preloaded so the active locale can be switched per async
 # task without re-importing modules. ru is the last-resort fallback so that a key
 # missing from the active locale degrades to the translated default rather than
 # leaking a raw identifier into the chat. Key parity is also enforced by
-# tests/test_i18n_parity.py.
+# tests/test_i18n_parity.py. service_ru / service_en: what the root helpers and the
+# relay agent say (services/service_text.py).
 _CATALOGS: dict[str, dict[str, str]] = {
-    "ru": dict(_ru_module.STRINGS),
-    "en": dict(_en_module.STRINGS),
+    "ru": {**_ru_module.STRINGS, **_service_ru.STRINGS},
+    "en": {**_en_module.STRINGS, **_service_en.STRINGS},
 }
 _FALLBACK_LOCALE = "ru"
 

@@ -26,7 +26,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup
 
 from bot.container import Services
 from bot.guards import require_superadmin
-from bot.handlers.common import answer_callback_error
+from bot.handlers.common import answer_callback_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
 from bot.totp_gate import Resume, register_resume, require_totp, require_totp_in_place
@@ -190,7 +190,7 @@ async def wizard_update_resume(resume: Resume) -> None:
                 reply_markup=None,
             )
     except ServiceError as exc:
-        await safe_edit_message_text(resume.message, h(str(exc)), reply_markup=None)
+        await safe_edit_message_text(resume.message, h(service_error_text(exc)), reply_markup=None)
 
 
 @router.callback_query(F.data.regexp(r"^wiz:start:[a-z]+$"))

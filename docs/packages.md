@@ -18,11 +18,11 @@ last runs and a reboot required (and why), with:
 
 | Button | What it does |
 |---|---|
-| «⬆️ Только security» | the packages whose new version is published in a security archive (Ubuntu `-security`, Debian-Security) and that are installed now; held packages are left out |
+| «⬆️ Только безопасность» | the packages whose new version is published in a security archive (Ubuntu `-security`, Debian-Security) and that are installed now; held packages are left out |
 | «⬆️ Все пакеты» | `apt-get upgrade --with-new-pkgs`: every upgradable package; never removes a package (no `dist-upgrade`) |
 | «🔄 Проверить сейчас» (relay) | a fresh check on the relay (apt-get update there) |
 | «🔁 Безопасный ребут» (main, when a reboot is required) | the wizard's [safe reboot](reboot.md) |
-| «⬆️ Security на всех relay» / «⬆️ Все пакеты на всех relay» | every managed relay, ONE AT A TIME (the edges first, the hub last), a report for each |
+| «⬆️ Безопасность на всех relay» / «⬆️ Все пакеты на всех relay» | every managed relay, ONE AT A TIME (the edges first, the hub last), a report for each |
 
 Each start asks for TOTP when it is on: main's run is the wizard mode `packages` (TOTP `wizard_packages`
 before the plan and again before «✅ Применить»), a relay's run is `packages_relay`, a change of the mode
@@ -117,6 +117,10 @@ via `systemd-run`) — needrestart may restart the bot or the agent's connection
   restarted wait for a reboot (said in the report);
 - the output streams into `/var/lib/vpn-pkg-update/run.log` (at most 8 MiB; the last lines in
   `run.json`, which the bot shows as progress).
+
+`vpn-pkg-update` answers in English and puts a code with its arguments beside every text (`msg` / `args`,
+[docs/relay.md](relay.md#the-agent-vpn-relay-agent)); the bot shows the phrase in its own language, and
+apt's own output goes into «Технические подробности».
 
 The report: the packages set up, the conffiles kept, the services restarted (a failed restart: red),
 a unit that failed since the run and did not fail before (red), `systemctl --failed`,

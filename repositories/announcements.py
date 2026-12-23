@@ -290,7 +290,10 @@ class AnnouncementRepository:
         )
         await self.db.commit()
         if cursor.rowcount != 1:
-            raise InvalidTransition(f"Announcement delivery {announcement_id}/{user_id} is not in pending/failed state")
+            raise InvalidTransition(
+                f"Announcement delivery {announcement_id}/{user_id} is not in pending/failed state",
+                key="err_announcement_delivery_done", params={"announcement_id": announcement_id, "user_id": user_id},
+            )
 
     async def refresh_batch_counts(self, announcement_id: int, now: str) -> None:
         """Recompute a batch's success, failed, and skipped counts from its deliveries."""

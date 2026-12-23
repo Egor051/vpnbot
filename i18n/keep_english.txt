@@ -54,6 +54,7 @@ cron
 apt
 apt-get
 dpkg
+dkms
 unattended-upgrades
 git
 GitHub
@@ -162,6 +163,7 @@ URL
 QR
 ID
 UID
+UUID
 UTC
 GB
 cgroup
@@ -213,3 +215,64 @@ systemctl disable vpn-bot-warp-split
 otpauth
 percent-encoding
 www
+
+# Форматы, алгоритмы, программы и службы, у которых есть только английское имя
+JSON
+UTF-8
+SQLite
+OpenSSL
+RSA
+ECC
+ECDSA
+ed25519
+X25519
+ALPN
+h2
+DHCP4
+BBR
+sysctl
+fail2ban
+fwmark
+iptables-save
+modprobe
+needrestart
+setcap
+groupdel
+userdel
+logrotate
+warp-failsafe
+hysteria-server
+vpnbot-hy2-auth
+xmux
+spx
+gid
+
+# Значения и ключи настроек — целиком, как их пишут в файле
+allowtcpforwarding
+disableforwarding
+allowstreamlocalforwarding
+ListenPort
+default route
+ip rule from
+ip -4 -br addr show
+[Interface] Address
+danted (external)
+network raw
+out-warp
+true
+false
+раньше dest
+packet-up / stream-one, extra
+PROXY protocol (Xray xver)
+политику routed
+incoming или outgoing
+allow, deny или reject
+add или subtract
+пользователь nobody
+install-cert
+списка prefixes
++ db
+нужно auto
+XHTTP base
+XHTTP multi
+XHTTP antisib

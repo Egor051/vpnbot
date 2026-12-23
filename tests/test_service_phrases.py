@@ -74,7 +74,7 @@ def test_a_wizard_step_answers_through_stderr() -> None:
 
 
 def test_a_coded_phrase_keeps_its_code() -> None:
-    (phrase,) = sp.python_phrases('raise Refused(m("port_taken", "port {port} is taken", port=p.number))')
+    (phrase,) = sp.python_phrases('raise Refused(phrase("port_taken", "port {port} is taken", port=p.number))')
     assert (phrase.code, phrase.template, [name for name, _, _ in phrase.args]) == ("port_taken", "port {port} is taken", ["port"])
 
 

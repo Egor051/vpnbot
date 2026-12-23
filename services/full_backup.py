@@ -736,10 +736,10 @@ class FullBackupService:
         if self.firewall is not None:
             try:
                 fw = await self.firewall.apply("restoring a backup")
-                notes.append(("UFW: " if fw.ok else "UFW (failed): ") + str(fw.summary))
+                notes.append(f"UFW: {fw.summary}" if fw.ok else f"the UFW rules are not applied: {fw.summary}")
             except Exception as exc:  # the report says what is left to do
                 logger.warning("restore run %d: the firewall did not converge (%s: %s)", run.id, type(exc).__name__, exc)
-                notes.append(f"UFW (failed): {type(exc).__name__}")
+                notes.append(f"the UFW rules are not applied: {type(exc).__name__}")
         old, new = str(result.get("ip_old") or ""), str(result.get("ip_new") or "")
         if result.get("ip_change") and old and new and old != new and not await self.store.get_meta(META_CHAIN):
             # (a restart between this hook and the report finds it queued already)

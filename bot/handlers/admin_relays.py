@@ -109,6 +109,7 @@ from services.relay_operator_keys import parse_operator_key, refusal_reason
 from services.relay_pairing import format_ports
 from services.relay_reboot import REBOOT_OFFSET_DEFAULT, format_next, parse_offset, reboot_status_of, slot_time
 from services.relay_sshd_override import remove_button
+from services.service_text import said_params, say, say_sentence, service_text
 from services.relays import (
     AGENT_AUTHORIZED_KEY,
     AGENT_REBOOT_OFFSET,
@@ -356,7 +357,7 @@ def _retry_text(exc: InvalidOperation) -> str:
     """The rejection with the rejected value HTML-escaped (the reply is HTML and the
     value is whatever the admin typed)."""
     if exc.key:
-        return t(exc.key, **{name: h(value) for name, value in exc.params.items()})
+        return t(exc.key, **{name: h(value) for name, value in said_params(exc.params).items()})
     return h(service_error_text(exc))
 
 
@@ -1433,7 +1434,7 @@ def _close_failed(view: ProgressMessage, poller: UpdatePoller, step: str) -> boo
 
 
 def _override_rows(relay: Relay, paths: tuple[str, ...]) -> list[list[InlineKeyboardButton]]:
-    """«🧹 Убрать чужой override» for each foreign sshd override the result names."""
+    """«🧹 Убрать чужую настройку входа» for each foreign sshd override the result names."""
     if agent_older_than(relay.agent, AGENT_SSHD_OVERRIDE):
         return []
     # The button comes from the service; its callback carries this screen's origin.
@@ -1554,10 +1555,8 @@ def _result_text(relay: Relay, view: ProgressMessage, notice: str, *, shown: boo
 
 
 def _success_notice(update: dict[str, Any], *, rollback: bool) -> str:
-    notice = t(
-        "relay_agent_rolled_back" if rollback else "relay_agent_updated",
-        state=h(str(update.get("state", "?"))), message=h(str(update.get("message", ""))),
-    )
+    notice = t("relay_agent_rolled_back" if rollback else "relay_agent_updated",
+               message=h(say_sentence(service_text(update, "message"))))
     warnings = deploy_warnings_from(update.get("warnings"))
     if warnings:
         notice += "\n" + deploy_warnings_text(warnings)
@@ -2063,7 +2062,7 @@ async def relay_input_confirm(callback: CallbackQuery, state: FSMContext, servic
         try:
             reply = await services.relays.confirm_input(callback.from_user.id, relay_id)
             status = str(reply.payload.get("input_status") or "—")
-            notice = t("relay_input_confirmed", status=h(status))
+            notice = t("relay_input_confirmed", status=h(say(status)))
         except NotFound:
             await _relay_gone(callback, services)
             return
@@ -2612,7 +2611,7 @@ async def relay_host_key_confirm(callback: CallbackQuery, state: FSMContext, ser
             outcome = await services.relays.complete(callback.from_user.id, pairing_id, confirmed=tag)
         except PairingCheckFailed as exc:
             await _edit(
-                callback, t("relay_check_failed_pairing", checks=h(exc.checks.describe())), pairing_retry_keyboard(pairing_id)
+                callback, t("relay_check_failed_pairing", checks=h(exc.checks.said())), pairing_retry_keyboard(pairing_id)
             )
             return
         except ServiceError as exc:

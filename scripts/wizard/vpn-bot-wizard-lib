@@ -74,6 +74,66 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
 if TYPE_CHECKING:
     import http.client
     import urllib.request
@@ -151,53 +211,56 @@ class Param:
     def check(self, raw: str) -> str:
         if self.kind == "int":
             if not re.fullmatch(r"-?[0-9]{1,9}", raw) or not self.minimum <= int(raw) <= self.maximum:
-                raise WizardError(f"must be an integer {self.minimum}..{self.maximum}", 2)
+                raise WizardError(phrase("must_integer", "must be an integer {minimum}..{maximum}",
+                                         minimum=self.minimum, maximum=self.maximum), 2)
             return str(int(raw))
         if self.kind == "bool":
             if raw not in ("0", "1"):
-                raise WizardError("must be 0 or 1", 2)
+                raise WizardError(phrase("must_0_1", "must be 0 or 1"), 2)
             return raw
         if self.kind == "enum":
             if raw not in self.choices:
-                raise WizardError(f"must be one of {', '.join(self.choices)}", 2)
+                raise WizardError(phrase("must_one", "must be one of {choices}", choices=', '.join(self.choices)), 2)
             return raw
         if self.kind == "names":
             names = [n for n in raw.split(",") if n] if raw else []
             if len(names) > MAX_NAMES or len(set(names)) != len(names) or not all(_DNS_NAME_RE.match(n) for n in names):
-                raise WizardError(f"must be up to {MAX_NAMES} distinct lowercase DNS names, comma-separated", 2)
+                raise WizardError(phrase("must_up_distinct_lowercase_dns_names", "must be up to {max_names} distinct lowercase DNS names, comma-separated",
+                                         max_names=MAX_NAMES), 2)
             return ",".join(names)
         if self.kind == "zone":
             if raw and not _ZONE_RE.match(raw):
-                raise WizardError("must be a DNS zone name (lowercase)", 2)
+                raise WizardError(phrase("must_dns_zone_name_lowercase", "must be a DNS zone name (lowercase)"), 2)
             return raw
         if self.kind == "zones":
             zones = raw.split(",") if raw else []
             if len(zones) > MAX_NAMES or len(set(zones)) != len(zones) or not all(_ZONE_RE.match(z) for z in zones):
-                raise WizardError(f"must be up to {MAX_NAMES} distinct DNS zone names (lowercase), comma-separated", 2)
+                raise WizardError(phrase("must_up_distinct_dns_zone_names", "must be up to {max_names} distinct DNS zone names (lowercase), comma-separated",
+                                         max_names=MAX_NAMES), 2)
             return raw
         if self.kind == "digest":
             if raw and not _DIGEST_RE.match(raw):
-                raise WizardError("must be 16 lowercase hex characters", 2)
+                raise WizardError(phrase("must_16_lowercase_hex_characters", "must be 16 lowercase hex characters"), 2)
             return raw
         if self.kind == "ipv4":
             if raw and not ipv4_ok(raw):
-                raise WizardError("must be a unicast IPv4 address", 2)
+                raise WizardError(phrase("must_unicast_ipv4_address", "must be a unicast IPv4 address"), 2)
             return raw
         if self.kind == "name":
             if raw and not _ZONE_RE.match(raw):
-                raise WizardError("must be one lowercase DNS name", 2)
+                raise WizardError(phrase("must_one_lowercase_dns_name", "must be one lowercase DNS name"), 2)
             return raw
         if self.kind == "backup":
             if raw and not _BACKUP_RE.match(raw):
-                raise WizardError("must be a deploy backup's name (backup-<sha>-<YYYYmmddTHHMMSS>)", 2)
+                raise WizardError(phrase("must_deploy_backup_name_backup_sha", "must be a deploy backup's name (backup-<sha>-<YYYYmmddTHHMMSS>)"), 2)
             return raw
         if self.kind == "sid":
             if raw and not _SID_RE.match(raw):
-                raise WizardError("must be a REALITY shortId (2..16 lowercase hex, even length)", 2)
+                raise WizardError(phrase("must_reality_shortid_2_16_lowercase", "must be a REALITY shortId (2..16 lowercase hex, even length)"), 2)
             return raw
         if self.kind == "tag":
             if raw and not _TAG_PARAM_RE.match(raw):
-                raise WizardError("must be a release tag (vX.Y.Z or app/vX.Y.Z)", 2)
+                raise WizardError(phrase("must_release_tag_vx_y_z", "must be a release tag (vX.Y.Z or app/vX.Y.Z)"), 2)
             return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
@@ -435,7 +498,7 @@ MODES: dict[str, Mode] = {
 def mode_of(name: str) -> Mode:
     mode = MODES.get(name)
     if mode is None:
-        raise WizardError(f"unknown mode {name!r}", 2)
+        raise WizardError(phrase("unknown_mode", "unknown mode {name}", name=repr(name)), 2)
     return mode
 
 
@@ -461,7 +524,7 @@ def validate_params(mode_name: str, pairs: Sequence[str]) -> dict[str, str]:
         try:
             out[name] = spec.check(value)
         except WizardError as exc:
-            raise WizardError(f"parameter {name}: {exc}", 2) from None
+            raise WizardError(phrase("parameter", "parameter {name}: {exc}", name=name, exc=exc), 2) from None
     for name, spec in mode.params.items():
         out.setdefault(name, spec.default)
     return out
@@ -525,7 +588,7 @@ def ensure_dirs() -> None:
         fence(d)
         d.mkdir(mode=mode, parents=True, exist_ok=True)
         if d.is_symlink():
-            raise WizardError(f"{d} is a symlink")
+            raise WizardError(phrase("symlink_9", "{d} is a symlink", d=d))
         os.chmod(d, mode)
         if os.geteuid() == 0 and not SELFTEST:
             os.chown(d, 0, bot_gid() if d == host_path(LOG_DIR) else 0)
@@ -614,7 +677,11 @@ class Status:
                 value = redact_text(value)
                 if len(value) > self.MAX_TEXT:
                     value = value[: self.MAX_TEXT] + "\n…"
+            else:
+                value = coded(value)
             record[key] = value
+        # The codes of the texts (phrase()), for the bot to say them in the reader's language.
+        record.update((key, value) for key, value in coded(fields, redact_text).items() if key not in fields)
         line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
         fd = _open_append(self.path, 0o644)
         try:
@@ -800,7 +867,8 @@ def https_redirects() -> urllib.request.HTTPRedirectHandler:
         ) -> urllib.request.Request | None:
             if not newurl.startswith("https://"):
                 fp.close()
-                raise ValueError(f"refusing a redirect to a non-https URL {newurl!r}")
+                raise ValueError(phrase("refusing_redirect_non_https_url", "refusing a redirect to a non-https URL {newurl}",
+                                        newurl=repr(newurl)))
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     return HttpsOnly()
@@ -809,7 +877,7 @@ def https_redirects() -> urllib.request.HTTPRedirectHandler:
 def fetch_url(url: str, *, timeout: int = RELEASE_TIMEOUT, limit: int = MAX_DOWNLOAD) -> bytes:
     """The body of an https URL (at most *limit* bytes). OSError/ValueError on any failure."""
     if not url.startswith("https://"):
-        raise ValueError(f"refusing a non-https URL {url!r}")
+        raise ValueError(phrase("refusing_non_https_url", "refusing a non-https URL {url}", url=repr(url)))
     if SELFTEST:
         base = os.environ.get("VPN_BOT_WIZARD_SELFTEST_RELEASES", "")
         path = Path(base) / fixture_name(url) if base else None
@@ -827,7 +895,7 @@ def fetch_url(url: str, *, timeout: int = RELEASE_TIMEOUT, limit: int = MAX_DOWN
         with opener.open(request, timeout=timeout) as response:
             data = response.read(limit + 1)
     if len(data) > limit:
-        raise ValueError(f"{url}: larger than {limit} bytes")
+        raise ValueError(phrase("larger_than_bytes_3", "{url}: larger than {limit} bytes", url=url, limit=limit))
     return data
 
 
@@ -838,7 +906,7 @@ def fetch_to_file(url: str, dst_dir: Path, *, timeout: int = RELEASE_TIMEOUT,
     More than *limit* bytes, or any failure: nothing is left, OSError/ValueError. The caller
     renames or removes the file."""
     if not url.startswith("https://"):
-        raise ValueError(f"refusing a non-https URL {url!r}")
+        raise ValueError(phrase("refusing_non_https_url", "refusing a non-https URL {url}", url=repr(url)))
     fence(dst_dir)
     fd, tmp = tempfile.mkstemp(dir=str(dst_dir), prefix=".download-")
     digest = hashlib.sha256()
@@ -863,7 +931,7 @@ def fetch_to_file(url: str, dst_dir: Path, *, timeout: int = RELEASE_TIMEOUT,
             while chunk := reader.read(1 << 20):
                 size += len(chunk)
                 if size > limit:
-                    raise ValueError(f"{url}: larger than {limit} bytes")
+                    raise ValueError(phrase("larger_than_bytes_3", "{url}: larger than {limit} bytes", url=url, limit=limit))
                 digest.update(chunk)
                 writer.write(chunk)
             writer.flush()
@@ -888,9 +956,9 @@ def github_release(repo: str, tag: str = "", *, prerelease_ok: bool = False) -> 
     url = f"{GITHUB_API}/{repo}/releases/" + (f"tags/{quote(tag, safe='')}" if tag else "latest")
     data = json.loads(fetch_url(url, limit=4 << 20).decode("utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("tag_name"), str) or not isinstance(data.get("assets"), list):
-        raise ValueError(f"{url}: not a GitHub release")
+        raise ValueError(phrase("not_github_release", "{url}: not a GitHub release", url=url))
     if data.get("draft") or (data.get("prerelease") and not prerelease_ok):
-        raise ValueError(f"{url}: a draft or a prerelease")
+        raise ValueError(phrase("draft_prerelease", "{url}: a draft or a prerelease", url=url))
     return data
 
 
@@ -1014,7 +1082,7 @@ def global_lock(block: bool = False) -> Any:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | (0 if block else fcntl.LOCK_NB))
         except BlockingIOError:
-            raise WizardError("another wizard run holds the lock", 3) from None
+            raise WizardError(phrase("another_wizard_run_holds_lock", "another wizard run holds the lock"), 3) from None
         yield
     finally:
         os.close(fd)
@@ -1066,7 +1134,7 @@ def deadman_arm(run_id: int, seconds: int, helper: str, params: Mapping[str, str
     ]
     rc, out = run_cmd(argv, log=log)
     if rc != 0:
-        raise WizardError(f"cannot arm the dead-man: {out.strip()[-200:]}")
+        raise WizardError(phrase("cannot_arm_dead_man", "cannot arm the dead-man: {out}", out=out.strip()[-200:]))
     Status(run_id).emit("deadman", state="armed", seconds=seconds)
 
 
@@ -1115,22 +1183,23 @@ def read_bot_answer(run_id: int, nonce: str) -> dict[str, Any] | None:
         except FileNotFoundError:
             return None
         except OSError as exc:
-            raise WizardError(f"the bot's answer: {exc.strerror}") from None
+            raise WizardError(phrase("bot_answer", "the bot's answer: {exc}", exc=exc.strerror)) from None
         with os.fdopen(fd, "rb") as fh:
             st = os.fstat(fh.fileno())
             if not stat.S_ISREG(st.st_mode):
-                raise WizardError("the bot's answer is not a regular file")
+                raise WizardError(phrase("bot_answer_not_regular_file", "the bot's answer is not a regular file"))
             if not SELFTEST and (st.st_uid not in (0, _bot_uid()) or st.st_mode & 0o022):
-                raise WizardError(f"the bot's answer: owner uid {st.st_uid}, mode {st.st_mode & 0o7777:04o} — refused")
+                raise WizardError(phrase("bot_answer_owner_uid_mode_refused", "the bot's answer: owner uid {st_uid}, mode {st_mode} — refused",
+                                         st_uid=st.st_uid, st_mode=format(st.st_mode & 0o7777, "04o")))
             data = fh.read(MAX_ANSWER_BYTES + 1)
         if len(data) > MAX_ANSWER_BYTES:
-            raise WizardError("the bot's answer is too big")
+            raise WizardError(phrase("bot_answer_too_big", "the bot's answer is too big"))
         try:
             answer = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
-            raise WizardError("the bot's answer is not JSON") from None
+            raise WizardError(phrase("bot_answer_not_json", "the bot's answer is not JSON")) from None
         if not isinstance(answer, dict) or answer.get("run") != run_id or answer.get("nonce") != nonce:
-            raise WizardError("the bot's answer is of another run")
+            raise WizardError(phrase("bot_answer_another_run", "the bot's answer is of another run"))
         with contextlib.suppress(OSError):
             fence(path)
             os.unlink(path.name, dir_fd=dfd)
@@ -1217,7 +1286,7 @@ def restore_backup(archive: Path, log: RunLog | None = None) -> list[str]:
                 continue
             name = "/" + member.name
             if ".." in Path(member.name).parts:
-                raise WizardError(f"refusing a backup member {member.name!r}")
+                raise WizardError(phrase("refusing_backup_member", "refusing a backup member {name}", name=repr(member.name)))
             dst = host_path(name)
             source = tar.extractfile(member)
             if source is None:
@@ -1321,7 +1390,8 @@ def lib_ok_to_load(path: Path) -> None:
     """Called by every helper before loading this file (see their _load_lib)."""
     st = os.stat(path, follow_symlinks=False)
     if os.geteuid() == 0 and not SELFTEST and (st.st_uid != 0 or st.st_mode & 0o022):
-        raise WizardError(f"{path} must be root-owned and not group/other-writable")
+        raise WizardError(phrase("must_root_owned_not_group_other_2", "{path} must be root-owned and not group/other-writable",
+                                 path=path))
 
 
 if __name__ == "__main__":

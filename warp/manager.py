@@ -31,6 +31,7 @@ from db.database import Database
 from models.dto import ShellResult
 from repositories.warp_settings import WarpSettingsRepository
 from services.errors import ServiceError
+from services.service_text import error_said
 from warp.constants import HANDSHAKE_FRESH_SECONDS, ROUTES_LIST
 from warp.health import HealthSnapshot, WarpHealthMonitor, ping_interface
 from warp.interface import WarpInterface
@@ -191,10 +192,11 @@ class WarpManager:
             )
             if not result.ok:
                 detail = (result.stderr or result.stdout or "no output").strip()[:200]
-                msg = t("warp_err_iface_restart_failed", unit=self.interface_unit, detail=detail)
-                self._last_error = msg
+                said: dict[str, object] = {"unit": self.interface_unit, "detail": detail}
+                error = WarpError(t("warp_err_iface_restart_failed", **said), key="warp_err_iface_restart_failed", params=said)
+                self._last_error = error_said(error)
                 logger.warning("WARP: restart of %s failed rc=%s: %s", self.interface_unit, result.returncode, detail)
-                raise WarpError(msg)
+                raise error
             self._last_error = None
             logger.info("WARP: %s restarted from the bot", self.interface_unit)
             reassert = await self._shell.run(
@@ -255,14 +257,14 @@ class WarpManager:
             await self._stop_locked()
             result = await self._runner.run(self._install_helper, ["remove"])
             if not result.ok:
-                msg = _helper_error_message(result, t("warp_err_remove_failed"))
-                self._last_error = msg
+                error = _helper_error(result, "warp_err_remove_failed")
+                self._last_error = error_said(error)
                 logger.warning(
                     "WARP config file removal failed rc=%s: %s",
                     result.returncode,
                     result.stderr,
                 )
-                raise WarpError(msg)
+                raise error
             await self._repo.set_enabled(False)
             await self._repo.clear_config()
             self._last_error = None
@@ -292,9 +294,10 @@ class WarpManager:
             await self._interface.down()
         up = await self._interface.up()
         if not up.ok:
-            self._last_error = _helper_error_message(up, t("warp_err_up_failed"))
+            error = _helper_error(up, "warp_err_up_failed")
+            self._last_error = error_said(error)
             logger.warning("WARP interface up failed rc=%s: %s", up.returncode, up.stderr)
-            raise WarpError(self._last_error)
+            raise error
 
         added = await self._routes.add()
         routes_active = added.ok
@@ -303,7 +306,7 @@ class WarpManager:
             # Surface the half-applied state: the interface is up but no routes were
             # installed, so nothing is being masked. The monitor still starts and
             # will retry via _activate_routes once the tunnel is confirmed healthy.
-            self._last_error = _helper_error_message(added, t("warp_err_routes_not_installed"))
+            self._last_error = error_said(_helper_error(added, "warp_err_routes_not_installed"))
         else:
             self._last_error = None
         self._running = True
@@ -470,10 +473,10 @@ class WarpManager:
         finally:
             cleanup_staging_path(staging_file)
         if not result.ok:
-            message = _helper_error_message(result, t("warp_err_install_failed"))
-            self._last_error = message
+            error = _helper_error(result, "warp_err_install_failed")
+            self._last_error = error_said(error)
             logger.warning("WARP config install failed rc=%s: %s", result.returncode, result.stderr)
-            raise WarpError(message)
+            raise error
         return _count_routes(result.stdout)
 
     async def _ping(self) -> bool:
@@ -639,6 +642,11 @@ def _count_routes(stdout: str) -> int:
     return int(match.group(1)) if match else 0
 
 
-def _helper_error_message(result: ShellResult, fallback: str) -> str:
+def _helper_error(result: ShellResult, key: str) -> WarpError:
+    """The error *key* with what the helper printed: whole in the log, in the technical
+    details of the message."""
     detail = (result.stderr or result.stdout or "").strip()
-    return f"{fallback}: {detail}" if detail else fallback
+    if not detail:
+        return WarpError(t(key), key=key)
+    said: dict[str, object] = {"what": t(key), "detail": detail}
+    return WarpError(t("warp_err_with_detail", **said), key="warp_err_with_detail", params=said)

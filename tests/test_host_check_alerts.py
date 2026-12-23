@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from bot.details import place_details
 from i18n import use_locale
 from services.host_check import (
     META_KEY,
@@ -202,11 +203,12 @@ async def test_long_rows_stay_within_telegrams_message_limit(tmp_path: Path) -> 
         h.store.meta.clear()
         with use_locale(locale):
             await h.monitor.check_once()
-        msg = h.sent[0]
+        msg = place_details(h.sent[0])  # as the bot's session sends it
         assert len(msg) <= TELEGRAM_MESSAGE_LIMIT, len(msg)
-        shown = msg.count("<b>LATENT</b>")
-        assert 0 < shown < 15
-        assert f" {20 - shown} " in msg.split("<b>LATENT</b>")[-1], "the rest is counted"
+        finding = "• <b>LATENT</b>" if locale == "en" else "• <code>net.ipv4.conf.k"
+        shown = msg.count(finding)
+        assert 0 < shown < 15 if locale == "en" else shown == 15, "in Russian the texts are in the details"
+        assert f" {20 - shown} " in msg.split(finding)[-1], "the rest is counted"
 
 
 async def test_row_text_is_escaped(tmp_path: Path) -> None:

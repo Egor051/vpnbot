@@ -152,7 +152,7 @@ class ProtocolModulesService:
         if users is None:
             # Fail closed: without the RBAC dependency wired we cannot verify the
             # actor, so refuse rather than silently authorising enable/disable.
-            raise InvalidOperation("Protocol RBAC не подключён")
+            raise InvalidOperation("Protocol RBAC не подключён", key="err_protocol_rights_off")
         require = getattr(users, "require_superadmin", None)
         if require is not None:
             await require(actor_id)
@@ -162,7 +162,8 @@ class ProtocolModulesService:
         repo = self._vpn_keys_repo
         if repo is None or purger is None:
             raise InvalidOperation(
-                "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде."
+                "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде.",
+                key="err_protocol_cleanup_off",
             )
         return purger, repo
 
@@ -171,7 +172,8 @@ class ProtocolModulesService:
         repo = self._proxy_accesses_repo
         if repo is None or purger is None:
             raise InvalidOperation(
-                "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде."
+                "Очистка протокола не подключена: невозможно безопасно отозвать доступ на бэкенде.",
+                key="err_protocol_cleanup_off",
             )
         return purger, repo
 

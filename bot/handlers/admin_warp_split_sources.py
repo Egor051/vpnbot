@@ -32,7 +32,7 @@ from aiogram.types import CallbackQuery, Message
 from bot.container import Services
 from bot.fsm.states import WarpSplitStates
 from bot.guards import require_superadmin
-from bot.handlers.common import answer_callback_error, answer_message_error
+from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.keyboards.warp_split_sources_keyboard import (
     warp_split_back_keyboard,
     warp_split_confirm_keyboard,
@@ -45,6 +45,7 @@ from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation
+from services.service_text import say, say_code, say_short
 from services.warp_split_feeds import (
     MergePlan,
     WarpFeedStaleCandidate,
@@ -78,7 +79,7 @@ def _mode_text(source: SplitSource) -> str:
         return t("warp_split_source_mode_add")
     if source.scope_slug is None:
         return t("warp_split_source_mode_subtract_all")
-    return t("warp_split_source_mode_subtract_scope", scope=source.scope_slug)
+    return t("warp_split_source_mode_subtract_scope", scope=code(source.scope_slug))
 
 
 def _source_lines(sources: list[SplitSource]) -> list[str]:
@@ -101,7 +102,7 @@ def _source_lines(sources: list[SplitSource]) -> list[str]:
             )
         )
         if source.last_error:
-            lines.append(t("warp_split_source_error_line", error=h(source.last_error[:160])))
+            lines.append(t("warp_split_source_error_line", error=h(say_short(source.last_error, 160))))
         if is_plain_http(source.url):
             lines.append(t("warp_split_source_http_warning"))
     return lines
@@ -307,12 +308,12 @@ async def _refresh_preview(
             slugs=None if slug is None else [slug], apply=False
         )
         summary = ", ".join(
-            f"{item.slug}: {item.status}" + (f" ({item.prefix_count})" if item.ok else "")
+            f"{item.slug}: {say_code('feed_status', item.status)}" + (f" ({item.prefix_count})" if item.ok else "")
             for item in result.sources
         )
         header = t("warp_split_refresh_sources", summary=h(summary)) if summary else ""
         if result.blocked_reason is not None or result.plan is None:
-            reason = result.blocked_reason or "no plan"
+            reason = say(result.blocked_reason or "", general=t("say_unknown"))
             await _render_sources(
                 callback,
                 services,
@@ -331,7 +332,7 @@ async def _refresh_preview(
             reply_markup=warp_split_confirm_keyboard("wsplit:srcapply"),
         )
     except InvalidOperation as exc:
-        await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(exc)))
+        await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -365,7 +366,7 @@ async def warp_split_sources_apply(callback: CallbackQuery, services: Services, 
             note += "\n" + filtered_note(outcome.filtered)
         await _render_sources(callback, services, prefix=note)
     except InvalidOperation as exc:
-        await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(exc)))
+        await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -426,7 +427,7 @@ async def warp_split_source_add_receive(
         await message.answer(t("warp_split_source_added", slug=slug))
     except InvalidOperation as exc:
         await state.clear()
-        await message.answer(t("warp_split_source_add_error", error=h(exc)))
+        await message.answer(t("warp_split_source_add_error", error=h(service_error_text(exc))))
     except Exception as exc:
         await state.clear()
         await answer_message_error(message, exc)
@@ -524,7 +525,7 @@ async def warp_split_migrate_execute(callback: CallbackQuery, services: Services
         )
         await _render_sources(callback, services, prefix=t("warp_split_migrated", count=moved))
     except InvalidOperation as exc:
-        await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(exc)))
+        await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -577,7 +578,7 @@ async def warp_split_exclude_execute(callback: CallbackQuery, services: Services
         await services.warp_split_feeds.exclude_prefix(cidr, actor_user_id=callback.from_user.id)
         await _render_sources(callback, services, prefix=t("warp_split_excluded", cidr=code(cidr)))
     except InvalidOperation as exc:
-        await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(exc)))
+        await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -616,9 +617,9 @@ async def warp_split_pending_apply(callback: CallbackQuery, services: Services, 
             note += "\n" + filtered_note(outcome.filtered)
         await safe_edit_message_text(callback.message, note)
     except WarpFeedStaleCandidate as exc:
-        await safe_edit_message_text(callback.message, t("warp_split_pending_stale", error=h(exc)))
+        await safe_edit_message_text(callback.message, t("warp_split_pending_stale", error=h(service_error_text(exc))))
     except InvalidOperation as exc:
-        await safe_edit_message_text(callback.message, t("warp_split_reject", error=h(exc)))
+        await safe_edit_message_text(callback.message, t("warp_split_reject", error=h(service_error_text(exc))))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -708,7 +709,7 @@ async def warp_split_history(callback: CallbackQuery, services: Services) -> Non
         if not runs:
             await _render_sources(callback, services, prefix=t("warp_split_history_empty"))
             return
-        lines = [t("warp_split_history_title", mode=services.warp_split_feeds.mode)]
+        lines = [t("warp_split_history_title", mode=h(say_code("split_mode", services.warp_split_feeds.mode)))]
         lines.extend(_history_line(run) for run in runs)
         await safe_edit_message_text(
             callback.message, "\n".join(lines), reply_markup=warp_split_back_keyboard()
@@ -725,10 +726,19 @@ def _history_line(run: SplitRun) -> str:
     return t(
         "warp_split_history_line",
         ts=_timestamp(run.ts),
-        mode=run.mode,
-        decision=run.decision,
-        detail=h(f"{detail} {run.reason}".strip()),
+        mode=h(say_code("split_mode", run.mode)),
+        decision=h(say_code("split_decision", run.decision)),
+        detail=h(f"{detail} {_reasons_said(run.reason)}".strip()),
     )
+
+
+def _reasons_said(reason: str) -> str:
+    """Why a run ended as it did: «code», «code:source» or «streak:1/3», a comma between several."""
+    said = []
+    for part in filter(None, reason.split(",")):
+        code_, _, about = part.partition(":")
+        said.append(say_code("split_reason", code_) + (f" ({about})" if about else ""))
+    return ", ".join(said)
 
 
 def _tail(data: str) -> str:

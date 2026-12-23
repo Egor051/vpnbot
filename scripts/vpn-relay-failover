@@ -81,6 +81,67 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
+
 VERSION = 1
 SELFTEST = os.environ.get("VPN_RELAY_FAILOVER_SELFTEST") == "1"
 _ROOT = os.environ.get("VPN_RELAY_FAILOVER_ROOT", "") if SELFTEST else ""
@@ -172,7 +233,7 @@ def write_json(path: Path, data: Mapping[str, Any], mode: int = 0o644) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, sort_keys=True)
+            json.dump(coded(data), fh, sort_keys=True)
             fh.write("\n")
         os.chmod(tmp, mode)
         os.replace(tmp, path)
@@ -221,7 +282,7 @@ def exclusive(wait: float) -> Iterator[None]:
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise Busy("another run is in progress") from None
+                    raise Busy(phrase("another_run_progress", "another run is in progress")) from None
                 time.sleep(0.2)
         yield
     finally:
@@ -249,7 +310,7 @@ class Config:
 def dns_name(value: str, what: str) -> str:
     name = value.strip().rstrip(".").lower()
     if not _HOST_RE.fullmatch(name) or name.replace(".", "").isdigit():
-        raise Refused(f"{what} is not a DNS name")
+        raise Refused(phrase("not_dns_name", "{what} is not a DNS name", what=what))
     return name
 
 
@@ -265,15 +326,15 @@ def usable_ip(value: str) -> bool:
 
 def upstream_host(value: str) -> str:
     """A backup's host: a DNS name or an IPv4 address."""
-    return value if usable_ip(value) else dns_name(value, "an upstream's host")
+    return value if usable_ip(value) else dns_name(value, phrase("upstream_host", "an upstream's host"))
 
 
 def number(raw: Any, name: str, low: int, high: int) -> int:
     if isinstance(raw, bool) or not isinstance(raw, (int, str)) or not re.fullmatch(r"[0-9]{1,6}", str(raw)):
-        raise Refused(f"{name} is not a number")
+        raise Refused(phrase("not_number", "{name} is not a number", name=name))
     value = int(raw)
     if not low <= value <= high:
-        raise Refused(f"{name} is not {low}..{high}")
+        raise Refused(phrase("not", "{name} is not {low}..{high}", name=name, low=low, high=high))
     return value
 
 
@@ -282,13 +343,14 @@ def make_config(*, sni: Any, fails: Any, window: Any, interval: Any, return_afte
     n = number(fails, "fails", MIN_FAILS, MAX_FAILS)
     back = number(return_after, "return", 0, MAX_RETURN)
     if 0 < back < MIN_RETURN:
-        raise Refused(f"return is not 0 or {MIN_RETURN}..{MAX_RETURN}")
+        raise Refused(phrase("return_not_0", "return is not 0 or {min_return}..{max_return}",
+                             min_return=MIN_RETURN, max_return=MAX_RETURN))
     if len(backups) > MAX_BACKUPS:
-        raise Refused(f"more than {MAX_BACKUPS} external relays")
+        raise Refused(phrase("more_than_external_relays", "more than {max_backups} external relays", max_backups=MAX_BACKUPS))
     seen: list[tuple[str, str]] = []
     for ident, host in backups:
         if not _ID_RE.fullmatch(ident) or ident == MAIN or ident in {i for i, _ in seen}:
-            raise Refused("an upstream's id is not a relay name of its own")
+            raise Refused(phrase("upstream_id_not_relay_name_own", "an upstream's id is not a relay name of its own"))
         seen.append((ident, upstream_host(host)))
     return Config(sni=dns_name(str(sni), "sni"), fails=n, window=number(window, "window", n * WINDOW_PER_FAIL, MAX_WINDOW),
                   interval=number(interval, "interval", MIN_INTERVAL, MAX_INTERVAL), return_after=back,
@@ -300,15 +362,15 @@ def parse_set(args: Sequence[str]) -> Config:
     for arg in args:
         key, sep, value = arg.partition("=")
         if not sep or key not in {"sni", "port", "fails", "window", "interval", "return", "via"} or key in values:
-            raise Refused(f"unexpected argument {arg[:64]!r}")
+            raise Refused(phrase("unexpected_argument", "unexpected argument {arg}", arg=repr(arg[:64])))
         values[key] = value
     if "sni" not in values:
-        raise Refused("sni= is missing")
+        raise Refused(phrase("sni_missing", "sni= is missing"))
     backups: list[tuple[str, str]] = []
     for item in [x for x in values.get("via", "").split(",") if x]:
         ident, sep, host = item.partition("@")
         if not sep:
-            raise Refused("via= wants <id>@<host>")
+            raise Refused(phrase("via_wants_id_host", "via= wants <id>@<host>"))
         backups.append((ident, host))
     return make_config(sni=values["sni"], fails=values.get("fails", DEFAULT_FAILS),
                        window=values.get("window", DEFAULT_WINDOW), interval=values.get("interval", DEFAULT_INTERVAL),
@@ -333,7 +395,7 @@ def load_config() -> Config | None:
 # --------------------------------------------------------------------------- #
 def _error(exc: BaseException) -> str:
     if isinstance(exc, TimeoutError):
-        return "timed out"
+        return phrase("timed_out", "timed out")
     return str(getattr(exc, "verify_message", None) or getattr(exc, "strerror", None) or exc or type(exc).__name__)[:ERROR_CHARS]
 
 
@@ -359,7 +421,7 @@ def _connect(ip: str, port: int, deadline: float) -> socket.socket:
 def _left(deadline: float) -> float:
     left = min(PROBE_TIMEOUT, deadline - time.monotonic())
     if left <= 0:
-        raise TimeoutError("timed out")
+        raise TimeoutError(phrase("timed_out", "timed out"))
     return left
 
 
@@ -398,7 +460,8 @@ def https(ip: str, port: int, sni: str, *, transfer: int, deadline: float) -> in
                             return status
                         stage = "cut"
                     if answer.length:
-                        raise ProbeFailed("cut", f"the body ended {answer.length} bytes early")
+                        raise ProbeFailed("cut", phrase("body_ended_bytes_early", "the body ended {length} bytes early",
+                                                        length=answer.length))
                     if answer.will_close or got == before:
                         return status
                     stage = "cut"
@@ -510,7 +573,7 @@ def in_parallel(jobs: Mapping[str, Callable[[], dict[str, Any]]]) -> dict[str, d
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
     with lock:
-        return {key: results.get(key, {"ok": False, "stage": "tcp", "error": "timed out"}) for key in jobs}
+        return {key: results.get(key, {"ok": False, "stage": "tcp", "error": phrase("timed_out", "timed out")}) for key in jobs}
 
 
 def resolve(host: str) -> list[str]:
@@ -586,7 +649,7 @@ def decide(cfg: Config, memory: Memory, now: int, *, current: Upstream, others: 
     if len(fails) < cfg.fails:
         return Decision("failing", fails=fails, main_ok_since=main_since)
     if alive is None:
-        return Decision("dead", fails=fails, reason="no live upstream", main_ok_since=main_since)
+        return Decision("dead", fails=fails, reason=phrase("no_live_upstream", "no live upstream"), main_ok_since=main_since)
     if held:
         return Decision("waiting", fails=fails, reason="interval", main_ok_since=main_since)
     return Decision("switch", to=alive, reason="dead", main_ok_since=main_since)
@@ -647,7 +710,7 @@ class Host:
         if out.returncode == 0:
             return ""
         lines = [ln for ln in out.stderr.splitlines() if ln.strip()]
-        return (lines[-1] if lines else f"exit {out.returncode}")[:ERROR_CHARS]
+        return (lines[-1] if lines else phrase("exit_2", "exit {returncode}", returncode=out.returncode))[:ERROR_CHARS]
 
 
 def main_address(env: str, host: Host, live: str | None) -> str:
@@ -696,7 +759,7 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
 
     def probed(targets: Mapping[str, str]) -> dict[str, dict[str, Any]]:
         def job(ip: str) -> Callable[[], dict[str, Any]]:
-            return lambda: host.probe(ip, cfg.sni, what) if ip else {"ok": False, "stage": "dns", "error": "the name does not resolve"}
+            return lambda: host.probe(ip, cfg.sni, what) if ip else {"ok": False, "stage": "dns", "error": phrase("name_does_not_resolve", "the name does not resolve")}
         return in_parallel({key: job(ip) for key, ip in targets.items()})
 
     current_result = probed({"": current_ip})[""]
@@ -771,7 +834,7 @@ def conntrack_present() -> bool:
 # Commands
 # --------------------------------------------------------------------------- #
 def answer(data: Mapping[str, Any], code: int = E_OK) -> int:
-    print(json.dumps(data, sort_keys=True))
+    print(json.dumps(coded(data), sort_keys=True))
     return code
 
 
@@ -803,11 +866,11 @@ def cmd_off(host: Host) -> int:
 def cmd_return(host: Host) -> int:
     cfg = load_config()
     if cfg is None:
-        raise Refused("the failover is off on this relay")
+        raise Refused(phrase("failover_off_relay", "the failover is off on this relay"))
     env = read_text(P(ENV_FILE))
     before = kv(read_text(P(TARGET_FILE))).get("id", MAIN) or MAIN
     ip = main_address(env, host, host.live_target())
-    result = host.probe(ip, cfg.sni, load_ports(env, cfg.port)) if ip else {"ok": False, "stage": "dns", "error": "the name does not resolve"}
+    result = host.probe(ip, cfg.sni, load_ports(env, cfg.port)) if ip else {"ok": False, "stage": "dns", "error": phrase("name_does_not_resolve", "the name does not resolve")}
     if not result["ok"]:
         return answer({"ok": False, "reason": "main_dead", "stage": result["stage"], "error": result["error"]}, E_FAILED)
     error = host.switch(None)
@@ -835,13 +898,14 @@ def cmd_status() -> int:
 
 def cmd_probe(args: Sequence[str], host: Host) -> int:
     if not 1 <= len(args) <= MAX_PROBES:
-        raise Refused(f"1..{MAX_PROBES} targets")
+        raise Refused(phrase("1_targets", "1..{max_probes} targets", max_probes=MAX_PROBES))
     jobs: dict[str, Callable[[], dict[str, Any]]] = {}
     for arg in args:
         m = _PROBE_RE.fullmatch(arg)
         if m is None or not 1 <= int(m.group("port")) <= 65535:
-            raise Refused(f"a target is <host>:<port>/<sni>, not {arg[:80]!r}")
-        jobs[arg] = _probe_job(upstream_host(m.group("host")), int(m.group("port")), dns_name(m.group("sni"), "the SNI"), host)
+            raise Refused(phrase("target_host_port_sni_not", "a target is <host>:<port>/<sni>, not {arg}",
+                                 arg=repr(arg[:80])))
+        jobs[arg] = _probe_job(upstream_host(m.group("host")), int(m.group("port")), dns_name(m.group("sni"), phrase("sni", "the SNI")), host)
     results = in_parallel(jobs)
     # A failure means nothing while the relay's own network is broken.
     net = "ok" if any(r["ok"] for r in results.values()) else host.network()
@@ -853,7 +917,7 @@ def _probe_job(name: str, port: int, sni: str, host: Host) -> Callable[[], dict[
         start = time.monotonic()
         found = host.resolve(name)
         if not found:
-            return {"ok": False, "stage": "dns", "error": "the name does not resolve", "ip": ""}
+            return {"ok": False, "stage": "dns", "error": phrase("name_does_not_resolve", "the name does not resolve"), "ip": ""}
         try:
             status = https(found[0], port, sni, transfer=0, deadline=time.monotonic() + PROBE_DEADLINE)
         except ProbeFailed as exc:
@@ -867,7 +931,7 @@ def main(argv: Sequence[str], host: Host | None = None) -> int:
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     try:
         if cmd not in ("set", "probe") and args:
-            raise Refused(f"{cmd[:32]!r} takes no arguments")
+            raise Refused(phrase("takes_no_arguments", "{cmd} takes no arguments", cmd=repr(cmd[:32])))
         if cmd == "status":
             return cmd_status()
         if cmd == "probe":
@@ -878,7 +942,7 @@ def main(argv: Sequence[str], host: Host | None = None) -> int:
         commands: dict[str, Callable[[], int]] = {
             "set": lambda: cmd_set(args, host), "off": lambda: cmd_off(host), "return": lambda: cmd_return(host)}
         if cmd not in commands:
-            raise Refused("usage: vpn-relay-failover run | set <key=value>... | off | return | status | probe <target>...")
+            raise Refused(phrase("usage_vpn_relay_failover_run_set", "usage: vpn-relay-failover run | set <key=value>... | off | return | status | probe <target>..."))
         with exclusive(90):
             return commands[cmd]()
     except Refused as exc:

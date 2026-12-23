@@ -546,14 +546,15 @@ LATENT is new, and once when the last BEATEN/MISMATCH is gone. Never twice for t
 was reported is kept in the database, so a restart does not repeat it. INFO, OK, WARN, PENDING and
 ACCEPTED never alert; a reported LATENT that turns INFO (ssh.socket's `addresses.conf`, once the
 check knows it as [generator output](#generator-output)) is dropped from what was reported, without
-a message.
+a message. In the Russian interface the alert names the verdict and the family in words, and the
+check's own row, as it is in `last.json`, is in the collapsed «Технические подробности».
 
 A **relay** runs no bot. Its verdict is in its journal (`journalctl -u vpn-bot-host-check`, the
 failed unit) and in Phase 1 of every relay deploy (`CHECK=1` shows it without deploying). The bot
 reads it through the agent (5+): `status` carries `sshd_overrides` from `last.json` (foreign files in
 `sshd_config.d` that beat a repo login key) and `sshd_drift` (`sshd -T` against the repo, every
 call); `sshd-check` runs the check afresh. For such a file the superadmins get a message with the
-button «🧹 Убрать чужой override» — once per file and its mtime, again when the file comes back
+button «🧹 Убрать чужую настройку входа» — once per file and its mtime, again when the file comes back
 ([relay.md → A foreign sshd override](relay.md#a-foreign-sshd-override)). The relay's other rows are
 not forwarded.
 

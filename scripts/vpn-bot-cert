@@ -153,6 +153,66 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
 SELFTEST = os.environ.get("VPN_BOT_CERT_SELFTEST") == "1"
 
 APP_DIR = "/opt/vpn-service"
@@ -504,13 +564,13 @@ def read_regular(path: Path, limit: int = MAX_PEM_BYTES) -> bytes | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise Cannot(f"cannot open {path}: {exc.strerror or exc}") from None
+        raise Cannot(phrase("cannot_open", "cannot open {path}: {exc}", path=path, exc=exc.strerror or exc)) from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            raise Cannot(f"{path} is not a regular file")
+            raise Cannot(phrase("not_regular_file", "{path} is not a regular file", path=path))
         if st.st_size > limit:
-            raise Cannot(f"{path} is larger than {limit} bytes")
+            raise Cannot(phrase("larger_than_bytes", "{path} is larger than {limit} bytes", path=path, limit=limit))
         chunks = []
         while True:
             chunk = os.read(fd, 65536)
@@ -706,11 +766,12 @@ def conf_set(ctx: Ctx, path: Path, updates: Mapping[str, str]) -> None:
     """acme.sh's _setopt for plain values: replace `KEY=...` or append `KEY='value'`."""
     text = read_text(path)
     if text is None:
-        raise Cannot(f"{path} is missing")
+        raise Cannot(phrase("missing", "{path} is missing", path=path))
     lines = text.splitlines()
     for key, value in updates.items():
         if "'" in value or "\n" in value:
-            raise Refused(f"refusing to write a quote or a newline into {key}")
+            raise Refused(phrase("refusing_write_quote_newline_into", "refusing to write a quote or a newline into {key}",
+                                 key=key))
         new = f"{key}='{value}'"
         for i, line in enumerate(lines):
             if re.match(rf"^\s*{re.escape(key)}=", line):
@@ -775,7 +836,7 @@ def reload_kind(cmd: str) -> str:
     norm = " ".join(cmd.split())
     if not norm:
         return "empty"
-    if norm in (RELOAD_CMD, "vpn-bot-cert deploy"):
+    if norm in (RELOAD_CMD, phrase("vpn_bot_cert_deploy", "vpn-bot-cert deploy")):
         return "ours"
     if norm in (LEGACY_HOOK, "acme-reload.sh") or norm.endswith("/acme-reload.sh"):
         return "legacy"
@@ -845,7 +906,8 @@ def cert_info(ctx: Ctx, path: Path) -> CertInfo:
     rc, out = run(ctx, ["openssl", "x509", "-in", str(path), "-noout", "-enddate", "-fingerprint", "-sha256",
                         "-ext", "subjectAltName"])
     if rc != 0:
-        return CertInfo(error=f"openssl x509: {out.strip().splitlines()[-1] if out.strip() else rc}")
+        return CertInfo(error=phrase("openssl_x509", "openssl x509: {out}",
+                                     out=out.strip().splitlines()[-1] if out.strip() else rc))
     info = CertInfo()
     m = re.search(r"notAfter=(.+)", out)
     if m:
@@ -860,11 +922,11 @@ def cert_info(ctx: Ctx, path: Path) -> CertInfo:
     info.san = tuple(sorted({n.lower() for n in re.findall(r"DNS:([^,\s]+)", out)}))
     rc, pub = run(ctx, ["openssl", "x509", "-in", str(path), "-noout", "-pubkey"])
     if rc != 0 or "BEGIN PUBLIC KEY" not in pub:
-        info.error = "openssl x509 -pubkey failed"
+        info.error = phrase("openssl_x509_pubkey_failed", "openssl x509 -pubkey failed")
     else:
         info.pubkey = _pem_block(pub)
     if info.not_after is None and info.error is None:
-        info.error = "no notAfter"
+        info.error = phrase("no_notafter", "no notAfter")
     return info
 
 
@@ -897,14 +959,18 @@ def check_pair(ctx: Ctx, cert: Path, key: Path, names: Sequence[str]) -> CertInf
         raise Refused(f"{ctx.unroot(cert)}: {info.error}")
     pub = key_pubkey(ctx, key)
     if not pub:
-        raise Refused(f"{ctx.unroot(key)}: not a private key openssl can read")
+        raise Refused(phrase("not_private_key_openssl_can_read", "{key}: not a private key openssl can read",
+                             key=ctx.unroot(key)))
     if pub != info.pubkey:
-        raise Refused(f"{ctx.unroot(key)} does not match the certificate {ctx.unroot(cert)}")
+        raise Refused(phrase("does_not_match_certificate", "{key} does not match the certificate {cert}",
+                             key=ctx.unroot(key), cert=ctx.unroot(cert)))
     if info.not_after is not None and info.not_after <= time.time():
-        raise Refused(f"{ctx.unroot(cert)} expired at {iso(info.not_after)}")
+        raise Refused(phrase("expired", "{cert} expired at {not_after}",
+                             cert=ctx.unroot(cert), not_after=iso(info.not_after)))
     missing = [n for n in names if not covers(info.san, n)]
     if missing:
-        raise Refused(f"{ctx.unroot(cert)}: the SAN ({', '.join(info.san) or '—'}) does not cover {', '.join(missing)}")
+        raise Refused(phrase("san_does_not_cover", "{cert}: the SAN ({san}) does not cover {missing}",
+                             cert=ctx.unroot(cert), san=', '.join(info.san) or '—', missing=', '.join(missing)))
     return info
 
 
@@ -927,7 +993,9 @@ def load_source(ctx: Ctx, domain: AcmeDomain) -> Source:
     fullchain = read_regular(domain.fullchain)
     key = read_regular(domain.key)
     if not fullchain or not key:
-        raise Refused(f"{domain.name}: acme.sh has no {'fullchain.cer' if not fullchain else domain.key.name} in {ctx.unroot(domain.dir)}")
+        raise Refused(phrase("acme_sh_has_no", "{name}: acme.sh has no {name2} in {dir}",
+                             name=domain.name, name2='fullchain.cer' if not fullchain else domain.key.name,
+                             dir=ctx.unroot(domain.dir)))
     info = check_pair(ctx, domain.fullchain, domain.key, domain.names)
     return Source(domain=domain, fullchain=fullchain, key=key, info=info)
 
@@ -965,7 +1033,7 @@ def bot_domain(ctx: Ctx, domains: Sequence[AcmeDomain], explicit: str | None = N
     if explicit:
         named = [d for d in domains if d.name.lower() == explicit.lower()]
         if not named:
-            raise Refused(f"acme.sh has no domain {explicit}")
+            raise Refused(phrase("acme_sh_has_no_domain", "acme.sh has no domain {explicit}", explicit=explicit))
         return _one_variant(ctx, named)
     le = os.environ.get("Le_Domain", "").strip().lower()
     if le:
@@ -974,9 +1042,10 @@ def bot_domain(ctx: Ctx, domains: Sequence[AcmeDomain], explicit: str | None = N
             return _one_variant(ctx, named)
     ours = adopted(domains)
     if len(ours) > 1:
-        raise Refused("more than one acme.sh domain names vpn-bot-cert deploy: " + ", ".join(d.dir.name for d in ours))
+        raise Refused(phrase("more_than_one_acme_sh_domain", "more than one acme.sh domain names vpn-bot-cert deploy: {ours}",
+                             ours=", ".join(d.dir.name for d in ours)))
     if not ours:
-        raise Refused("no acme.sh domain is the bot's yet (its reloadcmd is not vpn-bot-cert deploy) — adopt it first")
+        raise Refused(phrase("no_acme_sh_domain_bot_yet", "no acme.sh domain is the bot's yet (its reloadcmd is not vpn-bot-cert deploy) — adopt it first"))
     return ours[0]
 
 
@@ -1029,11 +1098,12 @@ def unit_active(ctx: Ctx, unit: str) -> bool:
 
 def installed(ctx: Ctx, c: Consumer) -> tuple[bool, str]:
     if c.marker and ctx.host(f"{MARKER_DIR}/{c.marker}").exists():
-        return False, f"removed from this host (marker {MARKER_DIR}/{c.marker})"
+        return False, phrase("removed_from_host_marker", "removed from this host (marker {marker_dir}/{marker})",
+                             marker_dir=MARKER_DIR, marker=c.marker)
     if not unit_installed(ctx, c.unit):
-        return False, f"{c.unit} is not installed"
+        return False, phrase("not_installed", "{unit} is not installed", unit=c.unit)
     if not c.directory.managed and not ctx.host(c.directory.path).is_dir():
-        return False, f"{c.directory.path} does not exist"
+        return False, phrase("does_not_exist", "{path} does not exist", path=c.directory.path)
     return True, "installed"
 
 
@@ -1113,33 +1183,35 @@ def reads(ctx: Ctx, c: Consumer) -> tuple[bool | None, str, bool | None, bool]:
     if c.name == "hysteria":
         text = read_text(ctx.host(HYSTERIA_CONFIG))
         if text is None:
-            return None, f"{HYSTERIA_CONFIG} is not readable", None, True
+            return None, phrase("not_readable", "{hysteria_config} is not readable", hysteria_config=HYSTERIA_CONFIG), None, True
         cert = re.search(r"^\s*cert:\s*['\"]?([^'\"\s#]+)", text, re.MULTILINE)
         key = re.search(r"^\s*key:\s*['\"]?([^'\"\s#]+)", text, re.MULTILINE)
         got = {"fullchain": cert.group(1) if cert else "", "key": key.group(1) if key else ""}
         if re.search(r"^\s*acme:", text, re.MULTILINE) and not (cert and key):
-            return False, "hysteria issues its own certificate (acme: in its config) — not this registry's", False, False
+            return False, phrase("hysteria_issues_own_certificate_acme_config", "hysteria issues its own certificate (acme: in its config) — not this registry's"), False, False
         ok = got == want
         return ok, f"tls.cert={got['fullchain'] or '—'} tls.key={got['key'] or '—'}", ok, False
     if c.name == "subscription":
         env_cert, env_key = ctx.env("SUBSCRIPTION_TLS_CERT"), ctx.env("SUBSCRIPTION_TLS_KEY")
         if not env_cert and not env_key:
-            return None, "SUBSCRIPTION_TLS_CERT/KEY are not set (no public TLS port)", None, False
+            return None, phrase("subscription_tls_cert_key_not_set", "SUBSCRIPTION_TLS_CERT/KEY are not set (no public TLS port)"), None, False
         ok = env_cert == want["fullchain"] and env_key == want["key"]
         return ok, f"SUBSCRIPTION_TLS_CERT={env_cert or '—'} SUBSCRIPTION_TLS_KEY={env_key or '—'}", ok, False
     if c.name == "nginx":
         files, skipped = nginx_config_files(ctx)
         texts = [read_text(f) or "" for f in files]
         used = sorted({m.group(1) for t in texts for m in re.finditer(r"^\s*ssl_certificate(?:_key)?\s+([^;\s]+)\s*;", t, re.MULTILINE)})
-        unread = f" — not read: {', '.join(skipped[:5])}" if skipped else ""
+        unread = phrase("not_read", " — not read: {skipped}", skipped=', '.join(skipped[:5])) if skipped else ""
         registry: bool | None = set(want.values()) <= set(used)
         if not registry and skipped:
             registry = None  # the files not read may hold it
         foreign = [p for p in used if p not in want.values() and not p.startswith("/etc/ssl/")]
         if foreign:
-            return False, "nginx also reads " + ", ".join(foreign) + " — not laid out by vpn-bot-cert" + unread, registry, bool(skipped)
+            return False, phrase("nginx_also_reads_not_laid_out", "nginx also reads {foreign} — not laid out by vpn-bot-cert{unread}",
+                                 foreign=", ".join(foreign), unread=unread), registry, bool(skipped)
         if not used:
-            return None, "no ssl_certificate in the nginx config" + unread, None, bool(skipped)
+            return None, phrase("no_ssl_certificate_nginx_config", "no ssl_certificate in the nginx config{unread}",
+                                unread=unread), None, bool(skipped)
         return (None if skipped else True), "ssl_certificate " + ", ".join(used) + unread, registry, bool(skipped)
     return None, "", None, False
 
@@ -1173,16 +1245,18 @@ def read_bot_token(ctx: Ctx) -> str:
     try:
         data = read_regular(path, 1024)
     except Cannot as exc:
-        raise Refused(f"the bot's Cloudflare token cannot be read: {exc}") from None
+        raise Refused(phrase("bot_cloudflare_token_cannot_read", "the bot's Cloudflare token cannot be read: {exc}", exc=exc)) from None
     if data is None:
-        raise Refused(f"no Cloudflare token in {TOKEN_FILE} — set it in the bot («Токен Cloudflare»)")
+        raise Refused(phrase("no_cloudflare_token_set_bot_cloudflare", "no Cloudflare token in {token_file} — set it in the bot («Токен Cloudflare»)",
+                             token_file=TOKEN_FILE))
     mode = os.lstat(path).st_mode & 0o777
     owner, _ = owner_of(ctx, path)
     if mode & 0o077 or owner not in TOKEN_OWNERS:
-        raise Refused(f"{TOKEN_FILE} is not private (owner {owner}, mode {mode:o}) — refusing to use it")
+        raise Refused(phrase("not_private_owner_mode_refusing_use", "{token_file} is not private (owner {owner}, mode {mode}) — refusing to use it",
+                             token_file=TOKEN_FILE, owner=owner, mode=format(mode, "o")))
     token = data.decode("ascii", errors="replace").strip()
     if not _TOKEN_RE.match(token):
-        raise Refused(f"{TOKEN_FILE} does not hold a token")
+        raise Refused(phrase("does_not_hold_token", "{token_file} does not hold a token", token_file=TOKEN_FILE))
     ctx.secrets.append(token)
     return token
 
@@ -1262,7 +1336,7 @@ def domain_status(ctx: Ctx, d: AcmeDomain) -> dict[str, Any]:
         src = load_source(ctx, d)
     except (Refused, Cannot) as exc:
         out["error"] = str(exc)
-        info = cert_info(ctx, d.fullchain) if d.fullchain.is_file() else CertInfo(error="no fullchain.cer")
+        info = cert_info(ctx, d.fullchain) if d.fullchain.is_file() else CertInfo(error=phrase("no_fullchain_cer", "no fullchain.cer"))
         out["key_ok"] = False if d.fullchain.is_file() and d.key.is_file() else None
     else:
         info = src.info
@@ -1335,29 +1409,30 @@ def problems(r: Mapping[str, Any]) -> list[dict[str, str]]:
     installed_consumers = [c for c in r["consumers"] if c["installed"]]
     if not r["domains"]:
         if installed_consumers:
-            add("yellow", "acme", "acme.sh manages no certificate on this host — «Выпустить» issues one")
+            add("yellow", "acme", phrase("acme_sh_manages_no_certificate_host", "acme.sh manages no certificate on this host — «Выпустить» issues one"))
         return out
     if r["ambiguous"]:
-        add("red", "domain", "cannot tell which acme.sh domain is the bot's: " + ", ".join(r["ambiguous"]))
+        add("red", "domain", phrase("cannot_tell_which_acme_sh_domain", "cannot tell which acme.sh domain is the bot's: {ambiguous}",
+                                    ambiguous=", ".join(r["ambiguous"])))
     name = r["domain"] or r["candidate"]
     named = [d for d in r["domains"] if d["name"] == name] if name else []
     # An rsa and an ecc directory share the name: the one status means (target_dir).
     dom = next((d for d in named if d["dir"] == r.get("target_dir")), named[0] if named else None)
     if dom is None:
         if not r["ambiguous"]:
-            add("yellow", "domain", "no acme.sh domain serves the registry's readers — «Выпустить» issues one")
+            add("yellow", "domain", phrase("no_acme_sh_domain_serves_registry", "no acme.sh domain serves the registry's readers — «Выпустить» issues one"))
         return out
     if not r["acme"]["cron"]:
-        add("red", "cron", "no acme.sh --cron line in root's crontab — nothing renews the certificate")
+        add("red", "cron", phrase("no_acme_sh_cron_line_root", "no acme.sh --cron line in root's crontab — nothing renews the certificate"))
     kind = dom["reloadcmd_kind"]
     if kind == "ours":
         pass
     elif kind == "legacy":
-        add("yellow", "reloadcmd", f"{dom['name']}: acme.sh still calls the old hook ({dom['reloadcmd']}) — "
-                                   "adopt it («Принять текущий сертификат»): then every reader of the registry gets the renewal")
+        add("yellow", "reloadcmd", phrase("acme_sh_still_calls_old_hook", "{name}: acme.sh still calls the old hook ({reloadcmd}) — adopt it («Принять текущий сертификат»): then every reader of the registry gets the renewal",
+                                          name=dom['name'], reloadcmd=dom['reloadcmd']))
     else:
-        add("red", "reloadcmd", f"{dom['name']}: acme.sh's reloadcmd is {dom['reloadcmd'] or 'empty'!r} — a renewal does not "
-                                "reach every reader; adopt it («Принять текущий сертификат»)")
+        add("red", "reloadcmd", phrase("acme_sh_reloadcmd_renewal_does_not", "{name}: acme.sh's reloadcmd is {reloadcmd} — a renewal does not reach every reader; adopt it («Принять текущий сертификат»)",
+                                       name=dom['name'], reloadcmd=repr(dom['reloadcmd'] or phrase("empty", "empty"))))
     if dom["error"]:
         add("red", "acme_pair", f"{dom['name']}: {dom['error']}")
     for other in r["domains"]:
@@ -1365,55 +1440,61 @@ def problems(r: Mapping[str, Any]) -> list[dict[str, str]]:
             continue
         hit = sorted(set(other["real_paths"].values()) & registry_paths())
         if hit:
-            add("red", "writer", f"{other['dir']}: acme.sh also copies this domain's certificate to {', '.join(hit)} on "
-                                 "its renewals — over the bot's; remove its install-cert (or the domain)")
+            add("red", "writer", phrase("acme_sh_also_copies_domain_certificate", "{dir}: acme.sh also copies this domain's certificate to {hit} on its renewals — over the bot's; remove its install-cert (or the domain)",
+                                        dir=other['dir'], hit=', '.join(hit)))
     days = dom["days_left"]
     if days is not None:
         level = "red" if days < RED_DAYS else "yellow" if days < YELLOW_DAYS else ""
         if level:
-            add(level, "expiry", f"{dom['name']}: {days:.0f} days left (until {dom['not_after']})")
+            add(level, "expiry", phrase("days_left_until", "{name}: {days} days left (until {not_after})",
+                                        name=dom['name'], days=format(days, ".0f"), not_after=dom['not_after']))
     sni = r.get("hysteria2_sni")
     if sni and dom["san"] and not covers(dom["san"], sni):
-        add("yellow", "san", f"{dom['name']}: the SAN ({', '.join(dom['san'])}) does not cover HYSTERIA2_SNI={sni}")
+        add("yellow", "san", phrase("san_does_not_cover_hysteria2_sni", "{name}: the SAN ({san}) does not cover HYSTERIA2_SNI={sni}",
+                                    name=dom['name'], san=', '.join(dom['san']), sni=sni))
     for c in installed_consumers:
         for f in c["files"]:
             if not f["exists"]:
-                add("yellow", f"copy:{c['name']}", f"{c['name']}: {f['path']} is missing")
+                add("yellow", f"copy:{c['name']}", phrase("missing_2", "{name}: {path} is missing",
+                                                          name=c['name'], path=f['path']))
             elif f["same"] is False:
                 d = f["days_left"]
                 level = "red" if d is not None and d < RED_DAYS else "yellow"
-                add(level, f"copy:{c['name']}", f"{c['name']}: {f['path']} is not acme.sh's current certificate"
-                                                 + (f" ({d:.0f} days left on it)" if d is not None else ""))
+                add(level, f"copy:{c['name']}", phrase("not_acme_sh_current_certificate", "{name}: {path} is not acme.sh's current certificate{d}",
+                                                       name=c['name'], path=f['path'],
+                                                       d=phrase("days_left", " ({d} days left on it)", d=format(d, ".0f")) if d is not None else ""))
             if f["exists"] and f["perms_ok"] is False:
-                add("yellow", f"perms:{c['name']}", f"{c['name']}: {f['path']} is {f['owner']} {f['mode']}, "
-                                                    f"want {f['want_owner']} {f['want_mode']}")
+                add("yellow", f"perms:{c['name']}", phrase("want", "{name}: {path} is {owner} {mode}, want {want_owner} {want_mode}",
+                                                           name=c['name'], path=f['path'], owner=f['owner'], mode=f['mode'],
+                                                           want_owner=f['want_owner'], want_mode=f['want_mode']))
         if c["reads_ok"] is False:
             add("yellow", f"reads:{c['name']}", f"{c['name']}: {c['reads']}")
         elif c.get("reads_unverifiable") and c["reads_registry"] is not True:
-            add("yellow", f"reads:{c['name']}", f"{c['name']}: cannot tell what it reads — {c['reads']}")
+            add("yellow", f"reads:{c['name']}", phrase("cannot_tell_what_reads", "{name}: cannot tell what it reads — {reads}",
+                                                       name=c['name'], reads=c['reads']))
         if c["in_sync"] and c["took_current"] is False:
-            add("yellow", f"action:{c['name']}", f"{c['name']}: the files are current, but its last {c['action']} ran "
-                                                  "on another pair — «Разложить заново» acts on it again")
+            add("yellow", f"action:{c['name']}", phrase("files_current_but_last_ran_another", "{name}: the files are current, but its last {action} ran on another pair — «Разложить заново» acts on it again",
+                                                        name=c['name'], action=c['action']))
     if dom.get("dns") == DNS_HOOK:
         hook = r.get("dns_hook") or {}
         if not hook.get("ours"):
-            what = "not the helper's" if hook.get("present") else "missing"
-            add("red", "dns_hook", f"{dom['name']} is validated by vpn-bot-cert's DNS hook, but {hook.get('path') or DNS_HOOK_FILE} "
-                                   f"is {what} — its renewals fail; «Проверить продление» writes it again")
+            what = phrase("not_helper", "not the helper's") if hook.get("present") else phrase("missing_4", "missing")
+            add("red", "dns_hook", phrase("validated_vpn_bot_cert_dns_hook", "{name} is validated by vpn-bot-cert's DNS hook, but {path} is {what} — its renewals fail; «Проверить продление» writes it again",
+                                          name=dom['name'], path=hook.get('path') or DNS_HOOK_FILE, what=what))
         if dom.get("dns_unpinned"):
-            add("red", "dns_hook", f"{dom['name']}: no pinned Cloudflare zone for {', '.join(dom['dns_unpinned'])} — its "
-                                   "renewals fail; «Проверить продление» pins the zones again")
+            add("red", "dns_hook", phrase("no_pinned_cloudflare_zone_renewals_fail", "{name}: no pinned Cloudflare zone for {dns_unpinned} — its renewals fail; «Проверить продление» pins the zones again",
+                                          name=dom['name'], dns_unpinned=', '.join(dom['dns_unpinned'])))
     bot, acme_tok = r["token"], dom["token"]
     if not bot["present"]:
-        add("yellow", "token", "the bot has no Cloudflare token — «Выпустить» / «Проверить продление» need it")
+        add("yellow", "token", phrase("bot_has_no_cloudflare_token_need", "the bot has no Cloudflare token — «Выпустить» / «Проверить продление» need it"))
     elif bot["error"]:
         add("red", "token", bot["error"])
     elif acme_tok["fp"] and bot["fp"] != acme_tok["fp"]:
-        add("yellow", "token", f"acme.sh renews with another Cloudflare token ({acme_tok['fp']}, the bot's is {bot['fp']}) — "
-                               "«Проверить продление» switches it to the bot's")
+        add("yellow", "token", phrase("acme_sh_renews_another_cloudflare_token", "acme.sh renews with another Cloudflare token ({fp}, the bot's is {fp2}) — «Проверить продление» switches it to the bot's",
+                                      fp=acme_tok['fp'], fp2=bot['fp']))
     elif acme_tok["source"] in ("global_key", "none"):
-        add("yellow", "token", f"acme.sh renews with {'the global API key' if acme_tok['source'] == 'global_key' else 'no saved credential'}"
-                               " — «Проверить продление» switches it to the bot's token")
+        add("yellow", "token", phrase("acme_sh_renews_switches_bot_token", "acme.sh renews with {source} — «Проверить продление» switches it to the bot's token",
+                                      source=phrase("global_api_key", "the global API key") if acme_tok['source'] == 'global_key' else phrase("no_saved_credential", "no saved credential")))
     return out
 
 
@@ -1437,7 +1518,8 @@ class Lock:
                 return
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise Cannot(f"{LOCK_FILE} is held by another vpn-bot-cert for {wait:.0f}s") from None
+                    raise Cannot(phrase("held_another_vpn_bot_cert", "{lock_file} is held by another vpn-bot-cert for {wait}s",
+                                        lock_file=LOCK_FILE, wait=format(wait, ".0f"))) from None
                 time.sleep(0.5)
 
     def token(self) -> str:
@@ -1480,24 +1562,29 @@ def run_action(ctx: Ctx, c: Consumer, log: list[str]) -> tuple[bool, str]:
     if c.check:
         rc, out = run(ctx, list(c.check))
         if rc != 0:
-            return False, f"{' '.join(c.check)} failed (exit {rc}): {out.strip()[-300:]}"
+            return False, phrase("failed_exit", "{check} failed (exit {rc}): {out}",
+                                 check=' '.join(c.check), rc=rc, out=out.strip()[-300:])
     if c.action == "reload" and not unit_active(ctx, c.unit):
         # A stopped reader (nginx installed, not running: a fresh host before its first
         # protocol, an image that ships it disabled) has nothing to reload, and systemd
         # refuses the reload; it reads the new pair — checked above — when it starts.
-        log.append(f"{c.unit} is not running: no reload")
-        return True, f"{c.unit} is not running: it reads the new pair when it starts"
+        log.append(phrase("not_running_no_reload", "{unit} is not running: no reload", unit=c.unit))
+        return True, phrase("not_running_reads_new_pair_when", "{unit} is not running: it reads the new pair when it starts",
+                            unit=c.unit)
     was_active = unit_active(ctx, c.unit) if c.action == "try-restart" else True
     rc, out = run(ctx, ["systemctl", c.action, "--", c.unit])
-    log.append(f"systemctl {c.action} {c.unit}: exit {rc}")
+    log.append(phrase("systemctl_exit_2", "systemctl {action} {unit}: exit {rc}", action=c.action, unit=c.unit, rc=rc))
     if rc != 0:
-        return False, f"systemctl {c.action} {c.unit} failed (exit {rc}): {out.strip()[-300:]}"
+        return False, phrase("systemctl_failed_exit", "systemctl {action} {unit} failed (exit {rc}): {out}",
+                             action=c.action, unit=c.unit, rc=rc, out=out.strip()[-300:])
     if c.action in ("restart", "try-restart") and was_active:
         if SETTLE_SECONDS:
             time.sleep(SETTLE_SECONDS)
         if not unit_active(ctx, c.unit):
-            return False, f"{c.unit} is not active after the {c.action}"
-    return True, f"{c.action} {c.unit}: ok"
+            return False, phrase("not_active_after", "{unit} is not active after the {action}", unit=c.unit, action=c.action)
+    return True, {"reload": phrase("reload_ok", "reload {unit}: ok", unit=c.unit),
+                  "try-restart": phrase("try_restart_ok", "try-restart {unit}: ok", unit=c.unit)}.get(
+                      c.action, phrase("restart_ok", "restart {unit}: ok", unit=c.unit))
 
 
 @dataclass
@@ -1518,8 +1605,8 @@ def deploy(ctx: Ctx, domain: AcmeDomain, *, every: bool = False, dry_run: bool =
     src = load_source(ctx, domain)
     if expect and src.pair_sha[:16] != expect[:16]:
         # The very pair laid out below, not a second read of it (see expect_pair).
-        raise Refused(f"{domain.name}: acme.sh's certificate changed since the plan ({expect[:16]} → "
-                      f"{src.pair_sha[:16]}) — plan again")
+        raise Refused(phrase("acme_sh_certificate_changed_since_plan", "{name}: acme.sh's certificate changed since the plan ({expect} → {pair_sha}) — plan again",
+                             name=domain.name, expect=expect[:16], pair_sha=src.pair_sha[:16]))
     state = load_state(ctx)
     raw_taken = state.get("consumers")
     taken: dict[str, Any] = raw_taken if isinstance(raw_taken, dict) else {}
@@ -1567,7 +1654,8 @@ def _deploy_group(ctx: Ctx, group: list[Consumer], src: Source, taken: dict[str,
             out["files"].append({"path": spec.path, "change": "content" if st.content_change else
                                  "perms" if st.perms_change else "none"})
     except Cannot as exc:
-        out["result"], out["error"] = "failed", f"reading the current copies: {exc}"
+        out["result"], out["error"] = "failed", phrase("reading_current_copies", "reading the current copies: {exc}",
+                                                       exc=exc)
         return out
     changed = any(s.content_change for s in staged)
     need = [c for c in group if every or changed or
@@ -1583,12 +1671,13 @@ def _deploy_group(ctx: Ctx, group: list[Consumer], src: Source, taken: dict[str,
             fence(ctx, d)
             d.mkdir(mode=directory.mode, parents=True, exist_ok=True)
             if d.is_symlink():
-                raise Cannot(f"{directory.path} is a symlink")
+                raise Cannot(phrase("symlink", "{path} is a symlink", path=directory.path))
             chown(ctx, d, directory.owner, directory.group)
             os.chmod(d, directory.mode)
         for s in staged:
             if not account_exists(ctx, s.owner, s.group):
-                raise Cannot(f"{s.spec.path}: {s.owner}:{s.group} does not exist on this host")
+                raise Cannot(phrase("does_not_exist_host", "{path}: {owner}:{group} does not exist on this host",
+                                    path=s.spec.path, owner=s.owner, group=s.group))
             if s.content_change:
                 s.new = s.path.with_name(f".{s.path.name}{STAGE_SUFFIX}")
                 write_with_owner(ctx, s.new, src.data(s.spec.source), s.owner, s.group, s.spec.mode)
@@ -1603,7 +1692,7 @@ def _deploy_group(ctx: Ctx, group: list[Consumer], src: Source, taken: dict[str,
             if s.new is not None:
                 with contextlib.suppress(OSError):
                     os.unlink(s.new)
-        out["result"], out["error"] = "failed", f"staging: {exc}"
+        out["result"], out["error"] = "failed", phrase("staging", "staging: {exc}", exc=exc)
         return out
     # Keep the old copies, then rename the new ones over them — back to back.
     try:
@@ -1625,7 +1714,7 @@ def _deploy_group(ctx: Ctx, group: list[Consumer], src: Source, taken: dict[str,
                 chmod_regular(s.path, s.spec.mode)
     except OSError as exc:
         _restore(ctx, staged)
-        out["result"], out["error"] = "failed", f"install: {exc}"
+        out["result"], out["error"] = "failed", phrase("install", "install: {exc}", exc=exc)
         return out
     log: list[str] = []
     ran: list[Consumer] = []
@@ -1682,7 +1771,7 @@ def act(ctx: Ctx) -> dict[str, Any]:
     for c in CONSUMERS:
         ok, why = installed(ctx, c)
         if not ok:
-            actions.append({"consumer": c.name, "ok": True, "text": f"skipped — {why}"})
+            actions.append({"consumer": c.name, "ok": True, "text": phrase("skipped", "skipped — {why}", why=why)})
             continue
         done, text = run_action(ctx, c, log)
         actions.append({"consumer": c.name, "ok": done, "text": text})
@@ -1721,11 +1810,11 @@ def wait_for_acme(ctx: Ctx, log: list[str]) -> None:
         if not busy:
             return
         if not noted:
-            log.append("waiting for another acme.sh: " + "; ".join(busy[:3]))
+            log.append(phrase("waiting_another_acme_sh", "waiting for another acme.sh: {busy}", busy="; ".join(busy[:3])))
             noted = True
         if time.monotonic() >= deadline:
-            raise Refused("acme.sh is running already (its cron?): " + "; ".join(busy[:3])
-                          + " — try again once it is done")
+            raise Refused(phrase("acme_sh_running_already_cron_try", "acme.sh is running already (its cron?): {busy} — try again once it is done",
+                                 busy="; ".join(busy[:3])))
         time.sleep(2)
 
 
@@ -1775,7 +1864,8 @@ def _fetch(url: str) -> bytes:
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
         data: bytes = response.read(MAX_DOWNLOAD + 1)
     if len(data) > MAX_DOWNLOAD:
-        raise Cannot(f"{url}: larger than {MAX_DOWNLOAD} bytes")
+        raise Cannot(phrase("larger_than_bytes_2", "{url}: larger than {max_download} bytes",
+                            url=url, max_download=MAX_DOWNLOAD))
     return data
 
 
@@ -1793,10 +1883,11 @@ def install_acme(ctx: Ctx, log: list[str]) -> None:
             try:
                 data = _fetch(url)
             except OSError as exc:
-                raise Cannot(f"cannot download {url}: {exc}") from None
+                raise Cannot(phrase("cannot_download", "cannot download {url}: {exc}", url=url, exc=exc)) from None
             got = sha256(data)
             if got != want:
-                raise Refused(f"{url}: sha256 {got} is not the pinned {want} — refusing to install it")
+                raise Refused(phrase("sha256_not_pinned_refusing_install", "{url}: sha256 {got} is not the pinned {want} — refusing to install it",
+                                     url=url, got=got, want=want))
             target = staging / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
@@ -1806,7 +1897,8 @@ def install_acme(ctx: Ctx, log: list[str]) -> None:
                       timeout=300, cwd=str(staging))
         log.append(f"acme.sh {ACME_VERSION} --install: exit {rc}")
         if rc != 0 or not acme_installed(ctx):
-            raise Cannot(f"acme.sh --install failed (exit {rc}): {out.strip()[-400:]}")
+            raise Cannot(phrase("acme_sh_install_failed_exit", "acme.sh --install failed (exit {rc}): {out}",
+                                rc=rc, out=out.strip()[-400:]))
         rc, out = run(ctx, acme_argv(ctx, "--set-default-ca", "--server", CA_SERVER))
         log.append(f"acme.sh --set-default-ca --server {CA_SERVER}: exit {rc}")
     finally:
@@ -1823,10 +1915,11 @@ def install_cert(ctx: Ctx, domain: AcmeDomain, lock: Lock, log: list[str]) -> Ac
     log.append(f"acme.sh --install-cert -d {domain.name}: exit {rc}")
     fresh = next((d for d in load_domains(ctx) if d.dir == domain.dir), None)
     if fresh is None:
-        raise Cannot(f"{domain.name}: its conf disappeared after --install-cert")
+        raise Cannot(phrase("conf_disappeared_after_install_cert", "{name}: its conf disappeared after --install-cert",
+                            name=domain.name))
     if fresh.reload_kind != "ours" or any(fresh.real_paths().values()):
-        raise Cannot(f"acme.sh --install-cert -d {domain.name} did not leave reloadcmd={RELOAD_CMD!r} and no file "
-                     f"targets (exit {rc}): {out.strip()[-400:]}")
+        raise Cannot(phrase("acme_sh_install_cert_d_did", "acme.sh --install-cert -d {name} did not leave reloadcmd={reload_cmd} and no file targets (exit {rc}): {out}",
+                            name=domain.name, reload_cmd=repr(RELOAD_CMD), rc=rc, out=out.strip()[-400:]))
     return fresh
 
 
@@ -1835,7 +1928,8 @@ def zone_id(ctx: Ctx, token: str, zone: str) -> str:
     if SELFTEST:
         known = json.loads(os.environ.get("VPN_BOT_CERT_SELFTEST_ZONES", "{}"))
         if zone not in known:
-            raise Refused(f"the Cloudflare token does not see the zone {zone}")
+            raise Refused(phrase("cloudflare_token_does_not_see_zone", "the Cloudflare token does not see the zone {zone}",
+                                 zone=zone))
         return str(known[zone])
     from urllib.parse import quote
 
@@ -1847,10 +1941,12 @@ def zone_id(ctx: Ctx, token: str, zone: str) -> str:
         with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
             body = json.loads(response.read(1 << 20).decode("utf-8"))
     except (OSError, ValueError) as exc:
-        raise Cannot(f"Cloudflare GET /zones?name={zone}: {redact(ctx, str(exc))}") from None
+        raise Cannot(phrase("cloudflare_get_zones_name", "Cloudflare GET /zones?name={zone}: {exc}",
+                            zone=zone, exc=redact(ctx, str(exc)))) from None
     found = [z for z in body.get("result") or [] if isinstance(z, dict) and str(z.get("name", "")).lower() == zone]
     if not body.get("success") or len(found) != 1 or not _ZONE_ID_RE.match(str(found[0].get("id", ""))):
-        raise Refused(f"the Cloudflare token does not see the zone {zone} (it needs Zone · Zone · Read and Zone · DNS · Edit)")
+        raise Refused(phrase("cloudflare_token_does_not_see_zone_2", "the Cloudflare token does not see the zone {zone} (it needs Zone · Zone · Read and Zone · DNS · Edit)",
+                             zone=zone))
     return str(found[0]["id"])
 
 
@@ -1865,11 +1961,12 @@ def _zones(raw: str) -> list[str]:
         if not zone:
             continue
         if not _ZONE_RE.match(zone):
-            raise Refused("--zone must be the Cloudflare zone's name (several: comma-separated)")
+            raise Refused(phrase("zone_must_cloudflare_zone_name_several", "--zone must be the Cloudflare zone's name (several: comma-separated)"))
         if zone not in zones:
             zones.append(zone)
     if not zones or len(zones) > MAX_NAMES:
-        raise Refused(f"--zone: 1..{MAX_NAMES} Cloudflare zone names, please")
+        raise Refused(phrase("zone_1_cloudflare_zone_names_please", "--zone: 1..{max_names} Cloudflare zone names, please",
+                             max_names=MAX_NAMES))
     return zones
 
 
@@ -1886,7 +1983,8 @@ def zones_of(names: Sequence[str], zones: Sequence[str]) -> dict[str, str]:
     out = {n: zone_for(n, zones) for n in names}
     outside = [n for n, z in out.items() if z is None]
     if outside:
-        raise Refused(f"not in the zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}: {', '.join(outside)}")
+        raise Refused(phrase("not_zone", "not in the zone(s) {zones}: {outside}",
+                             zones=', '.join(zones), outside=', '.join(outside)))
     return {n: z for n, z in out.items() if z is not None}
 
 
@@ -1910,12 +2008,14 @@ def parse_pinned(raw: str) -> dict[str, str]:
         zone, sep, zid = part.strip().partition(":")
         zone = zone.lower().rstrip(".")
         if not sep or not _ZONE_RE.match(zone) or not _ZONE_ID_RE.match(zid):
-            raise Refused(f"{ZONES_VAR} is not zone:id pairs")
+            raise Refused(phrase("not_zone_id_pairs", "{zones_var} is not zone:id pairs", zones_var=ZONES_VAR))
         out[zone] = zid
     if not out:
-        raise Refused(f"no pinned Cloudflare zones ({ZONES_VAR} is empty) — «Проверить продление» pins them again")
+        raise Refused(phrase("no_pinned_cloudflare_zones_empty_pins", "no pinned Cloudflare zones ({zones_var} is empty) — «Проверить продление» pins them again",
+                             zones_var=ZONES_VAR))
     if len(out) > MAX_NAMES:
-        raise Refused(f"{ZONES_VAR}: more than {MAX_NAMES} zones")
+        raise Refused(phrase("more_than_zones", "{zones_var}: more than {max_names} zones",
+                             zones_var=ZONES_VAR, max_names=MAX_NAMES))
     return out
 
 
@@ -1942,9 +2042,11 @@ def write_dns_hook(ctx: Ctx, log: list[str]) -> None:
         return
     path = ctx.host(DNS_HOOK_FILE)
     if path.parent.is_symlink():
-        raise Cannot(f"{ctx.unroot(path.parent)} is a symlink — refusing to write the DNS hook there")
+        raise Cannot(phrase("symlink_refusing_write_dns_hook_there", "{parent} is a symlink — refusing to write the DNS hook there",
+                            parent=ctx.unroot(path.parent)))
     if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise Cannot(f"{DNS_HOOK_FILE} is not a regular file — refusing to replace it")
+        raise Cannot(phrase("not_regular_file_refusing_replace", "{dns_hook_file} is not a regular file — refusing to replace it",
+                            dns_hook_file=DNS_HOOK_FILE))
     write_atomic_text(ctx, path, DNS_HOOK_TEXT, mode=0o600)
     log.append(f"{DNS_HOOK_FILE}: vpn-bot-cert's DNS hook written")
 
@@ -1973,15 +2075,19 @@ def cf_api(ctx: Ctx, token: str, method: str, path: str, *, query: Mapping[str, 
     except urllib.error.HTTPError as exc:
         raw = exc.read(1 << 20)
         if not raw:
-            raise Cannot(f"Cloudflare {method} {path}: HTTP {exc.code}") from None
+            raise Cannot(phrase("cloudflare_http", "Cloudflare {method} {path}: HTTP {code}",
+                                method=method, path=path, code=exc.code)) from None
     except OSError as exc:
-        raise Cannot(f"Cloudflare {method} {path}: {redact(ctx, str(exc))}") from None
+        raise Cannot(phrase("cloudflare", "Cloudflare {method} {path}: {exc}",
+                            method=method, path=path, exc=redact(ctx, str(exc)))) from None
     try:
         reply = json.loads(raw.decode("utf-8"))
     except ValueError:
-        raise Cannot(f"Cloudflare {method} {path}: not a JSON answer") from None
+        raise Cannot(phrase("cloudflare_not_json_answer", "Cloudflare {method} {path}: not a JSON answer",
+                            method=method, path=path)) from None
     if not isinstance(reply, dict):
-        raise Cannot(f"Cloudflare {method} {path}: not a JSON object")
+        raise Cannot(phrase("cloudflare_not_json_object", "Cloudflare {method} {path}: not a JSON object",
+                            method=method, path=path))
     return reply
 
 
@@ -2007,12 +2113,14 @@ def dns_hook(ctx: Ctx, op: str, raw_zones: str, fulldomain: str, txt: str) -> st
     fqdn = fulldomain.strip().lower().rstrip(".")
     name = fqdn.removeprefix(CHALLENGE_PREFIX)
     if not fqdn.startswith(CHALLENGE_PREFIX) or not _ZONE_RE.match(name):
-        raise Refused(f"not an ACME challenge name: {fulldomain[:120]!r}")
+        raise Refused(phrase("not_acme_challenge_name", "not an ACME challenge name: {fulldomain}",
+                             fulldomain=repr(fulldomain[:120])))
     if not _TXT_VALUE_RE.match(txt):
-        raise Refused("not an ACME DNS-01 value")
+        raise Refused(phrase("not_acme_dns_01_value", "not an ACME DNS-01 value"))
     zone = zone_for(name, pinned)
     if zone is None:
-        raise Refused(f"{name} is in none of the pinned zones ({', '.join(sorted(pinned))})")
+        raise Refused(phrase("none_pinned_zones", "{name} is in none of the pinned zones ({pinned})",
+                             name=name, pinned=', '.join(sorted(pinned))))
     zid = pinned[zone]
     token = read_bot_token(ctx)
     records = f"/zones/{zid}/dns_records"
@@ -2024,18 +2132,21 @@ def dns_hook(ctx: Ctx, op: str, raw_zones: str, fulldomain: str, txt: str) -> st
             return f"TXT {fqdn} added in the zone {zone}"
         if any(e.get("code") in _CF_EXISTS for e in _cf_errors(reply)):
             return f"TXT {fqdn} is in the zone {zone} already"
-        raise Cannot(f"Cloudflare refused the TXT record {fqdn} in the zone {zone}: {_cf_error_text(ctx, reply)}")
+        raise Cannot(phrase("cloudflare_refused_txt_record_zone", "Cloudflare refused the TXT record {fqdn} in the zone {zone}: {out}",
+                            fqdn=fqdn, zone=zone, out=_cf_error_text(ctx, reply)))
     reply = cf_api(ctx, token, "GET", records, query={"type": "TXT", "name": fqdn, "per_page": "100"})
     found = reply.get("result")
     if not reply.get("success") or not isinstance(found, list):
-        raise Cannot(f"Cloudflare: the TXT records of {fqdn} in the zone {zone}: {_cf_error_text(ctx, reply)}")
+        raise Cannot(phrase("cloudflare_txt_records_zone", "Cloudflare: the TXT records of {fqdn} in the zone {zone}: {out}",
+                            fqdn=fqdn, zone=zone, out=_cf_error_text(ctx, reply)))
     # Only the record holding THIS value: a wildcard and its base share the name.
     ids = [str(r.get("id")) for r in found if isinstance(r, dict) and _txt_content(r.get("content")) == txt
            and _RECORD_ID_RE.match(str(r.get("id", "")))]
     for rid in ids:
         reply = cf_api(ctx, token, "DELETE", f"{records}/{rid}")
         if not reply.get("success"):
-            raise Cannot(f"Cloudflare kept the TXT record {fqdn} in the zone {zone}: {_cf_error_text(ctx, reply)}")
+            raise Cannot(phrase("cloudflare_kept_txt_record_zone", "Cloudflare kept the TXT record {fqdn} in the zone {zone}: {out}",
+                                fqdn=fqdn, zone=zone, out=_cf_error_text(ctx, reply)))
     return f"TXT {fqdn} deleted in the zone {zone}" if ids else f"TXT {fqdn}: nothing to delete in the zone {zone}"
 
 
@@ -2069,11 +2180,11 @@ def _names(raw: str) -> list[str]:
         if not name:
             continue
         if not _NAME_RE.match(name):
-            raise Refused(f"not a DNS name: {name!r}")
+            raise Refused(phrase("not_dns_name_2", "not a DNS name: {name}", name=repr(name)))
         if name not in names:
             names.append(name)
     if not names or len(names) > MAX_NAMES:
-        raise Refused(f"1..{MAX_NAMES} names, please")
+        raise Refused(phrase("1_names_please", "1..{max_names} names, please", max_names=MAX_NAMES))
     return names
 
 
@@ -2083,7 +2194,7 @@ def keylength_now(ctx: Ctx, current: AcmeDomain | None) -> str:
         return NEW_KEYLENGTH
     fresh = next((d for d in load_domains(ctx) if d.dir == current.dir), None)
     if fresh is None:
-        raise Refused(f"{current.dir.name} is gone — plan again")
+        raise Refused(phrase("gone_plan_again", "{name} is gone — plan again", name=current.dir.name))
     return fresh.keylength
 
 
@@ -2093,7 +2204,8 @@ def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None
     names = _names(raw_names)
     rename = (rename_from or "").strip().lower().rstrip(".") or None
     if rename is not None and (not _NAME_RE.match(rename) or rename == names[0]):
-        raise Refused(f"--rename-from {rename!r}: the old name of a domain change, not the new first name")
+        raise Refused(phrase("rename_from_old_name_domain_change", "--rename-from {rename}: the old name of a domain change, not the new first name",
+                             rename=repr(rename)))
     # Every name in one of the zones; only the zones that hold a name are used. One zone:
     # dns_cf with its CF_Zone_ID; several: the helper's DNS hook with every id pinned.
     zones = used_zones(names, _zones(raw_zones))
@@ -2109,15 +2221,15 @@ def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None
         domains = load_domains(ctx)
         ours = adopted(domains)
         if len(ours) > 1:
-            raise Refused("more than one acme.sh domain is the bot's: " + ", ".join(d.dir.name for d in ours)
-                          + " — adopt one of them first")
+            raise Refused(phrase("more_than_one_acme_sh_domain_2", "more than one acme.sh domain is the bot's: {ours} — adopt one of them first",
+                                 ours=", ".join(d.dir.name for d in ours)))
         # Not adopted yet: the domain set up by hand IS the one reissued (its install-cert
         # is rewritten below) — a second domain beside it would keep copying its own
         # certificate over the registry's files on every renewal of its own.
         cands = [] if ours else candidates(ctx, domains)
         if len(cands) > 1:
-            raise Refused("more than one acme.sh domain could be the bot's: " + ", ".join(d.dir.name for d in cands)
-                          + " — adopt one first")
+            raise Refused(phrase("more_than_one_acme_sh_domain_3", "more than one acme.sh domain could be the bot's: {cands} — adopt one first",
+                                 cands=", ".join(d.dir.name for d in cands)))
         current = ours[0] if ours else cands[0] if cands else None
         if rename is not None:
             # A domain change («🌐 Смена домена», docs/domain-change.md): the certificate's
@@ -2125,10 +2237,11 @@ def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None
             # Only when the caller names the certificate's current name: anything else is
             # the refusal right below, as for every reissue.
             if current is None or current.name.lower() != rename:
-                raise Refused(f"--rename-from {rename}: the certificate's name is {current.name if current else 'none'}")
+                raise Refused(phrase("rename_from_certificate_name", "--rename-from {rename}: the certificate's name is {name}",
+                                     rename=rename, name=current.name if current else phrase("none", "none")))
         elif current is not None and current.name.lower() not in names:
-            raise Refused(f"the certificate's name would change ({current.name} → {names[0]}): that is a domain change, "
-                          "not a reissue")
+            raise Refused(phrase("certificate_name_would_change_domain_change", "the certificate's name would change ({name} → {names}): that is a domain change, not a reissue",
+                                 name=current.name, names=names[0]))
         main = names[0] if rename is not None else current.name.lower() if current is not None else names[0]
         alts = [n for n in names if n != main]
         keylength = current.keylength if current is not None else NEW_KEYLENGTH
@@ -2145,11 +2258,11 @@ def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None
             # (after the wait) — the one handed to acme.sh below.
             now_keylength = keylength_now(ctx, current)
             if expect_keylength and now_keylength != expect_keylength:
-                raise Refused(f"{main}: the key type changed since the plan ({expect_keylength} → {now_keylength}) — "
-                              "plan again")
+                raise Refused(phrase("key_type_changed_since_plan_plan", "{main}: the key type changed since the plan ({expect_keylength} → {now_keylength}) — plan again",
+                                     main=main, expect_keylength=expect_keylength, now_keylength=now_keylength))
             if now_keylength != keylength:
-                raise Refused(f"{main}: the key type changed while the run waited ({keylength} → {now_keylength}) — "
-                              "run it again")
+                raise Refused(phrase("key_type_changed_while_run_waited", "{main}: the key type changed while the run waited ({keylength} → {now_keylength}) — run it again",
+                                     main=main, keylength=keylength, now_keylength=now_keylength))
             if hook == DNS_HOOK:
                 # The token is not handed to acme.sh at all: the hook reads the bot's file.
                 write_dns_hook(ctx, log)
@@ -2160,10 +2273,12 @@ def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None
             log.append(f"acme.sh --issue --dns {hook} -d {' -d '.join([main, *alts])} --keylength {keylength} "
                        f"(zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}): exit {rc}")
             if rc != 0:
-                raise Cannot(f"acme.sh --issue failed (exit {rc}): {out.strip()[-600:]}")
+                raise Cannot(phrase("acme_sh_issue_failed_exit", "acme.sh --issue failed (exit {rc}): {out}",
+                                    rc=rc, out=out.strip()[-600:]))
             domain = next((d for d in load_domains(ctx) if d.name.lower() == main and d.ecc == ecc), None)
             if domain is None:
-                raise Cannot(f"acme.sh issued {main} but its directory is not there")
+                raise Cannot(phrase("acme_sh_issued_but_directory_not", "acme.sh issued {main} but its directory is not there",
+                                    main=main))
             domain = install_cert(ctx, domain, lock, log)
             # Any other domain still reaching the readers (a hand-made install-cert) stops —
             # after a rename, the old domain itself among them.
@@ -2195,8 +2310,8 @@ def renew(ctx: Ctx, raw_zones: str | None, *, expect: str | None = None) -> dict
         domain = bot_domain(ctx, load_domains(ctx))
         held = used_zones(domain.names, zones) if zones else None  # refuses a name outside them
         if held and len(held) > 1 and not domain.dns_hook:
-            raise Refused(f"{domain.name}: its names are in the zones {', '.join(held)}, but acme.sh validates it with "
-                          f"{domain.conf.get('Le_Webroot') or DNS_CF} (one CF_Zone_ID) — issue it again instead")
+            raise Refused(phrase("names_zones_but_acme_sh_validates", "{name}: its names are in the zones {held}, but acme.sh validates it with {le_webroot} (one CF_Zone_ID) — issue it again instead",
+                                 name=domain.name, held=', '.join(held), le_webroot=domain.conf.get('Le_Webroot') or DNS_CF))
         zone = held[0] if held else None
         args = ["--renew", "-d", domain.name, "--force"]
         if domain.ecc:
@@ -2223,7 +2338,8 @@ def renew(ctx: Ctx, raw_zones: str | None, *, expect: str | None = None) -> dict
             rc, out = run(ctx, acme_argv(ctx, *args), timeout=ACME_TIMEOUT, env={NESTED_ENV: lock.token()})
             log.append(f"acme.sh --renew -d {domain.name} --force: exit {rc}")
             if rc != 0:
-                raise Cannot(f"acme.sh --renew failed (exit {rc}): {out.strip()[-600:]}")
+                raise Cannot(phrase("acme_sh_renew_failed_exit", "acme.sh --renew failed (exit {rc}): {out}",
+                                    rc=rc, out=out.strip()[-600:]))
             if not domain.dns_hook:
                 sync_token(ctx, domain, zone, log, unless=used)
             fresh = next((d for d in load_domains(ctx) if d.dir == domain.dir), domain)
@@ -2271,8 +2387,8 @@ def sync_token(ctx: Ctx, domain: AcmeDomain, zone: str | None, log: list[str], *
         return written
     if final == written:
         return written
-    raise Cannot(f"{domain.name}: the bot's Cloudflare token kept changing while it was written to acme.sh's conf — "
-                 "run again")
+    raise Cannot(phrase("bot_cloudflare_token_kept_changing_while", "{name}: the bot's Cloudflare token kept changing while it was written to acme.sh's conf — run again",
+                        name=domain.name))
 
 
 def adoption_plan(ctx: Ctx, explicit: str | None) -> tuple[AcmeDomain, list[AcmeDomain], dict[str, Any]]:
@@ -2286,8 +2402,8 @@ def adoption_plan(ctx: Ctx, explicit: str | None) -> tuple[AcmeDomain, list[Acme
     domains = load_domains(ctx)
     ours = adopted(domains)
     if explicit is None and len(ours) > 1:
-        raise Refused("more than one acme.sh domain names vpn-bot-cert deploy: " + ", ".join(d.dir.name for d in ours)
-                      + " — pass --domain")
+        raise Refused(phrase("more_than_one_acme_sh_domain_4", "more than one acme.sh domain names vpn-bot-cert deploy: {ours} — pass --domain",
+                             ours=", ".join(d.dir.name for d in ours)))
     if explicit is not None:
         domain = bot_domain(ctx, domains, explicit)
     elif ours:
@@ -2295,15 +2411,15 @@ def adoption_plan(ctx: Ctx, explicit: str | None) -> tuple[AcmeDomain, list[Acme
     else:
         cands = candidates(ctx, domains)
         if not cands:
-            raise Refused("no acme.sh domain to adopt (none copies to a registry path, names the old hook or "
-                          "covers HYSTERIA2_SNI) — issue one instead")
+            raise Refused(phrase("no_acme_sh_domain_adopt_none", "no acme.sh domain to adopt (none copies to a registry path, names the old hook or covers HYSTERIA2_SNI) — issue one instead"))
         if len(cands) > 1:
-            raise Refused("more than one acme.sh domain could be the bot's: " + ", ".join(d.dir.name for d in cands)
-                          + " — pass --domain")
+            raise Refused(phrase("more_than_one_acme_sh_domain_5", "more than one acme.sh domain could be the bot's: {cands} — pass --domain",
+                                 cands=", ".join(d.dir.name for d in cands)))
         domain = cands[0]
     released = to_release(domains, domain)
     if domain.reload_kind == "ours" and not any(domain.real_paths().values()) and not released:
-        raise Refused(f"{domain.name} is already the bot's (reloadcmd {RELOAD_CMD})")
+        raise Refused(phrase("already_bot_reloadcmd", "{name} is already the bot's (reloadcmd {reload_cmd})",
+                             name=domain.name, reload_cmd=RELOAD_CMD))
     before = dict(domain.real_paths())
     before["Le_ReloadCmd"] = domain.reloadcmd
     after = {k: "" for k in _REAL_KEYS}
@@ -2339,8 +2455,9 @@ def expect_release(ctx: Ctx, released: Sequence[AcmeDomain], expected: Sequence[
         return
     got = sorted(ctx.unroot(d.dir) for d in released)
     if got != sorted(expected):
-        raise Refused("the acme.sh domains to release changed since the plan "
-                      f"({', '.join(sorted(expected)) or 'none'} → {', '.join(got) or 'none'}) — plan again")
+        raise Refused(phrase("acme_sh_domains_release_changed_since", "the acme.sh domains to release changed since the plan ({expected} → {got}) — plan again",
+                             expected=', '.join(sorted(expected)) or phrase("none", "none"),
+                             got=', '.join(got) or phrase("none", "none")))
 
 
 def release_entry(ctx: Ctx, d: AcmeDomain) -> dict[str, Any]:
@@ -2371,8 +2488,8 @@ def expect_pair(ctx: Ctx, domain: AcmeDomain | None, expected: str | None) -> No
     except (Refused, Cannot):
         now = "unreadable"
     if now != expected[:16]:
-        raise Refused(f"{domain.name}: acme.sh's certificate changed since the plan ({expected[:16]} → {now}) — "
-                      "plan again")
+        raise Refused(phrase("acme_sh_certificate_changed_since_plan_2", "{name}: acme.sh's certificate changed since the plan ({expected} → {now}) — plan again",
+                             name=domain.name, expected=expected[:16], now=now))
 
 
 def adopt(ctx: Ctx, explicit: str | None, *, dry_run: bool, expect: str | None = None,
@@ -2535,7 +2652,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 def emit(args: argparse.Namespace, report: Mapping[str, Any], human: str) -> None:
     if getattr(args, "json", False):
-        print(json.dumps(report, sort_keys=True))
+        print(json.dumps(coded(report), sort_keys=True))
     else:
         print(human)
 
@@ -2615,7 +2732,7 @@ def main(argv: list[str]) -> int:
     except Refused as exc:
         message = redact(ctx, str(exc))
         if getattr(args, "json", False):
-            print(json.dumps({"ok": False, "refused": message}))
+            print(json.dumps(coded({"ok": False, "refused": str(exc)}, lambda text: redact(ctx, text))))
         print(f"vpn-bot-cert: refused: {message}", file=sys.stderr)
         return EXIT_REFUSED
     except (Cannot, OSError) as exc:
@@ -2623,7 +2740,7 @@ def main(argv: list[str]) -> int:
         # documented exits — with --json the caller still gets its JSON, not a traceback.
         message = redact(ctx, str(exc))
         if getattr(args, "json", False):
-            print(json.dumps({"ok": False, "error": message}))
+            print(json.dumps(coded({"ok": False, "error": str(exc)}, lambda text: redact(ctx, text))))
         print(f"vpn-bot-cert: {message}", file=sys.stderr)
         return EXIT_CANNOT
 

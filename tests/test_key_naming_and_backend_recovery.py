@@ -284,6 +284,7 @@ def test_degraded_backend_refusal_is_shown_in_the_actor_locale() -> None:
     """The refusal had no i18n key, so an English-speaking user got the raw
     Russian exception text (audit Z03-009)."""
     import i18n
+    from bot.details import split_details
     from bot.handlers.common import service_error_text
 
     health = BackendHealth()
@@ -294,7 +295,11 @@ def test_degraded_backend_refusal_is_shown_in_the_actor_locale() -> None:
     with i18n.use_locale("en"):
         english = service_error_text(caught.value)
     assert english.startswith("AWG operations are temporarily blocked: the backend is degraded (reconcile failed).")
-    assert service_error_text(caught.value) == str(caught.value)
+    with i18n.use_locale("ru"):
+        phrase, details = split_details(service_error_text(caught.value))
+    # The log's text names the reason in English; the reader gets a phrase, and the reason under it.
+    assert "(reconcile failed)" in str(caught.value) and "reconcile failed" not in phrase
+    assert phrase.startswith("Действия с AWG временно заблокированы") and "reconcile failed" in details
 
 
 def test_xray_apply_failed_recovered_when_client_present(tmp_path: Path) -> None:

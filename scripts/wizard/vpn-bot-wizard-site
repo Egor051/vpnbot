@@ -60,6 +60,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "site"
 SITE_HELPER = "/usr/local/sbin/vpn-bot-site"
 PLAN_ARTIFACT = "site-plan.json"
@@ -160,7 +161,7 @@ def short(sha: object) -> str:
 def _listed(prefix: str, items: list[str], total: int) -> list[str]:
     lines = [f"  {prefix} {item}" for item in items[:MAX_LISTED]]
     if total > len(lines):
-        lines.append(f"  … and {total - len(lines)} more")
+        lines.append(phrase("more_5", "  … and {total} more", total=total - len(lines)))
     return lines
 
 
@@ -169,81 +170,93 @@ def plan_text(plan: dict[str, Any], recovered: str = "") -> str:
     if recovered:
         lines += [f"⚠ {recovered}", ""]
     action = plan.get("action")
-    lines.append(f"{'deploy an archive' if action == 'deploy' else 'back to the kept version'} → "
-                 f"{plan.get('docroot') or '?'} ({plan.get('domain') or '?'})")
+    where = {"path": plan.get("docroot") or "?", "name": plan.get("domain") or "?"}
+    lines.append(phrase("deploy_archive_to", "deploy an archive → {path} ({name})", **where) if action == "deploy"
+                 else phrase("back_kept_version_to", "back to the kept version → {path} ({name})", **where))
     cur = plan.get("current") or {}
     new = plan.get("new") or {}
     if cur:
-        origin = f"deployed {cur['deployed_at']}" if cur.get("known") and cur.get("deployed_at") else "not deployed by the bot"
-        lines.append(f"Now: {short(cur.get('tree'))} · {cur.get('pages', 0)} page(s), {cur.get('files', 0)} file(s), "
-                     f"{size_text(cur.get('bytes'))} · {origin if cur.get('exists') else 'no site yet'}")
+        origin = phrase("deployed", "deployed {deployed_at}", deployed_at=cur['deployed_at']) if cur.get("known") and cur.get("deployed_at") else phrase("not_deployed_bot", "not deployed by the bot")
+        lines.append(phrase("now_page_file", "Now: {tree} · {pages} page(s), {files} file(s), {bytes} · {origin}",
+                            tree=short(cur.get('tree')), pages=cur.get('pages', 0), files=cur.get('files', 0),
+                            bytes=size_text(cur.get('bytes')),
+                            origin=origin if cur.get('exists') else phrase("no_site_yet", "no site yet")))
     if new:
-        src = f"archive {short(new.get('archive'))}" if action == "deploy" else f"kept {new.get('release')}"
+        src = phrase("archive", "archive {archive}", archive=short(new.get('archive'))) if action == "deploy" else phrase("kept_5", "kept {release}",
+                                                                                       release=new.get('release'))
         extra = ""
         if new.get("unwrapped"):
-            extra += f", its folder {new['unwrapped']} unwrapped"
+            extra += phrase("folder_unwrapped", ", its folder {unwrapped} unwrapped", unwrapped=new['unwrapped'])
         if new.get("skipped"):
-            extra += f", {new['skipped']} junk entr(ies) skipped"
-        lines.append(f"New: {short(new.get('tree'))} · {new.get('pages', 0)} page(s), {new.get('files', 0)} file(s), "
-                     f"{size_text(new.get('bytes'))} · {src}{extra}")
+            extra += phrase("junk_entr_ies_skipped", ", {skipped} junk entr(ies) skipped", skipped=new['skipped'])
+        lines.append(phrase("new_page_file", "New: {tree} · {pages} page(s), {files} file(s), {bytes} · {src}{extra}",
+                            tree=short(new.get('tree')), pages=new.get('pages', 0), files=new.get('files', 0),
+                            bytes=size_text(new.get('bytes')), src=src, extra=extra))
     if plan.get("nothing_to_do"):
-        lines += ["", "Nothing to do: the site already is this version."]
+        lines += ["", phrase("nothing_do_site_already_version_2", "Nothing to do: the site already is this version.")]
     diff = plan.get("diff") or {}
     if diff and not plan.get("nothing_to_do"):
-        lines += ["", f"Files: +{diff.get('n_added', 0)} −{diff.get('n_removed', 0)} ~{diff.get('n_changed', 0)} "
-                      f"(={diff.get('n_same', 0)})"]
+        lines += ["", phrase("files_2", "Files: +{n_added} −{n_removed} ~{n_changed} (={n_same})",
+                             n_added=diff.get('n_added', 0), n_removed=diff.get('n_removed', 0),
+                             n_changed=diff.get('n_changed', 0), n_same=diff.get('n_same', 0))]
         lines += _listed("+", list(diff.get("added") or []), int(diff.get("n_added") or 0))
         lines += _listed("−", list(diff.get("removed") or []), int(diff.get("n_removed") or 0))
         lines += _listed("~", list(diff.get("changed") or []), int(diff.get("n_changed") or 0))
         pages = plan.get("pages") or {}
-        lines.append(f"Pages: {pages.get('before', 0)} → {pages.get('after', 0)}")
+        lines.append(phrase("pages", "Pages: {before} → {after}", before=pages.get('before', 0), after=pages.get('after', 0)))
         lines += _listed("+", list(pages.get("added") or []), len(pages.get("added") or []))
         lines += _listed("−", list(pages.get("removed") or []), len(pages.get("removed") or []))
     spx = plan.get("spx") or {}
     if spx and not plan.get("nothing_to_do"):
         if not spx.get("enabled"):
-            lines.append("spiderX: off (XRAY_SPIDER_X_POOL is empty) — not touched")
+            lines.append(phrase("spiderx_off_xray_spider_x_pool", "spiderX: off (XRAY_SPIDER_X_POOL is empty) — not touched"))
         elif not spx.get("changed"):
-            lines.append(f"spiderX pool (XRAY_SPIDER_X_POOL): {len(spx.get('before') or [])} path(s), all on the new site — unchanged")
+            lines.append(phrase("spiderx_pool_xray_spider_x_pool", "spiderX pool (XRAY_SPIDER_X_POOL): {count} path(s), all on the new site — unchanged",
+                                count=len(spx.get('before') or [])))
         else:
-            lines.append(f"spiderX pool (XRAY_SPIDER_X_POOL, .env backed up first): {len(spx.get('before') or [])} → "
-                         f"{len(spx.get('after') or [])} path(s)")
+            lines.append(phrase("spiderx_pool_xray_spider_x_pool_2", "spiderX pool (XRAY_SPIDER_X_POOL, .env backed up first): {count} → {count2} path(s)",
+                                count=len(spx.get('before') or []), count2=len(spx.get('after') or [])))
             if spx.get("removed"):
                 lines.append("  − " + ", ".join(spx["removed"][:MAX_LISTED]) + (" …" if len(spx["removed"]) > MAX_LISTED else ""))
             if spx.get("added"):
                 lines.append("  + " + ", ".join(spx["added"][:MAX_LISTED]) + (" …" if len(spx["added"]) > MAX_LISTED else ""))
             moved, total = spx.get("keys_moved"), spx.get("keys_with_spx")
-            keys = (f"{moved} of {total} key(s) with a stored spx" if isinstance(moved, int) and isinstance(total, int)
-                    else "the keys")
-            lines.append(f"  {keys} whose path leaves the pool get one of the new site (the bot re-lays them after the run)")
-            lines.append("  vpn-bot-subscription and the bot restart to read the pool")
+            keys = (phrase("key_stored_spx", "{moved} of {total} key(s) with a stored spx", moved=moved, total=total) if isinstance(moved, int) and isinstance(total, int)
+                    else phrase("keys", "the keys"))
+            lines.append(phrase("whose_path_leaves_pool_get_one", "  {keys} whose path leaves the pool get one of the new site (the bot re-lays them after the run)",
+                                keys=keys))
+            lines.append(phrase("vpn_bot_subscription_bot_restart_read", "  vpn-bot-subscription and the bot restart to read the pool"))
     store = plan.get("store") or {}
     if store and not plan.get("nothing_to_do"):
         if store.get("save_as"):
-            kept = f"Kept versions: the replaced one is kept ({store['save_as']}), the last {store.get('keep')}"
+            kept = phrase("kept_versions_replaced_one_kept_last", "Kept versions: the replaced one is kept ({save_as}), the last {keep}",
+                          save_as=store['save_as'], keep=store.get('keep'))
         else:
-            kept = f"Kept versions: nothing to keep (no site yet), the last {store.get('keep')}"
+            kept = phrase("kept_versions_nothing_keep_no_site", "Kept versions: nothing to keep (no site yet), the last {keep}",
+                          keep=store.get('keep'))
         if store.get("drop"):
-            kept += f"; dropped: {', '.join(store['drop'])}"
+            kept += phrase("dropped_2", "; dropped: {drop}", drop=', '.join(store['drop']))
         lines.append(kept)
-        lines.append("Swap: the new tree next to the docroot, then one atomic exchange of the two directories; "
-                     "nginx's configuration and the certificate are not touched")
+        lines.append(phrase("swap_new_tree_next_docroot_then", "Swap: the new tree next to the docroot, then one atomic exchange of the two directories; nginx's configuration and the certificate are not touched"))
     hy2 = plan.get("hy2") or {}
     layout = hy2.get("layout")
     if layout == "proxy":
-        lines.append(f"Hysteria2 masquerade: proxies to {hy2.get('detail')} — the same site")
+        lines.append(phrase("hysteria2_masquerade_proxies_same_site", "Hysteria2 masquerade: proxies to {detail} — the same site",
+                            detail=hy2.get('detail')))
     elif layout == "file":
-        lines.append(f"Hysteria2 masquerade: its own copy ({hy2.get('detail')})")
+        lines.append(phrase("hysteria2_masquerade_own_copy", "Hysteria2 masquerade: its own copy ({detail})",
+                            detail=hy2.get('detail')))
     checks = plan.get("checks") or []
     if checks:
-        lines.append("Before the change: " + "; ".join(f"{'✓' if c.get('ok') else '✗'} {c.get('text')}" for c in checks))
+        lines.append(phrase("before_change", "Before the change: {checks}",
+                            checks="; ".join(f"{'✓' if c.get('ok') else '✗'} {c.get('text')}" for c in checks)))
     for w in plan.get("warnings") or []:
         lines.append(f"⚠ {w}")
     for b in plan.get("blocking") or []:
         lines.append(f"⛔ {b}")
     if not plan.get("blocking") and not plan.get("nothing_to_do"):
-        lines.append("Verify: GET / and every page 200 over HTTP/2, ALPN h2, the domain's certificate; a failure rolls back")
-    lines.append(f"plan {short(plan.get('sha256'))}")
+        lines.append(phrase("verify_get_every_page_200_over", "Verify: GET / and every page 200 over HTTP/2, ALPN h2, the domain's certificate; a failure rolls back"))
+    lines.append(phrase("plan_4", "plan {sha256}", sha256=short(plan.get('sha256'))))
     return "\n".join(lines)
 
 
@@ -256,11 +269,12 @@ def recover(ctx: Any) -> tuple[bool, str]:
     rc, objects, rest = stream(ctx, helper_argv("recover", "--json"), timeout=ROLLBACK_TIMEOUT)
     result = result_of(objects)
     if rc != 0 or not result.get("ok"):
-        return False, f"an unfinished change of the site could not be rolled back: " \
-                      f"{'; '.join(result.get('rollback_errors') or []) or result.get('detail') or rest[-300:] or f'exit {rc}'}"
+        return False, phrase("unfinished_change_site_could_not_rolled", "an unfinished change of the site could not be rolled back: {rollback_errors}",
+                             rollback_errors='; '.join(result.get('rollback_errors') or []) or result.get('detail') or rest[-300:] or phrase("exit_3", "exit {rc}", rc=rc))
     if result.get("nothing_to_do"):
         return True, ""
-    return True, f"run #{result.get('run')} had left its change of the site unfinished: rolled back first"
+    return True, phrase("run_had_left_change_site_unfinished", "run #{run} had left its change of the site unfinished: rolled back first",
+                        run=result.get('run'))
 
 
 def step_plan(ctx: Any) -> int:
@@ -272,14 +286,16 @@ def step_plan(ctx: Any) -> int:
     args = ["plan", action, "--run", str(ctx.run_id), "--json"]
     if action == "deploy":
         if not ctx.params.get("digest"):
-            ctx.event("plan", text="deploy needs the archive's digest: send the archive to the bot again")
+            ctx.event("plan", text=phrase("deploy_needs_archive_digest_send_archive", "deploy needs the archive's digest: send the archive to the bot again"))
             return 1
         args += ["--digest", ctx.params["digest"]]
     rc, objects, rest = stream(ctx, helper_argv(*args), timeout=PLAN_TIMEOUT)
     plan = result_of(objects)
     if not plan.get("sha256"):
-        reason = "; ".join(plan.get("blocking") or []) or plan.get("detail") or (rest.splitlines()[-1:] or [f"exit {rc}"])[0]
-        ctx.event("plan", text=(f"⚠ {recovered}\n" if recovered else "") + f"plan failed (exit {rc}): {reason}")
+        reason = "; ".join(plan.get("blocking") or []) or plan.get("detail") or (rest.splitlines()[-1:] or [phrase("exit_3", "exit {rc}",
+                                                                                                                   rc=rc)])[0]
+        ctx.event("plan", text=phrase("plan_failed_exit_2", "{recovered}plan failed (exit {rc}): {reason}",
+                                      recovered=f"⚠ {recovered}\n" if recovered else "", rc=rc, reason=reason))
         return 1
     spx = plan.get("spx") or {}
     lib.write_private(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT), json.dumps({
@@ -295,9 +311,9 @@ def load_plan(ctx: Any) -> dict[str, Any]:
     try:
         data = json.loads(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise lib.WizardError("no plan of this run: plan it first") from None
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first")) from None
     if data.get("action") != ctx.params["action"]:
-        raise lib.WizardError("the plan is of another action")
+        raise lib.WizardError(phrase("plan_another_action", "the plan is of another action"))
     return dict(data)
 
 
@@ -328,20 +344,23 @@ def step_apply(ctx: Any) -> int:
         planned["applied"] = not result.get("nothing_to_do")
         save_plan(ctx, planned)
         if result.get("nothing_to_do"):
-            text = "nothing to do: the site already is this version"
+            text = phrase("nothing_do_site_already_version", "nothing to do: the site already is this version")
         else:
-            how = "one atomic exchange" if result.get("atomic", True) else "two renames (no RENAME_EXCHANGE here)"
-            text = f"the site is {short(result.get('tree'))} ({how})" + (
-                "; XRAY_SPIDER_X_POOL follows its pages" if result.get("env_changed") else "")
+            how = phrase("one_atomic_exchange", "one atomic exchange") if result.get("atomic", True) else phrase("two_renames_no_rename_exchange_here", "two renames (no RENAME_EXCHANGE here)")
+            text = phrase("site_3", "the site is {tree} ({how}){env_changed}",
+                          tree=short(result.get('tree')), how=how,
+                          env_changed=phrase("xray_spider_x_pool_follows_pages", "; XRAY_SPIDER_X_POOL follows its pages") if result.get("env_changed") else "")
         ctx.event("result", text=text, verdict="ok")
         return 0
     if result.get("error") == "plan_changed":
-        text = "the site, the archive or the pool changed since the plan: nothing was changed — start again"
+        text = phrase("site_archive_pool_changed_since_plan_2", "the site, the archive or the pool changed since the plan: nothing was changed — start again")
     elif result.get("error") == "step_failed":
-        text = f"step {result.get('failed_step')} failed: {result.get('detail')}; rolled back" + (
-            f" INCOMPLETELY: {'; '.join(result.get('rollback_errors') or [])}" if result.get("rollback_errors") else "")
+        text = phrase("step_failed_rolled_back", "step {failed_step} failed: {detail}; rolled back{rollback_errors}",
+                      failed_step=result.get('failed_step'), detail=result.get('detail'),
+                      rollback_errors=phrase("incompletely_2", " INCOMPLETELY: {rollback_errors}", rollback_errors='; '.join(result.get('rollback_errors') or [])) if result.get("rollback_errors") else "")
     else:
-        text = f"refused (exit {rc}): {result.get('detail') or '; '.join(result.get('blocking') or []) or rest[-300:]}"
+        text = phrase("refused_exit", "refused (exit {rc}): {detail}",
+                      rc=rc, detail=result.get('detail') or '; '.join(result.get('blocking') or []) or rest[-300:])
     ctx.event("result", text=text, verdict="failed")
     return 1
 
@@ -360,27 +379,34 @@ def step_verify(ctx: Any) -> int:
         bad = [c for c in pages if not c.get("ok")]
         if bad:
             listed = "; ".join(str(c.get("text")) for c in bad[:MAX_LISTED]) + (" …" if len(bad) > MAX_LISTED else "")
-            ctx.event("item", level="red", key="pages", text=f"{len(bad)} of {len(pages)} page(s) do not answer 200 over h2: {listed}")
+            ctx.event("item", level="red", key="pages", text=phrase("page_do_not_answer_200_over", "{count} of {count2} page(s) do not answer 200 over h2: {listed}",
+                                                                    count=len(bad), count2=len(pages), listed=listed))
         else:
-            ctx.event("item", level="green", key="pages", text=f"all {len(pages)} page(s) answer 200 over HTTP/2")
+            ctx.event("item", level="green", key="pages", text=phrase("all_page_answer_200_over_http", "all {count} page(s) answer 200 over HTTP/2",
+                                                                      count=len(pages)))
     if rc != 0 or not result.get("ok"):
-        bad_text = [str(c.get("text")) for c in checks if not c.get("ok")][:MAX_LISTED] or [rest[-300:] or f"exit {rc}"]
-        ctx.event("result", text="verify: " + "; ".join(bad_text), verdict="failed")
+        bad_text = [str(c.get("text")) for c in checks if not c.get("ok")][:MAX_LISTED] or [rest[-300:] or phrase("exit_3", "exit {rc}",
+                                                                                                                  rc=rc)]
+        ctx.event("result", text=phrase("verify_2", "verify: {bad_text}", bad_text="; ".join(bad_text)), verdict="failed")
         return 1
     if not planned.get("applied", True):
-        ctx.event("result", text=f"the site already was this version: {len(pages)} page(s) answer 200", verdict="ok")
+        ctx.event("result", text=phrase("site_already_version_page_answer_200", "the site already was this version: {count} page(s) answer 200",
+                                        count=len(pages)), verdict="ok")
         return 0
     crc, cobjects, crest = stream(ctx, helper_argv("commit", "--run", str(ctx.run_id), "--json"), timeout=PLAN_TIMEOUT)
     commit = result_of(cobjects)
     if crc != 0 or not commit.get("ok"):
-        ctx.event("result", text=f"verify ok, but the change could not be committed: {commit.get('detail') or crest[-200:]}",
+        ctx.event("result", text=phrase("verify_ok_but_change_could_not", "verify ok, but the change could not be committed: {detail}",
+                                        detail=commit.get('detail') or crest[-200:]),
                   verdict="failed")
         return 1
-    parts = [f"the new site answers: {len(pages)} page(s) 200 over HTTP/2"]
+    parts = [phrase("new_site_answers_page_200_over", "the new site answers: {count} page(s) 200 over HTTP/2",
+                    count=len(pages))]
     if commit.get("kept"):
-        parts.append(f"the replaced version kept ({Path(str(commit['kept'])).name})")
+        parts.append(phrase("replaced_version_kept", "the replaced version kept ({name})",
+                            name=Path(str(commit['kept'])).name))
     if commit.get("dropped"):
-        parts.append(f"dropped {', '.join(commit['dropped'])}")
+        parts.append(phrase("dropped_3", "dropped {dropped}", dropped=', '.join(commit['dropped'])))
     parts += [str(w) for w in commit.get("warnings") or []]
     if commit.get("pool_changed"):
         # The pool is read at start: vpn-bot-subscription renders the rotating spx of the
@@ -389,9 +415,10 @@ def step_verify(ctx: Any) -> int:
         src, _ = lib.run_cmd(["systemctl", "try-restart", SUBSCRIPTION_UNIT], log=ctx.log)
         brc, _ = lib.run_cmd(["systemctl", "try-restart", "--no-block", BOT_UNIT], log=ctx.log)
         pool = commit.get("pool") or []
-        parts.append(f"XRAY_SPIDER_X_POOL: {len(pool)} path(s) of the new site; "
-                     + ("the subscription endpoint restarted" if src == 0 else "restart vpn-bot-subscription to read it")
-                     + ("; the bot restarts to read it" if brc == 0 else "; restart the bot to read it"))
+        parts.append(phrase("xray_spider_x_pool_path_new", "XRAY_SPIDER_X_POOL: {count} path(s) of the new site; {src}; {brc}",
+                            count=len(pool),
+                            src=phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if src == 0 else phrase("restart_vpn_bot_subscription_read", "restart vpn-bot-subscription to read it"),
+                            brc=phrase("bot_restarts_read", "the bot restarts to read it") if brc == 0 else phrase("restart_bot_read", "restart the bot to read it")))
     ctx.event("result", text="; ".join(parts), verdict="ok")
     return 0
 
@@ -400,10 +427,11 @@ def step_rollback(ctx: Any) -> int:
     rc, objects, rest = stream(ctx, helper_argv("rollback", "--run", str(ctx.run_id), "--json"), timeout=ROLLBACK_TIMEOUT)
     result = result_of(objects)
     if rc == 0 and result.get("ok"):
-        ctx.event("result", text="rolled back: the site is the one the plan found" if not result.get("nothing_to_do")
-                  else "nothing to roll back", verdict="ok")
+        ctx.event("result", text=phrase("rolled_back_site_one_plan_found", "rolled back: the site is the one the plan found") if not result.get("nothing_to_do")
+                  else phrase("nothing_roll_back", "nothing to roll back"), verdict="ok")
         return 0
-    ctx.event("result", text=f"rollback incomplete (exit {rc}): {'; '.join(result.get('rollback_errors') or []) or rest[-300:]}",
+    ctx.event("result", text=phrase("rollback_incomplete_exit", "rollback incomplete (exit {rc}): {rollback_errors}",
+                                    rc=rc, rollback_errors='; '.join(result.get('rollback_errors') or []) or rest[-300:]),
               verdict="failed")
     return 1
 

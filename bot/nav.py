@@ -57,7 +57,7 @@ FSM_KEY = "nav_origin"
 
 # The callbacks of THE relay screen and of the screens nested in it: the list, a
 # relay's card and everything under it, the pairing codes, «🛟 Режим фолбэка»,
-# «🛡 Довести до нормы» and «🧹 Убрать чужой override». Only these carry the origin:
+# «🛡 Довести до нормы» and «🧹 Убрать чужую настройку входа». Only these carry the origin:
 # a button that leaves the section (the wizard's menu, the admin panel) does not, so
 # the origin never leaks into a section entered afterwards.
 SECTION_PREFIXES = ("admin:relays", "admin:relay:", "admin:rpair:", "admin:fb", "rhard:", "rsov:")

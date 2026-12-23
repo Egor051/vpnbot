@@ -103,6 +103,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "selfcheck"
 UFW_HELPER = "/usr/local/sbin/vpn-bot-ufw-apply"
 # WARP: the bot's defaults; .env overrides them exactly as config/settings.py does.
@@ -139,9 +140,9 @@ _REGISTRY_RE = re.compile(r'^\s*"([^"|]+)\|([^"|]+?)(?:\|([^"|]+)(?:\|([^"|]+)(?
 
 
 # Items that the bot shows in its own language: the event carries `msg` (the bot
-# renders i18n key `wizard_item_<msg>` with `args`) next to the English `text`, which
-# stays the log line and the fallback for a bot that does not know the key. These
-# English templates equal i18n/en.py (tests/test_wizard_helpers.py keeps them in step).
+# renders i18n key `svc_<msg>` with `args`) next to the English `text`, which stays the
+# log line and the technical details for a bot that does not know the key. These
+# English templates equal i18n/service_en.py (tests/test_wizard_helpers.py keeps them in step).
 MESSAGES = {
     "warp_not_deployed": "WARP is not deployed on this host — nothing to check",
     "warp_disabled": "WARP is turned off by the administrator (warp_settings.enabled = 0)",
@@ -215,7 +216,8 @@ def app_env() -> dict[str, str]:
 def check_listeners(ctx: Any, items: Items) -> None:
     helper = lib.host_path(UFW_HELPER) if lib.SELFTEST else Path(UFW_HELPER)
     if not lib.SELFTEST and not os.access(helper, os.X_OK):
-        items.add("yellow", "listeners", f"{UFW_HELPER} is not installed — listeners not checked (run a deploy)")
+        items.add("yellow", "listeners", phrase("not_installed_listeners_not_checked_run", "{ufw_helper} is not installed — listeners not checked (run a deploy)",
+                                                ufw_helper=UFW_HELPER))
         return
     rc, out = ctx.run(["vpn-bot-ufw-apply" if lib.SELFTEST else UFW_HELPER, "listeners"], timeout=120)
     verdict = ""
@@ -225,13 +227,15 @@ def check_listeners(ctx: Any, items: Items) -> None:
             verdict = line.split("=", 1)[1].strip()
         elif line.startswith("listener=FAIL|"):
             parts = line.split("|")
-            fails.append(f"{parts[2]}/{parts[1].split('=')[-1]} on {parts[3]}" if len(parts) > 3 else line)
+            fails.append(f"{parts[2]}/{parts[1].split('=')[-1]} ({parts[3]})" if len(parts) > 3 else line)
     if verdict == "ok":
-        items.add("green", "listeners", "every public listener is allowed by the firewall set or declared closed")
+        items.add("green", "listeners", phrase("every_public_listener_allowed_firewall_set", "every public listener is allowed by the firewall set or declared closed"))
     elif verdict == "fail":
-        items.add("red", "listeners", "not in the firewall set and not declared closed: " + ", ".join(fails[:8]))
+        items.add("red", "listeners", phrase("not_firewall_set_not_declared_closed", "not in the firewall set and not declared closed: {fails}",
+                                             fails=", ".join(fails[:8])))
     else:
-        items.add("yellow", "listeners", f"listener check gave no verdict (exit {rc})")
+        items.add("yellow", "listeners", phrase("listener_check_gave_no_verdict_exit", "listener check gave no verdict (exit {rc})",
+                                                rc=rc))
 
 
 def warp_deployed(ctx: Any, conf: str = WARP_CONF) -> bool:
@@ -643,13 +647,14 @@ def judge_egress(ctx: Any, items: Items, mode: str, *, addr: str, protos: str, i
 def check_failed_units(ctx: Any, items: Items) -> None:
     rc, out = ctx.run(["systemctl", "--failed", "--plain", "--no-legend", "--no-pager"])
     if rc != 0:
-        items.add("yellow", "failed_units", f"systemctl --failed did not answer (exit {rc})")
+        items.add("yellow", "failed_units", phrase("systemctl_failed_did_not_answer_exit", "systemctl --failed did not answer (exit {rc})",
+                                                   rc=rc))
         return
     failed = [line.split()[0] for line in out.splitlines() if line.strip()]
     if failed:
-        items.add("red", "failed_units", "failed units: " + ", ".join(failed[:10]))
+        items.add("red", "failed_units", phrase("failed_units_2", "failed units: {failed}", failed=", ".join(failed[:10])))
     else:
-        items.add("green", "failed_units", "no failed units")
+        items.add("green", "failed_units", phrase("no_failed_units", "no failed units"))
 
 
 def cert_not_after(ctx: Any, path: Path) -> float | None:
@@ -666,12 +671,14 @@ def cert_not_after(ctx: Any, path: Path) -> float | None:
 def judge_cert(ctx: Any, items: Items, key: str, label: str, path: Path, extra: str = "") -> str:
     not_after = cert_not_after(ctx, path)
     if not_after is None:
-        items.add("yellow", key, f"{label}: cannot read the expiry of {path}")
+        items.add("yellow", key, phrase("cannot_read_expiry", "{label}: cannot read the expiry of {path}",
+                                        label=label, path=path))
         return "yellow"
     days = (not_after - time.time()) / 86400
     level = "red" if days < CERT_RED_DAYS else "yellow" if days < CERT_YELLOW_DAYS else "green"
     when = time.strftime("%Y-%m-%d", time.gmtime(not_after))
-    items.add(level, key, f"{label}: {days:.0f} days left (until {when}){extra}")
+    items.add(level, key, phrase("days_left_until_2", "{label}: {days} days left (until {when}){extra}",
+                                 label=label, days=format(days, ".0f"), when=when, extra=extra))
     return level
 
 
@@ -724,10 +731,12 @@ def cert_helper_items(ctx: Any, items: Items) -> bool:
     dom = next((d for d in report.get("domains", []) if d.get("name") == name), None)
     readers = [c["name"] for c in report.get("consumers", []) if c.get("installed")]
     if dom is None:
-        items.add("green", "certs", "no certificate is managed here and no reader of one is installed")
+        items.add("green", "certs", phrase("no_certificate_managed_here_no_reader", "no certificate is managed here and no reader of one is installed"))
     else:
-        items.add("green", "certs", f"{name}: {dom.get('days_left', 0):.0f} days left (until {dom.get('not_after')}); "
-                                    f"reloadcmd = vpn-bot-cert deploy; current at {', '.join(readers) or 'no reader'}")
+        items.add("green", "certs", phrase("days_left_until_reloadcmd_vpn_bot", "{name}: {days_left} days left (until {not_after}); reloadcmd = vpn-bot-cert deploy; current at {readers}",
+                                           name=name, days_left=format(dom.get('days_left', 0), ".0f"),
+                                           not_after=dom.get('not_after'),
+                                           readers=', '.join(readers) or phrase("no_reader", "no reader")))
     return True
 
 
@@ -740,13 +749,16 @@ def check_certs(ctx: Any, items: Items) -> None:
         reload_cmd = conf.get("Le_ReloadCmd", "").strip()
         cer = d / f"{domain}.cer"
         if not reload_cmd:
-            items.add("yellow", f"cert:{domain}:reload", f"{domain}: acme.sh has no reloadcmd — a renewed certificate is not picked up by nginx/hysteria/subscription")
+            items.add("yellow", f"cert:{domain}:reload", phrase("acme_sh_has_no_reloadcmd_renewed", "{domain}: acme.sh has no reloadcmd — a renewed certificate is not picked up by nginx/hysteria/subscription",
+                                                                domain=domain))
         else:
-            items.add("green", f"cert:{domain}:reload", f"{domain}: acme.sh reloadcmd is set")
+            items.add("green", f"cert:{domain}:reload", phrase("acme_sh_reloadcmd_set", "{domain}: acme.sh reloadcmd is set",
+                                                               domain=domain))
         if cer.is_file():
             judge_cert(ctx, items, f"cert:{domain}", domain, cer)
         else:
-            items.add("yellow", f"cert:{domain}", f"{domain}: {cer.name} is missing in {d}")
+            items.add("yellow", f"cert:{domain}", phrase("missing_5", "{domain}: {name} is missing in {d}",
+                                                         domain=domain, name=cer.name, d=d))
     certs = list(FIXED_CERTS)
     sub = app_env().get("SUBSCRIPTION_TLS_CERT", "").strip()
     if sub:
@@ -757,7 +769,7 @@ def check_certs(ctx: Any, items: Items) -> None:
             seen += 1
             judge_cert(ctx, items, f"cert:{raw}", raw, path)
     if not seen:
-        items.add("green", "certs", "no acme.sh certificate and no TLS certificate file on this host")
+        items.add("green", "certs", phrase("no_acme_sh_certificate_no_tls", "no acme.sh certificate and no TLS certificate file on this host"))
 
 
 def parse_registry(text: str, role: str) -> list[tuple[str, str, str]]:
@@ -783,7 +795,8 @@ def check_helpers(ctx: Any, items: Items) -> None:
     try:
         text = deploy.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        items.add("yellow", "helpers", f"{deploy} is not readable — helper drift not checked")
+        items.add("yellow", "helpers", phrase("not_readable_helper_drift_not_checked", "{deploy} is not readable — helper drift not checked",
+                                              deploy=deploy))
         return
     role = app_env().get("NODE_ROLE", "").strip() or "main"
     drift, missing = [], []
@@ -801,11 +814,14 @@ def check_helpers(ctx: Any, items: Items) -> None:
         if not same:
             drift.append(Path(dst).name)
     if missing:
-        items.add("red", "helpers", "required helper(s) not installed: " + ", ".join(missing) + " — run a deploy")
+        items.add("red", "helpers", phrase("required_helper_not_installed_run_deploy", "required helper(s) not installed: {missing} — run a deploy",
+                                           missing=", ".join(missing)))
     if drift:
-        items.add("yellow", "helpers", "installed copy differs from the checkout: " + ", ".join(drift) + " — the next deploy refreshes them")
+        items.add("yellow", "helpers", phrase("installed_copy_differs_from_checkout_next", "installed copy differs from the checkout: {drift} — the next deploy refreshes them",
+                                              drift=", ".join(drift)))
     if not missing and not drift:
-        items.add("green", "helpers", f"{len(entries)} out-of-repo helper(s) of role {role} match the checkout")
+        items.add("green", "helpers", phrase("out_repo_helper_role_match_checkout", "{count} out-of-repo helper(s) of role {role} match the checkout",
+                                             count=len(entries), role=role))
 
 
 def _owner(st: os.stat_result) -> str:
@@ -828,14 +844,16 @@ def check_perms(ctx: Any, items: Items) -> None:
         try:
             st = os.stat(path, follow_symlinks=False)
         except FileNotFoundError:
-            problems.append(f"{path} is missing")
+            problems.append(phrase("missing", "{path} is missing", path=path))
             continue
         mode = st.st_mode & 0o777
         owner = _owner(st)
         if mode & ~max_mode:
-            problems.append(f"{path} mode {mode:04o} (want {max_mode:04o})")
+            problems.append(phrase("mode_want", "{path} mode {mode} (want {max_mode})",
+                                   path=path, mode=format(mode, "04o"), max_mode=format(max_mode, "04o")))
         elif want_owner and not lib.SELFTEST and owner != want_owner:
-            problems.append(f"{path} owner {owner} (want {want_owner})")
+            problems.append(phrase("owner_want", "{path} owner {owner} (want {want_owner})",
+                                   path=path, owner=owner, want_owner=want_owner))
         else:
             ok.append(f"{path.name} {owner} {mode:04o}")
     env_path = lib.host_path(f"{lib.APP_DIR}/.env")
@@ -843,19 +861,22 @@ def check_perms(ctx: Any, items: Items) -> None:
         st = os.stat(env_path, follow_symlinks=False)
         mode = st.st_mode & 0o777
         if mode & 0o007:
-            problems.append(f"{env_path} is world-accessible ({mode:04o}) — it holds the bot token")
+            problems.append(phrase("world_accessible_holds_bot_token", "{env_path} is world-accessible ({mode}) — it holds the bot token",
+                                   env_path=env_path, mode=format(mode, "04o")))
         elif mode & 0o020:
-            problems.append(f"{env_path} is group-writable ({mode:04o})")
+            problems.append(phrase("group_writable", "{env_path} is group-writable ({mode})",
+                                   env_path=env_path, mode=format(mode, "04o")))
         elif st.st_uid != 0 and not lib.SELFTEST:
-            problems.append(f"{env_path} owner {_owner(st)} (want root)")
+            problems.append(phrase("owner_want_root", "{env_path} owner {owner} (want root)",
+                                   env_path=env_path, owner=_owner(st)))
         else:
             ok.append(f".env {_owner(st)} {mode:04o}")
     except FileNotFoundError:
-        problems.append(f"{env_path} is missing")
+        problems.append(phrase("missing_6", "{env_path} is missing", env_path=env_path))
     if problems:
         items.add("red", "perms", "; ".join(problems))
     else:
-        items.add("green", "perms", ", ".join(ok))
+        items.add("green", "perms", phrase("permissions_as_expected", "permissions as expected: {names}", names=", ".join(ok)))
 
 
 def check_disk(ctx: Any, items: Items) -> None:
@@ -874,20 +895,22 @@ def check_disk(ctx: Any, items: Items) -> None:
         pct = 100.0 * usage.free / usage.total if usage.total else 0.0
         level = "red" if usage.free < DISK_RED_BYTES or pct < DISK_RED_PCT else "yellow" if pct < DISK_YELLOW_PCT else "green"
         worst = max(worst, level, key=("green", "yellow", "red").index)
-        lines.append(f"{raw}: {usage.free / (1 << 30):.1f} GiB free ({pct:.0f}%)")
-    items.add(worst, "disk", "; ".join(lines) or "no filesystem checked")
+        lines.append(phrase("gib_free", "{raw}: {free} GiB free ({pct}%)",
+                            raw=raw, free=format(usage.free / (1 << 30), ".1f"), pct=format(pct, ".0f")))
+    items.add(worst, "disk", "; ".join(lines) or phrase("no_filesystem_checked", "no filesystem checked"))
 
 
 def check_reboot(ctx: Any, items: Items) -> None:
     flag = lib.host_path(REBOOT_FLAG)
     if not flag.exists():
-        items.add("green", "reboot", "no reboot required")
+        items.add("green", "reboot", phrase("no_reboot_required", "no reboot required"))
         return
     try:
         pkgs = sorted(set(lib.host_path(REBOOT_PKGS).read_text(encoding="utf-8").split()))
     except OSError:
         pkgs = []
-    items.add("yellow", "reboot", "a reboot is required" + (f" ({', '.join(pkgs[:8])})" if pkgs else ""))
+    items.add("yellow", "reboot", phrase("reboot_required_2", "a reboot is required{pkgs}",
+                                         pkgs=f" ({', '.join(pkgs[:8])})" if pkgs else ""))
 
 
 def check_legacy_env(ctx: Any, items: Items) -> None:
@@ -963,7 +986,7 @@ def check_netplan(ctx: Any, items: Items) -> None:
         return
     wan = default_wan(ctx)
     if not wan:
-        items.add("yellow", "netplan", "no IPv4 default route — the WAN interface is unknown, netplan not checked")
+        items.add("yellow", "netplan", phrase("no_ipv4_default_route_wan_interface", "no IPv4 default route — the WAN interface is unknown, netplan not checked"))
         return
     # netplan merges the files in order: a later file's value wins.
     dhcp: tuple[bool, str] | None = None
@@ -1011,7 +1034,7 @@ def latest_releases(ctx: Any, components: list[str]) -> tuple[dict[str, str], st
             try:
                 release = lib.github_release(lib.RELEASE_REPOS[component])
             except (OSError, ValueError) as exc:
-                why = f"GitHub unreachable ({str(exc)[:120]})"
+                why = phrase("github_unreachable", "GitHub unreachable ({exc})", exc=str(exc)[:120])
                 continue
             if lib.core_tag_ok(component, str(release["tag_name"])):
                 tags[component] = str(release["tag_name"])
@@ -1035,23 +1058,26 @@ def check_core(ctx: Any, items: Items) -> None:
         have = lib.core_version_of(component, out) if rc == 0 else ""
         key = f"core:{component}"
         if not have:
-            items.add("yellow", key, f"`{lib.CORE_BINARIES[component]} version` printed no version")
+            items.add("yellow", key, phrase("version_printed_no_version", "`{core_binaries} version` printed no version",
+                                            core_binaries=lib.CORE_BINARIES[component]))
             continue
         notes = []
         level = "green"
         pin = pins.get(component)
         if pin and pin != have:
             level = "yellow"
-            notes.append(f"the bot pinned {pin} («⬆️ Xray / Hysteria2») — replaced outside the wizard, or a reinstall "
-                         "put the installer's version back")
+            notes.append(phrase("bot_pinned_xray_hysteria2_replaced_outside", "the bot pinned {pin} («⬆️ Xray / Hysteria2») — replaced outside the wizard, or a reinstall put the installer's version back",
+                                pin=pin))
         latest = tags.get(component)
         if latest and lib.version_tuple(latest) > lib.version_tuple(have):
             level = "yellow"
-            notes.append(f"an update is available: {latest} («🧙 Мастер → ⬆️ Xray / Hysteria2»)")
+            notes.append(phrase("update_available_xray_hysteria2", "an update is available: {latest} («🧙 Мастер настройки → ⬆️ Xray / Hysteria2»)",
+                                latest=latest))
         elif latest:
-            notes.append("the latest release")
+            notes.append(phrase("latest_release", "the latest release"))
         else:
-            notes.append(f"the latest release is unknown: {why or 'no tag'}")
+            notes.append(phrase("latest_release_unknown", "the latest release is unknown: {why}",
+                                why=why or phrase("no_tag", "no tag")))
         items.add(level, key, f"{component} {have}: " + "; ".join(notes))
 
 
@@ -1062,7 +1088,7 @@ CHECKS = (
 
 
 def step_plan(ctx: Any) -> int:
-    ctx.event("plan", text="read-only: the self-check changes nothing on the host", read_only=True)
+    ctx.event("plan", text=phrase("read_only_self_check_changes_nothing", "read-only: the self-check changes nothing on the host"), read_only=True)
     print("read-only: nothing will change")
     return 0
 
@@ -1071,11 +1097,12 @@ def step_apply(ctx: Any) -> int:
     items = Items(ctx)
     for check in CHECKS:
         name = check.__name__.removeprefix("check_")
-        ctx.say(f"checking {name}")
+        ctx.say(phrase("checking", "checking {check}", check=name))
         try:
             check(ctx, items)
         except Exception as exc:  # one broken check must not hide the others
-            items.add("yellow", name, f"the check itself failed: {type(exc).__name__}: {exc}")
+            items.add("yellow", name, phrase("check_itself_failed", "the check itself failed: {name}: {exc}",
+                                             name=type(exc).__name__, exc=exc))
     ctx.event("summary", **items.counts)
     lib.write_private(lib.artifact_path(ctx.run_id, "selfcheck.json"), json.dumps(items.counts).encode())
     print(f"green={items.counts['green']} yellow={items.counts['yellow']} red={items.counts['red']}")
@@ -1085,7 +1112,7 @@ def step_apply(ctx: Any) -> int:
 def step_verify(ctx: Any) -> int:
     summaries = [e for e in lib.read_events(ctx.run_id) if e.get("event") == "summary"]
     if not summaries:
-        print("no summary line: the checks did not finish", file=sys.stderr)
+        print(phrase("no_summary_line_checks_did_not", "no summary line: the checks did not finish"), file=sys.stderr)
         return 1
     return 0
 

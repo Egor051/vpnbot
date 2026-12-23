@@ -22,6 +22,7 @@ from services.relay_personal_key import card_warning as personal_key_warning
 from services.relay_reboot import RebootStatus, format_next, reboot_status_of, slot_time
 from services.relay_health import LEVEL_ICONS, ProbeResult
 from services.relay_pairing import format_port_specs
+from services.service_text import say, say_code, service_text
 from services.relays import (
     IssuedPairing,
     PairingOutcome,
@@ -159,7 +160,7 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
         lines.append(t("relay_agent_status_upstream", name=upstream_text(failover.current), at=since_text(failover.at)))
     units = status.get("units")
     if isinstance(units, dict):
-        lines.append(t("relay_agent_status_units", units=h(", ".join(f"{k} {v}" for k, v in sorted(units.items())))))
+        lines.append(t("relay_agent_status_units", units=h(", ".join(f"{k} — {say_code('unit_state', v)}" for k, v in sorted(units.items())))))
     check = status.get("check")
     if isinstance(check, dict):
         lines.append(t("relay_agent_status_check", rc=h(str(check.get("rc")))))
@@ -169,11 +170,12 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
     update = status.get("update")
     if isinstance(update, dict) and update.get("state"):
         lines.append(
-            t("relay_agent_status_update", state=h(str(update["state"])), message=h(str(update.get("message", ""))))
+            t("relay_agent_status_update", state=h(say_code("relay_update", update["state"])),
+              message=h(say(service_text(update, "message"))))
         )
     input_status = status.get("input_status")
     if isinstance(input_status, str) and input_status:
-        lines.append(t("relay_agent_status_input", status=h(input_status)))
+        lines.append(t("relay_agent_status_input", status=h(say(input_status))))
     jump = status.get("jump")
     if isinstance(jump, dict) and isinstance(jump.get("open"), list):
         lines.append(t("relay_agent_status_jump", open=h(", ".join(map(str, jump["open"])) or "—")))
@@ -355,7 +357,7 @@ def outcome_text(outcome: PairingOutcome) -> str:
             name=h(relay.name),
             host=h(relay.host),
             ssh=h(ssh),
-            checks=h(outcome.checks.describe()),
+            checks=h(outcome.checks.said()),
             sources=sources,
             health=health,
         )
@@ -365,7 +367,7 @@ def outcome_text(outcome: PairingOutcome) -> str:
         name=h(relay.name),
         host=h(relay.host),
         ssh=h(ssh),
-        checks=h(outcome.checks.describe()),
+        checks=h(outcome.checks.said()),
         sources=h(", ".join(str(n) for n in relay.source_ips)),
         health=health,
     )

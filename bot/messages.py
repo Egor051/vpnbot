@@ -9,6 +9,7 @@ from typing import Any
 
 from aiogram import Bot
 from aiogram.exceptions import (
+    TelegramAPIError,
     TelegramBadRequest,
     TelegramForbiddenError,
     TelegramNotFound,
@@ -18,6 +19,7 @@ from aiogram.exceptions import (
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
+from bot.details import place_details, split_details
 from models.dto import VpnKey
 from i18n import t
 from services.auto_refresh import RefreshBackoff
@@ -362,7 +364,9 @@ async def safe_callback_answer(
     url: str | None = None,
     cache_time: int | None = None,
 ) -> bool:
+    details = ""
     if text:
+        text, details = split_details(text)
         text = cap_callback_answer_text(text)
     try:
         await callback.answer(text=text, show_alert=show_alert, url=url, cache_time=cache_time)
@@ -372,7 +376,22 @@ async def safe_callback_answer(
             return False
         logger.warning("Telegram callback query answer failed", exc_info=True)
         raise
+    if details:
+        await _send_details(callback, details)
     return True
+
+
+async def _send_details(callback: CallbackQuery, details: str) -> None:
+    """The technical details of an alert, which has no room for them: a message of their own.
+
+    The alert is already shown, so a failure here is logged and nothing else."""
+    bot = getattr(callback, "bot", None)
+    if bot is None or callback.from_user is None:
+        return
+    try:
+        await bot.send_message(callback.from_user.id, details)
+    except TelegramAPIError as exc:
+        logger.warning("The technical details of an alert were not sent: %s", exc)
 
 
 async def send_awg_config(
@@ -394,9 +413,9 @@ async def send_awg_config(
         else:
             await message.answer(text, reply_markup=reply_markup)
         document_reply_markup = None
-        document_caption = cap_telegram_html(f"{h(title)}\nФайл конфигурации: {h(filename)}", limit=1024)
+        document_caption = cap_telegram_html(f"{h(title)}\n{t('config_file_caption', name=h(filename))}", limit=1024)
     else:
-        text = cap_telegram_html(f"{h(title)}\nКонфиг отправлен файлом, потому что он слишком длинный для сообщения.")
+        text = cap_telegram_html(f"{h(title)}\n{t('config_sent_as_file')}")
         if edit_text:
             await safe_edit_message_text(message, text, reply_markup=reply_markup)
         else:
@@ -443,6 +462,8 @@ def awg_config_filename(key: VpnKey) -> str:
 
 
 def cap_telegram_html(text: str, limit: int = TELEGRAM_TEXT_LIMIT) -> str:
+    # The technical details take what room is left; without any, the message itself is cut.
+    text = place_details(text, limit=limit)
     if len(text) <= limit:
         return text
     suffix = "\n" + t("message_truncated_suffix")

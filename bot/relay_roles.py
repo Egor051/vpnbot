@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from bot.handlers.common import service_error_text
 from i18n import t
 from models.dto import Relay
+from services.service_text import say
 from services.relay_failover import (
     ROLE_ICONS,
     FailoverPlan,
@@ -18,7 +19,8 @@ from services.relay_failover import (
     failover_report,
     failover_state,
 )
-from services.relay_failover_monitor import RuReport, stage_text, upstream_text, upstreams_text
+from services.relay_failover_monitor import RuReport, upstream_text, upstreams_text
+from services.relay_health import stage_text
 from services.relay_net import since_text
 from utils.formatting import code, format_msk_datetime, h
 
@@ -64,7 +66,7 @@ def internal_lines(relay: Relay, state: FailoverState | None, *, enabled: bool) 
         lines.append("   " + t("rf_relay_last_switch", at=since_text(state.switched_at), why=why,
                                before=upstream_text(state.switched_from), after=upstream_text(state.switched_to)))
     if state.error:
-        lines.append(f"   ⚠️ {h(state.error)}")
+        lines.append(f"   ⚠️ {h(say(state.error))}")
     if not state.conntrack:
         lines.append("   " + t("rf_no_conntrack"))
     return lines
@@ -107,7 +109,7 @@ def screen_text(overview: Overview, checks: RuReport | None, notice: str | None 
             lines.append(t("rf_name_away", name=code(row.name), ip=code(row.ipv4 or "?"),
                            at=h(format_msk_datetime(row.applied_at) if row.applied_at else "?")))
         if row.last_error:
-            lines.append(t("rf_name_failed", name=code(row.name), error=h(row.last_error)))
+            lines.append(t("rf_name_failed", name=code(row.name), error=h(say(row.last_error))))
     if checks is not None:
         bad = len(checks.problems)
         lines.append(t("rf_line_checks_bad", count=bad, by=h(checks.by)) if bad else t("rf_line_checks_ok", by=h(checks.by)))
@@ -155,5 +157,5 @@ def outcomes_text(outcomes: Sequence[RelayOutcome]) -> str:
 
 def names_result_text(moved: Sequence[str], failed: Sequence[tuple[str, str]]) -> str:
     lines = [t("rf_names_back", names=h(", ".join(moved)))] if moved else []
-    lines += [t("rf_name_failed", name=code(name), error=h(error)) for name, error in failed]
+    lines += [t("rf_name_failed", name=code(name), error=h(say(error))) for name, error in failed]
     return "\n".join(lines) or t("rf_names_none")

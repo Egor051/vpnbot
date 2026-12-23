@@ -63,6 +63,7 @@ from typing import Any
 
 from adapters.shell_runner import COMMAND_NOT_FOUND_RETURNCODE, TIMEOUT_RETURNCODE, ShellRunner
 from config import validators
+from services.service_text import service_text
 from services.errors import ServiceError
 
 logger = logging.getLogger(__name__)
@@ -262,8 +263,8 @@ class AgentReply:
 
     @property
     def error(self) -> str:
-        value = self.payload.get("error")
-        return str(value) if value else f"agent exit {self.returncode}"
+        """The agent's words, with their code when it sent one (services/service_text.py)."""
+        return service_text(self.payload, "error") or f"agent exit {self.returncode}"
 
 
 def valid_ssh_host(host: str) -> bool:

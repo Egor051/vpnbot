@@ -111,7 +111,7 @@ class UserService:
         """Set the actor's own language override (None follows the global default)."""
         await self.require_approved_or_admin(actor_user_id)
         if language is not None and language not in {"ru", "en"}:
-            raise InvalidOperation("Неподдерживаемый язык")
+            raise InvalidOperation("Неподдерживаемый язык", key="err_language_unsupported")
         await self.users.set_language(actor_user_id, language, self.clock.now())
         return await self.get_user(actor_user_id)
 
@@ -158,12 +158,12 @@ class UserService:
             # Blocking must go through block_user() so that the user's keys and
             # proxy accesses are revoked on the backend. set_role() only flips
             # the DB role and would otherwise leave live access dangling.
-            raise InvalidOperation("Для блокировки используйте block_user, чтобы отозвать доступ")
+            raise InvalidOperation("Для блокировки используйте block_user, чтобы отозвать доступ", key="err_role_use_block")
         if target_user_id in self.settings.admin_ids and role != UserRole.SUPERADMIN:
-            raise InvalidOperation("Нельзя изменить роль superadmin из ADMIN_IDS")
+            raise InvalidOperation("Нельзя изменить роль superadmin из ADMIN_IDS", key="err_superadmin_role_env")
         current = await self.get_user(target_user_id)
         if current.role == UserRole.SUPERADMIN and role != UserRole.SUPERADMIN:
-            raise InvalidOperation("Нельзя изменить роль superadmin")
+            raise InvalidOperation("Нельзя изменить роль superadmin", key="err_superadmin_role")
         # role is never BLOCKED_USER here (guarded above), so the role change
         # always clears any prior block.
         action = "user_unblocked" if role == UserRole.APPROVED_USER and is_blocked_user(current) else "user_role_changed"
@@ -193,7 +193,7 @@ class UserService:
             return current, False, False
         repeat_after_block = is_blocked_user(current)
         if repeat_after_block and not self._request_is_after_block(current.blocked_at, requested_at):
-            raise InvalidOperation("Пользователь заблокирован. Сначала разблокируйте пользователя.")
+            raise InvalidOperation("Пользователь заблокирован. Сначала разблокируйте пользователя.", key="err_user_blocked_unblock_first")
         if current.role == UserRole.APPROVED_USER and not repeat_after_block:
             return current, False, False
         # A request filed by a moderator (older builds let /start do that) closes
@@ -201,7 +201,7 @@ class UserService:
         if current.role == UserRole.MODERATOR:
             return current, False, False
         if current.role not in {UserRole.PENDING_USER, UserRole.APPROVED_USER, UserRole.BLOCKED_USER}:
-            raise InvalidOperation("Нельзя одобрить пользователя в текущей роли")
+            raise InvalidOperation("Нельзя одобрить пользователя в текущей роли", key="err_approve_wrong_role")
         await self.users.set_role(target_user_id, UserRole.APPROVED_USER, self.clock.now(), blocked_at=None)
         await self.clear_user_state(target_user_id)
         return await self.get_user(target_user_id), True, repeat_after_block
@@ -215,7 +215,7 @@ class UserService:
         if user.role in {UserRole.SUPERADMIN, UserRole.MODERATOR, UserRole.APPROVED_USER} or is_blocked_user(user):
             return user, False
         if user.role != UserRole.PENDING_USER:
-            raise InvalidOperation("Нельзя отклонить пользователя в текущей роли")
+            raise InvalidOperation("Нельзя отклонить пользователя в текущей роли", key="err_reject_wrong_role")
         return user, False
 
     async def block_user(
@@ -228,12 +228,12 @@ class UserService:
         actor = await self.require_moderator_or_admin(actor_user_id)
         async with self.user_locks.lock(target_user_id):
             if target_user_id in self.settings.admin_ids:
-                raise InvalidOperation("Нельзя заблокировать superadmin из ADMIN_IDS")
+                raise InvalidOperation("Нельзя заблокировать superadmin из ADMIN_IDS", key="err_superadmin_block_env")
             target = await self.get_user(target_user_id)
             if target.role == UserRole.SUPERADMIN:
-                raise InvalidOperation("Нельзя заблокировать superadmin")
+                raise InvalidOperation("Нельзя заблокировать superadmin", key="err_superadmin_block")
             if actor.role == UserRole.MODERATOR and target.role == UserRole.MODERATOR:
-                raise AccessDenied("Модератор не может заблокировать другого модератора")
+                raise AccessDenied("Модератор не может заблокировать другого модератора", key="err_moderator_blocks_moderator")
 
             revoked_key_ids: list[int] = []
             revoked_proxy_ids: list[int] = []
@@ -392,10 +392,10 @@ class UserService:
         """Unblock a user by restoring their approved role."""
         await self.require_moderator_or_admin(actor_user_id)
         if target_user_id in self.settings.admin_ids:
-            raise InvalidOperation("Нельзя изменить роль superadmin из ADMIN_IDS")
+            raise InvalidOperation("Нельзя изменить роль superadmin из ADMIN_IDS", key="err_superadmin_role_env")
         target = await self.get_user(target_user_id)
         if target.role == UserRole.SUPERADMIN:
-            raise InvalidOperation("Нельзя изменить роль superadmin")
+            raise InvalidOperation("Нельзя изменить роль superadmin", key="err_superadmin_role")
         async with self.users.db.transaction():
             # Unblocking restores APPROVED_USER, so on anyone not blocked it would
             # demote a moderator (a moderator could do it to another) or approve a
@@ -418,10 +418,10 @@ class UserService:
         """Assess whether unblocking a user may leave residual access and return a warning."""
         await self.require_moderator_or_admin(actor_user_id)
         if target_user_id in self.settings.admin_ids:
-            raise InvalidOperation("Нельзя изменить роль superadmin из ADMIN_IDS")
+            raise InvalidOperation("Нельзя изменить роль superadmin из ADMIN_IDS", key="err_superadmin_role_env")
         target = await self.get_user(target_user_id)
         if target.role == UserRole.SUPERADMIN:
-            raise InvalidOperation("Нельзя изменить роль superadmin")
+            raise InvalidOperation("Нельзя изменить роль superadmin", key="err_superadmin_role")
 
         active_or_problem_key_count = 0
         if self._vpn_keys is not None:

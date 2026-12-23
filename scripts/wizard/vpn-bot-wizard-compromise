@@ -68,6 +68,7 @@ def _load(name: str, module: str) -> ModuleType:
 
 
 lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 rea = _load("vpn-bot-wizard-reality", "vpn_bot_wizard_reality")
 MODE = "compromise"
 HELPER = "vpn-bot-wizard-compromise"
@@ -112,14 +113,15 @@ def read_keys() -> tuple[list[str], os.stat_result] | None:
     with os.fdopen(fd, "rb") as fh:
         st = os.fstat(fh.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_KEY_FILE:
-            raise lib.WizardError(f"{TOTP_KEY} is not a plain key file")
+            raise lib.WizardError(phrase("not_plain_key_file", "{totp_key} is not a plain key file", totp_key=TOTP_KEY))
         lines = [ln.strip() for ln in fh.read().decode("ascii", errors="replace").splitlines() if ln.strip()]
     for line in lines:
         try:
             if len(base64.urlsafe_b64decode(line)) != 32:
                 raise ValueError
         except ValueError:
-            raise lib.WizardError(f"{TOTP_KEY} holds a line that is not a Fernet key") from None
+            raise lib.WizardError(phrase("holds_line_not_fernet_key", "{totp_key} holds a line that is not a Fernet key",
+                                         totp_key=TOTP_KEY)) from None
     return lines, st
 
 
@@ -152,24 +154,25 @@ def host_part(ctx: Any) -> dict[str, Any]:
         out["reality"] = plan
         out["blocking"] += plan["blocking"]
         out["warnings"] += plan["warnings"]
-        out["lines"] += ["  REALITY (no grace — a leaked shortId must stop at once):", *plan_lines_indent(plan)]
+        out["lines"] += [phrase("reality_no_grace_leaked_shortid_must", "  REALITY (no grace — a leaked shortId must stop at once):"), *plan_lines_indent(plan)]
     if "totp" in cats:
         keys = read_keys()
         if keys is None:
             out["totp"] = {"present": False}
-            out["lines"].append(f"  TOTP: no key file {TOTP_KEY} — nothing to re-encrypt")
+            out["lines"].append(phrase("totp_no_key_file_nothing_re", "  TOTP: no key file {totp_key} — nothing to re-encrypt",
+                                       totp_key=TOTP_KEY))
         else:
             lines, _st = keys
             out["totp"] = {"present": True, "count": len(lines), "old": [fingerprint(k) for k in lines]}
-            out["lines"].append(f"  TOTP key file {TOTP_KEY}: a new Fernet key; the file holds the new and the old key while "
-                                "the bot re-encrypts every secret, then the new one only")
+            out["lines"].append(phrase("totp_key_file_new_fernet_key", "  TOTP key file {totp_key}: a new Fernet key; the file holds the new and the old key while the bot re-encrypts every secret, then the new one only",
+                                       totp_key=TOTP_KEY))
             if len(lines) > 1:
-                out["warnings"].append(f"{TOTP_KEY} already holds {len(lines)} keys (an earlier run did not finish): "
-                                       "every one of them is dropped")
+                out["warnings"].append(phrase("already_holds_keys_earlier_run_did", "{totp_key} already holds {count} keys (an earlier run did not finish): every one of them is dropped",
+                                              totp_key=TOTP_KEY, count=len(lines)))
         claims = claim_files()
         out["claim"] = [rea.unroot(p) for p in claims]
-        out["lines"].append(f"  claim: {', '.join(out['claim'])} removed (the first superadmin's one-time code — inert "
-                            "while a superadmin exists)" if claims else "  claim: no leftover claim file")
+        out["lines"].append(phrase("claim_removed_first_superadmin_one_time", "  claim: {claim} removed (the first superadmin's one-time code — inert while a superadmin exists)",
+                                   claim=', '.join(out['claim'])) if claims else phrase("claim_no_leftover_claim_file", "  claim: no leftover claim file"))
     return out
 
 
@@ -204,29 +207,27 @@ def step_plan(ctx: Any) -> int:
     host = host_part(ctx)
     blocking, warnings = list(host["blocking"]), list(host["warnings"])
     if not cats:
-        blocking.append("nothing ticked: tick at least one secret")
+        blocking.append(phrase("nothing_ticked_tick_least_one_secret", "nothing ticked: tick at least one secret"))
     bot = None
     if not blocking:
         bot = lib.ask_bot(ctx, "plan", timeout=ASK_PLAN_TIMEOUT, **bot_fields(ctx, host))
         if bot is None:
-            blocking.append("the bot did not answer: its part of the plan (the users affected) is unknown")
+            blocking.append(phrase("bot_did_not_answer_part_plan", "the bot did not answer: its part of the plan (the users affected) is unknown"))
         else:
             blocking += [str(b) for b in bot.get("blocking") or []]
             warnings += [str(w) for w in bot.get("warnings") or []]
     users = int((bot or {}).get("users") or 0)
-    lines = [f"Compromise: rotate {', '.join(cats) or 'nothing'} — affects {users} user(s)", ""]
+    lines = [phrase("compromise_rotate_affects_user", "Compromise: rotate {cats} — affects {users} user(s)",
+                    cats=', '.join(cats) or phrase("nothing", "nothing"), users=users), ""]
     if host["lines"]:
-        lines += ["On this host (root):", *host["lines"], ""]
-    lines += ["The bot (database):"] + ([f"  {ln}" for ln in (bot or {}).get("lines") or []] or ["  nothing to change"])
-    lines += ["", "What breaks:"] + [f"  {ln}" for ln in (bot or {}).get("breaks") or []]
+        lines += [phrase("host_root", "On this host (root):"), *host["lines"], ""]
+    lines += [phrase("bot_database", "The bot (database):")] + ([f"  {ln}" for ln in (bot or {}).get("lines") or []] or [phrase("nothing_change", "  nothing to change")])
+    lines += ["", phrase("what_breaks", "What breaks:")] + [f"  {ln}" for ln in (bot or {}).get("breaks") or []]
     if "reality" in cats:
-        lines.append("  REALITY: every VLESS link imported by hand stops at once; subscriptions follow after the restart")
+        lines.append(phrase("reality_every_vless_link_imported_hand", "  REALITY: every VLESS link imported by hand stops at once; subscriptions follow after the restart"))
     if "totp" in cats:
-        lines.append("  TOTP: nothing for the superadmins — the codes stay; if the database leaked WITH the old key file, "
-                     "the TOTP secret itself is known: disable and enable TOTP again after the run")
-    lines += ["", "Not rolled back on a failure: the bot's rotations (an undo would bring the leaked secrets back); "
-                  "REALITY goes back only when it never passed its own check. One broadcast after the run "
-                  "(«📣 Разослать») tells every affected user what to re-import, with a button per link."]
+        lines.append(phrase("totp_nothing_superadmins_codes_stay_if", "  TOTP: nothing for the superadmins — the codes stay; if the database leaked WITH the old key file, the TOTP secret itself is known: disable and enable TOTP again after the run"))
+    lines += ["", phrase("not_rolled_back_failure_bot_rotations", "Not rolled back on a failure: the bot's rotations (an undo would bring the leaked secrets back); REALITY goes back only when it never passed its own check. One broadcast after the run («📣 Разослать») tells every affected user what to re-import, with a button per link.")]
     lines += [f"⚠ {w}" for w in warnings] + [f"⛔ {b}" for b in blocking]
     save_json(ctx, PLAN_ARTIFACT, {"categories": cats, "reality": host.get("reality"), "totp": host.get("totp"),
                                    "claim": host.get("claim") or [], "users": users,
@@ -250,9 +251,9 @@ def initial_steps(cats: list[str]) -> dict[str, str]:
 def load_plan(ctx: Any) -> dict[str, Any]:
     plan = load_json(ctx, PLAN_ARTIFACT)
     if plan is None:
-        raise lib.WizardError("no plan of this run: plan it first")
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first"))
     if plan.get("categories") != ticked(ctx):
-        raise lib.WizardError("the plan is of other categories")
+        raise lib.WizardError(phrase("plan_other_categories", "the plan is of other categories"))
     return plan
 
 
@@ -283,16 +284,16 @@ def step_apply(ctx: Any) -> int:
     reality = plan.get("reality")
     if reality:
         if rea.facts_digest(rea.reality_facts()) != reality["host"]:
-            return fail("cmp_reality", "REALITY changed on this host since the plan: nothing was changed — start again")
+            return fail("cmp_reality", phrase("reality_changed_host_since_plan_nothing", "REALITY changed on this host since the plan: nothing was changed — start again"))
         lib.deadman_arm(ctx.run_id, DEADMAN_SECONDS, HELPER, ctx.params, log=ctx.log)
         journal["deadman"] = journal["reality"] = True
         save()
         state("cmp_reality", "run")
         ok, why = rea.apply_host(ctx, reality, journal, save)
         if not ok:
-            return fail("cmp_reality", f"REALITY: {why}")
+            return fail("cmp_reality", phrase("reality", "REALITY: {why}", why=why))
         if not rea.verify_host(ctx, reality):
-            return fail("cmp_reality", "REALITY: the new key and shortId did not pass their check")
+            return fail("cmp_reality", phrase("reality_new_key_shortid_did_not", "REALITY: the new key and shortId did not pass their check"))
         journal["reality_ok"] = True
         save()
         state("cmp_reality", "ok")
@@ -301,8 +302,7 @@ def step_apply(ctx: Any) -> int:
         if not (plan.get("totp") or {}).get("present"):
             state("cmp_totp", "skip")
         elif not totp_rotate(ctx, journal, save):
-            return fail("cmp_totp", "the TOTP key: the bot did not re-encrypt the secrets (the key file keeps the new and "
-                                    "the old key: every secret still decrypts)")
+            return fail("cmp_totp", phrase("totp_key_bot_did_not_re", "the TOTP key: the bot did not re-encrypt the secrets (the key file keeps the new and the old key: every secret still decrypts)"))
         else:
             state("cmp_totp", "ok")
         state("cmp_claim", "run")
@@ -316,9 +316,10 @@ def step_apply(ctx: Any) -> int:
                              digest=plan.get("bot_digest") or "")
         rea.bot_items(ctx, answer)
         if answer is None or not answer.get("ok"):
-            return fail("cmp_bot", f"the bot's part: {(answer or {}).get('text') or 'the bot did not answer'}")
+            return fail("cmp_bot", phrase("bot_part", "the bot's part: {text}",
+                                          text=(answer or {}).get('text') or phrase("bot_did_not_answer", "the bot did not answer")))
         state("cmp_bot", "ok")
-    ctx.event("result", text="applied: " + ", ".join(cats), verdict="ok")
+    ctx.event("result", text=phrase("applied", "applied: {categories}", categories=", ".join(cats)), verdict="ok")
     return 0
 
 
@@ -331,18 +332,21 @@ def totp_rotate(ctx: Any, journal: dict[str, Any], save: Any) -> bool:
     journal["totp"] = {"new": fingerprint(new), "old": [fingerprint(k) for k in old], "stage": "both"}
     save()
     write_keys([new, *old], st)
-    ctx.say(f"TOTP key file: the new key {fingerprint(new)} first, the old one(s) still there")
+    ctx.say(phrase("totp_key_file_new_key_first", "TOTP key file: the new key {new} first, the old one(s) still there",
+                   new=fingerprint(new)))
     answer = lib.ask_bot(ctx, "totp", timeout=ASK_TOTP_TIMEOUT, fingerprint=fingerprint(new))
     rea.bot_items(ctx, answer)
     if answer is None or not answer.get("ok"):
         return False
     current = read_keys()
     if current is None or not current[0] or fingerprint(current[0][0]) != fingerprint(new):
-        raise lib.WizardError(f"{TOTP_KEY} changed while the bot re-encrypted")
+        raise lib.WizardError(phrase("changed_while_bot_re_encrypted", "{totp_key} changed while the bot re-encrypted",
+                                     totp_key=TOTP_KEY))
     write_keys([new], current[1])
     journal["totp"]["stage"] = "new"
     save()
-    ctx.say(f"TOTP key file: the new key {fingerprint(new)} only ({int(answer.get('count') or 0)} secret(s) re-encrypted)")
+    ctx.say(phrase("totp_key_file_new_key_only", "TOTP key file: the new key {new} only ({count} secret(s) re-encrypted)",
+                   new=fingerprint(new), count=int(answer.get('count') or 0)))
     return True
 
 
@@ -354,7 +358,7 @@ def remove_claims(ctx: Any) -> list[str]:
             os.unlink(path)
             removed.append(rea.unroot(path))
     if removed:
-        ctx.say("claim: removed " + ", ".join(removed))
+        ctx.say(phrase("claim_removed", "claim: removed {removed}", removed=", ".join(removed)))
     return removed
 
 
@@ -378,17 +382,19 @@ def step_verify(ctx: Any) -> int:
     if totp:
         keys = read_keys()
         if keys is None or [fingerprint(k) for k in keys[0]] != [totp["new"]]:
-            rea.item(ctx, "red", "totp", f"{TOTP_KEY} does not hold the new key alone")
+            rea.item(ctx, "red", "totp", phrase("does_not_hold_new_key_alone", "{totp_key} does not hold the new key alone",
+                                                totp_key=TOTP_KEY))
             good = False
         else:
-            rea.item(ctx, "green", "totp", f"{TOTP_KEY}: the new key {totp['new']} alone")
+            rea.item(ctx, "green", "totp", phrase("new_key_alone", "{totp_key}: the new key {new} alone",
+                                                  totp_key=TOTP_KEY, new=totp['new']))
     if "totp" in plan["categories"] and any(p.exists() for p in claim_files()):
-        rea.item(ctx, "red", "claim", f"{CLAIM_FILE} is still there")
+        rea.item(ctx, "red", "claim", phrase("still_there", "{claim_file} is still there", claim_file=CLAIM_FILE))
         good = False
     if not good:
         states["cmp_check"] = "fail"
         steps_event(ctx, states)
-        ctx.event("result", text="verify: the host is not as planned", verdict="failed")
+        ctx.event("result", text=phrase("verify_host_not_as_planned", "verify: the host is not as planned"), verdict="failed")
         return 1
     states["cmp_check"] = "ok"
     states["cmp_bot_check"] = "run"
@@ -398,15 +404,16 @@ def step_verify(ctx: Any) -> int:
     if answer is None or not answer.get("ok"):
         states["cmp_bot_check"] = "fail"
         steps_event(ctx, states)
-        ctx.event("result", text=f"verify, the bot: {(answer or {}).get('text') or 'the bot did not answer'}",
+        ctx.event("result", text=phrase("verify_bot", "verify, the bot: {text}",
+                                        text=(answer or {}).get('text') or phrase("bot_did_not_answer", "the bot did not answer")),
                   verdict="failed")
         return 1
     states["cmp_bot_check"] = "ok"
     steps_event(ctx, states)
     if journal.get("deadman") and not lib.deadman_disarm(ctx.run_id, log=ctx.log):
-        ctx.event("result", text="verify passed, but the dead-man could not be disarmed — rolling back", verdict="failed")
+        ctx.event("result", text=phrase("verify_passed_but_dead_man_could", "verify passed, but the dead-man could not be disarmed — rolling back"), verdict="failed")
         return 1
-    parts = [str((answer or {}).get("text") or "the bot's secrets rotated")]
+    parts = [str((answer or {}).get("text") or phrase("bot_secrets_rotated", "the bot's secrets rotated"))]
     if reality and reality.get("env"):
         states["cmp_restart"] = "run"
         steps_event(ctx, states)
@@ -416,7 +423,8 @@ def step_verify(ctx: Any) -> int:
         states["cmp_restart"] = "skip"
     steps_event(ctx, states)
     scrub(ctx)
-    ctx.event("result", text="rotated: " + ", ".join(plan["categories"]) + "; " + "; ".join(parts), verdict="ok")
+    ctx.event("result", text=phrase("rotated", "rotated: {categories}; {parts}",
+                                    categories=", ".join(plan["categories"]), parts="; ".join(parts)), verdict="ok")
     return 0
 
 
@@ -438,7 +446,7 @@ def step_rollback(ctx: Any) -> int:
     journal = load_json(ctx, JOURNAL_ARTIFACT)
     plan = load_json(ctx, PLAN_ARTIFACT)
     if journal is None or plan is None or journal.get("rolled_back"):
-        ctx.event("result", text="nothing to roll back on this host" if journal is None else "already rolled back",
+        ctx.event("result", text=phrase("nothing_roll_back_host", "nothing to roll back on this host") if journal is None else phrase("already_rolled_back", "already rolled back"),
                   verdict="ok")
         return 0
     errors: list[str] = []
@@ -447,7 +455,7 @@ def step_rollback(ctx: Any) -> int:
     reality = plan.get("reality")
     if journal.get("reality") and reality:
         if journal.get("reality_ok"):
-            kept.append("REALITY (it passed its check: the new key and shortId stay)")
+            kept.append(phrase("reality_passed_check_new_key_shortid", "REALITY (it passed its check: the new key and shortId stay)"))
             if reality.get("env"):
                 kept.append(rea.restart_readers(ctx))
         else:
@@ -458,12 +466,12 @@ def step_rollback(ctx: Any) -> int:
         if keys is not None:
             lines, _st = keys
             if totp.get("stage") == "new":
-                kept.append("the TOTP key file: the new key (every secret was re-encrypted)")
+                kept.append(phrase("totp_key_file_new_key_every", "the TOTP key file: the new key (every secret was re-encrypted)"))
             else:
-                kept.append(f"the TOTP key file with both keys ({len(lines)}): every secret decrypts — run «Компрометация» "
-                            "with TOTP again to drop the old one")
+                kept.append(phrase("totp_key_file_both_keys_every", "the TOTP key file with both keys ({count}): every secret decrypts — run «Компрометация» with TOTP again to drop the old one",
+                                   count=len(lines)))
     if journal.get("claim"):
-        kept.append("the removed claim file stays removed (inert while a superadmin exists)")
+        kept.append(phrase("removed_claim_file_stays_removed_inert", "the removed claim file stays removed (inert while a superadmin exists)"))
     if journal.get("deadman") and not ctx.deadman:
         lib.deadman_disarm(ctx.run_id, log=ctx.log)
     journal["rolled_back"] = not errors
@@ -471,12 +479,13 @@ def step_rollback(ctx: Any) -> int:
     save_json(ctx, JOURNAL_ARTIFACT, journal)
     if not errors:
         scrub(ctx)
-    who = " (by the dead-man)" if ctx.deadman else ""
-    text = (f"rolled back{who}: " + (", ".join(done) or "nothing on this host")
-            + ("; kept: " + "; ".join(kept) if kept else "")
-            + "; the bot's rotations are kept (an undo would bring the leaked secrets back)")
+    who = phrase("dead_man_2", " (by the dead-man)") if ctx.deadman else ""
+    text = (phrase("rolled_back_bot_rotations_kept_undo", "rolled back{who}: {done}{kept}; the bot's rotations are kept (an undo would bring the leaked secrets back)",
+                   who=who, done="; ".join(done) or phrase("nothing_host", "nothing on this host"),
+                   kept=phrase("kept_3", "; kept: {kept}", kept="; ".join(kept)) if kept else ""))
     if errors:
-        ctx.event("result", text=f"rollback{who} incomplete: " + "; ".join(errors), verdict="failed")
+        ctx.event("result", text=phrase("rollback_incomplete_2", "rollback{who} incomplete: {errors}",
+                                        who=who, errors="; ".join(errors)), verdict="failed")
         return 1
     ctx.event("result", text=text, verdict="ok")
     return 0

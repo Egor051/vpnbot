@@ -35,6 +35,7 @@ from models.dto import WizardRun
 from models.enums import AuditEntityType
 from services.audit import AuditService
 from services.errors import InvalidOperation, ServiceError
+from services.service_text import say
 from services.wizard import STATE_DIR, MetaStore, WizardService
 from utils.formatting import h
 
@@ -204,7 +205,7 @@ class PostbootService:
         await self.store.set_meta(META_PENDING, "")
         if state.get("state") == "aborted" and self.notify is not None:
             try:
-                await self.notify(t("wizard_reboot_aborted", id=pending, reason=h(str(state.get("reason") or "?")[:400])), None)
+                await self.notify(t("wizard_reboot_aborted", id=pending, reason=h(say(state.get("reason") or "?"))), None)
             except Exception as exc:
                 logger.warning("The aborted reboot #%d not told (%s)", pending, type(exc).__name__)
         return False

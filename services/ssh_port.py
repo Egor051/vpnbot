@@ -48,6 +48,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from adapters.privileged_helpers import PrivilegedHelperRunner
 from i18n import t
+from services.service_text import say
 from services.errors import InvalidOperation
 from utils.formatting import h
 
@@ -215,7 +216,7 @@ def render_started(m: Migration) -> str:
 
 def render_done(m: Migration) -> str:
     return t("ssh_port_done", old=h(m.old), new=m.to, at=h(m.done_iso or "?"),
-             proof=h(m.proof_detail or m.proof_kind or "?"))
+             proof=h(say(m.proof_detail or m.proof_kind or "?")))
 
 
 def render_cancelled(m: Migration) -> str:

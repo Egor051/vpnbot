@@ -69,6 +69,7 @@ def _load_lib() -> ModuleType:
 
 
 lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "cert"
 CERT_HELPER = "/usr/local/sbin/vpn-bot-cert"
 ACME_HOME = "/root/.acme.sh"
@@ -135,7 +136,8 @@ def call(ctx: Any, *args: str, timeout: int = 120) -> tuple[int, dict[str, Any],
 
 
 def failure(obj: dict[str, Any], rest: str, rc: int) -> str:
-    return str(obj.get("refused") or obj.get("error") or (rest.splitlines()[-1] if rest else f"exit {rc}"))
+    return str(obj.get("refused") or obj.get("error") or (rest.splitlines()[-1] if rest else phrase("exit_3", "exit {rc}",
+                                                                                                    rc=rc)))
 
 
 def domain_named(st: dict[str, Any], name: object) -> dict[str, Any] | None:
@@ -193,18 +195,21 @@ def readers(st: dict[str, Any]) -> list[dict[str, Any]]:
 # The plan's text
 # --------------------------------------------------------------------------- #
 ACTION_TITLES = {
-    "adopt": "adopt the acme.sh setup as it is (no reissue)",
-    "issue": "issue a certificate",
-    "renew": "force a renewal",
-    "deploy": "lay the current certificate out to every reader",
+    "adopt": phrase("adopt_acme_sh_setup_as_no", "adopt the acme.sh setup as it is (no reissue)"),
+    "issue": phrase("issue_certificate", "issue a certificate"),
+    "renew": phrase("force_renewal", "force a renewal"),
+    "deploy": phrase("lay_current_certificate_out_every_reader", "lay the current certificate out to every reader"),
 }
 
 
 def cert_line(d: dict[str, Any] | None) -> str:
     if d is None:
         return "none"
-    return (f"{d['name']} ({'ecc' if d.get('ecc') else 'rsa'}): SAN {', '.join(d.get('san') or []) or '—'}, "
-            f"until {d.get('not_after') or '?'} ({d.get('days_left')} d)")
+    said: str = phrase("san_until_d", "{name} ({ecc}): SAN {san}, until {not_after} ({days_left} d)",
+                       name=d['name'], ecc=phrase("ecc", "ecc") if d.get('ecc') else phrase("rsa", "rsa"),
+                       san=', '.join(d.get('san') or []) or '—', not_after=d.get('not_after') or '?',
+                       days_left=d.get('days_left'))
+    return said
 
 
 def groups_text(report: dict[str, Any]) -> list[str]:
@@ -213,96 +218,108 @@ def groups_text(report: dict[str, Any]) -> list[str]:
         files = [f"{f['path']}: {f['change']}" for f in g.get("files", [])]
         act = g.get("act") or []
         lines.append(f"  {'+'.join(g['consumers'])}: " + ("; ".join(files) or "—"))
-        lines.append("      then: " + (", ".join(act) if act else "nothing (already current)"))
+        lines.append(phrase("then", "      then: {act}",
+                            act=", ".join(act) if act else phrase("nothing_already_current", "nothing (already current)")))
     for s in report.get("skipped", []):
-        lines.append(f"  {s['consumer']}: not touched — {s['why']}")
+        lines.append(phrase("not_touched", "  {consumer}: not touched — {why}", consumer=s['consumer'], why=s['why']))
     return lines
 
 
 def readers_text(st: dict[str, Any], action: str) -> list[str]:
     lines = []
-    verbs = {"restart": "restart", "reload": "nginx -t, reload", "try-restart": "restart if running"}
+    verbs = {"restart": phrase("restart", "restart"), "reload": phrase("nginx_t_reload", "nginx -t, reload"), "try-restart": phrase("restart_if_running", "restart if running")}
     for c in st.get("consumers", []):
         if not c.get("installed"):
-            lines.append(f"  {c['name']}: not touched — {c['why']}")
+            lines.append(phrase("not_touched_2", "  {name}: not touched — {why}", name=c['name'], why=c['why']))
             continue
         paths = ", ".join(f["path"] for f in c.get("files", [])) or "—"
-        lines.append(f"  {c['name']}: {paths} ← the {'new' if action in ('issue', 'renew') else 'current'} pair; "
-                     f"{verbs.get(c['action'], c['action'])} {c['unit']}")
+        lines.append(phrase("pair", "  {name}: {paths} ← the {action} pair; {get}: {unit}",
+                            name=c['name'], paths=paths,
+                            action=phrase("new", "new") if action in ('issue', 'renew') else phrase("current", "current"),
+                            get=verbs.get(c['action'], c['action']), unit=c['unit']))
     return lines
 
 
 def zones_text(zone: str) -> str:
     zones = [z for z in zone.split(",") if z]
-    return f"zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}"
+    said: str = (phrase("zones_3", "zones {names}", names=", ".join(zones)) if len(zones) > 1
+                 else phrase("zone_2", "zone {name}", name=", ".join(zones)))
+    return said
 
 
 def plan_issue(ctx: Any, st: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
     names = [n for n in ctx.params["names"].split(",") if n]
     zone = ctx.params["zone"]
     if not names or not zone:
-        raise lib.WizardError("issue needs the names and the Cloudflare zone (the bot passes both)")
+        raise lib.WizardError(phrase("issue_needs_names_cloudflare_zone_bot", "issue needs the names and the Cloudflare zone (the bot passes both)"))
     current = bot_domain(st)
     tok = st.get("token") or {}
     if not tok.get("fp"):
-        raise lib.WizardError("the bot has no readable Cloudflare token — set it first («Токен Cloudflare»)")
+        raise lib.WizardError(phrase("bot_has_no_readable_cloudflare_token", "the bot has no readable Cloudflare token — set it first («Токен Cloudflare»)"))
     if current is not None and current["name"] not in names:
-        raise lib.WizardError(f"the certificate's name would change ({current['name']} → {names[0]}): that is a domain "
-                              "change, not a reissue")
+        raise lib.WizardError(phrase("certificate_name_would_change_domain_change", "the certificate's name would change ({name} → {names}): that is a domain change, not a reissue",
+                                     name=current['name'], names=names[0]))
     sni = hysteria_sni(st)
     if sni and not covers(names, sni):
-        raise lib.WizardError(f"the names do not cover HYSTERIA2_SNI={sni}: hysteria's clients would reject the "
-                              "certificate — add it to the names")
+        raise lib.WizardError(phrase("names_do_not_cover_hysteria2_sni", "the names do not cover HYSTERIA2_SNI={sni}: hysteria's clients would reject the certificate — add it to the names",
+                                     sni=sni))
     main = current["name"] if current is not None else names[0]
     keylength = str(current["keylength"]) if current is not None else NEW_KEYLENGTH
     lines = [
-        f"Certificate now:  {cert_line(current)}",
-        f"Certificate after: {main}" + (f" + {', '.join(n for n in names if n != main)}" if len(names) > 1 else "")
-        + f" — Let's Encrypt, DNS-01 via Cloudflare ({zones_text(zone)}), key {keylength}",
-        f"Cloudflare token: the bot's ({tok['fp']}); " + ("acme.sh keeps it for its renewals" if "," not in zone else
-                                                         "vpn-bot-cert's DNS hook reads it at every renewal (each "
-                                                         "name in its own zone)"),
+        phrase("certificate_now", "Certificate now:  {current}", current=cert_line(current)),
+        phrase("certificate_after_let_encrypt_dns_01", "Certificate after: {main}{count} — Let's Encrypt, DNS-01 via Cloudflare ({zone}), key {keylength}",
+               main=main, count=f" + {', '.join(n for n in names if n != main)}" if len(names) > 1 else "",
+               zone=zones_text(zone), keylength=keylength),
+        phrase("cloudflare_token_bot", "The token of Cloudflare is the bot's ({fp}); {value}",
+               fp=tok['fp'],
+               value=phrase("acme_sh_keeps_renewals", "acme.sh keeps it for its renewals") if "," not in zone else phrase("vpn_bot_cert_dns_hook_reads", "vpn-bot-cert's DNS hook reads it at every renewal (each name in its own zone)")),
     ]
     if not st.get("acme", {}).get("installed"):
-        lines.append("acme.sh: not installed — the pinned release 3.1.1 is installed first (sha256-checked)")
+        lines.append(phrase("acme_sh_not_installed_pinned_release", "acme.sh: not installed — the pinned release 3.1.1 is installed first (sha256-checked)"))
     before = current["reloadcmd"] if current else ""
-    lines.append(f"acme.sh reloadcmd: {before or '—'!r} → {st['reload_cmd']!r}, no file targets of its own")
+    lines.append(phrase("acme_sh_reloadcmd_no_file_targets", "acme.sh reloadcmd: {before} → {reload_cmd}, no file targets of its own",
+                        before=repr(before or '—'), reload_cmd=repr(st['reload_cmd'])))
     hand = writers(st, current)
     for d in hand:
         # Its own install-cert would copy over the new pair after its renewals.
         paths = ", ".join(sorted(set(d["real_paths"].values()) & set(REGISTRY_FILES)))
-        lines.append(f"Released: {d['dir']} copies to {paths} itself — those Le_Real* paths are emptied")
+        lines.append(phrase("released_copies_itself_those_le_real", "Released: {dir} copies to {paths} itself — those Le_Real* paths are emptied",
+                            dir=d['dir'], paths=paths))
     for other in [d for d in st.get("domains", []) if d.get("reloadcmd_kind") == "ours" and d not in hand
                   and (current is None or d.get("dir") != current.get("dir"))]:
-        lines.append(f"Released: {other['dir']} names vpn-bot-cert deploy — its reloadcmd is emptied")
-    lines.append("Readers:")
+        lines.append(phrase("released_names_vpn_bot_cert_deploy", "Released: {dir} names vpn-bot-cert deploy — its reloadcmd is emptied",
+                            dir=other['dir']))
+    lines.append(phrase("readers", "Readers:"))
     lines += readers_text(st, "issue")
-    lines.append("Note: Let's Encrypt allows 5 certificates for the same names per week.")
+    lines.append(phrase("note_let_encrypt_allows_5_certificates", "Note: Let's Encrypt allows 5 certificates for the same names per week."))
     return lines, {"domain": main, "new_domain": current is None, "names": names,
                    "release_dirs": to_release(st, current), "keylength": keylength}
 
 
 def plan_renew(ctx: Any, st: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
     if not st.get("adopted"):
-        raise lib.WizardError("no acme.sh domain is the bot's yet — adopt it first («Принять текущий сертификат»)")
+        raise lib.WizardError(phrase("no_acme_sh_domain_bot_yet_2", "no acme.sh domain is the bot's yet — adopt it first («Принять текущий сертификат»)"))
     current = bot_domain(st)
     assert current is not None
     tok, acme_tok = st.get("token") or {}, current.get("token") or {}
     lines = [
-        f"Certificate now: {cert_line(current)}",
-        f"After: acme.sh --renew --force — a NEW certificate for the same names ({', '.join(current['names'])})",
+        phrase("certificate_now_2", "Certificate now: {current}", current=cert_line(current)),
+        phrase("after_acme_sh_renew_force_new", "After: acme.sh --renew --force — a NEW certificate for the same names ({names})",
+               names=', '.join(current['names'])),
     ]
     if tok.get("fp") and ctx.params["zone"]:
         if acme_tok.get("fp") != tok["fp"]:
-            lines.append(f"Cloudflare token of acme.sh: {acme_tok.get('fp') or acme_tok.get('source')} → the bot's "
-                         f"({tok['fp']}), {zones_text(ctx.params['zone'])}")
+            lines.append(phrase("cloudflare_token_acme_sh_bot", "Cloudflare token of acme.sh: {fp} → the bot's ({fp2}), {zone}",
+                                fp=acme_tok.get('fp') or acme_tok.get('source'), fp2=tok['fp'],
+                                zone=zones_text(ctx.params['zone'])))
         else:
-            lines.append(f"Cloudflare token: the bot's ({tok['fp']}) — unchanged")
+            lines.append(phrase("cloudflare_token_bot_unchanged", "The token of Cloudflare is the bot's ({fp}) — unchanged",
+                                fp=tok['fp']))
     else:
-        lines.append("Cloudflare token: acme.sh's own saved credential (the bot has none)")
-    lines.append("Readers:")
+        lines.append(phrase("cloudflare_token_acme_sh_own_saved", "The token of Cloudflare is acme.sh's own saved credential (the bot has none)"))
+    lines.append(phrase("readers", "Readers:"))
     lines += readers_text(st, "renew")
-    lines.append("Note: Let's Encrypt allows 5 certificates for the same names per week.")
+    lines.append(phrase("note_let_encrypt_allows_5_certificates", "Note: Let's Encrypt allows 5 certificates for the same names per week."))
     return lines, {"domain": current["name"], "new_domain": False, "names": current["names"]}
 
 
@@ -311,16 +328,19 @@ def plan_dry(ctx: Any, verb: str) -> tuple[list[str], dict[str, Any], bool]:
     extra = ["--domain", picked[0]] if verb == "adopt" and picked else []
     rc, report, rest = call(ctx, verb, "--dry-run", *extra)
     if rc != 0 or "groups" not in report:
-        raise lib.WizardError(f"vpn-bot-cert {verb} --dry-run: {failure(report, rest, rc)}")
-    lines = [f"Domain: {report['domain']} — pair {report['source']['pair_sha']}, until {report['source']['not_after']}"]
+        raise lib.WizardError(phrase("vpn_bot_cert_dry_run", "vpn-bot-cert {verb} --dry-run: {out}",
+                                     verb=verb, out=failure(report, rest, rc)))
+    lines = [phrase("domain_pair_until", "Domain: {domain} — pair {pair_sha}, until {not_after}",
+                    domain=report['domain'], pair_sha=report['source']['pair_sha'], not_after=report['source']['not_after'])]
     if report.get("conf_diff"):
-        lines.append(f"acme.sh conf {report.get('conf', '')}:")
+        lines.append(phrase("acme_sh_conf", "acme.sh conf {conf}:", conf=report.get('conf', '')))
         lines += [f"  {ln}" for d in report["conf_diff"] for ln in d.splitlines()]
     for rel in report.get("release", []):
         # Another domain naming vpn-bot-cert deploy: it stops being the bot's.
-        lines.append(f"Released (no longer the bot's), acme.sh conf {rel['conf']}:")
+        lines.append(phrase("released_no_longer_bot_acme_sh", "Released (no longer the bot's), acme.sh conf {conf}:",
+                            conf=rel['conf']))
         lines += [f"  {ln}" for d in rel["conf_diff"] for ln in d.splitlines()]
-    lines.append("Readers:")
+    lines.append(phrase("readers", "Readers:"))
     lines += groups_text(report)
     noop = verb == "deploy" and all(g["result"] == "unchanged" for g in report["groups"])
     # The pair the plan describes is the one the dry run read: apply refuses any other.
@@ -336,7 +356,7 @@ def step_plan(ctx: Any) -> int:
     action = ctx.params["action"]
     rc, st, rest = call(ctx, "status")
     if rc != 0 or "consumers" not in st:
-        text = f"vpn-bot-cert status failed: {failure(st, rest, rc)}"
+        text = phrase("vpn_bot_cert_status_failed", "vpn-bot-cert status failed: {out}", out=failure(st, rest, rc))
         ctx.event("plan", text=text)
         print(text, file=sys.stderr)
         return 1
@@ -358,9 +378,9 @@ def step_plan(ctx: Any) -> int:
     record.setdefault("pair_sha", (current or {}).get("pair_sha"))
     record.setdefault("acme_dir", (current or {}).get("dir"))
     lib.write_private(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT), json.dumps(record, sort_keys=True).encode())
-    text = "\n".join([f"Action: {ACTION_TITLES[action]}", *lines])
+    text = "\n".join([phrase("action", "Action: {action_titles}", action_titles=ACTION_TITLES[action]), *lines])
     if noop:
-        text += "\nNothing to do: every reader already holds the current pair."
+        text += phrase("nothing_do_every_reader_already_holds", "\nNothing to do: every reader already holds the current pair.")
     ctx.event("plan", text=text, noop=noop)
     print(text)
     return 0
@@ -373,9 +393,9 @@ def load_plan(ctx: Any) -> dict[str, Any]:
     try:
         data = json.loads(lib.artifact_path(ctx.run_id, PLAN_ARTIFACT).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise lib.WizardError("the plan's record is missing — start the run again") from None
+        raise lib.WizardError(phrase("plan_record_missing_start_run_again", "the plan's record is missing — start the run again")) from None
     if not isinstance(data, dict) or data.get("action") != ctx.params["action"]:
-        raise lib.WizardError("the plan's record does not match this run")
+        raise lib.WizardError(phrase("plan_record_does_not_match_run", "the plan's record does not match this run"))
     return data
 
 
@@ -405,11 +425,12 @@ def step_apply(ctx: Any) -> int:
     action = ctx.params["action"]
     rc, st, rest = call(ctx, "status")
     if rc != 0:
-        print(f"vpn-bot-cert status failed: {failure(st, rest, rc)}", file=sys.stderr)
+        print(phrase("vpn_bot_cert_status_failed", "vpn-bot-cert status failed: {out}", out=failure(st, rest, rc)), file=sys.stderr)
         return 1
     now = domain_named(st, plan["domain"]) if action == "adopt" else bot_domain(st)
     if not plan.get("new_domain") and (now is None or now["name"] != plan["domain"]):
-        print(f"the domain changed since the plan ({plan['domain']} → {now['name'] if now else 'none'}) — start again",
+        print(phrase("domain_changed_since_plan_start_again", "the domain changed since the plan ({domain} → {name}) — start again",
+                     domain=plan['domain'], name=now['name'] if now else phrase("none", "none")),
               file=sys.stderr)
         return 1
     expected = plan.get("pair_sha")
@@ -418,13 +439,14 @@ def step_apply(ctx: Any) -> int:
     same_name = [d for d in st.get("domains", []) if d.get("name") == plan["domain"]] or [now]
     if expected and now is not None and all((d or {}).get("pair_sha") != expected for d in same_name):
         # A renewal between the plan and the confirmation: the plan no longer describes the run.
-        print(f"acme.sh's certificate changed since the plan ({expected} → {now.get('pair_sha') or 'unreadable'}) — "
-              "start again", file=sys.stderr)
+        print(phrase("acme_sh_certificate_changed_since_plan_3", "acme.sh's certificate changed since the plan ({expected} → {pair_sha}) — start again",
+                     expected=expected, pair_sha=now.get('pair_sha') or 'unreadable'), file=sys.stderr)
         return 1
     if action == "issue" and plan.get("keylength") and not plan.get("new_domain") and now is not None \
             and now.get("keylength") != plan["keylength"]:
         # acme.sh's conf names another key type than the plan showed.
-        print(f"the key type changed since the plan ({plan['keylength']} → {now.get('keylength')}) — start again",
+        print(phrase("key_type_changed_since_plan_start", "the key type changed since the plan ({keylength} → {keylength2}) — start again",
+                     keylength=plan['keylength'], keylength2=now.get('keylength')),
               file=sys.stderr)
         return 1
     planned_release = sorted(str(d) for d in plan.get("release_dirs") or [])
@@ -434,13 +456,14 @@ def step_apply(ctx: Any) -> int:
         keep = next((d for d in st.get("domains", []) if d.get("dir") == plan.get("acme_dir")), now)
         fresh = to_release(st, None if plan.get("new_domain") else keep)
         if fresh != planned_release:
-            print("the acme.sh domains to release changed since the plan "
-                  f"({', '.join(planned_release) or 'none'} → {', '.join(fresh) or 'none'}) — start again", file=sys.stderr)
+            print(phrase("acme_sh_domains_release_changed_since_2", "the acme.sh domains to release changed since the plan ({planned_release} → {fresh}) — start again",
+                         planned_release=', '.join(planned_release) or phrase("none", "none"),
+                         fresh=', '.join(fresh) or phrase("none", "none")), file=sys.stderr)
             return 1
     # Every reader's files, also those of a reader not installed now (nothing to lose).
     paths = sorted(set(touched_paths(st, plan)) | set(REGISTRY_FILES))
     lib.backup_paths(ctx.run_id, paths, log=ctx.log)
-    ctx.say(f"vpn-bot-cert {action}")
+    ctx.say(phrase("runs_cert", "vpn-bot-cert {action}", action=action))
     if action == "issue":
         args = ["issue", "--names", ctx.params["names"], "--zone", ctx.params["zone"]]
     elif action == "renew":
@@ -461,20 +484,21 @@ def step_apply(ctx: Any) -> int:
     ctx.event("result", text=summary, verdict="ok" if rc == 0 else "failed")
     print(summary)
     if rc != 0:
-        print(f"vpn-bot-cert {action}: exit {rc}", file=sys.stderr)
+        print(phrase("vpn_bot_cert_exit", "vpn-bot-cert {action}: exit {rc}", action=action, rc=rc), file=sys.stderr)
         return 1
     return 0
 
 
 def summarize(action: str, report: dict[str, Any]) -> str:
-    lines = [f"{ACTION_TITLES[action]}: {report.get('domain')} — pair {report['source']['pair_sha']}, "
-             f"until {report['source']['not_after']}"]
+    lines = [phrase("pair_until_2", "{action_titles}: {domain} — pair {pair_sha}, until {not_after}",
+                    action_titles=ACTION_TITLES[action], domain=report.get('domain'), pair_sha=report['source']['pair_sha'],
+                    not_after=report['source']['not_after'])]
     for g in report.get("groups", []):
         lines.append(f"{'+'.join(g['consumers'])}: {g['result']}" + (f" — {g['error']}" if g.get("error") else ""))
         for a in g.get("actions", []):
             lines.append(f"  {a['text']}")
     for s in report.get("skipped", []):
-        lines.append(f"{s['consumer']}: not touched — {s['why']}")
+        lines.append(phrase("not_touched_3", "{consumer}: not touched — {why}", consumer=s['consumer'], why=s['why']))
     return "\n".join(lines)
 
 
@@ -486,53 +510,62 @@ def step_verify(ctx: Any) -> int:
         return 1
     rc, st, rest = call(ctx, "status")
     if rc != 0:
-        print(f"vpn-bot-cert status failed: {failure(st, rest, rc)}", file=sys.stderr)
+        print(phrase("vpn_bot_cert_status_failed", "vpn-bot-cert status failed: {out}", out=failure(st, rest, rc)), file=sys.stderr)
         return 1
     bad: list[str] = []
     dom = bot_domain(st)
     if not st.get("adopted") or dom is None or dom["name"] != plan["domain"]:
-        bad.append(f"{plan['domain']} is not the bot's domain (reloadcmd {st.get('reload_cmd')})")
+        bad.append(phrase("not_bot_domain_reloadcmd", "{domain} is not the bot's domain (reloadcmd {reload_cmd})",
+                          domain=plan['domain'], reload_cmd=st.get('reload_cmd')))
     else:
         if dom.get("reloadcmd_kind") != "ours":
-            bad.append(f"reloadcmd is {dom.get('reloadcmd')!r}")
+            bad.append(phrase("reloadcmd", "reloadcmd is {reloadcmd}", reloadcmd=repr(dom.get('reloadcmd'))))
         if dom.get("real_paths"):
-            bad.append(f"acme.sh still copies to {', '.join(dom['real_paths'].values())} itself")
+            bad.append(phrase("acme_sh_still_copies_itself", "acme.sh still copies to {real_paths} itself",
+                              real_paths=', '.join(dom['real_paths'].values())))
         if not dom.get("key_ok"):
-            bad.append(f"acme.sh's pair: {dom.get('error')}")
+            bad.append(phrase("acme_sh_pair", "acme.sh's pair: {error}", error=dom.get('error')))
         if (dom.get("days_left") or 0) < VERIFY_MIN_DAYS:
-            bad.append(f"{dom.get('days_left')} days left")
+            bad.append(phrase("days_left_2", "{days_left} days left", days_left=dom.get('days_left')))
         if plan["action"] == "issue":
             missing = [n for n in plan["names"] if n not in dom.get("san", []) and n not in dom.get("names", [])]
             if missing:
-                bad.append("the SAN does not cover " + ", ".join(missing))
+                bad.append(phrase("san_does_not_cover_2", "the SAN does not cover {missing}", missing=", ".join(missing)))
         if plan["action"] in ("issue", "renew") and plan.get("pair_sha") and dom.get("pair_sha") == plan["pair_sha"]:
-            bad.append("acme.sh's pair is still the old one")
+            bad.append(phrase("acme_sh_pair_still_old_one", "acme.sh's pair is still the old one"))
         sni = hysteria_sni(st)
         if plan["action"] in ("adopt", "issue") and sni and not covers(list(dom.get("san") or []), sni):
             # hysteria was just restarted on it: its clients check HYSTERIA2_SNI.
-            bad.append(f"the certificate ({', '.join(dom.get('san') or [])}) does not cover HYSTERIA2_SNI={sni}")
+            bad.append(phrase("certificate_does_not_cover_hysteria2_sni", "the certificate ({san}) does not cover HYSTERIA2_SNI={sni}",
+                              san=', '.join(dom.get('san') or []), sni=sni))
         if plan["action"] in ("adopt", "issue"):
             # They take the readers over: no other domain may still copy into them.
             for other in writers(st, dom):
-                bad.append(f"{other['dir']} still copies to the registry's files itself")
+                bad.append(phrase("still_copies_registry_files_itself", "{dir} still copies to the registry's files itself",
+                                  dir=other['dir']))
     for c in readers(st):
         if c.get("reads_registry") is False:
             # Restarted on the registry's files, but configured to serve another pair.
-            bad.append(f"{c['name']}: it does not read the registry's files ({c.get('reads')})")
+            bad.append(phrase("does_not_read_registry_files", "{name}: it does not read the registry's files ({reads})",
+                              name=c['name'], reads=c.get('reads')))
         elif c.get("reads_registry") is None and (c.get("reads_unverifiable") or c.get("name") == "hysteria"):
             # Its configuration is the only way to know what it serves: not read in full
             # (hysteria's config unreadable, an nginx include out of /etc/nginx) = unverified.
-            bad.append(f"{c['name']}: cannot tell what it reads ({c.get('reads') or 'unknown'})")
+            bad.append(phrase("cannot_tell_what_reads_2", "{name}: cannot tell what it reads ({reads})",
+                              name=c['name'], reads=c.get('reads') or phrase("unknown", "unknown")))
         if c.get("in_sync") is not True:
-            bad.append(f"{c['name']}: its files are not acme.sh's current pair")
+            bad.append(phrase("files_not_acme_sh_current_pair", "{name}: its files are not acme.sh's current pair",
+                              name=c['name']))
         elif c.get("took_current") is False:
-            bad.append(f"{c['name']}: its {c['action']} did not run on the current pair")
+            bad.append(phrase("did_not_run_current_pair", "{name}: its {action} did not run on the current pair",
+                              name=c['name'], action=c['action']))
     if bad:
         for line in bad:
             print(line, file=sys.stderr)
-        ctx.event("result", text="verify: " + "; ".join(bad), verdict="failed")
+        ctx.event("result", text=phrase("verify", "verify: {bad}", bad="; ".join(bad)), verdict="failed")
         return 1
-    ctx.say(f"{dom['name'] if dom else '?'}: every reader holds the current pair, {dom.get('days_left') if dom else '?'} days left")
+    ctx.say(phrase("every_reader_holds_current_pair_days", "{name}: every reader holds the current pair, {days_left} days left",
+                   name=dom['name'] if dom else '?', days_left=dom.get('days_left') if dom else '?'))
     return 0
 
 
@@ -543,7 +576,7 @@ def step_rollback(ctx: Any) -> int:
         plan = {}
     archives = sorted(lib.backup_dir(ctx.run_id).glob("backup-*.tar.gz"))
     if not archives:
-        print("no backup was taken: nothing to restore (apply failed before it changed anything)")
+        print(phrase("no_backup_taken_nothing_restore", "no backup was taken: nothing to restore (apply failed before it changed anything)"))
         return 0
     if plan.get("new_domain") and plan.get("domain"):
         # acme.sh would renew a domain the run created and lay it out again.
@@ -553,14 +586,14 @@ def step_rollback(ctx: Any) -> int:
                 aside = lib.backup_dir(ctx.run_id) / f"acme-{created.name}"
                 lib.fence(aside)
                 shutil.move(str(created), str(aside))
-                ctx.say(f"moved {created.name} aside to {aside}")
+                ctx.say(phrase("moved_aside", "moved {name} aside to {aside}", name=created.name, aside=aside))
     restored = lib.restore_backup(archives[-1], log=ctx.log)
-    ctx.say(f"restored {len(restored)} file(s) from {archives[-1].name}")
+    ctx.say(phrase("restored_file_from", "restored {count} file(s) from {name}", count=len(restored), name=archives[-1].name))
     rc, report, rest = call(ctx, "act", timeout=HELPER_TIMEOUT)
     if rc != 0:
-        print(f"vpn-bot-cert act: {failure(report, rest, rc)}", file=sys.stderr)
+        print(phrase("vpn_bot_cert_act", "vpn-bot-cert act: {out}", out=failure(report, rest, rc)), file=sys.stderr)
         return 1
-    ctx.say("every installed reader acted on again with the restored files")
+    ctx.say(phrase("every_installed_reader_acted_again_restored", "every installed reader acted on again with the restored files"))
     return 0
 
 
