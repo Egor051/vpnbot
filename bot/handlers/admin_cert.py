@@ -49,6 +49,8 @@ from utils.formatting import code, h
 
 router = Router()
 logger = logging.getLogger(__name__)
+# The zones named on the token's screen (the rest: «🌐 DNS-записи»).
+ZONES_ON_TOKEN_SCREEN = 20
 
 
 def _cert(services: Services) -> CertService:
@@ -226,7 +228,17 @@ async def _token_screen(services: Services, actor: int, notice: str | None = Non
     dns = _dns(services)
     status, _ = await _status(services, actor)
     fp = dns.token_fingerprint()
-    return token_text(fp, status, str(dns.token_file.path), notice), token_keyboard(dns.token_set())
+    zones: list[str] | None = None
+    total = 0
+    if fp is not None:
+        # Every zone the token sees, best effort: Cloudflare down never hides the screen.
+        try:
+            page = await dns.zones(1, ZONES_ON_TOKEN_SCREEN)
+            zones, total = [z.name for z in page.items], page.total_count
+        except ServiceError as exc:
+            logger.info("Certificate: the token's zones could not be listed (%s)", exc)
+    text = token_text(fp, status, str(dns.token_file.path), notice, zones=zones, zones_total=total)
+    return text, token_keyboard(dns.token_set())
 
 
 @router.callback_query(F.data == "cert:token")

@@ -124,7 +124,8 @@ Before it is stored the bot checks it through the API (`services/dns.py`):
    «Zone · DNS · Edit» Cloudflare gives a token that may not read its own permissions (DNS-01 does
    exactly that).
 
-A token that fails a step is refused with the step's reason, and nothing is stored. The audit
+A token that fails a step is refused with the step's reason, and nothing is stored. The token's
+screen names every zone the token sees; «🌐 DNS-записи» edits their records ([dns.md](dns.md)). The audit
 carries its fingerprint (8 hex of sha256), never the value. The status shows whether acme.sh renews
 with the same token (fingerprints), and «🔄 Проверить продление» switches acme.sh to it. The token
 may be replaced while a renewal runs (and asking Cloudflare for the zone's id takes a request):

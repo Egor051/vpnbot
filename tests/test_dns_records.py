@@ -317,8 +317,9 @@ async def test_a_zone_looked_up_with_the_old_token_is_not_cached_after_a_rotatio
     world.dns_service.dns = CloudflareDns(world.token_file.load, transport=rotating)
     zone = await world.dns_service.zone(ZONE)
     assert zone.name == ZONE and ZONE not in world.dns_service.zone_cache
-    world.service.dns = CloudflareDns(world.token_file.load, transport=rotating)
-    await world.service._zone(ZONE)
+    # The fallback switch looks zones up through the DNS service: one cache, one generation.
+    assert world.service._zones is world.dns_service.zone_cache
+    await world.service.check_zone(ADMIN, ZONE)
     assert ZONE not in world.service._zones
     # Without a rotation in between the result is cached as before.
     world.dns_service.dns = CloudflareDns(world.token_file.load, transport=real)

@@ -34,6 +34,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sysctls only what acts on forwarded traffic, not the socket buffers, `somaxconn`, BBR or the
   MPTCP switch. `deploy/host/invariants.list` pins the values for role relay, so host-check
   catches drift. docs/host-state.md.
+- **Cloudflare DNS from the bot**: «🔐 Сертификат и DNS» → «🌐 DNS-записи» (SUPERADMIN). The
+  token's zones, a zone's records 10 a page, a record's card; add, change (name, content, TTL,
+  proxy where Cloudflare allows it) and delete **A, AAAA, CNAME, TXT and MX**, every other type
+  read-only. Every change is a plan first (before → after, whose the record is, what depends on
+  it); «✅ Применить» (TOTP `dns_record`; the plan waits through the code, and only the plan shown
+  last can be applied) re-reads the record and refuses a stale plan, writes,
+  reads it back and rolls back on a mismatch, and audits `dns_record_admin_*` with the before and
+  the after. The bot's own records — those the database names (`dns_records`: the domain and the
+  fallback origin; `failover_names`), never a guess from a name — are marked 🤖 and changed or
+  deleted only past a separate «⚠️ Это сломает …» step, which the service enforces too. Before a
+  change of an A / AAAA / CNAME the plan lists what reaches the server through the name: the Xray
+  and Hysteria2 addresses, the SNI, the subscription, SOCKS5, AmneziaWG, relay hosts, their agents'
+  upstream and SSH. The token stays the one stored for the certificate and the fallback mode; its
+  screen now lists every zone it sees and names the missing permission («Zone · DNS · Edit»).
+  Cloudflare's 429 is waited out (`Retry-After`, else 1, 2, 4 s; at most 20 s a pause, 4 tries),
+  its errors are shown in its own words, a network failure is a message, not a crash. docs/dns.md.
+  - `DnsService` is the one API over Cloudflare (`zones` / `list_records` / `records` / `get` /
+    plan → `apply` / `write_a` / `upsert_a` / `delete_a` / `remove_record`). The fallback mode, the
+    IP change and the domain change now use it; the fallback mode's own Cloudflare client is gone.
 
 ### Security
 
