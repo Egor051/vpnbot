@@ -16,11 +16,12 @@ RECONCILE_MODES: tuple[str, ...] = (MODE_BASIC, MODE_TOP_UP)
 
 
 def admin_bundles_panel_keyboard() -> InlineKeyboardMarkup:
-    """The section screen: the two bulk operations and the way back."""
+    """The section screen: the two bulk operations, «🧩 Шаблоны» and the way back."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text=t("btn_aio_to_basic"), callback_data=f"admin:aio:plan:{MODE_BASIC}")],
             [InlineKeyboardButton(text=t("btn_aio_top_up"), callback_data=f"admin:aio:plan:{MODE_TOP_UP}")],
+            [InlineKeyboardButton(text=t("btn_tpl_section"), callback_data="tpl:menu")],
             [InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:infra")],
         ]
     )

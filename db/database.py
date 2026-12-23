@@ -18,7 +18,37 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 48
+CURRENT_SCHEMA_VERSION = 49
+
+# bundle_templates (v49) — restated in schema.sql; tests/test_schema_drift.py keeps the two equal.
+BUNDLE_TEMPLATES_DDL = """
+CREATE TABLE IF NOT EXISTS bundle_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT UNIQUE,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  builtin INTEGER NOT NULL DEFAULT 0 CHECK (builtin IN (0, 1)),
+  is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+  visibility TEXT NOT NULL DEFAULT 'approved' CHECK (visibility IN ('approved', 'admins')),
+  kind TEXT NOT NULL DEFAULT 'extended' CHECK (kind IN ('basic', 'extended')),
+  members TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
+)
+"""
+# The two built-in templates: today's compositions, member by member, in serving order
+# (services/key_templates.py reads the same vocabulary). "relays" = through every relay that
+# is enabled and «в подписках», one group per relay after the direct members; "name": null =
+# the kind's own naming rule (services/key_naming.py), byte for byte today's.
+BUILTIN_TEMPLATE_MEMBERS: dict[str, str] = {
+    "basic": '[{"member":"xray_tcp","route":"direct","name":null},{"member":"hysteria2","route":"direct","name":null},{"member":"xray_tcp","route":"relays","name":null},{"member":"hysteria2","route":"relays","name":null}]',
+    "extended": '[{"member":"xray_tcp","route":"direct","name":null},{"member":"hysteria2","route":"direct","name":null},{"member":"xray_http_base","route":"direct","name":null},{"member":"xray_http_multi","route":"direct","name":null},{"member":"xray_http_antisib","route":"direct","name":null},{"member":"xray_tcp","route":"relays","name":null},{"member":"hysteria2","route":"relays","name":null},{"member":"xray_http_base","route":"relays","name":null},{"member":"xray_http_multi","route":"relays","name":null},{"member":"xray_http_antisib","route":"relays","name":null}]',
+}
+# The built-ins are part of the schema, not an admin's edit: one fixed creation time, so a
+# fresh database is the same whenever it is made (the tests copy one made earlier —
+# tests/conftest.py, pinned by tests/test_bootstrap_template.py).
+BUILTIN_TEMPLATE_CREATED_AT = "2026-12-19T00:00:00+00:00"
 logger = logging.getLogger(__name__)
 
 # Transport/profile-aware Xray email scheme (see _migrate_v28). A label already on
@@ -480,6 +510,10 @@ class Database:
             await self._migrate_v48()
             await self._set_schema_version(48)
             version = 48
+        if version < 49:
+            await self._migrate_v49()
+            await self._set_schema_version(49)
+            version = 49
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2207,6 +2241,41 @@ class Database:
                 "AND target_host NOT GLOB '[0-9]*.[0-9]*.[0-9]*.[0-9]*' AND target_host GLOB '*.*'",
                 (now, now),
             )
+
+    async def _migrate_v49(self) -> None:
+        # Subscription templates (docs/key-templates.md). Idempotent and additive,
+        # mirrored in schema.sql:
+        #
+        #  1) bundle_templates — the admin's subscription templates. The two
+        #     built-ins (slug 'basic' / 'extended') are today's compositions,
+        #     seeded with their member lists; their names keep today's naming
+        #     rule (a member's "name" is null). 'extended' is the default.
+        #  2) key_bundles.template_id — the template a subscription was made
+        #     from. NULL never survives this migration: every bundle points at the
+        #     built-in of its kind, which is exactly what it serves today.
+        #  3) vpn_keys.name_rand — the {rand} of a key's display name, drawn ONCE
+        #     here (or when the key is created) and stored, so a name built from
+        #     it never changes between two fetches of a subscription.
+        await self.conn.execute(BUNDLE_TEMPLATES_DDL)
+        now = BUILTIN_TEMPLATE_CREATED_AT
+        for slug, members in BUILTIN_TEMPLATE_MEMBERS.items():
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO bundle_templates "
+                "(slug, name, description, builtin, is_default, visibility, kind, members, created_at, updated_at) "
+                "VALUES (?, ?, '', 1, ?, 'approved', ?, ?, ?, ?)",
+                (slug, slug, 1 if slug == "extended" else 0, slug, members, now, now),
+            )
+        if "template_id" not in await self._table_columns("key_bundles"):
+            await self.conn.execute(
+                "ALTER TABLE key_bundles ADD COLUMN template_id INTEGER REFERENCES bundle_templates(id) ON DELETE RESTRICT"
+            )
+        await self.conn.execute(
+            "UPDATE key_bundles SET template_id = (SELECT t.id FROM bundle_templates t WHERE t.slug = key_bundles.kind) "
+            "WHERE template_id IS NULL"
+        )
+        if "name_rand" not in await self._table_columns("vpn_keys"):
+            await self.conn.execute("ALTER TABLE vpn_keys ADD COLUMN name_rand TEXT")
+        await self.conn.execute("UPDATE vpn_keys SET name_rand = lower(hex(randomblob(6))) WHERE name_rand IS NULL")
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

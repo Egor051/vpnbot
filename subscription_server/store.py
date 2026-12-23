@@ -15,9 +15,11 @@ from models.dto import KeyBundle, TrafficScopeTotals, VpnKey
 from models.enums import KeyBundleStatus, VpnKeyStatus
 from repositories.key_bundles import KeyBundleRepository
 from repositories.failover import FailoverRepository
+from repositories.key_templates import KeyTemplateRepository
 from repositories.relays import RelayRepository
 from repositories.traffic_scope import ALL_TIME
 from repositories.vpn_keys import VpnKeyRepository
+from services.key_templates import BundleTemplate, Placeholder
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 
 logger = logging.getLogger(__name__)
@@ -160,6 +162,11 @@ class BundleView:
     # The fallback mode's «fallback-url в подписке» switch (schema_meta, off by
     # default): the response then carries ``fallback-url`` pointing at the hub.
     fallback_url: bool = False
+    # The bundle's subscription template (docs/key-templates.md) and the admin's
+    # placeholders, read in the same pass: the order and the names of the members.
+    # None — a built-in, or a view built by hand — serves exactly as before templates.
+    template: BundleTemplate | None = None
+    placeholders: tuple[Placeholder, ...] = ()
 
     @property
     def expires_at(self) -> str | None:
@@ -202,6 +209,7 @@ class ReadOnlyBundleStore:
         self._vpn_keys = VpnKeyRepository(self._db)
         self._relays = RelayRepository(self._db)
         self._failover = FailoverRepository(self._db)
+        self._templates = KeyTemplateRepository(self._db)
         self._lock = asyncio.Lock()
         self._infra_failures = 0
 
@@ -243,6 +251,8 @@ class ReadOnlyBundleStore:
                 )
                 main_basic_visible = await self._relays.main_basic_visible()
                 fallback_url = await self._failover.sub_fallback_url()
+                template = await self._templates.get(bundle.template_id) if bundle.template_id is not None else None
+                placeholders = await self._templates.placeholders() if template is not None and template.named else ()
             except (aiosqlite.Error, OSError, ValueError) as exc:
                 self._infra_failures += 1
                 logger.error(
@@ -261,6 +271,8 @@ class ReadOnlyBundleStore:
             relays=relays,
             main_basic_visible=main_basic_visible,
             fallback_url=fallback_url,
+            template=template if template is not None and not template.builtin else None,
+            placeholders=placeholders,
         )
 
     async def load_relays(self) -> RelaySnapshot:

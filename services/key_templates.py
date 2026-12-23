@@ -1,0 +1,325 @@
+"""Subscription and key templates — what a subscription holds and what its keys are called.
+
+docs/key-templates.md. Pure logic (no database, no I/O): the bot's service, the
+subscription process and the tests all use it.
+
+* A **subscription template** is a name, a description, a kind and an ORDERED list of
+  members. A member is (protocol member x route) plus an optional **name template**:
+  * member — ``xray_tcp`` / ``xray_http_<base|multi|antisib>`` / ``hysteria2`` (the
+    composition seam's vocabulary, services/key_bundles.member_name);
+  * route — ``direct`` (main), ``relay:<name>`` (that relay) or ``relays`` (every relay
+    enabled and «в подписках»: one group per relay, at the place of the first such
+    member — today's behaviour);
+  * name — a name template, or ``None``: the kind's own naming rule
+    (services/key_naming.py), byte for byte what a subscription served before templates.
+* The two built-ins (``basic`` / ``extended``) are today's compositions with ``None``
+  names: a built-in subscription is served exactly as before (tests/test_key_templates.py).
+* The kind (``basic`` / ``extended``) also decides whether «👁 в базовых» hides a
+  server (basic), as before.
+* A **name template** is text with placeholders — :data:`BUILTIN_PLACEHOLDERS` plus the
+  admin's own (:class:`Placeholder`). An unknown placeholder is an error when the
+  template is SAVED (:func:`check_name_template`), never when a key is served.
+* The name is display only: the ``#fragment`` of the link. ``email_label`` (Xray's
+  email, the hy2 auth id — what reconcile, the stats and anomaly detection match on)
+  is never touched. ``{rand}`` is the key's stored ``name_rand``, drawn once when the
+  key was created, so a name never changes between two fetches.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from urllib.parse import quote
+
+from services.errors import InvalidOperation
+
+MEMBERS: tuple[str, ...] = ("xray_tcp", "hysteria2", "xray_http_base", "xray_http_multi", "xray_http_antisib")
+KINDS: tuple[str, ...] = ("basic", "extended")
+VISIBILITIES: tuple[str, ...] = ("approved", "admins")
+ROUTE_DIRECT = "direct"
+ROUTE_RELAYS = "relays"
+ROUTE_RELAY_PREFIX = "relay:"
+_RELAY_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+# The placeholders every name template may use. {n} only in a subscription's members.
+BUILTIN_PLACEHOLDERS: tuple[str, ...] = (
+    "rand", "proto", "profile", "route", "relay", "flag", "mark", "n", "label",
+)
+SINGLE_ONLY_REFUSED: frozenset[str] = frozenset({"n"})
+# {rand:N}: 1..RAND_MAX characters of the stored random tag.
+RAND_DEFAULT = 5
+RAND_MAX = 12
+PLACEHOLDER_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+_TOKEN_RE = re.compile(r"\{([^{}]*)\}")
+_RAND_N_RE = re.compile(r"^rand:(\d{1,2})$")
+
+# What a client shows: a name longer than this is cut by most clients, a fragment longer than
+# FRAGMENT_MAX_BYTES (percent-encoded) bloats every link of the subscription.
+NAME_MAX_CHARS = 64
+FRAGMENT_MAX_BYTES = 256
+TEMPLATE_MAX_CHARS = 120
+MEMBERS_MAX = 40
+PLACEHOLDERS_MAX = 30
+PLACEHOLDER_VALUE_MAX = 32
+
+PROTO_NAMES: dict[str, str] = {
+    "xray_tcp": "VLESS",
+    "xray_http_base": "XHTTP",
+    "xray_http_multi": "XHTTP",
+    "xray_http_antisib": "XHTTP",
+    "hysteria2": "HY2",
+}
+
+
+class TemplateError(InvalidOperation):
+    """A template or a placeholder the admin cannot save; *key* is its i18n text."""
+
+    def __init__(self, message: str, *, key: str, params: Mapping[str, object] | None = None) -> None:
+        super().__init__(message, key=key, params=dict(params or {}))
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateMember:
+    member: str
+    route: str = ROUTE_DIRECT
+    name: str | None = None
+
+    @property
+    def relay(self) -> str | None:
+        """The relay of a ``relay:<name>`` route, else None."""
+        return self.route[len(ROUTE_RELAY_PREFIX):] if self.route.startswith(ROUTE_RELAY_PREFIX) else None
+
+
+@dataclass(frozen=True, slots=True)
+class BundleTemplate:
+    id: int
+    name: str
+    kind: str
+    members: tuple[TemplateMember, ...]
+    slug: str | None = None
+    description: str = ""
+    builtin: bool = False
+    is_default: bool = False
+    visibility: str = "approved"
+
+    @property
+    def named(self) -> bool:
+        """Whether any member has a name template of its own (else the kind's rule names all)."""
+        return any(m.name is not None for m in self.members)
+
+
+@dataclass(frozen=True, slots=True)
+class Placeholder:
+    """The admin's own placeholder: ``{name}`` → *value*, or a server's own value
+    (``main`` or a relay's name) from *per_server*."""
+
+    name: str
+    value: str = ""
+    per_server: Mapping[str, str] = field(default_factory=dict)
+
+    def value_for(self, server: str) -> str:
+        return self.per_server.get(server, self.value)
+
+
+@dataclass(frozen=True, slots=True)
+class Expanded:
+    """One slot of a subscription a template asks for: (member, relay or None) and its name template."""
+
+    member: str
+    relay: str | None
+    name: str | None
+
+
+# ── parsing and validation ───────────────────────────────────────────────────
+
+
+def parse_members(raw: str | Sequence[Mapping[str, object]]) -> tuple[TemplateMember, ...]:
+    """The members of a template, from its stored JSON. TemplateError on anything off."""
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else list(raw)
+    except ValueError:
+        raise TemplateError("members are not JSON", key="tpl_err_members") from None
+    if not isinstance(data, list) or len(data) > MEMBERS_MAX:
+        raise TemplateError("members are not a list", key="tpl_err_members")
+    members: list[TemplateMember] = []
+    for item in data:
+        if not isinstance(item, dict):
+            raise TemplateError("a member is not an object", key="tpl_err_members")
+        member, route, name = item.get("member"), item.get("route", ROUTE_DIRECT), item.get("name")
+        if member not in MEMBERS:
+            raise TemplateError(f"unknown member {member!r}", key="tpl_err_member", params={"member": str(member)})
+        if not isinstance(route, str) or not route_ok(route):
+            raise TemplateError(f"unknown route {route!r}", key="tpl_err_route", params={"route": str(route)})
+        if name is not None and not isinstance(name, str):
+            raise TemplateError("a name template is not text", key="tpl_err_members")
+        members.append(TemplateMember(str(member), route, name))
+    return tuple(members)
+
+
+def dump_members(members: Sequence[TemplateMember]) -> str:
+    return json.dumps([{"member": m.member, "route": m.route, "name": m.name} for m in members],
+                      separators=(",", ":"), ensure_ascii=False)
+
+
+def route_ok(route: str) -> bool:
+    if route in (ROUTE_DIRECT, ROUTE_RELAYS):
+        return True
+    return route.startswith(ROUTE_RELAY_PREFIX) and bool(_RELAY_NAME_RE.match(route[len(ROUTE_RELAY_PREFIX):]))
+
+
+def placeholders_in(text: str) -> list[str]:
+    """Every ``{…}`` of *text*, as written (``rand:8`` included)."""
+    return _TOKEN_RE.findall(text)
+
+
+def check_name_template(text: str, custom: Sequence[str], *, in_subscription: bool = True) -> None:
+    """A name template the admin may save: known placeholders only (``{n}`` only in a
+    subscription), balanced braces, within :data:`TEMPLATE_MAX_CHARS`."""
+    if not text.strip():
+        raise TemplateError("an empty name template", key="tpl_err_name_empty")
+    if len(text) > TEMPLATE_MAX_CHARS:
+        raise TemplateError("a name template too long", key="tpl_err_name_long", params={"max": TEMPLATE_MAX_CHARS})
+    if any(ord(ch) < 32 for ch in text):
+        raise TemplateError("a control character", key="tpl_err_name_control")
+    if text.count("{") != text.count("}") or _TOKEN_RE.sub("", text).count("{") or _TOKEN_RE.sub("", text).count("}"):
+        raise TemplateError("unbalanced braces", key="tpl_err_braces")
+    known = set(BUILTIN_PLACEHOLDERS) | set(custom)
+    for token in placeholders_in(text):
+        rand = _RAND_N_RE.match(token)
+        if rand:
+            if not 1 <= int(rand.group(1)) <= RAND_MAX:
+                raise TemplateError("rand length", key="tpl_err_rand_len", params={"max": RAND_MAX})
+            continue
+        if token not in known or (not in_subscription and token in SINGLE_ONLY_REFUSED):
+            raise TemplateError(f"unknown placeholder {{{token}}}", key="tpl_err_unknown", params={"name": token})
+
+
+def check_placeholder(ph: Placeholder) -> None:
+    if not PLACEHOLDER_NAME_RE.match(ph.name) or ph.name in BUILTIN_PLACEHOLDERS or ph.name.startswith("rand"):
+        raise TemplateError("a placeholder name", key="tpl_err_ph_name", params={"name": ph.name})
+    for value in (ph.value, *ph.per_server.values()):
+        if len(value) > PLACEHOLDER_VALUE_MAX or any(ord(ch) < 32 or ch in "{}" for ch in value):
+            raise TemplateError("a placeholder value", key="tpl_err_ph_value", params={"max": PLACEHOLDER_VALUE_MAX})
+    for server in ph.per_server:
+        if server != "main" and not _RELAY_NAME_RE.match(server):
+            raise TemplateError("a server name", key="tpl_err_ph_server", params={"server": server})
+
+
+def parse_placeholders(raw: str | None) -> tuple[Placeholder, ...]:
+    """The admin's placeholders as stored (schema_meta); a damaged value reads as none."""
+    try:
+        data = json.loads(raw) if raw else []
+    except ValueError:
+        return ()
+    out: list[Placeholder] = []
+    for item in data if isinstance(data, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        per = item.get("per_server")
+        per_server = {str(k): str(v) for k, v in per.items()} if isinstance(per, dict) else {}
+        out.append(Placeholder(item["name"], str(item.get("value") or ""), per_server))
+    return tuple(out[:PLACEHOLDERS_MAX])
+
+
+def dump_placeholders(items: Sequence[Placeholder]) -> str:
+    return json.dumps([{"name": p.name, "value": p.value, "per_server": dict(p.per_server)} for p in items],
+                      ensure_ascii=False, sort_keys=True)
+
+
+# ── composition ──────────────────────────────────────────────────────────────
+
+
+def expand(members: Sequence[TemplateMember], relays: Sequence[str]) -> tuple[Expanded, ...]:
+    """The slots a template asks for, in serving order. *relays*: the relays enabled and
+    «в подписках», in relay order. ``relays`` members expand at the place of the first one,
+    one group per relay (each group in the members' order) — so a built-in expands exactly
+    to services.key_bundles.bundle_composition. A ``relay:<name>`` member counts only while
+    that relay is in *relays*: a relay switched off or kept out of subscriptions gives no
+    member, pinned or not (the relay card's «в подписках» adds and removes them all). A
+    slot named twice is kept once."""
+    out: list[Expanded] = []
+    seen: set[tuple[str, str | None]] = set()
+    group = [m for m in members if m.route == ROUTE_RELAYS]
+    placed = False
+
+    def add(member: str, relay: str | None, name: str | None) -> None:
+        if (member, relay) not in seen:
+            seen.add((member, relay))
+            out.append(Expanded(member, relay, name))
+
+    for m in members:
+        if m.route == ROUTE_RELAYS:
+            if not placed:
+                placed = True
+                for relay in relays:
+                    for g in group:
+                        add(g.member, relay, g.name)
+            continue
+        if m.relay is None or m.relay in relays:
+            add(m.member, m.relay, m.name)
+    return tuple(out)
+
+
+# ── names ────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class NameContext:
+    """What a name is rendered from (one key)."""
+
+    member: str
+    label: str
+    rand: str
+    relay: str | None = None
+    relay_marker: str = ""
+    flag: str = ""
+    mark: str = ""
+    n: int | None = None
+
+
+def render_name(text: str, ctx: NameContext, placeholders: Sequence[Placeholder] = ()) -> str:
+    """*text* with its placeholders filled in. An unknown one (a placeholder deleted after the
+    template was saved) renders as nothing — a key is always served."""
+    custom = {p.name: p for p in placeholders}
+    server = ctx.relay or "main"
+
+    def one(match: re.Match[str]) -> str:
+        word = match.group(1)
+        rand = _RAND_N_RE.match(word)
+        if rand:
+            return ctx.rand[: max(1, min(RAND_MAX, int(rand.group(1))))]
+        if word == "rand":
+            return ctx.rand[:RAND_DEFAULT]
+        if word == "proto":
+            return PROTO_NAMES.get(ctx.member, ctx.member)
+        if word == "profile":
+            return ctx.member.removeprefix("xray_http_") if ctx.member.startswith("xray_http_") else ""
+        if word == "route":
+            return ctx.relay or "main"
+        if word == "relay":
+            return ctx.relay_marker
+        if word == "flag":
+            return ctx.flag
+        if word == "mark":
+            return ctx.mark
+        if word == "n":
+            return str(ctx.n) if ctx.n is not None else ""
+        if word == "label":
+            return ctx.label
+        ph = custom.get(word)
+        return ph.value_for(server) if ph is not None else ""
+
+    return _TOKEN_RE.sub(one, text).strip()
+
+
+def name_problem(name: str) -> tuple[str, dict[str, object]] | None:
+    """Why a rendered name cannot be a link's ``#fragment``: (i18n key, params), else None."""
+    if not name:
+        return "tpl_err_name_renders_empty", {}
+    if len(name) > NAME_MAX_CHARS:
+        return "tpl_err_name_renders_long", {"max": NAME_MAX_CHARS, "got": len(name)}
+    if len(quote(name).encode()) > FRAGMENT_MAX_BYTES:
+        return "tpl_err_name_renders_bytes", {"max": FRAGMENT_MAX_BYTES}
+    return None

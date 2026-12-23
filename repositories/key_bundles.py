@@ -42,6 +42,7 @@ def _row_to_key_bundle(row: Row | None) -> KeyBundle | None:
         kind=enum_value(KeyBundleKind, row["kind"], "key_bundles.kind")
         if "kind" in row.keys() and row["kind"]
         else KeyBundleKind.EXTENDED,
+        template_id=int(row["template_id"]) if "template_id" in row.keys() and row["template_id"] is not None else None,
     )
 
 
@@ -58,6 +59,7 @@ class KeyBundleRepository:
         note: str | None = None,
         status: KeyBundleStatus = KeyBundleStatus.ACTIVE,
         kind: KeyBundleKind = KeyBundleKind.EXTENDED,
+        template_id: int | None = None,
     ) -> KeyBundle:
         """Insert a new bundle with a freshly generated secret token and return it.
 
@@ -73,10 +75,12 @@ class KeyBundleRepository:
         display_no = await reserve_key_number(self.db)
         cursor = await self.db.conn.execute(
             """
-            INSERT INTO key_bundles (user_id, label, note, status, token, created_at, updated_at, display_no, kind)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO key_bundles (user_id, label, note, status, token, created_at, updated_at, display_no, kind,
+                                     template_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    COALESCE(?, (SELECT id FROM bundle_templates WHERE slug = ?)))
             """,
-            (user_id, label, note, status.value, token, now, now, display_no, kind.value),
+            (user_id, label, note, status.value, token, now, now, display_no, kind.value, template_id, kind.value),
         )
         await self.db.commit()
         assert cursor.lastrowid is not None
@@ -146,16 +150,20 @@ class KeyBundleRepository:
         )
         await self.db.commit()
 
-    async def set_kind(self, bundle_id: int, kind: KeyBundleKind | str, *, now: str) -> None:
-        """Change a bundle's kind — only the admin composition reconcile does this.
+    async def set_kind(
+        self, bundle_id: int, kind: KeyBundleKind | str, *, now: str, template_id: int | None = None
+    ) -> None:
+        """Change a bundle's kind and template — only the admin composition reconcile does
+        this. *template_id* None: the built-in template of *kind*.
 
         Validated here for the same reason as in :meth:`create`: the column has
         no CHECK, so this and ``create`` are the only guards on its vocabulary.
         """
         kind = KeyBundleKind(kind)
         cursor = await self.db.conn.execute(
-            "UPDATE key_bundles SET kind = ?, updated_at = ? WHERE id = ?",
-            (kind.value, now, bundle_id),
+            "UPDATE key_bundles SET kind = ?, updated_at = ?, "
+            "template_id = COALESCE(?, (SELECT id FROM bundle_templates WHERE slug = ?)) WHERE id = ?",
+            (kind.value, now, template_id, kind.value, bundle_id),
         )
         await self.db.commit()
         if cursor.rowcount == 0:

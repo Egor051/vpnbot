@@ -416,7 +416,7 @@ SQLite — локальный backend хранилища; путь по умол
 
 - пользователи и доступ: `users`, `access_requests`, `claimed_superadmins`, `totp_credentials`,
   `totp_backup_codes`;
-- ключи и прокси: `vpn_keys`, `key_bundles`, `trial_key_requests`, `proxy_entries`,
+- ключи и прокси: `vpn_keys`, `key_bundles`, `bundle_templates`, `trial_key_requests`, `proxy_entries`,
   `proxy_accesses`;
 - трафик: `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`;
 - relay и DNS: `relays`, `relay_pairings`, `dns_records`, `failover_names`;
@@ -439,6 +439,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/protocol-install.ru.md](docs/protocol-install.ru.md) | Установка протокола из бота («📦 Установить» в модулях протоколов): режим мастера `protocol`, его план, verify и откат. |
 | [docs/protocol-uninstall.ru.md](docs/protocol-uninstall.ru.md) | Выключить протокол в боте или удалить его с сервера. |
 | [docs/subscription.ru.md](docs/subscription.ru.md) | Эндпоинт all-in-one подписки (`python -m subscription_server`, `GET /sub/{token}`): ключи бандла одной base64-подпиской. |
+| [docs/key-templates.ru.md](docs/key-templates.ru.md) | Шаблоны подписок и ключей («🧩 Шаблоны»): встроенные «Базовая» / «Расширенная», свои шаблоны админа (участники × маршруты, порядок, шаблоны имён с плейсхолдерами, {rand} хранится у ключа), типы одиночных ключей и кто может их выдать, кому виден шаблон, «применить к существующим» и перенос (план, затем каждая подписка атомарно, TOTP `key_templates_apply`). |
 | [docs/wizard.ru.md](docs/wizard.ru.md) | Мастер настройки (фиксированные root-helper'ы в своём systemd-юните: план → apply → verify → rollback; самопроверка, диагностический дамп, обновление) и второй фактор TOTP суперадминов, его аварийный сброс. |
 | [docs/dns.ru.md](docs/dns.ru.md) | «🌐 DNS-записи»: зоны → записи → запись, план → «✅ Применить» (TOTP `dns_record`) → проверка → откат, записи бота (🤖, шаг «это сломает …»), что зависит от записи (🔗), backoff на 429, один сервисный API над Cloudflare. |
 | [docs/certificate.ru.md](docs/certificate.ru.md) | TLS-сертификат: `vpn-bot-cert` (реестр потребителей, атомарная раскладка с откатом по группам, выпуск / продление / принятие), «🔐 Сертификат и DNS», один токен Cloudflare бота и его DNS-записи (всегда `proxied=false`). |

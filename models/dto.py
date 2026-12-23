@@ -200,6 +200,10 @@ class VpnKey:
     # host in the link and the display name; the key uses the same inbounds and
     # email-label prefix as a direct key.
     relay: str | None = None
+    # The {rand} of the key's display name (services/key_templates.py): drawn once when
+    # the key is created and stored (v49), so a name never changes between two fetches.
+    # "" only on a row read before v49.
+    name_rand: str = ""
 
     def __repr__(self) -> str:
         # payload carries AWG private_key/preshared_key; uuid IS the VLESS credential;
@@ -375,6 +379,9 @@ class KeyBundle:
     # basic | extended (see KeyBundleKind). Defaulted so a bundle row read before
     # the v37 column existed — and every pre-v37 bundle — is the extended one.
     kind: KeyBundleKind = KeyBundleKind.EXTENDED
+    # The subscription template it was made from (bundle_templates, v49): the order and
+    # the names of its members. None only on a row read before v49.
+    template_id: int | None = None
 
     def __repr__(self) -> str:
         # token is the secret sub-URL credential — never expose it in repr.

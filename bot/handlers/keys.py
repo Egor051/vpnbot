@@ -29,8 +29,10 @@ from bot.bundles import (
     bundle_has_vless,
     bundle_kind_prompt,
     bundle_note_confirm_text,
+    bundle_template_name,
     require_subscription_ui,
     subscription_ui_enabled,
+    template_available,
 )
 from bot.container import Services
 from bot.fsm.states import CreateKeyStates, EditFpStates, EditNoteStates, TrialRequestStates
@@ -48,7 +50,12 @@ from bot.handlers.common import (
     stats_views_for_screen,
 )
 from bot.keyboards.common import cancel_keyboard, confirm_cancel_keyboard
-from bot.keyboards.key_bundles import bundle_actions_keyboard, bundle_awg_ack_keyboard, bundle_kind_keyboard
+from bot.keyboards.key_bundles import (
+    bundle_actions_keyboard,
+    bundle_awg_ack_keyboard,
+    bundle_kind_keyboard,
+    bundle_template_keyboard,
+)
 from bot.keyboards.keys import (
     VALID_FINGERPRINTS,
     after_key_deleted_keyboard,
@@ -65,7 +72,7 @@ from bot.keyboards.keys import (
     xhttp_profile_keyboard,
 )
 from aiogram.types import BufferedInputFile
-from services.relay import require_relay_for_issue
+from services.relay import EMPTY_RELAYS, require_relay_for_issue
 from bot.messages import (
     awg_config_filename,
     config_document_matches,
@@ -87,6 +94,8 @@ from config.settings import AWG_MTU_MAX, AWG_MTU_MIN
 from services.awg import is_valid_awg_mtu
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_bundles import KeyBundleCreateResult
+from services.key_templates import BundleTemplate
+from services.key_templates_admin import SINGLE_MEMBERS, KeyTemplateService
 from services.notes import MAX_NOTE_LENGTH
 from services.protocol_availability import Protocol
 
@@ -156,12 +165,47 @@ async def create_key_menu(callback: CallbackQuery, services: Services) -> None:
         return
     if callback.message:
         back_data = "menu:main" if callback.data == "keys:create:menu" else "keys:list"
-        text, markup = await create_key_menu_view(services, back_data=back_data)
+        text, markup = await create_key_menu_view(services, back_data=back_data, user_id=callback.from_user.id)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
 
 
+async def _single_offered(services: Services, user_id: int | None) -> set[str]:
+    """The single keys *user_id* may issue themselves (key templates); all without the service."""
+    templates: KeyTemplateService | None = getattr(services, "key_templates", None)
+    if templates is None or user_id is None:
+        return set(SINGLE_MEMBERS)
+    return await templates.single_offered(user_id)
+
+
+async def _require_single_offered(services: Services, user_id: int, member: str) -> None:
+    """Refuse a single key this user may not issue — a replayed or stale button too."""
+    if member not in await _single_offered(services, user_id):
+        raise AccessDenied("not offered", key="tpl_single_not_offered")
+
+
+def _single_member(key_type: str, transport: str, xhttp_profile: str) -> str | None:
+    """The single-key type (:data:`SINGLE_MEMBERS`) the wizard is about to issue; None: not one of them."""
+    if key_type == VpnKeyType.HYSTERIA2.value:
+        return "hysteria2"
+    if key_type == VpnKeyType.XRAY.value:
+        return "xray_tcp" if transport == "tcp" else f"xray_http_{xhttp_profile}"
+    return None
+
+
+async def _require_bundle_offered(
+    services: Services, user_id: int, kind: KeyBundleKind, template_id: int | None
+) -> None:
+    """Refuse a template (None: the built-in of *kind*) this user may not pick NOW."""
+    offer = await _bundle_offer(services, user_id, await current_availability(services))
+    if offer is None:
+        return
+    if not any(tpl.id == template_id if template_id is not None else tpl.builtin and tpl.kind == kind.value
+               for tpl in offer):
+        raise AccessDenied("template not offered", key="tpl_not_offered")
+
+
 async def create_key_menu_view(
-    services: Services, *, back_data: str = "keys:list"
+    services: Services, *, back_data: str = "keys:list", user_id: int | None = None
 ) -> tuple[str, InlineKeyboardMarkup]:
     """The «Создать ключ» screen as it should look right now.
 
@@ -170,13 +214,15 @@ async def create_key_menu_view(
     missing from all of them alike. Availability is read at this instant.
     """
     available = await current_availability(services)
+    offered = await _single_offered(services, user_id)
+    http_offered = Protocol.XHTTP in available and any(m.startswith("xray_http_") for m in offered)
     return (
         f"{t('one_key_one_device')}\n\n{t('choose_key_type')}",
         create_key_keyboard(
-            xray_enabled=Protocol.XRAY in available,
+            xray_enabled=Protocol.XRAY in available and ("xray_tcp" in offered or http_offered),
             awg_enabled=Protocol.AWG in available,
-            xhttp_enabled=Protocol.XHTTP in available,
-            hysteria2_enabled=Protocol.HYSTERIA2 in available,
+            xhttp_enabled=http_offered,
+            hysteria2_enabled=Protocol.HYSTERIA2 in available and "hysteria2" in offered,
             bundle_enabled=available.bundle_offered,
             back_data=back_data,
         ),
@@ -205,10 +251,11 @@ async def create_key_choose_bundle(callback: CallbackQuery, state: FSMContext, s
         if not available.bundle_offered:
             await safe_callback_answer(callback, t("err_bundle_no_backends"), show_alert=True)
             return
+        offer = await _bundle_offer(services, callback.from_user.id, available)
         await safe_callback_answer(callback)
         notice = bundle_awg_notice(available)
         if notice is None:
-            await _enter_bundle_wizard(callback.message, state, services, available)
+            await _enter_bundle_wizard(callback.message, state, services, available, offer)
             return
         await safe_edit_message_text(callback.message, notice, reply_markup=bundle_awg_ack_keyboard())
     except Exception as exc:
@@ -235,10 +282,40 @@ async def create_key_bundle_ack(callback: CallbackQuery, state: FSMContext, serv
         if not available.bundle_offered:
             await safe_callback_answer(callback, t("err_bundle_no_backends"), show_alert=True)
             return
+        offer = await _bundle_offer(services, callback.from_user.id, available)
         await safe_callback_answer(callback)
-        await _enter_bundle_wizard(callback.message, state, services, available)
+        await _enter_bundle_wizard(callback.message, state, services, available, offer)
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+async def _bundle_offer(services: Services, user_id: int, available: Availability) -> list[BundleTemplate] | None:
+    """The templates *user_id* may build a subscription from now; None without the service.
+
+    By visibility (docs/key-templates.md, «кому виден»), then by what would hold a
+    key now: a built-in by its kind (:func:`bot.protocol_texts.bundle_kinds`), an
+    admin's template by its members — their protocols and relays. The default comes first, then the
+    built-ins in kind order, then the admin's by id. Nothing left is an alert
+    before the wizard opens, never an empty choice.
+    """
+    templates: KeyTemplateService | None = getattr(services, "key_templates", None)
+    if templates is None:
+        return None
+    kinds = {kind.value for kind in bundle_kinds(available)}
+    catalog = getattr(services, "relays", None)
+    relays = catalog.snapshot if catalog is not None else EMPTY_RELAYS
+    offered = [
+        template
+        for template in await templates.offered(user_id)
+        if (template.kind in kinds if template.builtin else template_available(template, available, relays))
+    ]
+    if not offered:
+        raise AccessDenied("no template offered", key="tpl_none_offered")
+    order = {kind.value: i for i, kind in enumerate(KeyBundleKind)}
+    return sorted(
+        offered,
+        key=lambda tpl: (not tpl.is_default, not tpl.builtin, order.get(tpl.kind, 9) if tpl.builtin else tpl.id),
+    )
 
 
 async def _enter_bundle_wizard(
@@ -246,21 +323,39 @@ async def _enter_bundle_wizard(
     state: FSMContext,
     services: Services,
     available: Availability,
+    offer: list[BundleTemplate] | None = None,
 ) -> None:
-    """Open the kind step of the all-in-one wizard (shared by both entry points)."""
+    """Open the kind step of the all-in-one wizard (shared by both entry points).
+
+    While only built-ins are offered the screen is today's kind choice, with the
+    kinds an admin keeps to admins left out. Once an admin's own template is
+    offered the buttons pick a template (``keys:create:bundle:tpl:<id>``) and the
+    screen describes those templates under the built-ins.
+    """
     await state.set_state(CreateKeyStates.waiting_bundle_kind)
     await state.update_data(
         key_type=BUNDLE_KEY_TYPE,
         transport="tcp",
         cancel_target="keys:create",
     )
+    relay_labels = [relay.label for relay in services.relays.snapshot.for_subscriptions]
+    if offer is None:
+        await safe_edit_message_text(
+            message,
+            bundle_kind_prompt(available, relay_labels=relay_labels),
+            reply_markup=bundle_kind_keyboard(bundle_kinds(available)),
+        )
+        return
+    kinds = [KeyBundleKind(tpl.kind) for tpl in offer if tpl.builtin]
+    custom = [tpl for tpl in offer if not tpl.builtin]
+    ordered_kinds = [kind for kind in bundle_kinds(available) if kind in kinds]
     await safe_edit_message_text(
         message,
-        bundle_kind_prompt(
-            available,
-            relay_labels=[relay.label for relay in services.relays.snapshot.for_subscriptions],
+        bundle_kind_prompt(available, relay_labels=relay_labels, relays=services.relays.snapshot, kinds=kinds,
+                           templates=custom),
+        reply_markup=(
+            bundle_template_keyboard(offer) if custom else bundle_kind_keyboard(ordered_kinds)
         ),
-        reply_markup=bundle_kind_keyboard(bundle_kinds(available)),
     )
 
 
@@ -277,22 +372,62 @@ async def create_key_bundle_kind(callback: CallbackQuery, state: FSMContext, ser
         require_subscription_ui(services)
         await _ensure_can_enter_create(callback.from_user.id, services)
         kind = KeyBundleKind(callback.data.rsplit(":", 1)[-1])
-        await safe_callback_answer(callback)
-        await state.set_state(CreateKeyStates.waiting_note)
-        await state.update_data(
-            key_type=BUNDLE_KEY_TYPE,
-            transport="tcp",
-            bundle_kind=kind.value,
-            cancel_target="keys:create",
-            note_prompt_msg_id=callback.message.message_id,
-        )
-        await safe_edit_message_text(
-            callback.message,
-            f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
-            reply_markup=cancel_keyboard(),
+        await _require_bundle_offered(services, callback.from_user.id, kind, None)
+        # A built-in template is its kind's: the bundle row takes it by the kind (None).
+        await _to_bundle_note(callback, state, kind, None)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(CreateKeyStates.waiting_bundle_kind, F.data.regexp(r"^keys:create:bundle:tpl:\d{1,9}$"))
+async def create_key_bundle_template(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """Record the chosen template (built-in or the admin's own) and prompt for a note.
+
+    The id comes from a button, so it is checked again here: a template the user
+    may not pick (hidden from their role, deleted, or holding nothing now) is an
+    alert, never a subscription.
+    """
+    if not await ensure_private_callback(callback):
+        return
+    if callback.from_user is None or callback.message is None or callback.data is None:
+        return
+    try:
+        require_subscription_ui(services)
+        await _ensure_can_enter_create(callback.from_user.id, services)
+        template_id = int(callback.data.rsplit(":", 1)[-1])
+        offer = await _bundle_offer(services, callback.from_user.id, await current_availability(services)) or []
+        chosen = next((tpl for tpl in offer if tpl.id == template_id), None)
+        if chosen is None:
+            raise AccessDenied("template not offered", key="tpl_not_offered")
+        await _to_bundle_note(
+            callback, state, KeyBundleKind(chosen.kind), chosen.id, None if chosen.builtin else chosen.name
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+async def _to_bundle_note(
+    callback: CallbackQuery, state: FSMContext, kind: KeyBundleKind, template_id: int | None, label: str | None = None
+) -> None:
+    """Remember the kind (and template) of the all-in-one wizard and ask for a note."""
+    if callback.message is None:
+        return
+    await safe_callback_answer(callback)
+    await state.set_state(CreateKeyStates.waiting_note)
+    await state.update_data(
+        key_type=BUNDLE_KEY_TYPE,
+        transport="tcp",
+        bundle_kind=kind.value,
+        bundle_template=template_id,
+        bundle_label=label,
+        cancel_target="keys:create",
+        note_prompt_msg_id=callback.message.message_id,
+    )
+    await safe_edit_message_text(
+        callback.message,
+        f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
+        reply_markup=cancel_keyboard(),
+    )
 
 
 @router.callback_query(F.data == "keys:proto:vless")
@@ -308,11 +443,15 @@ async def create_key_proto_vless(callback: CallbackQuery, services: Services) ->
         if Protocol.XRAY not in available:
             await safe_callback_answer(callback, t("protocol_unavailable"), show_alert=True)
             return
+        offered = await _single_offered(services, callback.from_user.id)
         await safe_callback_answer(callback)
         await safe_edit_message_text(
             callback.message,
             t("choose_vless_transport"),
-            reply_markup=vless_transport_keyboard(xhttp_enabled=Protocol.XHTTP in available),
+            reply_markup=vless_transport_keyboard(
+                xhttp_enabled=Protocol.XHTTP in available and any(m.startswith("xray_http_") for m in offered),
+                tcp_enabled="xray_tcp" in offered,
+            ),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -341,6 +480,10 @@ async def create_key_choose(callback: CallbackQuery, state: FSMContext, services
         if not await _protocol_enabled(services, key_type):
             await safe_callback_answer(callback, t("protocol_unavailable"), show_alert=True)
             return
+        if key_type != VpnKeyType.AWG.value:
+            await _require_single_offered(
+                services, callback.from_user.id, "hysteria2" if key_type == VpnKeyType.HYSTERIA2.value else "xray_tcp"
+            )
         await safe_callback_answer(callback)
         await _prompt_route_or_note(callback, state, services, key_type=key_type, transport=transport)
     except Exception as exc:
@@ -359,12 +502,15 @@ async def create_key_choose_xhttp(callback: CallbackQuery, state: FSMContext, se
         if not services.settings.xray_xhttp_enabled:
             await safe_callback_answer(callback, t("vless_http_unavailable"), show_alert=True)
             return
+        offered = await _single_offered(services, callback.from_user.id)
         await safe_callback_answer(callback)
         await state.set_state(CreateKeyStates.waiting_xhttp_profile)
         await safe_edit_message_text(
             callback.message,
             xhttp_profile_prompt(),
-            reply_markup=xhttp_profile_keyboard(),
+            reply_markup=xhttp_profile_keyboard(
+                tuple(m.removeprefix("xray_http_") for m in sorted(offered) if m.startswith("xray_http_"))
+            ),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -386,6 +532,7 @@ async def create_key_choose_xhttp_profile(callback: CallbackQuery, state: FSMCon
         if profile not in XHTTP_PROFILE_CHOICES:
             await safe_callback_answer(callback, t("xhttp_profile_invalid"), show_alert=True)
             return
+        await _require_single_offered(services, callback.from_user.id, f"xray_http_{profile}")
         await safe_callback_answer(callback)
         await _prompt_route_or_note(
             callback,
@@ -708,6 +855,10 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
         rate_limiter.check(callback.from_user.id, "key_create", 20)
         if key_type == BUNDLE_KEY_TYPE:
             require_subscription_ui(services)
+            # An admin may have hidden the template while the wizard stood open.
+            await _require_bundle_offered(
+                services, callback.from_user.id, _bundle_kind(data), _bundle_template(data)
+            )
             await state.clear()
             await safe_callback_answer(callback, t("creating_bundle"))
             bundle_result = await _create_bundle(
@@ -718,6 +869,7 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
                 expires_at,
                 fingerprint,
                 kind=_bundle_kind(data),
+                template_id=_bundle_template(data),
             )
             await safe_edit_message_text(
                 callback.message,
@@ -738,6 +890,10 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
         # was open: refuse before the wizard is cleared, so the user is told why.
         if relay:
             require_relay_for_issue(services.relays.snapshot, relay)
+        # So may an admin have hidden this type of single key.
+        member = _single_member(key_type, transport, xhttp_profile)
+        if member is not None:
+            await _require_single_offered(services, callback.from_user.id, member)
         await state.clear()
         await safe_callback_answer(callback, t("creating_key"))
         if key_type == VpnKeyType.XRAY.value:
@@ -1189,6 +1345,7 @@ async def edit_fp_select(
                     bundle, keys, viewer_user_id=callback.from_user.id,
                     available=await current_availability(services), views=views,
                     relays=services.relays.snapshot, main_basic_visible=await services.relays.main_in_basic(),
+                    template_name=await bundle_template_name(services, bundle),
                 ),
                 reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
             )
@@ -1362,6 +1519,7 @@ def _create_confirm_screen(data: dict[str, Any], expires_at: str | None, availab
             available=available,
             fingerprint=data.get("fingerprint"),
             kind=_bundle_kind(data),
+            template_name=str(data.get("bundle_label") or "") or None,
         )
     return create_confirm_text(
         key_type,
@@ -1387,6 +1545,12 @@ def _bundle_kind(data: dict[str, Any]) -> KeyBundleKind:
         return KeyBundleKind.EXTENDED
 
 
+def _bundle_template(data: dict[str, Any]) -> int | None:
+    """The template the wizard chose, None for none (the kind's built-in then)."""
+    value = data.get("bundle_template")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
 async def _create_bundle(
     services: Services,
     actor_user_id: int,
@@ -1396,6 +1560,7 @@ async def _create_bundle(
     fingerprint: str | None = None,
     *,
     kind: KeyBundleKind = KeyBundleKind.EXTENDED,
+    template_id: int | None = None,
 ) -> KeyBundleCreateResult:
     """Create an all-in-one bundle, turning a backend fault into a retry message.
 
@@ -1409,8 +1574,18 @@ async def _create_bundle(
     for ``answer_callback_error``.
     """
     try:
+        if template_id is None:  # the kind's built-in template
+            return await services.key_bundles.create_bundle(
+                actor_user_id, owner, note, expires_at=expires_at, fingerprint=fingerprint, kind=kind
+            )
         return await services.key_bundles.create_bundle(
-            actor_user_id, owner, note, expires_at=expires_at, fingerprint=fingerprint, kind=kind
+            actor_user_id,
+            owner,
+            note,
+            expires_at=expires_at,
+            fingerprint=fingerprint,
+            kind=kind,
+            template_id=template_id,
         )
     except InvalidOperation as exc:
         if getattr(exc, "key", None):

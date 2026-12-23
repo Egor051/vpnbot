@@ -180,6 +180,7 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "user_block": "dangerous_user_block",
     # «🧩 All-in-One» (bot/handlers/admin_bundles.py): the bulk run over every subscription.
     "bundles_reconcile": "dangerous_bundles_reconcile",
+    "key_templates_apply": "dangerous_key_templates_apply",
     # «Подтвердить» under the MAIN server's SSH-port migration (bot/handlers/ssh_port.py)
     # and under a UFW dead-man change (bot/handlers/ufw.py): the confirmation disarms the
     # dead-man and makes the change permanent.

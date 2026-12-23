@@ -16,7 +16,9 @@ before any service is touched.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from bot.availability import Availability
@@ -37,9 +39,21 @@ from i18n import t
 from models.dto import KeyBundle, KeyTrafficStatsView, VpnKey
 from models.enums import KeyBundleKind, VpnKeyType
 from services.errors import InvalidOperation
-from services.key_bundles import BundleMember, KeyBundleCreateResult, member_protocol, served_children
+from services.key_bundles import (
+    BundleMember,
+    KeyBundleCreateResult,
+    member_protocol,
+    served_children,
+    template_composition,
+)
+from services.key_templates import BundleTemplate
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from utils.formatting import code, format_bytes, format_expiry_date, format_msk_datetime, h
+
+if TYPE_CHECKING:
+    from services.key_templates_admin import KeyTemplateService
+
+logger = logging.getLogger(__name__)
 
 # The pseudo key-type the create wizard carries in its FSM data for an all-in-one
 # bundle. Deliberately NOT a VpnKeyType member: a bundle is a parent row, not a
@@ -127,7 +141,14 @@ def bundle_kind_label(kind: KeyBundleKind) -> str:
     return t(f"bundle_kind_{kind.value}")
 
 
-def bundle_kind_prompt(available: Availability, *, relay_labels: Sequence[str] = ()) -> str:
+def bundle_kind_prompt(
+    available: Availability,
+    *,
+    relay_labels: Sequence[str] = (),
+    relays: RelaySnapshot = EMPTY_RELAYS,
+    kinds: Sequence[KeyBundleKind] | None = None,
+    templates: Sequence[BundleTemplate] = (),
+) -> str:
     """The kind-choice screen of the create wizard: every offered kind, explained.
 
     Each description is built from the composition filtered by *available*
@@ -139,15 +160,72 @@ def bundle_kind_prompt(available: Availability, *, relay_labels: Sequence[str] =
     *relay_labels* are the relays new bundles get members through (enabled and
     «в подписках», in relay order); each kind then also carries a copy of its
     members through each of them, which is said once below the descriptions.
+
+    *kinds* narrows the built-in kinds to those the user may pick (a built-in an
+    admin keeps to admins is not described); *templates* are the admin's own
+    templates offered to this user (docs/key-templates.md), described after the
+    built-ins by their description or, without one, by what they hold now through
+    *relays*.
     """
+    shown = bundle_kinds(available) if kinds is None else tuple(k for k in bundle_kinds(available) if k in kinds)
     blocks = "\n\n".join(
-        f"<b>{t(f'bundle_kind_{kind.value}')}</b>\n{bundle_kind_description(kind, available)}"
-        for kind in bundle_kinds(available)
+        [
+            f"<b>{t(f'bundle_kind_{kind.value}')}</b>\n{bundle_kind_description(kind, available)}"
+            for kind in shown
+        ]
+        + [f"<b>{h(template.name)}</b>\n{bundle_template_description(template, available, relays)}" for template in templates]
     )
     text = f"{t('bundle_kind_prompt')}\n\n{blocks}"
     if relay_labels:
         text += f"\n\n{t('bundle_kind_relay_note', relays=h(', '.join(relay_labels)))}"
     return text
+
+
+async def bundle_template_name(services: Services, bundle: KeyBundle) -> str | None:
+    """The name of the admin's own template *bundle* was built from; None for a built-in.
+
+    Best effort: a card is never refused for it — a lookup error shows the kind.
+    """
+    templates: KeyTemplateService | None = getattr(services, "key_templates", None)
+    if templates is None or bundle.template_id is None:
+        return None
+    try:
+        template = await templates.repo.get(bundle.template_id)
+    except Exception:
+        logger.debug("bundle %s: template lookup failed", bundle.id, exc_info=True)
+        return None
+    return template.name if template is not None and not template.builtin else None
+
+
+def template_available(
+    template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS
+) -> bool:
+    """Whether *template* would hold at least one key now: its slots as a create expands
+    them (*relays*: a member through a relay counts only while that relay is enabled and
+    «в подписках»), then their protocols against the switches."""
+    if not available.subscription_enabled:
+        return False
+    return any(member_protocol(member) in available.protocols for member in _slots(template, relays))
+
+
+def _slots(template: BundleTemplate, relays: RelaySnapshot) -> tuple[BundleMember, ...]:
+    return template_composition(template, [relay.name for relay in relays.for_subscriptions])
+
+
+def bundle_template_description(
+    template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS
+) -> str:
+    """An admin template on the choice screen: its description, else what it holds now."""
+    if template.description:
+        return h(template.description)
+    labels: list[str] = []
+    for member in _slots(template, relays):
+        if member_protocol(member) not in available.protocols:
+            continue
+        label = create_type_label(member.key_type.value, member.transport, member.xhttp_profile)
+        if label not in labels:
+            labels.append(label)
+    return h(", ".join(labels))
 
 
 def bundle_has_vless(keys: list[VpnKey]) -> bool:
@@ -212,8 +290,12 @@ def bundle_detail_text(
     views: list[KeyTrafficStatsView] | None = None,
     relays: RelaySnapshot = EMPTY_RELAYS,
     main_basic_visible: bool = True,
+    template_name: str | None = None,
 ) -> str:
     """The full bundle screen: card, what is inside it, its traffic, its notices.
+
+    *template_name* is the admin's own template the subscription was built from
+    (:func:`bundle_template_name`); it replaces the kind in the kind row.
 
     «Состав» is what the subscription SERVES — :func:`_composition_block`, with
     *relays* (the relays table) and *main_basic_visible* (the main server's «👁 в
@@ -230,7 +312,7 @@ def bundle_detail_text(
     lines = [
         f"<b>{h(bundle_title(bundle))}</b>",
         f"{t('field_status')}: {h(bundle_status_text(bundle.status))}",
-        f"{t('field_bundle_kind')}: {h(bundle_kind_label(bundle.kind))}",
+        f"{t('field_bundle_kind')}: {h(template_name or bundle_kind_label(bundle.kind))}",
         f"{t('field_label')}: {code(bundle.label)}",
         f"{t('field_created')}: {h(format_msk_datetime(bundle.created_at))}",
         f"{t('field_updated')}: {h(format_msk_datetime(bundle.updated_at))}",
@@ -278,6 +360,7 @@ def bundle_create_confirm_text(
     available: Availability,
     fingerprint: str | None = None,
     kind: KeyBundleKind = KeyBundleKind.EXTENDED,
+    template_name: str | None = None,
 ) -> str:
     """Confirmation screen of the create wizard for an all-in-one bundle.
 
@@ -288,7 +371,7 @@ def bundle_create_confirm_text(
     lines = [
         t("bundle_create_confirm_title"),
         f"{t('field_type')}: {h(t('bundle_type_label'))}",
-        f"{t('field_bundle_kind')}: {h(bundle_kind_label(kind))}",
+        f"{t('field_bundle_kind')}: {h(template_name or bundle_kind_label(kind))}",
         f"{t('field_note')}: {h(note or t('none'))}",
     ]
     if fingerprint:

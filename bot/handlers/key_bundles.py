@@ -25,6 +25,7 @@ from bot.bundles import (
     bundle_config_text,
     bundle_detail_text,
     bundle_has_vless,
+    bundle_template_name,
     require_subscription_ui,
     subscription_url,
 )
@@ -85,6 +86,7 @@ async def open_bundle(callback: CallbackQuery, services: Services, rate_limiter:
                 views=views,
                 relays=services.relays.snapshot,
                 main_basic_visible=await services.relays.main_in_basic(),
+                template_name=await bundle_template_name(services, bundle),
             ),
             reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
         )

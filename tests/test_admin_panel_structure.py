@@ -37,6 +37,7 @@ from bot.fsm.states import (
     MaintenanceStates,
     WarpConfigStates,
     WarpSplitStates,
+    KeyTemplateStates,
 )
 from bot.handlers import (
     admin_fallback,
@@ -44,6 +45,7 @@ from bot.handlers import (
     admin_backup,
     admin_bundles,
     admin_dashboard,
+    admin_key_templates,
     admin_maintenance,
     admin_modules,
     admin_relays,
@@ -75,6 +77,7 @@ from bot.handlers import (
 from bot.handlers import settings as settings_handler
 from bot.keyboards import admin as kb
 from bot.keyboards import admin_bundles as kb_aio
+from bot.keyboards import admin_key_templates as kb_tpl
 from bot.keyboards import admin_modules as kb_mod
 from bot.keyboards import admin_relays as kb_rel
 from bot.keyboards import common as kb_common
@@ -87,6 +90,8 @@ from bot import site_views as sv
 from bot import packages_views as pv
 from bot import nav, totp_gate, wizard_views as wv
 from services.cert import CertStatus
+from services.key_templates import MEMBERS, BundleTemplate, Placeholder, TemplateMember
+from services.key_templates_admin import SingleType, TemplateRow
 from services.packages import HostPackages, PackagesNotice, PackagesSettings
 from services.site import SiteStatus
 from models.dto import WizardRun
@@ -109,7 +114,7 @@ ROUTERS = [
     relay_sshd, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, first_setup,
-    admin_bundles, keys,
+    admin_bundles, admin_key_templates, keys,
     key_bundles, proxy, callbacks,
 ]
 
@@ -176,6 +181,19 @@ def _split(intended: str) -> SplitStatus:
 
 def _source(enabled: bool) -> SplitSource:
     return SplitSource(1, "goog", "Google", "https://example.com/goog.json", "json", "add", None, enabled, True, 86400)
+
+
+def _tpl_row(*, builtin: bool = False, count: int = 0) -> TemplateRow:
+    members = (
+        TemplateMember("xray_tcp", "direct", None),
+        TemplateMember("hysteria2", "relays", "{proto}_{rand}"),
+        TemplateMember("xray_http_multi", "relay:r1", None),
+    )
+    template = BundleTemplate(
+        id=1 if builtin else 5, name="extended" if builtin else "Mine", kind="extended", members=members,
+        slug="extended" if builtin else None, builtin=builtin, is_default=builtin,
+    )
+    return TemplateRow(template, count)
 
 
 _S = AdminCreateKeyStates
@@ -317,6 +335,27 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, None),
     ("aio_confirm", lambda: kb_aio.admin_bundles_confirm_keyboard("basic"), None),
     ("aio_back", kb_aio.admin_bundles_back_keyboard, None),
+    ("tpl_menu", lambda: kb_tpl.templates_menu_keyboard([_tpl_row(builtin=True), _tpl_row()]), None),
+    ("tpl_card_builtin", lambda: kb_tpl.template_card_keyboard(_tpl_row(builtin=True, count=3)), None),
+    ("tpl_card", lambda: kb_tpl.template_card_keyboard(_tpl_row(count=2)), None),
+    ("tpl_card_unused", lambda: kb_tpl.template_card_keyboard(_tpl_row()), None),
+    ("tpl_delete", lambda: kb_tpl.template_delete_keyboard(5), None),
+    ("tpl_back", lambda: kb_tpl.template_back_keyboard(5), None),
+    ("tpl_confirm_names", lambda: kb_tpl.template_confirm_names_keyboard(5), None),
+    ("tpl_members", lambda: kb_tpl.members_keyboard(_tpl_row().template), None),
+    *[(f"tpl_member:{i}", lambda i=i: kb_tpl.member_keyboard(_tpl_row().template, i), None) for i in range(3)],
+    ("tpl_member_add", lambda: kb_tpl.member_add_keyboard(5), None),
+    ("tpl_member_route", lambda: kb_tpl.member_route_keyboard(5, 1, ["r1", "fra-2"]), None),
+    ("tpl_move", lambda: kb_tpl.move_targets_keyboard(5, [_tpl_row(builtin=True).template]), None),
+    ("tpl_apply_confirm", lambda: kb_tpl.apply_confirm_keyboard(5), None),
+    ("tpl_move_confirm", lambda: kb_tpl.apply_confirm_keyboard(5, 1), None),
+    ("tpl_placeholders", lambda: kb_tpl.placeholders_keyboard([Placeholder("city", "Paris")]), None),
+    ("tpl_singles", lambda: kb_tpl.singles_keyboard({m: SingleType(m) for m in MEMBERS}), None),
+    ("tpl_single", lambda: kb_tpl.single_keyboard(1, SingleType("hysteria2", "admins", "{proto}")), None),
+    ("tpl_input_name", lambda: kb_tpl.input_cancel_keyboard("tpl:t:5"), KeyTemplateStates.name.state),
+    ("tpl_input_member", lambda: kb_tpl.input_cancel_keyboard("tpl:mi:5:0"), KeyTemplateStates.member_name.state),
+    ("tpl_input_ph", lambda: kb_tpl.input_cancel_keyboard("tpl:ph"), KeyTemplateStates.placeholder.state),
+    ("tpl_input_single", lambda: kb_tpl.input_cancel_keyboard("tpl:sgm:1"), KeyTemplateStates.single_name.state),
     ("wizard_menu", lambda: wv.menu_keyboard(active=_wrun(), daily=True), None),
     ("wizard_menu_idle", lambda: wv.menu_keyboard(active=None, daily=False), None),
     ("packages_menu", lambda: pv.packages_keyboard(_pkg_host(), [(_relay(agent=True), None)], PackagesSettings()), None),
@@ -437,6 +476,15 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("relays_from_wizard", lambda: _from_wizard(lambda: kb_rel.relays_list_keyboard([])), "wiz:menu"),
     ("relay_card_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_card_keyboard(_relay())), "admin:relays~w"),
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, "admin:grp:infra"),
+    ("tpl_menu", lambda: kb_tpl.templates_menu_keyboard([_tpl_row()]), "admin:aio"),
+    ("tpl_card", lambda: kb_tpl.template_card_keyboard(_tpl_row(count=2)), "tpl:menu"),
+    ("tpl_members", lambda: kb_tpl.members_keyboard(_tpl_row().template), "tpl:t:5"),
+    ("tpl_member", lambda: kb_tpl.member_keyboard(_tpl_row().template, 1), "tpl:m:5"),
+    ("tpl_member_add", lambda: kb_tpl.member_add_keyboard(5), "tpl:m:5"),
+    ("tpl_member_route", lambda: kb_tpl.member_route_keyboard(5, 1, ["r1"]), "tpl:ma:5"),
+    ("tpl_placeholders", lambda: kb_tpl.placeholders_keyboard([]), "tpl:menu"),
+    ("tpl_singles", lambda: kb_tpl.singles_keyboard({m: SingleType(m) for m in MEMBERS}), "tpl:menu"),
+    ("tpl_single", lambda: kb_tpl.single_keyboard(1, SingleType("hysteria2")), "tpl:sg"),
     ("warp", lambda: kb_warp.warp_main_keyboard(WarpState(routes_count=2), _split("on")), "admin:grp:infra"),
     ("warp_settings", lambda: kb_warp.warp_settings_keyboard(WarpState(routes_count=2)), "admin:warp"),
     ("warp_replace", lambda: kb_warp.warp_upload_keyboard("admin:warp:settings"), "admin:warp:settings"),
@@ -461,7 +509,8 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
-                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages]
+                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages,
+                 admin_key_templates]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}

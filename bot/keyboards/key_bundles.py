@@ -15,6 +15,7 @@ from bot.formatters import bundle_status_text, bundle_title
 from i18n import t
 from models.dto import KeyBundle
 from models.enums import KeyBundleKind, KeyBundleStatus
+from services.key_templates import BundleTemplate
 
 # The bundle is usable (and revocable) only while it is active; a revoked one
 # keeps stats/note/delete exactly like a revoked key does.
@@ -95,6 +96,27 @@ def bundle_kind_keyboard(
                 )
             ]
             for kind in kinds
+        ]
+        + [[InlineKeyboardButton(text=t("btn_cancel"), callback_data="cancel")]]
+    )
+
+
+def bundle_template_keyboard(templates: Sequence[BundleTemplate]) -> InlineKeyboardMarkup:
+    """The template choice of the all-in-one wizard once an admin template is offered.
+
+    A built-in keeps its kind's label («Базовая» / «Расширенная»), an admin's own
+    template shows its name; one row each in the order given, then cancel. Only the
+    template id travels in the callback — the handler checks the user may pick it.
+    """
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=t(f"bundle_kind_{template.kind}") if template.builtin else template.name,
+                    callback_data=f"keys:create:bundle:tpl:{template.id}",
+                )
+            ]
+            for template in templates
         ]
         + [[InlineKeyboardButton(text=t("btn_cancel"), callback_data="cancel")]]
     )

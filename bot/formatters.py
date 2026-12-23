@@ -680,7 +680,8 @@ def _uri_host(host: str) -> str:
 
 
 def hysteria2_key_link(
-    key: VpnKey, settings: Settings, relays: RelaySnapshot, *, style: NameStyle = NameStyle.SINGLE
+    key: VpnKey, settings: Settings, relays: RelaySnapshot, *, style: NameStyle = NameStyle.SINGLE,
+    name: str | None = None,
 ) -> str:
     """THE ``hysteria2://`` link of a key — what every hy2 entry point renders.
 
@@ -694,7 +695,7 @@ def hysteria2_key_link(
     :func:`services.key_naming.key_display_name`.
     """
     return format_hysteria2_link(
-        key_display_name(key, style, settings, relays),
+        name if name is not None else key_display_name(key, style, settings, relays),
         str(key.payload.get("secret") or ""),
         host=relay_link_host(relays, key.relay, direct_host=settings.hysteria2_host),
         port=settings.hysteria2_port,
