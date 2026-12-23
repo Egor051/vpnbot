@@ -22,6 +22,7 @@ from services.relay_personal_key import card_warning as personal_key_warning
 from services.relay_reboot import RebootStatus, format_next, reboot_status_of, slot_time
 from services.relay_health import LEVEL_ICONS, ProbeResult
 from services.relay_pairing import format_port_specs
+from services.service_text import say, say_code, service_text
 from services.relays import (
     IssuedPairing,
     PairingOutcome,
@@ -169,7 +170,8 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
     update = status.get("update")
     if isinstance(update, dict) and update.get("state"):
         lines.append(
-            t("relay_agent_status_update", state=h(str(update["state"])), message=h(str(update.get("message", ""))))
+            t("relay_agent_status_update", state=h(say_code("relay_update", update["state"])),
+              message=h(say(service_text(update, "message"))))
         )
     input_status = status.get("input_status")
     if isinstance(input_status, str) and input_status:

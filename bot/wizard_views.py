@@ -15,6 +15,7 @@ from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
 from models.dto import WizardRun
 from services.deploy_result import DEPLOY_STEPS
+from services.service_text import say
 from services.wizard import BackupChoice, Item, StatusSnapshot
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.formatting import h
@@ -96,7 +97,7 @@ def update_confirm_keyboard() -> InlineKeyboardMarkup:
 
 def _steps_line(snap: StatusSnapshot) -> str:
     marks = {"start": "⏳", "ok": "✅", "fail": "❌"}
-    parts = [f"{marks.get(snap.step_states[s], '•')} {s}" for s in STEP_ORDER if s in snap.step_states]
+    parts = [f"{marks.get(snap.step_states[s], '•')} {h(t(f'wizard_step_{s}'))}" for s in STEP_ORDER if s in snap.step_states]
     return " · ".join(parts)
 
 
@@ -228,29 +229,10 @@ def rollback_list_text(run: WizardRun, snap: StatusSnapshot) -> str:
     return "\n".join(lines)
 
 
-def item_text(item: Item) -> str:
-    """The item in the reader's language (``wizard_item_<msg>``), else the helper's text.
-
-    A message this bot does not know, or arguments that do not fill it, fall back to
-    the English ``text`` the helper wrote — a helper newer than the bot must not break
-    the report. Plain text: the caller escapes it."""
-    if item.msg:
-        key = f"wizard_item_{item.msg}"
-        template = t(key)  # t() returns the key itself for a message it does not know
-        if template != key:
-            try:
-                # Always formatted (t() skips it without kwargs): a placeholder the
-                # arguments do not fill is a fallback, never a raw "{iface}" in chat.
-                return template.format_map(dict(item.args))
-            except (KeyError, IndexError, ValueError):
-                pass
-    return item.text
-
-
 def _items_block(items: list[Item]) -> str:
     order = {"red": 0, "yellow": 1, "green": 2}
     return "\n".join(
-        f"{LEVEL_ICONS[i.level]} <b>{h(i.key)}</b>: {h(item_text(i))}" for i in sorted(items, key=lambda i: order[i.level])
+        f"{LEVEL_ICONS[i.level]} <b>{h(i.key)}</b>: {h(say(i.text))}" for i in sorted(items, key=lambda i: order[i.level])
     )
 
 

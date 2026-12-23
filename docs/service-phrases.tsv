@@ -30,20 +30,18 @@ scripts/vpn-relay-agent:1226	not_paired_yet_hello_first	Карточка relay, 
 scripts/vpn-relay-agent:1238	hello_no_pairing_token_stdin	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	hello: no pairing token on stdin	relay не получил токен подключения
 scripts/vpn-relay-agent:1248	token_does_not_match_relay_pairing	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	token does not match this relay's pairing code	код подключения не подходит к этому relay
 scripts/vpn-relay-agent:1252	pairing_code_has_expired_issue_new	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the pairing code has expired — issue a new one in the bot and re-run the installer	код подключения истёк. Выпустите новый в боте и запустите установщик ещё раз
-scripts/vpn-relay-agent:1271	listening_but_filtered	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	listening but filtered	порт слушается, но закрыт фильтром
 scripts/vpn-relay-agent:1292	target_not_dns_name	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	target: {target} is not a DNS name	{target} — не имя DNS
 scripts/vpn-relay-agent:1298	tcp_where_sshd_listens_forwarding_would	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	tcp {clash} is where sshd listens — forwarding it would lock the bot out	порт {clash} занят SSH. Если пробросить его, бот потеряет доступ к relay
 scripts/vpn-relay-agent:1300	does_not_resolve_ipv4_address_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{target} does not resolve to an IPv4 address on the relay — nothing changed	relay не находит IPv4-адрес для {target}. Ничего не изменено
 scripts/vpn-relay-agent:1306	opt_only_forwarded_tcp_ports_other	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	opt: only forwarded tcp ports other than 443	дополнительными могут быть только пробрасываемые TCP-порты, кроме 443
 scripts/vpn-relay-agent:1339,1462,1476	restore_failed_rc	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	RESTORE FAILED, rc {returncode}	⚠️ вернуть прежние настройки не удалось, код {returncode}
+scripts/vpn-relay-agent:1339,1462,1476	restored_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	restored	возвращено
 scripts/vpn-relay-agent:1341	new_forward_did_not_work_vpn	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the new forward did not work (vpn-relay-apply exit {returncode}), rolled back ({restored}): {out}	новый проброс не заработал (код {returncode}), прежние настройки: {restored}. {out}
 scripts/vpn-relay-agent:1351	sni_not_dns_name	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sni: {sni} is not a DNS name	{sni} — не имя DNS
 scripts/vpn-relay-agent:1366	check_sni_did_not_pass_vpn	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the check with sni={sni} did not pass (vpn-relay-apply exit {returncode}), .env put back: {out}	проверка с SNI {sni} не прошла (код {returncode}), прежние настройки возвращены. {out}
 scripts/vpn-relay-agent:1375,1421	vpn_relay_failover_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-failover exit {rc}	проверка апстримов на relay завершилась с ошибкой (код {rc})
 scripts/vpn-relay-agent:1377	failover	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	failover: {error}	переключение апстримов: {error}
 scripts/vpn-relay-agent:1418	probe	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	probe: {error}	проверка апстрима: {error}
-scripts/vpn-relay-agent:1438	ok_tls_handshake		ok: TLS handshake	—
-scripts/vpn-relay-agent:1440	tls_handshake	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	TLS handshake	TLS-соединение
 scripts/vpn-relay-agent:1463	vpn_relay_apply_apply_exit_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=off — .env put back ({restored}): {out}	входной фильтр не выключился (код {returncode}), прежние настройки: {restored}. {out}
 scripts/vpn-relay-agent:1477	vpn_relay_apply_apply_exit_relay_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=on — the live .env applied again ({restored}): {out}	входной фильтр не включился (код {returncode}), прежние настройки: {restored}. {out}
 scripts/vpn-relay-agent:1516	update_unit_ended_without_result_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the update unit ended without a result (exit {returncode}): {out}	обновление оборвалось и не сообщило результат (код {returncode}). {out}
@@ -117,15 +115,7 @@ scripts/vpn-relay-agent:2375	sshd_t_failed_after_reload	Карточка relay, 
 scripts/vpn-relay-agent:2387	sshd_t_still_shows_without	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T still shows {shown} without it	без этого файла настройки SSH не изменились: {shown}
 scripts/vpn-relay-agent:2400	no_deploy_log_known_last_update	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no deploy log is known for the last update	журнал последнего обновления не найден
 scripts/vpn-relay-agent:2404	cannot_read	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{log} cannot be read: {exc}	журнал {log} не читается: {exc}
-scripts/vpn-relay-agent:2525	another_deploy_already_holds		another deploy already holds	—
-scripts/vpn-relay-agent:2527,2559	ensurepip_not_available		ensurepip is not available	—
-scripts/vpn-relay-agent:2529	rollback_report		===== ROLLBACK REPORT	—
-scripts/vpn-relay-agent:2536	could_not_resolve_host		Could not resolve host	—
-scripts/vpn-relay-agent:2536,2539	git_fetch		git fetch	—
-scripts/vpn-relay-agent:2550	deploy_warn_rollback		[deploy][WARN] ROLLBACK	—
 scripts/vpn-relay-agent:2695	systemctl_show_result_oom_kill		systemctl show {dv_deploy_unit}: Result=oom-kill	—
-scripts/vpn-relay-agent:2710	rollback_relay		{warn}ROLLBACK (relay):	—
-scripts/vpn-relay-agent:2715	nothing_deploy		nothing to deploy	—
 scripts/vpn-relay-agent:2743,2912	not_relay_installed_install_sh_refusing	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this is not a relay installed by install.sh — refusing	это не relay, поставленный установщиком проекта. Обновление не начато
 scripts/vpn-relay-agent:2745	fetching_release_tags	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	fetching release tags	ищу новые версии
 scripts/vpn-relay-agent:2749	not_git_checkout	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{app_dir} is not a git checkout	в {app_dir} нет репозитория git. Обновление не начато
@@ -173,12 +163,6 @@ scripts/vpn-relay-failover:306	sni_missing	Карточка relay: апстри�
 scripts/vpn-relay-failover:311	via_wants_id_host	Карточка relay: апстримы и переключение; оповещения failover	via= wants <id>@<host>	внешний relay задаётся как <имя>@<хост>
 scripts/vpn-relay-failover:336,362,513	timed_out	Карточка relay: апстримы и переключение; оповещения failover	timed out	время ожидания вышло
 scripts/vpn-relay-failover:355	selftest_loopback_only		selftest: loopback only	—
-scripts/vpn-relay-failover:381	get_http_1_1_host_user		"GET / HTTP/1.1
-Host: {host}
-User-Agent: {user_agent}
-Accept: */*
-
-"	—
 scripts/vpn-relay-failover:401	body_ended_bytes_early	Карточка relay: апстримы и переключение; оповещения failover	the body ended {length} bytes early	ответ оборвался: не хватило {length} байт
 scripts/vpn-relay-failover:589	no_live_upstream	Карточка relay: апстримы и переключение; оповещения failover	no live upstream	нет ни одного живого апстрима
 scripts/vpn-relay-failover:625	vpn_relay_netcheck_gave_no_answer		vpn-relay-netcheck gave no answer (exit {returncode}): {out}	—
@@ -235,6 +219,7 @@ scripts/vpn-pkg-update:656	exit_3	«📦 Пакеты»; мастер → пак
 scripts/vpn-pkg-update:664	free_space_unknown	«📦 Пакеты»; мастер → пакеты	free space on {which}: unknown	не удалось узнать, сколько места на {which}
 scripts/vpn-pkg-update:667	mib_free_least_mib_needed	«📦 Пакеты»; мастер → пакеты	{free} MiB free on {which} — at least {minimum} MiB are needed	на {which} свободно {free} МиБ, а нужно не меньше {minimum} МиБ
 scripts/vpn-pkg-update:670	mib_free	«📦 Пакеты»; мастер → пакеты	{free} MiB free on {which}	на {which} свободно {free} МиБ
+scripts/vpn-pkg-update:723	missing_4	«📦 Пакеты»; мастер → пакеты	missing	нет
 scripts/vpn-pkg-update:729	amneziawg_not_installed_dkms_after_reboot	«📦 Пакеты»; мастер → пакеты	amneziawg is not installed by dkms for {newest} ({state}) — after a reboot into it awg0 and WARP would not come back; `dkms autoinstall -k {newest}` first	модуль amneziawg не собран для ядра {newest} ({state}). После перезагрузки в это ядро не поднимутся awg0 и WARP. Сначала выполните dkms autoinstall -k {newest}
 scripts/vpn-pkg-update:729	nothing_built	«📦 Пакеты»; мастер → пакеты	nothing built	сборки нет
 scripts/vpn-pkg-update:788	apt_get_upgrade_failed_exit	«📦 Пакеты»; мастер → пакеты	apt-get -s upgrade failed (exit {rc}): {out}	apt не смог просчитать обновление (код {rc}): {out}
@@ -284,7 +269,6 @@ scripts/vpn-bot-cert:709	missing	«🔐 Сертификат»	{path} is missing
 scripts/vpn-bot-cert:713	refusing_write_quote_newline_into	«🔐 Сертификат»	refusing to write a quote or a newline into {key}	в значении {key} кавычка или перенос строки: так записывать нельзя
 scripts/vpn-bot-cert:778	vpn_bot_cert_deploy	«🔐 Сертификат»	vpn-bot-cert deploy	разложить сертификат
 scripts/vpn-bot-cert:848	openssl_x509	«🔐 Сертификат»	openssl x509: {out}	openssl не прочитал сертификат: {out}
-scripts/vpn-bot-cert:862,873	begin_public_key		BEGIN PUBLIC KEY	—
 scripts/vpn-bot-cert:863	openssl_x509_pubkey_failed	«🔐 Сертификат»	openssl x509 -pubkey failed	openssl не прочитал ключ сертификата
 scripts/vpn-bot-cert:867	no_notafter	«🔐 Сертификат»	no notAfter	у сертификата нет срока окончания
 scripts/vpn-bot-cert:900	not_private_key_openssl_can_read	«🔐 Сертификат»	{key}: not a private key openssl can read	{key}: openssl не читает этот закрытый ключ
@@ -329,6 +313,7 @@ scripts/vpn-bot-cert:1388	want	«🔐 Сертификат»	{name}: {path} is {
 scripts/vpn-bot-cert:1393	cannot_tell_what_reads	«🔐 Сертификат»	{name}: cannot tell what it reads — {reads}	{name}: непонятно, какой сертификат читает служба ({reads})
 scripts/vpn-bot-cert:1395	files_current_but_last_ran_another	«🔐 Сертификат»	{name}: the files are current, but its last {action} ran on another pair — «Разложить заново» acts on it again	{name}: файлы новые, но служба их ещё не взяла (команда {action} была до замены). Нажмите «Разложить заново»
 scripts/vpn-bot-cert:1400	not_helper	«🔐 Сертификат»	not the helper's	изменён не ботом
+scripts/vpn-bot-cert:1400	missing_4	«🔐 Сертификат»	missing	нет
 scripts/vpn-bot-cert:1401	validated_vpn_bot_cert_dns_hook	«🔐 Сертификат»	{name} is validated by vpn-bot-cert's DNS hook, but {path} is {what} — its renewals fail; «Проверить продление» writes it again	{name}: продление не сработает, скрипт проверки домена через DNS ({path}): {what}. Нажмите «Проверить продление», бот запишет его заново
 scripts/vpn-bot-cert:1404	no_pinned_cloudflare_zone_renewals_fail	«🔐 Сертификат»	{name}: no pinned Cloudflare zone for {dns_unpinned} — its renewals fail; «Проверить продление» pins the zones again	{name}: не запомнена зона Cloudflare для {dns_unpinned}, продление не сработает. Нажмите «Проверить продление»
 scripts/vpn-bot-cert:1408	bot_has_no_cloudflare_token_need	«🔐 Сертификат»	the bot has no Cloudflare token — «Выпустить» / «Проверить продление» need it	у бота нет токена Cloudflare. Он нужен для кнопок «Выпустить» и «Проверить продление»
@@ -421,15 +406,16 @@ scripts/vpn-bot-cert:2301	more_than_one_acme_sh_domain_5	«🔐 Сертифик
 scripts/vpn-bot-cert:2306	already_bot_reloadcmd	«🔐 Сертификат»	{name} is already the bot's (reloadcmd {reload_cmd})	сертификат {name} уже принят ({reload_cmd})
 scripts/vpn-bot-cert:2342	acme_sh_domains_release_changed_since	«🔐 Сертификат»	the acme.sh domains to release changed since the plan ({expected} → {got}) — plan again	список старых доменов acme.sh изменился, пока вы смотрели план ({expected} → {got}). Запустите заново
 scripts/vpn-bot-cert:2359	released_emptied_renewals_no_longer_reach		{name}: released — {changes} emptied; its renewals no longer reach the bot's readers	—
+scripts/vpn-bot-cert:2372,2428	unreadable_2		unreadable	—
 scripts/vpn-bot-cert:2374	acme_sh_certificate_changed_since_plan_2	«🔐 Сертификат»	{name}: acme.sh's certificate changed since the plan ({expected} → {now}) — plan again	{name}: сертификат изменился, пока вы смотрели план ({expected} → {now}). Запустите заново
 scripts/vpn-bot-cert:2418	san_until_d_key_reloadcmd		{mark} {name} ({ecc}): SAN {san}; until {not_after} ({days_left} d); key {key_ok}; reloadcmd [{reloadcmd_kind}] {reloadcmd}	—
 scripts/vpn-bot-cert:2418	ecc	«🔐 Сертификат»	ecc	ECC
 scripts/vpn-bot-cert:2418	rsa	«🔐 Сертификат»	rsa	RSA
+scripts/vpn-bot-cert:2419	ok_3	«🔐 Сертификат»	ok	в порядке
 scripts/vpn-bot-cert:2419	not_ok		NOT OK	—
 scripts/vpn-bot-cert:2423	not_active		  {name}: not active — {why}	—
 scripts/vpn-bot-cert:2425	sync		in sync	—
 scripts/vpn-bot-cert:2428	bot_token		bot token: {fp}	—
-scripts/vpn-bot-cert:2428	unreadable_2		unreadable	—
 scripts/vpn-bot-cert:2431	verdict		verdict: {verdict}	—
 scripts/vpn-bot-cert:2436	pair_until		{dry_run} {domain}: pair {pair_sha} until {not_after}	—
 scripts/vpn-bot-cert:2436	plan		plan	—
@@ -495,9 +481,11 @@ scripts/vpn-bot-site:1030	not_regular_file_2	«🌐 Сайт»	{upload_file} is 
 scripts/vpn-bot-site:1032	bytes_1	«🌐 Сайт»	{upload_file}: {st_size} bytes (1..{max_archive_bytes})	размер архива {upload_file} — {st_size} байт, а нужно от 1 до {max_archive_bytes}
 scripts/vpn-bot-site:1035	more_than_bytes_2	«🌐 Сайт»	{upload_file}: more than {max_archive_bytes} bytes	архив {upload_file} больше {max_archive_bytes} байт
 scripts/vpn-bot-site:1038	upload_not_archive_run_started_sha256	«🌐 Сайт»	the upload is not the archive this run was started for (its sha256 differs) — send it again	на сервере лежит другой архив, не тот, с которого начали. Пришлите его ещё раз
-scripts/vpn-bot-site:1127	verification_ok		Verification: OK	—
-scripts/vpn-bot-site:1127	verify_return_code_0		Verify return code: 0	—
 scripts/vpn-bot-site:1128	sni_2		{selfsteal_addr} SNI {domain}: {value}	—
+scripts/vpn-bot-site:1129	domain_certificate	«🌐 Сайт»	the domain's certificate	сертификат домена
+scripts/vpn-bot-site:1129	certificate_not_verified_domain	«🌐 Сайт»	certificate NOT verified for the domain	сертификат к домену НЕ подходит
+scripts/vpn-bot-site:1130	alpn_h2	«🌐 Сайт»	ALPN h2	ALPN h2
+scripts/vpn-bot-site:1130	no_alpn_h2	«🌐 Сайт»	no ALPN h2	нет ALPN h2
 scripts/vpn-bot-site:1140	http_code_http_version_n		%{{http_code}} %{{http_version}}\n	—
 scripts/vpn-bot-site:1148	get		GET {page} → {code}{version}	—
 scripts/vpn-bot-site:1148	no_answer	«🌐 Сайт»	no answer	нет ответа
@@ -738,6 +726,7 @@ scripts/vpn-bot-ufw-apply:1232	no_process_kernel_owned		no process (kernel-owned
 scripts/vpn-bot-ufw-apply:1233	not_module_port_not_checked		{what} — not a module port, not checked	—
 scripts/vpn-bot-ufw-apply:1258	summary_policy_changes_enable_listener_failu		summary={value} policy_changes={count} enable={active} listener_failures={count2}	—
 scripts/vpn-bot-ufw-apply:1259	yes		yes	—
+scripts/vpn-bot-ufw-apply:1259	no_3	UFW: сообщение о смене правил, модули, мастер	no	нет
 scripts/vpn-bot-ufw-apply:1299	pending_confirm_reverts_unless_new_ssh		PENDING CONFIRM (reverts at {deadline_iso} unless a new ssh connection from outside on {ssh_ports} or «Подтвердить» in the bot) — {describe}	—
 scripts/vpn-bot-ufw-apply:1302	confirmed		confirmed {done_iso} ({proof}) — {describe}	—
 scripts/vpn-bot-ufw-apply:1304	reverted_no_proof		REVERTED {done_iso} (no proof) — {describe}	—
@@ -749,6 +738,7 @@ scripts/vpn-bot-ufw-apply:1412	bot_superadmin_pressed		bot: superadmin {admin_id
 scripts/vpn-bot-ufw-apply:1421	journal		journal: {detail}	—
 scripts/vpn-bot-ufw-apply:1424	vpn_bot_ufw_apply_ufw_change		vpn-bot-ufw-apply: UFW change confirmed ({proof}) — {describe}; dead-man stopped	—
 scripts/vpn-bot-ufw-apply:1429	vpn_bot_ufw_apply_dead_man_2		vpn-bot-ufw-apply: dead-man re-armed (it was not running — a reboot?): {text}	—
+scripts/vpn-bot-ufw-apply:1430	ok_3	UFW: сообщение о смене правил, модули, мастер	ok	в порядке
 scripts/vpn-bot-ufw-apply:1430	failed		FAILED {text}	—
 scripts/vpn-bot-ufw-apply:1431	vpn_bot_ufw_apply_waiting_proof		vpn-bot-ufw-apply: waiting for a proof until {deadline} — {describe}	—
 scripts/vpn-bot-ufw-apply:1437	revert_failed		{time} revert failed: {notes}	—
@@ -965,7 +955,6 @@ scripts/vpn-bot-protocol-install:1981	release_says_download	Модули: уст
 scripts/vpn-bot-protocol-install:1995	version_failed_exit_2	Модули: установка протокола	{hy2_bin} version failed (exit {rc}): {out}	{hy2_bin} не запускается (код {rc}). {out}
 scripts/vpn-bot-protocol-install:2056	registry_pair_shared_not_undone_reader	Модули: установка протокола	the registry's pair: shared, not undone (the reader's files go with /etc/hysteria)	общий сертификат: при откате остаётся (файлы в /etc/hysteria удалятся)
 scripts/vpn-bot-protocol-install:2095	danted_v_refused_exit	Модули: установка протокола	danted -V refused {socks_conf} (exit {rc}): {out}	SOCKS5 не принял настройки {socks_conf} (код {rc}). {out}
-scripts/vpn-bot-protocol-install:2126	unable_locate_package		Unable to locate package	—
 scripts/vpn-bot-protocol-install:2132	apt_get_install_failed_exit	Модули: установка протокола	apt-get install {package} failed (exit {rc}): {out}	пакет {package} не установился (код {rc}). {out}
 scripts/vpn-bot-protocol-install:2138	not_installed_after_apt_get_install	Модули: установка протокола	{package} is not installed after apt-get install	пакета {package} нет после установки
 scripts/vpn-bot-protocol-install:2195	another_protocol_install_uninstall_running	Модули: установка протокола	another protocol install or uninstall is running	уже идёт установка или удаление протокола. Повторите позже
@@ -978,9 +967,13 @@ scripts/vpn-bot-protocol-install:2337	apt_get_purge_exit	Модули: уста�
 scripts/vpn-bot-protocol-install:2345	systemctl_reload_nginx_failed_after_rollback	Модули: установка протокола	systemctl reload nginx failed after the rollback	nginx не перечитал настройки после отката
 scripts/vpn-bot-protocol-install:2399	nginx_self_steal_listens	Модули: установка протокола	nginx self-steal listens on {selfsteal_listen}	сайт для REALITY слушает {selfsteal_listen}
 scripts/vpn-bot-protocol-install:2400	nothing_listens_nginx_self_steal	Модули: установка протокола	nothing listens on {selfsteal_listen} (nginx self-steal)	{selfsteal_listen} никто не слушает (сайт nginx для REALITY)
-scripts/vpn-bot-protocol-install:2406	verification_ok		Verification: OK	—
-scripts/vpn-bot-protocol-install:2406	verify_return_code_0		Verify return code: 0	—
 scripts/vpn-bot-protocol-install:2408	127_0_0_1_8443_sni	Модули: установка протокола	127.0.0.1:8443 SNI {domain}: {value}	127.0.0.1:8443, имя {domain}: {value}
+scripts/vpn-bot-protocol-install:2409	certificate_domain	Модули: установка протокола	certificate of the domain	сертификат домена подходит
+scripts/vpn-bot-protocol-install:2409	certificate_not_verified_domain	Модули: установка протокола	certificate NOT verified for the domain	сертификат к домену НЕ подходит
+scripts/vpn-bot-protocol-install:2410	tlsv1_3	Модули: установка протокола	TLSv1.3	TLSv1.3
+scripts/vpn-bot-protocol-install:2410	not_tlsv1_3	Модули: установка протокола	not TLSv1.3	не TLSv1.3
+scripts/vpn-bot-protocol-install:2410	alpn_h2	Модули: установка протокола	ALPN h2	ALPN h2
+scripts/vpn-bot-protocol-install:2410	no_alpn_h2	Модули: установка протокола	no ALPN h2	нет ALPN h2
 scripts/vpn-bot-protocol-install:2415	get_https_8443	Модули: установка протокола	GET https://{domain}:8443/ → {code}{version}	https://{domain}:8443/ → {code}{version}
 scripts/vpn-bot-protocol-install:2415,2470	no_answer	Модули: установка протокола	no answer	нет ответа
 scripts/vpn-bot-protocol-install:2415	over_http	Модули: установка протокола	 over HTTP/{version}	 по HTTP/{version}
@@ -1248,6 +1241,7 @@ scripts/wizard/vpn-bot-wizard-core:349	capabilities_cannot_read_if_relied_file	�
 scripts/wizard/vpn-bot-wizard-core:352	gives_cap_net_bind_service_itself		{unit} gives CAP_NET_BIND_SERVICE itself (or runs as root): no setcap needed	—
 scripts/wizard/vpn-bot-wizard-core:353	runs_as_without_cap_net_bind	Мастер настройки: Xray / Hysteria2	{unit} runs as {user} without CAP_NET_BIND_SERVICE in AmbientCapabilities: a new binary has no file capability and could not bind its port — the unit is the deploy's, not this wizard's	служба {unit} работает от {user} и не может сама занять порт: новая программа его не откроет. Это исправит обновление бота, а не мастер
 scripts/wizard/vpn-bot-wizard-core:371	update	Мастер настройки: Xray / Hysteria2	Update {component}{want}	Обновление {component}{want}
+scripts/wizard/vpn-bot-wizard-core:371	to_2	Мастер настройки: Xray / Hysteria2	 to {want}	 до {want}
 scripts/wizard/vpn-bot-wizard-core:371	latest_stable_release	Мастер настройки: Xray / Hysteria2	 to the latest stable release	 до последней стабильной версии
 scripts/wizard/vpn-bot-wizard-core:373	not_installed_here_install_from	Мастер настройки: Xray / Hysteria2	{component} is not installed here ({core_binaries}) — install it from «Модули протоколов»	{component} не установлен ({core_binaries}). Поставьте его в «Модули протоколов»
 scripts/wizard/vpn-bot-wizard-core:375	version_printed_no_version_wizard_can	Мастер настройки: Xray / Hysteria2	`{core_binaries} version` printed no version this wizard can read	программа {core_binaries} не назвала свою версию
@@ -1314,6 +1308,7 @@ scripts/wizard/vpn-bot-wizard-core:701	larger_than_bytes_refused	Мастер н
 scripts/wizard/vpn-bot-wizard-core:722	new_binary_says_plan	Мастер настройки: Xray / Hysteria2	the new binary says {got}, the plan is for {want}	новая программа называет версию {got}, а в плане {want}
 scripts/wizard/vpn-bot-wizard-core:722,1045	no_version	Мастер настройки: Xray / Hysteria2	no version	нет версии
 scripts/wizard/vpn-bot-wizard-core:727	xray_run_test_live_config_2	Мастер настройки: Xray / Hysteria2	xray run -test with the live config: {out}	Xray не принял ваши настройки. {out}
+scripts/wizard/vpn-bot-wizard-core:727,736	ok_3	Мастер настройки: Xray / Hysteria2	ok	в порядке
 scripts/wizard/vpn-bot-wizard-core:736	xray_run_test_live_config_new	Мастер настройки: Xray / Hysteria2	xray run -test with the live config and the new geodata: {out}	Xray не принял ваши настройки с новыми базами. {out}
 scripts/wizard/vpn-bot-wizard-core:762	live_config	Мастер настройки: Xray / Hysteria2	the live config: {exc}	ваши настройки: {exc}
 scripts/wizard/vpn-bot-wizard-core:768	listen_127_0_0_1		listen: 127.0.0.1:{free_port}	—
@@ -1348,7 +1343,7 @@ scripts/wizard/vpn-bot-wizard-core:876	staged_gone_start_again_2	Мастер н
 scripts/wizard/vpn-bot-wizard-core:878	staged_not_file_plan_checked_start_2	Мастер настройки: Xray / Hysteria2	the staged {asset} is not the file the plan checked — start again	подготовленный файл {asset} не тот, что в плане. Начните заново
 scripts/wizard/vpn-bot-wizard-core:891	staged_changed_while_copied_start_again	Мастер настройки: Xray / Hysteria2	the staged {name} changed while it was copied — start again	подготовленный файл {name} изменился при копировании. Начните заново
 scripts/wizard/vpn-bot-wizard-core:906	new_refused_before_swap_nothing_changed	Мастер настройки: Xray / Hysteria2	the new {component} was refused BEFORE the swap — nothing changed: {why}	новое ({component}) не прошло проверку ДО замены, ничего не изменено: {why}
-scripts/wizard/vpn-bot-wizard-core:906	geodata	Мастер настройки: Xray / Hysteria2	geodata	базы
+scripts/wizard/vpn-bot-wizard-core:906,943	geodata	Мастер настройки: Xray / Hysteria2	geodata	базы
 scripts/wizard/vpn-bot-wizard-core:906	binary	Мастер настройки: Xray / Hysteria2	binary	программа
 scripts/wizard/vpn-bot-wizard-core:909	baseline_running_server_client	Мастер настройки: Xray / Hysteria2	baseline (the running server, the {component} client): {baseline_why}	проверка до замены ({component} клиент): {baseline_why}
 scripts/wizard/vpn-bot-wizard-core:909	installed_4	Мастер настройки: Xray / Hysteria2	installed	установленный
@@ -1402,6 +1397,8 @@ scripts/wizard/vpn-bot-wizard-domain:293	xray_inbound_servernames_not_list	Ма�
 scripts/wizard/vpn-bot-wizard-domain:303	xray_inbound_servernames_have_no_new	Мастер настройки: смена домена	Xray inbound {tag}: serverNames {orphans} have no new counterpart there — «Добавить новый домен» first	Xray, вход {tag}: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
 scripts/wizard/vpn-bot-wizard-domain:307	xray_inbound_no_servername_would_left	Мастер настройки: смена домена	Xray inbound {tag}: no serverName would be left	Xray, вход {tag}: не осталось бы ни одного имени
 scripts/wizard/vpn-bot-wizard-domain:337	held_bot_writing_xray_config_try	Мастер настройки: смена домена	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
+scripts/wizard/vpn-bot-wizard-domain:349	before		before	—
+scripts/wizard/vpn-bot-wizard-domain:349	after		after	—
 scripts/wizard/vpn-bot-wizard-domain:359	xray_inbound_has_no_realitysettings_any	Мастер настройки: смена домена	Xray inbound {tag} has no realitySettings any more	Xray, вход {tag}: настройки REALITY пропали
 scripts/wizard/vpn-bot-wizard-domain:364	xray_inbound_servernames_not_changed_hand	Мастер настройки: смена домена	Xray inbound {tag}: serverNames are {now}, not {change} — changed by hand since the plan	Xray, вход {tag}: сейчас serverNames {now}, а ожидались {change}. Их кто-то изменил, начните заново
 scripts/wizard/vpn-bot-wizard-domain:377	xray_run_test_refused_config	Мастер настройки: смена домена	xray run -test refused the config: {out}	Xray не принял новые настройки. {out}
@@ -1485,12 +1482,11 @@ scripts/wizard/vpn-bot-wizard-domain:988,1172	bot_did_not_answer	Мастер н
 scripts/wizard/vpn-bot-wizard-domain:1008	host_changed_since_plan_certificate_xray	Мастер настройки: смена домена	the host changed since the plan (the certificate, Xray, nginx or .env): nothing was changed — start again	сертификат, Xray, nginx или .env изменились, пока вы смотрели план. Ничего не изменено, начните заново
 scripts/wizard/vpn-bot-wizard-domain:1048	certificate_3	Мастер настройки: смена домена	the certificate {after}	сертификат {after}
 scripts/wizard/vpn-bot-wizard-domain:1049	xray_inbound	Мастер настройки: смена домена	Xray {count} inbound(s)	Xray: входов {count}
+scripts/wizard/vpn-bot-wizard-domain:1050	nginx_2		nginx	—
 scripts/wizard/vpn-bot-wizard-domain:1051	env_key	Мастер настройки: смена домена	.env {count} key(s)	.env: ключей {count}
 scripts/wizard/vpn-bot-wizard-domain:1052	bot_change	Мастер настройки: смена домена	the bot {bot} change(s)	изменений у бота: {bot}
 scripts/wizard/vpn-bot-wizard-domain:1055	applied_2	Мастер настройки: смена домена	applied: {parts}	применено: {parts}
 scripts/wizard/vpn-bot-wizard-domain:1055	nothing	Мастер настройки: смена домена	nothing	ничего
-scripts/wizard/vpn-bot-wizard-domain:1067	verification_ok		Verification: OK	—
-scripts/wizard/vpn-bot-wizard-domain:1067	verify_return_code_0_ok		Verify return code: 0 (ok)	—
 scripts/wizard/vpn-bot-wizard-domain:1090	vpn_bot_cert_status_no_bot	Мастер настройки: смена домена	vpn-bot-cert status: no bot domain ({out})	сертификат бота не найден. {out}
 scripts/wizard/vpn-bot-wizard-domain:1099	san_does_not_cover_2	Мастер настройки: смена домена	the SAN does not cover {missing}	в сертификате нет имён {missing}
 scripts/wizard/vpn-bot-wizard-domain:1100	san_still_carries	Мастер настройки: смена домена	the SAN still carries {left}	в сертификате ещё остались {left}
@@ -1555,6 +1551,7 @@ scripts/wizard/vpn-bot-wizard-dump:191	head		HEAD: {cmd}	—
 scripts/wizard/vpn-bot-wizard-dump:192	last_commit		last commit: {cmd}	—
 scripts/wizard/vpn-bot-wizard-dump:193	dirty		dirty: {cmd}	—
 scripts/wizard/vpn-bot-wizard-dump:193	yes		yes	—
+scripts/wizard/vpn-bot-wizard-dump:193	no_3	Мастер настройки: диагностический дамп	no	нет
 scripts/wizard/vpn-bot-wizard-dump:196	units_listeners_ip_rules	Мастер настройки: диагностический дамп	units, listeners, ip rules	собираю службы, порты и правила маршрутов
 scripts/wizard/vpn-bot-wizard-dump:201	failed_units		failed units	—
 scripts/wizard/vpn-bot-wizard-dump:203	ip_rule		ip rule	—
@@ -1616,6 +1613,9 @@ scripts/wizard/vpn-bot-wizard-ipchange:562	warp_anti_loop_32_main_table_2	Мас
 scripts/wizard/vpn-bot-wizard-ipchange:576,649	bot_did_not_answer	Мастер настройки: смена IP	the bot did not answer	бот не ответил
 scripts/wizard/vpn-bot-wizard-ipchange:577	bot_dns_step	Мастер настройки: смена IP	the bot's DNS step: {why}	бот не обновил DNS: {why}
 scripts/wizard/vpn-bot-wizard-ipchange:583	applied_3	Мастер настройки: смена IP	applied: {value}	применено: {value}
+scripts/wizard/vpn-bot-wizard-ipchange:585	env_key	Мастер настройки: смена IP	.env {count} key(s)	.env: ключей {count}
+scripts/wizard/vpn-bot-wizard-ipchange:586	warp_route	Мастер настройки: смена IP	WARP {count} route(s)	WARP — маршрутов: {count}
+scripts/wizard/vpn-bot-wizard-ipchange:587	bot_change	Мастер настройки: смена IP	the bot {bot} change(s)	изменений у бота: {bot}
 scripts/wizard/vpn-bot-wizard-ipchange:598	not_4	Мастер настройки: смена IP	{new} is not on {dev} ({addrs})	адреса {new} нет на {dev} ({addrs})
 scripts/wizard/vpn-bot-wizard-ipchange:601	wan_2	Мастер настройки: смена IP	WAN {dev}: {addrs}	внешний интерфейс {dev}: {addrs}
 scripts/wizard/vpn-bot-wizard-ipchange:605	env_do_not_hold	Мастер настройки: смена IP	.env: {wrong} do not hold {new}	.env: в {wrong} нет адреса {new}
@@ -1646,7 +1646,7 @@ scripts/wizard/vpn-bot-wizard-packages:118	apt_get_update_simulated_upgrade	Ма
 scripts/wizard/vpn-bot-wizard-packages:130	apt_get_update_reached_no_source_2	Мастер настройки: пакеты	apt-get update reached no source — the lists may be old ({error})	ни один источник пакетов не ответил, списки могут быть старыми ({error})
 scripts/wizard/vpn-bot-wizard-packages:130	no_detail	Мастер настройки: пакеты	no detail	подробностей нет
 scripts/wizard/vpn-bot-wizard-packages:132	left_out_2	Мастер настройки: пакеты	{source}: {reason} — left out	источник {source} пропущен: {reason}
-scripts/wizard/vpn-bot-wizard-packages:132,181	failed_2	Мастер настройки: пакеты	failed	не ответил
+scripts/wizard/vpn-bot-wizard-packages:132,181	failed_2	Мастер настройки: пакеты	failed	ошибка
 scripts/wizard/vpn-bot-wizard-packages:136	unattended_upgrades_installs_security_update	Мастер настройки: пакеты	unattended-upgrades is on: it installs security updates by itself{last_run}	включены автоматические обновления ОС: обновления безопасности ставятся сами{last_run}
 scripts/wizard/vpn-bot-wizard-packages:137	last_run	Мастер настройки: пакеты	 (last run {last_run})	 (последний запуск {last_run})
 scripts/wizard/vpn-bot-wizard-packages:139	held_left_as_they	Мастер настройки: пакеты	held, left as they are: {held}	закреплены и не обновляются: {held}
@@ -1676,6 +1676,7 @@ scripts/wizard/vpn-bot-wizard-packages:214	failed_since_upgrade	Мастер н�
 scripts/wizard/vpn-bot-wizard-packages:217	failed_before_already	Мастер настройки: пакеты	failed before it already: {failed}	не работали и до обновления: {failed}
 scripts/wizard/vpn-bot-wizard-packages:220	systemctl_system_running	Мастер настройки: пакеты	systemctl is-system-running: {system}	состояние системы: {system}
 scripts/wizard/vpn-bot-wizard-packages:224	reboot_required	Мастер настройки: пакеты	a reboot is required ({reasons}) — «🔁 Безопасный ребут»	нужна перезагрузка ({reasons}): «🔁 Безопасный ребут»
+scripts/wizard/vpn-bot-wizard-packages:224	other	Мастер настройки: пакеты	other	другое
 scripts/wizard/vpn-bot-wizard-packages:227	reboot_blocked	Мастер настройки: пакеты	the reboot is BLOCKED: {why}	перезагружать НЕЛЬЗЯ: {why}
 scripts/wizard/vpn-bot-wizard-packages:235	run_json_says	Мастер настройки: пакеты	run.json says {state}: {message}	итог обновления — {state}: {message}
 scripts/wizard/vpn-bot-wizard-packages:235	nothing	Мастер настройки: пакеты	nothing	ничего
@@ -1690,7 +1691,6 @@ scripts/wizard/vpn-bot-wizard-postboot:144	host_has_no_route_no_default	Маст
 scripts/wizard/vpn-bot-wizard-postboot:149	host_own_egress_goes_through_state	Мастер настройки: проверка после ребута	the host's own egress goes through {dev} — the state warp-failsafe exists for (SSH and the backends' replies leave through the tunnel)	собственный трафик сервера идёт через {dev}, то есть через туннель. SSH и ответы служб тоже уходят туда
 scripts/wizard/vpn-bot-wizard-postboot:152	host_leaves_via_probe_route_lookup	Мастер настройки: проверка после ребута	the host leaves via {dev} (probe {egress_probe}, a route lookup — no packet sent)	сервер выходит в интернет через {dev} (проверка маршрута до {egress_probe})
 scripts/wizard/vpn-bot-wizard-postboot:157	warp_not_deployed_warp_failsafe_has	Мастер настройки: проверка после ребута	WARP is not deployed — warp-failsafe has nothing to guard	WARP не установлен: защитнику warp-failsafe нечего проверять
-scripts/wizard/vpn-bot-wizard-postboot:164	revert_complete		revert complete	—
 scripts/wizard/vpn-bot-wizard-postboot:165	warp_failsafe_tore_warp_down_boot	Мастер настройки: проверка после ребута	warp-failsafe tore WARP down at this boot: {lines}	при этом запуске warp-failsafe отключил WARP: {lines}
 scripts/wizard/vpn-bot-wizard-postboot:170	warp_failsafe_has_logged_nothing_boot	Мастер настройки: проверка после ребута	warp-failsafe has logged nothing this boot{up}	warp-failsafe при этом запуске ничего не записал{up}
 scripts/wizard/vpn-bot-wizard-postboot:171	yet_waits_75_after_boot	Мастер настройки: проверка после ребута	 yet (it waits 75 s after the boot)	. Он ждёт 75 с после запуска
@@ -1771,14 +1771,12 @@ scripts/wizard/vpn-bot-wizard-reality:537	xray_run_test_refused_new_config	Ма�
 scripts/wizard/vpn-bot-wizard-reality:548	xray_did_not_come_back_after	Мастер настройки: ротация REALITY	xray did not come back after the restart: {out}	Xray не заработал после перезапуска. {out}
 scripts/wizard/vpn-bot-wizard-reality:576,612	xray_2	Мастер настройки: ротация REALITY	Xray: {exc}	Xray: {exc}
 scripts/wizard/vpn-bot-wizard-reality:577	xray_xray_restarted	Мастер настройки: ротация REALITY	Xray: {key}{key2}{new_sid}; xray restarted	Xray перезапущен: {key}{key2}{new_sid}
-scripts/wizard/vpn-bot-wizard-reality:577	new_x25519_key	Мастер настройки: ротация REALITY	a new X25519 key	новый ключ X25519
+scripts/wizard/vpn-bot-wizard-reality:577,903	new_x25519_key	Мастер настройки: ротация REALITY	a new X25519 key	новый ключ X25519
 scripts/wizard/vpn-bot-wizard-reality:578	shortids	Мастер настройки: ротация REALITY	shortIds {sids_after}	shortIds {sids_after}
 scripts/wizard/vpn-bot-wizard-reality:600	env_from_backup	Мастер настройки: ротация REALITY	.env (from its backup: {exc})	.env (из копии: {exc})
 scripts/wizard/vpn-bot-wizard-reality:606	xray_old_private_key_not_journaled	Мастер настройки: ротация REALITY	Xray: the old private key was not journaled — restore config.json from the run's backup	Xray: старый закрытый ключ не был записан. Верните config.json из копии этого запуска
 scripts/wizard/vpn-bot-wizard-reality:610	xray_reality_key_shortids_xray_restarted	Мастер настройки: ротация REALITY	Xray's REALITY key and shortIds (xray restarted)	ключ REALITY и shortIds в Xray (Xray перезапущен)
 scripts/wizard/vpn-bot-wizard-reality:610	xray_already_as	Мастер настройки: ротация REALITY	Xray (already as it was)	Xray (уже был прежним)
-scripts/wizard/vpn-bot-wizard-reality:632	verification_ok		Verification: OK	—
-scripts/wizard/vpn-bot-wizard-reality:632	verify_return_code_0_ok		Verify return code: 0 (ok)	—
 scripts/wizard/vpn-bot-wizard-reality:633	exit_3	Мастер настройки: ротация REALITY	exit {rc}	код выхода {rc}
 scripts/wizard/vpn-bot-wizard-reality:681	could_not_start_as_client	Мастер настройки: ротация REALITY	{binary} could not start as a client	пробный клиент {binary} не запустился
 scripts/wizard/vpn-bot-wizard-reality:685	client_did_not_start	Мастер настройки: ротация REALITY	the client did not start	клиент не запустился
@@ -1798,6 +1796,8 @@ scripts/wizard/vpn-bot-wizard-reality:744	no_vless_client_reality_inbound_authen
 scripts/wizard/vpn-bot-wizard-reality:816	bot_did_not_answer_part_plan_4	Мастер настройки: ротация REALITY	the bot did not answer: its part of the plan (the keys' shortId) is unknown	бот не ответил, и его часть плана (shortId ключей) неизвестна
 scripts/wizard/vpn-bot-wizard-reality:820	finish_shortid_grace	Мастер настройки: ротация REALITY	Finish the shortId grace	Завершаем переходный период shortId
 scripts/wizard/vpn-bot-wizard-reality:821	rotate_reality	Мастер настройки: ротация REALITY	Rotate REALITY: {value}	Меняем REALITY: {value}
+scripts/wizard/vpn-bot-wizard-reality:821	x25519_key	Мастер настройки: ротация REALITY	the X25519 key	ключ X25519
+scripts/wizard/vpn-bot-wizard-reality:822	shortid	Мастер настройки: ротация REALITY	the shortId	shortId
 scripts/wizard/vpn-bot-wizard-reality:823	host_root	Мастер настройки: ротация REALITY	On this host (root):	На сервере:
 scripts/wizard/vpn-bot-wizard-reality:823	bot_database	Мастер настройки: ротация REALITY	The bot (database):	Бот (база):
 scripts/wizard/vpn-bot-wizard-reality:824	nothing_change	Мастер настройки: ротация REALITY	  nothing to change	  менять нечего
@@ -1812,11 +1812,16 @@ scripts/wizard/vpn-bot-wizard-reality:871	host_changed_since_plan_xray_reality	�
 scripts/wizard/vpn-bot-wizard-reality:896	bot_part	Мастер настройки: ротация REALITY	the bot's part: {text}	бот не выполнил свою часть: {text}
 scripts/wizard/vpn-bot-wizard-reality:896,936	bot_did_not_answer	Мастер настройки: ротация REALITY	the bot did not answer	бот не ответил
 scripts/wizard/vpn-bot-wizard-reality:902	applied_3	Мастер настройки: ротация REALITY	applied: {value}	применено: {value}
+scripts/wizard/vpn-bot-wizard-reality:904	shortid_2	Мастер настройки: ротация REALITY	shortId {old_sid} → {new_sid}{grace}	shortId {old_sid} → {new_sid}{grace}
+scripts/wizard/vpn-bot-wizard-reality:904	grace	Мастер настройки: ротация REALITY	 (grace)	 (с переходным периодом)
+scripts/wizard/vpn-bot-wizard-reality:905,955	shortid_dropped	Мастер настройки: ротация REALITY	shortId {old_sid} dropped	shortId {old_sid} убран
 scripts/wizard/vpn-bot-wizard-reality:924	verify_reality_not_as_planned_handshake	Мастер настройки: ротация REALITY	verify: REALITY is not as planned or the handshake failed	проверка: REALITY не совпадает с планом или пробное подключение не прошло
 scripts/wizard/vpn-bot-wizard-reality:936	verify_bot	Мастер настройки: ротация REALITY	verify, the bot: {text}	проверка на стороне бота: {text}
 scripts/wizard/vpn-bot-wizard-reality:942	verify_passed_but_dead_man_could	Мастер настройки: ротация REALITY	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
-scripts/wizard/vpn-bot-wizard-reality:955	shortid_dropped	Мастер настройки: ротация REALITY	shortId {old_sid} dropped	shortId {old_sid} убран
 scripts/wizard/vpn-bot-wizard-reality:955	reality_rotated	Мастер настройки: ротация REALITY	REALITY rotated: {value}	REALITY обновлён: {value}
+scripts/wizard/vpn-bot-wizard-reality:956	public_key_2	Мастер настройки: ротация REALITY	public key {public_after}	публичный ключ {public_after}
+scripts/wizard/vpn-bot-wizard-reality:957	shortid_3	Мастер настройки: ротация REALITY	shortId {new_sid}{grace}	shortId {new_sid}{grace}
+scripts/wizard/vpn-bot-wizard-reality:957	old_works_until_grace	Мастер настройки: ротация REALITY	 (the old {old_sid} works until «Завершить grace»)	 (старый {old_sid} работает до «Завершить grace»)
 scripts/wizard/vpn-bot-wizard-reality:968	subscription_endpoint_restarted	Мастер настройки: ротация REALITY	the subscription endpoint restarted	сервер подписок перезапущен
 scripts/wizard/vpn-bot-wizard-reality:968	restart_vpn_bot_subscription_read_env	Мастер настройки: ротация REALITY	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
 scripts/wizard/vpn-bot-wizard-reality:969	bot_restarts_read_env	Мастер настройки: ротация REALITY	; the bot restarts to read .env	; бот перезапустится и прочитает .env
@@ -1841,6 +1846,7 @@ scripts/wizard/vpn-bot-wizard-reboot:291	amneziawg_not_used_host_no_kernel	Ма�
 scripts/wizard/vpn-bot-wizard-reboot:293	amneziawg_used_here_but_dkms_not	Мастер настройки: безопасный ребут	AmneziaWG is used here, but dkms is not installed — nothing proves the module will load after the boot	AmneziaWG используется, но dkms не установлен. Нет гарантии, что после перезагрузки он заработает
 scripts/wizard/vpn-bot-wizard-reboot:295	amneziawg_used_here_kernel_grub_boots	Мастер настройки: безопасный ребут	AmneziaWG is used here and the kernel GRUB boots is unknown — nothing proves the module is built for it	AmneziaWG используется, но неизвестно, какое ядро загрузится. Нет гарантии, что он заработает
 scripts/wizard/vpn-bot-wizard-reboot:300	amneziawg_installed_dkms	Мастер настройки: безопасный ребут	amneziawg is installed by dkms for {target}	модуль amneziawg собран для ядра {target}
+scripts/wizard/vpn-bot-wizard-reboot:302	nothing	Мастер настройки: безопасный ребут	nothing	ничего
 scripts/wizard/vpn-bot-wizard-reboot:303	amneziawg_not_installed_dkms_awg0_warp	Мастер настройки: безопасный ребут	amneziawg is NOT installed for {target} (dkms: {known}) — awg0 and WARP would not come back; run `dkms autoinstall -k {target}` first	модуль amneziawg НЕ собран для ядра {target} (есть: {known}): awg0 и WARP не поднимутся. Сначала выполните dkms autoinstall -k {target}
 scripts/wizard/vpn-bot-wizard-reboot:311	deploy_lock	Мастер настройки: безопасный ребут	the deploy lock {deploy_lock}	обновление бота ({deploy_lock})
 scripts/wizard/vpn-bot-wizard-reboot:313	running_now	Мастер настройки: безопасный ребут	running now: {busy}	сейчас работает: {busy}
@@ -1890,6 +1896,7 @@ scripts/wizard/vpn-bot-wizard-restore:467	nothing	Мастер настройк�
 scripts/wizard/vpn-bot-wizard-restore:470	restore_backup_host_bot	Мастер настройки: восстановление	Restore the backup of {created_at} (host {source_host}, bot {bot_id}).	Восстановление копии от {created_at} (сервер {source_host}, бот {bot_id}).
 scripts/wizard/vpn-bot-wizard-restore:472	database_schema_v_v_relay_pinned	Мастер настройки: восстановление	Database: schema v{backup} → v{code}{backup2}; {relays} relay(s), {relays_pinned} pinned host key(s)	База: версия {backup} → {code}{backup2}; relay {relays}, сохранённых ключей SSH {relays_pinned}
 scripts/wizard/vpn-bot-wizard-restore:473	migrated_init_db_py	Мастер настройки: восстановление	 (migrated by init_db.py)	 (обновится автоматически)
+scripts/wizard/vpn-bot-wizard-restore:473	as	Мастер настройки: восстановление	 (as is)	 (как есть)
 scripts/wizard/vpn-bot-wizard-restore:475	superadmins_after_restore_admin_ids_claimed	Мастер настройки: восстановление	Superadmins after the restore: ADMIN_IDS {admin_ids}; claimed {claimed}{claim_open}	Администраторы после восстановления: ADMIN_IDS {admin_ids}; назначенные в боте {claimed}{claim_open}
 scripts/wizard/vpn-bot-wizard-restore:477	pending_claim_closed	Мастер настройки: восстановление	; the pending claim is closed	; неиспользованный код владельца отключится
 scripts/wizard/vpn-bot-wizard-restore:479	database_not_backup_host_stays	Мастер настройки: восстановление	Database: not in this backup — this host's stays	База: в копии её нет, останется текущая
@@ -2048,6 +2055,7 @@ scripts/wizard/vpn-bot-wizard-selfcheck:745	acme_sh_reloadcmd_set	Мастер �
 scripts/wizard/vpn-bot-wizard-selfcheck:749	missing_5	Мастер настройки: самопроверка	{domain}: {name} is missing in {d}	{domain}: нет файла {name} в {d}
 scripts/wizard/vpn-bot-wizard-selfcheck:760	no_acme_sh_certificate_no_tls	Мастер настройки: самопроверка	no acme.sh certificate and no TLS certificate file on this host	на сервере нет ни сертификата acme.sh, ни файла сертификата TLS
 scripts/wizard/vpn-bot-wizard-selfcheck:786	not_readable_helper_drift_not_checked	Мастер настройки: самопроверка	{deploy} is not readable — helper drift not checked	файл {deploy} не читается: служебные программы не проверены
+scripts/wizard/vpn-bot-wizard-selfcheck:788	main		main	—
 scripts/wizard/vpn-bot-wizard-selfcheck:804	required_helper_not_installed_run_deploy	Мастер настройки: самопроверка	required helper(s) not installed: {missing} — run a deploy	не установлены служебные программы: {missing}. Обновите бота
 scripts/wizard/vpn-bot-wizard-selfcheck:806	installed_copy_differs_from_checkout_next	Мастер настройки: самопроверка	installed copy differs from the checkout: {drift} — the next deploy refreshes them	установленные программы отличаются от версии бота: {drift}. Их обновит следующее обновление бота
 scripts/wizard/vpn-bot-wizard-selfcheck:808	out_repo_helper_role_match_checkout	Мастер настройки: самопроверка	{count} out-of-repo helper(s) of role {role} match the checkout	служебные программы ({role}) совпадают с версией бота: {count}
@@ -2232,7 +2240,6 @@ scripts/wizard/vpn-bot-wizard-snapshot:1480	not_root_refused	Мастер нас
 scripts/wizard/vpn-bot-wizard-snapshot:1484	open_others_refused	Мастер настройки: снимок и восстановление	{store_dir} is open to others — refused	папка копий {store_dir} открыта посторонним. Она отклонена
 scripts/wizard/vpn-bot-wizard-snapshot:1497	not_private_regular_file_root_refused	Мастер настройки: снимок и восстановление	{store_dir}/{name}: not a private regular file of root — refused	{store_dir}/{name}: файл доступен не только root. Он отклонён
 scripts/wizard/vpn-bot-wizard-snapshot:1500	more_than_bytes_4	Мастер настройки: снимок и восстановление	{store_dir}/{name}: more than {limit} bytes	{store_dir}/{name}: больше {limit} байт
-scripts/wizard/vpn-bot-wizard-snapshot:1508	no_such_file		No such file	—
 scripts/wizard/vpn-bot-wizard-snapshot:1514	not_json	Мастер настройки: снимок и восстановление	{store_dir}/{store_manifest} is not JSON	список копий {store_dir}/{store_manifest} повреждён
 scripts/wizard/vpn-bot-wizard-snapshot:1557	stored_copy_does_not_match_manifest	Мастер настройки: снимок и восстановление	{store_dir}/{want}…: the stored copy does not match its manifest — refused	{store_dir}/{want}…: сохранённая копия не совпадает с описанием. Она отклонена
 scripts/wizard/vpn-bot-wizard-snapshot:1572	created	Мастер настройки: снимок и восстановление	created {created_at} on {hostname} ({ipv4})	создана {created_at} на {hostname} ({ipv4})
@@ -2246,12 +2253,6 @@ scripts/wizard/vpn-bot-wizard-update:78	deploy_ok		===== DEPLOY OK =====	—
 scripts/wizard/vpn-bot-wizard-update:79	rollback_report_2		===== ROLLBACK REPORT =====	—
 scripts/wizard/vpn-bot-wizard-update:80	phase_1_report		===== PHASE 1 REPORT	—
 scripts/wizard/vpn-bot-wizard-update:83	nothing_deploy		nothing to deploy	—
-scripts/wizard/vpn-bot-wizard-update:130	another_deploy_already_holds		another deploy already holds	—
-scripts/wizard/vpn-bot-wizard-update:132,164	ensurepip_not_available		ensurepip is not available	—
-scripts/wizard/vpn-bot-wizard-update:134	rollback_report		===== ROLLBACK REPORT	—
-scripts/wizard/vpn-bot-wizard-update:141	could_not_resolve_host		Could not resolve host	—
-scripts/wizard/vpn-bot-wizard-update:141,144	git_fetch		git fetch	—
-scripts/wizard/vpn-bot-wizard-update:155	deploy_warn_rollback		[deploy][WARN] ROLLBACK	—
 scripts/wizard/vpn-bot-wizard-update:300	systemctl_show_result_oom_kill		systemctl show {dv_deploy_unit}: Result=oom-kill	—
 scripts/wizard/vpn-bot-wizard-update:362	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-update:371	not_found_3		{argv}: not found	—
@@ -2288,18 +2289,18 @@ scripts/wizard/vpn-bot-wizard-update:653	no_deploy_ok_deploy_output	Мастер
 scripts/wizard/vpn-bot-wizard-update:657	after_deploy	Мастер настройки: обновление бота	{bot_unit} is {state} after the deploy	после деплоя {bot_unit}: {state}
 scripts/wizard/vpn-bot-wizard-update:657,677	unknown	Мастер настройки: обновление бота	unknown	неизвестно
 scripts/wizard/vpn-bot-wizard-update:677	no_rollback_report_deploy_sh_stopped_2	Мастер настройки: обновление бота	no ROLLBACK REPORT: deploy.sh stopped before Phase 2 (nothing changed) or did not finish — read the run log. {bot_unit}: {state}	обновление остановилось до изменений или не закончилось. Подробности в журнале запуска. {bot_unit}: {state}
-services/wizard.py:476	bad_artifact_name		bad artifact name {name}	—
-services/wizard.py:501	no_runner_vpn_bot_wizard	Мастер настройки: все режимы	no runner for vpn-bot-wizard	бот не может запустить мастер: служебный скрипт не подключён
-services/wizard.py:509	vpn_bot_wizard_could_not_run	Мастер настройки: все режимы	vpn-bot-wizard could not run: {name}	мастер не запустился: {name}
-services/wizard.py:513	exit_2	Мастер настройки: все режимы	exit {returncode}	код выхода {returncode}
-services/wizard.py:571,595,627	launch	Мастер настройки: все режимы	launch: {detail}	запуск не удался: {detail}
-services/wizard.py:591	before_start	Мастер настройки: все режимы	before the start	до запуска
-services/wizard.py:639	cancelled_superadmin	Мастер настройки: все режимы	cancelled by a superadmin	отменено суперадмином
-services/wizard.py:712	plan_not_confirmed_within_30_minutes	Мастер настройки: все режимы	the plan was not confirmed within 30 minutes	план не подтвердили за 30 минут
-services/wizard.py:732	unit_ended_without_final_status_killed	Мастер настройки: все режимы	the unit {unit_prefix}{id} ended without a final status (killed?)	служба {unit_prefix}{id} закончилась без итога — похоже, её остановили
-services/wizard.py:767	nothing_do_2	Мастер настройки: все режимы	nothing to do	делать нечего
-services/wizard.py:769	plan_failed	Мастер настройки: все режимы	plan failed	план не составлен
-services/wizard.py:773	green_yellow_red	Мастер настройки: все режимы	green={green} yellow={yellow} red={red}	🟢 {green} · 🟡 {yellow} · 🔴 {red}
+services/wizard.py:451	bad_artifact_name		bad artifact name {name}	—
+services/wizard.py:476	no_runner_vpn_bot_wizard	Мастер настройки: все режимы	no runner for vpn-bot-wizard	бот не может запустить мастер: служебный скрипт не подключён
+services/wizard.py:484	vpn_bot_wizard_could_not_run	Мастер настройки: все режимы	vpn-bot-wizard could not run: {name}	мастер не запустился: {name}
+services/wizard.py:488	exit_2	Мастер настройки: все режимы	exit {returncode}	код выхода {returncode}
+services/wizard.py:546,570,602	launch	Мастер настройки: все режимы	launch: {detail}	запуск не удался: {detail}
+services/wizard.py:566	before_start	Мастер настройки: все режимы	before the start	до запуска
+services/wizard.py:614	cancelled_superadmin	Мастер настройки: все режимы	cancelled by a superadmin	отменено суперадмином
+services/wizard.py:687	plan_not_confirmed_within_30_minutes	Мастер настройки: все режимы	the plan was not confirmed within 30 minutes	план не подтвердили за 30 минут
+services/wizard.py:707	unit_ended_without_final_status_killed	Мастер настройки: все режимы	the unit {unit_prefix}{id} ended without a final status (killed?)	служба {unit_prefix}{id} закончилась без итога — похоже, её остановили
+services/wizard.py:742	nothing_do_2	Мастер настройки: все режимы	nothing to do	делать нечего
+services/wizard.py:744	plan_failed	Мастер настройки: все режимы	plan failed	план не составлен
+services/wizard.py:748	green_yellow_red	Мастер настройки: все режимы	green={green} yellow={yellow} red={red}	🟢 {green} · 🟡 {yellow} · 🔴 {red}
 services/wizard_asks.py:87	unknown_ask	Мастер настройки: ответ бота на вопрос мастера	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
 services/wizard_asks.py:117	bot_answer_bytes_over	Мастер настройки: ответ бота на вопрос мастера	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
 services/domain_change.py:533	unknown_ask	Мастер настройки: смена домена	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
@@ -2315,6 +2316,7 @@ services/domain_change.py:698	record_cannot_read_bot_token	Мастер наст
 services/domain_change.py:700,711	not_main_server_address_not_overwritten	Мастер настройки: смена домена	{name} → {live}: not the main server's address — not overwritten	{name} → {live}: это не адрес главного сервера, поэтому запись не тронута
 services/domain_change.py:702	already_bot	Мастер настройки: смена домена	already the bot's	уже ведёт бот
 services/domain_change.py:702	taken_over	Мастер настройки: смена домена	taken over	бот берёт на себя
+services/domain_change.py:702	created_2	Мастер настройки: смена домена	created	создаётся
 services/domain_change.py:704	record_bot_proxied_false_ttl_60	Мастер настройки: смена домена	A record (the bot's, {purpose}): {name} → {main} ({verb}, proxied=false, TTL 60)	A-запись бота ({purpose}): {name} → {main} ({verb}, без прокси Cloudflare, TTL 60)
 services/domain_change.py:709	record_cannot_read	Мастер настройки: смена домена	the A record of {name} cannot be read	A-запись {name} не прочиталась
 services/domain_change.py:714	failover_set_record	Мастер настройки: смена домена	failover set: + {name} (its A record → {main})	набор failover: + {name} (A-запись → {main})
@@ -2406,6 +2408,7 @@ services/ip_change.py:868	relay_forwards_reaches_tcp	Мастер настрой
 services/ip_change.py:870	relay_sees_reaches	Мастер настройки: смена IP	relay {name} sees {new} and reaches {port}	relay {name} видит {new} и достаёт порт {port}
 services/ip_change.py:871	forwards_resolves_reaches	Мастер настройки: смена IP	forwards to {live}, resolves {resolved}, reaches {new}:{port}: {reaches}	пересылает на {live}, в DNS видит {resolved}, доступ к {new}:{port}: {reaches}
 services/ip_change.py:872	yes		yes	—
+services/ip_change.py:872	no_3	Мастер настройки: смена IP	no	нет
 services/ip_change.py:877	relay_4	Мастер настройки: смена IP	relay {name}: {why}	relay {name}: {why}
 services/ip_change.py:879	no_relay_sees_reachable_after_min	Мастер настройки: смена IP	no relay sees {new} reachable on {port} after {relay_wait} min (was {old})	за {relay_wait} мин ни один relay не достал {new} по порту {port} (раньше был {old})
 services/ip_change.py:893	run	Мастер настройки: смена IP	run #{id}	запуск #{id}
@@ -2440,6 +2443,7 @@ services/compromise.py:263	totp_secret_re_encrypted	Мастер настрой�
 services/compromise.py:264	totp_secret_re_encrypted_new_key	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted with the new key	перешифровано новым ключом секретов TOTP: {done} из {total}
 services/compromise.py:281	reality_no_shortid_move	Мастер настройки: компрометация	REALITY: no shortId to move	REALITY: shortId не меняется
 services/compromise.py:294	subscription	Мастер настройки: компрометация	subscription #{id}: {name}	подписка #{id}: {name}
+services/compromise.py:301	nothing	Мастер настройки: компрометация	nothing	ничего
 services/compromise.py:302	rotated_2	Мастер настройки: компрометация	{k}: {v} rotated	{k}: сменено {v}
 services/compromise.py:305	rotated_failed	Мастер настройки: компрометация	rotated {text}; failed: {failures}	сменено: {text}; не удалось: {failures}
 services/compromise.py:306	rotated_3	Мастер настройки: компрометация	rotated {text}	сменено: {text}
@@ -2491,8 +2495,6 @@ services/relays.py:221	pending_confirm		PENDING CONFIRM	—
 services/relays.py:433	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
 services/relays.py:434	via		 via={via}	—
 services/relays.py:669	update_unit_ended_without_result_see	Карточка relay, «Обновить агент»	the update unit ended without a result — see journalctl -u vpn-relay-update on the relay	обновление прервалось, итог неизвестен. Причина — в журнале на relay: journalctl -u vpn-relay-update
-services/relays.py:674	not_agent_command	Карточка relay, «Обновить агент»	not an agent command	агент на этом relay не знает такой команды: он старее бота. Нажмите «⬆️ Обновить агент»
-services/relays.py:704	listening_but_filtered	Карточка relay, «Обновить агент»	listening but filtered	порт слушается, но закрыт фильтром
 services/relays.py:766	hello		hello {token}	—
 services/relays.py:797	relay_update	Карточка relay, «Обновить агент»	relay update: {reason}: {message}	обновление relay: {reason}: {message}
 services/relays.py:818	main_does_not_answer_relay	Карточка relay, «Обновить агент»	main does not answer the relay: {stage} {error}	главный сервер не отвечает relay: {stage} {error}
@@ -2523,12 +2525,6 @@ services/relays.py:3020,3207	relay_hub		relay — hub	—
 services/relay_ssh.py:243	jump_key_open		jump key={fields} open={entries}	—
 services/relay_ssh.py:266	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
 services/relay_ssh.py:305	sha256	Карточка relay: связь по SSH	SHA256:{digest} ({key_labels})	SHA256:{digest} ({key_labels})
-services/relay_ssh.py:509	administratively_prohibited		administratively prohibited	—
-services/relay_ssh.py:514	permission_denied		@{host}: Permission denied	—
-services/relay_ssh.py:520	open_failed_connect_failed		open failed: connect failed	—
-services/relay_ssh.py:520	stdio_forwarding_failed		stdio forwarding failed	—
-services/relay_ssh.py:525	host_key_verification_failed		Host key verification failed	—
-services/relay_ssh.py:525	remote_host_identification_has_changed		REMOTE HOST IDENTIFICATION HAS CHANGED	—
 services/relay_ssh.py:539	ssh	Карточка relay: связь по SSH	ssh: {last}	ssh: {last}
 services/host_check.py:99	row_field_not_string		row field {name} is not a string	—
 services/host_check.py:108	not_json_2	Состояние хоста	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
@@ -3319,8 +3315,6 @@ repositories/users.py:359		Ответ на действие: ошибка сер
 repositories/vpn_keys.py:716		Ответ на действие: ошибка сервиса без ключа каталога	VPN key {key_id} is already revoked or deleted	VPN-ключ #{key_id} уже отозван или удалён
 repositories/vpn_keys.py:730		Ответ на действие: ошибка сервиса без ключа каталога	VPN key {key_id} is already deleted	VPN-ключ #{key_id} уже удалён
 warp/split_manager.py:518		Ответ на действие: ошибка сервиса без ключа каталога	state helper '{verb}' failed (rc={returncode}): {detail}	Состояние WARP split не изменилось ({verb}, код {returncode}): {detail}
-i18n/ru.py	word:addr	Строки каталога: wizard_item_warp_egress_addrs_unreadable	addr	команда — в <code>
-i18n/ru.py	word:address	Строки каталога: wizard_item_warp_egress_no_address	address	команда — в <code>
 i18n/ru.py	word:all-direct	Строки каталога: warp_split_err_del_to_empty	all-direct	весь трафик напрямую
 i18n/ru.py	word:anomaly	Строки каталога: relay_paired	anomaly	поиск аномалий
 i18n/ru.py	word:anti-loop	Строки каталога: install_step_ipc_warp	anti-loop	маршрут против петли
@@ -3332,7 +3326,6 @@ i18n/ru.py	word:backend	Строки каталога: btn_backend_diagnostics, 
 i18n/ru.py	word:base	Строки каталога: tpl_member_xray_http_base	base	название профиля — оставить
 i18n/ru.py	word:batch	Строки каталога: announce_scheduled, batch_cancelled, batch_already_cancelled	batch	рассылка
 i18n/ru.py	word:beaten	Строки каталога: host_check_alert, host_check_cleared	beaten	перебито
-i18n/ru.py	word:br	Строки каталога: wizard_item_warp_egress_addrs_unreadable	br	команда — в <code>
 i18n/ru.py	word:callback	Строки каталога: invalid_callback_btn	callback	кнопка устарела или повреждена
 i18n/ru.py	word:check	Строки каталога: relay_reason_agent_check, relay_agent_status_check	check	проверка
 i18n/ru.py	word:checkout	Строки каталога: relay_pair_no_installer	checkout	копия репозитория
@@ -3343,10 +3336,8 @@ i18n/ru.py	word:collection	Строки каталога: deploy_tests_oom_colle
 i18n/ru.py	word:config	Строки каталога: unblock_vpn_check_warning, user_blocked_with_errors	config	конфиг
 i18n/ru.py	word:dd	Строки каталога: mtproto_variant2, mtproto_try_note, mtproto_secret_class_dd, mtproto_secret_class_ee, proxy_confirm_mtproto_managed	dd	префикс ссылки — в <code>
 i18n/ru.py	word:dead-man	Строки каталога: relay_harden_alert, relay_harden_plan_note, relay_harden_step_filter_on, relay_harden_filter_failed_deadman, dangerous_ufw_confirm	dead-man	автооткат
-i18n/ru.py	word:default	Строки каталога: wizard_item_warp_direct_default, wizard_item_warp_selective_default, wizard_item_warp_full_ok, wizard_item_warp_full_missing, wizard_item_warp_egress_no_wan	default	маршрут по умолчанию
 i18n/ru.py	word:degraded	Строки каталога: backend_degraded_blocked, aio_reason_backend_degraded	degraded	с ошибкой
 i18n/ru.py	word:detector	Строки каталога: relay_paired	detector	поиск аномалий
-i18n/ru.py	word:dhcp4	Строки каталога: wizard_item_netplan_dhcp, wizard_item_netplan_static	dhcp4	параметр netplan — в <code>
 i18n/ru.py	word:diff	Строки каталога: cert_title, site_title, ipc_title, dom_title, dom_finish_what	diff	список отличий
 i18n/ru.py	word:digest	Строки каталога: core_hint	digest	контрольная сумма
 i18n/ru.py	word:direct	Строки каталога: warp_routes_off	direct	напрямую
@@ -3355,7 +3346,6 @@ i18n/ru.py	word:ee	Строки каталога: mtproto_secret_class_ee	ee	п�
 i18n/ru.py	word:egress	Строки каталога: ipc_egress_line, ipc_no_signal_line, ipc_drift_alert	egress	адрес, который видит интернет
 i18n/ru.py	word:endpoint	Строки каталога: warp_split_guard_endpoint, install_step_ipc_restart, install_step_dom_restart	endpoint	адрес сервера WARP; сервер подписок
 i18n/ru.py	word:exit	Строки каталога: relay_reason_agent_check, relay_agent_status_check	exit	код выхода
-i18n/ru.py	word:external	Строки каталога: wizard_item_warp_egress_unused	external	параметр danted — в <code>
 i18n/ru.py	word:fallback	Строки каталога: warp_routes_fallback	fallback	запасной путь
 i18n/ru.py	word:false	Строки каталога: module_uninstall_env_set_false, module_uninstall_env_append, module_uninstall_env_already_false, module_env_off_alert	false	нет
 i18n/ru.py	word:feed	Строки каталога: btn_warp_split_migrate, warp_split_source_scope_inert, warp_split_migrated	feed	источник
@@ -3363,9 +3353,7 @@ i18n/ru.py	word:file	Строки каталога: site_hy2_file	file	пара�
 i18n/ru.py	word:firewall	Строки каталога: module_firewall_failed, relay_check_failed_pairing, modules_panel_title, module_disable_confirm1	firewall	файрвол
 i18n/ru.py	word:flag	Строки каталога: tpl_name_help	flag	плейсхолдер — в <code>
 i18n/ru.py	word:flaky	Строки каталога: deploy_reason_tests_oom	flaky	нестабильный тест
-i18n/ru.py	word:from	Строки каталога: wizard_item_warp_rule_ok, wizard_item_warp_rule_missing, wizard_item_warp_rule_missing_direct	from	команда — в <code>
 i18n/ru.py	word:full-tunnel	Строки каталога: warp_split_err_del_to_empty, warp_split_err_default_route, warp_split_note_default_route	full-tunnel	полный туннель
-i18n/ru.py	word:fwmark	Строки каталога: wizard_item_warp_down, wizard_item_warp_down_unknown	fwmark	таблица меток
 i18n/ru.py	word:grace	Строки каталога: rea_grace_line, rea_standalone_line, rea_hint, btn_rea_sid, btn_rea_finish, rea_err_grace_open … ещё 2	grace	переходный период
 i18n/ru.py	word:handshake	Строки каталога: warp_label_handshake	handshake	Рукопожатие
 i18n/ru.py	word:health	Строки каталога: relays_list_line, relay_field_health	health	Состояние
@@ -3414,15 +3402,13 @@ i18n/ru.py	word:restrict	Строки каталога: relay_ssh_key_options	re
 i18n/ru.py	word:review	Строки каталога: warp_split_hold_review	review	ручная проверка
 i18n/ru.py	word:revoke	Строки каталога: proxy_confirm_mtproto_static	revoke	отзыв
 i18n/ru.py	word:root-helper	Строки каталога: wizard_title, cert_title, cert_err_not_installed, site_title, site_err_not_installed	root-helper	служебный скрипт
-i18n/ru.py	word:route	Строки каталога: wizard_item_warp_direct_default, wizard_item_warp_selective_default, wizard_item_warp_full_ok, wizard_item_warp_full_missing, wizard_item_warp_egress_no_wan, tpl_name_help	route	маршрут по умолчанию
-i18n/ru.py	word:rule	Строки каталога: wizard_item_warp_rule_ok, wizard_item_warp_rule_missing, wizard_item_warp_rule_missing_direct	rule	команда — в <code>
+i18n/ru.py	word:route	Строки каталога: tpl_name_help	route	маршрут по умолчанию
 i18n/ru.py	word:run	Строки каталога: aio_step_plan	run	пробный прогон
 i18n/ru.py	word:runtime	Строки каталога: unblock_vpn_check_warning, user_blocked_with_errors, backend_degraded_blocked	runtime	работающая служба
 i18n/ru.py	word:scope	Строки каталога: warp_split_source_scope_inert, warp_split_migrate_confirm	scope	область действия
 i18n/ru.py	word:secret	Строки каталога: mtproto_managed_note, proxy_confirm_mtproto_managed, proxy_confirm_mtproto_static, modules_panel_title, module_disable_confirm1	secret	секрет
 i18n/ru.py	word:security	Строки каталога: packages_bad_scope, packages_host_line, packages_mode_auto_security, btn_packages_relays_security, btn_packages_security, packages_class_security … ещё 5	security	безопасность
 i18n/ru.py	word:sentinel	Строки каталога: warp_split_err_del_to_empty	sentinel	служебный префикс
-i18n/ru.py	word:show	Строки каталога: wizard_item_warp_egress_addrs_unreadable	show	команда — в <code>
 i18n/ru.py	word:slug	Строки каталога: warp_split_source_add_usage	slug	короткое имя
 i18n/ru.py	word:source	Строки каталога: relay_field_source_ips, btn_relay_edit_src, btn_relay_add_source_ip, relay_suggest_source_ip, relay_edit_src_prompt, relay_pairing_attach … ещё 5	source	IP-адреса источника
 i18n/ru.py	word:sshd-override	Строки каталога: dangerous_relay_sshd_override, relay_sshd_override_title, relay_harden_what_sshd, relay_harden_step_sshd_check	sshd-override	чужая настройка входа по SSH

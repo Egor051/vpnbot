@@ -47,6 +47,7 @@ from repositories.wizard_runs import WizardBusy, WizardRunRepository
 from services.audit import AuditService
 from services.deploy_result import DeployFailure, DeployWarning, deploy_failure_from, deploy_warnings_from
 from services.errors import InvalidOperation, NotFound
+from services.service_text import service_text
 from services.wizard_modes import WizardMode, get_mode
 from utils.redact import redact_text, redact_value
 
@@ -86,37 +87,12 @@ class WizardError(InvalidOperation):
 # --------------------------------------------------------------------------- #
 # The status file
 # --------------------------------------------------------------------------- #
-# An item may name an i18n message (``wizard_item_<msg>``) with string arguments, so the
-# bot shows it in the reader's language; ``text`` (English) stays the fallback.
-_ITEM_MSG_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
-_ITEM_ARG_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-_MAX_ITEM_ARGS = 16
-_MAX_ITEM_ARG_LEN = 256
-
 
 @dataclass(frozen=True, slots=True)
 class Item:
     level: str  # green | yellow | red
     key: str
-    text: str
-    msg: str = ""
-    args: tuple[tuple[str, str], ...] = ()
-
-
-def _item_message(rec: dict[str, Any]) -> tuple[str, tuple[tuple[str, str], ...]]:
-    """The optional ``msg``/``args`` of an item record; junk is dropped, never fatal."""
-    msg = rec.get("msg")
-    if not isinstance(msg, str) or not _ITEM_MSG_RE.match(msg):
-        return "", ()
-    raw = rec.get("args")
-    if not isinstance(raw, dict) or len(raw) > _MAX_ITEM_ARGS:
-        return msg, ()
-    args = tuple(
-        (name, str(value)[:_MAX_ITEM_ARG_LEN])
-        for name, value in sorted(raw.items())
-        if isinstance(name, str) and _ITEM_ARG_RE.match(name) and isinstance(value, str | int)
-    )
-    return msg, args
+    text: str  # with its code, when the helper sent one (services/service_text.py)
 
 
 _NONCE_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -318,8 +294,7 @@ def parse_status(text: str) -> StatusSnapshot:
         elif kind == "item":
             level = str(rec.get("level") or "")
             if level in ("green", "yellow", "red"):
-                msg, args = _item_message(rec)
-                snap.items.append(Item(level, str(rec.get("key") or ""), str(rec.get("text") or ""), msg, args))
+                snap.items.append(Item(level, str(rec.get("key") or ""), service_text(rec)))
         elif kind == "summary":
             snap.counts = {k: _count(rec.get(k)) for k in ("green", "yellow", "red")}
         elif kind == "ask":

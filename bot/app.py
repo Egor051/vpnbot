@@ -36,6 +36,7 @@ from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
 from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundles import subscription_host
+from bot.details import DetailsMiddleware
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
@@ -1295,6 +1296,8 @@ async def _build_app(
         session=bot_session(settings),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
+    # «Технические подробности» of what a helper said, at the end of the message (bot/details.py).
+    bot.session.middleware(DetailsMiddleware())
     key_expiry_service.bot = bot
     trial_access_service.bot = bot
     anomaly_detection_service.bot = bot

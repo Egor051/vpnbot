@@ -20,6 +20,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from i18n import t
 from models.dto import Relay
 from services.packages import HostPackages, PackagesNotice, PackagesSettings, RelayRunReport, reason_text
+from services.service_text import say_code
 from utils.formatting import code, h
 from utils.redact import redact_value
 
@@ -220,7 +221,7 @@ def run_lines(run: Mapping[str, Any]) -> list[str]:
         lines.append(t("packages_run_failed_units", units=", ".join(h(u) for u in failed[:10]),
                        new=", ".join(h(u) for u in new[:10]) or "—"))
     if run.get("system_state"):
-        lines.append(t("packages_run_system", state=h(str(run.get("system_state"))[:32])))
+        lines.append(t("packages_run_system", state=h(say_code("system_state", run.get("system_state")))))
     reboot = _mapping(run.get("reboot"))
     if reboot.get("required"):
         lines.append(t("packages_run_reboot_relay", reasons=reasons_text([str(r) for r in reboot.get("reasons") or []])))
@@ -235,14 +236,13 @@ def report_text(report: RelayRunReport) -> str:
     scope = t(f"packages_scope_{report.scope}")
     run = report.run
     if report.kind == "progress":
-        step = str(run.get("step") or "…")
-        lines = [t("packages_relay_progress", name=name, scope=scope, step=h(step[:32]),
+        lines = [t("packages_relay_progress", name=name, scope=scope, step=h(say_code("packages_step", run.get("step") or "starting")),
                    done=_num(run.get("done")), planned=_num(run.get("planned")))]
     elif report.kind == "refused":
         lines = [t("packages_relay_refused", name=name, scope=scope, reason=refusal_text(report.reason)),
                  code(redact_value(report.error[:300])) if report.error else ""]
     elif report.kind == "lost":
-        lines = [t("packages_relay_lost", name=name, scope=scope, outcome=h(report.outcome))]
+        lines = [t("packages_relay_lost", name=name, scope=scope, outcome=h(say_code("packages_outcome", report.outcome)))]
         if report.waiting:
             lines.append(t("packages_relay_waiting"))
         elif report.stopped and report.remaining:
@@ -255,7 +255,7 @@ def report_text(report: RelayRunReport) -> str:
         elif state == "noop":
             lines = [t("packages_relay_done_noop", name=name, scope=scope)]
         else:
-            lines = [t("packages_relay_done_failed", name=name, scope=scope, reason=h(str(run.get("reason") or "failed")),
+            lines = [t("packages_relay_done_failed", name=name, scope=scope, reason=h(say_code("packages_fail", run.get("reason") or "failed")),
                        message=h(redact_value(str(run.get("message") or "")[:300])))]
         lines += run_lines(run)
     if report.remaining:

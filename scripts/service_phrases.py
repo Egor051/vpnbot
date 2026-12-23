@@ -310,8 +310,16 @@ def _value_phrases(e: ast.expr) -> list[ast.expr]:
         return _value_phrases(e.body) + _value_phrases(e.orelse)
     if isinstance(e, ast.BoolOp):
         return [x for v in e.values for x in _value_phrases(v)]
+    if isinstance(e, ast.Call) and isinstance(e.func, ast.Attribute) and e.func.attr == "join" and e.args:
+        return _value_phrases(e.args[0])
+    if isinstance(e, (ast.List, ast.Tuple)):
+        return [x for v in e.elts for x in _value_phrases(v)]
+    if isinstance(e, ast.Call) and isinstance(e.func, ast.Name) and e.func.id == "filter" and len(e.args) == 2:
+        return _value_phrases(e.args[1])
+    if isinstance(e, (ast.GeneratorExp, ast.ListComp)):  # ``x for x in ("a", "b") if x``: the phrases are in the source
+        return _value_phrases(e.generators[0].iter if isinstance(e.elt, ast.Name) else e.elt)
     parts = _parts(e)
-    if parts is not None and re.search(r"[A-Za-z]{3,}", "".join(p for p in parts if isinstance(p, str))):
+    if parts is not None and re.search(r"[A-Za-z]{2,}", "".join(p for p in parts if isinstance(p, str))):
         return [e]
     return []
 
@@ -391,13 +399,35 @@ def python_phrases(text: str, source: str = "") -> list[Phrase]:
         if parts is None:
             continue
         seen.update(ast.walk(node))
-        if not is_phrase(parts):
+        if not is_phrase(parts) or any(isinstance(part, str) and "\r" in part for part in parts):  # an HTTP request
+            continue
+        if isinstance(parents.get(node), ast.Compare):  # looked for in another program's output
             continue
         around = _context(node, parents)
         if isinstance(around, ast.Call) and SKIP_CALLS.match(ast.unparse(around.func)) and not _is_answer_print(around, source):
             continue
         found.append(build(node))
-    return found
+    return sorted([*found, *_assigned_words(tree, found)], key=lambda p: p.line)
+
+
+def _assigned_words(tree: ast.AST, found: Iterable[Phrase]) -> Iterator[Phrase]:
+    """The words a phrase takes from a variable: ``back = "restored" if ok else …`` and then ``f"… ({back})"``."""
+    functions = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    seen = {node for phrase in flat(found) for node in ast.walk(phrase.node)}
+    wanted: dict[ast.AST, set[str]] = {}
+    for phrase in flat(found):
+        inside = [f for f in functions if f.lineno <= phrase.line <= (f.end_lineno or 0)]
+        if inside:
+            names = {x.id for _, _, value in phrase.args for x in ast.walk(value) if isinstance(x, ast.Name)}
+            wanted.setdefault(max(inside, key=lambda f: f.lineno), set()).update(names)
+    for function, names in wanted.items():
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Assign) or not any(isinstance(t, ast.Name) and t.id in names for t in node.targets):
+                continue
+            for value in _value_phrases(node.value):
+                if value not in seen and isinstance(value, ast.Constant) and re.fullmatch(r"[a-z]{3,}", str(value.value)):
+                    seen.add(value)
+                    yield build(value)
 
 
 def flat(phrases: Iterable[Phrase]) -> Iterator[Phrase]:
