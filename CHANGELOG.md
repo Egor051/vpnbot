@@ -17,8 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **An audit of the English texts in the Russian bot** (`scripts/service_phrases.py`,
   `docs/service-phrases.tsv`). The root helpers, the relay agent and the deploy scripts answer in English,
   and the bot shows that inside Russian messages. The script finds every such phrase in the sources, with
-  the state, step and reason codes, the service errors without a catalogue key and the English words of
-  `i18n/ru.py`; the table says where each is shown and what the reader will see instead. Nothing on the
+  the bot's own English answers to them, the state, step and reason codes, the service errors without a
+  catalogue key and the English words of `i18n/ru.py`; the table says where each is shown and what the reader will see instead. Nothing on the
   screens changes yet. `i18n/keep_english.txt` lists the terms that stay English.
 
 ### Changed

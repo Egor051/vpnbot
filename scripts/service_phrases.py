@@ -14,6 +14,7 @@ list never depends on anyone's memory of them:
   that only log or run something (``SKIP_CALLS``). An f-string becomes a template with
   named arguments: ``f"{old[:12]} is not an ancestor of {latest}"`` →
   ``{old} is not an ancestor of {latest}``;
+* the bot's own code that answers a helper or reports an API in English (``BOT_SOURCES``);
 * bash sources (``SH_SOURCES``) — the texts of ``die`` / ``warn`` / ``fail`` and the like;
 * ``services/`` and friends — a ``ServiceError`` raised with a text and no catalogue key;
 * the codes the answers carry (states, steps, reasons: ``CODES``);
@@ -82,6 +83,34 @@ PY_SOURCES: Mapping[str, str] = {
     "scripts/wizard/vpn-bot-wizard-snapshot": f"{WIZARD}: снимок и восстановление",
     "scripts/wizard/vpn-bot-wizard-update": f"{WIZARD}: обновление бота",
 }
+# The bot's own code that speaks English too: its part of a wizard's plan (the helper asks, the
+# bot answers, and the answer comes back inside the plan), the errors of the DNS API and GitHub.
+BOT_SOURCES: Mapping[str, str] = {
+    "services/wizard.py": f"{WIZARD}: все режимы",
+    "services/wizard_asks.py": f"{WIZARD}: ответ бота на вопрос мастера",
+    "services/domain_change.py": f"{WIZARD}: смена домена",
+    "services/ip_change.py": f"{WIZARD}: смена IP",
+    "services/reality_rotation.py": f"{WIZARD}: ротация REALITY",
+    "services/compromise.py": f"{WIZARD}: компрометация",
+    "services/site.py": f"{WIZARD}: сайт",
+    "services/first_setup.py": "Первичная настройка",
+    "services/protocol_install.py": "Модули: установка протокола",
+    "services/full_backup.py": "Бэкап и восстановление",
+    "services/packages.py": "«📦 Пакеты»",
+    "services/relays.py": "Карточка relay, «Обновить агент»",
+    "services/relay_ssh.py": "Карточка relay: связь по SSH",
+    "services/host_check.py": "Состояние хоста",
+    "services/health.py": "Диагностика при запуске и в админке",
+    "services/ssh_port.py": "SSH-порт",
+    "services/ufw.py": "UFW: сообщение о смене правил, модули, мастер",
+    "services/warp_split_feeds.py": "WARP split: источники списка",
+    "warp/split_manager.py": "WARP split: применение списка",
+    "warp/split_merge.py": "WARP split: источники списка",
+    "adapters/warp_feed_fetcher.py": "WARP split: источники списка",
+    "adapters/cloudflare_dns.py": "«🔐 Сертификат и DNS», режим фолбэка, смена домена и IP",
+    "adapters/github_releases.py": "Мастер настройки: Xray / Hysteria2",
+    "adapters/privileged_helpers.py": "Любое действие через root-хелпер",
+}
 # What a line printed to stderr means in these: the step's failure cause, which the
 # entry point takes from the step's output (the ``step`` event's text).
 STEP_OUTPUT = "scripts/wizard/"
@@ -143,13 +172,14 @@ CODES: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
 
 # Calls whose text is a log line, a command or a check of a value — never an answer.
 SKIP_CALLS = re.compile(
-    r"^(re\.|argparse|conn\.|cur\.|dst\.|db\.|parser|p\.add|p\.error|sub\.add|.*add_argument|.*add_parser|log\.write|"
+    r"^(re\.|logger|self\.logger|logging|self\._log|.*\.execute|argparse|conn\.|cur\.|dst\.|db\.|parser|p\.add|p\.error|sub\.add|.*add_argument|.*add_parser|log\.write|"
     r"ctx\.log|c\.log|self\.log|.*\.log\.write|print$|sys\.exit|sys\.std|subprocess\.CompletedProcess|OSError|"
     r"write_atomic|.*\.startswith|.*\.write_text|host\.run|journal$|run$|os\.|shutil\.|ctx\.run|lib\.host_path|"
     r"_read_capped|usage)")
 CODED = "m"  # m("code", "English {x}", x=…): a phrase that already carries its code
 PLACEHOLDER = re.compile(r"(?<!\{)\{([a-z_][a-z0-9_]*)\}(?!\})")
 _BOUNDARY = "\x00"
+_CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 
 
 @dataclass(slots=True)
@@ -340,6 +370,9 @@ def python_phrases(text: str, source: str = "") -> list[Phrase]:
     tree = ast.parse(text)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     seen: set[ast.AST] = _docstrings(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assert):
+            seen.update(ast.walk(node))
     found: list[Phrase] = []
     nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call))]
     nodes.sort(key=lambda n: (n.lineno, n.col_offset, -(n.end_lineno or 0), -(n.end_col_offset or 0)))
@@ -476,11 +509,11 @@ def read_table(root: Path = ROOT) -> list[Row]:
 def _phrase_rows(root: Path, before: Mapping[str, Row]) -> Iterator[Row]:
     codes: dict[str, str] = {}
     taken = {row.code for row in before.values()}
-    for source, where in PY_SOURCES.items():
+    for source, where in {**PY_SOURCES, **BOT_SOURCES}.items():
         lines: dict[str, list[int]] = {}
         given: dict[str, str] = {}
         for phrase in flat(python_phrases((root / source).read_text(encoding="utf-8"), source)):
-            if phrase.template.strip():
+            if phrase.template.strip() and not _CYRILLIC.search(re.sub(r"«[^»]*»", "", phrase.template)):
                 lines.setdefault(phrase.template, []).append(phrase.line)
                 given[phrase.template] = phrase.code
         for template, at in lines.items():
@@ -561,11 +594,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.tsv:
         sys.stdout.write(render(table))
         return 0
+    known = {*PY_SOURCES, *BOT_SOURCES, *SH_SOURCES, "i18n/ru.py"}
     counts: dict[str, int] = {}
     for row in table:
         source = re.sub(r":[\d,]+$", "", row.source)
-        counts[source if source in PY_SOURCES or source in SH_SOURCES or source == "i18n/ru.py" else "other"] = counts.get(
-            source if source in PY_SOURCES or source in SH_SOURCES or source == "i18n/ru.py" else "other", 0) + 1
+        source = source if source in known else "other"
+        counts[source] = counts.get(source, 0) + 1
     for source, n in counts.items():
         print(f"{n:5}  {source}")
     empty = [row for row in table if not row.will_be]
