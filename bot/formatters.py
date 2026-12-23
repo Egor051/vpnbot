@@ -37,7 +37,6 @@ from models.enums import (
     VpnKeyType,
 )
 from repositories.announcements import AnnouncementBatch
-from services.backend_health import BackendHealthStatus
 from services.dashboard import DashboardSnapshot
 from services.health import HealthCheckResult
 from services.key_naming import NameStyle, key_display_name
@@ -63,7 +62,6 @@ from utils.formatting import (
     format_user_display,
     h,
 )
-from utils.redact import redact as _redact
 
 
 def short_note(note: str | None, limit: int = 42) -> str:
@@ -841,98 +839,6 @@ _PROXY_TYPE_PROTOCOL: dict[ProxyAccessType, Protocol] = {
 }
 
 
-def admin_proxy_stats_text(stats: ProxyAdminStats) -> str:
-    lines = [
-        t("proxy_user_stats_title"),
-        "",
-        "<b>Aggregate summary</b>",
-        f"• total proxy accesses: {h(stats.total_accesses)}",
-        f"• active total: {h(stats.active_total)}",
-        f"• active SOCKS5: {h(stats.active_socks5)}",
-        f"• active MTProto: {h(stats.active_mtproto)}",
-        f"• apply_failed: {h(stats.apply_failed)}",
-        f"• failed total: {h(_admin_failed_total(stats))}",
-        f"• revoked/inactive: {h(stats.revoked)}",
-        f"• deleted: {h(stats.deleted)}",
-        f"• pending: {h(stats.pending)}",
-        f"• users with active proxies: {h(stats.users_with_active_proxies)}",
-        f"• last issued: {h(_format_proxy_datetime(stats.last_issued_at))}",
-        f"• last failed: {h(_format_proxy_datetime(stats.last_failed_at))}",
-        "",
-        "<b>By type/status</b>",
-    ]
-    for access_type in (ProxyAccessType.SOCKS5, ProxyAccessType.MTPROTO):
-        lines.append(f"{h(_proxy_type_title(access_type))}:")
-        status_counts = stats.type_status_counts.get(access_type, {})
-        for status in _status_display_order():
-            value = status_counts.get(status, 0)
-            if value or status in {
-                ProxyAccessStatus.ACTIVE,
-                ProxyAccessStatus.APPLY_FAILED,
-                ProxyAccessStatus.REVOKED,
-                ProxyAccessStatus.DELETED,
-            }:
-                lines.append(f"• {h(status.value)}: {h(value)}")
-    if stats.mtproto_mode_counts:
-        lines.append("MTProto modes:")
-        managed = stats.mtproto_mode_counts.get("managed", 0)
-        static_shared = sum(
-            value
-            for mode, value in stats.mtproto_mode_counts.items()
-            if mode != "managed"
-        )
-        lines.append(f"• managed: {h(managed)}")
-        lines.append(f"• static/shared: {h(static_shared)}")
-
-    lines.extend(["", "<b>Runtime status</b>"])
-    runtime = stats.runtime
-    if runtime is None:
-        lines.append(t("proxy_runtime_unavailable"))
-    else:
-        lines.extend(
-            [
-                "<b>SOCKS5 / Dante</b>",
-                f"• enabled: {h(_yes_no(runtime.socks5_enabled))}",
-                f"• service active: {h(_runtime_value(runtime.socks5_systemd_active))}",
-                f"• listening: {h(_runtime_value(runtime.socks5_port_listening))}",
-                f"• host: {code(runtime.socks5_host or t('not_set'))}",
-                f"• port: {code(runtime.socks5_port if runtime.socks5_port is not None else t('not_set'))}",
-                "<b>MTProto</b>",
-                f"• enabled: {h(_yes_no(runtime.mtproto_enabled))}",
-                f"• service active: {h(_runtime_value(runtime.mtproto_systemd_active))}",
-                f"• listening: {h(_runtime_value(runtime.mtproto_port_listening))}",
-                f"• host: {code(runtime.mtproto_host or t('not_set'))}",
-                f"• port: {code(runtime.mtproto_port if runtime.mtproto_port is not None else t('not_set'))}",
-                f"• mode: {h(runtime.mtproto_mode)}",
-                f"• runtime managed secrets: {h(_count_or_unavailable(runtime.mtproto_runtime_secret_count))}",
-            ]
-        )
-        if runtime.mtproto_mode == "static":
-            lines.append(mtproto_secret_class_line(runtime.mtproto_secret_class))
-
-    lines.extend(["", "<b>Users</b>"])
-    if not stats.users:
-        lines.append(t("proxy_stats_no_users"))
-    for row in stats.users:
-        username = format_user_display(row.telegram_user_id, row.username)
-        active = ", ".join(
-            f"{_proxy_type_title(ref.access_type)} #{ref.id}"
-            for ref in row.active_accesses
-        ) or t("none")
-        lines.extend(
-            [
-                f"👤 {code(row.telegram_user_id)} {username}",
-                f"• active: {h(active)}",
-                f"• failed: {h(row.failed_count)}",
-                f"• last issued: {h(_format_proxy_datetime(row.last_proxy_issued_at))}",
-            ]
-        )
-    if stats.hidden_users > 0:
-        lines.append(t("proxy_stats_hidden_users", n=stats.hidden_users))
-    lines.extend(["", t("proxy_stats_traffic_note")])
-    return "\n".join(lines)
-
-
 def _proxy_stats_access_lines(access: ProxyAccessStatsItem, *, include_id: bool) -> list[str]:
     title = _proxy_type_title(access.access_type)
     if include_id:
@@ -979,20 +885,6 @@ def _proxy_stats_error_line(access: ProxyAccessStatsItem) -> str:
     )
 
 
-def _admin_failed_total(stats: ProxyAdminStats) -> int:
-    failed_statuses = {
-        ProxyAccessStatus.APPLY_FAILED,
-        ProxyAccessStatus.REVOKE_FAILED,
-        ProxyAccessStatus.DELETE_FAILED,
-    }
-    return sum(
-        value
-        for status_counts in stats.type_status_counts.values()
-        for status, value in status_counts.items()
-        if status in failed_statuses
-    )
-
-
 def _format_proxy_datetime(value: str | None) -> str:
     if not value:
         return t("no_data")
@@ -1029,27 +921,8 @@ def _yes_no(value: bool) -> str:
     return t("word_yes" if value else "word_no")
 
 
-def _count_or_unavailable(value: int | None) -> str:
-    return str(value) if value is not None else t("unavailable")
-
-
 def _mtproto_mode(mode: str) -> str:
     return t("proxy_mode_managed" if mode == "managed" else "proxy_mode_static")
-
-
-def _status_display_order() -> tuple[ProxyAccessStatus, ...]:
-    return (
-        ProxyAccessStatus.PENDING_APPLY,
-        ProxyAccessStatus.ACTIVE,
-        ProxyAccessStatus.APPLY_FAILED,
-        ProxyAccessStatus.PENDING_REVOKE,
-        ProxyAccessStatus.REVOKED,
-        ProxyAccessStatus.REVOKE_FAILED,
-        ProxyAccessStatus.INACTIVE,
-        ProxyAccessStatus.PENDING_DELETE,
-        ProxyAccessStatus.DELETE_FAILED,
-        ProxyAccessStatus.DELETED,
-    )
 
 
 def proxy_admin_combined_text(
@@ -1147,40 +1020,6 @@ def proxy_admin_combined_text(
     return "\n".join(lines)
 
 
-def backend_diagnostics_text(
-    statuses: tuple[BackendHealthStatus, ...],
-    *,
-    mtproto_mode: str = "static",
-    skipped_revocation_count: int = 0,
-) -> str:
-    lines = [
-        "<b>Backend diagnostics</b>",
-        "",
-        "DEGRADED blocks only the affected backend create/revoke/delete/reconcile operations.",
-        "Other backends continue working unless they are also degraded.",
-        "",
-    ]
-    for status in statuses:
-        if status.uninstalled:
-            lines.append(f"{h(status.label)}: <b>UNINSTALLED</b> — {h(t('module_status_uninstalled_short'))}")
-            continue
-        state = "DEGRADED" if status.degraded else "OK"
-        lines.append(f"{h(status.label)}: <b>{state}</b>")
-        if status.reason:
-            lines.append(f"• reason: {h(_redact_diagnostic_reason(status.reason))}")
-    lines.append("")
-    if skipped_revocation_count:
-        lines.append(
-            f"⚠️ Skipped revocations (degraded backend, since last restart): {skipped_revocation_count}"
-        )
-        lines.append("")
-    if mtproto_mode == "managed":
-        lines.append("MTProto mode: managed, per-user server-side revoke removes only that user's secret.")
-    else:
-        lines.append("MTProto mode: static/shared, per-user server-side revoke is impossible until the shared secret is rotated.")
-    return "\n".join(lines)
-
-
 _STATUS_ICONS: dict[str, str] = {
     "ok": "✓",
     "warning": "⚠",
@@ -1245,10 +1084,6 @@ def announcement_batches_text(batches: list[AnnouncementBatch]) -> str:
             entry.append(f"{t('announce_batch_scheduled')}: {h(format_msk_datetime(batch.scheduled_at))}")
         lines.extend(entry)
     return "\n".join(lines)
-
-
-def _redact_diagnostic_reason(value: str, limit: int = 180) -> str:
-    return _redact(value, limit)
 
 
 def access_request_text(request: AccessRequest) -> str:

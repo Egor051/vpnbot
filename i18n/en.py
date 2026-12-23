@@ -223,7 +223,6 @@ STRINGS: dict[str, str] = {
     "proxy_stats_hidden_users": "More users hidden: {n}.",
     "proxy_stats_traffic_note": "Traffic: per-user traffic accounting for SOCKS5/MTProto is unavailable; no estimated figures are shown.",
     "proxy_socks5_traffic_note": "Traffic: stats unavailable for this proxy type without per-login Dante accounting.",
-    "proxy_runtime_unavailable": "Server-side status: unavailable",
     # ── proxy stat access lines ───────────────────────────────────────────────
     "proxy_stat_status": "Status",
     "proxy_stat_issued": "Issued",

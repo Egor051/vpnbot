@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from adapters.clock import ClockProvider
-from bot.formatters import backend_diagnostics_text
+from bot.formatters import system_diagnostics_text
 from bot.handlers.admin import admin_announcement_batches, admin_backend_diagnostics
 from bot.keyboards.keys import key_actions_keyboard, keys_list_keyboard
 from db.database import Database
@@ -16,6 +16,7 @@ from repositories.users import UserRepository
 from services.announcements import AnnouncementService
 from services.backend_health import BackendHealth
 from services.errors import AccessDenied
+from services.health import HealthCheckResult, check_backends
 from services.xray import XrayService
 
 
@@ -152,15 +153,15 @@ def test_backend_diagnostics_redacts_secret_like_reason() -> None:
     health.mark_degraded(VpnKeyType.XRAY, f"apply failed token=bot-token secret={raw_secret} password=hunter2")
     health.mark_degraded(ProxyAccessType.MTPROTO, "startup reconciliation failed")
 
-    text = backend_diagnostics_text(health.snapshot(), mtproto_mode="static")
+    text = system_diagnostics_text(HealthCheckResult(
+        overall="degraded", checks=tuple(check_backends(health.snapshot())), timestamp="2026-12-20T10:00:00+00:00"))
 
-    assert "Xray" in text
-    assert "DEGRADED" in text
-    assert "MTProto" in text
+    # The whole text, with the technical details: the reason is there, the secrets are not.
+    assert "Xray: есть ошибка" in text and "apply failed" in text
+    assert "MTProto: есть ошибка" in text
     assert raw_secret not in text
     assert "bot-token" not in text
     assert "hunter2" not in text
-    assert "static/shared" in text
 
 
 def test_backend_diagnostics_handler_is_admin_only(monkeypatch: pytest.MonkeyPatch) -> None:

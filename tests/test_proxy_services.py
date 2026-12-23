@@ -11,7 +11,7 @@ from adapters.dante_users import DanteUserAdapter
 from adapters.errors import DanteUserError
 from adapters.mtproxy import MtProxyApplyResult, MtProxyManagedSecret
 from bot.app import StartupReconcileError, _startup_reconcile_keys
-from bot.formatters import backend_diagnostics_text
+from bot.formatters import system_diagnostics_text
 from config.settings import Settings
 from db.database import Database
 from models.dto import ProxyAccess, ShellResult, TelegramUserProfile, User
@@ -23,6 +23,7 @@ from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.backend_health import BackendHealth
 from services.errors import InvalidOperation
+from services.health import HealthCheckResult, check_backends
 from services.mtproto import MtProtoService, mtproto_secret_fingerprint
 from services.proxy import ProxyService
 from services.socks5 import Socks5Service
@@ -1034,9 +1035,10 @@ def test_mtproto_admin_diagnostics_ok_with_failed_history_and_matching_runtime(t
             )
 
             await _startup_reconcile_keys(services)  # type: ignore[arg-type]
-            text = backend_diagnostics_text(health.snapshot(), mtproto_mode="managed")
+            text = system_diagnostics_text(HealthCheckResult(
+                overall="ok", checks=tuple(check_backends(health.snapshot())), timestamp="2026-12-20T10:00:00+00:00"))
 
-            assert "MTProto: <b>OK</b>" in text
+            assert "MTProto: ок" in text and "есть ошибка" not in text
             assert "startup reconciliation failed" not in text
             assert active_secret not in text
         finally:

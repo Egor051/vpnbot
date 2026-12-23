@@ -226,7 +226,6 @@ STRINGS: dict[str, str] = {
     "proxy_socks5_traffic_note": (
         "Трафик: статистика трафика недоступна для этого типа прокси : Dante не считает его по логинам."
     ),
-    "proxy_runtime_unavailable": "Состояние на сервере: недоступно",
     # ── proxy stat access lines ───────────────────────────────────────────────
     "proxy_stat_status": "Статус",
     "proxy_stat_issued": "Выдан",
