@@ -109,6 +109,7 @@ from services.relay_operator_keys import parse_operator_key, refusal_reason
 from services.relay_pairing import format_ports
 from services.relay_reboot import REBOOT_OFFSET_DEFAULT, format_next, parse_offset, reboot_status_of, slot_time
 from services.relay_sshd_override import remove_button
+from services.service_text import said_params
 from services.relays import (
     AGENT_AUTHORIZED_KEY,
     AGENT_REBOOT_OFFSET,
@@ -356,7 +357,7 @@ def _retry_text(exc: InvalidOperation) -> str:
     """The rejection with the rejected value HTML-escaped (the reply is HTML and the
     value is whatever the admin typed)."""
     if exc.key:
-        return t(exc.key, **{name: h(value) for name, value in exc.params.items()})
+        return t(exc.key, **{name: h(value) for name, value in said_params(exc.params).items()})
     return h(service_error_text(exc))
 
 

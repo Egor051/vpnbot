@@ -139,9 +139,9 @@ _REGISTRY_RE = re.compile(r'^\s*"([^"|]+)\|([^"|]+?)(?:\|([^"|]+)(?:\|([^"|]+)(?
 
 
 # Items that the bot shows in its own language: the event carries `msg` (the bot
-# renders i18n key `wizard_item_<msg>` with `args`) next to the English `text`, which
-# stays the log line and the fallback for a bot that does not know the key. These
-# English templates equal i18n/en.py (tests/test_wizard_helpers.py keeps them in step).
+# renders i18n key `svc_<msg>` with `args`) next to the English `text`, which stays the
+# log line and the technical details for a bot that does not know the key. These
+# English templates equal i18n/service_en.py (tests/test_wizard_helpers.py keeps them in step).
 MESSAGES = {
     "warp_not_deployed": "WARP is not deployed on this host — nothing to check",
     "warp_disabled": "WARP is turned off by the administrator (warp_settings.enabled = 0)",

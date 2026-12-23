@@ -34,6 +34,7 @@ from bot.handlers import admin_site
 from bot.site_views import screen_keyboard, screen_text
 from bot.wizard_views import final_text, menu_keyboard
 from db.database import Database
+from i18n import t
 from models.dto import ShellResult
 from models.enums import UserRole, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
@@ -494,7 +495,7 @@ def test_the_final_report_shows_the_steps_the_checks_and_the_note() -> None:
     )
     text = final_text(run, snap)
     assert "атомарная подмена каталога" in text or "atomic swap of the directory" in text
-    assert "all 4 page(s) answer 200" in text and "2 key(s) moved" in text
+    assert t("svc_all_page_answer_200_over_http", count=4) in text and "all 4 page(s)" not in text
 
 
 async def test_the_upload_is_staged_off_the_event_loop(tmp_path: Path) -> None:

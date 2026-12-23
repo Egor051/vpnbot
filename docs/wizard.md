@@ -130,11 +130,12 @@ Changes nothing. Each check is a green / yellow / red item:
 | `core` — per installed core (xray, hysteria): `<binary> version` against the version the bot pinned (`schema_meta` `core_versions`, `mode=ro`) and the latest GitHub release (cached 12 h in `core-releases.json`) | — | an update is available, or the binary is not the pinned one ([core-update.md](core-update.md)); GitHub unreachable is green with the reason |
 
 Each item is shown in the reader's language: the helper writes `msg` and `args` next
-to the English `text`, and the bot renders the i18n message `wizard_item_<msg>` with
-them. `text` stays the log line and the fallback — a message the bot does not know,
-or arguments that do not fill it, show the helper's English as before. The English
-templates live in the helper (`MESSAGES`) and equal `i18n/en.py`; a test keeps the two
-in step. Today the `warp` items use it; the other checks still write English only.
+to the English `text`, and the bot renders the i18n message `svc_<msg>` with them
+(`i18n/service_ru.py`, `services/service_text.py`). `text` stays the log line. An item
+without a code is recognised by its text; one the bot does not know at all is shown as a
+general phrase, with the helper's English in the collapsed «Технические подробности» at
+the end of the message. The English templates live in the helper (`MESSAGES`) and equal
+`i18n/service_en.py`; a test keeps the two in step.
 
 #### The `warp` items: intent against fact
 

@@ -120,10 +120,10 @@ def test_a_done_report_lists_the_kept_conffiles_and_the_reboot() -> None:
            "failed_units": ["nginx.service", "old.service"], "failed_before": ["old.service"], "system_state": "degraded",
            "reboot": {"required": True, "reasons": ["glibc"]}, "kernel": {"reboot_blocked": True, "why": "no awg"}}
     text = pv.report_text(report("done", run=run))
-    for part in ("/etc/ssl/openssl.cnf", "xray.service", "nginx.service", "degraded", "no awg"):
+    for part in ("/etc/ssl/openssl.cnf", "xray.service", "nginx.service", t("say_system_state_degraded"), "no awg"):
         assert part in text
     failed = pv.report_text(report("done", run={"state": "failed", "reason": "apt_failed", "message": "dpkg <error>"}))
-    assert "apt_failed" in failed and "&lt;error&gt;" in failed
+    assert t("say_packages_fail_apt_failed") in failed and "&lt;error&gt;" in failed
 
 
 @pytest.mark.parametrize("run", [

@@ -19,7 +19,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -30,6 +30,7 @@ from repositories.audit_log import AuditLogRepository
 from repositories.users import UserRepository
 from repositories.wizard_runs import WizardBusy, WizardRunRepository
 from services.audit import AuditService
+from services.service_text import ServiceText
 from services.wizard import StatusSnapshot, WizardError, WizardService, parse_status
 from services.wizard_modes import WizardParamError
 
@@ -171,11 +172,13 @@ def test_parse_status_keeps_an_items_message_and_drops_junk() -> None:
         {"event": "item", "level": "red", "key": "c", "text": "t", "msg": "ok_name", "args": "not a dict"},
     ]
     snap = parse_status("\n".join(json.dumps(line) for line in lines))
-    good, bad_msg, junk_args, no_args = snap.items
-    assert (good.msg, good.args) == ("warp_direct_ok", (("iface", "out-warp"), ("table", "51820")))
-    assert (bad_msg.msg, bad_msg.args) == ("", ())
-    assert junk_args.msg == "ok_name" and dict(junk_args.args) == {"n": "7", "s": "x" * 256}
-    assert (no_args.msg, no_args.args) == ("ok_name", ())
+    texts = [item.text for item in snap.items]
+    assert texts == ["t"] * 4 and all(isinstance(text, ServiceText) for text in texts)
+    good, bad_msg, junk_args, no_args = (cast(ServiceText, text) for text in texts)
+    assert (good.msg, good.args) == ("warp_direct_ok", {"iface": "out-warp", "table": "51820"})
+    assert (bad_msg.msg, bad_msg.args) == ("", {})
+    assert junk_args.msg == "ok_name" and junk_args.args == {"n": "7", "s": "x" * 999}
+    assert (no_args.msg, no_args.args) == ("ok_name", {})
 
 
 async def test_one_active_run_is_a_database_invariant(world: World) -> None:

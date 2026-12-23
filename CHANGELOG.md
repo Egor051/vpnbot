@@ -21,8 +21,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   catalogue key and the English words of `i18n/ru.py`; the table says where each is shown and what the reader will see instead. Nothing on the
   screens changes yet. `i18n/keep_english.txt` lists the terms that stay English.
 
+- **Answers of the root helpers and the relay agent in the reader's language** (`services/service_text.py`,
+  `i18n/service_ru.py`). A helper sends a code with its arguments and the bot says the phrase; an answer
+  without a code (a relay with an older agent) is recognised by its text. What the bot does not know becomes
+  a general phrase or the usual cause (no disk space, DNS, a busy apt, a rejected Cloudflare token), and the
+  source text goes into a collapsed «Технические подробности» at the end of the message, so no cause is
+  lost. The states and steps of the packages report, the relay card and the wizard have names. Logs and the
+  audit keep the English text.
+
 ### Changed
 
+- The self-check's messages `wizard_item_*` moved to the common catalogue as `svc_*`: one way to translate
+  what a helper says, not two.
 - `release-installer.yml` is the spare way now, for a tag made by hand; both workflows build the files with
   `scripts/release.py installer`. It refuses a tag that has a draft release.
 

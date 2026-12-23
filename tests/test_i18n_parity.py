@@ -14,9 +14,10 @@ import re
 import i18n
 from i18n import en as en_mod
 from i18n import ru as ru_mod
+from i18n import service_en, service_ru
 
-RU = ru_mod.STRINGS
-EN = en_mod.STRINGS
+RU = {**ru_mod.STRINGS, **service_ru.STRINGS}
+EN = {**en_mod.STRINGS, **service_en.STRINGS}
 
 _PLACEHOLDER = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 # Matches a bare open (``<b>``) or close (``</b>``) tag; group(1) is the optional
@@ -26,6 +27,13 @@ _TAG = re.compile(r"<(/?)([a-zA-Z]+)>")
 
 def _placeholders(text: str) -> set[str]:
     return set(_PLACEHOLDER.findall(text))
+
+
+def test_the_service_catalogue_has_keys_of_its_own() -> None:
+    assert not ru_mod.STRINGS.keys() & service_ru.STRINGS.keys()
+    assert not en_mod.STRINGS.keys() & service_en.STRINGS.keys()
+    assert all(key.startswith("svc_") for key in service_ru.PHRASES)
+    assert all(key.startswith("say_") for key in service_ru.CODES)
 
 
 def test_key_sets_match() -> None:
@@ -70,8 +78,9 @@ def _first_tag_imbalance(value: str) -> str | None:
 
 
 def test_html_tags_balanced() -> None:
+    # The service catalogue holds plain text («open <port>»): its reader escapes it.
     bad: dict[str, str] = {}
-    for locale, table in (("ru", RU), ("en", EN)):
+    for locale, table in (("ru", ru_mod.STRINGS), ("en", en_mod.STRINGS)):
         for key, value in table.items():
             problem = _first_tag_imbalance(value)
             if problem is not None:
