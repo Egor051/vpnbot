@@ -20,7 +20,6 @@ from services.mtproto import MtProtoService
 from services.notes import NotesService
 from services.anomaly_detection import AnomalyDetectionService
 from services.auto_refresh import LiveRefreshManager
-from services.offsite_backup import OffsiteBackupService
 from services.online_clients import OnlineClientsService
 from services.protocol_modules import ProtocolModulesService
 from services.first_setup import FirstSetupService
@@ -82,7 +81,6 @@ class Services:
     backend_health: BackendHealth
     key_expiry: KeyExpiryService
     trial_access: TrialAccessService
-    offsite_backup: OffsiteBackupService
     anomaly_detection: AnomalyDetectionService
     warp: WarpManager
     warp_split: WarpSplitManager

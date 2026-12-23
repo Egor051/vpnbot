@@ -68,6 +68,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - The follower (services/tracked_ops.py) is one mechanism for any long operation run where the bot
     does not run.
   - docs/relay.md «When the connection drops during an update».
+- **Backups: one format, one file, one channel.** A superadmin got both formats every
+  `OFFSITE_BACKUP_INTERVAL`: the offsite loop (`services/offsite_backup.py`, started by `main.py`)
+  sent three files (`vpnbot_backup_*.db.enc`, `vpnbot_recovery_*.tar.gz.enc`,
+  `vpnbot_system_*.tar.gz.enc`) and the wizard's scheduled full backup sent
+  `vpnbot_full_*.tar.gz.enc` (it logged nothing, so it was not seen in bot.log). The loop, its
+  module and the panel's «💾 Бэкап БД» (which sent the three to every admin) are deleted; the full
+  snapshot is the only backup and the panel's button, now «💾 Бэкап и восстановление», opens its
+  screen. The snapshot (format 2) carries everything the three did: what the old system bundle
+  held beyond the restorable entries (sshd, `/etc/systemd`, crontabs, UFW, fail2ban, sysctl,
+  `/etc/passwd` + `/etc/group`, `/usr/local/sbin`, …) and `OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS` are
+  **kept, never restored** — for a rebuild by hand, dropped first when the size is short. It is
+  built from the INSTALLED protocols: a missing config of an installed protocol is a warning (the
+  manifest, the run's log, bot.log), a removed protocol's config is skipped quietly. «♻️
+  Восстановить из бэкапа» also takes each of the three old files alone and says what it restores
+  (the database; `.env` and the protocols' configs; the certificate, ACME, `/etc/vpn-bot`, nginx,
+  the decoy) — a partial restore that removes nothing: the recovery bundle's env file becomes
+  `.env` whatever its name was (`OFFSITE_BACKUP_ENV_PATH`), its `DB_PATH` never replaces this
+  host's, and `/etc/hysteria` it creates is hysteria's, as its service reads it. The kept part is
+  also dropped before the snapshot's members pass the reader's 96 MiB (uncompressed), so a backup
+  near the limit stays restorable. MTProxy's managed files are in the backup also when only
+  `MTPROTO_MANAGED_DIR` or `MTPROTO_CONFIG_DIR` names where they are. `OFFSITE_BACKUP_INCLUDE_CONFIGS`, `_ENV_PATH`,
+  `_INCLUDE_SYSTEM`, `_SYSTEM_PATHS`, `_SYSTEM_EXCLUDE`, `_SYSTEM_EXCLUDE_EXTRA`,
+  `_INCLUDE_FULL` are no longer read (one deprecation warning at start). docs/backup-restore.md.
 - **A relay without a personal SSH key is no longer made key-only, and its SSH port no longer
   moves** (he3, 2026-12-18: 22 → 54321 and `00-vpnrelay-keyonly.conf` while root's
   `authorized_keys` held only `command=` lines — the agent's and the jump key — a relay only the bot

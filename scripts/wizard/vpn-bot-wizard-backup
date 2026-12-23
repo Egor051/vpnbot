@@ -5,7 +5,9 @@ Read-only: it changes nothing on the host. It builds the FULL snapshot of this m
 (the registry of vpn-bot-wizard-snapshot: the database through the backup API, .env, the
 protocols' configs, nginx and the decoy site, the certificate and the ACME account, the TOTP
 key, the relays' SSH key, the Cloudflare token, WARP, the markers, the protocol list and
-versions) and hands it to the bot:
+versions — and, kept for a rebuild but never restored, the host's own state the old «system
+bundle» carried) and hands it to the bot. It is the ONE backup (format 2): one file, the
+same for «📥 Скачать полный бэкап» and the scheduled one:
 
   apply     the snapshot (tar.gz, in memory) written into the bot's RuntimeDirectory —
             /run/vpn-bot/full-backup/<run>.tar.gz, 0600, owned by that directory's owner
@@ -99,12 +101,25 @@ def open_out_dir(runtime_fd: int, *, create: bool) -> int:
 
 
 def step_plan(ctx: Any) -> int:
-    lines = ["The full snapshot of this host (read-only), what it holds:"]
+    env = snapshot.current_env()
+    protos = snapshot.protocols_now(env)
+    lines = ["The full snapshot of this host (read-only), what it holds — restored by «♻️ Восстановление»:"]
+    kept = ["Kept for a rebuild, never restored:"]
     for e in snapshot.REGISTRY:
         present = lib.host_path(e.path).exists()
-        lines.append(f"  {'+' if present else '-'} {e.key:15} {e.path} — {e.what}")
+        note = ""
+        if e.protocols and not present and not any(snapshot.protocol_here(protos, p) for p in e.protocols):
+            note = f" (not installed here: {', '.join(e.protocols)} — skipped)"
+        line = f"  {'+' if present else '-'} {e.key:15} {e.path} — {e.what}{note}"
+        (kept if e.restore == "archive" else lines).append(line)
     lines.append("  + db              the database (a consistent snapshot)")
-    ctx.event("plan", text="\n".join(lines), noop=False)
+    extras = snapshot.extra_roots(env)
+    for root in extras:
+        kept.append(f"  {'+' if lib.host_path(root).exists() else '-'} extra           {root}")
+    for item in snapshot.expected_files(env, protos):
+        if item["installed"] and not item["present"]:
+            lines.append(f"  WARNING: {item['protocol']} is installed, but {item['path']} is missing")
+    ctx.event("plan", text="\n".join([*lines, "", *kept]), noop=False)
     return 0
 
 

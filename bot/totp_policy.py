@@ -99,12 +99,6 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin.admin_issue_confirm": (
         "safe: one key for one user — routine access management, revocable, audited; the server's settings stay"
     ),
-    # ── the offsite backup: encrypted, to the configured admins ────────────────────
-    "admin.admin_backup_confirm": "view: the confirmation of the offsite backup",
-    "admin.admin_backup_now": (
-        "safe: the scheduled offsite backup sent now — Fernet-encrypted (the key is not in Telegram), "
-        "to the ADMIN_IDS the schedule sends it to; the full snapshot into the chat is gated (wizard_backup)"
-    ),
     "admin_backup.backup_menu": "view: the backup and restore screen",
     # ── All-in-One ──────────────────────────────────────────────────────────────
     "admin_bundles.admin_bundles_panel": "view: the bulk operations",

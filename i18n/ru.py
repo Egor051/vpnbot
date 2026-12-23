@@ -620,14 +620,6 @@ STRINGS: dict[str, str] = {
     "updating_server_status": "Обновляю статус сервера...",
     "updating_diagnostics": "Обновляю диагностику...",
     "updating_proxy_stats": "Обновляю статистику прокси...",
-    "backup_disabled": "OFFSITE_BACKUP_ENCRYPTION_KEY не настроен — бэкап отключён.",
-    "backup_creating": "Создаю бэкап...",
-    "backup_sent": "Бэкап отправлен.\nУспешно: {success}\nОшибок: {failed}",
-    "backup_sent_with_recovery": (
-        "Бэкап отправлен.\nУспешно: {success}\nОшибок: {failed}\n"
-        "Бандл восстановления: успешно {recovery_success}, ошибок {recovery_failed}"
-    ),
-    "backup_sent_system_suffix": "Системный бандл: успешно {system_success}, ошибок {system_failed}",
     "moderator_role_removed": "Роль модератора снята. Пользователь стал обычным одобренным пользователем.",
     "moderator_role_assigned": "Пользователь назначен модератором.",
     "admin_unote_current": " Текущая: <code>{note}</code>",
@@ -1169,7 +1161,7 @@ STRINGS: dict[str, str] = {
     "btn_trial_accesses": "🧪 Пробные доступы",
     "btn_announcement": "📢 Объявление",
     "btn_announcement_recovery": "🔄 Восстановление объявлений",
-    "btn_db_backup": "💾 Бэкап БД",
+    "btn_db_backup": "💾 Бэкап и восстановление",
     "btn_send_now": "Отправить сейчас",
     "btn_schedule": "Запланировать",
     "btn_approve_user": "Одобрить пользователя",
@@ -2101,8 +2093,6 @@ STRINGS: dict[str, str] = {
     "batch_confirm_cancelbatch": "Отменить рассылку #{id}? Неотправленные сообщения не уйдут.",
     "maintenance_disable_confirm": "Завершить режим обслуживания? Всем пользователям уйдёт уведомление.",
     "btn_maintenance_disable_confirm": "✅ Завершить и уведомить",
-    "backup_confirm": "Создать бэкап и отправить его всем администраторам ({count})?",
-    "btn_backup_confirm": "💾 Создать и отправить",
     "btn_module_env_off": "ℹ️ .env",
     "module_env_off_alert": "{label} выключен в .env ({flag}=false). Переключатель модуля его не включит: измените .env и перезапустите бота.",
     "warp_disable_confirm": "Выключить маршрутизацию WARP? Весь трафик пойдёт напрямую, список split сохранится.",
@@ -3145,9 +3135,11 @@ STRINGS: dict[str, str] = {
     "bkp_unavailable": "Бэкап не подключён.",
     "bkp_title": "💾 <b>Бэкап и восстановление</b>",
     "bkp_holds": (
-        "Полный снимок сервера: БД (консистентный снимок), .env, конфиги Xray / Hysteria2 / SOCKS5, nginx и "
-        "сайт-приманка, сертификат и ACME-аккаунт, ключ TOTP, SSH-ключ управления relay (закреплённые ключи "
-        "хостов — в БД), токен Cloudflare, WARP, маркеры, список протоколов и их версии."
+        "Один файл — полный снимок сервера: БД (консистентный снимок), .env, конфиги установленных протоколов "
+        "(Xray / Hysteria2 / SOCKS5 / WARP), nginx и сайт-приманка, сертификат и ACME-аккаунт, ключ TOTP, SSH-ключ "
+        "управления relay (закреплённые ключи хостов — в БД), токен Cloudflare, маркеры, список протоколов и их "
+        "версии. Ещё в нём хранится (но не восстанавливается) состояние хоста для пересборки вручную: SSH, UFW, "
+        "systemd, cron, sudoers, карта UID, netplan, хелперы."
     ),
     "bkp_key_set": "🔑 Ключ шифрования (OFFSITE_BACKUP_ENCRYPTION_KEY): ✅ задан",
     "bkp_key_missing": "🔑 Ключ шифрования (OFFSITE_BACKUP_ENCRYPTION_KEY): ❌ не задан — скачать бэкап нельзя",
@@ -3166,7 +3158,10 @@ STRINGS: dict[str, str] = {
         "♻️ <b>Восстановление</b>\n\nПришлите файл полного бэкапа (<code>vpnbot_full_*.tar.gz.enc</code>, до {max} МБ) "
         "документом. Если ключ этого сервера его не откроет, бот попросит ключ — сообщение с ним удаляется сразу.\n\n"
         "Сначала будет план: что перезапишется, какие протоколы установятся, какая схема БД. BOT_TOKEN этого "
-        "сервера сохраняется; суперадмины — из бэкапа."
+        "сервера сохраняется; суперадмины — из бэкапа.\n\n"
+        "Старые форматы тоже принимаются — каждый файл по отдельности: <code>vpnbot_backup_*.db.enc</code> (только "
+        "БД), <code>vpnbot_recovery_*.tar.gz.enc</code> (.env и конфиги), <code>vpnbot_system_*.tar.gz.enc</code> "
+        "(состояние хоста); бот скажет, что восстановится из каждого."
     ),
     "bkp_restore_not_document": "Нужен документ — файл бэкапа.",
     "bkp_restore_too_big": "Файл больше {max} МБ — бот не может его скачать.",
@@ -3184,6 +3179,22 @@ STRINGS: dict[str, str] = {
     "bkp_restore_you_admin": "✅ Вы среди них.",
     "bkp_restore_not_admin": "⚠️ Вас среди них нет: после восстановления у вас не будет доступа к админ-панели.",
     "bkp_restore_planning": "Составляю план…",
+    "bkp_legacy_db": (
+        "⚠️ <b>Старый формат: только база данных</b> (снята {created}). Восстановится: БД — пользователи, ключи, "
+        "relay, настройки бота (схема мигрирует). Не меняются: .env, конфиги протоколов, сертификаты, сайт."
+    ),
+    "bkp_legacy_recovery": (
+        "⚠️ <b>Старый формат: бандл восстановления</b> (снят {created}). Восстановится: {what}. .env — кроме "
+        "BOT_TOKEN и TELEGRAM_API_BASE этого сервера. Не меняются: БД, сертификаты, сайт."
+    ),
+    "bkp_legacy_system": (
+        "⚠️ <b>Старый формат: системный бандл</b> (снят {created}). Восстановится: {what}. Только хранится в бэкапе, "
+        "не восстанавливается: {kept} файл(ов) — SSH, systemd, UFW, sudoers, карта UID… Не меняются: БД и .env."
+    ),
+    "bkp_legacy_nothing": "ничего",
+    "bkp_legacy_common": "Ничего не удаляется; у файлов остаются права и владельцы этого сервера.",
+    "bkp_legacy_dropped": "Не восстанавливается (состояние этого сервера или вне реестра): {paths}",
+    "bkp_legacy_no_bot_id": "⚠️ В этом формате нет id бота — убедитесь, что бэкап этого бота.",
     "fbk_err_key_format": "Это не ключ Fernet (44 символа base64url).",
     "fbk_err_decrypt": "Не расшифровать: чужой ключ или повреждённый файл.",
     "fbk_err_too_old": "Бэкапу {days} дн. — старше {max} дн., такой не принимается.",

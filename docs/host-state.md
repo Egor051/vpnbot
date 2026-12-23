@@ -26,19 +26,20 @@ Every file on a host is in exactly one of these:
 
 `known-unmanaged.list` tags each backup-only entry with who writes it: `installer` (Xray-install,
 get.hy2.sh, `setup-nonroot-helper-mode.sh`…), `provider` (the VPS image), `backup-only` (ours,
-kept only by the offsite system bundle) or `deployment-local` (unique to this deployment by
+kept only by the full backup) or `deployment-local` (unique to this deployment by
 design and cannot live in the repo).
 
 ## Every host file
 
-The **Offsite backup** column names what carries the file off the box: an entry of
-`DEFAULT_OFFSITE_SYSTEM_PATHS` (`config/settings.py`) for the system bundle, the *recovery
-bundle*, or `—` for nothing (reinstalled by its installer, or retired). Config `*.bak*` copies
-next to a listed file are left out on purpose — see
-[What the system bundle leaves out](operations.md#what-the-system-bundle-leaves-out). The
-bundle also carries state that is not a deployed file and so is not listed here: the decoy site
+The **Offsite backup** column names what carries the file off the box: the path under which the
+full backup ([backup-restore.md](backup-restore.md)) holds it — restored when it is one of the
+registry's restorable entries, only kept for a rebuild by hand when it is in the backup's
+`archive` part (`REGISTRY` in `scripts/wizard/vpn-bot-wizard-snapshot`) —, `full backup (<key>)`
+for a restorable entry named by its key, or `—` for nothing (reinstalled by its installer, or
+retired). Config `*.bak*` copies next to a listed file are left out on purpose (`NOT_STATE`). The
+backup also carries state that is not a deployed file and so is not listed here: the decoy site
 (`/var/www`), `/root/.acme.sh`, `/etc/sudoers.d`, `/etc/passwd` and `/etc/group` among others
-([the full list](operations.md#what-the-system-bundle-covers)).
+([the full list](backup-restore.md#the-full-snapshot)).
 
 ### main
 
@@ -83,10 +84,10 @@ bundle also carries state that is not a deployed file and so is not listed here:
 | `/etc/systemd/system/<deploy/*.service, *.timer>` | repo-managed (`unit`) | deploy.sh — each is a `MANAGED_HOST_FILES` entry (the rows above) | `/etc/systemd` | Phase 1's unit-drift gate covers only a unit outside the registry; `tests/test_deploy_managed_units.py` fails on a repo unit that is not in it |
 | `/usr/local/sbin/vpn-bot-warp-*`, `warp-failsafe`, `vpnbot-hy2-warp-mark`, `vpn-bot-db-perms`, `vpn-bot-host-check`, `vpn-bot-ssh-port`, `vpn-bot-ufw-apply` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | `/usr/local/sbin` | from `scripts/` |
 | `/usr/local/sbin/vpn-bot-{xray,awg,mtproxy}-apply`, `vpn-bot-socks5-user`, `vpn-bot-protocol-uninstall` | repo-managed (`OUT_OF_REPO_HELPERS`, `absent-ok`) | `deploy/setup-nonroot-helper-mode.sh` installs them; deploy.sh keeps an installed copy current | `/usr/local/sbin` | source `deploy/helpers/`; a host without the helper-nonroot mode gets none |
-| `/usr/local/etc/xray/config.json` | template + host values | the bot (clients) / operator; REALITY `serverNames` also a run of «🌐 Смена домена» (`vpn-bot-wizard-domain`, under the bot's `ConfigFileLock`) | recovery bundle | structure checked by `deploy/backend-config-sync.py` (`serverNames`: any list of names — [domain-change.md](domain-change.md)) |
-| `/etc/amnezia/amneziawg/awg0.conf` | template + host values | the bot (peers) / operator | recovery bundle; `/etc/amnezia` | same gate |
-| `/etc/hysteria/config.yaml` | template + host values | `deploy/hysteria/install-config.sh` | recovery bundle (Hysteria2 on); `/etc/hysteria` | same gate |
-| `/opt/vpn-service/.env` | template + host values | the operator | recovery bundle | `.env.example` |
+| `/usr/local/etc/xray/config.json` | template + host values | the bot (clients) / operator; REALITY `serverNames` also a run of «🌐 Смена домена» (`vpn-bot-wizard-domain`, under the bot's `ConfigFileLock`) | full backup (`xray_config`) | structure checked by `deploy/backend-config-sync.py` (`serverNames`: any list of names — [domain-change.md](domain-change.md)) |
+| `/etc/amnezia/amneziawg/awg0.conf` | template + host values | the bot (peers) / operator | full backup (`amnezia`) | same gate |
+| `/etc/hysteria/config.yaml` | template + host values | `deploy/hysteria/install-config.sh` | full backup (`hysteria`) | same gate |
+| `/opt/vpn-service/.env` | template + host values | the operator | full backup (`env`) | `.env.example` |
 | `/etc/vpn-bot/tls/*` | host values | `vpn-bot-cert deploy` (from acme.sh's own pair; before adoption acme.sh and the hook) | `/etc/vpn-bot` | dir `root:root 0755`, `fullchain.pem`/`privkey.pem` `root:vpn-bot 0640` — the registry ([certificate.md](certificate.md#the-registry-of-readers)) |
 | `/etc/systemd/system/xray*.service` (+ `.d/`), `/usr/local/bin/xray` | backup-only (`installer`) | Xray-install | units: `/etc/systemd`; binary: — (reinstalled) | |
 | `/etc/systemd/system/hysteria-server*.service` (+ `.d/`), `/usr/local/bin/hysteria` | backup-only (`installer`) | get.hy2.sh | units: `/etc/systemd`; binary: — (reinstalled) | |
@@ -96,7 +97,7 @@ bundle also carries state that is not a deployed file and so is not listed here:
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf` | backup-only (`provider`) | the VPS image (no package owns it) | `/etc/ssh` | one line, `PasswordAuthentication no` — the repo's own policy; our `00-*` are read first (first match wins) |
 | `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | the VPS image (no package owns it) | `/etc/sysctl.d` | `use_tempaddr = 0` for `all`/`default`; changes nothing on a host without IPv6 |
 | `/var/spool/cron/crontabs/root` | backup-only | acme.sh (`--cron` line) | `/var/spool/cron/crontabs` | |
-| `/usr/local/sbin/site-freshen.py` | backup-only (`deployment-local`) | the operator | `/usr/local/sbin` | the decoy rewriter — by [design](hysteria.md#keeping-the-decoy-in-step-vpn-bot-decoy-freshensh) never in the repo, so the offsite system bundle is its only off-box copy |
+| `/usr/local/sbin/site-freshen.py` | backup-only (`deployment-local`) | the operator | `/usr/local/sbin` | the decoy rewriter — by [design](hysteria.md#keeping-the-decoy-in-step-vpn-bot-decoy-freshensh) never in the repo, so the full backup (its kept part, `helpers`) is its only off-box copy |
 | `/etc/sysctl.d/99-amneziawg.conf` | retired | — | — | a duplicate `ip_forward=1` |
 | `/etc/systemd/system/warp-sample.timer` | retired | — | — | `disable --now`, then removed |
 | `/etc/systemd/system/multi-user.target.wants/warp-failsafe.service` | retired | — | — | the failsafe's old boot link: it runs from `warp-failsafe.timer` now, 75 s after the boot (no `sleep` in the service) |

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,7 +23,6 @@ from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.traffic_stats import hour_utc_from_iso
 from repositories.trial_requests import TrialKeyRequestRepository
 from services.backend_health import BackendHealth, BackendHealthStatus
-from services.offsite_backup import OffsiteBackupService
 from services.protocol_modules import ProtocolModulesService
 from warp.manager import WarpManager
 from utils.formatting import MSK_TZ
@@ -104,7 +104,7 @@ class DashboardService:
         audit_log: AuditLogRepository,
         backend_health: BackendHealth,
         warp: WarpManager,
-        offsite_backup: OffsiteBackupService,
+        last_backup: Callable[[], Awaitable[datetime | None]],
         modules: ProtocolModulesService,
         clock: ClockProvider,
         db_path: Path,
@@ -116,7 +116,8 @@ class DashboardService:
         self._audit_log = audit_log
         self._backend_health = backend_health
         self._warp = warp
-        self._offsite_backup = offsite_backup
+        # When the one backup (the full snapshot, services/full_backup.py) last went out.
+        self._last_backup = last_backup
         self._modules = modules
         self._clock = clock
         self._db_path = db_path
@@ -164,7 +165,7 @@ class DashboardService:
                 self._audit_log.list_recent(limit=5),
                 self._repo.count_announcements_since(cutoff_30d_past),
                 self._modules.get_all(),
-                self._offsite_backup.get_last_backup_time(),
+                self._last_backup(),
                 self._warp.get_state(),
                 # Same clock as the poller that writes the buckets, so "the
                 # current hour" means the same bucket on both sides.

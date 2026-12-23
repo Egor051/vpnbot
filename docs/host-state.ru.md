@@ -26,19 +26,20 @@ drift, удаляет выведенные из оборота — а в Phase 1
 
 `known-unmanaged.list` помечает каждую backup-only запись тем, кто её пишет: `installer`
 (Xray-install, get.hy2.sh, `setup-nonroot-helper-mode.sh`…), `provider` (образ VPS),
-`backup-only` (наш файл, хранится только в offsite system-бандле) или `deployment-local`
+`backup-only` (наш файл, хранится только в полном бэкапе) или `deployment-local`
 (уникален для этого развёртывания по замыслу и не может лежать в репо).
 
 ## Все файлы хоста
 
-Колонка **Offsite-бэкап** говорит, что уносит файл с хоста: элемент
-`DEFAULT_OFFSITE_SYSTEM_PATHS` (`config/settings.py`) — для system-бандла, *бандл
-восстановления* или `—`, если ничего (файл переустанавливается своим установщиком или выведен из
-оборота). Копии конфигов `*.bak*` рядом с перечисленными файлами намеренно не берутся — см.
-[Что системный бандл не берёт](operations.ru.md#что-системный-бандл-не-берёт). Бандл несёт и
-состояние, которое не является разворачиваемым файлом и потому здесь не перечислено: сайт-приманку
-(`/var/www`), `/root/.acme.sh`, `/etc/sudoers.d`, `/etc/passwd` и `/etc/group` и другое
-([полный список](operations.ru.md#что-именно-закрывает-системный-бандл)).
+Колонка **Offsite-бэкап** говорит, что уносит файл с хоста: путь, под которым его держит полный
+бэкап ([backup-restore.ru.md](backup-restore.ru.md)), — восстанавливается, если это одна из
+восстанавливаемых записей реестра, и только хранится для ручной пересборки, если он в части `archive`
+(`REGISTRY` в `scripts/wizard/vpn-bot-wizard-snapshot`), —, `полный бэкап (<ключ>)` для
+восстанавливаемой записи, названной ключом, или `—`, если ничего (файл переустанавливается своим
+установщиком или выведен из оборота). Копии конфигов `*.bak*` рядом с перечисленными файлами намеренно
+не берутся (`NOT_STATE`). Бэкап несёт и состояние, которое не является разворачиваемым файлом и потому
+здесь не перечислено: сайт-приманку (`/var/www`), `/root/.acme.sh`, `/etc/sudoers.d`, `/etc/passwd` и
+`/etc/group` и другое ([полный список](backup-restore.ru.md#полный-снимок)).
 
 ### main
 
@@ -83,10 +84,10 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/systemd/system/<deploy/*.service, *.timer>` | repo-managed (`unit`) | deploy.sh — каждый есть в `MANAGED_HOST_FILES` (строки выше) | `/etc/systemd` | drift-гейт юнитов в Phase 1 смотрит только юниты вне реестра; `tests/test_deploy_managed_units.py` падает на репо-юните, которого в нём нет |
 | `/usr/local/sbin/vpn-bot-warp-*`, `warp-failsafe`, `vpnbot-hy2-warp-mark`, `vpn-bot-db-perms`, `vpn-bot-host-check`, `vpn-bot-ssh-port`, `vpn-bot-ufw-apply` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | `/usr/local/sbin` | из `scripts/` |
 | `/usr/local/sbin/vpn-bot-{xray,awg,mtproxy}-apply`, `vpn-bot-socks5-user`, `vpn-bot-protocol-uninstall` | repo-managed (`OUT_OF_REPO_HELPERS`, `absent-ok`) | ставит `deploy/setup-nonroot-helper-mode.sh`; установленную копию держит актуальной deploy.sh | `/usr/local/sbin` | исходники в `deploy/helpers/`; хост без helper-nonroot ничего не получает |
-| `/usr/local/etc/xray/config.json` | шаблон + значения хоста | бот (клиенты) / оператор; `serverNames` REALITY — ещё и запуск «🌐 Смена домена» (`vpn-bot-wizard-domain`, под `ConfigFileLock` бота) | бандл восстановления | структуру проверяет `deploy/backend-config-sync.py` (`serverNames`: любой список имён — [domain-change.ru.md](domain-change.ru.md)) |
-| `/etc/amnezia/amneziawg/awg0.conf` | шаблон + значения хоста | бот (peers) / оператор | бандл восстановления; `/etc/amnezia` | тот же гейт |
-| `/etc/hysteria/config.yaml` | шаблон + значения хоста | `deploy/hysteria/install-config.sh` | бандл восстановления (при включённом Hysteria2); `/etc/hysteria` | тот же гейт |
-| `/opt/vpn-service/.env` | шаблон + значения хоста | оператор | бандл восстановления | `.env.example` |
+| `/usr/local/etc/xray/config.json` | шаблон + значения хоста | бот (клиенты) / оператор; `serverNames` REALITY — ещё и запуск «🌐 Смена домена» (`vpn-bot-wizard-domain`, под `ConfigFileLock` бота) | полный бэкап (`xray_config`) | структуру проверяет `deploy/backend-config-sync.py` (`serverNames`: любой список имён — [domain-change.ru.md](domain-change.ru.md)) |
+| `/etc/amnezia/amneziawg/awg0.conf` | шаблон + значения хоста | бот (peers) / оператор | полный бэкап (`amnezia`) | тот же гейт |
+| `/etc/hysteria/config.yaml` | шаблон + значения хоста | `deploy/hysteria/install-config.sh` | полный бэкап (`hysteria`) | тот же гейт |
+| `/opt/vpn-service/.env` | шаблон + значения хоста | оператор | полный бэкап (`env`) | `.env.example` |
 | `/etc/vpn-bot/tls/*` | значения хоста | `vpn-bot-cert deploy` (из собственной пары acme.sh; до принятия — acme.sh и хук) | `/etc/vpn-bot` | каталог `root:root 0755`, `fullchain.pem`/`privkey.pem` `root:vpn-bot 0640` — реестр ([certificate.ru.md](certificate.ru.md#реестр-потребителей)) |
 | `/etc/systemd/system/xray*.service` (+ `.d/`), `/usr/local/bin/xray` | backup-only (`installer`) | Xray-install | юниты: `/etc/systemd`; бинарник: — (переустанавливается) | |
 | `/etc/systemd/system/hysteria-server*.service` (+ `.d/`), `/usr/local/bin/hysteria` | backup-only (`installer`) | get.hy2.sh | юниты: `/etc/systemd`; бинарник: — (переустанавливается) | |
@@ -96,7 +97,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf` | backup-only (`provider`) | образ VPS (ни один пакет им не владеет) | `/etc/ssh` | одна строка `PasswordAuthentication no` — совпадает с политикой репо; наши `00-*` читаются раньше (first match wins) |
 | `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | образ VPS (ни один пакет им не владеет) | `/etc/sysctl.d` | `use_tempaddr = 0` для `all`/`default`; на хосте без IPv6 ни на что не влияет |
 | `/var/spool/cron/crontabs/root` | backup-only | acme.sh (строка `--cron`) | `/var/spool/cron/crontabs` | |
-| `/usr/local/sbin/site-freshen.py` | backup-only (`deployment-local`) | оператор | `/usr/local/sbin` | перезаписыватель decoy — [по замыслу](hysteria.ru.md) никогда не в репо, поэтому offsite system-бандл — его единственная копия вне хоста |
+| `/usr/local/sbin/site-freshen.py` | backup-only (`deployment-local`) | оператор | `/usr/local/sbin` | перезаписыватель decoy — [по замыслу](hysteria.ru.md) никогда не в репо, поэтому полный бэкап (хранимая часть, `helpers`) — его единственная копия вне хоста |
 | `/etc/sysctl.d/99-amneziawg.conf` | retired | — | — | дубль `ip_forward=1` |
 | `/etc/systemd/system/warp-sample.timer` | retired | — | — | `disable --now`, затем удаляется |
 | `/etc/systemd/system/multi-user.target.wants/warp-failsafe.service` | retired | — | — | старая boot-ссылка failsafe: теперь его запускает `warp-failsafe.timer`, через 75 с после загрузки (без `sleep` в сервисе) |

@@ -557,8 +557,8 @@ sudo chmod 600 /root/vpn-service-backups/vpn-service-*.tar.gz
 ```
 
 When Hysteria2 is enabled, keep `/etc/hysteria/config.yaml` in the list — it holds the
-irreplaceable TLS/trafficStats secrets (the same file the off-site recovery
-bundle preserves); drop the line on deployments without Hysteria2 so `tar` does not warn about
+irreplaceable TLS/trafficStats secrets (the same file the off-site full
+backup restores); drop the line on deployments without Hysteria2 so `tar` does not warn about
 a missing path. Include `/opt/vpn-service/logs` only if operational logs are needed for incident
 analysis.
 Treat all backups as sensitive because they can contain Telegram tokens, VPN keys, Xray
@@ -684,99 +684,51 @@ A host that deliberately keeps `vpn.db` outside `/opt/vpn-service/data` must dec
 directory as `DB_PERMS_DATA_ROOT=<dir>` in `/opt/vpn-service/.env` (the same file the unit
 loads via `EnvironmentFile=`); otherwise the helper's path guard refuses to run.
 
-## Off-site backup coverage and recovery bundle
+## Off-site backup coverage
 
-> **To restore or move a server, use the full snapshot** (`vpnbot_full_*.tar.gz.enc`,
-> `OFFSITE_BACKUP_INCLUDE_FULL`): one versioned, verified artifact that «🧙 Мастер → 💾 Бэкап и
-> восстановление → ♻️ Восстановить из бэкапа» lays over a fresh install — no CLI but install.sh
-> ([backup-restore.md](backup-restore.md)). The three artifacts below are for reading by hand.
+The scheduled off-site backup (`OFFSITE_BACKUP_ENCRYPTION_KEY`, every `OFFSITE_BACKUP_INTERVAL`)
+sends **one** encrypted file to every superadmin: the full snapshot `vpnbot_full_*.tar.gz.enc`,
+taken by root (the setup wizard's read-only «backup» run) and restored by «🧙 Мастер → 💾 Бэкап и
+восстановление → ♻️ Восстановить из бэкапа» on a fresh install or this one — no CLI but install.sh
+([backup-restore.md](backup-restore.md)). The panel's «💾 Бэкап и восстановление» opens the same
+screen. The three files of v3.5.1 and earlier (`vpnbot_backup_*.db.enc`,
+`vpnbot_recovery_*.tar.gz.enc`, `vpnbot_system_*.tar.gz.enc`) are no longer made; each still
+restores alone.
 
-The scheduled off-site backup (`OFFSITE_BACKUP_ENCRYPTION_KEY`) delivers three encrypted
-documents to admins via Telegram:
+### What the backup covers
 
-- `vpnbot_backup_*.db.enc` — full SQLite snapshot (users, keys, proxy accesses, traffic stats, settings). Per-client data is re-applied into the live configs on startup.
-- `vpnbot_recovery_*.tar.gz.enc` — the **recovery bundle** (when `OFFSITE_BACKUP_INCLUDE_CONFIGS=true`): `.env`, Xray `config.json` (REALITY private key + shortIds), AWG `.conf` (interface private key), managed MTProto secrets, the WARP config, and (when Hysteria2 is enabled) the hysteria-server `config.yaml`. These are the irreplaceable server-side secrets that are **not** in the DB — without them a rebuilt server issues new keypairs and breaks every already-issued client. Unreadable/missing files are skipped and recorded in the bundle's `MANIFEST.json`.
-- `vpnbot_system_*.tar.gz.enc` — the **system bundle** (when `OFFSITE_BACKUP_INCLUDE_SYSTEM=true`): host-level state that neither artifact above ever carried. The path list is `OFFSITE_BACKUP_SYSTEM_PATHS` (default: `DEFAULT_OFFSITE_SYSTEM_PATHS` in `config/settings.py`), plus `OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS` for host-specific paths. Directories are walked recursively; what the walk leaves out is [below](#what-the-system-bundle-leaves-out).
+The database (a consistent snapshot), `.env`, the configs of the **installed** protocols (a
+missing config of an installed protocol is a warning in the manifest, the run's log and the bot's
+log; a removed protocol's config is skipped silently), and:
 
-All three are encrypted with the **same** `OFFSITE_BACKUP_ENCRYPTION_KEY` and share the same
-30-day decrypt TTL (`BACKUP_MAX_AGE_DAYS`). Delivery is independent: one artifact failing does
-not suppress the others, and only the DB snapshot moves the scheduling anchor
-(`schema_meta.last_offsite_backup`).
-
-### What the system bundle covers
-
-| What | Why a rebuild fails without it |
-|---|---|
-| `/root/.acme.sh` | `account.conf` holds the DNS-API token. Without it the certificate can **never** be reissued: in 90 days TLS dies for Hysteria2 and for the nginx decoy REALITY points at. |
-| `/etc/vpn-bot`, `/etc/hysteria` | Live cert/key, `warp-split.list` and its kill flag, the `masq/` mirror of the decoy. |
-| `/etc/nginx/conf.d`, `nginx.conf` | The repo ships no nginx template at all — both loopback blocks exist only on the host. |
-| `/etc/danted.conf` | `external:` is what puts SOCKS5 inside the tunnel; the `deploy/` templates are examples, not the live file. |
-| `/etc/sysctl.d`, `/etc/sysctl.conf` | `rp_filter=2`, without which source-based routing into the WARP table does not work. Plus forwarding, BBR, buffers. |
-| `/etc/ufw/*`, `/etc/fail2ban/jail.local` | User rules and the forwarded-traffic policy. |
-| `/etc/ssh` | `sshd_config`, `sshd_config.d/`, public host keys. **Private host keys are excluded on purpose** and flagged in the manifest as `excluded_by_policy`. |
-| `/etc/systemd` | Units **and the enablement symlinks** in `*.wants` — some units exist in no other copy — plus `journald.conf`, `network/` and every `*.conf.d` drop-in directory (`journald.conf.d/`, `networkd.conf.d/`: managed host state, see [host-state.md](host-state.md)). The whole directory, so a drop-in directory added later is covered without a code change. |
-| `/var/spool/cron/crontabs`, `/etc/cron.d` | Every user's crontab and the system cron jobs. On the reference host only root's crontab has a line: the acme.sh `--cron` renewal. |
-| `/etc/logrotate.d` | Log-rotation rules, including the repo-managed `xray` rule (`copytruncate`). |
-| `/etc/sudoers.d` | The sudo rules non-root helper mode runs on. No secrets: this is the rule set, not `/etc/shadow`. |
-| `/var/www` | The REALITY decoy site (`DECOY_ROOT`, normally `/var/www/<site>`). selfsteal serves these exact bytes, so a rebuilt decoy must match byte for byte. It is in the built-in list rather than left to `OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS`, where one forgotten variable is a silent gap; `_EXTRA_PATHS` remains for a decoy kept outside `/var/www`. |
-| `/etc/passwd`, `/etc/group` | Firewall rules match traffic by **numeric** uid (`--uid-owner`). A host with different UIDs silently routes traffic to the wrong place. `/etc/shadow` is not included. |
-| `/etc/amnezia`, `/usr/local/sbin`, `/etc/apt/sources.list.d` | `out-warp-routes.list`, live copies of the helper scripts (some have drifted from the templates) and the PPA the DKMS module is built from. |
-
-Deliberately **not** covered: binaries (`/usr/local/bin/{xray,hysteria,wgcf}` — reinstallable),
-the amneziawg DKMS build, private SSH host keys, and host identity (MAC/IP in `/etc/netplan` are
-bundled for reference, not for restoring onto different hardware).
-
-### What the system bundle leaves out
-
-Inside the walked paths, some entries are excluded by policy:
-
-| Excluded | Why | Configurable |
+| What | Restored? | Why a rebuild fails without it |
 |---|---|---|
-| `ssh_host_*_key` (matched on the file name) | SSH host private keys: one decrypted bundle would let anyone impersonate the host, and a rebuilt host generates fresh keys anyway. | **no** — a hard policy that `OFFSITE_BACKUP_SYSTEM_EXCLUDE` cannot switch off |
-| `*.bak`, `*.bak.*`, `*.bak-*`, `*.bak[0-9]*` | Config copies: the bot's own `config.json.<stamp>.<ns>.<token>.bak` (the newest `XRAY_CONFIG_BACKUP_KEEP`, 10 by default; `awg0.conf.*.bak` up to `CONFIG_BACKUP_KEEP_LAST`, 20), `install-config.sh`'s `config.yaml.bak.<stamp>` (the newest `HYSTERIA_CONFIG_BACKUP_KEEP`, 3 by default), the root helpers' `<name>.<ns>.bak` of `config.json`, `awg0.conf`, `managed-secrets.json` and `mtproxy.env` (helper mode; the newest 10 of each, a fixed number — [deploy/helpers/README.md](../deploy/helpers/README.md#backup-retention)), hand-made `cert.pem.selfsigned.bak`, `config.yaml.bak443`, `config.json.bak-<date>`. The live config is already in this bundle or in the recovery bundle — and in `/etc/amnezia` every copy is one more copy of the AWG private keys. | yes |
-| `/root/.acme.sh/dnsapi/*`, `deploy/*`, `notify/*` | About 276 of acme.sh's own hook scripts; installing acme.sh brings them back. `account.conf` (the DNS-API token) and the issued certificates stay in. | yes |
+| `/root/.acme.sh`, root's `acme.sh --cron` line | yes | `account.conf` holds the DNS-API token. Without it the certificate can **never** be reissued: in 90 days TLS dies for Hysteria2 and for the nginx decoy REALITY points at. |
+| `/etc/vpn-bot` (TLS, TOTP, the relays' key, the Cloudflare token, WARP split), `/etc/hysteria` | yes | Live cert/key, `warp-split.list` and its kill flag, the `masq/` mirror of the decoy. |
+| `/etc/nginx/conf.d`, `/var/www` | yes | The repo ships no nginx template — both loopback blocks exist only on the host; selfsteal serves the decoy's exact bytes. |
+| `/etc/danted.conf`, `/etc/amnezia` | yes | `external:` puts SOCKS5 inside the tunnel; `out-warp-routes.list` and the AWG/WARP confs. |
+| `/etc/nginx/nginx.conf`, `/etc/sysctl.d`, `/etc/sysctl.conf` | kept | `rp_filter=2`, without which source-based routing into the WARP table does not work. Plus forwarding, BBR, buffers. |
+| `/etc/ufw/user*.rules`, `/etc/default/ufw`, `/etc/fail2ban/jail.local` | kept | User rules and the forwarded-traffic policy (UFW itself is converged by `vpn-bot-ufw-apply`). |
+| `/etc/ssh`, `/root/.ssh/authorized_keys` | kept | `sshd_config`, `sshd_config.d/`, public host keys. **Private host keys are never in a backup.** |
+| `/etc/systemd`, the crontabs and `/etc/cron.d`, `/etc/logrotate.d`, `/etc/sudoers.d` | kept | Units and their enablement symlinks, drop-ins ([host-state.md](host-state.md)); the deploy installs the repo's own again. |
+| `/etc/passwd`, `/etc/group` | kept | Firewall rules match traffic by **numeric** uid (`--uid-owner`). `/etc/shadow` is not included. |
+| `/etc/netplan`, `/usr/local/sbin`, `/etc/apt/sources.list.d` | kept | For reference on the rebuild; live helper copies; the PPA the DKMS module is built from. |
+| `OFFSITE_BACKUP_SYSTEM_EXTRA_PATHS` | kept | Host-specific state, e.g. a decoy kept outside `/var/www`. |
 
-The configurable list is `DEFAULT_OFFSITE_SYSTEM_EXCLUDE` in `config/settings.py`.
-`OFFSITE_BACKUP_SYSTEM_EXCLUDE` replaces it (empty = the built-in list; a glob that matches
-nothing, such as `/nonexistent/*`, switches it off) and `OFFSITE_BACKUP_SYSTEM_EXCLUDE_EXTRA`
-adds to it — see [configuration.md](configuration.md#off-site-encrypted-backup).
+*kept* — in the backup for a rebuild by hand, never laid out by a restore; best effort (a file over
+2 MiB, a kept part over 16 MiB or a backup over the size limit drops it, named in the manifest's
+`skipped`). Never in a backup: SSH host private keys, `*.bak` config copies, acme.sh's logs,
+`/etc/vpn-bot/claim.json`, the per-service env files, the helpers' own state (`NOT_STATE`).
+Binaries (`/usr/local/bin/{xray,hysteria,wgcf}`) and the amneziawg DKMS build are reinstalled, not
+backed up.
 
-- Each glob is matched with `fnmatch` against the entry's **full path**, and `*` also matches
-  `/`: `*.bak-*` also catches every file under a directory named `nginx.bak-2026/`. A glob must
-  be absolute or start with `*`, otherwise the bot refuses to start.
-- A symlink is matched by the path of the link itself, not by its target.
-- An excluded entry is still listed in `MANIFEST.json` — `included: false`,
-  `reason: "excluded_by_policy"`, no content — and does not count towards the size limits.
+**Check the backup's warnings.** The bot's log names them after every scheduled run (`full backup run N:
+…`), and the manifest holds `warnings` and `skipped`: a config of an installed protocol that is
+missing means a restore from this backup brings that protocol back without its keys.
 
-> `ProtectHome=` in the unit must be `read-only`, not `true`. With `true` systemd masks `/root`
-> with an empty tmpfs, and `/root/.acme.sh` plus `/root/.ssh/authorized_keys` land in
-> `MANIFEST.json` as skipped — while the bundle still looks healthy. See `deploy/vpn-bot.service`.
-
-To restore from the bundle on a clean server:
-
-```bash
-# Decrypt (KEY = OFFSITE_BACKUP_ENCRYPTION_KEY, stored OUTSIDE the bundle):
-python -c "from cryptography.fernet import Fernet; open('recovery.tar.gz','wb').write(Fernet(b'KEY').decrypt(open('vpnbot_recovery_*.tar.gz.enc','rb').read()))"
-tar xzf recovery.tar.gz            # MANIFEST.json lists each file's original absolute path
-# Same key, same procedure for vpnbot_system_*.tar.gz.enc.
-# Place each file back at its MANIFEST path, restore the .db.enc snapshot, validate
-# configs (see Restore above), then start vpn-bot so startup reconciliation runs.
-```
-
-**Check `summary` in `MANIFEST.json` after every backup.** An unreadable source is merely
-skipped and logged as a warning — delivery still reports success, and a bundle with degraded
-coverage looks exactly like a complete one. The system bundle's `summary` block
-(`files_included` / `files_skipped` / `symlinks` / `skipped_by_reason` / `bytes_included` /
-`truncated`) exists to make that a one-glance check. `skipped_by_reason` counts every entry left
-out by its reason, e.g. `{"FileNotFoundError": 2, "excluded_by_policy": 318}`: the
-`excluded_by_policy` count is what the policy above cut on purpose, and anything else in it is
-coverage lost. `symlinks` counts the links recorded. `truncated: true` means a size limit fired
-and some files were left out.
-
-Because the bundle contains `.env` (which itself holds `OFFSITE_BACKUP_ENCRYPTION_KEY`), keep
-the key in a separate secret store — otherwise the bundle cannot be decrypted. For the same
-reason the system bundle is a first-class secret: it carries TLS private keys and the DNS-API
-token.
+Because the backup contains `.env` (which itself holds `OFFSITE_BACKUP_ENCRYPTION_KEY`), keep the
+key in a separate secret store — otherwise the backup cannot be decrypted. For the same reason the
+backup is a first-class secret: it carries TLS private keys and the DNS-API token.
 
 ## Firewall and exposed ports
 
