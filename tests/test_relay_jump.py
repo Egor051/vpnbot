@@ -54,6 +54,7 @@ from config import validators
 from db.database import CURRENT_SCHEMA_VERSION, Database
 from models.dto import RELAY_ROLE_HUB, RelayAgent
 from repositories.relays import RelayRepository
+from services.service_text import DETAILS_OPEN, say
 from services.errors import InvalidOperation, ServiceError
 from services.relay import RelayCatalog
 from services.relay_health import AgentCheck
@@ -1115,7 +1116,7 @@ async def test_the_card_offers_via_hub_and_confirm_and_says_how_the_agent_is_rea
     assert found[f"{base}:ag:inconf"] == t("btn_relay_input_confirm")
     text = relay_card_text(ru1, active_keys=0, probe=None, route=await world.service.route_info(ru1))
     assert t("relay_route_hub_flag", hub="he1 · he1") in text
-    assert "PENDING CONFIRM" in text
+    assert say(PENDING).partition(DETAILS_OPEN)[0] in text and "ждёт подтверждения" in text
 
 
 async def test_an_agent_from_before_jump_is_named_outdated(world: World) -> None:

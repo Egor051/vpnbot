@@ -16,6 +16,7 @@ from i18n import use_locale
 from services.service_text import (
     DETAILS_CLOSE,
     DETAILS_OPEN,
+    DETAILS_SPLIT,
     ServiceText,
     recognise,
     said_params,
@@ -27,7 +28,7 @@ from services.service_text import (
     service_texts,
 )
 
-DETAILS = f"{DETAILS_OPEN}Технические подробности\n"
+DETAILS = f"{DETAILS_OPEN}Технические подробности{DETAILS_SPLIT}"
 
 
 @pytest.fixture(autouse=True)
@@ -91,7 +92,7 @@ def test_a_phrase_nested_too_deep_becomes_its_text() -> None:
 @pytest.mark.parametrize(("english", "russian_text"), [
     pytest.param("already at or past v3.6.0", "уже стоит последняя версия (v3.6.0)", id="noop"),
     pytest.param("the upgrade's unit ended without a verdict — journalctl -u vpn-pkg-update on the relay",
-                 "обновление прервалось, итог неизвестен. Причина — в журнале на relay: journalctl -u vpn-pkg-update", id="unit"),
+                 "итог неизвестен, причина — в журнале на relay: journalctl -u vpn-pkg-update", id="unit"),
 ])
 def test_a_text_without_a_code_is_recognised(english: str, russian_text: str) -> None:
     assert say(english) == russian_text
@@ -117,7 +118,7 @@ def test_several_phrases_in_one_text_are_said_each() -> None:
 # ── what the bot does not know ──
 def test_an_unknown_phrase_is_general_with_its_text_in_the_details() -> None:
     english = "some brand new phrase of a newer helper"
-    assert say(english) == "сервер ответил ошибкой, её текст — в технических подробностях" + marked(english)
+    assert say(english) == "сервер ответил ошибкой. Её текст — в технических подробностях" + marked(english)
     assert say(english, general="агент не обновился") == "агент не обновился" + marked(english)
     assert say("oops").endswith(marked("oops"))  # one word is enough for an answer as a whole
 

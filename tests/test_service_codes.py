@@ -10,12 +10,15 @@ catalogue would be shown as unknown — a test names it.
 from __future__ import annotations
 
 import csv
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from i18n import ru, service_en, service_ru
+from i18n import ru, service_en, service_ru, use_locale
+from services.service_text import say, service_text
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELD = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
@@ -26,6 +29,8 @@ OWN_KEYS = {
     "deploy_step": ("deploy_step_",),
     "deploy_reason": ("deploy_fail_", "deploy_reason_"),
     "deploy_warn": ("deploy_warn_", "deploy_warning_"),
+    "probe_stage": ("rf_stage_",),
+    "net_result": ("relay_net_card_",),
 }
 
 
@@ -51,9 +56,9 @@ def test_every_shown_phrase_is_in_the_catalogue() -> None:
 
 def test_every_state_step_and_reason_has_a_name() -> None:
     missing = []
-    for _, code, _, _, _ in TABLE:
+    for _, code, _, _, will_be in TABLE:
         group, _, value = code.partition(":")
-        if not value or group == "word":
+        if not value or group == "word" or will_be == NOT_SHOWN:
             continue
         name = re.sub(r"[^a-z0-9]+", "_", value)
         group = group.removesuffix("_state") if group == "relay_update_state" else group
@@ -83,3 +88,71 @@ def test_each_phrase_fills_from_the_helpers_arguments() -> None:
     odd = {key for key, text in service_ru.PHRASES.items()
            if set(FIELD.findall(text)) - set(FIELD.findall(service_en.PHRASES[key]))}
     assert not odd
+
+
+# ── the helpers' side: phrase() and coded() ──
+BEGIN = "# --- SAID IN CODES — "
+END = "# --- SAID IN CODES (end) ---\n"
+# The helpers that carry the block; the wizard's modes take it from vpn-bot-wizard-lib.
+CARRIERS = sorted(
+    path for path in (*(ROOT / "scripts").iterdir(), *(ROOT / "scripts/wizard").iterdir(), *(ROOT / "deploy/helpers").iterdir())
+    if path.is_file() and path.suffix == "" and BEGIN in path.read_text(encoding="utf-8")
+)
+
+
+def _block(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    return text[text.index(BEGIN):text.index(END) + len(END)]
+
+
+def test_the_block_is_the_same_in_every_helper() -> None:
+    assert [path.name for path in CARRIERS if path.name == "vpn-relay-agent"]
+    different = [path.name for path in CARRIERS if _block(path) != _block(CARRIERS[0])]
+    assert not different
+
+
+@pytest.fixture(scope="module")
+def block() -> dict[str, Any]:
+    space: dict[str, Any] = {"Any": Any, "__name__": "said_in_codes"}
+    exec(compile("from __future__ import annotations\n" + _block(CARRIERS[0]), "block", "exec"), space)  # noqa: S102
+    return space
+
+
+def test_an_answer_carries_the_code_beside_the_text(block: dict[str, Any]) -> None:
+    phrase, coded = block["phrase"], block["coded"]
+    inner = phrase("no_route", "no route to {host}", host="he2")
+    try:
+        raise RuntimeError(phrase("refused", "refused: {exc}", exc=ValueError(inner)))
+    except RuntimeError as exc:
+        answer = coded({"ok": False, "error": str(exc)[:300], "items": [{"text": inner}], "notes": ["x", inner]})
+    code = {"msg": "no_route", "args": {"host": "he2"}}
+    assert json.loads(json.dumps(answer)) == {
+        "ok": False, "error": "refused: no route to he2",
+        "error_msg": "refused", "error_args": {"exc": {"text": "no route to he2", **code}},
+        "items": [{"text": "no route to he2", **code}],
+        "notes": ["x", "no route to he2"], "notes_msgs": [None, code],
+    }
+    with use_locale("en"):
+        assert say(service_text(answer, "error")) == "refused: no route to he2"
+
+
+def test_a_redacted_text_goes_without_its_arguments(block: dict[str, Any]) -> None:
+    said = block["phrase"]("bad_token", "token={token} is refused", token="s3cret")
+    answer = block["coded"]({"error": said}, lambda text: text.replace("token=s3cret", "token=***"))
+    assert answer == {"error": "token=*** is refused"}
+
+
+def test_a_long_argument_is_cut(block: dict[str, Any]) -> None:
+    answer = block["coded"]({"text": block["phrase"]("out", "it said: {out}", out="x" * 5000)})
+    assert len(answer["args"]["out"]) == 300 and len(answer["text"]) > 5000
+
+
+def test_the_lines_of_a_bash_helper_are_its_own() -> None:
+    """A state the bot shows as the helper says it (SH_LINES): reworded there, it would be unknown here."""
+    lines = {source: code for source, code, _, _, _ in TABLE if source.startswith("scripts/vpn-relay-apply") and code}
+    assert lines
+    source = (ROOT / "scripts/vpn-relay-apply").read_text(encoding="utf-8").replace("${ME}", "vpn-relay-apply").replace("\\`", "`")
+    for row, code, _, now, _ in TABLE:
+        if row.startswith("scripts/vpn-relay-apply") and code:
+            for piece in re.split(r"\{[a-z]+\}|(?=; confirm from)", now):
+                assert len(piece) < 4 or piece in source, (code, piece)

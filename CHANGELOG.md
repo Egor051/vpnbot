@@ -18,8 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/service-phrases.tsv`). The root helpers, the relay agent and the deploy scripts answer in English,
   and the bot shows that inside Russian messages. The script finds every such phrase in the sources, with
   the bot's own English answers to them, the state, step and reason codes, the service errors without a
-  catalogue key and the English words of `i18n/ru.py`; the table says where each is shown and what the reader will see instead. Nothing on the
-  screens changes yet. `i18n/keep_english.txt` lists the terms that stay English.
+  catalogue key and the English words of `i18n/ru.py`; the table says where each is shown and what the
+  reader will see instead. `i18n/keep_english.txt` lists the terms that stay English.
 
 - **Answers of the root helpers and the relay agent in the reader's language** (`services/service_text.py`,
   `i18n/service_ru.py`). A helper sends a code with its arguments and the bot says the phrase; an answer
@@ -28,6 +28,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   source text goes into a collapsed «Технические подробности» at the end of the message, so no cause is
   lost. The states and steps of the packages report, the relay card and the wizard have names. Logs and the
   audit keep the English text.
+- **The relay and packages screens are in Russian** (`vpn-relay-agent`, `vpn-relay-failover`,
+  `vpn-relay-netcheck`, `vpn-pkg-update`). Their answers, `update.json` and `run.json` carry codes, and the
+  relay card, «Обновить агент», the input filter, the SSH port, «Роли и failover», the network alerts and
+  «Пакеты ОС» say the state, the cause and what to press: «✅ Уже стоит последняя версия (v3.6.0)» instead of
+  `noop — already at or past v3.6.0`. A relay with an older agent reads the same before its update.
+  `tests/test_russian_screens.py` renders these screens and fails on an English word outside the terms.
 
 ### Changed
 

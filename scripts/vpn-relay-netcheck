@@ -54,6 +54,67 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
+
 VERSION = 1
 SELFTEST = os.environ.get("VPN_RELAY_NETCHECK_SELFTEST") == "1"
 _ROOT = os.environ.get("VPN_RELAY_NETCHECK_ROOT", "") if SELFTEST else ""
@@ -211,7 +272,7 @@ def resolve(name: str, timeout: float) -> tuple[bool, str]:
         found = socket.getaddrinfo(name, 443, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:
         return False, _error(exc)
-    return (True, "") if found else (False, "no address")
+    return (True, "") if found else (False, phrase("no_address", "no address"))
 
 
 def connect(target: Target, timeout: float) -> tuple[bool, int, str]:
@@ -224,7 +285,7 @@ def connect(target: Target, timeout: float) -> tuple[bool, int, str]:
         with socket.create_connection((host, port), timeout=timeout):
             pass
     except OSError as exc:
-        return False, int((time.monotonic() - start) * 1000), _error(exc) if not isinstance(exc, TimeoutError) else "timed out"
+        return False, int((time.monotonic() - start) * 1000), _error(exc) if not isinstance(exc, TimeoutError) else phrase("timed_out", "timed out")
     return True, int((time.monotonic() - start) * 1000), ""
 
 
@@ -247,8 +308,8 @@ def probe(name: str, targets: Sequence[Target], timeout: float, *,
           resolve_fn: Resolver = resolve, connect_fn: Connector = connect) -> dict[str, Any]:
     """Every probe at once, each in its own (daemon) thread; one that has not answered
     within *timeout* (+ a grace) counts as failed — the check never waits longer."""
-    dns: dict[str, Any] = {"ok": False, "error": "timed out"}
-    tcp: list[dict[str, Any]] = [{"target": target_text(t), "ok": False, "ms": int(timeout * 1000), "error": "timed out"}
+    dns: dict[str, Any] = {"ok": False, "error": phrase("timed_out", "timed out")}
+    tcp: list[dict[str, Any]] = [{"target": target_text(t), "ok": False, "ms": int(timeout * 1000), "error": phrase("timed_out", "timed out")}
                                  for t in targets]
     lock = threading.Lock()
 
@@ -313,7 +374,7 @@ def write_state(path: Path, data: Mapping[str, Any]) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, sort_keys=True)
+            json.dump(coded(data), fh, sort_keys=True)
             fh.write("\n")
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
@@ -353,7 +414,7 @@ def main(argv: Sequence[str]) -> int:
         report = check(read_env(env_path), previous=None if args.no_state else read_state(state))
         if not args.no_state:
             write_state(state, report)
-        print(json.dumps(report, sort_keys=True))
+        print(json.dumps(coded(report), sort_keys=True))
         return EXIT_CODES[report["result"]]
     except Refused as exc:
         print(f"vpn-relay-netcheck: {exc}", file=sys.stderr)

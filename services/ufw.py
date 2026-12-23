@@ -38,6 +38,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from adapters.privileged_helpers import PrivilegedHelperRunner
 from i18n import t
 from services.errors import InvalidOperation
+from services.service_text import say
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -180,7 +181,7 @@ def render_pending(s: DeadmanState) -> str:
 
 def render_done(s: DeadmanState) -> str:
     if s.state == "confirmed":
-        return t("ufw_deadman_confirmed", changes=h(s.changes), proof=h(s.proof or "?"), at=h(s.done_iso))
+        return t("ufw_deadman_confirmed", changes=h(s.changes), proof=h(say(s.proof or "?")), at=h(s.done_iso))
     return t("ufw_deadman_reverted", changes=h(s.changes), at=h(s.done_iso))
 
 

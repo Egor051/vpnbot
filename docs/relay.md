@@ -1028,6 +1028,12 @@ asks; the request comes in `SSH_ORIGINAL_COMMAND` and must match one of these **
 (full-string patterns, ASCII, at most 4096 characters — the `jump` list is the longest); everything else — shell syntax, a second
 line, extra words, an argv, an interactive login — is refused with exit 2 before anything runs:
 
+Every text in an answer and in `update.json` is English and has its code beside it: `msg` and `args`
+next to `message`, `<key>_msg` / `<key>_args` next to any other key (`error`, `last_error`, …),
+`<key>_msgs` next to a list. The bot says the phrase from the code (`svc_<msg>`,
+`services/service_text.py`); an answer of an older agent has no codes and is recognised by its text.
+The rest goes into «Технические подробности» at the end of the message.
+
 | Request | Does |
 |---|---|
 | `hello` | Complete the pairing; the token is one line on stdin (agent 8). Answers the relay's facts. The only request before pairing. Every answer, a refusal too, carries `agent` (the agent's version) from agent 8 on. |

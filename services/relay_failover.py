@@ -59,6 +59,7 @@ from services.relays import (
     host_is_ipv4,
     relay_ipv4,
 )
+from services.service_text import service_text
 from services.users import UserService
 
 logger = logging.getLogger(__name__)
@@ -203,7 +204,7 @@ def failover_state(report: Mapping[str, Any] | None) -> FailoverState | None:
     last: Mapping[str, Any] = raw_last if isinstance(raw_last, Mapping) else {}
     return FailoverState(
         current=text(state.get("current"), 32) or MAIN, status=text(state.get("status"), 32), at=when(state.get("at")),
-        error=text(state.get("error")) or text(report.get("error")), conntrack=state.get("conntrack") is not False,
+        error=service_text(state, "error")[:200] or service_text(report, "error")[:200], conntrack=state.get("conntrack") is not False,
         upstreams=tuple(upstreams), switched_at=when(last.get("at")), switched_from=text(last.get("from"), 32),
         switched_to=text(last.get("to"), 32), switched_reason=text(last.get("reason"), 32),
         switched_auto=last.get("auto") is True, switched_stage=text(last.get("stage"), 32), ip=text(state.get("ip"), 45),

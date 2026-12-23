@@ -110,6 +110,7 @@ from typing import Any
 from adapters.clock import ClockProvider
 from config import validators
 from config.settings import Settings
+from i18n import t
 from models.dto import Relay, RelayAgent, RelayPairing
 from models.enums import AuditEntityType, VpnKeyType
 from repositories.relays import AGENT_UNINSTALLED_KEY, RelayRepository, RelayUsage
@@ -124,7 +125,7 @@ from services.deploy_result import (
 from services.errors import InvalidOperation, NotFound, ServiceError
 from services.notes import MAX_NOTE_LENGTH, normalize_note
 from services.relay import RelayCatalog, RelaySnapshot, basic_has_visible_server, select_hub
-from services.relay_health import AgentCheck, agent_check_from_status, tls_probe, udp_relay_probe
+from services.relay_health import AgentCheck, agent_check_from_status, stage_text, tls_probe, udp_relay_probe
 from services.relay_operator_keys import KEY_REASONS, RSA_MIN_BITS, OperatorKey, kept_keys, with_key
 from services.relay_reboot import (
     REBOOT_OFFSET_MAX,
@@ -157,6 +158,7 @@ from services.relay_ssh import (
     host_key_fingerprint,
     jump_request,
 )
+from services.service_text import ServiceText, error_said
 from services.users import UserService
 
 logger = logging.getLogger(__name__)
@@ -666,7 +668,8 @@ def unit_gone_update(update: Mapping[str, Any]) -> dict[str, Any]:
     """update.json still "running" though its unit is gone: the failure ``update`` itself
     reports in that case (scripts/vpn-relay-agent cmd_update)."""
     return {**update, "state": "failed", "reason": "failed",
-            "message": "the update unit ended without a result — see journalctl -u vpn-relay-update on the relay"}
+            "message": "the update unit ended without a result — see journalctl -u vpn-relay-update on the relay",
+            "msg": "update_unit_ended_without_result_see", "args": {}}
 
 
 def unknown_request(reply: AgentReply) -> bool:
@@ -816,7 +819,7 @@ class RelayFailoverRefused(RelayAgentError):
 
     def __init__(self, *, relay: str, stage: str, error: str) -> None:
         super().__init__(f"main does not answer the relay: {stage} {error}", key="relay_failover_main_dead",
-                         params={"name": relay, "stage": stage, "error": error[:200] or stage})
+                         params={"name": relay, "stage": stage_text(stage), "error": error[:200] or "—"})
         self.stage = stage
 
 
@@ -856,13 +859,20 @@ class CheckResult:
         text = f"TCP {mark(self.tcp)}, UDP {mark(self.udp)}"
         return f"{text} (relay's own check, via hub)" if self.via_hub else text
 
+    def said(self) -> str:
+        """:meth:`describe` for a message, in the reader's language."""
+        def mark(value: bool | None) -> str:
+            return "—" if value is None else t("relay_checks_ok" if value else "relay_checks_fail")
+
+        return t("relay_checks_via_hub" if self.via_hub else "relay_checks", tcp=mark(self.tcp), udp=mark(self.udp))
+
 
 class PairingCheckFailed(InvalidOperation):
     """The relay answered hello, but traffic through it does not reach this server."""
 
     def __init__(self, checks: CheckResult) -> None:
         super().__init__(
-            "проверка через relay не прошла", key="relay_pair_check_failed", params={"checks": checks.describe()}
+            "проверка через relay не прошла", key="relay_pair_check_failed", params={"checks": checks.said()}
         )
         self.checks = checks
 
@@ -2485,7 +2495,7 @@ class RelayService:
                     else:
                         error = confirm.error
                 except ServiceError as exc:
-                    error = str(exc)
+                    error = error_said(exc)
             if not committed:
                 rollback = await self._filter_off(claimed)
                 await step("filter_confirm", "fail")
@@ -2840,7 +2850,7 @@ class RelayService:
         except ServiceError as exc:
             rollback = await self._ssh_port_back(actor_user_id, relay_id)
             await step("ssh_finish", "fail")
-            raise _ssh_failed(rollback, str(exc)) from exc
+            raise _ssh_failed(rollback, error_said(exc)) from exc
         await step("ssh_finish", "ok")
 
     async def _ssh_port_back(self, actor_user_id: int, relay_id: int) -> str:
@@ -2849,18 +2859,18 @@ class RelayService:
         try:
             claimed = await self._claim(relay_id)
         except ServiceError as exc:
-            return f"FAILED: {exc}"[:300]
+            return ServiceText(f"FAILED: {exc}"[:300], "failed_4", {"error": error_said(exc)})
         try:
             reply = await self._call(claimed, f"ssh-port-set port={HARDEN_FROM_PORT}", timeout=300.0)
         except ServiceError as exc:
-            reply = AgentReply(255, {"ok": False, "error": str(exc)})
+            reply = AgentReply(255, {"ok": False, "error": error_said(exc)})
         finally:
             self._busy.discard(relay_id)
         await self._audit(actor_user_id, "relay_ssh_port_set", relay.id,
                           {"name": relay.name, "to": HARDEN_FROM_PORT, "rollback": True, "ok": reply.ok,
                            **({} if reply.ok else {"error": reply.error[:300]})})
         await self._status_after(actor_user_id, relay_id)
-        return "restored" if reply.ok else f"FAILED: {reply.error}"[:300]
+        return "restored" if reply.ok else ServiceText(f"FAILED: {reply.error}"[:300], "failed_4", {"error": reply.error})
 
     # ── the SSH port of a relay (docs/host-state.md#the-ssh-port) ──────────────
 

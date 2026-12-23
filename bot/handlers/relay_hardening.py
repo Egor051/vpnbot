@@ -35,6 +35,7 @@ from bot.progress import ProgressMessage, render_steps, steps_of
 from bot.totp_gate import require_totp
 from i18n import t
 from models.dto import Relay
+from services.service_text import say
 from services.errors import ServiceError
 from services.relay_hardening import CALLBACK_PREFIX, what_text
 from services.relays import (
@@ -191,7 +192,7 @@ async def relay_harden_later(callback: CallbackQuery, services: Services) -> Non
 def _filter_status(relay: Relay) -> str:
     status: dict[str, Any] = dict(relay.agent.last_status or {}) if relay.agent is not None else {}
     value = status.get("input_status")
-    return str(value)[:120] if isinstance(value, str) and value else ""
+    return str(value) if isinstance(value, str) and value else ""
 
 
 def filter_screen(relays: list[Relay]) -> tuple[str, InlineKeyboardMarkup]:
@@ -202,7 +203,7 @@ def filter_screen(relays: list[Relay]) -> tuple[str, InlineKeyboardMarkup]:
         lines.append(t("relay_filter_none"))
     for relay in managed:
         status = _filter_status(relay)
-        line = (t("relay_filter_line", name=h(relay.name), status=h(status)) if status
+        line = (t("relay_filter_line", name=h(relay.name), status=h(say(status))) if status
                 else t("relay_filter_line_unknown", name=h(relay.name)))
         hardening = hardening_of(relay)
         if hardening is not None and hardening.needed:

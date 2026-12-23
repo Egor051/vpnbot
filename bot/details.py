@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware
 from aiogram.methods import AnswerCallbackQuery, TelegramMethod
 
-from services.service_text import DETAILS_CLOSE, DETAILS_OPEN
+from services.service_text import DETAILS_CLOSE, DETAILS_OPEN, DETAILS_SPLIT
 from utils.formatting import h
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ def _take_out(text: str) -> tuple[str, str, list[str]]:
     """The message without its marked texts, the block's title, the texts (each once)."""
     title, sources = "", []
     for marked in _MARKED.findall(text):
-        name, _, source = marked.partition("\n")
+        name, _, source = marked.partition(DETAILS_SPLIT)
         title = title or name
         if source.strip() and source not in sources:
             sources.append(source)

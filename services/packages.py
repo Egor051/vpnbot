@@ -43,6 +43,7 @@ from typing import Any, Protocol
 
 from models.dto import Relay, WizardRun
 from models.enums import AuditEntityType
+from services.service_text import ServiceText, service_text
 from services.audit import AuditService
 from services.errors import InvalidOperation, ServiceError
 from services.relays import RelayDeployDetached
@@ -241,6 +242,12 @@ def _texts(value: object, limit: int, chars: int = 120) -> tuple[str, ...]:
     return tuple(str(v)[:chars] for v in value[:limit] if isinstance(v, str | int | float))
 
 
+def _redacted(text: ServiceText) -> str:
+    """The engine's text for a screen: with its code, or — when it holds a secret — cleaned and without."""
+    clean = redact_value(text)
+    return text[:1000] if clean == text else clean[:1000]
+
+
 def main_packages(data: Mapping[str, Any]) -> HostPackages | None:
     """The main server's check.json (scripts/vpn-pkg-update check) as a :class:`HostPackages`."""
     return check_packages(data, host=MAIN, relay_id=None)
@@ -280,8 +287,8 @@ def check_packages(data: Mapping[str, Any], *, host: str, relay_id: int | None) 
         digest=str(data.get("digest") or "")[:16], sources_broken=sources, broken_count=len(broken),
         unattended=uu.get("enabled") is True, uu_last_run=str(uu.get("last_run") or "")[:19], uu_recent=recent,
         reboot_required=reboot.get("required") is True, reboot_reasons=_texts(reboot.get("reasons"), 5, 16),
-        reboot_blocked=kernel.get("reboot_blocked") is True, reboot_why=redact_value(str(kernel.get("why") or "")[:300]),
-        error=redact_value(str(data.get("error") or "")[:300]),
+        reboot_blocked=kernel.get("reboot_blocked") is True, reboot_why=_redacted(service_text(kernel, "why")),
+        error=_redacted(service_text(data, "error")),
         names={k: tuple(v) for k, v in names.items()},
     )
 
@@ -344,7 +351,8 @@ def _settled(result: FollowResult) -> bool:
 
 def unit_gone_run(run: Mapping[str, Any]) -> dict[str, Any]:
     return {**run, "state": "failed", "reason": "unit",
-            "message": "the upgrade's unit ended without a verdict — journalctl -u vpn-pkg-update on the relay"}
+            "message": "the upgrade's unit ended without a verdict — journalctl -u vpn-pkg-update on the relay",
+            "msg": "upgrade_unit_ended_without_verdict_journalct", "args": {}}
 
 
 class _Timer:

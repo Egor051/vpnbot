@@ -111,6 +111,34 @@ BOT_SOURCES: Mapping[str, str] = {
     "adapters/github_releases.py": "Мастер настройки: Xray / Hysteria2",
     "adapters/privileged_helpers.py": "Любое действие через root-хелпер",
 }
+_CONFIRM_WAY = (
+    "; confirm from a NEW ssh session: the bot does it by itself (vpn-relay-agent input-confirm — through the hub in the "
+    "fallback mode; «🛡 Подтвердить входной фильтр» on the relay's card), or run `vpn-relay-apply input-confirm` in one"
+)
+# Lines of a bash helper that the bot shows as they are said — a state, not the cause of a
+# failure (those become a cause by code): the code and the template.
+SH_LINES: Mapping[str, tuple[tuple[str, str], ...]] = {
+    "scripts/vpn-relay-apply": (
+        ("input_off", "off (RELAY_INPUT_FILTER=off)"),
+        ("input_off_loaded", "off (RELAY_INPUT_FILTER=off) but table inet {table} is still loaded — re-apply"),
+        ("input_pending", "PENDING CONFIRM (reverts at {at}){note}"),
+        ("input_unconfirmed_no_timer", "UNCONFIRMED (tcp {tcp}) and NO dead-man armed — re-apply"),
+        ("input_confirmed_probe", "CONFIRMED by main probe (tcp {tcp}; {at})"),
+        ("input_ok", "OK (tcp {tcp}; confirmed {at})"),
+        ("input_ok_by", "OK (tcp {tcp}; confirmed {at} by {by})"),
+        ("input_by_session", "ssh-session"),
+        ("input_by_probe", "main-probe"),
+        ("input_unconfirmed", "UNCONFIRMED (no {marker}) — re-apply"),
+        ("input_absent_reverted", "ABSENT — the dead-man removed it at {at} (tcp {tcp} was not confirmed)"),
+        ("input_absent", "ABSENT (table inet {table} not loaded)"),
+        ("input_probe_none", f" — main probe: no result for this TCP set{_CONFIRM_WAY}"),
+        ("input_probe_none_short", " — main probe: no result for this TCP set"),
+        ("input_probe_failed_short", " — main probe did not confirm it: {reason}"),
+        ("input_probe_skipped_short", " — no main probe: {reason}"),
+        ("input_probe_failed", f" — main probe did not confirm it: {{reason}}{_CONFIRM_WAY}"),
+        ("input_probe_skipped", f" — no main probe: {{reason}}{_CONFIRM_WAY}"),
+    ),
+}
 # What a line printed to stderr means in these: the step's failure cause, which the
 # entry point takes from the step's output (the ``step`` event's text).
 STEP_OUTPUT = "scripts/wizard/"
@@ -166,6 +194,8 @@ CODES: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "net_result": ("scripts/vpn-relay-netcheck", "Карточка relay: сеть", ("ok", "dns", "egress", "unknown")),
     "system_state": ("systemctl is-system-running", "Отчёт по пакетам: состояние systemd",
                      ("running", "degraded", "starting", "initializing", "maintenance", "stopping", "offline", "unknown")),
+    "proof_kind": ("scripts/vpn-bot-ssh-port", "SSH-порт: чем подтверждён переезд", ("journal", "bot", "agent", "relay-probe")),
+    "dkms_state": ("dkms status", "Пакеты: почему заблокирована перезагрузка", ("missing", "added", "built", "installed")),
     "unit_state": ("systemctl is-active", "Модули, мастер, карточка relay: состояние службы",
                    ("active", "inactive", "failed", "activating", "deactivating", "reloading", "unknown")),
 }
@@ -176,7 +206,7 @@ SKIP_CALLS = re.compile(
     r"ctx\.log|c\.log|self\.log|.*\.log\.write|print$|sys\.exit|sys\.std|subprocess\.CompletedProcess|OSError|"
     r"write_atomic|.*\.startswith|.*\.write_text|host\.run|journal$|run$|os\.|shutil\.|ctx\.run|lib\.host_path|"
     r"_read_capped|usage)")
-CODED = "m"  # m("code", "English {x}", x=…): a phrase that already carries its code
+CODED = "phrase"  # phrase("code", "English {x}", x=…): a text that already carries its code
 PLACEHOLDER = re.compile(r"(?<!\{)\{([a-z_][a-z0-9_]*)\}(?!\})")
 _BOUNDARY = "\x00"
 _CYRILLIC = re.compile(r"[А-Яа-яЁё]")
@@ -374,7 +404,7 @@ def _is_answer_print(call: ast.Call, source: str) -> bool:
 
 
 def python_phrases(text: str, source: str = "") -> list[Phrase]:
-    """The phrases of one Python source, in order. A phrase inside ``m("code", …)`` has its code."""
+    """The phrases of one Python source, in order. A phrase inside ``phrase("code", …)`` has its code."""
     tree = ast.parse(text)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     seen: set[ast.AST] = _docstrings(tree)
@@ -573,6 +603,10 @@ def rows(root: Path = ROOT) -> list[Row]:
         for code in codes:
             known = next((r for r in present if r.code == f"{group}:{code}"), None)
             out.append(Row(source, f"{group}:{code}", where, code, known.will_be if known else ""))
+    for source, lines in SH_LINES.items():
+        for code, template in lines:
+            known = before.get(template)
+            out.append(Row(f"{source}:1", code, SH_SOURCES[source][0], template, known.will_be if known else ""))
     for source, (where, will_be) in SH_SOURCES.items():
         for number, text in shell_phrases((root / source).read_text(encoding="utf-8")):
             out.append(Row(f"{source}:{number}", "", where, text, will_be))

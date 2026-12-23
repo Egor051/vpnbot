@@ -38,6 +38,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from models.dto import Relay
+from services.service_text import say
 from services.relays import agent_uninstalled
 from utils.formatting import h
 
@@ -134,7 +135,7 @@ def net_card_line(status: Mapping[str, Any] | None) -> str | None:
 def render_alert(relay: Relay, net: NetStatus, since: int | None) -> str:
     common = {"label": h(relay.label), "name": h(relay.name), "since": since_text(since)}
     if net.result == "dns":
-        return t("relay_net_alert_dns", host_name=h(net.name or "github.com"), error=h(net.dns_error or "—"), **common)
+        return t("relay_net_alert_dns", host_name=h(net.name or "github.com"), error=h(say(net.dns_error or "—")), **common)
     return t("relay_net_alert_egress", reached=net.total - len(net.unreachable), total=net.total,
              unreachable=h(", ".join(net.unreachable) or "—"), **common)
 
