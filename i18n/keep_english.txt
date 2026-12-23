@@ -1,0 +1,215 @@
+# Термины, которые остаются английскими в русском тексте бота. Единственный список:
+# по нему tests/test_service_phrases.py и tests/test_russian_screens.py отличают
+# название от непереведённой фразы. Одна строка — один термин, регистр не важен.
+# Имена с подчёркиванием, ПЕРЕМЕННЫЕ, файлы с расширением и версии распознаются сами.
+# Правило: у термина нет общепринятого русского слова — оставляем; есть — переводим.
+
+# Протоколы и транспорт
+VLESS
+VLESS-Vision
+REALITY
+XHTTP
+Hysteria2
+Hysteria
+Hy2
+SOCKS5
+MTProto
+WireGuard
+AmneziaWG
+AWG
+WARP
+VPN
+TLS
+QUIC
+HTTP
+HTTPS
+SSH
+TCP
+UDP
+ICMP
+DNS
+DoH
+IP
+IPv4
+IPv6
+DHCP
+ACME
+DNS-01
+Wi-Fi
+
+# Программы, службы, клиенты
+Xray
+nginx
+acme.sh
+systemd
+systemctl
+journalctl
+sshd
+ssh-keygen
+UFW
+iptables
+netplan
+crontab
+cron
+apt
+apt-get
+dpkg
+unattended-upgrades
+git
+GitHub
+pytest
+ruff
+compileall
+PyPI
+venv
+ensurepip
+conntrack
+glibc
+dbus
+sudo
+sudoers
+Dante
+danted
+MTProxy
+Fernet
+Ubuntu
+Linux
+Android
+Chrome
+Safari
+Firefox
+QQ
+Telegram
+Cloudflare
+Google
+GCP
+Let's Encrypt
+Bot API
+Hiddify
+Happ
+NekoBox
+AmneziaVPN
+Aegis
+Google Authenticator
+English
+
+# Имена пакетов, служб, хелперов, файлов и ключей конфигов
+vpn-bot
+vpn-bot-deploy
+vpn-bot-wizard
+vpn-bot-cert
+vpn-bot-site
+vpn-bot-ssh-port
+vpn-bot-ufw-apply
+vpn-bot-totp-reset
+vpn-bot-warp-split
+vpn-relay-apply
+awg-quick
+python3-venv
+openssh-client
+dante-server
+superadmin
+root
+main
+relay
+RU-relay
+hub
+All-in-One
+MASQUERADE
+SNAT
+DNAT
+CGNAT
+AllowedIPs
+PreUp
+PostUp
+PreDown
+PostDown
+Jc
+S1
+S2
+ReadWritePaths
+MemoryMax
+MemorySwapMax
+ssh-ed25519
+ssh-rsa
+ecdsa-sha2-nistp256
+VLESS TCP
+
+# Термины сети и криптографии без общепринятого перевода
+SNI
+SAN
+CNAME
+AAAA
+MX
+TXT
+TTL
+CIDR
+MTU
+NAT
+DPI
+OOM
+TOTP
+fingerprint
+shortId
+spiderX
+serverNames
+geodata
+inbound
+wildcard
+commit
+API
+URL
+QR
+ID
+UID
+UTC
+GB
+cgroup
+base64
+sha256
+ASCII
+NUL
+zip
+split
+failover
+upstream
+self-steal
+fake-TLS
+drop-in
+reloadcmd
+jump
+WAN
+
+# Имена отпечатков браузеров (так они называются в клиентах)
+Edge
+Random
+Randomized
+
+# Команды, права и подписи чужих программ — целиком, как их печатают
+systemctl status
+systemctl disable
+systemctl reload ssh
+systemctl restart
+git fetch
+apt install
+apt-get update
+apt-get purge
+dpkg --configure -a
+sshd -t
+OOM killer
+Zone · Zone · Read
+Zone · DNS · Edit
+Provider ID
+Telegram ID
+MTProto Proxy
+Interface
+Peer
+1Password
+bbrProfile
+origin/main
+permitopen
+base64url
+systemctl disable vpn-bot-warp-split
+otpauth
+percent-encoding
+www
