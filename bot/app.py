@@ -34,7 +34,8 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.bundles import subscription_host
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
@@ -105,6 +106,8 @@ from services.proxy_endpoint import ProxyEndpoints
 from services.relay import RelayCatalog
 from services.host_check import HostCheckMonitor
 from services.relay_hardening import RelayHardeningMonitor
+from services.relay_failover import RelayFailoverService
+from services.relay_failover_monitor import RelayFailoverMonitor, RuChecks
 from services.relay_net import RelayNetMonitor
 from services.relay_personal_key import PersonalKeyMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
@@ -824,6 +827,28 @@ async def _build_app(
     # the switch itself, always told (services/fallback_auto.py).
     fallback_auto = FallbackAutoSwitch(fallback_service)
     relay_health_supervisor.pass_listeners.append(fallback_auto.observe)
+    # «🧭 Роли и failover» (docs/relay-roles.md): what the internal relays are told to choose
+    # from, the proxies' and the subscription's names through them. Every kept status of a
+    # relay is compared with it, so a change cut short by a restart finishes by itself.
+    relay_failover_service = RelayFailoverService(
+        relays_repo=relays_repo, relays=relay_service, fallback=fallback_service, dns=dns_service,
+        users=user_service, audit=audit_service, clock=clock, settings=settings,
+    )
+    await relay_failover_service.refresh()
+    relay_service.status_listeners.append(relay_failover_service.relay_status)
+    relay_service.catalog_listeners.append(relay_failover_service.refresh)
+    # What they did, a dead internal relay, and whether Russia still reaches the
+    # subscription and the keys (services/relay_failover_monitor.py).
+    relay_failover_monitor = RelayFailoverMonitor(
+        failover=relay_failover_service, relays=relay_service, store=db, admin_ids=settings.admin_ids, settings=settings,
+    )
+    relay_service.status_listeners.append(relay_failover_monitor.relay_status)
+    relay_health_supervisor.pass_listeners.append(relay_failover_monitor.observe)
+    ru_checks = RuChecks(
+        failover=relay_failover_service, relays=relay_service, templates=key_templates_repo, store=db,
+        admin_ids=settings.admin_ids, settings=settings, subscription_host=subscription_host(settings),
+    )
+    relay_health_supervisor.pass_listeners.append(ru_checks.observe)
     # What the host check (vpn-bot-host-check.timer) last found; alerts the
     # superadmins on a change, remembering what it reported in schema_meta.
     host_check_monitor = HostCheckMonitor(store=db, admin_ids=settings.admin_ids)
@@ -1232,6 +1257,8 @@ async def _build_app(
         key_bundle_views=key_bundle_view_service,
         relays=relay_service,
         relay_health=relay_health_supervisor,
+        relay_failover=relay_failover_service,
+        ru_checks=ru_checks,
         hysteria_health_probe=hysteria_health_probe,
         protocol_uninstall=protocol_uninstall_service,
         host_check=host_check_monitor,
@@ -1326,6 +1353,8 @@ async def _build_app(
     sshd_override_monitor.bot = bot
     personal_key_monitor.bot = bot
     relay_net_monitor.bot = bot
+    relay_failover_monitor.bot = bot
+    ru_checks.bot = bot
     ufw_deadman_monitor.bot = bot
     warp_manager.bot = bot
     wizard_service.notifier = TelegramWizardNotifier(bot=bot, service=wizard_service, admin_ids=settings.admin_ids)
@@ -1403,6 +1432,7 @@ async def _build_app(
     dp.include_router(admin_warp_split_sources.router)
     dp.include_router(admin_modules.router)
     dp.include_router(admin_fallback.router)
+    dp.include_router(admin_relay_roles.router)
     dp.include_router(admin_relays.router)
     dp.include_router(admin_maintenance.router)
     dp.include_router(ssh_port.router)

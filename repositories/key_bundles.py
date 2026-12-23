@@ -101,6 +101,13 @@ class KeyBundleRepository:
         row = await cursor.fetchone()
         return _row_to_key_bundle(row)
 
+    async def active_tokens(self, limit: int) -> list[str]:
+        """The tokens of the ACTIVE bundles, the newest *limit* of them. Each is a credential."""
+        cursor = await self.db.conn.execute(
+            "SELECT token FROM key_bundles WHERE status = ? ORDER BY id DESC LIMIT ?", (KeyBundleStatus.ACTIVE.value, limit),
+        )
+        return [str(row["token"]) for row in await cursor.fetchall()]
+
     async def list_by_user(self, user_id: int, limit: int = 50, offset: int = 0) -> list[KeyBundle]:
         """Return a user's bundles, newest first, paginated.
 

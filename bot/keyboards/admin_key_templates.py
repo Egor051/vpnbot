@@ -34,6 +34,8 @@ def route_label(route: str) -> str:
         return t("tpl_route_direct")
     if route == "relays":
         return t("tpl_route_relays")
+    if route in ("relays:internal", "relays:external"):
+        return t(f"tpl_route_{route.partition(':')[2]}")
     return t("tpl_route_relay", relay=route.removeprefix("relay:"))
 
 
@@ -141,6 +143,8 @@ def member_route_keyboard(template_id: int, member_index: int, relays: Sequence[
     buttons = [
         [_btn(t("tpl_route_direct"), f"{base}:d")],
         [_btn(t("tpl_route_relays"), f"{base}:a")],
+        [_btn(t("tpl_route_internal"), f"{base}:i")],
+        [_btn(t("tpl_route_external"), f"{base}:e")],
     ]
     buttons += [[_btn(t("tpl_route_relay", relay=name), f"{base}:r:{name}")] for name in relays[:ROUTE_RELAYS_SHOWN]]
     buttons.append([_btn(t("btn_back"), f"tpl:ma:{template_id}")])

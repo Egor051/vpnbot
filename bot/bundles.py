@@ -102,15 +102,23 @@ def subscription_host(settings: Settings) -> str:
     return (settings.hysteria2_sni or settings.hysteria2_host).strip()
 
 
-def subscription_url(settings: Settings, token: str) -> str | None:
+def subscription_backup_host(services: Services) -> str | None:
+    """The host of the subscription's second URL, through an internal relay (services/relay_failover.py)."""
+    failover = getattr(services, "relay_failover", None)
+    return failover.backup_host if failover is not None else None
+
+
+def subscription_url(settings: Settings, token: str, *, host: str | None = None) -> str | None:
     """Build ``https://<host>[:<port>]/sub/<token>``, or None when unreachable.
+
+    *host*: another name of the same endpoint — the backup URL's (docs/relay-roles.md).
 
     Returns None — never a half-built URL — when the endpoint has no public
     listener (``SUBSCRIPTION_PUBLIC_PORT=0``, i.e. loopback-only) or no host is
     configured, so the config screen can say so plainly instead of handing the
     user a link that cannot resolve.
     """
-    host = subscription_host(settings)
+    host = host or subscription_host(settings)
     port = settings.subscription_public_port
     if not host or port <= 0:
         return None
@@ -209,7 +217,7 @@ def template_available(
 
 
 def _slots(template: BundleTemplate, relays: RelaySnapshot) -> tuple[BundleMember, ...]:
-    return template_composition(template, [relay.name for relay in relays.for_subscriptions])
+    return template_composition(template, [relay.name for relay in relays.for_subscriptions], relays.locations)
 
 
 def bundle_template_description(
@@ -391,6 +399,7 @@ def bundle_created_text(
     available: Availability,
     relays: RelaySnapshot = EMPTY_RELAYS,
     main_basic_visible: bool = True,
+    backup_host: str | None = None,
 ) -> str:
     """What the user gets after a successful create — including a partial one.
 
@@ -420,7 +429,7 @@ def bundle_created_text(
         lines.append("")
         lines.append(t("bundle_created_skipped", skipped=h(skipped)))
     lines.append("")
-    lines.extend(_subscription_block(result.bundle, settings))
+    lines.extend(_subscription_block(result.bundle, settings, backup_host))
     _with_notices(lines, bundle_notices(available, with_marks_legend=marks_legend_for(result.bundle)))
     return "\n".join(lines)
 
@@ -428,7 +437,7 @@ def bundle_created_text(
 # ── config ────────────────────────────────────────────────────────────────────
 
 
-def _subscription_block(bundle: KeyBundle, settings: Settings) -> list[str]:
+def _subscription_block(bundle: KeyBundle, settings: Settings, backup_host: str | None = None) -> list[str]:
     """The sub-URL with its two footnotes, or the "not published yet" notice.
 
     Shared by the config screen and the just-created screen so the credential is
@@ -440,12 +449,16 @@ def _subscription_block(bundle: KeyBundle, settings: Settings) -> list[str]:
     url = subscription_url(settings, bundle.token)
     if url is None:
         return [t("bundle_config_unavailable")]
-    return [code(url), "", t("bundle_config_hint"), t("bundle_config_secret_warning")]
+    backup = subscription_url(settings, bundle.token, host=backup_host) if backup_host else None
+    second = [t("bundle_config_backup"), code(backup), ""] if backup is not None and backup != url else []
+    return [code(url), "", *second, t("bundle_config_hint"), t("bundle_config_secret_warning")]
 
 
-def bundle_config_text(bundle: KeyBundle, settings: Settings, available: Availability) -> str:
-    """The sub-URL screen."""
-    lines = [f"<b>{h(bundle_title(bundle))}</b>", "", *_subscription_block(bundle, settings)]
+def bundle_config_text(
+    bundle: KeyBundle, settings: Settings, available: Availability, *, backup_host: str | None = None,
+) -> str:
+    """The sub-URL screen (and the second URL, through an internal relay, when there is one)."""
+    lines = [f"<b>{h(bundle_title(bundle))}</b>", "", *_subscription_block(bundle, settings, backup_host)]
     _with_notices(lines, bundle_notices(available, with_marks_legend=marks_legend_for(bundle)))
     return "\n".join(lines)
 

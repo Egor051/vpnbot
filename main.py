@@ -301,6 +301,14 @@ async def main() -> None:
                     await fallback.shutdown()
                 except Exception:
                     logger.warning("Fallback proxy reconcile shutdown failed", exc_info=True)
+            # The relays' failover brought up to its settings, and a check from Russia: the
+            # first is taken up again by the next status, the second by the next pass.
+            for background in (getattr(services, "relay_failover", None), getattr(services, "ru_checks", None)):
+                if background is not None:
+                    try:
+                        await background.shutdown()
+                    except Exception:
+                        logger.warning("Relay failover shutdown failed", exc_info=True)
             if fsm_cleanup_task is not None:
                 fsm_cleanup_task.cancel()
                 await asyncio.gather(fsm_cleanup_task, return_exceptions=True)

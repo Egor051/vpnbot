@@ -36,10 +36,12 @@ def relays_list_keyboard(
     *,
     main_basic_visible: bool | None = None,
     fallback: bool = False,
+    roles: bool = False,
 ) -> InlineKeyboardMarkup:
     """The relay list. *main_basic_visible* (when known) adds the main server's
     «👁 в базовых» switch — the main server has no card of its own; *fallback* adds
-    «🛟 Режим фолбэка» (bot/handlers/admin_fallback.py)."""
+    «🛟 Режим фолбэка» (bot/handlers/admin_fallback.py), *roles* «🧭 Роли и failover»
+    (bot/handlers/admin_relay_roles.py), marked while a relay has no role."""
     from bot.relays import relay_icon
 
     probes = probes or {}
@@ -61,6 +63,9 @@ def relays_list_keyboard(
         )
     if fallback:
         rows.append(_row(t("btn_fb_open"), "admin:fb"))
+    if roles and overviews:
+        ask = any(overview.relay.location is None for overview in overviews)
+        rows.append(_row(("❔ " if ask else "") + t("btn_rf_open"), "admin:rf"))
     rows.append(_row(t("btn_relay_add"), "admin:relay:add"))
     # Back where the section was opened from: «Протоколы и маршрутизация» or the wizard.
     rows.append(_row(t("btn_back"), nav.relays_back()))

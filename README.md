@@ -420,7 +420,7 @@ startup. Current tables:
 - keys and proxies: `vpn_keys`, `key_bundles`, `bundle_templates`, `trial_key_requests`, `proxy_entries`,
   `proxy_accesses`;
 - traffic: `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`;
-- relays and DNS: `relays`, `relay_pairings`, `dns_records`, `failover_names`;
+- relays and DNS: `relays`, `relay_pairings`, `relay_names`, `dns_records`, `failover_names`;
 - WARP: `warp_settings`, `warp_split_sources`, `warp_split_prefixes`, `warp_split_exclusions`,
   `warp_split_baseline`, `warp_split_pending`, `warp_split_runs`;
 - the bot and the server: `audit_log`, `announcement_batches`, `announcement_deliveries`,
@@ -460,6 +460,7 @@ startup. Current tables:
 | [docs/warp.md](docs/warp.md) | WARP outbound-IP masking: config format, install, proxy egress, selective-split. |
 | [docs/xray-xhttp-inbound.md](docs/xray-xhttp-inbound.md) | One-time server-side setup for the VLESS (HTTP) / XHTTP transport. |
 | [docs/relay.md](docs/relay.md) | L4 relays ("via relay" keys): topology, DNS, one relay model (with or without an agent), installing a relay with one command, the relay screen in the admin panel, the health monitor, limitations. |
+| [docs/relay-roles.md](docs/relay-roles.md) | Internal (in Russia) and external relays: an internal relay probes its upstreams and fails over by itself, proxies and backup subscription URLs through it, the checks made from Russia. |
 | [docs/backend-config-sync.md](docs/backend-config-sync.md) | The co-owned Xray/AmneziaWG configs: ownership split, tracked skeletons, drift gate, merge installer, bootstrap. |
 | [docs/security/privilege-separation-plan.md](docs/security/privilege-separation-plan.md) | Non-root privilege-separation architecture and helper contracts. |
 

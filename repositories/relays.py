@@ -28,14 +28,14 @@ from aiosqlite import Row
 
 from config.validators import format_ipv4_networks, parse_ipv4_networks
 from db.database import Database
-from models.dto import RELAY_ROLE_HUB, RELAY_ROLES, Relay, RelayAgent, RelayPairing
+from models.dto import RELAY_LOCATIONS, RELAY_ROLE_HUB, RELAY_ROLES, Relay, RelayAgent, RelayName, RelayPairing
 from models.enums import VpnKeyStatus, VpnKeyType
 
 _COLUMNS = (
     "id, name, label, host, source_ips, enabled, in_subscriptions, note, "
     "created_at, updated_at, created_by, updated_by, "
     "ssh_host, ssh_port, host_key, target_host, tcp_ports, udp_ports, "
-    "agent_version, agent_paired_at, agent_status_json, agent_status_at, basic_visible, role, via_hub"
+    "agent_version, agent_paired_at, agent_status_json, agent_status_at, basic_visible, role, via_hub, location"
 )
 # The agent columns, written all together and cleared all together.
 AGENT_COLUMNS: tuple[str, ...] = (
@@ -52,7 +52,7 @@ PAIRING_STATES = frozenset({"pending", "completed", "cancelled", "expired"})
 # uninstall. A status written later never drops it (record_agent_status).
 AGENT_UNINSTALLED_KEY = "uninstalled_at"
 # What patch_agent_status may replace on its own (a fixed set: the key is a JSON path).
-PATCHABLE_STATUS_KEYS = frozenset({"reboot"})
+PATCHABLE_STATUS_KEYS = frozenset({"reboot", "failover", "optional_tcp", "tcp", "udp"})
 PAIRING_KINDS = frozenset({"new", "attach"})
 
 # Columns an update may change. ``name`` is absent on purpose: it is the value
@@ -147,6 +147,20 @@ def _row_to_relay(row: Row) -> Relay:
         basic_visible=bool(row["basic_visible"]),
         role=str(row["role"]),
         via_hub=bool(row["via_hub"]),
+        location=None if row["location"] is None else str(row["location"]),
+    )
+
+
+def _row_to_name(row: Row) -> RelayName:
+    return RelayName(
+        id=int(row["id"]),
+        name=str(row["name"]),
+        kind=str(row["kind"]),
+        home_relay_id=None if row["home_relay_id"] is None else int(row["home_relay_id"]),
+        relay_id=None if row["relay_id"] is None else int(row["relay_id"]),
+        ipv4=None if row["ipv4"] is None else str(row["ipv4"]),
+        applied_at=None if row["applied_at"] is None else str(row["applied_at"]),
+        last_error=None if row["last_error"] is None else str(row["last_error"]),
     )
 
 
@@ -394,12 +408,13 @@ class RelayRepository:
     async def set_role(self, relay_id: int, role: str, *, now: str, updated_by: int | None) -> bool:
         """The relay's role ('edge' | 'hub'); False when the relay is gone. Kept out
         of :data:`UPDATABLE_COLUMNS`: only the fallback service changes it, after
-        its own checks (agent, origin name, no loop)."""
+        its own checks (agent, origin name, no loop). A hub stands abroad: external."""
         if role not in RELAY_ROLES:
             raise ValueError(f"relays: bad role {role!r}")
         cursor = await self.db.conn.execute(
-            "UPDATE relays SET role = ?, updated_at = ?, updated_by = ? WHERE id = ?",
-            (role, now, updated_by, relay_id),
+            "UPDATE relays SET role = ?, location = CASE ? WHEN 'hub' THEN 'external' ELSE location END, "
+            "updated_at = ?, updated_by = ? WHERE id = ?",
+            (role, role, now, updated_by, relay_id),
         )
         await self.db.commit()
         return cursor.rowcount == 1
@@ -411,6 +426,50 @@ class RelayRepository:
             "UPDATE relays SET via_hub = ?, updated_at = ?, updated_by = ? WHERE id = ?",
             (1 if via_hub else 0, now, updated_by, relay_id),
         )
+        await self.db.commit()
+        return cursor.rowcount == 1
+
+    async def set_location(self, relay_id: int, location: str, *, now: str, updated_by: int | None) -> bool:
+        """'internal' / 'external' (docs/relay-roles.md); False when the relay is gone. Kept
+        out of :data:`UPDATABLE_COLUMNS`: the roles' service changes the failover with it."""
+        if location not in RELAY_LOCATIONS:
+            raise ValueError(f"relays: bad location {location!r}")
+        cursor = await self.db.conn.execute(
+            "UPDATE relays SET location = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+            (location, now, updated_by, relay_id),
+        )
+        await self.db.commit()
+        return cursor.rowcount == 1
+
+    # ── the DNS names of the internal relays (relay_names) ────────────────────
+
+    async def list_names(self) -> list[RelayName]:
+        rows = await self.db.conn.execute_fetchall("SELECT * FROM relay_names ORDER BY id")
+        return [_row_to_name(row) for row in rows]
+
+    async def put_name(
+        self, name: str, *, kind: str, home_relay_id: int | None, relay_id: int | None, ipv4: str | None,
+        now: str, created_by: int | None = None,
+    ) -> None:
+        """What a successful write put in the record of *name* (its row made or changed;
+        an existing row keeps who made it and when)."""
+        await self.db.conn.execute(
+            """
+            INSERT INTO relay_names (name, kind, home_relay_id, relay_id, ipv4, applied_at, created_at, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET kind = excluded.kind, home_relay_id = excluded.home_relay_id,
+              relay_id = excluded.relay_id, ipv4 = excluded.ipv4, applied_at = excluded.applied_at, last_error = NULL
+            """,
+            (name, kind, home_relay_id, relay_id, ipv4, now, now, created_by),
+        )
+        await self.db.commit()
+
+    async def name_error(self, name: str, error: str) -> None:
+        await self.db.conn.execute("UPDATE relay_names SET last_error = ? WHERE name = ?", (error[:300], name))
+        await self.db.commit()
+
+    async def drop_name(self, name: str) -> bool:
+        cursor = await self.db.conn.execute("DELETE FROM relay_names WHERE name = ?", (name,))
         await self.db.commit()
         return cursor.rowcount == 1
 

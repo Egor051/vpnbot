@@ -3004,9 +3004,9 @@ async def test_unknown_tokens_through_a_hub_share_one_miss_budget(tmp_path: Path
         await harness.db.close()
 
 
-async def test_a_spent_hub_miss_budget_refuses_before_the_lookup(tmp_path: Path, limiter_clock: _FakeClock) -> None:
-    """While the budget is spent a real token not served yet is refused like an unknown
-    one: the 429 comes before the lookup and tells nothing about the token."""
+async def test_a_spent_miss_budget_closes_nobody_with_a_subscription(tmp_path: Path, limiter_clock: _FakeClock) -> None:
+    """Anyone can spend a relay's budget with junk through its public port. A subscription not
+    served yet still comes through; junk is refused before it is looked up."""
     harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=5,
                           subscription_hub_miss_per_minute=2)
     await _make_hub(harness)
@@ -3023,14 +3023,64 @@ async def test_a_spent_hub_miss_budget_refuses_before_the_lookup(tmp_path: Path,
     try:
         for i in range(2):
             assert (await client.get(f"/sub/{_unknown(i)}", headers=via_hub)).status == 404
-        assert len(lookups) == 2
-        real = await client.get(f"/sub/{harness.token}", headers=via_hub)
-        unknown = await client.get(f"/sub/{_unknown(2)}", headers=via_hub)
-        assert (real.status, unknown.status) == (429, 429)
-        assert await real.text() == await unknown.text() == ""
+        for i in range(2, 12):
+            spent = await client.get(f"/sub/{_unknown(i)}", headers=via_hub)
+            assert (spent.status, await spent.text()) == (429, "")
         assert len(lookups) == 2, "a refused token must not be looked up"
-        limiter_clock.advance(61)
         assert (await client.get(f"/sub/{harness.token}", headers=via_hub)).status == 200
+        assert await store.active_tokens(10) == [harness.token]
+        await harness.bundles.set_status(harness.bundle_id, KeyBundleStatus.REVOKED, "now")
+        assert await store.active_tokens(10) == [], "a revoked one is not among them"
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_the_active_tokens_are_read_once_a_while_and_survive_a_failed_read() -> None:
+    from subscription_server.server import _ActiveTokens, _token_key
+
+    clock, reads = _FakeClock(), 0
+    answer: list[str] | None = ["A" * 43]
+
+    class _Store:
+        async def active_tokens(self, limit: int) -> list[str]:
+            nonlocal reads
+            reads += 1
+            await asyncio.sleep(0)
+            if answer is None:
+                raise BundleStoreUnavailable("locked")
+            return answer[:limit]
+
+    store, active = _Store(), _ActiveTokens(ttl=10, clock=clock.monotonic)
+    known, other = _token_key("A" * 43), _token_key("B" * 43)
+    assert await asyncio.gather(*(active.has(store, key) for key in (known, other, known))) == [True, False, True]  # type: ignore[arg-type]
+    assert reads == 1, "a flood of junk reads the table once"
+    answer = None
+    clock.advance(11)
+    assert await active.has(store, known) and reads == 2  # type: ignore[arg-type]
+    answer = ["B" * 43]
+    clock.advance(11)
+    assert not await active.has(store, known) and await active.has(store, other) and reads == 3  # type: ignore[arg-type]
+
+
+async def test_junk_through_one_relay_does_not_close_another(tmp_path: Path, limiter_clock: _FakeClock) -> None:
+    """Anyone can send junk tokens through a relay's public port: the budget they spend is
+    that relay's."""
+    from repositories.relays import RelayRepository
+
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=5,
+                          subscription_hub_miss_per_minute=2)
+    await _make_hub(harness)
+    ru1 = await _add_relay(harness, name="ru1", source_ips="203.0.113.77/32")
+    await RelayRepository(harness.db).set_location(ru1, "internal", now="2026-12-22T00:00:00+00:00", updated_by=None)
+    client, store, _ = await _probe_client(harness)
+    via_hub, via_ru1 = {"X-Test-Peer": HUB_PEER}, {"X-Test-Peer": "203.0.113.77"}
+    try:
+        for i in range(2):
+            assert (await client.get(f"/sub/{_unknown(i)}", headers=via_ru1)).status == 404
+        assert (await client.get(f"/sub/{_unknown(2)}", headers=via_ru1)).status == 429
+        assert (await client.get(f"/sub/{_unknown(3)}", headers=via_hub)).status == 404
     finally:
         await client.close()
         await store.close()
@@ -3071,19 +3121,6 @@ async def test_a_spent_hub_miss_budget_is_logged_once_a_window(
         await client.close()
         await store.close()
         await harness.db.close()
-
-
-def test_a_revoked_token_leaves_the_served_set() -> None:
-    from subscription_server.server import _HubMissBudget
-
-    budget = _HubMissBudget()
-    budget.served(7)
-    assert budget.refused(7, 1) == 0
-    budget.missed(7, 1)  # the token stopped resolving: one miss, and it is no longer "served"
-    assert budget.refused(7, 1) > 0
-    for key in range(_HubMissBudget.KNOWN_MAX + 10):
-        budget.served(key + 100)
-    assert len(budget._known) == _HubMissBudget.KNOWN_MAX
 
 
 def test_the_limiter_can_say_when_without_counting() -> None:
@@ -3151,7 +3188,7 @@ async def test_an_expired_hub_cache_is_refreshed_once_under_load(tmp_path: Path)
             nonlocal reads
             reads += 1
             await release.wait()
-            return SimpleNamespace(hub_networks=("hub",))
+            return SimpleNamespace(shared_networks=("hub",))
 
     cache = _HubNetworks(ttl=30.0)
     tasks = [asyncio.create_task(cache.get(_Store())) for _ in range(50)]  # type: ignore[arg-type]
@@ -3260,6 +3297,49 @@ async def test_fallback_url_header_points_at_the_hub_when_switched_on(tmp_path: 
         await RelayRepository(harness.db).update(extra.id, {"enabled": False}, now="x", updated_by=None)
         assert (await client.get(f"/sub/{harness.token}")).headers["fallback-url"].startswith("https://he1.example.net")
         assert hub_id
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_the_backup_url_goes_through_the_internal_relay_before_the_hub(tmp_path: Path) -> None:
+    """docs/relay-roles.md: the name the bot stored (schema_meta) — read on every request,
+    so switching it needs no restart of the endpoint."""
+    harness = await _seed(tmp_path)
+    await _make_hub(harness)
+    await _set_meta(harness, "failover_sub_fallback_url", "1")
+    client, store = await _public_client(harness, 2096)
+    try:
+        await _set_meta(harness, "sub_backup_host", "ru1.example.net")
+        resp = await client.get(f"/sub/{harness.token}")
+        assert resp.headers["fallback-url"] == f"https://ru1.example.net:2096/sub/{harness.token}"
+        await _set_meta(harness, "sub_backup_host", "")
+        resp = await client.get(f"/sub/{harness.token}")
+        assert resp.headers["fallback-url"] == f"https://he1.example.net:2096/sub/{harness.token}", "the hub's, as before"
+    finally:
+        await client.close()
+        await store.close()
+        await harness.db.close()
+
+
+async def test_requests_through_a_relay_with_a_role_are_limited_per_token(tmp_path: Path) -> None:
+    """Everybody whose client uses the second URL arrives from the internal relay's address:
+    one bucket for them all would refuse the third subscriber. A relay without a role is
+    limited as before."""
+    from repositories.relays import RelayRepository
+
+    harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=1)
+    relay_id = await _add_relay(harness, name="ru1", source_ips=f"{HUB_PEER}/32")
+    await _add_relay(harness, name="old", source_ips="198.51.100.44/32")
+    await RelayRepository(harness.db).set_location(relay_id, "internal", now="2026-12-22T00:00:00+00:00", updated_by=None)
+    client, store, _ = await _probe_client(harness)
+    other = "A" * 43
+    try:
+        for peer, second in ((HUB_PEER, 404), ("198.51.100.44", 429)):
+            headers = {"X-Test-Peer": peer}
+            assert (await client.get(f"/sub/{harness.token}", headers=headers)).status == 200
+            assert (await client.get(f"/sub/{other}", headers=headers)).status == second, peer
     finally:
         await client.close()
         await store.close()

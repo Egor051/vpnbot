@@ -42,6 +42,7 @@ from i18n import t
 from models.dto import Relay
 from services.errors import ServiceError
 from services.fallback import FAILOVER, FallbackService
+from services.relay_failover import main_dead_for
 from services.relay_health import ProbeResult
 from services.relays import agent_uninstalled
 from utils.formatting import h
@@ -125,11 +126,15 @@ class FallbackAutoSwitch:
         if mode_on:
             self._reset()
             return
-        edges = [r for r in relays if r.enabled and not r.is_hub and r.agent is not None
+        # An external relay (docs/relay-roles.md) stands abroad: it reaches main whatever
+        # Russia does, so it says nothing about the cut.
+        edges = [r for r in relays if r.enabled and not r.is_hub and not r.external and r.agent is not None
                  and not agent_uninstalled(r.agent)]
         hubs = [r for r in relays if r.enabled and r.is_hub]
         hub_probe = last.get(hubs[0].id) if hubs else None
-        cut = bool(edges) and all(relay_cut(last.get(r.id)) for r in edges)
+        # An internal relay that already moved to a backup passes its own check (it asks the
+        # upstream in use) — its report still says main is dead.
+        cut = bool(edges) and all(relay_cut(last.get(r.id)) or main_dead_for(r) for r in edges)
         if not cut or hub_probe is None or not hub_probe.tcp:
             self._reset()
             return

@@ -149,6 +149,33 @@ class KeyTemplateRepository:
         )
         return [int(row["id"]) for row in await cursor.fetchall()]
 
+    async def issued_ways(self) -> dict[int, dict[frozenset[str | None], int]]:
+        """{template id: {the relays its subscriptions' active keys go through (None: direct):
+        how many active subscriptions}} — what they HAVE, not what the template asks for. Read
+        as a stream: a few sets, however many subscriptions."""
+        found: dict[int, dict[frozenset[str | None], int]] = {}
+
+        def count(template_id: int, relays: set[str | None]) -> None:
+            sets = found.setdefault(template_id, {})
+            sets[frozenset(relays)] = sets.get(frozenset(relays), 0) + 1
+
+        cursor = await self.db.conn.execute(
+            "SELECT DISTINCT b.id AS bundle_id, b.template_id, k.relay FROM key_bundles b "
+            "JOIN vpn_keys k ON k.bundle_id = b.id AND k.status = 'active' "
+            "WHERE b.template_id IS NOT NULL AND b.status = 'active' ORDER BY b.id"
+        )
+        bundle: tuple[int, int] | None = None  # (its id, its template)
+        relays: set[str | None] = set()
+        async for row in cursor:
+            if bundle is not None and bundle[0] != int(row["bundle_id"]):
+                count(bundle[1], relays)
+                relays = set()
+            bundle = (int(row["bundle_id"]), int(row["template_id"]))
+            relays.add(row["relay"])
+        if bundle is not None:
+            count(bundle[1], relays)
+        return found
+
     async def issued_slots(self, template_id: int) -> tuple[VpnKey, ...]:
         """One active key per (member, relay) that the active subscriptions of *template_id*
         hold — what a change of it can rename or reorder. Read as a stream."""

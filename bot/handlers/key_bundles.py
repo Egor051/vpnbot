@@ -28,6 +28,7 @@ from bot.bundles import (
     bundle_template_name,
     require_subscription_ui,
     subscription_url,
+    subscription_backup_host,
 )
 from bot.availability import current_availability
 from bot.container import Services
@@ -130,7 +131,8 @@ async def show_bundle_config(
         await safe_callback_answer(callback, t("config_already_sent") if duplicate else None)
         await safe_edit_message_text(
             callback.message,
-            bundle_config_text(bundle, services.settings, await current_availability(services)),
+            bundle_config_text(bundle, services.settings, await current_availability(services),
+                               backup_host=subscription_backup_host(services)),
             reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
         )
         if url is None:

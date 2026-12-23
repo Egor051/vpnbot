@@ -419,7 +419,7 @@ SQLite — локальный backend хранилища; путь по умол
 - ключи и прокси: `vpn_keys`, `key_bundles`, `bundle_templates`, `trial_key_requests`, `proxy_entries`,
   `proxy_accesses`;
 - трафик: `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`;
-- relay и DNS: `relays`, `relay_pairings`, `dns_records`, `failover_names`;
+- relay и DNS: `relays`, `relay_pairings`, `relay_names`, `dns_records`, `failover_names`;
 - WARP: `warp_settings`, `warp_split_sources`, `warp_split_prefixes`, `warp_split_exclusions`,
   `warp_split_baseline`, `warp_split_pending`, `warp_split_runs`;
 - бот и сервер: `audit_log`, `announcement_batches`, `announcement_deliveries`,
@@ -459,6 +459,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/warp.ru.md](docs/warp.ru.md) | WARP-сокрытие исходящего IP: формат конфига, установка, proxy egress, selective-split. |
 | [docs/xray-xhttp-inbound.ru.md](docs/xray-xhttp-inbound.ru.md) | Разовая серверная настройка транспорта VLESS (HTTP) / XHTTP. |
 | [docs/relay.ru.md](docs/relay.ru.md) | L4-relay (ключи «через relay»): топология, DNS, одна модель relay (с агентом и без), установка одной командой, экран relay в админ-панели, монитор, ограничения. |
+| [docs/relay-roles.ru.md](docs/relay-roles.ru.md) | Внутренние (в РФ) и внешние relay: внутренний relay сам проверяет апстримы и переключается, прокси и резервный URL подписки через него, проверки с точки зрения РФ. |
 | [docs/backend-config-sync.ru.md](docs/backend-config-sync.ru.md) | Конфиги Xray/AmneziaWG с совладением: границы владения, трекнутые скелеты, гейт расхождений, установщик-слияние, bootstrap. |
 | [docs/security/privilege-separation-plan.ru.md](docs/security/privilege-separation-plan.ru.md) | Архитектура non-root privilege separation и контракты хелперов. |
 

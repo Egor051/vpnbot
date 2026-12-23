@@ -58,6 +58,7 @@ from tests.test_relay_deploy import (
     RELAY_UNIT_FILES,
     RELAY_UNIT_NAMES,
     REPO_UNIT,
+    FAILOVER_TIMER,
     RESOLVE_SERVICE,
     RESOLVE_TIMER,
     RelayHost,
@@ -129,7 +130,8 @@ def test_install_deploy_and_host_check_see_the_same_set(tmp_path: Path, which: s
     sets = {p.name: _names_by(p, checkout) for p in (DEPLOY_SH, INSTALL_SH, HOST_CHECK)}
     assert sets["deploy.sh"] == sets["install.sh"] == sets["vpn-bot-host-check"], sets
     if which == "repo":
-        assert sets["deploy.sh"] == RELAY_UNIT_NAMES == {DATA_PLANE, RESOLVE_SERVICE, RESOLVE_TIMER}
+        assert sets["deploy.sh"] == RELAY_UNIT_NAMES == {
+            DATA_PLANE, RESOLVE_SERVICE, RESOLVE_TIMER, "vpn-relay-failover.service", FAILOVER_TIMER}
     else:
         assert sets["deploy.sh"] == RELAY_UNIT_NAMES | {"vpn-relay-extra.timer", "vpn-relay-extra.service"}
 
@@ -210,8 +212,10 @@ def test_install_sh_installs_enables_and_starts_by_the_set(tmp_path: Path) -> No
         assert _read(tmp_path / "etc" / "systemd" / "system" / name) == _read(src)
     calls = (tmp_path / "systemctl.args").read_text(encoding="utf-8").splitlines()
     enable = [c for c in calls if c.startswith("enable ")]
-    assert len(enable) == 1 and set(enable[0].split()[1:]) == {DATA_PLANE, RESOLVE_TIMER, "vpn-relay-extra.timer"}
-    assert {c for c in calls if c.startswith("restart ")} == {f"restart {RESOLVE_TIMER}", "restart vpn-relay-extra.timer"}
+    assert len(enable) == 1 and set(enable[0].split()[1:]) == {
+        DATA_PLANE, RESOLVE_TIMER, FAILOVER_TIMER, "vpn-relay-extra.timer"}
+    assert {c for c in calls if c.startswith("restart ")} == {
+        f"restart {RESOLVE_TIMER}", f"restart {FAILOVER_TIMER}", "restart vpn-relay-extra.timer"}
     for service in (RESOLVE_SERVICE, "vpn-relay-extra.service"):
         assert not [c for c in calls if c.split()[0] in {"start", "restart", "enable"} and service in c.split()], (
             f"{service} is its timer's to run"
@@ -358,8 +362,9 @@ def test_the_production_relay_gets_the_resolve_units_and_deploys_ok(tmp_path: Pa
     for src in RELAY_UNIT_FILES:
         assert _read(host.unit_dir / src.name) == _read(src), src.name
     assert _mutating(host) == [
-        "daemon-reload", f"enable --quiet {DATA_PLANE}", f"enable --quiet {RESOLVE_TIMER}",
-        f"reload-or-restart {DATA_PLANE}", f"start {RESOLVE_TIMER}",
+        "daemon-reload", f"enable --quiet {DATA_PLANE}", f"enable --quiet {FAILOVER_TIMER}",
+        f"enable --quiet {RESOLVE_TIMER}", f"reload-or-restart {DATA_PLANE}", f"start {FAILOVER_TIMER}",
+        f"start {RESOLVE_TIMER}",
     ]
     assert host.state(f"{RESOLVE_TIMER}.active") == "active"
     assert host.state(f"{RESOLVE_TIMER}.enabled") == "enabled"

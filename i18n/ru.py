@@ -950,6 +950,7 @@ STRINGS: dict[str, str] = {
     "deploy_step_verify": "проверка после рестарта",
     "deploy_warn_flaky_tests": "НЕСТАБИЛЬНЫЕ ТЕСТЫ: упали в Phase 1 и прошли при повторе только их — деплой продолжен, тесты надо чинить",
     "deploy_warn_upstream_preexisting": "upstream недоступен и до, и после деплоя (не из-за деплоя: main не отвечает с этого relay)",
+    "deploy_warn_conntrack_missing": "На relay не поставился пакет <code>conntrack</code>: после переключения на другой апстрим клиенты переподключатся не сразу, а по своим тайм-аутам. Следующее обновление relay попробует ещё раз",
     "deploy_warn_no_personal_key": "<b>В authorized_keys root на relay нет вашего личного ключа</b> — вход только по ключу НЕ включён и SSH-порт НЕ перенесён, пока вы не добавите свой ключ («🔑 Добавить мой SSH-ключ» на странице relay)",
     "deploy_warn_tests_unlimited": "тесты шли без ограничения памяти (лимит cgroup на этом хосте недоступен; pytest всё равно первым идёт под OOM killer)",
     "relay_agent_ask_forward": "Сейчас: {current}\n\nОтправьте новую цель и порты в том же виде: <code>vpn.example.com tcp=443 udp=443</code> (tcp/udp можно не указывать — останутся прежние). Если новая цель не ответит, relay откатит изменение сам.",
@@ -2888,6 +2889,7 @@ STRINGS: dict[str, str] = {
     "dns_owner_host": "домен сервера, который бот поддерживает сам (смена IP, смена домена)",
     "dns_owner_fallback_origin": "origin режима фолбэка — hub пересылает трафик на этот адрес",
     "dns_owner_failover": "имя набора переключения фолбэка — бот переключает его между main и hub",
+    "dns_owner_relay_name": "имя внутреннего relay или прокси — бот переводит его на живой relay",
     "dns_dependents_title": "🔗 <b>От записи зависят:</b>",
     "dns_dep_xray_host": "адрес сервера в ключах Xray ({detail})",
     "dns_dep_hy2_host": "адрес сервера в ключах Hysteria2 ({detail})",
@@ -3647,6 +3649,8 @@ STRINGS: dict[str, str] = {
     "tpl_route_direct": "напрямую",
     "tpl_route_relays": "через каждый relay «в подписках»",
     "tpl_route_relay": "через relay {relay}",
+    "tpl_route_internal": "через любой внутренний relay",
+    "tpl_route_external": "через любой внешний relay",
     "tpl_vis_approved": "всем пользователям",
     "tpl_vis_admins": "только админам",
     "tpl_yes": "да",
@@ -3727,4 +3731,253 @@ STRINGS: dict[str, str] = {
     "tpl_err_duplicate": "Такой участник уже есть: {member} · {route}.",
     "tpl_err_no_members": "В шаблоне должен быть хотя бы один ключ.",
     "tpl_err_many_members": "В шаблоне не больше {max} ключей.",
+    # ── relay roles and the internal relays' failover (docs/relay-roles.md) ──
+    "btn_rf_open": "🧭 Роли и failover",
+    "btn_rf_back": "⬅️ К ролям и failover",
+    "btn_rf_internal": "🏠 {name} — в РФ",
+    "btn_rf_external": "🌍 {name} — за рубежом",
+    "btn_rf_roles": "🧭 Изменить роли",
+    "btn_rf_on": "▶️ Включить автопереключение",
+    "btn_rf_on_ok": "✅ Включить",
+    "btn_rf_off": "⏹ Выключить автопереключение",
+    "btn_rf_off_ok": "✅ Выключить",
+    "btn_rf_return": "↩️ Вернуть на основной",
+    "btn_rf_return_named": "↩️ {name}: вернуть на основной",
+    "btn_rf_numbers": "🔢 Пороги",
+    "btn_rf_order": "🔀 Порядок",
+    "btn_rf_num_fails": "провалов: {value}",
+    "btn_rf_num_window": "окно: {value}",
+    "btn_rf_num_interval": "пауза: {value}",
+    "btn_rf_num_back": "возврат: {value}",
+    "btn_rf_proxy_on": "🧦 SOCKS5 через relay: вкл",
+    "btn_rf_proxy_off": "🧦 SOCKS5 через relay: выкл",
+    "btn_rf_proxy_turn_on": "✅ Выдавать прокси через relay",
+    "btn_rf_proxy_turn_off": "⏹ Вернуть прокси на основной сервер",
+    "btn_rf_backup_on": "📄 Резервный адрес подписки: вкл",
+    "btn_rf_backup_off": "📄 Резервный адрес подписки: выкл",
+    "btn_rf_backup_turn_on": "✅ Добавить резервный адрес",
+    "btn_rf_check": "🔍 Проверить из РФ сейчас",
+    "btn_rf_cert": "🔐 Сертификат",
+    "btn_rf_names_home": "↩️ Вернуть имена",
+    "btn_rf_names_home_named": "↩️ Вернуть имена relay {name}",
+    "rf_title": "🧭 <b>Роли relay и failover</b>",
+    "rf_mode_internal": "Режим: 🏠 есть внутренний relay (в РФ).",
+    "rf_mode_legacy": "Режим: 🌍 только внешние relay — всё как раньше.",
+    "rf_mode_unknown": "❔ Без роли: {count}.",
+    "rf_legacy_text": (
+        "Внутреннего relay нет, поэтому автопереключения, прокси через relay и проверок из РФ здесь нет. "
+        "Фолбэк, как и раньше, переключаете вы: «🛟 Режим фолбэка»."
+    ),
+    "rf_unknown_relay": "❔ <b>{label}</b> ({name}) — роль не задана, страна по IP: {country}",
+    "rf_unknown_ask": (
+        "Выберите, где стоит relay: внутренний — в РФ, к нему подключаются клиенты; внешний — за рубежом, "
+        "запасной путь."
+    ),
+    "rf_internal_title": "<b>Внутренние</b> (в РФ, к ним подключаются клиенты)",
+    "rf_external_title": "<b>Внешние</b> (за рубежом; порядок — приоритет после основного)",
+    "rf_role_internal": "🏠 внутренний (в РФ)",
+    "rf_role_external": "🌍 внешний (за рубежом)",
+    "rf_role_unknown": "❔ не задана — «🧭 Роли и failover»",
+    "rf_role_saved": "✅ {name}: {role}.",
+    "rf_roles_text": (
+        "Где стоит каждый relay. Если автопереключение включено, relay сразу перенастроится под новую роль."
+    ),
+    "rf_upstream_main": "основной",
+    "rf_probe_ok": "отвечает",
+    "rf_probe_none": "ещё не проверен",
+    "rf_stage_dns": "имя не резолвится",
+    "rf_stage_tcp": "нет соединения",
+    "rf_stage_tls": "TLS не проходит",
+    "rf_stage_cert": "сертификат не подходит к имени",
+    "rf_stage_http": "сайт не ответил",
+    "rf_stage_cut": "передача обрывается",
+    "rf_stage_port": "закрыт порт {port}/tcp",
+    "rf_stage_unknown": "не отвечает",
+    "rf_relay_now": "сейчас через: {current} · {status} · {at}",
+    "rf_relay_on_main": "через основной сервер, сам не переключается",
+    "rf_relay_not_yet": "⏳ ещё не настроен — бот донастроит сам",
+    "rf_relay_last_switch": "переключение {at}: {before} → {after} ({why})",
+    "rf_why_admin": "кнопкой",
+    "rf_why_back": "основной стабилен",
+    "rf_status_ok": "✅ работает",
+    "rf_status_failing": "⚠️ апстрим не отвечает, relay считает провалы",
+    "rf_status_network": "🟠 сломана сеть самого relay — переключения нет",
+    "rf_status_waiting": "⏳ ждёт паузу между переключениями",
+    "rf_status_dead": "❌ живых апстримов нет",
+    "rf_status_switch_failed": "❌ переключиться не удалось",
+    "rf_no_conntrack": "⚠️ на relay нет conntrack: клиенты переподключатся не сразу — обновите relay.",
+    "rf_line_failover_on": "✅ Автопереключение включено: relay сам уходит с мёртвого апстрима.",
+    "rf_line_failover_off": "⏹ Автопереключение выключено.",
+    "rf_numbers_line": (
+        "Порог: {fails} провала подряд за {window}, между переключениями не меньше {interval}, авто-возврат: "
+        "{back}."
+    ),
+    "rf_back_off": "выкл",
+    "rf_back_after": "через {after} стабильной работы",
+    "rf_minutes": "{n} мин",
+    "rf_hours": "{n} ч",
+    "rf_line_proxy_on": "🧦 SOCKS5 выдаётся через relay: {name}",
+    "rf_line_proxy_off": "🧦 SOCKS5 выдаётся с адресом основного сервера.",
+    "rf_line_backup_on": "📄 Резервный адрес подписки: {host}",
+    "rf_line_backup_none": "📄 Резервный адрес подписки включён, но внутреннего relay с DNS-именем нет.",
+    "rf_line_backup_off": "📄 Резервного адреса подписки нет.",
+    "rf_line_checks_ok": "🔍 Из РФ (relay {by}) всё доступно.",
+    "rf_line_checks_bad": "🔍 Из РФ (relay {by}) проблем: {count} — «Проверить из РФ сейчас».",
+    "rf_name_away": "↪️ {name} переведено на {ip} ({at})",
+    "rf_name_failed": "⚠️ {name}: {error}",
+    "rf_single_internal": "ℹ️ Внутренний relay один: если умрёт он сам, переводить имена некуда — придёт только алерт.",
+    "rf_plan_title": "<b>Что изменится на relay</b>",
+    "rf_plan_add": "добавит порты {ports}",
+    "rf_plan_drop": "уберёт порты {ports}",
+    "rf_plan_upstreams": "апстримы: {names}",
+    "rf_plan_backup": "📄 У подписок появится резервный адрес: {host}. Выключить его можно отдельной кнопкой.",
+    "rf_backup_confirm": (
+        "Добавить подпискам второй адрес обновления, через внутренний relay? Он нужен клиентам в РФ, когда "
+        "основной адрес недоступен."
+    ),
+    "rf_backup_risk": (
+        "⚠️ Резервный адрес — это имя relay. Тот, у кого есть root на relay, может выпустить сертификат на это "
+        "имя, узнать токены подписок, которые обновляются через него, и получить их ключи VPN. Включайте, если "
+        "доверяете relay так же, как основному серверу."
+    ),
+    "rf_plan_nothing": "без изменений",
+    "rf_off_confirm": (
+        "Выключить автопереключение? Каждый внутренний relay вернётся на основной сервер, даже если тот "
+        "сейчас недоступен из РФ. Прокси и резервный адрес подписки не меняются."
+    ),
+    "rf_progress_on": "▶️ <b>Включаю автопереключение</b>",
+    "rf_progress_off": "⏹ <b>Выключаю автопереключение</b>",
+    "rf_progress_proxy": "🧦 <b>Перевожу SOCKS5 на relay</b>",
+    "rf_step_ports": "порт SOCKS5 на relay",
+    "rf_step_dns": "DNS-имя прокси",
+    "rf_step_links": "ссылки",
+    "rf_done": "✅ Готово.",
+    "rf_done_partly": "⚠️ Настройка сохранена, но не все relay приняли её. Бот повторит сам, когда причина уйдёт:",
+    "rf_saved": "Сохранено",
+    "rf_working": "Выполняю…",
+    "rf_return_confirm": (
+        "Вернуть {name} на основной сервер? Relay сначала проверит его; если он не отвечает, останется на "
+        "текущем апстриме. Соединения через relay оборвутся и сразу восстановятся."
+    ),
+    "rf_returned": "✅ {name} снова работает через основной сервер.",
+    "rf_numbers_text": (
+        "Relay проверяет апстримы каждые 30 секунд.\n"
+        "• <b>провалов</b> — сколько подряд, чтобы счесть апстрим мёртвым\n"
+        "• <b>окно</b> — за какое время они должны набраться\n"
+        "• <b>пауза</b> — минимум между двумя переключениями\n"
+        "• <b>возврат</b> — вернуться на основной после стольких минут его стабильной работы"
+    ),
+    "rf_order_text": (
+        "Куда relay уходит с мёртвого апстрима. Первым всегда идёт основной сервер, дальше — этот порядок. "
+        "Нажмите, чтобы поднять."
+    ),
+    "rf_proxy_text_off": (
+        "Сейчас SOCKS5 выдаётся с адресом основного сервера. Если включить, внутренний relay будет "
+        "пробрасывать порт прокси на свой текущий апстрим, а в ссылках будет DNS-имя {name}. При смене или "
+        "падении relay бот переведёт имя, ссылки останутся прежними.\n"
+        "\n"
+        "Ссылки изменятся только после того, как порт ответит, а имя станет видно в DNS. Старые ссылки "
+        "продолжат работать.\n"
+        "\n"
+        "⚠️ SOCKS5 передаёт логин и пароль без шифрования: их сможет прочитать тот, у кого есть root на relay. "
+        "Включайте, если доверяете relay так же, как основному серверу."
+    ),
+    "rf_proxy_text_on": "SOCKS5 выдаётся через внутренний relay, адрес в ссылках: {name}.",
+    "rf_proxy_notice_hint": (
+        "Ссылки прокси изменились. Пользователи получат одно сообщение с новой ссылкой, только если вы его "
+        "разошлёте."
+    ),
+    "rf_proxy_on_done": "✅ SOCKS5 выдаётся через relay: {name}",
+    "rf_proxy_off_done": "✅ SOCKS5 снова выдаётся с адресом основного сервера. Прежнее имя тоже указывает на него.",
+    "rf_proxy_failed": "❌ Ссылки не изменены: {error}",
+    "rf_backup_on_done": "✅ У подписок есть второй адрес, через {host}. Клиенты получат его при следующем обновлении.",
+    "rf_backup_off_done": "✅ Резервный адрес подписки убран.",
+    "rf_names_moved": "Имена {names} переведены на relay {target}.",
+    "rf_names_back": "✅ Возвращены имена: {names}",
+    "rf_names_none": "Имён, которые бот может перевести, у relay нет: он задан IP-адресом.",
+    "rf_names_still_away": "Его имена пока указывают на другой relay: {names}",
+    "rf_alert_switched": (
+        "🔀 Relay <b>{label}</b> ({name}) сам переключился: {from} → {to}.\n"
+        "Причина: {why}.\n"
+        "Время: {since}\n"
+        "\n"
+        "Обратно он сам не вернётся, пока текущий апстрим жив."
+    ),
+    "rf_alert_returned": "✅ Relay <b>{label}</b> ({name}) сам вернулся на основной сервер ({from} → {to}, {since}).",
+    "rf_alert_dead": "❌ Relay <b>{label}</b> ({name}) не видит ни одного живого апстрима.\n{upstreams}",
+    "rf_alert_switch_failed": "❌ Relay <b>{label}</b> ({name}) не смог переключиться: {error}\n{upstreams}",
+    "rf_alert_trouble_over": "✅ Relay <b>{label}</b> ({name}) снова работает, апстрим: {current}.",
+    "rf_alert_relay_dead": "❌ Внутренний relay <b>{label}</b> ({name}) не отвечает.",
+    "rf_alert_names_moved_late": (
+        "↪️ Внутренний relay <b>{label}</b> ({name}) всё ещё не отвечает, появился живой {target}."
+    ),
+    "rf_alert_names_moved_retry": (
+        "↪️ Внутренний relay <b>{label}</b> ({name}) всё ещё не отвечает. Бот перевёл имена, которые не удалось "
+        "перевести сразу."
+    ),
+    "rf_names_retry": "Имена с ⚠️ бот попробует перевести ещё раз сам, пока relay не отвечает.",
+    "rf_alert_relay_dead_single": (
+        "❌ Внутренний relay <b>{label}</b> ({name}) не отвечает, а другого рабочего внутреннего relay нет: "
+        "переводить имена некуда. Клиенты в РФ работают только напрямую."
+    ),
+    "rf_alert_relay_back": "✅ Внутренний relay <b>{label}</b> ({name}) снова отвечает.",
+    "rf_ru_title": "🔍 <b>Проверка из РФ</b>, relay {by}",
+    "rf_ru_check_url_main": "подписка, основной адрес",
+    "rf_ru_check_url_backup": "подписка, резервный адрес",
+    "rf_ru_check_direct": "ключи напрямую",
+    "rf_ru_check_relay": "ключи через relay {name}",
+    "rf_ru_all_ok": "✅ Адреса подписки доступны, путей к ключам не меньше двух.",
+    "rf_ru_backup_off": "ℹ️ Резервный адрес подписки выключен.",
+    "rf_ru_limited": "ℹ️ Внутренний relay один, поэтому дорогу от клиента до него самого он проверить не может.",
+    "rf_ru_nobody": (
+        "Проверить некому: ни один внутренний relay с агентом 15+ не ответил, или у него самого сломана сеть."
+    ),
+    "rf_ru_alert": "⚠️ <b>Из РФ доступно не всё</b>",
+    "rf_ru_by": "Проверил relay {by}.",
+    "rf_ru_recovered": "✅ Из РФ снова доступно всё: адреса подписки и пути к ключам. Проверил relay {by}.",
+    "rf_ru_problem_url_main": "Основной адрес подписки {host}: {why}",
+    "rf_ru_problem_url_backup": "Резервный адрес подписки {host}: {why}",
+    "rf_ru_problem_no_backup": (
+        "Резервного адреса подписки нет: ни у одного внутреннего relay нет DNS-имени и порта подписки."
+    ),
+    "rf_ru_problem_paths": "Шаблон «{template}» (подписок: {count}): живых путей к ключам — {ways}. Не работает: {bad}",
+    "rf_ru_problem_no_path": (
+        "Шаблон «{template}»: подписок без единого рабочего ключа — {count}, все их relay выключены или удалены. "
+        "Включите relay или добавьте в шаблон другой путь и нажмите «🔁 Применить к существующим»."
+    ),
+    "rf_ru_problem_one_path": (
+        "Шаблон «{template}» (подписок: {count}): путь к ключам только один. Добавьте в шаблон relay "
+        "и нажмите «🔁 Применить к существующим» или включите у relay «в подписках»."
+    ),
+    "rf_block_no_agent": "на relay {name} нет агента — подключите его",
+    "rf_block_old_agent": "агент relay {name} версии {have}, нужна {need} — обновите relay",
+    "rf_block_ssh_port": "SSH relay {name} слушает порт {port}, который нужен для проброса — смените порт SSH",
+    "rf_err_unavailable": "Роли relay не подключены в этом процессе.",
+    "rf_err_role": "Неизвестная роль relay.",
+    "rf_err_hub_external": "Relay {name} — hub, а hub всегда внешний.",
+    "rf_err_not_external": "Этот relay не внешний.",
+    "rf_err_number": "Недопустимое значение.",
+    "rf_err_window": "В такое окно {fails} проверок не поместятся: нужно не меньше {min} с.",
+    "rf_err_no_sub_port": "У подписки нет публичного порта (SUBSCRIPTION_PUBLIC_PORT).",
+    "rf_err_no_named_internal": (
+        "Нет внутреннего relay с DNS-именем: сертификат подписки не подойдёт к IP-адресу. Задайте relay имя."
+    ),
+    "rf_err_no_internal": "Нет включённого внутреннего relay.",
+    "rf_err_no_external": "Нет включённого внешнего relay: переключаться некуда.",
+    "rf_err_all_blocked": "Ни один внутренний relay пока не готов — причины выше.",
+    "rf_err_no_domain": "Домен сервера не настроен, имя для прокси взять негде.",
+    "rf_err_proxy_names_taken": "Имена для прокси уже заняты другими записями: {names}.",
+    "rf_err_busy": "Прокси уже переводятся — дождитесь отчёта.",
+    "rf_err_no_socks": "SOCKS5 на сервере выключен.",
+    "rf_err_socks_unreachable": "Relay {name} не достучался до SOCKS5 на {target}:{port}.",
+    "rf_err_name_not_resolving": "Имя {name} ещё не указывает на {ip} в публичном DNS — повторите через пару минут.",
+    "rf_err_no_ipv4": "IPv4-адрес relay {name} неизвестен.",
+    "relay_failover_main_dead": (
+        "Relay {name} проверил основной сервер, и тот не отвечает ({stage}: {error}). Relay остался на "
+        "текущем апстриме."
+    ),
+    "relay_field_location": "Роль",
+    "relay_agent_status_upstream": "• апстрим по выбору relay: {name} ({at})",
+    "bundle_config_backup": "Резервный адрес той же подписки — если основной не открывается:",
+    "dangerous_relay_failover": "роли relay и failover",
 }

@@ -1,0 +1,895 @@
+#!/usr/bin/python3 -I
+"""vpn-relay-failover — an internal relay chooses its upstream itself (docs/relay-roles.md).
+
+A relay in Russia sees first that the main server is cut off, at a moment when the bot (on
+the main server, the other side of the cut) may not be able to tell it anything. So the
+decision is made here, by a oneshot that vpn-relay-failover.timer runs every 30 s. Without
+/etc/vpn-relay/failover.json — written by `set`, when the bot switches the feature on —
+there is nothing to do and systemd does not even start it.
+
+THE UPSTREAMS. ``main`` is what the relay's .env names (RELAY_UPSTREAM_HOST / _IPV4) and is
+always first; then the external relays of the config, in the admin's order. Every address
+is resolved here, at every pass; a name that does not resolve keeps its last-known address.
+
+ONE PROBE of one upstream (a bare TCP connect proves nothing: a censor lets handshakes
+through and cuts later):
+
+1. TLS on the VPN port (443; `port=` when main's XRAY_PUBLIC_PORT is another) with the working
+   SNI, the certificate verified;
+2. HTTP through it, answered by the decoy site: requests over the ONE connection until
+   32 KB came back — a transfer that stalls half-way is a failure;
+3. a TCP connect to every other forwarded port that is not RELAY_OPTIONAL_TCP_PORTS (2096).
+
+The optional ports (SOCKS5) and UDP (a QUIC version negotiation, no credentials needed) are
+probed and only REPORTED: they never decide a switch.
+
+THE DECISION (`decide`, a pure function):
+
+* the current upstream passes -> its failures are forgotten, nothing changes — even when
+  main is back (sticky);
+* it fails and the relay's own network is broken (vpn-relay-netcheck: dns | egress) -> the
+  failure is not counted, the counter restarts, no switch: this is the relay's problem;
+* N failures in a row within T seconds -> it is dead: ONE switch to the first live upstream
+  by priority whose address differs, not sooner than the minimum interval after the last
+  automatic switch; none alive -> nothing changes, the state says so;
+* back to main: `return`, or — off by default — once main has been stable long enough.
+
+The switch itself is vpn-relay-apply's (`failover-set` / `failover-clear`: one nft
+transaction for every port, then the old flows are dropped).
+
+    vpn-relay-failover run                    one pass (the timer)
+    vpn-relay-failover set sni=<name> [port=<n>] fails=<n> window=<s> interval=<s> return=<s|0>
+                           [via=<id>@<host>,...]
+                                              write the config, then one pass
+    vpn-relay-failover off                    back to the configured upstream, config removed
+    vpn-relay-failover return                 back to main now; refused while main fails the probe
+    vpn-relay-failover status                 config + state (no probe)
+    vpn-relay-failover probe <host>:<port>/<sni> ...
+                                              TLS + one HTTP request to each (at most 8), for the
+                                              bot's checks from this relay's point of view
+
+Every command prints one JSON object. Exit codes: 0 done; 2 a refused argument; 4 failed
+(the JSON says what); 5 another run holds the lock.
+
+State: /var/lib/vpn-relay/failover.json. It is a report and the memory of the counters; the
+truth about the current upstream is /etc/vpn-relay/failover.target (vpn-relay-apply's).
+
+TEST SEAM: VPN_RELAY_FAILOVER_SELFTEST=1 re-roots the paths under VPN_RELAY_FAILOVER_ROOT,
+takes the helpers from VPN_RELAY_FAILOVER_BIN and connects to loopback only.
+
+Stdlib only, no venv: the relay runs it with the system python (python3 -I).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import http.client
+import ipaddress
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess  # noqa: S404 — fixed argv lists of system tools, never a shell
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+VERSION = 1
+SELFTEST = os.environ.get("VPN_RELAY_FAILOVER_SELFTEST") == "1"
+_ROOT = os.environ.get("VPN_RELAY_FAILOVER_ROOT", "") if SELFTEST else ""
+_BIN = os.environ.get("VPN_RELAY_FAILOVER_BIN", "") if SELFTEST else ""
+
+ENV_FILE = "/opt/vpn-service/.env"
+CONFIG_FILE = "/etc/vpn-relay/failover.json"
+TARGET_FILE = "/etc/vpn-relay/failover.target"
+RESOLVED_FILE = "/etc/vpn-relay/upstream.resolved"
+STATE_FILE = "/var/lib/vpn-relay/failover.json"
+LOCK_FILE = "/run/vpn-relay/failover.lock"
+APPLY_HELPER = "/usr/local/sbin/vpn-relay-apply"
+NETCHECK_HELPER = "/usr/local/sbin/vpn-relay-netcheck"
+SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+FILE_MAX = 1 << 20
+
+MAIN = "main"
+VPN_PORT = 443
+MAX_BACKUPS = 4
+MAX_PROBES = 8
+DEFAULT_FAILS, MIN_FAILS, MAX_FAILS = 3, 2, 10
+DEFAULT_WINDOW, MAX_WINDOW = 180, 3600
+# A pass every 30 s plus the time a failing probe takes: N failures need about 45 s each.
+WINDOW_PER_FAIL = 45
+DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL = 600, 60, 86400
+MIN_RETURN, MAX_RETURN = 600, 86400
+# The upstreams nobody uses now are probed this often (and at once when the current fails).
+OTHERS_EVERY = 300
+PROBE_TIMEOUT = 5.0      # one connect / one read
+PROBE_DEADLINE = 12.0    # a whole probe of one upstream
+TRANSFER_BYTES = 32 << 10
+TRANSFER_REQUESTS = 24
+READ_CHUNK = 2 << 10
+UDP_TIMEOUT = 3.0
+ERROR_CHARS = 200
+RESULTS_NET = ("ok", "dns", "egress")
+USER_AGENT = "Mozilla/5.0"
+
+E_OK, E_REFUSED, E_FAILED, E_BUSY = 0, 2, 4, 5
+
+_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+_HOST_RE = re.compile(r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+_PROBE_RE = re.compile(r"(?P<host>[A-Za-z0-9.-]{1,253}):(?P<port>[0-9]{1,5})/(?P<sni>[A-Za-z0-9.-]{1,253})")
+
+
+class Refused(Exception):
+    """An argument or a call that is not accepted (exit 2)."""
+
+
+class Busy(Exception):
+    """Another run holds the lock (exit 5)."""
+
+
+def P(path: str) -> Path:
+    """A host path, re-rooted under the test seam."""
+    return Path(_ROOT + path) if _ROOT else Path(path)
+
+
+def helper(path: str) -> str:
+    return str(Path(_BIN) / Path(path).name) if _BIN else path
+
+
+def note(text: str) -> None:
+    """A line for the journal (stdout carries the JSON)."""
+    print(f"vpn-relay-failover: {text}", file=sys.stderr)
+
+
+# --------------------------------------------------------------------------- #
+# Files
+# --------------------------------------------------------------------------- #
+def read_text(path: Path) -> str:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(FILE_MAX).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(read_text(path) or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_json(path: Path, data: Mapping[str, Any], mode: int = 0o644) -> None:
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def kv(text: str) -> dict[str, str]:
+    """vpn-relay-apply's state files: key=value lines."""
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+
+
+def env_sed_val(text: str, key: str) -> str:
+    """scripts/deploy.sh's env_sed_val (vpn-relay-netcheck's copy): optional `export`,
+    spaces around `=`, an inline `# comment`, quotes, the last assignment wins."""
+    rx = re.compile(r"^\s*(?:export\s+)?" + re.escape(key) + r"\s*=\s*(.*)$")
+    val = ""
+    for line in text.split("\n"):
+        m = rx.match(line)
+        if m:
+            val = m.group(1)
+    val = re.sub(r"\s*#.*$", "", val)
+    for q in ('"', "'"):
+        if len(val) >= 2 and val.startswith(q) and val.endswith(q):
+            val = val[1:-1]
+    return val.rstrip()
+
+
+def ports(raw: str, default: str = "") -> list[int]:
+    found = {int(x) for x in re.split(r"[\s,]+", raw.strip() or default) if x.isdigit() and 1 <= int(x) <= 65535}
+    return sorted(found)[:MAX_PROBES]
+
+
+@contextlib.contextmanager
+def exclusive(wait: float) -> Iterator[None]:
+    path = P(LOCK_FILE)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    deadline = time.monotonic() + wait
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise Busy("another run is in progress") from None
+                time.sleep(0.2)
+        yield
+    finally:
+        os.close(fd)
+
+
+# --------------------------------------------------------------------------- #
+# The config
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Config:
+    sni: str
+    fails: int = DEFAULT_FAILS
+    window: int = DEFAULT_WINDOW
+    interval: int = DEFAULT_INTERVAL
+    return_after: int = 0  # 0 = never by itself
+    backups: tuple[tuple[str, str], ...] = ()
+    port: int = VPN_PORT  # where the upstreams answer TLS
+
+    def as_json(self) -> dict[str, Any]:
+        return {"v": VERSION, "sni": self.sni, "port": self.port, "fails": self.fails, "window": self.window, "interval": self.interval,
+                "return_after": self.return_after, "upstreams": [{"id": i, "host": h} for i, h in self.backups]}
+
+
+def dns_name(value: str, what: str) -> str:
+    name = value.strip().rstrip(".").lower()
+    if not _HOST_RE.fullmatch(name) or name.replace(".", "").isdigit():
+        raise Refused(f"{what} is not a DNS name")
+    return name
+
+
+def usable_ip(value: str) -> bool:
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except ValueError:
+        return False
+    if SELFTEST:
+        return ip.is_loopback
+    return not (ip.is_loopback or ip.is_multicast or ip.is_reserved or ip.is_unspecified or ip.is_link_local)
+
+
+def upstream_host(value: str) -> str:
+    """A backup's host: a DNS name or an IPv4 address."""
+    return value if usable_ip(value) else dns_name(value, "an upstream's host")
+
+
+def number(raw: Any, name: str, low: int, high: int) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)) or not re.fullmatch(r"[0-9]{1,6}", str(raw)):
+        raise Refused(f"{name} is not a number")
+    value = int(raw)
+    if not low <= value <= high:
+        raise Refused(f"{name} is not {low}..{high}")
+    return value
+
+
+def make_config(*, sni: Any, fails: Any, window: Any, interval: Any, return_after: Any,
+                backups: Sequence[tuple[str, str]], port: Any = VPN_PORT) -> Config:
+    n = number(fails, "fails", MIN_FAILS, MAX_FAILS)
+    back = number(return_after, "return", 0, MAX_RETURN)
+    if 0 < back < MIN_RETURN:
+        raise Refused(f"return is not 0 or {MIN_RETURN}..{MAX_RETURN}")
+    if len(backups) > MAX_BACKUPS:
+        raise Refused(f"more than {MAX_BACKUPS} external relays")
+    seen: list[tuple[str, str]] = []
+    for ident, host in backups:
+        if not _ID_RE.fullmatch(ident) or ident == MAIN or ident in {i for i, _ in seen}:
+            raise Refused("an upstream's id is not a relay name of its own")
+        seen.append((ident, upstream_host(host)))
+    return Config(sni=dns_name(str(sni), "sni"), fails=n, window=number(window, "window", n * WINDOW_PER_FAIL, MAX_WINDOW),
+                  interval=number(interval, "interval", MIN_INTERVAL, MAX_INTERVAL), return_after=back,
+                  backups=tuple(seen), port=number(port, "port", 1, 65535))
+
+
+def parse_set(args: Sequence[str]) -> Config:
+    values: dict[str, str] = {}
+    for arg in args:
+        key, sep, value = arg.partition("=")
+        if not sep or key not in {"sni", "port", "fails", "window", "interval", "return", "via"} or key in values:
+            raise Refused(f"unexpected argument {arg[:64]!r}")
+        values[key] = value
+    if "sni" not in values:
+        raise Refused("sni= is missing")
+    backups: list[tuple[str, str]] = []
+    for item in [x for x in values.get("via", "").split(",") if x]:
+        ident, sep, host = item.partition("@")
+        if not sep:
+            raise Refused("via= wants <id>@<host>")
+        backups.append((ident, host))
+    return make_config(sni=values["sni"], fails=values.get("fails", DEFAULT_FAILS),
+                       window=values.get("window", DEFAULT_WINDOW), interval=values.get("interval", DEFAULT_INTERVAL),
+                       return_after=values.get("return", 0), backups=backups, port=values.get("port", VPN_PORT))
+
+
+def load_config() -> Config | None:
+    """The config file, or None when there is none. A damaged one is Refused."""
+    path = P(CONFIG_FILE)
+    if not path.exists():
+        return None
+    data = read_json(path)
+    ups = data.get("upstreams")
+    pairs = [(str(u.get("id", "")), str(u.get("host", ""))) for u in ups if isinstance(u, dict)] if isinstance(ups, list) else []
+    return make_config(sni=data.get("sni", ""), fails=data.get("fails"), window=data.get("window"),
+                       interval=data.get("interval"), return_after=data.get("return_after"), backups=pairs,
+                       port=data.get("port", VPN_PORT))
+
+
+# --------------------------------------------------------------------------- #
+# The probe
+# --------------------------------------------------------------------------- #
+def _error(exc: BaseException) -> str:
+    if isinstance(exc, TimeoutError):
+        return "timed out"
+    return str(getattr(exc, "verify_message", None) or getattr(exc, "strerror", None) or exc or type(exc).__name__)[:ERROR_CHARS]
+
+
+def tls_context() -> ssl.SSLContext:
+    if SELFTEST and os.environ.get("VPN_RELAY_FAILOVER_CA"):
+        return ssl.create_default_context(cafile=os.environ["VPN_RELAY_FAILOVER_CA"])
+    return ssl.create_default_context()
+
+
+class ProbeFailed(Exception):
+    def __init__(self, stage: str, error: str) -> None:
+        super().__init__(error)
+        self.stage = stage
+        self.error = error
+
+
+def _connect(ip: str, port: int, deadline: float) -> socket.socket:
+    if SELFTEST and not ipaddress.ip_address(ip).is_loopback:
+        raise ProbeFailed("tcp", "selftest: loopback only")
+    return socket.create_connection((ip, port), timeout=_left(deadline))
+
+
+def _left(deadline: float) -> float:
+    left = min(PROBE_TIMEOUT, deadline - time.monotonic())
+    if left <= 0:
+        raise TimeoutError("timed out")
+    return left
+
+
+def https(ip: str, port: int, sni: str, *, transfer: int, deadline: float) -> int:
+    """TLS + HTTP to *ip*: the last status. Asks again over the SAME connection until
+    *transfer* bytes of bodies came back (0 = one request), so a connection cut after its
+    first kilobytes shows. A server that closes after an answer has answered."""
+    stage = "tcp"
+    try:
+        sock = _connect(ip, port, deadline)
+        with contextlib.closing(sock):
+            stage = "tls"
+            with tls_context().wrap_socket(sock, server_hostname=sni) as tls:
+                stage = "http"
+                status = got = 0
+                for i in range(TRANSFER_REQUESTS if transfer else 1):
+                    tls.settimeout(_left(deadline))
+                    host = sni if port == 443 else f"{sni}:{port}"
+                    tls.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {USER_AGENT}\r\nAccept: */*\r\n\r\n".encode("ascii"))
+                    answer = http.client.HTTPResponse(tls, method="GET")
+                    try:
+                        answer.begin()
+                    except http.client.RemoteDisconnected:
+                        if i:
+                            return status  # closed between two answers: its right
+                        raise
+                    status, before = answer.status, got
+                    while True:
+                        tls.settimeout(_left(deadline))
+                        # Not read1: before Python 3.12.2 it does not count what is left of the body.
+                        chunk = answer.read(READ_CHUNK)
+                        if not chunk:
+                            break
+                        got += len(chunk)
+                        if got >= transfer > 0:
+                            return status
+                        stage = "cut"
+                    if answer.length:
+                        raise ProbeFailed("cut", f"the body ended {answer.length} bytes early")
+                    if answer.will_close or got == before:
+                        return status
+                    stage = "cut"
+                return status
+    except ssl.SSLCertVerificationError as exc:
+        raise ProbeFailed("cert", _error(exc)) from None
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise ProbeFailed(stage, _error(exc)) from None
+
+
+def tcp_open(ip: str, port: int, deadline: float) -> str:
+    """"" when the connect succeeds, else the error."""
+    try:
+        with contextlib.closing(_connect(ip, port, deadline)):
+            return ""
+    except ProbeFailed as exc:
+        return exc.error
+    except OSError as exc:
+        return _error(exc)
+
+
+# QUIC version negotiation (RFC 9000 §6): services/relay_health.py's probe, without asyncio.
+QUIC_GREASE_VERSION = bytes.fromhex("1a2a3a4a")
+QUIC_MIN_DATAGRAM = 1200
+
+
+def quic_answers(ip: str, port: int) -> bool:
+    """UDP passes both ways: any QUIC server answers a reserved version with Version
+    Negotiation (version 0, our connection ids swapped). No credentials, no handshake."""
+    if SELFTEST and not ipaddress.ip_address(ip).is_loopback:
+        return False
+    dcid, scid = os.urandom(8), os.urandom(8)
+    header = bytes([0xC0]) + QUIC_GREASE_VERSION + bytes([8]) + dcid + bytes([8]) + scid
+    want = b"\x00\x00\x00\x00" + bytes([8]) + scid + bytes([8]) + dcid
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((ip, port))
+            sock.settimeout(UDP_TIMEOUT / 3)
+            for _ in range(3):
+                sock.send(header + bytes(QUIC_MIN_DATAGRAM - len(header)))
+                try:
+                    data = sock.recv(2048)
+                except TimeoutError:
+                    continue
+                if len(data) > 23 and data[0] & 0x80 and data[1:23] == want:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+@dataclass(frozen=True)
+class Ports:
+    """What the relay forwards (its .env): the probe follows it."""
+
+    needed: tuple[int, ...] = ()    # TCP ports beside the VPN port that must connect
+    optional: tuple[int, ...] = ()  # reported only (SOCKS5)
+    udp: int = VPN_PORT             # Hysteria2's; 0: none is forwarded
+    tls: int = VPN_PORT             # the VPN port
+
+
+def load_ports(env: str, tls: int = VPN_PORT) -> Ports:
+    tcp = ports(env_sed_val(env, "RELAY_FORWARD_TCP_PORTS"), "443")
+    optional = [p for p in ports(env_sed_val(env, "RELAY_OPTIONAL_TCP_PORTS")) if p in tcp and p != tls]
+    udp = ports(env_sed_val(env, "RELAY_FORWARD_UDP_PORTS"), "443")
+    return Ports(needed=tuple(p for p in tcp if p != tls and p not in optional), optional=tuple(optional),
+                 udp=VPN_PORT if VPN_PORT in udp else next(iter(udp), 0), tls=tls)
+
+
+def probe_upstream(ip: str, sni: str, what: Ports) -> dict[str, Any]:
+    """The probe of one upstream (the module docstring): {ok, ms, stage, error, ports, udp}."""
+    start = time.monotonic()
+    deadline = start + PROBE_DEADLINE
+    out: dict[str, Any] = {"ok": False, "stage": "", "error": "", "ports": {}, "udp": None}
+    try:
+        https(ip, what.tls, sni, transfer=TRANSFER_BYTES, deadline=deadline)
+        for port in what.needed:
+            error = tcp_open(ip, port, deadline)
+            out["ports"][str(port)] = not error
+            if error:
+                raise ProbeFailed(f"port:{port}", error)
+        out["ok"] = True
+    except ProbeFailed as exc:
+        out["stage"], out["error"] = exc.stage, exc.error
+    out["ms"] = int((time.monotonic() - start) * 1000)
+    if out["ok"]:
+        for port in what.optional:
+            out["ports"][str(port)] = not tcp_open(ip, port, time.monotonic() + PROBE_TIMEOUT)
+        if what.udp:
+            out["udp"] = quic_answers(ip, what.udp)
+    return out
+
+
+def in_parallel(jobs: Mapping[str, Callable[[], dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """Every job at once, each in its own thread; one that hangs past every timeout of its
+    own (a resolver) is a failure, never a hung pass."""
+    results: dict[str, dict[str, Any]] = {}
+    lock = threading.Lock()
+
+    def work(key: str, job: Callable[[], dict[str, Any]]) -> None:
+        result = job()
+        with lock:
+            results[key] = result
+
+    threads = [threading.Thread(target=work, args=item, daemon=True) for item in jobs.items()]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + PROBE_DEADLINE + 4 * PROBE_TIMEOUT
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    with lock:
+        return {key: results.get(key, {"ok": False, "stage": "tcp", "error": "timed out"}) for key in jobs}
+
+
+def resolve(host: str) -> list[str]:
+    """The usable IPv4 addresses of *host* (itself when it is one), sorted; [] = none."""
+    if usable_ip(host):
+        return [host]
+    found: list[str] = []
+
+    def ask() -> None:
+        with contextlib.suppress(OSError, UnicodeError):
+            found.extend(str(i[4][0]) for i in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM))
+
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    thread.join(PROBE_TIMEOUT)
+    return sorted({ip for ip in list(found) if usable_ip(ip)}, key=ipaddress.IPv4Address)
+
+
+# --------------------------------------------------------------------------- #
+# The decision
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Upstream:
+    ident: str
+    ip: str
+    ok: bool
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What one pass does. ``to`` = the upstream to switch to (None — stay)."""
+
+    status: str  # ok | failing | network | waiting | dead | switch
+    fails: tuple[int, ...] = ()
+    to: Upstream | None = None
+    reason: str = ""  # dead | removed | return
+    main_ok_since: int | None = None
+
+
+@dataclass(frozen=True)
+class Memory:
+    """What a pass remembers from the previous ones."""
+
+    fails: tuple[int, ...] = ()       # when the failures of the current run of them happened
+    auto_at: int | None = None        # the last AUTOMATIC switch
+    main_ok_since: int | None = None  # main's current run of passed probes
+
+
+def decide(cfg: Config, memory: Memory, now: int, *, current: Upstream, others: Sequence[Upstream],
+           net: str = "ok", known: bool = True) -> Decision:
+    """The state machine. *others* are every other upstream by priority, probed; *net* is the
+    relay's own network (asked only when *current* fails); *known* — the config still names
+    the current one."""
+    main = current if current.ident == MAIN else next((u for u in others if u.ident == MAIN), None)
+    main_since: int | None = None
+    if main is not None and main.ok:
+        main_since = memory.main_ok_since if memory.main_ok_since is not None and memory.main_ok_since <= now else now
+    # The clock moved back: an interval counted from the future would never end.
+    since_auto = now - memory.auto_at if memory.auto_at is not None and memory.auto_at <= now else None
+    held = since_auto is not None and since_auto < cfg.interval
+    alive = next((u for u in others if u.ok and u.ip != current.ip), None)
+
+    if not known and alive is not None:
+        return Decision("switch", to=alive, reason="removed", main_ok_since=main_since)
+    if current.ok:
+        if (cfg.return_after and current.ident != MAIN and main is not None and main.ok and main_since is not None
+                and now - main_since >= cfg.return_after and not held):
+            return Decision("switch", to=main, reason="return", main_ok_since=main_since)
+        return Decision("ok", main_ok_since=main_since)
+    if net != "ok":
+        return Decision("network", main_ok_since=main_since)
+    fails = (*(t for t in memory.fails if 0 <= now - t <= cfg.window), now)[-cfg.fails:]
+    if len(fails) < cfg.fails:
+        return Decision("failing", fails=fails, main_ok_since=main_since)
+    if alive is None:
+        return Decision("dead", fails=fails, reason="no live upstream", main_ok_since=main_since)
+    if held:
+        return Decision("waiting", fails=fails, reason="interval", main_ok_since=main_since)
+    return Decision("switch", to=alive, reason="dead", main_ok_since=main_since)
+
+
+# --------------------------------------------------------------------------- #
+# A pass
+# --------------------------------------------------------------------------- #
+@dataclass
+class Host:
+    """What a pass asks the host; tests replace the parts."""
+
+    probe: Callable[[str, str, Ports], dict[str, Any]] = probe_upstream
+    resolve: Callable[[str], list[str]] = resolve
+    clock: Callable[[], float] = time.time
+    commands: list[list[str]] = field(default_factory=list)
+
+    def run(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        self.commands.append(list(argv))
+        env = {"PATH": SAFE_PATH if not SELFTEST else os.environ.get("PATH", SAFE_PATH), "LC_ALL": "C"}
+        try:
+            return subprocess.run([helper(argv[0]), *argv[1:]], env=env, capture_output=True, text=True,  # noqa: S603
+                                  errors="replace", timeout=timeout, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return subprocess.CompletedProcess(list(argv), 127, "", _error(exc))
+
+    def network(self) -> str:
+        """vpn-relay-netcheck's word: ok | dns | egress. No answer = ok: then the upstream is
+        judged by its probe, as it would be without the check."""
+        out = self.run([NETCHECK_HELPER, "check"], timeout=30)
+        try:
+            result = json.loads(out.stdout or "{}").get("result")
+        except (ValueError, AttributeError):
+            result = None
+        if result not in RESULTS_NET:
+            note(f"vpn-relay-netcheck gave no answer (exit {out.returncode}): {out.stderr.strip()[:ERROR_CHARS]}")
+            return "ok"
+        return str(result)
+
+    def live_target(self) -> str | None:
+        out = self.run(["nft", "list", "table", "ip", "vpnrelay"], timeout=10)
+        found = set(re.findall(r"dnat to ([0-9.]+):[0-9]+", out.stdout)) if out.returncode == 0 else set()
+        return found.pop() if len(found) == 1 else None
+
+    def follow_main(self) -> bool:
+        """The name of main has a new address (vpn-relay-resolve.timer would see it within 5
+        minutes): the table follows it now. True when the live target changed."""
+        before = self.live_target()
+        return self.run([APPLY_HELPER, "resolve"], timeout=150).returncode == 0 and self.live_target() not in (None, before)
+
+    def switch(self, to: Upstream | None) -> str:
+        """vpn-relay-apply moves every port (None = back to the configured upstream):
+        "" or what went wrong."""
+        argv = [APPLY_HELPER, "failover-clear"] if to is None else [APPLY_HELPER, "failover-set", to.ident, to.ip]
+        out = self.run(argv, timeout=150)
+        for line in (out.stdout + out.stderr).splitlines()[:20]:
+            note(line[:400])
+        if out.returncode == 0:
+            return ""
+        lines = [ln for ln in out.stderr.splitlines() if ln.strip()]
+        return (lines[-1] if lines else f"exit {out.returncode}")[:ERROR_CHARS]
+
+
+def main_address(env: str, host: Host, live: str | None) -> str:
+    """The address `main` has now: the live one while the name still has it."""
+    fixed = env_sed_val(env, "RELAY_UPSTREAM_IPV4")
+    if usable_ip(fixed):
+        return fixed
+    name = env_sed_val(env, "RELAY_UPSTREAM_HOST")
+    found = host.resolve(name) if name else []
+    if live is not None and live in found:
+        return live
+    if found:
+        return found[0]
+    kept = kv(read_text(P(RESOLVED_FILE)))
+    return kept.get("ipv4", "") if name and kept.get("host") == name and usable_ip(kept.get("ipv4", "")) else ""
+
+
+def table(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def int_or_none(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, Any]:
+    """Probe, decide, switch, remember. Returns the new state (also written)."""
+    now = int(host.clock())
+    state = read_json(P(STATE_FILE))
+    seen = table(state.get("upstreams"))
+    env = read_text(P(ENV_FILE))
+    what = load_ports(env, cfg.port)
+    chosen = kv(read_text(P(TARGET_FILE)))
+    on_backup = bool(_ID_RE.fullmatch(chosen.get("id", "")) and chosen.get("id") != MAIN and usable_ip(chosen.get("ipv4", "")))
+    current_id = chosen["id"] if on_backup else MAIN
+    live = host.live_target()
+
+    names = dict(cfg.backups)
+    order = [MAIN, *names]
+    addresses = {MAIN: main_address(env, host, live if not on_backup else None)}
+    for ident, name in cfg.backups:
+        kept = table(seen.get(ident)).get("ip")
+        found = host.resolve(name)
+        addresses[ident] = found[0] if found else (kept if isinstance(kept, str) and usable_ip(kept) else "")
+    current_ip = chosen["ipv4"] if on_backup else (live or addresses[MAIN])
+
+    def probed(targets: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+        def job(ip: str) -> Callable[[], dict[str, Any]]:
+            return lambda: host.probe(ip, cfg.sni, what) if ip else {"ok": False, "stage": "dns", "error": "the name does not resolve"}
+        return in_parallel({key: job(ip) for key, ip in targets.items()})
+
+    current_result = probed({"": current_ip})[""]
+    current_ok = bool(current_result["ok"])
+    if not current_ok and not on_backup and live and addresses[MAIN] not in ("", live) and host.follow_main():
+        note(f"main moved: {live} -> {addresses[MAIN]}")
+        current_ip = addresses[MAIN]
+        current_result = probed({"": current_ip})[""]
+        current_ok = bool(current_result["ok"])
+    others_at = int_or_none(state.get("others_at"))
+    rest = {i: addresses[i] for i in order if i != current_id or (on_backup and addresses[i] != current_ip)}
+    known = current_id in order
+    due = force_all or not current_ok or not known or others_at is None or not 0 <= now - others_at < OTHERS_EVERY
+    if not due and cfg.return_after and current_id != MAIN:
+        results = probed({MAIN: addresses[MAIN]})  # main's stable run is counted every pass
+    else:
+        results = probed(rest) if due else {}
+    net = "ok" if current_ok else host.network()
+
+    rows: dict[str, Any] = {}
+    others: list[Upstream] = []
+    for ident in order:
+        old = table(seen.get(ident))
+        if ident == current_id:
+            rows[ident] = {**current_result, "ip": current_ip, "at": now}
+        elif ident in results:
+            rows[ident] = {**results[ident], "ip": addresses[ident], "at": now}
+        else:
+            rows[ident] = {**old, "ip": addresses[ident]}
+        if ident in rest:
+            # Only a probe of THIS pass makes a candidate.
+            others.append(Upstream(ident, addresses[ident], bool(results.get(ident, {}).get("ok"))))
+
+    memory = Memory(fails=tuple(t for t in state.get("fails") or () if isinstance(t, int)) if state.get("current") == current_id else (),
+                    auto_at=int_or_none(state.get("auto_at")), main_ok_since=int_or_none(state.get("main_ok_since")))
+    step = decide(cfg, memory, now, current=Upstream(current_id, current_ip, current_ok), others=others, net=net, known=known)
+    # Main was not looked at in this pass: its stable run goes on as it was.
+    main_since = step.main_ok_since if MAIN in results or current_id == MAIN else memory.main_ok_since
+
+    out: dict[str, Any] = {
+        "v": VERSION, "at": now, "current": current_id, "ip": current_ip, "status": step.status, "net": net,
+        "fails": list(step.fails), "reason": step.reason, "upstreams": rows, "order": order,
+        "auto_at": memory.auto_at, "main_ok_since": main_since,
+        "others_at": now if due else others_at, "last_switch": state.get("last_switch"), "error": "",
+        "conntrack": conntrack_present(),
+    }
+    if step.to is not None:
+        note(f"{current_id} ({current_ip}) -> {step.to.ident} ({step.to.ip}): {step.reason}"
+             + (f" [{current_result['stage']}: {current_result['error']}]" if not current_ok else ""))
+        error = host.switch(None if step.to.ident == MAIN else step.to)
+        if error:
+            # The counter stays full, so the next pass tries again.
+            out.update(status="switch_failed", error=error, fails=[now] * cfg.fails if step.reason == "dead" else [])
+        else:
+            out.update(status="ok", current=step.to.ident, ip=step.to.ip, fails=[], reason="",
+                       # An upstream the admin took off the list is no flap: the interval does not start.
+                       auto_at=memory.auto_at if step.reason == "removed" else now,
+                       last_switch={"at": now, "from": current_id, "to": step.to.ident, "reason": step.reason, "auto": True,
+                                    "stage": current_result.get("stage", ""), "error": current_result.get("error", "")})
+    elif step.status not in ("ok", state.get("status")):
+        note(f"{current_id} ({current_ip}): {step.status} {step.reason} "
+             f"[{current_result['stage']}: {current_result['error']}; own network: {net}]")
+    write_json(P(STATE_FILE), out)
+    return out
+
+
+def conntrack_present() -> bool:
+    return any((Path(d) / "conntrack").exists() for d in (os.environ.get("PATH", SAFE_PATH) if SELFTEST else SAFE_PATH).split(":"))
+
+
+# --------------------------------------------------------------------------- #
+# Commands
+# --------------------------------------------------------------------------- #
+def answer(data: Mapping[str, Any], code: int = E_OK) -> int:
+    print(json.dumps(data, sort_keys=True))
+    return code
+
+
+def cmd_run(host: Host) -> int:
+    cfg = load_config()
+    if cfg is None:
+        return answer({"ok": True, "enabled": False})
+    return answer({"ok": True, "enabled": True, "state": one_pass(cfg, host)})
+
+
+def cmd_set(args: Sequence[str], host: Host) -> int:
+    cfg = parse_set(args)
+    write_json(P(CONFIG_FILE), cfg.as_json(), 0o600)
+    note(f"config: {json.dumps(cfg.as_json(), sort_keys=True)}")
+    return answer({"ok": True, "enabled": True, "config": cfg.as_json(), "state": one_pass(cfg, host, force_all=True)})
+
+
+def cmd_off(host: Host) -> int:
+    """Back to the configured upstream; the config goes first only when that worked —
+    otherwise the relay would sit on a backup that nothing watches."""
+    error = host.switch(None)
+    if error:
+        return answer({"ok": False, "enabled": True, "error": error}, E_FAILED)
+    P(CONFIG_FILE).unlink(missing_ok=True)
+    P(STATE_FILE).unlink(missing_ok=True)
+    return answer({"ok": True, "enabled": False})
+
+
+def cmd_return(host: Host) -> int:
+    cfg = load_config()
+    if cfg is None:
+        raise Refused("the failover is off on this relay")
+    env = read_text(P(ENV_FILE))
+    before = kv(read_text(P(TARGET_FILE))).get("id", MAIN) or MAIN
+    ip = main_address(env, host, host.live_target())
+    result = host.probe(ip, cfg.sni, load_ports(env, cfg.port)) if ip else {"ok": False, "stage": "dns", "error": "the name does not resolve"}
+    if not result["ok"]:
+        return answer({"ok": False, "reason": "main_dead", "stage": result["stage"], "error": result["error"]}, E_FAILED)
+    error = host.switch(None)
+    if error:
+        return answer({"ok": False, "reason": "switch_failed", "error": error}, E_FAILED)
+    now = int(host.clock())
+    state = read_json(P(STATE_FILE))
+    if before != MAIN:
+        state["last_switch"] = {"at": now, "from": before, "to": MAIN, "reason": "manual", "auto": False, "stage": "", "error": ""}
+    state.update(v=VERSION, at=now, current=MAIN, ip=ip, status="ok", fails=[], error="", reason="", main_ok_since=now)
+    write_json(P(STATE_FILE), state)
+    note(f"{before} -> {MAIN} ({ip}): by hand")
+    return answer({"ok": True, "enabled": True, "state": state})
+
+
+def cmd_status() -> int:
+    try:
+        cfg = load_config()
+    except Refused as exc:
+        return answer({"ok": False, "enabled": True, "error": str(exc)}, E_FAILED)
+    if cfg is None:
+        return answer({"ok": True, "enabled": False})
+    return answer({"ok": True, "enabled": True, "config": cfg.as_json(), "state": read_json(P(STATE_FILE))})
+
+
+def cmd_probe(args: Sequence[str], host: Host) -> int:
+    if not 1 <= len(args) <= MAX_PROBES:
+        raise Refused(f"1..{MAX_PROBES} targets")
+    jobs: dict[str, Callable[[], dict[str, Any]]] = {}
+    for arg in args:
+        m = _PROBE_RE.fullmatch(arg)
+        if m is None or not 1 <= int(m.group("port")) <= 65535:
+            raise Refused(f"a target is <host>:<port>/<sni>, not {arg[:80]!r}")
+        jobs[arg] = _probe_job(upstream_host(m.group("host")), int(m.group("port")), dns_name(m.group("sni"), "the SNI"), host)
+    results = in_parallel(jobs)
+    # A failure means nothing while the relay's own network is broken.
+    net = "ok" if any(r["ok"] for r in results.values()) else host.network()
+    return answer({"ok": True, "net": net, "targets": results})
+
+
+def _probe_job(name: str, port: int, sni: str, host: Host) -> Callable[[], dict[str, Any]]:
+    def job() -> dict[str, Any]:
+        start = time.monotonic()
+        found = host.resolve(name)
+        if not found:
+            return {"ok": False, "stage": "dns", "error": "the name does not resolve", "ip": ""}
+        try:
+            status = https(found[0], port, sni, transfer=0, deadline=time.monotonic() + PROBE_DEADLINE)
+        except ProbeFailed as exc:
+            return {"ok": False, "stage": exc.stage, "error": exc.error, "ip": found[0]}
+        return {"ok": True, "stage": "", "error": "", "ip": found[0], "http": status, "ms": int((time.monotonic() - start) * 1000)}
+    return job
+
+
+def main(argv: Sequence[str], host: Host | None = None) -> int:
+    host = Host() if host is None else host
+    cmd, args = (argv[0], argv[1:]) if argv else ("", [])
+    try:
+        if cmd not in ("set", "probe") and args:
+            raise Refused(f"{cmd[:32]!r} takes no arguments")
+        if cmd == "status":
+            return cmd_status()
+        if cmd == "probe":
+            return cmd_probe(args, host)
+        if cmd == "run":
+            with exclusive(0):
+                return cmd_run(host)
+        commands: dict[str, Callable[[], int]] = {
+            "set": lambda: cmd_set(args, host), "off": lambda: cmd_off(host), "return": lambda: cmd_return(host)}
+        if cmd not in commands:
+            raise Refused("usage: vpn-relay-failover run | set <key=value>... | off | return | status | probe <target>...")
+        with exclusive(90):
+            return commands[cmd]()
+    except Refused as exc:
+        note(str(exc))
+        return answer({"ok": False, "reason": "refused", "error": str(exc)}, E_REFUSED)
+    except Busy as exc:
+        return answer({"ok": False, "reason": "busy", "error": str(exc)}, E_OK if cmd == "run" else E_BUSY)
+    except OSError as exc:
+        note(_error(exc))
+        return answer({"ok": False, "reason": "failed", "error": _error(exc)}, E_FAILED)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

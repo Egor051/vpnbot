@@ -188,9 +188,11 @@ it at will, so a bucket per address would be no limit at all (an IPv4-mapped pee
 address). A peer inside a hub's source IPs (the fallback mode) is limited per **token hash**
 instead, since every client behind the hub shares its address — see
 [relay.md](relay.md#through-the-hub-the-subscription-limit-ssh-probe-health-anomaly-detection) —
-and the tokens that resolve to nothing through the hubs share one budget,
-`SUBSCRIPTION_HUB_MISS_PER_MINUTE` misses a minute: while it is spent, a token not served since the
-start gets `429` before it is looked up, a token already served is not affected. A refusal never extends the window, and it is logged at `WARNING` with the
+and so is one inside the source IPs of a relay with a role ([relay-roles.md](relay-roles.md)). The tokens
+that resolve to nothing through a hub or a relay spend its budget, each has its own,
+`SUBSCRIPTION_HUB_MISS_PER_MINUTE` misses a minute: while it is spent, a token of no active
+subscription gets `429` instead of a lookup, the subscriptions themselves are not affected (one issued
+within the last 10 seconds may have to ask again). A refusal never extends the window, and it is logged at `WARNING` with the
 bucket only.
 
 ### Response headers
@@ -201,6 +203,7 @@ bucket only.
 | `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours). |
 | `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic under the **«за всё время» (all time, deleted keys included)** scope — the same second line the personal cabinet and the admin user card print, off the same query (`repositories/traffic_scope.py`, `ALL_TIME`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. |
 | `Cache-Control` | `no-store` — the body is a live credential set. |
+| `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [relay-roles.md](relay-roles.md#subscriptions-for-russia)), else through the hub when the fallback mode's «fallback-url в подписке» is on. Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
 
 `total=` is deliberately **never** emitted: this deployment has no traffic quota, so any value
 there would be invented, and clients read a fabricated quota as a hard limit.
@@ -272,6 +275,12 @@ guard before any service is reached. There is **no new button in the main menu**
 - **Revoke** confirms, then cascades to the children and rotates the token, so the URL the user
   already holds is dead. **Delete** confirms, then removes the children before the bundle row.
   **Note** reuses the per-key note wizard.
+
+## The request limit behind a relay
+
+Everybody who comes through the hub or a relay with a [role](relay-roles.md) is seen from one address,
+the relay's. For those addresses `SUBSCRIPTION_RATE_LIMIT_*` counts by token, not by address; for all
+others by address, as always.
 
 ## Which host a subscription is fetched through
 

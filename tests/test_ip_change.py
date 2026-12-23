@@ -479,6 +479,23 @@ async def test_verify_asks_the_hub_until_it_forwards_to_the_new_address(fb: Fall
     assert clock.sleeps.count(30.0) == 1, "it waited one interval for the relay to re-resolve"
 
 
+@pytest.mark.parametrize("sees", [True, False])
+async def test_verify_takes_the_word_of_a_relay_that_left_main(fb: Fallback, sees: bool) -> None:
+    """docs/relay-roles.md: an internal relay on a backup upstream forwards there, and goes on
+    probing main under its new address — that is the check from outside. Main it does not
+    reach is a failure however alive the backup is."""
+    await prod_world(fb)
+    service = ip_world(fb, shell=FakeShell(addresses=(NEW,)), egress=[NEW], clock=Clock())
+    run = _run()
+    await service.apply_part(run, (await service.plan_part(run))["digest"])
+    reply = _status(fb, "203.0.113.200")
+    state = {"current": "he2", "ip": "203.0.113.200", "status": "ok", "upstreams": {
+        "main": {"ip": NEW, "ok": sees, "stage": "" if sees else "cut"}, "he2": {"ip": "203.0.113.200", "ok": True}}}
+    fb.client.replies["status"] = AgentReply(0, {**reply.payload, "failover": {"enabled": True, "state": state}})
+    result = await service.verify_part(run)
+    assert result["ok"] is sees, result
+
+
 async def test_verify_fails_when_no_relay_sees_the_new_address(fb: Fallback) -> None:
     await prod_world(fb)
     clock = Clock()

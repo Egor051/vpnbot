@@ -53,6 +53,11 @@ class RelayUnavailable(InvalidOperation):
         self.relay = relay
 
 
+def _networks_of(relays: Iterable[Relay]) -> tuple[ipaddress.IPv4Network, ...]:
+    """The source IPs of *relays*, each once, in order."""
+    return tuple(dict.fromkeys(network for relay in relays for network in relay.source_ips))
+
+
 @dataclass(frozen=True, slots=True)
 class RelaySnapshot:
     """An immutable copy of the ``relays`` table, ordered by ``id``.
@@ -81,12 +86,15 @@ class RelaySnapshot:
     def hub_networks(self) -> tuple[ipaddress.IPv4Network, ...]:
         """The source IPs of every hub: in the fallback mode the main server sees
         EVERY relayed client — and every RU relay — come from these."""
-        networks: list[ipaddress.IPv4Network] = []
-        for relay in self.hubs:
-            for network in relay.source_ips:
-                if network not in networks:
-                    networks.append(network)
-        return tuple(networks)
+        return _networks_of(self.hubs)
+
+    @property
+    def shared_networks(self) -> tuple[ipaddress.IPv4Network, ...]:
+        """The source IPs behind which many subscribers stand: every hub, every internal
+        relay (docs/relay-roles.md: the subscription's second URL goes through it) and every
+        external one (an internal relay's upstream). A limit per address would be one limit
+        for all of them."""
+        return _networks_of(relay for relay in self.relays if relay.is_hub or relay.location is not None)
 
     def get(self, name: str) -> Relay | None:
         """The relay named *name*, enabled or not; None when there is none."""
@@ -111,6 +119,11 @@ class RelaySnapshot:
         """Relays new all-in-one bundles get members through: enabled AND in subscriptions."""
         return tuple(relay for relay in self.relays if relay.enabled and relay.in_subscriptions)
 
+    @property
+    def locations(self) -> dict[str, str | None]:
+        """{relay: 'internal' / 'external' / None} — for the routes of a template."""
+        return {relay.name: relay.location for relay in self.relays}
+
     def group_of(self, relay: str | None) -> int:
         """Where a key's relay sorts among the subscription's groups.
 
@@ -133,12 +146,7 @@ class RelaySnapshot:
         that have not reconnected yet, so its addresses stay excluded from
         anomaly detection until the relay is deleted.
         """
-        networks: list[ipaddress.IPv4Network] = []
-        for relay in self.relays:
-            for network in relay.source_ips:
-                if network not in networks:
-                    networks.append(network)
-        return tuple(networks)
+        return _networks_of(self.relays)
 
 
 EMPTY_RELAYS = RelaySnapshot()

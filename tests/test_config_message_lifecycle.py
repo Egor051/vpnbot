@@ -645,7 +645,7 @@ def _patch_bundle_handler(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr("bot.handlers.key_bundles.ensure_private_callback", allow_private)
     monkeypatch.setattr("bot.handlers.key_bundles.safe_edit_message_text", fake_edit)
     monkeypatch.setattr("bot.handlers.key_bundles.require_subscription_ui", lambda services: None)
-    monkeypatch.setattr("bot.handlers.key_bundles.bundle_config_text", lambda b, s, available: "bundle config text")
+    monkeypatch.setattr("bot.handlers.key_bundles.bundle_config_text", lambda b, s, available, backup_host=None: "bundle config text")
 
     async def full_availability(services: object) -> Availability:
         return FULL_AVAILABILITY

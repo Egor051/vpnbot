@@ -5,7 +5,8 @@ name's shape:
 
 * OWNERS — the records the bot itself writes and keeps (``dns_records``: the server's
   domain of the first setup, the fallback hub's origin; ``failover_names``: the fallback
-  mode's failover set, switched between main and the hub). An owned record is changed
+  mode's failover set, switched between main and the hub; ``relay_names``: the proxies'
+  name and a dead internal relay's, docs/relay-roles.md). An owned record is changed
   in the DNS editor only after a separate «это сломает …» warning (services/dns.py
   refuses the write without it): the bot rewrites it on its next switch / IP change, or
   refuses to, if it now points somewhere the bot does not know.
@@ -36,7 +37,7 @@ ADDRESS_TYPES = frozenset({"A", "AAAA", "CNAME"})
 # The bot writes A records only (services/dns.py write_a / upsert_a, the failover switch).
 OWNED_TYPES = frozenset({"A"})
 # An owner kind → the i18n key of what the change breaks (i18n ``dns_owner_*``).
-OWNER_KINDS = ("host", "fallback_origin", "failover")
+OWNER_KINDS = ("host", "fallback_origin", "failover", "relay_name")
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +114,8 @@ class DnsImpact:
                 _add(owners, row.name, Owner(row.purpose, _key(row.name)))
         for name in await self.failover.list_names():
             _add(owners, name.name, Owner("failover", _key(name.name)))
+        for held in await self.relays.list_names():
+            _add(owners, held.name, Owner("relay_name", _key(held.name)))
         dependents: dict[str, list[Dependent]] = {}
         for kind, detail, value in self._settings_names():
             _add(dependents, value, Dependent(kind, detail))

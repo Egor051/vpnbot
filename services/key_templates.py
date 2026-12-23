@@ -9,7 +9,8 @@ subscription process and the tests all use it.
     composition seam's vocabulary, services/key_bundles.member_name);
   * route — ``direct`` (main), ``relay:<name>`` (that relay) or ``relays`` (every relay
     enabled and «в подписках»: one group per relay, at the place of the first such
-    member — today's behaviour);
+    member — today's behaviour), ``relays:internal`` / ``relays:external`` (the same, only
+    the relays of that role, docs/relay-roles.md);
   * name — a name template, or ``None``: the kind's own naming rule
     (services/key_naming.py), byte for byte what a subscription served before templates.
 * The two built-ins (``basic`` / ``extended``) are today's compositions with ``None``
@@ -40,6 +41,11 @@ KINDS: tuple[str, ...] = ("basic", "extended")
 VISIBILITIES: tuple[str, ...] = ("approved", "admins")
 ROUTE_DIRECT = "direct"
 ROUTE_RELAYS = "relays"
+# The same for the relays of one role; the key is ``relays.location``.
+ROUTE_INTERNAL = "relays:internal"
+ROUTE_EXTERNAL = "relays:external"
+# A route of a GROUP of relays → the role it takes (None: any).
+GROUP_ROUTES: dict[str, str | None] = {ROUTE_RELAYS: None, ROUTE_INTERNAL: "internal", ROUTE_EXTERNAL: "external"}
 ROUTE_RELAY_PREFIX = "relay:"
 _RELAY_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
@@ -164,7 +170,7 @@ def dump_members(members: Sequence[TemplateMember]) -> str:
 
 
 def route_ok(route: str) -> bool:
-    if route in (ROUTE_DIRECT, ROUTE_RELAYS):
+    if route == ROUTE_DIRECT or route in GROUP_ROUTES:
         return True
     return route.startswith(ROUTE_RELAY_PREFIX) and bool(_RELAY_NAME_RE.match(route[len(ROUTE_RELAY_PREFIX):]))
 
@@ -231,18 +237,21 @@ def dump_placeholders(items: Sequence[Placeholder]) -> str:
 # ── composition ──────────────────────────────────────────────────────────────
 
 
-def expand(members: Sequence[TemplateMember], relays: Sequence[str]) -> tuple[Expanded, ...]:
+def expand(
+    members: Sequence[TemplateMember], relays: Sequence[str], locations: Mapping[str, str | None] | None = None,
+) -> tuple[Expanded, ...]:
     """The slots a template asks for, in serving order. *relays*: the relays enabled and
-    «в подписках», in relay order. ``relays`` members expand at the place of the first one,
-    one group per relay (each group in the members' order) — so a built-in expands exactly
-    to services.key_bundles.bundle_composition. A ``relay:<name>`` member counts only while
+    «в подписках», in relay order; *locations*: their roles (a relay without one belongs to
+    neither «внутренние» nor «внешние»). ``relays`` members expand at the place of the first
+    one, one group per relay (each group in the members' order) — so a built-in expands
+    exactly to services.key_bundles.bundle_composition; ``relays:internal`` and
+    ``relays:external`` do the same, each for its own relays. A ``relay:<name>`` member counts only while
     that relay is in *relays*: a relay switched off or kept out of subscriptions gives no
     member, pinned or not (the relay card's «в подписках» adds and removes them all). A
     slot named twice is kept once."""
     out: list[Expanded] = []
     seen: set[tuple[str, str | None]] = set()
-    group = [m for m in members if m.route == ROUTE_RELAYS]
-    placed = False
+    placed: set[str] = set()
 
     def add(member: str, relay: str | None, name: str | None) -> None:
         if (member, relay) not in seen:
@@ -250,12 +259,15 @@ def expand(members: Sequence[TemplateMember], relays: Sequence[str]) -> tuple[Ex
             out.append(Expanded(member, relay, name))
 
     for m in members:
-        if m.route == ROUTE_RELAYS:
-            if not placed:
-                placed = True
+        if m.route in GROUP_ROUTES:
+            if m.route not in placed:
+                placed.add(m.route)
+                role = GROUP_ROUTES[m.route]
                 for relay in relays:
-                    for g in group:
-                        add(g.member, relay, g.name)
+                    if role is None or (locations or {}).get(relay) == role:
+                        for g in members:
+                            if g.route == m.route:
+                                add(g.member, relay, g.name)
             continue
         if m.relay is None or m.relay in relays:
             add(m.member, m.relay, m.name)

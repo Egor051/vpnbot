@@ -149,6 +149,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf` | repo-managed (`unit`) | deploy.sh | `ExecCondition=vpn-relay-reboot check`: прогон пропускается, пока идёт обновление, откат, деплой или переезд SSH-порта либо против `vpn-pkg-update reboot-guard` |
 | `/usr/local/sbin/vpn-relay-reboot` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | рендерит слот и защищает перезагрузку |
 | `/usr/local/sbin/vpn-relay-netcheck` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | проверка сети: `status` агента (`net`) и гейт обновления — [relay.ru.md](relay.ru.md#если-у-relay-не-работает-сеть); только чтение, DNS хоста не трогает |
+| `/usr/local/sbin/vpn-relay-failover` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | выбор апстрима внутренним relay — [relay-roles.ru.md](relay-roles.ru.md); запускают `vpn-relay-failover.timer` и агент, до включения в боте ничего не делает |
 | `/etc/systemd/system/vpn-pkg-check.service`, `.timer`, `/usr/local/sbin/vpn-pkg-update` | repo-managed (`unit`, `OUT_OF_REPO_HELPERS`) | deploy.sh | как на main: ежедневная проверка пакетов ОС; запросы агента `pkg-*` запускают тот же движок, обновление — в `vpn-pkg-update.service` (плановый ребут его ждёт) — [packages.ru.md](packages.ru.md) |
 | `/etc/cloud/cloud-init.disabled` | repo-managed (`plain`) | deploy.sh | cloud-init выключен |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf`, `/etc/sudoers.d/90-cloud-init-users` | retired | — | вход по паролю и `NOPASSWD:ALL` от cloud-init |

@@ -18,6 +18,10 @@ bot: **🛡 Админ-панель → 🧩 Протоколы и маршру�
 A new relay is added with [one command from the bot](#installing-a-relay-with-one-command) —
 **«➕ Добавить relay»** is the only way to create one.
 
+**Where it stands.** An internal relay (in Russia) can probe its upstreams and leave a dead one by
+itself, and carry SOCKS5 and the subscription's backup address: [relay-roles.md](relay-roles.md). All of
+it is off by default, and a relay then works as described here.
+
 ## Topology
 
 ```
@@ -236,7 +240,9 @@ either:
    missing, main unreachable (one retry), `404`, a port that failed, more than 4 SSH ports, an SSH
    port that is also forwarded (main would reach itself through the DNAT) — leaves the filter
    PENDING with the reason in `input-status` and in DEPLOY OK; the dead-man reverts it unless
-   `input-confirm` comes, which works exactly as before. The probe never fails `apply`.
+   `input-confirm` comes, which works exactly as before. The probe never fails `apply`. While the
+   relay is on a backup upstream ([relay-roles.md](relay-roles.md)) there is no probe: main would see
+   the external relay's address and test SSH there, not here.
 
 What it needs:
 
@@ -285,6 +291,7 @@ helper for `HYSTERIA2_PORT`): optional `export`, spaces around `=`, quotes, trai
 | `RELAY_UPSTREAM_HOST` | — | its DNS name instead (exactly one of the two; the installer writes this one) — [a DNS name as the upstream](#a-dns-name-as-the-upstream). |
 | `RELAY_FORWARD_TCP_PORTS` | `443` | Comma-separated, 1..65535; each forwarded 1:1. |
 | `RELAY_FORWARD_UDP_PORTS` | `443` | Same for UDP (Hysteria2). |
+| `RELAY_OPTIONAL_TCP_PORTS` | — | Those of the forwarded TCP ports (never 443) whose silence is a `check` warning, not exit `13`: the SOCKS5 port, which may be down while the VPN works. Written by the agent ([relay-roles.md](relay-roles.md#socks5-must-not-look-like-a-dead-upstream)). |
 | `RELAY_WAN_IFACE` | the IPv4 default-route interface | WAN interface of the DNAT/masquerade rules. Without it the helper refuses a host with no default route or with default routes through several interfaces. |
 | `RELAY_CHECK_SNI` | — | When set (and 443 is forwarded), `vpn-relay-apply check` also does a TLS handshake to the upstream with this SNI and **verifies the certificate**. Use the main server's `XRAY_SNI`: REALITY hands an unknown client to its decoy, whose certificate is valid for that name. |
 | `RELAY_CONNTRACK_MAX` | `65536` | `net.netfilter.nf_conntrack_max`, an integer in 8192..1048576. Every relayed flow is one conntrack entry; when the table is full the kernel drops new flows. |
@@ -309,7 +316,9 @@ before anything is applied, like a bad port.
 | `input-confirm` | Keep the input filter: from a NEW ssh session, while the dead-man is armed. Stops the timer, writes `/etc/vpn-relay/input.confirmed` (`confirmed_by=ssh-session`) — the same path main's probe takes. |
 | `input-off` | Remove `table inet vpnrelay_input` only, the reason to the journal. What the dead-man runs; by hand it lasts until the next apply. |
 | `input-status` | The input filter's state in one line (DEPLOY OK prints it). |
-| `resolve` | `RELAY_UPSTREAM_HOST` only: resolve again and apply when the live DNAT target is no longer one of its addresses (what `vpn-relay-resolve.timer` runs every 5 minutes). |
+| `resolve` | `RELAY_UPSTREAM_HOST` only: resolve again and apply when the live DNAT target is no longer one of its addresses (what `vpn-relay-resolve.timer` runs every 5 minutes). Does nothing while the relay is on a backup upstream. |
+| `failover-set <id> <ipv4>` | Every forwarded port to another upstream in one nft transaction, then the conntrack entries of the old address are dropped. The choice is in `/etc/vpn-relay/failover.target` and survives `apply` and a reboot. Run by `vpn-relay-failover` ([relay-roles.md](relay-roles.md)). |
+| `failover-clear` | The same, back to the upstream of `.env`. |
 
 Exit codes: `0` ok · `2` usage · `3` bad/missing `.env` value · `4` WAN interface unresolved ·
 `5` not root / tool missing · `6` nft rejected the ruleset (live tables unchanged) · `7` the
@@ -684,6 +693,8 @@ what the installer installs and what the host check expects — never a hard-cod
 | `vpn-relay.service` | installed verbatim, enabled, reloaded when running — started when not (`systemctl reload-or-restart`: `vpn-relay-apply apply`, no stop in between) |
 | `vpn-relay-resolve.timer` | installed verbatim, enabled, started when it is not active |
 | `vpn-relay-resolve.service` | installed verbatim only — its timer runs it; the deploy never starts it |
+| `vpn-relay-failover.timer` | installed verbatim, enabled, started when it is not active |
+| `vpn-relay-failover.service` | installed verbatim only — its timer runs it; without `/etc/vpn-relay/failover.json` (until the bot switches the [failover](relay-roles.md) on) systemd skips the start |
 
 A unit whose installed copy already matches is not rewritten: a second deploy reports every
 unit `synced` and changes none of them. The [host invariants](host-state.md#effective-state)
@@ -1860,12 +1871,13 @@ ready link is in «Прокси».
   token is looked up. The hubs' networks are cached in the subscription process for 30 s (an
   expired cache is re-read by one request, the others wait for it) so the limiter does not read
   the database per request. Cycling random tokens through the hub is not held back by the
-  per-token limit, so the misses have **one budget for all hubs**: `SUBSCRIPTION_HUB_MISS_PER_MINUTE`
+  per-token limit, so the misses have **a budget, one per hub or relay with a role**: `SUBSCRIPTION_HUB_MISS_PER_MINUTE`
   (default 60) well-formed tokens a minute that resolve to nothing (malformed tokens never reach
-  the database and cost nothing). While it is spent, a token the endpoint has not served since its
-  start gets the same `429` **before** the lookup (so the refusal says nothing about the token),
-  and the endpoint logs it once per window; a token it has served is looked up as before, so the
-  subscribers that work keep working. `0` turns the budget off.
+  the database and cost nothing). While it is spent, a token of no active subscription gets a `429`
+  instead of a lookup of its own, and the endpoint logs it once per window. The subscriptions are
+  served as before, whoever spent the budget: meanwhile the endpoint reads the list of the active
+  tokens at most once per 10 s and keeps only their hashes (a subscription issued since the last read
+  comes through after the next one). `0` turns the budget off.
 - **`POST /relay/ssh-probe`** ([above](#main-confirms-the-filter-post-relayssh-probe)) answers
   **404** when the caller's IP is inside the source IPs of **any** hub (enabled or not), even when
   an ordinary relay covers that address too. A hub masquerades the subscription port: in the

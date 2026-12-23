@@ -8,6 +8,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Internal and external relays, failover from inside** («🛰 Relay» → «🧭 Роли и failover», SUPERADMIN;
+  off by default — with external relays only, or every switch off, nothing changes, and the screen says
+  which mode it is). A relay has a role (schema v50, `relays.location`): *internal* — in Russia, where
+  the clients connect — or *external*; the migration sets what the data says (the hub → external; managed
+  through the hub, 🇷🇺 in the label or named `ru…` → internal), the rest the admin chooses. docs/relay-roles.md.
+  - An internal relay probes its upstreams every 30 s **by itself** (`vpn-relay-failover`, its own
+    timer): a verified TLS handshake, 32 KB of HTTP over one connection, tcp 2096. After N failures in a
+    row within T seconds it moves **every** forwarded port to the next live upstream — main first, then
+    the external relays in the admin's order — in one nft transaction, and drops the conntrack entries
+    of the dead address, TCP and UDP. It stays there while that one lives; back by «↩️ Вернуть на
+    основной», or by the automatic return (off by default); a minimum interval between switches. When
+    its own network is broken (`vpn-relay-netcheck`), nothing is judged and nothing switches.
+  - The bot (agent 15: `failover-set`, `failover-off`, `failover-return`, `probe`) only sets it up and
+    reports: a switch, no live upstream, a switch that failed, each told once and once when it is over.
+  - **SOCKS5 through an internal relay**, by a DNS name of the bot's zone (`px.<zone>`): the links change
+    after the port and the name are proven; one message with the new link, after the admin confirms.
+  - **A second update URL** for subscriptions through the internal relay (`fallback-url` and the
+    «Конфиг» screen), and **checks from Russia** every 30 minutes, made by an internal relay: both URLs,
+    and at least two independent ways to the keys for every subscription, by the keys it has — one way
+    only is an alert, and so is a subscription whose every relay is switched off. The bot warns before the
+    URL is switched on: root on that relay can read the tokens of the subscriptions updated through it.
+  - **A dead internal relay** (no other internal relay reaches it either): its names move to another
+    internal relay that passes traffic, a name Cloudflare did not take is tried again; a single one is an alert. Only while the
+    failover, SOCKS5 through a relay or the backup URL is on. An alert no admin received is repeated.
+  - Subscription templates: the routes «внутренние relay» and «внешние relay». The subscription's
+    request limit counts by token behind any relay with a role, and the budget of unknown tokens
+    (`SUBSCRIPTION_HUB_MISS_PER_MINUTE`) is per relay; while it is spent every active subscription is
+    still served, not only those served since the endpoint's start. The relay deploy installs `conntrack`,
+    the helper and its units; `[deploy:warn conntrack_missing]` when the package did not install.
 - **Subscription and key templates** («🔗 All-in-One» → «🧩 Шаблоны подписок и ключей», SUPERADMIN):
   what an all-in-one subscription holds and what the client calls its keys are templates now. The
   old basic / extended are the two built-ins (schema v49: `bundle_templates`, `key_bundles.template_id`,

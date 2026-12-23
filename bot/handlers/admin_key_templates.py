@@ -60,6 +60,8 @@ from services.key_templates import (
     MEMBERS,
     PLACEHOLDER_NAME_RE,
     ROUTE_DIRECT,
+    ROUTE_EXTERNAL,
+    ROUTE_INTERNAL,
     ROUTE_RELAY_PREFIX,
     ROUTE_RELAYS,
     VISIBILITIES,
@@ -596,7 +598,7 @@ async def tpl_member_add_route(callback: CallbackQuery, services: Services) -> N
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^tpl:mr:\d{1,9}:\d{1,2}:(d|a|r:[a-z0-9][a-z0-9-]{0,31})$"))
+@router.callback_query(F.data.regexp(r"^tpl:mr:\d{1,9}:\d{1,2}:(d|a|i|e|r:[a-z0-9][a-z0-9-]{0,31})$"))
 async def tpl_member_add_done(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Add the member at the end (its name: the style's until one is set)."""
     try:
@@ -607,10 +609,9 @@ async def tpl_member_add_done(callback: CallbackQuery, services: Services, state
         member_index = int(raw_member)
         if member_index >= len(MEMBERS):
             raise InvalidCallbackData(t("invalid_callback_btn"))
-        if route_parts == ["d"]:
-            route = ROUTE_DIRECT
-        elif route_parts == ["a"]:
-            route = ROUTE_RELAYS
+        fixed = {"d": ROUTE_DIRECT, "a": ROUTE_RELAYS, "i": ROUTE_INTERNAL, "e": ROUTE_EXTERNAL}
+        if route_parts[0] in fixed:
+            route = fixed[route_parts[0]]
         else:
             name = route_parts[1]
             if not _RELAY_RE.match(name) or name not in {r.name for r in services.relays.snapshot.relays}:

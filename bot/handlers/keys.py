@@ -28,6 +28,7 @@ from bot.bundles import (
     bundle_detail_text,
     bundle_has_vless,
     bundle_kind_prompt,
+    subscription_backup_host,
     bundle_note_confirm_text,
     bundle_template_name,
     require_subscription_ui,
@@ -880,6 +881,7 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
                     available=await current_availability(services),
                     relays=services.relays.snapshot,
                     main_basic_visible=await services.relays.main_in_basic(),
+                    backup_host=subscription_backup_host(services),
                 ),
                 reply_markup=bundle_actions_keyboard(
                     bundle_result.bundle, has_vless=bundle_has_vless(list(bundle_result.keys))

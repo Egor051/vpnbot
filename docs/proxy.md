@@ -18,6 +18,22 @@ relevant env flags (see [Configuration](configuration.md)).
   [WARP → WARP proxy egress](warp.md#warp-proxy-egress-masking-the-proxies-outbound-ip) and
   `deploy/danted-warp.conf` before changing it.
 
+## Through an internal relay
+
+With an internal relay (in Russia) SOCKS5 can be handed out through it **always**, not only in the
+fallback mode: «🛰 Relay» → «🧭 Роли и failover» → «🧦 SOCKS5 через relay» (off by default,
+[relay-roles.md](relay-roles.md)).
+
+- **The address** in the links is a DNS name (`px.<zone>`), not an IP. When the relay dies or changes,
+  the bot moves the name and the links stay the same.
+- **The order.** The port is added on the external relays and the internal one, the relay reaches it,
+  the DNS record is created and the public resolvers show it — and only then do the links change. Any
+  failure leaves them as they were.
+- **The announcement.** One message with the new link, only after «📣 Разослать пользователям с прокси новую ссылку».
+- **Switched off**, the links carry `SOCKS5_HOST` again and the name points at the main server, so
+  the links handed out keep working.
+- MTProto is not handed out through a relay.
+
 ## Through the hub in the fallback mode
 
 In the [fallback mode](relay.md#fallback-mode-hub) main's IP is banned at the border, and a proxy handed

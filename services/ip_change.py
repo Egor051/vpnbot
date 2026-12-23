@@ -81,6 +81,7 @@ from services.dns import DnsService
 from services.errors import InvalidOperation, ServiceError
 from services.fallback import FallbackService, check_reaches
 from services.relay import select_hub
+from services.relay_failover import main_seen
 from services.relay_pairing import valid_dns_name
 from services.relays import RelayService, agent_uninstalled
 from services.wizard import Ask, WizardError, WizardService
@@ -857,6 +858,12 @@ class IpChangeService:
                     continue
                 live = payload.get("live_target")
                 reaches, _missing = check_reaches(payload, new, [port])
+                away = main_seen(payload.get("failover"))
+                if away is not None:
+                    # An internal relay that left main when its address died stays on the
+                    # backup (docs/relay-roles.md) — and goes on probing main: that is the
+                    # check from outside.
+                    live, reaches = away
                 if live == new and reaches:
                     items.append(_item("green", "outside", f"relay {relay.name} forwards to {new} and reaches {port}/tcp"))
                     await self._audit(run.started_by, "ipchange_verified", run.id, {"relay": relay.name, "new": new})
