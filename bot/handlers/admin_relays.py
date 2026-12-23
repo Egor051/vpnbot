@@ -683,6 +683,34 @@ async def relay_basic_toggle(callback: CallbackQuery, state: FSMContext, service
         await answer_callback_error(callback, exc)
 
 
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":basic:off$"))
+async def relay_basic_hide(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«🙈 Скрыть из базовых подписок» of a relay network alert (services/relay_net.py):
+    hides only — pressed twice, or after someone else hid it, it changes nothing."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        relay_id = _relay_id(callback.data)
+        try:
+            relay = await services.relays.get(callback.from_user.id, relay_id)
+            if relay.basic_visible:
+                if not await require_totp(callback, state, services, action="relay_edit"):
+                    return
+                try:
+                    relay = (await services.relays.update(callback.from_user.id, relay_id, basic_visible=False)).relay
+                except InvalidOperation as exc:
+                    await _refuse_on_card(callback, services, relay_id, service_error_text(exc))
+                    return
+        except NotFound:
+            await _relay_gone(callback, services)
+            return
+        await safe_callback_answer(callback, t("relay_saved_short"))
+        await _show_card(callback, services, relay_id, t("relay_basic_saved_off", label=h(relay.label)))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
 @router.callback_query(F.data == "admin:relays:mainbasic")
 async def relays_main_basic_toggle(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """The main server's «👁 в базовых» (it has no card: the switch is on the list)."""

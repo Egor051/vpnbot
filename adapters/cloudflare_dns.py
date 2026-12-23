@@ -3,13 +3,17 @@
 docs/relay.md «Режим фолбэка (hub)». Three small pieces, all behind one injectable
 HTTP transport so the tests never leave the process:
 
-* :class:`CloudflareDns` — the few Cloudflare API v4 calls the bot needs: verify
-  the token, find the zone of a name (``GET /zones?name=`` walking up its labels —
-  this works with a token that has nothing but «Zone · DNS · Edit» on that zone),
-  read the A/AAAA records of a name, create / patch an A record, create and delete a
-  TXT record (the token check's probe, services/dns.py), delete a record. Every A write
-  sets ``proxied=false`` and ``ttl=60``: a proxied (orange) record would send the VPN to
-  Cloudflare's HTTP proxy, and a long TTL would keep clients on the old address.
+* :class:`CloudflareDns` — the Cloudflare API v4 calls the bot needs: verify the
+  token, find the zone of a name (``GET /zones?name=`` walking up its labels — this
+  works with a token that has nothing but «Zone · DNS · Edit» on that zone), list the
+  zones the token sees and their records page by page, read / create / patch / delete
+  a record of the editable types (:data:`EDITABLE_TYPES`; services/dns.py is THE layer
+  over this one), and the A-record writes of the bot's own names: every one of those
+  sets ``proxied=false`` and ``ttl=60`` — a proxied (orange) record would send the VPN
+  to Cloudflare's HTTP proxy, and a long TTL would keep clients on the old address.
+  HTTP 429 (Cloudflare's rate limit) is waited out — its ``Retry-After``, else 1, 2, 4
+  s — up to :data:`RATE_LIMIT_TRIES` requests; any other failure is a
+  :class:`DnsApiError` carrying Cloudflare's own ``code: message`` text.
 * :func:`doh_resolve_a` — what public resolvers answer for a name RIGHT NOW, asked
   over DNS-over-HTTPS (JSON API of cloudflare-dns.com and dns.google). Never the
   system resolver: the host's own cache (and its TTL) says nothing about clients.
@@ -26,6 +30,7 @@ The token never leaves this module except in the ``Authorization`` header.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -34,9 +39,10 @@ import os
 import re
 import stat
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Generic, Protocol, TypeVar
 from urllib.parse import quote
 
 import aiohttp
@@ -62,6 +68,20 @@ DOH_RESOLVERS: tuple[tuple[str, str], ...] = (
     ("google", "https://dns.google/resolve"),
 )
 _DNS_TYPE_A = 1
+# HTTP 429: Cloudflare's rate limit (1200 requests / 5 min per user). Waited out —
+# Retry-After when it says how long, else 1, 2, 4 s — each pause at most
+# RATE_LIMIT_MAX_WAIT, at most RATE_LIMIT_TRIES requests in all (≤ a minute of waiting).
+RATE_LIMIT_TRIES = 4
+RATE_LIMIT_MAX_WAIT = 20.0
+# The record types the bot creates and edits; every other type is shown read-only.
+EDITABLE_TYPES: tuple[str, ...] = ("A", "AAAA", "CNAME", "TXT", "MX")
+# The types Cloudflare can proxy (the «orange cloud»).
+PROXIABLE_TYPES = frozenset({"A", "AAAA", "CNAME"})
+# ``ttl: 1`` is Cloudflare's «Auto» (and the only TTL of a proxied record).
+AUTO_TTL = 1
+# Cloudflare's own page-size limits: zones 5-50 a page, records up to 5000 (asked for fewer).
+MAX_ZONES_PER_PAGE = 50
+MAX_RECORDS_PER_PAGE = 100
 
 
 class DnsApiError(RuntimeError):
@@ -90,6 +110,19 @@ class HttpReply:
     status: int
     # The parsed JSON body; None when the body is not JSON.
     body: object
+    # The seconds of a ``Retry-After`` header (an HTTP-date or no header: None).
+    retry_after: float | None = None
+
+
+def retry_after_seconds(value: str | None) -> float | None:
+    """``Retry-After: 7`` → 7.0; an HTTP-date, a negative or absurd value → None."""
+    if not value:
+        return None
+    try:
+        seconds = float(value.strip())
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) and 0 <= seconds <= 3600 else None
 
 
 class HttpTransport(Protocol):
@@ -126,6 +159,7 @@ async def aiohttp_transport(
                 allow_redirects=False,
             ) as response:
                 status = response.status
+                retry_after = retry_after_seconds(response.headers.get("Retry-After"))
                 raw = b""
                 while len(raw) <= _MAX_BODY_BYTES:
                     chunk = await response.content.read(64 * 1024)
@@ -140,7 +174,7 @@ async def aiohttp_transport(
         body: object = json.loads(raw.decode("utf-8")) if raw else None
     except (UnicodeDecodeError, ValueError):
         body = None
-    return HttpReply(status=status, body=body)
+    return HttpReply(status=status, body=body, retry_after=retry_after)
 
 
 # ── Cloudflare API ────────────────────────────────────────────────────────────
@@ -150,6 +184,8 @@ async def aiohttp_transport(
 class DnsZone:
     id: str
     name: str
+    # Cloudflare's status of the zone (active, pending, …); "" where it was not asked.
+    status: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +196,45 @@ class DnsRecord:
     content: str
     proxied: bool
     ttl: int
+    # An MX record's priority (None for every other type).
+    priority: int | None = None
+
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True, slots=True)
+class Page(Generic[T]):
+    """One page of a Cloudflare list (``result_info``): its items, its number (from
+    1), how many pages and items there are in all."""
+
+    items: tuple[T, ...]
+    page: int
+    total_pages: int
+    total_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class RecordSpec:
+    """A record as it is sent to Cloudflare (create, or patch every field). Checked by
+    services/dns.py before it gets here; :meth:`body` refuses a type the bot does not edit."""
+
+    type: str
+    name: str
+    content: str
+    ttl: int = AUTO_TTL
+    proxied: bool = False
+    priority: int | None = None
+
+    def body(self) -> dict[str, object]:
+        if self.type not in EDITABLE_TYPES:
+            raise DnsApiError(f"DNS API: the bot does not write {self.type} records")
+        body: dict[str, object] = {"type": self.type, "name": self.name.lower(), "content": self.content, "ttl": self.ttl}
+        if self.type in PROXIABLE_TYPES:
+            body["proxied"] = self.proxied
+        if self.type == "MX":
+            body["priority"] = 10 if self.priority is None else self.priority
+        return body
 
 
 def _record(data: object) -> DnsRecord:
@@ -173,9 +248,35 @@ def _record(data: object) -> DnsRecord:
             content=str(data["content"]),
             proxied=bool(data.get("proxied", False)),
             ttl=int(data.get("ttl", 0)),
+            priority=None if data.get("priority") is None else int(data["priority"]),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise DnsApiError(f"DNS API: a malformed record ({type(exc).__name__})") from None
+
+
+def _zone(data: object) -> DnsZone:
+    if not isinstance(data, dict):
+        raise DnsApiError("DNS API: a zone is not an object")
+    zone_id, name = data.get("id"), data.get("name")
+    if not isinstance(zone_id, str) or not zone_id or not isinstance(name, str) or not name:
+        raise DnsApiError("DNS API: a malformed zone")
+    return DnsZone(id=zone_id, name=name.lower(), status=str(data.get("status") or ""))
+
+
+def _page(body: Mapping[str, Any], parse: Callable[[object], T], page: int) -> Page[T]:
+    result = body.get("result")
+    if not isinstance(result, list):
+        raise DnsApiError("DNS API: the list is not a list")
+    items = tuple(parse(item) for item in result)
+    info = body.get("result_info")
+    info = info if isinstance(info, dict) else {}
+    total_pages = _count(info.get("total_pages"), 1)
+    total_count = _count(info.get("total_count"), len(items))
+    return Page(items=items, page=_count(info.get("page"), page), total_pages=max(total_pages, 1), total_count=total_count)
+
+
+def _count(value: object, default: int) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**9 else default
 
 
 def zone_candidates(name: str) -> list[str]:
@@ -195,15 +296,19 @@ class CloudflareDns:
         transport: HttpTransport | None = None,
         base_url: str = CLOUDFLARE_API,
         timeout: float = 15.0,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         self._token = token
         self._transport: HttpTransport = transport or aiohttp_transport
         self._base = base_url.rstrip("/")
         self._timeout = timeout
+        self._sleep: Callable[[float], Awaitable[None]] = sleep or asyncio.sleep
 
     def with_token(self, token: str) -> CloudflareDns:
         """The same API with another token (to check a new one before storing it)."""
-        return CloudflareDns(lambda: token, transport=self._transport, base_url=self._base, timeout=self._timeout)
+        return CloudflareDns(
+            lambda: token, transport=self._transport, base_url=self._base, timeout=self._timeout, sleep=self._sleep,
+        )
 
     async def _call(
         self,
@@ -213,15 +318,37 @@ class CloudflareDns:
         params: Mapping[str, str] | None = None,
         json_body: Mapping[str, object] | None = None,
     ) -> Any:
+        return (await self._request(method, path, params=params, json_body=json_body)).get("result")
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        json_body: Mapping[str, object] | None = None,
+    ) -> dict[str, Any]:
+        """One API request — repeated while Cloudflare answers 429 (the module docstring) —
+        and its whole JSON body; a failure is a :class:`DnsApiError` with Cloudflare's text."""
         token = self._token()
-        reply = await self._transport(
-            method,
-            f"{self._base}{path}",
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            params=params,
-            json_body=json_body,
-            timeout=self._timeout,
-        )
+        for attempt in range(1, RATE_LIMIT_TRIES + 1):
+            reply = await self._transport(
+                method,
+                f"{self._base}{path}",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                params=params,
+                json_body=json_body,
+                timeout=self._timeout,
+            )
+            if reply.status != 429 or attempt == RATE_LIMIT_TRIES:
+                break
+            pause = reply.retry_after if reply.retry_after is not None else float(2 ** (attempt - 1))
+            pause = min(max(pause, 0.5), RATE_LIMIT_MAX_WAIT)
+            logger.info(
+                "DNS API %s %s: rate limited (HTTP 429), try %d of %d in %.1f s",
+                method, path.split("?", 1)[0], attempt + 1, RATE_LIMIT_TRIES, pause,
+            )
+            await self._sleep(pause)
         body = reply.body if isinstance(reply.body, dict) else {}
         if reply.status >= 400 or not body.get("success", False):
             raw_errors = body.get("errors")
@@ -234,7 +361,7 @@ class CloudflareDns:
                 + (f" — {detail[:300]}" if detail else ""),
                 status=reply.status,
             )
-        return body.get("result")
+        return body
 
     async def verify_token(self) -> str:
         """``GET /user/tokens/verify``: the token's status ("active" when usable)."""
@@ -253,6 +380,49 @@ class CloudflareDns:
                             raise DnsApiError(f"DNS API: the zone {candidate} has no id")
                         return DnsZone(id=zone_id, name=candidate)
         raise DnsZoneNotFound(f"DNS API: no zone of {name} is visible to the token")
+
+    async def list_zones(self, page: int = 1, per_page: int = 20) -> Page[DnsZone]:
+        """One page of the zones the token sees (by name)."""
+        per_page = min(max(per_page, 5), MAX_ZONES_PER_PAGE)
+        body = await self._request(
+            "GET", "/zones",
+            params={"page": str(max(page, 1)), "per_page": str(per_page), "order": "name", "direction": "asc"},
+        )
+        return _page(body, _zone, page)
+
+    async def get_zone(self, zone_id: str) -> DnsZone:
+        return _zone(await self._call("GET", f"/zones/{quote(zone_id, safe='')}"))
+
+    async def list_records(
+        self, zone_id: str, page: int = 1, per_page: int = 20, *, rtype: str | None = None, name: str | None = None,
+    ) -> Page[DnsRecord]:
+        """One page of a zone's records (every type unless *rtype*), by name."""
+        params = {
+            "page": str(max(page, 1)), "per_page": str(min(max(per_page, 5), MAX_RECORDS_PER_PAGE)),
+            "order": "name", "direction": "asc",
+        }
+        if rtype:
+            params["type"] = rtype
+        if name:
+            params["name"] = name.lower()
+        body = await self._request("GET", f"/zones/{quote(zone_id, safe='')}/dns_records", params=params)
+        return _page(body, _record, page)
+
+    async def get_record(self, zone_id: str, record_id: str) -> DnsRecord:
+        return _record(await self._call(
+            "GET", f"/zones/{quote(zone_id, safe='')}/dns_records/{quote(record_id, safe='')}",
+        ))
+
+    async def create_record(self, zone_id: str, spec: RecordSpec) -> DnsRecord:
+        return _record(await self._call("POST", f"/zones/{quote(zone_id, safe='')}/dns_records", json_body=spec.body()))
+
+    async def update_record(self, zone_id: str, record_id: str, spec: RecordSpec) -> DnsRecord:
+        """Every field of *spec* patched onto the record (its type included: Cloudflare
+        refuses a change of type — the bot never asks for one)."""
+        return _record(await self._call(
+            "PATCH", f"/zones/{quote(zone_id, safe='')}/dns_records/{quote(record_id, safe='')}",
+            json_body=spec.body(),
+        ))
 
     async def records(self, zone_id: str, name: str, rtype: str = "A") -> list[DnsRecord]:
         result = await self._call(

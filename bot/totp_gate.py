@@ -150,6 +150,8 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).
     "first_setup": "dangerous_first_setup",
     "dns_token": "dangerous_dns_token",
+    # «🌐 DNS-записи» (bot/handlers/admin_dns.py): «✅ Применить» of a record's plan.
+    "dns_record": "dangerous_dns_record",
     # «📦 Модули» → «Включить» (bot/handlers/admin_modules.py): the backend starts serving
     # and the firewall opens its ports.
     "protocol_enable": "dangerous_protocol_enable",

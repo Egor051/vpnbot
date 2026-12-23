@@ -222,6 +222,7 @@ checklist, and day-2 operations live in:
 - **[docs/install.md](docs/install.md)** — the one-command installer (`scripts/install.sh`) and the first-superadmin claim.
 - **[docs/wizard.md](docs/wizard.md)** — the setup wizard in the admin panel (self-check, diagnostic dump, update) and the TOTP second factor.
 - **[docs/certificate.md](docs/certificate.md)** — the TLS certificate (acme.sh issues, the bot lays it out to a registry of readers), the bot's one Cloudflare token and the DNS records it owns.
+- **[docs/dns.md](docs/dns.md)** — «🌐 DNS-записи»: the token's zones and their records from the chat (A, AAAA, CNAME, TXT, MX), plan → apply → verify → rollback, the bot's own records protected, what depends on a record.
 - **[docs/site.md](docs/site.md)** — the decoy site behind the REALITY self-steal and the Hysteria2 masquerade: deploy an archive from the bot, keep and revert versions, the spiderX pool that follows its pages.
 - **[docs/ip-change.md](docs/ip-change.md)** — the hoster moved the main server to another IPv4: the drift detector, the wizard's «🌐 Смена IP» (plan → apply → verify from outside → rollback), direct links on a DNS name.
 - **[docs/deployment.md](docs/deployment.md)** — install, both models, Xray API mode.
@@ -440,11 +441,12 @@ startup. Current tables:
 | [docs/protocol-uninstall.md](docs/protocol-uninstall.md) | Switching a protocol off in the bot versus removing it from the server. |
 | [docs/subscription.md](docs/subscription.md) | The all-in-one subscription endpoint (`python -m subscription_server`, `GET /sub/{token}`): a bundle's keys as one base64 subscription. |
 | [docs/wizard.md](docs/wizard.md) | The setup wizard (fixed root helper modes in their own systemd unit: plan → apply → verify → rollback; self-check, diagnostic dump, update) and the superadmins' TOTP second factor, its emergency reset. |
+| [docs/dns.md](docs/dns.md) | «🌐 DNS-записи»: zones → records → a record, plan → «✅ Применить» (TOTP `dns_record`) → verify → rollback, the bot's own records (🤖, a «это сломает …» step), what depends on a record (🔗), 429 backoff, the one service API over Cloudflare. |
 | [docs/certificate.md](docs/certificate.md) | The TLS certificate: `vpn-bot-cert` (the registry of readers, atomic deploy with a rollback per group, issue / renew / adopt), «🔐 Сертификат и DNS», the bot's one Cloudflare token and the DNS records it owns (always `proxied=false`). |
 | [docs/site.md](docs/site.md) | The decoy site: `vpn-bot-site` (an archive unpacked and checked in isolation, one atomic swap of the docroot, the last five versions kept, verify of every page over h2 with a rollback), «🌐 Сайт», `XRAY_SPIDER_X_POOL` following the site's pages. |
 | [docs/backup-restore.md](docs/backup-restore.md) | A full backup, a restore, and moving the bot to a new server with one `install.sh` run. |
 | [docs/version-rollback.md](docs/version-rollback.md) | Rolling the main server back to a deploy backup's version, and a relay back to its previous release. |
-| [docs/core-update.md](docs/core-update.md) | Updating Xray / Hysteria2 to the latest release: the live config tested with the new binary first, an atomic swap, verify, rollback. |
+| [docs/core-update.md](docs/core-update.md) | Updating Xray / Hysteria2 to any release (a prerelease, a downgrade) or back to a binary the server kept, without a download; the minimum versions the live config needs; Xray's geodata; the live config tested with the new binary first, an atomic swap, verify (the running binary, the API, the journal), rollback; the optional new-version notice. |
 | [docs/reality-rotation.md](docs/reality-rotation.md) | A new REALITY X25519 key and/or shortId, with a plan of what breaks before anything changes. |
 | [docs/compromise.md](docs/compromise.md) | After a leak: one run rotates everything that may have leaked, one broadcast tells each affected user what to import again. |
 | [docs/reboot.md](docs/reboot.md) | The safe reboot of the main server and the bot's report after every boot. |

@@ -109,6 +109,21 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_cert.cert_names": "step: asks for the names of the next issue",
     "admin_cert.cert_names_input": "step: the names of the next issue (a draft); the run is gated (wizard_cert)",
     "admin_cert.cert_token": "view: the token screen; setting / deleting it is gated (dns_token)",
+    # ── DNS records: screens and the change's draft; «✅ Применить» is gated (dns_record) ─
+    "admin_dns.dns_zones": "view: the token's zones",
+    "admin_dns.dns_zones_page": "view: another page of the zones",
+    "admin_dns.dns_zone": "view: a zone's records",
+    "admin_dns.dns_records_page": "view: another page of a zone's records",
+    "admin_dns.dns_record": "view: one record, its owners and dependents",
+    "admin_dns.dns_card": "view: back to the record's card",
+    "admin_dns.dns_back": "view: back to the zone's records",
+    "admin_dns.dns_change": "step: which field to change, or the delete's plan; the apply is gated (dns_record)",
+    "admin_dns.dns_ack": "step: the «это сломает» warning acknowledged (a draft); the apply is gated (dns_record)",
+    "admin_dns.dns_value_input": "step: the new value (a draft) and its plan; the apply is gated (dns_record)",
+    "admin_dns.dns_add": "step: the add dialog starts (the type)",
+    "admin_dns.dns_add_type": "step: the new record's type (a draft)",
+    "admin_dns.dns_add_name_input": "step: the new record's name (a draft)",
+    "admin_dns.dns_add_content_input": "step: the new record's content (a draft) and its plan; the apply is gated (dns_record)",
     # ── dashboard ───────────────────────────────────────────────────────────────
     "admin_dashboard.admin_dashboard": "view: the dashboard",
     "admin_dashboard.admin_dashboard_refresh": "view: the dashboard, refreshed",
@@ -178,6 +193,13 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     ),
     "admin_rotation.compromise_notify": "view: the confirmation of the notice; sending is gated (compromise_notice)",
     "admin_rotation.core_menu": "view: the Xray / Hysteria2 versions; an update is gated (wizard_core)",
+    "admin_rotation.core_component": "view: one core's installed, stable, prerelease and kept versions; an update is gated (wizard_core)",
+    "admin_rotation.core_versions": "view: a page of a core's GitHub releases; choosing one is gated (wizard_core)",
+    "admin_rotation.core_keep": (
+        "safe: how many replaced binaries the NEXT update keeps for a rollback without a download — "
+        "nothing on the server changes now; audited"
+    ),
+    "admin_rotation.core_notify": "safe: whether the superadmins are told about a new stable version — a notice only; audited",
     # ── decoy site ──────────────────────────────────────────────────────────────
     "admin_site.site_menu": "view: the site screen",
     "admin_site.site_pages": "view: the site's pages",

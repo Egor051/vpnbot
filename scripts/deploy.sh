@@ -395,6 +395,20 @@ case "${DEPLOY_SELFTEST:-0}" in
 esac
 UNINSTALL_PROTOCOLS=(xray awg socks5 mtproto hysteria2)
 
+# git fetch (deploy_git_fetch): tried DEPLOY_FETCH_TRIES times in all while its error is the
+# network's, DEPLOY_FETCH_PAUSE x the attempt seconds apart; any other error is final. A
+# failure is then named by THE network check (scripts/vpn-relay-netcheck: dns | egress, docs/
+# relay.md «When the relay's network is broken»): the installed helper on a relay, else the
+# checkout's copy (the main server). Test fence: under DEPLOY_SELFTEST=1 an unset helper never
+# exists (a suite sets its own stub).
+DEPLOY_FETCH_TRIES="${DEPLOY_FETCH_TRIES:-3}"
+DEPLOY_FETCH_PAUSE="${DEPLOY_FETCH_PAUSE:-5}"
+DEPLOY_FETCH_NETWORK_RE='Could not resolve host|Temporary failure in name resolution|Failed to connect|Connection timed out|Connection refused|Connection reset|Operation timed out|Network is unreachable|No route to host|early EOF|RPC failed|The remote end hung up unexpectedly|gnutls_handshake|SSL_connect|TLS connection'
+case "${DEPLOY_SELFTEST:-0}" in
+  1) DEPLOY_NETCHECK="${DEPLOY_NETCHECK:-/nonexistent/vpn-bot-selftest/vpn-relay-netcheck}" ;;
+  *) DEPLOY_NETCHECK="${DEPLOY_NETCHECK:-}" ;;
+esac
+
 # systemd-networkd drop-in that keeps networkd from flushing the WARP `ip rule`s it
 # did not create (ManageForeignRoutingPolicyRules/Routes=no). Tracked at
 # deploy/networkd/10-keep-foreign-rules.conf; the Phase 1 check below is
@@ -585,6 +599,10 @@ OUT_OF_REPO_HELPERS=(
   # even-day-reboot.service (ExecCondition=, the guard drop-in of MANAGED_HOST_FILES) and
   # by the agent (`reboot-offset-set` renders the timer's drop-in with it) — `required`.
   "scripts/vpn-relay-reboot|/usr/local/sbin/vpn-relay-reboot|required|relay"
+  # THE network check (docs/relay.md «When the relay's network is broken»): the agent's
+  # `status` (net) and its update's gate run it, deploy.sh names a failed fetch with it —
+  # `required` on every relay. The main server runs the checkout's copy (deploy_fetch_reason).
+  "scripts/vpn-relay-netcheck|/usr/local/sbin/vpn-relay-netcheck|required|relay"
   # The main server's UFW (docs/host-state.md#the-firewall-ufw): executed by the deploy,
   # by vpn-bot-ufw-deadman.service, by vpn-bot-ssh-port (firewall-open/close) and by
   # the bot through sudo (`apply`, `confirm`) — `required` on main; a relay has no UFW.
@@ -1156,6 +1174,10 @@ DEPLOY_STEPS=(preflight fetch tests checks backup install restart verify)
 DEPLOY_PHASE1_STEPS=4
 # reason=<class>, the closed set the readers map to a message (tests pin it):
 #   busy        another deploy holds the lock         fetch     git fetch failed
+#   dns         git fetch failed: the host resolves no names (vpn-relay-netcheck / git's
+#               «Could not resolve host»)
+#   egress      git fetch failed: the host reaches too few independent networks — its
+#               hoster's network is down (vpn-relay-netcheck)
 #   preflight   a precondition before the tests       no_venv   no ensurepip / test venv
 #   tests       ruff / compileall / pytest failed     checks    a Phase 1 gate stopped it
 #   tests_oom   pytest went over its memory limit and was killed in its own cgroup
@@ -1163,7 +1185,7 @@ DEPLOY_PHASE1_STEPS=4
 #   upstream    relay: the upstream stopped answering after the restart (rolled back)
 #   rolled_back a Phase 2 step failed, rolled back    failed    anything else
 # shellcheck disable=SC2034  # read by the tests and the readers' parity check, not here
-DEPLOY_FAIL_REASONS=(busy fetch preflight no_venv tests tests_oom checks upstream rolled_back failed)
+DEPLOY_FAIL_REASONS=(busy fetch dns egress preflight no_venv tests tests_oom checks upstream rolled_back failed)
 DEPLOY_STEP=""
 # Set right before a die/rollback_now whose cause the step alone does not tell.
 DEPLOY_FAIL_REASON=""
@@ -6688,13 +6710,63 @@ merged_branches_summary() {
   fi
 }
 
+# The reason of a failed git fetch whose output is $1: what THE network check says (dns /
+# egress, without touching its kept history), else dns on git's own «Could not resolve
+# host», else fetch.
+deploy_fetch_reason() {
+  local helper="$DEPLOY_NETCHECK" rc=0
+  if [[ -z "$helper" ]]; then
+    if [[ -f /usr/local/sbin/vpn-relay-netcheck ]]; then helper=/usr/local/sbin/vpn-relay-netcheck
+    elif [[ -f "$APP_DIR/scripts/vpn-relay-netcheck" ]]; then helper="$APP_DIR/scripts/vpn-relay-netcheck"; fi
+  fi
+  if [[ -n "$helper" && -f "$helper" ]]; then
+    timeout 30 python3 -I "$helper" check --no-state >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      3) printf 'dns'; return 0 ;;
+      4) printf 'egress'; return 0 ;;
+    esac
+  fi
+  if grep -q "Could not resolve host" "$1"; then printf 'dns'; else printf 'fetch'; fi
+}
+
+# git fetch "$@" in the current directory, tried again on a network error (the knobs above).
+# git's output streams to stderr (the deploy log) as git prints it; deploy.sh keeps only its
+# last DEPLOY_FETCH_TAIL_BYTES — in a temporary file, never the whole output in memory —
+# to tell a network error from another failure. On a failure DEPLOY_FAIL_REASON says why
+# (deploy_fetch_reason) and the exit code is git's.
+DEPLOY_FETCH_TAIL_BYTES=8192
+deploy_git_fetch() {
+  local attempt=1 rc=0 tail
+  tail="$(mktemp "${TMPDIR:-/tmp}/vpn-bot-fetch.XXXXXX")" || { DEPLOY_FAIL_REASON=fetch; return 1; }
+  while :; do
+    # tee hands every line to cat, which writes to OUR stderr (a pipe tee can open — not
+    # /dev/stderr, which under systemd is the journal's socket); tail keeps the end only.
+    # rc: git's own (PIPESTATUS of the condition, under pipefail).
+    if git fetch "$@" 2>&1 | tee >(cat >&2) | tail -c "$DEPLOY_FETCH_TAIL_BYTES" > "$tail"; then
+      rc=0
+    else
+      rc="${PIPESTATUS[0]}"
+    fi
+    if (( rc == 0 )); then rm -f -- "$tail"; return 0; fi
+    if (( attempt >= DEPLOY_FETCH_TRIES )) || ! grep -Eqi "$DEPLOY_FETCH_NETWORK_RE" "$tail"; then
+      break
+    fi
+    warn "git fetch failed on a network error (try ${attempt}/${DEPLOY_FETCH_TRIES}) — again in $(( DEPLOY_FETCH_PAUSE * attempt ))s"
+    sleep "$(( DEPLOY_FETCH_PAUSE * attempt ))"
+    attempt=$(( attempt + 1 ))
+  done
+  DEPLOY_FAIL_REASON="$(deploy_fetch_reason "$tail")"
+  rm -f -- "$tail"
+  return "$rc"
+}
+
 # Fetch origin/main, set TAG, apply the up-to-date gate (exit 0 unless FORCE /
 # PHASE1_ONLY; the no-op still puts the tree on local main) and refuse a dirty working
 # tree. The main server's; the main path calls it exactly where this code used to
 # stand inline (a relay fetches its target in relay_fetch_target).
 fetch_origin_main() {
   log "fetching origin/main"
-  git fetch origin main || { DEPLOY_FAIL_REASON=fetch; die "git fetch origin main failed (above) — nothing was changed"; }
+  deploy_git_fetch origin main || die "git fetch origin main failed (above) — nothing was changed"
   # Resolved ONCE: Phase 1 tests this commit and Phase 2 deploys it (DEPLOY_SHA above).
   DEPLOY_SHA="$(git rev-parse --verify --quiet 'origin/main^{commit}')" \
     || { DEPLOY_FAIL_REASON=fetch; die "git fetch origin main failed to leave a commit in origin/main — nothing was changed"; }
@@ -7397,8 +7469,8 @@ relay_resolve_target() {
 relay_fetch_target() {
   local head rc
   log "fetching origin/main and the release tags"
-  { git fetch --quiet origin main && git fetch --quiet --tags --force origin; } \
-    || { DEPLOY_FAIL_REASON=fetch; die "relay: git fetch failed (above) — nothing was changed"; }
+  { deploy_git_fetch --quiet origin main && deploy_git_fetch --quiet --tags --force origin; } \
+    || die "relay: git fetch failed (above) — nothing was changed"
   relay_resolve_target
   if [[ -n "$DEPLOY_HANDOVER_SHA" && "$DEPLOY_HANDOVER_SHA" != "$RELAY_TARGET_SHA" ]]; then
     die "relay: $(relay_target_text) moved during the handover (${DEPLOY_HANDOVER_SHA:0:12} -> ${RELAY_TARGET_SHA:0:12}) — run the deploy again; nothing was changed"

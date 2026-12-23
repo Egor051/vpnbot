@@ -10,7 +10,13 @@ SUPERADMIN only. Every change is a run of a wizard mode — a plan with the diff
   cmp:m:<mask>          the checkboxes (the mask travels in the callback data: no state here)
   cmp:go:<mask>         the run of `compromise` with the ticked categories
   cmp:notify(:go)       the ONE broadcast after it
-  core:go:<component>   the update of one core (`core`)
+  core:menu             the cores, the settings (how many binaries are kept, the new-version notice)
+  core:c:<component>    one core: installed, the latest stable and prerelease, the kept binaries
+  core:l:<component>:<n>  its releases, a page at a time
+  core:v:<component>:<tag>  the update to that version (`core`, version=<tag>): a downgrade, a
+                        prerelease or a kept binary (no download) all go through the helper's plan
+  core:go:<component>   the latest stable release (`core`), or Xray's geodata (component geodata)
+  core:keep / core:notify  the settings (SUPERADMIN, audited)
 """
 
 from __future__ import annotations
@@ -34,8 +40,12 @@ from bot.rotation_views import (
     compromise_keyboard,
     compromise_notify_text,
     compromise_text,
+    core_component_keyboard,
+    core_component_text,
     core_keyboard,
     core_text,
+    core_versions_keyboard,
+    core_versions_text,
     notify_confirm_keyboard,
     reality_keyboard,
     reality_notify_text,
@@ -46,7 +56,7 @@ from bot.wizard_views import mode_title, run_view
 from i18n import t
 from models.dto import WizardRun
 from services.compromise import CATEGORIES, CompromiseService
-from services.core_update import CoreUpdateService
+from services.core_update import KEEP_CHOICES, CoreUpdateService
 from services.errors import ServiceError
 from services.reality_rotation import RealityRotationService
 from services.wizard import WizardService
@@ -353,29 +363,117 @@ async def core_menu(callback: CallbackQuery, state: FSMContext, services: Servic
             return
         assert callback.from_user is not None
         await state.clear()
-        states = await _core(services).states(callback.from_user.id)
+        service = _core(services)
+        states = await service.states(callback.from_user.id)
+        settings = await service.settings()
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, core_text(states), reply_markup=core_keyboard(states))
+        await safe_edit_message_text(callback.message, core_text(states, settings), reply_markup=core_keyboard(states, settings))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^core:go:(xray|hysteria2)$"))
-async def core_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """The plan: the latest release, its changelog, the downloaded asset's checked sha256."""
+@router.callback_query(F.data.regexp(r"^core:c:(xray|hysteria2)$"))
+async def core_component(callback: CallbackQuery, services: Services) -> None:
+    """One core: installed, the latest stable and prerelease (from the LIST), the kept binaries."""
     try:
         if not await _guard(callback, services):
             return
-        assert callback.data is not None and callback.from_user is not None and callback.message is not None
-        wizard = _wizard(services)
-        if await _already_running(callback, wizard):
+        assert callback.data is not None and callback.from_user is not None
+        overview = await _core(services).overview(callback.from_user.id, callback.data.rsplit(":", 1)[-1])
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, core_component_text(overview),
+                                     reply_markup=core_component_keyboard(overview))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^core:l:(xray|hysteria2):([1-9][0-9]?)$"))
+async def core_versions(callback: CallbackQuery, services: Services) -> None:
+    try:
+        if not await _guard(callback, services):
             return
-        if not await require_totp(callback, state, services, action="wizard_core"):
+        assert callback.data is not None and callback.from_user is not None
+        _c, _l, component, raw_page = callback.data.split(":")
+        service = _core(services)
+        page = await service.release_page(callback.from_user.id, component, int(raw_page))
+        installed = next((s.version for s in await service.states(callback.from_user.id) if s.component == component), "")
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, core_versions_text(page, installed),
+                                     reply_markup=core_versions_keyboard(page, installed))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+async def _start_core(callback: CallbackQuery, state: FSMContext, services: Services, component: str,
+                      version: str) -> None:
+    """The plan of `core` (behind TOTP): the helper downloads or takes the kept binary, checks."""
+    assert callback.from_user is not None and callback.message is not None
+    wizard = _wizard(services)
+    if await _already_running(callback, wizard):
+        return
+    if not await require_totp(callback, state, services, action="wizard_core"):
+        return
+    async with wizard.exclusive():
+        run = await _core(services).start(callback.from_user.id, component, version,
+                                          chat_id=callback.message.chat.id, message_id=callback.message.message_id)
+        await safe_callback_answer(callback, t("wizard_started", id=run.id))
+        await _show_run(cast(Message, callback.message), wizard, run)
+
+
+@router.callback_query(F.data.regexp(r"^core:go:(xray|hysteria2|geodata)$"))
+async def core_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The latest stable release of a core, or Xray's geodata."""
+    try:
+        if not await _guard(callback, services):
             return
-        async with wizard.exclusive():
-            run = await _core(services).start(callback.from_user.id, callback.data.rsplit(":", 1)[-1],
-                                              chat_id=callback.message.chat.id, message_id=callback.message.message_id)
-            await safe_callback_answer(callback, t("wizard_started", id=run.id))
-            await _show_run(cast(Message, callback.message), wizard, run)
+        assert callback.data is not None
+        await _start_core(callback, state, services, callback.data.rsplit(":", 1)[-1], "")
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^core:v:(xray|hysteria2):((?:app/)?v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})$"))
+async def core_version(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """Any version (the service checks the tag is this core's; the helper's plan warns on a
+    downgrade or a prerelease and refuses one the live config's features are too new for)."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None
+        _c, _v, component, tag = callback.data.split(":", 3)
+        await _start_core(callback, state, services, component, tag)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data == "core:keep")
+async def core_keep(callback: CallbackQuery, services: Services) -> None:
+    """How many replaced binaries the next update keeps: the next of KEEP_CHOICES."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None
+        service = _core(services)
+        current = (await service.settings()).keep
+        nxt = next((k for k in KEEP_CHOICES if k > current), KEEP_CHOICES[0])
+        settings = await service.set_keep(callback.from_user.id, nxt)
+        states = await service.states(callback.from_user.id)
+        await safe_callback_answer(callback, t("core_keep_set", keep=settings.keep))
+        await safe_edit_message_text(callback.message, core_text(states, settings), reply_markup=core_keyboard(states, settings))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data == "core:notify")
+async def core_notify(callback: CallbackQuery, services: Services) -> None:
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None
+        service = _core(services)
+        settings = await service.set_notify(callback.from_user.id, not (await service.settings()).notify)
+        states = await service.states(callback.from_user.id)
+        await safe_callback_answer(callback, t("core_notify_set_on") if settings.notify else t("core_notify_set_off"))
+        await safe_edit_message_text(callback.message, core_text(states, settings), reply_markup=core_keyboard(states, settings))
     except Exception as exc:
         await answer_callback_error(callback, exc)

@@ -74,10 +74,23 @@ if args[:1] == ["version"]:
     else:
         print(f"Version:\tv{v}\nBuildDate:\t2026-01-01")
     sys.exit(0)
+if NAME == "xray" and args[:2] == ["api", "statssys"]:
+    if (SD / "api-down").exists():
+        print("failed to dial " + args[2].split("=", 1)[-1] + ": connection refused")
+        sys.exit(1)
+    print('{"NumGoroutine": 12, "Uptime": 3}')
+    sys.exit(0)
 if NAME == "xray" and args[:2] == ["run", "-test"]:
     cfg = reroot(args[args.index("-config") + 1])
     (SD / "tested.json").write_text(cfg.read_text())
     rc = int((SD / "xray-test-rc").read_text()) if (SD / "xray-test-rc").exists() else int(meta().get("test", "0"))
+    asset = os.environ.get("XRAY_LOCATION_ASSET")
+    if asset:
+        (SD / "asset-tested").write_text(asset)
+        geoip = reroot(asset) / "geoip.dat"
+        if geoip.exists() and b"broken" in geoip.open("rb").read(4096):  # its head: a test's file can be large
+            print("Failed to start: main: failed to load config files > geoip.dat: invalid")
+            sys.exit(1)
     print("Configuration OK." if rc == 0 else "Failed to start: main: failed to load config files > invalid")
     sys.exit(rc)
 if NAME == "xray" and args[:2] == ["run", "-config"]:
@@ -157,6 +170,8 @@ def server_config(*, priv: str = PRIV, sids: list[str] | None = None) -> dict[st
              "settings": {"clients": [], "decryption": "none"}, "streamSettings": {"network": "xhttp", "security": "none"}},
         ],
         "outbounds": [{"protocol": "freedom"}],
+        # As deploy/xray/config.skeleton.json: the API on the "api" inbound (verify asks it).
+        "api": {"tag": "api", "services": ["HandlerService", "LoggerService", "StatsService"]},
     }
 
 
@@ -213,9 +228,22 @@ case "$*" in
   "is-active vpn-bot.service") echo active ;;
   "is-enabled warp-routes.service") echo disabled; exit 1 ;;
   "--failed"*) : ;;
+  "show -p User -p AmbientCapabilities "*) cat "$SD/unit-show" 2>/dev/null || printf 'User=nobody\nAmbientCapabilities=cap_net_admin cap_net_bind_service\n' ;;
+  "show -p MainPID --value xray") cat "$SD/mainpid" 2>/dev/null || echo 4242 ;;
+  "show -p MainPID --value hysteria-server.service") cat "$SD/mainpid" 2>/dev/null || echo 4343 ;;
+  "restart "*) date +%s.%N > "$SD/restarted" ;;
   *) : ;;
 esac
 ''')
+        # The unit's main process: /proc/<pid>/exe of the binary it runs ("exe" overrides).
+        self.stub("readlink", r'''
+case "$*" in
+  "/proc/4242/exe") cat "$SD/exe" 2>/dev/null || echo /usr/local/bin/xray ;;
+  "/proc/4343/exe") cat "$SD/exe" 2>/dev/null || echo /usr/local/bin/hysteria ;;
+  *) exit 1 ;;
+esac
+''')
+        self.stub("journalctl", 'cat "$SD/journal" 2>/dev/null || true\n')
 
     def env(self, **extra: str) -> dict[str, str]:
         # coverage's subprocess patch ([tool.coverage.run] patch = ["subprocess"]) rides on its
@@ -251,6 +279,14 @@ esac
         for path in sorted(self.bin.parent.glob("probe-*.json"), key=lambda p: int(p.stem.split("-")[1])):
             out.append(json.loads(path.read_text(encoding="utf-8")))
         return out
+
+    def set_core_settings(self, value: dict[str, Any]) -> None:
+        """schema_meta core_update_settings, as services/core_update.py writes it."""
+        db = self.file("/opt/vpn-service/data/vpn.db")
+        conn = sqlite3.connect(db)
+        conn.execute("INSERT OR REPLACE INTO schema_meta VALUES ('core_update_settings', ?)", (json.dumps(value),))
+        conn.commit()
+        conn.close()
 
     def set_pin(self, value: dict[str, str]) -> None:
         db = self.file("/opt/vpn-service/data/vpn.db")

@@ -34,6 +34,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sysctls only what acts on forwarded traffic, not the socket buffers, `somaxconn`, BBR or the
   MPTCP switch. `deploy/host/invariants.list` pins the values for role relay, so host-check
   catches drift. docs/host-state.md.
+- **Cloudflare DNS from the bot**: «🔐 Сертификат и DNS» → «🌐 DNS-записи» (SUPERADMIN). The
+  token's zones, a zone's records 10 a page, a record's card; add, change (name, content, TTL,
+  proxy where Cloudflare allows it) and delete **A, AAAA, CNAME, TXT and MX**, every other type
+  read-only. Every change is a plan first (before → after, whose the record is, what depends on
+  it); «✅ Применить» (TOTP `dns_record`; the plan waits through the code, and only the plan shown
+  last can be applied) re-reads the record and refuses a stale plan, writes,
+  reads it back and rolls back on a mismatch, and audits `dns_record_admin_*` with the before and
+  the after. The bot's own records — those the database names (`dns_records`: the domain and the
+  fallback origin; `failover_names`), never a guess from a name — are marked 🤖 and changed or
+  deleted only past a separate «⚠️ Это сломает …» step, which the service enforces too. Before a
+  change of an A / AAAA / CNAME the plan lists what reaches the server through the name: the Xray
+  and Hysteria2 addresses, the SNI, the subscription, SOCKS5, AmneziaWG, relay hosts, their agents'
+  upstream and SSH. The token stays the one stored for the certificate and the fallback mode; its
+  screen now lists every zone it sees and names the missing permission («Zone · DNS · Edit»).
+  Cloudflare's 429 is waited out (`Retry-After`, else 1, 2, 4 s; at most 20 s a pause, 4 tries),
+  its errors are shown in its own words, a network failure is a message, not a crash. docs/dns.md.
+  - `DnsService` is the one API over Cloudflare (`zones` / `list_records` / `records` / `get` /
+    plan → `apply` / `write_a` / `upsert_a` / `delete_a` / `remove_record`). The fallback mode, the
+    IP change and the domain change now use it; the fallback mode's own Cloudflare client is gone.
+- **Xray / Hysteria2 to any version**: «⬆️ Xray / Hysteria2» now has a screen per core.
+  - The screen shows the latest stable release and the latest prerelease, both found in GitHub's release LIST.
+    `/releases/latest` skips prereleases, and Xray marks many fresh versions so.
+  - «📜 Все версии» lists every release, 30 a page, each marked ⬆️ / ⬇️ / ✅ / 🧪.
+  - A downgrade and a prerelease are allowed, each with a warning in the plan.
+  - A version too old for a feature the live config uses is refused: the RAW transport, REALITY's `target`,
+    the XHTTP inbound and the bot's XHTTP profiles, Hysteria2's `bbrProfile` (`FEATURE_FLOORS`).
+  - So is a unit that would not give the new binary `CAP_NET_BIND_SERVICE`. The shipped units grant it, so no
+    `setcap` is needed.
+  - The replaced binary is **kept** (`/var/lib/vpn-bot-wizard/core-archive/`; «🗄 Хранить прежних», 3 by
+    default), and «↩️ vX — без скачивания» puts it back without a download, its sha256 checked.
+  - verify also checks that the unit runs the NEW binary (`/proc/<MainPID>/exe`), that Xray's API answers
+    (`xray api statssys`), and that the unit's journal since the restart holds no crash or failed start. A red
+    item rolls back.
+  - A core's update no longer replaces Xray's geodata. «🌍 Обновить geodata Xray» is its own run: v2fly's
+    `geoip.dat` / `dlc.dat` with their `.sha256sum`, tested with the installed xray (`XRAY_LOCATION_ASSET`)
+    before the swap.
+  - An optional notice (off by default) tells the superadmins once about each new stable release of an
+    installed core. A release counts as told only when at least one admin received the message.
+  - Downloads, hashes and copies are streamed 1 MiB at a time: no step holds a core or a geodata file whole in
+    memory. verify reads the unit's journal from before the restart, so a start that fails at once is caught.
+  - Still no install-release.sh, no change to the units, and each run lives in the wizard's own unit across a
+    restart of the bot. docs/core-update.md.
 
 ### Security
 
@@ -46,6 +88,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Installing xray no longer fails on a port that is taken for a moment.** xray ended with «address
+  already in use» (exit 255), systemd used up its five tries within a second and the installation — or
+  a whole restore — was rolled back. An outgoing connection whose local port it is, even a closed one in
+  TIME_WAIT, is enough. The installer now waits for xray's ports (up to 75 s); one that stays taken is
+  named in the error together with who holds it.
+- **A service that dies at its start says why.** When xray, hysteria2, SOCKS5 or nginx was not active after
+  its start, the protocol installer said only that. It now adds the unit's own last words (redacted) and
+  puts the unit's journal and the listening ports in the install log; the end-to-end CI jobs print them too.
+- **A relay without DNS or egress is named as such, before any change.** An update on a relay
+  whose hoster broke its DNS or its outbound routes went on to git fetch, tried it once and ended as
+  a bare «git fetch не прошёл». Now ONE network check, `scripts/vpn-relay-netcheck` (installed on
+  relays by the deploy, `OUT_OF_REPO_HELPERS`; stdlib; it never touches the host's DNS), resolves
+  `github.com` and connects by IP to three independent networks at once with a 3 s timeout:
+  `dns`, `egress` (more than half unreachable; it wins over dns) or `ok`. Agent 13 runs it before
+  every `update` / `rollback` and refuses on `dns` («на сервере не работает DNS») or `egress` («у
+  сервера нет связи с большей частью интернета — проблема у хостера») before any change; tries git
+  fetch up to 3 times on a network error, as deploy.sh now does with its own fetches (a failure
+  named by the same check); carries the report in `status` (`net`), shown on the relay's card. The
+  new reasons are one list in deploy.sh's `DEPLOY_FAIL_REASONS`, the verdict block, the bot's
+  `deploy_result` and i18n; an older agent's «Could not resolve host» reads as `dns`. The
+  superadmins get ONE alert after 3 failed statuses in a row (since when, what is unreachable,
+  updates refused meanwhile, «🙈 Скрыть из базовых подписок» — never done by itself) and ONE on the
+  recovery, neither repeated nor lost across a restart (`schema_meta` `relay_net_alerts`). Knobs in
+  the relay's `.env`: `RELAY_NETCHECK_NAME`, `RELAY_NETCHECK_TARGETS`, `RELAY_NETCHECK_TIMEOUT`.
+  docs/relay.md «When the relay's network is broken».
 - **A relay update cut by a dropped ssh session no longer shows ❌ while the deploy goes on.** The
   bot restarting under redeploy.sh (systemd's SIGTERM kills its ssh too), the network or the relay's
   sshd cut the session of «Обновить агент» / «Откатить релиз». The screen said «❌ SSH: —», though

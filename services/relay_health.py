@@ -306,16 +306,32 @@ class RelayHealthMonitor:
 
 async def broadcast_to_admins(
     bot: Bot, admin_ids: AbstractSet[int], text: str, reply_markup: InlineKeyboardMarkup | None = None
-) -> None:
-    """Send *text* to every admin; one admin failing never stops the rest."""
+) -> int:
+    """Send *text* to every admin; one admin failing never stops the rest. How many got it."""
+    delivered = 0
     for admin_id in admin_ids:
         try:
             if reply_markup is None:
                 await bot.send_message(admin_id, text)
             else:
                 await bot.send_message(admin_id, text, reply_markup=reply_markup)
+            delivered += 1
         except Exception:
             logger.warning("Failed to send relay alert to admin %d", admin_id, exc_info=True)
+    return delivered
+
+
+class AdminsUnreachable(RuntimeError):
+    """No admin received a notice the caller remembers as sent."""
+
+
+async def deliver_to_admins(
+    bot: Bot, admin_ids: AbstractSet[int], text: str, reply_markup: InlineKeyboardMarkup | None = None
+) -> None:
+    """broadcast_to_admins for a notice that is sent ONCE and then remembered as told: when no
+    admin received it, AdminsUnreachable — the caller does not mark it and tries again later."""
+    if admin_ids and not await broadcast_to_admins(bot, admin_ids, text, reply_markup):
+        raise AdminsUnreachable(f"none of {len(admin_ids)} admin(s) received the notice")
 
 
 def _utc_now() -> str:

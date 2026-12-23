@@ -637,7 +637,7 @@ def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
     keep = ("agent", "protocol", "target_host", "tcp", "udp", "live_target", "resolved", "ip_forward",
             "units", "ssh_ports", "egress", "checkout", "update", "check", "paired_at", "input_status", "jump",
             "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys",
-            "reboot")
+            "reboot", "net")
     return {k: payload[k] for k in keep if k in payload}
 
 

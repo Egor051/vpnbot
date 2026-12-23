@@ -34,11 +34,12 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_bundles, admin_cert, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_bundles, admin_cert, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.fallback import proxy_alert_text
 from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
 from bot.messages import send_html_or_plain
+from bot.rotation_views import core_new_version_keyboard, core_new_version_text
 from bot.wizard_notifier import TelegramWizardNotifier
 from bot.middlewares.access import BlockedUserMiddleware
 from bot.middlewares.config_cleanup import ConfigDocumentCleanupMiddleware
@@ -98,16 +99,18 @@ from services.proxy_endpoint import ProxyEndpoints
 from services.relay import RelayCatalog
 from services.host_check import HostCheckMonitor
 from services.relay_hardening import RelayHardeningMonitor
+from services.relay_net import RelayNetMonitor
 from services.relay_personal_key import PersonalKeyMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
 from services.ssh_port import SshPortMonitor
 from services.ufw import UfwApplier, UfwDeadmanMonitor
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
-from services.relay_health import broadcast_to_admins, build_relay_health_supervisor
+from services.relay_health import broadcast_to_admins, build_relay_health_supervisor, deliver_to_admins
 from services.cert import CertService
 from services.site import SiteService
 from services.dns import DnsService
+from services.dns_impact import DnsImpact
 from services.fallback import FallbackService, ProxyAlert
 from services.domain_change import DomainChangeService
 from services.compromise import CompromiseService
@@ -765,16 +768,21 @@ async def _build_app(
     # The bot's ONE Cloudflare token (the same file) and the DNS records it owns
     # (services/dns.py, docs/certificate.md): the fallback's origin, the certificate's
     # names. Every A write is proxied=false; a token is checked before it is stored.
+    # Every record the DNS editor shows is marked with whose it is and who reaches the
+    # server through it (services/dns_impact.py) — read from these tables and .env.
+    dns_records_repo = DnsRecordsRepository(db)
+    failover_repo = FailoverRepository(db)
     dns_service = DnsService(
-        repo=DnsRecordsRepository(db),
+        repo=dns_records_repo,
         users=user_service,
         audit=audit_service,
         clock=clock,
         token_file=fallback_token,
         dns=CloudflareDns(fallback_token.load, base_url=cf_base),
+        impact=DnsImpact(settings=settings, records=dns_records_repo, failover=failover_repo, relays=relays_repo),
     )
     fallback_service = FallbackService(
-        repo=FailoverRepository(db),
+        repo=failover_repo,
         relays_repo=relays_repo,
         relays=relay_service,
         users=user_service,
@@ -782,11 +790,10 @@ async def _build_app(
         clock=clock,
         settings=settings,
         token_file=fallback_token,
-        dns=CloudflareDns(fallback_token.load, base_url=cf_base),
+        dns_service=dns_service,
         doh=doh_resolve_a,
         endpoints=proxy_endpoints,
         modules=protocol_modules_service,
-        dns_service=dns_service,
     )
     await fallback_service.refresh_state()
     # Reconcile, not only the switch: a mode switched on before this version could
@@ -828,6 +835,10 @@ async def _build_app(
     # lines): its deploys neither enable key-only login nor move SSH — told once, in bold.
     personal_key_monitor = PersonalKeyMonitor(store=db, admin_ids=settings.admin_ids)
     relay_service.status_listeners.append(personal_key_monitor.relay_status)
+    # A relay without DNS or egress (its agent's network check, agent 13+): one alert after
+    # a few failed statuses in a row, one when it passes again (services/relay_net.py).
+    relay_net_monitor = RelayNetMonitor(store=db, admin_ids=settings.admin_ids)
+    relay_service.status_listeners.append(relay_net_monitor.relay_status)
     # A UFW policy change waiting for its proof (docs/host-state.md#the-firewall-ufw):
     # one message with «Подтвердить», one when it was confirmed or reverted.
     ufw_deadman_monitor = UfwDeadmanMonitor(
@@ -1109,7 +1120,8 @@ async def _build_app(
     )
     compromise_service.get_user = users_repo.get_by_id
     # «⬆️ Xray / Hysteria2» (services/core_update.py, docs/core-update.md): the installed and the
-    # pinned versions; the pin after a run that succeeded.
+    # pinned versions, GitHub's releases (any version), the binaries the host kept, the settings,
+    # the pin after a run that succeeded and the optional new-version notice.
     core_update_service = CoreUpdateService(store=db, shell=shell, users=user_service, audit=audit_service,
                                             wizard=wizard_service)
 
@@ -1238,6 +1250,14 @@ async def _build_app(
 
     fallback_auto.notify = _fallback_notify
 
+    async def _core_notify(component: str, tag: str) -> None:
+        # Raises when no admin got it: the release is then not marked told and is tried again.
+        await deliver_to_admins(bot, settings.admin_ids, core_new_version_text(component, tag),
+                                core_new_version_keyboard(component))
+
+    # A new stable release of an installed core, once per version — when the setting is on.
+    core_update_service.notify = _core_notify
+
     async def _fallback_proxy_alert(alert: ProxyAlert) -> None:
         await broadcast_to_admins(bot, settings.admin_ids, proxy_alert_text(alert), fallback_open_keyboard())
 
@@ -1254,6 +1274,7 @@ async def _build_app(
     relay_hardening_monitor.bot = bot
     sshd_override_monitor.bot = bot
     personal_key_monitor.bot = bot
+    relay_net_monitor.bot = bot
     ufw_deadman_monitor.bot = bot
     warp_manager.bot = bot
     wizard_service.notifier = TelegramWizardNotifier(bot=bot, service=wizard_service, admin_ids=settings.admin_ids)
@@ -1339,6 +1360,7 @@ async def _build_app(
     dp.include_router(ufw.router)
     dp.include_router(admin_wizard.router)
     dp.include_router(admin_cert.router)
+    dp.include_router(admin_dns.router)
     dp.include_router(admin_site.router)
     dp.include_router(admin_backup.router)
     dp.include_router(admin_ipchange.router)

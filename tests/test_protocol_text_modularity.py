@@ -1136,6 +1136,8 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
         "wizard_mode_core",
         "core_title",
         "dangerous_wizard_core",
+        # The new-version notice of an installed core: sent to the superadmins only.
+        "core_new_version",
     }
     offenders = {
         key

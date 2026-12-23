@@ -37,7 +37,7 @@ the rest of a failed install):
 | `vpn-bot-wizard-postboot` | Mode `postboot`: the report after a boot (read-only; the self-check's checks, the egress, warp-failsafe, the restarts, [reboot.md](reboot.md#the-report-after-a-boot)) |
 | `vpn-bot-wizard-reality` | Mode «🔑 Ротация REALITY» (a new X25519 key and/or shared shortId, the shortId with a grace; also the REALITY part of «Компрометация», loaded like the lib — [reality-rotation.md](reality-rotation.md)) |
 | `vpn-bot-wizard-compromise` | Mode «🚨 Компрометация» (the ticked secrets in one run: the host's part — REALITY, the TOTP key file, a leftover claim file —, the bot's through `ask_bot`, [compromise.md](compromise.md)) |
-| `vpn-bot-wizard-core` | Mode «⬆️ Xray / Hysteria2» (the latest GitHub release, checked, tested with the live config before an atomic swap, verified, rolled back, [core-update.md](core-update.md)) |
+| `vpn-bot-wizard-core` | Mode «⬆️ Xray / Hysteria2» (any GitHub release or a kept binary, or Xray's geodata, checked, tested with the live config before an atomic swap, verified, rolled back, [core-update.md](core-update.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -427,13 +427,26 @@ about it: [compromise.md](compromise.md).
 
 ### ⬆️ Xray / Hysteria2
 
-The mode `core` (helper `vpn-bot-wizard-core`, parameter `component` = `xray` | `hysteria2`). No button of
-its own: «⬆️ Xray / Hysteria2» opens the screen of the installed and the pinned versions. The plan downloads
-the latest release and checks its sha256 (the release's `.dgst` / `hashes.txt` and GitHub's digest), gives the
-changelog link; apply tests the new binary with the live config BEFORE the swap, swaps it atomically and
-restarts; verify checks the version, the listener, `s_client` and a test client's handshake; rollback puts the
-previous binary back. The bot pins the version (`schema_meta` `core_versions`); the self-check reports an
-update in yellow. Dangerous: TOTP. Everything about it: [core-update.md](core-update.md).
+The mode `core` (helper `vpn-bot-wizard-core`): parameter `component` = `xray` | `hysteria2` | `geodata`, and
+`version` (a tag; empty = the latest stable release). No button of its own: «⬆️ Xray / Hysteria2» opens the screen
+of the cores, and from there each core's versions:
+- the latest stable release and the latest prerelease, both found in GitHub's LIST;
+- any version, a downgrade included;
+- a binary the host KEPT (no download).
+
+The run:
+- **plan**: refuses a version that is too old for a feature the live config uses, and a unit that would not
+  give the new binary `CAP_NET_BIND_SERVICE`. It downloads the release and checks its sha256 (the release's
+  `.dgst` / `hashes.txt` and GitHub's digest) and gives the changelog link.
+- **apply**: tests the new binary with the live config BEFORE the swap, keeps the replaced one, swaps it
+  atomically and restarts.
+- **verify**: checks the version, the binary the unit runs, the listener, Xray's API, `s_client`, the journal
+  since the restart and a test client's handshake.
+- **rollback**: puts the previous files back.
+
+Xray's geodata is a separate run (`component=geodata`). The bot pins the version (`schema_meta`
+`core_versions`), and the self-check reports an update in yellow. Dangerous: TOTP. Everything about it:
+[core-update.md](core-update.md).
 
 ### 🛰 Relay
 
@@ -613,7 +626,7 @@ actions (rotations) register in `DANGEROUS_ACTIONS`
 
 ### The inventory
 
-`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_proxy_reconcile`, `fallback_switch`, `fallback_hub`, `fallback_token`, `fallback_settings`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_reboot`, `first_setup`, `dns_token`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `ssh_port_confirm`, `ufw_confirm`.
+`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_proxy_reconcile`, `fallback_switch`, `fallback_hub`, `fallback_token`, `fallback_settings`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `ssh_port_confirm`, `ufw_confirm`.
 
 Every staff handler of `bot/handlers` — one that checks `require_superadmin` or
 `require_moderator_or_admin` — is either gated (it reaches `require_totp`,

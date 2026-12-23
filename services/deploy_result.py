@@ -40,8 +40,8 @@ from dataclasses import dataclass
 # — the same tuple as DEPLOY_REASONS of that block (tests/test_deploy_verdict.py pins all
 # three).
 DEPLOY_REASONS: tuple[str, ...] = (
-    "busy", "fetch", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream", "rolled_back", "failed",
-    "timeout", "oom_killed", "stalled",
+    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream",
+    "rolled_back", "failed", "timeout", "oom_killed", "stalled",
 )
 # deploy.sh's DEPLOY_STEPS, in order.
 DEPLOY_STEPS: tuple[str, ...] = ("preflight", "fetch", "tests", "checks", "backup", "install", "restart", "verify")
@@ -51,9 +51,12 @@ DEPLOY_STEPS: tuple[str, ...] = ("preflight", "fetch", "tests", "checks", "backu
 # the test venv of the tests step; upstream: the relay's verify after the restart). A
 # rollback without its step is read as the verify after the restart, where a relay's
 # rollbacks happen. tests_oom: pytest went over its memory limit in the tests step.
+# dns / egress: a fetch that failed — or a relay's update refused before it — because the
+# host resolves no names / reaches too few networks (scripts/vpn-relay-netcheck).
 # "failed", "timeout", "oom_killed" and "stalled" say nothing about the step.
 REASON_STEPS: dict[str, str] = {
-    "busy": "preflight", "preflight": "preflight", "fetch": "fetch", "no_venv": "tests", "tests": "tests",
+    "busy": "preflight", "preflight": "preflight", "fetch": "fetch", "dns": "fetch", "egress": "fetch",
+    "no_venv": "tests", "tests": "tests",
     "tests_oom": "tests", "checks": "checks", "upstream": "verify", "rolled_back": "verify",
 }
 # What a result's TEXT says the reason is (a caller older than the markers), first match
@@ -69,9 +72,13 @@ TEXT_REASONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"Phase 1 gate: pytest went over its memory limit"), "tests_oom"),
     (re.compile(r"Phase 1 gate: (?:ruff check|compileall|pytest) failed|^(?:FAILED|ERROR) tests/"
                 r"|^=+ .*\b[0-9]+ (?:failed|errors?)\b.* in [0-9.]+s", re.MULTILINE), "tests"),
+    (re.compile(r"Could not resolve host"), "dns"),
     (re.compile(r"git fetch"), "fetch"),
     (re.compile(r"Phase 1 gate:|^\[deploy\]\[FAIL\] ", re.MULTILINE), "checks"),
 )
+# git's own words for a host that resolves no names: a «fetch» an agent before 13 (or a
+# deploy.sh before the network check) reported is the host's DNS — reason dns.
+_DNS_TEXT = re.compile(r"Could not resolve host")
 # The text → step table for a deploy that STOPPED BEFORE ANY CHANGE (its text says
 # «nothing was changed»: deploy.sh's die, forwarded by an agent older than the markers
 # — he2's v3.2.0 handed only «… (exit 1): host invariants: 2 fatal finding(s) — nothing
@@ -355,6 +362,8 @@ def deploy_failure_from(
         reason = reason or text_reason
     if not reason:
         reason = reason_from_text(text) or default
+    if reason == "fetch" and _DNS_TEXT.search(text):
+        reason = "dns"
     if not step:
         step = REASON_STEPS.get(reason, "")
     findings = findings_from(data.get("findings")) or findings_from_text(text)

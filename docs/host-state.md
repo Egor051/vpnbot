@@ -144,6 +144,7 @@ The relay runs no bot, so it sends no offsite backup: its files come back from t
 | `/etc/systemd/system/even-day-reboot.timer.d/10-vpnrelay-offset.conf` | template + host values (`unit`, `render=reboot-offset`) | deploy.sh, rendered from `RELAY_REBOOT_OFFSET_MIN`; the agent's `reboot-offset-set` | the relay's slot: 01:00 UTC + the offset (absent: 30 min) — [relay.md → Scheduled reboot](relay.md#scheduled-reboot) |
 | `/etc/systemd/system/even-day-reboot.service.d/10-vpnrelay-guard.conf` | repo-managed (`unit`) | deploy.sh | `ExecCondition=vpn-relay-reboot check`: a run is skipped while an update, a rollback, a deploy or an SSH port migration runs |
 | `/usr/local/sbin/vpn-relay-reboot` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | renders the slot, guards the reboot |
+| `/usr/local/sbin/vpn-relay-netcheck` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | the network check: the agent's `status` (`net`) and the gate of an update — [relay.md](relay.md#when-the-relays-network-is-broken); read-only, never touches the host's DNS |
 | `/etc/cloud/cloud-init.disabled` | repo-managed (`plain`) | deploy.sh | cloud-init stays off |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf`, `/etc/sudoers.d/90-cloud-init-users` | retired | — | cloud-init's password login and `NOPASSWD:ALL` grant |
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf`, `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | the VPS image (no package owns them) | as on main |
