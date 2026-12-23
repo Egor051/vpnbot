@@ -263,9 +263,25 @@ async def main() -> None:
                 publish_moderator_menus(bot, settings, services.users.users.list_moderator_ids_after),
                 name="moderator-menus",
             )
+            # Long operations a restart left running (a relay's deploy): watched again,
+            # in the message that showed them (services/tracked_ops.py).
+            if services.tracked_ops is not None:
+                try:
+                    resumed = await services.tracked_ops.resume_on_startup()
+                    if resumed:
+                        logger.info("Resumed the watch of %d long operation(s)", resumed)
+                except Exception:
+                    logger.warning("Resuming the watched operations failed", exc_info=True)
             logger.info("VPN bot started")
             await dp.start_polling(bot)
         finally:
+            # First of all: the bot stops — a connection that dies from here on died with it
+            # (never a long operation's failure); their followers stop and stay stored.
+            if services.tracked_ops is not None:
+                try:
+                    await services.tracked_ops.shutdown()
+                except Exception:
+                    logger.warning("Watched operations shutdown failed", exc_info=True)
             # First, while the DB, the backends and the bot session are all still
             # open: a bulk All-in-One reconcile finishes the bundle it is on and
             # stops, so no bundle is left half-provisioned.

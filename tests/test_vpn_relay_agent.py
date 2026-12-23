@@ -1128,8 +1128,9 @@ def test_update_and_the_bot_wait_for_a_deploy_without_a_total_limit() -> None:
     from services.relays import AGENT_UPDATE_TIMEOUT
 
     text = AGENT.read_text(encoding="utf-8")
-    assert '_transient("vpn-relay-update", "--internal-update", None)' in text
-    assert '_transient("vpn-relay-update", "--internal-rollback", None)' in text
+    assert 'UPDATE_UNIT = "vpn-relay-update"' in text
+    assert '_transient(UPDATE_UNIT, "--internal-update", None)' in text
+    assert '_transient(UPDATE_UNIT, "--internal-rollback", None)' in text
     assert "quiet=UPDATE_QUIET_LIMIT" in text
     assert "UPDATE_TIMEOUT" not in text
     per_test = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]
@@ -1436,10 +1437,34 @@ def test_update_writes_its_progress_while_it_runs_and_update_status_reads_it(rep
     assert rc == 0 and payload["update"]["state"] == "succeeded"
     rc, status = host.run("update-status")
     assert rc == 0 and status["update"]["state"] == "succeeded"
+    assert "unit" in status, "agent 12: whether the deploy's unit still runs"
     # The running state seen mid-way is gone now; the progress the bot read then is
     # what deploy_progress made of the output so far:
     assert agent.deploy_progress("[deploy:step 3/8 tests]\n[deploy:tests total=10]\n.....\n")["tests"] == {
         "done": 5, "total": 10}
+
+
+def test_update_status_asks_the_unit_before_it_reads_the_file(host: Host) -> None:
+    """The deploy ends while `update-status` runs: it writes «succeeded», then its unit
+    stops. Read in the other order — the file first — that answer would pair the old
+    «running» with an inactive unit: a deploy killed without a verdict (Codex review of
+    PR #411). The unit is asked first, so the file read after it is the final one."""
+    host.pair(paired=True)
+    state = host.root / "var/lib/vpn-relay/update.json"
+    state.write_text(json.dumps({"state": "running", "started_at": 100}), encoding="utf-8")
+    final = json.dumps({"state": "succeeded", "started_at": 100})
+    original = host.stubs
+
+    def stubs() -> None:
+        original()
+        # The deploy finishes exactly while systemctl is asked: the verdict is written, the unit is gone.
+        host.stub("systemctl", f"if [[ \"$1\" == is-active ]]; then printf '%s' {shlex.quote(final)} > "
+                               f"{shlex.quote(str(state))}; echo inactive; exit 3; fi\nexit 0\n")
+
+    host.stubs = stubs  # type: ignore[method-assign]
+    rc, status = host.run("update-status")
+    assert rc == 0 and status["unit"] == "inactive"
+    assert status["update"]["state"] == "succeeded", "never «running» with a unit that is gone"
 
 
 def test_update_status_needs_the_pairing(host: Host) -> None:
@@ -1533,8 +1558,8 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
     assert rc == 3 and not [c for c in host.calls() if c.startswith("vpn-relay-apply")]
 
 
-def test_the_agent_says_version_11() -> None:
-    assert agent.AGENT_VERSION == "11" and "input-filter" in agent.COMMANDS
+def test_the_agent_says_version_12() -> None:
+    assert agent.AGENT_VERSION == "12" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback",
             "authorized-key-add", "reboot-offset-set"} <= set(agent.COMMANDS)
 

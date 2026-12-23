@@ -173,6 +173,18 @@ DEFAULT_SSH_PORT = 22
 # scripts/vpn-relay-agent; an older agent with its own total limit) — and a connection
 # that dies ends it through ssh's ServerAlive* (services/relay_ssh.py) within ~30 s.
 AGENT_UPDATE_TIMEOUT: float | None = None
+# Following a deploy whose ssh session died (RelayDeployDetached, services/tracked_ops.py):
+# how long the bot keeps asking `update-status` for its verdict (the relay's own quiet
+# limit ends a stalled deploy well before), and how long a status that is not this run's
+# may stand before the deploy is taken as never started.
+UPDATE_FOLLOW_LIMIT_SECONDS = 4 * 3600
+UPDATE_START_GRACE_SECONDS = 90
+# Never seen running and the relay never answers: the deploy is not taken as started for
+# longer than this (its ssh error is the answer).
+UPDATE_UNREACHABLE_LIMIT_SECONDS = 30 * 60
+# The ssh errors of a session that was CUT (services/relay_ssh.py _ssh_failure): only
+# these may have left a deploy running on the relay.
+DETACHED_SSH_KEYS = frozenset({"relay_ssh_dropped", "relay_ssh_timeout"})
 UNINSTALLED_KEY = AGENT_UNINSTALLED_KEY
 # The agent's AGENT_VERSION from which it knows a request (scripts/vpn-relay-agent:
 # 3 — update-status and the progress of an update; 4 — input-filter on|off).
@@ -185,6 +197,8 @@ AGENT_SSHD_OVERRIDE = 5
 AGENT_CHECK_SNI = 6
 # 7 — rollback: back to the previous release (deploy.sh DEPLOY_ROLLBACK=1, docs/relay.md).
 AGENT_ROLLBACK = 7
+# 12 — `update-status` says whether the deploy's unit still runs (`unit`).
+AGENT_UPDATE_UNIT = 12
 # 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
 # the host-key probe (no secret) tells the version before the hello (audit Z09-008).
 AGENT_HELLO_STDIN = 8
@@ -561,6 +575,53 @@ def _filter_committed(reply: AgentReply) -> bool:
     return reply.ok and isinstance(state, dict) and state.get("committed") is True
 
 
+# A followed deploy (RelayDeployDetached): update.json's started_at is the relay's clock;
+# a status older than the bot's start by more than this is a previous run's.
+UPDATE_CLOCK_SKEW_SECONDS = 120
+UPDATE_DONE_STATES = frozenset({"succeeded", "noop", "failed"})
+# The states of the update unit (``systemctl is-active``) that PROVE it has ended. Anything
+# else — active, activating, deactivating, reloading, or "unknown" (the agent's own probe of
+# the unit timed out) — proves nothing: the deploy is followed on.
+UNIT_ENDED_STATES = frozenset({"inactive", "failed"})
+
+
+def update_kind(update: Mapping[str, Any]) -> str:
+    """``update`` / ``rollback`` of an update.json (an agent before 7 wrote no kind: update)."""
+    return "rollback" if update.get("kind") == "rollback" else "update"
+
+
+def judge_update(
+    update: Mapping[str, Any], *, command: str, started_at: int, unit: str | None = None, previous: int | None = None
+) -> str:
+    """What an ``update-status`` answer says of the deploy the bot started at *started_at*
+    (services/tracked_ops.py's verdicts): ``stale`` — not this run (older, another kind,
+    empty, or the very update.json that was there before the start: its ``started_at`` is
+    *previous* — a retry within the clocks' skew would otherwise take the previous run's
+    verdict); ``running``; ``finished`` — succeeded / noop / failed, or "running" while
+    the agent (12+) says its unit is gone (killed: it never wrote its verdict)."""
+    from services.tracked_ops import FINISHED, RUNNING, STALE, fresh
+
+    if not update or not fresh(update.get("started_at"), started_at, skew=UPDATE_CLOCK_SKEW_SECONDS):
+        return STALE
+    if previous is not None and update.get("started_at") == previous:
+        return STALE
+    if update_kind(update) != command:
+        return STALE
+    state = update.get("state")
+    if state in UPDATE_DONE_STATES:
+        return FINISHED
+    if state == "running":
+        return FINISHED if unit in UNIT_ENDED_STATES else RUNNING
+    return STALE
+
+
+def unit_gone_update(update: Mapping[str, Any]) -> dict[str, Any]:
+    """update.json still "running" though its unit is gone: the failure ``update`` itself
+    reports in that case (scripts/vpn-relay-agent cmd_update)."""
+    return {**update, "state": "failed", "reason": "failed",
+            "message": "the update unit ended without a result — see journalctl -u vpn-relay-update on the relay"}
+
+
 def unknown_request(reply: AgentReply) -> bool:
     """The agent refused the request as one it does not know (an agent from before it)."""
     return not reply.ok and reply.returncode == 2 and "not an agent command" in reply.error
@@ -690,6 +751,21 @@ class RelayUpdateFailed(RelayAgentError):
             params={"error": failure.message[:300] or failure.reason},
         )
         self.failure = failure
+
+
+class RelayDeployDetached(RelayAgentError):
+    """The ssh session of ``update`` / ``rollback`` died (exit 255, a timeout, killed by a
+    signal — the bot's own stop among them) while the deploy may go on on the relay, in
+    the agent's transient unit. Nothing is decided and nothing is audited yet: the caller
+    follows ``update-status`` (:func:`judge_update`, :meth:`RelayService.finish_followed`).
+    *started_at*: when the bot started it (unix seconds); *cause*: the ssh error, the
+    answer when the deploy turns out never to have started."""
+
+    def __init__(self, *, command: str, started_at: int, cause: ServiceError) -> None:
+        super().__init__(str(cause), key=cause.key or "relay_ssh_failed", params=dict(cause.params))
+        self.command = command
+        self.started_at = started_at
+        self.cause = cause
 
 
 @dataclass(frozen=True, slots=True)
@@ -1807,12 +1883,16 @@ class RelayService:
         await self._record_status(relay, reply)
         return agent_check_from_status(reply.payload)
 
-    async def update_agent(self, actor_user_id: int, relay_id: int) -> AgentReply:
+    async def update_agent(self, actor_user_id: int, relay_id: int, *, started_at: int | None = None,
+                           on_audited: Callable[[], Awaitable[None]] | None = None) -> AgentReply:
         """``update`` on the relay: deploy.sh of the newest release tag (minutes — its
-        pytest gate runs on the relay)."""
-        return await self._deploy_command(actor_user_id, relay_id, "update", "relay_agent_update")
+        pytest gate runs on the relay). *started_at*: when the caller started it (unix
+        seconds, the one it keeps to follow it — :class:`RelayDeployDetached`)."""
+        return await self._deploy_command(actor_user_id, relay_id, "update", "relay_agent_update",
+                                          started_at=started_at, on_audited=on_audited)
 
-    async def rollback_agent(self, actor_user_id: int, relay_id: int) -> AgentReply:
+    async def rollback_agent(self, actor_user_id: int, relay_id: int, *, started_at: int | None = None,
+                             on_audited: Callable[[], Awaitable[None]] | None = None) -> AgentReply:
         """``rollback`` on the relay: back to the PREVIOUS release (the newest release tag
         behind its checkout) with the same engine — deploy.sh with DEPLOY_ROLLBACK=1, its
         tests, its own rollback on a failure. An agent older than :data:`AGENT_ROLLBACK`
@@ -1821,18 +1901,46 @@ class RelayService:
         if agent_older_than(relay.agent, AGENT_ROLLBACK):
             raise RelayAgentError("агент без rollback", key="relay_rollback_agent_old",
                                   params={"version": agent_release(relay.agent)})
-        return await self._deploy_command(actor_user_id, relay_id, "rollback", "relay_agent_rollback")
+        return await self._deploy_command(actor_user_id, relay_id, "rollback", "relay_agent_rollback",
+                                          started_at=started_at, on_audited=on_audited)
 
-    async def _deploy_command(self, actor_user_id: int, relay_id: int, command: str, action: str) -> AgentReply:
-        """``update`` / ``rollback``: one long agent call that runs deploy.sh on the relay."""
+    async def _deploy_command(
+        self, actor_user_id: int, relay_id: int, command: str, action: str, *, started_at: int | None = None,
+        on_audited: Callable[[], Awaitable[None]] | None = None,
+    ) -> AgentReply:
+        """``update`` / ``rollback``: one long agent call that runs deploy.sh on the relay.
+
+        When its ssh session dies (:class:`RelayDeployDetached`) and the agent can report
+        the deploy (``update-status``), nothing is audited here: the caller follows it and
+        :meth:`finish_followed` / :meth:`abandon_followed` audit its real outcome once. An
+        agent older than ``update-status`` cannot be followed: its ssh error is the answer,
+        as before. *on_audited*: called right after the audit row is written (the caller
+        marks its tracked run, so a restart before the result is shown never audits it
+        again)."""
         await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id)
+        started = int(time.time()) if started_at is None else started_at
         try:
-            reply = await self._call(relay, command, timeout=AGENT_UPDATE_TIMEOUT)
+            try:
+                reply = await self._call(relay, command, timeout=AGENT_UPDATE_TIMEOUT)
+            except RelaySshError as exc:
+                # Only a session that was cut may have left a deploy running: one that
+                # never connected (refused, no route, a host key, auth) started nothing.
+                if exc.key not in DETACHED_SSH_KEYS or agent_older_than(relay.agent, AGENT_UPDATE_STATUS):
+                    await self._audit(actor_user_id, action, relay.id,
+                                      {"name": relay.name, "ok": False, "result": exc.key or "relay_ssh_failed"},
+                                      on_audited=on_audited)
+                    raise
+                raise RelayDeployDetached(command=command, started_at=started, cause=exc) from exc
         finally:
             self._busy.discard(relay.id)
+        if reply.returncode < 0 and not agent_older_than(relay.agent, AGENT_UPDATE_STATUS):
+            # ssh itself was killed by a signal (the bot's own stop): the session died.
+            raise RelayDeployDetached(command=command, started_at=started, cause=RelaySshError(
+                "ssh-соединение оборвалось", key="relay_ssh_dropped"))
         await self._audit(actor_user_id, action, relay.id,
-                          {"name": relay.name, "ok": reply.ok, "result": reply.payload.get("update") or reply.error})
+                          {"name": relay.name, "ok": reply.ok, "result": reply.payload.get("update") or reply.error},
+                          on_audited=on_audited)
         if not reply.ok:
             update = reply.payload.get("update")
             if reply.returncode == 4 or isinstance(update, Mapping):
@@ -1842,6 +1950,10 @@ class RelayService:
                     deploy_failure_from(update if isinstance(update, Mapping) else None, message=reply.error)
                 )
         self._require_ok(reply)
+        await self._status_after_deploy(actor_user_id, relay)
+        return reply
+
+    async def _status_after_deploy(self, actor_user_id: int | None, relay: Relay) -> None:
         try:
             status = await self._call(relay, "status")
             if status.ok:
@@ -1851,7 +1963,94 @@ class RelayService:
                 await self._record_status(relay, status)
         except ServiceError:
             logger.info("Relay %s: status after update not received", relay.name)
-        return reply
+
+    async def update_status(self, actor_user_id: int, relay_id: int) -> tuple[dict[str, Any], str | None] | None:
+        """``update-status`` for a follower: (update.json, the unit's state — None from an
+        agent before 12). None from an agent that does not know the request. Raises the
+        ssh error while the relay cannot be reached."""
+        await self.users.require_superadmin(actor_user_id)
+        relay = await self._require_managed(relay_id)
+        reply = await self._call(relay, "update-status", timeout=30.0)
+        if unknown_request(reply):
+            return None
+        if not reply.ok:
+            self._require_ok(reply, relay)
+        update = reply.payload.get("update")
+        unit = reply.payload.get("unit")
+        return (dict(update) if isinstance(update, Mapping) else {}), (str(unit)[:32] if isinstance(unit, str) else None)
+
+    async def running_deploy(self, actor_user_id: int, relay_id: int) -> dict[str, Any] | None:
+        """The deploy that runs on the relay right now (its update.json), to attach to
+        instead of starting another one; None when none runs (or the agent cannot tell).
+        An agent before 12 cannot say whether its unit lives: a "running" update.json is
+        taken as running only when it started within *limit* (UPDATE_FOLLOW_LIMIT)."""
+        return (await self.deploy_probe(actor_user_id, relay_id))[0]
+
+    async def deploy_probe(self, actor_user_id: int, relay_id: int) -> tuple[dict[str, Any] | None, int | None]:
+        """Before a start: (the deploy running on the relay right now, None) — to attach to,
+        judged by its own update.json —, or (None, the ``started_at`` of the update.json there
+        now): the previous run, never to be taken for the next one's verdict
+        (:func:`judge_update`'s *previous*). (None, None) when the agent cannot tell or cannot
+        be reached."""
+        relay = await self._require_managed(relay_id)
+        if relay.agent is None or agent_older_than(relay.agent, AGENT_UPDATE_STATUS):
+            return None, None
+        try:
+            answer = await self.update_status(actor_user_id, relay_id)
+        except ServiceError:
+            return None, None
+        if answer is None:
+            return None, None
+        update, unit = answer
+        stamp = update.get("started_at")
+        previous = stamp if isinstance(stamp, int) and not isinstance(stamp, bool) else None
+        if update.get("state") != "running" or previous is None:
+            return None, previous
+        if unit in UNIT_ENDED_STATES or (unit is None and time.time() - previous > UPDATE_FOLLOW_LIMIT_SECONDS):
+            # Its unit is gone (or, from an agent that does not say, it is too old to be
+            # running): nothing to attach to — the next run must not take this file's verdict.
+            return None, previous
+        # A deploy that runs now (or whose unit the agent could not read): followed — and
+        # its own update.json is THE one to judge, never «the previous run».
+        return update, None
+
+    async def finish_followed(
+        self, actor_user_id: int | None, relay_id: int, command: str, update: Mapping[str, Any], *,
+        audit: bool = True, on_audited: Callable[[], Awaitable[None]] | None = None,
+    ) -> AgentReply:
+        """A followed deploy is over (*update*: its final update.json): audited ONCE with its
+        real outcome, then — like a deploy whose session lived — the relay's status, its
+        input-confirm and the recorded status; :class:`RelayUpdateFailed` when it failed.
+        *audit* False: this run was audited already (before a restart of the bot);
+        *on_audited*: called right after the audit row is written."""
+        relay = await self._require_managed(relay_id)
+        action = "relay_agent_rollback" if command == "rollback" else "relay_agent_update"
+        ok = update.get("state") in ("succeeded", "noop")
+        if audit:
+            await self._audit(actor_user_id, action, relay.id,
+                              {"name": relay.name, "ok": ok, "result": dict(update), "followed": True},
+                              on_audited=on_audited)
+        if not ok:
+            raise RelayUpdateFailed(deploy_failure_from(update, message=str(update.get("message") or "")))
+        await self._status_after_deploy(actor_user_id, relay)
+        return AgentReply(returncode=0, payload={"ok": True, "update": dict(update)})
+
+    async def abandon_followed(
+        self, actor_user_id: int | None, relay_id: int, command: str, *, outcome: str, cause: str,
+        audit: bool = True, on_audited: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """A followed deploy without a verdict — never seen starting (*outcome*
+        ``unconfirmed``: audited as failed with the ssh error) or never seen ending within
+        the limit (``timeout``: audited as unknown). Audited once (*audit*, *on_audited*:
+        :meth:`finish_followed`)."""
+        relay = await self._require_managed(relay_id)
+        if not audit:
+            return
+        action = "relay_agent_rollback" if command == "rollback" else "relay_agent_update"
+        await self._audit(actor_user_id, action, relay.id, {
+            "name": relay.name, "ok": False if outcome == "unconfirmed" else None,
+            "result": cause if outcome == "unconfirmed" else "unknown", "followed": True,
+        }, on_audited=on_audited)
 
     async def update_progress(self, actor_user_id: int, relay_id: int) -> dict[str, Any] | None:
         """``update-status``: the relay's update.json as it is now — the progress of
@@ -2978,7 +3177,8 @@ class RelayService:
             )
 
     async def _audit(
-        self, actor_user_id: int | None, action: str, relay_id: int | None, details: dict[str, object]
+        self, actor_user_id: int | None, action: str, relay_id: int | None, details: dict[str, object], *,
+        on_audited: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         await self.audit.write_best_effort(
             actor_user_id=actor_user_id,
@@ -2987,3 +3187,5 @@ class RelayService:
             entity_id=relay_id,
             details=details,
         )
+        if on_audited is not None:
+            await on_audited()

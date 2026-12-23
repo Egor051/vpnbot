@@ -1125,15 +1125,24 @@ class _UpdateOnRelay:
         self.poll_entered = asyncio.Event()
         self.poll_gate: asyncio.Event | None = None
         self.final = final or AgentReply(0, {"ok": True, "update": {"state": "succeeded", "message": "updated to v9.1.0"}})
+        self.world = world
+        self.calls_at_start: int | None = None
         self.original = world.client.call
         world.client.call = self.call  # type: ignore[method-assign]
 
+    def polls(self) -> int:
+        """``update-status`` asked AFTER the long ``update`` started — the poller's; the
+        one before it is the check for a deploy already running on the relay (attach)."""
+        calls = self.world.client.calls[self.calls_at_start or 0:] if self.calls_at_start is not None else []
+        return [c["request"] for c in calls].count("update-status")
+
     async def call(self, *args: Any, **kwargs: Any) -> AgentReply:
         if args[2] == "update":
+            self.calls_at_start = len(self.world.client.calls)
             self.started.set()
             await self.finish.wait()
             return self.final
-        if args[2] == "update-status" and self.poll_gate is not None:
+        if args[2] == "update-status" and self.poll_gate is not None and self.calls_at_start is not None:
             self.poll_entered.set()
             await self.poll_gate.wait()
         return await self.original(*args, **kwargs)
@@ -1141,6 +1150,7 @@ class _UpdateOnRelay:
 
 PROGRESS = {"step": "tests", "steps": {"preflight": "ok", "fetch": "ok", "tests": "run"},
             "tests": {"done": 2802, "total": 5604}}
+
 
 
 async def _agent_v(prod: Env, version: str, describe: str = "") -> None:
@@ -1175,15 +1185,15 @@ async def test_update_shows_the_plan_first_then_runs_with_progress(prod: Env, fa
     await relay.started.wait()
     await fake_timer.parked(2)  # the animation and the poller wait on the clock
     assert run.message.edits[-1].startswith(t("relay_update_title", name="ru1") + "\n\n🔄 " + t("deploy_step_preflight"))
-    assert not [c for c in prod.client.calls if c["request"] == "update-status"], "no poll before its interval"
+    assert not relay.polls(), "no poll before its interval"
 
     # The animation ticks every PROGRESS_EDIT_INTERVAL_SECONDS; the first poll comes at
     # UPDATE_POLL_SECONDS (10 s): move to just before it, then onto it.
     interval = PROGRESS_EDIT_INTERVAL_SECONDS
     await fake_timer.advance(ui.UPDATE_POLL_SECONDS - 1)
-    assert not [c for c in prod.client.calls if c["request"] == "update-status"]
+    assert not relay.polls()
     assert await fake_timer.advance(1) == 1, "only the poller wakes at 10 s"
-    assert [c["request"] for c in prod.client.calls].count("update-status") == 1
+    assert relay.polls() == 1
     before = len(run.message.edits)
     await fake_timer.advance(interval)  # the next animation tick shows the polled progress
     assert len(run.message.edits) == before + 1
@@ -1274,7 +1284,7 @@ async def test_an_unknown_agent_that_refuses_update_status_turns_into_the_one_li
     frame = await run.message.until_edit(lambda text: line in text)
     assert t("deploy_step_preflight") not in frame, "the list is gone, the one line is shown at once"
     await fake_timer.advance(ui.UPDATE_POLL_SECONDS * 3)
-    assert [c["request"] for c in prod.client.calls].count("update-status") == 1, "asked once"
+    assert relay.polls() == 1, "asked once"
     relay.finish.set()
     await task
 

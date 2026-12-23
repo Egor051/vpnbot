@@ -478,6 +478,22 @@ def _pin_lines(alias: str, port: int, host_key: str) -> str:
     return f"{alias} {pinned_key}\n[{alias}]:{port} {pinned_key}\n"
 
 
+# What ssh prints when an ESTABLISHED session is cut (never at the connect or the auth):
+# its own kill by a signal, the peer closing the session («Connection to X closed by
+# remote host.» — not kex_exchange_identification's, which is a refused connect), a
+# ServerAlive timeout, a read or a write on a dead connection.
+_DROPPED_MARKS = (
+    re.compile(r"Killed by signal \d+"),
+    re.compile(r"^Connection to \S+ closed by remote host\.", re.M),
+    re.compile(r"^Timeout, server \S+ not responding\.", re.M),
+    re.compile(r"^(?:client_loop: send disconnect|Read from remote host \S+|Write failed): ", re.M),
+)
+
+
+def _session_cut(stderr: str) -> bool:
+    return not stderr or any(mark.search(stderr) for mark in _DROPPED_MARKS)
+
+
 def _ssh_failure(stderr: str, *, via: JumpHost | None, target: str) -> RelaySshError:
     """What an ssh exit 255 means, in one error (the hub's hop prints to the same stderr)."""
     last = stderr.splitlines()[-1][:300] if stderr else "—"
@@ -505,6 +521,12 @@ def _ssh_failure(stderr: str, *, via: JumpHost | None, target: str) -> RelaySshE
                 params={"hub": via.host},
             )
         return RelayHostKeyMismatch("ключ хоста relay не совпадает с закреплённым", key="relay_ssh_host_key_changed")
+    if _session_cut(stderr):
+        # ssh exited 255 without a reason of its own (the session was cut: a dropped
+        # connection, the host or the network restarting, ssh killed by the bot's own
+        # stop) — say that, not «SSH: —».
+        return RelaySshError("ssh-соединение оборвалось", key="relay_ssh_dropped",
+                             params={"error": last if stderr else ""})
     return RelaySshError(
         f"ssh: {last if stderr else 'ошибка соединения'}",
         key="relay_ssh_failed",

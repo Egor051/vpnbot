@@ -55,6 +55,7 @@ from services.users import UserService
 from services.vpn_keys import VpnKeyQueryService
 from services.warp_split_feeds import WarpSplitFeedService
 from services.xray import XrayService
+from services.tracked_ops import TrackedOps
 from repositories.server_status_settings import ServerStatusSettingsRepository
 from warp.manager import WarpManager
 from warp.split_manager import WarpSplitManager
@@ -185,3 +186,6 @@ class Services:
     reality: RealityRotationService | None = None
     compromise: CompromiseService | None = None
     core_update: CoreUpdateService | None = None
+    # Long operations the bot watches across a dropped connection and its own restart
+    # (services/tracked_ops.py): the relay's update / rollback today. None in test doubles.
+    tracked_ops: TrackedOps | None = None

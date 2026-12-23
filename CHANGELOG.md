@@ -46,6 +46,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A relay update cut by a dropped ssh session no longer shows ❌ while the deploy goes on.** The
+  bot restarting under redeploy.sh (systemd's SIGTERM kills its ssh too), the network or the relay's
+  sshd cut the session of «Обновить агент» / «Откатить релиз». The screen said «❌ SSH: —», though
+  the deploy ran on in the agent's transient unit and finished. Now a cut session (ssh exit 255 with
+  nothing or a session-cut line on stderr, a timeout, ssh killed by a signal) says «связь с relay
+  потеряна, деплой продолжается на сервере». The bot then follows `update-status` to the deploy's
+  own verdict, accepting only this run's update.json (`started_at`, `kind`). Its status, the input
+  filter's confirmation and the recorded status come after a success, as before. A deploy never seen
+  starting gets the ssh error; one never ending gets «итог неизвестен» after 4 h. A connection that
+  never opened is still a failure at once.
+  - A run is kept in `schema_meta` (`tracked_ops`, bounded). After the bot's restart it is followed
+    again in the same message, or in a new one when the old one cannot be edited.
+  - The bot's own stop draws nothing: no ❌, no audit, the run stays stored.
+  - «⬆️ Обновить» / «↩️ Откатить» while a deploy already runs on the relay attach to it instead of
+    asking to start another.
+  - Exit 255 with an empty stderr reads «SSH-соединение оборвалось.» (ru/en), not «SSH: —».
+  - The update and the rollback are audited once, with the real outcome (`followed: true`).
+  - Agent 12: `update-status` says whether `vpn-relay-update.service` still runs (`unit`), so a unit
+    killed with update.json still «running» is a failure at once.
+  - The follower (services/tracked_ops.py) is one mechanism for any long operation run where the bot
+    does not run.
+  - docs/relay.md «When the connection drops during an update».
 - **Backups: one format, one file, one channel.** A superadmin got both formats every
   `OFFSITE_BACKUP_INTERVAL`: the offsite loop (`services/offsite_backup.py`, started by `main.py`)
   sent three files (`vpnbot_backup_*.db.enc`, `vpnbot_recovery_*.tar.gz.enc`,

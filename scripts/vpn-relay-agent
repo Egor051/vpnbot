@@ -33,7 +33,8 @@ everything else is refused with exit 2 before anything is read or changed:
                                           drop-in: this relay's slot of the scheduled
                                           reboot (v11, below)
     update-status                         update.json as it is now (the progress of a
-                                          running update: its steps and tests), read-only
+                                          running update: its steps and tests), read-only;
+                                          v12: `unit` — is the deploy's unit still running
     uninstall                             remove everything scripts/install.sh installed
     input-confirm                         run `vpn-relay-apply input-confirm` from THIS
                                           ssh session (a new one: the bot's own proof
@@ -260,7 +261,10 @@ from typing import Any
 # authorized_keys; the bot pushes the keys it keeps to every new relay at the pairing.
 # 11: reboot-offset-set — the relay's slot of the scheduled reboot; `reboot` in the
 # facts, and the host's timers (even-day-reboot, vpn-bot-host-check) in `units`.
-AGENT_VERSION = "11"
+# 12: `update-status` says whether the deploy's transient unit still runs (`unit`): the
+# bot follows an update whose ssh session died (services/relays.py follow) and tells a
+# deploy that goes on from a "running" update.json its killed unit never finished.
+AGENT_VERSION = "12"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -292,6 +296,8 @@ INSTALL_FILE = P("/etc/vpn-relay/install.json")
 UPSTREAM_STATE = P("/etc/vpn-relay/upstream.resolved")
 VAR_DIR = P("/var/lib/vpn-relay")
 UPDATE_FILE = P("/var/lib/vpn-relay/update.json")
+# The transient unit `update` / `rollback` deploy in (systemd-run --unit, see _transient).
+UPDATE_UNIT = "vpn-relay-update"
 # `input-filter on`: .env with RELAY_INPUT_FILTER=on, applied before it is committed.
 INPUT_STAGE = P("/etc/vpn-relay/input-filter.env")
 LOCK_FILE = P("/run/vpn-relay-agent.lock")
@@ -1188,7 +1194,7 @@ def _transient(unit: str, internal: str, timeout: int | None) -> subprocess.Comp
 def cmd_update(_: dict[str, str]) -> dict[str, Any]:
     with exclusive():
         require_paired()
-        done = _transient("vpn-relay-update", "--internal-update", None)
+        done = _transient(UPDATE_UNIT, "--internal-update", None)
     result = read_json(UPDATE_FILE) or {}
     if done.returncode != 0 or result.get("state") == "failed":
         if result.get("state") != "failed":
@@ -1205,7 +1211,7 @@ def cmd_rollback(_: dict[str, str]) -> dict[str, Any]:
     """`rollback`: `update`'s machinery to the previous release (internal_update(rollback=True))."""
     with exclusive():
         require_paired()
-        done = _transient("vpn-relay-update", "--internal-rollback", None)
+        done = _transient(UPDATE_UNIT, "--internal-rollback", None)
     result = read_json(UPDATE_FILE) or {}
     if done.returncode != 0 or result.get("state") == "failed":
         if result.get("state") != "failed":
@@ -1217,9 +1223,17 @@ def cmd_rollback(_: dict[str, str]) -> dict[str, Any]:
 
 
 def cmd_update_status(_: dict[str, str]) -> dict[str, Any]:
-    """update.json as it is now — no lock (it runs next to `update`), nothing else."""
+    """update.json as it is now — no lock (it runs next to `update`) — and whether the
+    deploy's transient unit still runs (``unit``: systemctl is-active of
+    vpn-relay-update.service — "active" while `update` / `rollback` deploys, whatever the
+    ssh session that started it became).
+
+    The unit is asked FIRST: the deploy writes its verdict before its unit ends, so a
+    unit seen gone and a file read after it is never a «running» the deploy finished in
+    between (that pair would read as a unit killed without a verdict)."""
     require_paired()
-    return {"update": read_json(UPDATE_FILE) or {}}
+    unit = unit_state(f"{UPDATE_UNIT}.service")
+    return {"update": read_json(UPDATE_FILE) or {}, "unit": unit}
 
 
 def cmd_uninstall(_: dict[str, str]) -> dict[str, Any]:

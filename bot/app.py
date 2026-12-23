@@ -135,6 +135,7 @@ from services.users import UserService
 from services.vpn_keys import VpnKeyQueryService
 from services.warp_split_feeds import WarpSplitFeedService
 from services.xray import XrayService
+from services.tracked_ops import TrackedOps
 from warp.manager import WarpManager
 from warp.proxy_egress import make_send_through_provider
 from warp.split_analysis import Thresholds
@@ -1162,6 +1163,7 @@ async def _build_app(
     services = Services(
         settings=settings,
         db=db,
+        tracked_ops=TrackedOps(db),
         users=user_service,
         access=access_service,
         xray=xray_service,
@@ -1348,6 +1350,8 @@ async def _build_app(
     dp.include_router(key_bundles.router)
     dp.include_router(proxy.router)
     dp.include_router(callbacks.router)
+    # The relay deploys a restart left running are followed again (main.py resumes them).
+    admin_relays.install_relay_deploy_resumer(bot, services)
 
     return bot, dp, db, backend_health, services
 
