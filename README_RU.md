@@ -460,6 +460,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/xray-xhttp-inbound.ru.md](docs/xray-xhttp-inbound.ru.md) | Разовая серверная настройка транспорта VLESS (HTTP) / XHTTP. |
 | [docs/relay.ru.md](docs/relay.ru.md) | L4-relay (ключи «через relay»): топология, DNS, одна модель relay (с агентом и без), установка одной командой, экран relay в админ-панели, монитор, ограничения. |
 | [docs/relay-roles.ru.md](docs/relay-roles.ru.md) | Внутренние (в РФ) и внешние relay: внутренний relay сам проверяет апстримы и переключается, прокси и резервный URL подписки через него, проверки с точки зрения РФ. |
+| [docs/releasing.ru.md](docs/releasing.ru.md) | Выпуск релиза: релизный PR (версия, changelog, текст релиза), что после мержа делает workflow `Release` и что делать, если он упал. |
 | [docs/backend-config-sync.ru.md](docs/backend-config-sync.ru.md) | Конфиги Xray/AmneziaWG с совладением: границы владения, трекнутые скелеты, гейт расхождений, установщик-слияние, bootstrap. |
 | [docs/security/privilege-separation-plan.ru.md](docs/security/privilege-separation-plan.ru.md) | Архитектура non-root privilege separation и контракты хелперов. |
 

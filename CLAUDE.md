@@ -2,7 +2,8 @@
 
 Сначала прочитайте «Целевое железо»: почти каждое правило ниже следует из него.
 Процесс (ветки, коммиты, гейты CI) — в [CONTRIBUTING.md](CONTRIBUTING.md); деплой — в
-[docs/deployment.md](docs/deployment.md).
+[docs/deployment.md](docs/deployment.md). «Сделай новый релиз» —
+по [docs/releasing.ru.md](docs/releasing.ru.md): только релизный PR, тег руками не создавать.
 
 ## Целевое железо (главное ограничение проекта)
 

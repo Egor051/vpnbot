@@ -1,5 +1,11 @@
 name: Release installer
 
+# THE SPARE WAY. Releases are made by release.yml (docs/releasing.md), which attaches
+# the same two files itself: the tag it creates never starts this workflow (what
+# GITHUB_TOKEN does starts no other workflow), and nothing here waits for it or touches
+# its draft. This one is for a tag somebody pushed by hand, or for attaching the files
+# to an existing release again.
+#
 # Attaches scripts/install.sh and its SHA256SUMS to the GitHub release of a
 # version tag, so the documented install is
 #
@@ -54,25 +60,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
+          path: tag
           persist-credentials: false
 
-      - name: Check the installer
-        run: |
-          bash -n scripts/install.sh
-          test -f services/superadmin_claim.py
+      # The build is scripts/release.py, the same as release.yml's. From this run's own
+      # commit, not from the tag: an older tag does not have it.
+      - name: Check out the build script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
 
-      - name: Build install.sh and SHA256SUMS
-        run: |
-          mkdir dist
-          install -m 0755 scripts/install.sh dist/install.sh
-          (cd dist && sha256sum install.sh > SHA256SUMS)
-          cat dist/SHA256SUMS
+      - name: Check and build install.sh and SHA256SUMS
+        run: python3 tools/scripts/release.py installer --repo tag --rev HEAD --out dist
 
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = "true" ]; then
+            echo "$TAG has a draft release (release.yml leaves one when it fails): publish or delete it, then run this again" >&2
+            exit 1
+          fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --title "$TAG" \
               --notes "Install: see docs/install.md. SHA256 of install.sh: $(cut -d' ' -f1 dist/SHA256SUMS)"

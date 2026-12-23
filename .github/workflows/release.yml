@@ -1,0 +1,97 @@
+name: Release
+
+# Makes the release of a merged release PR (docs/releasing.md): CI passes on main, this
+# looks at the very commit CI tested, and when that commit is a new release it publishes
+# vX.Y.Z with the text of docs/releases/vX.Y.Z.md, install.sh and SHA256SUMS. Any other
+# merge ends in "nothing to release".
+#
+# Servers act on a tag the moment it exists, so the tag appears last: GitHub creates it
+# when the finished draft is published. Every decision is in scripts/release.py; the
+# steps here only call it.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit of main to release (empty: the last one with green CI)"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Only say what would be released, create nothing"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+# One release at a time; a running one is never cancelled. `queue: max` because by default
+# only one run may wait and the next arrival cancels it: the run of a release commit could
+# be thrown out by the merge after it.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  decide:
+    name: Is there a release to make?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # CI's result of a commit
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
+      sha: ${{ steps.decide.outputs.sha }}
+
+    steps:
+      # main's own code, for either event: `workflow_run` runs with this repository's
+      # rights, so the commit CI tested is only ever read (git show), never checked out.
+      # The whole history: to tell a release commit from the ones merged after it.
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: python3 scripts/release.py decide
+
+  publish:
+    name: Publish the release
+    needs: [decide]
+    if: needs.decide.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build, draft, attach, publish, verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.decide.outputs.sha }}
+        run: python3 scripts/release.py publish --out "$RUNNER_TEMP/dist"

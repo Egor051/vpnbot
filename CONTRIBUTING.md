@@ -291,6 +291,7 @@ When adding features, observe these requirements:
 4. A reviewer will check security implications, code clarity, test coverage, and
    adherence to project conventions.
 5. Address review comments.
-6. PRs are squash-merged to keep `main` history clean.
+6. PRs are squash-merged to keep `main` history clean. A release PR is merged with a merge
+   commit and becomes a release by itself: [docs/releasing.md](docs/releasing.md).
 
 Do not force-push to `main`. Keep feature branches focused on a single change.

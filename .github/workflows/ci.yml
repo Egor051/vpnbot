@@ -7,8 +7,12 @@ on:
 
 # A newer push to a PR cancels its older run. A push to main never cancels: each
 # main commit is what scripts/redeploy.sh may deploy, and keeps its own result.
+# So each main commit has a group of its own: in a shared one only ONE run may wait,
+# and the next push cancels it even with cancel-in-progress off (2026-12-23: three
+# main commits merged within a minute got no result). A release commit whose CI was
+# cancelled like that would never be released (release.yml).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

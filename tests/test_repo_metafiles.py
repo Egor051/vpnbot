@@ -253,8 +253,12 @@ def test_no_workflow_installs_anything_unhashed_before_the_hashed_sets() -> None
 
 
 def test_a_push_to_main_never_cancels_the_run_of_the_commit_before() -> None:
+    """With cancel-in-progress off a group still holds one waiting run, and the next arrival
+    cancels it: in a group shared by all of main, commits merged within minutes got no CI
+    result (2026-12-23), and a release commit without one is never released."""
     text = CI.read_text(encoding="utf-8")
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in text
+    assert "group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}" in text
 
 
 def test_the_release_workflow_publishes_only_a_version_tag() -> None:
@@ -269,6 +273,89 @@ def test_the_release_workflow_publishes_only_a_version_tag() -> None:
     for line in text.splitlines():
         if line.strip().startswith(("run:", "gh ", "if ", "printf ")):
             assert "${{" not in line, f"expression expanded into a shell line: {line.strip()}"
+
+
+RELEASE = ROOT / ".github" / "workflows" / "release.yml"
+RELEASE_INSTALLER = ROOT / ".github" / "workflows" / "release-installer.yml"
+
+
+def _shell_lines(text: str) -> list[str]:
+    """Every line of every `run:`, the one-line ones and the `run: |` blocks."""
+    lines: list[str] = []
+    block: int | None = None  # the indent of the open block's `run:`
+    for line in text.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if block is not None and (not line.strip() or indent > block):
+            lines.append(line.strip())
+            continue
+        block = None
+        if match := re.match(r"\s*(?:- )?run: (.*)", line):
+            if match.group(1) in {"|", ">"}:
+                block = indent
+            else:
+                lines.append(match.group(1))
+    return [line for line in lines if line]
+
+
+def test_the_release_workflows_expand_nothing_into_the_shell() -> None:
+    """A tag, a branch or an input reaches a script through env, never as its text."""
+    for workflow in (RELEASE, RELEASE_INSTALLER):
+        lines = _shell_lines(workflow.read_text(encoding="utf-8"))
+        assert lines, workflow.name
+        assert not [line for line in lines if "${{" in line], workflow.name
+
+
+def test_the_release_workflow_writes_in_one_job_and_needs_no_secret() -> None:
+    text = RELEASE.read_text(encoding="utf-8")
+    assert re.search(r"^permissions:\n  contents: read$", text, re.M)
+    assert re.findall(r"^ +([a-z-]+): write$", text, re.M) == ["contents"]
+    decide, publish = text.split("\n  publish:\n")
+    assert "contents: write" not in decide and "contents: write" in publish
+    assert "if: needs.decide.outputs.publish == 'true'" in publish
+    assert "secrets." not in text
+
+
+def test_the_release_workflow_follows_ci_of_main_and_runs_only_mains_code() -> None:
+    """workflow_run has this repository's rights: the commit CI tested is read, never run."""
+    text = RELEASE.read_text(encoding="utf-8")
+    assert re.search(r"^name: CI$", CI.read_text(encoding="utf-8"), re.M)
+    assert "  workflow_run:\n    workflows: [CI]\n    types: [completed]\n    branches: [main]\n" in text
+    checkouts = [step for step in _steps(text) if "uses: actions/checkout@" in step]
+    assert len(checkouts) == 2
+    for step in checkouts:
+        assert not re.search(r"^\s+(?:ref|repository):", step, re.M), step
+        assert "fetch-depth: 0" in step  # the first-parent line of main, all of it
+    assert [line.split(" --")[0] for line in _shell_lines(text)] == [
+        "python3 scripts/release.py decide", "python3 scripts/release.py publish",
+    ]
+    for name in ("event", "conclusion", "head_branch", "head_repository.full_name", "head_sha"):
+        assert re.search(rf"^          RUN_[A-Z]+: \$\{{\{{ github\.event\.workflow_run\.{re.escape(name)} \}}\}}$", text, re.M), name
+
+
+def test_one_release_at_a_time_and_none_is_thrown_out_of_the_queue() -> None:
+    text = RELEASE.read_text(encoding="utf-8")
+    assert re.search(r"^concurrency:\n  group: release\n  cancel-in-progress: false\n  queue: max$", text, re.M)
+    # A group shared with the spare workflow would let the two cancel each other.
+    assert "group: release-installer-" in RELEASE_INSTALLER.read_text(encoding="utf-8")
+
+
+def test_a_release_run_by_hand_is_a_dry_one_unless_asked_otherwise() -> None:
+    dry_run = re.search(r"^      dry_run:\n((?:        .*\n)+)", RELEASE.read_text(encoding="utf-8"), re.M)
+    assert dry_run and "default: true" in dry_run.group(1) and "type: boolean" in dry_run.group(1)
+
+
+def test_the_installer_files_are_built_in_one_place() -> None:
+    text = RELEASE_INSTALLER.read_text(encoding="utf-8")
+    assert "python3 tools/scripts/release.py installer --repo tag --rev HEAD --out dist" in text
+    assert text.index("release.py installer") < text.index("gh release create")
+    for workflow in (RELEASE, RELEASE_INSTALLER):
+        shell = "\n".join(_shell_lines(workflow.read_text(encoding="utf-8")))
+        assert "bash -n" not in shell and "sha256sum" not in shell, workflow.name
+
+
+def test_the_agents_are_told_how_to_release() -> None:
+    for guide in ("CLAUDE.md", "AGENTS.md"):
+        assert "docs/releasing.ru.md" in (ROOT / guide).read_text(encoding="utf-8"), guide
 
 
 # --------------------------------------------------------------------------- #

@@ -140,10 +140,11 @@ async def test_the_readmes_name_every_table_a_fresh_database_has(tmp_path: Path)
 
 
 def test_the_readmes_list_every_doc() -> None:
+    # docs/releases/ is not documentation: the texts of the GitHub releases, one per version.
     english = sorted(
         path.relative_to(ROOT).as_posix()
         for path in (ROOT / "docs").rglob("*.md")
-        if not path.name.endswith(".ru.md") and "images" not in path.parts
+        if not path.name.endswith(".ru.md") and not {"images", "releases"} & set(path.relative_to(ROOT).parts)
     )
     assert "docs/configuration.md" in english
 

@@ -14,7 +14,7 @@ Download the installer and its checksum from the latest GitHub release, verify, 
 curl -fsSLO https://github.com/Egor051/vpnbot/releases/latest/download/install.sh && curl -fsSLO https://github.com/Egor051/vpnbot/releases/latest/download/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && sudo bash install.sh
 ```
 
-Both files are attached to every `v*` release by `.github/workflows/release-installer.yml`.
+Both files are attached to every release by `.github/workflows/release.yml` ([releasing.md](releasing.md)).
 The checksum catches a truncated or mixed-up download; it does not protect against a
 compromised GitHub account (nothing served from the same place can). Never pipe a script
 from a branch into bash (`curl … | bash`): what you run must be a released file you have
