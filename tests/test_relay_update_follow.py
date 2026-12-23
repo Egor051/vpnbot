@@ -1021,3 +1021,32 @@ async def test_resume_on_startup_hands_each_kind_to_its_resumer() -> None:
     assert resumed == ["1"]
     await ops.shutdown()  # cancels the follower, keeps both stored
     assert ops.stopping and {op.kind for op in await ops.all()} == {"mine", "nobody"}
+
+
+# ── the OS packages: a lost answer of `pkg-upgrade` (docs/packages.md) ─────────
+
+
+async def test_a_dropped_pkg_upgrade_answer_is_detached_not_a_refusal(tmp_path: Path) -> None:
+    """The ssh session of ``pkg-upgrade`` died after the agent may have started the
+    engine's unit: the caller follows ``pkg-status`` (RelayDeployDetached), as for an
+    update — never «the relay refused». A connection that never opened stays an error."""
+    from test_relay_jump import NOW, World
+
+    world = await World().start(tmp_path)
+    try:
+        await world.repo.record_agent_status(world.ru1.id, {"agent": "14"}, now=NOW, agent_version="14")
+        world.client.errors = [DROPPED]
+        before = int(time.time())
+        with pytest.raises(RelayDeployDetached) as exc:
+            await world.service.packages_upgrade(ADMIN, world.ru1.id, "security")
+        assert exc.value.cause is DROPPED and exc.value.command == "pkg-upgrade scope=security"
+        assert before <= exc.value.started_at <= int(time.time())
+        row = _deploy_audits(world, "relay_packages_upgrade")
+        assert row and row[-1]["detached"] is True and row[-1]["result"] == "relay_ssh_dropped"
+
+        world.client.errors = [REFUSED]
+        with pytest.raises(RelaySshError) as refused:
+            await world.service.packages_upgrade(ADMIN, world.ru1.id, "security")
+        assert not isinstance(refused.value, RelayDeployDetached)
+    finally:
+        await world.db.close()

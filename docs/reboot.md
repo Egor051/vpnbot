@@ -5,6 +5,10 @@ and after every boot the bot reports what the host looks like.
 
 🇷🇺 Russian version: [reboot.ru.md](reboot.ru.md)
 
+An OS packages upgrade that leaves a reboot required (a new kernel, glibc, systemd) offers this mode with
+the reasons: «📦 Пакеты ОС» and its notices ([packages.md](packages.md)). The relays reboot in their own
+scheduled slot ([relay.md](relay.md#scheduled-reboot)).
+
 ## The gate
 
 The mode `reboot` (helper `vpn-bot-wizard-reboot`, parameter `delay` 30–600 s, default 60;

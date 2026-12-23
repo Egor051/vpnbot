@@ -146,6 +146,7 @@ INSTALL_HELPERS=(
   scripts/wizard/vpn-bot-wizard-reality
   scripts/wizard/vpn-bot-wizard-compromise
   scripts/wizard/vpn-bot-wizard-core
+  scripts/wizard/vpn-bot-wizard-packages
   scripts/vpn-bot-domain-stats
   scripts/vpn-bot-cert
   scripts/vpn-bot-protocol-install
@@ -156,6 +157,8 @@ INSTALL_HELPERS=(
   scripts/vpn-bot-ufw-apply
   scripts/vpn-bot-host-check
   scripts/vpn-bot-ssh-port
+  # The OS packages' engine (docs/packages.md): its timer is a managed host file.
+  scripts/vpn-pkg-update
 )
 CLAIM_DIR="/etc/vpn-bot"
 CLAIM_FILE="${CLAIM_DIR}/claim.json"

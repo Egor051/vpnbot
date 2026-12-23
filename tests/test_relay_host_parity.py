@@ -33,6 +33,9 @@ RELAY_MANIFEST = [
     "ucf:/usr/share/openssh/sshd_config|/etc/ssh/sshd_config|0644|root:root|pristine|relay",
     "deploy/host/systemd/vpn-bot-host-check.service|/etc/systemd/system/vpn-bot-host-check.service|0644|root:root|unit|relay",
     "deploy/host/systemd/vpn-bot-host-check.timer|/etc/systemd/system/vpn-bot-host-check.timer|0644|root:root|unit|relay",
+    # The daily OS packages check, as on main (docs/packages.md).
+    "deploy/host/systemd/vpn-pkg-check.service|/etc/systemd/system/vpn-pkg-check.service|0644|root:root|unit|relay",
+    "deploy/host/systemd/vpn-pkg-check.timer|/etc/systemd/system/vpn-pkg-check.timer|0644|root:root|unit|relay",
     # Parity with main (this change).
     "deploy/host/journald/10-vpn-bot.conf|/etc/systemd/journald.conf.d/10-vpn-bot.conf|0644|root:root|journald|relay",
     "deploy/host/sysctl/99-swap-tuning.conf|/etc/sysctl.d/99-swap-tuning.conf|0644|root:root|sysctl|relay",
@@ -54,10 +57,12 @@ RELAY_MANIFEST = [
     "-|/etc/systemd/system/multipathd.socket|-|-|masked|relay",
     "-|/etc/systemd/system/multipathd.service|-|-|masked|relay",
 ]
-# main's 57 entries as they were before the relay got its parity (and after: unchanged).
+# main's entries: the 57 of before the relay got its parity (unchanged by it), the daily
+# OS packages check (vpn-pkg-check.service / .timer, docs/packages.md) and the scheduled
+# reboot's guard while an upgrade runs (even-day-reboot.service.d/10-vpn-bot-guard.conf).
 # A deliberate change of main's manifest updates this pin in the same PR.
-MAIN_MANIFEST_COUNT = 57
-MAIN_MANIFEST_SHA256 = "d7be012b778ff24241466b77001c57e6ceef48d9ba4305d1fe9d72763249fcf9"
+MAIN_MANIFEST_COUNT = 60
+MAIN_MANIFEST_SHA256 = "f30499e10b87d07579c6e4aa7d450a1a59c453bffdd9a4e6824a75d4472f668e"
 # What a relay must NOT get of main's: it terminates no client TCP and has no UFW/WARP.
 MAIN_ONLY = {
     "/etc/sysctl.d/99-network-buffers.conf",  # socket buffers, tcp_rmem/wmem, somaxconn

@@ -536,11 +536,12 @@ def test_relay_helper_is_registered_for_the_relay_role_only() -> None:
     )
     relay_only = ("vpn-relay-apply", "vpn-relay-agent", "vpn-relay-reboot", "vpn-relay-netcheck")
     others = {name: entry[3] for name, entry in registry.items() if name not in relay_only}
-    # The host invariants check and the SSH port helper run on both roles
-    # (vpn-bot-host-check.service and vpn-bot-ssh-port.service are MANAGED_HOST_FILES
-    # units of each), so they are the helpers with an entry per role.
+    # The host invariants check, the SSH port helper and the OS packages engine run on both
+    # roles (vpn-bot-host-check.service, vpn-bot-ssh-port.service and vpn-pkg-check.service are
+    # MANAGED_HOST_FILES units of each), so they are the helpers with an entry per role.
     both = {name for name, role in others.items() if role == "main,relay"}
-    assert both == {"vpn-bot-host-check", "vpn-bot-ssh-port"}, f"only these may be on both roles: {others}"
+    assert both == {"vpn-bot-host-check", "vpn-bot-ssh-port", "vpn-pkg-update"}, \
+        f"only these may be on both roles: {others}"
     assert {role for name, role in others.items() if name not in both} == {"main"}, (
         f"only the relay helper may be relay-only: {others}"
     )

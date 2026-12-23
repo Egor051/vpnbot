@@ -38,6 +38,7 @@
 | `vpn-bot-wizard-reality` | Режим «🔑 Ротация REALITY» (новый ключ X25519 и/или общий shortId, shortId — с grace; также часть REALITY «Компрометации», загружается как lib — [reality-rotation.ru.md](reality-rotation.ru.md)) |
 | `vpn-bot-wizard-compromise` | Режим «🚨 Компрометация» (отмеченные секреты одним прогоном: часть хоста — REALITY, файл ключа TOTP, оставшийся файл claim —, часть бота через `ask_bot`, [compromise.ru.md](compromise.ru.md)) |
 | `vpn-bot-wizard-core` | Режим «⬆️ Xray / Hysteria2» (любой релиз GitHub или сохранённый бинарник, либо geodata Xray: проверка sha256, проверка с живым конфигом до атомарной подмены, verify, откат, [core-update.ru.md](core-update.ru.md)) |
+| `vpn-bot-wizard-packages` | Режим «📦 Пакеты ОС» (пакеты ОС главного сервера, только security или все: в плане — свежая проверка и предпроверки, apt неинтерактивно с сохранением изменённых conffile, перезапуск служб на старых библиотеках, отчёт; отката нет — у apt его нет; движок — `/usr/local/sbin/vpn-pkg-update`, [packages.ru.md](packages.ru.md)) |
 | `vpn-bot-totp-reset` | Аварийный сброс TOTP (root CLI, бот его не вызывает) |
 
 В модели helper-nonroot бот обращается к лаунчеру через одну строку sudoers
@@ -444,6 +445,27 @@ SOCKS5, токены подписок и перешифровка TOTP — бо�
 geodata Xray — отдельный запуск (`component=geodata`). Бот закрепляет версию (`schema_meta` `core_versions`), а
 самопроверка сообщает об обновлении жёлтым. Опасный: TOTP. Всё о нём: [core-update.ru.md](core-update.ru.md).
 
+### 📦 Пакеты ОС
+
+Режим `packages` (helper `vpn-bot-wizard-packages`, движок `vpn-pkg-update` загружается как модуль): параметр
+`scope` = `security` | `all`. В списке планов своей кнопки нет: «📦 Пакеты ОС» открывает экран пакетов всех хостов
+(main и relay), а его кнопки главного сервера запускают этот режим.
+
+- **plan**: свежая проверка — `apt-get update` (неработающий источник — жёлтая строка, а не сбой), имитация
+  обновления, что поставит выбранный объём, held и kept back пакеты, unattended-upgrades, уже нужная перезагрузка —
+  и предпроверки: dpkg lock, `dpkg --audit`, место на диске (красная блокирует план). В объёме ничего нет — план
+  без подтверждения.
+- **apply**: обновление в юните этого запуска (needrestart может перезапустить бота; юнит продолжает работу),
+  неинтерактивно, `--force-confold`; затем службы из списка needrestart, `vpn-bot.service` последней.
+- **verify**: отчёт — установленные пакеты, conffile, сохранившие версию хоста (жёлтый), перезапуски (неудачный —
+  красный), юнит, упавший после запуска (красный), `is-system-running`, нужна ли перезагрузка и почему, перезагрузка
+  ЗАБЛОКИРОВАНА, если amneziawg не собран для нового ядра. Успешный запуск с нужной перезагрузкой заканчивается
+  кнопкой «🔁 Безопасный ребут».
+- **rollback**: нет — у apt нет отмены; так и говорит, запуск завершается неудачей.
+
+Опасный: TOTP (`wizard_packages`) перед планом и перед apply. Настройка (выкл / уведомлять / по подтверждению / авто
+security в окне) и relay: [packages.ru.md](packages.ru.md).
+
 ### 🛰 Relay
 
 Не режим: «🛰 Relay» мастера открывает ОДИН экран relay админ-панели — см.
@@ -591,6 +613,9 @@ Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под
 | Компрометация: прогон отмеченных секретов ([compromise.ru.md](compromise.ru.md)) | «▶️ Составить план» и «✅ Применить» плана |
 | Компрометация: одна рассылка новых ссылок | «✅ Разослать» |
 | Xray / Hysteria2: обновление ядра ([core-update.ru.md](core-update.ru.md)) | «⬆️ Обновить …» (план скачивает релиз) и «✅ Применить» плана |
+| Пакеты ОС: обновление главного сервера ([packages.ru.md](packages.ru.md)) | «⬆️ Только security» / «⬆️ Все пакеты» (перед планом) и «✅ Применить» плана |
+| Пакеты ОС: обновление relay или всех relay | «⬆️ Только security» / «⬆️ Все пакеты» relay, «⬆️ Security на всех relay» / «⬆️ Все пакеты на всех relay» |
+| Пакеты ОС: режим и окно обслуживания | «⚙️ Режим», «🕒 Окно», «⏱ … ч» |
 | Восстановление: полный бэкап поверх этого хоста | «♻️ Восстановить из бэкапа» (перед документом; документ и ключ проверяют повышение ещё раз) и «✅ Применить» плана |
 | Режим фолбэка: имена, адреса, `fallback-url` (host прямых ссылок — «🔗 Ссылки на DNS-имя», ниже) | каждая кнопка; введённое значение проверяет повышение ещё раз |
 | Режим фолбэка: рассылка нового адреса прокси ([relay.ru.md](relay.ru.md#прокси-через-hub)) | «✅ Разослать» |
@@ -622,7 +647,7 @@ Elevation живёт только в процессе бота — рестар�
 
 ### Инвентарь
 
-Ключи `DANGEROUS_ACTIONS` (`bot/totp_gate.py`): `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_proxy_reconcile`, `fallback_switch`, `fallback_hub`, `fallback_token`, `fallback_settings`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `ssh_port_confirm`, `ufw_confirm`.
+Ключи `DANGEROUS_ACTIONS` (`bot/totp_gate.py`): `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_proxy_reconcile`, `fallback_switch`, `fallback_hub`, `fallback_token`, `fallback_settings`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `ssh_port_confirm`, `ufw_confirm`.
 
 Каждый staff-обработчик `bot/handlers` — тот, что проверяет `require_superadmin` или
 `require_moderator_or_admin`, — либо под гейтом (доходит до `require_totp`,

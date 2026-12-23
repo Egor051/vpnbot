@@ -1,0 +1,169 @@
+# OS package updates from the bot
+
+The bot checks the OS packages of the main server and of every managed relay every day, and installs
+them when you say so — or by itself, security updates only, in a maintenance window. No shell on any
+host: the deploy installs everything below on both roles.
+
+Russian version: [packages.ru.md](packages.ru.md).
+
+**The setting is off by default.** Until it is changed (and with it «выкл»), nothing is told and
+nothing is installed; the screen and its buttons work in any mode.
+
+## Where it is
+
+Wizard → «📦 Пакеты ОС»: one line per host (main and each relay with an agent) — the security / kernel /
+other updates, a broken apt source, unattended-upgrades, a reboot required — then the mode and the
+window. A host's screen lists the packages by class, the sources that did not answer, unattended-upgrades'
+last runs and a reboot required (and why), with:
+
+| Button | What it does |
+|---|---|
+| «⬆️ Только security» | the packages whose new version is published in a security archive (Ubuntu `-security`, Debian-Security) and that are installed now; held packages are left out |
+| «⬆️ Все пакеты» | `apt-get upgrade --with-new-pkgs`: every upgradable package; never removes a package (no `dist-upgrade`) |
+| «🔄 Проверить сейчас» (relay) | a fresh check on the relay (apt-get update there) |
+| «🔁 Безопасный ребут» (main, when a reboot is required) | the wizard's [safe reboot](reboot.md) |
+| «⬆️ Security на всех relay» / «⬆️ Все пакеты на всех relay» | every managed relay, ONE AT A TIME (the edges first, the hub last), a report for each |
+
+Each start asks for TOTP when it is on: main's run is the wizard mode `packages` (TOTP `wizard_packages`
+before the plan and again before «✅ Применить»), a relay's run is `packages_relay`, a change of the mode
+or the window is `packages_settings`.
+
+## The daily check
+
+`vpn-pkg-check.timer` (20 min after a boot, then daily with a random delay of up to 2 h; both roles)
+runs `vpn-pkg-update check --refresh`: `apt-get update`, then a SIMULATED upgrade
+(`apt-get -s --with-new-pkgs upgrade`, without the dpkg lock — a running unattended-upgrades does not
+fail it). It never installs anything. The result is `/var/lib/vpn-pkg-update/check.json` (`0644`):
+
+- the packages, each `security` (the candidate is in a security archive of the distribution itself: `Ubuntu`
+  `*-security`, `UbuntuESM` / `UbuntuESMApps`, `Debian-Security`; a third-party source is never one, whatever its
+  name says), `kernel` (`linux-image-*`,
+  `-modules-*`, `-headers-*` and the metapackages) or other; kept-back and held packages;
+- **a source that does not work is a line of its own**: `Err:` / `Failed to fetch` / a GPG error / no
+  Release file — the main server's packagecloud `speedtest-cli` source answering 403, say. The other
+  sources still count, and the check is not failed by it; only a check that reached no source at all
+  says the lists may be old;
+- unattended-upgrades: installed, enabled (`APT::Periodic::Unattended-Upgrade`, and `APT::Periodic::Enable` not
+  `"0"`), its last runs and what
+  they installed (its log);
+- a reboot already required (`/var/run/reboot-required` + `.pkgs`) and why: **kernel**, **glibc**
+  (`libc6` — an upgraded glibc has degraded systemd until the reboot here before), **systemd**, **dbus**;
+- the newest installed kernel against the running one and, where amneziawg is used (awg0, out-warp /
+  WARP), its DKMS state for the new kernel.
+
+Main's check is read by the bot; a relay's few facts come in its agent's `status` (`packages`, agent 14)
+and the full list on «🔄 Проверить сейчас» / `pkg-check`.
+
+## The modes
+
+| Mode | What happens |
+|---|---|
+| `выкл` (default) | nothing is told, nothing is installed by the bot |
+| `только уведомлять` | a new set of updates is told once per host (a set = its packages and versions; the same set is never told twice); a reboot required is told once per reasons |
+| `по подтверждению` | the same notices, with the buttons that start the run |
+| `авто security в окне` | security updates are installed by the bot in the window (UTC; start 00–05 or 21–23, length 1, 2, 3, 4 or 6 h; default 03:00–05:00), once a day per host — main through the wizard, the relays one at a time (each starts only while the window is open and the mode is still this one; the ones left when it closes go in the next window); everything else is told with its buttons |
+
+The default window keeps clear of the scheduled reboot at 01:00 UTC (every 5th day).
+
+### The scheduled reboot
+
+The default window keeps clear of it, but a window the admin moved (or a run started by hand) can meet it.
+So on main `even-day-reboot.service` asks the engine first (`ExecCondition=/usr/local/sbin/vpn-pkg-update
+reboot-guard`, the drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`, installed by the deploy): while
+an upgrade runs (run.json says `running` and its process is alive, or `starting` for under 10 minutes) or
+another package manager holds the dpkg lock, that reboot is **skipped** — systemd logs a failed condition,
+not an error — and the next slot is five days later (`Persistent=false`). A reboot in the middle of dpkg
+would leave half-configured packages. It is skipped as well while the newest installed kernel is not the
+running one and amneziawg, where it is used, is not installed by DKMS for it: awg0 and WARP would not come
+back. That is asked at the slot, not read from the last report: once `dkms autoinstall -k <kernel>` has built
+the module, the next slot reboots. A relay's slot asks the same engine
+([relay.md](relay.md#scheduled-reboot)). Check: `systemctl cat even-day-reboot.service` shows the
+`ExecCondition=` line; `journalctl -u even-day-reboot.service` shows a skipped run with its reason.
+
+A notice counts as told only when at least one admin received it. When Telegram is down, the notice is
+sent again at the bot's next pass (every 10 minutes).
+
+### unattended-upgrades
+
+Where unattended-upgrades is **enabled**, it installs the security updates itself, daily — the bot does
+not race it: the automatic security run of `авто security в окне` is skipped on that host. What it
+installed is shown (its log), and the reboot it leaves required is caught like any other: one notice per
+set of reasons. A run started by hand still works there: if unattended-upgrades holds the dpkg lock at
+that moment, the run is refused with that reason (or waits for it, `DPkg::Lock::Timeout=120`).
+
+## A run
+
+The engine is ONE script, `scripts/vpn-pkg-update` (`/usr/local/sbin`), on both roles. Before anything:
+
+- **the dpkg lock** (`/var/lib/dpkg/lock-frontend`, `lock`) — held by another package manager (named:
+  unattended-upgrades, apt …): refused;
+- **`dpkg --audit`** — packages half-installed or half-configured: refused (`dpkg --configure -a` first);
+- **free space** — at least 500 MiB on `/`, and 150 MiB on `/boot` when the chosen scope installs a kernel: refused;
+- **held packages** — left as they are, and listed;
+- **a relay's network** — the agent asks [THE network check](relay.md#when-the-relays-network-is-broken)
+  first: `dns` / `egress` refuse the run with the same reasons an update gives, before anything changes.
+  An update of the relay running refuses it too (`busy`).
+
+Then, in a unit of its own (main: the wizard's `vpn-bot-wizard-<run>`; a relay: `vpn-pkg-update.service`
+via `systemd-run`) — needrestart may restart the bot or the agent's connection, the run goes on:
+
+- `apt-get update`, the simulation again, the scope's packages;
+- `DEBIAN_FRONTEND=noninteractive`, `--force-confdef --force-confold` (and `UCF_FORCE_CONFFOLD`): **a
+  conffile you changed keeps your version**; the package's is left next to it as `.dpkg-dist` /
+  `.ucf-dist` and **listed in the report**;
+- needrestart's dpkg hook is suspended for the run (`NEEDRESTART_SUSPEND`), then `needrestart -b -r l`
+  lists the services on old libraries and the run restarts them itself — **never** dbus, `systemd-*`,
+  `user@`, getty, its own unit or the bot's long operations; `vpn-bot.service` last. The ones not
+  restarted wait for a reboot (said in the report);
+- the output streams into `/var/lib/vpn-pkg-update/run.log` (at most 8 MiB; the last lines in
+  `run.json`, which the bot shows as progress).
+
+The report: the packages set up, the conffiles kept, the services restarted (a failed restart: red),
+a unit that failed since the run and did not fail before (red), `systemctl --failed`,
+`systemctl is-system-running`, a reboot required and why, the new kernel and its amneziawg module.
+**apt has no undo:** a failed run is reported as failed with its cause (`apt_failed`, the dpkg lock …),
+nothing is rolled back.
+
+### A new kernel and amneziawg
+
+awg0 and out-warp (WARP) live on the amneziawg kernel module, built by DKMS. Before any reboot into a
+new kernel, its DKMS state is checked: not `installed` for it — **the reboot is blocked**, with the reason
+and the command (`dkms autoinstall -k <kernel>`). The safe reboot's own gate refuses it too (it checks the
+kernel GRUB boots next).
+
+### After the run
+
+A reboot required (`/var/run/reboot-required` + `.pkgs`) is told with its reasons, with «🔁 Безопасный
+ребут» on main ([reboot.md](reboot.md): the preflight, the drain, the report after the boot). A relay is
+not rebooted by this screen: it reboots in its scheduled slot ([relay.md](relay.md#scheduled-reboot)),
+which waits while `vpn-pkg-update.service` runs.
+
+## The relays
+
+- Agent 14: `pkg-check [refresh=1]`, `pkg-upgrade scope=security|all`, `pkg-status`; `status` carries
+  the check's summary (`packages`) and `vpn-pkg-check.timer`. An older agent: «⬆️ Обновить агент».
+- The bot follows `pkg-status` with the [tracked operations](relay.md#when-the-connection-drops-during-an-update)
+  mechanism: across a lost connection and the bot's own restart (the same message is edited, or a new one
+  is sent). A run never confirmed, or a unit gone without a verdict, is reported as such.
+- «All relays» go one at a time: a relay that refuses (`dns`, `egress`, the dpkg lock …) is reported and
+  the next one goes on. One chain at a time, the window's own included: a second one is refused.
+- A relay whose state is not known — still upgrading after 3 hours, or unreachable for 30 minutes after
+  the start — is told once and holds the queue. The bot asks on every 5 minutes; the next relay starts when
+  this one has ended, or answers that it knows no such run, or its agent is removed from the bot. A day
+  later the queue is dropped, and the report says how many relays were not upgraded.
+
+## Audit
+
+`packages_settings_changed`, `relay_packages_upgrade` (started or refused, with the reason),
+`relay_packages_done` (the verdict), and the wizard's own records of main's runs.
+
+## Turning it off, rolling it back
+
+- **The behaviour:** the mode «выкл» (the default) — no notice, no automatic run. The daily check
+  still runs; it only reads (apt-get update and a simulation).
+- **The code:** revert the commit and redeploy. The bot no longer shows the screen and ignores
+  `schema_meta` `packages_settings`. The files the deploy installed stay on the host
+  (`vpn-pkg-check.service` / `.timer`, `vpn-pkg-update`, `vpn-bot-wizard-packages`): Phase 1 lists them
+  as unaccounted (a `WARN`, never fatal, [host-state.md](host-state.md#files-nothing-accounts-for)), and
+  the timer keeps its read-only daily check until they are retired (`class absent` entries).
+- Installed packages stay installed: apt has no undo.

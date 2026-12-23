@@ -200,6 +200,11 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
         "nothing on the server changes now; audited"
     ),
     "admin_rotation.core_notify": "safe: whether the superadmins are told about a new stable version — a notice only; audited",
+    "admin_packages.packages_menu": "view: every host's last OS packages check and the mode; an upgrade or a mode change is gated",
+    "admin_packages.packages_host": "view: one host's packages, broken sources, unattended-upgrades, reboot; an upgrade is gated",
+    "admin_packages.packages_check_relay": (
+        "safe: a fresh packages check on a relay — apt-get update and a SIMULATED upgrade, nothing is installed"
+    ),
     # ── decoy site ──────────────────────────────────────────────────────────────
     "admin_site.site_menu": "view: the site screen",
     "admin_site.site_pages": "view: the site's pages",

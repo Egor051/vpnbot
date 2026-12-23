@@ -362,6 +362,17 @@ MODES: dict[str, Mode] = {
         params={"delay": Param("int", "60", minimum=30, maximum=600)},
         timeouts={"plan": 120, "apply": 120, "verify": 60, "rollback": 60},
     ),
+    # «📦 Пакеты» (docs/packages.md): the OS packages of this host, security only or all —
+    # plan = a fresh check (scripts/vpn-pkg-update: apt-get update, the simulated upgrade, the
+    # dpkg lock, dpkg --audit, free space); apply = its `run` (DEBIAN_FRONTEND=noninteractive,
+    # --force-confold, needrestart's services restarted — the bot's own too: this unit outlives
+    # it); verify = the host after it. Nothing to roll back: apt has no undo.
+    "packages": Mode(
+        helper="vpn-bot-wizard-packages",
+        read_only=False,
+        params={"scope": Param("enum", "security", choices=("security", "all"))},
+        timeouts={"plan": 900, "apply": 5400, "verify": 300, "rollback": 60},
+    ),
     # The report after a boot (docs/reboot.md): READ-ONLY — the listeners, WARP's routes and
     # rules against the intent (the self-check's own checks), the host's egress, failed units,
     # what warp-failsafe did this boot, the restarts. The bot starts it once per boot id.

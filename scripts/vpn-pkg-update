@@ -1,0 +1,1100 @@
+#!/usr/bin/python3 -I
+"""vpn-pkg-update — this host's OS packages: ONE check and ONE upgrade, for main and relays (docs/packages.md).
+
+    vpn-pkg-update check [--refresh] [--out FILE]
+        `apt-get update` (with --refresh), then `apt-get -s --with-new-pkgs upgrade`: the
+        packages an upgrade would install, each marked security (its candidate version is
+        published in a security archive: `<suite>-security`, Debian-Security) and kernel
+        (linux-image / -modules / -headers and their meta packages); a source of the lists
+        that fails (an Err:, «Failed to fetch», a GPG error, no Release file) is a line of
+        its own — `sources_broken` — and never fails the check. Also: held packages, the
+        packages kept back, the pre-checks (below), unattended-upgrades (installed, enabled,
+        what its last runs installed), /var/run/reboot-required with the packages that asked,
+        the newest kernel against the running one and amneziawg's dkms state for it. One
+        JSON object on stdout; with --out also kept there (0644). Exit 0, 1 when the
+        simulation itself failed.
+    vpn-pkg-update last
+        the kept check (/var/lib/vpn-pkg-update/check.json), no apt; exit 1 when none.
+    vpn-pkg-update run --scope security|all [--started EPOCH]
+        THE upgrade, in the foreground (a transient unit's job: `start` below, or the
+        wizard's `packages` mode, whose unit already outlives the bot). Its progress and its
+        verdict in /var/lib/vpn-pkg-update/run.json, the apt output in run.log (bounded):
+          pre-checks → apt-get update → the set (security: `install --only-upgrade` of the
+          security packages, held ones left out; all: `upgrade --with-new-pkgs`, which never
+          removes a package) → apt with DEBIAN_FRONTEND=noninteractive,
+          --force-confdef --force-confold (a changed conffile keeps the host's version; the
+          package's lands next to it as .dpkg-dist / .ucf-dist and is listed) →
+          needrestart's list (its dpkg hook is suspended during the run) → those services
+          restarted, never systemd's own, dbus, a getty or a unit of this project's own
+          long operations → the facts after: reboot-required and why (kernel, glibc,
+          systemd), the new kernel and amneziawg's dkms state for it (a reboot is BLOCKED
+          when the module is not installed for it), `systemctl --failed`,
+          `systemctl is-system-running`, `dpkg --audit`.
+        Exit 0 ok / noop, 1 failed.
+    vpn-pkg-update start --scope security|all
+        the pre-checks, then `run` in the transient unit vpn-pkg-update.service (systemd-run,
+        not waited for); {"started_at"} or {"refused": <key>, "message"} (exit 3). A relay's
+        agent starts an upgrade this way and follows it with `status`.
+    vpn-pkg-update status
+        run.json and whether vpn-pkg-update.service still runs (``unit``).
+    vpn-pkg-update reboot-guard
+        main's even-day-reboot.service asks it first (ExecCondition=, the drop-in
+        10-vpn-bot-guard.conf), a relay's through `vpn-relay-reboot check`: exit 1 — systemd
+        skips that reboot — while the dpkg lock is held, run.json says an upgrade runs (its
+        process still alive, or «starting» for under STARTING_HOLDS_S), or amneziawg is used
+        and not installed by dkms for the newest kernel, not the running one; exit 0
+        otherwise. {"busy", "reasons"} on stdout.
+
+The pre-checks (a red one refuses): the dpkg lock held (a package manager runs — often
+unattended-upgrades), `dpkg --audit` not empty (half-configured packages), less than
+DISK_MIN_ROOT free on / (DISK_MIN_BOOT on /boot when a kernel is in the set). Held packages
+are information. A relay's network (vpn-relay-netcheck) is its agent's pre-check.
+
+TEST SEAM: VPN_PKG_UPDATE_SELFTEST=1 re-roots every path under VPN_PKG_UPDATE_ROOT and takes
+the free space from VPN_PKG_UPDATE_SELFTEST_FREE_MB («root[:boot]»); the commands are the
+first on PATH (the tests' stubs). The wizard's helper loads this file as a module and hands
+it a :class:`Host` of its own (its root, its runner).
+
+Stdlib only, no venv: a relay runs it with the system python (python3 -I).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import select
+import subprocess  # noqa: S404 — fixed argv lists, never a shell
+import sys
+import tempfile
+import time
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+VERSION = 1
+SELFTEST = os.environ.get("VPN_PKG_UPDATE_SELFTEST") == "1"
+_ROOT = os.environ.get("VPN_PKG_UPDATE_ROOT", "") if SELFTEST else ""
+
+STATE_DIR = "/var/lib/vpn-pkg-update"
+CHECK_FILE = f"{STATE_DIR}/check.json"
+RUN_FILE = f"{STATE_DIR}/run.json"
+RUN_LOG = f"{STATE_DIR}/run.log"
+UNIT = "vpn-pkg-update"
+SELF_PATH = "/usr/local/sbin/vpn-pkg-update"
+REBOOT_FLAG = "/var/run/reboot-required"
+REBOOT_PKGS = "/var/run/reboot-required.pkgs"
+DPKG_LOCKS = ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock")
+AWG_CONFS = ("/etc/amnezia/amneziawg/awg0.conf", "/etc/amnezia/out-warp.conf", "/etc/amnezia/amneziawg/out-warp.conf")
+AWG_MODULE = "/sys/module/amneziawg"
+UU_BIN = "/usr/bin/unattended-upgrade"
+UU_LOG = "/var/log/unattended-upgrades/unattended-upgrades.log"
+BOOT = "/boot"
+ETC = "/etc"
+PROC = "/proc"
+
+SCOPES = ("security", "all")
+DISK_MIN_ROOT = 500 << 20
+DISK_MIN_BOOT = 150 << 20
+MAX_PACKAGES = 400
+MAX_SOURCES = 12
+MAX_CONFFILES = 50
+MAX_RESTARTS = 30
+MAX_UNITS = 20
+TAIL_LINES = 30
+UU_RUNS = 5
+UU_TAIL_BYTES = 64 << 10
+LOG_MAX = 8 << 20
+OUT_MAX = 4 << 20
+# A command's output is read CHUNK bytes at a time; a streamed line is cut at LINE_CHARS
+# (and a line with no end in sight at LINE_BYTES): no output is ever held whole.
+CHUNK = 64 << 10
+LINE_CHARS = 2000
+LINE_BYTES = 8 << 10
+LOG_OUT = 64 << 10  # of one command's output, in the caller's log (the wizard's run log)
+TAIL_SLACK = 1 << 20  # read past OUT_MAX before the head is dropped (one memmove per MiB)
+STATE_MAX = 512 << 10
+ETC_WALK_MAX = 50_000
+TEXT_CHARS = 200
+UPDATE_TIMEOUT = 600
+SIM_TIMEOUT = 300
+LOCK_WAIT = 120
+RESTART_TIMEOUT = 120
+SAVE_EVERY = 2.0
+SAFE_PATH = "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+APT_ENV = {
+    "DEBIAN_FRONTEND": "noninteractive",
+    "APT_LISTCHANGES_FRONTEND": "none",
+    # needrestart's dpkg hook would restart services in the middle of the run — the unit
+    # running this very upgrade among them. Suspended; the run asks it once at the end.
+    "NEEDRESTART_SUSPEND": "1",
+    "UCF_FORCE_CONFFOLD": "1",
+    "LC_ALL": "C",
+}
+APT_OPTS = (
+    "-o", "Dpkg::Options::=--force-confdef",
+    "-o", "Dpkg::Options::=--force-confold",
+    "-o", "Dpkg::Use-Pty=0",
+    "-o", f"DPkg::Lock::Timeout={LOCK_WAIT}",
+    "-q", "-y",
+)
+PACKAGE_PROCESSES = frozenset({"apt", "apt-get", "aptitude", "dpkg", "unattended-upgr", "unattended-upgrade", "packagekitd"})
+# Never restarted by the run itself: systemd's own and dbus (needrestart's own default), a
+# login's units, and this project's long operations — the unit of this run among them.
+_NO_RESTART_RE = re.compile(
+    r"^(?:dbus|systemd-|user@|user-runtime-dir@|getty@|serial-getty@|emergency|rescue|"
+    r"vpn-pkg-update|vpn-bot-wizard-|vpn-relay-update|vpn-bot-deploy)"
+)
+_INST_RE = re.compile(r"^Inst (?P<name>\S+)(?: \[(?P<cur>[^\]]+)\])? \((?P<new>\S+) (?P<archives>[^)]*)\)")
+_ARCH_TAIL_RE = re.compile(r"\s*\[[^\]]*\]\s*$")
+_KERNEL_RE = re.compile(r"^linux-(?:image|modules|headers|generic|virtual|kvm|aws|azure|gcp|oracle|lowlatency)(?:-|$)")
+_HIT_RE = re.compile(r"^(?:Hit|Get):\d+\s")
+_ERR_RE = re.compile(r"^Err:\d+\s+(?P<uri>\S+)\s+(?P<suite>\S+)")
+_GPG_RE = re.compile(r"^W: GPG error: (?P<uri>\S+)\s+(?P<suite>\S+)[^:]*:\s*(?P<why>.*)$")
+_REPO_RE = re.compile(r"^[EW]: The repository '(?P<uri>\S+)\s+(?P<suite>[^\s']+)[^']*' (?P<why>[^.]*)")
+_FETCH_RE = re.compile(r"^[EW]: Failed to fetch (?P<url>\S+)\s+(?P<why>.*)$")
+_UU_LINE_RE = re.compile(r"^(?P<at>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ INFO (?P<what>.*)$")
+# The label of a distribution's security archive → its suites. Debian's own label is only that
+# archive's (its suite had no -security before Debian 11).
+SECURITY_ARCHIVES = {
+    "Ubuntu": re.compile(r"[a-z]+-security"),
+    "UbuntuESM": re.compile(r"[a-z]+-infra-security"),
+    "UbuntuESMApps": re.compile(r"[a-z]+-apps-security"),
+    "Debian-Security": re.compile(r"[a-z]+(?:-security)?"),
+}
+_VMLINUZ_RE = re.compile(r"^vmlinuz-(?P<k>\S+)$")
+_DKMS_RE = re.compile(r"^amneziawg[/,]\s*([^,:]+),\s*([^,:]+),\s*([^,:]+):\s*([a-z]+)")
+_CONFFILE_RE = re.compile(r"Configuration file '(?P<path>/etc/[^']+)'")
+_SVC_RE = re.compile(r"^NEEDRESTART-SVC:\s*(?P<unit>[A-Za-z0-9@._:-]+\.service)\s*$")
+_UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9@._:\\-]{1,128}$")
+# A source's credentials in its URL (https://user:token@repo/…; apt's auth.conf is the right
+# place, not every host uses it) and a bearer token: never in check.json, run.json, run.log
+# or the bot's texts (the same rules as utils/redact.py and the wizard's log).
+_URL_CREDENTIALS_RE = re.compile(r"(?i)([a-z][a-z0-9+\-.]*://)([^@/\s?#]+@)")
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9_.~+/=-]{16,}")
+
+
+# --------------------------------------------------------------------------- #
+# The host: paths and commands (the CLI's own, or the wizard's)
+# --------------------------------------------------------------------------- #
+class Host:
+    """Where the files are and how a command runs — here, for the CLI and the wizard alike:
+    no caller brings a runner of its own, so no output is ever held whole. *root*: a test's
+    fake root ("" on a host). *resolve*: the executable of a command name (None: refused —
+    the wizard's seam); *log*: a line sink (a command, its exit and its last LOG_OUT bytes)."""
+
+    def __init__(
+        self,
+        *,
+        root: str = "",
+        resolve: Callable[[str], str | None] | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> None:
+        self.root = root.rstrip("/")
+        self._resolve = resolve
+        self._log = log
+
+    def path(self, path: str) -> Path:
+        return Path(self.root + path) if self.root else Path(path)
+
+    def log(self, text: str) -> None:
+        if self._log is not None:
+            self._log(text)
+
+    def env(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        base = {k: v for k, v in os.environ.items() if k not in ("LANGUAGE", "LC_MESSAGES")}
+        if not SELFTEST and self._resolve is None:
+            base["PATH"] = SAFE_PATH
+        base["LC_ALL"] = "C"
+        if extra:
+            base.update(extra)
+        return base
+
+    def run(self, argv: Sequence[str], *, timeout: int | None = 60, env: Mapping[str, str] | None = None) -> tuple[int, str]:
+        rc, out = self._capture(list(argv), timeout, env)
+        cut = f"(the last {LOG_OUT >> 10} KiB)\n" if len(out) > LOG_OUT else ""
+        self.log(f"$ {' '.join(argv)}  (exit {rc})\n{cut}{out[-LOG_OUT:].rstrip()}")
+        return rc, out
+
+    def _capture(self, args: list[str], timeout: int | None, env: Mapping[str, str] | None) -> tuple[int, str]:
+        """(exit, the last OUT_MAX bytes of stdout+stderr)."""
+        name = args[0]
+        if self._resolve is not None:
+            exe = self._resolve(name)
+            if exe is None:
+                return 127, f"{name}: refused"
+            args[0] = exe
+        try:
+            proc = subprocess.Popen(  # noqa: S603 — argv list
+                args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                env=self.env(env),
+            )
+        except FileNotFoundError:
+            return 127, f"{name}: not found"
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with proc:
+            raw = _drain_tail(proc, deadline)
+            try:
+                if raw is None:
+                    raise subprocess.TimeoutExpired(args, timeout or 0)
+                left = None if deadline is None else max(0.1, deadline - time.monotonic())
+                rc = proc.wait(timeout=left)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                return 124, f"{name}: timed out after {timeout}s"
+        return rc, raw.decode("utf-8", errors="replace")
+
+    def stream(self, argv: Sequence[str], *, env: Mapping[str, str] | None, on_line: Callable[[str], None]) -> int:
+        """*argv*'s output line by line (stdout and stderr merged), never kept whole."""
+        args = list(argv)
+        if self._resolve is not None:
+            exe = self._resolve(args[0])
+            if exe is None:
+                on_line(f"{args[0]}: refused")
+                return 127
+            args[0] = exe
+        try:
+            proc = subprocess.Popen(  # noqa: S603 — argv list
+                args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                env=self.env(env),
+            )
+        except FileNotFoundError:
+            on_line(f"{args[0]}: not found")
+            return 127
+        with proc:
+            if proc.stdout is None:
+                raise RuntimeError("no stdout pipe")
+            fd = proc.stdout.fileno()
+            pending = bytearray()
+            cut = False  # the rest of a line already handed on, cut at LINE_BYTES
+            while chunk := os.read(fd, CHUNK):
+                pending += chunk
+                while (end := pending.find(b"\n")) >= 0:
+                    if not cut:
+                        on_line(_line(pending[:end]))
+                    cut = False
+                    del pending[: end + 1]
+                if len(pending) > LINE_BYTES:
+                    if not cut:
+                        on_line(_line(pending[:LINE_BYTES]))
+                    cut = True
+                    pending.clear()
+            if pending and not cut:
+                on_line(_line(pending))
+            return proc.wait()
+
+
+def _line(raw: bytes | bytearray) -> str:
+    return bytes(raw).decode("utf-8", errors="replace").rstrip("\r")[:LINE_CHARS]
+
+
+def _drain_tail(proc: subprocess.Popen[bytes], deadline: float | None) -> bytearray | None:
+    """The last OUT_MAX bytes of *proc*'s merged output, read in CHUNKs — never more than
+    OUT_MAX + TAIL_SLACK held (the hosts have ~200 MiB free). None: *deadline* passed first."""
+    if proc.stdout is None:
+        raise RuntimeError("no stdout pipe")
+    fd = proc.stdout.fileno()
+    buf = bytearray()
+    while True:
+        wait = None if deadline is None else deadline - time.monotonic()
+        if wait is not None and wait <= 0:
+            return None
+        ready, _, _ = select.select([fd], [], [], wait)
+        if not ready:
+            continue
+        chunk = os.read(fd, CHUNK)
+        if not chunk:
+            del buf[: max(0, len(buf) - OUT_MAX)]
+            return buf
+        buf += chunk
+        if len(buf) > OUT_MAX + TAIL_SLACK:
+            del buf[: len(buf) - OUT_MAX]
+
+
+def cli_host() -> Host:
+    return Host(root=_ROOT)
+
+
+# --------------------------------------------------------------------------- #
+# Small helpers
+# --------------------------------------------------------------------------- #
+def scrub(line: str) -> str:
+    """*line* without the credentials a URL or a header may carry."""
+    return _BEARER_RE.sub("Bearer ***", _URL_CREDENTIALS_RE.sub(r"\1***@", line))
+
+
+def text(value: object, limit: int = TEXT_CHARS) -> str:
+    return str(value)[:limit] if isinstance(value, str | int | float) else ""
+
+
+def tail(out: str, lines: int = 4) -> str:
+    kept = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    return scrub(" | ".join(kept[-lines:]))[:TEXT_CHARS * 2]
+
+
+def read_text(path: Path, limit: int = 1 << 20) -> str:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(limit).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_tail(path: Path, limit: int) -> str:
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - limit))
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    raw = read_text(path, STATE_MAX)
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_json(path: Path, data: Mapping[str, Any]) -> None:
+    """Atomically, 0644 (the bot reads it as another user; nothing secret in it)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(path.parent, 0o755)  # noqa: S103 — the bot reads it as another user; nothing secret in it
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, sort_keys=True)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", version)[:8])
+
+
+def is_kernel(name: str) -> bool:
+    return bool(_KERNEL_RE.match(name))
+
+
+def is_security(archives: Iterable[str]) -> bool:
+    """Is one of the ``Label:Version/Suite`` of apt's simulation a security archive of the
+    distribution itself (SECURITY_ARCHIVES — unattended-upgrades' own default origins)? A
+    third-party source with "security" in its label or suite is not: «auto security» installs
+    these without asking."""
+    for archive in archives:
+        origin, _, suite = archive.partition("/")
+        wanted = SECURITY_ARCHIVES.get(origin.partition(":")[0])
+        if wanted is not None and wanted.fullmatch(suite):
+            return True
+    return False
+
+
+# --------------------------------------------------------------------------- #
+# apt's output
+# --------------------------------------------------------------------------- #
+def _source_of_url(url: str) -> str:
+    """``<uri> <suite>`` of a «Failed to fetch» URL (…/dists/<suite>/…)."""
+    head, sep, rest = url.partition("/dists/")
+    if not sep:
+        return url[:TEXT_CHARS]
+    return f"{head} {rest.split('/', 1)[0]}"
+
+
+def parse_update(out: str) -> tuple[list[dict[str, str]], int]:
+    """(the broken sources [{source, reason}], how many index files were reached) of an
+    `apt-get update`. One broken source is a line of its own; the rest still count."""
+    broken: dict[str, str] = {}
+    reached = 0
+    lines = out.splitlines()
+
+    def note(source: str, why: str) -> None:
+        key = scrub(source.strip())[:TEXT_CHARS]
+        if key and (key not in broken or not broken[key]):
+            broken[key] = scrub(why.strip())[:TEXT_CHARS]
+
+    for index, line in enumerate(lines):
+        if _HIT_RE.match(line):
+            reached += 1
+            continue
+        m = _ERR_RE.match(line)
+        if m:
+            why = lines[index + 1].strip() if index + 1 < len(lines) and lines[index + 1].startswith(" ") else ""
+            note(f"{m.group('uri')} {m.group('suite')}", why)
+            continue
+        m = _GPG_RE.match(line)
+        if m:
+            note(f"{m.group('uri')} {m.group('suite')}", m.group("why"))
+            continue
+        m = _REPO_RE.match(line)
+        if m:
+            note(f"{m.group('uri')} {m.group('suite')}", m.group("why"))
+            continue
+        m = _FETCH_RE.match(line)
+        if m:
+            note(_source_of_url(m.group("url")), m.group("why"))
+    return [{"source": k, "reason": v} for k, v in list(broken.items())[:MAX_SOURCES]], reached
+
+
+def parse_simulation(out: str, *, limit: int | None = MAX_PACKAGES) -> list[dict[str, Any]]:
+    """The `Inst` lines of an `apt-get -s … upgrade`: one entry per package, the first
+    *limit* (None: every one — the selection and the counts must see them all; the output
+    itself is bounded by Host.run)."""
+    packages: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for line in out.splitlines():
+        m = _INST_RE.match(line)
+        if not m or m.group("name") in seen:
+            continue
+        name = m.group("name")
+        seen.add(name)
+        archives = [a.strip() for a in _ARCH_TAIL_RE.sub("", m.group("archives")).split(",") if a.strip()]
+        packages.append({
+            "name": name[:128],
+            "from": (m.group("cur") or "")[:64],
+            "to": m.group("new")[:64],
+            "security": is_security(archives),
+            "kernel": is_kernel(name),
+            "archive": (archives[0] if archives else "")[:96],
+        })
+        if limit is not None and len(packages) >= limit:
+            break
+    return packages
+
+
+def parse_kept_back(out: str) -> list[str]:
+    names: list[str] = []
+    inside = False
+    for line in out.splitlines():
+        if line.startswith("The following packages have been kept back"):
+            inside = True
+            continue
+        if inside:
+            if line.startswith(" "):
+                names.extend(line.split())
+            else:
+                inside = False
+    return names[:MAX_PACKAGES]
+
+
+def counts(packages: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """security / other / kernel: each package counted once (a kernel package is «kernel»,
+    whatever its archive)."""
+    kernel = sum(1 for p in packages if p.get("kernel"))
+    security = sum(1 for p in packages if p.get("security") and not p.get("kernel"))
+    return {"security": security, "kernel": kernel, "other": len(packages) - kernel - security,
+            "kernel_security": sum(1 for p in packages if p.get("security") and p.get("kernel"))}
+
+
+def digest(packages: Sequence[Mapping[str, Any]]) -> str:
+    """The set's fingerprint: the bot tells about a set once."""
+    lines = sorted(f"{p.get('name')}={p.get('to')}" for p in packages)
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+
+
+def selected(packages: Sequence[Mapping[str, Any]], scope: str, held: Iterable[str]) -> list[str]:
+    """The names a *scope* upgrades: security = the security packages installed now (a new
+    package comes in as a dependency), held ones left out; all = every package."""
+    hold = set(held)
+    if scope == "security":
+        return [str(p["name"]) for p in packages if p.get("security") and p.get("from") and p["name"] not in hold]
+    return [str(p["name"]) for p in packages if p["name"] not in hold]
+
+
+def scope_counts(packages: Sequence[Mapping[str, Any]], held: Iterable[str]) -> dict[str, int]:
+    """How many packages each scope would upgrade (held ones left out)."""
+    hold = list(held)
+    return {scope: len(selected(packages, scope, hold)) for scope in SCOPES}
+
+
+def scope_kernel(packages: Sequence[Mapping[str, Any]], held: Iterable[str]) -> dict[str, bool]:
+    """Whether each scope would install a kernel — then, and only then, /boot must have room."""
+    hold = list(held)
+    kernels = {str(p["name"]) for p in packages if p.get("kernel")}
+    return {scope: not kernels.isdisjoint(selected(packages, scope, hold)) for scope in SCOPES}
+
+
+def scope_preflight(data: Mapping[str, Any], scope: str) -> list[dict[str, str]]:
+    """The check's pre-checks as *scope* needs them: without /boot when it installs no kernel
+    (the check itself looks at everything apt offers)."""
+    needs_boot = bool((data.get("kernel_in") or {}).get(scope, True))
+    return [dict(i) for i in data["preflight"] if needs_boot or i["key"] != "disk:boot"]
+
+
+def uu_runs(log_text: str) -> tuple[list[dict[str, Any]], str]:
+    """(the last runs of unattended-upgrades [{at, packages}], when it last ran) from its log."""
+    runs: list[dict[str, Any]] = []
+    last = ""
+    for line in log_text.splitlines():
+        m = _UU_LINE_RE.match(line)
+        if not m:
+            continue
+        what = m.group("what")
+        if what.startswith("Starting unattended upgrades script"):
+            runs.append({"at": m.group("at"), "packages": []})
+            last = m.group("at")
+        elif what.startswith("Packages that will be upgraded:"):
+            names = what.split(":", 1)[1].split()
+            if not runs:
+                runs.append({"at": m.group("at"), "packages": []})
+            runs[-1]["packages"] = names[:40]
+    return runs[-UU_RUNS:], last
+
+
+def reboot_reasons(packages: Iterable[str]) -> list[str]:
+    names = list(packages)
+    reasons: list[str] = []
+    if any(is_kernel(n) or n.startswith("linux-image") for n in names):
+        reasons.append("kernel")
+    if any(n in ("libc6", "libc-bin") or n.startswith("libc6-") for n in names):
+        reasons.append("glibc")
+    if any(n in ("systemd", "systemd-sysv", "libsystemd0", "udev", "libudev1") for n in names):
+        reasons.append("systemd")
+    if any(n.startswith("dbus") or n.startswith("libdbus") for n in names):
+        reasons.append("dbus")
+    if names and not reasons:
+        reasons.append("other")
+    return reasons
+
+
+def dkms_states(out: str) -> dict[str, str]:
+    """kernel → amneziawg's dkms state (`installed`, `built`, …) of `dkms status`."""
+    states: dict[str, str] = {}
+    for line in out.splitlines():
+        m = _DKMS_RE.match(line.strip())
+        if m:
+            states[m.group(2).strip()] = m.group(4)
+    return states
+
+
+# --------------------------------------------------------------------------- #
+# The host's facts
+# --------------------------------------------------------------------------- #
+def lock_held(path: Path) -> bool:
+    """Does somebody hold dpkg's lock (a POSIX record lock) at *path*? A probe that never keeps it."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.lockf(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.lockf(fd, fcntl.LOCK_UN)
+        except OSError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
+def package_processes(host: Host) -> list[str]:
+    """The package managers running now (/proc/<pid>/comm), for the lock's message."""
+    found: set[str] = set()
+    proc = host.path(PROC)
+    try:
+        entries = os.listdir(proc)
+    except OSError:
+        return []
+    for entry in entries[:8192]:
+        if not entry.isdigit():
+            continue
+        name = read_text(proc / entry / "comm", 64).strip()
+        if name in PACKAGE_PROCESSES:
+            found.add(name)
+    return sorted(found)
+
+
+def free_bytes(host: Host, which: str) -> int | None:
+    if SELFTEST:
+        raw = os.environ.get("VPN_PKG_UPDATE_SELFTEST_FREE_MB", "")
+        root, _, boot = raw.partition(":")
+        value = boot if which == BOOT and boot else root
+        return int(value) << 20 if value.isdigit() else None
+    target = which if which == "/" or os.path.ismount(host.path(which)) else "/"
+    try:
+        st = os.statvfs(host.path(target))
+    except OSError:
+        return None
+    return st.f_bavail * st.f_frsize
+
+
+def held_packages(host: Host) -> list[str]:
+    rc, out = host.run(["apt-mark", "showhold"], timeout=60)
+    return sorted({ln.strip() for ln in out.splitlines() if ln.strip() and " " not in ln.strip()})[:100] if rc == 0 else []
+
+
+def preflight(host: Host, *, kernel: bool) -> list[dict[str, str]]:
+    """The pre-checks, one item each ({level: green|yellow|red, key, text}); a red one refuses."""
+    items: list[dict[str, str]] = []
+    held = [p for p in DPKG_LOCKS if lock_held(host.path(p))]
+    if held:
+        who = package_processes(host)
+        items.append({"level": "red", "key": "dpkg_lock",
+                      "text": "a package manager runs now" + (f" ({', '.join(who)})" if who else "")
+                              + " — the dpkg lock is held; try again when it ends"})
+    else:
+        items.append({"level": "green", "key": "dpkg_lock", "text": "no package manager is running"})
+    rc, out = host.run(["dpkg", "--audit"], timeout=120)
+    if rc == 0 and not out.strip():
+        items.append({"level": "green", "key": "dpkg_audit", "text": "dpkg: every package is installed and configured"})
+    else:
+        items.append({"level": "red", "key": "dpkg_audit",
+                      "text": f"dpkg reports packages not installed or configured ({tail(out, 2) or f'exit {rc}'}) — "
+                              "`dpkg --configure -a` first"})
+    for which, minimum, needed in (("/", DISK_MIN_ROOT, True), (BOOT, DISK_MIN_BOOT, kernel)):
+        if not needed:
+            continue
+        free = free_bytes(host, which)
+        if free is None:
+            items.append({"level": "yellow", "key": "disk" if which == "/" else "disk:boot",
+                          "text": f"free space on {which}: unknown"})
+        elif free < minimum:
+            items.append({"level": "red", "key": "disk" if which == "/" else "disk:boot",
+                          "text": f"{free >> 20} MiB free on {which} — at least {minimum >> 20} MiB are needed"})
+        else:
+            items.append({"level": "green", "key": "disk" if which == "/" else "disk:boot",
+                          "text": f"{free >> 20} MiB free on {which}"})
+    return items
+
+
+def unattended(host: Host) -> dict[str, Any]:
+    """unattended-upgrades: installed, enabled (APT::Periodic::Unattended-Upgrade, and not
+    switched off with all of apt's daily jobs: APT::Periodic::Enable "0"), its runs."""
+    installed = host.path(UU_BIN).exists()
+    enabled = False
+    if installed:
+        rc, out = host.run(["apt-config", "shell", "UU", "APT::Periodic::Unattended-Upgrade",
+                            "DAILY", "APT::Periodic::Enable"], timeout=30)
+        said = dict(re.findall(r"^(UU|DAILY)='([^']*)'", out, re.M)) if rc == 0 else {}
+        off = ("", "0", "false", "no")
+        # /usr/lib/apt/apt.systemd.daily: the daily jobs are on when Enable is not set.
+        enabled = (said.get("UU", "").strip().lower() not in off
+                   and said.get("DAILY", "1").strip().lower() not in off)
+    runs, last = uu_runs(read_tail(host.path(UU_LOG), UU_TAIL_BYTES)) if installed else ([], "")
+    return {"installed": installed, "enabled": enabled, "last_run": last, "runs": runs}
+
+
+def reboot_facts(host: Host) -> dict[str, Any]:
+    required = host.path(REBOOT_FLAG).exists()
+    pkgs = sorted(set(read_text(host.path(REBOOT_PKGS), 64 << 10).split()))[:30] if required else []
+    return {"required": required, "packages": pkgs, "reasons": reboot_reasons(pkgs) if required else []}
+
+
+def awg_used(host: Host, dkms_out: str) -> bool:
+    if any(host.path(p).exists() for p in AWG_CONFS) or host.path(AWG_MODULE).exists():
+        return True
+    return any(line.startswith("amneziawg") for line in dkms_out.splitlines())
+
+
+def kernel_facts(host: Host) -> dict[str, Any]:
+    """The newest installed kernel against the running one, and whether a reboot into it
+    would come back with amneziawg (awg0 / out-warp, WARP): its dkms state for it."""
+    urc, out = host.run(["uname", "-r"], timeout=10)
+    running = out.strip() if urc == 0 else ""
+    try:
+        names = os.listdir(host.path(BOOT))
+    except OSError:
+        names = []
+    kernels = sorted({m.group("k") for n in names if (m := _VMLINUZ_RE.match(n))}, key=version_key)
+    newest = kernels[-1] if kernels else ""
+    facts: dict[str, Any] = {"running": running[:64], "newest": newest[:64],
+                             "new": bool(newest and running and newest != running)}
+    drc, dout = host.run(["dkms", "status"], timeout=60)
+    used = awg_used(host, dout if drc == 0 else "")
+    facts["awg_used"] = used
+    if not used:
+        facts.update(dkms="", reboot_blocked=False, why="")
+        return facts
+    if drc == 127:
+        state = "missing"
+    else:
+        state = dkms_states(dout).get(newest, "") if newest else ""
+    facts["dkms"] = state or "none"
+    blocked = bool(facts["new"]) and state != "installed"
+    facts["reboot_blocked"] = blocked
+    facts["why"] = (f"amneziawg is not installed by dkms for {newest} ({state or 'nothing built'}) — after a reboot "
+                    f"into it awg0 and WARP would not come back; `dkms autoinstall -k {newest}` first"
+                    if blocked else "")
+    return facts
+
+
+def failed_units(host: Host) -> list[str]:
+    _rc, out = host.run(["systemctl", "--failed", "--no-legend", "--plain", "--no-pager"], timeout=30)
+    units = []
+    for line in out.splitlines():
+        parts = line.split()
+        if parts and _UNIT_NAME_RE.match(parts[0]) and "." in parts[0]:
+            units.append(parts[0])
+    return units[:MAX_UNITS]
+
+
+def system_state(host: Host) -> str:
+    _, out = host.run(["systemctl", "is-system-running"], timeout=30)
+    return (out.strip().splitlines() or ["unknown"])[-1][:32]
+
+
+def dist_files(host: Host) -> set[str]:
+    """The *.dpkg-dist / *.ucf-dist files under /etc: the package's version of a conffile
+    the host changed, left next to it by --force-confold."""
+    found: set[str] = set()
+    base = host.path(ETC)
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+        for name in filenames:
+            seen += 1
+            if name.endswith((".dpkg-dist", ".ucf-dist")):
+                found.add(ETC + os.path.join(dirpath, name)[len(str(base)):])
+        if seen > ETC_WALK_MAX:
+            break
+    return found
+
+
+# --------------------------------------------------------------------------- #
+# check
+# --------------------------------------------------------------------------- #
+def check(host: Host, *, refresh: bool) -> dict[str, Any]:
+    data: dict[str, Any] = {"v": VERSION, "checked_at": int(time.time()), "ok": True, "error": "", "refreshed": refresh}
+    if refresh:
+        rc, out = host.run(["apt-get", "update", "-q"], timeout=UPDATE_TIMEOUT, env=APT_ENV)
+        broken, reached = parse_update(out)
+        data["sources_broken"] = broken
+        data["update"] = {"rc": rc, "reached": reached, "ok": reached > 0 or (rc == 0 and not broken),
+                          "error": "" if reached or rc == 0 else tail(out)}
+    else:
+        data["sources_broken"] = []
+        data["update"] = {"rc": None, "reached": 0, "ok": True, "error": ""}
+    rc, out = host.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"],
+                       timeout=SIM_TIMEOUT, env=APT_ENV)
+    # Every package for the counts, the digest and the selection; the kept list is the
+    # first MAX_PACKAGES (check.json and the relay's status stay bounded).
+    everything = parse_simulation(out, limit=None) if rc == 0 else []
+    if rc != 0:
+        data["ok"] = False
+        data["error"] = f"apt-get -s upgrade failed (exit {rc}): {tail(out)}"
+    data["packages"] = everything[:MAX_PACKAGES]
+    data["total"] = len(everything)
+    data["counts"] = counts(everything)
+    data["digest"] = digest(everything)
+    data["kept_back"] = parse_kept_back(out) if rc == 0 else []
+    data["held"] = held_packages(host)
+    data["selected"] = scope_counts(everything, data["held"])
+    data["kernel_in"] = scope_kernel(everything, data["held"])
+    data["preflight"] = preflight(host, kernel=any(p["kernel"] for p in everything))
+    data["unattended"] = unattended(host)
+    data["reboot"] = reboot_facts(host)
+    data["kernel"] = kernel_facts(host)
+    return data
+
+
+# --------------------------------------------------------------------------- #
+# run
+# --------------------------------------------------------------------------- #
+class Progress:
+    """run.json while the upgrade runs: saved at most every SAVE_EVERY seconds."""
+
+    def __init__(self, host: Host, state: dict[str, Any], say: Callable[[str], None] | None) -> None:
+        self.host = host
+        self.state = state
+        self.say = say
+        self.saved = 0.0
+        self.tail: deque[str] = deque(maxlen=TAIL_LINES)
+        self.log_bytes = 0
+        log_path = host.path(RUN_LOG)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log = log_path.open("w", encoding="utf-8", errors="replace")
+        with contextlib.suppress(OSError):
+            os.chmod(log_path, 0o640)
+
+    def save(self, *, force: bool = False) -> None:
+        now = time.monotonic()
+        if force or now - self.saved >= SAVE_EVERY:
+            self.state["tail"] = list(self.tail)
+            write_json(self.host.path(RUN_FILE), self.state)
+            self.saved = now
+
+    def step(self, name: str, line: str = "") -> None:
+        self.state["step"] = name
+        if line:
+            self.note(line)
+            if self.say is not None:
+                self.say(line)
+        self.save(force=True)
+
+    def note(self, line: str) -> None:
+        line = scrub(line)
+        if self.log_bytes < LOG_MAX:
+            self.log.write(line + "\n")
+            self.log_bytes += len(line) + 1
+            if self.log_bytes >= LOG_MAX:
+                self.log.write("… the rest of the output is not kept (run.log limit)\n")
+        self.tail.append(line[:TEXT_CHARS])
+        self.host.log(line)
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            self.log.close()
+
+
+def restart_services(host: Host, progress: Progress) -> dict[str, list[str]]:
+    """needrestart's list (batch, list only), restarted here — the bot's own unit last."""
+    rc, out = host.run(["needrestart", "-b", "-r", "l"], timeout=300)
+    if rc == 127:
+        return {"restarted": [], "skipped": [], "failed": [], "missing": ["needrestart"]}
+    units = [m.group("unit") for line in out.splitlines() if (m := _SVC_RE.match(line.strip()))]
+    units = sorted(set(units), key=lambda u: (u == "vpn-bot.service", u))[:MAX_RESTARTS]
+    done: dict[str, list[str]] = {"restarted": [], "skipped": [], "failed": [], "missing": []}
+    for unit in units:
+        if _NO_RESTART_RE.match(unit):
+            done["skipped"].append(unit)
+            continue
+        progress.note(f"restart {unit} (needrestart: it runs an old library)")
+        rrc, rout = host.run(["systemctl", "restart", unit], timeout=RESTART_TIMEOUT)
+        (done["restarted"] if rrc == 0 else done["failed"]).append(unit)
+        if rrc != 0:
+            progress.note(f"restart {unit} failed: {tail(rout, 2)}")
+    return done
+
+
+def finish(progress: Progress, state: str, *, reason: str = "", message: str = "") -> int:
+    progress.state.update(state=state, reason=reason, message=message[: TEXT_CHARS * 2], finished_at=int(time.time()),
+                          step="done")
+    progress.save(force=True)
+    progress.close()
+    return 0 if state in ("ok", "noop") else 1
+
+
+def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Callable[[str], None] | None = None) -> int:
+    """THE upgrade (module docstring); run.json says how it went."""
+    if scope not in SCOPES:
+        raise ValueError(f"scope {scope!r}")
+    state: dict[str, Any] = {"v": VERSION, "scope": scope, "started_at": started or int(time.time()), "state": "running",
+                             "step": "preflight", "pid": os.getpid(), "planned": 0, "done": 0}
+    progress = Progress(host, state, say)
+    state["failed_before"] = failed_units(host)
+    progress.step("preflight", f"pre-checks ({scope})")
+    items = preflight(host, kernel=False)
+    state["preflight"] = items
+    reds = [i for i in items if i["level"] == "red"]
+    if reds:
+        return finish(progress, "failed", reason=reds[0]["key"], message="; ".join(i["text"] for i in reds))
+    progress.step("update", "apt-get update")
+    rc, out = host.run(["apt-get", "update", "-q"], timeout=UPDATE_TIMEOUT, env=APT_ENV)
+    broken, reached = parse_update(out)
+    state["sources_broken"] = broken
+    if reached == 0 and rc != 0:
+        return finish(progress, "failed", reason="apt_update", message=f"apt-get update reached no source: {tail(out)}")
+    rc, out = host.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"],
+                       timeout=SIM_TIMEOUT, env=APT_ENV)
+    if rc != 0:
+        return finish(progress, "failed", reason="apt_simulate", message=f"apt-get -s upgrade failed: {tail(out)}")
+    packages = parse_simulation(out, limit=None)  # the selection sees every package
+    held = held_packages(host)
+    names = selected(packages, scope, held)
+    state["held"] = [p["name"] for p in packages if p["name"] in set(held)]
+    state["kept_back"] = parse_kept_back(out)
+    state["planned"] = len(names)
+    if not names:
+        state.update(installed=[], conffiles=[], restarts={}, reboot=reboot_facts(host), kernel=kernel_facts(host),
+                     failed_units=failed_units(host), system_state=system_state(host))
+        return finish(progress, "noop", message=f"nothing to upgrade ({scope})")
+    kernel = any(p["kernel"] for p in packages if p["name"] in set(names))
+    disk = [i for i in preflight(host, kernel=kernel) if i["level"] == "red" and i["key"].startswith("disk")]
+    if disk:
+        return finish(progress, "failed", reason=disk[0]["key"], message=disk[0]["text"])
+    before = dist_files(host)
+    if scope == "security":
+        argv = ["apt-get", *APT_OPTS, "install", "--only-upgrade", *names]
+    else:
+        argv = ["apt-get", *APT_OPTS, "--with-new-pkgs", "upgrade"]
+    progress.step("upgrade", f"apt-get: {len(names)} package(s) ({scope})")
+    installed: list[str] = []
+    conffiles: set[str] = set()
+
+    def on_line(line: str) -> None:
+        progress.note(line)
+        if line.startswith("Setting up "):
+            parts = line.split()
+            if len(parts) >= 3:
+                installed.append(f"{parts[2]} {parts[3].strip('()') if len(parts) > 3 else ''}".strip()[:160])
+                state["done"] = len(installed)
+        m = _CONFFILE_RE.search(line)
+        if m:
+            conffiles.add(m.group("path")[:TEXT_CHARS])
+        progress.save()
+
+    rc = host.stream(argv, env=APT_ENV, on_line=on_line)
+    apt_tail = " | ".join(list(progress.tail)[-3:])
+    state["installed"] = installed[:MAX_PACKAGES]
+    conffiles |= {p for p in dist_files(host) - before}
+    state["conffiles"] = sorted(conffiles)[:MAX_CONFFILES]
+    state["apt_rc"] = rc
+    progress.step("restart", "needrestart: the services that run an old library")
+    state["restarts"] = restart_services(host, progress)
+    progress.step("after", "the host after the upgrade")
+    state["reboot"] = reboot_facts(host)
+    state["kernel"] = kernel_facts(host)
+    state["failed_units"] = failed_units(host)
+    state["system_state"] = system_state(host)
+    _arc, aout = host.run(["dpkg", "--audit"], timeout=120)
+    state["dpkg_audit"] = tail(aout, 3) if aout.strip() else ""
+    if rc != 0:
+        return finish(progress, "failed", reason="apt_failed", message=f"apt-get exited {rc}: {apt_tail}")
+    if state["dpkg_audit"]:
+        return finish(progress, "failed", reason="dpkg_audit", message=f"dpkg --audit after the run: {state['dpkg_audit']}")
+    return finish(progress, "ok", message=f"{len(installed)} package(s) set up ({scope})")
+
+
+# --------------------------------------------------------------------------- #
+# start / status (a relay's agent)
+# --------------------------------------------------------------------------- #
+def unit_active(host: Host) -> str:
+    _, out = host.run(["systemctl", "is-active", f"{UNIT}.service"], timeout=15)
+    return (out.strip().splitlines() or ["unknown"])[-1][:32]
+
+
+def start(host: Host, scope: str) -> tuple[int, dict[str, Any]]:
+    if scope not in SCOPES:
+        return 2, {"refused": "scope", "message": f"scope {scope!r}: one of {', '.join(SCOPES)}"}
+    if unit_active(host) in ("active", "activating", "reloading"):
+        return 3, {"refused": "running", "message": "an upgrade runs already", "run": read_json(host.path(RUN_FILE))}
+    items = preflight(host, kernel=False)
+    reds = [i for i in items if i["level"] == "red"]
+    if reds:
+        return 3, {"refused": reds[0]["key"], "message": "; ".join(i["text"] for i in reds), "preflight": items}
+    started = int(time.time())
+    write_json(host.path(RUN_FILE), {"v": VERSION, "scope": scope, "started_at": started, "state": "starting",
+                                     "step": "starting", "planned": 0, "done": 0})
+    self_path = SELF_PATH if not SELFTEST else str(Path(__file__).resolve())
+    rc, out = host.run(["systemd-run", f"--unit={UNIT}", "--collect", "--quiet", "-p", "OOMPolicy=continue",
+                        "-p", "Nice=5", f"--description=vpn-pkg-update: the OS packages ({scope})",
+                        self_path, "run", "--scope", scope, "--started", str(started)], timeout=60)
+    if rc != 0:
+        write_json(host.path(RUN_FILE), {"v": VERSION, "scope": scope, "started_at": started, "state": "failed",
+                                         "reason": "unit", "message": f"systemd-run failed: {tail(out, 2)}",
+                                         "finished_at": int(time.time())})
+        return 1, {"refused": "unit", "message": f"systemd-run failed: {tail(out, 2)}"}
+    return 0, {"started_at": started, "scope": scope}
+
+
+def status(host: Host) -> dict[str, Any]:
+    """The unit FIRST: run.json is written before the unit ends, so a unit seen gone and a
+    file read after it is never a «running» the run finished in between."""
+    unit = unit_active(host)
+    return {"run": read_json(host.path(RUN_FILE)), "unit": unit}
+
+
+# How long a run.json «starting» (written before systemd-run) holds the reboot: the unit
+# takes over in seconds; past this the start never happened (systemd-run failed hard).
+STARTING_HOLDS_S = 600
+# The processes an upgrade runs in: the relay's vpn-pkg-update.service (this file's `run`)
+# and main's wizard unit (vpn-bot-wizard-packages loads this engine as a module).
+UPGRADE_PROGRAMS = ("vpn-pkg-update", "vpn-bot-wizard-packages")
+
+
+def upgrade_process_alive(host: Host, pid: object) -> bool:
+    """Is *pid* still the upgrade's process? A pid reused by another program is not."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        with open(host.path(PROC) / str(pid) / "cmdline", "rb") as fh:
+            raw = fh.read(4096)
+    except OSError:
+        return False
+    return any(os.path.basename(arg.decode("utf-8", errors="replace")) in UPGRADE_PROGRAMS
+               for arg in raw.split(b"\0")[:4])
+
+
+def reboot_guard(host: Host) -> list[dict[str, str]]:
+    """Why the scheduled reboot must skip this run (empty: reboot). A run killed by a reboot
+    in the middle of dpkg leaves half-configured packages, and one into a kernel without
+    amneziawg takes awg0 and WARP down until somebody builds it, so the guard of
+    even-day-reboot.service (ExecCondition=: main's drop-in, and a relay's through
+    vpn-relay-reboot check) asks this first."""
+    reasons: list[dict[str, str]] = []
+    if any(lock_held(host.path(p)) for p in DPKG_LOCKS):
+        who = package_processes(host)
+        reasons.append({"key": "dpkg_lock", "text": "the dpkg lock is held" + (f" ({', '.join(who)})" if who else "")})
+    run = read_json(host.path(RUN_FILE))
+    state = run.get("state")
+    started = run.get("started_at")
+    if state == "running" and upgrade_process_alive(host, run.get("pid")):
+        reasons.append({"key": "upgrade", "text": f"an OS packages upgrade runs (pid {run.get('pid')})"})
+    elif (state == "starting" and isinstance(started, int)
+          and 0 <= time.time() - started < STARTING_HOLDS_S):
+        reasons.append({"key": "upgrade", "text": "an OS packages upgrade is being started"})
+    if not reasons:
+        # Asked now, not read from the last report: dkms may have built the module since.
+        kernel = kernel_facts(host)
+        if kernel["reboot_blocked"]:
+            reasons.append({"key": "kernel", "text": kernel["why"]})
+    return reasons
+
+
+# --------------------------------------------------------------------------- #
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="vpn-pkg-update", description="this host's OS packages")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("--refresh", action="store_true")
+    c.add_argument("--out", default="")
+    sub.add_parser("last")
+    r = sub.add_parser("run")
+    r.add_argument("--scope", required=True, choices=SCOPES)
+    r.add_argument("--started", type=int, default=0)
+    s = sub.add_parser("start")
+    s.add_argument("--scope", required=True)
+    sub.add_parser("status")
+    sub.add_parser("reboot-guard", help="exit 1 while an upgrade runs or the next kernel lacks amneziawg (even-day-reboot.service's ExecCondition=)")
+    args = parser.parse_args(argv)
+    if os.geteuid() != 0 and not SELFTEST and args.cmd not in ("last", "status"):
+        print("vpn-pkg-update: run as root", file=sys.stderr)
+        return 3
+    host = cli_host()
+    if args.cmd == "check":
+        data = check(host, refresh=args.refresh)
+        if args.out:
+            if not args.out.startswith("/"):
+                print("vpn-pkg-update: --out must be an absolute path", file=sys.stderr)
+                return 2
+            write_json(host.path(args.out), data)
+        print(json.dumps(data, sort_keys=True))
+        return 0 if data["ok"] else 1
+    if args.cmd == "last":
+        data = read_json(host.path(CHECK_FILE))
+        print(json.dumps(data or {"ok": False, "error": "no check yet"}, sort_keys=True))
+        return 0 if data else 1
+    if args.cmd == "run":
+        rc = run_upgrade(host, args.scope, started=args.started or None)
+        print(json.dumps(read_json(host.path(RUN_FILE)), sort_keys=True))
+        return rc
+    if args.cmd == "start":
+        rc, payload = start(host, args.scope)
+        print(json.dumps(payload, sort_keys=True))
+        return rc
+    if args.cmd == "reboot-guard":
+        # Exit 1 = a failed condition: systemd skips this reboot (not an error); the next
+        # slot comes five days later. The line lands in the journal of the reboot unit.
+        reasons = reboot_guard(host)
+        print(json.dumps({"busy": bool(reasons), "reasons": reasons}, sort_keys=True))
+        return 1 if reasons else 0
+    print(json.dumps(status(host), sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

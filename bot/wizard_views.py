@@ -355,6 +355,8 @@ def menu_keyboard(*, active: WizardRun | None, daily: bool, postboot: str = "dev
     rows.append(_row(t("btn_wizard_reality"), "rea:menu"))
     rows.append(_row(t("btn_wizard_compromise"), "cmp:menu"))
     rows.append(_row(t("btn_wizard_core"), "core:menu"))
+    # The OS packages of main and the relays (docs/packages.md).
+    rows.append(_row(t("btn_wizard_packages"), "pkg:menu"))
     # «🛰 Relay» opens THE relay screen of the admin panel (no list of its own) — with
     # the wizard as its origin, so its «⬅️ Назад» leads back here (bot/nav.py).
     rows.append(_row(t("btn_wizard_relay"), nav.cb("admin:relays", nav.WIZARD)))
@@ -410,6 +412,9 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
         rows.append(_row(t("btn_wizard_compromise"), "cmp:menu"))
     if run.mode == "core":
         rows.append(_row(t("btn_wizard_core"), "core:menu"))
+    if run.mode == "packages":
+        # The reboot it may have left required («🔁 Безопасный ребут») is on that screen.
+        rows.append(_row(t("btn_wizard_packages"), "pkg:menu"))
     rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

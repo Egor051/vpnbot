@@ -805,6 +805,7 @@ WIZARD_HELPERS = [
     "vpn-bot-wizard-reality",
     "vpn-bot-wizard-compromise",
     "vpn-bot-wizard-core",
+    "vpn-bot-wizard-packages",
     "vpn-bot-domain-stats",
     "vpn-bot-cert",
     "vpn-bot-protocol-install",
@@ -813,6 +814,7 @@ WIZARD_HELPERS = [
     "vpn-bot-ufw-apply",
     "vpn-bot-host-check",
     "vpn-bot-ssh-port",
+    "vpn-pkg-update",
 ]
 
 

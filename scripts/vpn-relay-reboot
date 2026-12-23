@@ -19,8 +19,11 @@ never reboot at once — the bot gives each relay 30 min x its place, the hub la
         while something must not be cut off by a reboot:
           * an agent call holds its lock (/run/vpn-relay-agent.lock: update, rollback,
             apply, an SSH port step, …), or a deploy holds /run/vpn-bot-deploy.lock;
-          * the update/rollback unit or the deploy unit is still running
-            (vpn-relay-update.service, vpn-bot-deploy.service);
+          * the update/rollback unit, the deploy unit or an OS packages upgrade is still
+            running (vpn-relay-update.service, vpn-bot-deploy.service, vpn-pkg-update.service:
+            a reboot would cut dpkg off in the middle, docs/packages.md);
+          * the OS packages engine says no (`vpn-pkg-update reboot-guard`): dpkg's lock is
+            held, or the newest kernel has no amneziawg module while the relay uses it;
           * an SSH port migration is under way: a step of it holds its lock, or its state
             file (/var/lib/vpn-bot/ssh-migration.json) says phase 1 — both ports listen,
             the move waits for its proof. Not a phase 1 a superadmin parked with
@@ -60,7 +63,8 @@ AGENT_LOCK = "/run/vpn-relay-agent.lock"
 DEPLOY_LOCK = "/run/vpn-bot-deploy.lock"
 MIGRATION_LOCK = "/run/vpn-bot-ssh-migration.lock"
 MIGRATION_STATE = "/var/lib/vpn-bot/ssh-migration.json"
-BUSY_UNITS = ("vpn-relay-update.service", "vpn-bot-deploy.service")
+PACKAGES_ENGINE = "/usr/local/sbin/vpn-pkg-update"
+BUSY_UNITS = ("vpn-relay-update.service", "vpn-bot-deploy.service", "vpn-pkg-update.service")
 
 SELFTEST = os.environ.get("VPN_RELAY_REBOOT_SELFTEST") == "1"
 
@@ -161,6 +165,26 @@ def migration_running(path: Path) -> bool:
     return data.get("phase") == 1 and data.get("hold") is not True
 
 
+def packages_reasons(engine: Path) -> list[str]:
+    """What `vpn-pkg-update reboot-guard` (main's own condition) says against the reboot: one
+    check for both hosts. No engine on the host: nothing to say. No answer: skip this run."""
+    if not engine.is_file():
+        return []
+    try:
+        proc = subprocess.run([str(engine), "reboot-guard"], stdout=subprocess.PIPE,  # noqa: S603
+                              stderr=subprocess.DEVNULL, timeout=180, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [f"{engine.name} reboot-guard gave no answer ({type(exc).__name__})"]
+    if proc.returncode == 0:
+        return []
+    try:
+        reasons = json.loads(proc.stdout.decode("utf-8", errors="replace"))["reasons"]
+        said = [str(r["text"])[:400] for r in reasons[:5]]
+    except (ValueError, KeyError, TypeError):
+        said = []
+    return said or [f"{engine.name} reboot-guard failed (exit {proc.returncode})"]
+
+
 def reasons_to_wait(root: str = "") -> list[str]:
     """Why the reboot must not run now ([] = it may)."""
     def p(path: str) -> Path:
@@ -174,6 +198,7 @@ def reasons_to_wait(root: str = "") -> list[str]:
     for unit in BUSY_UNITS:
         if unit_active(unit):
             why.append(f"{unit} is running")
+    why += packages_reasons(p(PACKAGES_ENGINE))
     if held(p(MIGRATION_LOCK)):
         why.append(f"an SSH port migration step holds {MIGRATION_LOCK}")
     if migration_running(p(MIGRATION_STATE)):
@@ -209,7 +234,7 @@ def main(argv: Sequence[str]) -> int:
             print("vpn-relay-reboot: the scheduled reboot is SKIPPED this time — " + "; ".join(why)
                   + " (Persistent=false: the next slot is the next one)")
             return 1
-        print("vpn-relay-reboot: nothing running that a reboot would cut off — rebooting")
+        print("vpn-relay-reboot: nothing a reboot would cut off or not come back from — rebooting")
         return 0
     except Refused as exc:
         print(f"vpn-relay-reboot: {exc}", file=sys.stderr)
