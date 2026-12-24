@@ -685,7 +685,8 @@ def test_a_long_simulation_still_counts_and_selects_every_security_package(host:
     assert len(data["packages"]) == eng.MAX_PACKAGES, "the kept list stays bounded"
     assert data["total"] == others + 2
     assert data["counts"]["security"] == 2 and data["counts"]["other"] == others
-    assert data["selected"] == {"security": 2, "all": others + 2, "nored": others + 2, "green": others}
+    assert data["selected"] == {"security": 2, "all": others + 2, "nored": others + 2, "green": others,
+                                "security-nored": 2, "security-green": 0}
     assert data["risks"] == {"green": others, "yellow": 2, "red": 0} and data["packages"][0]["risk"] == "yellow"
     rc, run = host.run("run", "--scope", "security", "--started", "1700000000")
     assert rc == 0, run

@@ -37,6 +37,10 @@ the security updates itself, daily — the bot does not race it: no automatic se
 upgrade there (its own runs still can be started by hand; they wait for the dpkg lock it
 holds, or refuse while it runs). What it installed is shown (its log), and the reboot it
 leaves required is caught like any other: one notice per set of packages that asked.
+
+Who installs them — Ubuntu or the bot — is the admin's choice (services/package_security.py). While
+it is the bot, the mode is ``auto_security`` whatever is stored, and its automatic runs install up
+to the label the admin allows (🔴 only told of, by default).
 """
 
 from __future__ import annotations
@@ -58,6 +62,7 @@ from services.schedule import RebootSlot, nearest_free, reboot_schedule, window_
 from services.service_text import ServiceText, say_code, service_text, with_source
 from services.audit import AuditService
 from services.package_labels import (
+    HIGHEST,
     MAX_OWN,
     RISKS,
     Package,
@@ -68,8 +73,9 @@ from services.package_labels import (
     read_labels,
     risk_counts,
 )
+from services.package_security import BOT, HostSecurity, SecurityChoice, SecurityOwner, host_security, reminder_due
 from services.errors import InvalidOperation, ServiceError
-from services.relays import PACKAGE_SCOPES, RelayDeployDetached
+from services.relays import PACKAGE_SCOPES, SECURITY_SCOPES, RelayDeployDetached
 from services.tracked_ops import (
     FINISHED,
     MAX_AGE_SECONDS,
@@ -96,8 +102,12 @@ META_LABELS = "packages_risk"
 MODES = ("off", "notify", "confirm", "auto_security")
 DEFAULT_MODE = "off"
 SCOPES = PACKAGE_SCOPES
+# Those a run can have; the buttons offer only SCOPES.
+ALL_SCOPES = (*SCOPES, *SECURITY_SCOPES)
 # What a scope covers besides itself: asked for twice, the wider one runs.
-WIDER = {"all": frozenset(SCOPES), "nored": frozenset({"nored", "green"})}
+WIDER = {"all": frozenset(ALL_SCOPES), "nored": frozenset({"nored", "green", *SECURITY_SCOPES}),
+         "green": frozenset({"security-green"}), "security": frozenset(SECURITY_SCOPES),
+         "security-nored": frozenset({"security-green"})}
 WINDOW_HOURS = (1, 2, 3, 4, 6)
 DEFAULT_WINDOW = (3, 2)
 CHECK_FILE = Path("/var/lib/vpn-pkg-update/check.json")
@@ -106,6 +116,7 @@ REBOOT_PKGS = Path("/var/run/reboot-required.pkgs")
 CHECK_MAX = 1 << 20
 RUN_FILE_NAME = "run.json"
 REBOOT_SKIP_NAME = "reboot-skip.json"
+SECURITY_NAME = "security.json"
 MAIN = "main"
 WIZARD_MODE = "packages"
 TRACK_KIND = "pkg_update"
@@ -177,9 +188,13 @@ class Wizard(Protocol):
 
     def register_after_finish(self, mode_key: str, hook: Callable[[WizardRun], Awaitable[str | None]]) -> None: ...
 
+    def register_report_always(self, mode_key: str, predicate: Callable[[WizardRun], Awaitable[bool]]) -> None: ...
+
 
 class RelayPackages(Protocol):
     async def managed_relays(self) -> list[Relay]: ...
+
+    async def packages_security(self, actor_user_id: int | None, relay_id: int, owner: str, choice: int) -> dict[str, Any]: ...
 
     async def carrying_relays(self) -> set[int]: ...
 
@@ -204,6 +219,7 @@ class PackagesSettings:
     mode: str = DEFAULT_MODE
     window_start: int = DEFAULT_WINDOW[0]
     window_hours: int = DEFAULT_WINDOW[1]
+    security: SecurityChoice = field(default_factory=SecurityChoice)
 
     def in_window(self, now: datetime) -> bool:
         hour = now.astimezone(UTC).hour
@@ -249,6 +265,9 @@ class HostPackages:
     kept_back: tuple[str, ...] = ()
     os_name: str = ""
     kernel_running: str = ""
+    # The security updates by label (None: an engine that does not count them so); who installs them.
+    security_risks: Mapping[str, int] | None = None
+    guard: HostSecurity | None = None
     # (unit, package, version) of the running services; unit "": one of the owner's own.
     services: tuple[tuple[str, str, str], ...] = ()
 
@@ -260,6 +279,15 @@ class HostPackages:
     def security_total(self) -> int:
         """What a security run installs: security packages, kernel ones included."""
         return self.security + self.kernel_security
+
+    def security_waits(self, scope: str) -> int:
+        """How many packages an automatic run of *scope* (services/package_security.py) would install."""
+        if scope == "security":
+            return self.security_total
+        if scope in self.selected:
+            return self.selected[scope]
+        allowed = RISKS[:RISKS.index(HIGHEST[scope]) + 1]
+        return sum(self.security_risks.get(risk, 0) for risk in allowed) if self.security_risks is not None else 0
 
     @property
     def key(self) -> str:
@@ -292,7 +320,10 @@ class UpgradePlan:
 class PackagesNotice:
     """What the bot tells the superadmins (bot/app.py renders it): ``updates`` — a new set
     (with the buttons the mode allows); ``reboot`` — a reboot is required (and why);
-    ``reboot_skipped`` — a scheduled reboot did not happen: the packages must be finished first."""
+    ``reboot_skipped`` — a scheduled reboot did not happen: the packages must be finished first;
+    ``security_back`` — the host's own guard gave the security updates back to Ubuntu;
+    ``security_due`` — it soon will; ``security_moved`` — a relay that could not be reached when
+    the admin chose who installs them has the choice now."""
 
     kind: str
     host: HostPackages
@@ -417,7 +448,7 @@ def _texts(value: object, limit: int, chars: int = 120) -> tuple[str, ...]:
 
 
 def _scope(value: object) -> str:
-    return str(value) if value in SCOPES else "security"
+    return str(value) if value in ALL_SCOPES else "security"
 
 
 def _redacted(text: ServiceText) -> str:
@@ -456,11 +487,13 @@ def check_packages(data: Mapping[str, Any], *, host: str, relay_id: int | None,
     labelled = isinstance(data.get("risks"), Mapping)
     held = _texts(data.get("held"), MAX_NAMES, 64)
     chosen = _mapping(data.get("selected"))
-    risks, selected = _risks(data.get("risks")), {scope: _int(chosen.get(scope)) for scope in SCOPES if scope in chosen}
+    risks, selected = _risks(data.get("risks")), {scope: _int(chosen.get(scope)) for scope in ALL_SCOPES if scope in chosen}
+    security_risks = _risks(data.get("security_risks")) if "security_risks" in data else None
     if labelled and len(packages) == data.get("total"):
         # The whole list is here: counted with the labels as they are now.
         risks = risk_counts(packages)
-        selected = {scope: sum(in_scope(p, scope, held) for p in packages) for scope in SCOPES}
+        selected = {scope: sum(in_scope(p, scope, held) for p in packages) for scope in ALL_SCOPES}
+        security_risks = risk_counts([p for p in packages if in_scope(p, "security", held)])
     services = tuple(
         (str(s.get("unit") or "")[:64], str(s.get("package") or "")[:64], str(s.get("version") or "")[:64])
         for s in _list_of(data.get("services"))[:40] if isinstance(s, Mapping))
@@ -481,7 +514,7 @@ def check_packages(data: Mapping[str, Any], *, host: str, relay_id: int | None,
         error=_redacted(service_text(data, "error")),
         repair=repair.get("audit") is True or bool(repair.get("interrupted")),
         repair_scope=_scope(repair.get("scope")),
-        packages=packages, labelled=labelled, risks=risks, selected=selected, held=held,
+        packages=packages, labelled=labelled, risks=risks, selected=selected, held=held, security_risks=security_risks,
         kept_back=_texts(data.get("kept_back"), MAX_NAMES, 64), os_name=str(data.get("os") or "")[:64],
         kernel_running=str(kernel.get("running") or "")[:64], services=services,
     )
@@ -518,6 +551,7 @@ def relay_summary(data: Mapping[str, Any]) -> dict[str, Any]:
         "reboot_reasons": list(host.reboot_reasons), "reboot_blocked": host.reboot_blocked,
         "repair": host.repair, "repair_scope": host.repair_scope,
         **({"risks": dict(host.risks)} if host.labelled else {}),
+        **({"security_risks": dict(host.security_risks)} if host.security_risks is not None else {}),
     }
 
 
@@ -545,6 +579,8 @@ def relay_packages(relay: Relay) -> HostPackages | None:
         reboot_reasons=_texts(data.get("reboot_reasons"), 5, 16), reboot_blocked=data.get("reboot_blocked") is True,
         repair=data.get("repair") is True, repair_scope=_scope(data.get("repair_scope")),
         labelled="risks" in data, risks=_risks(data.get("risks")),
+        security_risks=_risks(data.get("security_risks")) if "security_risks" in data else None,
+        guard=host_security(data.get("security")),
         **_skipped(skip := _mapping(data.get("reboot_skip")), _list_of(skip.get("keys"))),
     )
 
@@ -635,6 +671,11 @@ def _entry_of(op: TrackedOp) -> QueueEntry:
                       op.chat_id, op.message_id, op.data.get("repair") is True)
 
 
+def _changes_owner(run: WizardRun) -> bool:
+    """A run of the ``packages`` mode that is no upgrade: who installs the security updates."""
+    return run.params.get("owner", "none") != "none"
+
+
 def _upgrade_alive(pid: object) -> bool:
     """main: is *pid* still the upgrade's process (== scripts/vpn-pkg-update upgrade_process_alive)?"""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
@@ -709,6 +750,8 @@ class PackagesService:
         self._lists: dict[int, tuple[float, HostPackages]] = {}
         # The labels go to the relays one pass at a time; a change meanwhile makes one more.
         self._relabel_due = self._relabelling = False
+        # Who installs the security updates.
+        self.security = SecurityOwner(self)
         # Wired by the bot layer (bot/app.py): a notice to every superadmin, a relay run's report.
         self.notify: Callable[[PackagesNotice], Awaitable[None]] | None = None
         # The report's answer: where it was shown (chat, message), for a correction.
@@ -718,12 +761,24 @@ class PackagesService:
             wizard.add_tick_hook(self.tick)
             wizard.register_after_success(WIZARD_MODE, self._after_main_run)
             wizard.register_after_finish(WIZARD_MODE, self._after_failed_main_run)
+            wizard.register_report_always(WIZARD_MODE, self._tells_of)
         if tracked is not None:
             tracked.register(TRACK_KIND, self._resume)
             tracked.register(TRACK_LATE, self._watch_late)
 
     # ── the settings ─────────────────────────────────────────────────────────
     async def settings(self) -> PackagesSettings:
+        """The setting in force: while the bot installs the security updates, its mode is
+        ``auto_security``; the stored one waits until Ubuntu installs them again."""
+        stored = await self._stored_settings()
+        choice = await self.security.choice()
+        return replace(stored, security=choice, mode="auto_security" if choice.owner == BOT else stored.mode)
+
+    async def stored_mode(self) -> str:
+        """The admin's own mode: in force again as soon as Ubuntu installs the security updates."""
+        return (await self._stored_settings()).mode
+
+    async def _stored_settings(self) -> PackagesSettings:
         raw = await self.store.get_meta(META_SETTINGS)
         try:
             data = json.loads(raw) if raw else {}
@@ -757,8 +812,10 @@ class PackagesService:
         if mode not in MODES:
             raise InvalidOperation("нет такого режима", key="packages_bad_mode")
         current = await self.settings()
-        return await self._save_settings(
-            actor_user_id, PackagesSettings(mode, current.window_start, current.window_hours), "mode")
+        if current.security.owner == BOT:
+            # Any other mode would leave the hosts without security updates until their guard acts.
+            raise InvalidOperation("security ставит бот", key="packages_security_mode_locked")
+        return await self._save_settings(actor_user_id, replace(current, mode=mode), "mode")
 
     async def reboots(self) -> tuple[RebootSlot, ...]:
         """The scheduled reboots of main and of the managed relays (services/schedule.py)."""
@@ -776,8 +833,8 @@ class PackagesService:
         if busy:
             raise InvalidOperation("окно пересекается с плановой перезагрузкой", key="packages_window_busy",
                                    params={"names": ", ".join(slot.name for slot in busy)})
-        current = await self.settings()
-        return await self._save_settings(actor_user_id, PackagesSettings(current.mode, start, hours), "window")
+        await self._save_settings(actor_user_id, replace(await self._stored_settings(), window_start=start, window_hours=hours), "window")
+        return await self.settings()
 
     async def fix_window(self, actor_user_id: int) -> PackagesSettings:
         """The stored window, moved to the nearest hour that meets no reboot (as it is, when it
@@ -872,6 +929,18 @@ class PackagesService:
         return (self._read_state(self.check_path), self._read_state(self.check_path.with_name(REBOOT_SKIP_NAME)),
                 _scope(run.get("scope")) if broke else "")
 
+    async def main_security(self) -> HostSecurity | None:
+        """What the main server says of who installs its security updates."""
+        return host_security(await asyncio.to_thread(self._read_state, self.check_path.with_name(SECURITY_NAME)))
+
+    async def mode_idle(self) -> bool:
+        """The mode is «auto security» and installs nothing: Ubuntu does it on every host."""
+        if (await self.settings()).mode != "auto_security":
+            return False
+        main = await self.main()
+        hosts = [*([main] if main is not None else []), *(h for _, h in await self.relays_overview() if h is not None)]
+        return bool(hosts) and all(host.unattended for host in hosts)
+
     def _read_reboot(self) -> tuple[bool, tuple[str, ...]]:
         if not self.reboot_flag.exists():
             return False, ()
@@ -891,7 +960,10 @@ class PackagesService:
         if host is None:
             return None
         audit = _mapping(data.get("repair")).get("audit") is True
-        return replace(host, reboot_required=required,
+        guard = await self.main_security()
+        # Of the check, or of a change made after it.
+        unattended = guard.enabled if guard is not None and guard.at >= (host.checked_at or 0) else host.unattended
+        return replace(host, reboot_required=required, guard=guard, unattended=unattended,
                        reboot_reasons=(reboot_reasons(pkgs) or host.reboot_reasons) if required else (),
                        repair=audit or bool(broke), repair_scope=broke or "security",
                        **_skipped(skip, [_mapping(r).get("key") for r in _list_of(skip.get("reasons"))]))
@@ -922,7 +994,7 @@ class PackagesService:
         # Only the summary knows of a run that broke off after the check, and of a skipped reboot.
         return summary if host is None else replace(
             host, repair=summary.repair, repair_scope=summary.repair_scope, reboot_skip_at=summary.reboot_skip_at,
-            reboot_skip=summary.reboot_skip)
+            reboot_skip=summary.reboot_skip, guard=summary.guard, unattended=summary.unattended)
 
     async def _keep_list(self, relay_id: int, name: str, data: Mapping[str, Any], own: Mapping[str, str]) -> HostPackages | None:
         """A relay's whole check: its summary into the database, its list for the pages."""
@@ -943,7 +1015,9 @@ class PackagesService:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
         own = await self.labels()
         data = await self.relays.packages_check(actor_user_id, relay_id, refresh=True, risk=labels_word(own))
-        return await self._keep_list(relay_id, name, data, own)
+        host = await self._keep_list(relay_id, name, data, own)
+        kept = next((h for r, h in await self.relays_overview() if r.id == relay_id and h is not None), None)
+        return replace(host, guard=kept.guard) if host is not None and kept is not None else host
 
     # ── what an upgrade would do ─────────────────────────────────────────────
     async def plan_relay(self, actor_user_id: int, relay_id: int, scope: str) -> UpgradePlan:
@@ -1021,7 +1095,7 @@ class PackagesService:
         """The wizard's ``packages`` run (TOTP is the handler's): plan first, then «Применить».
         *repair*: `dpkg --configure -a` before the upgrade."""
         await self.users.require_superadmin(actor_user_id)
-        if scope not in SCOPES:
+        if scope not in ALL_SCOPES:
             raise InvalidOperation(f"scope: {' | '.join(SCOPES)}", key="packages_bad_scope")
         if self.wizard is None:
             raise ServiceError("мастер не подключён", key="wizard_not_installed")
@@ -1030,9 +1104,18 @@ class PackagesService:
             chat_id=chat_id, message_id=message_id)
 
     async def _after_main_run(self, run: WizardRun) -> str | None:
-        """The line under a successful run: a reboot now required, and why."""
+        """The line under a successful run: a reboot now required, and why; under a change of who
+        installs the security updates — the relays."""
         from i18n import t
 
+        if _changes_owner(run):
+            return await self.security.report() or None
+        if run.origin == "scheduled" and run.phase == "plan":
+            # Nothing to install in what waits (it needs a package the scope leaves out).
+            main = await self.main()
+            if main is not None:
+                await self._mark_auto(f"{MAIN}:noop", f"{run.params.get('scope')}:{main.digest}")
+            return None
         required, pkgs = await asyncio.to_thread(self._read_reboot)
         if not required:
             return None
@@ -1041,7 +1124,7 @@ class PackagesService:
 
     async def _after_failed_main_run(self, run: WizardRun) -> str | None:
         """Under a failed run of the main server: where it stopped and the end of its log."""
-        if run.state != "failed" or run.phase != "execute":
+        if run.state != "failed" or run.phase != "execute" or _changes_owner(run):
             return None
         state = await asyncio.to_thread(self._read_state, self.check_path.with_name(RUN_FILE_NAME))
         with contextlib.suppress(ValueError):
@@ -1049,25 +1132,34 @@ class PackagesService:
                 return "\n".join(stopped_lines(state)) or None
         return None  # another run's file: this one did not get as far as its own
 
+    async def _tells_of(self, run: WizardRun) -> bool:
+        """An automatic run on main that did something is reported, not only one that went wrong."""
+        return run.phase == "execute"
+
     async def maybe_auto_main(self) -> WizardRun | None:
         """The wizard's idle scheduler: the main server's security updates, in the window,
         once a day, when the mode says so and unattended-upgrades does not do it."""
+        chosen = await self.security.bring_main()
+        if chosen is not None:
+            return chosen
         settings = await self.settings()
+        scope = settings.security.scope
         if settings.mode != "auto_security" or self.wizard is None or not self.wizard.installed():
             return None
         now = datetime.fromtimestamp(self.clock(), UTC)
         if not settings.in_window(now):
             return None
         host = await self.main()
-        if host is None or not host.ok or host.unattended or host.security_total <= 0:
+        if host is None or not host.ok or host.unattended or host.security_waits(scope) <= 0:
             return None
         done = await self._auto_done()
         today = now.strftime("%Y-%m-%d")
-        if done.get(MAIN) == today or await self.wizard.active() is not None:
+        if (done.get(MAIN) == today or done.get(f"{MAIN}:noop") == f"{scope}:{host.digest}"
+                or await self.wizard.active() is not None):
             return None
         await self._mark_auto(MAIN, today)
         try:
-            return await self.wizard.start(None, WIZARD_MODE, {"scope": "security", "risk": await self._word()},
+            return await self.wizard.start(None, WIZARD_MODE, {"scope": scope, "risk": await self._word()},
                                            origin="scheduled", confirmed=True)
         except ServiceError as exc:
             logger.warning("Automatic security upgrade of the main server not started: %s", exc)
@@ -1093,7 +1185,7 @@ class PackagesService:
         """The checked request: a superadmin's, a known scope, each relay once, in the order they go."""
         if actor is not None:
             await self.users.require_superadmin(actor)
-        if scope not in SCOPES:
+        if scope not in ALL_SCOPES:
             raise InvalidOperation(f"scope: {' | '.join(SCOPES)}", key="packages_bad_scope")
         if self.relays is None or self.tracked is None:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
@@ -1413,7 +1505,13 @@ class PackagesService:
             run = dict(_mapping(result.status.get("run")))
             if guessed:
                 run = unit_gone_run(run, result.status.get("end"))
-            shown = await self._report_of(op, "done", run=run, main_next=await self._main_next(op))
+            shown = None
+            if _entry_of(op).actor is None and run.get("state") == "noop":
+                # Nothing to install in what waits: said by the notice, not again every night.
+                waiting = next((h.digest for r, h in await self.relays_overview() if str(r.id) == op.target and h is not None), "")
+                await self._mark_auto(f"relay:{op.target}:noop", f"{_scope(op.data.get('scope'))}:{waiting}")
+            else:
+                shown = await self._report_of(op, "done", run=run, main_next=await self._main_next(op))
             await self._audit_run(op, run)
             await self.tracked.annotate(TRACK_KIND, op.target, {"reported": True})
             if guessed:
@@ -1516,6 +1614,8 @@ class PackagesService:
                 hosts.append(main)
             hosts += [h for _, h in await self.relays_overview() if h is not None]
             await self._skipped_reboots(settings, hosts)
+            await self._guards(settings, hosts)
+            await self.security.tick()
             if settings.mode == "off":
                 return False
             await self._notices(settings, hosts)
@@ -1534,7 +1634,7 @@ class PackagesService:
         return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
     async def _remember(self, notified: Mapping[str, str]) -> None:
-        kept = dict(list(notified.items())[-NOTICE_HOSTS_MAX * 3:])
+        kept = dict(list(notified.items())[-NOTICE_HOSTS_MAX * 5:])
         await self.store.set_meta(META_NOTICE, json.dumps(kept, sort_keys=True))
 
     async def _skipped_reboots(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
@@ -1551,6 +1651,27 @@ class PackagesService:
             if await _tell(self.notify, PackagesNotice("reboot_skipped", host, settings)):
                 notified[f"{host.key}:reboot_skip"] = mark
                 await self._remember(notified)
+
+    async def _guards(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
+        """What the hosts' own guards did, or soon will: once each, in every mode."""
+        if self.notify is None:
+            return
+        notified = await self._notified()
+        for host in hosts:
+            if host.guard is None:
+                continue
+            told = {"security_back": host.guard.restored_at,
+                    "security_due": host.guard.due_at if reminder_due(host, self.clock()) else 0}
+            for kind, at in told.items():
+                if at and notified.get(f"{host.key}:{kind}") != str(at) and await _tell(self.notify, PackagesNotice(kind, host, settings)):
+                    notified[f"{host.key}:{kind}"] = str(at)
+                    await self._remember(notified)
+
+    async def tell_security(self, kind: str, name: str, relay_id: int, choice: SecurityChoice) -> None:
+        """services/package_security.py: a relay has the choice at last."""
+        if self.notify is not None:
+            settings = replace(await self.settings(), security=choice)
+            await _tell(self.notify, PackagesNotice(kind, HostPackages(name, relay_id, None, True), settings))
 
     async def _notices(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
         notify = self.notify
@@ -1585,7 +1706,7 @@ class PackagesService:
     async def _mark_auto(self, key: str, day: str) -> None:
         done = await self._auto_done()
         done[key] = day
-        await self.store.set_meta(META_AUTO, json.dumps(dict(list(done.items())[-NOTICE_HOSTS_MAX:]), sort_keys=True))
+        await self.store.set_meta(META_AUTO, json.dumps(dict(list(done.items())[-NOTICE_HOSTS_MAX * 2:]), sort_keys=True))
 
     async def _auto_relays(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
         now = datetime.fromtimestamp(self.clock(), UTC)
@@ -1596,12 +1717,14 @@ class PackagesService:
                 return
             today = now.strftime("%Y-%m-%d")
             done = await self._auto_done()
+            scope = settings.security.scope
             due = [h.relay_id for h in hosts if h.relay_id is not None and h.ok and not h.unattended
-                   and h.security_total > 0 and done.get(h.key) != today]
+                   and h.security_waits(scope) > 0 and done.get(h.key) != today
+                   and done.get(f"{h.key}:noop") != f"{scope}:{h.digest}"]
             # Each one is marked done for today as it starts (_start): one left over when
             # the window closes is due again in the next window.
             if due:
-                await self._next(None, await self._ordered([QueueEntry(i, "security", None) for i in due]))
+                await self._next(None, await self._ordered([QueueEntry(i, scope, None) for i in due]))
 
     async def _auto_day(self) -> str | None:
         """The day an automatic start counts for (UTC) — None: not now (the mode is no longer

@@ -455,7 +455,7 @@ geodata Xray — отдельный запуск (`component=geodata`). Бот �
 ### 📦 Пакеты ОС
 
 Режим `packages` (helper `vpn-bot-wizard-packages`, движок `vpn-pkg-update` загружается как модуль): параметр
-`scope` = `all` | `nored` (всё, кроме 🔴) | `green` | `security`, `risk` (свои метки админа). В списке планов своей кнопки нет: «📦 Пакеты ОС» открывает экран пакетов всех хостов
+`scope` = `all` | `nored` (всё, кроме 🔴) | `green` | `security` | `security-nored` | `security-green` (последние два — для автоматических запусков бота), `risk` (свои метки админа). С `owner` = `ubuntu` | `bot` и `choice` (когда выбрали) запуск ничего не устанавливает, а меняет, [кто ставит security-обновления](packages.ru.md#кто-ставит-security-обновления) на главном сервере. В списке планов своей кнопки нет: «📦 Пакеты ОС» открывает экран пакетов всех хостов
 (main и relay), а его кнопки главного сервера запускают этот режим.
 
 - **plan**: свежая проверка — `apt-get update` (неработающий источник — жёлтая строка, а не сбой), имитация
@@ -625,6 +625,7 @@ Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под
 | Пакеты ОС: обновление главного сервера ([packages.ru.md](packages.ru.md)) | «⬆️ Всё» / «⬆️ Всё, кроме 🔴» / «⬆️ Только 🟢» / «⬆️ Только security» (перед планом) и «✅ Применить» плана |
 | Пакеты ОС: обновление relay или всех relay | «✅ Установить» в плане relay или в плане для всех relay |
 | Пакеты ОС: режим и окно обслуживания | «⚙️ Режим», «🕒 Окно», «⏱ … ч» |
+| Пакеты ОС: кто ставит security-обновления и что из них бот ставит без вопросов | «✅ Поручить боту» / «✅ Вернуть Ubuntu» под планом, кнопки меток на «🔒 Кто ставит security» |
 | Восстановление: полный бэкап поверх этого хоста | «♻️ Восстановить из бэкапа» (перед документом; документ и ключ проверяют повышение ещё раз) и «✅ Применить» плана |
 | Отказоустойчивость: имена, адреса, `fallback-url` (host прямых ссылок — «🔗 Ссылки на DNS-имя», ниже) | каждая кнопка; введённое значение проверяет повышение ещё раз |
 | Отказоустойчивость: рассылка нового адреса прокси ([failover.ru.md](failover.ru.md#адрес-прокси)) | «✅ Разослать» |
@@ -656,7 +657,7 @@ Elevation живёт только в процессе бота — рестар�
 
 ### Инвентарь
 
-Ключи `DANGEROUS_ACTIONS` (`bot/totp_gate.py`): `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `ssh_port_confirm`, `ufw_confirm`.
+Ключи `DANGEROUS_ACTIONS` (`bot/totp_gate.py`): `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `ssh_port_confirm`, `ufw_confirm`.
 
 Каждый staff-обработчик `bot/handlers` — тот, что проверяет `require_superadmin` или
 `require_moderator_or_admin`, — либо под гейтом (доходит до `require_totp`,

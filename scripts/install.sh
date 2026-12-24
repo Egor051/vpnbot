@@ -159,6 +159,7 @@ INSTALL_HELPERS=(
   scripts/vpn-bot-ssh-port
   # The OS packages' engine (docs/packages.md): its timer is a managed host file.
   scripts/vpn-pkg-update
+  scripts/vpn-pkg-security
 )
 CLAIM_DIR="/etc/vpn-bot"
 CLAIM_FILE="${CLAIM_DIR}/claim.json"

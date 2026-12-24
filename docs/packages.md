@@ -30,6 +30,7 @@ last runs and a reboot required (and why), with:
 | «🤖 Скопировать для нейросети» | [a question about these packages](#the-question-for-a-neural-network), as a message and a `.txt` file |
 | «⬆️ Все relay сразу» (in the menu) | every managed relay, ONE AT A TIME: the set, then the plan with [the order](#the-order-of-the-servers), then a report for each |
 | «🏷 Метки» (in the menu) | [your own labels](#a-label-of-your-own) |
+| «🔒 Security ставит: …» (in the menu) | [who installs the security updates](#who-installs-the-security-updates), Ubuntu or the bot |
 
 Whatever a button leaves out (another label, a held package) stays in the list. A set that has nothing to
 install has no button.
@@ -40,7 +41,8 @@ how many packages stay.
 
 Each start asks for TOTP when it is on: main's run is the wizard mode `packages` (TOTP `wizard_packages`
 before the plan and again before «✅ Применить»), a relay's run is `packages_relay`, a change of the mode
-or the window and a label of your own are `packages_settings`.
+or the window and a label of your own are `packages_settings`, who installs the security updates is
+`packages_security`.
 
 ## The labels
 
@@ -133,7 +135,7 @@ verdict stays as it is. After a relay's report the bot takes the new summary its
 | `выкл` (default) | nothing is told, nothing is installed by the bot |
 | `только уведомлять` | a new set of updates is told once per host (a set = its packages and versions; the same set is never told twice); a reboot required is told once per reasons |
 | `по подтверждению` | the same notices, with the buttons that start the run |
-| `авто security в окне` | security updates are installed by the bot in the window (any hour, length 1, 2, 3, 4 or 6 h; default 03:00–05:00 UTC), once a day per host — main through the wizard, the relays one at a time (each starts only while the window is open and the mode is still this one; the ones left when it closes go in the next window); everything else is told with its buttons |
+| `авто security в окне` | security updates are installed by the bot in the window (any hour, length 1, 2, 3, 4 or 6 h; default 03:00–05:00 UTC), once a day per host — main through the wizard, the relays one at a time (each starts only while the window is open and the mode is still this one; the ones left when it closes go in the next window); everything else is told with its buttons. **Where Ubuntu installs them, this mode does nothing**, and the screens say so: «ничего не делает: security ставит Ubuntu» ([who installs them](#who-installs-the-security-updates)) |
 
 «🔧 Окно обновлений» is a list of starts in the bot's [time zone](timezone.md); the window itself is kept in
 UTC. One into which the scheduled reboot of any server falls is not accepted, and the nearest free one is
@@ -167,6 +169,54 @@ not race it: the automatic security run of `авто security в окне` is sk
 installed is shown (its log), and the reboot it leaves required is caught like any other: one notice per
 set of reasons. A run started by hand still works there: if unattended-upgrades holds the dpkg lock at
 that moment, the run is refused with that reason (or waits for it, `DPkg::Lock::Timeout=120`).
+
+## Who installs the security updates
+
+One of the two, on every server: **Ubuntu** (`unattended-upgrades`, daily, at a time of its own — the
+default, nothing changes until you choose) or **the bot** (in the maintenance window, one server at a time,
+with a report). «📦 Пакеты ОС» → «🔒 Security ставит: …» shows who does it now, a line per server, and has
+the button that changes it: the plan → TOTP (`packages_security`) → the change in the background → a line
+per server in the same message.
+
+**What changes on a server** is ONE file of the bot's own, `/etc/apt/apt.conf.d/99vpn-bot-security`, with
+`APT::Periodic::Unattended-Upgrade "0"`. The package `unattended-upgrades` stays, its files are not touched,
+and apt's daily refresh of the lists goes on. No package owns the file and it is not a file of the release,
+so neither an upgrade of the package nor a deploy resets the choice. Back to Ubuntu: the file is removed.
+After writing it the program asks apt what is in force; when another file outranks ours, ours is taken away
+again and the change is reported as failed.
+
+**A relay that cannot be reached** shows «⏳ ждёт» and gets the choice as soon as it answers (the bot tells
+you then), also after a restart of the bot. One with an older agent (below 20) shows «⬆️ сначала обновите агент
+relay» and gets it after «⬆️ Обновить агент». A relay added later takes the choice over. One that
+refused is asked again a day later; main is changed again only by you.
+
+**While the bot installs:**
+
+- the mode is «авто security в окне» whatever is stored; changing it is refused until Ubuntu has the updates
+  back, and then the stored one is in force again;
+- what it installs without asking is a setting of its own, by [labels](#the-labels): «🟢 🟡 🔴», «🟢 🟡»
+  (the default) or «🟢». The rest is only told, with «⬆️ Только security» for you to press. A package whose
+  group needs a higher label waits with it ([what goes together](#what-goes-together));
+- a run that finds nothing to install says nothing, and is not repeated until the updates change; one that
+  installed something is reported, on main as well.
+
+### The guard on the server itself
+
+So that nobody forgets them: `vpn-pkg-security.timer` (every 6 hours, both roles) runs without the bot. While
+the bot installs the security updates, the server **gives them back to Ubuntu by itself** when
+
+- some wait and no security update was installed for 7 days — by anybody, 🔴 ones included; or
+- there was no usable check of the packages for 7 days, so nobody knows what waits.
+
+The bot reminds you two days before («⏰ …»), and tells you when it happened, as soon as it reads that server —
+in every mode. It does not take the updates again on its own: only a new «🤖 Поручить боту заново» does. The
+guard is a program of its own (`scripts/vpn-pkg-security`) that needs only the daily check's result, so
+it works also after a rollback to a version of the bot that knows nothing about this choice, and on a relay
+whose bot is gone. Uninstalling a relay, or taking its agent off the bot, gives the updates back to Ubuntu at once.
+
+**The host check** ([host-state.md](host-state.md#who-installs-the-security-updates-family-security)) knows the
+choice: it says who installs them, and a `WARN` when the file, the choice and what apt does do not fit together.
+It never stops a deploy.
 
 ## A run
 
@@ -243,7 +293,8 @@ which waits while `vpn-pkg-update.service` runs.
   Agent 16: `pkg-upgrade … repair=1`, and `pkg-status` with `alive` (the process lives) and `end` (why the
   unit ended). Agent 19: the labels — `pkg-plan scope=…`, the sets `nored` and `green`, `risk=…` (your own
   labels) in each request, `risks` in the summary. A relay with an older agent shows its packages without
-  labels and has only «⬆️ Всё» and «⬆️ Только security».
+  labels and has only «⬆️ Всё» and «⬆️ Только security». Agent 20: `pkg-security owner=bot|ubuntu choice=N`, the
+  sets `security-nored` and `security-green` (the automatic runs'), `security` and `security_risks` in the summary.
 - The bot follows `pkg-status` with the [tracked operations](relay.md#when-the-connection-drops-during-an-update)
   mechanism: across a lost connection and the bot's own restart (the same message is edited, or a new one
   is sent). A run never confirmed, or a unit gone without a verdict, is reported as such.
@@ -261,7 +312,9 @@ which waits while `vpn-pkg-update.service` runs.
 
 ## Audit
 
-`packages_settings_changed`, `packages_label_changed`, `relay_packages_upgrade` (started or refused, with the reason),
+`packages_settings_changed`, `packages_security_changed` (who installs the security updates),
+`packages_security_auto` (what the bot installs without asking), `relay_packages_security` (the choice brought to
+a relay, or refused by it), `packages_label_changed`, `relay_packages_upgrade` (started or refused, with the reason),
 `relay_packages_done` (the verdict; `corrected` — one that came after «failed»), `relay_packages_queued`,
 `relay_packages_stopped` (no traffic passed after an upgrade), and the wizard's own records of main's runs.
 
@@ -269,9 +322,13 @@ which waits while `vpn-pkg-update.service` runs.
 
 - **The behaviour:** the mode «выкл» (the default) — no notice, no automatic run. The daily check
   still runs; it only reads (apt-get update and a simulation).
+- **The security updates:** «🔒 Security ставит: бот» → «↩️ Вернуть Ubuntu» — before a rollback of the code, if the
+  bot installs them. Forgotten: the guard of each server gives them back within 7 days, or at once by hand,
+  `sudo vpn-pkg-security set --owner ubuntu --choice $(date +%s)`.
 - **The code:** revert the commit and redeploy. The bot no longer shows the screen and ignores
-  `schema_meta` `packages_settings` and `packages_risk`. The files the deploy installed stay on the host
-  (`vpn-pkg-check.service` / `.timer`, `vpn-pkg-update`, `vpn-bot-wizard-packages`): Phase 1 lists them
+  `schema_meta` `packages_settings`, `packages_risk` and `packages_security`. The files the deploy installed stay on the host
+  (`vpn-pkg-check.service` / `.timer`, `vpn-pkg-security.service` / `.timer`, `vpn-pkg-update`, `vpn-pkg-security`,
+  `vpn-bot-wizard-packages`): Phase 1 lists them
   as unaccounted (a `WARN`, never fatal, [host-state.md](host-state.md#files-nothing-accounts-for)), and
   the timer keeps its read-only daily check until they are retired (`class absent` entries).
 - Installed packages stay installed: apt has no undo.

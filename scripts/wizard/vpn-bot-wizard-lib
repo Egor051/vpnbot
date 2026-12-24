@@ -226,7 +226,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -289,6 +289,11 @@ class Param:
         if self.kind == "labels":
             if raw and raw != "-" and (not _LABELS_RE.fullmatch(raw) or raw.count(",") >= MAX_LABELS):
                 raise WizardError(phrase("must_package_labels", "must be package labels (NAME:r|y|g, comma-separated) or «-»"), 2)
+            return raw
+        if self.kind == "stamp":
+            # A time in seconds, or "".
+            if raw and not re.fullmatch(r"[1-9][0-9]{0,10}", raw):
+                raise WizardError(phrase("must_be_a_time", "must be a time in seconds"), 2)
             return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
@@ -465,8 +470,11 @@ MODES: dict[str, Mode] = {
     "packages": Mode(
         helper="vpn-bot-wizard-packages",
         read_only=False,
-        params={"scope": Param("enum", "security", choices=("security", "all", "nored", "green")), "repair": Param("bool", "0"),
-                "check": Param("bool", "0"), "risk": Param("labels", "")},
+        # owner / choice: not an upgrade but who installs the security updates from now on, Ubuntu
+        # or the bot (scripts/vpn-pkg-security set).
+        params={"scope": Param("enum", "security", choices=("security", "all", "nored", "green", "security-nored", "security-green")),
+                "repair": Param("bool", "0"), "check": Param("bool", "0"), "risk": Param("labels", ""),
+                "owner": Param("enum", "none", choices=("none", "ubuntu", "bot")), "choice": Param("stamp", "")},
         timeouts={"plan": 900, "apply": 5400, "verify": 300, "rollback": 60},
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY — the listeners, WARP's routes and

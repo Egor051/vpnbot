@@ -1,0 +1,11 @@
+[Unit]
+Description=vpn-bot guard of the security updates: every 6 hours and after a boot
+
+[Timer]
+OnBootSec=40min
+OnCalendar=*-*-* 00/6:40:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

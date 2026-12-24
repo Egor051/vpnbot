@@ -218,7 +218,7 @@ def test_apt_failing_fails_the_run_and_nothing_is_rolled_back(host: PkgWizardHos
 def test_the_launcher_knows_the_mode_and_its_scope(host: PkgWizardHost) -> None:
     assert host.launcher("launch", "--mode", "packages", "--run", "11", "--phase", "plan").returncode == 0
     (call,) = host.calls_of("systemd-run")
-    assert call.endswith("--phase plan --param check=0 --param repair=0 --param risk= --param scope=security")
+    assert call.endswith("--phase plan --param check=0 --param choice= --param owner=none --param repair=0 --param risk= --param scope=security")
     refused = host.launcher("launch", "--mode", "packages", "--run", "12", "--phase", "plan", "--param", "scope=dist-upgrade")
     assert refused.returncode == 2
 
@@ -246,3 +246,58 @@ def test_repair_is_planned_and_done(host: PkgWizardHost) -> None:
     events = run_phase(host, 34, "packages", "execute", "scope=security", "repair=1")
     assert outcome(events) == "succeeded", events
     assert not (host.bin.parent / "dpkg-audit").exists()
+
+
+# ── who installs the security updates ─────────────────────────────────────────
+CONF = "/etc/apt/apt.conf.d/99vpn-bot-security"
+APT_SAYS = 'if [[ -s "$ROOTFS/etc/apt/apt.conf.d/99vpn-bot-security" ]] && [[ ! -e "$SD/beaten" ]]; then echo "UU=\'0\'"; else echo "UU=\'1\'"; fi\n'
+
+
+@pytest.fixture
+def ubuntu(host: PkgWizardHost) -> PkgWizardHost:
+    """A host whose unattended-upgrades installs, unless our file switches it off."""
+    host.stub("apt-config", APT_SAYS)
+    host.file("/usr/bin").mkdir(parents=True, exist_ok=True)
+    host.file("/usr/bin/unattended-upgrade").write_text("", encoding="utf-8")
+    return host
+
+
+def test_the_bot_takes_the_security_updates_and_gives_them_back(ubuntu: PkgWizardHost) -> None:
+    plan = event(run_phase(ubuntu, 41, "packages", "plan", "owner=bot", "choice=100"), "plan")
+    assert plan["blocked"] is False and plan["noop"] is False and CONF in plan["text"] and "7 days" in plan["text"]
+    assert not ubuntu.file(CONF).exists() and ubuntu.calls_of("apt-get") == [], "a plan changes nothing, and asks apt for nothing"
+
+    events = run_phase(ubuntu, 42, "packages", "execute", "owner=bot", "choice=100")
+    assert outcome(events) == "succeeded" and keyed(events)["security"] == ["green"]
+    assert ubuntu.file(CONF).exists() and not (ubuntu.bin.parent / "apt-run-argv").exists()
+    state = json.loads(ubuntu.file("/var/lib/vpn-pkg-update/security.json").read_text(encoding="utf-8"))
+    assert (state["owner"], state["choice"], state["enabled"]) == ("bot", 100, False)
+
+    events = run_phase(ubuntu, 43, "packages", "execute", "owner=ubuntu", "choice=200")
+    assert outcome(events) == "succeeded" and keyed(events)["security"] == ["green"]
+    assert not ubuntu.file(CONF).exists()
+
+
+def test_a_change_that_does_not_take_effect_fails_and_leaves_ubuntu(ubuntu: PkgWizardHost) -> None:
+    ubuntu.put("beaten", "")
+    events = run_phase(ubuntu, 44, "packages", "execute", "owner=bot", "choice=100")
+    assert outcome(events) == "failed" and event(events, "result")["verdict"] == "failed"
+    assert "outranks ours" in json.dumps(events) and not ubuntu.file(CONF).exists()
+
+
+def test_without_unattended_upgrades_both_ways_are_said(host: PkgWizardHost) -> None:
+    plan = event(run_phase(host, 45, "packages", "plan", "owner=bot", "choice=100"), "plan")
+    assert "nothing to switch on again" in plan["text"]
+    events = run_phase(host, 46, "packages", "execute", "owner=ubuntu", "choice=100")
+    assert outcome(events) == "succeeded" and keyed(events)["security"] == ["yellow"], "nobody installs them by itself now"
+
+
+@pytest.mark.parametrize("params", [("owner=root", "choice=1"), ("owner=bot", "choice=x"), ("owner=bot", "choice=0"), ("owner=bot", "choice=-3")])
+def test_a_choice_that_is_none_is_refused_by_the_root_side(host: PkgWizardHost, params: tuple[str, str]) -> None:
+    pairs = [x for p in params for x in ("--param", p)]
+    assert host.launcher("launch", "--mode", "packages", "--run", "47", "--phase", "execute", *pairs).returncode == 2
+
+
+def test_a_choice_without_its_time_changes_nothing(ubuntu: PkgWizardHost) -> None:
+    assert outcome(run_phase(ubuntu, 48, "packages", "execute", "owner=bot")) == "failed"
+    assert not ubuntu.file(CONF).exists()

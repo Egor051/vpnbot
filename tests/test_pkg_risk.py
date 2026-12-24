@@ -283,3 +283,34 @@ def test_a_check_of_an_older_engine_is_made_anew(host: PkgHost) -> None:
     kept.write_text(json.dumps({"v": 1, "ok": True, "packages": [{"name": "curl"}], "total": 1}), encoding="utf-8")
     _, data = host.run("check", "--relabel")
     assert data["total"] == 6 and sum(data["risks"].values()) == 6
+
+
+# ── the security updates up to a label: the bot's automatic runs ──────────────
+SECURITY_WORLD = (inst("curl", "7.81-1", "7.81-2", security=True) + inst("nginx", "1.18.0-1", "1.18.0-2", security=True)
+                  + inst("systemd", "249.11-1", "249.11-2", security=True) + inst("vim", "8.2-1", "8.2-2")
+                  + inst("linux-image-5.15.0-131-generic", "", "5.15.0-131.141", security=True))
+
+
+@pytest.mark.parametrize(("scope", "wanted"), [
+    ("security-nored", {"curl", "nginx"}), ("security-green", {"curl"}), ("security", {"curl", "nginx", "systemd"}),
+])
+def test_the_security_updates_up_to_a_label(host: PkgHost, scope: str, wanted: set[str]) -> None:
+    host.put("apt-sim", SECURITY_WORLD)
+    rc, plan = host.run("plan", "--scope", scope)
+    assert rc == 0 and names(plan) == wanted
+    _, data = host.run("check")
+    assert data["selected"][scope] == len(wanted)
+    assert data["security_risks"] == {"green": 1, "yellow": 1, "red": 1}, "a new package comes along, it does not wait"
+
+
+@pytest.mark.parametrize(("scope", "tied_to", "wanted", "left"), [
+    # The dependency's label decides, security or not.
+    pytest.param("security-nored", "systemd", {"curl"}, ["nginx"], id="red"),
+    pytest.param("security-nored", "vim", {"curl", "nginx", "vim"}, [], id="green"),
+    pytest.param("security-green", "vim", {"curl"}, [], id="not_asked"),
+])
+def test_a_security_update_never_brings_a_higher_label(host: PkgHost, scope: str, tied_to: str, wanted: set[str], left: list[str]) -> None:
+    host.put("apt-sim", SECURITY_WORLD)
+    host.put("apt-ties", f"nginx {tied_to}\n")
+    rc, plan = host.run("plan", "--scope", scope)
+    assert rc == 0 and names(plan) == wanted and plan["left"] == left

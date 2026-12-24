@@ -92,7 +92,7 @@ _JUMP_OPEN = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}"
 _VIA = r"[a-z0-9][a-z0-9-]{0,31}@[A-Za-z0-9.-]{1,253}"
 _PROBE = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}/[A-Za-z0-9.-]{1,253}"
 # `pkg-…`: the scopes and the admin's labels of the OS packages (docs/packages.md).
-_PKG_SCOPES = r"(?:security|all|nored|green)"
+_PKG_SCOPES = r"(?:security|all|nored|green|security-nored|security-green)"
 _PKG_LABEL = r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg]"
 _PKG_RISK = rf"(?: risk=(?:-|{_PKG_LABEL}(?:,{_PKG_LABEL}){{0,39}}))?"
 # The whitelist of scripts/vpn-relay-agent, again: nothing else is ever sent.
@@ -104,6 +104,7 @@ _REQUEST = re.compile(
     r"|check-sni sni=[A-Za-z0-9.-]{1,253}|authorized-key-add|reboot-offset-set minutes=[0-9]{1,3}"
     rf"|pkg-check(?: refresh=[01])?{_PKG_RISK}|pkg-plan scope={_PKG_SCOPES}{_PKG_RISK}"
     rf"|pkg-upgrade scope={_PKG_SCOPES}(?: repair=1)?{_PKG_RISK}|pkg-status"
+    r"|pkg-security owner=(?:bot|ubuntu) choice=[0-9]{1,11}"
     r"|sshd-override-off path=/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
     r"|apply target=[A-Za-z0-9.-]{1,253} tcp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7} udp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"
     r"(?: opt=(?:none|[0-9]{1,5}(?:,[0-9]{1,5}){0,7}))?"

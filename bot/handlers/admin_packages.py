@@ -9,7 +9,9 @@ for their 🔴 packages, main's say so first. While another relay is upgraded
 the screen says which one and offers the queue button; a start that is refused after the screen
 said «запускается» puts the reason in its place. The setting is TOTP
 ``packages_settings``: ``auto_security`` installs without asking; so are the admin's own labels:
-they decide what «всё, кроме 🔴» and «только 🟢» install.
+they decide what «всё, кроме 🔴» and «только 🟢» install. Who installs the security updates, and
+which of them without asking — TOTP ``packages_security``: main's part is a wizard run whose
+confirmation is the bot's own plan, the relays follow in the background.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from bot.packages_plan_views import (
     relays_plan_keyboard,
     relays_plan_text,
 )
+from bot import packages_security_views as security_views
 from bot.packages_question import FILE_NAME, message_part, question
 from bot.packages_views import (
     ago_text,
@@ -46,6 +49,7 @@ from bot.packages_views import (
     host_keyboard,
     host_text,
     mode_label,
+    mode_text,
     packages_keyboard,
     packages_text,
     queue_offer,
@@ -59,13 +63,17 @@ from i18n import t
 from models.dto import WizardRun
 from services.errors import InvalidOperation, ServiceError
 from services.package_labels import ICONS, RISKS, checked_name
-from services.packages import MODES, HostPackages, PackagesService, RunningChain
+from services.package_security import BOT
+from services.packages import ALL_SCOPES, MODES, HostPackages, PackagesService, RunningChain
 from services.wizard import WizardService
 from utils.display_time import when
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
 router = Router()
+
+# The scopes of the buttons, and those of the bot's own runs: «🩹 Доделать» repeats such a one.
+RUN_SCOPE = f"({'|'.join(ALL_SCOPES)})"
 
 
 def _service(services: Services) -> PackagesService:
@@ -295,7 +303,7 @@ async def packages_plan(callback: CallbackQuery, services: Services) -> None:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^pkg:(ok|fix):(main|[1-9][0-9]{0,9}):(all|nored|green|security)$"))
+@router.callback_query(F.data.regexp(rf"^pkg:(ok|fix):(main|[1-9][0-9]{{0,9}}):{RUN_SCOPE}$"))
 async def packages_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """The upgrade of one host: a relay — started there. ``fix``: «🩹 Доделать» —
     `dpkg --configure -a` before it; main's is the wizard's run."""
@@ -375,7 +383,7 @@ async def packages_all_relays(callback: CallbackQuery, state: FSMContext, servic
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^pkg:q:(all|[1-9][0-9]{0,9}):(all|nored|green|security)(:fix)?$"))
+@router.callback_query(F.data.regexp(rf"^pkg:q:(all|[1-9][0-9]{{0,9}}):{RUN_SCOPE}(:fix)?$"))
 async def packages_queue(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """The queue button: after the relay that is upgraded now (it ended meanwhile: started at once)."""
     try:
@@ -413,12 +421,16 @@ async def packages_settings(callback: CallbackQuery, state: FSMContext, services
         if not await _guard(callback, services):
             return
         assert callback.from_user is not None
+        service = _service(services)
+        if (await service.settings()).security.owner == BOT:
+            # No code for what is refused anyway (PackagesService.set_mode).
+            await safe_callback_answer(callback, t("packages_security_mode_locked"), show_alert=True)
+            return
         if not await require_totp(callback, state, services, action="packages_settings"):
             return
-        service = _service(services)
         current = await service.settings()
         settings = await service.set_mode(callback.from_user.id, MODES[(MODES.index(current.mode) + 1) % len(MODES)])
-        await safe_callback_answer(callback, t("packages_mode_set", mode=mode_label(settings.mode)))
+        await safe_callback_answer(callback, t("packages_mode_set", mode=mode_text(settings.mode, await service.mode_idle())))
         await _show_menu(callback, service)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -447,6 +459,86 @@ async def packages_ai(callback: CallbackQuery, services: Services) -> None:
         message = cast(Message, callback.message)
         await message.answer(f"<pre>{h(part)}</pre>" + (t("packages_ai_cut") if cut else ""))
         await message.answer_document(BufferedInputFile(text.encode("utf-8"), filename=FILE_NAME), caption=t("packages_ai_caption"))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+# ── who installs the security updates ───────────────────────────────────────
+async def _security_screen(callback: CallbackQuery, service: PackagesService, notice: str = "") -> None:
+    settings = await service.settings()
+    hosts = await service.security.hosts(settings.security)
+    await safe_edit_message_text(callback.message, security_views.security_text(settings, hosts, notice),
+                                 reply_markup=security_views.security_keyboard(settings.security, hosts))
+
+
+async def _security_plan(callback: CallbackQuery, service: PackagesService, owner: str) -> None:
+    settings = await service.settings()
+    mode = "auto_security" if owner == BOT else await service.stored_mode()
+    await safe_edit_message_text(
+        callback.message, security_views.plan_text(owner, settings, await service.security.hosts(settings.security), mode_label(mode)),
+        reply_markup=security_views.plan_keyboard(owner, settings.security.at))
+
+
+@router.callback_query(F.data == "pkg:sec")
+async def packages_security(callback: CallbackQuery, services: Services) -> None:
+    try:
+        if not await _guard(callback, services):
+            return
+        await safe_callback_answer(callback)
+        await _security_screen(callback, _service(services))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^pkg:sec:(bot|ubuntu)$"))
+async def packages_security_plan(callback: CallbackQuery, services: Services) -> None:
+    """What a change means on every host; nothing is changed yet."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None
+        await safe_callback_answer(callback)
+        await _security_plan(callback, _service(services), callback.data.rsplit(":", 1)[-1])
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^pkg:secok:(bot|ubuntu):[0-9]{1,11}$"))
+async def packages_security_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The change: main in the wizard's run, whose message this becomes, the relays beside it."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None and callback.from_user is not None and callback.message is not None
+        _p, _secok, owner, seen = callback.data.split(":")
+        service = _service(services)
+        if (await service.security.choice()).at != int(seen):
+            # A plan of an earlier choice: what the change means now.
+            await safe_callback_answer(callback, t("packages_security_stale"), show_alert=True)
+            await _security_plan(callback, service, owner)
+            return
+        if not await require_totp(callback, state, services, action="packages_security"):
+            return
+        actor, chat, message = callback.from_user.id, callback.message.chat.id, callback.message.message_id
+        await _main_run(callback, services, lambda: service.security.choose(
+            actor, owner, int(seen), chat_id=chat, message_id=message))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^pkg:seca:(all|nored|green)$"))
+async def packages_security_auto(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """What the bot installs without asking."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None and callback.from_user is not None
+        if not await require_totp(callback, state, services, action="packages_security"):
+            return
+        service = _service(services)
+        await service.security.set_auto(callback.from_user.id, callback.data.rsplit(":", 1)[-1])
+        await safe_callback_answer(callback)
+        await _security_screen(callback, service, t("packages_security_auto_set"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

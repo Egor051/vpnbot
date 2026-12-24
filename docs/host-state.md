@@ -81,6 +81,10 @@ backup also carries state that is not a deployed file and so is not listed here:
 | `/var/lib/vpn-bot-host-check/last.json` | state | `vpn-bot-host-check` | — | the last verdict (atomic, `root` `0644`); read by the bot |
 | `/etc/systemd/system/vpn-pkg-check.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | oneshot `vpn-pkg-update check --refresh`: apt-get update and a SIMULATED upgrade (never installs) — [docs/packages.md](packages.md) |
 | `/etc/systemd/system/vpn-pkg-check.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | 20 min after boot, then daily (randomized 2 h); `enable --now` like any registry timer; both roles |
+| `/etc/systemd/system/vpn-pkg-security.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | oneshot `vpn-pkg-security watch`: while the bot installs the security updates, the guard that gives them back to Ubuntu; without such a choice it does nothing — [who installs them](packages.md#who-installs-the-security-updates) |
+| `/etc/systemd/system/vpn-pkg-security.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | 40 min after boot, then every 6 hours (randomized 15 min); both roles |
+| `/etc/apt/apt.conf.d/99vpn-bot-security` | choice (`vpn-pkg-security`) | the bot, through `vpn-pkg-security`; never by hand | — | there only while the bot installs the security updates: `APT::Periodic::Unattended-Upgrade "0"`; no deploy writes or removes it; both roles |
+| `/var/lib/vpn-pkg-update/security.json` | state | `vpn-pkg-security` | — | the choice, when it was made and what the guard did; atomic, `root` `0644`; read by the bot / the relay's agent |
 | `/var/lib/vpn-pkg-update/check.json`, `run.json`, `run.log` | state | `vpn-pkg-update` | — | the last check, the last upgrade and its output (bounded); atomic, `root` `0644` (`run.log` `0640`); read by the bot / the relay's agent |
 | `/etc/systemd/system/danted.service.d/vpn-bot-warp.conf` | repo-managed (`unit`) | deploy.sh, from `deploy/danted-warp.conf` | `/etc/systemd` | ordering after the WARP interface |
 | `/etc/systemd/system/mtproxy.service.d/vpn-bot-managed.conf` | repo-managed (`unit`, `gate=MTPROTO`) | deploy.sh, from `deploy/mtproxy-vpn-bot-managed.conf` | `/etc/systemd` | only while `MTPROTO_ENABLED=true`; a byte-identical old name `vpnbot-managed.conf` is renamed. With MTProxy off, a leftover drop-in is reported as an orphan |
@@ -151,6 +155,7 @@ The relay runs no bot, so it sends no offsite backup: its files come back from t
 | `/usr/local/sbin/vpn-relay-netcheck` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | the network check: the agent's `status` (`net`) and the gate of an update — [relay.md](relay.md#when-the-relays-network-is-broken); read-only, never touches the host's DNS |
 | `/usr/local/sbin/vpn-relay-failover` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | an internal relay's choice of its upstream — [failover.md](failover.md); run by `vpn-relay-failover.timer` and the agent, idle until the bot switches it on |
 | `/etc/systemd/system/vpn-pkg-check.service`, `.timer`, `/usr/local/sbin/vpn-pkg-update` | repo-managed (`unit`, `OUT_OF_REPO_HELPERS`) | deploy.sh | as on main: the daily OS packages check; the agent's `pkg-*` requests run the same engine, an upgrade in `vpn-pkg-update.service` (the scheduled reboot waits for it) — [packages.md](packages.md) |
+| `/etc/systemd/system/vpn-pkg-security.service`, `.timer`, `/usr/local/sbin/vpn-pkg-security`, `/etc/apt/apt.conf.d/99vpn-bot-security` | repo-managed; the last one is a choice made in the bot | deploy.sh; `vpn-pkg-security` | as on main: [who installs the security updates](packages.md#who-installs-the-security-updates) and the guard, which needs neither the bot nor a connection to it |
 | `/etc/cloud/cloud-init.disabled` | repo-managed (`plain`) | deploy.sh | cloud-init stays off |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf`, `/etc/sudoers.d/90-cloud-init-users` | retired | — | cloud-init's password login and `NOPASSWD:ALL` grant |
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf`, `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | the VPS image (no package owns them) | as on main |
@@ -989,3 +994,17 @@ a private address (`172.16.0.2:*` through WARP).
 
 By hand: `sudo /usr/local/sbin/vpn-bot-ufw-apply plan` (read-only, `key=value` lines),
 `… apply`, `… status`. Never `ufw allow` — the next apply relabels or deletes it.
+
+## Who installs the security updates (family `security`)
+
+[A choice made in the bot](packages.md#who-installs-the-security-updates), not a file of the release: the check
+says what is in force and never stops a deploy because of it. Both roles; no row where nobody has ever chosen.
+
+| Finding | Verdict |
+|---|---|
+| the bot installs them, Ubuntu's automatic installation is off | `OK` |
+| Ubuntu installs them after a choice | `OK` |
+| the guard took them back from the bot | `INFO` |
+| the bot installs them, and Ubuntu does too: another file of `/etc/apt/apt.conf.d` outranks ours | `WARN` |
+| the bot is to install them, but its file is gone | `WARN`: choose again in the bot |
+| the file is there without a choice behind it | `WARN`: the guard removes it within hours |

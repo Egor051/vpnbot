@@ -8,17 +8,20 @@ own behaviour is tests/test_pkg_update_engine.py's.
 * A relay update running refuses it (``busy``); the engine's own refusal (the dpkg lock …) is
   passed on as ``refused``.
 * `status` carries the daily check's few facts and vpn-pkg-check.timer.
+* `pkg-security` (agent 20): who installs the security updates, through the real
+  scripts/vpn-pkg-security; the state is in the summary; `uninstall` gives them back to Ubuntu.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 from test_relay_net_update import NETCHECK, _net
-from test_vpn_relay_agent import Host, agent
+from test_vpn_relay_agent import Host, _installed, agent
 
 pytestmark = pytest.mark.timeout(60)
 
@@ -92,6 +95,8 @@ def engine_calls(host: Host) -> list[str]:
         ("pkg-plan scope=green", {"scope": "green"}),
         ("pkg-plan scope=security risk=netplan.io:r", {"scope": "security", "risk": "netplan.io:r"}),
         ("pkg-status", {}),
+        ("pkg-upgrade scope=security-nored risk=-", {"scope": "security-nored", "risk": "-"}),
+        ("pkg-security owner=bot choice=1766000000", {"owner": "bot", "choice": "1766000000"}),
     ],
 )
 def test_the_requests_are_on_the_whitelist(raw: str, args: dict[str, str]) -> None:
@@ -104,6 +109,7 @@ def test_the_requests_are_on_the_whitelist(raw: str, args: dict[str, str]) -> No
     "pkg-upgrade", "pkg-upgrade scope=dist-upgrade", "pkg-upgrade scope=all;id", "pkg-upgrade scope=all extra=1",
     "pkg-check refresh=2", "pkg-check refresh=1 x", "pkg-check refresh=", "pkg-status now", "pkg-upgrade scope=$(id)",
     "pkg-upgrade scope=all repair=0", "pkg-upgrade repair=1", "pkg-upgrade scope=all repair=1;id",
+    "pkg-security", "pkg-security owner=bot", "pkg-security owner=bot choice=", "pkg-security owner=root choice=1", "pkg-security choice=1 owner=bot",
     "pkg-plan", "pkg-plan scope=red", "pkg-plan scope=all repair=1", "pkg-plan scope=all risk=curl", "pkg-plan scope=all risk=curl:x",
     "pkg-check risk=", "pkg-check risk=curl:r;id", "pkg-check risk=$(id):r", "pkg-upgrade risk=curl:r", "pkg-upgrade scope=all risk=CURL:r",
 ])
@@ -291,3 +297,80 @@ def test_the_summary_says_whether_there_is_something_to_finish(host: Host, run: 
     summary = host.run("status")[1]["packages"]
     assert summary["repair"] is bool(repair) and summary["repair_scope"] == (repair or "security")
     assert summary["reboot_skip"] == {"at": 1765000900, "keys": ["interrupted"]}
+
+
+# ── who installs the security updates (agent 20) ─────────────────────────────
+CONF = "etc/apt/apt.conf.d/99vpn-bot-security"
+SECURITY = "vpn-pkg-security"
+
+
+def _switch(host: Host) -> None:
+    """The real scripts/vpn-pkg-security over the relay's fake root; apt reads its file."""
+    _with(host)
+    original = host.stubs
+    helper = Path(__file__).resolve().parents[1] / "scripts" / SECURITY
+
+    def stubs() -> None:
+        original()
+        host.stub("apt-config", f'[[ -s "{host.root}/{CONF}" ]] && [[ ! -e "{host.tmp}/beaten" ]] && echo "UU=\'0\'" || echo "UU=\'1\'"\n')
+        host.stub(SECURITY, f'PATH="{host.bin}:$PATH" VPN_PKG_UPDATE_SELFTEST=1 VPN_PKG_UPDATE_ROOT="{host.root}" '
+                            f'exec "{sys.executable}" -I "{helper}" "$@"\n')
+
+    host.stubs = stubs  # type: ignore[method-assign]
+    (host.root / "usr/bin").mkdir(parents=True, exist_ok=True)
+    (host.root / "usr/bin/unattended-upgrade").write_text("", encoding="utf-8")
+    state = host.root / "var/lib/vpn-pkg-update"
+    state.mkdir(parents=True)
+    (state / "check.json").write_text(json.dumps({**CHECK, "security_risks": {"red": 1, "green": 2, "x": 3}}), encoding="utf-8")
+
+
+def test_the_relay_changes_who_installs_and_says_so(host: Host) -> None:
+    _switch(host)
+    rc, payload = host.run("status")
+    assert rc == 0 and "security" not in payload["packages"], "nobody has chosen here"
+    assert payload["packages"]["security_risks"] == {"red": 1, "yellow": 0, "green": 2}
+    assert payload["units"]["vpn-pkg-security.timer"] == "active"
+
+    rc, payload = host.run("pkg-security owner=bot choice=1766000000")
+    assert rc == 0, payload
+    said = payload["packages"]
+    assert (said["security"]["owner"], said["security"]["choice"], said["security"]["enabled"]) == ("bot", 1766000000, False)
+    assert said["unattended"] is False and said["checked_at"] == CHECK["checked_at"], "newer than the check it stands beside"
+    assert (host.root / CONF).exists()
+    assert host.run("status")[1]["packages"] == said
+
+    rc, payload = host.run("pkg-security owner=ubuntu choice=1766000100")
+    assert rc == 0 and payload["packages"]["unattended"] is True and not (host.root / CONF).exists()
+
+
+def test_a_change_without_effect_is_refused_with_its_reason(host: Host) -> None:
+    _switch(host)
+    (host.tmp / "beaten").write_text("", encoding="utf-8")
+    rc, payload = host.run("pkg-security owner=bot choice=1766000000")
+    assert rc == 4 and payload["error_msg"] == "security_choice_not_effective"
+    assert not (host.root / CONF).exists()
+
+
+def test_who_installs_needs_the_pairing(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    host.pair(paired=False)
+    _switch(host)
+    assert host.run("pkg-security owner=bot choice=1766000000")[0] == 3 and not (host.root / CONF).exists()
+
+
+def test_a_removed_relay_gives_them_back_to_ubuntu(host: Host) -> None:
+    _installed(host, created_app_dir=True)
+    _switch(host)
+    assert host.run("pkg-security owner=bot choice=4000000000")[0] == 0, "a clock ahead of the relay's"
+    rc, payload = host.run("uninstall")
+    assert rc == 0, payload
+    assert not (host.root / CONF).exists()
+    assert "the security updates are Ubuntu's again" in payload["uninstall"]["steps"]
+
+
+def test_a_damaged_state_is_no_choice(host: Host) -> None:
+    _switch(host)
+    for raw in ("{", "[]", '{"at": "x"}', '{"at": 5, "owner": 7, "names": 3, "choice": -1}'):
+        (host.root / "var/lib/vpn-pkg-update/security.json").write_text(raw, encoding="utf-8")
+        rc, payload = host.run("status")
+        assert rc == 0 and payload["packages"].get("security", {"owner": "ubuntu"})["owner"] == "ubuntu"

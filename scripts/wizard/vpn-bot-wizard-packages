@@ -12,7 +12,10 @@ never a package removed (the engine's resolve). ``risk``: the labels the admin s
 (NAME:r|y|g,…, «-» none), kept for the daily check too. ``repair`` = 1: `dpkg --configure -a`
 first — what a broken run left half-configured — then the scope's upgrade; a red dpkg_audit does
 not block it. ``check`` = 1: only the fresh check («🔄 Проверить сейчас»): a plan with nothing to
-confirm, and nothing is ever applied.
+confirm, and nothing is ever applied. ``owner`` = bot | ubuntu with ``choice`` (when the admin
+chose): not an upgrade but who installs the security updates from now on —
+/usr/local/sbin/vpn-pkg-security, loaded as a module too: plan (what changes), apply (its
+set_owner, which checks what apt then says and undoes itself), verify.
 
   plan      a fresh check: apt-get update (a broken source is a yellow line, not a failure),
             the simulated upgrade, what the scope installs — each package with its label, its
@@ -68,19 +71,20 @@ lib = _load_lib()
 phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "packages"
 ENGINE_NAME = "vpn-pkg-update"
+SECURITY_NAME = "vpn-pkg-security"
 SHOWN = 30
 NAMES = 12
 
 
-def _load_engine() -> ModuleType:
-    """The engine next to this helper (installed: /usr/local/sbin), else the checkout's
-    scripts/vpn-pkg-update (this file is scripts/wizard/…)."""
+def _load_engine(name: str = ENGINE_NAME) -> ModuleType:
+    """The engine (or vpn-pkg-security) next to this helper (installed: /usr/local/sbin), else the
+    checkout's scripts/<name> (this file is scripts/wizard/…)."""
     here = Path(__file__).resolve().parent
-    for path in (here / ENGINE_NAME, here.parent / ENGINE_NAME):
+    for path in (here / name, here.parent / name):
         if path.is_file():
-            return _load("vpn_pkg_update", path, check=lib.lib_ok_to_load)
+            return _load(name.replace("-", "_"), path, check=lib.lib_ok_to_load)
     raise lib.WizardError(phrase("not_installed_next_wizard_deploy_installs", "{engine_name} is not installed next to the wizard (deploy installs it)",
-                                 engine_name=ENGINE_NAME), 3)
+                                 engine_name=name), 3)
 
 
 def host_of(ctx: Any) -> Any:
@@ -120,7 +124,78 @@ def cut_names(names: list[str]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Who installs the security updates (owner=bot|ubuntu)
+# --------------------------------------------------------------------------- #
+def security_of(ctx: Any) -> Any:
+    module = _load_engine(SECURITY_NAME)
+    root = str(lib.host_path("/")).rstrip("/") if lib.SELFTEST else ""
+    return module, module.Host(root=root, resolve=lib.tool_allowed)
+
+
+def owner_name(owner: str) -> str:
+    name: str = phrase("the_bot", "the bot") if owner == "bot" else phrase("ubuntu", "Ubuntu")
+    return name
+
+
+def plan_owner(ctx: Any) -> int:
+    module, host = security_of(ctx)
+    owner = ctx.params["owner"]
+    state = module.load(host)
+    installed, enabled = module.automatic(host)
+    items = [{"level": "green", "key": "now", "text": phrase("security_installs_now", "installs the security updates now: {who}",
+                                                             who=owner_name("ubuntu") if enabled else owner_name("bot") if state["owner"] == "bot"
+                                                             else phrase("nobody_by_itself", "nobody by itself"))}]
+    if owner == "bot" and not installed:
+        items.append({"level": "yellow", "key": "guard",
+                      "text": phrase("security_guard_has_nothing", "unattended-upgrades is not installed: the guard has nothing to switch on again")})
+    lines = [phrase("security_from_now_on", "from now on: {who}", who=owner_name(owner)), *emit(ctx, items)]
+    if owner == "bot":
+        lines.append(phrase("security_apply_bot", "apply: {file} switches off only the automatic installation of unattended-upgrades; the package stays",
+                            file=module.CONF_FILE))
+        lines.append(phrase("security_guard", "the guard: {days} days with security updates waiting and none installed — the server itself gives them back to Ubuntu, without the bot",
+                            days=module.WAIT_DAYS))
+    else:
+        lines.append(phrase("security_apply_ubuntu", "apply: {file} is removed, unattended-upgrades installs the security updates again",
+                            file=module.CONF_FILE))
+    ctx.event("plan", text="\n".join(lines), blocked=False, noop=False, count=1, scope=ctx.params["scope"])
+    return 0
+
+
+def apply_owner(ctx: Any) -> int:
+    module, host = security_of(ctx)
+    if not ctx.params.get("choice"):
+        raise lib.WizardError(phrase("must_be_a_time", "must be a time in seconds"), 2)
+    try:
+        module.set_owner(host, ctx.params["owner"], int(ctx.params["choice"]))
+    except (module.Failed, OSError) as exc:
+        why = exc.args[0] if isinstance(exc, module.Failed) else str(exc)
+        ctx.event("result", verdict="failed", text=phrase("security_choice_failed", "who installs the security updates has not changed: {why}", why=why))
+        print(phrase("security_choice_failed", "who installs the security updates has not changed: {why}", why=why), file=sys.stderr)
+        return 1
+    return 0
+
+
+def verify_owner(ctx: Any) -> int:
+    module, host = security_of(ctx)
+    state = module.load(host)
+    items: list[dict[str, str]] = []
+    if state["owner"] == "bot":
+        good = not state["enabled"]
+        text = phrase("security_is_the_bots", "the bot installs the security updates in its window")
+    elif state["enabled"]:
+        good, text = True, phrase("security_is_ubuntus", "Ubuntu installs the security updates (unattended-upgrades)")
+    else:
+        good, text = False, phrase("security_is_nobodys", "nobody installs the security updates by itself: unattended-upgrades is not installed, or is switched off on this server")
+    items.append({"level": "green" if good else "yellow", "key": "security", "text": text})
+    emit(ctx, items)
+    ctx.event("result", verdict="ok", text=text)
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 def step_plan(ctx: Any) -> int:
+    if ctx.params.get("owner", "none") != "none":
+        return plan_owner(ctx)
     engine, host = host_of(ctx)
     scope = ctx.params["scope"]
     if ctx.params.get("risk"):
@@ -211,6 +286,8 @@ def step_plan(ctx: Any) -> int:
 
 
 def step_apply(ctx: Any) -> int:
+    if ctx.params.get("owner", "none") != "none":
+        return apply_owner(ctx)
     if ctx.params.get("check") == "1":
         raise lib.WizardError(phrase("check_never_applies", "this run only checks — it installs nothing"), 3)
     engine, host = host_of(ctx)
@@ -284,6 +361,8 @@ def verify_items(state: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def step_verify(ctx: Any) -> int:
+    if ctx.params.get("owner", "none") != "none":
+        return verify_owner(ctx)
     engine, host = host_of(ctx)
     state = engine.read_json(host.path(engine.RUN_FILE))
     if state.get("state") not in ("ok", "noop"):
@@ -300,6 +379,10 @@ def step_verify(ctx: Any) -> int:
 
 
 def step_rollback(ctx: Any) -> int:
+    if ctx.params.get("owner", "none") != "none":
+        # set_owner leaves the host as it was when it fails.
+        ctx.event("result", verdict="failed", text=phrase("security_owner_as_before", "who installs the security updates is as it was before"))
+        return 1
     ctx.event("result", verdict="failed",
               text=phrase("os_packages_not_rolled_back_apt", "the OS packages are not rolled back — apt has no undo; the run's report and its log say what changed"))
     return 1

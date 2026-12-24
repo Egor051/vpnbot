@@ -67,13 +67,18 @@ everything else is refused with exit 2 before anything is read or changed:
     pkg-plan scope=<scope> [risk=<labels>]
                                           what that upgrade would install, what comes along
                                           and what is left out; nothing is changed
-    pkg-upgrade scope=security|all|nored|green [repair=1] [risk=<labels>]
+    pkg-upgrade scope=security|all|nored|green|security-nored|security-green [repair=1] [risk=<labels>]
                                           the network check (dns / egress refuse it), then
                                           the upgrade in vpn-pkg-update.service, not waited
                                           for; repair=1: `dpkg --configure -a` first;
                                           risk: the admin's labels (name:r|y|g,… or -)
     pkg-status                            that upgrade's run.json, its unit, its process and —
                                           when it broke — why, read-only
+    pkg-security owner=bot|ubuntu choice=<unix seconds>
+                                          who installs the security updates here: our file in
+                                          /etc/apt/apt.conf.d switches unattended-upgrades'
+                                          automatic installation off, or is removed; choice:
+                                          when the admin chose — an older one changes nothing
     failover-set sni=<name> [port=<n>] fails=<n> window=<s> interval=<s> back=<s|0> [via=<id>@<host>[,...]]
                                           an internal relay: choose the upstream itself, from
                                           main and these external relays (docs/failover.md)
@@ -374,7 +379,9 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # 19: the labels of the OS packages (what an update may break, scripts/vpn-pkg-update):
 # `pkg-plan`; `pkg-upgrade scope=nored|green`; `risk=` with the labels the admin set in the bot,
 # kept on the relay; `packages` in `status` counts the packages by label (`risks`).
-AGENT_VERSION = "19"
+# 20: who installs the security updates (scripts/vpn-pkg-security, docs/packages.md): `pkg-security`,
+# `security` and `security_risks` in the packages' summary, the scopes security-nored / -green.
+AGENT_VERSION = "20"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -433,6 +440,8 @@ PKG_HELPER = "/usr/local/sbin/vpn-pkg-update"
 PKG_CHECK_FILE = P("/var/lib/vpn-pkg-update/check.json")
 PKG_RUN_FILE = P("/var/lib/vpn-pkg-update/run.json")
 PKG_REBOOT_SKIP = P("/var/lib/vpn-pkg-update/reboot-skip.json")
+SECURITY_HELPER = "/usr/local/sbin/vpn-pkg-security"
+SECURITY_FILE = P("/var/lib/vpn-pkg-update/security.json")
 PKG_CHECK_OUT = "/var/lib/vpn-pkg-update/check.json"
 PKG_MAX = 512 << 10
 # THE FAILOVER (docs/failover.md): the helper probes, decides and switches by itself (its
@@ -461,7 +470,7 @@ REBOOT_OFFSET_MAX = 360
 REBOOT_TEMPLATE_REL = "deploy/host/systemd/even-day-reboot-relay-offset.conf"
 # The host's own timers `status` shows next to the relay's (never stopped by uninstall:
 # they are the host's, not the relay unit set's).
-HOST_TIMERS = (REBOOT_TIMER, "vpn-bot-host-check.timer", "vpn-pkg-check.timer")
+HOST_TIMERS = (REBOOT_TIMER, "vpn-bot-host-check.timer", "vpn-pkg-check.timer", "vpn-pkg-security.timer")
 # The keys of `vpn-bot-ssh-port plan` that `status` hands the bot (ssh_migration).
 SSH_PLAN_KEYS = ("ssh_port", "current", "state", "action", "from", "to", "since", "hold", "proof", "status", "last_error")
 AGENT_PATH = "/usr/local/sbin/vpn-relay-agent"
@@ -549,7 +558,7 @@ _PROBE = rf"{_HOST}:[0-9]{{1,5}}/{_HOST}"
 _SSHD_DROPIN = r"/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
 # services/relay_ssh.py _REQUEST is the same list (tests/test_relay_jump.py runs both).
 # The scopes and the labels of scripts/vpn-pkg-update (SCOPES, _OWN_RE, MAX_OWN).
-_PKG_SCOPES = r"security|all|nored|green"
+_PKG_SCOPES = r"security|all|nored|green|security-nored|security-green"
 _PKG_LABEL = r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg]"
 _PKG_RISK = rf"(?: risk=(?P<risk>-|{_PKG_LABEL}(?:,{_PKG_LABEL}){{0,39}}))?"
 WHITELIST: dict[str, re.Pattern[str]] = {
@@ -583,6 +592,7 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "pkg-plan": re.compile(rf"pkg-plan scope=(?P<scope>{_PKG_SCOPES}){_PKG_RISK}"),
     "pkg-upgrade": re.compile(rf"pkg-upgrade scope=(?P<scope>{_PKG_SCOPES})(?: repair=(?P<repair>1))?{_PKG_RISK}"),
     "pkg-status": re.compile(r"pkg-status"),
+    "pkg-security": re.compile(r"pkg-security owner=(?P<owner>bot|ubuntu) choice=(?P<choice>[0-9]{1,11})"),
     "failover-set": re.compile(
         rf"failover-set sni=(?P<sni>{_HOST})(?: port=(?P<port>[0-9]{{1,5}}))? fails=(?P<fails>[0-9]{{1,2}}) window=(?P<window>[0-9]{{1,4}})"
         rf" interval=(?P<interval>[0-9]{{1,5}}) back=(?P<back>[0-9]{{1,5}})"
@@ -1163,6 +1173,29 @@ def _pkg_broken_run() -> str:
     return scope if isinstance(scope, str) and re.fullmatch(_PKG_SCOPES, scope) else "security"
 
 
+def security_facts() -> dict[str, Any]:
+    """Who installs the security updates here (security.json of vpn-pkg-security) — {} when nobody
+    ever chose. What waits is only counted there; the names are those the guard gave back with."""
+    raw = read_text_or_none(SECURITY_FILE)
+    data = (_pkg_json(raw) if raw else None) or {}
+
+    def num(key: str) -> int:
+        value = data.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+    if not num("at"):
+        return {}
+    names = data.get("names")
+    return {
+        "owner": "bot" if data.get("owner") == "bot" else "ubuntu",
+        **{key: num(key) for key in ("choice", "since", "due_at", "restored_at", "at")},
+        "why": str(data.get("why") or "")[:16],
+        "names": [str(n)[:64] for n in names[:5]] if isinstance(names, list) else [],
+        "installed": data.get("installed") is True,
+        "enabled": data.get("enabled") is True,
+    }
+
+
 def packages_summary() -> dict[str, Any]:
     """The daily check's few facts (vpn-pkg-check.timer's check.json: the counts, its digest,
     broken sources, unattended-upgrades, reboot-required) — {} before the first check; the
@@ -1187,15 +1220,19 @@ def packages_summary() -> dict[str, Any]:
     broke = _pkg_broken_run()
     skipped = _pkg_json(read_text_or_none(PKG_REBOOT_SKIP) or "") or {}
     skip_at = skipped.get("at")
+    security = security_facts()
     return {
         "checked_at": data.get("checked_at") if isinstance(data.get("checked_at"), int) else None,
         "ok": data.get("ok") is True,
         "counts": {k: num(counts.get(k)) for k in ("security", "kernel", "other", "kernel_security")},
         # By what the update may break (the engine's labels); no key: an engine before them.
-        **({"risks": {k: num(obj(data["risks"]).get(k)) for k in ("green", "yellow", "red")}} if "risks" in data else {}),
+        **{key: {k: num(obj(data[key]).get(k)) for k in ("green", "yellow", "red")}
+           for key in ("risks", "security_risks") if key in data},
         "digest": str(data.get("digest") or "")[:16],
         "sources_broken": len(broken),
-        "unattended": uu.get("enabled") is True,
+        # Of the check, or of a change made after it.
+        "unattended": security["enabled"] if security and security["at"] >= num(data.get("checked_at")) else uu.get("enabled") is True,
+        **({"security": security} if security else {}),
         "reboot_required": rb.get("required") is True,
         "reboot_reasons": [str(r)[:16] for r in reasons[:5]],
         "reboot_blocked": kn.get("reboot_blocked") is True,
@@ -1987,6 +2024,20 @@ def cmd_pkg_check(args: dict[str, str]) -> dict[str, Any]:
     return {"packages": (_pkg_json(raw) if raw else None) or {}}
 
 
+def cmd_pkg_security(args: dict[str, str]) -> dict[str, Any]:
+    """`pkg-security owner=… choice=…`: who installs the security updates (vpn-pkg-security set); the
+    summary with the new state, as `status` carries it."""
+    require_paired()
+    done = run([SECURITY_HELPER, "set", "--owner", args["owner"], "--choice", args["choice"]], timeout=90)
+    data = _pkg_json(done.stdout) or {}
+    if done.returncode != 0 or data.get("ok") is not True:
+        message, code, args_ = data.get("message"), data.get("msg"), data.get("args")
+        if isinstance(message, str) and isinstance(code, str) and isinstance(args_, dict) and all(isinstance(v, str) for v in args_.values()):
+            raise Failed(_msg(message, code, args_))  # its own words, with their code
+        raise Failed(tail(done.stderr or done.stdout, 3) or phrase("exit_2", "exit {returncode}", returncode=done.returncode))
+    return {"packages": packages_summary()}
+
+
 def cmd_pkg_plan(args: dict[str, str]) -> dict[str, Any]:
     """`pkg-plan scope=… [risk=…]`: what the upgrade would install by the lists as they are (the
     engine's `plan`: simulations, no apt-get update)."""
@@ -2643,6 +2694,7 @@ COMMANDS = {
     "authorized-key-add": cmd_authorized_key_add,
     "reboot-offset-set": cmd_reboot_offset_set,
     "pkg-check": cmd_pkg_check,
+    "pkg-security": cmd_pkg_security,
     "pkg-plan": cmd_pkg_plan,
     "pkg-upgrade": cmd_pkg_upgrade,
     "pkg-status": cmd_pkg_status,
@@ -3173,6 +3225,12 @@ def internal_uninstall() -> int:
     before = str(install.get("ip_forward_before", "0"))
     run(["sysctl", "-q", "-w", f"net.ipv4.ip_forward={'1' if before == '1' else '0'}"], timeout=10)
     steps.append(phrase("sysctl_file_removed_ip_forward", "sysctl file removed, ip_forward={before}", before=before))
+    if security_facts().get("owner") == "bot":
+        # No bot here any more: Ubuntu installs the security updates again.
+        back = run([SECURITY_HELPER, "set", "--owner", "ubuntu", "--choice", str(max(int(time.time()), security_facts()["choice"]))],
+                   timeout=90)
+        steps.append(phrase("security_updates_back", "the security updates are Ubuntu's again") if back.returncode == 0
+                     else phrase("security_updates_not_back", "the security updates could not be given back to Ubuntu: rm /etc/apt/apt.conf.d/99vpn-bot-security"))
     keys = authorized_keys_path()
     steps.append(phrase("agent_jump_key_line_removed_from", "{strip_agent_keys} agent/jump key line(s) removed from {keys}",
                         strip_agent_keys=strip_agent_keys(keys), keys=keys))

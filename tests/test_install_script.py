@@ -815,6 +815,7 @@ WIZARD_HELPERS = [
     "vpn-bot-host-check",
     "vpn-bot-ssh-port",
     "vpn-pkg-update",
+    "vpn-pkg-security",
 ]
 
 

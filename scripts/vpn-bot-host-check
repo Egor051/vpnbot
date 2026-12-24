@@ -2103,6 +2103,49 @@ write_state() {
 # --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
+# --------------------------------------------------------------------------- #
+# Who installs the security updates (docs/packages.md): Ubuntu, or the bot. It is the admin's choice,
+# made in the bot and kept by scripts/vpn-pkg-security (its state and ONE file of its own in
+# /etc/apt/apt.conf.d), not a file of the release: a deploy neither sets nor resets it and must never
+# stop at it, so what does not fit together here is a WARN — the bot or the guard of that program
+# (vpn-pkg-security.timer) settles it. Nobody has ever chosen: no row.
+# --------------------------------------------------------------------------- #
+SECURITY_HELPER_REL="scripts/vpn-pkg-security"
+SECURITY_CONF="/etc/apt/apt.conf.d/99vpn-bot-security"
+SECURITY_STATE="/var/lib/vpn-pkg-update/security.json"
+
+security_rows() {
+  local out owner file enabled restored
+  if [[ ! -e "${ROOT}${SECURITY_CONF}" && ! -e "${ROOT}${SECURITY_STATE}" ]]; then return 0; fi
+  if [[ ! -f "${APP_DIR}/${SECURITY_HELPER_REL}" ]]; then
+    row INFO security owner "$SECURITY_CONF" "the checkout has no ${SECURITY_HELPER_REL} — who installs the security updates is not judged"
+    return 0
+  fi
+  local -a seam=()
+  if [[ -n "$ROOT" ]]; then seam=(VPN_PKG_UPDATE_SELFTEST=1 "VPN_PKG_UPDATE_ROOT=${ROOT}"); fi
+  # Four words of our own, read as data.
+  out="$(env "${seam[@]}" python3 -I "${APP_DIR}/${SECURITY_HELPER_REL}" status 2>/dev/null | python3 -I -c '
+import json, sys
+said = json.load(sys.stdin)
+state = said["state"]
+print("bot" if state["owner"] == "bot" else "ubuntu", int(said["file"] is True), int(state["enabled"] is True), int(state["restored_at"]))
+' 2>/dev/null)" || out=""
+  read -r owner file enabled restored <<< "$out"
+  case "${owner:-?}:${file:-?}:${enabled:-?}" in
+    bot:1:0) row OK security owner "$SECURITY_CONF" "the bot installs the security updates, Ubuntu's automatic installation is off" ;;
+    bot:1:1) row WARN security owner "$SECURITY_CONF" "the bot installs the security updates, but Ubuntu does too: another file of /etc/apt/apt.conf.d outranks this one" ;;
+    bot:0:*) row WARN security owner "$SECURITY_CONF" "the bot is to install the security updates, but its file is gone — choose again in the bot who installs them" ;;
+    ubuntu:1:*) row WARN security owner "$SECURITY_CONF" "Ubuntu's automatic installation is off and no choice stands behind it — vpn-pkg-security.timer removes the file within hours" ;;
+    ubuntu:0:*)
+      if (( restored > 0 )); then
+        row INFO security owner "$SECURITY_STATE" "Ubuntu installs the security updates again: the guard took them back from the bot"
+      else
+        row OK security owner "$SECURITY_STATE" "Ubuntu installs the security updates"
+      fi ;;
+    *) row WARN security owner "$SECURITY_STATE" "who installs the security updates could not be read" ;;
+  esac
+}
+
 main() {
   local m f rc=0 k mode
   trap gen_cleanup EXIT
@@ -2142,6 +2185,7 @@ main() {
   invariant_rows
   ssh_port_rows
   ufw_rows
+  security_rows
   warn_cloud_init
   warn_logrotate
   warn_sudoers

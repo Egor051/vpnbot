@@ -81,6 +81,10 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/var/lib/vpn-bot-host-check/last.json` | состояние | `vpn-bot-host-check` | — | последний вердикт (атомарно, `root` `0644`); его читает бот |
 | `/etc/systemd/system/vpn-pkg-check.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | oneshot `vpn-pkg-update check --refresh`: apt-get update и ИМИТАЦИЯ обновления (ничего не ставит) — [docs/packages.ru.md](packages.ru.md) |
 | `/etc/systemd/system/vpn-pkg-check.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | через 20 мин после загрузки, затем раз в сутки (случайная задержка до 2 ч); `enable --now`, как любой таймер реестра; обе роли |
+| `/etc/systemd/system/vpn-pkg-security.service` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | oneshot `vpn-pkg-security watch`: пока security-обновления ставит бот, это страховка, которая вернёт их Ubuntu; если такого выбора нет, ничего не делает — [кто их ставит](packages.ru.md#кто-ставит-security-обновления) |
+| `/etc/systemd/system/vpn-pkg-security.timer` | repo-managed (`unit`) | deploy.sh | `/etc/systemd` | через 40 мин после загрузки, затем каждые 6 часов (случайная задержка до 15 мин); обе роли |
+| `/etc/apt/apt.conf.d/99vpn-bot-security` | выбор (`vpn-pkg-security`) | бот через `vpn-pkg-security`; руками — никогда | — | есть, только пока security ставит бот: `APT::Periodic::Unattended-Upgrade "0"`; деплой его не создаёт и не удаляет; обе роли |
+| `/var/lib/vpn-pkg-update/security.json` | состояние | `vpn-pkg-security` | — | выбор, когда он сделан и что сделала страховка; атомарно, `root` `0644`; его читает бот / агент relay |
 | `/var/lib/vpn-pkg-update/check.json`, `run.json`, `run.log` | состояние | `vpn-pkg-update` | — | последняя проверка, последнее обновление и его вывод (с ограничением); атомарно, `root` `0644` (`run.log` `0640`); их читает бот / агент relay |
 | `/etc/systemd/system/danted.service.d/vpn-bot-warp.conf` | repo-managed (`unit`) | deploy.sh, из `deploy/danted-warp.conf` | `/etc/systemd` | порядок запуска после интерфейса WARP |
 | `/etc/systemd/system/mtproxy.service.d/vpn-bot-managed.conf` | repo-managed (`unit`, `gate=MTPROTO`) | deploy.sh, из `deploy/mtproxy-vpn-bot-managed.conf` | `/etc/systemd` | только пока `MTPROTO_ENABLED=true`; побайтно равный файл со старым именем `vpnbot-managed.conf` переименовывается. При выключенном MTProxy оставшийся drop-in показывается как сирота |
@@ -151,6 +155,7 @@ drift, удаляет выведенные из оборота — а в Phase 1
 | `/usr/local/sbin/vpn-relay-netcheck` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | проверка сети: `status` агента (`net`) и гейт обновления — [relay.ru.md](relay.ru.md#если-у-relay-не-работает-сеть); только чтение, DNS хоста не трогает |
 | `/usr/local/sbin/vpn-relay-failover` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | выбор апстрима внутренним relay — [failover.ru.md](failover.ru.md); запускают `vpn-relay-failover.timer` и агент, до включения в боте ничего не делает |
 | `/etc/systemd/system/vpn-pkg-check.service`, `.timer`, `/usr/local/sbin/vpn-pkg-update` | repo-managed (`unit`, `OUT_OF_REPO_HELPERS`) | deploy.sh | как на main: ежедневная проверка пакетов ОС; запросы агента `pkg-*` запускают тот же движок, обновление — в `vpn-pkg-update.service` (плановый ребут его ждёт) — [packages.ru.md](packages.ru.md) |
+| `/etc/systemd/system/vpn-pkg-security.service`, `.timer`, `/usr/local/sbin/vpn-pkg-security`, `/etc/apt/apt.conf.d/99vpn-bot-security` | repo-managed; последний — выбор, сделанный в боте | deploy.sh; `vpn-pkg-security` | как на main: [кто ставит security-обновления](packages.ru.md#кто-ставит-security-обновления) и страховка, которой не нужны ни бот, ни связь с ним |
 | `/etc/cloud/cloud-init.disabled` | repo-managed (`plain`) | deploy.sh | cloud-init выключен |
 | `/etc/ssh/sshd_config.d/50-cloud-init.conf`, `/etc/sudoers.d/90-cloud-init-users` | retired | — | вход по паролю и `NOPASSWD:ALL` от cloud-init |
 | `/etc/ssh/sshd_config.d/60-cloudimg-settings.conf`, `/etc/sysctl.d/99-cloudimg-ipv6.conf` | backup-only (`provider`) | образ VPS (ни один пакет им не владеет) | как на main |
@@ -991,3 +996,17 @@ listen-port awg/wg-интерфейса (`awg show all listen-port` — соке
 
 Руками: `sudo /usr/local/sbin/vpn-bot-ufw-apply plan` (только чтение, строки `key=value`),
 `… apply`, `… status`. Никогда не `ufw allow` — следующий apply его переподпишет или удалит.
+
+## Кто ставит security-обновления (семейство `security`)
+
+[Выбор, сделанный в боте](packages.ru.md#кто-ставит-security-обновления), а не файл релиза: проверка говорит, что
+действует, и деплой из-за этого никогда не останавливает. Обе роли; если никто ничего не выбирал, строки нет.
+
+| Находка | Вердикт |
+|---|---|
+| ставит бот, автоустановка Ubuntu выключена | `OK` |
+| ставит Ubuntu, выбор был сделан | `OK` |
+| страховка забрала их у бота | `INFO` |
+| ставит бот, и Ubuntu тоже: наш файл перебивает другой из `/etc/apt/apt.conf.d` | `WARN` |
+| ставить должен бот, но его файла нет | `WARN`: выберите в боте заново |
+| файл есть, а выбора за ним нет | `WARN`: страховка удалит его в ближайшие часы |

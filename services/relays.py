@@ -208,11 +208,16 @@ AGENT_PACKAGES = 14
 # What an upgrade installs (scripts/vpn-pkg-update SCOPES): everything, all but the red ones, only
 # the green ones, only security.
 PACKAGE_SCOPES = ("all", "nored", "green", "security")
+# Only the security updates up to a label: the bot's automatic runs (docs/packages.md).
+SECURITY_SCOPES = ("security-nored", "security-green")
 AGENT_UPDATE_UNIT = 12
 # 16 — `pkg-upgrade … repair=1`, `pkg-status` with `alive` / `end`, `past` in update.json.
 AGENT_PACKAGES_REPAIR = 16
 # 19 — the packages' labels: pkg-plan, the scopes nored / green, risk= (scripts/vpn-pkg-update).
 AGENT_PACKAGES_RISK = 19
+# 20 — who installs the security updates: pkg-security, `security` in the packages' summary, the
+# scopes SECURITY_SCOPES (scripts/vpn-pkg-security).
+AGENT_SECURITY = 20
 # 15 — an internal relay chooses its upstream itself (docs/failover.md): `failover` in status,
 # failover-set / -off / -return, probe, `apply … opt=`.
 AGENT_FAILOVER = 15
@@ -766,6 +771,19 @@ def newer_packages(kept: object, came: object) -> object:
         return stamp if isinstance(stamp, int) and not isinstance(stamp, bool) else 0
 
     return kept if isinstance(came, Mapping) and at(kept) > at(came) else came
+
+
+def _beside_check(kept: object, came: Mapping[str, Any]) -> dict[str, Any]:
+    """What a relay's kept summary has and a check does not say: the last reboot that was skipped, and
+    who installs the security updates — with it, when that changed after the check *came* is of,
+    whether unattended-upgrades is on."""
+    if not isinstance(kept, Mapping):
+        return {}
+    beside = {key: kept[key] for key in ("reboot_skip", "security") if key in kept and key not in came}
+    security, checked = beside.get("security"), came.get("checked_at")
+    if isinstance(security, Mapping) and isinstance(security.get("at"), int) and isinstance(checked, int) and security["at"] >= checked:
+        beside["unattended"] = security.get("enabled") is True
+    return beside
 
 
 def only_input_filter_failures(lines: Iterable[str]) -> bool:
@@ -2443,9 +2461,42 @@ class RelayService:
             kept = (current.agent.last_status or {}).get("packages")
             if newer_packages(kept, summary) is not summary:
                 return False
-            # Not a part of a check: the last reboot that was skipped.
-            skipped = {"reboot_skip": kept["reboot_skip"]} if isinstance(kept, Mapping) and "reboot_skip" in kept else {}
-            return await self.relays.patch_agent_status(relay_id, "packages", {**skipped, **summary})
+            return await self.relays.patch_agent_status(relay_id, "packages", {**_beside_check(kept, summary), **summary})
+
+    async def packages_security(self, actor_user_id: int | None, relay_id: int, owner: str, choice: int) -> dict[str, Any]:
+        """``pkg-security`` (agent 20+): who installs the relay's security updates, Ubuntu or the bot;
+        the packages summary with the relay's new state. *choice*: when the admin chose — the relay
+        keeps a later one, and what its own guard did after this one. *actor_user_id* None: the bot
+        brings an earlier choice to a relay that could not be reached then."""
+        if owner not in ("bot", "ubuntu") or choice <= 0:
+            raise InvalidOperation("owner: bot | ubuntu", key="packages_security_bad")
+        if actor_user_id is not None:
+            await self.users.require_superadmin(actor_user_id)
+        relay = await self._require_managed(relay_id)
+        if agent_older_than(relay.agent, AGENT_SECURITY):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        reply = await self._call(relay, f"pkg-security owner={owner} choice={choice}", timeout=100.0)
+        if unknown_request(reply):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        await self._audit(actor_user_id, "relay_packages_security", relay.id,
+                          {"name": relay.name, "owner": owner, "ok": reply.ok, **({} if reply.ok else {"error": reply.error[:300]})})
+        self._require_ok(reply, relay)
+        data = reply.payload.get("packages")
+        return dict(data) if isinstance(data, Mapping) else {}
+
+    async def _give_security_back(self, relay: Relay) -> None:
+        """A relay the bot forgets: Ubuntu installs its security updates again. One that does not
+        answer gives them back by itself after a week (the guard of scripts/vpn-pkg-security)."""
+        packages = (relay.agent.last_status or {}).get("packages") if relay.agent is not None else None
+        security = packages.get("security") if isinstance(packages, Mapping) else None
+        if not isinstance(security, Mapping) or security.get("owner") != "bot":
+            return
+        chosen = security.get("choice")
+        after = chosen if isinstance(chosen, int) and not isinstance(chosen, bool) else 0
+        try:
+            await self.packages_security(None, relay.id, "ubuntu", max(int(time.time()), after))
+        except ServiceError as exc:
+            logger.warning("Relay %d is forgotten while the bot installs its security updates: %s", relay.id, exc)
 
     async def packages_plan(self, actor_user_id: int, relay_id: int, scope: str, *, risk: str = "") -> dict[str, Any]:
         """``pkg-plan`` (agent 19+): what the upgrade would install, what comes along with it and
@@ -2480,14 +2531,15 @@ class RelayService:
         A session cut before the answer: :class:`RelayDeployDetached` (follow ``pkg-status``).
         *actor_user_id* None: the bot itself (the maintenance window). *repair* (agent 16+):
         `dpkg --configure -a` first. A scope by label (nored, green) and *risk*: agent 19+."""
-        if scope not in PACKAGE_SCOPES:
+        if scope not in (*PACKAGE_SCOPES, *SECURITY_SCOPES):
             raise InvalidOperation(f"scope: {' | '.join(PACKAGE_SCOPES)}", key="packages_bad_scope")
         if actor_user_id is not None:
             await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id)
         labels = not agent_older_than(relay.agent, AGENT_PACKAGES_RISK)
         if ((repair and agent_older_than(relay.agent, AGENT_PACKAGES_REPAIR))
-                or (scope not in ("security", "all") and not labels)):
+                or (scope not in ("security", "all") and not labels)
+                or (scope in SECURITY_SCOPES and agent_older_than(relay.agent, AGENT_SECURITY))):
             self._busy.discard(relay.id)
             raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
         command = f"pkg-upgrade scope={scope}" + (" repair=1" if repair else "") + (_risk_word(risk) if labels else "")
@@ -2553,6 +2605,8 @@ class RelayService:
         if uninstall and not uninstalled:
             await self._uninstall(actor_user_id, relay)
             uninstalled = True
+        elif not uninstalled:
+            await self._give_security_back(relay)
         async with self._lock:
             current = await self._require(relay_id)
             self._ensure_idle(current)

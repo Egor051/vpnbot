@@ -1287,3 +1287,101 @@ async def test_a_dropped_pkg_upgrade_answer_is_detached_not_a_refusal(tmp_path: 
         assert not isinstance(refused.value, RelayDeployDetached)
     finally:
         await world.db.close()
+
+
+# ── who installs the security updates (agent 20, docs/packages.md) ─────────────
+def _summary(owner: str, *, at: int = 100, choice: int = 90, checked: int = 50) -> dict[str, Any]:
+    return {"checked_at": checked, "security": {"owner": owner, "choice": choice, "enabled": owner == "ubuntu", "at": at},
+            "unattended": owner == "ubuntu"}
+
+
+async def _security_world(tmp_path: Path, agent: str = "20", packages: dict[str, Any] | None = None) -> Any:
+    from test_relay_jump import NOW, World
+
+    world = await World().start(tmp_path)
+    status: dict[str, Any] = {"agent": agent, **({"packages": packages} if packages else {})}
+    await world.repo.record_agent_status(world.ru1.id, status, now=NOW, agent_version=agent)
+    world.client.calls.clear()
+    return world
+
+
+async def test_who_installs_goes_to_the_relay_and_comes_back(tmp_path: Path) -> None:
+    from test_relay_jump import RU_IP
+
+    world = await _security_world(tmp_path)
+    try:
+        world.client.answer("pkg-security", AgentReply(0, {"ok": True, "packages": _summary("bot")}))
+        assert await world.service.packages_security(ADMIN, world.ru1.id, "bot", 90) == _summary("bot")
+        assert [call[:2] for call in world.client.requests()] == [(RU_IP, "pkg-security owner=bot choice=90")]
+        assert _deploy_audits(world, "relay_packages_security")[-1] == {"name": "ru1", "owner": "bot", "ok": True}
+
+        world.client.answer("pkg-security", AgentReply(4, {"ok": False, "error": "no effect"}))
+        with pytest.raises(ServiceError):
+            await world.service.packages_security(None, world.ru1.id, "ubuntu", 91)  # the bot itself, later
+        assert _deploy_audits(world, "relay_packages_security")[-1]["ok"] is False
+        for owner, choice in (("root", 1), ("bot", 0), ("bot", -5)):
+            with pytest.raises(ServiceError) as bad:
+                await world.service.packages_security(ADMIN, world.ru1.id, owner, choice)
+            assert bad.value.key == "packages_security_bad"
+    finally:
+        await world.close()
+
+
+async def test_an_older_agent_is_not_asked_who_installs(tmp_path: Path) -> None:
+    world = await _security_world(tmp_path, "19")
+    try:
+        for ask in (world.service.packages_security(ADMIN, world.ru1.id, "bot", 90),
+                    world.service.packages_upgrade(ADMIN, world.ru1.id, "security-nored")):
+            with pytest.raises(ServiceError) as old:
+                await ask
+            assert old.value.key == "relay_agent_outdated"
+        assert world.client.calls == []
+    finally:
+        await world.close()
+
+
+async def test_the_automatic_scopes_reach_a_new_agent(tmp_path: Path) -> None:
+    world = await _security_world(tmp_path)
+    try:
+        world.client.answer("pkg-upgrade", AgentReply(0, {"ok": True, "started": {"run": {"started_at": 5}}}))
+        await world.service.packages_upgrade(None, world.ru1.id, "security-green")
+        assert world.client.requests()[-1][1].startswith("pkg-upgrade scope=security-green")
+    finally:
+        await world.close()
+
+
+@pytest.mark.parametrize(("owner", "asked"), [("bot", True), ("ubuntu", False), ("", False)])
+async def test_a_relay_the_bot_forgets_gets_ubuntu_back(tmp_path: Path, owner: str, asked: bool) -> None:
+    ahead = 4_000_000_000  # chosen by a clock ahead of this one: the way back is never older
+    world = await _security_world(tmp_path, packages=_summary(owner, choice=ahead) if owner else None)
+    try:
+        world.client.answer("pkg-security", AgentReply(0, {"ok": True, "packages": _summary("ubuntu")}))
+        await world.service.detach_agent(ADMIN, world.ru1.id, uninstall=False)
+        said = [request for _, request, *_ in world.client.requests() if request.startswith("pkg-security")]
+        assert said == ([f"pkg-security owner=ubuntu choice={ahead}"] if asked else [])
+        assert (await world.repo.get_by_id(world.ru1.id)).agent is None
+    finally:
+        await world.close()
+
+
+async def test_a_relay_that_does_not_answer_is_forgotten_all_the_same(tmp_path: Path) -> None:
+    world = await _security_world(tmp_path, packages=_summary("bot"))
+    try:
+        world.client.errors = [REFUSED, REFUSED, REFUSED]
+        await world.service.detach_agent(ADMIN, world.ru1.id, uninstall=False)
+        assert (await world.repo.get_by_id(world.ru1.id)).agent is None, "its own guard gives them back within a week"
+    finally:
+        await world.close()
+
+
+async def test_a_check_older_than_the_change_does_not_undo_what_it_says(tmp_path: Path) -> None:
+    world = await _security_world(tmp_path, packages=_summary("bot", at=100, checked=50))
+    try:
+        await world.service.record_packages(world.ru1.id, {"checked_at": 80, "unattended": True, "total": 3})
+        kept = (await world.repo.get_by_id(world.ru1.id)).agent.last_status["packages"]
+        assert kept["security"]["owner"] == "bot" and kept["total"] == 3
+        await world.service.record_packages(world.ru1.id, {"checked_at": 200, "unattended": True, "total": 4})
+        kept = (await world.repo.get_by_id(world.ru1.id)).agent.last_status["packages"]
+        assert kept["unattended"] is True and kept["security"]["owner"] == "bot", "a later check knows better"
+    finally:
+        await world.close()

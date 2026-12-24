@@ -613,6 +613,13 @@ OUT_OF_REPO_HELPERS=(
   # `required` on every host of either role.
   "scripts/vpn-pkg-update|/usr/local/sbin/vpn-pkg-update|required"
   "scripts/vpn-pkg-update|/usr/local/sbin/vpn-pkg-update|required|relay"
+  # Who installs the security updates, Ubuntu or the bot, and the guard that gives them back to
+  # Ubuntu (docs/packages.md): executed by vpn-pkg-security.service (a MANAGED_HOST_FILES unit
+  # of BOTH roles), by the relay agent (`pkg-security`) and by the wizard's `packages` mode on
+  # main — `required` on every host of either role. Its /etc/apt/apt.conf.d/99vpn-bot-security
+  # is the admin's choice, not a repo file: the deploy never writes or removes it.
+  "scripts/vpn-pkg-security|/usr/local/sbin/vpn-pkg-security|required"
+  "scripts/vpn-pkg-security|/usr/local/sbin/vpn-pkg-security|required|relay"
   # The main server's UFW (docs/host-state.md#the-firewall-ufw): executed by the deploy,
   # by vpn-bot-ufw-deadman.service, by vpn-bot-ssh-port (firewall-open/close) and by
   # the bot through sudo (`apply`, `confirm`) — `required` on main; a relay has no UFW.
@@ -884,6 +891,10 @@ MANAGED_HOST_FILES=(
   # its check.json is what «📦 Пакеты ОС» shows and what the bot tells about.
   "deploy/host/systemd/vpn-pkg-check.service|/etc/systemd/system/vpn-pkg-check.service|0644|root:root|unit|main"
   "deploy/host/systemd/vpn-pkg-check.timer|/etc/systemd/system/vpn-pkg-check.timer|0644|root:root|unit|main"
+  # The guard of the security updates (docs/packages.md): while the bot installs them, Ubuntu
+  # gets them back when they wait for 7 days. Does nothing without that choice.
+  "deploy/host/systemd/vpn-pkg-security.service|/etc/systemd/system/vpn-pkg-security.service|0644|root:root|unit|main"
+  "deploy/host/systemd/vpn-pkg-security.timer|/etc/systemd/system/vpn-pkg-security.timer|0644|root:root|unit|main"
   # cloud-init stays off: on a reboot it rewrote sshd_config.d and sudoers.d. Its two
   # files are retired so they cannot come back (both were removed by hand first).
   "deploy/host/cloud/cloud-init.disabled|/etc/cloud/cloud-init.disabled|0644|root:root|plain|main"
@@ -975,6 +986,9 @@ MANAGED_HOST_FILES=(
   # The OS packages check (docs/packages.md): the agent's `status` carries its summary.
   "deploy/host/systemd/vpn-pkg-check.service|/etc/systemd/system/vpn-pkg-check.service|0644|root:root|unit|relay"
   "deploy/host/systemd/vpn-pkg-check.timer|/etc/systemd/system/vpn-pkg-check.timer|0644|root:root|unit|relay"
+  # The guard of the security updates, as on main.
+  "deploy/host/systemd/vpn-pkg-security.service|/etc/systemd/system/vpn-pkg-security.service|0644|root:root|unit|relay"
+  "deploy/host/systemd/vpn-pkg-security.timer|/etc/systemd/system/vpn-pkg-security.timer|0644|root:root|unit|relay"
   # Host plumbing as on main: the journal's cap (SystemMaxUse) and the swap tuning — same
   # files. Of main's network sysctls only what acts on FORWARDED traffic, in a file of its
   # own (the backlog, fq): a relay terminates no client TCP, so main's socket buffers,

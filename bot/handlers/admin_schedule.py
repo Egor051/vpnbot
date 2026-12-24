@@ -23,7 +23,7 @@ from bot.fsm.states import DisplayZoneStates
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
-from bot.packages_views import mode_label, window_text
+from bot.packages_views import mode_text, window_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.schedule_views import (
     backup_line,
@@ -80,7 +80,7 @@ async def _backup(services: Services) -> str:
 async def _show_schedule(callback: CallbackQuery, services: Services, notice: str = "") -> None:
     packages = _packages(services)
     settings = await packages.settings()
-    text, markup = schedule_screen(settings, mode_label(settings.mode), await packages.reboots(), await _backup(services),
+    text, markup = schedule_screen(settings, mode_text(settings.mode, await packages.mode_idle()), await packages.reboots(), await _backup(services),
                                    daily_timers(datetime.now().astimezone().utcoffset()), notice)
     await safe_edit_message_text(callback.message, text, reply_markup=markup)
 

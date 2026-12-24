@@ -16,6 +16,7 @@
   pkg:ai:main|<id>      a question about the host's packages for a neural network, and its file
   pkg:lab / pkg:lab:new / pkg:l:<name> / pkg:ls:r|y|g|0:<name>  the admin's own labels (TOTP to set)
   pkg:mode / pkg:win / pkg:winh  the setting (TOTP)
+  pkg:sec…              who installs the security updates (bot/packages_security_views.py)
 
 The lists, the plans and the labels: bot/packages_plan_views.py; the question:
 bot/packages_question.py.
@@ -29,9 +30,11 @@ from typing import Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import packages_security_views as security_views
 from bot.packages_plan_views import names_text, package_text, page_row, pages, risks_text, scope_rows
 from i18n import t
 from models.dto import Relay
+from services.package_security import BOT
 from services.packages import (
     HostPackages,
     PackagesNotice,
@@ -42,8 +45,9 @@ from services.packages import (
     reason_text,
     stopped_lines,
 )
+from services.relays import SECURITY_SCOPES
 from services.service_text import say, say_code, say_sentence, service_text
-from utils.display_time import clock_range, moment, when
+from utils.display_time import moment, when
 from utils.formatting import h
 
 # A notice names at most this many of its 🔴 packages (main's: a relay's summary has only counts).
@@ -79,6 +83,16 @@ def mode_label(mode: str) -> str:
     return t(f"packages_mode_{mode}")
 
 
+def mode_text(mode: str, idle: bool) -> str:
+    """The mode as it works now. *idle*: «auto security» while Ubuntu installs them on every host."""
+    return t("packages_mode_idle", mode=mode_label(mode)) if idle else mode_label(mode)
+
+
+def _idle(settings: PackagesSettings, hosts: Sequence[HostPackages]) -> bool:
+    """== PackagesService.mode_idle, of the hosts already read."""
+    return settings.mode == "auto_security" and bool(hosts) and all(host.unattended for host in hosts)
+
+
 def reasons_text(reasons: Sequence[str]) -> str:
     return ", ".join(reason_text(r) for r in reasons) or reason_text("other")
 
@@ -101,6 +115,8 @@ def host_line(host: HostPackages) -> str:
         extras.append(t("packages_broken_count", n=host.broken_count))
     if host.unattended:
         extras.append(t("packages_uu_short"))
+    elif host.guard is not None and host.guard.owner == BOT:
+        extras.append(t("packages_security_short"))
     if host.reboot_required:
         extras.append(t("packages_reboot_short"))
     return line + (" · " + " · ".join(extras) if extras else "") + checked
@@ -112,7 +128,8 @@ def packages_text(main: HostPackages | None, relays: Sequence[tuple[Relay, HostP
     lines.append(host_line(main) if main is not None else t("packages_host_none", name="main"))
     for relay, host in relays:
         lines.append(host_line(host) if host is not None else t("packages_host_none", name=h(relay.name)))
-    lines += ["", t("packages_settings_line", mode=mode_label(settings.mode), window=window_text(settings)), "",
+    idle = _idle(settings, [host for host in (main, *(host for _, host in relays)) if host is not None])
+    lines += ["", t("packages_settings_line", mode=mode_text(settings.mode, idle), window=window_text(settings)), "",
               t("packages_hint")]
     if notice:
         lines += ["", notice]
@@ -126,6 +143,7 @@ def packages_keyboard(main: HostPackages | None, relays: Sequence[tuple[Relay, H
     if relays:
         rows.append(_row(t("btn_packages_relays"), "pkg:rel"))
     rows.append(_row(t("btn_packages_labels"), "pkg:lab"))
+    rows.append(_row(t("btn_packages_owner", who=security_views.owner_name(settings.security.owner)), "pkg:sec"))
     rows.append(_row(t("btn_packages_mode", mode=mode_label(settings.mode)), "pkg:mode"))
     rows.append([InlineKeyboardButton(text=t("btn_packages_window"), callback_data="pkg:win"),
                  InlineKeyboardButton(text=t("btn_schedule_screen"), callback_data="sched:menu")])
@@ -133,9 +151,7 @@ def packages_keyboard(main: HostPackages | None, relays: Sequence[tuple[Relay, H
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def window_text(settings: PackagesSettings) -> str:
-    """The maintenance window in the display zone, with UTC beside it."""
-    return clock_range(settings.window_start * 60, settings.window_hours * 60)
+window_text = security_views.window_text
 
 
 def skip_reasons(host: HostPackages) -> str:
@@ -176,6 +192,7 @@ def host_text(host: HostPackages | None, name: str, notice: str | None = None, p
                 # «2026-12-18 06:31:12: libssl3, …» of the host's log, which is in UTC.
                 at, sep, updated = run.partition(": ")
                 lines.append("  • " + h((when(at) if sep and moment(at) else at) + sep + updated))
+        lines += security_views.host_lines(host)
         if host.reboot_required:
             lines.append(t("packages_reboot_line", reasons=reasons_text(host.reboot_reasons)))
         if host.reboot_blocked:
@@ -217,6 +234,8 @@ def host_keyboard(host: HostPackages | None, target: str, page: int = 0) -> Inli
 def notice_text(notice: PackagesNotice) -> str:
     host = notice.host
     name = h(host.host)
+    if notice.kind.startswith("security_"):
+        return security_views.notice_text(notice)
     if notice.kind == "reboot_skipped":
         return t("packages_notice_reboot_skipped", name=name, when=when(host.reboot_skip_at), reasons=skip_reasons(host))
     if notice.kind == "reboot":
@@ -230,6 +249,8 @@ def notice_text(notice: PackagesNotice) -> str:
     lines += [package_text(p) for p in host.packages if p.risk == "red"][:NOTICE_RED]
     if host.unattended:
         lines.append(t("packages_notice_uu"))
+    elif notice.settings.security.owner == BOT:
+        lines += security_views.updates_lines(host, notice.settings)
     elif notice.settings.mode == "auto_security" and host.security_total:
         lines.append(t("packages_notice_auto", window=window_text(notice.settings)))
     return "\n".join(lines)
@@ -244,6 +265,10 @@ def notice_keyboard(notice: PackagesNotice) -> InlineKeyboardMarkup:
     elif notice.kind == "reboot":
         if host.relay_id is None:
             rows.append(_row(t("btn_packages_reboot"), "wiz:start:reboot"))
+    elif notice.kind.startswith("security_"):
+        if notice.kind == "security_due":
+            rows.append(_row(t("btn_packages_security"), f"pkg:go:{target}:security"))
+        return InlineKeyboardMarkup(inline_keyboard=[*rows, _row(t("btn_packages_security_open"), "pkg:sec")])
     elif notice.settings.mode in ("confirm", "auto_security"):
         rows += scope_rows(f"pkg:go:{target}:", by_label=host.labelled, selected=host.selected)
     rows.append(_row(t("btn_packages_open"), f"pkg:h:{target}"))
@@ -355,7 +380,8 @@ def report_keyboard(report: RelayRunReport) -> InlineKeyboardMarkup | None:
     if unfinished:
         rows.append(_row(t("btn_packages_repair"), f"pkg:fix:{report.relay_id}:{report.scope}"))
     if report.main_next:
-        rows.append(_row(t("btn_packages_main_next"), f"pkg:go:main:{report.scope}"))
+        rows.append(_row(t("btn_packages_main_next"),
+                         f"pkg:go:main:{'security' if report.scope in SECURITY_SCOPES else report.scope}"))
     rows.append(_row(t("btn_packages_back"), "pkg:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
