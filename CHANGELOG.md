@@ -89,6 +89,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   category that does not exist is an error when the rules are saved.
 - **Your own categories (`geosite:my-…`), «🔍 Проверить раздачу» straight and through every relay, and «🔎
   Проверить домен или IP»**: which category has a site and where the rules send it.
+- **«🧩 Редактор»: the templates in a page inside Telegram** (docs/miniapp.md). Keys to drag, the key and the route from
+  menus, placeholders at hand, a preview and the errors in place. The page (`miniapp/`) stands on GitHub Pages,
+  gets the template behind the `#` of its address and sends the text back; the bot reads it like a text typed by
+  hand and shows the difference before the save. The button is there only while the bot sees that the page opens,
+  is this one and fits its version; the text and the file work without it.
+  **The owner switches Pages on once**: Settings → Pages → Source: GitHub Actions.
+- **An own domain for that page, by a wizard** (optional): the name is checked, GitHub first, then the `CNAME`
+  through the bot's Cloudflare token or by hand; the bot waits for the certificate up to a day, also over a restart,
+  and switches by itself. The way back deletes only the record the bot made.
 - **Agent 20**: `pkg-security`, the sets `security-nored` and `security-green`.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the

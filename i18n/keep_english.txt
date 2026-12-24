@@ -58,6 +58,9 @@ dkms
 unattended-upgrades
 git
 GitHub
+GitHub Pages
+Pages
+GitHub Actions
 pytest
 ruff
 compileall

@@ -114,6 +114,11 @@ jobs:
           shellcheck --version
           make shellcheck
 
+      - name: Test the page of the template editor
+        # miniapp/ has no build step and no dependency; the runner's own node is enough.
+        # tests/test_miniapp_state.py runs the same file where node is installed.
+        run: node --test miniapp/tests/core.test.mjs
+
       - name: Run tests with coverage
         # Branch coverage comes from [tool.coverage.run] branch = true. -rs prints
         # why each skipped test was skipped, so a skip that hides a regression is

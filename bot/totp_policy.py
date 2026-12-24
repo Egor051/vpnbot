@@ -243,6 +243,19 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     # ── relay: screens and drafts; every change is gated (relay_*) ─────────────
     "admin_relays.relays_panel": "view: the relay list",
     "admin_relays.relay_card": "view: a relay's page",
+    # ── the mini app (docs/miniapp.md): it only edits a text, the save is the text editor's; what is
+    #    written to or deleted from DNS is gated (dns_record) ─────────────────
+    "admin_miniapp.editor_open": "view: opens the page of the editor with a template",
+    "admin_miniapp.editor_again": "view: opens it with the difference on the screen",
+    "admin_miniapp.editor_data": "step: the text the page sent, read and shown as a difference; nothing written",
+    "admin_miniapp.editor_close": "view: takes the keyboard of the editor away",
+    "admin_miniapp.editor_cancel": "view: takes the keyboard of the editor away",
+    "admin_miniapp.address_menu": "view: where the page is and whether it opens",
+    "admin_miniapp.domain_ask": "step: asks for a name",
+    "admin_miniapp.domain_name": "step: checks the name and keeps it; nothing changes until the record is written",
+    "admin_miniapp.domain_github": "step: sees whether GitHub knows the name, makes the plan of the record",
+    "admin_miniapp.domain_look": "view: looks at DNS, the certificate and the page now",
+    "admin_miniapp.domain_leave_plan": "view: what goes from DNS; the delete is gated (dns_record)",
     # ── the geo files (docs/geo-files.md): what the people's apps get is gated (routing) ─
     "admin_geo.geo_menu": "view: what stands and where it is from",
     "admin_geo.geo_plan": "view: what a switch or the release before changes; the run is gated (routing)",

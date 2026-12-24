@@ -2593,8 +2593,8 @@ services/compromise.py:333	user_tell	Мастер настройки: компр
 services/compromise.py:341	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
 services/site.py:198	vpn_bot_site_status		vpn-bot-site status	—
 services/site.py:199	exit_2	Мастер настройки: сайт	exit {returncode}	код выхода {returncode}
-services/site.py:288	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
-services/site.py:301	spiderx_key_moved_paths_new_site	Мастер настройки: сайт	spiderX: {moved} key(s) moved to paths of the new site	spiderX: ключей переведено на пути нового сайта: {moved}
+services/site.py:292	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
+services/site.py:305	spiderx_key_moved_paths_new_site	Мастер настройки: сайт	spiderX: {moved} key(s) moved to paths of the new site	spiderX: ключей переведено на пути нового сайта: {moved}
 services/first_setup.py:289	cancelled_superadmin	Первичная настройка	cancelled by a superadmin	отменено суперадмином
 services/first_setup.py:479	run_ended_as	Первичная настройка	the run #{id} ended as {run_state}: {summary}	запуск #{id} закончился {run_state}: {summary}
 services/first_setup.py:485	waiting_run	Первичная настройка	waiting for the run #{id} ({run_mode})	жду, пока закончится запуск #{id} ({run_mode})

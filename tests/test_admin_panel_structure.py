@@ -29,6 +29,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup
 from aiogram.types import User as TgUser
 
 from bot.fsm.states import (
+    MiniAppStates,
     SiteStates,
     AdminAnnouncementStates,
     AdminCreateKeyStates,
@@ -48,6 +49,7 @@ from bot.handlers import (
     admin_bundles,
     admin_dashboard,
     admin_geo,
+    admin_miniapp,
     admin_routing,
     admin_key_templates,
     admin_template_text,
@@ -94,6 +96,7 @@ from bot.keyboards import admin_resilience as kb_res
 from bot.keyboards import common as kb_common
 from bot.keyboards import keys as kb_keys
 from bot.keyboards import geo as kb_geo
+from bot.keyboards import miniapp as kb_mapp
 from bot.keyboards import routing as kb_rt
 from bot.keyboards import warp_keyboard as kb_warp
 from bot.keyboards import warp_split_keyboard as kb_split
@@ -107,6 +110,7 @@ from services.key_templates import MEMBERS, BundleTemplate, Placeholder, Templat
 from services.key_templates_admin import SingleType, TemplateRow
 from services.geo_admin import GeoOverview, GeoState, OwnCategory
 from services.geo_serving import ServedFile, Serving
+from services.miniapp import MiniAppState, PageCheck, Wizard
 from services.routing_admin import RoutingOverview, RoutingRow
 from services.routing_profiles import STARTER, RoutingProfile, RoutingSettings
 from services.packages import HostPackages, PackagesNotice, PackagesSettings
@@ -134,7 +138,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 # Same order as bot/app.py (pinned by test_router_order_matches_app below).
 ROUTERS = [
-    start, security, common, settings_handler, admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
+    start, security, admin_miniapp, common, settings_handler, admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
     admin_warp_split_sources, admin_modules, admin_fallback, admin_resilience, admin_servers, admin_relays, admin_maintenance,
     ssh_port, relay_hardening, relay_sshd, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
@@ -467,6 +471,22 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("tpl_member_add", lambda: kb_tpl.member_add_keyboard(5), None),
     ("tpl_member_route", lambda: kb_tpl.member_route_keyboard(5, 1, ["r1", "fra-2"]), None),
     ("tpl_new", kb_tpl.new_template_keyboard, None),
+    ("tpl_new_editor", lambda: kb_tpl.new_template_keyboard(editor=True), None),
+    ("tpl_card_editor", lambda: kb_tpl.template_card_keyboard(_tpl_row(), editor=True), None),
+    ("tpl_document_editor", lambda: kb_tpl.document_confirm_keyboard("tpl:t:5", editor=True), KeyTemplateStates.document.state),
+    ("mapp_editor", lambda: kb_mapp.editor_cancel_keyboard(5), KeyTemplateStates.document.state),
+    *[(f"mapp_refused:{n}", lambda n=n: kb_mapp.refused_keyboard(n), None) for n in (0, 5)],
+    ("mapp_menu", lambda: kb_mapp.menu_keyboard(MiniAppState()), None),
+    ("mapp_menu_own", lambda: kb_mapp.menu_keyboard(MiniAppState("a.example.net", PageCheck(1, ""))), None),
+    *[(f"mapp_wizard:{step}:{over}", lambda step=step, over=over: kb_mapp.wait_keyboard(Wizard(step, "a.example.net", 1, 1, over=over)), None)
+      for step in ("wait", "leave") for over in (True, False)],
+    ("mapp_menu_wizard", lambda: kb_mapp.menu_keyboard(MiniAppState(wizard=Wizard("github", "a.example.net", 1, 1))), None),
+    ("mapp_name", kb_mapp.name_keyboard, MiniAppStates.name.state),
+    ("mapp_github", lambda: kb_mapp.github_keyboard(sure=True), None),
+    *[(f"mapp_dns:{write}", lambda write=write: kb_mapp.dns_keyboard(write=write), None) for write in (True, False)],
+    ("mapp_leave", lambda: kb_mapp.leave_keyboard(record=True), None),
+    ("mapp_done", kb_mapp.done_keyboard, None),
+    ("mapp_closed", kb_mapp.templates_keyboard, None),
     ("tpl_document_confirm", lambda: kb_tpl.document_confirm_keyboard("tpl:t:5"), KeyTemplateStates.document.state),
     ("tpl_document_saved", lambda: kb_tpl.document_saved_keyboard(5, 3), None),
     ("tpl_restore", lambda: kb_tpl.template_restore_keyboard(1), None),
@@ -554,6 +574,9 @@ STALE_CATCH_ALLS = {"callbacks.unknown_callback", "admin_relays.stale_relay_call
 def _buttons(markup: InlineKeyboardMarkup) -> Iterator[tuple[str, str]]:
     for row in markup.inline_keyboard:
         for button in row:
+            if button.url is not None:  # GitHub's own settings (docs/miniapp.md): no handler of ours
+                assert button.url.startswith("https://github.com/")
+                continue
             assert button.callback_data is not None
             yield button.text, button.callback_data
 
@@ -637,6 +660,9 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("tpl_menu", lambda: kb_tpl.templates_menu_keyboard([_tpl_row()]), "admin:aio"),
     ("tpl_card", lambda: kb_tpl.template_card_keyboard(_tpl_row(count=2)), "tpl:menu"),
     ("tpl_menu_back", kb_tpl.menu_back_keyboard, "tpl:menu"),
+    ("mapp_menu", lambda: kb_mapp.menu_keyboard(MiniAppState()), "tpl:menu"),
+    ("mapp_done", kb_mapp.done_keyboard, "mapp:menu"),
+    ("mapp_refused", lambda: kb_mapp.refused_keyboard(5), "tpl:t:5"),
     ("tpl_description", lambda: kb_tpl.description_keyboard(_tpl_row().template), "tpl:t:5"),
     ("tpl_members", lambda: kb_tpl.members_keyboard(_tpl_row().template), "tpl:t:5"),
     ("tpl_member", lambda: kb_tpl.member_keyboard(_tpl_row().template, 1), "tpl:m:5"),
@@ -670,7 +696,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule,
-                 admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_resilience]
+                 admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}
@@ -723,15 +749,17 @@ def test_every_admin_handler_checks_the_role() -> None:
 
 
 def test_no_handler_reacts_to_a_reply_keyboard_label() -> None:
-    """The bot sends no reply keyboard; a text trigger on a button label is dead code
-    that reacts to whoever types the label («Панель модератора:»)."""
+    """A text trigger on a button label is dead code that reacts to whoever types the label
+    («Панель модератора:»). The bot sends ONE reply keyboard: the editor of the templates can only
+    answer when it was opened from there (docs/miniapp.md)."""
     offenders = []
     for path in (REPO / "bot" / "handlers").glob("*.py"):
         text = path.read_text(encoding="utf-8")
         if "F.text.in_(" in text or "all_variants(" in text:
             offenders.append(path.name)
     assert offenders == []
-    assert not re.search(r"ReplyKeyboard(Markup|Builder)", "".join(p.read_text(encoding="utf-8") for p in (REPO / "bot").rglob("*.py")))
+    using = {p.name for p in (REPO / "bot").rglob("*.py") if re.search(r"ReplyKeyboard(Markup|Builder)", p.read_text(encoding="utf-8"))}
+    assert using == {"miniapp.py"}
 
 
 # ── the admin screens are localized ────────────────────────────────────────────

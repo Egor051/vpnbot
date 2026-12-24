@@ -40,6 +40,7 @@ from bot.handlers.admin_key_templates import (
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.keyboards import admin_key_templates as kb
 from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.miniapp import put_away_open
 from i18n import t
 from services.document_text import DocumentError
 from services.errors import InvalidOperation
@@ -71,8 +72,8 @@ router = Router()
 # What the text is of, where «Отмена» leads and what the file is called.
 TEMPLATE, NEW, PLACEHOLDERS, SINGLES = "template", "new", "placeholders", "singles"
 _BACK = {NEW: "tpl:new", PLACEHOLDERS: "tpl:ph", SINGLES: "tpl:sg"}
-_DOC = "tpl_doc"
-_PENDING = "tpl_doc_pending"
+DOC = "tpl_doc"
+PENDING = "tpl_doc_pending"
 _LIST_LIMIT = 12
 _NAME_SHOWN = 60
 
@@ -90,7 +91,7 @@ async def _ask(
         return
     back = _BACK.get(what, f"tpl:t:{template_id}")
     await state.set_state(KeyTemplateStates.document)
-    await state.update_data(**{_DOC: {"what": what, "id": template_id, "version": version, "back": back}, _PENDING: None})
+    await state.update_data(**{DOC: {"what": what, "id": template_id, "version": version, "back": back}, PENDING: None})
     await safe_callback_answer(callback)
     await safe_edit_message_text(message, prompt, reply_markup=kb.input_cancel_keyboard(back))
     fits = fits_message(text)
@@ -198,7 +199,7 @@ def _needs_apply(changes: Sequence[Change]) -> bool:
     return any(change.what in ("added", "removed") or change.name == "kind" for change in changes)
 
 
-async def _review_template(
+async def review_template(
     message: Message, state: FSMContext, services: Services, svc: KeyTemplateService, actor: int,
     text: str, doc: dict[str, Any], *, stale: bool = False,
 ) -> None:
@@ -237,11 +238,11 @@ async def _review_template(
         blocks.append(t("tpl_doc_apply_later", count=draft.subscriptions))
     new = draft.new
     # The input stays open: another text gives another difference, until saved or cancelled.
-    await state.update_data(**{_PENDING: {
+    await state.update_data(**{PENDING: {
         "what": doc["what"], "expected": draft.version, "back": doc["back"], "id": new.id, "name": new.name, "kind": new.kind,
         "visibility": new.visibility, "description": new.description, "description_en": new.description_en,
-        "members": dump_members(new.members)}})
-    await message.answer("\n\n".join(blocks), reply_markup=kb.document_confirm_keyboard(str(doc["back"])))
+        "members": dump_members(new.members), "app": bool(doc.get("app"))}})
+    await message.answer("\n\n".join(blocks), reply_markup=kb.document_confirm_keyboard(str(doc["back"]), editor=bool(doc.get("app"))))
 
 
 async def _review_settings(
@@ -264,7 +265,7 @@ async def _review_settings(
     if not changes:
         await message.answer(t("tpl_doc_same"), reply_markup=back)
         return
-    await state.update_data(**{_PENDING: {"what": doc["what"], "expected": version, "back": doc["back"], "new": pending}})
+    await state.update_data(**{PENDING: {"what": doc["what"], "expected": version, "back": doc["back"], "new": pending}})
     title = t("tpl_doc_diff_title", name=t(f"tpl_doc_diff_{doc['what']}"))
     blocks = [*([t("tpl_doc_stale")] if stale else []),
               "\n".join([title, "", *changes_text(changes, names=doc["what"] == SINGLES)])]
@@ -278,25 +279,26 @@ async def document_input(message: Message, state: FSMContext, services: Services
         svc = await enter_message(message, state, services)
         if svc is None or message.from_user is None:
             return
-        doc: Any = (await state.get_data()).get(_DOC)
+        doc: Any = (await state.get_data()).get(DOC)
         if not isinstance(doc, dict):
             await state.set_state(None)
             raise InvalidOperation("nothing is being edited", key="tpl_nothing_pending")
-        await state.update_data(**{_PENDING: None})  # «Сохранить» under an older difference saves nothing now
+        await put_away_open(message, state)
+        await state.update_data(**{PENDING: None})  # «Сохранить» under an older difference saves nothing now
         try:
             text = from_message(*await read_document(message, bot))
         except DocumentError as exc:
             await message.answer(h(service_error_text(exc)), reply_markup=kb.input_cancel_keyboard(str(doc["back"])))
             return
         if doc["what"] in (TEMPLATE, NEW):
-            await _review_template(message, state, services, svc, message.from_user.id, text, doc)
+            await review_template(message, state, services, svc, message.from_user.id, text, doc)
         else:
             await _review_settings(message, state, svc, message.from_user.id, text, doc)
     except Exception as exc:
         await answer_message_error(message, exc)
 
 
-def _pending_template(pending: dict[str, Any], old: BundleTemplate | None) -> BundleTemplate:
+def pending_template(pending: dict[str, Any], old: BundleTemplate | None) -> BundleTemplate:
     return BundleTemplate(
         id=int(pending["id"]), name=str(pending["name"]), kind=str(pending["kind"]), members=parse_members(str(pending["members"])),
         slug=old.slug if old is not None else None, description=str(pending["description"]),
@@ -307,7 +309,7 @@ async def _save_template(
     callback: CallbackQuery, state: FSMContext, services: Services, svc: KeyTemplateService, actor: int, pending: dict[str, Any],
 ) -> None:
     row = await svc.template(actor, int(pending["id"])) if pending["id"] else None
-    new = _pending_template(pending, row.template if row is not None else None)
+    new = pending_template(pending, row.template if row is not None else None)
     try:
         saved = await svc.save_draft(actor, new, expected=str(pending["expected"]))
     except StaleVersion:
@@ -315,11 +317,11 @@ async def _save_template(
         await safe_callback_answer(callback, t("tpl_doc_err_stale"), show_alert=True)
         if isinstance(callback.message, InaccessibleMessage) or callback.message is None:
             return
-        await _review_template(callback.message, state, services, svc, actor, write_template(new, [], version=False),
-                               {"what": TEMPLATE, "id": new.id, "back": pending["back"]}, stale=True)
+        await review_template(callback.message, state, services, svc, actor, write_template(new, [], version=False),
+                               {"what": TEMPLATE, "id": new.id, "back": pending["back"], "app": pending.get("app")}, stale=True)
         return
     await drop_input(state)
-    await state.update_data(**{_PENDING: None, _DOC: None})
+    await state.update_data(**{PENDING: None, DOC: None})
     await safe_callback_answer(callback, t("tpl_saved"))
     now = await svc.template(actor, saved.id)
     if row is not None and now.subscriptions and _needs_apply(template_changes(row.template, saved)):
@@ -328,7 +330,7 @@ async def _save_template(
             reply_markup=kb.document_saved_keyboard(saved.id, now.subscriptions))
         return
     await safe_edit_message_text(callback.message, card_text(now, await svc.preview(saved)),
-                                 reply_markup=kb.template_card_keyboard(now))
+                                 reply_markup=kb.template_card_keyboard(now, editor=await svc.has_editor()))
 
 
 async def _settings_again(
@@ -366,7 +368,7 @@ async def document_save(callback: CallbackQuery, state: FSMContext, services: Se
         svc = await enter(callback, services)
         if svc is None or callback.from_user is None:
             return
-        pending: Any = (await state.get_data()).get(_PENDING)
+        pending: Any = (await state.get_data()).get(PENDING)
         if not isinstance(pending, dict):
             raise InvalidOperation("nothing to confirm", key="tpl_nothing_pending")
         if pending["what"] in (TEMPLATE, NEW):
@@ -378,7 +380,7 @@ async def document_save(callback: CallbackQuery, state: FSMContext, services: Se
             await _settings_again(callback, state, svc, callback.from_user.id, pending)
             return
         await drop_input(state)
-        await state.update_data(**{_PENDING: None, _DOC: None})
+        await state.update_data(**{PENDING: None, DOC: None})
         await safe_callback_answer(callback, t("tpl_saved"))
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
@@ -401,6 +403,6 @@ async def personal_template(callback: CallbackQuery, services: Services) -> None
         row = await svc.template(callback.from_user.id, made.id)
         await safe_edit_message_text(
             callback.message, f"{t('tpl_personal_done')}\n\n{card_text(row, await svc.preview(row.template))}",
-            reply_markup=kb.template_card_keyboard(row))
+            reply_markup=kb.template_card_keyboard(row, editor=await svc.has_editor()))
     except Exception as exc:
         await answer_callback_error(callback, exc)

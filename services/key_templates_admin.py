@@ -213,6 +213,8 @@ class KeyTemplateService:
         # servers_changed() publishes that to the links and the screens afterwards.
         self.copy_hidden: Callable[[int, int], Awaitable[None]] | None = None
         self.servers_changed: Callable[[], Awaitable[object]] | None = None
+        # Whether the page of the editor can be opened (services/miniapp.py), set by bot/app.py.
+        self.editor_ready: Callable[[], Awaitable[bool]] | None = None
         # From the check of a version to the write that relies on it.
         self._saving = asyncio.Lock()
 
@@ -506,6 +508,10 @@ class KeyTemplateService:
                 "member": st.member, "visibility": st.visibility, "name": st.name})
 
     # ── a subscription's own template ────────────────────────────────────────
+
+    async def has_editor(self) -> bool:
+        """The page of the editor can be opened (services/miniapp.py): its buttons are shown."""
+        return self.editor_ready is not None and await self.editor_ready()
 
     async def personal(self, actor_user_id: int, bundle_id: int) -> BundleTemplate:
         """«🧩 Сделать личный шаблон из этой подписки»: a template of the keys this subscription

@@ -53,22 +53,30 @@ def templates_menu_keyboard(rows: Sequence[TemplateRow]) -> InlineKeyboardMarkup
     buttons += [
         [_btn(t("btn_tpl_new"), "tpl:new")],
         [_btn(t("btn_tpl_placeholders"), "tpl:ph"), _btn(t("btn_tpl_singles"), "tpl:sg")],
+        [_btn(t("btn_mapp_section"), "mapp:menu")],
         [_btn(t("btn_back"), "admin:aio")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def new_template_keyboard() -> InlineKeyboardMarkup:
-    """What a new template starts from (services/key_templates_admin.BASES)."""
+def new_template_keyboard(*, editor: bool = False) -> InlineKeyboardMarkup:
+    """What a new template starts from (services/key_templates_admin.BASES). *editor*: the page
+    of the editor can be opened."""
     buttons = [[_btn(t(f"btn_tpl_base_{base}"), f"tpl:newb:{base}")] for base in BASES]
     buttons.append([_btn(t("btn_tpl_from_text"), "tpl:newt")])
+    if editor:
+        buttons.append([_btn(t("btn_mapp_new"), "tpl:app:0")])
     buttons.append([_btn(t("btn_cancel"), "tpl:menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def document_confirm_keyboard(back: str) -> InlineKeyboardMarkup:
-    """Under the difference a document makes; *back*: the screen it was opened from."""
-    return InlineKeyboardMarkup(inline_keyboard=[[_btn(t("btn_tpl_confirm_names"), "tpl:txok")], [_btn(t("btn_cancel"), back)]])
+def document_confirm_keyboard(back: str, *, editor: bool = False) -> InlineKeyboardMarkup:
+    """Under the difference a document makes; *back*: the screen it was opened from. *editor*: it
+    came from the page of the editor, which can go on with it."""
+    rows = [[_btn(t("btn_tpl_confirm_names"), "tpl:txok")], [_btn(t("btn_cancel"), back)]]
+    if editor:
+        rows.insert(1, [_btn(t("btn_mapp_reopen"), "tpl:appre")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def document_saved_keyboard(template_id: int, count: int) -> InlineKeyboardMarkup:
@@ -79,9 +87,10 @@ def document_saved_keyboard(template_id: int, count: int) -> InlineKeyboardMarku
     ])
 
 
-def template_card_keyboard(row: TemplateRow) -> InlineKeyboardMarkup:
+def template_card_keyboard(row: TemplateRow, *, editor: bool = False) -> InlineKeyboardMarkup:
     """One template: edit, members, who sees it, style, default, copy, apply / move, the
-    factory look (a seeded one that has been changed), delete."""
+    factory look (a seeded one that has been changed), delete. *editor*: the page of the editor
+    can be opened."""
     tpl = row.template
     buttons: list[list[InlineKeyboardButton]] = [
         [_btn(t("btn_tpl_rename"), f"tpl:ed:{tpl.id}:n"), _btn(t("btn_tpl_describe"), f"tpl:ed:{tpl.id}:d")],
@@ -89,6 +98,8 @@ def template_card_keyboard(row: TemplateRow) -> InlineKeyboardMarkup:
         [_btn(t("btn_tpl_kind", kind=t(f"bundle_kind_{tpl.kind}")), f"tpl:kind:{tpl.id}")],
         [_btn(t("btn_tpl_visibility", who=t(f"tpl_vis_{tpl.visibility}")), f"tpl:vis:{tpl.id}")],
     ]
+    if editor:
+        buttons.insert(0, [_btn(t("btn_mapp_edit"), f"tpl:app:{tpl.id}")])
     buttons.append([_btn(t("btn_rt_template"), f"tpl:rt:{tpl.id}")])
     if not tpl.is_default and tpl.members:
         buttons.append([_btn(t("btn_tpl_default"), f"tpl:def:{tpl.id}")])

@@ -20,6 +20,7 @@ Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок �
 | a template | its style, who sees it, the members in order, **the names a sample key of each member gets now** (with the servers that are handed out now); rename, description, members, style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
 | «📝 Описание» | the text on the «Выберите вид подписки» screen, one per language, previewed before it is saved |
 | «📝 Редактировать текстом» | the whole template as one text, a message or a file, [below](#a-template-as-text) |
+| «🧩 Редактор» | the same text in a page inside Telegram, once that page can be opened: [miniapp.md](miniapp.md) |
 | «🧱 Состав» | add a member (the key, then the route), move it up / down, give it a name template or back to the style's name, remove it |
 
 ## A template

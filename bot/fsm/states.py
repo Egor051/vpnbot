@@ -221,6 +221,12 @@ class GeoStates(StatesGroup):
     look = State()
 
 
+class MiniAppStates(StatesGroup):
+    """«🧩 Мини-апп»: the name of an own domain."""
+
+    name = State()
+
+
 class RoutingStates(StatesGroup):
     """«🧭 Маршрутизация»: the unsaved changes of a profile are in the FSM data; the other states are
     typed inputs."""
