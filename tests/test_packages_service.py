@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 from conftest import make_relay
 
+from bot.packages_views import window_text
 from models.dto import RelayAgent
 from services.errors import InvalidOperation, ServiceError
 from services.packages import (
@@ -278,8 +279,8 @@ async def test_the_default_is_off_and_a_damaged_value_reads_as_it(world: World) 
 
 async def test_mode_and_window_are_saved_and_audited(world: World) -> None:
     await world.svc.set_mode(ADMIN, "confirm")
-    await world.svc.set_window(ADMIN, 23, 3)
-    assert await world.svc.settings() == PackagesSettings("confirm", 23, 3)
+    await world.svc.set_window(ADMIN, 22, 3)
+    assert await world.svc.settings() == PackagesSettings("confirm", 22, 3)
     assert [r["action"] for r in world.audit.rows] == ["packages_settings_changed"] * 2
     assert world.audit.rows[1]["details"]["changed"] == "window"
     with pytest.raises(InvalidOperation):
@@ -296,7 +297,7 @@ def test_the_window_wraps_midnight() -> None:
     s = PackagesSettings("auto_security", 23, 3)
     hours = [h for h in range(24) if s.in_window(datetime(2026, 12, 19, h, 10, tzinfo=UTC))]
     assert hours == [0, 1, 23]
-    assert s.window_text == "23:00–02:00 UTC"
+    assert window_text(s) == "02:00–05:00 МСК (23:00–02:00 UTC)"
 
 
 # ── the checks ───────────────────────────────────────────────────────────────

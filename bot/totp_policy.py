@@ -263,6 +263,13 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
         "safe: the same check on main — a wizard run with check=1 (apt-get update, a SIMULATED upgrade) whose "
         "plan has nothing to confirm; the helper refuses to apply it"
     ),
+    # ── schedule and time zone (docs/timezone.md) ───────────────────────────────
+    "admin_schedule.schedule_menu": "view: the window, the scheduled reboots, the backup, the daily checks; the fix is gated",
+    "admin_schedule.window_menu": "view: the list of the maintenance window's starts; taking one is gated",
+    "admin_schedule.zone_menu": "view: the time zone people see and the local time",
+    "admin_schedule.zone_set": "safe: the zone times are SHOWN in — no stored moment and no timer moves; audited",
+    "admin_schedule.zone_other": "step: asks for the zone's name or offset",
+    "admin_schedule.zone_input": "safe: as zone_set, typed; the service checks the role",
     # ── decoy site ──────────────────────────────────────────────────────────────
     "admin_site.site_menu": "view: the site screen",
     "admin_site.site_pages": "view: the site's pages",

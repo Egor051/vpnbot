@@ -118,7 +118,7 @@ async def test_the_screen_shows_the_certificate_its_readers_and_offers_adoption(
     cb = FakeCallback("cert:menu")
     await admin_cert.cert_menu(cb, _fsm(), world.services)  # type: ignore[arg-type]
     text, markup = cb.message.edits[-1]
-    assert ZONE in text and "2027-01-23" in text and "ec-256" in text
+    assert ZONE in text and "23.01.2027" in text and "ec-256" in text
     assert "hysteria" in text and "vpn-bot-subscription не установлен" in text and "is not installed" not in text
     assert "systemctl restart hysteria-server" in text  # the reloadcmd that reaches only a part
     data = _callbacks(markup)

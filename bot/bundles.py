@@ -48,7 +48,8 @@ from services.key_bundles import (
 )
 from services.key_templates import BundleTemplate
 from services.relay import EMPTY_RELAYS, RelaySnapshot
-from utils.formatting import code, format_bytes, format_expiry_date, format_msk_datetime, h
+from utils.display_time import DATETIME_S, when
+from utils.formatting import code, format_bytes, format_expiry_date, h
 
 if TYPE_CHECKING:
     from services.key_templates_admin import KeyTemplateService
@@ -322,8 +323,8 @@ def bundle_detail_text(
         f"{t('field_status')}: {h(bundle_status_text(bundle.status))}",
         f"{t('field_bundle_kind')}: {h(template_name or bundle_kind_label(bundle.kind))}",
         f"{t('field_label')}: {code(bundle.label)}",
-        f"{t('field_created')}: {h(format_msk_datetime(bundle.created_at))}",
-        f"{t('field_updated')}: {h(format_msk_datetime(bundle.updated_at))}",
+        f"{t('field_created')}: {h(when(bundle.created_at, DATETIME_S))}",
+        f"{t('field_updated')}: {h(when(bundle.updated_at, DATETIME_S))}",
     ]
     expires_at = next((key.expires_at for key in keys if key.expires_at), None)
     if expires_at:

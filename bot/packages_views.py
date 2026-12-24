@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
 from typing import Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -33,9 +32,9 @@ from services.packages import (
     stopped_lines,
 )
 from services.service_text import say, say_code, say_sentence, service_text
+from utils.display_time import clock_range, moment, when
 from utils.formatting import h
 
-WINDOW_STARTS = (0, 1, 2, 3, 4, 5, 21, 22, 23)
 SHOWN_NAMES = 15
 # A run that failed this way left packages half-done or can simply go on: «🩹 Доделать».
 REPAIRABLE = frozenset({"unit", "crashed", "stopped", "dpkg_audit", "apt_failed"})
@@ -48,10 +47,6 @@ def _mapping(value: object) -> Mapping[str, Any]:
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton(text=text, callback_data=data)]
-
-
-def _when(ts: int | None) -> str:
-    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d %H:%M UTC") if ts else "—"
 
 
 def ago_text(ts: int | None) -> str:
@@ -103,7 +98,7 @@ def packages_text(main: HostPackages | None, relays: Sequence[tuple[Relay, HostP
     lines.append(host_line(main) if main is not None else t("packages_host_none", name="main"))
     for relay, host in relays:
         lines.append(host_line(host) if host is not None else t("packages_host_none", name=h(relay.name)))
-    lines += ["", t("packages_settings_line", mode=mode_label(settings.mode), window=settings.window_text), "",
+    lines += ["", t("packages_settings_line", mode=mode_label(settings.mode), window=window_text(settings)), "",
               t("packages_hint")]
     if notice:
         lines += ["", notice]
@@ -118,12 +113,15 @@ def packages_keyboard(main: HostPackages | None, relays: Sequence[tuple[Relay, H
         rows.append(_row(t("btn_packages_relays_security"), "pkg:all:security"))
         rows.append(_row(t("btn_packages_relays_all"), "pkg:all:all"))
     rows.append(_row(t("btn_packages_mode", mode=mode_label(settings.mode)), "pkg:mode"))
-    rows.append([
-        InlineKeyboardButton(text=t("btn_packages_window", window=f"{settings.window_start:02d}:00"), callback_data="pkg:win"),
-        InlineKeyboardButton(text=t("btn_packages_window_hours", hours=settings.window_hours), callback_data="pkg:winh"),
-    ])
+    rows.append([InlineKeyboardButton(text=t("btn_packages_window"), callback_data="pkg:win"),
+                 InlineKeyboardButton(text=t("btn_schedule_screen"), callback_data="sched:menu")])
     rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def window_text(settings: PackagesSettings) -> str:
+    """The maintenance window in the display zone, with UTC beside it."""
+    return clock_range(settings.window_start * 60, settings.window_hours * 60)
 
 
 def _names(names: Sequence[str], total: int) -> str:
@@ -141,11 +139,11 @@ def host_text(host: HostPackages | None, name: str, notice: str | None = None) -
     if host is None:
         lines.append(t("packages_host_none", name=h(name)))
     else:
-        lines.append(t("packages_checked", when=f"{_when(host.checked_at)} ({ago_text(host.checked_at)})"))
+        lines.append(t("packages_checked", when=f"{when(host.checked_at)} ({ago_text(host.checked_at)})"))
         if host.repair:
             lines.append(t("packages_repair_line"))
             if host.reboot_skip_at:
-                lines.append(t("packages_reboot_skipped_line", when=_when(host.reboot_skip_at), reasons=skip_reasons(host)))
+                lines.append(t("packages_reboot_skipped_line", when=when(host.reboot_skip_at), reasons=skip_reasons(host)))
         if not host.ok:
             lines.append(t("packages_error", error=h(say(host.error or "?"))))
         elif host.total == 0:
@@ -161,9 +159,11 @@ def host_text(host: HostPackages | None, name: str, notice: str | None = None) -
         if host.broken_count and not host.sources_broken:
             lines.append(t("packages_broken_count_line", n=host.broken_count))
         if host.unattended:
-            lines.append(t("packages_uu_on") + (t("packages_uu_last", at=h(host.uu_last_run)) if host.uu_last_run else ""))
+            lines.append(t("packages_uu_on") + (t("packages_uu_last", at=h(when(host.uu_last_run))) if host.uu_last_run else ""))
             for run in host.uu_recent:
-                lines.append("  • " + h(run))
+                # «2026-12-18 06:31:12: libssl3, …» of the host's log, which is in UTC.
+                at, sep, updated = run.partition(": ")
+                lines.append("  • " + h((when(at) if sep and moment(at) else at) + sep + updated))
         if host.reboot_required:
             lines.append(t("packages_reboot_line", reasons=reasons_text(host.reboot_reasons)))
         if host.reboot_blocked:
@@ -191,7 +191,7 @@ def notice_text(notice: PackagesNotice) -> str:
     host = notice.host
     name = h(host.host)
     if notice.kind == "reboot_skipped":
-        return t("packages_notice_reboot_skipped", name=name, when=_when(host.reboot_skip_at), reasons=skip_reasons(host))
+        return t("packages_notice_reboot_skipped", name=name, when=when(host.reboot_skip_at), reasons=skip_reasons(host))
     if notice.kind == "reboot":
         lines = [t("packages_notice_reboot", name=name, reasons=reasons_text(host.reboot_reasons))]
         if host.reboot_blocked:
@@ -202,7 +202,7 @@ def notice_text(notice: PackagesNotice) -> str:
     if host.unattended:
         lines.append(t("packages_notice_uu"))
     elif notice.settings.mode == "auto_security" and host.security_total:
-        lines.append(t("packages_notice_auto", window=notice.settings.window_text))
+        lines.append(t("packages_notice_auto", window=window_text(notice.settings)))
     return "\n".join(lines)
 
 

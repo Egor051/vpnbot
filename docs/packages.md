@@ -69,13 +69,15 @@ verdict stays as it is. After a relay's report the bot takes the new summary its
 | `выкл` (default) | nothing is told, nothing is installed by the bot |
 | `только уведомлять` | a new set of updates is told once per host (a set = its packages and versions; the same set is never told twice); a reboot required is told once per reasons |
 | `по подтверждению` | the same notices, with the buttons that start the run |
-| `авто security в окне` | security updates are installed by the bot in the window (UTC; start 00–05 or 21–23, length 1, 2, 3, 4 or 6 h; default 03:00–05:00), once a day per host — main through the wizard, the relays one at a time (each starts only while the window is open and the mode is still this one; the ones left when it closes go in the next window); everything else is told with its buttons |
+| `авто security в окне` | security updates are installed by the bot in the window (any hour, length 1, 2, 3, 4 or 6 h; default 03:00–05:00 UTC), once a day per host — main through the wizard, the relays one at a time (each starts only while the window is open and the mode is still this one; the ones left when it closes go in the next window); everything else is told with its buttons |
 
-The default window keeps clear of the scheduled reboot at 01:00 UTC (every 5th day).
+«🔧 Окно обновлений» is a list of starts in the bot's [time zone](timezone.md); the window itself is kept in
+UTC. One into which the scheduled reboot of any server falls is not accepted, and the nearest free one is
+offered: [the window and the reboots](timezone.md#the-window-and-the-reboots).
 
 ### The scheduled reboot
 
-The default window keeps clear of it, but a window the admin moved (or a run started by hand) can meet it.
+A window that meets it is not accepted, but a run started by hand, or one that takes longer, still can.
 So on main `even-day-reboot.service` asks the engine first (`ExecCondition=/usr/local/sbin/vpn-pkg-update
 reboot-guard`, the drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`, installed by the deploy): while
 an upgrade runs (run.json says `running` and its process is alive, or `starting` for under 10 minutes) or

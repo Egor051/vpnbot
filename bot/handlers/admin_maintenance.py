@@ -8,7 +8,6 @@ elevation again when it arrives.
 """
 
 import logging
-from datetime import datetime, timezone
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
@@ -26,6 +25,7 @@ from bot.keyboards.admin import (
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.totp_gate import require_totp, still_elevated
+from utils.display_time import when
 from i18n import t
 from services.maintenance import MAX_BANNER_LENGTH, banner_input_ok
 
@@ -40,8 +40,7 @@ def _panel_text(services: Services) -> str:
     if state.enabled:
         lines.append(t("maintenance_status_on"))
         if state.started_at:
-            started = datetime.fromtimestamp(state.started_at, tz=timezone.utc)
-            lines.append(t("maintenance_started_at", time=started.strftime("%Y-%m-%d %H:%M UTC")))
+            lines.append(t("maintenance_started_at", time=when(state.started_at)))
         lines.append("")
         lines.append(t("maintenance_current_banner", banner=services.maintenance.banner_text()))
     else:

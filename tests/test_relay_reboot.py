@@ -808,13 +808,13 @@ async def test_the_card_shows_the_slot_and_what_is_wrong(world: Any) -> None:
 
     status = reboot_status_of({"reboot": _facts(90)})
     lines = reboot_lines(status)
-    assert len(lines) == 1 and "02:30" in lines[0] and "20.12 02:30 UTC" in lines[0]
+    assert len(lines) == 1 and "05:30 МСК (02:30 UTC)" in lines[0] and "20.12 05:30 МСК" in lines[0]
     lines = reboot_lines(reboot_status_of({"reboot": _facts(90, calendar="01:30", enabled="disabled")}))
-    assert any("01:30" in ln for ln in lines) and any("disabled/active" in ln for ln in lines)
+    assert any("04:30 МСК (01:30 UTC)" in ln for ln in lines) and any("disabled/active" in ln for ln in lines)
     invalid = reboot_status_of({"reboot": {**_facts(30), "offset_min": None, "source": "invalid", "time": None}})
     assert reboot_lines(invalid) == [t("relay_reboot_warn_invalid")]
     not_installed = reboot_status_of({"reboot": {**_facts(30), "timer": {"load": "not-found"}, "source": "default"}})
-    assert reboot_lines(not_installed) == [t("relay_agent_status_reboot_not_installed", time="01:30", offset=30,
+    assert reboot_lines(not_installed) == [t("relay_agent_status_reboot_not_installed", time="04:30 МСК (01:30 UTC)", offset=30,
                                              default=t("relay_agent_status_reboot_default"))]
     assert reboot_lines(None) == []
 
@@ -870,7 +870,7 @@ async def test_the_screen_and_the_whole_flow(world: Any, panel_services: Any) ->
     await panel.relay_reboot_input(chat, state, panel_services)  # type: ignore[arg-type]
     assert state.state is None
     text = chat.replies[-1].sent[-1][0]
-    assert t("relay_reboot_done", name="ru2", time="03:30", minutes=150) in text
+    assert t("relay_reboot_done", name="ru2", time="06:30 МСК (03:30 UTC)", minutes=150, days=t("reboot_days")) in text
     assert world.sent[-1] == "reboot-offset-set minutes=150"
     # «Отмена» leads back to the screen, which ends the typed step.
     state = _State()
@@ -898,8 +898,8 @@ async def test_auto_for_all_relays(world: Any, panel_services: Any) -> None:
     callback = _Callback(f"admin:relay:{first.id}:ag:rbt:auto")
     await panel.relay_reboot_auto(callback, _State(), panel_services)  # type: ignore[arg-type]
     text = callback.message.last_text
-    assert t("relay_reboot_auto_unchanged", name=f"{first.label} · {first.name}", time="01:30") in text
-    assert t("relay_reboot_auto_set", name=f"{second.label} · {second.name}", time="02:00", minutes=60) in text
+    assert t("relay_reboot_auto_unchanged", name=f"{first.label} · {first.name}", time="04:30 МСК (01:30 UTC)") in text
+    assert t("relay_reboot_auto_set", name=f"{second.label} · {second.name}", time="05:00 МСК (02:00 UTC)", minutes=60) in text
 
     async def broken(*_: Any, **__: Any) -> None:
         raise RuntimeError("the database is locked")

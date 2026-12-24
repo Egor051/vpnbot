@@ -18,8 +18,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from i18n import t
 from models.dto import Relay
 from services.errors import InvalidOperation
+from utils.display_time import DAY_TIME, clock, when, zone, zone_label
 
 # == scripts/vpn-relay-reboot (DAYS, BASE_MINUTES, DEFAULT_OFFSET, MAX_OFFSET); pinned by
 # tests/test_relay_reboot.py.
@@ -178,4 +180,27 @@ def reboot_status_of(status: Mapping[str, Any] | None) -> RebootStatus | None:
 def format_next(next_run: int | None) -> str | None:
     if next_run is None:
         return None
-    return datetime.fromtimestamp(next_run, UTC).strftime("%d.%m %H:%M UTC")
+    return when(next_run, DAY_TIME, utc=True)
+
+
+# ── the slots in words (the display zone, docs/timezone.md) ──────────────────
+def _day_before(offset: int) -> bool:
+    """West of UTC the reboot's local day is the one before (01:00 UTC on the 5th is the 4th)."""
+    at = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=REBOOT_BASE_MIN + offset)
+    return at.astimezone(zone().tz).date() < at.date()
+
+
+def reboot_clock(offset: int, *, utc: bool = True) -> str:
+    """The time of a scheduled reboot *offset* minutes after main's."""
+    return clock(REBOOT_BASE_MIN + offset, utc=utc)
+
+
+def reboot_days(offset: int) -> str:
+    """The days of the month, or the evenings before them where it is still the day before."""
+    return t("reboot_days_before" if _day_before(offset) else "reboot_days")
+
+
+def server_restart_when() -> str:
+    """For the users: when the main server restarts."""
+    return t("server_restart_when_before" if _day_before(0) else "server_restart_when",
+             time=clock(REBOOT_BASE_MIN, label=False), zone=zone_label())

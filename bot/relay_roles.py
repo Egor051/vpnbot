@@ -22,7 +22,8 @@ from services.relay_failover import (
 from services.relay_failover_monitor import RuReport, upstream_text, upstreams_text
 from services.relay_health import stage_text
 from services.relay_net import since_text
-from utils.formatting import code, format_msk_datetime, h
+from utils.display_time import DATETIME_S, when
+from utils.formatting import code, h
 
 STATUSES = ("ok", "failing", "network", "waiting", "dead", "switch_failed")
 
@@ -107,7 +108,7 @@ def screen_text(overview: Overview, checks: RuReport | None, notice: str | None 
     for row in overview.names:
         if row.moved:
             lines.append(t("rf_name_away", name=code(row.name), ip=code(row.ipv4 or "?"),
-                           at=h(format_msk_datetime(row.applied_at) if row.applied_at else "?")))
+                           at=h(when(row.applied_at, DATETIME_S) if row.applied_at else "?")))
         if row.last_error:
             lines.append(t("rf_name_failed", name=code(row.name), error=h(say(row.last_error))))
     if checks is not None:

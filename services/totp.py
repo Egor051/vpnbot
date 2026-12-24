@@ -43,6 +43,7 @@ from repositories.totp import TotpRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation
 from utils import totp as otp
+from utils.display_time import TIME, when
 
 logger = logging.getLogger(__name__)
 
@@ -444,5 +445,4 @@ def _first_match(code: str, candidates: list[tuple[int, bytes, bytes]]) -> int |
 def _lock_alert_text(user_id: int, lock_until: int) -> str:
     from i18n import t
 
-    until = time.strftime("%H:%M UTC", time.gmtime(lock_until))
-    return t("totp_lock_alert", user_id=user_id, failures=MAX_FAILURES, until=until)
+    return t("totp_lock_alert", user_id=user_id, failures=MAX_FAILURES, until=when(lock_until, TIME, utc=True))

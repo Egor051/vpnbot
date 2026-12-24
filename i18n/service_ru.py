@@ -1757,7 +1757,7 @@ PHRASES: dict[str, str] = {
     "svc_cannot_arm_reboot_timer": "таймер перезагрузки не включился. {out}",
     "svc_reboot_fires_timer": "перезагрузка через {delay} с ({unit}.timer)",
     "svc_timer": "{timer_unit}.timer: {out}",
-    "svc_reboot_utc_into_report_comes_after": "перезагрузка в {fires_at} UTC, ядро {kernel}. Отчёт придёт после запуска",
+    "svc_reboot_utc_into_report_comes_after": "перезагрузка в {fires_at}, ядро {kernel}. Отчёт придёт после запуска",
     "svc_default_kernel": "по умолчанию",
     "svc_reboot_not_scheduled": "перезагрузка отменена",
     "svc_systemctl_reboot_failed": "сервер не перезагрузился. {out}",

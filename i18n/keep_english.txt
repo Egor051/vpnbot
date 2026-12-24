@@ -276,3 +276,9 @@ install-cert
 XHTTP base
 XHTTP multi
 XHTTP antisib
+
+# Часовой пояс (docs/timezone.md): название пояса в базе IANA вводится как есть
+Europe/Berlin
+Europe
+Berlin
+ASN

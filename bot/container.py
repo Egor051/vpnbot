@@ -35,6 +35,7 @@ from services.postboot import PostbootService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
 from services.key_templates_admin import KeyTemplateService
+from services.display_zone import DisplayZoneService
 from services.packages import PackagesService
 from services.reality_rotation import RealityRotationService
 from services.site import SiteService
@@ -199,6 +200,9 @@ class Services:
     # «📦 Пакеты» (services/packages.py, docs/packages.md): the checks of main and the
     # relays, the setting, the notices, the relays' upgrades. None in test doubles.
     packages: PackagesService | None = None
+    # «🕒 Часовой пояс» (services/display_zone.py, docs/timezone.md): the zone every time is
+    # shown in. None in test doubles.
+    display_zone: DisplayZoneService | None = None
     # «🧩 Шаблоны» (services/key_templates_admin.py, docs/key-templates.md): the
     # subscription templates, the single keys' names, who sees what. None in test doubles.
     key_templates: KeyTemplateService | None = None

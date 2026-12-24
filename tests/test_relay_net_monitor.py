@@ -124,7 +124,7 @@ def test_the_card_says_the_relays_network(payload: dict[str, Any], key: str) -> 
     assert line is not None and line.startswith(t(key, name="", since="", reached=0, total=0, unreachable="")[:12])
     assert line in relay_card_text(_relay(status=payload), active_keys=0, probe=None)
     if key == "relay_net_card_egress":
-        assert "1.1.1.1:443, 8.8.8.8:443" in line and "2026-12-19" in line
+        assert "1.1.1.1:443, 8.8.8.8:443" in line and "19.12.2026" in line
 
 
 def test_an_older_agent_has_no_network_line() -> None:
@@ -147,7 +147,7 @@ def test_one_alert_after_three_failures_and_one_after_the_recovery() -> None:
     _feed(monitor, relay, EGRESS)
     assert len(bot.sent) == 1
     text, markup = bot.sent[0]
-    assert "HE3" in text and "he3" in text and "2026-12-19" in text and "1.1.1.1:443, 8.8.8.8:443" in text
+    assert "HE3" in text and "he3" in text and "19.12.2026" in text and "1.1.1.1:443, 8.8.8.8:443" in text
     assert "1 из 3" in text or "1 of 3" in text
     assert _buttons(markup) == ["admin:relay:7:basic:off", "admin:relay:7"]
     _feed(monitor, relay, EGRESS, DNS, EGRESS)
@@ -155,7 +155,7 @@ def test_one_alert_after_three_failures_and_one_after_the_recovery() -> None:
     _feed(monitor, relay, *[OK] * (OKS_TO_RECOVER - 1))
     assert len(bot.sent) == 1, "one passing check is not yet a recovery"
     _feed(monitor, relay, OK)
-    assert len(bot.sent) == 2 and "2026-12-19" in bot.sent[1][0]
+    assert len(bot.sent) == 2 and "19.12.2026" in bot.sent[1][0]
     assert _buttons(bot.sent[1][1]) == ["admin:relay:7"]
     _feed(monitor, relay, OK, OK)
     assert len(bot.sent) == 2

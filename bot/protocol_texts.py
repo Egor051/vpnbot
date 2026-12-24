@@ -31,6 +31,7 @@ from i18n import t
 from models.enums import KeyBundleKind
 from services.key_bundles import member_name, member_protocol
 from services.protocol_availability import Protocol
+from services.relay_reboot import server_restart_when
 
 X = Protocol.XRAY
 XH = Protocol.XHTTP
@@ -336,6 +337,8 @@ def _static(topic: str) -> Spec:
 
 
 _FAQ_SPECS: dict[str, Spec] = {
+    # When the main server reboots, in the display zone (docs/timezone.md).
+    "server_restart": (Block((Part("faq_server_restart", params=lambda _: {"when": server_restart_when()}),)),),
     "connect": _FAQ_CONNECT,
     "choice": _FAQ_CHOICE,
     "trouble": _FAQ_TROUBLE,
@@ -349,7 +352,6 @@ _FAQ_SPECS: dict[str, Spec] = {
     "proxy": _FAQ_PROXY,
     "fingerprint": _FAQ_FINGERPRINT,
     "mtu": _static("mtu"),
-    "server_restart": _static("server_restart"),
     "security": _FAQ_SECURITY,
     "support": _FAQ_SUPPORT,
 }

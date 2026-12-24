@@ -34,7 +34,7 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_schedule, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundles import subscription_host
 from bot.details import DetailsMiddleware
 from bot.fallback import proxy_alert_text
@@ -125,6 +125,7 @@ from services.fallback import FallbackService, ProxyAlert
 from services.domain_change import DomainChangeService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
+from services.display_zone import DisplayZoneService
 from services.packages import PackagesNotice, PackagesService
 from services.reality_rotation import RealityRotationService
 from services.ip_change import IpChangeService
@@ -1167,6 +1168,9 @@ async def _build_app(
     # the pin after a run that succeeded and the optional new-version notice.
     core_update_service = CoreUpdateService(store=db, shell=shell, users=user_service, audit=audit_service,
                                             wizard=wizard_service)
+    # «🕒 Часовой пояс» (services/display_zone.py): in force before anything is shown.
+    display_zone_service = DisplayZoneService(store=db, users=user_service, audit=audit_service)
+    await display_zone_service.load()
     # Long operations the bot watches across a lost connection and its own restart
     # (services/tracked_ops.py): a relay's deploy, a relay's packages upgrade.
     tracked_ops = TrackedOps(db)
@@ -1285,6 +1289,7 @@ async def _build_app(
         compromise=compromise_service,
         core_update=core_update_service,
         packages=packages_service,
+        display_zone=display_zone_service,
         key_templates=key_template_service,
     )
 
@@ -1436,6 +1441,7 @@ async def _build_app(
     dp.include_router(admin_domain.router)
     dp.include_router(admin_rotation.router)
     dp.include_router(admin_packages.router)
+    dp.include_router(admin_schedule.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
     dp.include_router(admin_key_templates.router)

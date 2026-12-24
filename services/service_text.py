@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import SupportsIndex
 
 from i18n import en, resolve_locale, ru, service_en, t
+from utils.display_time import when
 from utils.redact import redact_text
 
 # Around a source text inside a phrase: from the private use area, so neither a helper nor
@@ -90,6 +91,8 @@ _HEADING = re.compile(r"[A-Z]{4,}: ")
 # «linux-image (new) → 6.8 [security] [kernel]»: a state in brackets after a name.
 _BRACKETS = re.compile(r"[(<\[][a-z]{2,12}[)>\]]")
 # Arguments that are commands and names on purpose: shown as they are.
+# A moment a helper says (UTC, scripts/wizard/vpn-bot-wizard-lib iso_now).
+_UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _VERBATIM = frozenset({"cmd", "subject", "argv", "command", "remedy", "unit", "units", "path", "paths", "file", "files", "names", "name", "entry"})
 # Arguments that are one name: a text of several phrases never fits them.
 _NAMES = frozenset({"cmd", "unit", "path", "file", "name", "names", "component", "domain", "dir", "service", "host", "old", "new", "tag"})
@@ -388,6 +391,8 @@ def _fill(msg: str, args: Mapping[str, object], sources: _Sources | None, depth:
 
 def _said_argument(name: str, value: object, sources: _Sources | None, depth: int) -> str:
     text = value if isinstance(value, str) else str(value)
+    if _UTC_TIME.fullmatch(text):
+        return when(text)  # a helper's «…T01:05:00Z» in the zone people see (utils/display_time.py)
     key = _STATE_ARGS.get(name, "") + text
     if name in _STATE_ARGS and (state := t(key)) != key:
         return state

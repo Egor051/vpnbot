@@ -13,6 +13,7 @@ from adapters.github_releases import version_tuple
 from services.core_update import CoreOverview, CoreSettings, CoreState, ReleasePage
 from services.reality_rotation import RealityOverview
 from services.service_text import say
+from utils.display_time import when
 from utils.formatting import code, h
 
 
@@ -33,7 +34,7 @@ def reality_text(o: RealityOverview, notice: str | None = None) -> str:
         lines.append(t("rea_managed_line"))
     if o.grace is not None:
         lines.append(t("rea_grace_line", old=code(str(o.grace.get("old_sid") or "")), new=code(str(o.grace.get("new_sid") or "")),
-                       since=h(str(o.grace.get("since") or "")[:16].replace("T", " "))))
+                       since=h(when(o.grace.get("since"), empty="—"))))
     lines += ["", t("rea_standalone_line", keys=o.standalone_keys, owners=o.standalone_owners)]
     if o.notice_keys:
         lines.append(t("rea_notice_line", keys=o.notice_keys, owners=o.notice_owners))

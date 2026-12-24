@@ -6,7 +6,6 @@ aiogram, the way ``bot/bundles.py`` does it for subscriptions.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -19,7 +18,8 @@ from services.relay_failover import failover_state
 from services.relay_failover_monitor import upstream_text
 from services.relay_net import net_card_line, since_text
 from services.relay_personal_key import card_warning as personal_key_warning
-from services.relay_reboot import RebootStatus, format_next, reboot_status_of, slot_time
+from services.relay_reboot import RebootStatus, format_next, reboot_clock, reboot_days, reboot_status_of
+from services.schedule import minute_of
 from services.relay_health import LEVEL_ICONS, ProbeResult
 from services.relay_pairing import format_port_specs
 from services.service_text import say, say_code, service_text
@@ -32,14 +32,15 @@ from services.relays import (
     host_is_ipv4,
     personal_keys_of,
 )
-from utils.formatting import code, format_msk_datetime, h
+from utils.display_time import DATETIME_S, TIME, clock, when
+from utils.formatting import code, h
 
 # Renders a probe's one-line reason (the supervisor's ``reason``).
 ReasonFn = Callable[[ProbeResult], str]
 
 
 def until_text(epoch: int) -> str:
-    return time.strftime("%H:%M UTC", time.gmtime(epoch))
+    return when(epoch, TIME)
 
 
 def relay_health_text(probe: ProbeResult | None, reason: ReasonFn | None = None) -> str:
@@ -51,7 +52,7 @@ def relay_health_text(probe: ProbeResult | None, reason: ReasonFn | None = None)
         "relay_health_line",
         icon=LEVEL_ICONS.get(probe.level, "⚪️"),
         reason=why,
-        time=h(format_msk_datetime(probe.checked_at)),
+        time=h(when(probe.checked_at, DATETIME_S)),
     )
 
 
@@ -150,7 +151,7 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
     status: dict[str, Any] = dict(agent.last_status or {})
     if not status:
         return [t("relay_agent_status_none")]
-    lines = [t("relay_agent_status_at", at=h((agent.last_status_at or "?")[:16].replace("T", " ")))]
+    lines = [t("relay_agent_status_at", at=h(when(agent.last_status_at, empty="?")))]
     live = status.get("live_target")
     if live:
         lines.append(t("relay_agent_status_live", target=h(str(live))))
@@ -191,6 +192,12 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
     return lines
 
 
+def _calendar_clock(text: str) -> str:
+    """systemd's «HH:MM» (UTC) in the display zone; as given when it is not that."""
+    minute = minute_of(text)
+    return text if minute is None else clock(minute)
+
+
 def reboot_current_text(reboot: RebootStatus | None) -> str:
     """This relay's slot of the scheduled reboot in a few words (the reboot screen)."""
     if reboot is None:
@@ -198,7 +205,7 @@ def reboot_current_text(reboot: RebootStatus | None) -> str:
     if reboot.offset_min is None or reboot.time is None:
         return t("relay_reboot_current_invalid")
     default = t("relay_agent_status_reboot_default") if reboot.source == "default" else ""
-    return t("relay_reboot_current", time=reboot.time, offset=reboot.offset_min, default=default)
+    return t("relay_reboot_current", time=reboot_clock(reboot.offset_min), offset=reboot.offset_min, default=default)
 
 
 def reboot_lines(reboot: RebootStatus | None) -> list[str]:
@@ -210,12 +217,12 @@ def reboot_lines(reboot: RebootStatus | None) -> list[str]:
         return [t("relay_reboot_warn_invalid")]
     default = t("relay_agent_status_reboot_default") if reboot.source == "default" else ""
     if not reboot.installed:
-        return [t("relay_agent_status_reboot_not_installed", time=reboot.time, offset=reboot.offset_min,
+        return [t("relay_agent_status_reboot_not_installed", time=reboot_clock(reboot.offset_min), offset=reboot.offset_min,
                   default=default)]
-    lines = [t("relay_agent_status_reboot", time=reboot.time, offset=reboot.offset_min, default=default,
+    lines = [t("relay_agent_status_reboot", time=reboot_clock(reboot.offset_min), offset=reboot.offset_min, default=default,
                next=h(format_next(reboot.next_run) or t("relay_agent_status_reboot_no_next")))]
     if reboot.pending:
-        lines.append(t("relay_reboot_warn_pending", calendar=h(reboot.calendar)))
+        lines.append(t("relay_reboot_warn_pending", calendar=h(_calendar_clock(reboot.calendar))))
     if not reboot.running:
         lines.append(t("relay_reboot_warn_stopped", enabled=h(reboot.timer_enabled or "?"),
                        active=h(reboot.timer_active or "?")))
@@ -226,7 +233,8 @@ def reboot_screen_text(relay: Relay, auto: int) -> str:
     """«🔁 Перезагрузка по расписанию»: what the relay does now and the bot's proposal."""
     reboot = reboot_status_of(relay.agent.last_status if relay.agent is not None else None)
     lines = [t("relay_reboot_screen", name=code(relay.name), current=reboot_current_text(reboot),
-               auto=auto, auto_time=slot_time(auto))]
+               auto=auto, auto_time=reboot_clock(auto),
+               main_time=reboot_clock(0), days=reboot_days(0))]
     extra = reboot_lines(reboot)
     if extra:
         lines.append("")
