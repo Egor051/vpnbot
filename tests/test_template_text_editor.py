@@ -207,6 +207,7 @@ async def test_a_new_template_from_text(estate: _TplEstate, services: Any) -> No
 async def test_a_large_template_goes_out_and_comes_back_as_a_file(estate: _TplEstate, services: Any) -> None:  # noqa: F811
     names = [f"r{i}" for i in range(MEMBERS_MAX // 5)]
     estate.catalog.replace(relay_snapshot(*(make_relay(i, name) for i, name in enumerate(names, start=1))))
+    estate.svc.servers_changed = None  # these relays are not in the database
     members = [TemplateMember(member, f"relay:{name}", "{flag} " + "я" * 20 + " {rand}" + "{city}" * 10) for name in names
                for member in ("xray_tcp", "hysteria2", "xray_http_base", "xray_http_multi", "xray_http_antisib")]
     await estate.svc.save_placeholder(ADMIN, Placeholder("city"))

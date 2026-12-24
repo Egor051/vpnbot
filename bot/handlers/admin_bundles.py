@@ -20,9 +20,8 @@ a bot that restarts continues it in the same message (:func:`run_bulk`).
 Superadmin only, and inert while ``SUBSCRIPTION_ENABLED`` is false — every
 handler checks both itself, so a replayed callback is refused, not just hidden.
 
-The relay card's «Добавить в подписки» / «Убрать из подписок»
-(bot/handlers/admin_relays.py) run a scoped twin of these operations through the
-SAME :data:`runner`, so only one bulk run of either kind goes at a time.
+«🖥 Серверы» (bot/handlers/admin_servers.py) adds the members of one server and closes a
+server through the SAME :data:`runner`, so only one bulk run of any kind goes at a time.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine
-from typing import Any
+from typing import Any, Protocol
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
@@ -308,17 +307,33 @@ async def drop_run(services: Services) -> None:
         await ops.drop(BULK_OP, BULK_TARGET)
 
 
-async def run_bulk(
+async def note_run(services: Services, data: dict[str, Any], **more: Any) -> None:
+    """Add *more* to the stored run's *data* (the one given to :func:`run_bulk`)."""
+    data.update(more)
+    ops = getattr(services, "tracked_ops", None)
+    if ops is not None:
+        await ops.annotate(BULK_OP, BULK_TARGET, more)
+
+
+class BulkResult(Protocol):
+    """What a bulk run answers: its report's data, with what a stopping bot left undone."""
+
+    @property
+    def remaining(self) -> int: ...
+
+
+async def run_bulk[Result: BulkResult](
     services: Services,
     screen: StoredMessage,
     actor_user_id: int,
     data: dict[str, Any],
     title: str,
-    work: Callable[[ProgressReporter], Awaitable[ReconcileSummary]],
-    result: Callable[[ReconcileSummary], Awaitable[tuple[str, InlineKeyboardMarkup]]],
+    work: Callable[[ProgressReporter], Awaitable[Result]],
+    result: Callable[[Result], Awaitable[tuple[str, InlineKeyboardMarkup]]],
     back: InlineKeyboardMarkup,
     *,
     timer: Timer | None = None,
+    paused: str = "aio_report_paused",
 ) -> None:
     """A confirmed bulk run (plain *title*): progress while it goes, *result*'s report when it is done.
 
@@ -335,7 +350,7 @@ async def run_bulk(
         await progress.start()
         summary = await progress.view.run(work(progress))
         if summary.remaining and getattr(services, "tracked_ops", None) is not None:
-            await progress.view.finish(t("aio_report_paused", remaining=summary.remaining), None)
+            await progress.view.finish(t(paused, remaining=summary.remaining), None)
             return
         text, markup = await result(summary)
         await drop_run(services)

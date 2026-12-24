@@ -39,12 +39,12 @@ from bot.fsm.states import AdminCreateKeyStates, AdminAnnouncementStates, AdminE
 from bot.guards import require_superadmin, require_moderator_or_admin
 from bot.handlers.admin_dashboard import stop_server_status_auto_refresh
 from bot.handlers.common import (
-    RELAY_PROTOCOLS,
     answer_callback_error,
     answer_message_error,
     chosen_relay,
+    single_key_routes,
+    single_member,
     config_delivery,
-    offered_relays,
     parse_int_callback,
     recipient_locale,
     service_error_text,
@@ -94,7 +94,7 @@ from models.enums import AccessRequestStatus, UserRole, VpnKeyType
 from services.errors import AccessDenied
 from services.notes import NoteValidationError, normalize_note
 from services.protocol_availability import Protocol
-from services.relay import require_relay_for_issue
+from services.relay import require_server_for_issue
 from services.user_locks import UserLockManager
 from utils.display_time import parse_local, when, zone_label
 from utils.formatting import h
@@ -1719,8 +1719,8 @@ async def admin_issue_type_selected(callback: CallbackQuery, state: FSMContext, 
         if not await protocol_offered(services, key_type):
             await safe_callback_answer(callback, t("protocol_unavailable"), show_alert=True)
             return
-        await safe_callback_answer(callback)
         if transport == "http":
+            await safe_callback_answer(callback)
             # VLESS (HTTP) goes through the transport-profile step before the note.
             await state.set_state(AdminCreateKeyStates.waiting_xhttp_profile)
             await state.update_data(owner_user_id=owner_user_id)
@@ -1737,6 +1737,11 @@ async def admin_issue_type_selected(callback: CallbackQuery, state: FSMContext, 
         await answer_callback_error(callback, exc)
 
 
+def _wizard_member(data: dict[str, Any]) -> str:
+    return single_member(
+        str(data.get("key_type") or ""), str(data.get("transport") or "tcp"), str(data.get("xhttp_profile") or "base"))
+
+
 async def _admin_prompt_route_or_note(
     callback: CallbackQuery,
     state: FSMContext,
@@ -1749,20 +1754,22 @@ async def _admin_prompt_route_or_note(
 ) -> None:
     """The admin twin of the user wizard's step: «Подключение» or straight to the note.
 
-    Same source as the user flow (``bot.handlers.common.offered_relays``), so the
-    two wizards can never disagree on which relays are offered.
+    Same source as the user flow (``bot.handlers.common.single_key_routes``), so the
+    two wizards can never disagree on which servers are offered. The admin issues what a
+    server gives to the admins only, too; a refusal comes before the button is answered.
     """
     assert callback.message is not None
+    direct, relays = single_key_routes(services, single_member(key_type, transport, xhttp_profile), admin=True)
+    await safe_callback_answer(callback)
     await state.update_data(owner_user_id=owner_user_id, key_type=key_type, transport=transport, relay=None)
     if xhttp_profile is not None:
         await state.update_data(xhttp_profile=xhttp_profile)
-    relays = offered_relays(services) if key_type in RELAY_PROTOCOLS else []
     if relays:
         await state.set_state(AdminCreateKeyStates.waiting_route)
         await safe_edit_message_text(
             callback.message,
             t("choose_relay_route"),
-            reply_markup=admin_relay_route_keyboard(owner_user_id, relays),
+            reply_markup=admin_relay_route_keyboard(owner_user_id, relays, direct=direct),
         )
         return
     await state.set_state(AdminCreateKeyStates.waiting_note)
@@ -1806,6 +1813,7 @@ async def admin_issue_route(callback: CallbackQuery, state: FSMContext, services
                 await safe_callback_answer(callback, t("relay_unavailable"), show_alert=True)
                 return
             relay = chosen.name
+        require_server_for_issue(services.relays.snapshot, relay, _wizard_member(data), admin=True)
         await safe_callback_answer(callback)
         await state.set_state(AdminCreateKeyStates.waiting_note)
         await state.update_data(relay=relay, note_prompt_msg_id=callback.message.message_id)
@@ -1846,7 +1854,6 @@ async def admin_issue_xhttp_profile(callback: CallbackQuery, state: FSMContext, 
         if profile not in XHTTP_PROFILE_CHOICES:
             await safe_callback_answer(callback, t("xhttp_profile_invalid"), show_alert=True)
             return
-        await safe_callback_answer(callback)
         await _admin_prompt_route_or_note(
             callback,
             state,
@@ -2129,10 +2136,9 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
                 raise AccessDenied(t("cannot_issue_to_blocked"))
             profile = TelegramUserProfile(owner.telegram_user_id, owner.username, owner.first_name)
             rate_limiter.check(callback.from_user.id, "key_create", 20)
-            # A relay switched off or deleted while the confirm screen was open is
-            # refused before the wizard is cleared, so the admin sees why.
-            if relay:
-                require_relay_for_issue(services.relays.snapshot, relay)
+            # A relay switched off or deleted, or a server closed, while the confirm screen
+            # was open is refused before the wizard is cleared, so the admin sees why.
+            require_server_for_issue(services.relays.snapshot, relay, _wizard_member(data), admin=True)
             await state.clear()
             await safe_callback_answer(callback, t("creating_key"))
             if key_type == VpnKeyType.XRAY.value:

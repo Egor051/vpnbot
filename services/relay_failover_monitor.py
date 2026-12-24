@@ -43,7 +43,7 @@ from models.dto import Relay
 from repositories.key_templates import KeyTemplateRepository
 from services.service_text import say
 from services.errors import ServiceError
-from services.relay import RelaySnapshot, basic_visible_child, relay_available
+from services.relay import RelaySnapshot, relay_available
 from services.relay_failover import MAIN, FailoverState, RelayFailoverService, failover_report, failover_state, forwarded
 from services.relay_health import AdminsUnreachable, ProbeResult, deliver_to_admins, stage_text, tls_probe
 from services.relay_net import MetaStore, since_text
@@ -647,12 +647,11 @@ class RuChecks(_Alerts):
                                      {"host": h(uncovered)}, "cert"))
             elif wanted or self.failover.backup_candidate(snapshot.enabled) is None:
                 found.append(Problem("no_backup", "rf_ru_problem_no_backup"))
-        main_visible = await self.relays.relays.main_basic_visible()
         for template in await self.templates.list_all():
             short, fewest, empty = 0, 2, 0
             bad: dict[str, None] = {}  # an ordered set
             for relays, count in issued.get(template.id, {}).items():
-                hops = first_hops(template.kind, relays, snapshot, main_visible=main_visible)
+                hops = first_hops(template.id, relays, snapshot)
                 if not hops:
                     empty += count  # served nothing at all: every relay of its keys is off
                     continue
@@ -674,14 +673,16 @@ class RuChecks(_Alerts):
         return found
 
 
-def first_hops(kind: str, relays: Iterable[str | None], snapshot: RelaySnapshot, *, main_visible: bool) -> list[str]:
-    """The check keys (``direct``, ``relay:<name>``) of the servers a subscription of *kind*
-    with keys through *relays* serves now, as services/key_bundles.served_children does: no
-    relay that is switched off, and a basic one without the servers hidden from «базовые» —
-    unless that would leave nothing."""
+def first_hops(template_id: int | None, relays: Iterable[str | None], snapshot: RelaySnapshot) -> list[str]:
+    """The check keys (``direct``, ``relay:<name>``) of the servers a subscription of
+    *template_id* with keys through *relays* serves now, as
+    services/key_bundles.served_children does: no relay that is switched off, no server whose
+    policy leaves it out — unless that would leave nothing."""
     servable = sorted((r for r in relays if r is None or relay_available(snapshot, r)), key=snapshot.group_of)
-    if kind == "basic":
-        servable = [r for r in servable if basic_visible_child(snapshot, r, main_visible=main_visible)] or servable
+    servable = (
+        [r for r in servable if snapshot.policy(r).serves_any(template_id)]
+        or [r for r in servable if not snapshot.policy(r).closed_for_subs] or servable
+    )
     return ["direct" if relay is None else f"relay:{relay}" for relay in servable]
 
 

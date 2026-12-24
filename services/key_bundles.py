@@ -39,7 +39,7 @@ from services.key_templates import BundleTemplate, expand
 from services.notes import normalize_note
 from services.protocol_availability import Protocol
 from services.protocol_modules import ProtocolModulesService
-from services.relay import RelayCatalog, RelaySnapshot, basic_visible_child, relay_available
+from services.relay import MAIN_TITLE, RelayCatalog, RelaySnapshot, relay_available, server_protocol, server_title
 from services.users import UserService
 from services.xray import XrayService
 
@@ -277,14 +277,12 @@ class ServedChildren:
     keys: tuple[VpnKey, ...]
     # Active children left out because their relay is switched off, deleted or unknown.
     relay_off: tuple[VpnKey, ...] = ()
-    # BASIC: every server with a child here is hidden «в базовых», so the
-    # subscription is served unfiltered rather than empty (fail-open).
+    # The servers' policies leave nothing of it, so it is served in spite of them rather
+    # than empty (fail-open).
     fail_open: bool = False
 
 
-def served_children(
-    kind: KeyBundleKind, keys: Iterable[VpnKey], relays: RelaySnapshot, *, main_basic_visible: bool
-) -> ServedChildren:
+def served_children(template_id: int | None, keys: Iterable[VpnKey], relays: RelaySnapshot) -> ServedChildren:
     """THE answer to «which children does this subscription serve, in which order».
 
     The subscription endpoint renders exactly these (subscription_server/render.py)
@@ -295,12 +293,12 @@ def served_children(
     * Only ACTIVE children, in the composition seam's order (:func:`subscription_sort_key`).
     * A child whose relay is switched off, deleted or unknown is left out
       (``relay_off``): its link would need a host the bot refuses to invent.
-    * A BASIC subscription leaves out the children of every server switched out of
-      «👁 в базовых» — the main server's flag (*main_basic_visible*) for direct
-      children, a relay's ``basic_visible`` for its own. Fail-open: when that would
-      leave nothing to serve, every servable child is served (``fail_open``) — an
-      empty subscription would 404 and leave the client with nothing. EXTENDED
-      subscriptions serve every child.
+    * A child the policy of its server does not serve (docs/servers.md) is left out: the
+      server is not «в подписках», is closed, is hidden in the subscription's template
+      (*template_id*) or has the protocol switched off. Fail-open: when that would leave
+      nothing, the subscription is served in spite of the policies (``fail_open``), the keys
+      of a closed server only when there is nothing else — an empty subscription would 404
+      and leave the client with nothing.
     """
     ordered = sorted(
         (key for key in keys if key.status is VpnKeyStatus.ACTIVE),
@@ -313,12 +311,16 @@ def served_children(
             relay_off.append(key)
         else:
             servable.append(key)
-    if kind is not KeyBundleKind.BASIC:
-        return ServedChildren(tuple(servable), tuple(relay_off))
-    visible = [key for key in servable if basic_visible_child(relays, key.relay, main_visible=main_basic_visible)]
+    visible = [key for key in servable if policy_serves(relays, key, template_id)]
     if visible or not servable:
         return ServedChildren(tuple(visible), tuple(relay_off))
-    return ServedChildren(tuple(servable), tuple(relay_off), fail_open=True)
+    spared = [key for key in servable if not relays.policy(key.relay).closed_for_subs]
+    return ServedChildren(tuple(spared or servable), tuple(relay_off), fail_open=True)
+
+
+def policy_serves(relays: RelaySnapshot, key: VpnKey, template_id: int | None) -> bool:
+    """Whether the policy of *key*'s server serves it in a subscription of *template_id*."""
+    return relays.policy(key.relay).serves(server_protocol(key_member_name(key)), template_id)
 
 
 def child_audit_name(key: VpnKey) -> str:
@@ -397,12 +399,12 @@ class ReconcileSkipReason(StrEnum):
     WOULD_EMPTY = "would_empty"
 
 
-class RelayMembersAction(StrEnum):
-    """What :meth:`KeyBundleService.reconcile_relay_members` does with one relay."""
+class ServerMembersAction(StrEnum):
+    """What :meth:`KeyBundleService.reconcile_server_members` does with one server's members."""
 
-    # Create the relay's missing members in every active bundle.
+    # Create the server's missing members in every active bundle.
     ADD = "add"
-    # Remove every member of the relay from every active bundle.
+    # Remove every member of the server from every active bundle.
     REMOVE = "remove"
 
 
@@ -598,6 +600,19 @@ class KeyBundleService:
         # services take their own per-user and per-backend locks underneath, and
         # nothing else ever takes this one, so no cycle is possible.
         self._lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def still(self) -> AsyncIterator[None]:
+        """No bundle operation runs until the block ends: no key is on its way into a
+        subscription (services/servers.py)."""
+        async with self._lock:
+            yield
+
+    async def settle(self) -> None:
+        """Wait until the bundle operation that is running now, if any, is over: what starts
+        after it sees the policies as they are now."""
+        async with self.still():
+            pass
 
     @asynccontextmanager
     async def composition(self, bundle_id: int) -> AsyncIterator[tuple[KeyBundle, tuple[VpnKey, ...]]]:
@@ -1006,55 +1021,47 @@ class KeyBundleService:
 
         return await self._reconcile_each(one, on_progress=on_progress, should_stop=should_stop)
 
-    async def reconcile_relay_members(
+    async def reconcile_server_members(
         self,
-        relay: str,
-        action: RelayMembersAction,
+        server: str | None,
+        action: ServerMembersAction,
         *,
         actor_user_id: int,
         dry_run: bool = False,
+        snapshot: RelaySnapshot | None = None,
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> ReconcileSummary:
-        """Add or remove the members of ONE relay in every active bundle.
+        """Add or remove the members of ONE server — a relay's name, None: the main server —
+        in every active bundle: the scoped twin of :meth:`reconcile_all` behind «🖥 Серверы»
+        (services/servers.py), with its guarantees and its progress / stop contract.
 
-        The scoped twin of :meth:`reconcile_all` behind the relay card's «Добавить
-        в подписки» / «Убрать из подписок». Nothing but the members of *relay* is
-        ever touched: not the kind, not the direct children, not the VLESS (HTTP)
-        ones, not another relay's.
+        * **add** — the members a new bundle of the bundle's template would get through
+          *server* are created where missing, for the bundle's owner, with its note, the
+          children's shared ``expires_at`` and the existing VLESS fingerprint. Nothing else is
+          touched. Refused up front unless subscriptions get keys through *server*.
+        * **remove** — every child of *server* goes through :meth:`_delete_child`, the very
+          path a bundle delete uses. A bundle that would be left with nothing to serve first
+          gets the members of its template it lacks on the other servers; when there are
+          none it is skipped (``WOULD_EMPTY``) and keeps its keys.
 
-        * **add** — the members a new bundle of the bundle's own kind would get
-          through *relay* (basic: VLESS (TCP) + Hysteria2, extended: those plus the
-          VLESS (HTTP) profiles; a protocol switched off is left out, exactly as on
-          creation) are created where missing, for the bundle's owner, with its
-          note, the children's shared ``expires_at`` and the existing VLESS
-          fingerprint. A member of *relay* left mid-removal by an earlier failure
-          is removed and its slot filled afresh. Refused up front for a relay that
-          is switched off (``err_relay_subs_add_disabled``).
-        * **remove** — every child of *relay* goes through :meth:`_delete_child`,
-          the very path a bundle delete uses.
-
-        The guarantees are those of :meth:`reconcile_composition`: creates first,
-        rolled back if one fails (``FAILED``); then deletes, a failure stops the
-        bundle (``PARTIAL``) and a re-run finishes it; the subscription token never
-        changes; an anomalous bundle (mixed expiry, duplicates, a non-active child
-        holding a target slot, a degraded backend, …) is skipped with the reason.
-        Same progress / stop contract as :meth:`reconcile_all`. Superadmin only.
+        *snapshot*: the policies to plan by (a dry run of what is not saved yet). Superadmin only.
         """
         self._require_enabled()
-        action = RelayMembersAction(action)
+        action = ServerMembersAction(action)
         await self.users.require_superadmin(actor_user_id)
-        if action is RelayMembersAction.ADD and not relay_available(self.relays.snapshot, relay):
+        relays = snapshot if snapshot is not None else self.relays.snapshot
+        if action is ServerMembersAction.ADD and server not in relays.subscription_servers:
             raise InvalidOperation(
-                "Выключенный relay нельзя добавить в подписки",
-                key="err_relay_subs_add_disabled",
-                params={"relay": relay},
+                "subscriptions get no keys through this server", key="err_srv_add_off",
+                params={"server": server_title(relays, server)},
             )
 
         async def one(bundle_id: int) -> ReconcileResult:
             async with self._lock:
                 bundle = await self._get_bundle(bundle_id)
-                plan = await self._plan_relay_members(bundle, relay, action)
+                plan = await self._plan_server_members(
+                    bundle, server, action, snapshot if snapshot is not None else self.relays.snapshot)
                 if isinstance(plan, ReconcileResult):
                     return plan
                 if dry_run:
@@ -1208,23 +1215,58 @@ class KeyBundleService:
                 return backend
         return None
 
-    async def _plan_relay_members(
-        self, bundle: KeyBundle, relay: str, action: RelayMembersAction
+    async def _plan_server_members(
+        self, bundle: KeyBundle, server: str | None, action: ServerMembersAction, relays: RelaySnapshot
     ) -> _ReconcilePlan | ReconcileResult:
-        """The scoped plan for *relay*'s members of *bundle*, or a NOOP/SKIPPED result.
-
-        Reads only. Only children with ``relay == relay`` are ever planned for
-        creation or deletion; everything else is read to decide whether the bundle
-        is sound enough to touch (add) or would be left empty (remove).
-        """
+        """The scoped plan for *server*'s members of *bundle*, or a NOOP/SKIPPED result. Reads
+        only. Children of the other servers are read to decide whether the bundle is sound
+        enough to touch, never changed."""
         if bundle.status is not KeyBundleStatus.ACTIVE:
             return _skipped_result(bundle, ReconcileSkipReason.NOT_ACTIVE, (bundle.status.value,))
-        scope = (("relay", relay), ("relay_action", action.value))
+        scope = (("server", server or MAIN_TITLE), ("server_action", action.value))
         children = await self.bundles.list_keys_of_bundle(bundle.id)
-        own = [key for key in children if key.relay == relay]
-        if action is RelayMembersAction.REMOVE:
-            return self._plan_relay_removal(bundle, children, own, scope)
+        own = [key for key in children if key.relay == server]
+        if action is ServerMembersAction.REMOVE:
+            return await self._plan_server_removal(bundle, children, own, scope, relays)
 
+        # The bundle's own template (docs/key-templates.md) says which members go through
+        # a server; a template with none through this one has nothing to add here.
+        included, off = await self._resolve_composition(bundle.kind, await self._own_template(bundle), relays)
+        target = [member for member in included if member.relay == server]
+        if not target:
+            if any(member.relay == server for member in off):
+                return _skipped_result(bundle, ReconcileSkipReason.NO_MEMBERS)
+            return _noop_result(bundle)
+        sound = self._sound_to_add(bundle, children)
+        if isinstance(sound, ReconcileResult):
+            return sound
+        slots, expires_at, fingerprint = sound
+        target_slots = {_member_slot(member) for member in target}
+        inactive_own = [key for key in own if key.status is not VpnKeyStatus.ACTIVE]
+        stale = [
+            key for key in inactive_own if key.status not in _REMOVAL_STATUSES and child_slot(key) in target_slots
+        ]
+        if stale:
+            return _skipped_result(
+                bundle,
+                ReconcileSkipReason.INACTIVE_CHILD,
+                tuple(f"{child_audit_name(key)}#{key.id}: {key.status.value}" for key in stale),
+            )
+        create = tuple(member for member in target if _member_slot(member) not in slots)
+        # A child of this server whose removal did not finish (a failed rollback or
+        # delete) was meant to go: finish it; its slot counts as empty above and is
+        # filled by a fresh create first. Any other child — active or not, inside
+        # the target or outside it — is left exactly as it is.
+        delete = tuple(sorted((key for key in inactive_own if key.status in _REMOVAL_STATUSES), key=lambda key: key.id))
+        if not create and not delete:
+            return _noop_result(bundle)
+        return self._scoped_plan(bundle, create, delete, expires_at, fingerprint, scope, "key_bundle_server_members_added")
+
+    def _sound_to_add(
+        self, bundle: KeyBundle, children: Sequence[VpnKey]
+    ) -> tuple[set[tuple[str, str | None]], str | None, str | None] | ReconcileResult:
+        """The slots taken by *bundle*'s active children, their shared expiry and VLESS
+        fingerprint — or why nothing can be added to it."""
         unsupported = [key for key in children if key.key_type not in _BUNDLE_CHILD_TYPES]
         if unsupported:
             return _skipped_result(
@@ -1232,19 +1274,6 @@ class KeyBundleService:
                 ReconcileSkipReason.UNSUPPORTED_CHILD,
                 tuple(f"{key.key_type.value}#{key.id}" for key in unsupported),
             )
-        # The bundle's own template (docs/key-templates.md) says which members go through
-        # a relay; a template with none through this one has nothing to add here.
-        own_template = await self._own_template(bundle)
-        composition = (
-            template_composition(own_template, (relay,), self.relays.snapshot.locations) if own_template is not None
-            else bundle_composition(bundle.kind, relays=(relay,))
-        )
-        wanted = [member for member in composition if member.relay == relay]
-        if own_template is not None and not wanted:
-            return _noop_result(bundle)
-        target = [member for member in wanted if await self._member_enabled(member)]
-        if not target:
-            return _skipped_result(bundle, ReconcileSkipReason.NO_MEMBERS)
         active = [key for key in children if key.status is VpnKeyStatus.ACTIVE]
         if not active:
             return _skipped_result(bundle, ReconcileSkipReason.NO_ACTIVE_CHILDREN)
@@ -1264,47 +1293,17 @@ class KeyBundleService:
         expires_at = next(iter(expiries))
         if expires_at is not None and expires_at <= self.clock.now():
             return _skipped_result(bundle, ReconcileSkipReason.EXPIRED, (expires_at,))
+        return set(by_slot), expires_at, _bundle_fingerprint(active, self.relays.snapshot)
 
-        target_slots = {_member_slot(member) for member in target}
-        inactive_own = [key for key in own if key.status is not VpnKeyStatus.ACTIVE]
-        stale = [
-            key for key in inactive_own if key.status not in _REMOVAL_STATUSES and child_slot(key) in target_slots
-        ]
-        if stale:
-            return _skipped_result(
-                bundle,
-                ReconcileSkipReason.INACTIVE_CHILD,
-                tuple(f"{child_audit_name(key)}#{key.id}: {key.status.value}" for key in stale),
-            )
-        create = tuple(member for member in target if _member_slot(member) not in by_slot)
-        # A child of this relay whose removal did not finish (a failed rollback or
-        # delete) was meant to go: finish it; its slot counts as empty above and is
-        # filled by a fresh create first. Any other child — active or not, inside
-        # the target or outside it — is left exactly as it is.
-        delete = tuple(sorted((key for key in inactive_own if key.status in _REMOVAL_STATUSES), key=lambda key: key.id))
-        if not create and not delete:
-            return _noop_result(bundle)
-        degraded = self._degraded_backend(create, delete)
-        if degraded is not None:
-            return _skipped_result(bundle, ReconcileSkipReason.BACKEND_DEGRADED, (degraded.value,))
-        return _ReconcilePlan(
-            kind_after=bundle.kind,
-            create=create,
-            delete=delete,
-            expires_at=expires_at,
-            fingerprint=_bundle_fingerprint(active, self.relays.snapshot),
-            scope=scope,
-            applied_action="key_bundle_relay_members_added",
-        )
-
-    def _plan_relay_removal(
+    async def _plan_server_removal(
         self,
         bundle: KeyBundle,
         children: list[VpnKey],
         own: list[VpnKey],
         scope: tuple[tuple[str, str], ...],
+        relays: RelaySnapshot,
     ) -> _ReconcilePlan | ReconcileResult:
-        """Remove every child of the relay — the rest is read only to see whether the
+        """Remove every child of the server — the rest is read only to see whether the
         subscription would be left serving nothing."""
         if not own:
             return _noop_result(bundle)
@@ -1315,37 +1314,50 @@ class KeyBundleService:
                 ReconcileSkipReason.UNSUPPORTED_CHILD,
                 tuple(f"{key.key_type.value}#{key.id}" for key in unsupported),
             )
-        # «Would empty» counts what the endpoint would actually SERVE: an active
-        # child that is direct or rides a relay available right now. An active
-        # child of a relay switched off is skipped by the renderer, so it keeps
-        # nothing alive — and removing such children loses nothing either.
-        snapshot = self.relays.snapshot
 
-        def served(key: VpnKey) -> bool:
-            return key.status is VpnKeyStatus.ACTIVE and (
-                key.relay is None or relay_available(snapshot, key.relay)
-            )
+        # «Would empty» counts what the endpoint would really SERVE (served_children): an
+        # active child of the main server or of a relay available right now, whatever its
+        # policy hides — but not of a server that is closed too. An active child of a relay
+        # switched off keeps nothing alive, and removing such children loses nothing either.
+        def rendered(key: VpnKey) -> bool:
+            return key.status is VpnKeyStatus.ACTIVE and (key.relay is None or relay_available(relays, key.relay))
 
-        own_ids = {key.id for key in own}
-        survivors = [key for key in children if key.id not in own_ids and served(key)]
-        if not survivors and any(served(key) for key in own):
-            return _skipped_result(
-                bundle,
-                ReconcileSkipReason.WOULD_EMPTY,
-                tuple(f"{child_audit_name(key)}#{key.id}" for key in own if served(key)),
-            )
         delete = tuple(sorted(own, key=lambda key: key.id))
-        degraded = self._degraded_backend((), delete)
+        own_ids = {key.id for key in own}
+        survives = any(key.id not in own_ids and rendered(key) and not relays.policy(key.relay).closed_for_subs
+                       for key in children)
+        if survives or not any(rendered(key) for key in own):
+            return self._scoped_plan(bundle, (), delete, None, None, scope, "key_bundle_server_members_removed")
+        nothing_left = _skipped_result(
+            bundle,
+            ReconcileSkipReason.WOULD_EMPTY,
+            tuple(f"{child_audit_name(key)}#{key.id}" for key in own if rendered(key)),
+        )
+        included, _off = await self._resolve_composition(bundle.kind, await self._own_template(bundle), relays)
+        if not included:
+            return nothing_left
+        sound = self._sound_to_add(bundle, children)
+        if isinstance(sound, ReconcileResult):
+            return sound
+        slots, expires_at, fingerprint = sound
+        # A key that was revoked by itself is not issued anew behind the admin's back.
+        slots |= {child_slot(key) for key in children
+                  if key.status is not VpnKeyStatus.ACTIVE and key.status not in _REMOVAL_STATUSES}
+        create = tuple(member for member in included if _member_slot(member) not in slots)
+        if not create:
+            return nothing_left
+        return self._scoped_plan(bundle, create, delete, expires_at, fingerprint, scope, "key_bundle_server_members_removed")
+
+    def _scoped_plan(
+        self, bundle: KeyBundle, create: tuple[BundleMember, ...], delete: tuple[VpnKey, ...],
+        expires_at: str | None, fingerprint: str | None, scope: tuple[tuple[str, str], ...], action: str,
+    ) -> _ReconcilePlan | ReconcileResult:
+        degraded = self._degraded_backend(create, delete)
         if degraded is not None:
             return _skipped_result(bundle, ReconcileSkipReason.BACKEND_DEGRADED, (degraded.value,))
         return _ReconcilePlan(
-            kind_after=bundle.kind,
-            create=(),
-            delete=delete,
-            expires_at=None,
-            fingerprint=None,
-            scope=scope,
-            applied_action="key_bundle_relay_members_removed",
+            kind_after=bundle.kind, create=create, delete=delete, expires_at=expires_at,
+            fingerprint=fingerprint, scope=scope, applied_action=action,
         )
 
     async def _apply_reconcile(
@@ -1535,39 +1547,53 @@ class KeyBundleService:
         return template
 
     async def _resolve_composition(
-        self, kind: KeyBundleKind = KeyBundleKind.EXTENDED, template: BundleTemplate | None = None
+        self, kind: KeyBundleKind = KeyBundleKind.EXTENDED, template: BundleTemplate | None = None,
+        snapshot: RelaySnapshot | None = None,
     ) -> tuple[tuple[BundleMember, ...], tuple[BundleMember, ...]]:
         """Split the composition seam into (included, skipped-because-disabled).
 
-        Relay members are asked for only for the relays that are enabled and
-        marked «в подписках»: any other relay is not part of the composition at
-        all (rather than "skipped"), so a deployment without a relay — or with one
-        kept out of subscriptions — never sees it named here.
+        Members are asked for only for the servers subscriptions get keys through
+        (``RelaySnapshot.subscription_servers``): any other one, the main server included, is
+        not part of the composition at all (rather than "skipped"), so a deployment without a
+        relay — or with one kept out of subscriptions — never sees it named here.
         """
-        relays = tuple(relay.name for relay in self.relays.snapshot.for_subscriptions)
+        relays = snapshot if snapshot is not None else self.relays.snapshot
+        servers = relays.subscription_servers
+        names = tuple(server for server in servers if server is not None)
         included: list[BundleMember] = []
         skipped: list[BundleMember] = []
         composition = (
-            template_composition(template, relays, self.relays.snapshot.locations)
+            template_composition(template, names, relays.locations)
             if template is not None
-            else bundle_composition(kind, relays=relays)
+            else bundle_composition(kind, relays=names)
         )
         for member in composition:
-            if await self._member_enabled(member):
+            if member.relay not in servers:
+                continue
+            if await self._member_enabled(member, relays):
                 included.append(member)
             else:
                 skipped.append(member)
         return tuple(included), tuple(skipped)
 
-    async def _member_enabled(self, member: BundleMember) -> bool:
+    async def template_served(self, template: BundleTemplate, relays: RelaySnapshot) -> bool:
+        """Whether a subscription made from *template* under the policies of *relays* would
+        serve any key as they mean it (not failing open)."""
+        included, _off = await self._resolve_composition(KeyBundleKind(template.kind), template, relays)
+        return any(relays.policy(member.relay).serves(server_protocol(member_name(member)), template.id)
+                   for member in included)
+
+    async def _member_enabled(self, member: BundleMember, relays: RelaySnapshot) -> bool:
         """Whether *member*'s backend is switched on right now.
 
         Mirrors exactly what gates the single-key create path for that protocol:
         the protocol-module toggle plus the protocol's own ``.env`` flags. A
-        disabled backend is a normal state, never an error. A relay member
-        additionally needs its relay to be enabled right now.
+        disabled backend is a normal state, never an error. The protocol must be on
+        for the member's server too, and a relay enabled right now.
         """
-        if member.relay is not None and not relay_available(self.relays.snapshot, member.relay):
+        if member.relay is not None and not relay_available(relays, member.relay):
+            return False
+        if not relays.policy(member.relay).issues(server_protocol(member_name(member))):
             return False
         # Removed from the host (uninstall marker): off whatever the toggle says. The
         # real modules service already folds this into is_enabled; asked here too so
@@ -1610,6 +1636,7 @@ class KeyBundleService:
                 transport=member.transport,
                 xhttp_profile=member.xhttp_profile,
                 relay=member.relay,
+                in_bundle=True,
             )
             return result.key
         # Hysteria2 has no TLS fingerprint knob, so *fingerprint* is ignored here
@@ -1622,6 +1649,7 @@ class KeyBundleService:
                 expires_at,
                 allow_pending_owner,
                 relay=member.relay,
+                in_bundle=True,
             )
             return result.key
         raise InvalidOperation(

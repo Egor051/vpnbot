@@ -419,7 +419,7 @@ SQLite — локальный backend хранилища; путь по умол
 - ключи и прокси: `vpn_keys`, `key_bundles`, `bundle_templates`, `trial_key_requests`, `proxy_entries`,
   `proxy_accesses`;
 - трафик: `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`;
-- relay и DNS: `relays`, `relay_pairings`, `relay_names`, `dns_records`, `failover_names`;
+- relay и DNS: `relays`, `server_policies`, `server_hidden_templates`, `relay_pairings`, `relay_names`, `dns_records`, `failover_names`;
 - WARP: `warp_settings`, `warp_split_sources`, `warp_split_prefixes`, `warp_split_exclusions`,
   `warp_split_baseline`, `warp_split_pending`, `warp_split_runs`;
 - бот и сервер: `audit_log`, `announcement_batches`, `announcement_deliveries`,
@@ -439,6 +439,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/protocol-install.ru.md](docs/protocol-install.ru.md) | Установка протокола из бота («📦 Установить» в модулях протоколов): режим мастера `protocol`, его план, verify и откат. |
 | [docs/protocol-uninstall.ru.md](docs/protocol-uninstall.ru.md) | Выключить протокол в боте или удалить его с сервера. |
 | [docs/subscription.ru.md](docs/subscription.ru.md) | Эндпоинт all-in-one подписки (`python -m subscription_server`, `GET /sub/{token}`): ключи бандла одной base64-подпиской. |
+| [docs/servers.ru.md](docs/servers.ru.md) | «🖥 Серверы»: что выдаётся через main и через каждый relay — в подписках, в каких шаблонах скрыт, кому одиночные ключи, какие протоколы; переключатели ничего не удаляют; закрытие сервера с отзывом ключей (план с именами тех, кто потеряет доступ, TOTP, фоновый прогон, который переживает рестарт), одно уведомление с заменой, открытие снова. |
 | [docs/key-templates.ru.md](docs/key-templates.ru.md) | Шаблоны подписок и ключей («🧩 Шаблоны»): «Базовая» / «Расширенная» и свои шаблоны админа, все редактируемые (участники × маршруты, порядок, шаблоны имён с плейсхолдерами, {rand} хранится у ключа, описание на экране выбора на двух языках), заводской вид, удаление с переносом, типы одиночных ключей и кто может их выдать, кому виден шаблон, «применить к существующим» и перенос (план, затем каждая подписка атомарно, TOTP `key_templates_apply`). |
 | [docs/wizard.ru.md](docs/wizard.ru.md) | Мастер настройки (фиксированные root-helper'ы в своём systemd-юните: план → apply → verify → rollback; самопроверка, диагностический дамп, обновление) и второй фактор TOTP суперадминов, его аварийный сброс. |
 | [docs/dns.ru.md](docs/dns.ru.md) | «🌐 DNS-записи»: зоны → записи → запись, план → «✅ Применить» (TOTP `dns_record`) → проверка → откат, записи бота (🤖, шаг «это сломает …»), что зависит от записи (🔗), backoff на 429, один сервисный API над Cloudflare. |

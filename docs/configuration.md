@@ -323,7 +323,7 @@ reconcile can (see [docs/subscription.md](subscription.md#bringing-existing-bund
   `extended`, which is exactly what it was.
 
 Each kind also gets a **copy of every member through each relay** that is enabled
-and «в подписках» (basic: +2 keys per relay, extended: +5), grouped by relay, see
+and handed out in subscriptions (basic: +2 keys per relay, extended: +5), grouped by relay, see
 [Relay](#relay). The kind also picks how
 the subscription names its entries — see
 [docs/subscription.md](subscription.md#two-kinds-of-all-in-one).
@@ -374,9 +374,9 @@ limitations are in [docs/relay.md](relay.md).
 
 **Relays are managed in the admin panel, not here** (🛡 Админ-панель → 🧩 Протоколы и маршрутизация →
 🛰 Relay — one screen; stored in the `relays` table): name, host for links, source IPs, the marker in key names,
-on/off, «в подписках», «👁 в базовых» (also the main server's — kept in the database, there is no
-`.env` variable for it), the relay's agent, several relays at once. See
-[docs/relay.md](relay.md#managing-relays-in-the-admin-panel).
+on/off, the relay's agent, several relays at once. See
+[docs/relay.md](relay.md#managing-relays-in-the-admin-panel). What is handed out through each server, main
+included, is «🖥 Серверы» ([servers.md](servers.md)): kept in the database, no `.env` variable.
 
 | Variable | Required | Default | Description | Example |
 |---|---|---|---|---|

@@ -26,6 +26,7 @@ from i18n import t
 from models.dto import KeyTrafficStatsView, Relay, TelegramUserProfile, VpnKey
 from models.enums import UserRole, VpnKeyType
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
+from services.relay import ServerRefuses, single_routes
 from services.service_text import said_params, say
 from utils.formatting import h
 
@@ -80,19 +81,30 @@ async def config_delivery(
 RELAY_PROTOCOLS: frozenset[str] = frozenset({VpnKeyType.XRAY.value, VpnKeyType.HYSTERIA2.value})
 
 
-def offered_relays(services: Services) -> list[Relay]:
-    """The relays the «Подключение» step offers: every enabled relay, in relay order.
+def single_member(key_type: str, transport: str, xhttp_profile: str | None) -> str:
+    """The name a server's policy knows a single key by (services/relay.server_protocol)."""
+    if key_type == VpnKeyType.XRAY.value:
+        return "xray_tcp" if transport == "tcp" else f"xray_http_{xhttp_profile or 'base'}"
+    return key_type
 
-    One source for the user and the admin wizard — the same snapshot the link
-    renderer reads — so a wizard never offers a relay whose links could not then
-    be rendered.
+
+async def issues_as_staff(services: Services, user_id: int) -> bool:
+    """Whether a server that gives single keys to the admins only gives them to this user."""
+    return (await services.users.get_user(user_id)).role in (UserRole.SUPERADMIN, UserRole.MODERATOR)
+
+
+def single_key_routes(services: Services, member: str, *, admin: bool) -> tuple[bool, list[Relay]]:
+    """What the «Подключение» step offers for a single key of *member*: whether the direct
+    way, and the relays, in relay order. Refused when no server issues such a key now.
+
+    One source for the user and the admin wizard — the snapshot the link renderer reads and
+    the services check again — so a wizard never offers what could not then be issued.
     """
-    return [relay for relay in services.relays.snapshot.enabled if relay.host]
-
-
-def relay_offered(services: Services) -> bool:
-    """Whether the «Подключение» step is shown at all (at least one enabled relay)."""
-    return bool(offered_relays(services))
+    snapshot = services.relays.snapshot
+    routes = single_routes(snapshot, member, admin=admin)
+    if not routes:
+        raise ServerRefuses(f"no server issues {member}", key="err_srv_no_routes")
+    return None in routes, [relay for relay in snapshot.relays if relay.name in routes]
 
 
 def chosen_relay(services: Services, raw_relay_id: str) -> Relay | None:

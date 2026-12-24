@@ -64,6 +64,7 @@ from services.protocol_uninstall import (
     UninstallReport,
     resolve_helper_path,
 )
+from services.relay import EMPTY_RELAYS
 from services.users import UserService
 
 from test_proxy_services import _settings
@@ -411,8 +412,8 @@ async def test_a_removed_protocol_never_joins_a_subscription(tmp_path: Path) -> 
             return True
 
     me = SimpleNamespace(modules=Modules(), settings=_settings(tmp_path, hysteria2_enabled=False),
-                         relays=SimpleNamespace(snapshot=None))
-    assert await KeyBundleService._member_enabled(me, BundleMember(VpnKeyType.XRAY)) is False  # type: ignore[arg-type]
+                         relays=SimpleNamespace(snapshot=EMPTY_RELAYS))
+    assert await KeyBundleService._member_enabled(me, BundleMember(VpnKeyType.XRAY), EMPTY_RELAYS) is False  # type: ignore[arg-type]
 
 
 async def test_available_protocols_drop_a_removed_protocol(tmp_path: Path) -> None:

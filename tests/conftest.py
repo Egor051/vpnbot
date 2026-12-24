@@ -18,7 +18,7 @@ import sys
 import sysconfig
 import threading
 import traceback
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -1011,11 +1011,13 @@ def make_relay(
     enabled: bool = True,
     in_subscriptions: bool = True,
     note: str | None = None,
-    basic_visible: bool = True,
+    hidden: Iterable[int] = (),
+    policy: Any = None,
 ) -> Any:
-    """A :class:`models.dto.Relay` as the relays table would hold it."""
+    """A :class:`models.dto.Relay` as the relays table would hold it. *policy*: what is handed
+    out through it (docs/servers.md), instead of *in_subscriptions* and *hidden*."""
     from config.validators import parse_ipv4_networks
-    from models.dto import Relay
+    from models.dto import SUBS_OFF, SUBS_ON, Relay, ServerPolicy
 
     return Relay(
         id=relay_id,
@@ -1024,34 +1026,31 @@ def make_relay(
         host=host,
         source_ips=parse_ipv4_networks("source_ips", source_ips),
         enabled=enabled,
-        in_subscriptions=in_subscriptions,
         note=note,
         created_at="2026-01-01T00:00:00+00:00",
         updated_at="2026-01-01T00:00:00+00:00",
         created_by=None,
         updated_by=None,
-        basic_visible=basic_visible,
+        policy=policy or ServerPolicy(subs=SUBS_ON if in_subscriptions else SUBS_OFF, hidden=frozenset(hidden)),
     )
 
 
-def relay_snapshot(*relays: Any) -> Any:
-    """A :class:`services.relay.RelaySnapshot` of *relays* (default: one ``ru1``)."""
-    from services.relay import RelaySnapshot
+def relay_snapshot(*relays: Any, main: Any = None) -> Any:
+    """A :class:`services.relay.RelaySnapshot` of *relays* (default: one ``ru1``); *main*:
+    the policy of the main server (default: everything is handed out)."""
+    from services.relay import MAIN_POLICY, RelaySnapshot
 
-    return RelaySnapshot.of(relays if relays else (make_relay(),))
+    return RelaySnapshot.of(relays if relays else (make_relay(),), main=main or MAIN_POLICY)
 
 
-def relay_services(*relays: Any, main_basic_visible: bool = True) -> Any:
-    """The ``services.relays`` stand-in a handler test needs: ``.snapshot`` and the
-    main server's «👁 в базовых» (``main_in_basic``, read by a subscription's card)."""
+def relay_services(*relays: Any, main: Any = None) -> Any:
+    """The ``services.relays`` stand-in a handler test needs: ``.snapshot`` (no relay by
+    default); *main*: the policy of the main server."""
     from types import SimpleNamespace
 
-    from services.relay import RelaySnapshot
+    from services.relay import MAIN_POLICY, RelaySnapshot
 
-    async def main_in_basic() -> bool:
-        return main_basic_visible
-
-    return SimpleNamespace(snapshot=RelaySnapshot.of(relays), main_in_basic=main_in_basic)
+    return SimpleNamespace(snapshot=RelaySnapshot.of(relays, main=main or MAIN_POLICY))
 
 
 def availability_settings(**overrides: Any) -> dict[str, Any]:

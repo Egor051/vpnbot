@@ -50,6 +50,7 @@ from bot.handlers.admin_bundles import (
     run_reconcile,
     runner,
 )
+from bot.handlers.admin_servers import SERVER_RUNS, resume_server_run
 from bot.handlers.common import (
     InvalidCallbackData,
     answer_callback_error,
@@ -566,7 +567,7 @@ async def tpl_description_ask(callback: CallbackQuery, state: FSMContext, servic
         tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
         current = own_description(tpl, language)
         if not current:
-            available, relays, _main = await screen_context(services)
+            available, relays = await screen_context(services)
             with use_locale(language):
                 current = automatic_description(tpl, available, relays)
         await state.set_state(KeyTemplateStates.description)
@@ -602,14 +603,14 @@ async def choice_preview(services: Services, svc: KeyTemplateService, actor: int
                           language: str) -> tuple[str, bool]:
     """The choice screen in *language* with *template* as it would be saved, as the people it
     is meant for see it; and whether it is on their screen now."""
-    available, relays, main = await screen_context(services)
+    available, relays = await screen_context(services)
     templates = [template if row.template.id == template.id else row.template for row in await svc.templates(actor)]
     if template.visibility == "approved":
         templates = [tpl for tpl in templates if tpl.visibility == "approved"]
     shown = offered_now(templates, available, relays)
     offered = any(tpl.id == template.id for tpl in shown)
     with use_locale(language):
-        return choice_text(shown if offered else [*shown, template], available, relays, main_basic_visible=main), offered
+        return choice_text(shown if offered else [*shown, template], available, relays), offered
 
 
 @router.message(KeyTemplateStates.description)
@@ -1093,6 +1094,13 @@ async def resume_bulk_run(bot: Any, services: Services, op: TrackedOp) -> None:
                                   reply_markup=kb.menu_back_keyboard())
                 return
             run = run_apply(services, svc, screen, op.initiator, template_id, target_id, title, delete=delete)
+        elif op.data.get("what") in SERVER_RUNS:
+            try:
+                run = resume_server_run(bot, services, screen, op)
+            except ValueError as exc:
+                logger.warning("the bulk run cannot go on after the restart: %s", exc)
+                await drop_run(services)
+                return
         else:
             await drop_run(services)
             return

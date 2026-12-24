@@ -49,7 +49,8 @@ async def test_v45_relays_come_out_as_edges_with_every_value_kept(tmp_path: Path
         assert [row.pop("role") for row in after] == ["edge", "edge", "edge"]
         assert [row.pop("via_hub") for row in after] == [0, 0, 0]  # v47
         assert [row.pop("location") for row in after] == ["internal", None, None]  # v50: the name «ru1» says it
-        assert after == before
+        moved = {"in_subscriptions", "basic_visible"}  # v52: server_policies (tests/test_servers.py)
+        assert after == [{k: v for k, v in row.items() if k not in moved} for row in before]
         relays = await RelayRepository(db).list_all()
         assert [(r.name, r.role, r.is_hub) for r in relays] == [
             ("ru1", "edge", False), ("he2", "edge", False), ("manual", "edge", False),
@@ -857,7 +858,7 @@ def test_name_settled() -> None:
 async def test_health_marks_a_relay_behind_the_hub_without_an_alert() -> None:
     ru1 = Relay(
         id=1, name="ru1", label="ru1", host="relay.example.net",
-        source_ips=validators.parse_ipv4_networks("s", "198.51.100.7/32"), enabled=True, in_subscriptions=True,
+        source_ips=validators.parse_ipv4_networks("s", "198.51.100.7/32"), enabled=True,
         note=None, created_at=NOW, updated_at=NOW, created_by=None, updated_by=None,
         agent=RelayAgent(ssh_host="198.51.100.7", ssh_port=22, host_key="k", target_host=ZONE, tcp_ports=(443,),
                          udp_ports=(443,), agent_version="1", paired_at=NOW),
@@ -916,7 +917,7 @@ async def test_leaving_the_fallback_mode_unreachable_alerts_down() -> None:
     """hub → down (the mode is off, the relay did not come back) is NOT silent."""
     relay = Relay(
         id=1, name="ru1", label="ru1", host="relay.example.net",
-        source_ips=validators.parse_ipv4_networks("s", "198.51.100.7/32"), enabled=True, in_subscriptions=True,
+        source_ips=validators.parse_ipv4_networks("s", "198.51.100.7/32"), enabled=True,
         note=None, created_at=NOW, updated_at=NOW, created_by=None, updated_by=None,
     )
     sent: list[str] = []

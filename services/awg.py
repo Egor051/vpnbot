@@ -33,6 +33,7 @@ from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.notes import normalize_note
 from services.protocol_availability import ModuleToggles
 from services.user_locks import UserLockManager
+from services.relay import RelayCatalog, require_server_for_issue
 from services.users import UserService
 from utils.redact import redact_value
 
@@ -93,7 +94,10 @@ class AwgService:
         user_locks: UserLockManager | None = None,
         backend_health: BackendHealth | None = None,
         modules: ModuleToggles | None = None,
+        relays: RelayCatalog | None = None,
     ) -> None:
+        # The main server's policy (docs/servers.md): an AWG key is a direct one.
+        self.relays = relays if relays is not None else RelayCatalog()
         self.vpn_keys = vpn_keys
         self.users = users
         self.adapter = adapter
@@ -144,6 +148,7 @@ class AwgService:
                 # waited to acquire _lock, after the pre-lock check above passed.
                 self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
                 await self._ensure_can_create(actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner)
+                await self._ensure_server_issues(actor_user_id, None, "awg", in_bundle=False)
                 server_config = self.adapter.read_server_config()
                 self._ensure_server_address_matches_config(server_config)
                 self._server_public_key(server_config.public_key)
@@ -229,6 +234,12 @@ class AwgService:
                 )
                 active_key = await self._get_key(key.id)
                 return VpnKeyCreateResult(key=active_key, config_text=self._format_config(active_key, viewer_user_id=actor_user_id))
+
+    async def settle(self) -> None:
+        """Wait until a key that is being issued now, if any, is written: whatever starts after
+        it sees the servers' policies as they are now (services/servers.py)."""
+        async with self._lock:
+            pass
 
     async def revoke_key(self, actor_user_id: int, key_id: int) -> VpnKey:
         """Revoke an AWG key by id."""
@@ -526,6 +537,12 @@ class AwgService:
             owner = await self.users.require_approved_or_admin(owner_user_id)
             if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
                 raise AccessDenied("Владелец ключа не имеет доступа", key="err_owner_no_access")
+
+    async def _ensure_server_issues(self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool) -> None:
+        """The policy of the server (docs/servers.md), read under the lock the key is written under."""
+        actor = await self.users.require_approved_or_admin(actor_user_id)
+        require_server_for_issue(
+            self.relays.snapshot, relay, member, admin=actor.role is not UserRole.APPROVED_USER, in_bundle=in_bundle)
 
     async def _get_awg_key_for_manage(self, actor_user_id: int, key_id: int, allow_read: bool = False) -> VpnKey:
         actor = await self.users.require_approved_or_admin(actor_user_id)

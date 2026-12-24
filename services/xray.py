@@ -45,7 +45,13 @@ from services.key_naming import (
 )
 from services.notes import normalize_note
 from services.protocol_availability import ModuleToggles
-from services.relay import RelayCatalog, RelayUnavailable, relay_link_host, require_relay_for_issue
+from services.relay import (
+    RelayCatalog,
+    RelayUnavailable,
+    relay_link_host,
+    require_relay_for_issue,
+    require_server_for_issue,
+)
 from services.user_locks import UserLockManager
 from services.users import UserService
 from utils.redact import redact_value
@@ -314,6 +320,7 @@ class XrayService:
         transport: str = "tcp",
         xhttp_profile: str = XHTTP_DEFAULT_PROFILE,
         relay: str | None = None,
+        in_bundle: bool = False,
     ) -> VpnKeyCreateResult:
         """Provision a new Xray client, persist the key, and return its config.
 
@@ -321,6 +328,7 @@ class XrayService:
         key). It is an attribute of the key only: the client is added to the very
         same inbound with the very same ``xray_tcp_*`` / ``xray_http_*`` email
         prefix, so reconciliation and XRAY_MANAGED_LABEL_RE are unaffected.
+        *in_bundle*: a subscription's key — the server's policy is asked about those.
         """
         self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
         await self._ensure_module_enabled()
@@ -354,6 +362,8 @@ class XrayService:
                 # waited to acquire _lock, after the pre-lock check above passed.
                 self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
                 await self._ensure_can_create(actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner)
+                member = f"xray_http_{profile}" if transport == "http" else "xray_tcp"
+                await self._ensure_server_issues(actor_user_id, relay, member, in_bundle=in_bundle)
                 uuid_value, email_label = await self._unique_identity(self._email_prefix(transport, profile))
                 # http keys ride vless-in's REALITY via the XHTTP fallback dest,
                 # which has no realitySettings of its own: never manage shortIds on
@@ -476,6 +486,12 @@ class XrayService:
             return self._format_config(key, viewer_user_id=viewer_user_id)
         except RelayUnavailable as exc:
             return relay_unavailable_config_text(f"{key_type_label(key)} #{key.id}", exc)
+
+    async def settle(self) -> None:
+        """Wait until a key that is being issued now, if any, is written: whatever starts after
+        it sees the servers' policies as they are now (services/servers.py)."""
+        async with self._lock:
+            pass
 
     async def revoke_key(self, actor_user_id: int, key_id: int) -> VpnKey:
         """Revoke an Xray key."""
@@ -856,6 +872,12 @@ class XrayService:
             owner = await self.users.require_approved_or_admin(owner_user_id)
             if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
                 raise AccessDenied("Владелец ключа не имеет доступа", key="err_owner_no_access")
+
+    async def _ensure_server_issues(self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool) -> None:
+        """The policy of the server (docs/servers.md), read under the lock the key is written under."""
+        actor = await self.users.require_approved_or_admin(actor_user_id)
+        require_server_for_issue(
+            self.relays.snapshot, relay, member, admin=actor.role is not UserRole.APPROVED_USER, in_bundle=in_bundle)
 
     async def _get_xray_key_for_manage(self, actor_user_id: int, key_id: int, allow_read: bool = False) -> VpnKey:
         actor = await self.users.require_approved_or_admin(actor_user_id)

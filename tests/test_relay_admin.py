@@ -49,7 +49,7 @@ from bot.handlers import admin_relays as panel
 from config.settings import Settings, load_settings
 from db.database import CURRENT_SCHEMA_VERSION, Database
 from i18n import t
-from models.dto import TelegramUserProfile, User
+from models.dto import ServerPolicy, TelegramUserProfile, User
 from models.enums import AuditEntityType, KeyBundleKind, KeyBundleStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.key_bundles import KeyBundleRepository
 from repositories.relays import RelayRepository
@@ -246,13 +246,11 @@ async def test_fresh_database_has_an_empty_relays_table(tmp_path: Path) -> None:
         assert await RelayRepository(db).count() == 0
         columns = {row["name"] for row in await db.conn.execute_fetchall("PRAGMA table_info(relays)")}
         assert columns == {
-            "id", "name", "label", "host", "source_ips", "enabled", "in_subscriptions", "note",
+            "id", "name", "label", "host", "source_ips", "enabled", "note",
             "created_at", "updated_at", "created_by", "updated_by",
             # how the relay is managed: its agent, all NULL without one (v44)
             "ssh_host", "ssh_port", "host_key", "target_host", "tcp_ports", "udp_ports",
             "agent_version", "agent_paired_at", "agent_status_json", "agent_status_at",
-            # visibility in BASIC subscriptions (v45)
-            "basic_visible",
             # the fallback mode's hub role (v46)
             "role",
             # managed through the hub (v47)
@@ -288,7 +286,7 @@ async def test_v37_upgrade_keeps_relay_keys_and_a_relay_row_gives_them_back(tmp_
         assert await relay_repo.count() == 0
         await relay_repo.create(
             name="ru1", label="relay", host=RELAY_HOST,
-            source_ips=(ipaddress.IPv4Network("198.51.100.7/32"),), now="2026-01-01T00:00:00+00:00",
+            source_ips=(ipaddress.IPv4Network("198.51.100.7/32"),), now="2026-01-01T00:00:00+00:00", in_subscriptions=True,
         )
         bundle_repo = KeyBundleRepository(db)
         bundle = await bundle_repo.get_by_id(1)
@@ -888,7 +886,8 @@ async def test_two_relays_subscription_is_grouped_in_relay_order(world: _World) 
 async def test_a_relay_out_of_subscriptions_is_left_out_of_new_bundles(world: _World) -> None:
     await world.add_relay("ru1", host="a.example.net")
     second = await world.add_relay("ru2", label="b", host="b.example.net", source_ips="198.51.100.8")
-    await world.relays.update(ADMIN, second.id, in_subscriptions=False)
+    await world.relay_repo.set_policy(second.id, ServerPolicy(subs="off"))
+    await world.relays.refresh_catalog()
     result = await world.bundles.create_bundle(ADMIN, _owner(), None, kind=KeyBundleKind.BASIC)
     assert sorted({k.relay or "" for k in result.keys}) == ["", "ru1"]
     assert len(result.keys) == 4
@@ -1113,10 +1112,7 @@ async def test_list_and_card(world: _World, panel_services: Any) -> None:
     text = callback.message.last_text
     assert "ru1" in text and RELAY_HOST in text and t("relay_managed_none") in text
     # «Назад» returns to the «Протоколы и маршрутизация» section of the panel.
-    # The main server has no card: its «👁 в базовых» switch sits on the list.
-    assert _callbacks(callback.message.last_markup) == [
-        f"admin:relay:{relay.id}", "admin:relays:mainbasic", "admin:relay:add", "admin:grp:infra"
-    ]
+    assert _callbacks(callback.message.last_markup) == [f"admin:relay:{relay.id}", "admin:relay:add", "admin:grp:infra"]
     assert callback.message.last_markup.inline_keyboard[0][0].text.endswith("⚠️")
 
     card = _Callback(f"admin:relay:{relay.id}")
@@ -1275,18 +1271,11 @@ async def test_delete_a_relay_without_keys_from_the_panel(world: _World, panel_s
     assert await world.relay_repo.count() == 0
 
 
-async def test_toggles_from_the_card(world: _World, panel_services: Any) -> None:
+async def test_the_toggle_of_the_card(world: _World, panel_services: Any) -> None:
     relay = await world.add_relay()
-    # The former «в подписках» toggle still in the chat history only opens the plan.
-    legacy = _Callback(f"admin:relay:{relay.id}:toggle:subs")
-    await panel.relay_subs_legacy_toggle(legacy, panel_services)  # type: ignore[arg-type]
-    assert f"admin:relay:{relay.id}:subs:rm:run" in _callbacks(legacy.message.last_markup)
-    assert await world.relay_repo.get_by_id(relay.id) == relay
-    # Subscriptions are off here (no settings): «Убрать» is the flag alone.
-    await panel.relay_subs_run(_Callback(f"admin:relay:{relay.id}:subs:rm:run"), _State(), panel_services)  # type: ignore[arg-type]
     await panel.relay_toggle(_Callback(f"admin:relay:{relay.id}:toggle:enabled"), _State(), panel_services)  # type: ignore[arg-type]
     stored = await world.relay_repo.get_by_id(relay.id)
-    assert stored is not None and not stored.in_subscriptions and not stored.enabled
+    assert stored is not None and stored.in_subscriptions and not stored.enabled
     assert world.catalog.snapshot.enabled == ()
 
 

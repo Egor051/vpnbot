@@ -140,13 +140,11 @@ def render_recovered(relay: Relay, since: int | None) -> str:
 
 
 def alert_keyboard(relay: Relay) -> InlineKeyboardMarkup:
-    """«🙈 Скрыть из базовых подписок» (while it is shown there) and the relay's card."""
-    rows: list[list[InlineKeyboardButton]] = []
-    if relay.basic_visible:
-        rows.append([InlineKeyboardButton(text=t("btn_relay_net_hide_basic"),
-                                          callback_data=f"admin:relay:{relay.id}:basic:off")])
-    rows.append([InlineKeyboardButton(text=t("btn_relay_harden_to_card"), callback_data=f"admin:relay:{relay.id}")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    """What is handed out through it (docs/servers.md) — to hide it meanwhile — and its card."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=t("btn_srv_page"), callback_data=f"srv:s:{relay.id}")],
+        [InlineKeyboardButton(text=t("btn_relay_harden_to_card"), callback_data=f"admin:relay:{relay.id}")],
+    ])
 
 
 def card_keyboard(relay: Relay) -> InlineKeyboardMarkup:

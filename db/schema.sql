@@ -254,14 +254,8 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
 --   source_ips — normalized comma-separated IPv4/CIDR list, never empty: the
 --             relay's egress addresses, excluded from anomaly-detection IPs.
 --   enabled — 0: links of its keys are refused, it is not offered anywhere.
---   in_subscriptions — 0: new all-in-one bundles get no members through it. The
---             column default stays 1 (changing a default needs a table rebuild),
---             but a NEW relay is written with 0 by the code (RelayRepository.create):
---             «в подписках» is switched on from its card, which also adds its
---             members to every issued subscription.
---   basic_visible — 0: BASIC subscriptions do not serve this relay's children
---             (render-time only; EXTENDED ones are unaffected). Mirrors _migrate_v45.
---             The main server's twin lives in schema_meta (basic_visible_main).
+-- What is handed out through it — subscriptions, single keys, protocols — is its row of
+-- server_policies (below).
 -- How the relay is MANAGED (its agent, vpn-relay-agent) is a property of the
 -- relay, not a separate entity: «the relay has an agent» = ssh_host IS NOT NULL,
 -- and then every agent column below is set (services.relays writes them all at
@@ -290,7 +284,6 @@ CREATE TABLE IF NOT EXISTS relays (
   host TEXT NOT NULL,
   source_ips TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
-  in_subscriptions INTEGER NOT NULL DEFAULT 1,
   note TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -306,10 +299,38 @@ CREATE TABLE IF NOT EXISTS relays (
   agent_paired_at TEXT,
   agent_status_json TEXT,
   agent_status_at TEXT,
-  basic_visible INTEGER NOT NULL DEFAULT 1,
   role TEXT NOT NULL DEFAULT 'edge' CHECK (role IN ('edge', 'hub')),
   via_hub INTEGER NOT NULL DEFAULT 0,
   location TEXT CHECK (location IS NULL OR location IN ('internal', 'external'))
+);
+
+-- What the bot hands out through each server: one row per server (docs/servers.md,
+-- models.dto.ServerPolicy). Written by services/servers.py only; the subscription endpoint
+-- reads it per request. Mirrors _migrate_v52.
+--   server_id     — 0: the main server, else relays.id (AUTOINCREMENT: never used twice);
+--   subs          — 'on': subscriptions get and serve its keys; 'kept': no new ones, the
+--                   keys they already have are served; 'off': none of its keys is served;
+--   singles       — who may issue a single key through it;
+--   protocols_off — of vless, xhttp, hysteria2, through commas: not issued, not served;
+--   closed        — what the closing covers ('' — it is open): the rows above stay as they
+--                   were for the day it is opened; closed_at — when;
+--   notified_at   — the owners of the single keys the closing revoked were told.
+CREATE TABLE IF NOT EXISTS server_policies (
+  server_id INTEGER PRIMARY KEY,
+  subs TEXT NOT NULL DEFAULT 'on' CHECK (subs IN ('on', 'kept', 'off')),
+  singles TEXT NOT NULL DEFAULT 'approved' CHECK (singles IN ('approved', 'admins', 'nobody')),
+  protocols_off TEXT NOT NULL DEFAULT '',
+  closed TEXT NOT NULL DEFAULT '' CHECK (closed IN ('', 'all', 'subs', 'singles')),
+  closed_at TEXT,
+  notified_at TEXT
+);
+INSERT OR IGNORE INTO server_policies (server_id) VALUES (0);
+
+-- The templates whose subscriptions have the server's keys but do not serve them.
+CREATE TABLE IF NOT EXISTS server_hidden_templates (
+  server_id INTEGER NOT NULL,
+  template_id INTEGER NOT NULL REFERENCES bundle_templates(id) ON DELETE CASCADE,
+  PRIMARY KEY (server_id, template_id)
 );
 
 -- The DNS names the bot points at an INTERNAL relay (docs/relay-roles.md) and moves to

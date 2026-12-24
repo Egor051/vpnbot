@@ -207,6 +207,11 @@ class KeyTemplateService:
         # How long the choice screen with these templates is (bot/bundle_choice.py, the
         # longest of the languages); None: nobody shows one. Set by bot/app.py.
         self.choice_length: Callable[[Sequence[BundleTemplate]], Awaitable[int]] | None = None
+        # The servers' policies (docs/servers.md), set by bot/app.py; None: there are none.
+        # copy_hidden(source, made) hides *made* on the servers *source* is hidden on;
+        # servers_changed() publishes that to the links and the screens afterwards.
+        self.copy_hidden: Callable[[int, int], Awaitable[None]] | None = None
+        self.servers_changed: Callable[[], Awaitable[object]] | None = None
         # From the check of a version to the write that relies on it.
         self._saving = asyncio.Lock()
 
@@ -272,6 +277,10 @@ class KeyTemplateService:
         made = await self.repo.create(
             name=new.name, description=new.description, description_en=new.description_en, kind=new.kind,
             visibility=new.visibility, members=new.members, now=self.clock.now(), actor=actor_user_id)
+        if source is not None and self.copy_hidden is not None:
+            await self.copy_hidden(source.id, made.id)
+        if source is not None and self.servers_changed is not None:
+            await self.servers_changed()
         await self._audit(actor_user_id, "key_template_created", made, {})
         return made
 
@@ -523,7 +532,11 @@ class KeyTemplateService:
                 made = await self.repo.create(name=new.name, description="", description_en="", kind=new.kind,
                                               visibility=new.visibility, members=new.members, now=self.clock.now(),
                                               actor=actor_user_id)
+                if old is not None and self.copy_hidden is not None:
+                    await self.copy_hidden(old.id, made.id)
                 await self.bundles.bundles.set_kind(bundle.id, bundle.kind, now=self.clock.now(), template_id=made.id)
+        if self.servers_changed is not None:
+            await self.servers_changed()
         await self._audit(actor_user_id, "key_template_created", made, {"from_bundle": bundle_id,
                                                                          "was_template": bundle.template_id})
         return made

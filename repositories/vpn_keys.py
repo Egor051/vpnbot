@@ -35,10 +35,10 @@ logger = logging.getLogger(__name__)
 # constant (interpolated, never parameterised) so the two paginated queries below
 # cannot drift apart; the values themselves stay bound.
 #
-# ``_BUNDLE_OWNED`` is that question on its own; ``is_bundle_member`` asks it in the
+# ``BUNDLE_OWNED`` is that question on its own; ``is_bundle_member`` asks it in the
 # positive, so the list filter and the per-key answer are one predicate.
-_BUNDLE_OWNED = "EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle_id)"
-_BUNDLED_FILTER = f" AND NOT {_BUNDLE_OWNED}"
+BUNDLE_OWNED = "EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle_id)"
+_BUNDLED_FILTER = f" AND NOT {BUNDLE_OWNED}"
 
 
 def _json_loads(value: str) -> dict[str, object]:
@@ -364,14 +364,14 @@ class VpnKeyRepository:
     async def is_bundle_member(self, key_id: int) -> bool:
         """Whether an all-in-one bundle owns this key row.
 
-        The positive form of the list filter above (``_BUNDLE_OWNED``), so it gives
+        The positive form of the list filter above (``BUNDLE_OWNED``), so it gives
         the same answer the key list does — and is not ``bundle_id IS NOT NULL``
         either: a child whose apply died before it was attached has a NULL
         bundle_id and answers False here, i.e. it is treated as the standalone key
         the subscription (which lists children BY bundle_id) also does not serve.
         """
         cursor = await self.db.conn.execute(
-            f"SELECT 1 FROM vpn_keys WHERE id = ? AND {_BUNDLE_OWNED} LIMIT 1",
+            f"SELECT 1 FROM vpn_keys WHERE id = ? AND {BUNDLE_OWNED} LIMIT 1",
             (key_id,),
         )
         return await cursor.fetchone() is not None

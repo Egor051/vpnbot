@@ -80,6 +80,8 @@ class _TplEstate(_Estate):
             clock=ClockProvider(), relays=self.catalog, single_names=SingleNames(),
             flag=self.settings.server_flag_emoji,
         )
+        self.svc.copy_hidden = self.relay_repo.copy_hidden
+        self.svc.servers_changed = self.relays.reload
 
     async def builtin(self, slug: str) -> BundleTemplate:
         template = await self.templates.get_by_slug(slug)
@@ -203,7 +205,11 @@ async def test_a_copy_serves_what_its_source_serves(estate: _TplEstate, source: 
 async def test_hiding_a_server_from_basic_still_works_for_a_basic_template(estate: _TplEstate) -> None:
     await estate.add_relay("ru1", in_subscriptions=True)
     bundle = await estate.create_from(await estate.make("basic"))
-    await estate.relays.set_main_basic_visible(ADMIN, False)
+    await estate.hide(None, "basic")
+    # The copy was made before: it keeps its own setting.
+    assert len(await estate.served(bundle)) == 4
+    copy = await estate.svc.template(ADMIN, (await estate.bundle(bundle.id)).template_id or 0)
+    await estate.servers.set_hidden(ADMIN, 0, copy.template.id, True)
     hosts = [urlsplit(link).hostname for link in await estate.served(bundle)]
     assert hosts == ["relay1.example.net"] * 2
 
@@ -453,7 +459,7 @@ async def test_only_a_superadmin_edits_templates(estate: _TplEstate) -> None:
         await estate.svc.copy(OWNER, (await estate.builtin("basic")).id)
 
 
-async def test_the_relay_card_adds_what_the_template_routes_through_the_relay(estate: _TplEstate) -> None:
+async def test_adding_a_relays_keys_goes_by_the_subscriptions_template(estate: _TplEstate) -> None:
     await estate.add_relay("ru1")  # out of subscriptions
     pinned = await estate.make("basic", members=[
         TemplateMember("xray_tcp", "direct", None), TemplateMember("hysteria2", "relay:ru1", None)])
@@ -461,6 +467,7 @@ async def test_the_relay_card_adds_what_the_template_routes_through_the_relay(es
     with_pin, without = await estate.create_from(pinned), await estate.create_from(direct_only)
     assert await estate.members(with_pin.id) == ["xray_tcp"]  # the pinned relay is out: no member yet
 
+    await estate.servers.set_subs(ADMIN, (await estate.relay("ru1")).id, True)
     summary = await estate.add("ru1")
 
     by_id = {result.bundle_id: result for result in summary.results}
@@ -468,8 +475,7 @@ async def test_the_relay_card_adds_what_the_template_routes_through_the_relay(es
     assert await estate.members(with_pin.id) == ["hysteria2_relay_ru1", "xray_tcp"]  # not the basic kind's pair
     assert by_id[without.id].outcome is ReconcileOutcome.NOOP
     assert await estate.members(without.id) == ["xray_tcp"]
-    # The card then marks the relay «в подписках»; the template's own apply agrees.
-    await estate.relays.update(ADMIN, (await estate.relay("ru1")).id, in_subscriptions=True)
+    # The template's own apply agrees.
     plan = (await estate.svc.plan_apply(ADMIN, pinned.id)).results
     assert [(r.outcome, r.to_create, r.to_delete) for r in plan] == [(ReconcileOutcome.NOOP, (), ())]
 
@@ -512,7 +518,7 @@ async def test_a_template_is_offered_only_while_it_would_hold_a_key(estate: _Tpl
         return {tpl.id for tpl in offer if tpl.slug is None}
 
     assert await offered() == set()
-    await estate.relays.update(ADMIN, (await estate.relay("ru1")).id, in_subscriptions=True)
+    await estate.servers.set_subs(ADMIN, (await estate.relay("ru1")).id, True)
     assert await offered() == {every.id, pinned.id}
     await estate.relays.update(ADMIN, (await estate.relay("ru1")).id, enabled=False)
     assert await offered() == set()
@@ -674,7 +680,7 @@ async def test_vless_is_not_offered_by_an_http_profile_while_xhttp_is_off(
     from bot.handlers import keys as handlers
 
     await estate.svc.save_single(ADMIN, SingleType("xray_tcp", "admins"))
-    services = SimpleNamespace(key_templates=estate.svc, settings=estate.settings, users=_Users())
+    services = SimpleNamespace(key_templates=estate.svc, settings=estate.settings, users=_Users(), relays=estate.relays)
     shown: dict[str, Any] = {}
     available = {"now": FULL_AVAILABILITY}
 
@@ -792,6 +798,6 @@ async def test_v49_gives_every_subscription_its_builtin_and_every_key_a_rand(tmp
         assert [(row["id"], row["template_id"]) for row in rows] == [(1, basic.id), (2, extended.id)]
         rand = await (await db.conn.execute("SELECT name_rand FROM vpn_keys WHERE id = 3")).fetchone()
         assert rand is not None and len(rand["name_rand"]) == 12
-        assert await RelayRepository(db).main_basic_visible()
+        assert not (await RelayRepository(db).main_policy()).hidden
     finally:
         await db.close()

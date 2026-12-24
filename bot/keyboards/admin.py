@@ -564,12 +564,15 @@ def admin_xhttp_profile_keyboard(user_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def admin_relay_route_keyboard(user_id: int, relays: list[Relay]) -> InlineKeyboardMarkup:
-    """The «Подключение» step of issuing a key: direct plus one button per enabled relay.
+def admin_relay_route_keyboard(user_id: int, relays: list[Relay], *, direct: bool = True) -> InlineKeyboardMarkup:
+    """The «Подключение» step of issuing a key: direct (unless the main server issues none)
+    plus one button per relay offered.
 
     ``admin:croute:direct:<user>`` / ``admin:croute:<relay id>:<user>``.
     """
-    rows = [[InlineKeyboardButton(text=t("btn_route_direct"), callback_data=f"admin:croute:direct:{user_id}")]]
+    rows = (
+        [[InlineKeyboardButton(text=t("btn_route_direct"), callback_data=f"admin:croute:direct:{user_id}")]] if direct else []
+    )
     rows.extend(
         [
             InlineKeyboardButton(

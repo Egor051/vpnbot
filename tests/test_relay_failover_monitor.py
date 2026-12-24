@@ -18,7 +18,7 @@ from test_fallback_mode import HUB, MAIN, NOW, ORIGIN, ZONE
 from test_relay import ADMIN
 
 from i18n import t
-from models.dto import Relay
+from models.dto import Relay, ServerPolicy
 from repositories.key_templates import KeyTemplateRepository
 from services.relay import RelaySnapshot
 from services.relay_failover_monitor import (
@@ -644,11 +644,13 @@ async def test_a_relay_added_to_a_template_is_a_way_only_for_the_subscriptions_t
     assert problem.text_key == "rf_ru_problem_one_path" and problem.params["count"] == 2, "not the one that has the keys"
 
 
-async def test_a_key_through_a_relay_no_longer_in_subscriptions_is_still_a_way(world: Roles, told: Told) -> None:
+async def test_a_key_a_relay_only_keeps_serving_is_still_a_way(world: Roles, told: Told) -> None:
     """What a subscription serves decides (services/key_bundles.served_children), also for a
     basic one with every one of its servers hidden."""
     await _ready(world)
     nl = await world.add("nl1", "192.0.2.90", "external", in_subscriptions=False)
+    await world.relays_repo.set_policy(nl.id, ServerPolicy(subs="kept"))
+    await world.relay_service.refresh_catalog()
     await _bundle(world, await _template(world), relays=(None, "nl1"))
     report = await told.checks().run()
     assert report is not None and not report.problems
@@ -674,13 +676,13 @@ async def test_a_subscription_left_without_a_single_way_is_the_worst_not_unseen(
     assert problem.text() in report_text(report)
 
 
-def test_a_basic_subscription_shows_what_is_left_after_the_hidden_servers() -> None:
-    shown, hidden = make_relay(1, "ru1"), make_relay(2, "he2", basic_visible=False)
-    snapshot = RelaySnapshot.of([shown, hidden])
+def test_a_subscription_shows_what_is_left_after_the_hidden_servers() -> None:
+    shown, hidden = make_relay(1, "ru1"), make_relay(2, "he2", hidden={1})
+    snapshot = RelaySnapshot.of([shown, hidden], main=ServerPolicy(hidden=frozenset({1})))
     ways: set[str | None] = {None, "he2", "ru1", "gone"}
-    assert first_hops("extended", ways, snapshot, main_visible=False) == ["direct", "relay:ru1", "relay:he2"]
-    assert first_hops("basic", ways, snapshot, main_visible=False) == ["relay:ru1"]
-    assert first_hops("basic", {None, "he2"}, snapshot, main_visible=False) == ["direct", "relay:he2"], "never empty"
+    assert first_hops(2, ways, snapshot) == ["direct", "relay:ru1", "relay:he2"]
+    assert first_hops(1, ways, snapshot) == ["relay:ru1"]
+    assert first_hops(1, {None, "he2"}, snapshot) == ["direct", "relay:he2"], "never empty"
 
 
 async def test_a_relay_main_cannot_reach_is_asked_for_russia_through_the_hub(

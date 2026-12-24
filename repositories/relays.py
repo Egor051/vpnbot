@@ -28,15 +28,34 @@ from aiosqlite import Row
 
 from config.validators import format_ipv4_networks, parse_ipv4_networks
 from db.database import Database
-from models.dto import RELAY_LOCATIONS, RELAY_ROLE_HUB, RELAY_ROLES, Relay, RelayAgent, RelayName, RelayPairing
+from models.dto import (
+    RELAY_LOCATIONS,
+    RELAY_ROLE_HUB,
+    RELAY_ROLES,
+    SINGLES_ALL,
+    SUBS_OFF,
+    SUBS_ON,
+    Relay,
+    RelayAgent,
+    RelayName,
+    RelayPairing,
+    ServerPolicy,
+)
 from models.enums import VpnKeyStatus, VpnKeyType
+from repositories.vpn_keys import BUNDLE_OWNED
 
 _COLUMNS = (
-    "id, name, label, host, source_ips, enabled, in_subscriptions, note, "
+    "id, name, label, host, source_ips, enabled, note, "
     "created_at, updated_at, created_by, updated_by, "
     "ssh_host, ssh_port, host_key, target_host, tcp_ports, udp_ports, "
-    "agent_version, agent_paired_at, agent_status_json, agent_status_at, basic_visible, role, via_hub, location"
+    "agent_version, agent_paired_at, agent_status_json, agent_status_at, role, via_hub, location, "
+    "subs, singles, protocols_off, closed, closed_at, notified_at, "
+    "(SELECT group_concat(template_id) FROM server_hidden_templates h WHERE h.server_id = relays.id) AS hidden"
 )
+# Every relay with its policy (server_policies, docs/servers.md).
+_FROM = "relays LEFT JOIN server_policies ON server_policies.server_id = relays.id"
+# server_policies.server_id of the main server.
+MAIN_SERVER_ID = 0
 # The agent columns, written all together and cleared all together.
 AGENT_COLUMNS: tuple[str, ...] = (
     "ssh_host", "ssh_port", "host_key", "target_host", "tcp_ports", "udp_ports",
@@ -57,15 +76,7 @@ PAIRING_KINDS = frozenset({"new", "attach"})
 
 # Columns an update may change. ``name`` is absent on purpose: it is the value
 # keys carry in vpn_keys.relay and must never change once the row exists.
-UPDATABLE_COLUMNS: frozenset[str] = frozenset(
-    {"label", "host", "source_ips", "enabled", "in_subscriptions", "basic_visible", "note"}
-)
-# schema_meta key holding whether BASIC subscriptions serve the MAIN server's
-# (direct) children: "0" hides them, anything else — the key absent included —
-# shows them. The relays' twin is the relays.basic_visible column; the main server
-# has no row of its own, so its flag lives in the database's runtime key-value
-# store (db.database.Database.get_meta / set_meta) rather than in .env.
-MAIN_BASIC_VISIBLE_META_KEY = "basic_visible_main"
+UPDATABLE_COLUMNS: frozenset[str] = frozenset({"label", "host", "source_ips", "enabled", "note"})
 # schema_meta key of the direct links' host (repositories.failover.META_DIRECT_HOST
 # is the same string; the fallback service writes it).
 DIRECT_HOST_META_KEY = "failover_direct_host"
@@ -123,6 +134,20 @@ def _row_to_agent(row: Row) -> RelayAgent | None:
     )
 
 
+def _row_to_policy(row: Row) -> ServerPolicy:
+    """A server's policy. A relay without a row (never written by the bot) hands out
+    nothing through subscriptions, as a new one."""
+    return ServerPolicy(
+        subs=str(row["subs"] or SUBS_OFF),
+        hidden=frozenset(int(item) for item in str(row["hidden"] or "").split(",") if item),
+        singles=str(row["singles"] or SINGLES_ALL),
+        protocols_off=frozenset(item for item in str(row["protocols_off"] or "").split(",") if item),
+        closed=str(row["closed"] or ""),
+        closed_at=None if row["closed_at"] is None else str(row["closed_at"]),
+        notified_at=None if row["notified_at"] is None else str(row["notified_at"]),
+    )
+
+
 def _row_to_relay(row: Row) -> Relay:
     """Map a row to a :class:`Relay`, with its agent when it has one.
 
@@ -137,14 +162,13 @@ def _row_to_relay(row: Row) -> Relay:
         host=str(row["host"]),
         source_ips=parse_ipv4_networks("relays.source_ips", str(row["source_ips"])),
         enabled=bool(row["enabled"]),
-        in_subscriptions=bool(row["in_subscriptions"]),
         note=None if row["note"] is None else str(row["note"]),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
         created_by=None if row["created_by"] is None else int(row["created_by"]),
         updated_by=None if row["updated_by"] is None else int(row["updated_by"]),
         agent=_row_to_agent(row),
-        basic_visible=bool(row["basic_visible"]),
+        policy=_row_to_policy(row),
         role=str(row["role"]),
         via_hub=bool(row["via_hub"]),
         location=None if row["location"] is None else str(row["location"]),
@@ -201,7 +225,7 @@ def _agent_values(agent: RelayAgent) -> tuple[object, ...]:
 
 def _column_value(column: str, value: object) -> object:
     """Convert one updatable field to what the column stores."""
-    if column in {"enabled", "in_subscriptions", "basic_visible"}:
+    if column == "enabled":
         return 1 if value else 0
     if column == "source_ips":
         assert isinstance(value, tuple)
@@ -239,6 +263,25 @@ class RelayKeyRef:
     bundle_id: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class ServerUsage:
+    """The ACTIVE keys of one server: those of subscriptions, how many subscriptions they are
+    spread over, and the single ones."""
+
+    bundle_keys: int = 0
+    bundles: int = 0
+    singles: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SingleKeyRef:
+    """A single key of a server, to revoke or to name to its owner."""
+
+    id: int
+    key_type: VpnKeyType
+    owner_user_id: int
+
+
 class RelayRepository:
     """CRUD over ``relays`` (agent columns included), ``relay_pairings`` and the
     ``vpn_keys`` queries the relay panel needs."""
@@ -250,32 +293,32 @@ class RelayRepository:
 
     async def list_all(self) -> list[Relay]:
         """Every relay, enabled or not, in ``id`` order (the order subscriptions use)."""
-        rows = await self.db.conn.execute_fetchall(f"SELECT {_COLUMNS} FROM relays ORDER BY id")
+        rows = await self.db.conn.execute_fetchall(f"SELECT {_COLUMNS} FROM {_FROM} ORDER BY id")
         return [_row_to_relay(row) for row in rows]
 
     async def list_enabled(self) -> list[Relay]:
         """The relays switched on, in ``id`` order."""
         rows = await self.db.conn.execute_fetchall(
-            f"SELECT {_COLUMNS} FROM relays WHERE enabled = 1 ORDER BY id"
+            f"SELECT {_COLUMNS} FROM {_FROM} WHERE enabled = 1 ORDER BY id"
         )
         return [_row_to_relay(row) for row in rows]
 
     async def get_by_id(self, relay_id: int) -> Relay | None:
-        row = await self.db.conn.execute_fetchone(f"SELECT {_COLUMNS} FROM relays WHERE id = ?", (relay_id,))
+        row = await self.db.conn.execute_fetchone(f"SELECT {_COLUMNS} FROM {_FROM} WHERE id = ?", (relay_id,))
         return None if row is None else _row_to_relay(row)
 
     async def get_by_name(self, name: str) -> Relay | None:
-        row = await self.db.conn.execute_fetchone(f"SELECT {_COLUMNS} FROM relays WHERE name = ?", (name,))
+        row = await self.db.conn.execute_fetchone(f"SELECT {_COLUMNS} FROM {_FROM} WHERE name = ?", (name,))
         return None if row is None else _row_to_relay(row)
 
     async def get_by_label(self, label: str) -> Relay | None:
-        row = await self.db.conn.execute_fetchone(f"SELECT {_COLUMNS} FROM relays WHERE label = ?", (label,))
+        row = await self.db.conn.execute_fetchone(f"SELECT {_COLUMNS} FROM {_FROM} WHERE label = ?", (label,))
         return None if row is None else _row_to_relay(row)
 
     async def list_hubs(self) -> list[Relay]:
         """Every relay with the role 'hub' (enabled or not), in ``id`` order."""
         rows = await self.db.conn.execute_fetchall(
-            f"SELECT {_COLUMNS} FROM relays WHERE role = ? ORDER BY id", (RELAY_ROLE_HUB,)
+            f"SELECT {_COLUMNS} FROM {_FROM} WHERE role = ? ORDER BY id", (RELAY_ROLE_HUB,)
         )
         return [_row_to_relay(row) for row in rows]
 
@@ -283,20 +326,45 @@ class RelayRepository:
         row = await self.db.conn.execute_fetchone("SELECT COUNT(*) AS n FROM relays")
         return int(row["n"]) if row is not None else 0
 
-    # ── the main server's visibility in BASIC subscriptions (schema_meta) ─────
+    # ── what is handed out through a server (server_policies, docs/servers.md) ──
 
-    async def main_basic_visible(self) -> bool:
-        """Whether BASIC subscriptions serve the main server's (direct) children.
+    async def main_policy(self) -> ServerPolicy:
+        """The main server's policy. Read by both processes: the bot's catalog and, per
+        request, the subscription endpoint through its read-only connection."""
+        row = await self.db.conn.execute_fetchone(
+            "SELECT subs, singles, protocols_off, closed, closed_at, notified_at, "
+            "(SELECT group_concat(template_id) FROM server_hidden_templates h WHERE h.server_id = p.server_id) AS hidden "
+            "FROM server_policies p WHERE server_id = ?", (MAIN_SERVER_ID,),
+        )
+        return ServerPolicy() if row is None else _row_to_policy(row)
 
-        True unless the flag was explicitly switched off — a database that never
-        had it (every one before this setting existed) keeps serving them. Read by
-        both processes: the bot's relay screen and, per request, the subscription
-        endpoint through its read-only connection.
-        """
-        return await self.db.get_meta(MAIN_BASIC_VISIBLE_META_KEY) != "0"
+    async def set_policy(self, server_id: int, policy: ServerPolicy) -> None:
+        """Write the whole policy of a server (:data:`MAIN_SERVER_ID` or a relay's id)."""
+        async with self.db.transaction():
+            await self.db.conn.execute(
+                """
+                INSERT INTO server_policies (server_id, subs, singles, protocols_off, closed, closed_at, notified_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(server_id) DO UPDATE SET subs = excluded.subs, singles = excluded.singles,
+                  protocols_off = excluded.protocols_off, closed = excluded.closed, closed_at = excluded.closed_at,
+                  notified_at = excluded.notified_at
+                """,
+                (server_id, policy.subs, policy.singles, ",".join(sorted(policy.protocols_off)), policy.closed,
+                 policy.closed_at, policy.notified_at),
+            )
+            await self.db.conn.execute("DELETE FROM server_hidden_templates WHERE server_id = ?", (server_id,))
+            await self.db.conn.executemany(
+                "INSERT INTO server_hidden_templates (server_id, template_id) VALUES (?, ?)",
+                [(server_id, template_id) for template_id in sorted(policy.hidden)],
+            )
 
-    async def set_main_basic_visible(self, visible: bool) -> None:
-        await self.db.set_meta(MAIN_BASIC_VISIBLE_META_KEY, "1" if visible else "0")
+    async def copy_hidden(self, source_template_id: int, template_id: int) -> None:
+        """A copy of a template is hidden on the servers the template is hidden on."""
+        await self.db.conn.execute(
+            "INSERT OR IGNORE INTO server_hidden_templates (server_id, template_id) "
+            "SELECT server_id, ? FROM server_hidden_templates WHERE template_id = ?", (template_id, source_template_id),
+        )
+        await self.db.commit()
 
     async def direct_host(self) -> str | None:
         """The DNS name direct links point at (fallback mode's setting), None: .env.
@@ -341,7 +409,6 @@ class RelayRepository:
         now: str,
         enabled: bool = True,
         in_subscriptions: bool = False,
-        basic_visible: bool = True,
         note: str | None = None,
         created_by: int | None = None,
         agent: RelayAgent | None = None,
@@ -350,36 +417,33 @@ class RelayRepository:
         validated by the caller (the relay service); the UNIQUE constraints on
         ``name``/``label`` are the backstop for a race.
 
-        ``in_subscriptions`` defaults to False and is ALWAYS written explicitly:
-        the column's DEFAULT 1 (kept because changing it needs a table rebuild —
-        see ``_migrate_v45``) never applies to a row created here. A relay joins
-        subscriptions from its card, which also tops up the issued ones."""
+        Its policy starts out of subscriptions unless *in_subscriptions*: a relay joins
+        them on its page of «🖥 Серверы»."""
         agent_values = _agent_values(agent) if agent is not None else (None,) * len(AGENT_COLUMNS)
-        cursor = await self.db.conn.execute(
-            f"""
-            INSERT INTO relays
-              (name, label, host, source_ips, enabled, in_subscriptions, basic_visible, note,
-               created_at, updated_at, created_by, updated_by, {", ".join(AGENT_COLUMNS)})
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {", ".join("?" for _ in AGENT_COLUMNS)})
-            """,
-            (
-                name,
-                label,
-                host,
-                format_ipv4_networks(source_ips),
-                1 if enabled else 0,
-                1 if in_subscriptions else 0,
-                1 if basic_visible else 0,
-                note,
-                now,
-                now,
-                created_by,
-                created_by,
-                *agent_values,
-            ),
-        )
-        await self.db.commit()
-        assert cursor.lastrowid is not None
+        async with self.db.transaction():
+            cursor = await self.db.conn.execute(
+                f"""
+                INSERT INTO relays
+                  (name, label, host, source_ips, enabled, note,
+                   created_at, updated_at, created_by, updated_by, {", ".join(AGENT_COLUMNS)})
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {", ".join("?" for _ in AGENT_COLUMNS)})
+                """,
+                (
+                    name,
+                    label,
+                    host,
+                    format_ipv4_networks(source_ips),
+                    1 if enabled else 0,
+                    note,
+                    now,
+                    now,
+                    created_by,
+                    created_by,
+                    *agent_values,
+                ),
+            )
+            assert cursor.lastrowid is not None
+            await self.set_policy(int(cursor.lastrowid), ServerPolicy(subs=SUBS_ON if in_subscriptions else SUBS_OFF))
         relay = await self.get_by_id(int(cursor.lastrowid))
         if relay is None:
             raise RuntimeError("Relay insert failed")
@@ -508,6 +572,8 @@ class RelayRepository:
                 )
                 if cursor.rowcount != 1:
                     raise _Kept
+                for table in ("server_policies", "server_hidden_templates"):
+                    await self.db.conn.execute(f"DELETE FROM {table} WHERE server_id = ?", (relay_id,))
         except _Kept:
             return False
         return True
@@ -740,9 +806,8 @@ class RelayRepository:
                 host=host,
                 source_ips=source_ips,
                 now=now,
-                # A paired relay starts OUT of subscriptions: «Добавить в
-                # подписки» on its card switches it in and tops every issued
-                # subscription up in the same step.
+                # A paired relay starts OUT of subscriptions: its page of «🖥 Серверы»
+                # switches it in and offers to add its keys to the issued ones.
                 in_subscriptions=False,
                 note=note,
                 created_by=created_by,
@@ -828,6 +893,59 @@ class RelayRepository:
             (_ACTIVE,),
         )
         return {str(row["relay"]): int(row["n"]) for row in rows}
+
+    # ── the keys of a server (a relay's name, None: the main one) ─────────────
+
+    async def server_usage(self) -> dict[str | None, ServerUsage]:
+        rows = await self.db.conn.execute_fetchall(
+            "SELECT relay, COUNT(bundle_id) AS bundled, COUNT(DISTINCT bundle_id) AS bundles, COUNT(*) AS n "
+            "FROM vpn_keys WHERE status = ? GROUP BY relay", (_ACTIVE,),
+        )
+        return {
+            None if row["relay"] is None else str(row["relay"]):
+            ServerUsage(int(row["bundled"]), int(row["bundles"]), int(row["n"]) - int(row["bundled"]))
+            for row in rows
+        }
+
+    async def server_owners(self, server: str | None, *, bundled: bool) -> set[int]:
+        """Whose active keys of *server* there are: those of subscriptions or the single ones."""
+        rows = await self.db.conn.execute_fetchall(
+            f"SELECT DISTINCT owner_user_id FROM vpn_keys WHERE relay IS ? AND status = ? "
+            f"AND {'' if bundled else 'NOT '}{BUNDLE_OWNED}", (server, _ACTIVE),
+        )
+        return {int(row["owner_user_id"]) for row in rows}
+
+    async def single_keys(self, server: str | None) -> list[SingleKeyRef]:
+        """The single keys of *server* that give access (a revocation that was cut short
+        included), oldest first. The key of a subscription that is being created is not
+        attached yet and would be taken for one: ask while no bundle operation runs
+        (:meth:`services.key_bundles.KeyBundleService.still`)."""
+        rows = await self.db.conn.execute_fetchall(
+            f"SELECT id, key_type, owner_user_id FROM vpn_keys WHERE relay IS ? AND NOT {BUNDLE_OWNED} "
+            "AND status IN (?, ?) ORDER BY id", (server, _ACTIVE, VpnKeyStatus.PENDING_REVOKE.value),
+        )
+        return [SingleKeyRef(int(row["id"]), VpnKeyType(str(row["key_type"])), int(row["owner_user_id"])) for row in rows]
+
+    async def other_keys_of_single_owners(self, server: str | None) -> list[tuple[int, str | None, bool]]:
+        """What else the owners of *server*'s single keys have: (owner, the key's relay,
+        whether it belongs to a subscription) of every active key but those single ones."""
+        rows = await self.db.conn.execute_fetchall(
+            f"SELECT DISTINCT owner_user_id, relay, {BUNDLE_OWNED} AS bundled FROM vpn_keys "
+            f"WHERE status = ? AND NOT (relay IS ? AND NOT {BUNDLE_OWNED}) AND owner_user_id IN "
+            f"(SELECT owner_user_id FROM vpn_keys WHERE relay IS ? AND NOT {BUNDLE_OWNED} AND status = ?)",
+            (_ACTIVE, server, server, _ACTIVE),
+        )
+        return [(int(row["owner_user_id"]), None if row["relay"] is None else str(row["relay"]), bool(row["bundled"]))
+                for row in rows]
+
+    async def revoked_singles(self, server: str | None, since: str) -> list[SingleKeyRef]:
+        """The single keys of *server* revoked since *since*, by owner and age."""
+        rows = await self.db.conn.execute_fetchall(
+            f"SELECT id, key_type, owner_user_id FROM vpn_keys WHERE relay IS ? AND NOT {BUNDLE_OWNED} "
+            "AND status = ? AND revoked_at >= ? ORDER BY owner_user_id, id",
+            (server, VpnKeyStatus.REVOKED.value, since),
+        )
+        return [SingleKeyRef(int(row["id"]), VpnKeyType(str(row["key_type"])), int(row["owner_user_id"])) for row in rows]
 
     async def list_keys(self, name: str) -> list[RelayKeyRef]:
         """The keys through *name* outside status 'deleted', oldest first."""

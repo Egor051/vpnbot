@@ -23,7 +23,7 @@ from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_naming import SingleNames
 from services.notes import normalize_note
 from services.protocol_modules import ProtocolModulesService
-from services.relay import RelayCatalog, RelayUnavailable, require_relay_for_issue
+from services.relay import RelayCatalog, RelayUnavailable, require_relay_for_issue, require_server_for_issue
 from services.user_locks import UserLockManager
 from services.users import UserService
 
@@ -97,6 +97,7 @@ class HysteriaService:
         expires_at: str | None = None,
         allow_pending_owner: bool = False,
         relay: str | None = None,
+        in_bundle: bool = False,
     ) -> VpnKeyCreateResult:
         """Generate a label + secret, persist the key as ACTIVE, and return its link.
 
@@ -105,7 +106,8 @@ class HysteriaService:
 
         *relay* (``None`` = direct key) only changes the host in the key's link.
         The row keeps key_type ``hysteria2`` and the ``hy2_*`` label, so hy2_auth
-        authenticates it with exactly the same query as any other key.
+        authenticates it with exactly the same query as any other key. *in_bundle*: a
+        subscription's key — the server's policy is asked about those.
         """
         await self._ensure_module_enabled()
         self.settings.validate_hysteria2_ready()
@@ -118,6 +120,7 @@ class HysteriaService:
                 await self._ensure_can_create(
                     actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner
                 )
+                await self._ensure_server_issues(actor_user_id, relay, "hysteria2", in_bundle=in_bundle)
                 label = await self._generate_unique_label()
                 # token_hex is deliberate: hex has no '+', '/', '=' or ':' so the
                 # secret drops cleanly into the URI userinfo without escaping.
@@ -189,6 +192,12 @@ class HysteriaService:
                         relay_label(t("config_card_title_hy2", id=active_key.id), active_key.relay), exc
                     )
                 return VpnKeyCreateResult(key=active_key, config_text=config_text)
+
+    async def settle(self) -> None:
+        """Wait until a key that is being issued now, if any, is written: whatever starts after
+        it sees the servers' policies as they are now (services/servers.py)."""
+        async with self._lock:
+            pass
 
     async def revoke(self, actor_user_id: int, key_id: int) -> VpnKey:
         """Revoke a Hysteria2 key by id, enforcing ownership (IDOR-safe).
@@ -323,6 +332,12 @@ class HysteriaService:
             owner = await self.users.require_approved_or_admin(owner_user_id)
             if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
                 raise AccessDenied("Владелец ключа не имеет доступа", key="err_owner_no_access")
+
+    async def _ensure_server_issues(self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool) -> None:
+        """The policy of the server (docs/servers.md), read under the lock the key is written under."""
+        actor = await self.users.require_approved_or_admin(actor_user_id)
+        require_server_for_issue(
+            self.relays.snapshot, relay, member, admin=actor.role is not UserRole.APPROVED_USER, in_bundle=in_bundle)
 
     async def _get_key_for_manage(self, actor_user_id: int, key_id: int, allow_read: bool = False) -> VpnKey:
         actor = await self.users.require_approved_or_admin(actor_user_id)

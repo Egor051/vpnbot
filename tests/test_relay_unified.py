@@ -149,6 +149,10 @@ class Env:
         return out
 
 
+# Moved to server_policies in v52 (tests/test_servers.py).
+POLICY_COLUMNS = {"in_subscriptions", "basic_visible"}
+
+
 def common(relay: Relay) -> tuple[Any, ...]:
     """What keys and links read of a relay: never touched by its agent."""
     return (relay.id, relay.name, relay.label, relay.host, relay.enabled, relay.in_subscriptions, relay.note)
@@ -221,7 +225,8 @@ async def test_v44_on_the_production_snapshot_keeps_every_relay_and_key_value(tm
     assert relays_after.keys() == relays_before.keys()
     for relay_id, before in relays_before.items():
         after = relays_after[relay_id]
-        assert {k: after[k] for k in before} == before, "name, label, host, source IPs… unchanged"
+        assert {k: after[k] for k in before if k not in POLICY_COLUMNS} == {
+            k: v for k, v in before.items() if k not in POLICY_COLUMNS}, "name, label, host, source IPs… unchanged"
         assert all(after[column] is None for column in AGENT_COLUMNS), "no agent"
     async with aiosqlite.connect(db_path) as conn:
         tables = {r[0] for r in await (await conn.execute("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
@@ -268,7 +273,7 @@ async def test_v44_folds_an_agent_onto_its_relay(tmp_path: Path) -> None:
     assert _old_columns(keys_after, keys_before) == keys_before
     _assert_name_rand(keys_after)
     for relay_id, before in relays_before.items():
-        assert {k: relays_after[relay_id][k] for k in before} == before
+        assert {k: v for k, v in before.items() if k not in POLICY_COLUMNS}.items() <= relays_after[relay_id].items()
     folded = relays_after[2]
     assert {c: folded[c] for c in AGENT_COLUMNS} == {
         "ssh_host": "203.0.113.50", "ssh_port": 2222, "host_key": HOST_KEY, "target_host": "vpn.example.com",
@@ -496,9 +501,9 @@ async def test_new_relay_public_host_and_a_mismatch_warning(env: Env) -> None:
     relay = outcome.relay
     assert relay.host == "relay2.example.net" and relay.agent is not None and relay.agent.ssh_host == "203.0.113.50"
     assert outcome.host_mismatch == ("192.0.2.99",)
-    # A paired relay starts OUT of subscriptions (its card's «Добавить в
-    # подписки» switches it in and tops the issued ones up); BASIC shows it.
-    assert not relay.in_subscriptions and relay.basic_visible
+    # A paired relay starts OUT of subscriptions («🖥 Серверы» switches it in and tops the
+    # issued ones up).
+    assert not relay.in_subscriptions
     assert env.service.snapshot.for_subscriptions == ()
     assert "192.0.2.99" in outcome_text(outcome)
 
@@ -804,7 +809,7 @@ async def test_attach_from_the_page_and_the_list_shows_one_relay(prod: Env) -> N
     listing = Callback("admin:relays")
     await ui.relays_panel(listing, fsm(), services)  # type: ignore[arg-type]
     assert _buttons(listing.message.markups[-1]) == [
-        "admin:relay:1", "admin:relays:mainbasic", "admin:relay:add", "admin:grp:infra"
+        "admin:relay:1", "admin:relay:add", "admin:grp:infra"
     ]
     assert t("relay_managed_agent", version="1") in listing.message.edits[-1]
 
@@ -891,10 +896,6 @@ async def test_typed_steps_recheck_the_elevation(prod: Env) -> None:
     "data",
     [
         "admin:relay:add",
-        "admin:relay:1:subs:add:run",
-        "admin:relay:1:subs:rm:run",
-        "admin:relay:1:basic",
-        "admin:relays:mainbasic",
         "admin:relay:1:toggle:enabled:ok",
         "admin:relay:1:edit:host",
         "admin:relay:1:edit:label",
@@ -942,14 +943,10 @@ async def test_connecting_a_code_asks_the_totp_code(prod: Env) -> None:
 def _handler_for(data: str) -> tuple[Any, bool]:
     if data == "admin:relay:add":
         return ui.relay_add_start, True
-    if data == "admin:relays:mainbasic":
-        return ui.relays_main_basic_toggle, True
     action = data.split(":")[3]
     sub = data.split(":")[4] if len(data.split(":")) > 4 else ""
     return {
         "toggle": (ui.relay_toggle, True),
-        "subs": (ui.relay_subs_run, True),
-        "basic": (ui.relay_basic_toggle, True),
         "edit": (ui.relay_edit_start, True),
         "del": (ui.relay_delete_execute, True),
         "ag": {
