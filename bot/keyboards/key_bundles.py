@@ -40,7 +40,9 @@ def bundle_list_row(bundle: KeyBundle) -> list[InlineKeyboardButton]:
     ]
 
 
-def bundle_actions_keyboard(bundle: KeyBundle, *, has_vless: bool = False) -> InlineKeyboardMarkup:
+def bundle_actions_keyboard(
+    bundle: KeyBundle, *, has_vless: bool = False, personal: bool = False
+) -> InlineKeyboardMarkup:
     """The bundle actions, in the one order every manageable entity uses:
     config · note · fingerprint · revoke · delete — the same rows, in the same
     places, as :func:`bot.keyboards.keys.key_actions_keyboard`.
@@ -51,7 +53,8 @@ def bundle_actions_keyboard(bundle: KeyBundle, *, has_vless: bool = False) -> In
     whose only outcome is an error. It defaults to False so a caller that has not
     looked at the children never shows the row on a guess.
 
-    There is no «Статистика» row — the traffic is on the bundle screen itself.
+    There is no «Статистика» row — the traffic is on the bundle screen itself. *personal*:
+    the superadmin's «личный шаблон» (bot/handlers/admin_template_text.py).
     """
     rows: list[list[InlineKeyboardButton]] = []
     if bundle.status in _LIVE_STATUSES:
@@ -59,6 +62,8 @@ def bundle_actions_keyboard(bundle: KeyBundle, *, has_vless: bool = False) -> In
     rows.append([InlineKeyboardButton(text=t("btn_edit_note_key"), callback_data=f"bundle:note:{bundle.id}")])
     if bundle.status in _LIVE_STATUSES and has_vless:
         rows.append([InlineKeyboardButton(text=t("btn_change_fp"), callback_data=f"bundle:fp:{bundle.id}")])
+    if bundle.status in _LIVE_STATUSES and personal:
+        rows.append([InlineKeyboardButton(text=t("btn_tpl_personal"), callback_data=f"bundle:personal:{bundle.id}")])
     if bundle.status in _LIVE_STATUSES:
         rows.append([InlineKeyboardButton(text=t("btn_revoke"), callback_data=f"bundle:revoke:{bundle.id}")])
     rows.append([InlineKeyboardButton(text=t("btn_delete"), callback_data=f"bundle:delete:{bundle.id}")])

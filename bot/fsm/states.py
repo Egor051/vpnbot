@@ -211,6 +211,7 @@ class KeyTemplateStates(StatesGroup):
 
     name = State()
     description = State()
+    document = State()
     member_name = State()
     placeholder = State()
     single_name = State()

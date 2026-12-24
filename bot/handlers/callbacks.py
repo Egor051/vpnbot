@@ -8,6 +8,7 @@ from bot.bundles import (
     bundle_detail_text,
     bundle_has_vless,
     bundle_template_name,
+    personal_template_offered,
     require_subscription_ui,
 )
 from bot.container import Services
@@ -109,7 +110,9 @@ async def cancel_callback(
                     main_basic_visible=await services.relays.main_in_basic(),
                     template_name=await bundle_template_name(services, bundle),
                 ),
-                reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
+                reply_markup=bundle_actions_keyboard(
+                    bundle, has_vless=bundle_has_vless(keys),
+                    personal=await personal_template_offered(services, callback.from_user.id)),
             )
         except Exception:
             await safe_edit_message_text(callback.message, t("cancel_done"), reply_markup=back_to_menu())

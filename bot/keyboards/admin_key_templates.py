@@ -61,8 +61,22 @@ def templates_menu_keyboard(rows: Sequence[TemplateRow]) -> InlineKeyboardMarkup
 def new_template_keyboard() -> InlineKeyboardMarkup:
     """What a new template starts from (services/key_templates_admin.BASES)."""
     buttons = [[_btn(t(f"btn_tpl_base_{base}"), f"tpl:newb:{base}")] for base in BASES]
+    buttons.append([_btn(t("btn_tpl_from_text"), "tpl:newt")])
     buttons.append([_btn(t("btn_cancel"), "tpl:menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def document_confirm_keyboard(back: str) -> InlineKeyboardMarkup:
+    """Under the difference a document makes; *back*: the screen it was opened from."""
+    return InlineKeyboardMarkup(inline_keyboard=[[_btn(t("btn_tpl_confirm_names"), "tpl:txok")], [_btn(t("btn_cancel"), back)]])
+
+
+def document_saved_keyboard(template_id: int, count: int) -> InlineKeyboardMarkup:
+    """After a save that changes what *count* subscriptions should hold."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [_btn(t("btn_tpl_apply", count=count), f"tpl:ap:{template_id}")],
+        [_btn(t("btn_tpl_to_card"), f"tpl:t:{template_id}")],
+    ])
 
 
 def template_card_keyboard(row: TemplateRow) -> InlineKeyboardMarkup:
@@ -71,7 +85,7 @@ def template_card_keyboard(row: TemplateRow) -> InlineKeyboardMarkup:
     tpl = row.template
     buttons: list[list[InlineKeyboardButton]] = [
         [_btn(t("btn_tpl_rename"), f"tpl:ed:{tpl.id}:n"), _btn(t("btn_tpl_describe"), f"tpl:ed:{tpl.id}:d")],
-        [_btn(t("btn_tpl_members"), f"tpl:m:{tpl.id}")],
+        [_btn(t("btn_tpl_members"), f"tpl:m:{tpl.id}"), _btn(t("btn_tpl_text"), f"tpl:tx:{tpl.id}")],
         [_btn(t("btn_tpl_kind", kind=t(f"bundle_kind_{tpl.kind}")), f"tpl:kind:{tpl.id}")],
         [_btn(t("btn_tpl_visibility", who=t(f"tpl_vis_{tpl.visibility}")), f"tpl:vis:{tpl.id}")],
     ]
@@ -227,6 +241,7 @@ def placeholders_keyboard(items: Sequence[Placeholder]) -> InlineKeyboardMarkup:
     """The admin's placeholders: add / change (typed), delete one, back."""
     buttons = [[_btn(t("btn_tpl_ph_delete", name=p.name), f"tpl:phx:{p.name}")] for p in items]
     buttons.insert(0, [_btn(t("btn_tpl_ph_add"), "tpl:pha")])
+    buttons.insert(1, [_btn(t("btn_tpl_text"), "tpl:txph")])
     buttons.append([_btn(t("btn_back"), "tpl:menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -237,6 +252,7 @@ def singles_keyboard(singles: dict[str, SingleType]) -> InlineKeyboardMarkup:
         [_btn(f"{member_label(m)} · {t(f'tpl_vis_{singles[m].visibility}')}", f"tpl:sgm:{i}")]
         for i, m in enumerate(MEMBERS) if m in singles
     ]
+    buttons.append([_btn(t("btn_tpl_text"), "tpl:txsg")])
     buttons.append([_btn(t("btn_back"), "tpl:menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 

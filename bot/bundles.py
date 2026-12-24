@@ -37,7 +37,7 @@ from bot.protocol_texts import bundle_awg_notice
 from config.settings import Settings
 from i18n import t
 from models.dto import KeyBundle, KeyTrafficStatsView, VpnKey
-from models.enums import KeyBundleKind, VpnKeyType
+from models.enums import KeyBundleKind, UserRole, VpnKeyType
 from services.errors import InvalidOperation
 from services.key_bundles import (
     BundleMember,
@@ -163,6 +163,18 @@ async def bundle_template_name(services: Services, bundle: KeyBundle) -> str | N
         logger.debug("bundle %s: template lookup failed", bundle.id, exc_info=True)
         return None
     return template_title(template) if template is not None else None
+
+
+async def personal_template_offered(services: Services, user_id: int) -> bool:
+    """Whether the card offers «Сделать личный шаблон»: to the superadmin. Best effort, as
+    :func:`bundle_template_name`; the service checks the right itself."""
+    if getattr(services, "key_templates", None) is None:
+        return False
+    try:
+        return (await services.users.get_user(user_id)).role is UserRole.SUPERADMIN
+    except Exception:
+        logger.debug("the viewer's role is not known", exc_info=True)
+        return False
 
 
 def bundle_has_vless(keys: list[VpnKey]) -> bool:

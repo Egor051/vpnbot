@@ -753,7 +753,7 @@ async def test_the_editor_makes_a_template_and_applies_it(estate: _TplEstate, mo
     # A duplicate member is refused at save.
     again = _Callback(f"tpl:mr:{template.id}:2:d")
     await panel.tpl_member_add_done(again, services)  # type: ignore[arg-type]
-    assert again.answers[-1] == (t("tpl_err_duplicate", member="xray_http_base", route="direct"), True)
+    assert again.answers[-1] == (t("tpl_err_duplicate", member="xhttp-base", route="напрямую"), True)
 
 
 # ── the migration ────────────────────────────────────────────────────────────
