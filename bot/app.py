@@ -35,7 +35,7 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -66,6 +66,7 @@ from repositories.claimed_superadmins import ClaimedSuperadminRepository
 from repositories.dashboard import DashboardRepository
 from repositories.key_bundles import KeyBundleRepository
 from repositories.key_templates import KeyTemplateRepository
+from repositories.routing_profiles import RoutingRepository
 from repositories.protocol_modules import ProtocolModulesRepository
 from repositories.proxy_entries import ProxyRepository
 from repositories.proxy_accesses import ProxyAccessRepository
@@ -94,6 +95,7 @@ from services.key_bundle_views import KeyBundleViewService
 from services.key_bundles import KeyBundleService
 from services.key_naming import SingleNames
 from services.key_templates_admin import KeyTemplateService
+from services.routing_admin import RoutingService
 from services.key_expiry import KeyExpiryService
 from services.maintenance import MaintenanceService
 from services.retention import DataRetentionService
@@ -757,6 +759,12 @@ async def _build_app(
         settings=settings,
         audit=audit_service,
     )
+    # The routing rules the subscriptions carry (docs/routing.md).
+    routing_service = RoutingService(
+        repo=RoutingRepository(db), templates=key_templates_repo, bundles=key_bundles_repo, users=user_service,
+        audit=audit_service, clock=clock, bundle_for=key_bundle_view_service.get_for_actor,
+        key_for=vpn_key_service.get_for_actor, in_bundle=vpn_keys_repo.is_bundle_member,
+    )
     trial_access_service = TrialAccessService(
         trial_requests=trial_requests_repo,
         users_repo=users_repo,
@@ -1319,6 +1327,7 @@ async def _build_app(
         packages=packages_service,
         display_zone=display_zone_service,
         key_templates=key_template_service,
+        routing=routing_service,
         servers=server_service,
     )
 
@@ -1483,8 +1492,10 @@ async def _build_app(
     dp.include_router(admin_schedule.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
+    dp.include_router(admin_routing.router)
     dp.include_router(admin_key_templates.router)
     dp.include_router(admin_template_text.router)
+    dp.include_router(routing_rules.router)
     dp.include_router(keys.router)
     dp.include_router(key_bundles.router)
     dp.include_router(proxy.router)

@@ -18,7 +18,6 @@ Superadmin only, private chat only; every handler checks it itself.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from io import BytesIO
 from typing import Any
 
 from aiogram import Bot, F, Router
@@ -26,6 +25,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
 from bot.container import Services
+from bot.document_input import fits_message, read_document
 from bot.fsm.states import KeyTemplateStates
 from bot.handlers.admin_key_templates import (
     callback_ints,
@@ -39,13 +39,13 @@ from bot.handlers.admin_key_templates import (
 )
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.keyboards import admin_key_templates as kb
-from bot.messages import TELEGRAM_TEXT_LIMIT, safe_callback_answer, safe_edit_message_text
+from bot.messages import safe_callback_answer, safe_edit_message_text
 from i18n import t
+from services.document_text import DocumentError
 from services.errors import InvalidOperation
 from services.key_templates import (
     FACTORY_MEMBERS,
     BundleTemplate,
-    TemplateError,
     dump_members,
     dump_placeholders,
     parse_members,
@@ -53,10 +53,8 @@ from services.key_templates import (
 )
 from services.key_templates_admin import KeyTemplateService, StaleVersion, singles_table
 from services.template_document import (
-    FILE_MAX_BYTES,
     Change,
     Problem,
-    decode,
     placeholder_changes,
     single_changes,
     template_changes,
@@ -75,17 +73,11 @@ TEMPLATE, NEW, PLACEHOLDERS, SINGLES = "template", "new", "placeholders", "singl
 _BACK = {NEW: "tpl:new", PLACEHOLDERS: "tpl:ph", SINGLES: "tpl:sg"}
 _DOC = "tpl_doc"
 _PENDING = "tpl_doc_pending"
-# A longer message may be one half of a text Telegram split in two.
-MESSAGE_MAX = 3900
 _LIST_LIMIT = 12
 _NAME_SHOWN = 60
 
 
 # ── the text goes out ────────────────────────────────────────────────────────
-
-
-def _units(text: str) -> int:
-    return len(text.encode("utf-16-le")) // 2
 
 
 async def _ask(
@@ -101,7 +93,7 @@ async def _ask(
     await state.update_data(**{_DOC: {"what": what, "id": template_id, "version": version, "back": back}, _PENDING: None})
     await safe_callback_answer(callback)
     await safe_edit_message_text(message, prompt, reply_markup=kb.input_cancel_keyboard(back))
-    fits = _units(text) <= MESSAGE_MAX and len(pre(text)) <= TELEGRAM_TEXT_LIMIT
+    fits = fits_message(text)
     if fits:
         await message.answer(pre(text))
     await message.answer_document(BufferedInputFile(text.encode(), filename=filename),
@@ -157,24 +149,6 @@ async def settings_text_ask(callback: CallbackQuery, state: FSMContext, services
 
 
 # ── the text comes back ──────────────────────────────────────────────────────
-
-
-async def _read(message: Message, bot: Bot) -> str:
-    """The text of a message or of its file; :class:`TemplateError` when there is none to read."""
-    document = message.document
-    if document is not None:
-        too_large = TemplateError("the file is too large", key="tpl_doc_err_file_size", params={"max": FILE_MAX_BYTES // 1024})
-        if (document.file_size or 0) > FILE_MAX_BYTES:
-            raise too_large
-        buffer = BytesIO()
-        await bot.download(document, destination=buffer)
-        return decode(buffer.getvalue())
-    text = message.text or ""
-    if not text.strip():
-        raise TemplateError("no text", key="tpl_doc_err_nothing")
-    if _units(text) > MESSAGE_MAX:
-        raise TemplateError("maybe a half", key="tpl_doc_err_cut")
-    return from_message(text, message.entities)
 
 
 def problems_text(problems: Sequence[Problem]) -> str:
@@ -310,8 +284,8 @@ async def document_input(message: Message, state: FSMContext, services: Services
             raise InvalidOperation("nothing is being edited", key="tpl_nothing_pending")
         await state.update_data(**{_PENDING: None})  # «Сохранить» under an older difference saves nothing now
         try:
-            text = await _read(message, bot)
-        except TemplateError as exc:
+            text = from_message(*await read_document(message, bot))
+        except DocumentError as exc:
             await message.answer(h(service_error_text(exc)), reply_markup=kb.input_cancel_keyboard(str(doc["back"])))
             return
         if doc["what"] in (TEMPLATE, NEW):

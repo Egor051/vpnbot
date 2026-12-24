@@ -213,6 +213,19 @@ class DomainStates(StatesGroup):
     new_domain = State()
 
 
+class RoutingStates(StatesGroup):
+    """«🧭 Маршрутизация»: the unsaved changes of a profile are in the FSM data; the other states are
+    typed inputs."""
+
+    draft = State()
+    name = State()
+    entries = State()
+    dns = State()
+    document = State()
+    source = State()
+    export = State()
+
+
 class KeyTemplateStates(StatesGroup):
     """«🧩 Шаблоны»: the typed inputs (the template, its member and placeholder ids are in the FSM data)."""
 

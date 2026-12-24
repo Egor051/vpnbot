@@ -67,6 +67,7 @@ from services.key_templates import (
     render_name,
 )
 from services.relay import RelayCatalog
+from services.routing_profiles import DEFAULT_ROUTING
 from services.template_document import (
     Problem,
     apply_document,
@@ -276,7 +277,8 @@ class KeyTemplateService:
         await self._check_screen(None, new)
         made = await self.repo.create(
             name=new.name, description=new.description, description_en=new.description_en, kind=new.kind,
-            visibility=new.visibility, members=new.members, now=self.clock.now(), actor=actor_user_id)
+            visibility=new.visibility, members=new.members, now=self.clock.now(), actor=actor_user_id,
+            routing=source.routing if source is not None else DEFAULT_ROUTING)
         if source is not None and self.copy_hidden is not None:
             await self.copy_hidden(source.id, made.id)
         if source is not None and self.servers_changed is not None:
@@ -531,7 +533,8 @@ class KeyTemplateService:
             async with self.repo.db.transaction():
                 made = await self.repo.create(name=new.name, description="", description_en="", kind=new.kind,
                                               visibility=new.visibility, members=new.members, now=self.clock.now(),
-                                              actor=actor_user_id)
+                                              actor=actor_user_id,
+                                              routing=old.routing if old is not None else DEFAULT_ROUTING)
                 if old is not None and self.copy_hidden is not None:
                     await self.copy_hidden(old.id, made.id)
                 await self.bundles.bundles.set_kind(bundle.id, bundle.kind, now=self.clock.now(), template_id=made.id)

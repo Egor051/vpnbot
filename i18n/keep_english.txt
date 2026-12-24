@@ -288,3 +288,14 @@ epoch
 Python
 # Файрвол Linux: имя программы в вопросе для нейросети (docs/packages.md)
 nftables
+# Маршрутизация (docs/routing.md): приложения, поля и значения их профиля пишутся как в приложении
+INCY
+FakeDNS
+DnsHosts
+AsIs
+IPIfNonMatch
+IPOnDemand
+DoU
+geosite
+geoip
+example.com

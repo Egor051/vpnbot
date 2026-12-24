@@ -154,7 +154,9 @@ def keys_list_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def key_actions_keyboard(key: VpnKey, owner_user_id: int | None = None, page: int = 0) -> InlineKeyboardMarkup:
+def key_actions_keyboard(
+    key: VpnKey, owner_user_id: int | None = None, page: int = 0, *, routing: bool = False,
+) -> InlineKeyboardMarkup:
     """Build the actions keyboard for a single key based on its status.
 
     ONE order for every manageable entity — config · note · fingerprint · revoke ·
@@ -165,7 +167,8 @@ def key_actions_keyboard(key: VpnKey, owner_user_id: int | None = None, page: in
 
     There is no «Статистика» row: traffic is printed on the screen itself, so a
     button that only re-rendered the same numbers under a different heading was one
-    tap between the user and something they were already looking at.
+    tap between the user and something they were already looking at. *routing*: there are
+    routing rules to go with it (docs/routing.md).
     """
     rows: list[list[InlineKeyboardButton]] = []
     if key.status == VpnKeyStatus.ACTIVE:
@@ -174,6 +177,8 @@ def key_actions_keyboard(key: VpnKey, owner_user_id: int | None = None, page: in
         rows.append([InlineKeyboardButton(text=t("btn_edit_note_key"), callback_data=f"key:note:{key.id}")])
     if key.status == VpnKeyStatus.ACTIVE and key.key_type == VpnKeyType.XRAY and owner_user_id is None:
         rows.append([InlineKeyboardButton(text=t("btn_change_fp"), callback_data=f"key:fp:{key.id}")])
+    if key.status == VpnKeyStatus.ACTIVE and routing and owner_user_id is None:
+        rows.append([InlineKeyboardButton(text=t("btn_rt_key"), callback_data=f"key:rules:{key.id}")])
     if key.status == VpnKeyStatus.ACTIVE:
         revoke_data = f"key:revoke:{key.id}" if owner_user_id is None else f"key:revoke:{key.id}:{owner_user_id}:{page}"
         rows.append([InlineKeyboardButton(text=t("btn_revoke"), callback_data=revoke_data)])

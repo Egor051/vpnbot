@@ -62,6 +62,9 @@ order, the style and the name become the factory ones (the name stays when anoth
 the description, who sees it and the default mark stay. Issued subscriptions show the old names and
 order at their next update; their keys change only through «🔁 Применить к существующим».
 
+The routing rules its subscriptions carry — the default profile, another one or none — are chosen on the
+card with «🧭 Маршрутизация» ([routing.md](routing.md#who-gets-which-profile)). The text of a template does not hold them.
+
 ## The description on the choice screen
 
 Under each template's name the «Выберите вид подписки» screen shows its description. The admin's own is

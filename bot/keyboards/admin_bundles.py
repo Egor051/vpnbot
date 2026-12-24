@@ -1,7 +1,7 @@
 """Keyboards of the admin «All-in-One» section (``admin:aio*`` callbacks).
 
 The bulk operation over every active subscription (a plan screen, then a confirmation) and
-the way to «🧩 Шаблоны» and «🖥 Серверы».
+the way to «🧩 Шаблоны», «🖥 Серверы» and «🧭 Маршрутизация».
 """
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -13,12 +13,13 @@ MODE_SYNC = "top"
 
 
 def admin_bundles_panel_keyboard() -> InlineKeyboardMarkup:
-    """The section screen: the bulk operation, «🧩 Шаблоны», «🖥 Серверы» and the way back."""
+    """The section screen: the bulk operation, «🧩 Шаблоны», «🖥 Серверы», «🧭 Маршрутизация», back."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text=t("btn_aio_sync"), callback_data=f"admin:aio:plan:{MODE_SYNC}")],
             [InlineKeyboardButton(text=t("btn_tpl_section"), callback_data="tpl:menu")],
             [InlineKeyboardButton(text=t("btn_srv_section"), callback_data="srv:menu")],
+            [InlineKeyboardButton(text=t("btn_rt_section"), callback_data="rt:menu")],
             [InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:infra")],
         ]
     )

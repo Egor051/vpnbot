@@ -12,10 +12,12 @@ from collections.abc import Sequence
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.formatters import bundle_status_text, bundle_title
+from bot.person_routing import person_button
 from i18n import t
 from models.dto import KeyBundle
 from models.enums import KeyBundleStatus
 from services.key_templates import BundleTemplate
+from services.routing_admin import PersonRouting
 from services.template_text import template_title
 
 # The bundle is usable (and revocable) only while it is active; a revoked one
@@ -41,7 +43,7 @@ def bundle_list_row(bundle: KeyBundle) -> list[InlineKeyboardButton]:
 
 
 def bundle_actions_keyboard(
-    bundle: KeyBundle, *, has_vless: bool = False, personal: bool = False
+    bundle: KeyBundle, *, has_vless: bool = False, personal: bool = False, routing: PersonRouting | None = None,
 ) -> InlineKeyboardMarkup:
     """The bundle actions, in the one order every manageable entity uses:
     config · note · fingerprint · revoke · delete — the same rows, in the same
@@ -54,7 +56,9 @@ def bundle_actions_keyboard(
     looked at the children never shows the row on a guess.
 
     There is no «Статистика» row — the traffic is on the bundle screen itself. *personal*:
-    the superadmin's «личный шаблон» (bot/handlers/admin_template_text.py).
+    the superadmin's «личный шаблон» (bot/handlers/admin_template_text.py). *routing*: the
+    switch of the rules the subscription carries (docs/routing.md); the button carries the
+    value it sets.
     """
     rows: list[list[InlineKeyboardButton]] = []
     if bundle.status in _LIVE_STATUSES:
@@ -62,6 +66,8 @@ def bundle_actions_keyboard(
     rows.append([InlineKeyboardButton(text=t("btn_edit_note_key"), callback_data=f"bundle:note:{bundle.id}")])
     if bundle.status in _LIVE_STATUSES and has_vless:
         rows.append([InlineKeyboardButton(text=t("btn_change_fp"), callback_data=f"bundle:fp:{bundle.id}")])
+    if bundle.status in _LIVE_STATUSES and routing is not None:
+        rows.append([InlineKeyboardButton(text=person_button(routing), callback_data=f"bundle:rt:{bundle.id}:{int(not routing.on)}")])
     if bundle.status in _LIVE_STATUSES and personal:
         rows.append([InlineKeyboardButton(text=t("btn_tpl_personal"), callback_data=f"bundle:personal:{bundle.id}")])
     if bundle.status in _LIVE_STATUSES:

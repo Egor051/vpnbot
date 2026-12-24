@@ -20,12 +20,14 @@ from services.key_templates import (
     parse_members,
     parse_placeholders,
 )
+from services.routing_profiles import DEFAULT_ROUTING, RoutingChoice
 
 # The admin's own placeholders (services/key_templates.Placeholder), a JSON list.
 PLACEHOLDERS_META_KEY = "key_name_placeholders"
 # The single keys: {member: {"self": bool, "visibility": "approved"|"admins", "name": text|null}}.
 SINGLE_TYPES_META_KEY = "key_single_types"
-_COLUMNS = "id, slug, name, description, description_en, is_default, visibility, kind, members"
+_COLUMNS = ("id, slug, name, description, description_en, is_default, visibility, kind, members, "
+            "routing_none, routing_profile_id, routing_stopped_at")
 
 
 def _template(row: Row) -> BundleTemplate:
@@ -39,6 +41,8 @@ def _template(row: Row) -> BundleTemplate:
         is_default=bool(row["is_default"]),
         visibility=str(row["visibility"]),
         description_en=str(row["description_en"] or ""),
+        routing=RoutingChoice(none=bool(row["routing_none"]), profile=int(row["routing_profile_id"] or 0),
+                              stopped_at=int(row["routing_stopped_at"] or 0)),
     )
 
 
@@ -70,12 +74,14 @@ class KeyTemplateRepository:
 
     async def create(
         self, *, name: str, description: str, kind: str, visibility: str, members: tuple[TemplateMember, ...],
-        now: str, actor: int, description_en: str = "",
+        now: str, actor: int, description_en: str = "", routing: RoutingChoice = DEFAULT_ROUTING,
     ) -> BundleTemplate:
         cursor = await self.db.conn.execute(
             "INSERT INTO bundle_templates (name, description, description_en, visibility, kind, members, "
-            "created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, description, description_en, visibility, kind, dump_members(members), now, now, actor),
+            "created_at, updated_at, created_by, "
+            "routing_none, routing_profile_id, routing_stopped_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, description, description_en, visibility, kind, dump_members(members), now, now, actor,
+             int(routing.none), routing.profile or None, routing.stopped_at),
         )
         await self.db.commit()
         made = await self.get(int(cursor.lastrowid)) if cursor.lastrowid is not None else None
@@ -92,6 +98,13 @@ class KeyTemplateRepository:
             "members = ?, updated_at = ? WHERE id = ?",
             (name, description, description_en, kind, visibility, dump_members(members), now, template_id),
         )
+        await self.db.commit()
+
+    async def set_routing(self, template_id: int, choice: RoutingChoice, *, now: str) -> None:
+        """The routing rules of its subscriptions (docs/routing.md)."""
+        await self.db.conn.execute(
+            "UPDATE bundle_templates SET routing_none = ?, routing_profile_id = ?, routing_stopped_at = ?, updated_at = ? "
+            "WHERE id = ?", (int(choice.none), choice.profile or None, choice.stopped_at, now, template_id))
         await self.db.commit()
 
     async def set_default(self, template_id: int, *, now: str) -> None:

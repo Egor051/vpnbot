@@ -38,6 +38,7 @@ from bot.fsm.states import (
     WarpConfigStates,
     WarpSplitStates,
     KeyTemplateStates,
+    RoutingStates,
 )
 from bot.handlers import (
     admin_fallback,
@@ -45,6 +46,7 @@ from bot.handlers import (
     admin_backup,
     admin_bundles,
     admin_dashboard,
+    admin_routing,
     admin_key_templates,
     admin_template_text,
     admin_maintenance,
@@ -73,6 +75,7 @@ from bot.handlers import (
     proxy,
     relay_hardening,
     relay_sshd,
+    routing_rules,
     security,
     ssh_port,
     start,
@@ -88,6 +91,7 @@ from bot.keyboards import admin_relays as kb_rel
 from bot.keyboards import admin_resilience as kb_res
 from bot.keyboards import common as kb_common
 from bot.keyboards import keys as kb_keys
+from bot.keyboards import routing as kb_rt
 from bot.keyboards import warp_keyboard as kb_warp
 from bot.keyboards import warp_split_keyboard as kb_split
 from bot.keyboards import warp_split_sources_keyboard as kb_src
@@ -98,6 +102,8 @@ from bot import nav, totp_gate, wizard_views as wv
 from services.cert import CertStatus
 from services.key_templates import MEMBERS, BundleTemplate, Placeholder, TemplateMember
 from services.key_templates_admin import SingleType, TemplateRow
+from services.routing_admin import RoutingOverview, RoutingRow
+from services.routing_profiles import STARTER, RoutingProfile, RoutingSettings
 from services.packages import HostPackages, PackagesNotice, PackagesSettings
 from services.site import SiteStatus
 from models.dto import WizardRun
@@ -128,7 +134,7 @@ ROUTERS = [
     ssh_port, relay_hardening, relay_sshd, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, first_setup,
-    admin_bundles, admin_key_templates, admin_template_text, keys,
+    admin_bundles, admin_routing, admin_key_templates, admin_template_text, routing_rules, keys,
     key_bundles, proxy, callbacks,
 ]
 
@@ -240,6 +246,16 @@ def _tpl_row(*, seeded: bool = False, count: int = 0) -> TemplateRow:
         slug="extended" if seeded else None, is_default=seeded, description="**Для дома**",
     )
     return TemplateRow(template, count)
+
+
+def _rt_overview() -> RoutingOverview:
+    rows = tuple(RoutingRow(RoutingProfile(n, STARTER), default=n == 1, templates=0) for n in (1, 2))
+    return RoutingOverview(RoutingSettings(on=True, default=1), rows, served=3, without=0)
+
+
+def _rt_card(saved: bool = True) -> InlineKeyboardMarkup:
+    row = _rt_overview().rows[1] if saved else None
+    return kb_rt.card_keyboard(2 if saved else 0, dict(STARTER), row, changed=True, ready=True)
 
 
 _S = AdminCreateKeyStates
@@ -404,6 +420,18 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, None),
     ("aio_confirm", lambda: kb_aio.admin_bundles_confirm_keyboard(), None),
     ("aio_back", kb_aio.admin_bundles_back_keyboard, None),
+    ("rt_menu", lambda: kb_rt.menu_keyboard(_rt_overview()), None),
+    ("rt_card", _rt_card, RoutingStates.draft.state),
+    ("rt_card_new", lambda: _rt_card(saved=False), RoutingStates.draft.state),
+    ("rt_way", lambda: kb_rt.way_keyboard(2, "direct", [f"domain:a{n}.example.net" for n in range(60)], 1), RoutingStates.draft.state),
+    *[(f"rt_field:{name}", lambda name=name: kb_rt.field_keyboard(2, name), RoutingStates.draft.state)
+      for name in ("order", "strategy", "rest", "dns")],
+    ("rt_new", kb_rt.new_keyboard, None),
+    ("rt_export", lambda: kb_rt.export_keyboard(2, own=True), RoutingStates.export.state),
+    ("rt_template", lambda: kb_rt.template_choice_keyboard(_tpl_row().template, [RoutingProfile(1, STARTER)]), None),
+    ("rt_key", lambda: kb_rt.key_rules_keyboard(9), None),
+    *[(f"rt_confirm:{verb}", lambda verb=verb: kb_rt.confirm_keyboard("x", f"rt:{verb}", "rt:menu"), RoutingStates.draft.state)
+      for verb in ("okon", "okoff", "v2ok:1", "ok:2", "dfok:2", "delok:2")],
     ("tpl_menu", lambda: kb_tpl.templates_menu_keyboard([_tpl_row(seeded=True), _tpl_row()]), None),
     ("tpl_card_seeded", lambda: kb_tpl.template_card_keyboard(_tpl_row(seeded=True, count=3)), None),
     ("tpl_card", lambda: kb_tpl.template_card_keyboard(_tpl_row(count=2)), None),
@@ -572,6 +600,13 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("relays_from_wizard", lambda: _from_wizard(lambda: kb_rel.relays_list_keyboard([])), "wiz:menu"),
     ("relay_card_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_card_keyboard(_relay())), "admin:relays~w"),
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, "admin:grp:infra"),
+    ("rt_menu", lambda: kb_rt.menu_keyboard(_rt_overview()), "admin:aio"),
+    ("rt_card", _rt_card, "rt:menu"),
+    ("rt_way", lambda: kb_rt.way_keyboard(2, "proxy", [], 0), "rt:p:2"),
+    ("rt_field", lambda: kb_rt.field_keyboard(2, "dns"), "rt:p:2"),
+    ("rt_new", kb_rt.new_keyboard, "rt:menu"),
+    ("rt_template", lambda: kb_rt.template_choice_keyboard(_tpl_row().template, []), "tpl:t:5"),
+    ("rt_key", lambda: kb_rt.key_rules_keyboard(9), "key:open:9"),
     ("tpl_menu", lambda: kb_tpl.templates_menu_keyboard([_tpl_row()]), "admin:aio"),
     ("tpl_card", lambda: kb_tpl.template_card_keyboard(_tpl_row(count=2)), "tpl:menu"),
     ("tpl_menu_back", kb_tpl.menu_back_keyboard, "tpl:menu"),
@@ -608,7 +643,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule,
-                 admin_servers, admin_key_templates, admin_template_text, admin_resilience]
+                 admin_servers, admin_routing, admin_key_templates, admin_template_text, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}

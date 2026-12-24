@@ -89,6 +89,7 @@ def template_card_keyboard(row: TemplateRow) -> InlineKeyboardMarkup:
         [_btn(t("btn_tpl_kind", kind=t(f"bundle_kind_{tpl.kind}")), f"tpl:kind:{tpl.id}")],
         [_btn(t("btn_tpl_visibility", who=t(f"tpl_vis_{tpl.visibility}")), f"tpl:vis:{tpl.id}")],
     ]
+    buttons.append([_btn(t("btn_rt_template"), f"tpl:rt:{tpl.id}")])
     if not tpl.is_default and tpl.members:
         buttons.append([_btn(t("btn_tpl_default"), f"tpl:def:{tpl.id}")])
     buttons.append([_btn(t("btn_tpl_copy"), f"tpl:copy:{tpl.id}")])
