@@ -14,6 +14,7 @@ through its read-only connection, on every request.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 
 from aiosqlite import Row
@@ -46,6 +47,9 @@ META_DIRECT_HOST_AT = "failover_direct_host_at"
 # update URL ("" or absent: none) — the subscription endpoint reads it on every request.
 META_RELAY_FAILOVER = "relay_failover"
 META_SUB_BACKUP_HOST = "sub_backup_host"
+# The DNS names of the certificate the subscription is served with (a JSON list,
+# services/cert_coverage.py); absent: never read.
+META_CERT_NAMES = "sub_cert_names"
 
 _ACTIVE = VpnKeyStatus.ACTIVE.value
 # Protocols whose direct link carries XRAY_PUBLIC_HOST / HYSTERIA2_HOST.
@@ -141,6 +145,17 @@ class FailoverRepository:
     async def sub_backup_host(self) -> str:
         """The internal relay's name of the subscription's second update URL; "" for none."""
         return await self.get_setting(META_SUB_BACKUP_HOST)
+
+    async def cert_names(self) -> tuple[str, ...] | None:
+        """The names the subscription's certificate covers; None: not known."""
+        try:
+            data = json.loads(await self.get_setting(META_CERT_NAMES) or "null")
+        except ValueError:
+            return None
+        return tuple(str(n) for n in data) if isinstance(data, list) and data else None
+
+    async def set_cert_names(self, names: Sequence[str]) -> None:
+        await self.set_setting(META_CERT_NAMES, json.dumps(list(names)))
 
     async def sub_fallback_url(self) -> bool:
         """Whether subscriptions carry the ``fallback-url`` header (off unless switched on)."""

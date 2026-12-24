@@ -2797,6 +2797,10 @@ STRINGS: dict[str, str] = {
     "fb_direct_ipv4": "Direct links: host = the IPv4 from .env — a DNS switch does not move them. Single direct keys (VLESS/Hysteria2): {count}.",
     "fb_direct_name": "Direct links: host = {host}. Single direct keys issued before that (imported with the IPv4, they do not move): {count}.",
     "fb_sub_header_on": "fallback-url in subscriptions: on (Happ, with a Provider ID only).",
+    "fb_sub_header_uncovered": (
+        "fallback-url in subscriptions: on, but not sent — the certificate does not cover {host}. "
+        "Issue it with *.domain: «🔐 Certificate and DNS»."
+    ),
     "fb_sub_header_off": "fallback-url in subscriptions: off.",
     "fb_sub_header_switched_on": "fallback-url is on: subscriptions carry the header with the hub's address.",
     "fb_sub_header_switched_off": "fallback-url is off.",
@@ -2892,6 +2896,7 @@ STRINGS: dict[str, str] = {
     "cert_none": "No certificate managed by acme.sh on this server.",
     "cert_domain_line": "<b>Certificate:</b> {name} ({keylen}) — until {until}, {days} days left",
     "cert_san_line": "SAN: {san}",
+    "cert_no_wildcard": "🟡 No name {wildcard}: relay addresses and the subscription's backup address under this domain are not covered.",
     "cert_reload_ours": "reloadcmd: ✅ <code>vpn-bot-cert deploy</code> — a renewal reaches every reader",
     "cert_reload_legacy": "reloadcmd: 🟡 the old hook {cmd} — adopt the certificate so the registry manages it",
     "cert_reload_other": "reloadcmd: 🔴 {cmd} — a renewal does not reach every reader",
@@ -2923,6 +2928,7 @@ STRINGS: dict[str, str] = {
     "cert_problems_title": "<b>Findings</b>",
     "btn_cert_adopt": "🔁 Adopt the current certificate",
     "btn_cert_issue": "🆕 Issue / reissue",
+    "btn_cert_wild": "🛡 Issue with {name}",
     "btn_cert_renew": "🔄 Check the renewal",
     "btn_cert_deploy": "📦 Lay it out again",
     "btn_cert_token": "🔑 Cloudflare token",
@@ -2931,12 +2937,23 @@ STRINGS: dict[str, str] = {
     "btn_cert_cancel": "✖️ Cancel",
     "cert_issue_title": "🆕 <b>Issue a certificate</b>",
     "cert_issue_names": "Names: {names}",
+    "cert_issue_dropped": "The wildcard covers these, they are left out of the request: {names}",
     "cert_issue_name_change": "⚠️ The certificate's current name {current} is not among the names: that is a domain change — the wizard refuses it.",
     "cert_issue_hint": "DNS-01 through Cloudflare with the bot's token, Let's Encrypt. First a plan: what changes in acme.sh and at every reader; applied after the confirmation. Let's Encrypt issues at most 5 certificates for the same names per week.",
     "btn_cert_issue_go": "▶️ Make the plan",
     "btn_cert_names": "✏️ Other names",
     "cert_ask_names": "Send the names, comma-separated (up to 10, each in a Cloudflare zone of the bot's token), e.g. <code>example.net, www.example.net</code>.",
     "cert_try_again": "Try again or press «✖️ Cancel».",
+    "cert_offer_wildcard": (
+        "🛡 <b>A certificate without {wildcard}</b>\n"
+        "\n"
+        "The certificate of {domain} does not cover its subdomains. So clients cannot be given a backup "
+        "subscription address through a relay whose name is under this domain.\n"
+        "\n"
+        "A new one can be issued, with {wildcard}. The bot shows the plan first, then makes a trial issue and only "
+        "then the real one. The clients' keys do not change. The bot does not remind of this again; the button is in "
+        "«🔐 Certificate and DNS»."
+    ),
     "cert_token_title": "🔑 <b>Cloudflare token</b>",
     "cert_token_about": "One token per bot: the fallback mode switches its DNS with it, the bot writes its DNS records with it, acme.sh passes DNS-01 with it. The file {path} (0600, owned by the bot's user).\n\nIt needs «Zone · Zone · Read» (the bot finds the zone by its name) and «Zone · DNS · Edit» on the domain's zone. Before it is stored the bot checks it through the API: active, sees the zone, reads its records, and can create and at once delete a TXT record <code>_vpn-bot-token-check.&lt;zone&gt;</code>. A token without these rights is not stored.",
     "cert_token_acme_same": "acme.sh renews with this same token ✅",
@@ -3936,7 +3953,7 @@ STRINGS: dict[str, str] = {
     "btn_rf_backup_off": "📄 Backup subscription address: off",
     "btn_rf_backup_turn_on": "✅ Add the backup address",
     "btn_rf_check": "🔍 Check from Russia now",
-    "btn_rf_cert": "🔐 Certificate",
+    "btn_rf_cert": "🔐 Issue with *.domain",
     "btn_rf_names_home": "↩️ Return the names",
     "btn_rf_names_home_named": "↩️ Return the names of relay {name}",
     "rf_title": "🧭 <b>Relay roles and failover</b>",
@@ -3999,6 +4016,14 @@ STRINGS: dict[str, str] = {
     "rf_line_proxy_off": "🧦 SOCKS5 is handed out with the main server's address.",
     "rf_line_backup_on": "📄 Backup subscription address: {host}",
     "rf_line_backup_none": "📄 The backup subscription address is on, but no internal relay has a DNS name.",
+    "rf_line_backup_uncovered": (
+        "📄 The backup subscription address is on, but clients do not get it: the certificate does not cover {host}. "
+        "Press «🔐 Issue with *.domain»."
+    ),
+    "rf_line_backup_unread": (
+        "📄 The backup subscription address is on, but clients do not get it: the subscription's certificate could not "
+        "be read, so whether it covers {host} is not known."
+    ),
     "rf_line_backup_off": "📄 No backup subscription address.",
     "rf_line_checks_ok": "🔍 From Russia (relay {by}) everything is reachable.",
     "rf_line_checks_bad": "🔍 From Russia (relay {by}), problems: {count} — «Check from Russia now».",
@@ -4021,6 +4046,9 @@ STRINGS: dict[str, str] = {
         "⚠️ The backup address is the relay's name. Whoever has root on the relay can get a certificate for "
         "that name, read the tokens of the subscriptions updated through it and take their VPN keys. Turn it "
         "on if you trust the relay as much as the main server."
+    ),
+    "rf_backup_after_reissue": (
+        "🔐 The certificate does not cover {host} yet. Clients get this address after a reissue with *.domain."
     ),
     "rf_plan_nothing": "no change",
     "rf_off_confirm": (
@@ -4074,6 +4102,7 @@ STRINGS: dict[str, str] = {
     ),
     "rf_proxy_failed": "❌ The links did not change: {error}",
     "rf_backup_on_done": "✅ Subscriptions have a second address, through {host}. Clients get it at their next update.",
+    "rf_backup_on_waits": "✅ The backup address is on; clients do not get it yet. The reason is below.",
     "rf_backup_off_done": "✅ The backup subscription address is removed.",
     "rf_names_moved": "The names {names} were moved to relay {target}.",
     "rf_names_back": "✅ Names returned: {names}",
@@ -4126,6 +4155,13 @@ STRINGS: dict[str, str] = {
     "rf_ru_problem_no_backup": (
         "There is no backup subscription address: no internal relay has a DNS name and the subscription's "
         "port."
+    ),
+    "rf_ru_problem_backup_cert": (
+        "Clients do not get the subscription's backup address {host}: the certificate does not cover it. Issue the "
+        "certificate with *.domain."
+    ),
+    "rf_ru_problem_backup_unread": (
+        "Clients do not get the subscription's backup address {host}: the subscription's certificate could not be read."
     ),
     "rf_ru_problem_paths": (
         "Template «{template}» (subscriptions: {count}): live ways to the keys — {ways}. Not working: {bad}"

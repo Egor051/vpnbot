@@ -14,6 +14,7 @@ equal to the patterns here:
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 # One label: 1 to 63 of [a-z0-9-], not starting or ending with "-".
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -35,3 +36,34 @@ def is_dns_name(value: str, *, wildcard: bool = False) -> bool:
     """
     pattern = _WILDCARD_DNS_NAME_RE if wildcard else _DNS_NAME_RE
     return pattern.fullmatch(value) is not None
+
+
+# A certificate's names. scripts/vpn-bot-cert and scripts/wizard/vpn-bot-wizard-lib carry the
+# same two rules (tests/test_dns_name_patterns.py compares them).
+
+
+def covers(san: Sequence[str], name: str) -> bool:
+    """Whether a certificate with the names *san* is accepted for *name*: the name itself, or a
+    wildcard over exactly one label (``*.example.com`` covers a.example.com, not a.b.example.com)."""
+    name = name.lower().rstrip(".")
+    for entry in (e.lower() for e in san):
+        if entry == name:
+            return True
+        if entry.startswith("*.") and name.count(".") == entry.count(".") and name.split(".", 1)[1] == entry[2:]:
+            return True
+    return False
+
+
+def fold_names(names: Sequence[str], *, keep: Sequence[str] = ()) -> tuple[list[str], list[str]]:
+    """(the names to ask for, the ones a wildcard among them covers): Let's Encrypt refuses
+    both in one order. *keep*: never left out."""
+    wild = [n for n in names if n.startswith("*.")]
+    dropped = [n for n in names if not n.startswith("*.") and n not in keep and covers(wild, n)]
+    return [n for n in names if n not in dropped], dropped
+
+
+def with_wildcard(names: Sequence[str]) -> list[str]:
+    """*names* and the pair every certificate of the bot has: its domain (the first name) and
+    ``*.<domain>`` — the domain the server works on, not its whole zone."""
+    domain = names[0].removeprefix("*.")
+    return list(dict.fromkeys([*names, domain, f"*.{domain}"]))

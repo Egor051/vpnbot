@@ -20,6 +20,7 @@ from services.fallback import FallbackService
 from services.proxy_endpoint import ProxyEndpoints
 from services.relay_failover import RelayFailoverService
 from services.relay_ssh import AgentReply, RelaySshError
+from utils.dns_names import covers
 from config import validators
 
 SOCKS_PORT = 31337
@@ -153,6 +154,24 @@ class SimClient:
         return [r for h, r in self.calls if h == host and r.startswith(word) and not (word == "" and r == "status")]
 
 
+class CertNames:
+    """services/cert_coverage.CertCoverage over names a test sets: ``san`` is what the certificate
+    holds, None — it cannot be read (``names``: the last ones known, as the real one keeps them)."""
+
+    def __init__(self, san: list[str] | None) -> None:
+        self.san = san
+        self.names: tuple[str, ...] | None = None
+
+    def covers(self, host: str) -> bool | None:
+        return None if self.names is None else covers(self.names, host)
+
+    async def refresh(self) -> bool:
+        before = self.names
+        if self.san is not None:
+            self.names = tuple(self.san)
+        return self.names != before
+
+
 class Roles(Fallback):
     """:class:`Fallback` + the roles' service and the simulated agents."""
 
@@ -172,9 +191,11 @@ class Roles(Fallback):
             verify_timeout=20.0, verify_interval=5.0, endpoints=self.endpoints,
         )
         self.mono = [1000.0]
+        self.coverage = CertNames([ZONE, f"*.{ZONE}"])
         self.failover = RelayFailoverService(
             relays_repo=self.relays_repo, relays=self.relay_service, fallback=self.service, dns=self.dns_service,
             users=_Users(), audit=self.audit, clock=ClockProvider(), settings=self.settings,  # type: ignore[arg-type]
+            coverage=self.coverage,  # type: ignore[arg-type]
             country=lambda ip: {RU1: "RU", HE2: "DE"}.get(ip), monotonic=lambda: self.mono[0],
         )
         self.relay_service.status_listeners.append(self.failover.relay_status)

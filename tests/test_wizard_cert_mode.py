@@ -172,7 +172,7 @@ def test_the_selfcheck_cert_item_is_vpn_bot_cert_status(host: WizardCertHost) ->
                    capture_output=True, text=True, env=env, timeout=120, check=False)
     items8 = {e["key"]: (e["level"], e["text"]) for e in host.events(8) if e["event"] == "item"}
     assert items8["certs"][0] == "green" and "vpn-bot-cert deploy" in items8["certs"][1]
-    assert not any(k.startswith("cert:") for k in items8)
+    assert all(level == "green" for k, (level, _) in items8.items() if k.startswith("cert:"))
 
 
 def test_the_text_kinds_are_typed_the_same_in_the_bot_and_the_launcher() -> None:
@@ -193,7 +193,7 @@ def test_the_text_kinds_are_typed_the_same_in_the_bot_and_the_launcher() -> None
         loader.exec_module(lib)
     finally:
         sys.modules.pop(loader.name, None)
-    good = {"names": ["", "example.net", "example.net,www.example.net", "*.example.net"], "zone": ["", "example.net"]}
+    good = {"names": ["", "example.net", "example.net,www.example.net", "*.example.net"], "hosts": ["", "ru.example.net"], "zone": ["", "example.net"]}
     bad = {"names": ["Example.net", "a.example.net,a.example.net", "x", "a b", ",".join(f"n{i}.example.net" for i in range(11))],
            "zone": ["*.example.net", "0" * 32, "Example.NET", "x"]}
     for name, values in good.items():
@@ -206,7 +206,7 @@ def test_the_text_kinds_are_typed_the_same_in_the_bot_and_the_launcher() -> None
             with pytest.raises(WizardParamError):
                 BOT_MODES["cert"].params[name].coerce(name, value)
     assert lib.validate_params("cert", ["action=issue", "names=example.net"]) == {
-        "action": "issue", "names": "example.net", "zone": ""}
+        "action": "issue", "names": "example.net", "zone": "", "hosts": ""}
 
 
 def test_adopt_takes_the_domain_the_screen_picked_among_several(host: WizardCertHost) -> None:

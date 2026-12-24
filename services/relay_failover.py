@@ -40,15 +40,17 @@ from typing import Any
 from adapters.clock import ClockProvider
 from adapters.ip_asn import lookup_country
 from config.settings import Settings
-from models.dto import RELAY_EXTERNAL, RELAY_INTERNAL, RELAY_LOCATIONS, Relay, RelayName
+from models.dto import RELAY_EXTERNAL, RELAY_INTERNAL, RELAY_LOCATIONS, Relay, RelayName, WizardRun
 from models.enums import AuditEntityType
 from repositories.failover import META_RELAY_FAILOVER, META_SUB_BACKUP_HOST
 from repositories.relays import RelayRepository
 from services.audit import AuditService
+from services.cert_coverage import CertCoverage
 from services.dns import DnsService
 from services.errors import InvalidOperation, ServiceError
 from services.fallback import FallbackService, port_reached
 from services.proxy_endpoint import SOCKS5
+from services.relay import select_hub
 from services.relay_pairing import format_ports, valid_dns_name
 from services.relays import (
     AGENT_FAILOVER,
@@ -255,6 +257,8 @@ class FailoverPlan:
     external: tuple[RelayPlan, ...]
     # The host of the second update URL the subscriptions get with it (they have none now).
     adds_backup: str | None = None
+    # The certificate does not cover that name: they get it only after a reissue.
+    uncovered: str | None = None
 
     @property
     def problem(self) -> str | None:
@@ -284,6 +288,10 @@ class Overview:
     names: tuple[RelayName, ...]
     proxy_name: str | None
     backup_host: str | None
+    # A relay could serve the backup address, but the certificate does not cover its name
+    # (clients do not get it) or was never read (``cert_known`` False).
+    uncovered: str | None
+    cert_known: bool
     mode_on: bool
 
     @property
@@ -307,6 +315,7 @@ class RelayFailoverService:
         audit: AuditService,
         clock: ClockProvider,
         settings: Settings,
+        coverage: CertCoverage,
         country: Callable[[str], str | None] = lookup_country,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -318,6 +327,7 @@ class RelayFailoverService:
         self.audit = audit
         self.clock = clock
         self.settings = settings
+        self.coverage = coverage
         self._country = country
         self._monotonic = monotonic
         # The settings are read-modify-written, the names re-pointed: one at a time.
@@ -339,15 +349,38 @@ class RelayFailoverService:
     async def refresh(self) -> None:
         """Re-read what others read synchronously: the settings, where the proxies are
         reached, the subscription's backup host. After every write, after every change of a
-        relay (a listener of services/relays.py), and at startup."""
+        relay (a listener of services/relays.py) or of the certificate, and at startup."""
+        await self.coverage.refresh()
         self.config = FailoverSettings.parse(await self.fallback.repo.get_setting(META_RELAY_FAILOVER))
         self.fallback.proxies_through_relays = self.config.proxy or self._proxy_starting
         name = await self._proxy_name() if self.config.proxy else None
         self.fallback.endpoints.set_names({SOCKS5: name.name} if name is not None else {})
-        host = self._backup_host(await self.relays_repo.list_all()) if self.config.backup else None
-        if (await self.fallback.repo.get_setting(META_SUB_BACKUP_HOST)) != (host or ""):
+        given = await self.fallback.repo.get_setting(META_SUB_BACKUP_HOST)
+        host = self._backup_host(await self.relays_repo.list_all(), given) if self.config.backup else None
+        if given != (host or ""):
             await self.fallback.repo.set_setting(META_SUB_BACKUP_HOST, host or "")
         self.backup_host = host
+
+    async def cert_renewed(self) -> None:
+        """One health pass: a certificate that names others now changes what clients get."""
+        if await self.coverage.refresh():
+            await self.refresh()
+
+    async def wizard_finished(self, run: WizardRun) -> None:
+        """A certificate was issued, or put back: a finish listener of the wizard."""
+        if run.mode in ("cert", "domain"):
+            await self.refresh()
+
+    async def client_hosts(self) -> list[str]:
+        """The subscription's names besides its own that clients get, or would get if the
+        certificate covered them: the internal relays' while the backup address is on, the
+        hub's while subscriptions carry ``fallback-url``."""
+        relays = await self.relays_repo.list_all()
+        hosts = self._backup_names(relays) if self.config.backup else []
+        hub = select_hub(relays) if await self.fallback.repo.sub_fallback_url() else None
+        if hub is not None and self.settings.subscription_public_port > 0 and valid_dns_name(hub.host.lower()):
+            hosts.append(hub.host.lower())
+        return hosts
 
     async def _save(self, config: FailoverSettings) -> None:
         await self.fallback.repo.set_setting(META_RELAY_FAILOVER, config.dump())
@@ -363,21 +396,35 @@ class RelayFailoverService:
         self._failed.clear()
         return after
 
-    def _backup_host(self, relays: Sequence[Relay]) -> str | None:
-        """The name of the first internal relay that forwards the subscription's port: an
-        address would not match the certificate."""
+    def _backup_names(self, relays: Sequence[Relay], *, forwarded_only: bool = False) -> list[str]:
+        """The names internal relays could serve the subscription by: an address would not
+        match the certificate. *forwarded_only*: of the relays that forward its port now."""
         port = self.settings.subscription_public_port
-        for relay in self._internal(relays):
-            forwards = relay.agent is None or port in relay.agent.tcp_ports
-            if port > 0 and forwards and valid_dns_name(relay.host.lower()):
-                return relay.host.lower()
+        return [
+            r.host.lower() for r in self._internal(relays)
+            if port > 0 and valid_dns_name(r.host.lower())
+            and (not forwarded_only or r.agent is None or port in r.agent.tcp_ports)
+        ]
+
+    def _backup_host(self, relays: Sequence[Relay], given: str | None) -> str | None:
+        """The first of them the certificate covers. A certificate that was never read keeps
+        the address clients have (*given*) and adds no new one."""
+        for host in self._backup_names(relays, forwarded_only=True):
+            covered = self.coverage.covers(host)
+            if covered or (covered is None and host == given):
+                return host
         return None
 
     def backup_candidate(self, relays: Sequence[Relay]) -> str | None:
-        """The host :meth:`_backup_host` finds once the port is forwarded; None: no internal
-        relay has a name, or the subscription has no public port."""
-        names = (r.host.lower() for r in self._internal(relays) if valid_dns_name(r.host.lower()))
-        return next(names, None) if self.settings.subscription_public_port > 0 else None
+        """The host :meth:`_backup_host` finds once the port is forwarded and the certificate
+        covers it; None: no internal relay has a name, or the subscription has no public port."""
+        names = self._backup_names(relays)
+        return next((n for n in names if self.coverage.covers(n)), names[0] if names else None)
+
+    def backup_uncovered(self, relays: Sequence[Relay]) -> str | None:
+        """The candidate the certificate keeps from the clients; None: it does not."""
+        host = self.backup_candidate(relays)
+        return None if host is None or host == self.backup_host or self.coverage.covers(host) else host
 
     async def _proxy_name(self) -> RelayName | None:
         return next((n for n in await self.relays_repo.list_names() if n.kind == "proxy"), None)
@@ -403,7 +450,8 @@ class RelayFailoverService:
         return Overview(
             settings=config, internal=tuple(self._internal(relays)), external=tuple(self._external(relays, config)),
             unknown=unknown, names=names, proxy_name=next((n.name for n in names if n.kind == "proxy"), None),
-            backup_host=self._backup_host(relays), mode_on=self.fallback.mode_on,
+            backup_host=self._backup_host(relays, self.backup_host), uncovered=self.backup_uncovered(relays),
+            cert_known=self.coverage.names is not None, mode_on=self.fallback.mode_on,
         )
 
     def _country_of(self, relay: Relay) -> str | None:
@@ -476,6 +524,7 @@ class RelayFailoverService:
             internal=tuple(self._plan_of(r, relays, config, proxy_port) for r in self._internal(relays)),
             external=tuple(self._plan_of(r, relays, config, proxy_port) for r in self._external(relays, config)),
             adds_backup=None if config.backup else self.backup_candidate(relays),
+            uncovered=self.backup_uncovered(relays),
         )
 
     async def _proxy_port(self) -> int | None:

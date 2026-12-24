@@ -18,6 +18,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from cert_fakes import (
@@ -392,13 +393,19 @@ def test_deploy_without_an_adopted_domain_refuses(host: CertHost) -> None:
 # --------------------------------------------------------------------------- #
 # issue / renew with the bot's token
 # --------------------------------------------------------------------------- #
+def real_issue(log: list[dict[str, Any]]) -> dict[str, Any]:
+    """The call that issued the real certificate (the trial at the staging CA goes before it)."""
+    (issued,) = (e for e in log if "--issue" in e.get("argv", []) and "letsencrypt_test" not in e["argv"])
+    return issued
+
+
 def test_issue_uses_the_bots_token_only_in_the_environment(host: CertHost) -> None:
     host.token()
     new_chain, _ = host.next_pair([DOMAIN, "www.example.net"])
     proc = host.cert("issue", "--names", "example.net,www.example.net", "--zone", ZONE)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     log = host.acme_log()
-    issued = next(e for e in log if "--issue" in e.get("argv", []))
+    issued = real_issue(log)
     assert issued["cf_token_fp"] == fp(TOKEN) and issued["cf_zone"] == ZONE_ID
     assert all(TOKEN not in " ".join(e.get("argv", [])) for e in log)
     argv = issued["argv"]
@@ -441,7 +448,7 @@ def test_issue_renames_the_domain_only_with_rename_from(host: CertHost) -> None:
     new_chain, _ = host.next_pair([new, f"www.{new}"])
     proc = host.cert("issue", "--names", f"{new},www.{new}", "--zone", ZONE, "--rename-from", DOMAIN, "--json")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    issued = next(e for e in host.acme_log() if "--issue" in e.get("argv", []))
+    issued = real_issue(host.acme_log())
     assert issued["argv"][issued["argv"].index("-d") + 1] == new, "the new name is the certificate's name"
     assert host.conf(new)["Le_ReloadCmd"] == b64(RELOAD)
     assert host.conf()["Le_ReloadCmd"] == "", "the old domain is released"
@@ -510,7 +517,7 @@ def test_acme_is_installed_from_the_pinned_release_only(host: CertHost, tmp_path
     (src / "acme.sh").write_text(installer, encoding="utf-8")
     (src / "dnsapi" / "dns_cf.sh").write_text("dns_cf_add() { :; }\n", encoding="utf-8")
     wrapper = host.sd / "fake-acme-wrapper"
-    wrapper.write_text(f'#!/bin/bash\nVER=3.1.1\nexec {sys.executable} {host.sd / "fake_acme.py"} "$@"\n', encoding="utf-8")
+    wrapper.write_text(f'#!/bin/bash\nVER=3.1.1\nACME_SCRIPT_HOME="$(dirname "$0")" exec {sys.executable} {host.sd / "fake_acme.py"} "$@"\n', encoding="utf-8")
     host.token()
     host.next_pair([DOMAIN])
     # The pins are the real release's: a copy that is not it is refused.
@@ -1052,7 +1059,7 @@ def test_an_issue_planned_on_another_key_type_is_refused(host: CertHost) -> None
     assert host.cert("issue", "--names", DOMAIN, "--zone", ZONE, "--expect-keylength", "ec-999").returncode == 2
     proc = host.cert("issue", "--names", DOMAIN, "--zone", ZONE, "--expect-keylength", "ec-256")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    issued = next(e for e in host.acme_log() if "--issue" in e.get("argv", []))
+    issued = real_issue(host.acme_log())
     assert issued["argv"][issued["argv"].index("--keylength") + 1] == "ec-256"
 
 
@@ -1094,17 +1101,17 @@ def test_names_in_two_zones_go_through_the_helpers_hook_with_every_zone_pinned(h
     proc, new_chain = two_zone_host(host, cf)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     log = host.acme_log()
-    issued = next(e for e in log if "--issue" in e.get("argv", []))
+    issued = real_issue(log)
     argv = issued["argv"]
     assert argv[argv.index("--dns") + 1] == "dns_vpnbot_cf" and argv[argv.index("-d") + 1] == DOMAIN
     # Nothing for dns_cf: no token, no zone id — the account.conf fallback has nothing to fill.
     assert issued["cf_token_fp"] is None and issued["cf_zone"] is None
     hooks = [e for e in log if "hook" in e]
-    assert [(e["hook"], e["name"]) for e in hooks] == [
-        *[("add", f"_acme-challenge.{n}") for n in TWO_ZONES], *[("rm", f"_acme-challenge.{n}") for n in TWO_ZONES]]
+    one_order = [*[("add", f"_acme-challenge.{n}") for n in TWO_ZONES], *[("rm", f"_acme-challenge.{n}") for n in TWO_ZONES]]
+    assert [(e["hook"], e["name"]) for e in hooks] == one_order * 2, "the trial, then the real one"
     assert all(e["rc"] == 0 and e["zones"] == PINNED and not e["cf_token_env"] for e in hooks)
     # Each record in ITS zone (the pinned id), with the bot's token; none left behind.
-    assert sorted((c["zone"], c["name"]) for c in cf.created) == [
+    assert sorted({(c["zone"], c["name"]) for c in cf.created}) == [
         (ZONE, f"_acme-challenge.{DOMAIN}"), (ZONE, f"_acme-challenge.www.{DOMAIN}"), (ZONE2, f"_acme-challenge.vpn.{ZONE2}")]
     assert cf.records == {} and {c["token_fp"] for c in cf.calls} == {fp(TOKEN)}
     assert host.file(HOOK).read_text(encoding="utf-8") == mod.DNS_HOOK_TEXT and host.mode(HOOK) == 0o600
@@ -1206,7 +1213,7 @@ def test_a_txt_record_cloudflare_refuses_fails_the_issue_and_changes_no_reader(h
     cf.refuse.add(f"_acme-challenge.vpn.{ZONE2}")
     host.reset_calls()
     proc, _ = two_zone_host(host, cf)
-    assert proc.returncode == 5 and "acme.sh --issue failed" in proc.stderr
+    assert proc.returncode == 5 and "the real one was not started" in proc.stderr
     assert "refused by the test" in proc.stderr and TOKEN not in proc.stdout + proc.stderr
     assert host.file(HY_CERT).read_bytes() == host.file(f"/root/.acme.sh/{DOMAIN}_ecc/fullchain.cer").read_bytes()
     assert host.actions() == [] and cf.records == {}, "what was added is removed again"

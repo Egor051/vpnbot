@@ -22,6 +22,7 @@ from services.key_naming import (
 from services.relay import RelayCatalog, RelaySnapshot, select_hub
 from services.xray import XrayService
 from subscription_server.store import BundleView
+from utils.dns_names import covers
 
 logger = logging.getLogger(__name__)
 
@@ -267,14 +268,15 @@ def fallback_url(view: BundleView, settings: Settings) -> str | None:
     Happ reads this header only for a subscription with a Provider ID, so the bot also
     shows the second URL on the subscription's card; the fallback mode's real mechanism is
     the DNS switch (docs/relay.md). The relay forwards the subscription port to this
-    server, so the URL reaches the very same endpoint; its certificate must cover the name.
+    server, so the URL reaches the very same endpoint; its certificate must cover the name —
+    the bot gives no other backup host, and a hub outside the certificate gives no header.
     """
     if settings.subscription_public_port <= 0:
         return None
     host = view.backup_host
     if not host:
         hub = select_hub(view.relays.hubs) if view.fallback_url else None
-        host = hub.host if hub is not None else ""
+        host = hub.host if hub is not None and (view.cert_names is None or covers(view.cert_names, hub.host)) else ""
     if not host:
         return None
     netloc = host if settings.subscription_public_port == 443 else f"{host}:{settings.subscription_public_port}"

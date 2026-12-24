@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Certificates cover `*.<domain>` by default** (docs/certificate.md). The first setup, «🔐 Сертификат» and the
+  domain change ask for the server's domain and its wildcard; names the wildcard covers are left out of the
+  request, and the plan lists them. A server whose certificate has no wildcard is offered «🔐 Выпустить с
+  *.<домен>» once; nothing is issued without «✅ Применить».
+- **A trial before every real issue.** The same names are issued at Let's Encrypt's staging CA in a directory of
+  its own that is removed afterwards. When that fails, the real issue is not started and the weekly limit is not
+  spent.
+- **The check after an issue looks at what the services serve**: the serial nginx and the subscription server
+  answer with, Hysteria2's process newer than its files, the files' owners and modes, every planned name in the
+  SAN, and a strict TLS connection to every address clients are given. A certificate failure restores the
+  previous one; an address that does not answer is a warning.
+- **The self-check finds a name clients are given that the certificate does not cover** (`cert:names`).
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
   Russian text of `docs/releases/vX.Y.Z.md`, `install.sh` and `SHA256SUMS`. The tag appears last, when the
@@ -70,6 +82,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **An address the certificate does not cover is no longer given to clients**: the subscription's backup address
+  and the `fallback-url` through the external relay. It is given by itself once a certificate covers it, and
+  while the certificate cannot be read the previous decision stands. The check from Russia and its alert lead
+  straight to the plan of the reissue.
 - The self-check's messages `wizard_item_*` moved to the common catalogue as `svc_*`: one way to translate
   what a helper says, not two.
 - `release-installer.yml` is the spare way now, for a tag made by hand; both workflows build the files with

@@ -223,7 +223,7 @@ async def test_the_whole_path_from_a_bare_host(world: World) -> None:
     # dns: the name did not resolve here → the A record → this host; cert: issue, confirmed.
     assert world.dns.records == {DOMAIN: HOST_IP}
     assert view.step == "cert" and view.waiting == "run"
-    assert world.cert.calls == [("issue", [DOMAIN], True)]
+    assert world.cert.calls == [("issue", [DOMAIN, f"*.{DOMAIN}"], True)]
     world.cert.covered = True
     await world.finish_child(svc)
     view = await svc.current()  # type: ignore[assignment]

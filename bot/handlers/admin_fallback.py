@@ -37,6 +37,7 @@ from bot.fallback import (
     preflight_text,
     report_text,
     setup_step_title,
+    sub_header_line,
     switch_step_titles,
 )
 from bot.fsm.states import AdminFallbackStates
@@ -132,7 +133,7 @@ async def _settings_screen(services: Services, actor: int, notice: str | None = 
         lines.append(t("fb_direct_name", host=code(overview.direct_host), count=overview.single_direct_keys))
     else:
         lines.append(t("fb_direct_ipv4", count=overview.single_direct_keys))
-    lines.append(t("fb_sub_header_on") if overview.sub_fallback_url else t("fb_sub_header_off"))
+    lines.append(sub_header_line(overview))
     lines += ["", t("fb_auto_line_on") if auto_on else t("fb_auto_line_off")]
     return "\n".join(lines), settings_keyboard(overview, auto_on=auto_on)
 

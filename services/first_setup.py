@@ -44,7 +44,7 @@ from repositories.wizard_runs import WizardRunRepository
 from services.errors import InvalidOperation, ServiceError
 from services.service_text import said_error
 from services.wizard_modes import MODES
-from utils.dns_names import is_dns_name
+from utils.dns_names import covers, is_dns_name, with_wildcard
 
 logger = logging.getLogger(__name__)
 
@@ -587,7 +587,7 @@ class FirstSetupService:
                 return True
             candidates = [c for c in (getattr(status, "candidates", []) or []) if c]
             adopt = (not getattr(status, "adopted", False)) and view.domain in candidates
-            action, names = ("adopt", [view.domain]) if adopt else ("issue", [view.domain])
+            action, names = ("adopt", [view.domain]) if adopt else ("issue", with_wildcard([view.domain]))
             view.notes["cert"] = f"the current certificate of {view.domain} is taken over" if adopt else f"a certificate for {view.domain} is issued"
             cert = self.cert
 
@@ -706,11 +706,7 @@ def _cert_covers(status: Any, domain: str) -> bool:
     days = dom.get("days_left")
     if not isinstance(days, (int, float)) or days < CERT_MIN_DAYS:
         return False
-    for entry in (str(e).lower() for e in dom.get("san") or []):
-        if entry == domain or (entry.startswith("*.") and domain.count(".") == entry.count(".")
-                               and domain.split(".", 1)[1] == entry[2:]):
-            return True
-    return False
+    return covers([str(e) for e in dom.get("san") or []], domain)
 
 
 def _is_public_ipv4(address: str) -> bool:

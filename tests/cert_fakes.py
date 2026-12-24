@@ -22,11 +22,14 @@ that is not a stub here.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import itertools
 import json
 import os
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -57,13 +60,17 @@ with open(sd / "acme.log", "a") as fh:
     tok = os.environ.get("CF_Token", "")
     fh.write(json.dumps({"argv": argv, "cf_token_fp": hashlib.sha256(tok.encode()).hexdigest()[:8] if tok else None,
                          "cf_zone": os.environ.get("CF_Zone_ID"), "nested": bool(os.environ.get("VPN_BOT_CERT_NESTED"))}) + "\n")
-if (sd / "acme-fail").exists():
+if (sd / "acme-fail").exists() or ("letsencrypt_test" in argv and (sd / "acme-fail-staging").exists()):
     print("acme.sh: simulated failure"); sys.exit(1)
+if "--issue" in argv and "letsencrypt_test" not in argv and (sd / "acme-fail-real").exists():
+    print("acme.sh: too many certificates already issued"); sys.exit(1)
 
 def opt(name, default=None):
     return argv[argv.index(name) + 1] if name in argv else default
 
 home = Path(opt("--home"))
+# acme.sh looks for its hooks beside its own script first (a trial issue has a home without them).
+script_home = Path(os.environ.get("ACME_SCRIPT_HOME") or home)
 domains = [argv[i + 1] for i, a in enumerate(argv) if a == "-d"]
 B64S, B64E = "__ACME_BASE64__START_", "__ACME_BASE64__END_"
 
@@ -117,7 +124,7 @@ def run_hook(names, zones):
     """acme.sh 3.1.1 with `--dns dns_vpnbot_cf`: per name, `. dnsapi/dns_vpnbot_cf.sh` and
     `dns_vpnbot_cf_add _acme-challenge.<name> <txt>` (a wildcard by its base) — every add
     first, then (after the validation) every rm; a failed add removes what was added."""
-    hook = home / "dnsapi" / "dns_vpnbot_cf.sh"
+    hook = next((d for d in (script_home, home) if (d / "dnsapi" / "dns_vpnbot_cf.sh").is_file()), home) / "dnsapi" / "dns_vpnbot_cf.sh"
     if not hook.is_file():
         print("Cannot find DNS API hook for: dns_vpnbot_cf"); return False
     text = hook.read_text().replace("/usr/local/sbin/vpn-bot-cert", os.environ["FAKE_CERT_HELPER"])
@@ -207,6 +214,7 @@ verb="$1"; unit="${args[-1]}"
 case "$verb" in
   cat) grep -qx -- "$unit" "$SD/units" 2>/dev/null; exit $? ;;
   is-active) [[ -f "$SD/active/$unit" ]]; exit $? ;;
+  show) cat "$SD/started-$unit" 2>/dev/null; exit 0 ;;
   restart|reload|try-restart)
     # What acme.sh's cron would see at this moment (the domain's next renewal time).
     grep -h "^Le_NextRenewTime=" "$SD"/../root/root/.acme.sh/*/*.conf >> "$SD/next-during-action" 2>/dev/null
@@ -215,7 +223,8 @@ case "$verb" in
     # As systemd: a stopped unit cannot be reloaded.
     [[ "$verb" == reload && ! -f "$SD/active/$unit" ]] && { echo "$unit.service is not active, cannot reload."; exit 1; }
     if [[ -f "$SD/dies-$unit" ]]; then rm -f "$SD/active/$unit"; exit 0; fi
-    [[ "$verb" == restart ]] && { mkdir -p "$SD/active"; touch "$SD/active/$unit"; }
+    # When it was started: the monotonic clock, in microseconds (systemctl show).
+    [[ "$verb" == restart ]] && { mkdir -p "$SD/active"; touch "$SD/active/$unit"; awk '{printf "%.0f\n", $1 * 1000000}' /proc/uptime > "$SD/started-$unit"; }
     exit 0 ;;
 esac
 exit 0
@@ -357,6 +366,44 @@ class FakeCloudflare:
             return self._error(405, 10000, "Method not allowed")
 
 
+class TlsServer:
+    """A TLS listener on loopback with the pair of two files, read at every connection (a reader
+    that was reloaded) or once (*frozen*: one that still serves the old certificate)."""
+
+    def __init__(self, chain: Path, key: Path, *, frozen: bool = False, proxy_protocol: bool = False) -> None:
+        self._files, self._proxy = (chain, key), proxy_protocol
+        self._frozen = self._context() if frozen else None
+        self._sock = socket.create_server(("127.0.0.1", 0))
+        self.port: int = self._sock.getsockname()[1]
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _context(self) -> ssl.SSLContext:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(*self._files)
+        return context
+
+    def _run(self) -> None:
+        while True:
+            try:
+                raw, _ = self._sock.accept()
+            except OSError:
+                return
+            with raw, contextlib.suppress(OSError):
+                raw.settimeout(10)
+                if self._proxy:
+                    while raw.recv(1) != b"\n":  # the PROXY line, before the handshake
+                        pass
+                with (self._frozen or self._context()).wrap_socket(raw, server_side=True) as tls:
+                    tls.recv(1)
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            self._sock.shutdown(socket.SHUT_RDWR)
+        self._sock.close()
+        self._thread.join(10)
+
+
 class CertHost:
     """The fake root, the stubs and the call log of one test."""
 
@@ -436,7 +483,7 @@ class CertHost:
         around the fake."""
         fake = self.sd / "fake_acme.py"
         fake.write_text(FAKE_ACME, encoding="utf-8")
-        return self.write("/root/.acme.sh/acme.sh", f'#!/bin/bash\nVER=3.1.1\nexec {sys.executable} {fake} "$@"\n', mode=0o755)
+        return self.write("/root/.acme.sh/acme.sh", f'#!/bin/bash\nVER=3.1.1\nACME_SCRIPT_HOME="$(dirname "$0")" exec {sys.executable} {fake} "$@"\n', mode=0o755)
 
     def acme_domain(self, name: str = DOMAIN, *, alt: list[str] | None = None, conf: dict[str, str] | None = None,
                     days: int = 60, ecc: bool = True) -> tuple[bytes, bytes]:
@@ -456,6 +503,18 @@ class CertHost:
         values.update(conf or {})
         (ddir / f"{name}.conf").write_text("".join(f"{k}='{v}'\n" for k, v in values.items()), encoding="utf-8")
         return (ddir / "fullchain.cer").read_bytes(), (ddir / f"{name}.key").read_bytes()
+
+    def nginx_vhost(self, port: int, name: str = DOMAIN, *, listen: str = "ssl", chain: str = "/etc/vpn-bot/tls/fullchain.pem") -> None:
+        """A vhost with the registry's certificate on 127.0.0.1:*port*."""
+        self.write("/etc/nginx/nginx.conf", "http { include /etc/nginx/conf.d/*.conf; }\n")
+        self.write("/etc/nginx/conf.d/site.conf", f"server {{\n  listen 127.0.0.1:{port} {listen};\n  server_name {name};\n"
+                   f"  ssl_certificate {chain};\n  ssl_certificate_key /etc/vpn-bot/tls/privkey.pem;\n}}\n")
+
+    def trust(self, *chains: bytes) -> None:
+        """The certificates the helper's TLS checks accept (the system's CAs on a real host)."""
+        bundle = self.tmp / "trusted.pem"
+        bundle.write_bytes(b"".join(chains))
+        self.extra["SSL_CERT_FILE"] = str(bundle)
 
     def next_pair(self, names: list[str], days: int = 90) -> tuple[bytes, bytes]:
         cert, key = make_pair(self.sd / "next", names, days=days)

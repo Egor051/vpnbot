@@ -154,9 +154,9 @@ async def test_issue_uses_the_typed_names_and_the_zone_the_token_sees(world: Wor
     await state.set_state(CertStates.names)
     await admin_cert.cert_names_input(FakeMessage(f"{ZONE}, API.{ZONE}"), state, world.services)  # type: ignore[arg-type]
     await admin_cert.cert_go(FakeCallback("cert:go:issue"), _fsm(), world.services)  # type: ignore[arg-type]
-    assert seen == [{"action": "issue", "names": f"{ZONE},api.{ZONE}", "zone": ZONE}]
+    assert seen == [{"action": "issue", "names": f"{ZONE},api.{ZONE}", "zone": ZONE, "hosts": ""}]
     # The defaults again afterwards: no status here, so HYSTERIA2_SNI.
-    assert world.cert.chosen_names(ADMIN, None) == [ZONE]
+    assert world.cert.chosen_names(ADMIN, None) == [ZONE, f"*.{ZONE}"]
 
 
 async def test_bad_names_are_refused_and_asked_again(world: World) -> None:
@@ -165,7 +165,7 @@ async def test_bad_names_are_refused_and_asked_again(world: World) -> None:
     msg = FakeMessage("not a name!, x")
     await admin_cert.cert_names_input(msg, state, world.services)  # type: ignore[arg-type]
     assert await state.get_state() == CertStates.names.state
-    assert world.cert.chosen_names(ADMIN, None) == [ZONE]  # unchanged: the defaults
+    assert world.cert.chosen_names(ADMIN, None) == [ZONE, f"*.{ZONE}"]  # unchanged: the defaults
 
 
 async def test_a_run_is_not_started_while_another_is_active(world: World) -> None:
@@ -234,8 +234,8 @@ async def test_names_in_two_zones_of_the_token_are_one_run_with_both_zones(
     world.fb.cf.zones["example.org"] = "z2"
     await world.cert.start(ADMIN, "renew", names=[ZONE, f"www.{ZONE}", "vpn.example.org"])
     await world.cert.start(ADMIN, "issue", names=["vpn.example.org", ZONE])
-    assert seen == [{"action": "renew", "zone": f"{ZONE},example.org"},
-                    {"action": "issue", "names": f"vpn.example.org,{ZONE}", "zone": f"example.org,{ZONE}"}]
+    assert seen == [{"action": "renew", "zone": f"{ZONE},example.org", "hosts": ""},
+                    {"action": "issue", "names": f"vpn.example.org,{ZONE}", "zone": f"example.org,{ZONE}", "hosts": ""}]
 
 
 async def test_a_new_token_is_checked_against_every_zone_of_the_certificate(world: World) -> None:

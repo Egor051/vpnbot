@@ -53,7 +53,7 @@ VERBS
       VPN_BOT_CERT_NESTED) it defers to that verb, which deploys itself afterwards. Run by
       acme.sh (Le_Domain) for a domain that no longer names it (released by `adopt`
       meanwhile) it lays nothing out.
-  issue --names a[,b...] --zone ZONE[,ZONE...] [--json]
+  issue --names a[,b...] --zone ZONE[,ZONE...] [--rehearsed] [--json]
       acme.sh DNS-01 with Cloudflare and the BOT's token
       (/etc/vpn-bot/dns_failover/cloudflare_token — the one file of the bot) for the ZONEs —
       the zone NAMEs the bot checked the token against. Every name belongs to the longest
@@ -71,6 +71,21 @@ VERBS
       name (acme.sh's main domain) cannot change here: that is a domain change — unless
       --rename-from OLD names the current one (the «Смена домена» mode's finish,
       docs/domain-change.md): names[0] is then a NEW acme.sh domain and OLD is released.
+      A name a wildcard among the names covers is left out: Let's Encrypt refuses an order
+      with both. Before the real order the same one goes to the staging CA (rehearse), unless
+      --rehearsed says the caller has just done that.
+  rehearse --names a[,b...] --zone ZONE[,ZONE...] [--json]
+      The issue against Let's Encrypt's STAGING CA, in a home of its own under /root that is
+      deleted afterwards: the main home's account, CA and domain are not touched (acme.sh
+      takes only its DNS hooks from there). Proves the token, the zones, the names and DNS-01
+      without spending the weekly limit of the real CA.
+  served [--probe HOST:PORT ...] [--json]
+      What the readers SERVE now, against acme.sh's pair: nginx (every listener of a vhost
+      with the registry's certificate) and the subscription server by a strict TLS handshake
+      on loopback — the chain, the name and the very certificate; hysteria (QUIC) by its
+      process: started after the pair was laid out, from a config that names it. --probe: the
+      subscription by another name — a refused certificate is a failure, no answer a warning.
+      Exit 1 when one of them fails.
   renew --force [--zone ZONE[,ZONE...]] [--json]
       `acme.sh --renew --force` of the bot's domain — to prove the renewal works end to
       end. With the bot's token, the domain's saved CF_Token / CF_Zone_ID are set to it
@@ -141,6 +156,8 @@ import os
 import re
 import shutil
 import signal
+import socket
+import ssl
 import stat
 import subprocess  # noqa: S404 — fixed argv lists of system tools, never a shell
 import sys
@@ -236,6 +253,9 @@ HYSTERIA_CONFIG = "/etc/hysteria/config.yaml"
 NESTED_ENV = "VPN_BOT_CERT_NESTED"
 HOSTNS_ENV = "VPN_BOT_CERT_HOSTNS"
 CA_SERVER = "letsencrypt"
+# acme.sh's own name of Let's Encrypt's staging CA, and the homes of the trial issues.
+STAGING_SERVER = "letsencrypt_test"
+STAGING_PREFIX = ".vpn-bot-cert-staging-"
 NEW_KEYLENGTH = "ec-256"
 COMMAND_TIMEOUT = 60
 ACME_TIMEOUT = 900
@@ -248,6 +268,10 @@ ACME_BUSY_WAIT = float(os.environ.get("VPN_BOT_CERT_SELFTEST_ACME_WAIT", "0")) i
 # renews a domain only once its Le_NextRenewTime has passed, so the helper pushes it this
 # far ahead while its own acme.sh works on the domain (cron_held_off).
 CRON_HOLD_SECONDS = 3600
+# How long a reader may take to serve the new pair (nginx's old workers, a restart).
+SERVE_WAIT = float(os.environ.get("VPN_BOT_CERT_SELFTEST_SERVE_WAIT", "0")) if SELFTEST else 20.0
+SERVE_TIMEOUT = 10.0
+MAX_ENDPOINTS = 8
 SETTLE_SECONDS = float(os.environ.get("VPN_BOT_CERT_SELFTEST_SETTLE", "0")) if SELFTEST else 2.0
 MAX_PEM_BYTES = 1 << 20
 MAX_NAMES = 10
@@ -894,6 +918,7 @@ class CertInfo:
     not_after: float | None = None
     san: tuple[str, ...] = ()
     sha256: str = ""
+    serial: str = ""
     pubkey: str = ""
     error: str | None = None
 
@@ -903,8 +928,8 @@ class CertInfo:
 
 
 def cert_info(ctx: Ctx, path: Path) -> CertInfo:
-    rc, out = run(ctx, ["openssl", "x509", "-in", str(path), "-noout", "-enddate", "-fingerprint", "-sha256",
-                        "-ext", "subjectAltName"])
+    rc, out = run(ctx, ["openssl", "x509", "-in", str(path), "-noout", "-enddate", "-serial", "-fingerprint",
+                        "-sha256", "-ext", "subjectAltName"])
     if rc != 0:
         return CertInfo(error=phrase("openssl_x509", "openssl x509: {out}",
                                      out=out.strip().splitlines()[-1] if out.strip() else rc))
@@ -919,6 +944,9 @@ def cert_info(ctx: Ctx, path: Path) -> CertInfo:
     m = re.search(r"Fingerprint=([0-9A-Fa-f:]+)", out)
     if m:
         info.sha256 = m.group(1).replace(":", "").lower()
+    m = re.search(r"^serial=([0-9A-Fa-f]+)", out, re.MULTILINE)
+    if m:
+        info.serial = m.group(1).upper()
     info.san = tuple(sorted({n.lower() for n in re.findall(r"DNS:([^,\s]+)", out)}))
     rc, pub = run(ctx, ["openssl", "x509", "-in", str(path), "-noout", "-pubkey"])
     if rc != 0 or "BEGIN PUBLIC KEY" not in pub:
@@ -942,13 +970,20 @@ def _pem_block(text: str) -> str:
 
 def covers(san: Sequence[str], name: str) -> bool:
     name = name.lower().rstrip(".")
-    for entry in san:
-        entry = entry.lower()
+    for entry in (e.lower() for e in san):
         if entry == name:
             return True
         if entry.startswith("*.") and name.count(".") == entry.count(".") and name.split(".", 1)[1] == entry[2:]:
             return True
     return False
+
+
+def fold_names(names: Sequence[str]) -> tuple[list[str], list[str]]:
+    """(the names to ask for, the ones a wildcard among them covers) — Let's Encrypt refuses an
+    order that holds both «*.example.net» and «www.example.net»."""
+    wild = [n for n in names if n.startswith("*.")]
+    dropped = [n for n in names if not n.startswith("*.") and covers(wild, n)]
+    return [n for n in names if n not in dropped], dropped
 
 
 def check_pair(ctx: Ctx, cert: Path, key: Path, names: Sequence[str]) -> CertInfo:
@@ -1214,6 +1249,173 @@ def reads(ctx: Ctx, c: Consumer) -> tuple[bool | None, str, bool | None, bool]:
                                 unread=unread), None, bool(skipped)
         return (None if skipped else True), "ssl_certificate " + ", ".join(used) + unread, registry, bool(skipped)
     return None, "", None, False
+
+
+# --------------------------------------------------------------------------- #
+# What the readers SERVE (the wizard's verify): files and units say what should be served
+# --------------------------------------------------------------------------- #
+_NGINX_TOKEN_RE = re.compile(r"""#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]|[^\s{};"']+""")
+
+
+def nginx_servers(text: str) -> list[dict[str, list[list[str]]]]:
+    """Every ``server { … }`` of a config file: directive → the arguments of each use, at the
+    block's own level."""
+    servers: list[dict[str, list[list[str]]]] = []
+    stack: list[dict[str, list[list[str]]]] = []
+    words: list[str] = []
+    for word in _NGINX_TOKEN_RE.findall(text):
+        if word.startswith("#"):
+            continue
+        if word == ";":
+            if words and stack:
+                stack[-1].setdefault(words[0], []).append(words[1:])
+            words = []
+        elif word == "{":
+            stack.append({})
+            if words == ["server"]:
+                servers.append(stack[-1])
+            words = []
+        elif word == "}":
+            if stack:
+                stack.pop()
+            words = []
+        else:
+            words.append(word.strip("\"'"))
+    return servers
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    host: str
+    port: int
+    name: str  # the SNI, checked against the certificate
+    proxy_protocol: bool = False
+
+
+def listen_address(raw: str) -> tuple[str, int] | None:
+    """The address to connect to for an nginx ``listen``; None: a unix socket, not an address."""
+    host, _, port = raw.rpartition(":") if not raw.isdigit() else ("", "", raw)
+    if raw.startswith("unix:") or not port.isdigit():
+        return None
+    host = host.strip("[]")
+    return {"": "127.0.0.1", "*": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host), int(port)  # noqa: S104
+
+
+def nginx_endpoints(ctx: Ctx, san: Sequence[str], fallback: str) -> list[Endpoint]:
+    """Every TLS listener of a vhost that serves the registry's certificate, by a name of it."""
+    fullchain = next(f.path for f in TLS_FILES if f.source == "fullchain")
+    found: dict[Endpoint, None] = {}  # an ordered set
+    for path in nginx_config_files(ctx)[0]:
+        for server in nginx_servers(read_text(path) or ""):
+            if [fullchain] not in server.get("ssl_certificate", []):
+                continue
+            names = [n.lower() for args in server.get("server_name", []) for n in args]
+            name = next((n for n in names if _NAME_RE.match(n) and not n.startswith("*.") and covers(san, n)), fallback)
+            for args in server.get("listen", []):
+                address = listen_address(args[0]) if args and "ssl" in args[1:] else None
+                if address is not None:
+                    found[Endpoint(*address, name, "proxy_protocol" in args[1:])] = None
+    return list(found)[:MAX_ENDPOINTS]
+
+
+def handshake(at: Endpoint) -> tuple[str, str]:
+    """(sha256, serial) of the certificate a STRICT handshake got: the system's CAs, the name."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    host, port = at.host, at.port
+    if SELFTEST:
+        # Names are not resolved by a test: {"name": "host:port"}.
+        known = json.loads(os.environ.get("VPN_BOT_CERT_SELFTEST_RESOLVE", "{}"))
+        to = str(known.get(host, f"{host}:{port}")).rsplit(":", 1)
+        if to[0] not in ("127.0.0.1", "::1"):
+            raise OSError(f"selftest: {host} is not on loopback")
+        host, port = to[0], int(to[1])
+    with socket.create_connection((host, port), timeout=SERVE_TIMEOUT) as raw:
+        if at.proxy_protocol:
+            raw.sendall(b"PROXY TCP4 127.0.0.1 127.0.0.1 1 1\r\n")
+        with context.wrap_socket(raw, server_hostname=at.name) as tls:
+            der, info = tls.getpeercert(binary_form=True) or b"", tls.getpeercert() or {}
+    return sha256(der), str(info.get("serialNumber", "")).upper()
+
+
+def _served(who: str, at: Endpoint, info: CertInfo | None, deadline: float) -> dict[str, Any]:
+    """One TLS endpoint, tried until *deadline*. *info*: the very certificate it has to serve;
+    None: any that passes the check (the subscription by another name, through a relay)."""
+    while True:
+        try:
+            got, serial = handshake(at)
+        except ssl.SSLCertVerificationError as exc:
+            state, text = "fail", phrase("serves_certificate_that_fails_check", "{who}: the certificate it serves does not pass the check: {why}",
+                                         who=who, why=exc.verify_message or exc.reason or "TLS")
+        except (OSError, ValueError) as exc:  # ssl.SSLError is an OSError
+            state, text = "silent", phrase("no_tls_answer", "{who}: no TLS answer ({why})",
+                                           who=who, why=getattr(exc, "strerror", None) or type(exc).__name__)
+        else:
+            if info is None or got == info.sha256:
+                return {"who": who, "state": "ok", "text": phrase("serves_current_certificate", "{who}: serves the certificate, serial {serial}",
+                                                                  who=who, serial=serial)}
+            state, text = "fail", phrase("serves_another_certificate", "{who}: still serves another certificate (serial {serial}, the current one is {want})",
+                                         who=who, serial=serial or "?", want=info.serial or "?")
+        if time.monotonic() >= deadline:
+            return {"who": who, "state": state, "text": text}
+        time.sleep(1)
+
+
+def _hysteria_runs_it(ctx: Ctx, c: Consumer, src: Source) -> dict[str, Any]:
+    """QUIC cannot be asked with the standard library. What stands for it: the config names the
+    registry's pair, the files hold acme.sh's, and the process running now started after they
+    were written — hysteria reads them at its start."""
+    who = c.name
+    cert, key = ctx.host(c.file_for("fullchain").path), ctx.host(c.file_for("key").path)
+    if reads(ctx, c)[2] is not True or read_regular(cert) != src.fullchain or read_regular(key) != src.key:
+        return {"who": who, "state": "fail", "text": phrase("not_configured_to_serve_current_pair", "{who}: not set up to serve the current pair", who=who)}
+    rc, out = run(ctx, ["systemctl", "show", "--property=ExecMainStartTimestampMonotonic", "--value", "--", c.unit])
+    if rc != 0 or not out.strip().isdigit() or int(out.strip()) == 0:
+        return {"who": who, "state": "warn", "text": phrase("start_time_not_known", "{who}: when it was started is not known", who=who)}
+    started = time.time() - (time.clock_gettime(time.CLOCK_MONOTONIC) - int(out.strip()) / 1e6)
+    if started + 1 < max(os.lstat(cert).st_mtime, os.lstat(key).st_mtime):
+        return {"who": who, "state": "fail", "text": phrase("runs_since_before_the_current_pair", "{who}: it has been running since before the current pair was laid out", who=who)}
+    return {"who": who, "state": "ok", "text": phrase("started_on_current_pair", "{who}: started on the current pair, serial {serial}",
+                                                      who=who, serial=src.info.serial or "?")}
+
+
+def served(ctx: Ctx, probes: Sequence[tuple[str, int]]) -> dict[str, Any]:
+    domain = bot_domain(ctx, load_domains(ctx))
+    src = load_source(ctx, domain)
+    name = domain.name.lower().removeprefix("*.")
+    if not covers(src.info.san, name):  # a wildcard alone: its base is not covered
+        name = f"www.{name}"
+    deadline = time.monotonic() + SERVE_WAIT
+    checks: list[dict[str, Any]] = []
+    for c in CONSUMERS:
+        if not installed(ctx, c)[0] or not unit_active(ctx, c.unit):
+            continue
+        if c.name == "hysteria":
+            checks.append(_hysteria_runs_it(ctx, c, src))
+            continue
+        port = ctx.env("SUBSCRIPTION_PUBLIC_PORT")
+        if c.name == "nginx":
+            found = nginx_endpoints(ctx, src.info.san, name)
+        elif ctx.env("SUBSCRIPTION_ENABLED").lower() in ("1", "true", "yes", "on") and reads(ctx, c)[2] is True and port.isdigit() and int(port):
+            found = [Endpoint("127.0.0.1", int(port), name)]
+        else:
+            continue  # no public TLS port: it serves no certificate
+        if not found:
+            checks.append({"who": c.name, "state": "warn", "text": phrase("no_tls_listener_found", "{who}: no TLS listener with the registry's certificate found in its configuration",
+                                                                          who=c.name)})
+        for at in found:
+            check = _served(f"{c.name} {at.host}:{at.port} ({at.name})", at, src.info, deadline)
+            # Its own port of a running service: silence is a failure too.
+            checks.append({**check, "state": "fail" if check["state"] == "silent" else check["state"]})
+    for host, port_no in probes:
+        who = f"{host}:{port_no}"
+        if not covers(src.info.san, host):
+            checks.append({"who": who, "state": "warn", "text": phrase("name_not_covered_not_given", "{who}: the certificate does not cover this name — clients do not get it",
+                                                                       who=who)})
+            continue
+        check = _served(who, Endpoint(host, port_no, host), None, deadline)
+        checks.append({**check, "state": "warn" if check["state"] == "silent" else check["state"]})
+    return {"ok": all(c["state"] != "fail" for c in checks), "domain": domain.name, "serial": src.info.serial, "checks": checks}
 
 
 # --------------------------------------------------------------------------- #
@@ -2198,18 +2400,115 @@ def keylength_now(ctx: Ctx, current: AcmeDomain | None) -> str:
     return fresh.keylength
 
 
-def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None,
-          expect_released: Sequence[str] | None = None, expect_keylength: str | None = None,
-          rename_from: str | None = None) -> dict[str, Any]:
-    names = _names(raw_names)
-    rename = (rename_from or "").strip().lower().rstrip(".") or None
-    if rename is not None and (not _NAME_RE.match(rename) or rename == names[0]):
-        raise Refused(phrase("rename_from_old_name_domain_change", "--rename-from {rename}: the old name of a domain change, not the new first name",
-                             rename=repr(rename)))
-    # Every name in one of the zones; only the zones that hold a name are used. One zone:
-    # dns_cf with its CF_Zone_ID; several: the helper's DNS hook with every id pinned.
-    zones = used_zones(names, _zones(raw_zones))
-    hook = DNS_CF if len(zones) == 1 else DNS_HOOK
+@dataclass
+class Order:
+    """What one issue asks for: the names (acme.sh's main one first), the key type, the hook."""
+
+    main: str
+    alts: list[str]
+    dropped: list[str]
+    current: AcmeDomain | None
+    keylength: str
+    zones: list[str]
+
+    @property
+    def names(self) -> list[str]:
+        return [self.main, *self.alts]
+
+    @property
+    def ecc(self) -> bool:
+        return self.keylength.startswith("ec")
+
+    @property
+    def hook(self) -> str:
+        # One zone: dns_cf with its CF_Zone_ID; several: the helper's DNS hook with every id pinned.
+        return DNS_CF if len(self.zones) == 1 else DNS_HOOK
+
+    def argv(self, server: str) -> list[str]:
+        args = ["--issue", "--dns", self.hook, "--server", server, "--keylength", self.keylength, "--force"]
+        for name in self.names:
+            args += ["-d", name]
+        return args
+
+
+def order_of(ctx: Ctx, raw_names: str, raw_zones: str, rename: str | None) -> Order:
+    """The request against the host as it is (Refused: it does not fit)."""
+    names, dropped = fold_names(_names(raw_names))
+    domains = load_domains(ctx)
+    ours = adopted(domains)
+    if len(ours) > 1:
+        raise Refused(phrase("more_than_one_acme_sh_domain_2", "more than one acme.sh domain is the bot's: {ours} — adopt one of them first",
+                             ours=", ".join(d.dir.name for d in ours)))
+    # Not adopted yet: the domain set up by hand IS the one reissued (its install-cert
+    # is rewritten below) — a second domain beside it would keep copying its own
+    # certificate over the registry's files on every renewal of its own.
+    cands = [] if ours else candidates(ctx, domains)
+    if len(cands) > 1:
+        raise Refused(phrase("more_than_one_acme_sh_domain_3", "more than one acme.sh domain could be the bot's: {cands} — adopt one first",
+                             cands=", ".join(d.dir.name for d in cands)))
+    current = ours[0] if ours else cands[0] if cands else None
+    if rename is not None:
+        # A domain change («🌐 Смена домена», docs/domain-change.md): the certificate's
+        # name becomes names[0] — a NEW acme.sh domain; the old one is released below.
+        # Only when the caller names the certificate's current name: anything else is
+        # the refusal right below, as for every reissue.
+        if current is None or current.name.lower() != rename:
+            raise Refused(phrase("rename_from_certificate_name", "--rename-from {rename}: the certificate's name is {name}",
+                                 rename=rename, name=current.name if current else phrase("none", "none")))
+        main = next((n for n in names if not n.startswith("*.")), names[0])
+    elif current is not None:
+        main = current.name.lower()
+        if main in dropped:
+            raise Refused(phrase("certificate_name_under_its_own_wildcard", "the certificate's name {main} is under a wildcard of the request, and Let's Encrypt refuses both in one certificate — leave that wildcard out",
+                                 main=main))
+        if main not in names:
+            raise Refused(phrase("certificate_name_would_change_domain_change", "the certificate's name would change ({name} → {names}): that is a domain change, not a reissue",
+                                 name=current.name, names=names[0]))
+    else:
+        main = next((n for n in names if not n.startswith("*.")), names[0])
+    return Order(main=main, alts=[n for n in names if n != main], dropped=dropped, current=current,
+                 keylength=current.keylength if current is not None else NEW_KEYLENGTH,
+                 zones=used_zones(names, _zones(raw_zones)))
+
+
+def acme_env(ctx: Ctx, order: Order, token: str, ids: Mapping[str, str], lock: Lock, log: list[str]) -> dict[str, str]:
+    if order.hook == DNS_HOOK:
+        # The token is not handed to acme.sh at all: the hook reads the bot's file.
+        write_dns_hook(ctx, log)
+        return {ZONES_VAR: pin(ids), NESTED_ENV: lock.token()}
+    return {"CF_Token": token, "CF_Zone_ID": ids[order.zones[0]], NESTED_ENV: lock.token()}
+
+
+def trial(ctx: Ctx, order: Order, env: Mapping[str, str], log: list[str]) -> None:
+    """*order* at the staging CA, in a home of its own (docs/certificate.md): acme.sh finds its
+    DNS hooks beside its own script, and writes the account, the CA and the domain into --home."""
+    base = ctx.host("/root")
+    fence(ctx, base / "x")
+    for left in base.glob(f"{STAGING_PREFIX}*"):  # a run that was killed: it holds the token
+        shutil.rmtree(left, ignore_errors=True)
+    home = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=str(base)))
+    try:
+        os.chmod(home, 0o700)
+        # An acme.sh setting in this environment would win over --home: empty means unset to it.
+        clean = dict.fromkeys(("ACCOUNT_CONF_PATH", "ACCOUNT_KEY_PATH", "ACCOUNT_JSON_PATH", "CA_HOME", "CERT_HOME"), "")
+        argv = [str(ctx.host(ACME_HOME) / ACME_ENTRY), "--home", str(home), "--config-home", str(home), *order.argv(STAGING_SERVER)]
+        rc, out = run(ctx, argv, timeout=ACME_TIMEOUT, env={**clean, **env})
+        log.append(f"acme.sh --issue --server {STAGING_SERVER} -d {' -d '.join(order.names)}: exit {rc}")
+        if rc != 0:
+            raise Cannot(phrase("trial_issue_staging_failed", "the trial issue at Let's Encrypt's staging CA failed (exit {rc}), the real one was not started: {out}",
+                                rc=rc, out=out.strip()[-600:]))
+        pair = home / (order.main + ("_ecc" if order.ecc else ""))
+        try:
+            check_pair(ctx, pair / "fullchain.cer", pair / f"{order.main}.key", order.names)
+        except Refused as exc:
+            raise Cannot(phrase("trial_issue_staging_bad_pair", "the trial issue at Let's Encrypt's staging CA gave a bad pair, the real one was not started: {exc}",
+                                exc=exc)) from None
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def rehearse(ctx: Ctx, raw_names: str, raw_zones: str) -> dict[str, Any]:
+    used_zones(_names(raw_names), _zones(raw_zones))
     token = read_bot_token(ctx)
     log: list[str] = []
     lock = Lock(ctx)
@@ -2218,39 +2517,38 @@ def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None
         if not acme_installed(ctx):
             wait_for_acme(ctx, log)
             install_acme(ctx, log)
-        domains = load_domains(ctx)
-        ours = adopted(domains)
-        if len(ours) > 1:
-            raise Refused(phrase("more_than_one_acme_sh_domain_2", "more than one acme.sh domain is the bot's: {ours} — adopt one of them first",
-                                 ours=", ".join(d.dir.name for d in ours)))
-        # Not adopted yet: the domain set up by hand IS the one reissued (its install-cert
-        # is rewritten below) — a second domain beside it would keep copying its own
-        # certificate over the registry's files on every renewal of its own.
-        cands = [] if ours else candidates(ctx, domains)
-        if len(cands) > 1:
-            raise Refused(phrase("more_than_one_acme_sh_domain_3", "more than one acme.sh domain could be the bot's: {cands} — adopt one first",
-                                 cands=", ".join(d.dir.name for d in cands)))
-        current = ours[0] if ours else cands[0] if cands else None
-        if rename is not None:
-            # A domain change («🌐 Смена домена», docs/domain-change.md): the certificate's
-            # name becomes names[0] — a NEW acme.sh domain; the old one is released below.
-            # Only when the caller names the certificate's current name: anything else is
-            # the refusal right below, as for every reissue.
-            if current is None or current.name.lower() != rename:
-                raise Refused(phrase("rename_from_certificate_name", "--rename-from {rename}: the certificate's name is {name}",
-                                     rename=rename, name=current.name if current else phrase("none", "none")))
-        elif current is not None and current.name.lower() not in names:
-            raise Refused(phrase("certificate_name_would_change_domain_change", "the certificate's name would change ({name} → {names}): that is a domain change, not a reissue",
-                                 name=current.name, names=names[0]))
-        main = names[0] if rename is not None else current.name.lower() if current is not None else names[0]
-        alts = [n for n in names if n != main]
-        keylength = current.keylength if current is not None else NEW_KEYLENGTH
-        args = ["--issue", "--dns", hook, "--server", CA_SERVER, "--keylength", keylength, "--force", "-d", main]
-        for alt in alts:
-            args += ["-d", alt]
-        ids = resolve_zones(ctx, token, zones)
-        ecc = keylength.startswith("ec")
-        with cron_held_off(ctx, current, log):
+        order = order_of(ctx, raw_names, raw_zones, None)
+        wait_for_acme(ctx, log)
+        trial(ctx, order, acme_env(ctx, order, token, resolve_zones(ctx, token, order.zones), lock, log), log)
+    finally:
+        lock.release()
+    return {"ok": True, "rehearsed": order.names, "dropped": order.dropped, "log": log}
+
+
+def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None,
+          expect_released: Sequence[str] | None = None, expect_keylength: str | None = None,
+          rename_from: str | None = None, rehearsed: bool = False) -> dict[str, Any]:
+    names = _names(raw_names)
+    rename = (rename_from or "").strip().lower().rstrip(".") or None
+    if rename is not None and (not _NAME_RE.match(rename) or rename == names[0]):
+        raise Refused(phrase("rename_from_old_name_domain_change", "--rename-from {rename}: the old name of a domain change, not the new first name",
+                             rename=repr(rename)))
+    # Every name in one of the zones; only the zones that hold a name are used.
+    used_zones(names, _zones(raw_zones))
+    token = read_bot_token(ctx)
+    log: list[str] = []
+    lock = Lock(ctx)
+    lock.acquire(LOCK_WAIT)
+    try:
+        if not acme_installed(ctx):
+            wait_for_acme(ctx, log)
+            install_acme(ctx, log)
+        order = order_of(ctx, raw_names, raw_zones, rename)
+        current, main, keylength = order.current, order.main, order.keylength
+        ids = resolve_zones(ctx, token, order.zones)
+
+        def as_planned() -> None:
+            """No other acme.sh runs, and the host is still the one of the plan."""
             wait_for_acme(ctx, log)
             expect_pair(ctx, current, expect)
             expect_release(ctx, to_release(load_domains(ctx), current), expect_released)
@@ -2263,19 +2561,20 @@ def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None
             if now_keylength != keylength:
                 raise Refused(phrase("key_type_changed_while_run_waited", "{main}: the key type changed while the run waited ({keylength} → {now_keylength}) — run it again",
                                      main=main, keylength=keylength, now_keylength=now_keylength))
-            if hook == DNS_HOOK:
-                # The token is not handed to acme.sh at all: the hook reads the bot's file.
-                write_dns_hook(ctx, log)
-                acme_env = {ZONES_VAR: pin(ids), NESTED_ENV: lock.token()}
-            else:
-                acme_env = {"CF_Token": token, "CF_Zone_ID": ids[zones[0]], NESTED_ENV: lock.token()}
-            rc, out = run(ctx, acme_argv(ctx, *args), timeout=ACME_TIMEOUT, env=acme_env)
-            log.append(f"acme.sh --issue --dns {hook} -d {' -d '.join([main, *alts])} --keylength {keylength} "
-                       f"(zone{'s' if len(zones) > 1 else ''} {', '.join(zones)}): exit {rc}")
+
+        if not rehearsed:
+            as_planned()
+            trial(ctx, order, acme_env(ctx, order, token, ids, lock, log), log)
+        with cron_held_off(ctx, current, log):
+            as_planned()
+            env = acme_env(ctx, order, token, ids, lock, log)
+            rc, out = run(ctx, acme_argv(ctx, *order.argv(CA_SERVER)), timeout=ACME_TIMEOUT, env=env)
+            log.append(f"acme.sh --issue --dns {order.hook} -d {' -d '.join(order.names)} --keylength {keylength} "
+                       f"(zone{'s' if len(order.zones) > 1 else ''} {', '.join(order.zones)}): exit {rc}")
             if rc != 0:
                 raise Cannot(phrase("acme_sh_issue_failed_exit", "acme.sh --issue failed (exit {rc}): {out}",
                                     rc=rc, out=out.strip()[-600:]))
-            domain = next((d for d in load_domains(ctx) if d.name.lower() == main and d.ecc == ecc), None)
+            domain = next((d for d in load_domains(ctx) if d.name.lower() == main and d.ecc == order.ecc), None)
             if domain is None:
                 raise Cannot(phrase("acme_sh_issued_but_directory_not", "acme.sh issued {main} but its directory is not there",
                                     main=main))
@@ -2284,18 +2583,19 @@ def issue(ctx: Ctx, raw_names: str, raw_zones: str, *, expect: str | None = None
             # after a rename, the old domain itself among them.
             for other in to_release(load_domains(ctx), domain):
                 release(ctx, other, log)
-            if hook == DNS_HOOK:
+            if order.hook == DNS_HOOK:
                 pin_hook_zones(ctx, domain, ids, log)
             else:
                 unpin_hook_zones(ctx, domain)
                 # A token replaced while acme.sh issued: cron renews with the one in the file now.
-                sync_token(ctx, domain, zones[0], log, unless=token)
+                sync_token(ctx, domain, order.zones[0], log, unless=token)
             report = deploy(ctx, domain)
     finally:
         lock.release()
     report["log"] = log
-    report["issued"] = [main, *alts]
-    report["dns"] = {"hook": hook, "zones": zones}
+    report["issued"] = order.names
+    report["dropped"] = order.dropped
+    report["dns"] = {"hook": order.hook, "zones": order.zones}
     if rename is not None and current is not None:
         report["renamed_from"] = {"name": current.name, "dir": str(current.dir)}
     return report
@@ -2589,6 +2889,13 @@ def _dirs_arg(value: str) -> list[str]:
     return dirs
 
 
+def _probe_arg(value: str) -> tuple[str, int]:
+    host, _, port = value.rpartition(":")
+    if not _ZONE_RE.match(host) or not port.isdigit() or not 0 < int(port) < 65536:
+        raise argparse.ArgumentTypeError("HOST:PORT, please")
+    return host, int(port)
+
+
 def _keylength_arg(value: str) -> str:
     if not re.fullmatch(r"ec-(256|384|521)|2048|3072|4096|8192", value):
         raise argparse.ArgumentTypeError("an acme.sh key length: ec-256 / ec-384 / ec-521 / 2048 / 3072 / 4096 / 8192")
@@ -2625,6 +2932,15 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     # --rename-from OLD: the certificate's current name, when the names are a domain change
     # (docs/domain-change.md): names[0] becomes the new acme.sh domain, OLD is released.
     p.add_argument("--rename-from")
+    # The caller ran `rehearse` for these names just now (the wizard, before its backup).
+    p.add_argument("--rehearsed", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("rehearse", allow_abbrev=False)
+    p.add_argument("--names", required=True)
+    p.add_argument("--zone", required=True)
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("served", allow_abbrev=False)
+    p.add_argument("--probe", type=_probe_arg, action="append", default=[])
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("renew", allow_abbrev=False)
     p.add_argument("--force", action="store_true", required=True)
@@ -2709,7 +3025,16 @@ def main(argv: list[str]) -> int:
                     lock.release()
         elif args.verb == "issue":
             report = issue(ctx, args.names, args.zone, expect=args.expect_pair, expect_released=args.expect_release,
-                           expect_keylength=args.expect_keylength, rename_from=args.rename_from)
+                           expect_keylength=args.expect_keylength, rename_from=args.rename_from,
+                           rehearsed=args.rehearsed)
+        elif args.verb == "rehearse":
+            report = rehearse(ctx, args.names, args.zone)
+            emit(args, report, f"rehearsed at the staging CA: {', '.join(report['rehearsed'])}")
+            return EXIT_OK
+        elif args.verb == "served":
+            report = served(ctx, args.probe[:MAX_ENDPOINTS])
+            emit(args, report, "\n".join(f"[{c['state']}] {c['text']}" for c in report["checks"]) or "nothing serves it here")
+            return EXIT_OK if report["ok"] else EXIT_CONSUMER
         elif args.verb == "renew":
             report = renew(ctx, args.zone, expect=args.expect_pair)
         elif args.verb == "dns-hook":

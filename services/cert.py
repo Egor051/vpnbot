@@ -9,7 +9,8 @@ readers, deploy with a rollback per group, acme.sh). The bot
 * CHANGES it only through a run of the setup wizard's ``cert`` mode (services/wizard.py):
   a plan with the diff, the superadmin's confirmation and TOTP, apply → verify →
   rollback, in its own systemd unit. This service works out the run's parameters: the
-  names (the certificate's SAN today, else HYSTERIA2_SNI), and the Cloudflare zones of
+  names (the certificate's today, else HYSTERIA2_SNI — always with ``*.<domain>``: the
+  wizard leaves out what the wildcard covers and says so), and the Cloudflare zones of
   those names as the bot's ONE token sees them (services/dns.py) — the zones' NAMES: an
   id would be masked as a secret in the run's record, and root asks it with the token.
   Names in several zones of the token are one certificate (vpn-bot-cert validates each
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ from services.relay_pairing import valid_dns_name
 from services.users import UserService
 from services.wizard import WizardService
 from services.wizard_modes import MAX_NAMES
+from utils.dns_names import covers, fold_names, with_wildcard
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +119,18 @@ class CertStatus:
             return []
         return [str(n) for n in dom.get("names") or []]
 
+    @property
+    def san(self) -> list[str]:
+        return [str(n).lower() for n in (self.domain or {}).get("san") or []]
+
+    @property
+    def missing_wildcard(self) -> str | None:
+        """``*.<domain>`` when the certificate has no such name; None: it has, or there is none."""
+        if not self.names or not self.san:
+            return None
+        wildcard = with_wildcard(self.names[:1])[-1]
+        return None if wildcard in self.san else wildcard
+
 
 class CertService:
     def __init__(
@@ -138,12 +152,19 @@ class CertService:
         # The names a superadmin typed for «Выпустить» (process memory: a restart, or
         # «⬅️ Назад», falls back to the defaults).
         self._names: dict[int, list[str]] = {}
+        # The subscription's other names clients may get (services/relay_failover.py): asked for
+        # with the wildcard when it does not cover them, probed after an issue.
+        self.client_hosts: Callable[[], Awaitable[Sequence[str]]] | None = None
 
     def installed(self) -> bool:
         return self.helper.is_file()
 
     async def status(self, actor_user_id: int) -> CertStatus:
         await self.users.require_superadmin(actor_user_id)
+        return await self.read()
+
+    async def read(self) -> CertStatus:
+        """:meth:`status` for the bot itself (no actor)."""
         if self.runner is None or not self.installed():
             raise ServiceError("vpn-bot-cert не установлен", key="cert_err_not_installed", params={"path": str(self.helper)})
         try:
@@ -170,9 +191,28 @@ class CertService:
 
     def default_names(self, status: CertStatus | None) -> list[str]:
         if status is not None and status.names:
-            return status.names
+            return with_wildcard(status.names)
         sni = (self.settings.hysteria2_sni or "").strip().lower()
-        return [sni] if valid_dns_name(sni) else []
+        return with_wildcard([sni]) if valid_dns_name(sni) else []
+
+    async def wildcard_names(self, status: CertStatus | None) -> list[str]:
+        """«Issue with *.<domain>»: the default names, and every name clients may get that they
+        leave uncovered — when its zone is the token's (a name outside would refuse the plan)."""
+        names = self.default_names(status)
+        for host in await self._client_hosts():
+            if names and not covers(names, host):
+                try:
+                    await self.zones_of([host])
+                except InvalidOperation as exc:
+                    if exc.key != "cert_err_other_zone":
+                        raise
+                    continue
+                names.append(host)
+        return names
+
+    async def _client_hosts(self) -> list[str]:
+        hosts = await self.client_hosts() if self.client_hosts is not None else ()
+        return list(dict.fromkeys(h.lower() for h in hosts if valid_dns_name(h.lower())))[:MAX_NAMES]
 
     def chosen_names(self, actor_user_id: int, status: CertStatus | None) -> list[str]:
         return list(self._names.get(actor_user_id) or self.default_names(status))
@@ -255,6 +295,10 @@ class CertService:
             chosen = [n.lower() for n in names]
             if not chosen:
                 raise InvalidOperation("нет имён", key="cert_err_no_name")
+            if len(chosen) > MAX_NAMES:  # the plan names what it leaves out — when it fits
+                chosen = fold_names(chosen)[0]
+                if len(chosen) > MAX_NAMES:
+                    raise InvalidOperation("1..10 имён", key="cert_err_names_count", params={"max": MAX_NAMES})
             params.update(names=",".join(chosen), zone=",".join(await self.zones_of(chosen)))
         elif action == "renew" and self.dns.token_set() and names:
             # Every name in a zone of the token (vpn-bot-cert pins each zone's id) — refused
@@ -266,6 +310,8 @@ class CertService:
             if not valid_dns_name(domain.removeprefix("*.")):
                 raise InvalidOperation("не DNS-имя", key="cert_err_bad_name", params={"value": domain[:80]})
             params["names"] = domain
+        if action != "adopt":
+            params["hosts"] = ",".join(await self._client_hosts())
         if confirmed:  # the first setup: its one confirmation was given before the start
             run = await self.wizard.start(actor_user_id, "cert", params, chat_id=chat_id, message_id=message_id,
                                           confirmed=True)

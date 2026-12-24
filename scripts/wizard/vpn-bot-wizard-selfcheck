@@ -706,6 +706,47 @@ def _acme_conf(path: Path) -> dict[str, str]:
     return values
 
 
+def client_names(env: dict[str, str], domain: str) -> dict[str, None]:
+    """The names clients are given that this server answers for with its certificate: the
+    subscription's and Hysteria2's, REALITY's when it is the server's own domain, and — from the
+    bot's database, read-only — the backup address through a relay and the hub's fallback-url
+    (which subscription_server/render.py leaves out once it knows the certificate lacks it)."""
+    names: dict[str, None] = {}  # an ordered set
+    for key in ("HYSTERIA2_SNI", "XRAY_SNI"):
+        name = env.get(key, "").strip().lower()
+        if name and (key != "XRAY_SNI" or name == domain or name.endswith(f".{domain}")):
+            names[name] = None
+    db = lib.host_path(env.get("DB_PATH", "").strip() or f"{lib.APP_DIR}/data/vpn.db")
+    if not db.is_file():
+        return names
+    try:
+        conn = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=5)
+        try:
+            meta = dict(conn.execute("SELECT key, value FROM schema_meta WHERE key IN "
+                                     "('sub_backup_host', 'failover_sub_fallback_url', 'sub_cert_names')").fetchall())
+            hubs = [str(row[0]).lower() for row in conn.execute("SELECT host FROM relays WHERE role = 'hub' AND enabled = 1").fetchall()]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return names
+    if meta.get("sub_backup_host"):
+        names[str(meta["sub_backup_host"]).lower()] = None
+    if meta.get("failover_sub_fallback_url") == "1" and len(hubs) == 1 and not meta.get("sub_cert_names"):
+        names[hubs[0]] = None
+    return names
+
+
+def check_client_names(items: Items, name: str, san: list[str]) -> None:
+    given = list(client_names(app_env(), name.lower().removeprefix("*.")))
+    missing = [n for n in given if not lib.covers(san, n)]
+    if missing:
+        items.add("red", "cert:names", phrase("clients_get_names_certificate_does_not_cover", "clients are given {missing}, and the certificate ({san}) does not cover it — «🔐 Сертификат и DNS» → issue it with *.{name}",
+                                              missing=", ".join(missing), san=", ".join(san), name=name.removeprefix("*.")))
+    elif given:
+        items.add("green", "cert:names", phrase("certificate_covers_every_name_clients_get", "the certificate covers every name clients are given: {names}",
+                                           names=", ".join(given)))
+
+
 def cert_helper_items(ctx: Any, items: Items) -> bool:
     """The judgment of vpn-bot-cert itself; False when it cannot give one (then the
     per-file checks below run instead)."""
@@ -725,10 +766,12 @@ def cert_helper_items(ctx: Any, items: Items) -> bool:
         level = problem.get("level")
         if level in ("red", "yellow"):
             items.add(level, f"cert:{problem.get('key', '?')}", str(problem.get("text", "")))
+    name = report.get("domain") or report.get("candidate")
+    dom = next((d for d in report.get("domains", []) if d.get("name") == name), None)
+    if dom is not None and dom.get("san"):
+        check_client_names(items, str(name), [str(n) for n in dom["san"]])
     if report["problems"]:
         return True
-    name = report.get("domain")
-    dom = next((d for d in report.get("domains", []) if d.get("name") == name), None)
     readers = [c["name"] for c in report.get("consumers", []) if c.get("installed")]
     if dom is None:
         items.add("green", "certs", phrase("no_certificate_managed_here_no_reader", "no certificate is managed here and no reader of one is installed"))

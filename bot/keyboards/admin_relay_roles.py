@@ -50,6 +50,8 @@ def roles_keyboard(overview: Overview) -> InlineKeyboardMarkup:
         rows.append(line)
         rows.append(_row(t("btn_rf_proxy_on") if config.proxy else t("btn_rf_proxy_off"), "admin:rf:px"))
         rows.append(_row(t("btn_rf_backup_on") if config.backup else t("btn_rf_backup_off"), "admin:rf:bk"))
+        if config.backup and overview.backup_host is None and overview.uncovered is not None:
+            rows.append(_row(t("btn_rf_cert"), "cert:wild"))
         rows.append(_row(t("btn_rf_check"), "admin:rf:chk"))
     if overview.internal or overview.external:
         rows.append(_row(t("btn_rf_roles"), "admin:rf:roles"))
@@ -96,8 +98,10 @@ def back_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[_back()])
 
 
-def checks_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_rf_check"), "admin:rf:chk"), _back()])
+def checks_keyboard(*, cert: bool = False) -> InlineKeyboardMarkup:
+    """*cert*: a name was refused for its certificate — the plan of a reissue is one tap away."""
+    rows = [_row(t("btn_rf_cert"), "cert:wild")] if cert else []
+    return InlineKeyboardMarkup(inline_keyboard=[*rows, _row(t("btn_rf_check"), "admin:rf:chk"), _back()])
 
 
 __all__ = [

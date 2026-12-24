@@ -101,8 +101,12 @@ def screen_text(overview: Overview, checks: RuReport | None, notice: str | None 
     lines += ["", t("rf_line_failover_on") if config.enabled else t("rf_line_failover_off"), settings_line(config)]
     lines.append(t("rf_line_proxy_on", name=code(overview.proxy_name or "—")) if config.proxy else t("rf_line_proxy_off"))
     if config.backup:
-        lines.append(t("rf_line_backup_on", host=code(overview.backup_host)) if overview.backup_host
-                     else t("rf_line_backup_none"))
+        if overview.backup_host is None and overview.uncovered is not None:
+            lines.append(t("rf_line_backup_uncovered" if overview.cert_known else "rf_line_backup_unread",
+                           host=code(overview.uncovered)))
+        else:
+            lines.append(t("rf_line_backup_on", host=code(overview.backup_host)) if overview.backup_host
+                         else t("rf_line_backup_none"))
     else:
         lines.append(t("rf_line_backup_off"))
     for row in overview.names:
@@ -142,6 +146,8 @@ def plan_text(plan: FailoverPlan, config: FailoverSettings) -> str:
     lines = [t("rf_plan_title"), "", *(_plan_line(p) for p in (*plan.external, *plan.internal)), "", settings_line(config)]
     if plan.adds_backup:
         lines += ["", t("rf_plan_backup", host=code(plan.adds_backup)), t("rf_backup_risk")]
+        if plan.uncovered:
+            lines.append(t("rf_backup_after_reissue", host=code(plan.uncovered)))
     if plan.problem is not None:
         lines += ["", "⛔ " + t(plan.problem)]
     return "\n".join(lines)
