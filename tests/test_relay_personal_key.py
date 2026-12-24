@@ -395,7 +395,7 @@ def _relay(personal: int | None, *, paired_at: str = "2026-12-18T10:00:00") -> A
         last_status_at="2026-12-18T10:00:00",
     )
     return Relay(id=7, name="he3", label="HE3", host="he3.example.com", source_ips=(), enabled=True,
-                 in_subscriptions=True, note=None, created_at="2026-12-01T00:00:00", updated_at="2026-12-01T00:00:00",
+                 note=None, created_at="2026-12-01T00:00:00", updated_at="2026-12-01T00:00:00",
                  created_by=None, updated_by=None, agent=agent_)
 
 

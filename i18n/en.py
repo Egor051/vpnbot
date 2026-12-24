@@ -710,11 +710,9 @@ STRINGS: dict[str, str] = {
     "relays_title": "<b>🛰 Relays</b>",
     "relays_intro": "A relay is an intermediate server that forwards traffic to this server; a key «via relay» differs from a direct one only by the address in its link and a marker in its name. Every relay is here — installed by the bot or set up by hand. The bot looks after a relay with an agent itself over SSH (update, ports and target, removal from its host); a relay without one works as before — an agent can be connected from its page, the keys do not change. A new relay is added with one command: «➕ Add a relay».",
     "relays_empty": "No relays yet. «➕ Add a relay» gives one command for a new server — then the relay can be chosen when a key is created.",
-    "relays_list_line": "{icon} <b>{label}</b> · {name} → {host}\n{state} · {subs} · {basic} · active keys: {keys}\nHealth: {health}\nManaged: {managed}",
+    "relays_list_line": "{icon} <b>{label}</b> · {name} → {host}\n{state} · active keys: {keys}\nHanding out keys: {policy}\nHealth: {health}\nManaged: {managed}",
     "relay_state_on": "enabled",
     "relay_state_off": "disabled",
-    "relay_subs_on": "in subscriptions",
-    "relay_subs_off": "not in subscriptions",
     "relay_health_none": "not yet",
     "relay_card_title": "<b>🛰 Relay «{label}»</b>",
     "relay_field_name": "Name",
@@ -723,7 +721,7 @@ STRINGS: dict[str, str] = {
     "relay_field_host": "Host for links",
     "relay_field_source_ips": "Source IPs",
     "relay_field_state": "State",
-    "relay_field_subs": "Subscriptions",
+    "relay_field_policy": "Handing out keys",
     "relay_field_keys": "Active keys",
     "relay_field_health": "Health",
     "relay_field_note": "Note",
@@ -1002,7 +1000,7 @@ STRINGS: dict[str, str] = {
     "bundle_type_label": "All-in-One",
     "bundle_composition": "Contents",
     # «Состав» when the subscription serves nothing (bot/bundles.py: every server hidden
-    # «в базовых» is served anyway — fail-open —, so: no active child, every relay off).
+    # by its policy is served anyway — fail-open —, so: no active child, every relay off).
     "bundle_composition_nothing_served": "the subscription serves no key right now",
     "bundle_awg_separate": (
         "ℹ️ AmneziaWG is not part of the set and is issued as a separate key: "
@@ -1454,7 +1452,7 @@ STRINGS: dict[str, str] = {
     "btn_aio_sync": "🔄 Sync subscriptions with the settings",
     "btn_aio_run": "✅ Run",
     "btn_aio_back": "← Back to All-in-One",
-    "aio_panel_title": "<b>🔗 All-in-One</b>\n\n<b>🔄 Sync subscriptions with the settings</b> — every active subscription gets exactly what its template gives under the current settings: missing keys are created, and keys no longer in the set (a protocol switched off, a relay removed, a template changed) are <b>deleted</b>. The plan shows what will disappear. A relay is added to and removed from the issued subscriptions on its own page in «🛰 Relays».\n\n<b>🧩 Templates</b> — which keys a subscription gets, what they are called, moving subscriptions from one template to another.\n\nUsers keep their subscription link. A plan is shown first; nothing changes until you confirm.",
+    "aio_panel_title": "<b>🔗 All-in-One</b>\n\n<b>🔄 Sync subscriptions with the settings</b> — every active subscription gets exactly what its template gives under the current settings: missing keys are created, and keys no longer in the set (a protocol switched off, a relay removed, a template changed) are <b>deleted</b>. The plan shows what will disappear.\n\n<b>🧩 Templates</b> — which keys a subscription gets, what they are called, moving subscriptions from one template to another.\n\n<b>🖥 Servers</b> — what the bot hands out through main and each relay: in subscriptions and as single keys; closing a server and revoking its keys.\n\nUsers keep their subscription link. A plan is shown first; nothing changes until you confirm.",
     "aio_basic_removed": "This button is gone — move the subscriptions to a template instead.",
     "aio_mode_top": "Sync of subscriptions with the settings",
     "aio_planning": "Working out the plan…",
@@ -2232,80 +2230,6 @@ STRINGS: dict[str, str] = {
     "warp_restart_routes_off": "WARP routes are off — nothing to restart. Use «Enable».",
     "warp_killswitch_on_confirm": "Turn the kill-switch on? When the tunnel is down, WARP-routed traffic is blocked instead of going direct.",
     "warp_killswitch_off_confirm": "Turn the kill-switch off? When the tunnel is down, traffic goes direct from the server's real IP.",
-    "btn_relay_subs_add": "➕ Add to subscriptions",
-    "btn_relay_subs_rm": "➖ Remove from subscriptions",
-    "btn_relay_subs_run": "✅ Run",
-    "btn_relay_subs_retry": "🔁 Retry",
-    "btn_relay_basic_on": "👁 In basic: yes",
-    "btn_relay_basic_off": "👁 In basic: no",
-    "btn_relays_main_basic_on": "👁 Main server in basic: yes",
-    "btn_relays_main_basic_off": "👁 Main server in basic: no",
-    "relay_field_basic": "Basic subscriptions",
-    "relay_basic_shown": "👁 shown in basic",
-    "relay_basic_hidden": "🙈 hidden in basic",
-    "relays_main_line": "🖥 <b>Main server</b> (direct keys): {basic}",
-    "relays_basic_fail_open": (
-        "⚠️ Basic subscriptions have no visible server left: the main server is hidden and no "
-        "enabled relay «in subscriptions» is shown. Until that changes, basic subscriptions are "
-        "served unfiltered — with every server. Show the main server or a relay in basic."
-    ),
-    "relay_basic_saved_on": "Relay {label} is shown in basic subscriptions again — clients get it on their next subscription update.",
-    "relay_basic_saved_off": (
-        "Relay {label} is hidden from basic subscriptions — clients stop seeing it on their next "
-        "subscription update. Keys and extended subscriptions are unchanged."
-    ),
-    "relays_main_basic_saved_on": "The main server is shown in basic subscriptions again.",
-    "relays_main_basic_saved_off": (
-        "The main server is hidden from basic subscriptions — only relays stay in them. Keys and "
-        "extended subscriptions are unchanged."
-    ),
-    "err_basic_would_be_empty": (
-        "Basic subscriptions would have no visible server left. First show the main server or "
-        "another enabled relay «in subscriptions» in basic."
-    ),
-    "err_relay_subs_add_disabled": "Relay {relay} is disabled and cannot be added to subscriptions. Enable it first.",
-    "relay_subs_title_add": "Adding relay {label} to subscriptions",
-    "relay_subs_title_rm": "Removing relay {label} from subscriptions",
-    "relay_subs_plan_header_add": (
-        "<b>{title}: plan</b>\n\n"
-        "Active subscriptions: {total}\n"
-        "To be topped up: {planned} (keys to create: {create})\n"
-        "Already have this relay: {noop}\n"
-        "To be skipped: {skipped}"
-    ),
-    "relay_subs_plan_header_rm": (
-        "<b>{title}: plan</b>\n\n"
-        "Active subscriptions: {total}\n"
-        "Affected: {planned} (keys to delete: {delete})\n"
-        "Without keys of this relay: {noop}\n"
-        "To be skipped: {skipped}"
-    ),
-    "relay_subs_plan_cleanup": "Keys of this relay whose earlier removal did not finish will be cleaned up: {count}.",
-    "relay_subs_plan_note_add": (
-        "Once confirmed, relay {label} is marked «in subscriptions»: new subscriptions get it on "
-        "their own, and its keys are added to the issued ones. Direct keys, VLESS (HTTP), other "
-        "relays, the kind and the links of subscriptions do not change. Every VLESS key created "
-        "applies the Xray config."
-    ),
-    "relay_subs_plan_note_rm": (
-        "Once confirmed, relay {label} is taken out of «in subscriptions» and its keys are "
-        "deleted from the issued subscriptions. Other keys, the kind and the links do not change. "
-        "Every VLESS key deleted applies the Xray config."
-    ),
-    "relay_subs_plan_flag_only_add": (
-        "All-in-One subscriptions are off (SUBSCRIPTION_ENABLED): none are issued. Relay {label} "
-        "is only marked «in subscriptions» — subscriptions get it once they are switched on."
-    ),
-    "relay_subs_plan_flag_only_rm": (
-        "All-in-One subscriptions are off (SUBSCRIPTION_ENABLED): none are issued. Relay {label} "
-        "is only taken out of «in subscriptions»."
-    ),
-    "relay_subs_flag_add": "Relay {label} is marked «in subscriptions».",
-    "relay_subs_flag_rm": "Relay {label} is out of «in subscriptions».",
-    "relay_subs_run_later": (
-        "A subscription run is already in progress — the issued subscriptions were not changed. "
-        "Once it finishes, repeat the action on this page."
-    ),
     "aio_reason_would_empty": "the subscription would be left with no active key",
     "relay_toggle_enabled_confirm": "Disable relay {label}? {count} active keys use it — their links stop working.",
     # The setup wizard and the TOTP second factor (docs/wizard.md).
@@ -2483,10 +2407,9 @@ STRINGS: dict[str, str] = {
     "relay_net_card_dns": "• relay network: ❌ <b>DNS does not work</b> ({name} does not resolve) since {since} — a relay update will not start",
     "relay_net_card_egress": "• relay network: ❌ <b>no connection to most of the internet</b> since {since} ({reached} of {total} reachable; unreachable: {unreachable}) — its hoster's problem; a relay update will not start",
     "relay_net_card_unknown": "• relay network: ❔ the network check did not answer",
-    "relay_net_alert_dns": "🌐❌ <b>Relay {label} ({name}): DNS does not work on the server</b>\n\nSince {since} the relay does not resolve {host_name} ({error}).\n\n⚠️ This relay cannot be updated or rolled back now: the bot refuses before any change. The bot never changes the host's DNS — check the resolver with the hoster. If keys through this relay stopped working for users, you can hide it from basic subscriptions with the button below (the bot hides nothing by itself).",
-    "relay_net_alert_egress": "🌐❌ <b>Relay {label} ({name}): the server cannot reach most of the internet — its hoster's problem</b>\n\nSince {since} the relay reaches {reached} of {total} independent networks; unreachable: {unreachable}.\n\n⚠️ This relay cannot be updated or rolled back now: the bot refuses before any change. If keys through this relay stopped working for users, you can hide it from basic subscriptions with the button below (the bot hides nothing by itself).",
-    "relay_net_alert_recovered": "🌐✅ Relay {label} ({name}): the network is fine again — DNS and internet access work (the outage began {since}). If you hid the relay from basic subscriptions, bring it back on its card («👁 In basic: no»).",
-    "btn_relay_net_hide_basic": "🙈 Hide from basic subscriptions",
+    "relay_net_alert_dns": "🌐❌ <b>Relay {label} ({name}): DNS does not work on the server</b>\n\nSince {since} the relay does not resolve {host_name} ({error}).\n\n⚠️ This relay cannot be updated or rolled back now: the bot refuses before any change. The bot never changes the host's DNS — check the resolver with the hoster. If keys through this relay stopped working for users, stop handing them out for now with the button below: no key is deleted (the bot changes nothing by itself).",
+    "relay_net_alert_egress": "🌐❌ <b>Relay {label} ({name}): the server cannot reach most of the internet — its hoster's problem</b>\n\nSince {since} the relay reaches {reached} of {total} independent networks; unreachable: {unreachable}.\n\n⚠️ This relay cannot be updated or rolled back now: the bot refuses before any change. If keys through this relay stopped working for users, stop handing them out for now with the button below: no key is deleted (the bot changes nothing by itself).",
+    "relay_net_alert_recovered": "🌐✅ Relay {label} ({name}): the network is fine again — DNS and internet access work (the outage began {since}). If you stopped handing out its keys, switch it back on in «🖥 Servers».",
     "relay_personal_key_alert": "🔒 <b>Relay {label} ({name}): no personal SSH key of yours!</b>\n\nroot's authorized_keys holds only the bot's keys (command=) — nobody gets a shell with them. Until there is one, the relay's deploy <b>does not enable</b> key-only login and <b>does not move</b> the SSH port, and the agent refuses a port change.\n\n<b>Add your public key</b> with the button below, or with the password off only the bot can get into the relay.",
     "relay_no_personal_key": "root's authorized_keys on relay {name} holds no personal key of yours (only the bot's command= keys): moving the SSH port would leave a relay only the bot can enter. Add your own key. Nothing was changed.",
     "relay_sshd_override_no_key": "root's authorized_keys on relay {name} holds no key of yours (only the agent's and the jump key) — add your own key, or you will lose your way in. Nothing was changed.",
@@ -3799,6 +3722,96 @@ STRINGS: dict[str, str] = {
     "packages_reboot_after_run": "🔁 A reboot is required: {reasons} — «🔁 Safe reboot» (the wizard or «📦 OS packages»).",
     # ── subscription and key templates (PR-7) ──
     "dangerous_key_templates_apply": "applying a template to issued subscriptions (keys created and revoked)",
+    "btn_srv_section": "🖥 Servers",
+    "btn_srv_page": "🖥 Handing out keys",
+    "btn_srv_relay": "🛰 Relay settings",
+    "btn_srv_subs_on": "✅ Hand out in subscriptions",
+    "btn_srv_subs_off": "🚫 Not in subscriptions",
+    "btn_srv_hide": "🙈 Hidden in templates: {count}",
+    "btn_srv_add": "➕ Add its keys to subscriptions",
+    "btn_srv_who_approved": "🔑 Everyone",
+    "btn_srv_who_admins": "🔑 Admins",
+    "btn_srv_who_nobody": "🔑 Nobody",
+    "btn_srv_close": "🚫 Close the server and revoke keys",
+    "btn_srv_scope_all": "🚫 Everything",
+    "btn_srv_scope_subs": "📦 Subscriptions only",
+    "btn_srv_scope_singles": "🔑 Single keys only",
+    "btn_srv_close_go": "🚫 Close and revoke",
+    "btn_srv_finish": "🔁 Finish revoking (left: {count})",
+    "btn_srv_retry": "🔁 Finish",
+    "btn_srv_open": "▶️ Open again",
+    "btn_srv_notice": "📨 Offer a replacement ({count})",
+    "btn_srv_notice_go": "📨 Send ({count})",
+    "srv_menu_title": "<b>🖥 Servers</b>\n\nWhat the bot hands out through each server. Addresses, SSH, ports and the agent of a relay are in «🛰 Relays».",
+    "srv_menu_line": "{icon} <b>{title}</b> · keys: {keys}\nIn subscriptions: {subs}\nSingle keys: {singles}",
+    "srv_policy_line": "subscriptions — {subs}, single keys — {singles}",
+    "srv_main_suffix": " (direct)",
+    "srv_subs_on": "✅ yes",
+    "srv_subs_kept": "🔸 only the keys issued already",
+    "srv_subs_off": "🚫 no",
+    "srv_subs_closed": "🚫 closed",
+    "srv_who_approved": "everyone",
+    "srv_who_admins": "admins only",
+    "srv_who_nobody": "nobody",
+    "srv_who_closed": "🚫 closed",
+    "srv_page": "{icon} <b>{title}</b>\nKeys in subscriptions: {keys} (subscriptions: {bundles}), single keys: {singles}",
+    "srv_row_subs": "In subscriptions: {state}",
+    "srv_row_singles": "Single keys: {state}",
+    "srv_row_protocols": "Protocols: {state}",
+    "srv_hidden_in": " (hidden in templates: {names})",
+    "srv_protocol_off_everywhere": "⛔ — the protocol is off for every server at once, in «⚙️ Protocol modules».",
+    "srv_relay_off": "⚠️ The relay is off: keys through it neither work nor are issued, whatever is set here.",
+    "srv_one_path": "⚠️ Subscriptions get keys through one server only. If it stops working, everyone loses access.",
+    "srv_no_path": "⚠️ No server gives keys to new subscriptions.",
+    "srv_main_note": "ℹ️ Only what is handed out changes here: the ports of main stay open. A key «via a relay» can technically work directly too, if somebody changes the address in it by hand.",
+    "srv_moved": "ℹ️ This setting is here now, in «🖥 Servers». The button changed nothing.",
+    "srv_saved": "Saved",
+    "srv_hide_title": "<b>{title}: hidden in which templates</b>\n\n👁 — the subscriptions of the template get and show the keys of the server\n🙈 — they do not\n\nThe keys themselves are not deleted: switch it back and everything returns.",
+    "srv_subs_now_on": "✅ Subscriptions get keys through {title} again.",
+    "srv_subs_now_off": "Subscriptions no longer get or show the keys of this server. The keys themselves are not deleted: switch it back and everything returns.",
+    "srv_opened": "▶️ {title}: keys are handed out again as before the closing. Revoked keys do not come back, new ones are created instead.",
+    "srv_offer_keys": "Subscriptions issued earlier may have no keys of this server. Add them now? A plan is shown first.",
+    "srv_close_scope_title": "<b>🚫 Close: {title}</b>\n\nFirst the bot stops handing out keys through this server, then it revokes the issued ones. People keep their subscription links. A plan is shown before anything runs.\n\nWhat to close?",
+    "srv_scope_all": "subscriptions and single keys",
+    "srv_scope_subs": "subscriptions only",
+    "srv_scope_singles": "single keys only",
+    "srv_close_plan_title": "<b>🚫 {title}: the plan of the closing</b>\nWhat is closed: {scope}",
+    "srv_close_plan_bundles": "Subscriptions changed: {bundles} (keys deleted: {delete}, created on other servers: {create})",
+    "srv_close_plan_singles": "Single keys revoked: {count}",
+    "srv_close_plan_people": "People affected: {count}",
+    "srv_close_plan_cut_off": "⚠️ Left without any access: {count}",
+    "srv_close_plan_nobody_cut_off": "✅ Nobody is left without any access.",
+    "srv_close_plan_empty": "⚠️ No new subscription can be created from these templates: {names}.",
+    "srv_close_plan_note": "Handing out stops first, then the keys are revoked. A revoked key cannot be restored. A subscription is never left empty: if there is nothing to replace its keys with, it keeps the old ones, and the report says so.",
+    "srv_close_run": "Closing the server",
+    "srv_paused": "⏸ The bot is restarting. The work goes on by itself in this message; left: {remaining}.",
+    "srv_close_report": "<b>🚫 {title}: closed</b>\nNo longer handed out: {scope}",
+    "srv_close_report_bundles": "Subscriptions changed: {bundles} (keys deleted: {deleted}, created on other servers: {created})",
+    "srv_close_report_singles": "Single keys revoked: {count}",
+    "srv_close_report_failed": "❌ Could not revoke: {count}",
+    "srv_close_report_retry": "Handing out is closed already. Another run does the rest.",
+    "srv_close_report_notice": "People who lost single keys: {count}. They can be sent one message that offers to create a new key.",
+    "srv_add_plan": "<b>{title}: keys in subscriptions, the plan</b>\n\nActive subscriptions: {total}\nGet keys: {planned} (keys created: {create})\nNeed nothing: {noop}\nSkipped: {skipped}",
+    "srv_add_cleanup": "Keys of this server whose deletion did not finish earlier are cleaned up: {count}.",
+    "srv_add_note": "Subscriptions get the keys of this server their template gives. Their other keys and their links do not change.",
+    "srv_add_run": "Adding keys to subscriptions",
+    "srv_notice_plan": "<b>📨 Offer a replacement</b>\n\n{title}: the keys are revoked. Recipients: {count}, each gets one message like this:\n\n<blockquote>{text}</blockquote>",
+    "srv_notice": "⚠️ The connection via «{server}» is closed; these keys of yours no longer work: {keys}.\n\nCreate a new key, the bot will offer another connection.",
+    "srv_notice_main": "⚠️ The direct connection is closed; these keys of yours no longer work: {keys}.\n\nCreate a new key, the bot will offer another connection.",
+    "srv_notice_run": "Sending the messages",
+    "srv_notice_report": "<b>📨 Done</b>\n\nDelivered: {sent}\nNot delivered: {failed} (for example, the bot is blocked)\n\nNobody is written to twice.",
+    "srv_err_gone": "There is no such server any more.",
+    "srv_err_closed": "The server is closed. Press «▶️ Open again» first.",
+    "srv_err_value": "Unknown value. Open «🖥 Servers» again.",
+    "srv_err_would_be_empty": "Not saved: the subscriptions of the templates {templates} would be left without keys. Give them another server or protocol first.",
+    "srv_err_not_closed": "The server is not closed, there is nothing to revoke.",
+    "srv_err_nobody": "There is nobody to write to: the owners were told already, or no single key was revoked.",
+    "srv_err_no_replacement": "No replacement can be offered: no server gives single keys to users.",
+    "err_srv_refuses": "«{server}» does not issue such keys now. Choose another connection.",
+    "err_srv_no_routes": "No server issues such keys now. Choose another protocol.",
+    "err_srv_add_off": "The server «{server}» gives no keys to subscriptions. Switch it on first, on its page in «🖥 Servers».",
+    "dangerous_server_rules": "what the bot hands out through a server",
+    "dangerous_server_close": "closing a server and revoking its keys",
     "btn_tpl_section": "🧩 Subscription and key templates",
     "btn_tpl_new": "➕ New template",
     "btn_tpl_base_empty": "▫️ Empty",

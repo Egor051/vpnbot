@@ -2567,40 +2567,40 @@ services/full_backup.py:755	ufw_rules_not_applied_2	Бэкап и восстан
 services/packages.py:497	upgrade_unit_ended_without_verdict	«📦 Пакеты»	the upgrade's unit ended without a verdict	итог она записать не успела
 services/packages.py:772,842	scope_security_all		scope: security | all	—
 services/relays.py:225	pending_confirm		PENDING CONFIRM	—
-services/relays.py:437	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
-services/relays.py:438	via		 via={via}	—
-services/relays.py:712	rolled_back	Карточка relay, «Обновить агент»	rolled back	всё возвращено
-services/relays.py:712	updated	Карточка relay, «Обновить агент»	updated	обновлено до
-services/relays.py:713	to_3		{word} to {release}	—
-services/relays.py:727	update_unit_ended_without_result_see	Карточка relay, «Обновить агент»	the update unit ended without a result — see journalctl -u vpn-relay-update on the relay	обновление прервалось, итог неизвестен. Причина — в журнале на relay: journalctl -u vpn-relay-update
-services/relays.py:835	hello		hello {token}	—
-services/relays.py:866	relay_update	Карточка relay, «Обновить агент»	relay update: {reason}: {message}	обновление relay: {reason}: {message}
-services/relays.py:887	main_does_not_answer_relay	Карточка relay, «Обновить агент»	main does not answer the relay: {stage} {error}	главный сервер не отвечает relay: {stage} {error}
-services/relays.py:925	tcp_udp		TCP {mark}, UDP {mark2}	—
-services/relays.py:926	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
-services/relays.py:1954	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
-services/relays.py:2287	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
-services/relays.py:2328	check_sni_sni		check-sni sni={name}	—
-services/relays.py:2389	probe_targets		probe targets={targets}	—
-services/relays.py:2415	pkg_check_refresh_1		pkg-check refresh=1	—
-services/relays.py:2449	scope_security_all		scope: security | all	—
-services/relays.py:2456	pkg_upgrade_scope_2		pkg-upgrade scope={scope}{repair}	—
-services/relays.py:2456	repair_1		 repair=1	—
-services/relays.py:2585,2600	input_filter		input-filter on	—
-services/relays.py:2682	sshd_override_off_path		sshd-override-off path={path}	—
-services/relays.py:2696,2922,3451	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
-services/relays.py:2821,2890	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
-services/relays.py:2929	input_filter_off		input-filter off	—
-services/relays.py:2953	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
-services/relays.py:2970	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
-services/relays.py:2972	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
-services/relays.py:2981	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
-services/relays.py:3009	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
-services/relays.py:3052	ssh_port_since		ssh-port-{keep} since={since}	—
-services/relays.py:3052	keep		keep	—
-services/relays.py:3052	resume		resume	—
-services/relays.py:3072	ssh_port_set_port_2		ssh-port-set port={port}	—
-services/relays.py:3138,3325	relay_hub		relay — hub	—
+services/relays.py:436	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
+services/relays.py:437	via		 via={via}	—
+services/relays.py:711	rolled_back	Карточка relay, «Обновить агент»	rolled back	всё возвращено
+services/relays.py:711	updated	Карточка relay, «Обновить агент»	updated	обновлено до
+services/relays.py:712	to_3		{word} to {release}	—
+services/relays.py:726	update_unit_ended_without_result_see	Карточка relay, «Обновить агент»	the update unit ended without a result — see journalctl -u vpn-relay-update on the relay	обновление прервалось, итог неизвестен. Причина — в журнале на relay: journalctl -u vpn-relay-update
+services/relays.py:834	hello		hello {token}	—
+services/relays.py:865	relay_update	Карточка relay, «Обновить агент»	relay update: {reason}: {message}	обновление relay: {reason}: {message}
+services/relays.py:886	main_does_not_answer_relay	Карточка relay, «Обновить агент»	main does not answer the relay: {stage} {error}	главный сервер не отвечает relay: {stage} {error}
+services/relays.py:924	tcp_udp		TCP {mark}, UDP {mark2}	—
+services/relays.py:925	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
+services/relays.py:1890	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
+services/relays.py:2223	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
+services/relays.py:2264	check_sni_sni		check-sni sni={name}	—
+services/relays.py:2325	probe_targets		probe targets={targets}	—
+services/relays.py:2351	pkg_check_refresh_1		pkg-check refresh=1	—
+services/relays.py:2385	scope_security_all		scope: security | all	—
+services/relays.py:2392	pkg_upgrade_scope_2		pkg-upgrade scope={scope}{repair}	—
+services/relays.py:2392	repair_1		 repair=1	—
+services/relays.py:2521,2536	input_filter		input-filter on	—
+services/relays.py:2618	sshd_override_off_path		sshd-override-off path={path}	—
+services/relays.py:2632,2858,3387	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
+services/relays.py:2757,2826	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
+services/relays.py:2865	input_filter_off		input-filter off	—
+services/relays.py:2889	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
+services/relays.py:2906	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
+services/relays.py:2908	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
+services/relays.py:2917	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
+services/relays.py:2945	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
+services/relays.py:2988	ssh_port_since		ssh-port-{keep} since={since}	—
+services/relays.py:2988	keep		keep	—
+services/relays.py:2988	resume		resume	—
+services/relays.py:3008	ssh_port_set_port_2		ssh-port-set port={port}	—
+services/relays.py:3074,3261	relay_hub		relay — hub	—
 services/relay_ssh.py:244	jump_key_open		jump key={fields} open={entries}	—
 services/relay_ssh.py:267	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
 services/relay_ssh.py:306	sha256	Карточка relay: связь по SSH	SHA256:{digest} ({key_labels})	SHA256:{digest} ({key_labels})

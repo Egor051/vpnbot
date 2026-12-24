@@ -28,6 +28,7 @@ from bot.messages import (
 )
 from models.dto import AccessRequest, UnblockUserWarning, User, VpnKey
 from models.enums import AccessRequestStatus, UserRole, VpnKeyStatus, VpnKeyType
+from services.relay import EMPTY_RELAYS
 from services.auto_refresh import RefreshBackoff
 from services.errors import AccessDenied, NotFound
 
@@ -229,7 +230,8 @@ def test_admin_issue_type_matching_owner_enters_note_state(monkeypatch) -> None:
         callback = _Callback("admin:ctype:awg:200")
         # The step checks the module toggle (as the user wizard does), so the fake
         # services carry one.
-        await admin_issue_type_selected(callback, state, SimpleNamespace(users=Users(), modules=Modules()))  # type: ignore[arg-type]
+        await admin_issue_type_selected(callback, state, SimpleNamespace(  # type: ignore[arg-type]
+            users=Users(), modules=Modules(), relays=SimpleNamespace(snapshot=EMPTY_RELAYS)))
 
         assert state.state == AdminCreateKeyStates.waiting_note
         assert state.data["owner_user_id"] == 200

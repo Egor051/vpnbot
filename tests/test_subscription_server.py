@@ -3374,7 +3374,7 @@ def test_fallback_url_needs_a_public_port_and_drops_the_default_https_port(tmp_p
 
     hub = Relay(
         id=1, name="he1", label="he1", host="hub.example.net",
-        source_ips=validators_networks("192.0.2.0/28"), enabled=True, in_subscriptions=False, note=None,
+        source_ips=validators_networks("192.0.2.0/28"), enabled=True, note=None,
         created_at="x", updated_at="x", created_by=None, updated_by=None, role="hub",
     )
     bundle = SimpleNamespace(token="tok/en")

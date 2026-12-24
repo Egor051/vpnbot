@@ -73,7 +73,7 @@ the placeholders) in the same pass as the bundle.
 | | basic | extended |
 |---|---|---|
 | Members | VLESS (TCP), Hysteria2 | VLESS (TCP), Hysteria2, VLESS (HTTP) `base` / `multi` / `antisib` |
-| Per relay (enabled and «в подписках») | + the same 2 → **4** with one relay, **6** with two | + the same 5 → **10** with one relay, **15** with two |
+| Per relay (enabled and handed out in subscriptions) | + the same 2 → **4** with one relay, **6** with two | + the same 5 → **10** with one relay, **15** with two |
 | Entry name | `<label>_[<relay label>]<SERVER_FLAG_EMOJI>`, Hysteria2 + `(alt.)` | `<label>_[<relay label>]<mark>` |
 | Mark legend («⚠️ Кружок в конце названия…») | never shown | on the bundle's screens |
 
@@ -82,13 +82,11 @@ the placeholders) in the same pass as the bundle.
 - A **relay member** ([docs/relay.md](relay.md)) is the same protocol member as its direct
   twin — same create path, same label prefix — so in an extended bundle it carries the
   **twin's mark**: `xray_http_multi_ab12c_🇷🇺➜🟠` (relay label `🇷🇺➜`).
-- Relay members are provisioned for every relay that is **enabled and «в подписках»** in the
-  admin panel when the bundle is created, in groups ordered by the relay's `id`: all direct
-  members, then those through relay #1, then relay #2, … A new relay is created **out of**
-  «в подписках». **«➕ Добавить в подписки»** on the relay's page marks it «в подписках» and at
-  once adds its members to **every** active subscription; **«➖ Убрать из подписок»** deletes them
-  everywhere; nothing else in the subscriptions is touched
-  ([docs/relay.md](relay.md#in-subscriptions-an-action-on-every-subscription)).
+- Members are provisioned for every server that is handed out in subscriptions
+  ([servers.md](servers.md)), relays being **enabled** too, in groups ordered by the relay's `id`: all
+  direct members, then those through relay #1, then relay #2, … A new relay is created **out of**
+  subscriptions; its page in «🖥 Серверы» switches it on and offers to add its members to the active
+  ones.
 - The endpoint reads the `relays` table on every request, so a relay's host or label changed in
   the panel is served on the next fetch with no restart.
 - A relay member whose relay is switched off or deleted is **skipped** with a `WARNING` in the
@@ -96,25 +94,21 @@ the placeholders) in the same pass as the bundle.
   "a child that cannot render fails the whole response": switching a relay off is an operator
   decision, not a corrupt row. A bundle left with nothing to serve is still the usual `404`.
 
-#### Server visibility in basic subscriptions
+#### Servers a subscription does not show
 
-A **basic** subscription does not serve the children of a server hidden «в базовых»: for the main
-server its direct children (the «👁 Основной сервер в базовых» switch in «🛰 Relay», the
-`basic_visible_main` key in `schema_meta`), for a relay its own children (`relays.basic_visible`,
-«👁 В базовых» on the relay's page). Every server is shown by default.
+A server can be out of subscriptions, hidden in some templates, or have a protocol switched off — its
+page in «🖥 Серверы» ([servers.md](servers.md)).
 
 - It is **only a render filter** in the endpoint: keys, Xray clients, bundle rows and accounts do
-  not change, so the switch is instant and reversible — a client gets the new list on its next
-  subscription update. **Extended** subscriptions are never filtered.
-- The bot refuses to hide a server so that basic subscriptions have no visible one left (the main
-  server, or a relay that is enabled, «в подписках» and «👁 в базовых»). If it happens anyway (a
-  relay was switched off or deleted — never refused), the endpoint serves the basic subscription
-  **unfiltered** and logs `WARNING … serving it unfiltered (fail-open)`: showing a hidden server
-  beats serving an empty subscription (`404`).
+  not change, so a switch is instant and reversible — a client gets the new list on its next
+  subscription update.
+- The bot refuses a switch that would leave the subscriptions of a template with nothing. If it
+  happens anyway (a relay was switched off or deleted — never refused), the endpoint serves what is
+  hidden as well and logs a `WARNING … (fail-open)`: showing a hidden server beats serving an empty
+  subscription (`404`).
 - The subscription's card in the bot lists under «Состав» exactly what the endpoint serves: the
-  same function decides for both (`services.key_bundles.served_children`), so a basic
-  subscription's card does not list the keys of a hidden server (and lists them again once it is
-  shown); when nothing is served it says so. Its traffic figures («Всего по подписке», «По
+  same function decides for both (`services.key_bundles.served_children`), so the card does
+  not list the keys of a hidden server (and lists them again once it is shown); when nothing is served it says so. Its traffic figures («Всего по подписке», «По
   протоколам») still count every child — that is what was really used. «Конфиг» hands out the
   sub-URL (and its QR) only, never a key of its own.
 
@@ -127,8 +121,8 @@ e.g. `🇷🇺➜` → `hy2_x7k2p_🇷🇺➜🇫🇮`). The relay label is foll
 ### Bringing existing bundles in line
 
 A bundle keeps the composition it was created with: turning a protocol on or off does not change
-existing bundles by itself (one relay's members are added and removed by the «в подписках»
-buttons on its page, [above](#two-kinds-of-all-in-one)). The superadmin brings them in
+existing bundles by itself (one server's members are added on its page in «🖥 Серверы»,
+[servers.md](servers.md)). The superadmin brings them in
 line from the admin panel → «🧩 Протоколы и маршрутизация» → **«🔗 All-in-One»** (shown only while `SUBSCRIPTION_ENABLED=true`):
 
 - **«🔄 Синхронизировать подписки с настройками»** — every active bundle gets the composition its
@@ -157,7 +151,7 @@ Rules for each bundle:
   the same «backend switched off → member not included» filter). Missing members are created for
   the bundle's owner with its note, the children's shared `expires_at` and the existing VLESS
   fingerprint; children outside the target are deleted. That includes the members of a relay
-  that is **switched off or not «в подписках»** at the time of the run — check the plan before
+  that is **switched off or not handed out in subscriptions** at the time of the run — check the plan before
   confirming if a relay is only paused.
 - Creates go first; if one fails, what was created in this run is rolled back and the bundle is
   left unchanged. Deletes go next; if one fails the bundle is left part-way and **running the

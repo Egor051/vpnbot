@@ -30,9 +30,9 @@ from __future__ import annotations
 
 import ipaddress
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from models.dto import Relay
+from models.dto import SERVER_PROTOCOLS, SINGLES_ALL, SINGLES_NOBODY, Relay, ServerPolicy
 from services.errors import InvalidOperation
 
 
@@ -58,6 +58,11 @@ def _networks_of(relays: Iterable[Relay]) -> tuple[ipaddress.IPv4Network, ...]:
     return tuple(dict.fromkeys(network for relay in relays for network in relay.source_ips))
 
 
+# A main server nobody restricted: everything is handed out, exactly as before the policies.
+MAIN_POLICY = ServerPolicy()
+MAIN_TITLE = "main"
+
+
 @dataclass(frozen=True, slots=True)
 class RelaySnapshot:
     """An immutable copy of the ``relays`` table, ordered by ``id``.
@@ -72,10 +77,30 @@ class RelaySnapshot:
     # None — the .env value, exactly as before. Read with the table, so the bot and
     # the subscription endpoint render direct links from the same value.
     direct_host: str | None = None
+    # What is handed out through the main server (a relay's is Relay.policy).
+    main: ServerPolicy = MAIN_POLICY
 
     @classmethod
-    def of(cls, relays: Iterable[Relay], *, direct_host: str | None = None) -> RelaySnapshot:
-        return cls(tuple(sorted(relays, key=lambda relay: relay.id)), direct_host=direct_host or None)
+    def of(
+        cls, relays: Iterable[Relay], *, direct_host: str | None = None, main: ServerPolicy = MAIN_POLICY
+    ) -> RelaySnapshot:
+        return cls(tuple(sorted(relays, key=lambda relay: relay.id)), direct_host=direct_host or None, main=main)
+
+    def policy(self, server: str | None) -> ServerPolicy:
+        """What is handed out through *server*: a relay's name, None — the main server. An
+        unknown relay forbids nothing: its keys are not rendered anyway."""
+        if server is None:
+            return self.main
+        relay = self.get(server)
+        return relay.policy if relay is not None else MAIN_POLICY
+
+    def with_policy(self, server: str | None, policy: ServerPolicy) -> RelaySnapshot:
+        """This snapshot as it would be under *policy* of *server* — what a plan and the
+        checks before a change are counted on."""
+        if server is None:
+            return replace(self, main=policy)
+        return replace(self, relays=tuple(
+            replace(relay, policy=policy) if relay.name == server else relay for relay in self.relays))
 
     @property
     def hubs(self) -> tuple[Relay, ...]:
@@ -118,6 +143,12 @@ class RelaySnapshot:
     def for_subscriptions(self) -> tuple[Relay, ...]:
         """Relays new all-in-one bundles get members through: enabled AND in subscriptions."""
         return tuple(relay for relay in self.relays if relay.enabled and relay.in_subscriptions)
+
+    @property
+    def subscription_servers(self) -> tuple[str | None, ...]:
+        """Every server subscriptions get keys through now: the main one (None), the relays."""
+        main: tuple[str | None, ...] = (None,) if self.main.in_subscriptions else ()
+        return (*main, *(relay.name for relay in self.for_subscriptions))
 
     @property
     def locations(self) -> dict[str, str | None]:
@@ -184,38 +215,6 @@ def select_hub(hubs: Iterable[Relay]) -> Relay | None:
     return enabled[0] if len(enabled) == 1 else None
 
 
-def serves_basic(relay: Relay) -> bool:
-    """A relay a BASIC subscription shows: enabled, «в подписках» and «👁 в базовых».
-
-    What counts toward the «basic is never empty» invariant: a relay switched off
-    serves no link, and one out of subscriptions has (or soon has) no members.
-    """
-    return relay.enabled and relay.in_subscriptions and relay.basic_visible
-
-
-def basic_has_visible_server(relays: RelaySnapshot, *, main_visible: bool) -> bool:
-    """Whether BASIC subscriptions still show at least one server.
-
-    The main server (its direct children) when *main_visible*, else any relay that
-    :func:`serves_basic`. The admin panel refuses a switch that would make this
-    False; the renderer fails open if it is False anyway (a relay switched off or
-    deleted — never refused, those are emergency actions).
-    """
-    return main_visible or any(serves_basic(relay) for relay in relays.relays)
-
-
-def basic_visible_child(relays: RelaySnapshot, relay: str | None, *, main_visible: bool) -> bool:
-    """Whether a child of *relay* (``None``: a direct one) passes the BASIC filter.
-
-    Only ``basic_visible`` is asked here: whether the relay can render at all
-    (enabled, known) is :func:`relay_available`'s question, answered separately.
-    """
-    if relay is None:
-        return main_visible
-    known = relays.get(relay)
-    return known is None or known.basic_visible
-
-
 def relay_available(relays: RelaySnapshot, relay: str) -> bool:
     """Whether links for keys of *relay* can be rendered right now."""
     known = relays.get(relay)
@@ -264,4 +263,59 @@ def require_relay_for_issue(relays: RelaySnapshot, relay: str | None) -> str | N
         return None
     if not relay_available(relays, relay):
         raise RelayUnavailable(relay)
+    return relay
+
+
+# ── what a server's policy allows (docs/servers.md) ───────────────────────────
+
+
+class ServerRefuses(InvalidOperation):
+    """The policy of a server («🖥 Серверы») does not let this key be issued through it."""
+
+
+def server_protocol(member: str) -> str:
+    """The protocol of a server's policy (models.dto.SERVER_PROTOCOLS) a member name is of;
+    any other key type (AmneziaWG) is its own, which no policy switches off."""
+    if member.startswith("xray_http"):
+        return "xhttp"
+    return "vless" if member == "xray_tcp" else member
+
+
+def server_title(relays: RelaySnapshot, server: str | None) -> str:
+    """How a server is named to people: the relay's label, the main one's ``main``."""
+    relay = relays.get(server) if server is not None else None
+    return relay.label if relay is not None else server or MAIN_TITLE
+
+
+def single_routes(relays: RelaySnapshot, member: str, *, admin: bool) -> tuple[str | None, ...]:
+    """The servers this user may issue a single key of *member* through now, the direct way
+    (None) first. A member no relay carries (AmneziaWG) has the direct way only."""
+    servers: list[str | None] = [None]
+    if server_protocol(member) in SERVER_PROTOCOLS:
+        servers += [relay.name for relay in relays.enabled if relay.host]
+    return tuple(server for server in servers if _single_allowed(relays.policy(server), member, admin=admin))
+
+
+def _single_allowed(policy: ServerPolicy, member: str, *, admin: bool) -> bool:
+    who = policy.singles_for
+    return policy.issues(server_protocol(member)) and who != SINGLES_NOBODY and (admin or who == SINGLES_ALL)
+
+
+def require_server_for_issue(
+    relays: RelaySnapshot, relay: str | None, member: str, *, admin: bool, in_bundle: bool = False
+) -> str | None:
+    """:func:`require_relay_for_issue`, and the policy of the server: *in_bundle* — a
+    subscription's key, else a single one, issued by an *admin* or not. Asked by the services
+    under the lock the key is written under, so a server closed in the meantime issues nothing."""
+    relay = require_relay_for_issue(relays, relay)
+    policy = relays.policy(relay)
+    allowed = (
+        policy.in_subscriptions and policy.issues(server_protocol(member)) if in_bundle
+        else _single_allowed(policy, member, admin=admin)
+    )
+    if not allowed:
+        raise ServerRefuses(
+            f"server {relay or MAIN_TITLE!r} does not issue {member}", key="err_srv_refuses",
+            params={"server": server_title(relays, relay)},
+        )
     return relay

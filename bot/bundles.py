@@ -238,7 +238,6 @@ def bundle_detail_text(
     available: Availability,
     views: list[KeyTrafficStatsView] | None = None,
     relays: RelaySnapshot = EMPTY_RELAYS,
-    main_basic_visible: bool = True,
     template_name: str | None = None,
 ) -> str:
     """The full bundle screen: card, what is inside it, its traffic, its notices.
@@ -247,10 +246,8 @@ def bundle_detail_text(
     (:func:`bundle_template_name`); it replaces the kind in the kind row.
 
     «Состав» is what the subscription SERVES — :func:`_composition_block`, with
-    *relays* (the relays table) and *main_basic_visible* (the main server's «👁 в
-    базовых») exactly as the endpoint reads them; a BASIC subscription does not list
-    the keys of a hidden server. The traffic block counts every child: it is what
-    was really used.
+    *relays* (the servers and their policies) exactly as the endpoint reads them. The
+    traffic block counts every child: it is what was really used.
 
     ``views`` carries the children's traffic, rendered here rather than behind a
     «Статистика» button — the same move the per-key screen makes. ``None`` means the
@@ -271,28 +268,26 @@ def bundle_detail_text(
         lines.append(f"{t('field_expires')}: {h(format_expiry_date(expires_at))}")
     lines.append(f"{t('field_note')}: {h(note or t('none'))}")
     lines.append("")
-    lines.append(_composition_block(bundle, keys, relays, main_basic_visible=main_basic_visible))
+    lines.append(_composition_block(bundle, keys, relays))
     lines.append("")
     lines.extend(bundle_stats_block(views))
     _with_notices(lines, bundle_notices(available, with_marks_legend=marks_legend_for(bundle)))
     return "\n".join(lines)
 
 
-def _composition_block(
-    bundle: KeyBundle, keys: Sequence[VpnKey], relays: RelaySnapshot, *, main_basic_visible: bool
-) -> str:
+def _composition_block(bundle: KeyBundle, keys: Sequence[VpnKey], relays: RelaySnapshot) -> str:
     """«Состав»: the preview of the profile list the client imports — the children
     the subscription serves, in the order it serves them.
 
     Decided by :func:`services.key_bundles.served_children`, the very function the
     subscription endpoint renders with: no second filter here that could drift from
-    it. A child the subscription does not serve (its server hidden «в базовых» in a
-    basic subscription, its relay switched off, not active) is not listed; when
+    it. A child the subscription does not serve (its server's policy leaves it out, its
+    relay is switched off, it is not active) is not listed; when
     nothing is served the block says so instead of standing empty.
     """
     if not keys:
         return f"{t('bundle_composition')}: {h(t('none'))}"
-    served = served_children(bundle.kind, keys, relays, main_basic_visible=main_basic_visible).keys
+    served = served_children(bundle.template_id, keys, relays).keys
     if not served:
         return f"{t('bundle_composition')}: {t('bundle_composition_nothing_served')}"
     entries = "\n".join(f"• {h(bundle_key_label(key))} #{key.id}" for key in served)
@@ -339,7 +334,6 @@ def bundle_created_text(
     settings: Settings,
     available: Availability,
     relays: RelaySnapshot = EMPTY_RELAYS,
-    main_basic_visible: bool = True,
     backup_host: str | None = None,
 ) -> str:
     """What the user gets after a successful create — including a partial one.
@@ -362,7 +356,7 @@ def bundle_created_text(
         "",
         bundle_card_text(result.bundle, viewer_user_id=viewer_user_id),
         "",
-        _composition_block(result.bundle, list(result.keys), relays, main_basic_visible=main_basic_visible),
+        _composition_block(result.bundle, list(result.keys), relays),
     ]
     visible_skipped = [member for member in result.skipped if member_protocol(member) in available]
     if visible_skipped:

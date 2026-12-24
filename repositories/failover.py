@@ -201,7 +201,7 @@ class FailoverRepository:
         by owner.
 
         "No bundle owning it" is the key list's own question (repositories/vpn_keys.py
-        ``_BUNDLE_OWNED``, an anti-join), not a NULL bundle_id: a child whose apply died
+        ``BUNDLE_OWNED``, an anti-join), not a NULL bundle_id: a child whose apply died
         before its attach is shown to its owner as a standalone key and no subscription
         serves it — the owner is told like for any standalone key.
 

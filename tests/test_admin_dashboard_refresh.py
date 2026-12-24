@@ -17,6 +17,7 @@ from bot.keyboards.warp_split_keyboard import _deletable, warp_split_panel_keybo
 from i18n import _CATALOGS, all_variants
 from models.dto import User
 from models.enums import UserRole, VpnKeyType
+from services.relay import EMPTY_RELAYS
 from services.errors import AccessDenied
 
 
@@ -169,6 +170,7 @@ def test_key_issue_confirm_double_tap_creates_one_key(monkeypatch) -> None:
     services = SimpleNamespace(
         users=SimpleNamespace(get_user=fake_get_user),
         xray=SimpleNamespace(create_xray_key=fake_create_xray_key),
+        relays=SimpleNamespace(snapshot=EMPTY_RELAYS),
     )
     rate_limiter = SimpleNamespace(check=lambda *a, **k: None)
     state = _State({"owner_user_id": 200, "key_type": VpnKeyType.XRAY.value})

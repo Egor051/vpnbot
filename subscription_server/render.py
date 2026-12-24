@@ -123,7 +123,7 @@ class RenderedSubscription:
     body: str
     headers: dict[str, str]
     # How many links the body holds — what the endpoint logs as served (a relay
-    # child skipped or a server hidden «в базовых» is not one of them).
+    # child skipped or a server its policy leaves out is not one of them).
     link_count: int = 0
 
 
@@ -155,10 +155,8 @@ def render_links(
     the proxies are excluded from ``bundle_composition``), so anything else is a
     corrupt row and fails the whole render rather than being skipped.
 
-    A BASIC bundle additionally hides the children of every server switched out
-    of «👁 в базовых» (the main server's flag for direct children, a relay's
-    ``basic_visible`` for its own), failing open when that would leave nothing.
-    EXTENDED bundles serve every child as before.
+    A child the policy of its server does not serve (docs/servers.md) is left out too,
+    failing open when that would leave nothing.
 
     WHICH children are served is :func:`services.key_bundles.served_children` — the
     very function the bundle's card lists «Состав» with, so the two cannot disagree.
@@ -170,7 +168,7 @@ def render_links(
     renderer = _VlessLinkRenderer(settings, clock, relays)
     now_unix = renderer.link_instant()
     style = bundle_name_style(view.bundle.kind)
-    served = served_children(view.bundle.kind, view.keys, relays, main_basic_visible=view.main_basic_visible)
+    served = served_children(view.bundle.template_id, view.keys, relays)
     for key in served.relay_off:
         logger.warning(
             "subscription: bundle_id=%s skipping child key_id=%s — relay %r is switched off or deleted",
@@ -183,7 +181,7 @@ def render_links(
         # switch is instant and reversible; showing a server the admin meant to hide
         # is the lesser harm than an empty subscription (a 404, nothing for the client).
         logger.warning(
-            "subscription: bundle_id=%s — every server of this basic subscription is hidden «в базовых»; "
+            "subscription: bundle_id=%s — the servers' policies leave nothing of this subscription; "
             "serving it unfiltered (fail-open)",
             view.bundle.id,
         )

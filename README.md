@@ -420,7 +420,7 @@ startup. Current tables:
 - keys and proxies: `vpn_keys`, `key_bundles`, `bundle_templates`, `trial_key_requests`, `proxy_entries`,
   `proxy_accesses`;
 - traffic: `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`;
-- relays and DNS: `relays`, `relay_pairings`, `relay_names`, `dns_records`, `failover_names`;
+- relays and DNS: `relays`, `server_policies`, `server_hidden_templates`, `relay_pairings`, `relay_names`, `dns_records`, `failover_names`;
 - WARP: `warp_settings`, `warp_split_sources`, `warp_split_prefixes`, `warp_split_exclusions`,
   `warp_split_baseline`, `warp_split_pending`, `warp_split_runs`;
 - the bot and the server: `audit_log`, `announcement_batches`, `announcement_deliveries`,
@@ -440,6 +440,7 @@ startup. Current tables:
 | [docs/protocol-install.md](docs/protocol-install.md) | Installing a protocol from the bot («📦 Установить» in the protocol modules): the wizard's `protocol` mode, its plan, verify and rollback. |
 | [docs/protocol-uninstall.md](docs/protocol-uninstall.md) | Switching a protocol off in the bot versus removing it from the server. |
 | [docs/subscription.md](docs/subscription.md) | The all-in-one subscription endpoint (`python -m subscription_server`, `GET /sub/{token}`): a bundle's keys as one base64 subscription. |
+| [docs/servers.md](docs/servers.md) | «🖥 Серверы»: what is handed out through main and through each relay — in subscriptions, hidden in which templates, single keys for whom, which protocols; the switches delete nothing; closing a server with its keys revoked (a plan naming who loses access, TOTP, a background run that survives a restart), one notice with a replacement, opening again. |
 | [docs/key-templates.md](docs/key-templates.md) | Subscription and key templates («🧩 Шаблоны»): «Базовая» / «Расширенная» and an admin's own ones, each editable (members × routes, the order, name templates with placeholders, {rand} stored per key, the description on the choice screen in two languages), the factory look, delete with a move, the single key types and who may issue them, who sees a template, «применить к существующим» and the move (a plan, then each subscription atomically, TOTP `key_templates_apply`). |
 | [docs/wizard.md](docs/wizard.md) | The setup wizard (fixed root helper modes in their own systemd unit: plan → apply → verify → rollback; self-check, diagnostic dump, update) and the superadmins' TOTP second factor, its emergency reset. |
 | [docs/dns.md](docs/dns.md) | «🌐 DNS-записи»: zones → records → a record, plan → «✅ Применить» (TOTP `dns_record`) → verify → rollback, the bot's own records (🤖, a «это сломает …» step), what depends on a record (🔗), 429 backoff, the one service API over Cloudflare. |

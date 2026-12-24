@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 51
+CURRENT_SCHEMA_VERSION = 52
 
 # bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
 # keeps the two equal.
@@ -36,6 +36,26 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
+)
+"""
+
+# server_policies / server_hidden_templates (v52, docs/servers.md) — restated in schema.sql.
+SERVER_POLICIES_DDL = """
+CREATE TABLE IF NOT EXISTS server_policies (
+  server_id INTEGER PRIMARY KEY,
+  subs TEXT NOT NULL DEFAULT 'on' CHECK (subs IN ('on', 'kept', 'off')),
+  singles TEXT NOT NULL DEFAULT 'approved' CHECK (singles IN ('approved', 'admins', 'nobody')),
+  protocols_off TEXT NOT NULL DEFAULT '',
+  closed TEXT NOT NULL DEFAULT '' CHECK (closed IN ('', 'all', 'subs', 'singles')),
+  closed_at TEXT,
+  notified_at TEXT
+)
+"""
+SERVER_HIDDEN_TEMPLATES_DDL = """
+CREATE TABLE IF NOT EXISTS server_hidden_templates (
+  server_id INTEGER NOT NULL,
+  template_id INTEGER NOT NULL REFERENCES bundle_templates(id) ON DELETE CASCADE,
+  PRIMARY KEY (server_id, template_id)
 )
 """
 # The two templates v49 seeds, member by member, in serving order (services/key_templates.py
@@ -524,6 +544,10 @@ class Database:
             await self._migrate_v51()
             await self._set_schema_version(51)
             version = 51
+        if version < 52:
+            await self._migrate_v52()
+            await self._set_schema_version(52)
+            version = 52
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2344,6 +2368,60 @@ class Database:
             await self.conn.execute("ALTER TABLE bundle_templates ADD COLUMN description_en TEXT NOT NULL DEFAULT ''")
             await self.conn.execute("UPDATE bundle_templates SET description_en = description WHERE builtin = 0")
         await self.conn.execute("UPDATE bundle_templates SET builtin = 0 WHERE builtin != 0")
+
+    async def _migrate_v52(self) -> None:
+        # What is handed out through each server is one policy (docs/servers.md): the main
+        # server (server_id 0) and every relay (its id) have a row in server_policies, and
+        # server_hidden_templates says in which templates it is hidden. Takes the place of
+        # relays.in_subscriptions, relays.basic_visible and schema_meta basic_visible_main.
+        # What a subscription serves stays exactly as it was:
+        #
+        #  * a relay «в подписках» → 'on'; another one → 'off', but 'kept' while a
+        #    subscription still has a working key of it: those are served today;
+        #  * a server hidden «в базовых» → hidden in the templates whose subscriptions are
+        #    basic. The filter went by the SUBSCRIPTION's style, so a template whose style
+        #    was changed and not applied yet counts by the subscriptions it has; one that
+        #    has both kinds — by its own style.
+        await self.conn.execute(SERVER_POLICIES_DDL)
+        await self.conn.execute(SERVER_HIDDEN_TEMPLATES_DDL)
+        await self.conn.execute("INSERT OR IGNORE INTO server_policies (server_id) VALUES (0)")
+        # Without a template of its own a subscription is one of its kind's seeded template.
+        await self.conn.execute(
+            "UPDATE key_bundles SET template_id = (SELECT t.id FROM bundle_templates t WHERE t.slug = key_bundles.kind) "
+            "WHERE template_id IS NULL"
+        )
+        cols = await self._table_columns("relays")
+        hidden = ["SELECT 0 AS server_id FROM schema_meta WHERE key = 'basic_visible_main' AND value = '0'"]
+        if "in_subscriptions" in cols:
+            await self.conn.execute(
+                """
+                INSERT OR IGNORE INTO server_policies (server_id, subs)
+                SELECT r.id, CASE
+                  WHEN r.in_subscriptions = 1 THEN 'on'
+                  WHEN EXISTS (SELECT 1 FROM vpn_keys k WHERE k.relay = r.name AND k.bundle_id IS NOT NULL
+                               AND k.status = 'active') THEN 'kept'
+                  ELSE 'off' END
+                FROM relays r
+                """
+            )
+        if "basic_visible" in cols:
+            hidden.append("SELECT id FROM relays WHERE basic_visible = 0")
+        await self.conn.execute(
+            f"""
+            INSERT OR IGNORE INTO server_hidden_templates (server_id, template_id)
+            SELECT s.server_id, t.id FROM ({" UNION ".join(hidden)}) s
+            JOIN (
+              SELECT t.id, t.kind,
+                     (SELECT group_concat(DISTINCT b.kind) FROM key_bundles b
+                      WHERE b.template_id = t.id AND b.status = 'active') AS served
+              FROM bundle_templates t
+            ) t ON CASE WHEN t.served IN ('basic', 'extended') THEN t.served ELSE t.kind END = 'basic'
+            """
+        )
+        for column in ("in_subscriptions", "basic_visible"):
+            if column in cols:
+                await self.conn.execute(f"ALTER TABLE relays DROP COLUMN {column}")
+        await self.conn.execute("DELETE FROM schema_meta WHERE key = 'basic_visible_main'")
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

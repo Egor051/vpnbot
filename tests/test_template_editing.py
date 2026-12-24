@@ -33,6 +33,7 @@ from bot.handlers import admin_key_templates as panel
 from bot.keyboards.admin_key_templates import template_card_keyboard
 from db.database import BUILTIN_TEMPLATE_MEMBERS, Database
 from i18n import t, use_locale
+from models.dto import ServerPolicy
 from models.enums import KeyBundleKind
 from repositories.key_templates import KeyTemplateRepository
 from services.errors import AccessDenied, InvalidOperation
@@ -95,7 +96,7 @@ async def test_an_untouched_template_serves_the_old_order_with_a_relay_taken_out
     for name in ("ru1", "ru2"):
         await estate.add_relay(name, in_subscriptions=True)
     bundle = await estate.create(kind)
-    await estate.relays.update(ADMIN, (await estate.relay("ru1")).id, in_subscriptions=False)
+    await estate.set_policy("ru1", subs="kept")
     assert await estate.served(bundle) == render_links(await estate.view(bundle.id), estate.settings)
     hosts = [urlsplit(link).hostname for link in await estate.served(bundle)]
     assert hosts.index("relay1.example.net") < hosts.index("relay2.example.net")
@@ -502,7 +503,7 @@ def test_a_part_of_the_keys_through_relays_is_said_so_once_when_it_is_everywhere
 
 def test_a_relay_hidden_from_basic_is_not_promised_there() -> None:
     relays = relay_snapshot(
-        make_relay(1, "ru1", label="ru1"), make_relay(2, "he2", label="he2", basic_visible=False),
+        make_relay(1, "ru1", label="ru1"), make_relay(2, "he2", label="he2", hidden={1}),
         make_relay(3, "he3", in_subscriptions=False),
     )
     basic, extended = _seeded("basic"), _seeded("extended")
@@ -511,10 +512,11 @@ def test_a_relay_hidden_from_basic_is_not_promised_there() -> None:
     text = choice_text([basic, extended], FULL_AVAILABILITY, relays)
     assert t("bundle_tpl_relays_every", relays="ru1") in text and t("bundle_tpl_relays_every", relays="ru1, he2") in text
     # main hidden from basic: only copies are left, nothing is «ещё и» through a relay.
-    assert relay_ways(basic, FULL_AVAILABILITY, relays, main_basic_visible=False) == RelayWays(("ru1",), False)
+    main_hidden = relays.with_policy(None, ServerPolicy(hidden=frozenset({1})))
+    assert relay_ways(basic, FULL_AVAILABILITY, main_hidden) == RelayWays(("ru1",), False)
     # Everything hidden: such a subscription is served whole, and so it is described.
-    hidden = relay_snapshot(make_relay(1, "ru1", label="ru1", basic_visible=False))
-    assert relay_ways(basic, FULL_AVAILABILITY, hidden, main_basic_visible=False) == RelayWays(("ru1",), True)
+    hidden = relay_snapshot(make_relay(1, "ru1", label="ru1", hidden={1}), main=ServerPolicy(hidden=frozenset({1})))
+    assert relay_ways(basic, FULL_AVAILABILITY, hidden) == RelayWays(("ru1",), True)
     assert choice_text([basic, extended], FULL_AVAILABILITY, EMPTY_RELAYS).count("relay") == 0
 
 

@@ -245,7 +245,7 @@ def _overview(**changes: Any) -> FallbackOverview:
 RELAY_KEYBOARDS: dict[str, Any] = {
     "relays_list_keyboard": lambda: kb_rel.relays_list_keyboard(
         [RelayOverview(_relay(), 3), RelayOverview(_relay(agent=_agent()), 0)], {},
-        [_pairing("new"), _pairing("attach")], main_basic_visible=True, fallback=True,
+        [_pairing("new"), _pairing("attach")], servers=True, fallback=True,
     ),
     "relay_card_keyboard": lambda: kb_rel.relay_card_keyboard(
         _relay(agent=_agent(), role="edge"), suggest_source_ip="203.0.113.255", fallback=True,
@@ -253,8 +253,6 @@ RELAY_KEYBOARDS: dict[str, Any] = {
     "relay_card_keyboard:attach": lambda: kb_rel.relay_card_keyboard(_relay(), pending_attach=_pairing("attach")),
     "relay_cancel_keyboard": lambda: kb_rel.relay_cancel_keyboard(f"admin:relay:{BIG}"),
     "relay_back_keyboard": lambda: kb_rel.relay_back_keyboard(BIG),
-    "relay_subs_confirm_keyboard": lambda: kb_rel.relay_subs_confirm_keyboard(BIG, kb_rel.SUBS_REMOVE),
-    "relay_subs_report_keyboard": lambda: kb_rel.relay_subs_report_keyboard(BIG, kb_rel.SUBS_REMOVE, retry=True),
     "relay_toggle_confirm_keyboard": lambda: kb_rel.relay_toggle_confirm_keyboard(BIG, "enabled"),
     "relay_delete_keyboard": lambda: kb_rel.relay_delete_keyboard(_relay(agent=_agent()), has_keys=True),
     "relay_unreachable_keyboard": lambda: kb_rel.relay_unreachable_keyboard(BIG, with_keys=True),

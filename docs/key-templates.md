@@ -17,7 +17,7 @@ Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок �
 | Screen | What it does |
 |---|---|
 | the list | every template (⭐ the default, the number of active subscriptions), «➕ Новый шаблон» (empty, a factory composition or from text), «🔤 Плейсхолдеры», «🔑 Одиночные ключи» |
-| a template | its style, who sees it, the members in order, **the names a sample key of each member gets now** (with the relays «в подписках» now); rename, description, members, style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
+| a template | its style, who sees it, the members in order, **the names a sample key of each member gets now** (with the servers that are handed out now); rename, description, members, style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
 | «📝 Описание» | the text on the «Выберите вид подписки» screen, one per language, previewed before it is saved |
 | «📝 Редактировать текстом» | the whole template as one text, a message or a file, [below](#a-template-as-text) |
 | «🧱 Состав» | add a member (the key, then the route), move it up / down, give it a name template or back to the style's name, remove it |
@@ -29,22 +29,20 @@ A template is a name, a description, a **style** (basic / extended) and an order
 
 * a key: VLESS TCP, XHTTP base / multi / antisib, Hysteria2;
 * a route: **напрямую** (main), **через relay X** (that relay only), or **через каждый relay «в
-  подписках»** (one copy per relay that is enabled and «в подписках», at the place of the first such
+  подписках»** (one copy per relay that is enabled and handed out in subscriptions, at the place of the first such
   member — what the factory compositions do), **через любой внутренний relay** / **через любой внешний relay**
   (the same, only for the relays of that role, [relay-roles.md](relay-roles.md); a relay without a
   role belongs to neither, and a changed role reaches issued subscriptions through «🔁 Применить к
   существующим»);
 * a **name template**, or none: then the key is named by the style's rule.
 
-The order of the members is the order the client lists the profiles in. A relay gives a subscription
-members only while it is enabled and «в подписках», pinned ones included: the relay card's
-«Добавить в подписки» / «Убрать из подписок» ([relay.md](relay.md)) adds or removes the members each
-subscription's own template routes through that relay — and adds nothing to a subscription whose
-template has none.
+The order of the members is the order the client lists the profiles in. A server gives a subscription
+members only while its page in «🖥 Серверы» says so ([servers.md](servers.md)): in subscriptions, not
+hidden in this template, the protocol not switched off — main and pinned relays included, a relay being
+enabled too. «➕ Добавить ключи в подписки» there adds the members each subscription's own template
+routes through that server, and nothing to a subscription whose template has none.
 
-The **style** is what a subscription made from the template is: a basic one hides a server switched
-out of «👁 в базовых» (the «скрыть сервер из базовых подписок» button of the alert about an
-unreachable server acts on every template of this style) and shows no colour legend; a member without
+The **style** is what a subscription made from the template is: a basic one shows no colour legend; a member without
 a name template is named by that kind's rule.
 
 ### A new template
@@ -83,8 +81,7 @@ in that language is shown (the template's protocols).
 
 What the screen says about relays it counts itself, from the real composition of the templates shown:
 the same for all — one note at the bottom; different — a line under each, under the admin's own
-description too; a template without a relay — nothing. A relay hidden «в базовых» is not named for a
-basic subscription. «Каждый ключ» is said only when every key really has a copy through each relay
+description too; a template without a relay — nothing. A relay hidden in a template is not named for it. «Каждый ключ» is said only when every key really has a copy through each relay
 named, otherwise «Есть ключи через relay: …».
 
 ## A template as text
@@ -197,7 +194,7 @@ is not offered is refused. AmneziaWG is not in the list: its config file carries
 
 Every approved user, or admins only. «Создать ключ» → «All-in-One» offers the templates the user may
 pick that would hold a key now (the default first; a member through a relay counts only while that
-relay is enabled and «в подписках»). A replayed button of a template the user may not pick is refused.
+relay is enabled and handed out in subscriptions). A replayed button of a template the user may not pick is refused.
 The subscription's card shows the name of its template.
 
 ## A change of a template in use

@@ -35,7 +35,7 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_schedule, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -115,6 +115,7 @@ from services.relay_failover_monitor import RelayFailoverMonitor, RuChecks
 from services.relay_net import RelayNetMonitor
 from services.relay_personal_key import PersonalKeyMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
+from services.servers import ServerService
 from services.ssh_port import SshPortMonitor
 from services.ufw import UfwApplier, UfwDeadmanMonitor
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
@@ -583,6 +584,7 @@ async def _build_app(
         user_locks=user_locks,
         backend_health=backend_health,
         modules=protocol_modules_service,
+        relays=relay_catalog,
     )
     hysteria_service = HysteriaService(
         vpn_keys=vpn_keys_repo,
@@ -736,6 +738,19 @@ async def _build_app(
     key_template_service = KeyTemplateService(
         repo=key_templates_repo, bundles=key_bundle_service, users=user_service, audit=audit_service,
         clock=clock, relays=relay_catalog, single_names=single_names, flag=settings.server_flag_emoji,
+    )
+    key_template_service.copy_hidden = relays_repo.copy_hidden
+    key_template_service.servers_changed = relay_service.reload
+    # What is handed out through each server (docs/servers.md): the only writer of the policies.
+    server_service = ServerService(
+        relays=relay_service, bundles=key_bundle_service, templates=key_templates_repo, users=user_service,
+        users_repo=users_repo, audit=audit_service, clock=clock,
+        revokers={
+            VpnKeyType.XRAY: xray_service.revoke_xray_key,
+            VpnKeyType.AWG: awg_service.revoke_awg_key,
+            VpnKeyType.HYSTERIA2: hysteria_service.revoke,
+        },
+        settle=(key_bundle_service.settle, xray_service.settle, awg_service.settle, hysteria_service.settle),
     )
     key_bundle_view_service = KeyBundleViewService(
         bundles=key_bundles_repo,
@@ -1302,6 +1317,7 @@ async def _build_app(
         packages=packages_service,
         display_zone=display_zone_service,
         key_templates=key_template_service,
+        servers=server_service,
     )
 
     # «Выберите вид подписки» must fit one message: the service refuses a save that breaks it.
@@ -1445,6 +1461,8 @@ async def _build_app(
     dp.include_router(admin_modules.router)
     dp.include_router(admin_fallback.router)
     dp.include_router(admin_relay_roles.router)
+    # Before the relays: it answers the buttons of theirs that it replaced.
+    dp.include_router(admin_servers.router)
     dp.include_router(admin_relays.router)
     dp.include_router(admin_maintenance.router)
     dp.include_router(ssh_port.router)

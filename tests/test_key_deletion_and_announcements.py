@@ -26,6 +26,7 @@ from repositories.vpn_keys import VpnKeyRepository
 from services.announcements import AnnouncementService
 from services.awg import AwgService
 from services.errors import AccessDenied, InvalidOperation, NotFound
+from services.relay import EMPTY_RELAYS
 from services.xray import XrayService
 
 
@@ -1031,12 +1032,15 @@ def test_create_key_confirm_keeps_fsm_data_when_rate_limited(monkeypatch: pytest
                 blocked_at=None,
             )
 
+        get_user = require_approved_or_admin
+
     async def run() -> None:
         state = State()
         callback = Callback()
         rate_limiter = RateLimiter()
         xray = Xray()
-        services = SimpleNamespace(users=Users(), xray=xray, awg=SimpleNamespace())
+        services = SimpleNamespace(
+            users=Users(), xray=xray, awg=SimpleNamespace(), relays=SimpleNamespace(snapshot=EMPTY_RELAYS))
 
         await create_key_confirm(callback, state, services, rate_limiter)  # type: ignore[arg-type]
 

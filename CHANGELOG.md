@@ -34,6 +34,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `.txt` file and takes either back; «➕ Новый шаблон» → «📝 Из текста» starts from a sample. Every error is
   listed with its line, then the difference, the names in the client and one «✅ Сохранить». A text made from an
   older state is never saved silently. The placeholders and the single keys are edited the same way.
+- **«🖥 Серверы»** (docs/servers.md, schema 52): one page for main and one for each relay says what is handed out
+  through it — in subscriptions, hidden in which templates, single keys for everybody / admins / nobody, which
+  protocols. The switches delete no key and are reversible; one that would leave subscriptions empty is refused.
+- **«🚫 Закрыть сервер и отозвать ключи»**: a plan that names who would be left without access, TOTP, handing out
+  forbidden first, then the revoking in the background, which goes on after a restart. A subscription keeps its
+  link and is never left empty. The owners of revoked single keys can be sent one notice with a replacement.
+  «▶️ Открыть снова» hands out as before.
 - **«🧩 Сделать личный шаблон из этой подписки»** on a subscription's card: a template of the keys it has, for it
   alone. Its keys and its link stay.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).

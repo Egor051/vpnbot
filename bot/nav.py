@@ -57,10 +57,11 @@ FSM_KEY = "nav_origin"
 
 # The callbacks of THE relay screen and of the screens nested in it: the list, a
 # relay's card and everything under it, the pairing codes, «🛟 Режим фолбэка»,
-# «🛡 Довести до нормы» and «🧹 Убрать чужую настройку входа». Only these carry the origin:
+# «🛡 Довести до нормы» and «🧹 Убрать чужую настройку входа» — and «🖥 Серверы», which a
+# relay's page leads to and which leads back to it. Only these carry the origin:
 # a button that leaves the section (the wizard's menu, the admin panel) does not, so
 # the origin never leaks into a section entered afterwards.
-SECTION_PREFIXES = ("admin:relays", "admin:relay:", "admin:rpair:", "admin:fb", "rhard:", "rsov:")
+SECTION_PREFIXES = ("admin:relays", "admin:relay:", "admin:rpair:", "admin:fb", "rhard:", "rsov:", "srv:")
 
 # Where «⬅️ Назад» of the relay list leads, by origin.
 RELAYS_EXIT = {ROUTING: "admin:grp:infra", WIZARD: "wiz:menu"}

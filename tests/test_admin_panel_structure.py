@@ -62,6 +62,7 @@ from bot.handlers import (
     admin_ipchange,
     admin_packages,
     admin_schedule,
+    admin_servers,
     admin_rotation,
     admin_site,
     callbacks,
@@ -81,6 +82,7 @@ from bot.handlers import settings as settings_handler
 from bot.keyboards import admin as kb
 from bot.keyboards import admin_bundles as kb_aio
 from bot.keyboards import admin_key_templates as kb_tpl
+from bot.keyboards import servers as kb_srv
 from bot.keyboards import admin_modules as kb_mod
 from bot.keyboards import admin_relay_roles as kb_roles
 from bot.keyboards import admin_relays as kb_rel
@@ -100,12 +102,14 @@ from services.packages import HostPackages, PackagesNotice, PackagesSettings
 from services.site import SiteStatus
 from models.dto import WizardRun
 from i18n import use_locale
-from models.dto import AccessRequest, Relay, RelayAgent, RelayName, RelayPairing, User, VpnKey
+from models.dto import AccessRequest, Relay, RelayAgent, RelayName, RelayPairing, ServerPolicy, User, VpnKey
 from models.enums import AccessRequestStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.announcements import AnnouncementBatch
 from repositories.protocol_modules import ProtocolModule
 from services.relay_failover import FailoverSettings, Overview
 from services.relays import RelayOverview
+from repositories.relays import ServerUsage
+from services.servers import Server, ServerView
 from warp.feed_state import SplitSource
 from warp.split_manager import SplitStatus
 from warp.state import WarpState
@@ -115,7 +119,7 @@ REPO = Path(__file__).resolve().parent.parent
 # Same order as bot/app.py (pinned by test_router_order_matches_app below).
 ROUTERS = [
     start, security, common, settings_handler, admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
-    admin_warp_split_sources, admin_modules, admin_fallback, admin_relay_roles, admin_relays, admin_maintenance,
+    admin_warp_split_sources, admin_modules, admin_fallback, admin_relay_roles, admin_servers, admin_relays, admin_maintenance,
     ssh_port, relay_hardening, relay_sshd, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, first_setup,
@@ -157,8 +161,14 @@ def _request() -> AccessRequest:
 def _relay(enabled: bool = True, *, agent: bool = False) -> Relay:
     managed = RelayAgent("203.0.113.5", 22, "ssh-ed25519 AAAA", "vpn.example.com", (443,), (443,), "1", NOW) if agent else None
     return Relay(
-        7, "r1", "EU", "203.0.113.5", (IPv4Network("203.0.113.0/24"),), enabled, True, None, NOW, NOW, None, None, managed
+        7, "r1", "EU", "203.0.113.5", (IPv4Network("203.0.113.0/24"),), enabled, None, NOW, NOW, None, None, managed
     )
+
+
+def _server_view(server_id: int = 0, policy: ServerPolicy | None = None, *, to_notify: int = 0) -> ServerView:
+    """«🖥 Серверы»: the page of the main server, or of a relay."""
+    server = Server(server_id, "r1" if server_id else None, "EU" if server_id else "main", policy or ServerPolicy())
+    return ServerView(server, ServerUsage(4, 2, 3), ("Базовая",), paths=1, servers=2, to_notify=to_notify)
 
 
 def _roles(*, legacy: bool = False) -> Overview:
@@ -326,23 +336,28 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
         for on in (True, False)
     ],
     ("relay_roles_checks", kb_roles.checks_keyboard, None),
+    ("relays_servers", lambda: kb_rel.relays_list_keyboard([RelayOverview(_relay(), 3)], {}, (), servers=True), None),
     *[
-        (f"relays_main_basic:{visible}", lambda visible=visible: kb_rel.relays_list_keyboard(
-            [RelayOverview(_relay(), 3)], {}, (), main_basic_visible=visible
-        ), None)
-        for visible in (True, False)
+        (f"server:{name}", lambda view=view, subs=subs: kb_srv.server_keyboard(view, subscriptions=subs), None)
+        for name, view, subs in (
+            ("main", _server_view(), True),
+            ("relay_kept", _server_view(7, ServerPolicy(subs="kept", protocols_off=frozenset({"xhttp"}))), True),
+            ("relay_off", _server_view(7, ServerPolicy(subs="off", singles="nobody")), True),
+            ("no_subscriptions", _server_view(), False),
+            ("closed", _server_view(7, ServerPolicy(closed="all"), to_notify=120), True),
+            ("closed_subs", _server_view(0, ServerPolicy(closed="subs")), True),
+        )
     ],
-    ("relay_card_out_of_subs", lambda: kb_rel.relay_card_keyboard(
-        dataclasses.replace(_relay(), in_subscriptions=False, basic_visible=False)
-    ), None),
-    *[
-        (f"relay_subs_confirm:{action}", lambda action=action: kb_rel.relay_subs_confirm_keyboard(7, action), None)
-        for action in kb_rel.SUBS_ACTIONS
-    ],
-    *[
-        (f"relay_subs_report:{action}", lambda action=action: kb_rel.relay_subs_report_keyboard(7, action, retry=True), None)
-        for action in kb_rel.SUBS_ACTIONS
-    ],
+    ("servers", lambda: kb_srv.servers_keyboard([_server_view(), _server_view(7)], subscriptions=True), None),
+    ("server_hide", lambda: kb_srv.hide_keyboard(7, [_tpl_row().template], {1}), None),
+    ("server_close", lambda: kb_srv.close_scope_keyboard(7, "", subscriptions=True), None),
+    ("server_close_confirm", lambda: kb_srv.close_confirm_keyboard(7, "singles"), None),
+    ("server_close_report", lambda: kb_srv.close_report_keyboard(7, "all", retry=True, notice=3), None),
+    ("server_add", lambda: kb_srv.add_confirm_keyboard(7), None),
+    ("server_saved", lambda: kb_srv.server_saved_keyboard(7), None),
+    ("server_notice", lambda: kb_srv.notice_confirm_keyboard(7, 3), None),
+    ("server_notice_message", kb_srv.replacement_keyboard, None),
+    ("server_back", lambda: kb_srv.server_back_keyboard(7), None),
     ("relay_card", lambda: kb_rel.relay_card_keyboard(_relay(), suggest_source_ip="203.0.113.5"), None),
     ("relay_card_agent", lambda: kb_rel.relay_card_keyboard(_relay(agent=True)), None),
     ("relay_card_attach_pending", lambda: kb_rel.relay_card_keyboard(_relay(), pending_attach=_pairing("attach")), None),
@@ -362,7 +377,7 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     # THE relay screen opened from the wizard: the same buttons, with its origin.
     ("relays_from_wizard", lambda: _from_wizard(lambda: kb_rel.relays_list_keyboard(
         [RelayOverview(_relay(), 3), RelayOverview(_relay(agent=True), 0)], {}, [_pairing(), _pairing("attach")],
-        main_basic_visible=True,
+        servers=True,
     )), None),
     ("relay_card_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_card_keyboard(_relay(agent=True))), None),
     ("relay_edit_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_cancel_keyboard("admin:relay:7")),
@@ -518,7 +533,6 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("modules", lambda: kb_mod.modules_panel_keyboard([]), "admin:grp:infra"),
     ("relays", lambda: kb_rel.relays_list_keyboard([]), "admin:grp:infra"),
     ("relay_card", lambda: kb_rel.relay_card_keyboard(_relay()), "admin:relays"),
-    ("relays_main_basic", lambda: kb_rel.relays_list_keyboard([], main_basic_visible=False), "admin:grp:infra"),
     ("relay_roles", lambda: kb_roles.roles_keyboard(_roles()), "admin:relays"),
     ("relay_roles_legacy", lambda: kb_roles.roles_keyboard(_roles(legacy=True)), "admin:relays"),
     ("relay_roles_change", lambda: kb_roles.change_roles_keyboard([_relay()]), "admin:rf"),
@@ -527,7 +541,12 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("relay_roles_proxy", lambda: kb_roles.proxy_keyboard(on=True, notice=True), "admin:rf"),
     ("relay_roles_checks", kb_roles.checks_keyboard, "admin:rf"),
     ("relay_roles_back", kb_roles.back_keyboard, "admin:rf"),
-    ("relay_subs_report", lambda: kb_rel.relay_subs_report_keyboard(7, "add", retry=True), "admin:relays"),
+    ("servers", lambda: kb_srv.servers_keyboard([_server_view()], subscriptions=True), "admin:aio"),
+    ("servers_no_subscriptions", lambda: kb_srv.servers_keyboard([_server_view()], subscriptions=False), "admin:relays"),
+    ("server", lambda: kb_srv.server_keyboard(_server_view(), subscriptions=True), "srv:menu"),
+    ("server_hide", lambda: kb_srv.hide_keyboard(7, [], ()), "srv:s:7"),
+    ("server_close", lambda: kb_srv.close_scope_keyboard(7, "", subscriptions=True), "srv:s:7"),
+    ("server_close_report", lambda: kb_srv.close_report_keyboard(7, "all", retry=False, notice=0), "srv:s:7"),
     # Opened from the wizard, the relay screen leads back to it (bot/nav.py).
     ("relays_from_wizard", lambda: _from_wizard(lambda: kb_rel.relays_list_keyboard([])), "wiz:menu"),
     ("relay_card_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_card_keyboard(_relay())), "admin:relays~w"),
@@ -568,7 +587,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule,
-                 admin_key_templates, admin_template_text, admin_relay_roles]
+                 admin_servers, admin_key_templates, admin_template_text, admin_relay_roles]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}

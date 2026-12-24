@@ -125,7 +125,7 @@ async def test_basic_with_the_main_server_hidden(estate: _Estate) -> None:
     before = await _card(estate, bundle)
     assert _listed(before, direct + relayed) == {k.id for k in direct + relayed}
 
-    await estate.relays.set_main_basic_visible(ADMIN, False)
+    await estate.hide(None)
     after = await _card(estate, bundle)
     hidden = {key.id for key in direct}
     assert _listed(after, direct + relayed) == {key.id for key in relayed}, "«Состав» lists a hidden key"
@@ -138,8 +138,7 @@ async def test_basic_with_the_main_server_hidden(estate: _Estate) -> None:
 
 async def test_basic_with_a_relay_hidden(estate: _Estate) -> None:
     bundle, direct, relayed = await _setup(estate, KeyBundleKind.BASIC)
-    ru1 = await estate.relay("ru1")
-    await estate.relays.update(ADMIN, ru1.id, basic_visible=False)
+    await estate.hide("ru1")
     card = await _card(estate, bundle)
     assert _listed(card, direct + relayed) == {key.id for key in direct}
     assert await _served(estate, bundle) == {key.id for key in direct}
@@ -147,7 +146,7 @@ async def test_basic_with_a_relay_hidden(estate: _Estate) -> None:
 
 async def test_extended_keeps_every_key(estate: _Estate) -> None:
     bundle, direct, relayed = await _setup(estate, KeyBundleKind.EXTENDED)
-    await estate.relays.set_main_basic_visible(ADMIN, False)
+    await estate.hide(None)
     card = await _card(estate, bundle)
     every = {key.id for key in direct + relayed}
     assert _listed(card, direct + relayed) == every
@@ -157,9 +156,9 @@ async def test_extended_keeps_every_key(estate: _Estate) -> None:
 async def test_unhiding_brings_the_keys_back(estate: _Estate) -> None:
     bundle, direct, relayed = await _setup(estate, KeyBundleKind.BASIC)
     every = {key.id for key in direct + relayed}
-    await estate.relays.set_main_basic_visible(ADMIN, False)
+    await estate.hide(None)
     assert _listed(await _card(estate, bundle), direct + relayed) == {key.id for key in relayed}
-    await estate.relays.set_main_basic_visible(ADMIN, True)
+    await estate.hide(None, hidden=False)
     assert _listed(await _card(estate, bundle), direct + relayed) == every
     assert await _served(estate, bundle) == every
 
@@ -184,7 +183,7 @@ def test_nothing_served_says_so() -> None:
     keys = [_child(1, relay="ru1"), _child(2, relay=None, status=VpnKeyStatus.REVOKED)]
     text = bundle_detail_text(
         _bundle(KeyBundleKind.BASIC), keys, viewer_user_id=OWNER, available=FULL_AVAILABILITY,
-        relays=off, main_basic_visible=True,
+        relays=off,
     )
     block = _composition(text)
     assert t("bundle_composition_nothing_served") in block
@@ -195,11 +194,13 @@ def test_every_server_hidden_is_served_and_listed_as_the_endpoint_does() -> None
     """The endpoint's fail-open (an empty subscription would 404): the card shows it too."""
     from conftest import make_relay
 
-    hidden = RelaySnapshot.of([make_relay(1, "ru1", basic_visible=False)])
+    from models.dto import ServerPolicy
+
+    hidden = RelaySnapshot.of([make_relay(1, "ru1", hidden={1})], main=ServerPolicy(hidden=frozenset({1})))
     keys = [_child(1, relay=None), _child(2, relay="ru1")]
     text = bundle_detail_text(
-        _bundle(KeyBundleKind.BASIC), keys, viewer_user_id=OWNER, available=FULL_AVAILABILITY,
-        relays=hidden, main_basic_visible=False,
+        dataclasses.replace(_bundle(KeyBundleKind.BASIC), template_id=1), keys, viewer_user_id=OWNER,
+        available=FULL_AVAILABILITY, relays=hidden,
     )
     assert "#1" in _composition(text) and "#2" in _composition(text)
 
@@ -213,7 +214,7 @@ async def test_the_config_button_hands_out_the_url_only(estate: _Estate, monkeyp
     """«Конфиг»: the sub-URL and a QR of it — no key of the bundle, hidden or not; the
     URL serves what «Состав» shows (the tests above)."""
     bundle, _, _ = await _setup(estate, KeyBundleKind.BASIC)
-    await estate.relays.set_main_basic_visible(ADMIN, False)
+    await estate.hide(None)
     children = await estate.children(bundle.id)
     services = _services(views=_BundleViews([bundle], keys=children))
     services.relays = estate.relays
@@ -236,9 +237,9 @@ async def test_the_config_button_hands_out_the_url_only(estate: _Estate, monkeyp
             assert not secret or str(secret) not in text + "".join(sent), f"key #{key.id} handed out"
 
 
-def test_every_card_of_the_bot_passes_the_main_servers_flag() -> None:
-    """A screen that shows «Состав» without the flag would list the main server's keys
-    of a basic subscription that hides it — the bug this file pins."""
+def test_every_card_of_the_bot_is_given_the_servers() -> None:
+    """A screen that shows «Состав» without the snapshot would list the keys of a server the
+    subscription does not show — the bug this file pins."""
     import ast
 
     root = Path(__file__).resolve().parents[1] / "bot"
@@ -247,6 +248,6 @@ def test_every_card_of_the_bot_passes_the_main_servers_flag() -> None:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                     and node.func.id in {"bundle_detail_text", "bundle_created_text"}
-                    and "main_basic_visible" not in {kw.arg for kw in node.keywords}):
+                    and "relays" not in {kw.arg for kw in node.keywords}):
                 missing.append(f"{path.relative_to(root.parent)}:{node.lineno}")
     assert missing == []

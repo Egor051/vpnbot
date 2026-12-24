@@ -41,15 +41,15 @@ OK = _net("ok")
 
 
 def _relay(*, status: dict[str, Any] | None = None, paired_at: str = "2026-12-18T10:00:00",
-           basic_visible: bool = True, agent: bool = True) -> Relay:
+           agent: bool = True) -> Relay:
     agent_ = RelayAgent(
         ssh_host="198.51.100.7", ssh_port=22, host_key="ssh-ed25519 AAAA", target_host="vpn.example.com",
         tcp_ports=(443,), udp_ports=(443,), agent_version="13", paired_at=paired_at, last_status=status or {},
         last_status_at="2026-12-19T10:00:00",
     )
     return Relay(id=7, name="he3", label="HE3", host="he3.example.com", source_ips=(), enabled=True,
-                 in_subscriptions=True, note=None, created_at="2026-12-01T00:00:00", updated_at="2026-12-01T00:00:00",
-                 created_by=None, updated_by=None, agent=agent_ if agent else None, basic_visible=basic_visible)
+                 note=None, created_at="2026-12-01T00:00:00", updated_at="2026-12-01T00:00:00",
+                 created_by=None, updated_by=None, agent=agent_ if agent else None)
 
 
 class _Meta:
@@ -149,7 +149,7 @@ def test_one_alert_after_three_failures_and_one_after_the_recovery() -> None:
     text, markup = bot.sent[0]
     assert "HE3" in text and "he3" in text and "19.12.2026" in text and "1.1.1.1:443, 8.8.8.8:443" in text
     assert "1 из 3" in text or "1 of 3" in text
-    assert _buttons(markup) == ["admin:relay:7:basic:off", "admin:relay:7"]
+    assert _buttons(markup) == ["srv:s:7", "admin:relay:7"]
     _feed(monitor, relay, EGRESS, DNS, EGRESS)
     assert len(bot.sent) == 1, "the same breakage, dns or egress: told once"
     _feed(monitor, relay, *[OK] * (OKS_TO_RECOVER - 1))
@@ -209,12 +209,6 @@ def test_a_new_pairing_starts_over_and_a_relay_without_agent_is_ignored() -> Non
     assert bot.sent == []
 
 
-def test_a_relay_already_hidden_gets_no_hide_button() -> None:
-    bot = _Bot(_Meta())
-    _feed(bot.monitor(), _relay(basic_visible=False), *[EGRESS] * FAILS_TO_ALERT)
-    assert _buttons(bot.sent[0][1]) == ["admin:relay:7"]
-
-
 def test_the_kept_state_is_bounded() -> None:
     bot = _Bot(_Meta())
     monitor = bot.monitor()
@@ -235,7 +229,7 @@ def test_every_text_exists_in_both_languages() -> None:
     from i18n import _CATALOGS
 
     keys = ("relay_net_card_ok", "relay_net_card_dns", "relay_net_card_egress", "relay_net_card_unknown",
-            "relay_net_alert_dns", "relay_net_alert_egress", "relay_net_alert_recovered", "btn_relay_net_hide_basic",
+            "relay_net_alert_dns", "relay_net_alert_egress", "relay_net_alert_recovered", "btn_srv_page",
             "deploy_reason_dns", "deploy_reason_egress")
     for catalog in _CATALOGS.values():
         assert [k for k in keys if k not in catalog] == []

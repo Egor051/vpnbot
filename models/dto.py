@@ -212,6 +212,77 @@ class VpnKey:
         return _redacted_repr(self, frozenset({"payload", "public_payload", "uuid"}))
 
 
+# What a server's policy says about single keys: who may issue one (the first two are the
+# templates' visibilities, services/key_templates.VISIBILITIES).
+SINGLES_ALL = "approved"
+SINGLES_ADMINS = "admins"
+SINGLES_NOBODY = "nobody"
+SERVER_SINGLES: tuple[str, ...] = (SINGLES_ALL, SINGLES_ADMINS, SINGLES_NOBODY)
+# …about subscriptions: 'on' — they get its keys and serve them; 'kept' — no new ones, the
+# keys they already have are served (only the migration of v52 writes it: a relay that was
+# not «в подписках» while some still had its keys); 'off' — nothing of it is served.
+SUBS_ON = "on"
+SUBS_KEPT = "kept"
+SUBS_OFF = "off"
+SERVER_SUBS: tuple[str, ...] = (SUBS_ON, SUBS_KEPT, SUBS_OFF)
+# …about a closed server: what its closing covers ('' — it is open).
+CLOSED_ALL = "all"
+CLOSED_SUBS = "subs"
+CLOSED_SINGLES = "singles"
+SERVER_CLOSED: tuple[str, ...] = (CLOSED_ALL, CLOSED_SUBS, CLOSED_SINGLES)
+SERVER_PROTOCOLS: tuple[str, ...] = ("vless", "xhttp", "hysteria2")
+
+
+@dataclass(frozen=True, slots=True)
+class ServerPolicy:
+    """What the bot hands out through one server — the main one or a relay
+    (``server_policies``, docs/servers.md). The one place this is decided: creating keys
+    and subscriptions, the templates, the synchronisation and the subscription endpoint
+    all ask it. Nothing here touches a key: every switch is undone by switching it back."""
+
+    subs: str = SUBS_ON
+    # Templates whose subscriptions have its keys but do not serve them.
+    hidden: frozenset[int] = frozenset()
+    singles: str = SINGLES_ALL
+    # Of SERVER_PROTOCOLS: not issued and not served through this server.
+    protocols_off: frozenset[str] = frozenset()
+    closed: str = ""
+    closed_at: str | None = None
+    # When the owners of the single keys revoked by the closing were told, if they were.
+    notified_at: str | None = None
+
+    @property
+    def closed_for_subs(self) -> bool:
+        return self.closed in (CLOSED_ALL, CLOSED_SUBS)
+
+    @property
+    def closed_for_singles(self) -> bool:
+        return self.closed in (CLOSED_ALL, CLOSED_SINGLES)
+
+    @property
+    def in_subscriptions(self) -> bool:
+        """Subscriptions get keys through it."""
+        return self.subs == SUBS_ON and not self.closed_for_subs
+
+    @property
+    def singles_for(self) -> str:
+        """Who may issue a single key through it now (:data:`SERVER_SINGLES`)."""
+        return SINGLES_NOBODY if self.closed_for_singles else self.singles
+
+    def issues(self, protocol: str) -> bool:
+        return protocol not in self.protocols_off
+
+    def serves_any(self, template_id: int | None) -> bool:
+        """…its keys of some protocol."""
+        return any(self.serves(protocol, template_id) for protocol in SERVER_PROTOCOLS)
+
+    def serves(self, protocol: str, template_id: int | None) -> bool:
+        """A subscription of *template_id* serves its keys of *protocol*."""
+        return (
+            self.subs != SUBS_OFF and not self.closed_for_subs and template_id not in self.hidden and self.issues(protocol)
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class Relay:
     """One L4 relay, as stored in the ``relays`` table (admin panel → «🛰 Relay»).
@@ -235,11 +306,6 @@ class Relay:
     # Off: links of its keys are refused (RelayUnavailable), it is not offered in
     # the create wizard and new bundles get no members through it.
     enabled: bool
-    # Off: new all-in-one bundles get no members through this relay (single keys
-    # are still offered while ``enabled``). Switched from the relay's card, which
-    # also adds / removes its members in every issued subscription; a new relay
-    # starts off.
-    in_subscriptions: bool
     note: str | None
     created_at: str
     updated_at: str
@@ -249,9 +315,8 @@ class Relay:
     # it over SSH, None for a relay set up by hand. A property of the relay, not a
     # separate entity — the agent columns of the same ``relays`` row.
     agent: "RelayAgent | None" = None
-    # Off: BASIC subscriptions do not serve this relay's children (a render-time
-    # filter; EXTENDED subscriptions, the keys and Xray are unaffected).
-    basic_visible: bool = True
+    # What is handed out through it («🖥 Серверы»). A new relay starts out of subscriptions.
+    policy: ServerPolicy = ServerPolicy()
     # 'edge' (an ordinary relay) or 'hub': the relay outside the blocked region
     # that, in the fallback mode, alone reaches the main server and receives every
     # failover name (services/fallback.py, docs/relay.md#fallback-mode-hub).
@@ -262,6 +327,11 @@ class Relay:
     # 'internal' (in Russia: clients connect to it, it chooses its own upstream) or
     # 'external' (abroad); None — the admin has not said yet (docs/relay-roles.md).
     location: str | None = None
+
+    @property
+    def in_subscriptions(self) -> bool:
+        """Subscriptions get keys through it (while it is enabled)."""
+        return self.policy.in_subscriptions
 
     @property
     def managed(self) -> bool:

@@ -41,10 +41,11 @@ from bot.handlers.common import (
     admin_owner_context,
     answer_callback_error,
     answer_message_error,
-    RELAY_PROTOCOLS,
     chosen_relay,
+    issues_as_staff,
+    single_key_routes,
+    single_member,
     config_delivery,
-    offered_relays,
     parse_int_callback,
     profile_from_tg,
     stats_views_for_screen,
@@ -71,7 +72,7 @@ from bot.keyboards.keys import (
     xhttp_profile_keyboard,
 )
 from aiogram.types import BufferedInputFile
-from services.relay import EMPTY_RELAYS, require_relay_for_issue
+from services.relay import EMPTY_RELAYS, require_server_for_issue, single_routes
 from bot.messages import (
     awg_config_filename,
     config_document_matches,
@@ -170,11 +171,21 @@ async def create_key_menu(callback: CallbackQuery, services: Services) -> None:
 
 
 async def _single_offered(services: Services, user_id: int | None) -> set[str]:
-    """The single keys *user_id* may issue themselves (key templates); all without the service."""
+    """The single keys *user_id* may issue themselves: by type (key templates), and only those
+    some server issues to them now (docs/servers.md); all without the service."""
     templates: KeyTemplateService | None = getattr(services, "key_templates", None)
     if templates is None or user_id is None:
         return set(SINGLE_MEMBERS)
-    return await templates.single_offered(user_id)
+    admin = await issues_as_staff(services, user_id)
+    snapshot = services.relays.snapshot
+    return {member for member in await templates.single_offered(user_id) if single_routes(snapshot, member, admin=admin)}
+
+
+async def _awg_offered(services: Services, user_id: int | None) -> bool:
+    """Whether the main server gives this user a single key: an AmneziaWG one is direct."""
+    if getattr(services, "relays", None) is None or user_id is None:
+        return True
+    return bool(single_routes(services.relays.snapshot, "awg", admin=await issues_as_staff(services, user_id)))
 
 
 async def _require_single_offered(services: Services, user_id: int, member: str) -> None:
@@ -223,7 +234,7 @@ async def create_key_menu_view(
         f"{t('one_key_one_device')}\n\n{t('choose_key_type')}",
         create_key_keyboard(
             xray_enabled=Protocol.XRAY in available and ("xray_tcp" in offered or http_offered),
-            awg_enabled=Protocol.AWG in available,
+            awg_enabled=Protocol.AWG in available and await _awg_offered(services, user_id),
             xhttp_enabled=http_offered,
             hysteria2_enabled=Protocol.HYSTERIA2 in available and "hysteria2" in offered,
             bundle_enabled=available.bundle_offered,
@@ -326,10 +337,10 @@ async def _enter_bundle_wizard(
         cancel_target="keys:create",
     )
     offer = offer if offer is not None else seeded_templates(available)
-    _available, relays, main_in_basic = await screen_context(services)
+    _available, relays = await screen_context(services)
     await safe_edit_message_text(
         message,
-        choice_text(offer, available, relays, main_basic_visible=main_in_basic),
+        choice_text(offer, available, relays),
         reply_markup=bundle_template_keyboard(offer),
     )
 
@@ -440,7 +451,6 @@ async def create_key_choose(callback: CallbackQuery, state: FSMContext, services
             await _require_single_offered(
                 services, callback.from_user.id, "hysteria2" if key_type == VpnKeyType.HYSTERIA2.value else "xray_tcp"
             )
-        await safe_callback_answer(callback)
         await _prompt_route_or_note(callback, state, services, key_type=key_type, transport=transport)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -489,7 +499,6 @@ async def create_key_choose_xhttp_profile(callback: CallbackQuery, state: FSMCon
             await safe_callback_answer(callback, t("xhttp_profile_invalid"), show_alert=True)
             return
         await _require_single_offered(services, callback.from_user.id, f"xray_http_{profile}")
-        await safe_callback_answer(callback)
         await _prompt_route_or_note(
             callback,
             state,
@@ -500,6 +509,14 @@ async def create_key_choose_xhttp_profile(callback: CallbackQuery, state: FSMCon
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+async def _require_server(services: Services, user_id: int, data: dict[str, Any], relay: str | None) -> None:
+    """The server chosen (None: the main one) still issues the key of this wizard to this user."""
+    member = single_member(
+        str(data.get("key_type") or ""), str(data.get("transport") or "tcp"), str(data.get("xhttp_profile") or "base"))
+    require_server_for_issue(
+        services.relays.snapshot, relay, member, admin=await issues_as_staff(services, user_id))
 
 
 async def _prompt_route_or_note(
@@ -513,21 +530,25 @@ async def _prompt_route_or_note(
 ) -> None:
     """After the protocol (and XHTTP profile) step: the relay step or the note.
 
-    The «Подключение» step exists only while at least one relay is enabled and
-    only for the protocols a relay carries; it offers «Напрямую» plus one button
-    per enabled relay. Otherwise the wizard goes straight to the note, exactly as
-    before relays existed. ``relay`` is reset either way so a value left over
-    from an abandoned wizard can never leak into this one.
+    The «Подключение» step exists only while at least one relay issues such a key to this
+    user (docs/servers.md); it offers «Напрямую», if the main server does too, plus one
+    button per relay. Otherwise the wizard goes straight to the note, exactly as before
+    relays existed; when no server issues the key it is refused, before the button is
+    answered. ``relay`` is reset either way so a value left over from an abandoned wizard
+    can never leak into this one.
     """
     assert callback.message is not None
+    direct, relays = single_key_routes(
+        services, single_member(key_type, transport, xhttp_profile),
+        admin=await issues_as_staff(services, callback.from_user.id))
+    await safe_callback_answer(callback)
     await state.update_data(key_type=key_type, transport=transport, cancel_target="keys:create", relay=None)
     if xhttp_profile is not None:
         await state.update_data(xhttp_profile=xhttp_profile)
-    relays = offered_relays(services) if key_type in RELAY_PROTOCOLS else []
     if relays:
         await state.set_state(CreateKeyStates.waiting_route)
         await safe_edit_message_text(
-            callback.message, t("choose_relay_route"), reply_markup=relay_route_keyboard(relays)
+            callback.message, t("choose_relay_route"), reply_markup=relay_route_keyboard(relays, direct=direct)
         )
         return
     await state.set_state(CreateKeyStates.waiting_note)
@@ -563,6 +584,7 @@ async def create_key_choose_route(callback: CallbackQuery, state: FSMContext, se
                 await safe_callback_answer(callback, t("relay_unavailable"), show_alert=True)
                 return
             relay = chosen.name
+        await _require_server(services, callback.from_user.id, await state.get_data(), relay)
         await safe_callback_answer(callback)
         await state.set_state(CreateKeyStates.waiting_note)
         await state.update_data(relay=relay, note_prompt_msg_id=callback.message.message_id)
@@ -835,7 +857,6 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
                     settings=services.settings,
                     available=await current_availability(services),
                     relays=services.relays.snapshot,
-                    main_basic_visible=await services.relays.main_in_basic(),
                     backup_host=subscription_backup_host(services),
                 ),
                 reply_markup=bundle_actions_keyboard(
@@ -843,10 +864,9 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
                 ),
             )
             return
-        # The relay may have been switched off or deleted while the confirm screen
-        # was open: refuse before the wizard is cleared, so the user is told why.
-        if relay:
-            require_relay_for_issue(services.relays.snapshot, relay)
+        # The relay may have been switched off or deleted, or a server closed, while the
+        # confirm screen was open: refuse before the wizard is cleared, so the user is told why.
+        await _require_server(services, callback.from_user.id, data, relay)
         # So may an admin have hidden this type of single key.
         member = _single_member(key_type, transport, xhttp_profile)
         if member is not None:
@@ -1301,7 +1321,7 @@ async def edit_fp_select(
                 + bundle_detail_text(
                     bundle, keys, viewer_user_id=callback.from_user.id,
                     available=await current_availability(services), views=views,
-                    relays=services.relays.snapshot, main_basic_visible=await services.relays.main_in_basic(),
+                    relays=services.relays.snapshot,
                     template_name=await bundle_template_name(services, bundle),
                 ),
                 reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),

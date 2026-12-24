@@ -18,8 +18,8 @@ subscription process and the tests all use it.
   members, its subscriptions are ordered and named by the kind's own rule, byte for byte
   what they were before templates (:attr:`BundleTemplate.factory`). The factory lists live
   here, so a template can be made from them whatever became of those two.
-* The kind (``basic`` / ``extended``) also decides whether «👁 в базовых» hides a
-  server (basic), as before.
+* Which servers a template's subscriptions leave out is each server's policy
+  (docs/servers.md), whatever the kind.
 * A **name template** is text with placeholders — :data:`BUILTIN_PLACEHOLDERS` plus the
   admin's own (:class:`Placeholder`). An unknown placeholder is an error when the
   template is SAVED (:func:`check_name_template`), never when a key is served.
@@ -277,7 +277,7 @@ def expand(
     exactly to services.key_bundles.bundle_composition; ``relays:internal`` and
     ``relays:external`` do the same, each for its own relays. A ``relay:<name>`` member counts only while
     that relay is in *relays*: a relay switched off or kept out of subscriptions gives no
-    member, pinned or not (the relay card's «в подписках» adds and removes them all). A
+    member, pinned or not (its page in «🖥 Серверы» switches them all). A
     slot named twice is kept once."""
     out: list[Expanded] = []
     seen: set[tuple[str, str | None]] = set()

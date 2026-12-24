@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from bot.servers import policy_line
 from config.validators import format_ipv4_networks
 from i18n import t
 from models.dto import RELAY_LOCATIONS, Relay, RelayAgent, RelayPairing
@@ -67,15 +68,6 @@ def relay_state_text(relay: Relay) -> str:
     return t("relay_state_on") if relay.enabled else t("relay_state_off")
 
 
-def relay_subs_text(relay: Relay) -> str:
-    return t("relay_subs_on") if relay.in_subscriptions else t("relay_subs_off")
-
-
-def basic_visibility_text(visible: bool) -> str:
-    """«👁 в базовых» / «🙈 скрыт в базовых» — a server's visibility in BASIC subscriptions."""
-    return t("relay_basic_shown") if visible else t("relay_basic_hidden")
-
-
 def location_text(relay: Relay) -> str:
     """Where the relay stands (docs/relay-roles.md): internal, external, not chosen yet."""
     return t(f"rf_role_{relay.location}") if relay.location in RELAY_LOCATIONS else t("rf_role_unknown")
@@ -102,21 +94,10 @@ def relays_list_text(
     *,
     pending: Sequence[RelayPairing] = (),
     reason: ReasonFn | None = None,
-    main_basic_visible: bool | None = None,
-    basic_has_server: bool = True,
     fallback_line: str | None = None,
 ) -> str:
-    """The relay list: the main server's line (its visibility in BASIC subscriptions,
-    when known), one entry per relay (``id`` order), then the codes still waiting.
-
-    *basic_has_server* False adds the warning that BASIC subscriptions currently
-    show nothing and are therefore served unfiltered (fail-open).
-    """
+    """The relay list: one entry per relay (``id`` order), then the codes still waiting."""
     lines = [t("relays_title"), "", t("relays_intro")]
-    if main_basic_visible is not None:
-        lines.extend(["", t("relays_main_line", basic=basic_visibility_text(main_basic_visible))])
-    if not basic_has_server:
-        lines.extend(["", t("relays_basic_fail_open")])
     if fallback_line:
         lines.extend(["", fallback_line])
     if not overviews and not pending:
@@ -134,8 +115,7 @@ def relays_list_text(
                 name=code(relay.name),
                 host=code(relay.host),
                 state=relay_state_text(relay),
-                subs=relay_subs_text(relay),
-                basic=basic_visibility_text(relay.basic_visible),
+                policy=policy_line(relay.policy),
                 keys=overview.active_keys,
                 health=relay_health_text(probe, reason),
                 managed=relay_management_text(relay),
@@ -259,8 +239,8 @@ def relay_card_text(
         f"{t('relay_field_label')}: {code(relay.label)}",
         f"{t('relay_field_host')}: {code(relay.host)}",
         f"{t('relay_field_source_ips')}: {code(format_ipv4_networks(relay.source_ips))}",
-        f"{t('relay_field_state')}: {relay_state_text(relay)} · {relay_subs_text(relay)}",
-        f"{t('relay_field_basic')}: {basic_visibility_text(relay.basic_visible)}",
+        f"{t('relay_field_state')}: {relay_state_text(relay)}",
+        f"{t('relay_field_policy')}: {policy_line(relay.policy)}",
         f"{t('relay_field_location')}: {location_text(relay)}",
     ]
     if active_keys is not None:

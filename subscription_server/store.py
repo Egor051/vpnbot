@@ -154,11 +154,6 @@ class BundleView:
     # to "no relays" (every relay child skipped) for callers that build a view by
     # hand.
     relays: RelaySnapshot = EMPTY_RELAYS
-    # Whether a BASIC bundle serves the main server's (direct) children — the
-    # schema_meta flag read in the same pass (repositories.relays). The relays'
-    # own flag rides in ``relays`` (Relay.basic_visible). True for a view built
-    # by hand, which is exactly the behaviour before this setting existed.
-    main_basic_visible: bool = True
     # The fallback mode's «fallback-url в подписке» switch (schema_meta, off by
     # default): the response then carries ``fallback-url`` pointing at the hub.
     fallback_url: bool = False
@@ -252,9 +247,9 @@ class ReadOnlyBundleStore:
                 active = tuple(key for key in children if key.status is VpnKeyStatus.ACTIVE)
                 totals = await self._vpn_keys.sum_traffic_for_owner(bundle.user_id, ALL_TIME)
                 relays = RelaySnapshot.of(
-                    await self._relays.list_all(), direct_host=await self._relays.direct_host()
+                    await self._relays.list_all(), direct_host=await self._relays.direct_host(),
+                    main=await self._relays.main_policy(),
                 )
-                main_basic_visible = await self._relays.main_basic_visible()
                 fallback_url = await self._failover.sub_fallback_url()
                 backup_host = await self._failover.sub_backup_host()
                 cert_names = await self._failover.cert_names()
@@ -276,7 +271,6 @@ class ReadOnlyBundleStore:
             keys=active,
             traffic=totals if totals.measured else None,
             relays=relays,
-            main_basic_visible=main_basic_visible,
             fallback_url=fallback_url,
             backup_host=backup_host,
             cert_names=cert_names,

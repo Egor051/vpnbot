@@ -79,14 +79,15 @@ def xhttp_profile_keyboard(profiles: tuple[str, ...] = ("base", "multi", "antisi
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def relay_route_keyboard(relays: list[Relay]) -> InlineKeyboardMarkup:
-    """The «Подключение» step: «Напрямую» plus one «Через <label>» per enabled relay.
+def relay_route_keyboard(relays: list[Relay], *, direct: bool = True) -> InlineKeyboardMarkup:
+    """The «Подключение» step: «Напрямую» (*direct*: the main server issues such keys) plus
+    one «Через <label>» per relay that does.
 
-    Shown only while at least one relay is enabled. A relay button carries the
+    Shown only while at least one relay is offered. A relay button carries the
     relay's id (``keys:route:<id>``); the handler resolves it against the live
     snapshot, so a relay switched off or deleted meanwhile is refused there.
     """
-    rows = [[InlineKeyboardButton(text=t("btn_route_direct"), callback_data="keys:route:direct")]]
+    rows = [[InlineKeyboardButton(text=t("btn_route_direct"), callback_data="keys:route:direct")]] if direct else []
     rows.extend(
         [InlineKeyboardButton(text=t("btn_route_via", label=relay.label), callback_data=f"keys:route:{relay.id}")]
         for relay in relays

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.types import InlineKeyboardMarkup
 
 from models.dto import RecipientFilter, User
 from models.enums import AuditEntityType
@@ -620,6 +621,15 @@ class AnnouncementService:
             await bot.send_message(chat_id=target_id, text=text)
 
         return await self._send_with_retry(_do, target_id, what="Text broadcast")
+
+    async def send_notice(
+        self, bot: Bot, target_id: int, text: str, markup: InlineKeyboardMarkup | None = None
+    ) -> tuple[bool, str | None]:
+        """One message (HTML) to one user, retried when Telegram asks to wait."""
+        async def _do() -> None:
+            await bot.send_message(chat_id=target_id, text=text, reply_markup=markup)
+
+        return await self._send_with_retry(_do, target_id, what="Notice")
 
     def _now(self) -> str:
         return self.audit.clock.now()

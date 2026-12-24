@@ -616,10 +616,10 @@ the kept one without probing.
   DNS с … / ❌ нет связи с большей частью интернета с … (недоступно: …)».
 - **The superadmins are told once** after 3 failed statuses in a row (the health loop asks every
   `RELAY_HEALTH_INTERVAL`, 5 min by default): since when, what is unreachable, that updates are
-  refused meanwhile, and «🙈 Скрыть из базовых подписок» — it hides the relay from BASIC
-  subscriptions (TOTP `relay_edit`; it only hides, pressed twice it changes nothing). The bot never
-  hides it by itself. Once after 2 passing statuses in a row: the recovery, with a reminder to show
-  the relay again if it was hidden. What was told lives in `schema_meta` (`relay_net_alerts`), so a
+  refused meanwhile, and «🖥 Выдача ключей» — the relay's page in «🖥 Серверы» ([servers.md](servers.md)),
+  where it can be taken out of subscriptions or of some templates meanwhile, without deleting a key.
+  The bot never does that by itself. Once after 2 passing statuses in a row: the recovery, with a
+  reminder to switch it back. What was told lives in `schema_meta` (`relay_net_alerts`), so a
   restart neither repeats an alert nor loses a recovery.
 
 #### Which revision a relay deploys
@@ -743,9 +743,8 @@ domain or port, set `RELAY_CONFIRM_URL=https://<that domain>:<port>` too.
 
 Before the first deploy, on the **main server**: a DNS A record for the relay and the relay in
 the admin panel, **enabled**, with the relay's egress IPv4 in its source IPs (steps 1–2 below) —
-main's probe answers only the address of an enabled relay. (A new relay is created **out of**
-«в подписках»: subscriptions get it only once you press «➕ Добавить в подписки» on its page —
-conveniently after the deploy.) Then inspect, and deploy:
+main's probe answers only the address of an enabled relay. (Subscriptions get a new relay only once you
+switch it on for them on its page in «🖥 Серверы» — conveniently after the deploy.) Then inspect, and deploy:
 
 ```bash
 cd /opt/vpn-service && sudo CHECK=1 DEPLOY_REF=main bash scripts/redeploy.sh
@@ -971,8 +970,8 @@ A relay that was set up by hand — `/etc/vpn-relay.nft`, a `vpn-relay.service` 
    `<relay>:HYSTERIA2_PORT`, which every QUIC server answers with version negotiation. A failure of
    either changes nothing and offers «Подключить снова»;
 4. **a new relay**: creates the row of `relays` WITH its agent, in one transaction with closing the
-   code — enabled, **not** «в подписках» (it joins them with «➕ Добавить в подписки»,
-   [below](#in-subscriptions-an-action-on-every-subscription)), «👁 в базовых», label `relay` or the
+   code — enabled, **not** in subscriptions (its page in «🖥 Серверы» puts it there,
+   [servers.md](servers.md)), label `relay` or the
    name, `host` = the public host for links
    from the code, **source IPs** = the address it is reached at plus the source address the agent
    reports for the upstream, when that is public (what the [anomaly detector excludes](#limitations)).
@@ -1014,7 +1013,7 @@ relay's SSH address, as above, except:
   IPs, or is an address the relay's host resolves to — otherwise **«это другой сервер»**, nothing is
   asked of that server and the code stays pending for the right address;
 - **nothing about the relay changes** but the agent columns: name, label, host for links, on/off,
-  «в подписках» and every key stay byte-identical, so links and subscriptions do not change.
+  what is handed out through it and every key stay byte-identical, so links and subscriptions do not change.
   `source_ips` may only **grow** — by the addresses the agent reports that the list does not cover
   yet; nothing is removed;
 - **any failure leaves the relay exactly as it was**: the agent columns, the source IPs and the
@@ -1369,12 +1368,11 @@ every relay; the setup wizard's «🛰 Relay» opens it too (it has no list of i
 back to where the screen was opened from — at any depth (a relay's page, its steps, the codes, «🛟 Режим
 фолбэка», «🛡 Довести»): the origin rides in the buttons of the message (`~w` in the callback data,
 `bot/nav.py`), so two messages of this screen opened from each entry keep their own way back. The list shows
-each relay with its label, name, host for links, on/off, «в подписках», «👁 в базовых», the number
+each relay with its label, name, host for links, on/off, what is handed out through it, the number
 of active keys, its [health](#health-monitor) (one icon, one reason) and how it is managed —
 «агент vX» or «⚠️ без агента»; then the codes still waiting. Above the relays is the **main
-server's** line (the direct keys) with its «👁 в базовых», and below them its switch **«👁 Основной
-сервер в базовых: да/нет»** ([below](#in-basic-a-servers-visibility-in-basic-subscriptions)): the
-main server has no page of its own.
+server's** line (the direct keys). «🖥 Серверы» below them opens the pages where that is changed
+([servers.md](servers.md)).
 
 **A relay's page** — common actions for every relay:
 
@@ -1387,9 +1385,7 @@ main server has no page of its own.
   The **name** (`^[a-z0-9][a-z0-9-]{0,31}$`, what keys carry in `vpn_keys.relay`) never changes;
   a name any key row still carries — in any status — is never given to a new relay;
 - **«✏️ IP-адреса источника»**, **«✏️ Заметка»**, **on/off** ([below](#switching-a-relay-off)),
-  **«➕ Добавить в подписки» / «➖ Убрать из подписок»**
-  ([below](#in-subscriptions-an-action-on-every-subscription)), **«👁 В базовых: да/нет»**
-  ([below](#in-basic-a-servers-visibility-in-basic-subscriptions)),
+  **«🖥 Выдача ключей»** (what subscriptions and single keys get through it, [servers.md](servers.md)),
   **«🔍 Проверить сейчас»** (one health pass: traffic and the agent; the verdict stays on the page),
   **«🗑 Удалить»** ([below](#deleting-a-relay));
 - the **agent block**: «🔗 Подключить агент» for a relay without one, or status / update / ports and
@@ -1400,16 +1396,14 @@ always comes with its agent ([above](#installing-a-relay-with-one-command)). The
 form that writes a relay without one.
 
 **Every change is a dangerous action**: with TOTP on, the button asks for the code first
-([wizard.md](wizard.md#where-it-is-asked)) — on/off, «➕ Добавить в подписки» / «➖ Убрать из
-подписок» (the code is asked on «✅ Выполнить» under the plan), «👁 в базовых» of a relay and of the
-main server, every edit, the source IP
+([wizard.md](wizard.md#where-it-is-asked)) — on/off, every edit, the source IP
 offer, delete (with or without keys, record only), «Добавить relay», «Подключить агент»,
 «Подключить», update, ports/target, disconnect. A step that waits for typed input checks the
 elevation again before it acts. Every change is audited (entity `relay`) with the values before
 and after: `relay_updated`, `relay_deleted`, `relay_delete_incomplete`, `relay_pairing_issued`,
 `relay_pairing_cancelled`, `relay_pairing_check_failed`, `relay_paired`, `relay_attach_refused`,
 `relay_agent_attached`, `relay_agent_detached`, `relay_agent_update`, `relay_agent_apply`,
-`relay_agent_uninstall`, `relay_main_basic_visibility_changed` (the main server «в базовых»).
+`relay_agent_uninstall`.
 Adding and removing a relay's members in subscriptions is audited per subscription (entity
 `key_bundle`): `key_bundle_relay_members_added` / `key_bundle_relay_members_removed`, on a failure
 `key_bundle_reconcile_rolled_back` / `key_bundle_reconcile_partial`; the details carry `relay` and
@@ -1422,67 +1416,28 @@ table that every write replaces immediately (the bot is the only writer); the su
 **Buttons from before** — messages in the chat history of the two former sections («🛰 Управлять
 relay» and «Мастер настройки → Relay», `wrl:*`) and of the old manual «Добавить relay» lead to this
 screen: a relay's button to its page, a code's to the code, everything else to the list — never to
-an error, and an old button never changes anything by itself. The former «Убрать из подписок /
-Вернуть в подписки» toggle opens the plan of what it means now (add or remove, by the relay's
-current state) and changes nothing without a confirmation either.
+an error, and an old button never changes anything by itself. The former buttons «➕ Добавить
+в подписки», «➖ Убрать из подписок» and «👁 В базовых» open the server's page in «🖥 Серверы».
 
-### «In subscriptions»: an action on every subscription
+### In subscriptions and in templates
 
-«В подписках» is not a "for new bundles" flag but an action on **every** issued subscription at
-once:
+What a relay gives to subscriptions and single keys is its page in «🖥 Серверы»
+([servers.md](servers.md)): in subscriptions, hidden in which templates, single keys for whom, which
+protocols, and closing it with its keys revoked. In short:
 
-- **A new relay is created out of subscriptions** (`in_subscriptions=0` — through the pairing and
-  in `RelayService.create`). Existing relays do not change. The schema column keeps `DEFAULT 1`:
-  SQLite cannot change a column default without rebuilding the table, and rebuilding `relays`
-  inside the bootstrap transaction (where `PRAGMA foreign_keys` cannot be switched off) would fire
-  the `ON DELETE SET NULL` of `relay_pairings.relay_id` and orphan pending codes. So the code sets
-  the value: every insert names the column explicitly and the default is never used.
-- **«➕ Добавить в подписки»** — a dry run over every active subscription and a plan screen («to be
-  topped up N, keys to create X, skipped …»); nothing changes before «✅ Выполнить». Once confirmed,
-  the relay is marked «в подписках» (new subscriptions get it on their own), and in the background
-  every active subscription gets **only this relay's members**: basic — 2 (VLESS (TCP),
-  Hysteria2), extended — 5 (plus the three VLESS (HTTP)); a protocol switched off right now is not
-  created, exactly as on creation. The subscription's kind, the direct keys, VLESS (HTTP) and the
-  members of other relays are not touched. A disabled relay cannot be added — a clear refusal
-  («enable it first»). A subscription made from an admin's own template
-  ([key-templates.md](key-templates.md)) gets the members ITS template routes through this relay
-  («через каждый relay «в подписках»» and those pinned to this relay) — none when it routes none
-  (NOOP); a template's member pinned to a relay counts only while that relay is enabled and «в
-  подписках».
-- **«➖ Убрать из подписок»** — the same with a plan «affected N subscriptions, keys to delete Y»;
-  once confirmed, the relay leaves «в подписках» and each of its members is deleted from every
-  active subscription the way a subscription delete removes it (Xray client, traffic archive,
-  audit). A subscription that would be left with no active key at all (its others revoked one by
-  one) is skipped with the reason.
+- **A new relay is created out of subscriptions**; its page switches it on and offers to add its keys
+  to the issued ones.
+- **«➕ Добавить ключи в подписки»** — a dry run over every active subscription and a plan; once
+  confirmed, each gets in the background **only this relay's members** its own
+  [template](key-templates.md) asks for (the factory basic: 2, the extended: 5). A protocol switched
+  off right now is not created. Nothing else in the subscription is touched.
 - The guarantees are those of the bulk reconcile
-  ([docs/subscription.md](subscription.md#bringing-existing-bundles-in-line)): creates first, and a
-  failure rolls back what this subscription got; then deletes, and after a failure a re-run
-  finishes the job (the «🔁 Повторить» button under the report); new keys get the subscription's
-  shared `expires_at` and VLESS fingerprint; the token never changes; an unusual subscription
-  (mixed expiry, a duplicate member, an inactive member, a degraded backend) is skipped with the
-  reason. A child of this relay whose earlier removal did not finish (`delete_failed`) is cleaned
+  ([docs/subscription.md](subscription.md#bringing-existing-bundles-in-line)): a failure rolls back
+  what this subscription got, a re-run finishes the job; new keys get the subscription's shared
+  `expires_at` and VLESS fingerprint; the token never changes; an unusual subscription is skipped with
+  the reason. A child of this relay whose earlier removal did not finish (`delete_failed`) is cleaned
   up and its slot filled afresh.
-- The run goes in the background with progress (at most every 3 s) and a final report — on the
-  same runner as «🔗 All-in-One», so only one bulk run of either kind goes at a time.
-- With `SUBSCRIPTION_ENABLED=false` no subscription is issued: the button only flips the flag.
-
-### «In basic»: a server's visibility in basic subscriptions
-
-**«👁 В базовых: да/нет»** on a relay's page (`relays.basic_visible`, yes by default) and
-**«👁 Основной сервер в базовых: да/нет»** on the list (the `basic_visible_main` key in
-`schema_meta` — the database's runtime settings store, not `.env`; no key means shown) decide
-whether a **basic** subscription serves that server's children:
-
-- applied **only when rendering** and **only to basic** subscriptions; extended ones are unchanged.
-  Keys, Xray clients and subscription rows are untouched, so the switch is instant and reversible:
-  clients see it on their next subscription update;
-- **a basic subscription is never empty**: hiding a server (or taking a relay out of
-  subscriptions) after which basic subscriptions would have no visible server left — the main one,
-  or a relay that is enabled, «в подписках» and «👁 в базовых» — is refused, and the bot says why.
-  Switching a relay off or deleting it is never refused (those are emergency actions); when that
-  leaves no visible server, the relay list warns about it and the endpoint serves basic
-  subscriptions **unfiltered** with a `WARNING` in the log (fail-open) — showing a hidden server
-  beats serving an empty subscription.
+- Only one bulk run of any kind goes at a time, and it goes on after a restart of the bot.
 
 ### Switching a relay off
 
@@ -1491,10 +1446,8 @@ whether a **basic** subscription serves that server's children:
   WARNING; direct members are still served), and it is not offered for new keys or
   bundles. Its source IPs **stay excluded** from anomaly detection — clients may still
   be connected. Switching it back on brings everything back unchanged.
-- **not in subscriptions** (`in_subscriptions=0`): neither new nor issued all-in-one
-  bundles carry members through it — «➖ Убрать из подписок» deletes them from the issued
-  ones ([above](#in-subscriptions-an-action-on-every-subscription)); single keys can still be
-  issued through it while it is on.
+- **not in subscriptions**, or closed: another matter, decided on its page in «🖥 Серверы»
+  ([servers.md](servers.md)); its links go on working while the relay is on.
 
 ### Deleting a relay
 
@@ -1564,7 +1517,7 @@ so one switched off meanwhile is refused before anything is written.
 ### Several relays in subscriptions
 
 A new all-in-one bundle gets a copy of every member through **each** relay that is
-enabled and «в подписках», in groups ordered by the relay's `id`: all direct members
+enabled and in subscriptions ([servers.md](servers.md)), in groups ordered by the relay's `id`: all direct members
 first, then the members through relay #1, then through relay #2, and so on — each group
 in the usual member order (basic: 2 per group, extended: 5). A relay member carries its
 direct twin's circle. See [docs/subscription.md](subscription.md#two-kinds-of-all-in-one).
@@ -2030,8 +1983,7 @@ work); 🟡 **warn** — traffic passes, the agent does not (keys work, manageme
   deployment) is fetched from the main server's domain, not through a relay; only the
   links inside it point at relays. What moving it behind a relay would take:
   [Forwarding the subscription port](#forwarding-the-subscription-port-2096-through-a-relay).
-- **Issued subscriptions change only through the «в подписках» buttons.** «➕ Добавить в
-  подписки» / «➖ Убрать из подписок» on a relay's page add or delete its members in every active
-  subscription ([above](#in-subscriptions-an-action-on-every-subscription)); merely switching a
+- **Issued subscriptions change only when the admin adds a relay's keys to them or closes it**
+  ([servers.md](servers.md)); merely switching a
   disabled relay back on does not top them up. The bulk reconcile «🔗 All-in-One» is still there —
   see [docs/subscription.md](subscription.md#bringing-existing-bundles-in-line).

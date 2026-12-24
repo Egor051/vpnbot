@@ -29,7 +29,7 @@ from models.enums import KeyBundleKind
 from services.key_bundles import BundleMember, member_name, member_protocol, template_composition
 from services.key_templates import FACTORY_MEMBERS, BundleTemplate
 from services.protocol_availability import Protocol
-from services.relay import EMPTY_RELAYS, RelaySnapshot, basic_visible_child
+from services.relay import EMPTY_RELAYS, RelaySnapshot, server_protocol
 from services.template_text import LANGUAGES, own_description, template_title, to_html
 from utils.formatting import h
 
@@ -49,12 +49,15 @@ def seeded_templates(available: Availability) -> list[BundleTemplate]:
 def members_now(
     template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS
 ) -> tuple[BundleMember, ...]:
-    """The keys a subscription made from *template* now would get: a member through a relay
-    counts only while that relay is enabled and «в подписках»."""
+    """The keys a subscription made from *template* now would get: a member counts only while
+    subscriptions get keys of its protocol through its server (docs/servers.md)."""
     if not available.subscription_enabled:
         return ()
-    slots = template_composition(template, [relay.name for relay in relays.for_subscriptions], relays.locations)
-    return tuple(member for member in slots if member_protocol(member) in available.protocols)
+    servers = relays.subscription_servers
+    slots = template_composition(template, [server for server in servers if server is not None], relays.locations)
+    return tuple(
+        member for member in slots if member.relay in servers and member_protocol(member) in available.protocols
+        and relays.policy(member.relay).issues(server_protocol(member_name(member))))
 
 
 def offered_now(
@@ -109,17 +112,15 @@ class RelayWays:
     every: bool = False
 
 
-def relay_ways(
-    template: BundleTemplate, available: Availability, relays: RelaySnapshot, *, main_basic_visible: bool = True
-) -> RelayWays:
-    """What the subscription SERVES, as services/key_bundles.served_children decides it: a basic
-    one leaves out a server hidden «в базовых», unless nothing would be left."""
+def relay_ways(template: BundleTemplate, available: Availability, relays: RelaySnapshot) -> RelayWays:
+    """What the subscription SERVES, as services/key_bundles.served_children decides it: a
+    server hidden in the template is left out, unless nothing would be left."""
+    members = members_now(template, available, relays)
+    served = [member for member in members
+              if relays.policy(member.relay).serves(server_protocol(member_name(member)), template.id)]
     held: dict[str | None, set[str]] = {}
-    for member in members_now(template, available, relays):
+    for member in served or members:
         held.setdefault(member.relay, set()).add(member_name(member))
-    if template.kind == "basic":
-        held = {relay: names for relay, names in held.items()
-                if basic_visible_child(relays, relay, main_visible=main_basic_visible)} or held
     through = [relay for relay in relays.for_subscriptions if relay.name in held]
     direct = held.get(None, set())
     return RelayWays(tuple(relay.label for relay in through),
@@ -131,20 +132,17 @@ def relay_ways(
 
 def choice_text(
     templates: Sequence[BundleTemplate], available: Availability, relays: RelaySnapshot = EMPTY_RELAYS,
-    *, main_basic_visible: bool = True,
 ) -> str:
     """The whole screen, always short enough for one message: a relay or a template added after
     the descriptions were saved costs the descriptions, never the screen."""
-    text = _screen(templates, available, relays, main_basic_visible)
+    text = _screen(templates, available, relays)
     if message_length(text) <= TELEGRAM_TEXT_LIMIT:
         return text
     return "\n\n".join([t("bundle_kind_prompt"), "\n".join(f"<b>{h(template_title(tpl))}</b>" for tpl in templates)])
 
 
-def _screen(
-    templates: Sequence[BundleTemplate], available: Availability, relays: RelaySnapshot, main_basic_visible: bool
-) -> str:
-    ways = [relay_ways(tpl, available, relays, main_basic_visible=main_basic_visible) for tpl in templates]
+def _screen(templates: Sequence[BundleTemplate], available: Availability, relays: RelaySnapshot) -> str:
+    ways = [relay_ways(tpl, available, relays) for tpl in templates]
     same = len(set(ways)) == 1
     blocks = [t("bundle_kind_prompt")]
     for tpl, way in zip(templates, ways, strict=True):
@@ -161,32 +159,26 @@ def _screen(
 
 def choice_length(
     templates: Sequence[BundleTemplate], available: Availability, relays: RelaySnapshot = EMPTY_RELAYS,
-    *, main_basic_visible: bool = True,
 ) -> int:
     """How long the full screen is in the longest language (for the check of a save)."""
     longest = 0
     for language in LANGUAGES if templates else ():
         with use_locale(language):
-            longest = max(longest, message_length(_screen(templates, available, relays, main_basic_visible)))
+            longest = max(longest, message_length(_screen(templates, available, relays)))
     return longest
 
 
-async def screen_context(services: Services) -> tuple[Availability, RelaySnapshot, bool]:
-    """What the screen is counted from: the protocols on now, the relays, main «в базовых»."""
+async def screen_context(services: Services) -> tuple[Availability, RelaySnapshot]:
+    """What the screen is counted from: the protocols on now, the servers and their policies."""
     catalog = getattr(services, "relays", None)
-    main_in_basic = getattr(catalog, "main_in_basic", None)
-    return (
-        await current_availability(services),
-        catalog.snapshot if catalog is not None else EMPTY_RELAYS,
-        await main_in_basic() if main_in_basic is not None else True,
-    )
+    return await current_availability(services), catalog.snapshot if catalog is not None else EMPTY_RELAYS
 
 
 async def longest_screen(services: Services, templates: Sequence[BundleTemplate]) -> int:
     """services/key_templates_admin.KeyTemplateService.choice_length: the screen of a user who
     sees every template."""
-    available, relays, main = await screen_context(services)
-    return choice_length(offered_now(templates, available, relays), available, relays, main_basic_visible=main)
+    available, relays = await screen_context(services)
+    return choice_length(offered_now(templates, available, relays), available, relays)
 
 
 def message_length(text: str) -> int:
