@@ -47,6 +47,10 @@ RestrictRealtime=true
 LockPersonality=true
 RuntimeDirectory=vpn-bot
 RuntimeDirectoryMode=0700
+# The geo files of the routing rules (docs/geo-files.md): the bot writes them, the subscription
+# server reads them.
+StateDirectory=vpn-bot-geo
+StateDirectoryMode=0755
 ReadWritePaths=/opt/vpn-service/data /opt/vpn-service/logs /run/vpn-bot
 # The fallback mode's DNS API token (adapters/cloudflare_dns.py), written from the
 # admin panel. Create the directory once as root:

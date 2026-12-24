@@ -1,6 +1,7 @@
 
 import asyncio
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -14,7 +15,9 @@ from aiohttp.typedefs import Handler
 
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from models.dto import Relay
+from services.geo_files import FILE_NAMES
 from subscription_server.config import SubscriptionConfig
+from subscription_server.geo import CHECK_USER_AGENT, DownloadCounter, GeoFileResponse, GeoShelf
 from subscription_server.hosts import HostCounter, hosts_file_from_env
 from subscription_server.render import SubscriptionRenderError, render_subscription
 from subscription_server.store import BundleStoreUnavailable, ReadOnlyBundleStore
@@ -37,6 +40,9 @@ _PROBE_CONNECT_KEY: web.AppKey[ProbeConnect] = web.AppKey("relay_probe_connect")
 # Which host each served subscription came through (subscription_server/hosts.py); None
 # outside the unit (no RuntimeDirectory to write to).
 _HOSTS_KEY: web.AppKey[HostCounter | None] = web.AppKey("subscription_hosts")
+# The geo files of the routing rules (subscription_server/geo.py); None: this process gives none.
+_GEO_KEY: web.AppKey[GeoShelf | None] = web.AppKey("geo_shelf")
+_GEO_COUNTER_KEY: web.AppKey[DownloadCounter | None] = web.AppKey("geo_counter")
 
 
 class _HubNetworks:
@@ -173,6 +179,14 @@ RELAY_PROBE_CONNECT_TIMEOUT = 5.0
 RELAY_PROBE_RATE_WINDOW_SECONDS = 60
 RELAY_PROBE_RATE_BURST = 6
 
+# GET /geo/<secret>/<file>: the geo files (docs/geo-files.md). An app asks for two files and their
+# digests about once a week, but many people of one mobile operator come from ONE address; through a
+# relay all of its clients do. A limit of its own: the subscriptions' is counted apart.
+GEO_PATH = "/geo/{secret}/{name}"
+GEO_RATE_WINDOW_SECONDS = 600
+GEO_RATE_BURST = 60
+GEO_RATE_BURST_RELAY = 1200
+
 # Tokens are ``secrets.token_urlsafe(32)`` — 43 URL-safe characters. Anything
 # outside this shape cannot be a token we issued, so it is rejected before the
 # database is touched: a public endpoint must not turn junk paths into queries.
@@ -196,25 +210,23 @@ def token_fingerprint(token: str) -> str:
 
 
 class _TokenRedactingFilter(logging.Filter):
-    """Rewrites ``/sub/<token>`` into ``/sub/<redacted:fingerprint>`` in a record.
+    """Rewrites ``/sub/<token>`` into ``/sub/<redacted:fingerprint>`` in a record (and the secret
+    of ``/geo/<secret>`` the same way).
 
     Attached to ``aiohttp.access``, whose format string contains the request line
     — i.e. the token in full, on a logger this package does not control.
     """
 
-    _PATH_RE = re.compile(r"/sub/([A-Za-z0-9_-]{16,128})")
+    _PATH_RE = re.compile(r"/(sub|geo)/([A-Za-z0-9_-]{16,128})")
 
     def _redact(self, value: str) -> str:
-        return self._PATH_RE.sub(lambda m: f"/sub/<redacted:{token_fingerprint(m.group(1))}>", value)
+        return self._PATH_RE.sub(lambda m: f"/{m.group(1)}/<redacted:{token_fingerprint(m.group(2))}>", value)
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str) and "/sub/" in record.msg:
+        if isinstance(record.msg, str):
             record.msg = self._redact(record.msg)
         if record.args and isinstance(record.args, tuple):
-            record.args = tuple(
-                self._redact(arg) if isinstance(arg, str) and "/sub/" in arg else arg
-                for arg in record.args
-            )
+            record.args = tuple(self._redact(arg) if isinstance(arg, str) else arg for arg in record.args)
         return True
 
 
@@ -413,8 +425,10 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             return _not_found()
 
         try:
+            shelf = request.app[_GEO_KEY]
             rendered = render_subscription(view, config.settings, clock=request.app[_CLOCK_KEY],
-                                           user_agent=request.headers.get(hdrs.USER_AGENT))
+                                           user_agent=request.headers.get(hdrs.USER_AGENT), host=request.host,
+                                           serving=shelf.current() if shelf is not None else None)
         except SubscriptionRenderError as exc:
             # A malformed/incomplete child: serve nothing rather than a
             # subscription that is quietly missing a protocol.
@@ -458,6 +472,51 @@ async def _subscription_handler(request: web.Request) -> web.Response:
         # Final safety net: an unexpected fault still leaves as a plain 404, so
         # aiohttp never renders a 500 with a traceback to an internet client.
         logger.warning("subscription: unexpected error — answering 404", exc_info=True)
+        return _not_found()
+
+
+async def _geo_handler(request: web.Request) -> web.StreamResponse:
+    """Serve ``GET /geo/<secret>/geoip.dat`` and ``geosite.dat`` (and ``<file>.sha256``, which some apps
+    look for): the small files the routing profiles point at.
+
+    Neither a subscription nor its token is asked for: the files are the same for everybody and say
+    nothing of anybody. The secret keeps the address from being found; a wrong one, a file that is
+    not there and a switched-off endpoint are the same empty 404 as everything else here. The limit
+    is counted before the secret is looked at, so a 429 says nothing of it either.
+    """
+    config: SubscriptionConfig = request.app[_CONFIG_KEY]
+    try:
+        hubs = await request.app[_HUB_NETWORKS_KEY].get(request.app[_STORE_KEY]) if config.enabled else ()
+        through_relay = _hub_network(request.remote, hubs) is not None
+        try:
+            request.app[_LIMITER_KEY].check(_client_key(request), "geo", GEO_RATE_WINDOW_SECONDS,
+                                            burst=GEO_RATE_BURST_RELAY if through_relay else GEO_RATE_BURST)
+        except RateLimitExceeded as exc:
+            logger.warning("geo files: rate limit hit for %s %s, answering 429 (Retry-After: %ds)",
+                           "relay" if through_relay else "client", _bucket_tag(_client_key(request)), exc.retry_after)
+            return web.Response(status=429, text="", content_type="text/plain", headers={"Retry-After": str(exc.retry_after)})
+        shelf = request.app[_GEO_KEY]
+        serving = shelf.current() if shelf is not None and config.enabled else None
+        if shelf is None or serving is None or not hmac.compare_digest(
+                request.match_info["secret"].encode("utf-8", errors="replace"), serving.secret.encode("ascii")):
+            return _not_found()
+        name = request.match_info["name"]
+        kind = next((kind for kind, file_name in FILE_NAMES.items() if name in (file_name, f"{file_name}.sha256")), None)
+        if kind is None:
+            return _not_found()
+        file = serving.files[kind]
+        if name.endswith(".sha256"):
+            return web.Response(text=file.sha256, content_type="text/plain", headers={hdrs.CACHE_CONTROL: "no-cache"})
+        counter = request.app[_GEO_COUNTER_KEY]
+        own_check = request.headers.get(hdrs.USER_AGENT, "") == CHECK_USER_AGENT
+
+        def sent() -> None:
+            if counter is not None and not own_check:
+                counter.record(kind)
+
+        return GeoFileResponse(shelf.path(file), sent)
+    except Exception:
+        logger.warning("geo files: unexpected error — answering 404", exc_info=True)
         return _not_found()
 
 
@@ -654,13 +713,15 @@ def build_app(
     clock: Callable[[], float] = time.time,
     probe_connect: ProbeConnect = tcp_connect,
     hosts: HostCounter | None = None,
+    geo: GeoShelf | None = None,
+    geo_counter: DownloadCounter | None = None,
 ) -> web.Application:
-    """Build the aiohttp app with its two routes, ``GET /sub/{token}`` and
-    ``POST /relay/ssh-probe``.
+    """Build the aiohttp app with its routes, ``GET /sub/{token}``, ``GET /geo/{secret}/{name}``
+    and ``POST /relay/ssh-probe``. Without *geo* the second one finds nothing.
 
     No health route and no listing route on purpose: anything else on this
     process would be reachable from the internet once the public TLS listener is
-    on. The second route answers only the relays of the ``relays`` table, and
+    on. The last route answers only the relays of the ``relays`` table, and
     only about their own SSH ports (see :func:`_relay_ssh_probe_handler`).
     """
     install_log_guards()
@@ -685,6 +746,16 @@ def build_app(
             counter.flush()
 
         app.on_cleanup.append(_flush_hosts)
+    app[_GEO_KEY] = geo
+    app[_GEO_COUNTER_KEY] = geo_counter
+    if geo_counter is not None:
+        downloads = geo_counter
+
+        async def _flush_geo(_app: web.Application) -> None:
+            downloads.flush()
+
+        app.on_cleanup.append(_flush_geo)
     app.router.add_get("/sub/{token}", _subscription_handler)
+    app.router.add_get(GEO_PATH, _geo_handler)
     app.router.add_post(RELAY_PROBE_PATH, _relay_ssh_probe_handler)
     return app

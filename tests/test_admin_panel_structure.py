@@ -37,6 +37,7 @@ from bot.fsm.states import (
     MaintenanceStates,
     WarpConfigStates,
     WarpSplitStates,
+    GeoStates,
     KeyTemplateStates,
     RoutingStates,
 )
@@ -46,6 +47,7 @@ from bot.handlers import (
     admin_backup,
     admin_bundles,
     admin_dashboard,
+    admin_geo,
     admin_routing,
     admin_key_templates,
     admin_template_text,
@@ -91,6 +93,7 @@ from bot.keyboards import admin_relays as kb_rel
 from bot.keyboards import admin_resilience as kb_res
 from bot.keyboards import common as kb_common
 from bot.keyboards import keys as kb_keys
+from bot.keyboards import geo as kb_geo
 from bot.keyboards import routing as kb_rt
 from bot.keyboards import warp_keyboard as kb_warp
 from bot.keyboards import warp_split_keyboard as kb_split
@@ -102,6 +105,8 @@ from bot import nav, totp_gate, wizard_views as wv
 from services.cert import CertStatus
 from services.key_templates import MEMBERS, BundleTemplate, Placeholder, TemplateMember
 from services.key_templates_admin import SingleType, TemplateRow
+from services.geo_admin import GeoOverview, GeoState, OwnCategory
+from services.geo_serving import ServedFile, Serving
 from services.routing_admin import RoutingOverview, RoutingRow
 from services.routing_profiles import STARTER, RoutingProfile, RoutingSettings
 from services.packages import HostPackages, PackagesNotice, PackagesSettings
@@ -134,7 +139,7 @@ ROUTERS = [
     ssh_port, relay_hardening, relay_sshd, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, first_setup,
-    admin_bundles, admin_routing, admin_key_templates, admin_template_text, routing_rules, keys,
+    admin_bundles, admin_routing, admin_geo, admin_key_templates, admin_template_text, routing_rules, keys,
     key_bundles, proxy, callbacks,
 ]
 
@@ -256,6 +261,15 @@ def _rt_overview() -> RoutingOverview:
 def _rt_card(saved: bool = True) -> InlineKeyboardMarkup:
     row = _rt_overview().rows[1] if saved else None
     return kb_rt.card_keyboard(2 if saved else 0, dict(STARTER), row, changed=True, ready=True)
+
+
+_GEO_OWN = OwnCategory("my-direct", ("domain:a.example.net",), ("192.0.2.0/24",))
+
+
+def _geo_overview(on: bool = True) -> GeoOverview:
+    files = {kind: ServedFile(f"{kind}-0.dat", 9, "0" * 64, {"private": 1}) for kind in ("geoip", "geosite")}
+    return GeoOverview(GeoState(on=on, current="202612232203", previous="202612162203"), Serving(on, "s" * 32, 1, "202612232203", 1, files),
+                       {}, (), {}, (_GEO_OWN,), False, True)
 
 
 _S = AdminCreateKeyStates
@@ -421,6 +435,15 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("aio_confirm", lambda: kb_aio.admin_bundles_confirm_keyboard(), None),
     ("aio_back", kb_aio.admin_bundles_back_keyboard, None),
     ("rt_menu", lambda: kb_rt.menu_keyboard(_rt_overview()), None),
+    *[(f"geo_menu:{on}", lambda on=on: kb_geo.menu_keyboard(_geo_overview(on)), None) for on in (True, False)],
+    *[(f"geo_confirm:{verb}", lambda verb=verb: kb_geo.confirm_keyboard("x", f"geo:{verb}"), None)
+      for verb in ("okon", "okoff", "okback:202612162203", "okod:my-direct")],
+    ("geo_when", lambda: kb_geo.schedule_keyboard(GeoState(every="week"), [(n, str(n)) for n in range(7)]), None),
+    ("geo_own", lambda: kb_geo.own_keyboard([_GEO_OWN]), GeoStates.name.state),
+    ("geo_own_card", lambda: kb_geo.own_card_keyboard("my-direct"), None),
+    *[(f"geo_own_draft:{saved}", lambda saved=saved: kb_geo.own_draft_keyboard("my-direct", saved=saved), GeoStates.entries.state)
+      for saved in (True, False)],
+    ("geo_back", kb_geo.back_keyboard, GeoStates.look.state),
     ("rt_card", _rt_card, RoutingStates.draft.state),
     ("rt_card_new", lambda: _rt_card(saved=False), RoutingStates.draft.state),
     ("rt_way", lambda: kb_rt.way_keyboard(2, "direct", [f"domain:a{n}.example.net" for n in range(60)], 1), RoutingStates.draft.state),
@@ -601,6 +624,10 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("relay_card_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_card_keyboard(_relay())), "admin:relays~w"),
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, "admin:grp:infra"),
     ("rt_menu", lambda: kb_rt.menu_keyboard(_rt_overview()), "admin:aio"),
+    ("geo_menu", lambda: kb_geo.menu_keyboard(_geo_overview()), "rt:menu"),
+    ("geo_when", lambda: kb_geo.schedule_keyboard(GeoState(), []), "geo:menu"),
+    ("geo_own", lambda: kb_geo.own_keyboard([]), "geo:menu"),
+    ("geo_own_card", lambda: kb_geo.own_card_keyboard("my-direct"), "geo:own"),
     ("rt_card", _rt_card, "rt:menu"),
     ("rt_way", lambda: kb_rt.way_keyboard(2, "proxy", [], 0), "rt:p:2"),
     ("rt_field", lambda: kb_rt.field_keyboard(2, "dns"), "rt:p:2"),
@@ -643,7 +670,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule,
-                 admin_servers, admin_routing, admin_key_templates, admin_template_text, admin_resilience]
+                 admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}

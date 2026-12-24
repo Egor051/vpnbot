@@ -243,6 +243,21 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     # ── relay: screens and drafts; every change is gated (relay_*) ─────────────
     "admin_relays.relays_panel": "view: the relay list",
     "admin_relays.relay_card": "view: a relay's page",
+    # ── the geo files (docs/geo-files.md): what the people's apps get is gated (routing) ─
+    "admin_geo.geo_menu": "view: what stands and where it is from",
+    "admin_geo.geo_plan": "view: what a switch or the release before changes; the run is gated (routing)",
+    "admin_geo.geo_update": "safe: the latest release of the one fixed source, checked by its sha256; the schedule takes it by itself anyway",
+    "admin_geo.geo_schedule": "safe: when the files are looked for; the files themselves do not change",
+    "admin_geo.geo_own": "view: the admin's own categories",
+    "admin_geo.geo_own_card": "view: one category",
+    "admin_geo.geo_own_new": "step: asks for a name",
+    "admin_geo.geo_own_name": "step: the name of a new category; the save is gated (routing)",
+    "admin_geo.geo_own_edit": "step: asks for the entries",
+    "admin_geo.geo_own_entries": "step: the entries, nothing written; the save is gated (routing)",
+    "admin_geo.geo_own_delete_plan": "view: what goes; the delete is gated (routing)",
+    "admin_geo.geo_check": "view: fetches the public files as an app would",
+    "admin_geo.geo_look_ask": "step: asks for a site or an address",
+    "admin_geo.geo_look": "view: which rule takes it",
     # ── the routing rules (docs/routing.md): every change goes into an unsaved copy in the dialog, the
     #    save of it and every switch are gated (routing) ─
     "admin_routing.routing_menu": "view: the profiles and whether the rules are on",

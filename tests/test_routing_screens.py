@@ -106,7 +106,7 @@ async def test_the_rules_are_off_until_the_plan_is_confirmed(env: _Env) -> None:
     menu = await _press(env, panel.routing_menu, "rt:menu")
     text, markup = menu.message.edits[-1]
     assert t("rt_menu_off") in text and "RU без VPN" in text
-    assert _callbacks(markup) == ["rt:on", "rt:p:1", "rt:new", "rt:v2:1", "admin:aio"]
+    assert _callbacks(markup) == ["rt:on", "rt:p:1", "rt:new", "geo:menu", "rt:v2:1", "admin:aio"]
     plan = await _press(env, panel.routing_switch_plan, "rt:on")
     assert "настоящий IP" in plan.message.edits[-1][0] and "заменит тот" in plan.message.edits[-1][0]
     assert _callbacks(plan.message.edits[-1][1]) == ["rt:okon", "rt:menu"]

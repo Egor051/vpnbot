@@ -24,6 +24,8 @@ from services import routing_profiles as rp
 from services.audit import AuditService
 from services.document_text import Problem
 from services.errors import InvalidOperation
+from services.geo_admin import GeoService
+from services.geo_serving import undressed
 from services.key_templates import BundleTemplate
 from services.routing_document import parse_profile
 from services.routing_profiles import RoutingChoice, RoutingProfile, RoutingSettings
@@ -85,10 +87,11 @@ class RoutingService:
         self, *, repo: RoutingRepository, templates: KeyTemplateRepository, bundles: KeyBundleRepository,
         users: UserService, audit: AuditService, clock: ClockProvider,
         bundle_for: Callable[[int, int], Awaitable[KeyBundle]], key_for: Callable[[int, int], Awaitable[VpnKey]],
-        in_bundle: Callable[[int], Awaitable[bool]],
+        in_bundle: Callable[[int], Awaitable[bool]], geo: GeoService | None = None,
     ) -> None:
         """*bundle_for* / *key_for* (actor, id): the subscription / the key the actor may see, or an error.
-        *in_bundle*: whether a key belongs to a subscription, which has rules of its own."""
+        *in_bundle*: whether a key belongs to a subscription, which has rules of its own.
+        *geo*: the geo files the rules are looked up in (docs/geo-files.md); it follows every change."""
         self.repo = repo
         self.templates = templates
         self.bundles = bundles
@@ -98,6 +101,7 @@ class RoutingService:
         self.bundle_for = bundle_for
         self.key_for = key_for
         self.in_bundle = in_bundle
+        self.geo = geo
         # From a check to the write that relies on it.
         self._lock = asyncio.Lock()
 
@@ -148,13 +152,26 @@ class RoutingService:
         name = data.get(rp.NAME)
         if isinstance(name, str) and any(profile.name.casefold() == name.casefold() for profile in others):
             found.append(Problem(InvalidOperation("the name is taken", key="rt_err_name_taken", params={"name": name[:rp.NAME_MAX]})))
+        if self.geo is not None and not found:
+            found += [Problem(error) for error in await self.geo.problems(data)]
         return tuple(found)
+
+    async def _follow(self) -> None:
+        """What the profiles in use name changed: the geo files the bot gives follow."""
+        if self.geo is not None:
+            await self.geo.follow()
+
+    async def link(self, client: str, data: Mapping[str, Any]) -> str:
+        """The link that adds the profile to *client*, as the subscription would carry it."""
+        return rp.link(client, data if self.geo is None else await self.geo.dress(data))
 
     async def draft(self, actor_user_id: int, profile_id: int, data: Mapping[str, Any]) -> RoutingDraft:
         """*data* checked as a new state of the profile (0: as a new one). Nothing is written."""
         await self.users.require_superadmin(actor_user_id)
         old = await self._get(profile_id) if profile_id else None
-        new = dict(data) if old is None else rp.changed(data, **{rp.NAME: old.name})
+        new = undressed(data)
+        if old is not None:
+            new = rp.changed(new, **{rp.NAME: old.name})
         return RoutingDraft(new, await self._problems(new, profile_id), old, rp.version(old.data) if old is not None else "")
 
     async def draft_text(self, actor_user_id: int, profile_id: int, text: str, base: Mapping[str, Any]) -> RoutingDraft:
@@ -189,6 +206,7 @@ class RoutingService:
                     return old
                 await self.repo.save(old.id, new, now=self.clock.now())
                 saved = await self._get(old.id)
+        await self._follow()
         await self._audit(actor_user_id, "routing_profile_updated" if old is not None else "routing_profile_created",
                           {"profile_id": saved.id, "name": saved.name})
         return saved
@@ -204,6 +222,7 @@ class RoutingService:
             await self.repo.delete(profile_id)
             if settings.default == profile_id:
                 await self.repo.save_settings(replace(settings, default=0))
+        await self._follow()
         await self._audit(actor_user_id, "routing_profile_deleted", {"profile_id": profile_id, "name": profile.name})
 
     async def set_default(self, actor_user_id: int, profile_id: int) -> None:
@@ -213,6 +232,7 @@ class RoutingService:
             for problem in rp.check(profile.data):
                 raise problem.error
             await self.repo.save_settings(replace(await self.repo.settings(), default=profile_id))
+        await self._follow()
         await self._audit(actor_user_id, "routing_default_changed", {"profile_id": profile_id, "name": profile.name})
 
     async def save_export(self, actor_user_id: int, profile_id: int, text: str | None) -> None:
@@ -268,6 +288,7 @@ class RoutingService:
                 return template
             await self.templates.set_routing(template_id, new, now=self.clock.now())
             template = await self._template(template_id)
+        await self._follow()
         await self._audit(actor_user_id, "routing_template_choice", {
             "template_id": template_id, "none": new.none, "profile_id": new.profile})
         return template
@@ -325,7 +346,7 @@ class RoutingService:
         profile = await self.for_key(await self.key_for(actor_user_id, key_id))
         if profile is None:
             raise InvalidOperation("no rules for this key", key="rt_err_not_offered")
-        return rp.link(client, profile.data)
+        return await self.link(client, profile.data)
 
     async def _audit(self, actor: int, action: str, details: dict[str, object], bundle_id: int | None = None) -> None:
         await self.audit.write_best_effort(actor_user_id=actor, action=action, entity_type=AuditEntityType.KEY_BUNDLE,

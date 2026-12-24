@@ -35,7 +35,9 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.geo import geo_failed_text
+from bot.keyboards import geo as geo_keyboards
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -95,6 +97,8 @@ from services.key_bundle_views import KeyBundleViewService
 from services.key_bundles import KeyBundleService
 from services.key_naming import SingleNames
 from services.key_templates_admin import KeyTemplateService
+from services.errors import ServiceError
+from services.geo_admin import GeoService
 from services.routing_admin import RoutingService
 from services.key_expiry import KeyExpiryService
 from services.maintenance import MaintenanceService
@@ -759,11 +763,16 @@ async def _build_app(
         settings=settings,
         audit=audit_service,
     )
+    # The geo files the routing rules are looked up in (docs/geo-files.md).
+    geo_service = GeoService(
+        store=db, routing=RoutingRepository(db), templates=key_templates_repo, users=user_service, audit=audit_service,
+        settings=settings, relays=lambda: relay_catalog.snapshot,
+    )
     # The routing rules the subscriptions carry (docs/routing.md).
     routing_service = RoutingService(
         repo=RoutingRepository(db), templates=key_templates_repo, bundles=key_bundles_repo, users=user_service,
         audit=audit_service, clock=clock, bundle_for=key_bundle_view_service.get_for_actor,
-        key_for=vpn_key_service.get_for_actor, in_bundle=vpn_keys_repo.is_bundle_member,
+        key_for=vpn_key_service.get_for_actor, in_bundle=vpn_keys_repo.is_bundle_member, geo=geo_service,
     )
     trial_access_service = TrialAccessService(
         trial_requests=trial_requests_repo,
@@ -1208,6 +1217,10 @@ async def _build_app(
     # Long operations the bot watches across a lost connection and its own restart
     # (services/tracked_ops.py): a relay's deploy, a relay's packages upgrade.
     tracked_ops = TrackedOps(db)
+    # The scheduled update of the geo files, in the background.
+    geo_service.cert_names = lambda: relay_failover_service.coverage.names
+    geo_service.spawn = lambda work: tracked_ops.spawn(work, name="geo-scheduled")
+    wizard_service.add_tick_hook(geo_service.tick)
     # «📦 Пакеты» (services/packages.py, docs/packages.md): the daily checks (main's
     # check.json, the relays' summaries), the main server's upgrade as a wizard run, the
     # relays' through their agents (followed with tracked_ops), the mode and its window.
@@ -1328,6 +1341,7 @@ async def _build_app(
         display_zone=display_zone_service,
         key_templates=key_template_service,
         routing=routing_service,
+        geo=geo_service,
         servers=server_service,
     )
 
@@ -1370,6 +1384,11 @@ async def _build_app(
         await deliver_to_admins(bot, settings.admin_ids, offer_text(domain, wildcard), offer_keyboard(wildcard))
 
     wildcard_offer.notify = _wildcard_notify
+
+    async def _geo_notify(error: ServiceError) -> None:
+        await broadcast_to_admins(bot, settings.admin_ids, geo_failed_text(error), geo_keyboards.back_keyboard())
+
+    geo_service.notify = _geo_notify
 
     async def _packages_notify(notice: PackagesNotice) -> None:
         # Raises when no admin got it: the notice is then not remembered and is told again.
@@ -1493,6 +1512,7 @@ async def _build_app(
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
     dp.include_router(admin_routing.router)
+    dp.include_router(admin_geo.router)
     dp.include_router(admin_key_templates.router)
     dp.include_router(admin_template_text.router)
     dp.include_router(routing_rules.router)
@@ -1504,6 +1524,7 @@ async def _build_app(
     admin_relays.install_relay_deploy_resumer(bot, services)
     admin_key_templates.install_bulk_resumer(bot, services)
     admin_resilience.install_drill_resumer(bot, services)
+    admin_geo.install_geo_resumer(bot, services)
 
     return bot, dp, db, backend_health, services
 

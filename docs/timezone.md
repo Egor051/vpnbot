@@ -39,6 +39,7 @@ technical details, and an English helper text that says «UTC» itself.
 - the scheduled reboot of main and of every relay ([relay.md](relay.md#scheduled-reboot)). Two times with
   an arrow: systemd has the first one until the relay's next update brings the second;
 - the scheduled backup: how often, the last one, about when the next ([backup-restore.md](backup-restore.md));
+- the update of the geo files, while the bot gives them out ([geo-files.md](geo-files.md));
 - main's daily checks. Each starts at a random moment of the interval shown.
 
 ### The window and the reboots

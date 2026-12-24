@@ -12,6 +12,8 @@ from subscription_server.config import (
     build_ssl_context,
     load_config,
 )
+from services.geo_serving import GEO_ROOT
+from subscription_server.geo import GeoShelf, counter_from_env
 from subscription_server.server import build_app
 from subscription_server.store import ReadOnlyBundleStore
 from utils.optimize_guard import refuse_optimized
@@ -26,6 +28,9 @@ logger = logging.getLogger("subscription_server")
 # connections to exhaust the memory of the 1 GB host. A VPN client fetches one
 # URL and goes, so 15 s costs it nothing. (audit Z10-002)
 KEEPALIVE_TIMEOUT = 15.0
+# A stop waits this long for the answers that are still going out: a geo file on a slow phone must
+# not hold up a restart (the app asks again).
+SHUTDOWN_TIMEOUT = 5.0
 
 
 def make_runner(app: web.Application, *, keepalive_timeout: float = KEEPALIVE_TIMEOUT) -> web.AppRunner:
@@ -35,7 +40,7 @@ def make_runner(app: web.Application, *, keepalive_timeout: float = KEEPALIVE_TI
     prints the request line, and the request line contains the subscription
     token. It must never reach a log file.
     """
-    return web.AppRunner(app, access_log=None, keepalive_timeout=keepalive_timeout)
+    return web.AppRunner(app, access_log=None, keepalive_timeout=keepalive_timeout, shutdown_timeout=SHUTDOWN_TIMEOUT)
 
 
 async def _listen(site: web.TCPSite, where: str) -> None:
@@ -95,7 +100,7 @@ async def _run(config: SubscriptionConfig) -> None:
         logger.warning("SUBSCRIPTION_ENABLED=false — every request will be answered with 404")
     store = ReadOnlyBundleStore(config.db_path)
     await store.connect()
-    app = build_app(store, config)
+    app = build_app(store, config, geo=GeoShelf(GEO_ROOT), geo_counter=counter_from_env())
     runner = make_runner(app)
     await runner.setup()
     try:

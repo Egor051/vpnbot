@@ -20,6 +20,7 @@ from aiogram.types import CallbackQuery, Message
 
 from bot.container import Services
 from bot.fsm.states import DisplayZoneStates
+from bot.geo import schedule_text
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
@@ -77,11 +78,17 @@ async def _backup(services: Services) -> str:
     return backup_line(every, last, following)
 
 
+async def _geo(services: Services) -> str:
+    geo = getattr(services, "geo", None)
+    state = await geo.state() if geo is not None else None
+    return schedule_text(state) if state is not None and state.on else ""
+
+
 async def _show_schedule(callback: CallbackQuery, services: Services, notice: str = "") -> None:
     packages = _packages(services)
     settings = await packages.settings()
     text, markup = schedule_screen(settings, mode_text(settings.mode, await packages.mode_idle()), await packages.reboots(), await _backup(services),
-                                   daily_timers(datetime.now().astimezone().utcoffset()), notice)
+                                   daily_timers(datetime.now().astimezone().utcoffset()), notice, await _geo(services))
     await safe_edit_message_text(callback.message, text, reply_markup=markup)
 
 
