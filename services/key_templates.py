@@ -37,6 +37,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
+from services.routing_profiles import DEFAULT_ROUTING, RoutingChoice
 from services.errors import InvalidOperation
 
 MEMBERS: tuple[str, ...] = ("xray_tcp", "hysteria2", "xray_http_base", "xray_http_multi", "xray_http_antisib")
@@ -125,6 +126,8 @@ class BundleTemplate:
     is_default: bool = False
     visibility: str = "approved"
     description_en: str = ""
+    # The routing rules of its subscriptions (docs/routing.md).
+    routing: RoutingChoice = DEFAULT_ROUTING
 
     @property
     def factory(self) -> str | None:

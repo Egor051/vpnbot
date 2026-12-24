@@ -43,6 +43,8 @@ def _row_to_key_bundle(row: Row | None) -> KeyBundle | None:
         if "kind" in row.keys() and row["kind"]
         else KeyBundleKind.EXTENDED,
         template_id=int(row["template_id"]) if "template_id" in row.keys() and row["template_id"] is not None else None,
+        routing_none=bool(row["routing_none"]) if "routing_none" in row.keys() else False,
+        routing_stopped_at=int(row["routing_stopped_at"] or 0) if "routing_stopped_at" in row.keys() else 0,
     )
 
 
@@ -161,19 +163,38 @@ class KeyBundleRepository:
         self, bundle_id: int, kind: KeyBundleKind | str, *, now: str, template_id: int | None
     ) -> None:
         """Change a bundle's kind and template — only the admin composition reconcile does
-        this. *template_id* None: no template (the kind is its composition).
+        this. *template_id* None: no template (the kind is its composition). A move to a template
+        without routing rules notes when, for the apps to be told (docs/routing.md).
 
         Validated here for the same reason as in :meth:`create`: the column has
         no CHECK, so this and ``create`` are the only guards on its vocabulary.
         """
         kind = KeyBundleKind(kind)
         cursor = await self.db.conn.execute(
-            "UPDATE key_bundles SET kind = ?, updated_at = ?, template_id = ? WHERE id = ?",
-            (kind.value, now, template_id, bundle_id),
+            """
+            UPDATE key_bundles SET kind = ?, updated_at = ?, template_id = ?,
+              routing_stopped_at = CASE
+                WHEN routing_none = 1 OR template_id IS ? THEN routing_stopped_at
+                WHEN NOT COALESCE((SELECT routing_none FROM bundle_templates WHERE id = ?), 0) THEN 0
+                WHEN (SELECT routing_none FROM bundle_templates WHERE id = key_bundles.template_id) = 1
+                  THEN MAX(routing_stopped_at,
+                           (SELECT routing_stopped_at FROM bundle_templates WHERE id = key_bundles.template_id))
+                ELSE COALESCE(CAST(strftime('%s', ?) AS INTEGER), 0) END
+            WHERE id = ?
+            """,
+            (kind.value, now, template_id, template_id, template_id, now, bundle_id),
         )
         await self.db.commit()
         if cursor.rowcount == 0:
             raise RuntimeError(f"Key bundle {bundle_id} not found")
+
+    async def set_routing(self, bundle_id: int, *, none: bool, stopped_at: int, now: str) -> None:
+        """Whether the owner wants no routing rules, and since when (docs/routing.md)."""
+        await self.db.conn.execute(
+            "UPDATE key_bundles SET routing_none = ?, routing_stopped_at = ?, updated_at = ? WHERE id = ?",
+            (int(none), stopped_at, now, bundle_id),
+        )
+        await self.db.commit()
 
     async def attach_key_to_bundle(self, key_id: int, bundle_id: int, now: str) -> None:
         """Point a VPN key at a bundle. The FK (RESTRICT) guarantees the bundle exists."""

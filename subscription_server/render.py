@@ -21,6 +21,15 @@ from services.key_naming import (
 )
 from services.relay import RelayCatalog, RelaySnapshot
 from services.xray import XrayService
+from services.routing_profiles import (
+    DEFAULT_ROUTING,
+    RoutingChoice,
+    check,
+    client_of,
+    header_value,
+    off_value,
+    saying_off,
+)
 from subscription_server.store import BundleView
 from utils.dns_names import covers
 
@@ -225,9 +234,11 @@ def _hysteria2_link(
 
 
 def render_subscription(
-    view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time
+    view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time, user_agent: str | None = None,
 ) -> RenderedSubscription:
     """Build the full base64 subscription body and its headers.
+
+    *user_agent*: which app asks — the ``routing`` header is written for it (:func:`routing_header`).
 
     Raises :class:`SubscriptionRenderError` when the bundle has nothing to serve
     or any child fails to render — the caller must translate that into a 404 with
@@ -237,7 +248,44 @@ def render_subscription(
     if not links:
         raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
     body = base64.b64encode("\n".join(links).encode("utf-8")).decode("ascii")
-    return RenderedSubscription(body=body, headers=_headers(view, settings), link_count=len(links))
+    headers = _headers(view, settings)
+    routing = routing_header(view, settings, user_agent, now=int(clock()))
+    if routing is not None:
+        headers["routing"] = routing
+    return RenderedSubscription(body=body, headers=headers, link_count=len(links))
+
+
+def routing_header(view: BundleView, settings: Settings, user_agent: str | None, *, now: int) -> str | None:
+    """What the ``routing`` header says to the app that asks (docs/routing.md); None: no header.
+
+    None while the admin has never switched the rules on, for an app the bot does not know, and —
+    with a WARNING — for a profile that cannot be sent: whatever is wrong with the rules, the
+    person's keys are served.
+    """
+    if view.routing is None:
+        return None
+    try:
+        client = client_of(user_agent)
+        if client is None:
+            return None
+        template = view.template.routing if view.template is not None else DEFAULT_ROUTING
+        own = RoutingChoice(none=view.bundle.routing_none, stopped_at=view.bundle.routing_stopped_at)
+        if not view.routing.settings.on or template.none or own.none:
+            period = settings.subscription_update_interval_hours * 3600
+            created = int(datetime.fromisoformat(view.bundle.created_at).timestamp())
+            off = saying_off(view.routing.settings, template, own, created=created, now=now, period=period)
+            return off_value(client) if off else None
+        profile = view.routing.profile
+        if profile is None:
+            logger.warning("subscription: bundle_id=%s — its routing profile is gone, no rules are sent", view.bundle.id)
+            return None
+        problems = check(profile.data)
+        if problems:
+            raise problems[0].error
+        return header_value(client, profile, v2raytun=view.routing.settings.v2raytun)
+    except Exception as exc:
+        logger.warning("subscription: bundle_id=%s — the routing rules cannot be sent, served without them: %s", view.bundle.id, exc)
+        return None
 
 
 def _headers(view: BundleView, settings: Settings) -> dict[str, str]:

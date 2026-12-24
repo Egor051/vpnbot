@@ -413,7 +413,8 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             return _not_found()
 
         try:
-            rendered = render_subscription(view, config.settings, clock=request.app[_CLOCK_KEY])
+            rendered = render_subscription(view, config.settings, clock=request.app[_CLOCK_KEY],
+                                           user_agent=request.headers.get(hdrs.USER_AGENT))
         except SubscriptionRenderError as exc:
             # A malformed/incomplete child: serve nothing rather than a
             # subscription that is quietly missing a protocol.

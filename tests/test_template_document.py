@@ -17,9 +17,9 @@ from services.key_templates import (
     PLACEHOLDERS_MAX,
     BundleTemplate,
     Placeholder,
-    TemplateError,
     TemplateMember,
 )
+from services.document_text import DocumentError
 from services.template_document import (
     FILE_MAX_BYTES,
     PROBLEMS_MAX,
@@ -223,7 +223,7 @@ def test_a_file_of_another_editor_is_read(encoding: str) -> None:
     pytest.param(b"x" * (FILE_MAX_BYTES + 1), "tpl_doc_err_file_size", id="too_large"),
 ])
 def test_what_is_not_a_text_is_refused(data: bytes, key: str) -> None:
-    with pytest.raises(TemplateError) as refused:
+    with pytest.raises(DocumentError) as refused:
         decode(data)
     assert refused.value.key == key
 

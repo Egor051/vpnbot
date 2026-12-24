@@ -23,6 +23,7 @@ from urllib.parse import quote
 
 from bot.availability import Availability
 from bot.container import Services
+from bot.person_routing import person_line, person_notices
 from bot.formatters import (
     bundle_card_text,
     bundle_note_for_viewer,
@@ -45,6 +46,7 @@ from services.key_bundles import (
     member_protocol,
     served_children,
 )
+from services.routing_admin import PersonRouting
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from services.template_text import template_title
 from utils.display_time import DATETIME_S, when
@@ -239,11 +241,13 @@ def bundle_detail_text(
     views: list[KeyTrafficStatsView] | None = None,
     relays: RelaySnapshot = EMPTY_RELAYS,
     template_name: str | None = None,
+    routing: PersonRouting | None = None,
 ) -> str:
     """The full bundle screen: card, what is inside it, its traffic, its notices.
 
     *template_name* is the template the subscription belongs to
-    (:func:`bundle_template_name`); it replaces the kind in the kind row.
+    (:func:`bundle_template_name`); it replaces the kind in the kind row. *routing*: the rules
+    it carries (:func:`bot.person_routing.person_routing`).
 
     «Состав» is what the subscription SERVES — :func:`_composition_block`, with
     *relays* (the servers and their policies) exactly as the endpoint reads them. The
@@ -267,6 +271,8 @@ def bundle_detail_text(
     if expires_at:
         lines.append(f"{t('field_expires')}: {h(format_expiry_date(expires_at))}")
     lines.append(f"{t('field_note')}: {h(note or t('none'))}")
+    if routing is not None:
+        lines.append(person_line(routing))
     lines.append("")
     lines.append(_composition_block(bundle, keys, relays))
     lines.append("")
@@ -335,6 +341,7 @@ def bundle_created_text(
     available: Availability,
     relays: RelaySnapshot = EMPTY_RELAYS,
     backup_host: str | None = None,
+    routing: PersonRouting | None = None,
 ) -> str:
     """What the user gets after a successful create — including a partial one.
 
@@ -365,7 +372,7 @@ def bundle_created_text(
         lines.append(t("bundle_created_skipped", skipped=h(skipped)))
     lines.append("")
     lines.extend(_subscription_block(result.bundle, settings, backup_host))
-    _with_notices(lines, bundle_notices(available, with_marks_legend=marks_legend_for(result.bundle)))
+    _with_notices(lines, [*person_notices(routing), *bundle_notices(available, with_marks_legend=marks_legend_for(result.bundle))])
     return "\n".join(lines)
 
 
@@ -391,10 +398,11 @@ def _subscription_block(bundle: KeyBundle, settings: Settings, backup_host: str 
 
 def bundle_config_text(
     bundle: KeyBundle, settings: Settings, available: Availability, *, backup_host: str | None = None,
+    routing: PersonRouting | None = None,
 ) -> str:
     """The sub-URL screen (and the second URL, through an internal relay, when there is one)."""
     lines = [f"<b>{h(bundle_title(bundle))}</b>", "", *_subscription_block(bundle, settings, backup_host)]
-    _with_notices(lines, bundle_notices(available, with_marks_legend=marks_legend_for(bundle)))
+    _with_notices(lines, [*person_notices(routing), *bundle_notices(available, with_marks_legend=marks_legend_for(bundle))])
     return "\n".join(lines)
 
 

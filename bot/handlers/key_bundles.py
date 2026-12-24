@@ -51,6 +51,7 @@ from bot.messages import (
     safe_edit_message_text,
     send_config_with_qr,
 )
+from bot.person_routing import person_routing
 from bot.private_chat import ensure_private_callback
 from bot.rate_limit import RateLimiter
 from i18n import t
@@ -75,26 +76,34 @@ async def open_bundle(callback: CallbackQuery, services: Services, rate_limiter:
         require_subscription_ui(services)
         bundle_id = _bundle_id(callback.data)
         await safe_callback_answer(callback)
-        bundle = await services.key_bundle_views.get_for_actor(callback.from_user.id, bundle_id)
-        keys = await services.key_bundle_views.list_keys_for_actor(callback.from_user.id, bundle_id)
-        views = await stats_views_for_screen(services, rate_limiter, callback.from_user.id, keys)
-        await safe_edit_message_text(
-            callback.message,
-            bundle_detail_text(
-                bundle,
-                keys,
-                viewer_user_id=callback.from_user.id,
-                available=await current_availability(services),
-                views=views,
-                relays=services.relays.snapshot,
-                template_name=await bundle_template_name(services, bundle),
-            ),
-            reply_markup=bundle_actions_keyboard(
-                bundle, has_vless=bundle_has_vless(keys),
-                personal=await personal_template_offered(services, callback.from_user.id)),
-        )
+        await show_bundle_card(callback, services, rate_limiter, bundle_id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+async def show_bundle_card(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter, bundle_id: int) -> None:
+    """The card, for whoever may see it; also after a change of its routing (bot/handlers/routing_rules.py)."""
+    actor = callback.from_user.id
+    bundle = await services.key_bundle_views.get_for_actor(actor, bundle_id)
+    keys = await services.key_bundle_views.list_keys_for_actor(actor, bundle_id)
+    views = await stats_views_for_screen(services, rate_limiter, actor, keys)
+    routing = await person_routing(services, bundle)
+    await safe_edit_message_text(
+        callback.message,
+        bundle_detail_text(
+            bundle,
+            keys,
+            viewer_user_id=actor,
+            available=await current_availability(services),
+            views=views,
+            relays=services.relays.snapshot,
+            template_name=await bundle_template_name(services, bundle),
+            routing=routing,
+        ),
+        reply_markup=bundle_actions_keyboard(
+            bundle, has_vless=bundle_has_vless(keys),
+            personal=await personal_template_offered(services, actor), routing=routing),
+    )
 
 
 @router.callback_query(F.data.startswith("bundle:show:"))
@@ -131,13 +140,14 @@ async def show_bundle_config(
             state, bundle_id, CONFIG_DOC_KIND_BUNDLE
         )
         await safe_callback_answer(callback, t("config_already_sent") if duplicate else None)
+        routing = await person_routing(services, bundle)
         await safe_edit_message_text(
             callback.message,
             bundle_config_text(bundle, services.settings, await current_availability(services),
-                               backup_host=subscription_backup_host(services)),
+                               backup_host=subscription_backup_host(services), routing=routing),
             reply_markup=bundle_actions_keyboard(
                 bundle, has_vless=bundle_has_vless(keys),
-                personal=await personal_template_offered(services, callback.from_user.id)),
+                personal=await personal_template_offered(services, callback.from_user.id), routing=routing),
         )
         if url is None:
             # No reachable listener — the card already says so; there is no URL to

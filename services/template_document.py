@@ -38,13 +38,26 @@ Every reader goes to the end and returns all its problems with their line number
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from i18n import t, use_locale
+from services.document_text import (
+    FILE_MAX_BYTES,
+    PROBLEMS_MAX,
+    Problem,
+    Reader,
+    decode,
+)
+from services.document_text import comments as _comments
+from services.document_text import digest as _digest
+from services.document_text import head as _head
+from services.document_text import lines_of as _lines
+from services.document_text import norm as _norm
+from services.document_text import reading as _reading
+from services.document_text import shown as _shown
+from services.document_text import word as _word
 from services.key_templates import (
     MEMBERS,
     PLACEHOLDERS_MAX,
@@ -55,19 +68,14 @@ from services.key_templates import (
     ROUTE_RELAYS,
     BundleTemplate,
     Placeholder,
-    TemplateError,
     TemplateMember,
     dump_members,
     dump_placeholders,
     route_ok,
 )
-from services.template_text import LANGUAGES, normalize_description, template_title, titles_of
+from services.template_text import normalize_description, template_title, titles_of
 
-# A file larger than any template there can be (40 members, two descriptions) is not read.
-FILE_MAX_BYTES = 128 * 1024
-# After so many problems the rest of a document says nothing new.
-PROBLEMS_MAX = 100
-_SHOWN = 40
+__all__ = ["FILE_MAX_BYTES", "PROBLEMS_MAX", "Problem", "decode"]  # as well as everything defined here
 
 # How a member is written, then what else is read.
 MEMBER_WORDS: dict[str, tuple[str, ...]] = {
@@ -83,16 +91,7 @@ _FIELDS = ("name", "version", "kind", "visibility", "description", "description_
 _KIND_WORDS = {"basic": "basic", "extended": "extended"}
 _VISIBILITY_WORDS = {"approved": "everybody", "admins": "admins"}
 _RELAY_RE = re.compile(r"^relay\s*:\s*(\S+)$")
-_DASHES = str.maketrans(dict.fromkeys("‐‑‒–—−", "-"))
 _PLACEHOLDER_LINE_RE = re.compile(r"^([^\s=@]{1,64})\s*(?:@\s*([^\s=]{1,64})\s*)?=\s*(.*)$")
-
-
-@dataclass(frozen=True, slots=True)
-class Problem:
-    """What is wrong, and on which line (None: with the document as a whole)."""
-
-    error: TemplateError
-    line: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,30 +131,6 @@ class SettingsDoc:
 # ── words ────────────────────────────────────────────────────────────────────
 
 
-def _spellings(key: str) -> tuple[str, ...]:
-    return tuple(word.strip() for word in t(key).split("|"))
-
-
-def _norm(text: str) -> str:
-    return " ".join(text.translate(_DASHES).casefold().split())
-
-
-def _reading(prefix: str, names: Mapping[str, str]) -> dict[str, str]:
-    """{a word in any language, normalised: its meaning} for the keys ``<prefix><name>``."""
-    out: dict[str, str] = {}
-    for language in LANGUAGES:
-        with use_locale(language):
-            for meaning, name in names.items():
-                for word in _spellings(prefix + name):
-                    out[_norm(word)] = meaning
-    return out
-
-
-def _word(key: str) -> str:
-    """How it is written in the reader's language."""
-    return _spellings(key)[0]
-
-
 def member_word(member: str) -> str:
     return MEMBER_WORDS.get(member, (member,))[0]
 
@@ -164,15 +139,7 @@ def route_word(route: str) -> str:
     return _word(f"tpl_doc_route_{_ROUTE_WORDS[route]}") if route in _ROUTE_WORDS else route
 
 
-def _shown(value: str) -> str:
-    return value if len(value) <= _SHOWN else value[: _SHOWN - 1] + "…"
-
-
 # ── versions ─────────────────────────────────────────────────────────────────
-
-
-def _digest(*parts: str) -> str:
-    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()[:8]
 
 
 def template_version(template: BundleTemplate) -> str:
@@ -200,10 +167,6 @@ def _table(rows: Sequence[tuple[str, str, str | None]]) -> list[str]:
     first = max((len(row[0]) for row in rows), default=0)
     second = max((len(row[1]) for row in rows), default=0)
     return [f"{a:<{first}} | {b:<{second}} | {c or ''}".rstrip() for a, b, c in rows]
-
-
-def _comments(key: str, **params: str) -> list[str]:
-    return [f"# {line}" for line in t(key, **params).split("\n")]
 
 
 def _who_word(visibility: str) -> str:
@@ -247,53 +210,14 @@ def write_singles(singles: Mapping[str, tuple[str, str | None]]) -> str:
 # ── reading ──────────────────────────────────────────────────────────────────
 
 
-def decode(data: bytes) -> str:
-    """The text of a file: UTF-8, UTF-16 with its mark, or what an old Windows editor writes."""
-    if len(data) > FILE_MAX_BYTES:
-        raise TemplateError("the file is too large", key="tpl_doc_err_file_size", params={"max": FILE_MAX_BYTES // 1024})
-    encodings = ("utf-16",) if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp1251")
-    for encoding in encodings:
-        try:
-            text = data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-        if "\x00" not in text:
-            return text
-    raise TemplateError("the file is not text", key="tpl_doc_err_file_encoding")
-
-
-def _lines(text: str) -> list[str]:
-    return text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
-
-
-class _Reader:
-    """The problems of one document, and the header both kinds of document share."""
-
-    def __init__(self) -> None:
-        self.problems: list[Problem] = []
-
-    def wrong(self, line: int | None, key: str, **params: object) -> None:
-        if len(self.problems) < PROBLEMS_MAX:
-            self.problems.append(Problem(TemplateError(key, key=key, params=params), line))
-
-    def choice(self, line: int, field_name: str, value: str, words: Mapping[str, str], known: Sequence[str]) -> str | None:
-        """The meaning of *value*, one of *words*."""
-        found = words.get(_norm(value))
-        if found is None:
-            self.wrong(line, "tpl_doc_err_value", field=field_name, value=_shown(value), known=", ".join(known))
-        return found
+class _Reader(Reader):
+    """The problems of one document, and the keys both kinds of document name."""
 
     def member(self, line: int, value: str) -> str | None:
         found = _MEMBER_OF.get(re.sub(r"[ _]+", "-", _norm(value)))
         if found is None:
             self.wrong(line, "tpl_doc_err_member", value=_shown(value), known=", ".join(member_word(m) for m in MEMBERS))
         return found
-
-
-def _head(line: str) -> tuple[str, str] | None:
-    """(the word before the first colon, what follows), None without a colon."""
-    word, colon, value = line.partition(":")
-    return (_norm(word), value.strip()) if colon else None
 
 
 def _starts_with_member(line: str) -> bool:

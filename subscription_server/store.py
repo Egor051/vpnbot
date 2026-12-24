@@ -17,10 +17,12 @@ from repositories.key_bundles import KeyBundleRepository
 from repositories.failover import FailoverRepository
 from repositories.key_templates import KeyTemplateRepository
 from repositories.relays import RelayRepository
+from repositories.routing_profiles import RoutingRepository
 from repositories.traffic_scope import ALL_TIME
 from repositories.vpn_keys import VpnKeyRepository
 from services.key_templates import BundleTemplate, Placeholder
 from services.relay import EMPTY_RELAYS, RelaySnapshot
+from services.routing_profiles import DEFAULT_ROUTING, RoutingView
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +169,9 @@ class BundleView:
     # None (a view built by hand) serves exactly as before templates.
     template: BundleTemplate | None = None
     placeholders: tuple[Placeholder, ...] = ()
+    # The routing rules for the ``routing`` header (docs/routing.md); None while they have never been
+    # switched on: the response is then exactly what it was before them.
+    routing: RoutingView | None = None
 
     @property
     def expires_at(self) -> str | None:
@@ -210,6 +215,7 @@ class ReadOnlyBundleStore:
         self._relays = RelayRepository(self._db)
         self._failover = FailoverRepository(self._db)
         self._templates = KeyTemplateRepository(self._db)
+        self._routing = RoutingRepository(self._db)
         self._lock = asyncio.Lock()
         self._infra_failures = 0
 
@@ -255,6 +261,7 @@ class ReadOnlyBundleStore:
                 cert_names = await self._failover.cert_names()
                 template = await self._templates.get(bundle.template_id) if bundle.template_id is not None else None
                 placeholders = await self._templates.placeholders() if template is not None and template.named else ()
+                routing = await self._routing.view(template.routing if template is not None else DEFAULT_ROUTING)
             except (aiosqlite.Error, OSError, ValueError) as exc:
                 self._infra_failures += 1
                 logger.error(
@@ -276,6 +283,7 @@ class ReadOnlyBundleStore:
             cert_names=cert_names,
             template=template,
             placeholders=placeholders,
+            routing=routing,
         )
 
     async def active_tokens(self, limit: int) -> list[str]:

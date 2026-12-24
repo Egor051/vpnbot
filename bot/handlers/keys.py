@@ -84,6 +84,7 @@ from bot.messages import (
 )
 from bot.pagination import MAX_PAGE, page_offset
 from bot.protocol_texts import bundle_awg_notice
+from bot.person_routing import key_rules_offered, person_routing
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimiter
 from i18n import t
@@ -849,6 +850,7 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
                 kind=_bundle_kind(data),
                 template_id=_bundle_template(data),
             )
+            routing = await person_routing(services, bundle_result.bundle)
             await safe_edit_message_text(
                 callback.message,
                 bundle_created_text(
@@ -858,9 +860,10 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
                     available=await current_availability(services),
                     relays=services.relays.snapshot,
                     backup_host=subscription_backup_host(services),
+                    routing=routing,
                 ),
                 reply_markup=bundle_actions_keyboard(
-                    bundle_result.bundle, has_vless=bundle_has_vless(list(bundle_result.keys))
+                    bundle_result.bundle, has_vless=bundle_has_vless(list(bundle_result.keys)), routing=routing,
                 ),
             )
             return
@@ -935,6 +938,7 @@ async def open_key(callback: CallbackQuery, services: Services, rate_limiter: Ra
                 key,
                 owner_user_id=owner_context,
                 page=page_context,
+                routing=await key_rules_offered(services, key),
             ),
         )
     except Exception as exc:
@@ -994,7 +998,8 @@ async def show_key_config(callback: CallbackQuery, state: FSMContext, services: 
             return
         rate_limiter.check(callback.from_user.id, "key_show", 5)
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
-        keyboard = key_actions_keyboard(key, owner_user_id=admin_owner_context(key, callback.from_user.id))
+        keyboard = key_actions_keyboard(key, owner_user_id=admin_owner_context(key, callback.from_user.id),
+                                        routing=await key_rules_offered(services, key))
         # One ack per tap, and it carries the duplicate-press notice when there is
         # one: a callback query can be answered only once, so that notice has to *be*
         # the ack rather than follow it — otherwise Telegram drops it. Either way the

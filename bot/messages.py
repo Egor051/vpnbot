@@ -75,6 +75,8 @@ _CONFIG_DOC_DIGEST_KEY = "config_doc_digest"
 # Values for the ``kind`` discriminator above.
 CONFIG_DOC_KIND_KEY = "key"
 CONFIG_DOC_KIND_BUNDLE = "bundle"
+# The QR of the routing rules for a single key: not a second copy of the key's own.
+CONFIG_DOC_KIND_ROUTING = "routing"
 
 
 async def remember_config_document(

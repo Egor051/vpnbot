@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 53
+CURRENT_SCHEMA_VERSION = 54
 
 # bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
 # keeps the two equal.
@@ -58,6 +58,31 @@ CREATE TABLE IF NOT EXISTS server_hidden_templates (
   PRIMARY KEY (server_id, template_id)
 )
 """
+# routing_profiles (v54, docs/routing.md) — restated in schema.sql.
+ROUTING_PROFILES_DDL = """
+CREATE TABLE IF NOT EXISTS routing_profiles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  data TEXT NOT NULL,
+  v2raytun TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
+)
+"""
+# The one profile v54 seeds, as the apps read it: the owner's own of Happ. Switched off until the admin
+# switches the rules on (services/routing_profiles.py STARTER).
+ROUTING_STARTER = (
+    '{"Name":"RU без VPN","GlobalProxy":"true","RouteOrder":"block-direct-proxy",'
+    '"DomainStrategy":"IPIfNonMatch","DirectSites":["geosite:category-ru","geosite:private",'
+    '"geosite:category-ntp","domain:2gis.com"],"DirectIp":["geoip:ru","geoip:private"],'
+    '"ProxySites":[],"ProxyIp":[],"BlockSites":[],"BlockIp":[],"RemoteDNSType":"DoH",'
+    '"RemoteDNSDomain":"https://cloudflare-dns.com/dns-query","RemoteDNSIP":"1.1.1.1",'
+    '"DomesticDNSType":"DoU","DomesticDNSDomain":"https://dns.google/dns-query",'
+    '"DomesticDNSIP":"77.88.8.8","DnsHosts":{"cloudflare-dns.com":"1.1.1.1"},"FakeDNS":"true",'
+    '"Geoipurl":"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",'
+    '"Geositeurl":"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"}'
+)
 # The two templates v49 seeds, member by member, in serving order (services/key_templates.py
 # FACTORY_MEMBERS is the same list for the running bot; tests/test_key_templates.py compares
 # them). "relays" = through every relay that is enabled and «в подписках», one group per relay
@@ -552,6 +577,10 @@ class Database:
             await self._migrate_v53()
             await self._set_schema_version(53)
             version = 53
+        if version < 54:
+            await self._migrate_v54()
+            await self._set_schema_version(54)
+            version = 54
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2479,6 +2508,33 @@ class Database:
             await put("relay_failover", json.dumps(settings, sort_keys=True, separators=(",", ":")))
         await self.conn.execute("DELETE FROM schema_meta WHERE key IN ('fallback_auto_switch', 'failover_hub_ipv4')")
         await self.conn.execute("ALTER TABLE relays DROP COLUMN role")
+
+    async def _migrate_v54(self) -> None:
+        # The routing rules a subscription carries (docs/routing.md). Idempotent and additive,
+        # mirrored in schema.sql. Nothing is served until the admin switches the rules on
+        # (schema_meta `routing`), so every subscription stays byte for byte as it was:
+        #
+        #  1) routing_profiles — the profiles, each the JSON of the client apps. One is
+        #     seeded into an empty table.
+        #  2) bundle_templates.routing_* — another profile, or none, for a template's subscriptions.
+        #  3) key_bundles.routing_* — the person's own «no rules», and when a subscription lost them.
+        await self.conn.execute(ROUTING_PROFILES_DDL)
+        if await self.conn.execute_fetchone("SELECT 1 FROM routing_profiles LIMIT 1") is None:
+            await self.conn.execute(
+                "INSERT INTO routing_profiles (name, data, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (json.loads(ROUTING_STARTER)["Name"], ROUTING_STARTER, BUILTIN_TEMPLATE_CREATED_AT, BUILTIN_TEMPLATE_CREATED_AT),
+            )
+        for table, columns in (
+            ("bundle_templates", (("routing_none", "INTEGER NOT NULL DEFAULT 0 CHECK (routing_none IN (0, 1))"),
+                                  ("routing_profile_id", "INTEGER REFERENCES routing_profiles(id) ON DELETE SET NULL"),
+                                  ("routing_stopped_at", "INTEGER NOT NULL DEFAULT 0"))),
+            ("key_bundles", (("routing_none", "INTEGER NOT NULL DEFAULT 0 CHECK (routing_none IN (0, 1))"),
+                             ("routing_stopped_at", "INTEGER NOT NULL DEFAULT 0"))),
+        ):
+            present = await self._table_columns(table)
+            for name, definition in columns:
+                if name not in present:
+                    await self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

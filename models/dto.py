@@ -484,6 +484,9 @@ class KeyBundle:
     # The subscription template it was made from (bundle_templates, v49): the order and
     # the names of its members. None only on a row read before v49.
     template_id: int | None = None
+    # Its owner wants no routing rules (docs/routing.md), and when it was left without them.
+    routing_none: bool = False
+    routing_stopped_at: int = 0
 
     def __repr__(self) -> str:
         # token is the secret sub-URL credential — never expose it in repr.

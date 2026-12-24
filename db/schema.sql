@@ -209,10 +209,30 @@ CREATE TABLE IF NOT EXISTS key_bundles (
   -- The template the subscription was made from (bundle_templates, v49): its member
   -- names and order. A template in use cannot be deleted (RESTRICT). Every bundle
   -- created before v49 points at the template of its kind. Mirrors _migrate_v49.
-  template_id INTEGER REFERENCES bundle_templates(id) ON DELETE RESTRICT
+  template_id INTEGER REFERENCES bundle_templates(id) ON DELETE RESTRICT,
+  -- The routing rules of the subscription (docs/routing.md): 1 — its owner wants none;
+  -- routing_stopped_at — when it was left without rules, by the owner or by a move to a
+  -- template without them (unix seconds, 0: never). Mirrors _migrate_v54.
+  routing_none INTEGER NOT NULL DEFAULT 0 CHECK (routing_none IN (0, 1)),
+  routing_stopped_at INTEGER NOT NULL DEFAULT 0
 );
 
--- Subscription templates (docs/key-templates.md). Mirrors _migrate_v49 + _migrate_v51.
+-- The routing profiles (docs/routing.md): which sites and addresses the client apps send past
+-- the VPN. Mirrors _migrate_v54.
+--   name     — the profile's "Name": the apps know it by that, so it never changes.
+--   data     — the JSON of the apps, every field as it came, the unknown ones too.
+--   v2raytun — the export of a real v2rayTun, '' = made from the rules.
+CREATE TABLE IF NOT EXISTS routing_profiles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  data TEXT NOT NULL,
+  v2raytun TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
+);
+
+-- Subscription templates (docs/key-templates.md). Mirrors _migrate_v49 + _migrate_v51 + _migrate_v54.
 --   slug       — 'basic' / 'extended' for the two seeded ones, NULL for the admin's own.
 --   name       — equal to the slug while the admin has not named it: shown as
 --                «Базовая» / "Basic" in the reader's language.
@@ -226,6 +246,8 @@ CREATE TABLE IF NOT EXISTS key_bundles (
 --                member xray_tcp | xray_http_<base|multi|antisib> | hysteria2;
 --                route direct | relay:<name> | relays (every relay «в подписках»);
 --                name a name template, or null for the kind's rule.
+--   routing_none, routing_profile_id — no routing rules, or another profile than the default
+--                (docs/routing.md); routing_stopped_at — when «none» was chosen (unix seconds).
 CREATE TABLE IF NOT EXISTS bundle_templates (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT UNIQUE,
@@ -239,7 +261,10 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
-  description_en TEXT NOT NULL DEFAULT ''
+  description_en TEXT NOT NULL DEFAULT '',
+  routing_none INTEGER NOT NULL DEFAULT 0 CHECK (routing_none IN (0, 1)),
+  routing_profile_id INTEGER REFERENCES routing_profiles(id) ON DELETE SET NULL,
+  routing_stopped_at INTEGER NOT NULL DEFAULT 0
 );
 
 -- L4 relays — ONE table for every relay, whoever set it up (docs/relay.md).

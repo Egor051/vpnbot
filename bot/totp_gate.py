@@ -115,6 +115,8 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "wizard_cert": "dangerous_wizard_cert",
     # «📦 Установить» (bot/handlers/admin_modules.py): a run of the wizard's «protocol» mode.
     "wizard_protocol": "dangerous_wizard_protocol",
+    # «🧭 Маршрутизация» (bot/handlers/admin_routing.py): what the subscriptions tell the client apps.
+    "routing": "dangerous_routing",
     # «🌐 Сайт» (bot/handlers/admin_site.py): a run of the wizard's «site» mode — an
     # uploaded archive or a kept version on the decoy site.
     "wizard_site": "dangerous_wizard_site",

@@ -73,6 +73,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A guard on every server, without the bot** (`vpn-pkg-security.timer`): when security updates wait and none was
   installed for 7 days, the server gives them back to Ubuntu; the bot reminds before and tells after.
 - **What the bot installs without asking** is set by label: all, all but 🔴 (the default), only 🟢.
+- **«🧭 Маршрутизация»: routing rules in the subscription** (docs/routing.md, schema 54). Which sites the app opens
+  direct, which through the VPN and which not at all, sent in the `routing` header in the form of the app that asks:
+  Happ, INCY, and v2rayTun when switched on. **Off after the deploy**, with one ready profile. The body of a
+  subscription does not change, an unknown app gets no header, and a broken profile never breaks a subscription.
+- **Profiles by buttons, as text or from a `happ://routing/…` link**, shown in words; an import and an export keep
+  every field. A template can choose another profile or none, a person switches the rules of their own subscription
+  off on its card, and a single key gets them as a link and a QR code.
 - **Agent 20**: `pkg-security`, the sets `security-nored` and `security-green`.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
