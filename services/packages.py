@@ -12,8 +12,17 @@ ONE engine on every host — scripts/vpn-pkg-update — and three ways to it:
 * **a relay's upgrade**: the agent's ``pkg-upgrade`` (its network check first — dns /
   egress refuse it with the reasons an update gives) runs the engine in the relay's
   vpn-pkg-update.service; the bot follows ``pkg-status`` with services/tracked_ops.py —
-  across a lost connection and its own restart. «All relays» go one at a time, a report each;
-  while the state of one is unknown (still running past the limit, or unreachable) the queue waits.
+  across a lost connection and its own restart. One relay at a time, a report each: the others
+  wait in the queue, which is stored with the watched operation (a restart goes on with it),
+  names each relay once and has the hub — the others' way — last. While the state of one is
+  unknown (still running past the limit, or unreachable) the queue waits. A unit is over only
+  when systemd SAYS so, three answers in a row over a minute (systemd itself may be what is
+  upgraded); a verdict that comes after «failed» all the same corrects that report.
+
+A check, a run's report and a relay's own status all leave the newest summary in the database:
+an older one never replaces it. A run that broke off, or half-configured packages: «🩹 Доделать»
+(`dpkg --configure -a`, then the upgrade again), and the scheduled reboot that the engine's
+guard skipped for it is told once, in every mode.
 
 The setting (``schema_meta`` ``packages_settings``): the mode — ``off`` (the default:
 nothing is told or done), ``notify`` (a new set of updates is told once), ``confirm`` (told
@@ -43,7 +52,7 @@ from typing import Any, Protocol
 
 from models.dto import Relay, WizardRun
 from models.enums import AuditEntityType
-from services.service_text import ServiceText, service_text
+from services.service_text import ServiceText, say_code, service_text, with_source
 from services.audit import AuditService
 from services.errors import InvalidOperation, ServiceError
 from services.relays import RelayDeployDetached
@@ -60,6 +69,7 @@ from services.tracked_ops import (
     Waiter,
     follow,
     fresh,
+    steady,
 )
 from utils.redact import redact_value
 
@@ -77,9 +87,13 @@ CHECK_FILE = Path("/var/lib/vpn-pkg-update/check.json")
 REBOOT_FLAG = Path("/var/run/reboot-required")
 REBOOT_PKGS = Path("/var/run/reboot-required.pkgs")
 CHECK_MAX = 1 << 20
+RUN_FILE_NAME = "run.json"
+REBOOT_SKIP_NAME = "reboot-skip.json"
 MAIN = "main"
 WIZARD_MODE = "packages"
 TRACK_KIND = "pkg_update"
+# A relay whose run was reported failed because its unit was gone: its verdict may still come.
+TRACK_LATE = "pkg_update_late"
 # How often the idle loop looks at the checks (they change daily).
 TICK_EVERY_SECONDS = 600
 # A relay's upgrade: asked every FOLLOW_INTERVAL; a status that is not this run's may stand
@@ -92,9 +106,23 @@ FOLLOW_LIMIT = 3 * 3600.0
 # After those limits the relay's state is unknown (or apt still runs): asked this often until
 # it is known, and the queue waits — for a day at most (tracked_ops drops an older operation).
 UNRESOLVED_INTERVAL = 300.0
+# After «failed: its unit is gone» the verdict is asked for this often and this long (while the
+# upgrade's process is seen alive — FOLLOW_LIMIT).
+LATE_INTERVAL = 60.0
+LATE_LIMIT = 30 * 60.0
 CLOCK_SKEW_SECONDS = 300
 NOTICE_HOSTS_MAX = 64
-UNIT_LIVE = ("active", "activating", "reloading")
+QUEUE_MAX = 64
+LOG_LINES = 12
+# systemd's words (== scripts/vpn-pkg-update): anything else — an error, «unknown», nothing —
+# says nothing about the upgrade.
+UNIT_LIVE = ("active", "activating", "reloading", "refreshing", "deactivating")
+UNIT_ENDED = ("inactive", "failed")
+# A run that broke off before its end (== scripts/vpn-pkg-update BROKEN_REASONS).
+BROKEN_REASONS = ("crashed", "stopped")
+UPGRADE_PROGRAMS = (b"vpn-pkg-update", b"vpn-bot-wizard-packages")
+# The reasons a skipped scheduled reboot is told for: somebody has to finish the packages.
+SKIP_TOLD = ("interrupted", "dpkg_audit")
 
 
 class MetaStore(Protocol):
@@ -123,13 +151,18 @@ class Wizard(Protocol):
 
     def register_after_success(self, mode_key: str, hook: Callable[[WizardRun], Awaitable[str | None]]) -> None: ...
 
+    def register_after_finish(self, mode_key: str, hook: Callable[[WizardRun], Awaitable[str | None]]) -> None: ...
+
 
 class RelayPackages(Protocol):
     async def managed_relays(self) -> list[Relay]: ...
 
     async def packages_check(self, actor_user_id: int | None, relay_id: int, *, refresh: bool) -> dict[str, Any]: ...
 
-    async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str) -> dict[str, Any]: ...
+    async def record_packages(self, relay_id: int, summary: Mapping[str, Any]) -> bool: ...
+
+    async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str, *,
+                               repair: bool = False) -> dict[str, Any]: ...
 
     async def packages_status(self, relay_id: int) -> dict[str, Any] | None: ...
 
@@ -174,6 +207,12 @@ class HostPackages:
     reboot_blocked: bool = False
     reboot_why: str = ""
     error: str = ""
+    # A run broke off, or dpkg has half-configured packages: «🩹 Доделать» repeats *repair_scope*.
+    repair: bool = False
+    repair_scope: str = "security"
+    # The last scheduled reboot the engine's guard skipped, and why (its keys).
+    reboot_skip_at: int | None = None
+    reboot_skip: tuple[str, ...] = ()
     names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
@@ -193,7 +232,8 @@ class HostPackages:
 @dataclass(frozen=True, slots=True)
 class PackagesNotice:
     """What the bot tells the superadmins (bot/app.py renders it): ``updates`` — a new set
-    (with the buttons the mode allows); ``reboot`` — a reboot is required (and why)."""
+    (with the buttons the mode allows); ``reboot`` — a reboot is required (and why);
+    ``reboot_skipped`` — a scheduled reboot did not happen: the packages must be finished first."""
 
     kind: str
     host: HostPackages
@@ -204,9 +244,11 @@ class PackagesNotice:
 class RelayRunReport:
     """A relay's upgrade for the bot layer: ``progress`` (the run.json so far), ``done``
     (finished, *run* is its verdict), ``refused`` (did not start: *reason*, *error*),
-    ``lost`` (never confirmed / never ended: *outcome*). A ``lost`` one is *waiting* while
-    its relay's state is unknown — watched on, the queue held — and *stopped* when that was
-    given up: the *remaining* relays were not started."""
+    ``lost`` (never confirmed / never ended: *outcome*), ``corrected`` (*message_id* is a
+    ``done`` report that was wrong: *run* is the verdict that came after it). A ``lost`` one
+    is *waiting* while its relay's state is unknown — watched on, the queue held — and
+    *stopped* when that was given up: the *remaining* relays were not started. *last_here*:
+    no other relay of the queue shows its progress in *message_id*."""
 
     kind: str
     relay_id: int
@@ -221,6 +263,70 @@ class RelayRunReport:
     remaining: int = 0
     waiting: bool = False
     stopped: bool = False
+    last_here: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class QueueEntry:
+    """A relay waiting for its turn, and where its progress and report go."""
+
+    relay_id: int
+    scope: str
+    actor: int | None
+    chat_id: int | None = None
+    message_id: int | None = None
+    repair: bool = False
+
+    def as_json(self) -> dict[str, Any]:
+        return {"id": self.relay_id, "scope": self.scope, "actor": self.actor, "chat_id": self.chat_id,
+                "message_id": self.message_id, "repair": self.repair}
+
+
+@dataclass(frozen=True, slots=True)
+class RunningChain:
+    """The relay whose packages are upgraded now, and who waits after it."""
+
+    relay_id: int
+    relay: str
+    scope: str
+    chat_id: int | None
+    message_id: int | None
+    queue: tuple[QueueEntry, ...] = ()
+
+    def covers(self, relay_id: int, scope: str) -> bool:
+        """*relay_id* is being upgraded, or waits with *scope* or a wider one."""
+        return relay_id == self.relay_id or any(
+            e.relay_id == relay_id and (e.scope == scope or e.scope == "all") for e in self.queue)
+
+
+@dataclass(frozen=True, slots=True)
+class Queued:
+    """What the queue button did: *added* wait after *running* (*ahead*: how many before the first
+    of them); *running* "" — nothing ran any more and they were started at once."""
+
+    running: str
+    added: tuple[str, ...]
+    ahead: int = 0
+
+
+def _queue_of(op: TrackedOp) -> list[QueueEntry]:
+    """The queue stored with *op*; an id alone is an entry of a bot before the queue had them."""
+    raw = op.data.get("queue")
+    scope = op.data.get("scope")
+    actor = op.data.get("actor")
+    out: list[QueueEntry] = []
+
+    def number(value: object) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    for item in (raw if isinstance(raw, list) else [])[:QUEUE_MAX]:
+        if (plain := number(item)) is not None:
+            out.append(QueueEntry(plain, scope if scope in SCOPES else "security", number(actor), op.chat_id, op.message_id))
+        elif isinstance(item, Mapping) and (relay_id := number(item.get("id"))) is not None:
+            wanted = item.get("scope")
+            out.append(QueueEntry(relay_id, wanted if wanted in SCOPES else "security", number(item.get("actor")),
+                                  number(item.get("chat_id")), number(item.get("message_id")), item.get("repair") is True))
+    return out
 
 
 def _mapping(value: object) -> Mapping[str, Any]:
@@ -262,6 +368,7 @@ def check_packages(data: Mapping[str, Any], *, host: str, relay_id: int | None) 
     uu = _mapping(data.get("unattended"))
     reboot = _mapping(data.get("reboot"))
     kernel = _mapping(data.get("kernel"))
+    repair = _mapping(data.get("repair"))
     broken = _list_of(data.get("sources_broken"))
     sources = tuple(
         redact_value(f"{str(b.get('source'))[:120]}: {str(b.get('reason') or 'failed')[:120]}")
@@ -289,8 +396,33 @@ def check_packages(data: Mapping[str, Any], *, host: str, relay_id: int | None) 
         reboot_required=reboot.get("required") is True, reboot_reasons=_texts(reboot.get("reasons"), 5, 16),
         reboot_blocked=kernel.get("reboot_blocked") is True, reboot_why=_redacted(service_text(kernel, "why")),
         error=_redacted(service_text(data, "error")),
+        repair=repair.get("audit") is True or bool(repair.get("interrupted")),
+        repair_scope="all" if repair.get("scope") == "all" else "security",
         names={k: tuple(v) for k, v in names.items()},
     )
+
+
+def relay_summary(data: Mapping[str, Any]) -> dict[str, Any]:
+    """A relay's whole check as the summary its agent keeps in ``status`` (scripts/vpn-relay-agent
+    packages_summary): what the menu reads."""
+    host = check_packages(data, host="", relay_id=0)
+    if host is None:
+        return {}
+    return {
+        "checked_at": host.checked_at, "ok": host.ok, "digest": host.digest, "sources_broken": host.broken_count,
+        "counts": {"security": host.security, "kernel": host.kernel, "other": host.other,
+                   "kernel_security": host.kernel_security},
+        "unattended": host.unattended, "reboot_required": host.reboot_required,
+        "reboot_reasons": list(host.reboot_reasons), "reboot_blocked": host.reboot_blocked,
+        "repair": host.repair, "repair_scope": host.repair_scope,
+    }
+
+
+def _skipped(record: Mapping[str, Any], keys: Sequence[object]) -> dict[str, Any]:
+    at = record.get("at")
+    if not isinstance(at, int) or isinstance(at, bool):
+        return {}
+    return {"reboot_skip_at": at, "reboot_skip": tuple(str(k)[:16] for k in keys[:5])}
 
 
 def relay_packages(relay: Relay) -> HostPackages | None:
@@ -308,6 +440,8 @@ def relay_packages(relay: Relay) -> HostPackages | None:
         digest=str(data.get("digest") or "")[:16], broken_count=_int(data.get("sources_broken")),
         unattended=data.get("unattended") is True, reboot_required=data.get("reboot_required") is True,
         reboot_reasons=_texts(data.get("reboot_reasons"), 5, 16), reboot_blocked=data.get("reboot_blocked") is True,
+        repair=data.get("repair") is True, repair_scope="all" if data.get("repair_scope") == "all" else "security",
+        **_skipped(skip := _mapping(data.get("reboot_skip")), _list_of(skip.get("keys"))),
     )
 
 
@@ -326,8 +460,9 @@ def judge_run(status: Mapping[str, Any], started_at: int, *, before: int | None 
     if state in ("ok", "noop", "failed"):
         return FINISHED
     if state == "running":
-        # Its unit gone without a verdict: killed (an OOM, a reboot) — over.
-        return RUNNING if unit in UNIT_LIVE or not unit else FINISHED
+        # Gone without a verdict (an OOM, a reboot): its process does not live and systemd SAYS
+        # the unit ended — believed once it has said so for a while (_steady).
+        return FINISHED if unit in UNIT_ENDED and status.get("alive") is not True else RUNNING
     if state == "starting":
         return RUNNING if unit in UNIT_LIVE else STALE
     return STALE
@@ -342,6 +477,16 @@ def _judge_op(op: TrackedOp) -> Callable[[Mapping[str, Any]], str]:
     return lambda status: judge_run(status, op.started_at, before=known, skew=skew)
 
 
+def _broke(status: Mapping[str, Any]) -> bool:
+    """A finished one that wrote no verdict: only its unit's end says it is over."""
+    return _mapping(status.get("run")).get("state") == "running"
+
+
+def _steady(op: TrackedOp, timer: Waiter) -> Callable[[Mapping[str, Any]], str]:
+    """:func:`_judge_op` that believes a unit gone after a few answers (tracked_ops.steady)."""
+    return steady(_judge_op(op), _broke, now=timer.now)
+
+
 def _settled(result: FollowResult) -> bool:
     """The relay's upgrade is known to be over, or never to have begun: its end was read, or
     the relay answers and knows no such run. Not settled: still running past the limit, or
@@ -349,10 +494,53 @@ def _settled(result: FollowResult) -> bool:
     return result.outcome == OUTCOME_FINISHED or (result.outcome == OUTCOME_UNCONFIRMED and result.status is not None)
 
 
-def unit_gone_run(run: Mapping[str, Any]) -> dict[str, Any]:
-    return {**run, "state": "failed", "reason": "unit",
-            "message": "the upgrade's unit ended without a verdict — journalctl -u vpn-pkg-update on the relay",
-            "msg": "upgrade_unit_ended_without_verdict_journalct", "args": {}}
+def unit_gone_run(run: Mapping[str, Any], end: object = None) -> dict[str, Any]:
+    """run.json still «running» though its unit is gone: a failure — and *end*, why the unit
+    ended (scripts/vpn-pkg-update unit_end), when the relay's agent says it."""
+    return {**run, "state": "failed", "reason": "unit", "failed_step": str(run.get("step") or ""),
+            "end": dict(_mapping(end)), "message": "the upgrade's unit ended without a verdict",
+            "msg": "upgrade_unit_ended_without_verdict", "args": {}}
+
+
+def stopped_lines(run: Mapping[str, Any]) -> list[str]:
+    """Where a failed run (its run.json) stopped, how far it was and why its unit ended, for the
+    reader — not escaped; the last lines of its log go to «Технические подробности»."""
+    from i18n import t
+
+    lines = []
+    step = run.get("failed_step") or run.get("step")
+    if step and step != "done":
+        lines.append(t("packages_run_stopped_at", step=say_code("packages_step", step), done=_int(run.get("done")),
+                       planned=_int(run.get("planned"))))
+    log = [str(line)[:300] for line in _list_of(run.get("tail"))[-LOG_LINES:]]
+    end = _mapping(run.get("end"))
+    if run.get("reason") == "unit":
+        lines.append(t("packages_run_end", cause=say_code("packages_end", end.get("result") or "unknown")))
+        if end.get("line"):
+            log.append(str(end["line"])[:300])
+    if log:
+        lines.append(with_source(t("packages_run_log"), log))
+    return lines
+
+
+def _entry_of(op: TrackedOp) -> QueueEntry:
+    """What was asked of the relay *op* watches."""
+    actor, scope = op.data.get("actor"), op.data.get("scope")
+    return QueueEntry(int(op.target), scope if scope in SCOPES else "security",
+                      actor if isinstance(actor, int) and not isinstance(actor, bool) else None,
+                      op.chat_id, op.message_id, op.data.get("repair") is True)
+
+
+def _upgrade_alive(pid: object) -> bool:
+    """main: is *pid* still the upgrade's process (== scripts/vpn-pkg-update upgrade_process_alive)?"""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            cmdline = fh.read(4096)
+    except OSError:
+        return False
+    return any(name in cmdline for name in UPGRADE_PROGRAMS)
 
 
 class _Timer:
@@ -411,15 +599,20 @@ class PackagesService:
         self._last_tick = 0.0
         # Who holds the place of the one relay chain now (_one_chain); a watched one is in *tracked*.
         self._chains = 0
+        # The queue changes hands and grows under it.
+        self._queue_lock = asyncio.Lock()
         # Wired by the bot layer (bot/app.py): a notice to every superadmin, a relay run's report.
         self.notify: Callable[[PackagesNotice], Awaitable[None]] | None = None
-        self.report: Callable[[RelayRunReport], Awaitable[None]] | None = None
+        # The report's answer: where it was shown (chat, message), for a correction.
+        self.report: Callable[[RelayRunReport], Awaitable[tuple[int, int] | None]] | None = None
         if wizard is not None:
             wizard.add_scheduler(self.maybe_auto_main)
             wizard.add_tick_hook(self.tick)
             wizard.register_after_success(WIZARD_MODE, self._after_main_run)
+            wizard.register_after_finish(WIZARD_MODE, self._after_failed_main_run)
         if tracked is not None:
             tracked.register(TRACK_KIND, self._resume)
+            tracked.register(TRACK_LATE, self._watch_late)
 
     # ── the settings ─────────────────────────────────────────────────────────
     async def settings(self) -> PackagesSettings:
@@ -467,14 +660,24 @@ class PackagesService:
         return await self._save_settings(actor_user_id, PackagesSettings(current.mode, start, hours), "window")
 
     # ── the checks ───────────────────────────────────────────────────────────
-    def _read_check(self) -> dict[str, Any]:
+    def _read_state(self, path: Path) -> dict[str, Any]:
         try:
-            with self.check_path.open("rb") as fh:
+            with path.open("rb") as fh:
                 raw = fh.read(CHECK_MAX)
             data = json.loads(raw.decode("utf-8", errors="replace"))
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
+
+    def _read_main(self) -> tuple[dict[str, Any], dict[str, Any], str]:
+        """main's check.json, its reboot-skip.json, and the scope of its last run when that one
+        broke off ("" — it did not): run.json as it is now, a killed run made no new check."""
+        run = self._read_state(self.check_path.with_name(RUN_FILE_NAME))
+        state = run.get("state")
+        broke = ((state == "running" and not _upgrade_alive(run.get("pid")))
+                 or (state == "failed" and run.get("reason") in BROKEN_REASONS))
+        return (self._read_state(self.check_path), self._read_state(self.check_path.with_name(REBOOT_SKIP_NAME)),
+                ("all" if run.get("scope") == "all" else "security") if broke else "")
 
     def _read_reboot(self) -> tuple[bool, tuple[str, ...]]:
         if not self.reboot_flag.exists():
@@ -489,13 +692,16 @@ class PackagesService:
     async def main(self) -> HostPackages | None:
         """The main server's last check, with reboot-required as it is NOW (a run, or
         unattended-upgrades, may have asked for one after the check)."""
-        data = await asyncio.to_thread(self._read_check)
+        data, skip, broke = await asyncio.to_thread(self._read_main)
         host = main_packages(data)
         required, pkgs = await asyncio.to_thread(self._read_reboot)
         if host is None:
             return None
+        audit = _mapping(data.get("repair")).get("audit") is True
         return replace(host, reboot_required=required,
-                       reboot_reasons=(reboot_reasons(pkgs) or host.reboot_reasons) if required else ())
+                       reboot_reasons=(reboot_reasons(pkgs) or host.reboot_reasons) if required else (),
+                       repair=audit or bool(broke), repair_scope=broke or "security",
+                       **_skipped(skip, [_mapping(r).get("key") for r in _list_of(skip.get("reasons"))]))
 
     async def relays_overview(self) -> list[tuple[Relay, HostPackages | None]]:
         if self.relays is None:
@@ -503,25 +709,51 @@ class PackagesService:
         return [(r, relay_packages(r)) for r in await self.relays.managed_relays()]
 
     async def refresh_relay(self, actor_user_id: int, relay_id: int, name: str) -> HostPackages | None:
-        """A fresh check on a relay (apt-get update there), as the screen shows it: the
-        agent's status carries its summary only at the next poll."""
+        """A fresh check on a relay (apt-get update there), as the screen shows it; its summary
+        goes to the database at once — the agent's status carries it only at the next poll."""
         await self.users.require_superadmin(actor_user_id)
         if self.relays is None:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
         data = await self.relays.packages_check(actor_user_id, relay_id, refresh=True)
+        if data:
+            await self.relays.record_packages(relay_id, relay_summary(data))
         return check_packages(data, host=name, relay_id=relay_id)
 
+    async def _refresh_after_run(self, relay_id: int, started_at: int) -> None:
+        """The summary after a relay's run: the check the run itself made at its end; a run that
+        could not (it broke off, an engine before that) — a new one."""
+        assert self.relays is not None
+        try:
+            data = await self.relays.packages_check(None, relay_id, refresh=False)
+            if _int(data.get("checked_at")) < started_at:
+                data = await self.relays.packages_check(None, relay_id, refresh=True)
+            if data:
+                await self.relays.record_packages(relay_id, relay_summary(data))
+        except ServiceError as exc:
+            logger.info("The packages summary of relay %d after its run was not read: %s", relay_id, exc.key)
+
     # ── the main server: the wizard ──────────────────────────────────────────
-    async def start_main(self, actor_user_id: int, scope: str, *, chat_id: int | None = None,
+    async def check_main(self, actor_user_id: int, *, chat_id: int | None = None,
                          message_id: int | None = None) -> WizardRun:
-        """The wizard's ``packages`` run (TOTP is the handler's): plan first, then «Применить»."""
+        """A fresh check of the main server (apt-get update): the wizard's ``packages`` plan
+        with nothing to confirm — it leaves the new check.json and installs nothing."""
+        await self.users.require_superadmin(actor_user_id)
+        if self.wizard is None:
+            raise ServiceError("мастер не подключён", key="wizard_not_installed")
+        return await self.wizard.start(actor_user_id, WIZARD_MODE, {"scope": "all", "check": "1"}, chat_id=chat_id,
+                                       message_id=message_id)
+
+    async def start_main(self, actor_user_id: int, scope: str, *, chat_id: int | None = None,
+                         message_id: int | None = None, repair: bool = False) -> WizardRun:
+        """The wizard's ``packages`` run (TOTP is the handler's): plan first, then «Применить».
+        *repair*: `dpkg --configure -a` before the upgrade."""
         await self.users.require_superadmin(actor_user_id)
         if scope not in SCOPES:
             raise InvalidOperation("scope: security | all", key="packages_bad_scope")
         if self.wizard is None:
             raise ServiceError("мастер не подключён", key="wizard_not_installed")
-        return await self.wizard.start(actor_user_id, WIZARD_MODE, {"scope": scope}, chat_id=chat_id,
-                                       message_id=message_id)
+        return await self.wizard.start(actor_user_id, WIZARD_MODE, {"scope": scope, **({"repair": "1"} if repair else {})},
+                                       chat_id=chat_id, message_id=message_id)
 
     async def _after_main_run(self, run: WizardRun) -> str | None:
         """The line under a successful run: a reboot now required, and why."""
@@ -532,6 +764,16 @@ class PackagesService:
             return None
         reasons = reboot_reasons(pkgs)
         return t("packages_reboot_after_run", reasons=", ".join(reason_text(r) for r in reasons) or "—")
+
+    async def _after_failed_main_run(self, run: WizardRun) -> str | None:
+        """Under a failed run of the main server: where it stopped and the end of its log."""
+        if run.state != "failed" or run.phase != "execute":
+            return None
+        state = await asyncio.to_thread(self._read_state, self.check_path.with_name(RUN_FILE_NAME))
+        with contextlib.suppress(ValueError):
+            if _int(state.get("started_at")) >= datetime.fromisoformat(run.created_at).timestamp():
+                return "\n".join(stopped_lines(state)) or None
+        return None  # another run's file: this one did not get as far as its own
 
     async def maybe_auto_main(self) -> WizardRun | None:
         """The wizard's idle scheduler: the main server's security updates, in the window,
@@ -558,20 +800,86 @@ class PackagesService:
 
     # ── relays: one at a time, followed ──────────────────────────────────────
     async def start_relays(self, actor_user_id: int | None, relay_ids: Sequence[int], scope: str, *,
-                           chat_id: int | None = None, message_id: int | None = None) -> None:
-        """The upgrade on *relay_ids*, one after the other; each reported as it ends."""
-        if actor_user_id is not None:
-            await self.users.require_superadmin(actor_user_id)
+                           chat_id: int | None = None, message_id: int | None = None, repair: bool = False) -> None:
+        """The upgrade on *relay_ids*, one after the other, the hub last; each reported as it
+        ends. While another relay is upgraded: refused (``packages_relay_busy``, with its name)
+        — :meth:`enqueue` puts them after it."""
+        entries = await self._entries(actor_user_id, relay_ids, scope, chat_id, message_id, repair)
+        async with self._one_chain() as admitted:
+            if not admitted:
+                running = await self.running_chain()
+                raise InvalidOperation("обновление пакетов relay уже идёт", key="packages_relay_busy",
+                                       params={"name": running.relay if running is not None else "relay"})
+            if entries:
+                await self._next(None, entries)
+
+    async def _entries(self, actor: int | None, relay_ids: Sequence[int], scope: str, chat_id: int | None,
+                       message_id: int | None, repair: bool) -> list[QueueEntry]:
+        """The checked request: a superadmin's, a known scope, each relay once, the hub last."""
+        if actor is not None:
+            await self.users.require_superadmin(actor)
         if scope not in SCOPES:
             raise InvalidOperation("scope: security | all", key="packages_bad_scope")
         if self.relays is None or self.tracked is None:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
-        ids = [int(i) for i in relay_ids][:64]
-        async with self._one_chain() as admitted:
-            if not admitted:
-                raise InvalidOperation("обновление пакетов relay уже идёт", key="packages_relay_busy")
-            if ids:
-                await self._start_next(actor_user_id, ids, scope, chat_id, message_id)
+        ids = list(dict.fromkeys(int(i) for i in relay_ids))[:QUEUE_MAX]
+        return await self._hub_last([QueueEntry(i, scope, actor, chat_id, message_id, repair) for i in ids])
+
+    async def _hub_last(self, entries: Sequence[QueueEntry]) -> list[QueueEntry]:
+        """The relay the others' traffic goes through is upgraded (and restarted) after them."""
+        assert self.relays is not None
+        hubs = {relay.id for relay in await self.relays.managed_relays() if relay.is_hub}
+        return sorted(entries, key=lambda e: e.relay_id in hubs)
+
+    async def enqueue(self, actor_user_id: int, relay_ids: Sequence[int], scope: str, *, chat_id: int | None = None,
+                      message_id: int | None = None, repair: bool = False) -> Queued:
+        """The queue button: *relay_ids* after the relay that is upgraded now. One that waits
+        already keeps its one place (with the wider scope of the two); the one being upgraded is
+        not added. Nothing runs any more: they start at once."""
+        entries = await self._entries(actor_user_id, relay_ids, scope, chat_id, message_id, repair)
+        assert self.relays is not None and self.tracked is not None
+        names = {relay.id: relay.name for relay in await self.relays.managed_relays()}
+        entries = [e for e in entries if e.relay_id in names]
+        if not entries:
+            raise ServiceError("relay не найден", key="err_relay_not_found")
+        async with self._queue_lock:
+            op = await self._running_op()
+            if op is not None:
+                queue = {e.relay_id: e for e in _queue_of(op)}
+                added = [e for e in entries if e.relay_id != int(op.target) and e.relay_id not in queue]
+                for e in entries:
+                    waiting = queue.get(e.relay_id)
+                    if waiting is not None:
+                        queue[e.relay_id] = replace(waiting, scope="all" if "all" in (waiting.scope, e.scope) else e.scope,
+                                                    repair=waiting.repair or e.repair)
+                merged = await self._hub_last([*queue.values(), *added])
+                await self.tracked.annotate(TRACK_KIND, op.target, {"queue": [e.as_json() for e in merged[:QUEUE_MAX]]})
+                first = next((i for i, e in enumerate(merged) if added and e.relay_id == added[0].relay_id), 0)
+                result = Queued(str(op.data.get("name") or op.target), tuple(names[e.relay_id] for e in added), first)
+        if op is None:
+            await self.start_relays(actor_user_id, [e.relay_id for e in entries], scope, chat_id=chat_id,
+                                    message_id=message_id, repair=repair)
+            return Queued("", tuple(names[e.relay_id] for e in entries))
+        if result.added:
+            await self.audit.write_best_effort(
+                actor_user_id=actor_user_id, action="relay_packages_queued", entity_type=AuditEntityType.RELAY,
+                entity_id=entries[0].relay_id, details={"names": list(result.added)[:10], "scope": scope, "after": result.running},
+            )
+        return result
+
+    async def _running_op(self) -> TrackedOp | None:
+        if self.tracked is None:
+            return None
+        return next((op for op in await self.tracked.all() if op.kind == TRACK_KIND), None)
+
+    async def running_chain(self) -> RunningChain | None:
+        """What the chain does now, for the screen; None: nothing runs."""
+        op = await self._running_op()
+        if op is None:
+            return None
+        return RunningChain(relay_id=int(op.target), relay=str(op.data.get("name") or op.target),
+                            scope=str(op.data.get("scope") or "security"), chat_id=op.chat_id, message_id=op.message_id,
+                            queue=tuple(_queue_of(op)))
 
     @contextlib.asynccontextmanager
     async def _one_chain(self) -> AsyncIterator[bool]:
@@ -589,59 +897,87 @@ class PackagesService:
             self._chains -= 1
 
     async def relay_chain_running(self) -> bool:
-        return self.tracked is not None and any(op.kind == TRACK_KIND for op in await self.tracked.all())
+        return await self._running_op() is not None
 
-    async def _start_next(self, actor: int | None, ids: list[int], scope: str, chat_id: int | None,
-                          message_id: int | None) -> None:
+    async def _next(self, done: TrackedOp | None, entries: Sequence[QueueEntry] = ()) -> None:
+        """The next relay of the queue takes the place of *done* (None: *entries* are a new
+        chain), until one runs or none is left. Its operation is stored — ``pending``: not
+        asked to start yet — in the same write that ends *done*'s: a bot that stops here goes
+        on with exactly this relay, and with the queue as it is by then."""
+        assert self.tracked is not None
+        while True:
+            async with self._queue_lock:
+                if done is not None:
+                    entries = _queue_of(await self.tracked.get(TRACK_KIND, done.target) or done)
+                op = None
+                if entries:
+                    first = entries[0]
+                    op = TrackedOp(
+                        kind=TRACK_KIND, target=str(first.relay_id), started_at=int(self.clock()), initiator=first.actor or 0,
+                        chat_id=first.chat_id, message_id=first.message_id,
+                        data={"scope": first.scope, "name": await self._relay_name(first.relay_id), "actor": first.actor,
+                              "repair": first.repair, "pending": True, "queue": [e.as_json() for e in entries[1:]]})
+                if done is not None:
+                    await self.tracked.swap(done, op)
+                elif op is not None:
+                    await self.tracked.put(op)
+            if op is None or await self._start(op):
+                return
+            done = op
+
+    async def _change(self, op: TrackedOp, *, started_at: int | None = None, drop: tuple[str, ...] = (),
+                      **data: Any) -> TrackedOp:
+        """*op* as it is stored now (its queue may have grown) with these changes, stored."""
+        assert self.tracked is not None
+        async with self._queue_lock:
+            current = await self.tracked.get(TRACK_KIND, op.target) or op
+            kept = {k: v for k, v in current.data.items() if k not in drop}
+            changed = replace(current, started_at=current.started_at if started_at is None else started_at,
+                              data={**kept, **data})
+            await self.tracked.put(changed)
+        return changed
+
+    async def _start(self, op: TrackedOp) -> bool:
+        """Ask a ``pending`` relay to start and watch it; False: it did not (reported)."""
         assert self.relays is not None and self.tracked is not None
-        while ids:
-            relay_id, rest = ids[0], ids[1:]
-            if actor is None:
-                # The automatic chain (the maintenance window): each relay starts only while
-                # the window is open and the mode still says so; the rest wait for the next
-                # window (marked done only once started — _auto_relays).
-                day = await self._auto_day()
-                if day is None:
-                    logger.info("The automatic packages chain stops: the window closed or the mode changed "
-                                "(%d relay(s) left for the next window)", len(ids))
-                    return
-                await self._mark_auto(f"relay:{relay_id}", day)
-            name = await self._relay_name(relay_id)
-            before = await self._last_run(relay_id)
-            # Watched from BEFORE the start: a bot that stops while the relay answers still
-            # finds the run after its restart («starting»: it may never have begun).
-            op = TrackedOp(kind=TRACK_KIND, target=str(relay_id), started_at=int(self.clock()),
-                           initiator=actor or 0, chat_id=chat_id, message_id=message_id,
-                           data={"scope": scope, "queue": rest, "name": name, "actor": actor, "starting": True,
-                                 **({} if before is None else {"before": before})})
-            await self.tracked.put(op)
-            answered = True
-            try:
-                started = await self.relays.packages_upgrade(actor, relay_id, scope)
-            except RelayDeployDetached as exc:
-                # The answer was lost, not refused: the run may go on on the relay. Follow
-                # pkg-status from the bot's start time; a run that never shows up within
-                # FOLLOW_START_GRACE is reported «lost» (unconfirmed).
-                started = {"started_at": exc.started_at}
-                answered = False
-            except ServiceError as exc:
-                await self.tracked.drop(TRACK_KIND, op.target)
-                await self._report(RelayRunReport(
-                    kind="refused", relay_id=relay_id, relay=name, scope=scope, chat_id=chat_id, message_id=message_id,
-                    reason=str(exc.params.get("reason") or exc.key or "failed"),
-                    error=str(exc.params.get("error") or exc)[:300], remaining=len(rest)))
-                ids = rest
-                continue
-            except Exception:
-                await self.tracked.drop(TRACK_KIND, op.target)
-                raise
-            started_at = started.get("started_at")
-            op = replace(op, started_at=started_at if isinstance(started_at, int) else op.started_at,
-                         data={**{k: v for k, v in op.data.items() if k != "starting"},
-                               "answered": answered and isinstance(started_at, int)})
-            await self.tracked.put(op)
-            self.tracked.spawn(self._follow(op), name=f"pkg-update-{relay_id}")
-            return
+        relay_id = int(op.target)
+        entry = _entry_of(op)
+        if entry.actor is None:
+            # The automatic chain (the maintenance window): each relay starts only while the
+            # window is open and the mode still says so; the rest wait for the next window
+            # (marked done only once started — _auto_relays).
+            day = await self._auto_day()
+            if day is None:
+                logger.info("The automatic packages upgrade of %s waits for the next window", op.data.get("name"))
+                return False
+            await self._mark_auto(f"relay:{relay_id}", day)
+        before = await self._last_run(relay_id)
+        # Watched from BEFORE the start: a bot that stops while the relay answers still
+        # finds the run after its restart («starting»: it may never have begun).
+        op = await self._change(op, drop=("pending",), started_at=int(self.clock()), starting=True,
+                                **({} if before is None else {"before": before}))
+        answered = True
+        try:
+            started = await self.relays.packages_upgrade(entry.actor, relay_id, entry.scope,
+                                                         **({"repair": True} if entry.repair else {}))
+        except RelayDeployDetached as exc:
+            # The answer was lost, not refused: the run may go on on the relay. Follow
+            # pkg-status from the bot's start time; a run that never shows up within
+            # FOLLOW_START_GRACE is reported «lost» (unconfirmed).
+            started = {"started_at": exc.started_at}
+            answered = False
+        except ServiceError as exc:
+            await self._report_of(op, "refused", reason=str(exc.params.get("reason") or exc.key or "failed"),
+                                  error=str(exc.params.get("error") or exc)[:300])
+            return False
+        except Exception:
+            await self.tracked.drop(TRACK_KIND, op.target)
+            raise
+        started_at = started.get("started_at")
+        known = started_at if isinstance(started_at, int) else None
+        op = await self._change(op, started_at=known, drop=("starting",), answered=answered and known is not None)
+        self.tracked.spawn(self._follow(op), name=f"pkg-update-{relay_id}")
+        return True
 
     async def _last_run(self, relay_id: int) -> int | None:
         """The ``started_at`` of the relay's last upgrade, asked before the next one starts: if
@@ -665,31 +1001,33 @@ class PackagesService:
         return f"#{relay_id}"
 
     async def _resume(self, op: TrackedOp) -> None:
-        """services/tracked_ops.py: the bot restarted while a relay upgraded."""
-        await self._follow(op, resumed=True)
+        """services/tracked_ops.py: the bot restarted while a relay upgraded — or between two
+        (``pending``: this one was not asked to start yet; ``reported``: this one is done)."""
+        if op.data.get("pending") is not True and op.data.get("reported") is not True:
+            await self._follow(op, resumed=True)
+            return
+        self._chains += 1  # the chain's place (_one_chain) until the next relay is watched
+        try:
+            if op.data.get("reported") is True or not await self._start(op):
+                await self._next(op)
+        finally:
+            self._chains -= 1
 
     async def _follow(self, op: TrackedOp, *, resumed: bool = False) -> None:
         assert self.relays is not None and self.tracked is not None
         relay_id = int(op.target)
-        scope = str(op.data.get("scope") or "security")
-        name = str(op.data.get("name") or op.target)
-        queue = [int(i) for i in op.data.get("queue") or [] if isinstance(i, int)]
-        actor = op.data.get("actor") if isinstance(op.data.get("actor"), int) else None
         relays = self.relays
 
         async def fetch() -> Mapping[str, Any] | None:
             return await relays.packages_status(relay_id)
 
         async def on_status(status: Mapping[str, Any]) -> None:
-            run = _mapping(status.get("run"))
-            await self._report(RelayRunReport(kind="progress", relay_id=relay_id, relay=name, scope=scope,
-                                              chat_id=op.chat_id, message_id=op.message_id, run=dict(run),
-                                              remaining=len(queue)))
+            await self._report_of(op, "progress", run=dict(_mapping(status.get("run"))))
 
         result: FollowResult | None = None
         if op.data.get("unresolved") is not True:
             result = await follow(
-                fetch, _judge_op(op), timer=self.timer, interval=FOLLOW_INTERVAL,
+                fetch, _steady(op, self.timer), timer=self.timer, interval=FOLLOW_INTERVAL,
                 limit=FOLLOW_LIMIT, start_grace=FOLLOW_START_GRACE, unreachable_limit=FOLLOW_UNREACHABLE_LIMIT,
                 confirmed=resumed and op.data.get("starting") is not True, on_status=on_status,
                 stop=self.tracked.stop_event, first_at_once=resumed,
@@ -699,15 +1037,12 @@ class PackagesService:
             # next relay is not started on a guess.
             if result is not None:
                 await self.tracked.annotate(TRACK_KIND, op.target, {"unresolved": True})
-                await self._report(RelayRunReport(kind="lost", relay_id=relay_id, relay=name, scope=scope,
-                                                  chat_id=op.chat_id, message_id=op.message_id, outcome=result.outcome,
-                                                  remaining=len(queue), waiting=True))
+                await self._report_of(op, "lost", outcome=result.outcome, waiting=True)
             result = await self._until_known(op, fetch)
         # The chain keeps its place from here until the next relay is watched (_one_chain).
         self._chains += 1
         try:
-            await self.tracked.drop(TRACK_KIND, op.target)
-            await self._finish(op, result, scope=scope, name=name, actor=actor, queue=queue)
+            await self._finish(op, result)
         finally:
             self._chains -= 1
 
@@ -719,6 +1054,7 @@ class PackagesService:
         for). None: a day has passed — given up."""
         assert self.relays is not None and self.tracked is not None
         stop = self.tracked.stop_event
+        judge = _steady(op, self.timer)
         while True:
             if await self.timer.wait(stop, UNRESOLVED_INTERVAL):
                 raise asyncio.CancelledError
@@ -733,48 +1069,102 @@ class PackagesService:
                 raise asyncio.CancelledError
             if not status:
                 continue
-            verdict = _judge_op(op)(status)
+            verdict = judge(status)
             if verdict == FINISHED:
                 return FollowResult(OUTCOME_FINISHED, status, confirmed=True, reachable=True)
             if verdict == STALE:
                 return FollowResult(OUTCOME_UNCONFIRMED, status, reachable=True)
 
-    async def _finish(self, op: TrackedOp, result: FollowResult | None, *, scope: str, name: str, actor: int | None,
-                      queue: list[int]) -> None:
-        """Report how the watch of *op* ended (None: given up), then start the next relay."""
-        relay_id = int(op.target)
+    async def _finish(self, op: TrackedOp, result: FollowResult | None) -> None:
+        """Report how the watch of *op* ended (None: given up — the queue stops), then the next relay."""
+        assert self.tracked is not None
         if result is None:
-            await self._report(RelayRunReport(kind="lost", relay_id=relay_id, relay=name, scope=scope,
-                                              chat_id=op.chat_id, message_id=op.message_id,
-                                              outcome=OUTCOME_UNCONFIRMED, remaining=len(queue), stopped=True))
+            await self._report_of(op, "lost", outcome=OUTCOME_UNCONFIRMED, stopped=True)
+            await self.tracked.drop(TRACK_KIND, op.target)
             return
         if result.outcome == OUTCOME_FINISHED and result.status is not None:
-            raw = _mapping(result.status.get("run"))
-            run = dict(raw)
-            if run.get("state") == "running":
-                run = unit_gone_run(run)
-            await self._report(RelayRunReport(kind="done", relay_id=relay_id, relay=name, scope=scope,
-                                              chat_id=op.chat_id, message_id=op.message_id, run=run,
-                                              remaining=len(queue)))
-            await self.audit.write_best_effort(
-                actor_user_id=actor, action="relay_packages_done", entity_type=AuditEntityType.RELAY, entity_id=relay_id,
-                details={"name": name, "scope": scope, "state": str(run.get("state") or ""),
-                         "reason": str(run.get("reason") or ""), "installed": len(run.get("installed") or [])},
-            )
+            guessed = _broke(result.status)
+            run = dict(_mapping(result.status.get("run")))
+            if guessed:
+                run = unit_gone_run(run, result.status.get("end"))
+            shown = await self._report_of(op, "done", run=run)
+            await self._audit_run(op, run)
+            await self.tracked.annotate(TRACK_KIND, op.target, {"reported": True})
+            if guessed:
+                await self._expect_late(op, run, shown)
+            self.tracked.spawn(self._refresh_after_run(int(op.target), _int(run.get("started_at"))),
+                               name=f"pkg-summary-{op.target}")
         elif result.status is not None:
-            await self._report(RelayRunReport(kind="lost", relay_id=relay_id, relay=name, scope=scope,
-                                              chat_id=op.chat_id, message_id=op.message_id, outcome=result.outcome,
-                                              remaining=len(queue)))
-        if queue:
-            await self._start_next(actor, queue, scope, op.chat_id, op.message_id)
+            await self._report_of(op, "lost", outcome=result.outcome)
+        await self._next(op)
 
-    async def _report(self, report: RelayRunReport) -> None:
-        if self.report is None:
+    async def _audit_run(self, op: TrackedOp, run: Mapping[str, Any], **details: Any) -> None:
+        await self.audit.write_best_effort(
+            actor_user_id=_entry_of(op).actor, action="relay_packages_done", entity_type=AuditEntityType.RELAY,
+            entity_id=int(op.target),
+            details={"name": str(op.data.get("name") or op.target), "scope": str(op.data.get("scope") or "security"),
+                     "state": str(run.get("state") or ""), "reason": str(run.get("reason") or ""),
+                     "installed": len(_list_of(run.get("installed"))), **details},
+        )
+
+    # ── a verdict that comes after «failed» ──────────────────────────────────
+    async def _expect_late(self, op: TrackedOp, run: Mapping[str, Any], shown: tuple[int, int] | None) -> None:
+        """The run was reported failed only because its unit was gone: its relay is asked a while
+        longer (nothing waits for it), and a verdict that comes corrects *shown*."""
+        assert self.tracked is not None
+        started = run.get("started_at")
+        if not isinstance(started, int):
             return
+        chat_id, message_id = shown if shown is not None else (op.chat_id, None)
+        late = TrackedOp(kind=TRACK_LATE, target=op.target, started_at=started, initiator=op.initiator, chat_id=chat_id,
+                         message_id=message_id, data={**{k: op.data.get(k) for k in ("scope", "name", "actor", "repair")},
+                                                      "since": int(self.clock())})
+        await self.tracked.put(late)
+        self.tracked.spawn(self._watch_late(late), name=f"pkg-late-{op.target}")
+
+    async def _watch_late(self, op: TrackedOp) -> None:
+        assert self.relays is not None and self.tracked is not None
+        stop = self.tracked.stop_event
+        since = _int(op.data.get("since")) or op.started_at
+        waited = 0.0
+        while True:
+            if await self.timer.wait(stop, LATE_INTERVAL):
+                raise asyncio.CancelledError
+            waited = max(waited + LATE_INTERVAL, self.clock() - since)
+            status: Mapping[str, Any] = {}
+            with contextlib.suppress(ServiceError):
+                status = await self.relays.packages_status(int(op.target)) or {}
+            if stop.is_set():
+                raise asyncio.CancelledError
+            run = _mapping(status.get("run"))
+            if run and run.get("started_at") != op.started_at:
+                break  # another run: nobody will say any more how this one ended
+            if run.get("state") in ("ok", "noop", "failed"):
+                await self._report_of(op, "corrected", run=dict(run))
+                await self._audit_run(op, run, corrected=True)
+                self.tracked.spawn(self._refresh_after_run(int(op.target), op.started_at), name=f"pkg-summary-{op.target}")
+                break
+            alive = status.get("alive") is True or status.get("unit") in UNIT_LIVE
+            if waited >= (FOLLOW_LIMIT if alive else LATE_LIMIT):
+                break
+        await self.tracked.drop(TRACK_LATE, op.target)
+
+    async def _report_of(self, op: TrackedOp, kind: str, **details: Any) -> tuple[int, int] | None:
+        """One report of the watched *op* (with the queue as it is now); where it was shown."""
+        if self.report is None or self.tracked is None:
+            return None
+        queue: list[QueueEntry] = []
+        if op.kind == TRACK_KIND:
+            queue = _queue_of(await self.tracked.get(TRACK_KIND, op.target) or op)
+        report = RelayRunReport(
+            kind=kind, relay_id=int(op.target), relay=str(op.data.get("name") or op.target),
+            scope=str(op.data.get("scope") or "security"), chat_id=op.chat_id, message_id=op.message_id,
+            remaining=len(queue), last_here=all(e.message_id != op.message_id for e in queue), **details)
         try:
-            await self.report(report)
+            return await self.report(report)
         except Exception:
             logger.exception("The packages report of relay %s failed", report.relay)
+        return None
 
     # ── the loop: notices and the window ─────────────────────────────────────
     async def tick(self) -> bool:
@@ -786,13 +1176,14 @@ class PackagesService:
         self._last_tick = now
         try:
             settings = await self.settings()
-            if settings.mode == "off":
-                return False
             hosts: list[HostPackages] = []
             main = await self.main()
             if main is not None:
                 hosts.append(main)
             hosts += [h for _, h in await self.relays_overview() if h is not None]
+            await self._skipped_reboots(settings, hosts)
+            if settings.mode == "off":
+                return False
             await self._notices(settings, hosts)
             if settings.mode == "auto_security":
                 await self._auto_relays(settings, hosts)
@@ -807,6 +1198,25 @@ class PackagesService:
         except ValueError:
             data = {}
         return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+    async def _remember(self, notified: Mapping[str, str]) -> None:
+        kept = dict(list(notified.items())[-NOTICE_HOSTS_MAX * 3:])
+        await self.store.set_meta(META_NOTICE, json.dumps(kept, sort_keys=True))
+
+    async def _skipped_reboots(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
+        """A scheduled reboot that did not happen because the packages are half-done: told once
+        per skip and in every mode — nobody else would notice that the host stopped rebooting."""
+        if self.notify is None:
+            return
+        notified = await self._notified()
+        for host in hosts:
+            mark = str(host.reboot_skip_at)
+            if (host.reboot_skip_at is None or not set(host.reboot_skip) & set(SKIP_TOLD)
+                    or notified.get(f"{host.key}:reboot_skip") == mark):
+                continue
+            if await _tell(self.notify, PackagesNotice("reboot_skipped", host, settings)):
+                notified[f"{host.key}:reboot_skip"] = mark
+                await self._remember(notified)
 
     async def _notices(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
         notify = self.notify
@@ -828,8 +1238,7 @@ class PackagesService:
                 notified.pop(f"{host.key}:reboot")
                 changed = True
         if changed:
-            kept = dict(list(notified.items())[-NOTICE_HOSTS_MAX * 2:])
-            await self.store.set_meta(META_NOTICE, json.dumps(kept, sort_keys=True))
+            await self._remember(notified)
 
     async def _auto_done(self) -> dict[str, str]:
         raw = await self.store.get_meta(META_AUTO)
@@ -855,10 +1264,10 @@ class PackagesService:
             done = await self._auto_done()
             due = [h.relay_id for h in hosts if h.relay_id is not None and h.ok and not h.unattended
                    and h.security_total > 0 and done.get(h.key) != today]
-            # Each one is marked done for today as it starts (_start_next): one left over when
+            # Each one is marked done for today as it starts (_start): one left over when
             # the window closes is due again in the next window.
             if due:
-                await self._start_next(None, due, "security", None, None)
+                await self._next(None, await self._hub_last([QueueEntry(i, "security", None) for i in due]))
 
     async def _auto_day(self) -> str | None:
         """The day an automatic start counts for (UTC) — None: not now (the mode is no longer

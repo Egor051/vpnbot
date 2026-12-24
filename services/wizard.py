@@ -48,6 +48,7 @@ from services.audit import AuditService
 from services.deploy_result import DeployFailure, DeployWarning, deploy_failure_from, deploy_warnings_from
 from services.errors import InvalidOperation, NotFound
 from services.service_text import service_text
+from services.tracked_ops import GONE_POLLS, GONE_SECONDS
 from services.wizard_modes import WizardMode, get_mode
 from utils.redact import redact_text, redact_value
 
@@ -74,6 +75,7 @@ REPORT_GIVE_UP = timedelta(hours=24)
 MAX_LOG_BYTES = 2 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 _ALIVE = frozenset({"active", "activating", "deactivating", "reloading", "refreshing"})
+_RESULT_RE = re.compile(r"Failed with result '([a-z-]{1,32})'")
 
 
 class WizardError(InvalidOperation):
@@ -402,6 +404,8 @@ class WizardService:
         self.log_dir = log_dir
         self.notifier = notifier
         self._seen: dict[int, tuple[int, str]] = {}
+        # run id -> how many passes in a row found its unit gone without a verdict, since when.
+        self._gone: dict[int, tuple[int, datetime]] = {}
         # mode -> what the bot does once a run of it succeeded, before the report (the
         # firewall after «📦 Установить протокол»); its line goes into the report. Runs in
         # whichever process reports the run (also after a restart), so it is idempotent.
@@ -467,9 +471,22 @@ class WizardService:
             ["systemctl", "show", "--property=ActiveState", "--value", f"{UNIT_PREFIX}{run_id}.service"],
             timeout=15,
         )
-        if result.returncode != 0:
+        state = result.stdout.strip()
+        if result.returncode != 0 or not state:
             return None
-        return result.stdout.strip() in _ALIVE
+        return state in _ALIVE
+
+    async def _unit_end(self, run_id: int) -> str:
+        """Why the unit ended without a verdict, in the journal's words (the unit itself is gone)."""
+        result = await self.shell.run(
+            ["journalctl", "--no-pager", "-o", "cat", "-n", "50", "-u", f"{UNIT_PREFIX}{run_id}.service"], timeout=15)
+        found = _RESULT_RE.findall(result.stdout) if result.returncode == 0 else []
+        if "oom-kill" in found or "killed by the OOM killer" in result.stdout:
+            return "it was killed: out of memory (OOM)"
+        if found:
+            result_word = found[-1]
+            return f"systemd says «{result_word}»"
+        return "the journal does not say why"
 
     async def _launch(self, run: WizardRun, phase: str) -> tuple[bool, str]:
         if self.runner is None:
@@ -635,6 +652,7 @@ class WizardService:
                 details={"mode": run.mode if run else "?", "state": state, "summary": summary[:200]},
             )
         self._seen.pop(run_id, None)
+        self._gone.pop(run_id, None)
         self._plan_shown.discard(run_id)
         return done
 
@@ -694,6 +712,8 @@ class WizardService:
         if snap.finished and snap.phase in (None, run.phase):
             await self._on_finished(run, snap)
             return
+        if alive is not False:
+            self._gone.pop(run.id, None)
         if alive is None:
             return
         if not alive:
@@ -704,7 +724,15 @@ class WizardService:
             if snap.finished and snap.phase in (None, run.phase):
                 await self._on_finished(run, snap)
                 return
-            await self._finish(run.id, "failed", f"the unit {UNIT_PREFIX}{run.id} ended without a final status (killed?)")
+            # Believed after a few passes in a row: systemd may be what the run upgrades.
+            polls, since = self._gone.get(run.id, (0, now))
+            self._gone[run.id] = (polls + 1, since)
+            if polls + 1 < GONE_POLLS or now - since < timedelta(seconds=GONE_SECONDS):
+                return
+            step = snap.step or run.current_step or run.phase
+            cause = await self._unit_end(run.id)
+            await self._finish(run.id, "failed", f"the unit {UNIT_PREFIX}{run.id} ended without a final status at step "
+                                                 f"«{step}»: {cause}")
             return
         new_state = {"verify": "verifying"}.get(snap.step, "running") if run.phase == "execute" else "planned"
         if snap.step and (snap.step != run.current_step or new_state != run.state):

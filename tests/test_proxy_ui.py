@@ -612,8 +612,8 @@ def test_admin_proxy_combined_denies_non_admin(monkeypatch) -> None:
         services = SimpleNamespace(users=Users())
         await admin_proxy_combined(callback, services)  # type: ignore[arg-type]
 
-        assert callback.answers[-1] == ("Нет доступа", True)
-        assert callback.message.edits == []
+        # The button had its answer («Обновляю статус…»): the refusal is a message, and nothing else is.
+        assert callback.message.edits == [("Нет доступа", None)]
 
     asyncio.run(run())
 

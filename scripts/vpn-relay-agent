@@ -64,9 +64,12 @@ everything else is refused with exit 2 before anything is read or changed:
                                           with — kept only when that check passes (below)
     pkg-check [refresh=1]                 the OS packages (docs/packages.md): the daily
                                           check of vpn-pkg-update, or a fresh one
-    pkg-upgrade scope=security|all        the network check (dns / egress refuse it), then
-                                          the upgrade in vpn-pkg-update.service, not waited for
-    pkg-status                            that upgrade's run.json and its unit, read-only
+    pkg-upgrade scope=security|all [repair=1]
+                                          the network check (dns / egress refuse it), then
+                                          the upgrade in vpn-pkg-update.service, not waited
+                                          for; repair=1: `dpkg --configure -a` first
+    pkg-status                            that upgrade's run.json, its unit, its process and —
+                                          when it broke — why, read-only
     failover-set sni=<name> [port=<n>] fails=<n> window=<s> interval=<s> back=<s|0> [via=<id>@<host>[,...]]
                                           an internal relay: choose the upstream itself, from
                                           main and these external relays (docs/relay-roles.md)
@@ -351,7 +354,12 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # `run` in vpn-pkg-update.service, not waited for) and `pkg-status` (its run.json and unit).
 # 15: the failover (scripts/vpn-relay-failover, docs/relay-roles.md): `failover` in `status`,
 # `failover-set`, `failover-off`, `failover-return`, `probe`; `apply` takes opt=.
-AGENT_VERSION = "15"
+# 16: update.json keeps the verdicts of the runs before it (`past`): a run right after another
+# («already at vX», a second long) no longer erases how that one ended, and the bot finds the
+# verdict of the run it follows by its `started_at`. `pkg-upgrade … repair=1`; `pkg-status`
+# says whether the upgrade's process lives (`alive`) and why a broken one ended (`end`);
+# `packages` in `status`: `repair`, `reboot_skip`.
+AGENT_VERSION = "16"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -408,6 +416,8 @@ NET_MAX = 16 << 10
 # (OUT_OF_REPO_HELPERS); vpn-pkg-check.timer keeps its daily check in PKG_CHECK_FILE.
 PKG_HELPER = "/usr/local/sbin/vpn-pkg-update"
 PKG_CHECK_FILE = P("/var/lib/vpn-pkg-update/check.json")
+PKG_RUN_FILE = P("/var/lib/vpn-pkg-update/run.json")
+PKG_REBOOT_SKIP = P("/var/lib/vpn-pkg-update/reboot-skip.json")
 PKG_CHECK_OUT = "/var/lib/vpn-pkg-update/check.json"
 PKG_MAX = 512 << 10
 # THE FAILOVER (docs/relay-roles.md): the helper probes, decides and switches by itself (its
@@ -551,7 +561,7 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "authorized-key-add": re.compile(r"authorized-key-add"),
     "reboot-offset-set": re.compile(r"reboot-offset-set minutes=(?P<minutes>[0-9]{1,3})"),
     "pkg-check": re.compile(r"pkg-check(?: refresh=(?P<refresh>[01]))?"),
-    "pkg-upgrade": re.compile(r"pkg-upgrade scope=(?P<scope>security|all)"),
+    "pkg-upgrade": re.compile(r"pkg-upgrade scope=(?P<scope>security|all)(?: repair=(?P<repair>1))?"),
     "pkg-status": re.compile(r"pkg-status"),
     "failover-set": re.compile(
         rf"failover-set sni=(?P<sni>{_HOST})(?: port=(?P<port>[0-9]{{1,5}}))? fails=(?P<fails>[0-9]{{1,2}}) window=(?P<window>[0-9]{{1,4}})"
@@ -1116,6 +1126,20 @@ def _pkg_json(raw: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _pkg_broken_run() -> str:
+    """The scope of the last upgrade when it broke off ("" — it did not): run.json as it is NOW
+    (a killed run could not make its check again) — the engine's broken_run."""
+    run_now = _pkg_json(read_text_or_none(PKG_RUN_FILE) or "") or {}
+    state, pid = run_now.get("state"), run_now.get("pid")
+    if state == "running":
+        cmdline = read_text_or_none(P("/proc") / str(pid) / "cmdline") if isinstance(pid, int) else None
+        if "vpn-pkg-update" in (cmdline or ""):
+            return ""
+    elif state != "failed" or run_now.get("reason") not in ("crashed", "stopped"):
+        return ""
+    return "all" if run_now.get("scope") == "all" else "security"
+
+
 def packages_summary() -> dict[str, Any]:
     """The daily check's few facts (vpn-pkg-check.timer's check.json: the counts, its digest,
     broken sources, unattended-upgrades, reboot-required) — {} before the first check; the
@@ -1137,6 +1161,9 @@ def packages_summary() -> dict[str, Any]:
     counts, uu, rb, kn = obj(data.get("counts")), obj(data.get("unattended")), obj(data.get("reboot")), obj(data.get("kernel"))
     broken = seq(data.get("sources_broken"))
     reasons = seq(rb.get("reasons"))
+    broke = _pkg_broken_run()
+    skipped = _pkg_json(read_text_or_none(PKG_REBOOT_SKIP) or "") or {}
+    skip_at = skipped.get("at")
     return {
         "checked_at": data.get("checked_at") if isinstance(data.get("checked_at"), int) else None,
         "ok": data.get("ok") is True,
@@ -1147,6 +1174,12 @@ def packages_summary() -> dict[str, Any]:
         "reboot_required": rb.get("required") is True,
         "reboot_reasons": [str(r)[:16] for r in reasons[:5]],
         "reboot_blocked": kn.get("reboot_blocked") is True,
+        # A run broke off, or dpkg has half-configured packages: «🩹 Доделать».
+        "repair": obj(data.get("repair")).get("audit") is True or bool(broke),
+        "repair_scope": broke or "security",
+        # The last scheduled reboot the engine's guard skipped, and why (the keys).
+        **({"reboot_skip": {"at": skip_at, "keys": [str(obj(r).get("key"))[:16] for r in seq(skipped.get("reasons"))[:5]]}}
+           if isinstance(skip_at, int) else {}),
     }
 
 
@@ -1905,7 +1938,7 @@ def cmd_pkg_check(args: dict[str, str]) -> dict[str, Any]:
 
 
 def cmd_pkg_upgrade(args: dict[str, str]) -> dict[str, Any]:
-    """`pkg-upgrade scope=security|all`: the network check (dns / egress refuse it, before
+    """`pkg-upgrade scope=security|all [repair=1]`: the network check (dns / egress refuse it, before
     anything changes — the reasons `update` gives), no relay update running, then the
     engine's `start` (its own pre-checks: the dpkg lock, dpkg --audit, free space) — the
     upgrade runs in vpn-pkg-update.service, followed with `pkg-status`."""
@@ -1917,7 +1950,7 @@ def cmd_pkg_upgrade(args: dict[str, str]) -> dict[str, Any]:
             raise Failed(refusal, extra={"refused": net["result"], "net": net})
         if unit_state(f"{UPDATE_UNIT}.service") in ("active", "activating", "reloading"):
             raise Failed(phrase("update_relay_runs_now_packages_wait", "an update of this relay runs now — the packages wait for it"), extra={"refused": "busy"})
-        done = run([PKG_HELPER, "start", "--scope", args["scope"]], timeout=120)
+        done = run([PKG_HELPER, "start", "--scope", args["scope"], *(["--repair"] if args.get("repair") else [])], timeout=120)
     data = _pkg_json(done.stdout) or {}
     if done.returncode != 0:
         message = str(data.get("message") or tail(done.stderr or done.stdout, 3) or phrase("exit_2", "exit {returncode}",
@@ -1928,7 +1961,8 @@ def cmd_pkg_upgrade(args: dict[str, str]) -> dict[str, Any]:
 
 
 def cmd_pkg_status(_: dict[str, str]) -> dict[str, Any]:
-    """`pkg-status`: the upgrade's run.json and whether vpn-pkg-update.service still runs."""
+    """`pkg-status`: the upgrade's run.json, whether vpn-pkg-update.service still runs and —
+    run.json «running» — whether its process lives; gone, why (the engine's `status`)."""
     require_paired()
     done = run([PKG_HELPER, "status"], timeout=30)
     data = _pkg_json(done.stdout)
@@ -1937,7 +1971,10 @@ def cmd_pkg_status(_: dict[str, str]) -> dict[str, Any]:
                             returncode=done.returncode, out=tail(done.stderr or done.stdout, 3)))
     raw_run = data.get("run")
     run_state = raw_run if isinstance(raw_run, dict) else {}
-    return {"run": run_state, "unit": str(data.get("unit") or "")[:32]}
+    end = data.get("end")
+    return {"run": run_state, "unit": str(data.get("unit") or "")[:32],
+            **({"alive": data["alive"]} if isinstance(data.get("alive"), bool) else {}),
+            **({"end": {k: str(end.get(k) or "")[:300] for k in ("result", "line")}} if isinstance(end, dict) else {})}
 
 
 def cmd_reboot_offset_set(args: dict[str, str]) -> dict[str, Any]:
@@ -2824,14 +2861,34 @@ def previous_release(git: list[str], head: str) -> tuple[str, str] | None:
     return None
 
 
+# What stays of a run in the next one's update.json (`past`): its verdict, not its progress
+# and its log lines.
+UPDATE_PAST_KEYS = ("state", "kind", "started_at", "finished_at", "message", "msg", "args", "from_commit", "to_commit",
+                    "release", "reason", "step", "log")
+UPDATE_PAST_MAX = 3
+
+
+def past_runs(previous: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The runs before this one, the newest first: update.json as this run finds it, then its
+    own `past`. A run that starts right after another one (a repeated `update`: «already at
+    vX») must not erase how that one ended — the bot may not have read it yet."""
+    if not previous or not isinstance(previous.get("started_at"), int):
+        return []
+    older = previous.get("past")
+    runs = [previous, *(r for r in (older if isinstance(older, list) else []) if isinstance(r, dict))]
+    return [{k: r[k] for k in UPDATE_PAST_KEYS if k in r} for r in runs[:UPDATE_PAST_MAX]]
+
+
 def internal_update(rollback: bool = False) -> int:
     """`update` (the newest release, forward only) or `rollback` (the previous release:
     the newest one strictly behind the checkout, DEPLOY_ROLLBACK=1) — one engine."""
     started = int(time.time())
     kind = "rollback" if rollback else "update"
+    past = past_runs(read_json(UPDATE_FILE))
 
     def note(state: str, message: str, **extra: Any) -> None:
         write_json(UPDATE_FILE, {"state": state, "message": message, "started_at": started, "kind": kind,
+                                 **({"past": past} if past else {}),
                                  "finished_at": int(time.time()) if state != "running" else None, **extra}, 0o644)
 
     if installer_relay() is None:

@@ -404,7 +404,7 @@ def test_gate_blocks_non_superadmin_callback(monkeypatch) -> None:
     asyncio.run(warp_split_panel(cb, _State(), _services(split, superadmin=False)))  # type: ignore[arg-type]
 
     assert cb.message.edits == []  # nothing rendered
-    assert cb.answers[-1] == ("Нет доступа", True)
+    assert cb.message.answers == [("Нет доступа", None)], "the button had its answer: the refusal is a message"
 
 
 def test_gate_blocks_non_superadmin_delete(monkeypatch) -> None:

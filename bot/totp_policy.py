@@ -259,6 +259,10 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_packages.packages_check_relay": (
         "safe: a fresh packages check on a relay — apt-get update and a SIMULATED upgrade, nothing is installed"
     ),
+    "admin_packages.packages_check_main": (
+        "safe: the same check on main — a wizard run with check=1 (apt-get update, a SIMULATED upgrade) whose "
+        "plan has nothing to confirm; the helper refuses to apply it"
+    ),
     # ── decoy site ──────────────────────────────────────────────────────────────
     "admin_site.site_menu": "view: the site screen",
     "admin_site.site_pages": "view: the site's pages",

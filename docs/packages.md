@@ -12,15 +12,17 @@ nothing is installed; the screen and its buttons work in any mode.
 ## Where it is
 
 Wizard → «📦 Пакеты ОС»: one line per host (main and each relay with an agent) — the security / kernel /
-other updates, a broken apt source, unattended-upgrades, a reboot required — then the mode and the
-window. A host's screen lists the packages by class, the sources that did not answer, unattended-upgrades'
+other updates, a broken apt source, unattended-upgrades, a reboot required, an upgrade that did not
+finish, and how long ago it was checked — then the mode and the window. «🔃 Обновить экран» reads it all
+again. A host's screen lists the packages by class, the sources that did not answer, unattended-upgrades'
 last runs and a reboot required (and why), with:
 
 | Button | What it does |
 |---|---|
 | «⬆️ Только безопасность» | the packages whose new version is published in a security archive (Ubuntu `-security`, Debian-Security) and that are installed now; held packages are left out |
 | «⬆️ Все пакеты» | `apt-get upgrade --with-new-pkgs`: every upgradable package; never removes a package (no `dist-upgrade`) |
-| «🔄 Проверить сейчас» (relay) | a fresh check on the relay (apt-get update there) |
+| «🔄 Проверить сейчас» | a fresh check (apt-get update): a relay — by its agent; main — a run of the wizard that only checks, with nothing to confirm |
+| «🩹 Доделать» (after a run that broke off, or when dpkg has half-configured packages) | `dpkg --configure -a`, the pre-checks, then the upgrade again with the same scope |
 | «🔁 Безопасный ребут» (main, when a reboot is required) | the wizard's [safe reboot](reboot.md) |
 | «⬆️ Безопасность на всех relay» / «⬆️ Все пакеты на всех relay» | every managed relay, ONE AT A TIME (the edges first, the hub last), a report for each |
 
@@ -52,7 +54,13 @@ fail it). It never installs anything. The result is `/var/lib/vpn-pkg-update/che
   WARP), its DKMS state for the new kernel.
 
 Main's check is read by the bot; a relay's few facts come in its agent's `status` (`packages`, agent 14)
-and the full list on «🔄 Проверить сейчас» / `pkg-check`.
+and the full list on «🔄 Проверить сейчас» / `pkg-check`. A fresh check of a relay goes into the bot's
+database at once, only as the packages part of its status; a poll that brings an older check
+(`checked_at`) never replaces it.
+
+**A run makes the check again at its end** (without `apt-get update`: the lists are fresh), so the numbers
+after an upgrade are what is left, and a reboot required is seen at once. If that check fails, the run's
+verdict stays as it is. After a relay's report the bot takes the new summary itself.
 
 ## The modes
 
@@ -71,14 +79,17 @@ The default window keeps clear of it, but a window the admin moved (or a run sta
 So on main `even-day-reboot.service` asks the engine first (`ExecCondition=/usr/local/sbin/vpn-pkg-update
 reboot-guard`, the drop-in `even-day-reboot.service.d/10-vpn-bot-guard.conf`, installed by the deploy): while
 an upgrade runs (run.json says `running` and its process is alive, or `starting` for under 10 minutes) or
-another package manager holds the dpkg lock, that reboot is **skipped** — systemd logs a failed condition,
+another package manager holds the dpkg lock, or the last upgrade broke off, or `dpkg --audit` is not
+empty, that reboot is **skipped** — systemd logs a failed condition,
 not an error — and the next slot is five days later (`Persistent=false`). A reboot in the middle of dpkg
 would leave half-configured packages. It is skipped as well while the newest installed kernel is not the
 running one and amneziawg, where it is used, is not installed by DKMS for it: awg0 and WARP would not come
 back. That is asked at the slot, not read from the last report: once `dkms autoinstall -k <kernel>` has built
 the module, the next slot reboots. A relay's slot asks the same engine
 ([relay.md](relay.md#scheduled-reboot)). Check: `systemctl cat even-day-reboot.service` shows the
-`ExecCondition=` line; `journalctl -u even-day-reboot.service` shows a skipped run with its reason.
+`ExecCondition=` line; `journalctl -u even-day-reboot.service` shows a skipped run with its reason. A reboot skipped because the
+packages are not finished is told to the superadmins once, in every mode, with «🩹 Доделать»
+(`/var/lib/vpn-pkg-update/reboot-skip.json`).
 
 A notice counts as told only when at least one admin received it. When Telegram is down, the notice is
 sent again at the bot's next pass (every 10 minutes).
@@ -97,7 +108,8 @@ The engine is ONE script, `scripts/vpn-pkg-update` (`/usr/local/sbin`), on both 
 
 - **the dpkg lock** (`/var/lib/dpkg/lock-frontend`, `lock`) — held by another package manager (named:
   unattended-upgrades, apt …): refused;
-- **`dpkg --audit`** — packages half-installed or half-configured: refused (`dpkg --configure -a` first);
+- **`dpkg --audit`** — packages half-installed or half-configured: refused («🩹 Доделать» runs
+  `dpkg --configure -a` first);
 - **free space** — at least 500 MiB on `/`, and 150 MiB on `/boot` when the chosen scope installs a kernel: refused;
 - **held packages** — left as they are, and listed;
 - **a relay's network** — the agent asks [THE network check](relay.md#when-the-relays-network-is-broken)
@@ -128,6 +140,22 @@ a unit that failed since the run and did not fail before (red), `systemctl --fai
 **apt has no undo:** a failed run is reported as failed with its cause (`apt_failed`, the dpkg lock …),
 nothing is rolled back.
 
+### A run that broke off
+
+- **Every end is written.** An exception in the engine is a verdict: `run.json` gets `state=failed`,
+  `reason=crashed`, the step (`failed_step`) and the message; `systemctl stop` gives `reason=stopped`. The
+  packages set up so far are in `installed` as they come, not only at the end.
+- **A unit that is gone is not believed at once.** The upgrade may be upgrading systemd itself: for a while
+  `systemctl is-active` answers with an error, `unknown` or nothing. Only `inactive` or `failed` counts, only
+  when the process in `run.json` does not live, and only after 3 answers in a row over at least 60 seconds.
+  The same holds for a relay's own update and for main's wizard.
+- **The report of a broken run** says the step, how many packages were done of how many, why the unit
+  ended (killed for memory, a signal, a time limit, a reboot of the host) and the last lines of the log.
+- **A verdict that comes after «не удалось»** corrects the same message and is written to the audit
+  (`corrected`). The relay is asked for 30 more minutes, longer while its upgrade's process lives.
+- «🩹 Доделать» stands under such a report, on the host's screen and in the notice of a skipped reboot. A
+  relay needs agent 16 for it.
+
 ### A new kernel and amneziawg
 
 awg0 and out-warp (WARP) live on the amneziawg kernel module, built by DKMS. Before any reboot into a
@@ -146,11 +174,18 @@ which waits while `vpn-pkg-update.service` runs.
 
 - Agent 14: `pkg-check [refresh=1]`, `pkg-upgrade scope=security|all`, `pkg-status`; `status` carries
   the check's summary (`packages`) and `vpn-pkg-check.timer`. An older agent: «⬆️ Обновить агент».
+  Agent 16: `pkg-upgrade … repair=1`, and `pkg-status` with `alive` (the process lives) and `end` (why the
+  unit ended).
 - The bot follows `pkg-status` with the [tracked operations](relay.md#when-the-connection-drops-during-an-update)
   mechanism: across a lost connection and the bot's own restart (the same message is edited, or a new one
   is sent). A run never confirmed, or a unit gone without a verdict, is reported as such.
 - «All relays» go one at a time: a relay that refuses (`dns`, `egress`, the dpkg lock …) is reported and
-  the next one goes on. One chain at a time, the window's own included: a second one is refused.
+  the next one goes on. One chain at a time, the window's own included.
+- **While a relay is upgraded**, another start shows which one it is and who waits, and offers «➕ В
+  очередь». A relay stands in the queue once (with the wider scope of the two), and the hub — the one the
+  others' traffic goes through — is always last. The queue is stored with the operation that is followed,
+  so a restart of the bot goes on with it, also when it stopped between two relays. A start that is refused
+  after «запускается» puts its reason in that message.
 - A relay whose state is not known — still upgrading after 3 hours, or unreachable for 30 minutes after
   the start — is told once and holds the queue. The bot asks on every 5 minutes; the next relay starts when
   this one has ended, or answers that it knows no such run, or its agent is removed from the bot. A day
@@ -159,7 +194,8 @@ which waits while `vpn-pkg-update.service` runs.
 ## Audit
 
 `packages_settings_changed`, `relay_packages_upgrade` (started or refused, with the reason),
-`relay_packages_done` (the verdict), and the wizard's own records of main's runs.
+`relay_packages_done` (the verdict; `corrected` — one that came after «failed»), `relay_packages_queued`,
+and the wizard's own records of main's runs.
 
 ## Turning it off, rolling it back
 

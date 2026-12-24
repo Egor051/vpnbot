@@ -2,9 +2,10 @@
 import logging
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message, User as TgUser
+from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message, User as TgUser
 
 from bot.availability import current_availability
 from bot.container import Services
@@ -12,6 +13,7 @@ from bot.formatters import main_menu_text
 from bot.keyboards.common import back_to_menu, faq_answer_keyboard, faq_keyboard, faq_page_count, main_menu
 from bot.messages import (
     awg_config_filename,
+    callback_answered,
     is_stale_callback_query_error,
     safe_callback_answer,
     safe_edit_message_text,
@@ -25,6 +27,7 @@ from models.dto import KeyTrafficStatsView, Relay, TelegramUserProfile, VpnKey
 from models.enums import UserRole, VpnKeyType
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.service_text import said_params, say
+from utils.formatting import h
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -243,13 +246,34 @@ def service_error_text(exc: Exception) -> str:
 
 
 async def answer_callback_error(callback: CallbackQuery, exc: Exception) -> None:
-    """Show an error alert for a failed callback, logging unexpected errors."""
+    """Show an error of a failed callback, logging unexpected errors.
+
+    An alert — unless the callback has had its answer (or is too old for one): Telegram shows
+    only the first, so a refusal that came after «выполняю…» was seen by nobody. Then the
+    reason is a message."""
     if is_stale_callback_query_error(exc):
         logger.debug("Ignoring stale callback query error while handling callback: %s", exc)
         return
     if not isinstance(exc, _SAFE_EXCEPTIONS):
         logger.exception("Unhandled callback error")
-    await safe_callback_answer(callback, service_error_text(exc), show_alert=True)
+    text = service_error_text(exc)
+    if not callback_answered(callback) and await safe_callback_answer(callback, text, show_alert=True) is not False:
+        return
+    message = getattr(callback, "message", None)
+    if message is None or isinstance(message, InaccessibleMessage) or not hasattr(message, "answer"):
+        return
+    try:
+        await message.answer(h(text))
+    except TelegramAPIError as error:
+        logger.warning("The reason of a failed callback was not delivered: %s", error)
+
+
+async def show_callback_error(callback: CallbackQuery, exc: Exception, markup: InlineKeyboardMarkup | None) -> None:
+    """The screen already says «запускается…» and the start was refused: the reason takes its
+    place (with *markup*, the way back) — it never stays hanging."""
+    if not isinstance(exc, _SAFE_EXCEPTIONS):
+        logger.exception("Unhandled callback error")
+    await safe_edit_message_text(callback.message, "❌ " + h(service_error_text(exc)), reply_markup=markup)
 
 
 async def answer_message_error(message: Message, exc: Exception) -> None:

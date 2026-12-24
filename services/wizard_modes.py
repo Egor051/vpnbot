@@ -377,7 +377,9 @@ MODES: dict[str, WizardMode] = {
         read_only=False,
         dangerous=True,
         needs_confirmation=True,
-        params={"scope": ParamSpec("enum", "security", choices=("security", "all"))},
+        # repair: dpkg --configure -a first («🩹 Доделать»); check: a fresh check, nothing to confirm.
+        params={"scope": ParamSpec("enum", "security", choices=("security", "all")), "repair": ParamSpec("bool", "0"),
+                "check": ParamSpec("bool", "0")},
         menu=False,
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY, started by the bot once per boot id

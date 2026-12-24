@@ -11,6 +11,7 @@ import asyncio
 from types import SimpleNamespace
 
 import bot.handlers.admin_warp as mod
+from bot.details import split_details
 from bot.handlers.admin_warp import warp_disable, warp_enable, warp_main_text, warp_restart
 from bot.keyboards.warp_keyboard import warp_main_keyboard, warp_settings_keyboard
 from i18n import t
@@ -166,9 +167,13 @@ class _Message:
         self.chat = SimpleNamespace(id=1, type="private")
         self.message_id = 7
         self.edits: list[tuple[str, object]] = []
+        self.answers: list[str] = []
 
     async def edit_text(self, text: str, reply_markup: object = None) -> None:
         self.edits.append((text, reply_markup))
+
+    async def answer(self, text: str, reply_markup: object = None) -> None:
+        self.answers.append(text)
 
 
 class _Callback:
@@ -367,9 +372,10 @@ def test_a_failed_restart_is_shown(monkeypatch) -> None:
     warp = _ObserverWarp(observer=True, can_restart=True, fail=WarpError("restarting failed: boom"))
     cb = _Callback("admin:warp:iface_restart:ok")
     asyncio.run(mod.warp_iface_restart(cb, _services(_FakeSplit(_split_status()), warp)))  # type: ignore[arg-type]
-    alert = cb.answers[-1][0]
-    assert alert and "boom" not in alert, "the alert is in Russian"
-    assert "restarting failed: boom" in cb.sent[-1], "the cause comes in the technical details"
+    # The button was answered before the restart: the failure is a message.
+    summary, details = split_details(cb.message.answers[-1])
+    assert summary and "boom" not in summary, "the summary is in Russian"
+    assert "restarting failed: boom" in details, "the cause comes in the technical details"
 
 
 def test_the_restart_is_superadmin_only(monkeypatch) -> None:

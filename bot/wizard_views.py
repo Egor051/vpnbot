@@ -390,6 +390,9 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     if run.mode == "core":
         rows.append(_row(t("btn_wizard_core"), "core:menu"))
     if run.mode == "packages":
+        if run.state == "failed" and run.phase == "execute":
+            scope = "all" if run.params.get("scope") == "all" else "security"
+            rows.append(_row(t("btn_packages_repair"), f"pkg:fix:main:{scope}"))
         # The reboot it may have left required («🔁 Безопасный ребут») is on that screen.
         rows.append(_row(t("btn_wizard_packages"), "pkg:menu"))
     rows.append(_row(t("btn_wizard_back"), "wiz:menu"))

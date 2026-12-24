@@ -212,6 +212,31 @@ def test_apt_failing_fails_the_run_and_nothing_is_rolled_back(host: PkgWizardHos
 def test_the_launcher_knows_the_mode_and_its_scope(host: PkgWizardHost) -> None:
     assert host.launcher("launch", "--mode", "packages", "--run", "11", "--phase", "plan").returncode == 0
     (call,) = host.calls_of("systemd-run")
-    assert call.endswith("--phase plan --param scope=security")
+    assert call.endswith("--phase plan --param check=0 --param repair=0 --param scope=security")
     refused = host.launcher("launch", "--mode", "packages", "--run", "12", "--phase", "plan", "--param", "scope=dist-upgrade")
     assert refused.returncode == 2
+
+
+def test_only_a_check_never_applies(host: PkgWizardHost) -> None:
+    """«🔄 Проверить сейчас» of main: a plan with nothing to confirm; check.json is renewed even
+    when a red item stands, and an execute with check=1 installs nothing."""
+    host.put("dpkg-audit", " openssl\n")
+    events = run_phase(host, 31, "packages", "plan", "scope=all", "check=1")
+    plan = event(events, "plan")
+    assert outcome(events) == "planned" and plan["noop"] is True and plan["blocked"] is False
+    assert host.file("/var/lib/vpn-pkg-update/check.json").exists()
+    events = run_phase(host, 32, "packages", "execute", "scope=all", "check=1")
+    assert outcome(events) == "failed" and not (host.bin.parent / "apt-run-argv").exists()
+
+
+def test_repair_is_planned_and_done(host: PkgWizardHost) -> None:
+    host.put("dpkg-audit", " openssl\n")
+    host.put("apt-sim", fk.SIMULATION_NONE)
+    host.stub("dpkg", 'case "$*" in\n  *--configure*) rm -f "$SD/dpkg-audit" ;;\n'
+                      '  *) cat "$SD/dpkg-audit" 2>/dev/null || true ;;\nesac\n')
+    plan = event(run_phase(host, 33, "packages", "plan", "scope=security", "repair=1"), "plan")
+    assert plan["blocked"] is False and plan["noop"] is False, "nothing to install, but something to set up"
+    assert "dpkg --configure -a" in plan["text"]
+    events = run_phase(host, 34, "packages", "execute", "scope=security", "repair=1")
+    assert outcome(events) == "succeeded", events
+    assert not (host.bin.parent / "dpkg-audit").exists()

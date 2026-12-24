@@ -53,6 +53,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   catalogue string, an English word in `i18n/ru.py` outside `i18n/keep_english.txt` or a Russian literal in the
   code fails the tests.
 
+- **A queue for the relays' packages, «🩹 Доделать» and fresh numbers** («📦 Пакеты ОС», docs/packages.md).
+  While one relay is upgraded, another start says which one and offers «➕ В очередь»: no relay twice, the
+  hub last, kept across a restart of the bot. After an upgrade that broke off, «🩹 Доделать» runs
+  `dpkg --configure -a` and the upgrade again (a relay needs agent 16), and a scheduled reboot that would come
+  before it is skipped and told. «🔄 Проверить сейчас» works for main too, every host shows how old its check
+  is, and «🔃 Обновить экран» reads the menu again.
+
 ### Changed
 
 - The self-check's messages `wizard_item_*` moved to the common catalogue as `svc_*`: one way to translate
@@ -62,6 +69,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A refused start of a relay's packages is seen.** «⏳ … запускается — отчёт появится здесь» stayed for ever
+  when the start was refused: the reason went into a second answer to the button, which Telegram does not
+  show. The reason now takes the place of that text, here and in the other screens that work this way; an
+  error after a button was answered is a message everywhere.
+- **«Не удалось» about an upgrade that went well.** While systemd itself was upgraded, `is-active` did not
+  answer, and the bot took that for a dead unit. Only `inactive` or `failed`, with the upgrade's process gone,
+  3 times in a row over a minute, is an end now — for the packages, a relay's update and main's wizard. A
+  verdict that comes later corrects the message and the audit.
+- **An upgrade that breaks says where and why**: the step, the packages done, the last lines of the log and
+  what ended the unit, also after an exception inside the engine. It pointed at `journalctl` before.
+- **«📦 Пакеты ОС» showed old numbers** after a check and after an upgrade. A fresh check goes to the database
+  at once, and a run makes the check again at its end.
+- **The result of a relay's update was lost** when a second `update` («already at vX») ran right after it: the
+  bot showed the `noop` over green steps and the audit had no `succeeded`. The bot now follows one run by its
+  start time, and agent 16 keeps the verdicts of the runs before. «Уже стоит последняя версия» shows no steps
+  of another deploy.
 - **The English interface has no Russian parts.** The anomaly alerts on a single key, the reasons of missing
   traffic figures and the names of buttons inside the helpers' answers were in Russian there.
 - **CI of a `main` commit is no longer cancelled by the next merge.** GitHub keeps one waiting run per

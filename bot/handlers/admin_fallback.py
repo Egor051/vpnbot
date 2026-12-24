@@ -41,7 +41,7 @@ from bot.fallback import (
 )
 from bot.fsm.states import AdminFallbackStates
 from bot.guards import require_superadmin
-from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
+from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text, show_callback_error
 from bot.handlers import admin_ipchange
 from bot.keyboards.admin_fallback import (
     back_keyboard,
@@ -631,7 +631,11 @@ async def fallback_setup_origin(callback: CallbackQuery, state: FSMContext, serv
             return
         await safe_callback_answer(callback, t("fb_hub_assigning"))
         await safe_edit_message_text(callback.message, t("fb_hub_assigning"))
-        notice, ok = await _assign(services, callback.from_user.id, relay_id, suggestion)
+        try:
+            notice, ok = await _assign(services, callback.from_user.id, relay_id, suggestion)
+        except Exception as exc:
+            await show_callback_error(callback, exc, setup_origin_keyboard(relay_id, suggestion))
+            return
         if not ok:
             await safe_edit_message_text(callback.message, notice, reply_markup=setup_origin_keyboard(relay_id, suggestion))
             return
@@ -989,7 +993,11 @@ async def fallback_hub_suggested(callback: CallbackQuery, state: FSMContext, ser
         await state.clear()
         await safe_callback_answer(callback, t("fb_hub_assigning"))
         await safe_edit_message_text(callback.message, t("fb_hub_assigning"))
-        notice, _ = await _assign(services, callback.from_user.id, relay_id, suggestion)
+        try:
+            notice, _ = await _assign(services, callback.from_user.id, relay_id, suggestion)
+        except Exception as exc:
+            await show_callback_error(callback, exc, _hub_back(relay_id))
+            return
         await safe_edit_message_text(callback.message, notice, reply_markup=_hub_back(relay_id))
     except Exception as exc:
         await answer_callback_error(callback, exc)

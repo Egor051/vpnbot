@@ -784,9 +784,11 @@ def test_degraded_backend_yields_a_plain_retry_message_and_no_traceback(caplog: 
         with caplog.at_level(logging.WARNING):
             await create_key_confirm(callback, state, _services(lifecycle=lifecycle), RateLimiter())  # type: ignore[arg-type]
 
-        assert callback.alerts == [t("bundle_create_failed")]
-        assert "backend degraded" not in callback.alerts[0]
-        assert "Traceback" not in callback.alerts[0]
+        # The button was answered before the creation: the refusal is a message.
+        [said] = [text for text, _ in callback.message.edits if text == t("bundle_create_failed")]
+        assert not callback.alerts
+        assert "backend degraded" not in said
+        assert "Traceback" not in said
         # No unexpected-error path: a safe exception must not be logged as one.
         assert all(record.levelno < logging.ERROR for record in caplog.records)
 

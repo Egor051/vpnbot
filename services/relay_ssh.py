@@ -97,7 +97,7 @@ _REQUEST = re.compile(
     r"|ssh-port-finish port=[0-9]{1,5} since=[0-9]{1,12}|ssh-port-keep since=[0-9]{1,12}"
     r"|ssh-port-resume since=[0-9]{1,12}|ssh-port-set port=[0-9]{1,5}|sshd-check|update-log"
     r"|check-sni sni=[A-Za-z0-9.-]{1,253}|authorized-key-add|reboot-offset-set minutes=[0-9]{1,3}"
-    r"|pkg-check(?: refresh=[01])?|pkg-upgrade scope=(?:security|all)|pkg-status"
+    r"|pkg-check(?: refresh=[01])?|pkg-upgrade scope=(?:security|all)(?: repair=1)?|pkg-status"
     r"|sshd-override-off path=/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
     r"|apply target=[A-Za-z0-9.-]{1,253} tcp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7} udp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"
     r"(?: opt=(?:none|[0-9]{1,5}(?:,[0-9]{1,5}){0,7}))?"

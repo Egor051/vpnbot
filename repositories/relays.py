@@ -52,7 +52,7 @@ PAIRING_STATES = frozenset({"pending", "completed", "cancelled", "expired"})
 # uninstall. A status written later never drops it (record_agent_status).
 AGENT_UNINSTALLED_KEY = "uninstalled_at"
 # What patch_agent_status may replace on its own (a fixed set: the key is a JSON path).
-PATCHABLE_STATUS_KEYS = frozenset({"reboot", "failover", "optional_tcp", "tcp", "udp"})
+PATCHABLE_STATUS_KEYS = frozenset({"reboot", "failover", "optional_tcp", "tcp", "udp", "packages"})
 PAIRING_KINDS = frozenset({"new", "attach"})
 
 # Columns an update may change. ``name`` is absent on purpose: it is the value

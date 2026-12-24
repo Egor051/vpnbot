@@ -85,6 +85,7 @@ def engine_calls(host: Host) -> list[str]:
         ("pkg-check refresh=0", {"refresh": "0"}),
         ("pkg-upgrade scope=security", {"scope": "security"}),
         ("pkg-upgrade scope=all", {"scope": "all"}),
+        ("pkg-upgrade scope=all repair=1", {"scope": "all", "repair": "1"}),
         ("pkg-status", {}),
     ],
 )
@@ -97,6 +98,7 @@ def test_the_requests_are_on_the_whitelist(raw: str, args: dict[str, str]) -> No
 @pytest.mark.parametrize("raw", [
     "pkg-upgrade", "pkg-upgrade scope=dist-upgrade", "pkg-upgrade scope=all;id", "pkg-upgrade scope=all extra=1",
     "pkg-check refresh=2", "pkg-check refresh=1 x", "pkg-check refresh=", "pkg-status now", "pkg-upgrade scope=$(id)",
+    "pkg-upgrade scope=all repair=0", "pkg-upgrade repair=1", "pkg-upgrade scope=all repair=1;id",
 ])
 def test_anything_else_is_refused(raw: str) -> None:
     with pytest.raises(agent.Refused):
@@ -203,7 +205,7 @@ def test_status_carries_the_packages_summary_and_the_timer(host: Host) -> None:
     assert payload["packages"] == {
         "checked_at": 1765000000, "ok": True, "counts": {"security": 1, "kernel": 0, "other": 0, "kernel_security": 0},
         "digest": "0123456789abcdef", "sources_broken": 1, "unattended": True, "reboot_required": True,
-        "reboot_reasons": ["glibc"], "reboot_blocked": False,
+        "reboot_reasons": ["glibc"], "reboot_blocked": False, "repair": False, "repair_scope": "security",
     }
     assert payload["units"]["vpn-pkg-check.timer"] == "active"
     assert "packages" not in json.dumps(payload["packages"]), "the list itself stays on the relay"
@@ -213,3 +215,42 @@ def test_status_before_the_first_check(host: Host) -> None:
     _with(host)
     rc, payload = host.run("status")
     assert rc == 0 and payload["packages"] == {}
+
+
+def test_a_repair_is_the_engines_repair(host: Host) -> None:
+    _with(host)
+    assert host.run("pkg-upgrade scope=all repair=1")[0] == 0
+    assert engine_calls(host) == [f"{ENGINE} start --scope all --repair"]
+
+
+def test_status_of_a_broken_upgrade_says_why(host: Host) -> None:
+    said = {"run": {"state": "running", "step": "upgrade"}, "unit": "inactive", "alive": False,
+            "end": {"result": "oom-kill", "line": "Failed with result 'oom-kill'.", "more": "x"}}
+    _with(host, engine=f"echo {json.dumps(json.dumps(said))}\n")
+    rc, payload = host.run("pkg-status")
+    assert rc == 0 and payload["alive"] is False
+    assert payload["end"] == {"result": "oom-kill", "line": "Failed with result 'oom-kill'."}
+
+
+@pytest.mark.parametrize(("run", "alive", "repair"), [
+    pytest.param({"state": "running", "scope": "all", "pid": 4242}, False, "all", id="killed"),
+    pytest.param({"state": "running", "scope": "all", "pid": 4242}, True, "", id="still_runs"),
+    pytest.param({"state": "failed", "reason": "crashed", "scope": "security"}, False, "security", id="crashed"),
+    pytest.param({"state": "failed", "reason": "apt_failed", "scope": "all"}, False, "", id="an_ordinary_failure"),
+    pytest.param({"state": "ok", "scope": "all"}, False, "", id="ended_well"),
+])
+def test_the_summary_says_whether_there_is_something_to_finish(host: Host, run: dict[str, Any], alive: bool, repair: str) -> None:
+    """Read from run.json as it is now: a killed run could not make its check again."""
+    _with(host)
+    state = host.root / "var/lib/vpn-pkg-update"
+    state.mkdir(parents=True)
+    (state / "check.json").write_text(json.dumps(CHECK), encoding="utf-8")
+    (state / "run.json").write_text(json.dumps(run), encoding="utf-8")
+    (state / "reboot-skip.json").write_text(
+        json.dumps({"at": 1765000900, "reasons": [{"key": "interrupted", "text": "x"}]}), encoding="utf-8")
+    if alive:
+        (host.root / "proc/4242").mkdir(parents=True)
+        (host.root / "proc/4242/cmdline").write_text("/usr/bin/python3\0/usr/local/sbin/vpn-pkg-update\0run", encoding="utf-8")
+    summary = host.run("status")[1]["packages"]
+    assert summary["repair"] is bool(repair) and summary["repair_scope"] == (repair or "security")
+    assert summary["reboot_skip"] == {"at": 1765000900, "keys": ["interrupted"]}
