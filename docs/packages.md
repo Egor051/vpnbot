@@ -11,24 +11,87 @@ nothing is installed; the screen and its buttons work in any mode.
 
 ## Where it is
 
-Wizard → «📦 Пакеты ОС»: one line per host (main and each relay with an agent) — the security / kernel /
-other updates, a broken apt source, unattended-upgrades, a reboot required, an upgrade that did not
+Wizard → «📦 Пакеты ОС»: one line per host (main and each relay with an agent) — the updates by their
+[labels](#the-labels) and the security ones among them, a broken apt source, unattended-upgrades, a reboot required, an upgrade that did not
 finish, and how long ago it was checked — then the mode and the window. «🔃 Обновить экран» reads it all
-again. A host's screen lists the packages by class, the sources that did not answer, unattended-upgrades'
+again. A host's screen lists every package — its label, its name, `installed version → new version` and what the
+update means for this host —, the red ones first, page by page; then the sources that did not answer, unattended-upgrades'
 last runs and a reboot required (and why), with:
 
 | Button | What it does |
 |---|---|
-| «⬆️ Только безопасность» | the packages whose new version is published in a security archive (Ubuntu `-security`, Debian-Security) and that are installed now; held packages are left out |
-| «⬆️ Все пакеты» | `apt-get upgrade --with-new-pkgs`: every upgradable package; never removes a package (no `dist-upgrade`) |
+| «⬆️ Всё» | `apt-get upgrade --with-new-pkgs`: every upgradable package; never removes a package (no `dist-upgrade`) |
+| «⬆️ Всё, кроме 🔴» | 🟡 and 🟢 |
+| «⬆️ Только 🟢» | what touches no running service |
+| «⬆️ Только security» | the packages whose new version is published in a security archive (Ubuntu `-security`, Debian-Security) and that are installed now, with any label |
 | «🔄 Проверить сейчас» | a fresh check (apt-get update): a relay — by its agent; main — a run of the wizard that only checks, with nothing to confirm |
 | «🩹 Доделать» (after a run that broke off, or when dpkg has half-configured packages) | `dpkg --configure -a`, the pre-checks, then the upgrade again with the same scope |
 | «🔁 Безопасный ребут» (main, when a reboot is required) | the wizard's [safe reboot](reboot.md) |
-| «⬆️ Безопасность на всех relay» / «⬆️ Все пакеты на всех relay» | every managed relay, ONE AT A TIME (the one that carries the others last), a report for each |
+| «🤖 Скопировать для нейросети» | [a question about these packages](#the-question-for-a-neural-network), as a message and a `.txt` file |
+| «⬆️ Все relay сразу» (in the menu) | every managed relay, ONE AT A TIME: the set, then the plan with [the order](#the-order-of-the-servers), then a report for each |
+| «🏷 Метки» (in the menu) | [your own labels](#a-label-of-your-own) |
+
+Whatever a button leaves out (another label, a held package) stays in the list. A set that has nothing to
+install has no button.
+
+Before anything is installed comes **the plan**: on main the wizard's, on a relay the simulation its agent makes
+(«✅ Установить» starts it). It says what is installed, what comes along with it, what is left out and why, and
+how many packages stay.
 
 Each start asks for TOTP when it is on: main's run is the wizard mode `packages` (TOTP `wizard_packages`
 before the plan and again before «✅ Применить»), a relay's run is `packages_relay`, a change of the mode
-or the window is `packages_settings`.
+or the window and a label of your own are `packages_settings`.
+
+## The labels
+
+| Label | Which packages |
+|---|---|
+| 🔴 may cut the connection or needs a reboot | the kernel, amneziawg, the boot loader and the initramfs, `libc6`, `systemd` / `udev`, `dbus`, `openssh-server`, the network and the firewall (`netplan`, `nftables`, `iptables`, `ufw`, `iproute2` …) |
+| 🟡 restarts services you need, or a new major version | `openssl` / `libssl`, `nginx`, `dante-server`, `sqlite3`, `python3*`, a package a running service has loaded, one that is new on the host, any change of the major version or the epoch |
+| 🟢 | the rest |
+
+The rules are in ONE place, `RISK_RULES` and `label()` of `scripts/vpn-pkg-update`, each with its reason; main
+and the relays run the same script, and the bot shows what it said. A package has every reason that holds for
+it, and the highest label of them.
+
+- **An unknown package with a new major version is never 🟢.** The major version is the first number of the
+  upstream version (for `0.x` — the second one); an epoch is the `1:` before it. A package whose version is a date
+  (`tzdata`, `ca-certificates`) has no major version.
+- **«A running service has it loaded»** is read from the host: the libraries mapped by the processes of the running
+  units, and the packages those files belong to. So the same library can be 🟢 on one server and 🟡 on another.
+
+### A label of your own
+
+«🏷 Метки» → «➕ Задать метку пакету» (or a package already in the list): 🔴 / 🟡 / 🟢 or «↩️ По правилам». It
+holds for every server (at most 40 packages), shows on the screens at once and goes with each request to a
+relay; the reason then says that the label is yours. A change of the major version or the epoch stays at least 🟡
+whatever you set.
+
+### What goes together
+
+For every set but «Всё» the packages outside it are pinned to their installed versions for this run
+(`apt_preferences` of its own file, nothing under `/etc/apt`), and apt itself decides what cannot be upgraded
+without them. So a 🟢 package that needs a new 🔴 one is **left out together with its group and named in the
+plan** («Отложены: … Им нужны …»); it is never installed silently, and nothing is removed. A new package that a
+chosen one needs is installed and named («Придут вместе с ними»), unless its label is above the set's.
+
+### The order of the servers
+
+- A relay abroad through which nobody else goes is first, then the others, the one that carries the others'
+  traffic last, and main after all of them.
+- After each relay, while others wait, the bot checks that traffic still passes through it (the check the
+  [failover](failover.md) makes), 6 times over 3 minutes. If it passed before the upgrade and no longer does, **the
+  queue stops**, and the report says how many relays were not upgraded.
+- «⬆️ Всё» or «⬆️ Только security» on main with 🔴 packages in it, while a relay still waits for its own 🔴 ones,
+  shows «⬆️ Сначала relay» first; «➡️ Всё равно main» goes on. After the last relay the report has «⬆️ Теперь main».
+
+### The question for a neural network
+
+«🤖 Скопировать для нейросети» gives a ready question: what may break and how to check it, the OS and the kernel,
+the server's role, the running services with their versions and the packages `old → new` with labels. A
+message holds the beginning to copy, the file holds everything. It has **no addresses, domains, tokens or names
+of people**: it is built from known fields only, a name that does not look like a package or a version is left
+out, and services that belong neither to the OS nor to this project are only counted.
 
 ## The daily check
 
@@ -40,7 +103,8 @@ fail it). It never installs anything. The result is `/var/lib/vpn-pkg-update/che
 - the packages, each `security` (the candidate is in a security archive of the distribution itself: `Ubuntu`
   `*-security`, `UbuntuESM` / `UbuntuESMApps`, `Debian-Security`; a third-party source is never one, whatever its
   name says), `kernel` (`linux-image-*`,
-  `-modules-*`, `-headers-*` and the metapackages) or other; kept-back and held packages;
+  `-modules-*`, `-headers-*` and the metapackages) or other, with its label and the reasons; kept-back and held packages;
+- the OS's name, the running services and their versions — for the question above;
 - **a source that does not work is a line of its own**: `Err:` / `Failed to fetch` / a GPG error / no
   Release file — the main server's packagecloud `speedtest-cli` source answering 403, say. The other
   sources still count, and the check is not failed by it; only a check that reached no source at all
@@ -121,7 +185,7 @@ The engine is ONE script, `scripts/vpn-pkg-update` (`/usr/local/sbin`), on both 
 Then, in a unit of its own (main: the wizard's `vpn-bot-wizard-<run>`; a relay: `vpn-pkg-update.service`
 via `systemd-run`) — needrestart may restart the bot or the agent's connection, the run goes on:
 
-- `apt-get update`, the simulation again, the scope's packages;
+- `apt-get update`, the simulation again, the set's packages ([what goes together](#what-goes-together));
 - `DEBIAN_FRONTEND=noninteractive`, `--force-confdef --force-confold` (and `UCF_FORCE_CONFFOLD`): **a
   conffile you changed keeps your version**; the package's is left next to it as `.dpkg-dist` /
   `.ucf-dist` and **listed in the report**;
@@ -136,7 +200,7 @@ via `systemd-run`) — needrestart may restart the bot or the agent's connection
 [docs/relay.md](relay.md#the-agent-vpn-relay-agent)); the bot shows the phrase in its own language, and
 apt's own output goes into «Технические подробности».
 
-The report: the packages set up, the conffiles kept, the services restarted (a failed restart: red),
+The report: the packages set up, the ones left out because of what they need, the conffiles kept, the services restarted (a failed restart: red),
 a unit that failed since the run and did not fail before (red), `systemctl --failed`,
 `systemctl is-system-running`, a reboot required and why, the new kernel and its amneziawg module.
 **apt has no undo:** a failed run is reported as failed with its cause (`apt_failed`, the dpkg lock …),
@@ -177,15 +241,17 @@ which waits while `vpn-pkg-update.service` runs.
 - Agent 14: `pkg-check [refresh=1]`, `pkg-upgrade scope=security|all`, `pkg-status`; `status` carries
   the check's summary (`packages`) and `vpn-pkg-check.timer`. An older agent: «⬆️ Обновить агент».
   Agent 16: `pkg-upgrade … repair=1`, and `pkg-status` with `alive` (the process lives) and `end` (why the
-  unit ended).
+  unit ended). Agent 19: the labels — `pkg-plan scope=…`, the sets `nored` and `green`, `risk=…` (your own
+  labels) in each request, `risks` in the summary. A relay with an older agent shows its packages without
+  labels and has only «⬆️ Всё» and «⬆️ Только security».
 - The bot follows `pkg-status` with the [tracked operations](relay.md#when-the-connection-drops-during-an-update)
   mechanism: across a lost connection and the bot's own restart (the same message is edited, or a new one
   is sent). A run never confirmed, or a unit gone without a verdict, is reported as such.
 - «All relays» go one at a time: a relay that refuses (`dns`, `egress`, the dpkg lock …) is reported and
   the next one goes on. One chain at a time, the window's own included.
 - **While a relay is upgraded**, another start shows which one it is and who waits, and offers «➕ В
-  очередь». A relay stands in the queue once (with the wider scope of the two), and the one the
-  others' traffic goes through is always last. The queue is stored with the operation that is followed,
+  очередь». A relay stands in the queue once (with the wider set of the two, and the bot says which one that
+  is), and the one the others' traffic goes through is always last. The queue is stored with the operation that is followed,
   so a restart of the bot goes on with it, also when it stopped between two relays. A start that is refused
   after «запускается» puts its reason in that message.
 - A relay whose state is not known — still upgrading after 3 hours, or unreachable for 30 minutes after
@@ -195,16 +261,16 @@ which waits while `vpn-pkg-update.service` runs.
 
 ## Audit
 
-`packages_settings_changed`, `relay_packages_upgrade` (started or refused, with the reason),
+`packages_settings_changed`, `packages_label_changed`, `relay_packages_upgrade` (started or refused, with the reason),
 `relay_packages_done` (the verdict; `corrected` — one that came after «failed»), `relay_packages_queued`,
-and the wizard's own records of main's runs.
+`relay_packages_stopped` (no traffic passed after an upgrade), and the wizard's own records of main's runs.
 
 ## Turning it off, rolling it back
 
 - **The behaviour:** the mode «выкл» (the default) — no notice, no automatic run. The daily check
   still runs; it only reads (apt-get update and a simulation).
 - **The code:** revert the commit and redeploy. The bot no longer shows the screen and ignores
-  `schema_meta` `packages_settings`. The files the deploy installed stay on the host
+  `schema_meta` `packages_settings` and `packages_risk`. The files the deploy installed stay on the host
   (`vpn-pkg-check.service` / `.timer`, `vpn-pkg-update`, `vpn-bot-wizard-packages`): Phase 1 lists them
   as unaccounted (a `WARN`, never fatal, [host-state.md](host-state.md#files-nothing-accounts-for)), and
   the timer keeps its read-only daily check until they are retired (`class absent` entries).

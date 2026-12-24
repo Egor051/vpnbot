@@ -12,16 +12,24 @@
         what its last runs installed), /var/run/reboot-required with the packages that asked,
         the newest kernel against the running one and amneziawg's dkms state for it. One
         JSON object on stdout; with --out also kept there (0644). Exit 0, 1 when the
-        simulation itself failed.
+        simulation itself failed. Every package has its label (``risk`` red / yellow / green, the
+        rules: RISK_RULES), the reasons (``why``, their texts: risk_why) and the running services that
+        have it loaded (``used``). --relabel: no apt, only the labels of the kept check anew.
+    vpn-pkg-update plan --scope SCOPE
+        what `run` would install by the lists as they are: the packages, those that come along
+        (``pulled``), those left out (``left``) because they need one of a higher label (``because``).
     vpn-pkg-update last
         the kept check (/var/lib/vpn-pkg-update/check.json), no apt; exit 1 when none.
-    vpn-pkg-update run --scope security|all [--started EPOCH]
+    vpn-pkg-update run --scope security|all|nored|green [--started EPOCH]
         THE upgrade, in the foreground (a transient unit's job: `start` below, or the
         wizard's `packages` mode, whose unit already outlives the bot). Its progress and its
         verdict in /var/lib/vpn-pkg-update/run.json, the apt output in run.log (bounded):
-          pre-checks → apt-get update → the set (security: `install --only-upgrade` of the
-          security packages, held ones left out; all: `upgrade --with-new-pkgs`, which never
-          removes a package) → apt with DEBIAN_FRONTEND=noninteractive,
+          pre-checks → apt-get update → the set (all: every package; nored: all but the red
+          ones; green: only those; security: the security ones; held ones left out) → apt's
+          `upgrade --with-new-pkgs`, which never removes a package. For every scope but «all» the
+          packages outside the set are pinned to what is installed (a preferences file of this
+          run), so apt itself keeps back whatever needs one of them: nothing of a higher label
+          comes along unsaid (resolve) → apt with DEBIAN_FRONTEND=noninteractive,
           --force-confdef --force-confold (a changed conffile keeps the host's version; the
           package's lands next to it as .dpkg-dist / .ucf-dist and is listed) →
           needrestart's list (its dpkg hook is suspended during the run) → those services
@@ -36,7 +44,7 @@
         --repair: `dpkg --configure -a` first — what a broken run left half-configured —, then
         the run as usual; without it a red dpkg_audit refuses.
         Exit 0 ok / noop, 1 failed.
-    vpn-pkg-update start --scope security|all [--repair]
+    vpn-pkg-update start --scope SCOPE [--repair]
         the pre-checks, then `run` in the transient unit vpn-pkg-update.service (systemd-run,
         not waited for); {"started_at"} or {"refused": <key>, "message"} (exit 3). A relay's
         agent starts an upgrade this way and follows it with `status`.
@@ -54,6 +62,10 @@
         ends it), or amneziawg is used and not installed by dkms for the newest kernel, not the
         running one; exit 0 otherwise. {"busy", "reasons"} on stdout. Asked by systemd, a skip is
         kept in reboot-skip.json: the bot tells of it.
+
+--risk NAME:r|y|g,… (check, plan, start): the admin's own labels, set in the bot; kept in
+risk.json, so the daily check and the run use them too («-»: none). A package whose epoch or
+major version changes is never green, whatever the admin's label says.
 
 The pre-checks (a red one refuses): the dpkg lock held (a package manager runs — often
 unattended-upgrades), `dpkg --audit` not empty (half-configured packages), less than
@@ -158,6 +170,8 @@ CHECK_FILE = f"{STATE_DIR}/check.json"
 RUN_FILE = f"{STATE_DIR}/run.json"
 RUN_LOG = f"{STATE_DIR}/run.log"
 REBOOT_SKIP_FILE = f"{STATE_DIR}/reboot-skip.json"
+RISK_FILE = f"{STATE_DIR}/risk.json"
+PINS_FILE = f"{STATE_DIR}/pins"
 UNIT = "vpn-pkg-update"
 SELF_PATH = "/usr/local/sbin/vpn-pkg-update"
 REBOOT_FLAG = "/var/run/reboot-required"
@@ -170,8 +184,14 @@ UU_LOG = "/var/log/unattended-upgrades/unattended-upgrades.log"
 BOOT = "/boot"
 ETC = "/etc"
 PROC = "/proc"
+DPKG_INFO = "/var/lib/dpkg/info"
+DPKG_STATUS = "/var/lib/dpkg/status"
+APT_PREFERENCES = "/etc/apt/preferences"
+OS_RELEASE = "/etc/os-release"
 
-SCOPES = ("security", "all")
+RISKS = ("green", "yellow", "red")
+# scope → (only the security packages, the highest label it installs)
+SCOPES = {"security": (True, "red"), "all": (False, "red"), "nored": (False, "yellow"), "green": (False, "green")}
 DISK_MIN_ROOT = 500 << 20
 DISK_MIN_BOOT = 150 << 20
 MAX_PACKAGES = 400
@@ -179,6 +199,11 @@ MAX_SOURCES = 12
 MAX_CONFFILES = 50
 MAX_RESTARTS = 30
 MAX_UNITS = 20
+MAX_SERVICES = 40
+MAX_USED = 5
+MAX_OWN = 40
+RESOLVE_ROUNDS = 5
+PIN_LINE = 50  # package names in one record of the preferences
 TAIL_LINES = 30
 UU_RUNS = 5
 UU_TAIL_BYTES = 64 << 10
@@ -230,6 +255,9 @@ _NO_RESTART_RE = re.compile(
     r"^(?:dbus|systemd-|user@|user-runtime-dir@|getty@|serial-getty@|emergency|rescue|"
     r"vpn-pkg-update|vpn-bot-wizard-|vpn-relay-update|vpn-bot-deploy)"
 )
+# The admin's label of one package, as the bot sends it.
+_OWN_RE = re.compile(r"(?P<name>[a-z0-9][a-z0-9+.-]{1,54}):(?P<risk>[ryg])")
+_UNIT_OF_RE = re.compile(r"/system\.slice/(?:[^/\n]+\.slice/)*(?P<unit>[^/\n]+\.service)")
 _INST_RE = re.compile(r"^Inst (?P<name>\S+)(?: \[(?P<cur>[^\]]+)\])? \((?P<new>\S+) (?P<archives>[^)]*)\)")
 _ARCH_TAIL_RE = re.compile(r"\s*\[[^\]]*\]\s*$")
 _KERNEL_RE = re.compile(r"^linux-(?:image|modules|headers|generic|virtual|kvm|aws|azure|gcp|oracle|lowlatency)(?:-|$)")
@@ -586,13 +614,20 @@ def digest(packages: Sequence[Mapping[str, Any]]) -> str:
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
 
 
+def rank(risk: object) -> int:
+    """green 0 … red 2; a package without a label is a red one."""
+    return RISKS.index(risk) if risk in RISKS else len(RISKS) - 1
+
+
 def selected(packages: Sequence[Mapping[str, Any]], scope: str, held: Iterable[str]) -> list[str]:
-    """The names a *scope* upgrades: security = the security packages installed now (a new
-    package comes in as a dependency), held ones left out; all = every package."""
+    """The names a *scope* asks for, held ones left out: security = the security packages
+    installed now (a new package comes in as a dependency); all = every package; nored, green =
+    those up to that label. What is really installed then is :func:`resolve`'s."""
     hold = set(held)
-    if scope == "security":
-        return [str(p["name"]) for p in packages if p.get("security") and p.get("from") and p["name"] not in hold]
-    return [str(p["name"]) for p in packages if p["name"] not in hold]
+    only_security, highest = SCOPES[scope]
+    return [str(p["name"]) for p in packages
+            if p["name"] not in hold and (p.get("security") and p.get("from") if only_security else True)
+            and (highest == "red" or rank(p.get("risk")) <= rank(highest))]
 
 
 def scope_counts(packages: Sequence[Mapping[str, Any]], held: Iterable[str]) -> dict[str, int]:
@@ -659,6 +694,405 @@ def dkms_states(out: str) -> dict[str, str]:
         if m:
             states[m.group(2).strip()] = m.group(4)
     return states
+
+
+# --------------------------------------------------------------------------- #
+# The labels: what an update of a package may break
+# --------------------------------------------------------------------------- #
+# THE rules, their only place: (reason, label, the packages' names). The first that matches is the
+# package's; label() adds what the host and the versions say: a running service has it loaded, a new
+# epoch, a new major version. risk_why() is each reason in words.
+RISK_RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    ("kernel", "red", _KERNEL_RE),
+    ("awg", "red", re.compile(r"^amneziawg|^amnezia-wg")),
+    ("boot", "red", re.compile(r"^(?:grub|shim|initramfs-tools|dracut)(?:-|$)|^(?:lvm2|mdadm|cryptsetup)")),
+    ("glibc", "red", re.compile(r"^libc6(?:-|$)|^libc-(?:bin|dev-bin|l10n)$|^locales$|^nscd$")),
+    ("systemd", "red", re.compile(r"^(?:systemd|udev|libsystemd|libudev|libpam-systemd|libnss-systemd|libnss-resolve|libnss-myhostname)")),
+    ("dbus", "red", re.compile(r"^(?:dbus|libdbus)(?:-|$)")),
+    ("ssh", "red", re.compile(r"^openssh-s(?:erver|ftp-server)$|^ssh$")),
+    ("network", "red", re.compile(
+        r"^(?:netplan|libnetplan|nftables|libnftables|libnftnl|iptables|libxtables|libip[46]tc|ufw|iproute2|ifupdown|"
+        r"network-manager|networkd-dispatcher|resolvconf|wireguard|conntrack|libnetfilter)")),
+    ("tls", "yellow", re.compile(r"^openssl$|^libssl")),
+    ("web", "yellow", re.compile(r"^(?:nginx|libnginx)")),
+    ("proxy", "yellow", re.compile(r"^dante-server$")),
+    ("database", "yellow", re.compile(r"^(?:sqlite3|libsqlite3)")),
+    ("python", "yellow", re.compile(r"^(?:python3|libpython3)")),
+)
+# Everything on the host uses these: naming the services says nothing.
+_USED_BY_ALL = ("kernel", "glibc", "systemd", "dbus")
+# Their version is a date, not a major version (a new year of time zones breaks nothing).
+_DATED = frozenset({"tzdata", "tzdata-legacy", "ca-certificates", "distro-info-data"})
+# Named first where the services are listed; the names of others are the packages' (service_versions).
+_OWN_UNITS = ("xray", "hysteria", "nginx", "vpn-bot", "vpnbot", "danted", "mtproxy", "warp", "vpn-relay")
+
+
+def risk_why(code: str, used: Sequence[str] = ()) -> Msg:
+    """A reason of a label: what the update means for this host."""
+    said = {
+        "own": phrase("risk_own", "the label is yours"),
+        "kernel": phrase("risk_kernel", "takes a reboot; the amneziawg module is built anew for it"),
+        "awg": phrase("risk_awg", "the AmneziaWG tunnels break off, its module is built anew"),
+        "boot": phrase("risk_boot", "the server boots with it: a mistake shows only after a reboot"),
+        "glibc": phrase("risk_glibc", "every program uses it: the services restart, complete only after a reboot"),
+        "systemd": phrase("risk_systemd", "runs every service, complete only after a reboot"),
+        "dbus": phrase("risk_dbus", "the system bus, complete only after a reboot"),
+        "ssh": phrase("risk_ssh", "the SSH login: its service restarts"),
+        "network": phrase("risk_network", "the network and the firewall: the rules may change"),
+        "tls": phrase("risk_tls", "encryption: the services with TLS restart"),
+        "web": phrase("risk_web", "nginx restarts, its connections break off"),
+        "proxy": phrase("risk_proxy", "the SOCKS5 proxy restarts"),
+        "database": phrase("risk_database", "SQLite: the bot keeps its database with it"),
+        "python": phrase("risk_python", "the bot and the relay's agent run on Python"),
+        "epoch": phrase("risk_epoch", "another numbering of the versions (epoch): it may be incompatible"),
+        "major": phrase("risk_major", "a new major version: it may be incompatible"),
+        "used": phrase("risk_used", "used by: {services}", services=", ".join(used) or "—"),
+        "new": phrase("risk_new", "a new package, comes with the others"),
+        "plain": phrase("risk_plain", "no running service uses it"),
+    }
+    return said.get(code) or phrase("risk_plain", "no running service uses it")
+
+
+def risk_line(package: Mapping[str, Any]) -> str:
+    """Every reason of *package*'s label in one line."""
+    used = [str(u) for u in package.get("used") or []]
+    return "; ".join(risk_why(str(code), used) for code in package.get("why") or [])
+
+
+def version_jump(old: str, new: str) -> str:
+    """«epoch» / «major» when the version changes in that part of it (0.x: x counts as major),
+    "" when it does not or the package is new. ``1:8.9p1-3``: epoch 1, major 8."""
+    if not old or not new:
+        return ""
+    parts = []
+    for version in (old, new):
+        epoch, colon, rest = version.partition(":")
+        if not colon:
+            epoch, rest = "0", version
+        m = re.match(r"\D*(\d+)(?:\.(\d+))?", rest)
+        major: tuple[int, ...] = () if m is None else (0, int(m.group(2) or 0)) if int(m.group(1)) == 0 else (int(m.group(1)),)
+        parts.append((epoch, major))
+    if parts[0][0] != parts[1][0]:
+        return "epoch"
+    return "major" if parts[0][1] != parts[1][1] else ""
+
+
+def label(package: dict[str, Any], used: Sequence[str], own: str | None = None) -> None:
+    """``risk``, ``why`` and ``used`` of *package* (RISK_RULES). *own*: the admin's label — it
+    wins, but a package whose epoch or major version changes stays yellow at least."""
+    name = str(package["name"])
+    rule = next(((code, risk) for code, risk, names in RISK_RULES if names.match(name)), None)
+    why, risk = ([rule[0]], rule[1]) if rule is not None else ([], "green")
+    jump = version_jump(str(package.get("from") or ""), str(package.get("to") or ""))
+    if jump == "major" and name in _DATED:
+        jump = ""
+    floor = "yellow" if jump else "green"
+    if jump:
+        why.append(jump)
+    named = list(used) if rule is None or rule[0] not in _USED_BY_ALL else []
+    if named:
+        why.append("used")
+    risk = max((risk, floor, "yellow" if named else "green"), key=rank)
+    package.pop("rule", None)
+    if own in RISKS:
+        # The rules' own label stays beside the admin's (services/packages.py with_own).
+        why.insert(0, "own")
+        package["rule"] = risk
+        risk = max((own, floor), key=rank)
+    package.update(risk=risk, why=why or ["plain" if package.get("from") else "new"], used=named[:MAX_USED])
+
+
+def risk_counts(packages: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    found = [str(p.get("risk")) for p in packages]
+    return {risk: found.count(risk) for risk in RISKS}
+
+
+def parse_own(raw: str) -> dict[str, str]:
+    """``--risk``: package → the admin's label. «-»: none. ValueError: not that."""
+    if raw == "-":
+        return {}
+    long = {risk[0]: risk for risk in RISKS}
+    out: dict[str, str] = {}
+    for part in raw.split(","):
+        m = _OWN_RE.fullmatch(part)
+        if m is None:
+            raise ValueError("NAME:r|y|g,…")
+        out[m.group("name")] = long[m.group("risk")]
+    if len(out) > MAX_OWN:
+        raise ValueError(f"at most {MAX_OWN} labels")
+    return out
+
+
+def keep_own(host: Host, raw: str) -> None:
+    write_json(host.path(RISK_FILE), {"v": VERSION, "labels": parse_own(raw)})
+
+
+def own_labels(host: Host) -> dict[str, str]:
+    kept = read_json(host.path(RISK_FILE)).get("labels")
+    return {str(k): str(v) for k, v in kept.items() if v in RISKS} if isinstance(kept, dict) else {}
+
+
+def _plain_path(path: str) -> str:
+    """/usr/lib/x and /lib/x are one file (merged /usr); a file replaced since is «(deleted)»."""
+    path = path.removesuffix(" (deleted)")
+    return path[4:] if path.startswith(("/usr/lib", "/usr/bin/", "/usr/sbin/")) else path
+
+
+def unit_name(unit: str) -> str:
+    """nginx.service → nginx, getty@tty1.service → getty@."""
+    name, at, _ = unit.removesuffix(".service").partition("@")
+    return name[:64] + at
+
+
+class Service:
+    """A running service: the program of its first process and every file its processes have loaded."""
+
+    def __init__(self, program: str) -> None:
+        self.program = program
+        self.files: set[str] = {_plain_path(program)} if program else set()
+
+
+def running_services(host: Host) -> dict[str, Service]:
+    """The system's running services by their name (/proc: each process's unit and its maps)."""
+    found: dict[str, Service] = {}
+    proc = host.path(PROC)
+    try:
+        pids = sorted(int(entry) for entry in os.listdir(proc) if entry.isdigit())
+    except OSError:
+        return {}
+    for pid in pids[:8192]:
+        m = _UNIT_OF_RE.search(read_text(proc / str(pid) / "cgroup", 4096))
+        if m is None:
+            continue
+        name = unit_name(m.group("unit"))
+        if name not in found:
+            if len(found) >= 200:
+                continue
+            try:
+                program = os.readlink(proc / str(pid) / "exe").removesuffix(" (deleted)")
+            except OSError:
+                program = ""
+            found[name] = Service(program)
+        for line in read_text(proc / str(pid) / "maps", 1 << 20).splitlines():
+            parts = line.split(None, 5)
+            if len(parts) == 6 and parts[5].startswith("/"):
+                found[name].files.add(_plain_path(parts[5]))
+    return found
+
+
+def used_by(host: Host, packages: Iterable[Mapping[str, Any]], services: Mapping[str, Service]) -> dict[str, list[str]]:
+    """package → the running services that have a file of it loaded, this project's own first."""
+    users: dict[str, set[str]] = {}
+    for name, service in services.items():
+        for path in service.files:
+            users.setdefault(path, set()).add(name)
+    base = host.path(DPKG_INFO)
+    lists: dict[str, list[str]] = {}
+    with contextlib.suppress(OSError):
+        for entry in os.listdir(base):
+            if entry.endswith(".list"):
+                lists.setdefault(entry[: -len(".list")].partition(":")[0], []).append(entry)
+    out: dict[str, list[str]] = {}
+    for package in packages:
+        name = str(package["name"])
+        if not package.get("from") or is_kernel(name):
+            continue
+        found: set[str] = set()
+        for entry in lists.get(name.partition(":")[0], []):
+            for path in read_text(base / entry, 4 << 20).splitlines():
+                found |= users.get(_plain_path(path), set())
+        if found:
+            out[name] = sorted(found, key=lambda n: (not n.startswith(_OWN_UNITS), n))
+    return out
+
+
+def annotate(host: Host, packages: Sequence[dict[str, Any]], services: Mapping[str, Service] | None = None) -> None:
+    """The label of every one of *packages*."""
+    own = own_labels(host)
+    used = used_by(host, packages, running_services(host) if services is None else services)
+    for package in packages:
+        label(package, used.get(str(package["name"]), ()), own.get(str(package["name"])))
+
+
+def core_version(host: Host, program: str) -> str:
+    """The version of Xray or Hysteria2, which come from no package (their own `version`)."""
+    if os.path.basename(program) not in ("xray", "hysteria") or not program.startswith(("/usr/local/bin/", "/usr/bin/")):
+        return ""
+    rc, out = host.run([os.path.basename(program) if SELFTEST else program, "version"], timeout=15)
+    m = re.search(r"\bv?(\d{1,4}\.\d{1,4}\.\d{1,4})\b", out[:4096])
+    return m.group(1) if rc == 0 and m else ""
+
+
+def service_versions(host: Host, services: Mapping[str, Service]) -> list[dict[str, str]]:
+    """The running services with the package of their program and its version, for the question the
+    bot writes for a neural network. The name only of a service this project or a package brought
+    ("": the owner's own — a name may say who or what it is for)."""
+    order = sorted(services, key=lambda n: (not n.startswith(_OWN_UNITS), n))[:MAX_SERVICES]
+    programs = {name: services[name].program for name in order if services[name].program}
+    units = {name: f"/lib/systemd/system/{name}.service" for name in order}
+    wanted = sorted({form for p in (*programs.values(), *units.values()) for form in (p, _plain_path(p), f"/usr{_plain_path(p)}")})
+    owner: dict[str, str] = {}
+    if wanted:
+        _, out = host.run(["dpkg", "-S", *wanted], timeout=60)
+        for line in out.splitlines():
+            names, sep, path = line.partition(": ")
+            if sep and path.startswith("/"):
+                owner.setdefault(_plain_path(path.strip()), names.split(",")[0].partition(":")[0].strip())
+    versions = installed_versions(host, set(owner.values()))
+    out_list = []
+    for name in order:
+        program = programs.get(name, "")
+        package = owner.get(_plain_path(program), "")
+        known = name.startswith(_OWN_UNITS) or _plain_path(units[name]) in owner
+        out_list.append({"unit": name if known else "", "package": package[:64],
+                         "version": (versions.get(package, "") if package else core_version(host, program))[:64]})
+    return out_list
+
+
+def installed_versions(host: Host, names: set[str]) -> dict[str, str]:
+    """The versions of *names* (dpkg's status file, a line at a time: it is megabytes)."""
+    out: dict[str, str] = {}
+    current = ""
+    try:
+        with host.path(DPKG_STATUS).open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("Package: "):
+                    current = line[9:].strip()
+                elif line.startswith("Version: ") and current in names:
+                    out.setdefault(current, line[9:].strip())
+    except OSError:
+        return out
+    return out
+
+
+def os_name(host: Host) -> str:
+    m = re.search(r'^PRETTY_NAME="?([^"\n]{1,64})', read_text(host.path(OS_RELEASE), 16 << 10), re.M)
+    return m.group(1) if m else ""
+
+
+# --------------------------------------------------------------------------- #
+# What a scope really installs
+# --------------------------------------------------------------------------- #
+class Choice:
+    """What a scope installs (*packages*, as apt would set them up) and what it does not.
+    *pulled*: they come along, nobody asked for them; *left*: asked for and left out, because they
+    need one of *because*, whose label is higher than the scope's; *options*: apt's arguments that
+    make it so; *error*: apt's simulation failed."""
+
+    def __init__(self, packages: Sequence[dict[str, Any]] = (), *, options: Sequence[str] = (), pulled: Sequence[str] = (),
+                 left: Sequence[str] = (), because: Sequence[str] = (), error: str = "") -> None:
+        self.packages = list(packages)
+        self.options = list(options)
+        self.pulled = list(pulled)
+        self.left = list(left)
+        self.because = list(because)
+        self.error = error
+
+    @property
+    def kernel(self) -> bool:
+        return any(p.get("kernel") for p in self.packages)
+
+
+def simulate(host: Host, *args: str) -> tuple[int, str]:
+    return host.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", *args], timeout=SIM_TIMEOUT, env=APT_ENV)
+
+
+def write_pins(host: Host, names: Iterable[str], where: str) -> list[str]:
+    """apt's options that keep *names* as they are: a preferences file for this run alone, where
+    no version of theirs in any source may be installed. The host's own preferences go with it."""
+    ordered = sorted(names)
+    records = [f"Package: {' '.join(ordered[i:i + PIN_LINE])}\nPin: release *\nPin-Priority: -1\n"
+               for i in range(0, len(ordered), PIN_LINE)]
+    own = read_text(host.path(APT_PREFERENCES)).strip()
+    path = host.path(where)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([*records, *([own + "\n"] if own else [])]), encoding="utf-8")
+    os.chmod(path, 0o644)
+    return ["-o", f"Dir::Etc::Preferences={path}"]
+
+
+def resolve(host: Host, packages: Sequence[dict[str, Any]], scope: str, held: Sequence[str], *, pins: str = PINS_FILE) -> Choice:
+    """What *scope* installs of *packages* (everything apt offers, labelled). apt decides what goes
+    together: the packages outside the scope are pinned to what is installed, so its `upgrade` keeps
+    back everything that needs one of them. Checked in what apt then says: a package of a higher
+    label is never in it. *pins*: the file of the pins (a plan has its own: it never touches those
+    of a run)."""
+    asked = set(selected(packages, scope, held))
+    if scope == "all":
+        return Choice([p for p in packages if p["name"] in asked])
+    known = {str(p["name"]): p for p in packages}
+    wanted = sorted(n for n in asked if known[n].get("from"))
+    if not wanted:
+        return Choice()
+    only_security, highest = SCOPES[scope]
+    ceiling = max((rank(known[n]["risk"]) for n in wanted), default=0) if only_security else rank(highest)
+    allowed = set(asked)
+
+    def meet(found: Sequence[dict[str, Any]]) -> list[str]:
+        """The packages of a simulation nobody asked for: allowed up to the scope's label. The
+        names of the higher ones."""
+        new = [p for p in found if p["name"] not in known]
+        annotate(host, new)
+        known.update((str(p["name"]), p) for p in new)
+        higher = []
+        for name in (str(p["name"]) for p in found if p["name"] not in allowed):
+            if rank(known[name]["risk"]) <= ceiling and name not in set(held):
+                allowed.add(name)
+            else:
+                higher.append(name)
+        return higher
+
+    if only_security:
+        rc, out = simulate(host, "install", "--only-upgrade", *wanted)
+        if rc != 0:
+            return Choice(error=tail(out))
+        meet(parse_simulation(out, limit=None))
+    for _ in range(RESOLVE_ROUNDS):
+        options = write_pins(host, [n for n in known if n not in allowed], pins)
+        rc, out = simulate(host, *options, "--with-new-pkgs", "upgrade")
+        if rc != 0:
+            return Choice(error=tail(out))
+        found = parse_simulation(out, limit=None)
+        before = set(known)
+        higher = meet(found)
+        if not higher:
+            break
+        if set(higher) <= before:
+            return Choice(error=phrase("apt_does_not_keep_back", "apt does not keep back {names}", names=", ".join(higher[:5])))
+    else:
+        return Choice(error=phrase("apt_does_not_keep_back", "apt does not keep back {names}", names=", ".join(higher[:5])))
+    comes = [known[str(p["name"])] for p in found]
+    names = {str(p["name"]) for p in comes}
+    left = [n for n in wanted if n not in names]
+    because: list[str] = []
+    if left:
+        rc, out = simulate(host, "install", "--only-upgrade", *left)
+        tied = parse_simulation(out, limit=None) if rc == 0 else []
+        because = [str(p["name"]) for p in tied if p["name"] not in allowed]
+    return Choice(comes, options=options, pulled=sorted(names - asked), left=left, because=because)
+
+
+def plan(host: Host, scope: str) -> dict[str, Any]:
+    """What `run --scope` would install by the lists as they are (no apt-get update)."""
+    data: dict[str, Any] = {"v": VERSION, "scope": scope, "ok": True, "error": "", "packages": [], "count": 0,
+                            "pulled": [], "left": [], "because": [],
+                            "checked_at": read_json(host.path(CHECK_FILE)).get("checked_at")}
+    rc, out = simulate(host, "--with-new-pkgs", "upgrade")
+    if rc != 0:
+        return {**data, "ok": False, "error": phrase("apt_get_upgrade_failed_exit", "apt-get -s upgrade failed (exit {rc}): {out}",
+                                                     rc=rc, out=tail(out))}
+    packages = parse_simulation(out, limit=None)
+    annotate(host, packages)
+    held = held_packages(host)
+    choice = resolve(host, packages, scope, held, pins=f"{PINS_FILE}.plan")
+    if choice.error:
+        return {**data, "ok": False, "error": phrase("apt_get_upgrade_failed", "apt-get -s upgrade failed: {out}", out=choice.error)}
+    chosen = sorted(choice.packages, key=lambda p: (-rank(p["risk"]), p["name"]))
+    data.update(packages=chosen[:MAX_PACKAGES], count=len(chosen), risks=risk_counts(chosen), kernel=choice.kernel,
+                pulled=choice.pulled[:MAX_PACKAGES], left=choice.left[:MAX_PACKAGES], because=choice.because[:20],
+                held=held, kept_back=parse_kept_back(out), rest=len(packages) - len(chosen),
+                preflight=preflight(host, kernel=choice.kernel))
+    return data
 
 
 # --------------------------------------------------------------------------- #
@@ -859,8 +1293,7 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
     else:
         data["sources_broken"] = []
         data["update"] = {"rc": None, "reached": 0, "ok": True, "error": ""}
-    rc, out = host.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"],
-                       timeout=SIM_TIMEOUT, env=APT_ENV)
+    rc, out = simulate(host, "--with-new-pkgs", "upgrade")
     # Every package for the counts, the digest and the selection; the kept list is the
     # first MAX_PACKAGES (check.json and the relay's status stay bounded).
     everything = parse_simulation(out, limit=None) if rc == 0 else []
@@ -868,7 +1301,12 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
         data["ok"] = False
         data["error"] = phrase("apt_get_upgrade_failed_exit", "apt-get -s upgrade failed (exit {rc}): {out}",
                                rc=rc, out=tail(out))
-    data["packages"] = everything[:MAX_PACKAGES]
+    services = running_services(host)
+    annotate(host, everything, services)
+    data["risks"] = risk_counts(everything)
+    data["os"] = os_name(host)
+    data["services"] = service_versions(host, services)
+    data["packages"] = sorted(everything, key=lambda p: -rank(p["risk"]))[:MAX_PACKAGES]
     data["total"] = len(everything)
     data["counts"] = counts(everything)
     data["digest"] = digest(everything)
@@ -883,7 +1321,20 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
     run = read_json(host.path(RUN_FILE))
     interrupted = broken_run(host, run)
     data["repair"] = {"audit": any(i["key"] == "dpkg_audit" and i["level"] == "red" for i in data["preflight"]),
-                      "interrupted": interrupted, "scope": "all" if interrupted and run.get("scope") == "all" else "security"}
+                      "interrupted": interrupted, "scope": str(run["scope"]) if interrupted and run.get("scope") in SCOPES else "security"}
+    return data
+
+
+def relabel(host: Host) -> dict[str, Any]:
+    """The kept check with the labels as the admin wants them now (no apt; {} before the first)."""
+    data = read_json(host.path(CHECK_FILE))
+    packages = [p for p in data.get("packages") or [] if isinstance(p, dict) and p.get("name")]
+    if not data or "risks" not in data or data.get("total") != len(packages):
+        return check(host, refresh=False)
+    annotate(host, packages)
+    held = [str(n) for n in data.get("held") or []]
+    data.update(packages=sorted(packages, key=lambda p: -rank(p["risk"])), risks=risk_counts(packages),
+                selected=scope_counts(packages, held), kernel_in=scope_kernel(packages, held))
     return data
 
 
@@ -1070,15 +1521,19 @@ def _upgrade(host: Host, scope: str, state: dict[str, Any], progress: Progress, 
     if reached == 0 and rc != 0:
         return "failed", "apt_update", phrase("apt_get_update_reached_no_source", "apt-get update reached no source: {out}",
                                               out=tail(out))
-    rc, out = host.run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "--with-new-pkgs", "upgrade"],
-                       timeout=SIM_TIMEOUT, env=APT_ENV)
+    rc, out = simulate(host, "--with-new-pkgs", "upgrade")
     if rc != 0:
         return "failed", "apt_simulate", phrase("apt_get_upgrade_failed", "apt-get -s upgrade failed: {out}",
                                                 out=tail(out))
     state["changed"] = True
     packages = parse_simulation(out, limit=None)  # the selection sees every package
+    annotate(host, packages)
     held = held_packages(host)
-    names = selected(packages, scope, held)
+    choice = resolve(host, packages, scope, held)
+    if choice.error:
+        return "failed", "apt_simulate", phrase("apt_get_upgrade_failed", "apt-get -s upgrade failed: {out}", out=choice.error)
+    names = [str(p["name"]) for p in choice.packages]
+    state.update(risks=risk_counts(choice.packages), pulled=choice.pulled[:MAX_PACKAGES], left=choice.left[:MAX_PACKAGES], because=choice.because[:20])
     state["held"] = [p["name"] for p in packages if p["name"] in set(held)]
     state["kept_back"] = parse_kept_back(out)
     state["planned"] = len(names)
@@ -1086,15 +1541,11 @@ def _upgrade(host: Host, scope: str, state: dict[str, Any], progress: Progress, 
         state.update(installed=[], conffiles=[], restarts={}, reboot=reboot_facts(host), kernel=kernel_facts(host),
                      failed_units=failed_units(host), system_state=system_state(host))
         return "noop", "", phrase("nothing_upgrade", "nothing to upgrade ({scope})", scope=scope)
-    kernel = any(p["kernel"] for p in packages if p["name"] in set(names))
-    disk = [i for i in preflight(host, kernel=kernel) if i["level"] == "red" and i["key"].startswith("disk")]
+    disk = [i for i in preflight(host, kernel=choice.kernel) if i["level"] == "red" and i["key"].startswith("disk")]
     if disk:
         return "failed", disk[0]["key"], disk[0]["text"]
     before = dist_files(host)
-    if scope == "security":
-        argv = ["apt-get", *APT_OPTS, "install", "--only-upgrade", *names]
-    else:
-        argv = ["apt-get", *APT_OPTS, "--with-new-pkgs", "upgrade"]
+    argv = ["apt-get", *APT_OPTS, *choice.options, "--with-new-pkgs", "upgrade"]
     progress.step("upgrade", phrase("apt_get_package", "apt-get: {count} package(s) ({scope})",
                                     count=len(names), scope=scope))
     installed: list[str] = []  # the first MAX_PACKAGES, in run.json as they are set up
@@ -1308,14 +1759,19 @@ def main(argv: Sequence[str]) -> int:
     c = sub.add_parser("check")
     c.add_argument("--refresh", action="store_true")
     c.add_argument("--out", default="")
+    c.add_argument("--relabel", action="store_true")
+    p = sub.add_parser("plan")
+    p.add_argument("--scope", required=True, choices=tuple(SCOPES))
     sub.add_parser("last")
     r = sub.add_parser("run")
-    r.add_argument("--scope", required=True, choices=SCOPES)
+    r.add_argument("--scope", required=True, choices=tuple(SCOPES))
     r.add_argument("--started", type=int, default=0)
     r.add_argument("--repair", action="store_true")
     s = sub.add_parser("start")
     s.add_argument("--scope", required=True)
     s.add_argument("--repair", action="store_true")
+    for parser_ in (c, p, s):
+        parser_.add_argument("--risk", default="")
     sub.add_parser("status")
     sub.add_parser("reboot-guard", help="exit 1 while an upgrade runs or the next kernel lacks amneziawg (even-day-reboot.service's ExecCondition=)")
     args = parser.parse_args(argv)
@@ -1323,8 +1779,18 @@ def main(argv: Sequence[str]) -> int:
         print("vpn-pkg-update: run as root", file=sys.stderr)
         return 3
     host = cli_host()
+    if getattr(args, "risk", ""):
+        try:
+            keep_own(host, args.risk)
+        except ValueError as exc:
+            print(f"vpn-pkg-update: --risk: {exc}", file=sys.stderr)
+            return 2
+    if args.cmd == "plan":
+        data = plan(host, args.scope)
+        print(json.dumps(coded(data), sort_keys=True))
+        return 0 if data["ok"] else 1
     if args.cmd == "check":
-        data = check(host, refresh=args.refresh)
+        data = relabel(host) if args.relabel else check(host, refresh=args.refresh)
         if args.out:
             if not args.out.startswith("/"):
                 print("vpn-pkg-update: --out must be an absolute path", file=sys.stderr)

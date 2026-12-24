@@ -294,6 +294,14 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
         "safe: the same check on main — a wizard run with check=1 (apt-get update, a SIMULATED upgrade) whose "
         "plan has nothing to confirm; the helper refuses to apply it"
     ),
+    "admin_packages.packages_plan": "view: what a relay would install — a SIMULATED upgrade there; the start is gated",
+    "admin_packages.packages_relays": "view: which packages to install on every relay; the start is gated",
+    "admin_packages.packages_plan_relays": "view: the order of the relays and their counts; the start is gated",
+    "admin_packages.packages_ai": "view: the list of packages as a question — no addresses, domains, keys or names",
+    "admin_packages.packages_labels": "view: the package labels; setting one is gated",
+    "admin_packages.packages_label": "view: one package's label and its reason; setting one is gated",
+    "admin_packages.packages_label_new": "view: asks for the package's name; setting its label is gated",
+    "admin_packages.packages_label_name": "view: opens the typed package's label; setting it is gated",
     # ── schedule and time zone (docs/timezone.md) ───────────────────────────────
     "admin_schedule.schedule_menu": "view: the window, the scheduled reboots, the backup, the daily checks; the fix is gated",
     "admin_schedule.window_menu": "view: the list of the maintenance window's starts; taking one is gated",

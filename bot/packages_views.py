@@ -1,14 +1,24 @@
 """«📦 Пакеты» — the texts and keyboards (docs/packages.md; services/packages.py).
 
   pkg:menu              every host's last check, the setting, the buttons for all relays
-  pkg:h:main|<id>       one host: the packages by class, broken sources, unattended-upgrades,
-                        reboot-required (main: «🔁 Безопасный ребут»)
-  pkg:go:main|<id>:<scope>  the upgrade (TOTP): main — the wizard's plan; a relay — started
-  pkg:all:<scope>       every relay, one at a time (TOTP)
+  pkg:h:main|<id>[:<page>]  one host: every package with its label, its versions and what to expect,
+                        broken sources, unattended-upgrades, reboot-required (main: «🔁
+                        Безопасный ребут»)
+  pkg:go:main|<id>:<scope>  what the upgrade would install: main — the wizard's plan (TOTP), with
+                        🔴 packages while relays still wait for theirs — first a word about
+                        the order (pkg:now:main:<scope> — main all the same); a relay — its plan
+  pkg:ok:<id>:<scope>   «✅ Установить» of that plan (TOTP)
+  pkg:rel               every relay at once: which packages
+  pkg:all:<scope>       every relay: the order and the counts; pkg:allok:<scope> — start (TOTP)
   pkg:chk:main|<id>     a fresh check: a relay's agent, main — a wizard run that only checks
   pkg:fix:main|<id>:<scope>  «🩹 Доделать»: dpkg --configure -a, then the upgrade again (TOTP)
   pkg:q:<id>|all:<scope>[:fix]  the queue button after the relay that is upgraded now (TOTP)
+  pkg:ai:main|<id>      a question about the host's packages for a neural network, and its file
+  pkg:lab / pkg:lab:new / pkg:l:<name> / pkg:ls:r|y|g|0:<name>  the admin's own labels (TOTP to set)
   pkg:mode / pkg:win / pkg:winh  the setting (TOTP)
+
+The lists, the plans and the labels: bot/packages_plan_views.py; the question:
+bot/packages_question.py.
 """
 
 from __future__ import annotations
@@ -19,6 +29,7 @@ from typing import Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.packages_plan_views import names_text, package_text, page_row, pages, risks_text, scope_rows
 from i18n import t
 from models.dto import Relay
 from services.packages import (
@@ -35,7 +46,8 @@ from services.service_text import say, say_code, say_sentence, service_text
 from utils.display_time import clock_range, moment, when
 from utils.formatting import h
 
-SHOWN_NAMES = 15
+# A notice names at most this many of its 🔴 packages (main's: a relay's summary has only counts).
+NOTICE_RED = 6
 # A run that failed this way left packages half-done or can simply go on: «🩹 Доделать».
 REPAIRABLE = frozenset({"unit", "crashed", "stopped", "dpkg_audit", "apt_failed"})
 
@@ -78,6 +90,8 @@ def host_line(host: HostPackages) -> str:
         return t("packages_host_error", name=name, error=h(say(host.error or "?"))) + checked
     if host.total == 0:
         line = t("packages_host_ok", name=name)
+    elif host.labelled:
+        line = t("packages_host_risks", name=name, risks=risks_text(host.risks), security=host.security_total)
     else:
         line = t("packages_host_line", name=name, security=host.security_total, kernel=host.kernel, other=host.other)
     extras = []
@@ -110,8 +124,8 @@ def packages_keyboard(main: HostPackages | None, relays: Sequence[tuple[Relay, H
     rows = [_row(t("btn_packages_reload"), "pkg:menu"), _row(t("btn_packages_host", name="main"), "pkg:h:main")]
     rows += [_row(t("btn_packages_host", name=relay.name), f"pkg:h:{relay.id}") for relay, _ in relays]
     if relays:
-        rows.append(_row(t("btn_packages_relays_security"), "pkg:all:security"))
-        rows.append(_row(t("btn_packages_relays_all"), "pkg:all:all"))
+        rows.append(_row(t("btn_packages_relays"), "pkg:rel"))
+    rows.append(_row(t("btn_packages_labels"), "pkg:lab"))
     rows.append(_row(t("btn_packages_mode", mode=mode_label(settings.mode)), "pkg:mode"))
     rows.append([InlineKeyboardButton(text=t("btn_packages_window"), callback_data="pkg:win"),
                  InlineKeyboardButton(text=t("btn_schedule_screen"), callback_data="sched:menu")])
@@ -124,17 +138,21 @@ def window_text(settings: PackagesSettings) -> str:
     return clock_range(settings.window_start * 60, settings.window_hours * 60)
 
 
-def _names(names: Sequence[str], total: int) -> str:
-    shown = ", ".join(h(n) for n in names[:SHOWN_NAMES])
-    return shown + (t("packages_more", n=total - min(len(names), SHOWN_NAMES)) if total > min(len(names), SHOWN_NAMES) else "")
-
-
 def skip_reasons(host: HostPackages) -> str:
     """Why the scheduled reboot was skipped, in the reader's words."""
     return ", ".join(h(say_code("packages_skip", key)) for key in host.reboot_skip) or "—"
 
 
-def host_text(host: HostPackages | None, name: str, notice: str | None = None) -> str:
+def _facts(host: HostPackages) -> list[str]:
+    """How many packages there are, and by what they may break."""
+    if host.total == 0:
+        return [t("packages_nothing")]
+    if not host.labelled:
+        return [t("packages_counts", security=host.security, kernel=host.kernel, other=host.other)]
+    return [t("packages_total", n=host.total, risks=risks_text(host.risks), security=host.security_total)]
+
+
+def host_text(host: HostPackages | None, name: str, notice: str | None = None, page: int = 0) -> str:
     lines = [t("packages_host_title", name=h(name)), ""]
     if host is None:
         lines.append(t("packages_host_none", name=h(name)))
@@ -146,21 +164,15 @@ def host_text(host: HostPackages | None, name: str, notice: str | None = None) -
                 lines.append(t("packages_reboot_skipped_line", when=when(host.reboot_skip_at), reasons=skip_reasons(host)))
         if not host.ok:
             lines.append(t("packages_error", error=h(say(host.error or "?"))))
-        elif host.total == 0:
-            lines.append(t("packages_nothing"))
         else:
-            for cls, count in (("security", host.security), ("kernel", host.kernel), ("other", host.other)):
-                if not count:
-                    continue
-                names = host.names.get(cls, ())
-                lines.append(t(f"packages_class_{cls}", n=count, names=_names(names, count) if names else "—"))
+            lines += _facts(host)
         for source in host.sources_broken:
             lines.append(t("packages_broken_line", source=h(say(source))))
         if host.broken_count and not host.sources_broken:
             lines.append(t("packages_broken_count_line", n=host.broken_count))
         if host.unattended:
             lines.append(t("packages_uu_on") + (t("packages_uu_last", at=h(when(host.uu_last_run))) if host.uu_last_run else ""))
-            for run in host.uu_recent:
+            for run in host.uu_recent if page == 0 else ():
                 # «2026-12-18 06:31:12: libssl3, …» of the host's log, which is in UTC.
                 at, sep, updated = run.partition(": ")
                 lines.append("  • " + h((when(at) if sep and moment(at) else at) + sep + updated))
@@ -168,18 +180,33 @@ def host_text(host: HostPackages | None, name: str, notice: str | None = None) -
             lines.append(t("packages_reboot_line", reasons=reasons_text(host.reboot_reasons)))
         if host.reboot_blocked:
             lines.append(t("packages_reboot_blocked", why=h(say(host.reboot_why) or t("packages_reboot_blocked_dkms"))))
+        if host.kept_back or host.held:
+            lines.append(t("packages_kept", names=names_text(tuple(dict.fromkeys((*host.held, *host.kept_back))))))
+        if host.packages:
+            listed = pages(host.packages)
+            lines += ["", *listed[min(page, len(listed) - 1)]]
+        elif host.total and host.relay_id is not None:
+            lines += ["", t("packages_list_unknown")]
+        if host.total and not host.labelled:
+            lines += ["", t("packages_unlabelled_main" if host.relay_id is None else "packages_unlabelled_relay")]
     lines += ["", t("packages_host_hint_main") if name == "main" else t("packages_host_hint_relay")]
     if notice:
         lines += ["", notice]
     return "\n".join(lines)
 
 
-def host_keyboard(host: HostPackages | None, target: str) -> InlineKeyboardMarkup:
-    rows = [_row(t("btn_packages_refresh"), f"pkg:chk:{target}")]
+def host_keyboard(host: HostPackages | None, target: str, page: int = 0) -> InlineKeyboardMarkup:
+    rows = []
+    if host is not None and (count := len(pages(host.packages))) > 1:
+        rows.append(page_row(target, min(page, count - 1), count))
+    rows.append(_row(t("btn_packages_refresh"), f"pkg:chk:{target}"))
     if host is not None and host.repair:
         rows.append(_row(t("btn_packages_repair"), f"pkg:fix:{target}:{host.repair_scope}"))
-    rows.append(_row(t("btn_packages_security"), f"pkg:go:{target}:security"))
-    rows.append(_row(t("btn_packages_all"), f"pkg:go:{target}:all"))
+    # main's own engine knows the labels from the deploy on, even while its last check does not.
+    by_label = target == "main" or (host is not None and host.labelled)
+    rows += scope_rows(f"pkg:go:{target}:", by_label=by_label, selected=host.selected if host is not None else None)
+    if host is not None and host.packages:
+        rows.append(_row(t("btn_packages_ai"), f"pkg:ai:{target}"))
     if target == "main" and host is not None and host.reboot_required:
         rows.append(_row(t("btn_packages_reboot"), "wiz:start:reboot"))
     rows.append(_row(t("btn_packages_back"), "pkg:menu"))
@@ -198,7 +225,9 @@ def notice_text(notice: PackagesNotice) -> str:
             lines.append(t("packages_reboot_blocked", why=h(say(host.reboot_why) or t("packages_reboot_blocked_dkms"))))
         lines.append(t("packages_notice_reboot_main") if host.relay_id is None else t("packages_notice_reboot_relay"))
         return "\n".join(lines)
-    lines = [t("packages_notice_updates", name=name, security=host.security_total, kernel=host.kernel, other=host.other)]
+    lines = [t("packages_notice_risks", name=name, risks=risks_text(host.risks), security=host.security_total) if host.labelled
+             else t("packages_notice_updates", name=name, security=host.security_total, kernel=host.kernel, other=host.other)]
+    lines += [package_text(p) for p in host.packages if p.risk == "red"][:NOTICE_RED]
     if host.unattended:
         lines.append(t("packages_notice_uu"))
     elif notice.settings.mode == "auto_security" and host.security_total:
@@ -216,9 +245,7 @@ def notice_keyboard(notice: PackagesNotice) -> InlineKeyboardMarkup:
         if host.relay_id is None:
             rows.append(_row(t("btn_packages_reboot"), "wiz:start:reboot"))
     elif notice.settings.mode in ("confirm", "auto_security"):
-        if host.security_total:
-            rows.append(_row(t("btn_packages_security"), f"pkg:go:{target}:security"))
-        rows.append(_row(t("btn_packages_all"), f"pkg:go:{target}:all"))
+        rows += scope_rows(f"pkg:go:{target}:", by_label=host.labelled, selected=host.selected)
     rows.append(_row(t("btn_packages_open"), f"pkg:h:{target}"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -290,12 +317,16 @@ def report_text(report: RelayRunReport) -> str:
             lines.append(t("packages_relay_waiting"))
         elif report.stopped and report.remaining:
             return "\n".join([*lines, t("packages_relay_stopped", n=report.remaining)])
+    elif report.kind == "traffic":
+        return t("packages_relay_traffic", name=name, n=report.remaining)
     else:
         state = run.get("state")
         corrected = [t("packages_relay_corrected")] if report.kind == "corrected" else []
         if state == "ok":
             installed = run.get("installed")
-            lines = [t("packages_relay_done_ok", name=name, scope=scope, n=len(installed) if isinstance(installed, list) else 0)]
+            left = _list(run.get("left"), 12)
+            lines = [t("packages_relay_done_ok", name=name, scope=scope, n=len(installed) if isinstance(installed, list) else 0),
+                     t("packages_plan_left", names=left, because=_list(run.get("because")) or t("packages_plan_others")) if left else ""]
         elif state == "noop":
             lines = [t("packages_relay_done_noop", name=name, scope=scope)]
         else:
@@ -304,6 +335,8 @@ def report_text(report: RelayRunReport) -> str:
         lines = corrected + lines + run_lines(run)
     if report.remaining:
         lines.append(t("packages_relay_remaining", n=report.remaining))
+    if report.main_next:
+        lines.append(t("packages_relay_main_next"))
     return "\n".join(line for line in lines if line)
 
 
@@ -321,6 +354,8 @@ def report_keyboard(report: RelayRunReport) -> InlineKeyboardMarkup | None:
         report.run.get("state") == "failed" and report.run.get("reason") in REPAIRABLE)
     if unfinished:
         rows.append(_row(t("btn_packages_repair"), f"pkg:fix:{report.relay_id}:{report.scope}"))
+    if report.main_next:
+        rows.append(_row(t("btn_packages_main_next"), f"pkg:go:main:{report.scope}"))
     rows.append(_row(t("btn_packages_back"), "pkg:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -346,7 +381,14 @@ def queue_offer(running: RunningChain, names: Mapping[int, str], wanted: Sequenc
         _row(t("btn_packages_queue"), data), _row(t("btn_packages_back"), "pkg:menu")])
 
 
+def relays_keyboard(by_label: bool) -> InlineKeyboardMarkup:
+    """Every relay at once: which packages."""
+    return InlineKeyboardMarkup(inline_keyboard=[*scope_rows("pkg:all:", by_label=by_label), _row(t("btn_packages_back"), "pkg:menu")])
+
+
 def queued_text(queued: Queued, scope: str) -> str:
+    if queued.changed and not queued.added:
+        return t("packages_queue_changed", names=", ".join(h(n) for n in queued.changed), scope=t(f"packages_scope_{scope}"))
     if not queued.added:
         return t("packages_queue_nothing", running=h(queued.running))
     return t("packages_queued", names=", ".join(h(name) for name in queued.added), scope=t(f"packages_scope_{scope}"), running=h(queued.running), ahead=queued.ahead)

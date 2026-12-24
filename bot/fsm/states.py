@@ -199,6 +199,13 @@ class IpChangeStates(StatesGroup):
     new_ip = State()
 
 
+class PackagesStates(StatesGroup):
+    """«📦 Пакеты» → «🏷 Метки» (bot/handlers/admin_packages.py)."""
+
+    # The name of the package whose label the admin wants to set, typed.
+    label_name = State()
+
+
 class DomainStates(StatesGroup):
     """«🌐 Смена домена» (bot/handlers/admin_domain.py)."""
 

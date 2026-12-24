@@ -205,9 +205,14 @@ AGENT_ROLLBACK = 7
 # 12 — `update-status` says whether the deploy's unit still runs (`unit`).
 # 14 — the OS packages: `packages` in status, pkg-check, pkg-upgrade, pkg-status (docs/packages.md).
 AGENT_PACKAGES = 14
+# What an upgrade installs (scripts/vpn-pkg-update SCOPES): everything, all but the red ones, only
+# the green ones, only security.
+PACKAGE_SCOPES = ("all", "nored", "green", "security")
 AGENT_UPDATE_UNIT = 12
 # 16 — `pkg-upgrade … repair=1`, `pkg-status` with `alive` / `end`, `past` in update.json.
 AGENT_PACKAGES_REPAIR = 16
+# 19 — the packages' labels: pkg-plan, the scopes nored / green, risk= (scripts/vpn-pkg-update).
+AGENT_PACKAGES_RISK = 19
 # 15 — an internal relay chooses its upstream itself (docs/failover.md): `failover` in status,
 # failover-set / -off / -return, probe, `apply … opt=`.
 AGENT_FAILOVER = 15
@@ -746,6 +751,11 @@ def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
             "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys",
             "reboot", "net", "packages", "optional_tcp", "failover")
     return {k: payload[k] for k in keep if k in payload}
+
+
+def _risk_word(risk: str) -> str:
+    """The admin's labels in a ``pkg-…`` request ("" — nothing said; «-» — none are set)."""
+    return f" risk={risk}" if risk else ""
 
 
 def newer_packages(kept: object, came: object) -> object:
@@ -2362,6 +2372,29 @@ class RelayService:
         found = reply.payload.get("probe")
         return found if isinstance(found, dict) else {}
 
+    async def traffic_passes(self, relay: Relay, probe: Callable[[str, int, str], Awaitable[bool]]) -> bool:
+        """A verified TLS handshake with main's site through *relay*, as a client's: from main,
+        and when main itself is cut off from the relay — from a relay abroad."""
+        settings = self._require_settings()
+        address, port, sni = relay_ipv4(relay) or relay.host.lower(), settings.xray_public_port, settings.xray_sni
+        if await probe(address, port, sni):
+            return True
+        target = f"{address}:{port}/{sni}"
+        for other in await self.relays.list_all():
+            if (other.id == relay.id or not other.enabled or not other.external or other.agent is None
+                    or agent_uninstalled(other.agent) or agent_older_than(other.agent, AGENT_FAILOVER)):
+                continue
+            try:
+                found = await self.probe_from(other.id, [target])
+            except ServiceError as exc:
+                logger.info("Relay %s could not be asked about %s: %s", other.name, relay.name, exc)
+                continue
+            rows = (found or {}).get("targets")
+            row = rows.get(target) if isinstance(rows, Mapping) else None
+            if isinstance(row, Mapping) and row.get("ok") is True:
+                return True
+        return False
+
     async def agent_alive(self, relay: Relay) -> bool:
         """The relay's agent answers — directly or through the hub."""
         try:
@@ -2378,15 +2411,18 @@ class RelayService:
         """The relays others' traffic goes through now (services/relay_topology.py)."""
         return carriers(await self.relays.list_all(), await self.relays.failover())
 
-    async def packages_check(self, actor_user_id: int | None, relay_id: int, *, refresh: bool) -> dict[str, Any]:
+    async def packages_check(self, actor_user_id: int | None, relay_id: int, *, refresh: bool,
+                             risk: str = "") -> dict[str, Any]:
         """``pkg-check`` (agent 14+): the relay's daily packages check as it is, or — *refresh*
-        — a fresh one (apt-get update on the relay: minutes; the relay is busy meanwhile)."""
+        — a fresh one (apt-get update on the relay: minutes; the relay is busy meanwhile). *risk*
+        (agent 19+, not sent to an older one): the labels the admin set, for its packages."""
         if actor_user_id is not None:
             await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id) if refresh else await self._require_managed(relay_id)
+        labels = "" if agent_older_than(relay.agent, AGENT_PACKAGES_RISK) else _risk_word(risk)
         try:
-            reply = await self._call(relay, "pkg-check refresh=1" if refresh else "pkg-check",
-                                     timeout=960.0 if refresh else 60.0)
+            reply = await self._call(relay, ("pkg-check refresh=1" if refresh else "pkg-check") + labels,
+                                     timeout=960.0 if refresh else 300.0 if labels else 60.0)
         finally:
             if refresh:
                 self._busy.discard(relay.id)
@@ -2411,22 +2447,50 @@ class RelayService:
             skipped = {"reboot_skip": kept["reboot_skip"]} if isinstance(kept, Mapping) and "reboot_skip" in kept else {}
             return await self.relays.patch_agent_status(relay_id, "packages", {**skipped, **summary})
 
+    async def packages_plan(self, actor_user_id: int, relay_id: int, scope: str, *, risk: str = "") -> dict[str, Any]:
+        """``pkg-plan`` (agent 19+): what the upgrade would install, what comes along with it and
+        what is left out (scripts/vpn-pkg-update plan). Read-only."""
+        await self.users.require_superadmin(actor_user_id)
+        if scope not in PACKAGE_SCOPES:
+            raise InvalidOperation(f"scope: {' | '.join(PACKAGE_SCOPES)}", key="packages_bad_scope")
+        relay = await self._require_managed(relay_id)
+        if agent_older_than(relay.agent, AGENT_PACKAGES_RISK):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        reply = await self._call(relay, f"pkg-plan scope={scope}{_risk_word(risk)}", timeout=300.0)
+        if unknown_request(reply):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        self._require_ok(reply, relay)
+        data = reply.payload.get("plan")
+        return dict(data) if isinstance(data, Mapping) else {}
+
+    async def packages_traffic(self, relay_id: int) -> bool | None:
+        """Whether clients' traffic passes through the relay now (TLS with main's site and, when
+        Hysteria2 is on, UDP). None: nothing passes to compare with — it is off, or gone."""
+        relay = await self.relays.get_by_id(relay_id)
+        if relay is None or not relay.enabled or self.settings is None or not self.settings.xray_sni:
+            return None
+        if not await self.traffic_passes(relay, self._tcp_probe or tls_probe):
+            return False
+        return (await self.checks(relay.host)).udp is not False
+
     async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str, *,
-                               repair: bool = False) -> dict[str, Any]:
+                               repair: bool = False, risk: str = "") -> dict[str, Any]:
         """``pkg-upgrade scope=…`` (agent 14+): the upgrade starts in the relay's own unit —
         {"started_at", "scope"} — or :class:`RelayPackagesRefused` with the agent's reason.
         A session cut before the answer: :class:`RelayDeployDetached` (follow ``pkg-status``).
         *actor_user_id* None: the bot itself (the maintenance window). *repair* (agent 16+):
-        `dpkg --configure -a` first."""
-        if scope not in ("security", "all"):
-            raise InvalidOperation("scope: security | all", key="packages_bad_scope")
+        `dpkg --configure -a` first. A scope by label (nored, green) and *risk*: agent 19+."""
+        if scope not in PACKAGE_SCOPES:
+            raise InvalidOperation(f"scope: {' | '.join(PACKAGE_SCOPES)}", key="packages_bad_scope")
         if actor_user_id is not None:
             await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id)
-        if repair and agent_older_than(relay.agent, AGENT_PACKAGES_REPAIR):
+        labels = not agent_older_than(relay.agent, AGENT_PACKAGES_RISK)
+        if ((repair and agent_older_than(relay.agent, AGENT_PACKAGES_REPAIR))
+                or (scope not in ("security", "all") and not labels)):
             self._busy.discard(relay.id)
             raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
-        command = f"pkg-upgrade scope={scope}" + (" repair=1" if repair else "")
+        command = f"pkg-upgrade scope={scope}" + (" repair=1" if repair else "") + (_risk_word(risk) if labels else "")
         asked_at = int(time.time())
         try:
             try:

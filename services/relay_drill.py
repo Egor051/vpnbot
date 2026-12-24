@@ -32,7 +32,6 @@ from config.settings import Settings
 from models.dto import Relay
 from services.errors import InvalidOperation, ServiceError
 from services.fallback import FallbackService
-from services.relay import relay_ipv4
 from services.relay_failover import (
     MAX_UPSTREAMS,
     Block,
@@ -43,7 +42,7 @@ from services.relay_failover import (
     upstream_id,
 )
 from services.relay_health import tls_probe
-from services.relays import AGENT_DRILL, AGENT_FAILOVER, RelayFailoverRefused, RelayService, agent_older_than, agent_uninstalled
+from services.relays import AGENT_DRILL, RelayFailoverRefused, RelayService, agent_older_than, agent_uninstalled
 from services.service_text import error_said
 from services.tracked_ops import MetaStore, Waiter
 from services.users import UserService
@@ -248,26 +247,7 @@ class RelayDrillService:
             self._running = None
 
     async def _traffic(self, relay: Relay) -> bool:
-        """A verified TLS handshake with main's site through *relay*, as a client's: from main,
-        and when main itself is cut off from the relay — from a relay abroad."""
-        address, port, sni = relay_ipv4(relay) or relay.host.lower(), self.settings.xray_public_port, self.settings.xray_sni
-        if await self._probe(address, port, sni):
-            return True
-        target = f"{address}:{port}/{sni}"
-        for other in await self.relays.relays.list_all():
-            if not other.enabled or not other.external or other.agent is None or agent_uninstalled(other.agent) \
-                    or agent_older_than(other.agent, AGENT_FAILOVER):
-                continue
-            try:
-                found = await self.relays.probe_from(other.id, [target])
-            except ServiceError as exc:
-                logger.info("Drill: relay %s could not be asked about %s: %s", other.name, relay.name, exc)
-                continue
-            rows = (found or {}).get("targets")
-            row = rows.get(target) if isinstance(rows, Mapping) else None
-            if isinstance(row, Mapping) and row.get("ok") is True:
-                return True
-        return False
+        return await self.relays.traffic_passes(relay, self._probe)
 
 
 class _Watch:

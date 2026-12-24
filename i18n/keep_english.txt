@@ -282,3 +282,9 @@ Europe/Berlin
 Europe
 Berlin
 ASN
+# Обновления ОС (docs/packages.md): обновления безопасности Ubuntu; часть номера версии пакета Debian; язык
+security
+epoch
+Python
+# Файрвол Linux: имя программы в вопросе для нейросети (docs/packages.md)
+nftables

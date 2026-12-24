@@ -45,6 +45,10 @@ _SID_RE = re.compile(r"^(?:[0-9a-f]{2}){1,8}$")
 # "tag": a core's release tag — Xray's vX.Y.Z, Hysteria2's app/vX.Y.Z — or "" (the latest stable
 # release); the lib's "tag" exactly. Which form a component takes is the helper's check.
 _TAG_RE = re.compile(r"^(?:app/)?v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
+# "labels": the admin's labels of packages, NAME:r|y|g,… («-»: none) or "" (not said); the lib's
+# "labels" exactly (scripts/vpn-pkg-update --risk).
+_LABELS_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg](?:,[a-z0-9][a-z0-9+.-]{1,54}:[ryg])*")
+MAX_LABELS = 40
 
 
 def ipv4_ok(raw: str) -> bool:
@@ -58,7 +62,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -127,6 +131,11 @@ class ParamSpec:
         if self.kind == "tag":
             if not isinstance(value, str) or (value and not _TAG_RE.match(value)):
                 raise WizardParamError(f"{name}: не тег релиза", key="wizard_param_invalid", params={"name": name})
+            return value
+        if self.kind == "labels":
+            if not isinstance(value, str) or (value and value != "-" and (
+                    not _LABELS_RE.fullmatch(value) or value.count(",") >= MAX_LABELS)):
+                raise WizardParamError(f"{name}: не метки пакетов", key="wizard_param_invalid", params={"name": name})
             return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
@@ -380,8 +389,8 @@ MODES: dict[str, WizardMode] = {
         dangerous=True,
         needs_confirmation=True,
         # repair: dpkg --configure -a first («🩹 Доделать»); check: a fresh check, nothing to confirm.
-        params={"scope": ParamSpec("enum", "security", choices=("security", "all")), "repair": ParamSpec("bool", "0"),
-                "check": ParamSpec("bool", "0")},
+        params={"scope": ParamSpec("enum", "security", choices=("security", "all", "nored", "green")), "repair": ParamSpec("bool", "0"),
+                "check": ParamSpec("bool", "0"), "risk": ParamSpec("labels", "")},
         menu=False,
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY, started by the bot once per boot id

@@ -11,7 +11,8 @@ tests/pkg_fakes.py's apt world (VPN_PKG_UPDATE_SELFTEST: a fake root, stubs firs
 * The pre-checks: the dpkg lock (held by another process), dpkg --audit, free space on / and
   /boot (a kernel in the set) — a red one refuses `run` and `start`.
 * `run`: security only installs the security packages installed now, held ones left out;
-  all = `upgrade --with-new-pkgs`; noninteractive, --force-confold (the kept conffiles
+  all = `upgrade --with-new-pkgs`; what a scope leaves out is pinned (the labels and the
+  sets: tests/test_pkg_risk.py); noninteractive, --force-confold (the kept conffiles
   listed), needrestart's services restarted but never dbus / systemd-* (the bot last), the
   facts after: reboot-required and why, the new kernel and amneziawg's dkms state for it
   (not installed: the reboot is BLOCKED), failed units, is-system-running; apt failing → failed.
@@ -210,6 +211,13 @@ class PkgHost:
     def file(self, path: str) -> Path:
         return self.root / path.lstrip("/")
 
+    def pinned(self) -> set[str]:
+        """The packages the real apt call was told to leave as they are."""
+        argv = (self.sd / "apt-run-argv").read_text(encoding="utf-8")
+        path = Path(argv.split("Dir::Etc::Preferences=", 1)[1].split()[0])
+        assert "Pin-Priority: -1" in path.read_text(encoding="utf-8")
+        return {n for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("Package: ") for n in line.split()[1:]}
+
     def json(self, path: str) -> dict[str, Any]:
         return json.loads(self.file(path).read_text(encoding="utf-8"))
 
@@ -320,6 +328,7 @@ def test_start_refuses_a_bad_scope(host: PkgHost) -> None:
 
 def test_run_security_installs_only_the_security_packages(host: PkgHost) -> None:
     host.put("held", "libc-bin\n")
+    host.put("apt-ties", "linux-image-generic linux-image-5.15.0-131-generic\n")
     host.put("needrestart", fk.NEEDRESTART)
     host.put("apt-run-touch", "/etc/ssl/openssl.cnf.dpkg-dist\n/var/run/reboot-required\n")
     (host.root / "var/run/reboot-required.pkgs").write_text("linux-image-5.15.0-131-generic\nlibc6\n", encoding="utf-8")
@@ -328,7 +337,8 @@ def test_run_security_installs_only_the_security_packages(host: PkgHost) -> None
     assert rc == 0, run
     assert run["state"] == "ok" and run["started_at"] == 1700000000
     argv = (host.sd / "apt-run-argv").read_text(encoding="utf-8").split()
-    assert argv[-5:] == ["install", "--only-upgrade", "libc6", "openssl", "linux-image-generic"]
+    assert argv[-2:] == ["--with-new-pkgs", "upgrade"] and host.pinned() == {"curl", "libc-bin"}, "everything else stays as it is"
+    assert run["pulled"] == ["linux-image-5.15.0-131-generic"] and run["planned"] == 4 and run["left"] == []
     assert "Dpkg::Options::=--force-confold" in argv and "Dpkg::Options::=--force-confdef" in argv
     # noninteractive, needrestart's hook suspended, ucf keeps the old file
     assert (host.sd / "apt-run-env").read_text(encoding="utf-8").strip() == "noninteractive|1|1"
@@ -675,12 +685,11 @@ def test_a_long_simulation_still_counts_and_selects_every_security_package(host:
     assert len(data["packages"]) == eng.MAX_PACKAGES, "the kept list stays bounded"
     assert data["total"] == others + 2
     assert data["counts"]["security"] == 2 and data["counts"]["other"] == others
-    assert data["selected"] == {"security": 2, "all": others + 2}
+    assert data["selected"] == {"security": 2, "all": others + 2, "nored": others + 2, "green": others}
+    assert data["risks"] == {"green": others, "yellow": 2, "red": 0} and data["packages"][0]["risk"] == "yellow"
     rc, run = host.run("run", "--scope", "security", "--started", "1700000000")
     assert rc == 0, run
-    argv = (host.sd / "apt-run-argv").read_text(encoding="utf-8").split()
-    assert argv[-4:] == ["install", "--only-upgrade", "openssl", "libssl3"]
-    assert run["planned"] == 2
+    assert len(host.pinned()) == others and run["planned"] == 2
 
 
 # --------------------------------------------------------------------------- #

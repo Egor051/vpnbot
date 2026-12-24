@@ -162,6 +162,11 @@ class Relays:
         self.calls: list[str] = []
         self.recorded: dict[int, dict[str, Any]] = {}
         self.carrying: set[int] = set()
+        # The labels each request carried; pkg-plan's answers; whether traffic passes (in order,
+        # the last repeats).
+        self.risks: list[str] = []
+        self.plans: dict[int, dict[str, Any] | Exception] = {}
+        self.traffic: dict[int, list[bool | None]] = {}
 
     async def managed_relays(self) -> list[Any]:
         return list(self.relays)
@@ -169,15 +174,30 @@ class Relays:
     async def carrying_relays(self) -> set[int]:
         return set(self.carrying)
 
-    async def packages_check(self, actor: int | None, relay_id: int, *, refresh: bool) -> dict[str, Any]:
+    async def packages_plan(self, actor: int, relay_id: int, scope: str, *, risk: str = "") -> dict[str, Any]:
+        self.calls.append(f"plan {relay_id} {scope}")
+        self.risks.append(risk)
+        answer = self.plans.get(relay_id, {})
+        if isinstance(answer, Exception):
+            raise answer
+        return dict(answer)
+
+    async def packages_traffic(self, relay_id: int) -> bool | None:
+        answers = self.traffic.get(relay_id) or [True]
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    async def packages_check(self, actor: int | None, relay_id: int, *, refresh: bool, risk: str = "") -> dict[str, Any]:
         self.calls.append(f"check {relay_id} {refresh}")
+        self.risks.append(risk)
         return dict(self.checks.get(relay_id, {}))  # the engine's check (RelayService.packages_check)
 
     async def record_packages(self, relay_id: int, kept: dict[str, Any]) -> bool:
         self.recorded[relay_id] = kept
         return True
 
-    async def packages_upgrade(self, actor: int | None, relay_id: int, scope: str, *, repair: bool = False) -> dict[str, Any]:
+    async def packages_upgrade(self, actor: int | None, relay_id: int, scope: str, *, repair: bool = False,
+                               risk: str = "") -> dict[str, Any]:
+        self.risks.append(risk)
         self.calls.append(f"upgrade {relay_id} {scope} {actor}" + (" repair" if repair else ""))
         answer = self.upgrade.get(relay_id, STARTED)
         if isinstance(answer, Exception):
@@ -311,7 +331,7 @@ async def test_the_main_check_and_the_live_reboot_flag(world: World) -> None:
     host = await world.svc.main()
     assert host is not None and host.reboot_required is False, "the flag is read now: gone means done"
     assert (host.security, host.kernel, host.other, host.security_total, host.total) == (1, 1, 1, 2, 3)
-    assert host.names == {"security": ("openssl",), "kernel": ("linux-image-generic",), "other": ("curl",)}
+    assert [p.name for p in host.packages] == ["openssl", "curl", "linux-image-generic"] and not host.labelled
     assert host.sources_broken == ("https://packagecloud.io/ookla/speedtest-cli/ubuntu jammy: 403  Forbidden",)
     world.flag.write_text("", encoding="utf-8")
     world.pkgs.write_text("systemd\nlinux-image-6.8.0-1-generic\n", encoding="utf-8")
@@ -426,7 +446,7 @@ async def test_auto_security_runs_the_wizard_once_a_day_in_the_window(world: Wor
     world.write_check()
     await world.mode("auto_security")
     assert await world.svc.maybe_auto_main() is not None
-    assert world.wizard.starts == [(None, "packages", {"scope": "security"}, "scheduled", True)]
+    assert world.wizard.starts == [(None, "packages", {"scope": "security", "risk": "-"}, "scheduled", True)]
     assert await world.svc.maybe_auto_main() is None, "once a day"
     world.clock[0] += 86400
     assert await world.svc.maybe_auto_main() is not None
@@ -761,7 +781,7 @@ def test_judge_run() -> None:
 # ── the main server's run ────────────────────────────────────────────────────
 async def test_start_main_goes_through_the_wizard(world: World) -> None:
     await world.svc.start_main(ADMIN, "all", chat_id=5, message_id=6)
-    assert world.wizard.starts == [(ADMIN, "packages", {"scope": "all"}, "manual", False)]
+    assert world.wizard.starts == [(ADMIN, "packages", {"scope": "all", "risk": "-"}, "manual", False)]
     with pytest.raises(InvalidOperation):
         await world.svc.start_main(ADMIN, "dist-upgrade")
     with pytest.raises(ServiceError):

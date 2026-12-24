@@ -86,6 +86,11 @@ def engine_calls(host: Host) -> list[str]:
         ("pkg-upgrade scope=security", {"scope": "security"}),
         ("pkg-upgrade scope=all", {"scope": "all"}),
         ("pkg-upgrade scope=all repair=1", {"scope": "all", "repair": "1"}),
+        ("pkg-upgrade scope=nored risk=curl:r,libssl3:y", {"scope": "nored", "risk": "curl:r,libssl3:y"}),
+        ("pkg-upgrade scope=green repair=1 risk=-", {"scope": "green", "repair": "1", "risk": "-"}),
+        ("pkg-check risk=g++:g", {"risk": "g++:g"}),
+        ("pkg-plan scope=green", {"scope": "green"}),
+        ("pkg-plan scope=security risk=netplan.io:r", {"scope": "security", "risk": "netplan.io:r"}),
         ("pkg-status", {}),
     ],
 )
@@ -99,13 +104,15 @@ def test_the_requests_are_on_the_whitelist(raw: str, args: dict[str, str]) -> No
     "pkg-upgrade", "pkg-upgrade scope=dist-upgrade", "pkg-upgrade scope=all;id", "pkg-upgrade scope=all extra=1",
     "pkg-check refresh=2", "pkg-check refresh=1 x", "pkg-check refresh=", "pkg-status now", "pkg-upgrade scope=$(id)",
     "pkg-upgrade scope=all repair=0", "pkg-upgrade repair=1", "pkg-upgrade scope=all repair=1;id",
+    "pkg-plan", "pkg-plan scope=red", "pkg-plan scope=all repair=1", "pkg-plan scope=all risk=curl", "pkg-plan scope=all risk=curl:x",
+    "pkg-check risk=", "pkg-check risk=curl:r;id", "pkg-check risk=$(id):r", "pkg-upgrade risk=curl:r", "pkg-upgrade scope=all risk=CURL:r",
 ])
 def test_anything_else_is_refused(raw: str) -> None:
     with pytest.raises(agent.Refused):
         agent.parse_request(raw)
 
 
-@pytest.mark.parametrize("request_", ["pkg-check", "pkg-upgrade scope=security", "pkg-status"])
+@pytest.mark.parametrize("request_", ["pkg-check", "pkg-plan scope=all", "pkg-upgrade scope=security", "pkg-status"])
 def test_the_requests_need_the_pairing(tmp_path: Path, request_: str) -> None:
     host = Host(tmp_path)
     host.pair(paired=False)
@@ -182,6 +189,27 @@ def test_check_with_refresh_runs_the_engine(host: Host) -> None:
     assert engine_calls(host) == [f"{ENGINE} check --refresh --out /var/lib/vpn-pkg-update/check.json"]
 
 
+def test_the_labels_go_to_the_engine(host: Host) -> None:
+    """The admin's labels travel with each request; without them the relay keeps the ones it has."""
+    _with(host)
+    assert host.run("pkg-upgrade scope=nored risk=curl:r")[0] == 0
+    assert host.run("pkg-check refresh=1 risk=-")[0] == 0
+    assert host.run("pkg-check risk=curl:y")[0] == 0
+    calls = engine_calls(host)
+    assert calls[0] == f"{ENGINE} start --scope nored --risk curl:r"
+    assert "--refresh" in calls[1] and calls[1].endswith("--risk -")
+    assert "--relabel" in calls[2] and "--refresh" not in calls[2] and calls[2].endswith("--risk curl:y"), "no apt: the list is only labelled anew"
+
+
+def test_a_plan_installs_nothing(host: Host) -> None:
+    plan = {"v": 1, "scope": "green", "ok": True, "packages": [], "count": 0}
+    _with(host, engine=f"echo {json.dumps(json.dumps(plan))}\n")
+    rc, payload = host.run("pkg-plan scope=green risk=curl:r")
+    assert rc == 0 and payload["plan"]["scope"] == "green"
+    (call,) = engine_calls(host)
+    assert call.startswith(f"{ENGINE} plan --scope green") and "start" not in call and "--risk curl:r" in call
+
+
 def test_a_check_that_says_nothing_usable_fails(host: Host) -> None:
     _with(host, engine="echo 'Traceback …' >&2\nexit 1\n")
     rc, payload = host.run("pkg-check refresh=1")
@@ -209,6 +237,15 @@ def test_status_carries_the_packages_summary_and_the_timer(host: Host) -> None:
     }
     assert payload["units"]["vpn-pkg-check.timer"] == "active"
     assert "packages" not in json.dumps(payload["packages"]), "the list itself stays on the relay"
+
+
+def test_the_summary_has_the_labels_counts(host: Host) -> None:
+    _with(host)
+    target = host.root / "var/lib/vpn-pkg-update/check.json"
+    target.parent.mkdir(parents=True)
+    target.write_text(json.dumps({**CHECK, "risks": {"red": 2, "yellow": 1, "green": 0, "x": 5}}), encoding="utf-8")
+    rc, payload = host.run("status")
+    assert rc == 0 and payload["packages"]["risks"] == {"red": 2, "yellow": 1, "green": 0}
 
 
 def test_status_before_the_first_check(host: Host) -> None:
