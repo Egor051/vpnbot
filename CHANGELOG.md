@@ -30,6 +30,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Descriptions on «Выберите вид подписки»**: up to 500 characters with line breaks, bold, italic and links,
   Russian and English apart, `{protocols}`, a preview of the whole screen before the save.
 - **A bulk change of subscriptions goes on after a restart of the bot**, in the same message.
+- **Templates as text** (docs/key-templates.md). «📝 Редактировать текстом» sends a template as a message and a
+  `.txt` file and takes either back; «➕ Новый шаблон» → «📝 Из текста» starts from a sample. Every error is
+  listed with its line, then the difference, the names in the client and one «✅ Сохранить». A text made from an
+  older state is never saved silently. The placeholders and the single keys are edited the same way.
+- **«🧩 Сделать личный шаблон из этой подписки»** on a subscription's card: a template of the keys it has, for it
+  alone. Its keys and its link stay.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
   Russian text of `docs/releases/vX.Y.Z.md`, `install.sh` and `SHA256SUMS`. The tag appears last, when the

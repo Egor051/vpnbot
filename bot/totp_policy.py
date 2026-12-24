@@ -134,6 +134,17 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_key_templates.tpl_desc_input": "step: the preview of the choice screen; nothing is saved",
     "admin_key_templates.tpl_description_save": "safe: the template's description (a text on the choice screen); audited",
     "admin_key_templates.tpl_description_auto": "safe: back to the automatic description on the choice screen; audited",
+    "admin_template_text.template_text_ask": "step: sends the template as text and asks for it back",
+    "admin_template_text.template_text_new": "step: sends a sample and asks for a new template's text",
+    "admin_template_text.settings_text_ask": "step: sends the placeholders or the single keys as text",
+    "admin_template_text.document_input": "step: reads the text, shows the errors or the difference; nothing is saved",
+    "admin_template_text.document_save": (
+        "safe: the same saves as the buttons make — a template for NEW subscriptions, display names, who is offered "
+        "a type; issued keys change only by the gated apply (key_templates_apply); audited"
+    ),
+    "admin_template_text.personal_template": (
+        "safe: a template of the keys a subscription has and only it on that template — no key and no name changes; audited"
+    ),
     "admin_key_templates.tpl_members": "view: the members editor",
     "admin_key_templates.tpl_member": "view: one member",
     "admin_key_templates.tpl_member_change": (

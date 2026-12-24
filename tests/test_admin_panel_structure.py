@@ -47,6 +47,7 @@ from bot.handlers import (
     admin_bundles,
     admin_dashboard,
     admin_key_templates,
+    admin_template_text,
     admin_maintenance,
     admin_modules,
     admin_relays,
@@ -118,7 +119,7 @@ ROUTERS = [
     ssh_port, relay_hardening, relay_sshd, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, first_setup,
-    admin_bundles, admin_key_templates, keys,
+    admin_bundles, admin_key_templates, admin_template_text, keys,
     key_bundles, proxy, callbacks,
 ]
 
@@ -381,6 +382,8 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("tpl_member_add", lambda: kb_tpl.member_add_keyboard(5), None),
     ("tpl_member_route", lambda: kb_tpl.member_route_keyboard(5, 1, ["r1", "fra-2"]), None),
     ("tpl_new", kb_tpl.new_template_keyboard, None),
+    ("tpl_document_confirm", lambda: kb_tpl.document_confirm_keyboard("tpl:t:5"), KeyTemplateStates.document.state),
+    ("tpl_document_saved", lambda: kb_tpl.document_saved_keyboard(5, 3), None),
     ("tpl_restore", lambda: kb_tpl.template_restore_keyboard(1), None),
     ("tpl_description", lambda: kb_tpl.description_keyboard(_tpl_row().template), None),
     ("tpl_description_confirm", lambda: kb_tpl.description_confirm_keyboard(5), KeyTemplateStates.description.state),
@@ -565,7 +568,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule,
-                 admin_key_templates, admin_relay_roles]
+                 admin_key_templates, admin_template_text, admin_relay_roles]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}
@@ -593,11 +596,22 @@ def _handlers(module: object) -> Iterator[ast.AsyncFunctionDef]:
             yield node
 
 
+def _functions(module: object) -> dict[str, ast.AST]:
+    """The functions of *module* by name, with those it imports from another handler module."""
+    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))  # type: ignore[attr-defined]
+    found: dict[str, ast.AST] = {}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("bot.handlers."):
+            source = ast.parse((REPO / (node.module.replace(".", "/") + ".py")).read_text(encoding="utf-8"))
+            names = {alias.name for alias in node.names}
+            found |= {n.name: n for n in source.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names}
+    return found | {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
 def test_every_admin_handler_checks_the_role() -> None:
     missing = []
     for module in ADMIN_MODULES:
-        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))  # type: ignore[arg-type]
-        helpers = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        helpers = _functions(module)
         for handler in _handlers(module):
             if handler.name in NO_ROLE_NEEDED:
                 continue

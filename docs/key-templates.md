@@ -16,9 +16,10 @@ Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок �
 
 | Screen | What it does |
 |---|---|
-| the list | every template (⭐ the default, the number of active subscriptions), «➕ Новый шаблон» (empty or a factory composition), «🔤 Плейсхолдеры», «🔑 Одиночные ключи» |
+| the list | every template (⭐ the default, the number of active subscriptions), «➕ Новый шаблон» (empty, a factory composition or from text), «🔤 Плейсхолдеры», «🔑 Одиночные ключи» |
 | a template | its style, who sees it, the members in order, **the names a sample key of each member gets now** (with the relays «в подписках» now); rename, description, members, style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
 | «📝 Описание» | the text on the «Выберите вид подписки» screen, one per language, previewed before it is saved |
+| «📝 Редактировать текстом» | the whole template as one text, a message or a file, [below](#a-template-as-text) |
 | «🧱 Состав» | add a member (the key, then the route), move it up / down, give it a name template or back to the style's name, remove it |
 
 ## A template
@@ -85,6 +86,79 @@ the same for all — one note at the bottom; different — a line under each, un
 description too; a template without a relay — nothing. A relay hidden «в базовых» is not named for a
 basic subscription. «Каждый ключ» is said only when every key really has a copy through each relay
 named, otherwise «Есть ключи через relay: …».
+
+## A template as text
+
+«📝 Редактировать текстом» on a card sends the template as a message that is copied whole and as a `.txt`
+file with the same content. Change it and send it back either way. When the text does not fit one message,
+only the file is sent and a file is expected. «➕ Новый шаблон» → «📝 Из текста» sends a sample.
+
+```
+template: Family
+version: 3f9a1c0e
+style: basic
+access: everyone
+description ru: Для домашних устройств
+description: For the devices at home
+  and for the summer house
+
+vless      | direct            | {flag} Main {rand}
+hysteria2  | direct            | {flag} Fast
+vless      | relay:ru1         | {flag} Through Russia
+vless      | relays in Russia  |
+```
+
+* The order of the lines is the order of the keys in the client. A line you delete removes the key.
+* Keys: `vless`, `xhttp-base`, `xhttp-multi`, `xhttp-antisib`, `hysteria2`.
+* Routes: `direct`, `relay:<name>`, `all relays`, `relays in Russia`, `relays abroad`.
+* The third column is the name template, empty for the style's name. It is everything after the second `|`,
+  so a `|` in the name itself needs no escape.
+* Style: `basic`, `extended`. Access: `everyone`, `admins`.
+* A description may take several lines: every further one starts with two spaces, and whatever is in it
+  (`#`, `|`, `style: …`) is text. An empty description is the automatic one. The rules are the same as
+  [above](#the-description-on-the-choice-screen).
+* A line that starts with `#` is a comment.
+* The Russian words are read too (`шаблон`, `стиль: базовая`, `доступ: всем`, `напрямую`, `все relay`,
+  `relay в РФ`, `relay за рубежом`). There `описание` is the Russian description and `описание англ` the
+  English one.
+* A field that is not there (but for `template`) changes nothing. Without the `template` line the text is
+  refused: it is half of a message Telegram split.
+
+The bot checks the whole text at once and lists every error with its line. Without errors it shows what
+changes, the names in the client, the choice screen when a description is new, and one «✅ Сохранить». After
+the save of a template with subscriptions it offers «🔁 Применить к существующим» right away.
+
+`version` is a digest of the content. When the template was changed while you were editing the text, the bot
+says so and shows the difference with what is saved now. It replaces nothing silently, and does the same
+when the template changes while the difference is on the screen.
+
+A file is up to 128 KB, in UTF-8, UTF-16 or Windows-1251.
+
+The placeholders and the single keys are edited the same way, by the button on their screens:
+
+```
+version: 1b2c3d4e
+
+city = Helsinki
+city@ru1 = Moscow
+```
+
+```
+version: 5f6a7b8c
+
+vless       | everyone | {flag} {label}
+hysteria2   | admins   |
+```
+
+A placeholder's line you delete deletes the placeholder; one in use cannot be deleted. In the single keys a
+line that is not there changes nothing.
+
+## A subscription's own template
+
+The superadmin has «🧩 Сделать личный шаблон из этой подписки» on a subscription's card (somebody else's
+is opened from «👥 Пользователи» → the user → their keys). The bot makes a template of the keys it has, with
+the same names in the same order, and moves only this subscription to it. The keys and the link do not
+change. Then change the composition and press «🔁 Применить к существующим». Only admins see the template.
 
 ## Names
 

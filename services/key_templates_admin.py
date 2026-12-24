@@ -21,9 +21,10 @@ placeholders, the single keys and the visibility by role.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from adapters.clock import ClockProvider
@@ -66,6 +67,18 @@ from services.key_templates import (
     render_name,
 )
 from services.relay import RelayCatalog
+from services.template_document import (
+    Problem,
+    apply_document,
+    member_word,
+    parse_placeholders_doc,
+    parse_singles_doc,
+    parse_template,
+    placeholders_version,
+    route_word,
+    singles_version,
+    template_version,
+)
 from services.template_text import LANGUAGES, clean_description, template_title, titles_of
 from services.users import UserService
 
@@ -98,6 +111,13 @@ class NeedsConfirmation(InvalidOperation):
         self.count = count
 
 
+class StaleVersion(InvalidOperation):
+    """It was changed since the document was made: the difference is shown again, nothing saved."""
+
+    def __init__(self) -> None:
+        super().__init__("changed in the meantime", key="tpl_doc_err_stale")
+
+
 @dataclass(frozen=True, slots=True)
 class SingleType:
     """A single key type of «Создать ключ»: who may issue it to themselves and its name.
@@ -114,6 +134,42 @@ class SingleType:
 class TemplateRow:
     template: BundleTemplate
     subscriptions: int
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateDraft:
+    """A document read and checked, nothing written: what saving it would do."""
+
+    new: BundleTemplate
+    problems: tuple[Problem, ...]
+    # None: a new template. *version*: of *old*, what :meth:`KeyTemplateService.save_draft` expects.
+    old: BundleTemplate | None = None
+    version: str = ""
+    # The document was made from another state of the template.
+    stale: bool = False
+    subscriptions: int = 0
+    # The keys those subscriptions have get other names or another order at their next fetch.
+    renames: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PlaceholdersDraft:
+    old: tuple[Placeholder, ...]
+    new: tuple[Placeholder, ...]
+    problems: tuple[Problem, ...]
+    version: str
+    stale: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SinglesDraft:
+    """{member: (who may issue it, its name template)}, before and after."""
+
+    old: dict[str, tuple[str, str | None]]
+    new: dict[str, tuple[str, str | None]]
+    problems: tuple[Problem, ...]
+    version: str
+    stale: bool
 
 
 def visible_to(visibility: str, role: UserRole) -> bool:
@@ -151,6 +207,8 @@ class KeyTemplateService:
         # How long the choice screen with these templates is (bot/bundle_choice.py, the
         # longest of the languages); None: nobody shows one. Set by bot/app.py.
         self.choice_length: Callable[[Sequence[BundleTemplate]], Awaitable[int]] | None = None
+        # From the check of a version to the write that relies on it.
+        self._saving = asyncio.Lock()
 
     # ── reading ──────────────────────────────────────────────────────────────
 
@@ -239,13 +297,26 @@ class KeyTemplateService:
     async def update(
         self, actor_user_id: int, template_id: int, *, name: str | None = None, description: str | None = None,
         description_en: str | None = None, kind: str | None = None, visibility: str | None = None,
-        members: Sequence[TemplateMember] | None = None, confirmed: bool = False,
+        members: Sequence[TemplateMember] | None = None, confirmed: bool = False, expected: str | None = None,
     ) -> BundleTemplate:
         """Save a change. In use and the names or the order of the ISSUED keys change:
         :class:`NeedsConfirmation` unless *confirmed* — those subscriptions show it at their
-        next fetch. A change of the members themselves reaches them only through :meth:`apply`."""
+        next fetch. A change of the members themselves reaches them only through :meth:`apply`.
+        *expected*: the version it was made from (:class:`StaleVersion` when it is another now)."""
         await self.users.require_superadmin(actor_user_id)
+        async with self._saving:
+            return await self._update(
+                actor_user_id, template_id, name=name, description=description, description_en=description_en, kind=kind,
+                visibility=visibility, members=members, confirmed=confirmed, expected=expected)
+
+    async def _update(
+        self, actor_user_id: int, template_id: int, *, name: str | None, description: str | None,
+        description_en: str | None, kind: str | None, visibility: str | None, members: Sequence[TemplateMember] | None,
+        confirmed: bool, expected: str | None,
+    ) -> BundleTemplate:
         old = await self._get(template_id)
+        if expected is not None and template_version(old) != expected:
+            raise StaleVersion()
         in_use = (await self.repo.usage()).get(old.id, 0)
         new = await self._checked(replace(
             old, name=name if name is not None else old.name, kind=kind or old.kind,
@@ -325,6 +396,137 @@ class KeyTemplateService:
         if not await self.repo.delete(template.id):
             raise InvalidOperation("in use", key="tpl_err_in_use", params={"count": count})
         await self._audit(actor_user_id, "key_template_deleted", template, {})
+
+    # ── a document (services/template_document.py) ───────────────────────────
+
+    async def draft(self, actor_user_id: int, template_id: int | None, text: str, *, base: str | None = None) -> TemplateDraft:
+        """Read *text* as the template *template_id* (None: a new one) and check it whole, like
+        a save. Nothing is written. *base*: the version it was made from when it says none."""
+        await self.users.require_superadmin(actor_user_id)
+        doc, problems = parse_template(text)
+        old = await self._get(template_id) if template_id is not None else None
+        in_use = (await self.repo.usage()).get(old.id, 0) if old is not None else 0
+        found: list[tuple[str | int | None, TemplateError]] = []
+        new = await self._problems(apply_document(doc, old), found, was=old, in_use=in_use)
+        # A line that could not be read is a member the document does have.
+        if problems and not doc.members:
+            found = [(place, error) for place, error in found if error.key != "tpl_err_no_members"]
+        if not problems and not found:
+            try:
+                await self._check_screen(old, new)
+            except TemplateError as exc:
+                place = "description_en" if old is not None and old.description == new.description else "description"
+                found.append((place, exc))
+        every = [*problems, *(Problem(error, doc.line_of(place)) for place, error in found)]
+        version = template_version(old) if old is not None else ""
+        return TemplateDraft(
+            new=new, problems=_by_line(every), old=old, version=version,
+            stale=old is not None and _other(doc.version or base, version), subscriptions=in_use,
+            renames=bool(not every and in_use and old is not None and await self._presentation_changes(old, new)),
+        )
+
+    async def save_draft(self, actor_user_id: int, new: BundleTemplate, *, expected: str) -> BundleTemplate:
+        """Save what the admin has seen as a difference: over the version *expected*, or as a
+        new template (id 0). The names of a template in use were asked about there."""
+        if not new.id:
+            return await self.create(
+                actor_user_id, name=new.name, description=new.description, description_en=new.description_en,
+                kind=new.kind, visibility=new.visibility, members=new.members)
+        return await self.update(
+            actor_user_id, new.id, name=new.name, description=new.description, description_en=new.description_en,
+            kind=new.kind, visibility=new.visibility, members=new.members, confirmed=True, expected=expected)
+
+    async def draft_placeholders(self, actor_user_id: int, text: str) -> PlaceholdersDraft:
+        await self.users.require_superadmin(actor_user_id)
+        doc, problems = parse_placeholders_doc(text)
+        old = await self.repo.placeholders()
+        found = [Problem(error, doc.lines.get(name)) for name, error in await self._placeholder_problems(old, doc.placeholders)]
+        version = placeholders_version(old)
+        return PlaceholdersDraft(
+            old=old, new=doc.placeholders, problems=_by_line([*problems, *found]), version=version,
+            stale=_other(doc.version, version))
+
+    async def save_placeholders(self, actor_user_id: int, new: Sequence[Placeholder], *, expected: str) -> None:
+        """All the placeholders at once: the ones that are not in *new* are deleted."""
+        await self.users.require_superadmin(actor_user_id)
+        async with self._saving:
+            old = await self.repo.placeholders()
+            if placeholders_version(old) != expected:
+                raise StaleVersion()
+            for _name, error in await self._placeholder_problems(old, new):
+                raise error
+            await self.repo.save_placeholders(tuple(new))
+        await self.refresh()
+        names = {p.name: p for p in old}
+        await self._audit(actor_user_id, "key_placeholders_replaced", None, {
+            "saved": [p.name for p in new if names.get(p.name) != p],
+            "deleted": sorted(set(names) - {p.name for p in new})})
+
+    async def draft_singles(self, actor_user_id: int, text: str) -> SinglesDraft:
+        """A type that is not in the document stays as it is."""
+        await self.users.require_superadmin(actor_user_id)
+        doc, problems = parse_singles_doc(text)
+        old = singles_table(await self.single_types())
+        new = {member: doc.singles.get(member, value) for member, value in old.items()}
+        found: list[Problem] = []
+        for member, (visibility, name) in doc.singles.items():
+            try:
+                await self._check_single(SingleType(member, visibility, name))
+            except TemplateError as exc:
+                found.append(Problem(exc, doc.lines.get(member)))
+        version = singles_version(old)
+        return SinglesDraft(old=old, new=new, problems=_by_line([*problems, *found]), version=version,
+                            stale=_other(doc.version, version))
+
+    async def save_singles(self, actor_user_id: int, new: Mapping[str, tuple[str, str | None]], *, expected: str) -> None:
+        await self.users.require_superadmin(actor_user_id)
+        async with self._saving:
+            old = await self.single_types()
+            if singles_version(singles_table(old)) != expected:
+                raise StaleVersion()
+            singles = {**old, **{member: SingleType(member, who, name) for member, (who, name) in new.items()}}
+            changed = [st for member, st in singles.items() if st != old.get(member)]
+            for st in changed:
+                await self._check_single(st)
+            await self._store_singles(singles)
+        await self.refresh()
+        for st in changed:
+            await self._audit(actor_user_id, "key_single_type_saved", None, {
+                "member": st.member, "visibility": st.visibility, "name": st.name})
+
+    # ── a subscription's own template ────────────────────────────────────────
+
+    async def personal(self, actor_user_id: int, bundle_id: int) -> BundleTemplate:
+        """«🧩 Сделать личный шаблон из этой подписки»: a template of the keys this subscription
+        has now, in the order and under the names it serves them, and only this subscription on
+        it. No key is created or revoked, so the link serves what it did. Only the admins see
+        the template."""
+        await self.users.require_superadmin(actor_user_id)
+        async with self.bundles.composition(bundle_id) as (bundle, keys):
+            old = await self.repo.get(bundle.template_id) if bundle.template_id is not None else None
+            if (old is not None and old.slug is None and not old.is_default and old.visibility == "admins"
+                    and (await self.repo.usage()).get(old.id) == 1):
+                return old  # it has one already
+            relays = self.relays.snapshot
+            ordered, names = template_order(old, keys, relays) if old is not None else (keys, {})
+            known = {relay.name for relay in relays.relays}
+            slots = [child_slot(key) for key in ordered]
+            members = tuple(
+                TemplateMember(member, ROUTE_DIRECT if relay is None else ROUTE_RELAY_PREFIX + relay, names.get((member, relay)))
+                for member, relay in dict.fromkeys(slots) if relay is None or relay in known)
+            if not members:
+                raise InvalidOperation("no keys to make a template of", key="tpl_err_personal_empty")
+            new = await self._checked(BundleTemplate(
+                id=0, name=await self._free_name(t("tpl_personal_name", id=bundle.display_no or bundle.id)),
+                kind=bundle.kind.value, members=members, visibility="admins"))
+            async with self.repo.db.transaction():
+                made = await self.repo.create(name=new.name, description="", description_en="", kind=new.kind,
+                                              visibility=new.visibility, members=new.members, now=self.clock.now(),
+                                              actor=actor_user_id)
+                await self.bundles.bundles.set_kind(bundle.id, bundle.kind, now=self.clock.now(), template_id=made.id)
+        await self._audit(actor_user_id, "key_template_created", made, {"from_bundle": bundle_id,
+                                                                         "was_template": bundle.template_id})
+        return made
 
     # ── preview ──────────────────────────────────────────────────────────────
 
@@ -421,53 +623,91 @@ class KeyTemplateService:
 
     async def save_placeholder(self, actor_user_id: int, ph: Placeholder) -> None:
         await self.users.require_superadmin(actor_user_id)
-        check_placeholder(ph)
-        old = await self.repo.placeholders()
-        items = [p for p in old if p.name != ph.name]
-        if len(items) >= PLACEHOLDERS_MAX:
-            raise InvalidOperation("too many placeholders", key="tpl_err_ph_many", params={"max": PLACEHOLDERS_MAX})
-        # In place, so the list keeps its order on the admin's screen.
-        new = tuple(ph if p.name == ph.name else p for p in old) if len(items) < len(old) else (*old, ph)
-        for template in await self.repo.list_all():
-            for m in template.members:
-                if m.name and ph.name in placeholders_in(m.name):
-                    self._check_everywhere(m.name, m.member, m.route, new)
-        for member, st in (await self.single_types()).items():
-            if st.name and ph.name in placeholders_in(st.name):
-                self._check_everywhere(st.name, member, ROUTE_RELAYS, new, with_main=True)
-        await self.repo.save_placeholders(new)
+        async with self._saving:
+            old = await self.repo.placeholders()
+            # In place, so the list keeps its order on the admin's screen.
+            new = (tuple(ph if p.name == ph.name else p for p in old) if any(p.name == ph.name for p in old)
+                   else (*old, ph))
+            for _name, error in await self._placeholder_problems(old, new):
+                raise error
+            await self.repo.save_placeholders(new)
         await self.refresh()
         await self._audit(actor_user_id, "key_placeholder_saved", None, {"name": ph.name})
 
     async def delete_placeholder(self, actor_user_id: int, name: str) -> None:
         """Refused while a template or a single key's name uses it."""
         await self.users.require_superadmin(actor_user_id)
-        users = [template_title(tpl) for tpl in await self.repo.list_all()
-                 for m in tpl.members if m.name and name in placeholders_in(m.name)]
-        users += [f"single:{m}" for m, st in (await self.single_types()).items() if st.name and name in placeholders_in(st.name)]
-        if users:
-            raise InvalidOperation("placeholder in use", key="tpl_err_ph_in_use",
-                                   params={"name": name, "where": ", ".join(sorted(set(users))[:5])})
-        await self.repo.save_placeholders(tuple(p for p in await self.repo.placeholders() if p.name != name))
+        async with self._saving:
+            old = await self.repo.placeholders()
+            new = tuple(p for p in old if p.name != name)
+            for _name, error in await self._placeholder_problems(old, new):
+                raise error
+            await self.repo.save_placeholders(new)
         await self.refresh()
         await self._audit(actor_user_id, "key_placeholder_deleted", None, {"name": name})
 
     async def save_single(self, actor_user_id: int, st: SingleType) -> None:
         await self.users.require_superadmin(actor_user_id)
+        await self._check_single(st)
+        async with self._saving:
+            await self._store_singles({**await self.single_types(), st.member: st})
+        await self.refresh()
+        await self._audit(actor_user_id, "key_single_type_saved", None, {
+            "member": st.member, "visibility": st.visibility, "name": st.name})
+
+    async def _placeholder_problems(
+        self, old: Sequence[Placeholder], new: Sequence[Placeholder]
+    ) -> list[tuple[str, TemplateError]]:
+        """(a placeholder, why *new* cannot replace *old*): its own value or name, one that is
+        used and gone, one with which a name in use would no longer fit."""
+        found: list[tuple[str, TemplateError]] = []
+        if len(new) > PLACEHOLDERS_MAX:
+            found.append((new[PLACEHOLDERS_MAX].name, TemplateError(
+                "too many placeholders", key="tpl_err_ph_many", params={"max": PLACEHOLDERS_MAX})))
+        before = {p.name: p for p in old}
+        now = {p.name for p in new}
+        bad: set[str] = set()
+        for ph in new:
+            if before.get(ph.name) != ph:
+                try:
+                    check_placeholder(ph)
+                except TemplateError as exc:
+                    bad.add(ph.name)
+                    found.append((ph.name, exc))
+        # Every name template there is: (where, its text, its member, its route, a single key's).
+        names = [(template_title(tpl), m.name, m.member, m.route, False)
+                 for tpl in await self.repo.list_all() for m in tpl.members if m.name]
+        names += [(member_word(member), st.name, member, ROUTE_RELAYS, True)
+                  for member, st in (await self.single_types()).items() if st.name]
+        for name in sorted(set(before) - now):
+            where = sorted({title for title, text, *_ in names if name in placeholders_in(text)})
+            if where:
+                found.append((name, TemplateError("placeholder in use", key="tpl_err_ph_in_use",
+                                                  params={"name": name, "where": ", ".join(where[:5])})))
+        for ph in new:
+            if before.get(ph.name) == ph or ph.name in bad:
+                continue
+            for _title, text, member, route, single in names:
+                if ph.name in placeholders_in(text):
+                    try:
+                        self._check_everywhere(text, member, route, new, with_main=single)
+                    except TemplateError as exc:
+                        found.append((ph.name, exc))
+                        break
+        return found
+
+    async def _check_single(self, st: SingleType) -> None:
         if st.member not in SINGLE_MEMBERS or st.visibility not in VISIBILITIES:
-            raise InvalidOperation("single type", key="tpl_err_member", params={"member": st.member})
+            raise TemplateError("single type", key="tpl_err_member", params={"member": st.member})
         if st.name is not None:
             placeholders = await self.repo.placeholders()
             check_name_template(st.name, [p.name for p in placeholders], in_subscription=False)
             self._check_everywhere(st.name, st.member, ROUTE_RELAYS, placeholders, with_main=True)
-        singles = await self.single_types()
-        singles[st.member] = st
+
+    async def _store_singles(self, singles: Mapping[str, SingleType]) -> None:
         await self.repo.save_single_types_raw(json.dumps(
             {m: {"visibility": s.visibility, "name": s.name} for m, s in singles.items()},
             ensure_ascii=False, sort_keys=True))
-        await self.refresh()
-        await self._audit(actor_user_id, "key_single_type_saved", None, {
-            "member": st.member, "visibility": st.visibility, "name": st.name})
 
     # ── helpers ──────────────────────────────────────────────────────────────
 
@@ -496,46 +736,71 @@ class KeyTemplateService:
             raise TemplateError("the choice screen", key="tpl_err_screen", params={"max": SCREEN_MAX, "got": got})
 
     async def _checked(self, new: BundleTemplate, *, was: BundleTemplate | None = None, in_use: int = 0) -> BundleTemplate:
-        """*new* as it is stored; :class:`TemplateError` when it cannot be saved. *was*: the
+        """*new* as it is stored; the first of its :meth:`_problems` is raised."""
+        problems: list[tuple[str | int | None, TemplateError]] = []
+        checked = await self._problems(new, problems, was=was, in_use=in_use)
+        if problems:
+            raise problems[0][1]
+        return checked
+
+    async def _problems(
+        self, new: BundleTemplate, found: list[tuple[str | int | None, TemplateError]], *,
+        was: BundleTemplate | None = None, in_use: int = 0,
+    ) -> BundleTemplate:
+        """*new* as it is stored, and into *found* everything that keeps it from being saved:
+        (the field, the number of a member, or None for the whole; the error). *was*: the
         template it comes from — a description that did not change is not checked again (an old
         one may break today's rules, and is shown all the same). *in_use*: its active
         subscriptions — with any, or as the default, it cannot be empty."""
+
+        def wrong(place: str | int | None, key: str, **params: object) -> None:
+            found.append((place, TemplateError(key, key=key, params=params)))
+
+        def described(place: str, text: str, before: str | None) -> str:
+            if text == before:
+                return text
+            try:
+                return clean_description(text)
+            except TemplateError as exc:
+                found.append((place, exc))
+                return text
+
         name, members = " ".join(new.name.split()), new.members
         if not name or len(name) > NAME_MAX:
-            raise TemplateError("template name", key="tpl_err_tname", params={"max": NAME_MAX})
+            wrong("name", "tpl_err_tname", max=NAME_MAX)
         checked = replace(
-            new, name=name,
-            description=new.description if was is not None and was.description == new.description
-            else clean_description(new.description),
-            description_en=new.description_en if was is not None and was.description_en == new.description_en
-            else clean_description(new.description_en),
-        )
+            new, name=name, description=described("description", new.description, was.description if was else None),
+            description_en=described("description_en", new.description_en, was.description_en if was else None))
         titles = titles_of(checked)
-        if any(titles & titles_of(tpl) for tpl in await self.repo.list_all() if tpl.id != new.id):
-            raise TemplateError("name taken", key="tpl_err_tname_taken", params={"name": template_title(checked)})
+        if name and any(titles & titles_of(tpl) for tpl in await self.repo.list_all() if tpl.id != new.id):
+            wrong("name", "tpl_err_tname_taken", name=template_title(checked))
         if new.kind not in KINDS or new.visibility not in VISIBILITIES:
-            raise TemplateError("kind or visibility", key="tpl_err_members")
+            wrong(None, "tpl_err_members")
         if not members and (in_use or new.is_default):
-            raise TemplateError("no members", key="tpl_err_no_members")
+            wrong(None, "tpl_err_no_members")
         # The reader's own limit (parse_members): a longer list could not be read back.
         if len(members) > MEMBERS_MAX:
-            raise TemplateError("too many members", key="tpl_err_many_members", params={"max": MEMBERS_MAX})
+            wrong(MEMBERS_MAX, "tpl_err_many_members", max=MEMBERS_MAX)
         relays = {r.name for r in self.relays.snapshot.relays}
         placeholders = await self.repo.placeholders()
         custom = [p.name for p in placeholders]
         seen: set[tuple[str, str]] = set()
-        for m in members:
+        for i, m in enumerate(members[:MEMBERS_MAX]):
             if (m.member, m.route) in seen:
-                raise TemplateError("duplicate", key="tpl_err_duplicate", params={"member": m.member, "route": m.route})
+                wrong(i, "tpl_err_duplicate", member=member_word(m.member), route=route_word(m.route))
+                continue
             seen.add((m.member, m.route))
             if m.member not in MEMBERS:
-                raise TemplateError("member", key="tpl_err_member", params={"member": m.member})
-            if m.route != ROUTE_DIRECT and m.route not in GROUP_ROUTES and not (
+                wrong(i, "tpl_err_member", member=m.member)
+            elif m.route != ROUTE_DIRECT and m.route not in GROUP_ROUTES and not (
                     m.route.startswith(ROUTE_RELAY_PREFIX) and m.relay in relays):
-                raise TemplateError("route", key="tpl_err_route", params={"route": m.route})
-            if m.name is not None:
-                check_name_template(m.name, custom)
-                self._check_everywhere(m.name, m.member, m.route, placeholders)
+                wrong(i, "tpl_err_route", route=m.route)
+            elif m.name is not None:
+                try:
+                    check_name_template(m.name, custom)
+                    self._check_everywhere(m.name, m.member, m.route, placeholders)
+                except TemplateError as exc:
+                    found.append((i, exc))
         return checked
 
     def _check_everywhere(
@@ -589,3 +854,18 @@ class KeyTemplateService:
 
 def _label_prefix(member: str) -> str:
     return "hy2" if member == "hysteria2" else member
+
+
+def _by_line(problems: Iterable[Problem]) -> tuple[Problem, ...]:
+    """In the order of the document, those about the whole of it last."""
+    return tuple(sorted(problems, key=lambda p: (p.line is None, p.line or 0)))
+
+
+def _other(given: str | None, now: str) -> bool:
+    """Whether a document names another version than the one there is."""
+    return bool(given) and str(given).casefold() != now
+
+
+def singles_table(singles: Mapping[str, SingleType]) -> dict[str, tuple[str, str | None]]:
+    """The single key types as a document holds them."""
+    return {member: (st.visibility, st.name) for member, st in singles.items()}

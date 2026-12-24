@@ -178,7 +178,7 @@ def test_cancel_with_a_bundle_target_returns_to_the_bundle_card(monkeypatch) -> 
             return FULL_AVAILABILITY
 
         monkeypatch.setattr(callbacks_mod, "current_availability", full_availability, raising=False)
-        monkeypatch.setattr(callbacks_mod, "bundle_actions_keyboard", lambda bundle, has_vless: "KB", raising=False)
+        monkeypatch.setattr(callbacks_mod, "bundle_actions_keyboard", lambda bundle, has_vless, personal: "KB", raising=False)
         monkeypatch.setattr(callbacks_mod, "bundle_has_vless", lambda keys: False, raising=False)
 
         async def no_views(services_, limiter, user_id, keys):  # type: ignore[no-untyped-def]

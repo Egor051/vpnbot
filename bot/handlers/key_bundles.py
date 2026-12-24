@@ -26,6 +26,7 @@ from bot.bundles import (
     bundle_detail_text,
     bundle_has_vless,
     bundle_template_name,
+    personal_template_offered,
     require_subscription_ui,
     subscription_url,
     subscription_backup_host,
@@ -89,7 +90,9 @@ async def open_bundle(callback: CallbackQuery, services: Services, rate_limiter:
                 main_basic_visible=await services.relays.main_in_basic(),
                 template_name=await bundle_template_name(services, bundle),
             ),
-            reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
+            reply_markup=bundle_actions_keyboard(
+                bundle, has_vless=bundle_has_vless(keys),
+                personal=await personal_template_offered(services, callback.from_user.id)),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -133,7 +136,9 @@ async def show_bundle_config(
             callback.message,
             bundle_config_text(bundle, services.settings, await current_availability(services),
                                backup_host=subscription_backup_host(services)),
-            reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
+            reply_markup=bundle_actions_keyboard(
+                bundle, has_vless=bundle_has_vless(keys),
+                personal=await personal_template_offered(services, callback.from_user.id)),
         )
         if url is None:
             # No reachable listener — the card already says so; there is no URL to

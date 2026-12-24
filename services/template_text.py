@@ -176,10 +176,15 @@ def from_message(text: str, entities: Sequence[Entity] | None) -> str:
 # ── the check of a save ──────────────────────────────────────────────────────
 
 
+def normalize_description(text: str) -> str:
+    """The line ends, spaces and empty lines a stored description has."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ").strip()
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \xa0]+\n", "\n", text))
+
+
 def clean_description(text: str) -> str:
     """*text* as it is stored; :class:`TemplateError` when it cannot be a description."""
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ").strip()
-    text = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \xa0]+\n", "\n", text))
+    text = normalize_description(text)
     if any(ord(ch) < 32 and ch != "\n" for ch in text):
         raise TemplateError("a control character", key="tpl_err_desc_control")
     seen = plain(text)

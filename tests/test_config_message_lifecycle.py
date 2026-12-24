@@ -651,7 +651,7 @@ def _patch_bundle_handler(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return FULL_AVAILABILITY
 
     monkeypatch.setattr("bot.handlers.key_bundles.current_availability", full_availability)
-    monkeypatch.setattr("bot.handlers.key_bundles.bundle_actions_keyboard", lambda b, has_vless=False: None)
+    monkeypatch.setattr("bot.handlers.key_bundles.bundle_actions_keyboard", lambda b, has_vless=False, personal=False: None)
     monkeypatch.setattr("bot.handlers.key_bundles.bundle_has_vless", lambda keys: True)
     monkeypatch.setattr("bot.handlers.key_bundles.subscription_url", lambda settings, token: _SUB_URL)
     return edits

@@ -110,7 +110,7 @@ _PH_INPUT_RE = re.compile(r"^\s*([a-z][a-z0-9_]{0,23})(?:@([a-z0-9][a-z0-9-]{0,3
 # ── guards and parsing ───────────────────────────────────────────────────────
 
 
-async def _enter(callback: CallbackQuery, services: Services) -> KeyTemplateService | None:
+async def enter(callback: CallbackQuery, services: Services) -> KeyTemplateService | None:
     """The common checks of every button: private chat, superadmin, the feature on."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return None
@@ -123,7 +123,7 @@ async def _enter(callback: CallbackQuery, services: Services) -> KeyTemplateServ
     return services.key_templates
 
 
-async def _enter_message(message: Message, state: FSMContext, services: Services) -> KeyTemplateService | None:
+async def enter_message(message: Message, state: FSMContext, services: Services) -> KeyTemplateService | None:
     if message.from_user is None:
         return None
     if not await ensure_private_message(message, t("admin_private_only_text")):
@@ -136,7 +136,7 @@ async def _enter_message(message: Message, state: FSMContext, services: Services
     return services.key_templates
 
 
-def _ints(data: str, prefix: str, count: int) -> list[int]:
+def callback_ints(data: str, prefix: str, count: int) -> list[int]:
     """``<prefix>:<n>[:<n>…]`` → the *count* numbers; anything else is a bad button."""
     rest = data.removeprefix(prefix)
     parts = rest.split(":") if rest != data else []
@@ -145,7 +145,7 @@ def _ints(data: str, prefix: str, count: int) -> list[int]:
     return [int(p) for p in parts]
 
 
-async def _drop_input(state: FSMContext | None) -> None:
+async def drop_input(state: FSMContext | None) -> None:
     """Leaving a prompt by a button ends its input (the dialog is this section's own)."""
     if state is None:
         return
@@ -258,10 +258,10 @@ def _plan_line(result: ReconcileResult) -> str:
 async def tpl_menu(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """The templates, the placeholders and the single keys."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None:
             return
-        await _drop_input(state)
+        await drop_input(state)
         rows = await svc.templates(callback.from_user.id)
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, menu_text(rows), reply_markup=kb.templates_menu_keyboard(rows))
@@ -281,11 +281,11 @@ async def _show_card(message: Message | InaccessibleMessage | None, svc: KeyTemp
 async def tpl_card(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """A template's card: fields, members, the preview of the names."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        await _drop_input(state)
-        (template_id,) = _ints(callback.data, "tpl:t:", 1)
+        await drop_input(state)
+        (template_id,) = callback_ints(callback.data, "tpl:t:", 1)
         await safe_callback_answer(callback)
         await _show_card(callback.message, svc, callback.from_user.id, template_id)
     except Exception as exc:
@@ -296,7 +296,7 @@ async def tpl_card(callback: CallbackQuery, services: Services, state: FSMContex
 async def tpl_new(callback: CallbackQuery, services: Services) -> None:
     """A new template: what to start from."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None:
             return
         await safe_callback_answer(callback)
@@ -309,7 +309,7 @@ async def tpl_new(callback: CallbackQuery, services: Services) -> None:
 async def tpl_new_from(callback: CallbackQuery, services: Services) -> None:
     """Make it: empty, or with a factory composition; only the admins see it at first."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         made = await svc.create_from(callback.from_user.id, callback.data.removeprefix("tpl:newb:"))
@@ -323,10 +323,10 @@ async def tpl_new_from(callback: CallbackQuery, services: Services) -> None:
 async def tpl_copy(callback: CallbackQuery, services: Services) -> None:
     """A copy of this template (names by the style stay by the style)."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:copy:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:copy:", 1)
         made = await svc.copy(callback.from_user.id, template_id)
         await safe_callback_answer(callback, t("tpl_created"))
         await _show_card(callback.message, svc, callback.from_user.id, made.id)
@@ -338,10 +338,10 @@ async def tpl_copy(callback: CallbackQuery, services: Services) -> None:
 async def tpl_visibility(callback: CallbackQuery, services: Services) -> None:
     """Who sees the template in «Создать ключ»: every approved user ⇄ the admins."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:vis:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:vis:", 1)
         row = await svc.template(callback.from_user.id, template_id)
         other = next(v for v in VISIBILITIES if v != row.template.visibility)
         await svc.update(callback.from_user.id, template_id, visibility=other)
@@ -356,10 +356,10 @@ async def tpl_kind(callback: CallbackQuery, services: Services) -> None:
     """The template's style (basic ⇄ extended): the names by default and the kind its
     NEW subscriptions get; existing ones change kind only through «применить»."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:kind:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:kind:", 1)
         row = await svc.template(callback.from_user.id, template_id)
         tpl = row.template
         await svc.update(callback.from_user.id, template_id, kind="basic" if tpl.kind == "extended" else "extended")
@@ -373,10 +373,10 @@ async def tpl_kind(callback: CallbackQuery, services: Services) -> None:
 async def tpl_default(callback: CallbackQuery, services: Services) -> None:
     """The default: what «Создать ключ» offers first."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:def:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:def:", 1)
         await svc.set_default(callback.from_user.id, template_id)
         await safe_callback_answer(callback, t("tpl_saved"))
         await _show_card(callback.message, svc, callback.from_user.id, template_id)
@@ -388,10 +388,10 @@ async def tpl_default(callback: CallbackQuery, services: Services) -> None:
 async def tpl_restore_ask(callback: CallbackQuery, services: Services) -> None:
     """«↩️ Вернуть заводской вид» of a seeded template: what changes, then the confirmation."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:rst:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:rst:", 1)
         row = await svc.template(callback.from_user.id, template_id)
         text = t("tpl_restore_ask", name=h(template_title(row.template)))
         if row.subscriptions:
@@ -405,10 +405,10 @@ async def tpl_restore_ask(callback: CallbackQuery, services: Services) -> None:
 @router.callback_query(F.data.regexp(r"^tpl:rstok:\d{1,9}$"))
 async def tpl_restore(callback: CallbackQuery, services: Services) -> None:
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:rstok:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:rstok:", 1)
         await svc.restore(callback.from_user.id, template_id)
         await safe_callback_answer(callback, t("tpl_saved"))
         await _show_card(callback.message, svc, callback.from_user.id, template_id, t("tpl_restored"))
@@ -446,10 +446,10 @@ async def _show_delete(message: Message | InaccessibleMessage | None, svc: KeyTe
 async def tpl_delete_ask(callback: CallbackQuery, services: Services) -> None:
     """«🗑 Удалить»: the first of :func:`_show_delete`'s steps."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:del:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:del:", 1)
         await _show_delete(callback.message, svc, callback.from_user.id, template_id)
         await safe_callback_answer(callback)
     except Exception as exc:
@@ -460,10 +460,10 @@ async def tpl_delete_ask(callback: CallbackQuery, services: Services) -> None:
 async def tpl_delete_default(callback: CallbackQuery, services: Services) -> None:
     """The delete of the default template: another one becomes the default, then the next step."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        template_id, new_default = _ints(callback.data, "tpl:dd:", 2)
+        template_id, new_default = callback_ints(callback.data, "tpl:dd:", 2)
         if template_id == new_default:
             raise InvalidCallbackData(t("invalid_callback_btn"))
         await svc.set_default(callback.from_user.id, new_default)
@@ -478,10 +478,10 @@ async def tpl_delete(callback: CallbackQuery, services: Services) -> None:
     """Delete a template no subscription uses. One that got a subscription or became the
     default since the button was drawn goes back to the step that handles it."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:delok:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:delok:", 1)
         row = await svc.template(callback.from_user.id, template_id)
         if row.template.is_default or row.subscriptions:
             await _show_delete(callback.message, svc, callback.from_user.id, template_id)
@@ -502,7 +502,7 @@ async def tpl_delete(callback: CallbackQuery, services: Services) -> None:
 async def tpl_edit_ask(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """Ask for the new name."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         row = await svc.template(callback.from_user.id, int(callback.data.split(":")[2]))
@@ -518,7 +518,7 @@ async def tpl_edit_ask(callback: CallbackQuery, state: FSMContext, services: Ser
 @router.message(KeyTemplateStates.name)
 async def tpl_name_input(message: Message, state: FSMContext, services: Services) -> None:
     try:
-        svc = await _enter_message(message, state, services)
+        svc = await enter_message(message, state, services)
         if svc is None or message.from_user is None:
             return
         template_id = int((await state.get_data()).get("tpl_id") or 0)
@@ -542,10 +542,10 @@ async def tpl_name_input(message: Message, state: FSMContext, services: Services
 async def tpl_description(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """«📝 Описание»: in which language."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        await _drop_input(state)
+        await drop_input(state)
         tpl = (await svc.template(callback.from_user.id, int(callback.data.split(":")[2]))).template
         text = "\n".join([t("tpl_desc_title", name=h(template_title(tpl))), "", t("tpl_desc_intro"), "",
                           *[_description_line(tpl, language) for language in LANGUAGES]])
@@ -559,7 +559,7 @@ async def tpl_description(callback: CallbackQuery, services: Services, state: FS
 async def tpl_description_ask(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """Send the current text (the admin's, else the automatic one) to copy, and ask for the new one."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         _, _, raw_id, language = callback.data.split(":")
@@ -586,10 +586,10 @@ async def tpl_description_ask(callback: CallbackQuery, state: FSMContext, servic
 async def tpl_description_auto(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """«↩️ Вернуть автоматическое»."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        await _drop_input(state)
+        await drop_input(state)
         _, _, raw_id, language = callback.data.split(":")
         await svc.set_description(callback.from_user.id, int(raw_id), language, "")
         await safe_callback_answer(callback, t("tpl_saved"))
@@ -598,7 +598,7 @@ async def tpl_description_auto(callback: CallbackQuery, services: Services, stat
         await answer_callback_error(callback, exc)
 
 
-async def _choice_preview(services: Services, svc: KeyTemplateService, actor: int, template: BundleTemplate,
+async def choice_preview(services: Services, svc: KeyTemplateService, actor: int, template: BundleTemplate,
                           language: str) -> tuple[str, bool]:
     """The choice screen in *language* with *template* as it would be saved, as the people it
     is meant for see it; and whether it is on their screen now."""
@@ -616,7 +616,7 @@ async def _choice_preview(services: Services, svc: KeyTemplateService, actor: in
 async def tpl_desc_input(message: Message, state: FSMContext, services: Services) -> None:
     """The typed description: checked, then the whole screen as a user will see it, and «Сохранить»."""
     try:
-        svc = await _enter_message(message, state, services)
+        svc = await enter_message(message, state, services)
         if svc is None or message.from_user is None:
             return
         data = await state.get_data()
@@ -628,7 +628,7 @@ async def tpl_desc_input(message: Message, state: FSMContext, services: Services
             await message.answer(f"{h(service_error_text(exc))}\n{t('tpl_try_again')}",
                                  reply_markup=kb.input_cancel_keyboard(f"tpl:ed:{template_id}:d"))
             return
-        screen, offered = await _choice_preview(services, svc, message.from_user.id, tpl, language)
+        screen, offered = await choice_preview(services, svc, message.from_user.id, tpl, language)
         # The input stays open: another text gives another preview, until saved or cancelled.
         await state.update_data(**{_PENDING_DESCRIPTION: {
             "id": template_id, "language": language, "text": own_description(tpl, language)}})
@@ -644,15 +644,15 @@ async def tpl_desc_input(message: Message, state: FSMContext, services: Services
 async def tpl_description_save(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """«Сохранить» under the preview: the text it showed (checked again)."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:ds:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:ds:", 1)
         pending: Any = (await state.get_data()).get(_PENDING_DESCRIPTION)
         if not isinstance(pending, dict) or pending.get("id") != template_id:
             raise InvalidOperation("nothing to confirm", key="tpl_nothing_pending")
         await svc.set_description(callback.from_user.id, template_id, str(pending.get("language")), str(pending.get("text")))
-        await _drop_input(state)
+        await drop_input(state)
         await state.update_data(**{_PENDING_DESCRIPTION: None})
         await safe_callback_answer(callback, t("tpl_saved"))
         await _show_card(callback.message, svc, callback.from_user.id, template_id)
@@ -698,11 +698,11 @@ async def _save_members(
 async def tpl_members(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """The members editor."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        await _drop_input(state)
-        (template_id,) = _ints(callback.data, "tpl:m:", 1)
+        await drop_input(state)
+        (template_id,) = callback_ints(callback.data, "tpl:m:", 1)
         await safe_callback_answer(callback)
         await _show_members(callback.message, svc, callback.from_user.id, template_id)
     except Exception as exc:
@@ -731,11 +731,11 @@ async def _show_member(message: Message | InaccessibleMessage | None, svc: KeyTe
 async def tpl_member(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """One member: move, name, remove."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        await _drop_input(state)
-        template_id, index = _ints(callback.data, "tpl:mi:", 2)
+        await drop_input(state)
+        template_id, index = callback_ints(callback.data, "tpl:mi:", 2)
         await safe_callback_answer(callback)
         await _show_member(callback.message, svc, callback.from_user.id, template_id, index)
     except Exception as exc:
@@ -746,7 +746,7 @@ async def tpl_member(callback: CallbackQuery, services: Services, state: FSMCont
 async def tpl_member_change(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Up (u), down (d), back to the style's name (c), remove (x)."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         _, verb, raw_id, raw_index = callback.data.split(":")
@@ -779,10 +779,10 @@ async def tpl_member_change(callback: CallbackQuery, services: Services, state: 
 async def tpl_member_add(callback: CallbackQuery, services: Services) -> None:
     """Add a member, step 1: the protocol member."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:ma:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:ma:", 1)
         tpl = (await svc.template(callback.from_user.id, template_id)).template
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, t("tpl_member_add_ask"),
@@ -795,10 +795,10 @@ async def tpl_member_add(callback: CallbackQuery, services: Services) -> None:
 async def tpl_member_add_route(callback: CallbackQuery, services: Services) -> None:
     """Add a member, step 2: the route."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        template_id, member_index = _ints(callback.data, "tpl:ma:", 2)
+        template_id, member_index = callback_ints(callback.data, "tpl:ma:", 2)
         if member_index >= len(MEMBERS):
             raise InvalidCallbackData(t("invalid_callback_btn"))
         tpl = (await svc.template(callback.from_user.id, template_id)).template
@@ -816,7 +816,7 @@ async def tpl_member_add_route(callback: CallbackQuery, services: Services) -> N
 async def tpl_member_add_done(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Add the member at the end (its name: the style's until one is set)."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         _, _, raw_id, raw_member, *route_parts = callback.data.split(":")
@@ -845,10 +845,10 @@ async def tpl_member_add_done(callback: CallbackQuery, services: Services, state
 async def tpl_member_name_ask(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """Ask for a member's name template."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        template_id, index = _ints(callback.data, "tpl:mn:", 2)
+        template_id, index = callback_ints(callback.data, "tpl:mn:", 2)
         tpl = (await svc.template(callback.from_user.id, template_id)).template
         index = _member_index(tpl, index)
         await state.set_state(KeyTemplateStates.member_name)
@@ -866,7 +866,7 @@ async def tpl_member_name_ask(callback: CallbackQuery, state: FSMContext, servic
 async def tpl_member_name_input(message: Message, state: FSMContext, services: Services) -> None:
     """The typed name template: checked (placeholders, length, percent-encoding) on save."""
     try:
-        svc = await _enter_message(message, state, services)
+        svc = await enter_message(message, state, services)
         if svc is None or message.from_user is None:
             return
         data = await state.get_data()
@@ -901,10 +901,10 @@ async def tpl_confirm_names(callback: CallbackQuery, state: FSMContext, services
     """«Сохранить» of a change that renames the keys of subscriptions in use: they show
     the new names at their next fetch. Nothing else in the subscriptions changes."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:cf:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:cf:", 1)
         pending: Any = (await state.get_data()).get(_PENDING)
         if not isinstance(pending, dict) or pending.get("id") != template_id:
             raise InvalidOperation("nothing to confirm", key="tpl_nothing_pending")
@@ -960,10 +960,10 @@ async def _run_title(svc: KeyTemplateService, actor: int, template_id: int, targ
 async def tpl_apply_plan(callback: CallbackQuery, services: Services) -> None:
     """«Применить к существующим (N)»: the dry-run plan (nothing written)."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:ap:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:ap:", 1)
         await _plan(callback, svc, template_id, None)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -973,10 +973,10 @@ async def tpl_apply_plan(callback: CallbackQuery, services: Services) -> None:
 async def tpl_move_targets(callback: CallbackQuery, services: Services) -> None:
     """«Перенести подписки»: to which template."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        (template_id,) = _ints(callback.data, "tpl:mv:", 1)
+        (template_id,) = callback_ints(callback.data, "tpl:mv:", 1)
         targets = [row.template for row in await svc.templates(callback.from_user.id)
                    if row.template.id != template_id and row.template.members]
         if not targets:
@@ -992,11 +992,11 @@ async def tpl_move_targets(callback: CallbackQuery, services: Services) -> None:
 async def tpl_move_plan(callback: CallbackQuery, services: Services) -> None:
     """The plan of a move — or of a move and the delete (``dmp``). Nothing written."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.data is None:
             return
         prefix = callback.data[: len("tpl:mvp:")]
-        template_id, target_id = _ints(callback.data, prefix, 2)
+        template_id, target_id = callback_ints(callback.data, prefix, 2)
         if template_id == target_id:
             raise InvalidCallbackData(t("invalid_callback_btn"))
         await _plan(callback, svc, template_id, target_id, delete=prefix == "tpl:dmp:")
@@ -1009,15 +1009,15 @@ async def tpl_apply_run(callback: CallbackQuery, services: Services, state: FSMC
     """Run the confirmed apply / move / move and delete in the background. Dangerous (TOTP): it
     creates and revokes keys in every subscription of the template."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None or callback.message is None:
             return
         prefix = callback.data[: len("tpl:apr:")]
         target_id: int | None = None
         if prefix == "tpl:apr:":
-            (template_id,) = _ints(callback.data, prefix, 1)
+            (template_id,) = callback_ints(callback.data, prefix, 1)
         else:
-            template_id, target_id = _ints(callback.data, prefix, 2)
+            template_id, target_id = callback_ints(callback.data, prefix, 2)
             if template_id == target_id:
                 raise InvalidCallbackData(t("invalid_callback_btn"))
         delete = prefix == "tpl:dmr:"
@@ -1117,7 +1117,7 @@ def install_bulk_resumer(bot: Any, services: Services) -> None:
 # ── placeholders ─────────────────────────────────────────────────────────────
 
 
-def _placeholders_text(items: tuple[Placeholder, ...]) -> str:
+def placeholders_text(items: tuple[Placeholder, ...]) -> str:
     lines = [t("tpl_ph_title"), "", t("tpl_ph_intro"), ""]
     if not items:
         lines.append(t("tpl_ph_none"))
@@ -1132,13 +1132,13 @@ def _placeholders_text(items: tuple[Placeholder, ...]) -> str:
 async def tpl_placeholders(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """The admin's placeholders."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None:
             return
-        await _drop_input(state)
+        await drop_input(state)
         items = await svc.placeholders()
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, _placeholders_text(items),
+        await safe_edit_message_text(callback.message, placeholders_text(items),
                                      reply_markup=kb.placeholders_keyboard(items))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -1148,7 +1148,7 @@ async def tpl_placeholders(callback: CallbackQuery, services: Services, state: F
 async def tpl_placeholder_ask(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """Ask for «имя = значение» (or «имя@сервер = значение»)."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None:
             return
         await state.set_state(KeyTemplateStates.placeholder)
@@ -1162,7 +1162,7 @@ async def tpl_placeholder_ask(callback: CallbackQuery, state: FSMContext, servic
 async def tpl_placeholder_input(message: Message, state: FSMContext, services: Services) -> None:
     """Save a placeholder; a server's own value keeps the default and the other servers'."""
     try:
-        svc = await _enter_message(message, state, services)
+        svc = await enter_message(message, state, services)
         if svc is None or message.from_user is None:
             return
         match = _PH_INPUT_RE.match((message.text or "")[:_INPUT_MAX])
@@ -1187,7 +1187,7 @@ async def tpl_placeholder_input(message: Message, state: FSMContext, services: S
             return
         await state.set_state(None)
         items = await svc.placeholders()
-        await message.answer(_placeholders_text(items), reply_markup=kb.placeholders_keyboard(items))
+        await message.answer(placeholders_text(items), reply_markup=kb.placeholders_keyboard(items))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -1196,7 +1196,7 @@ async def tpl_placeholder_input(message: Message, state: FSMContext, services: S
 async def tpl_placeholder_delete(callback: CallbackQuery, services: Services) -> None:
     """Delete a placeholder — refused while a name template uses it."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         name = callback.data.removeprefix("tpl:phx:")
@@ -1205,7 +1205,7 @@ async def tpl_placeholder_delete(callback: CallbackQuery, services: Services) ->
         await svc.delete_placeholder(callback.from_user.id, name)
         items = await svc.placeholders()
         await safe_callback_answer(callback, t("tpl_deleted"))
-        await safe_edit_message_text(callback.message, _placeholders_text(items),
+        await safe_edit_message_text(callback.message, placeholders_text(items),
                                      reply_markup=kb.placeholders_keyboard(items))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -1214,7 +1214,7 @@ async def tpl_placeholder_delete(callback: CallbackQuery, services: Services) ->
 # ── single keys ──────────────────────────────────────────────────────────────
 
 
-def _singles_text(singles: dict[str, SingleType]) -> str:
+def singles_text(singles: dict[str, SingleType]) -> str:
     lines = [t("tpl_sg_title"), "", t("tpl_sg_intro"), ""]
     for member in MEMBERS:
         single = singles.get(member)
@@ -1226,7 +1226,7 @@ def _singles_text(singles: dict[str, SingleType]) -> str:
 
 
 def _single_index(data: str, prefix: str) -> int:
-    (index,) = _ints(data, prefix, 1)
+    (index,) = callback_ints(data, prefix, 1)
     if index >= len(MEMBERS):
         raise InvalidCallbackData(t("invalid_callback_btn"))
     return index
@@ -1248,13 +1248,13 @@ async def _show_single(message: Message | InaccessibleMessage | None, svc: KeyTe
 async def tpl_singles(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """The single key types: who may issue each, its name."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None:
             return
-        await _drop_input(state)
+        await drop_input(state)
         singles = await svc.single_types()
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, _singles_text(singles), reply_markup=kb.singles_keyboard(singles))
+        await safe_edit_message_text(callback.message, singles_text(singles), reply_markup=kb.singles_keyboard(singles))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -1262,10 +1262,10 @@ async def tpl_singles(callback: CallbackQuery, services: Services, state: FSMCon
 @router.callback_query(F.data.startswith("tpl:sgm:"))
 async def tpl_single(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.data is None:
             return
-        await _drop_input(state)
+        await drop_input(state)
         index = _single_index(callback.data, "tpl:sgm:")
         await safe_callback_answer(callback)
         await _show_single(callback.message, svc, index)
@@ -1277,7 +1277,7 @@ async def tpl_single(callback: CallbackQuery, services: Services, state: FSMCont
 async def tpl_single_change(callback: CallbackQuery, services: Services) -> None:
     """Who may issue it (v: every approved ⇄ the admins), or back to today's name (c)."""
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         verb = callback.data[: len("tpl:sgv:")]
@@ -1298,7 +1298,7 @@ async def tpl_single_change(callback: CallbackQuery, services: Services) -> None
 @router.callback_query(F.data.startswith("tpl:sgn:"))
 async def tpl_single_name_ask(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
-        svc = await _enter(callback, services)
+        svc = await enter(callback, services)
         if svc is None or callback.data is None:
             return
         index = _single_index(callback.data, "tpl:sgn:")
@@ -1318,7 +1318,7 @@ async def tpl_single_name_ask(callback: CallbackQuery, state: FSMContext, servic
 async def tpl_single_name_input(message: Message, state: FSMContext, services: Services) -> None:
     """The single key's name template: the next link of every such key shows it."""
     try:
-        svc = await _enter_message(message, state, services)
+        svc = await enter_message(message, state, services)
         if svc is None or message.from_user is None:
             return
         index = int((await state.get_data()).get("tpl_single") or 0)
@@ -1335,6 +1335,6 @@ async def tpl_single_name_input(message: Message, state: FSMContext, services: S
             return
         await state.set_state(None)
         singles = await svc.single_types()
-        await message.answer(_singles_text(singles), reply_markup=kb.singles_keyboard(singles))
+        await message.answer(singles_text(singles), reply_markup=kb.singles_keyboard(singles))
     except Exception as exc:
         await answer_message_error(message, exc)

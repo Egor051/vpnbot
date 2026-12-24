@@ -18,7 +18,8 @@ from the moment it exists.
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
@@ -597,6 +598,19 @@ class KeyBundleService:
         # services take their own per-user and per-backend locks underneath, and
         # nothing else ever takes this one, so no cycle is possible.
         self._lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def composition(self, bundle_id: int) -> AsyncIterator[tuple[KeyBundle, tuple[VpnKey, ...]]]:
+        """An active bundle and its active keys in the seam's order, held still: no other
+        operation on a bundle runs until the block ends. For the superadmin's template of one
+        subscription (services/key_templates_admin.py), which checks the right itself."""
+        self._require_enabled()
+        async with self._lock:
+            bundle = await self._get_bundle(bundle_id)
+            if bundle.status is not KeyBundleStatus.ACTIVE:
+                raise InvalidOperation("bundle is not active", key="tpl_err_personal_empty")
+            keys = [key for key in await self.bundles.list_keys_of_bundle(bundle.id) if key.status is VpnKeyStatus.ACTIVE]
+            yield bundle, tuple(sorted(keys, key=lambda key: subscription_sort_key(key, self.relays.snapshot)))
 
     # ── creation ──────────────────────────────────────────────────────
 
