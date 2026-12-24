@@ -213,6 +213,14 @@ class DomainStates(StatesGroup):
     new_domain = State()
 
 
+class GeoStates(StatesGroup):
+    """«📦 Geo-файлы»: typed inputs."""
+
+    name = State()
+    entries = State()
+    look = State()
+
+
 class RoutingStates(StatesGroup):
     """«🧭 Маршрутизация»: the unsaved changes of a profile are in the FSM data; the other states are
     typed inputs."""

@@ -91,14 +91,16 @@ def _slot_line(slot: RebootSlot) -> str:
 
 
 def schedule_screen(settings: PackagesSettings, mode: str, slots: Sequence[RebootSlot], backup: str,
-                    daily: Sequence[DailyTimer], notice: str = "") -> tuple[str, InlineKeyboardMarkup]:
-    """*mode*: the packages mode in words; *backup*: :func:`backup_line`."""
+                    daily: Sequence[DailyTimer], notice: str = "", geo: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    """*mode*: the packages mode in words; *backup*: :func:`backup_line`; *geo*: the update of the geo
+    files in words, "" while the bot does not give them out."""
     conflict = conflict_line(settings, slots)
     lines = [t("sched_title"), t("sched_zone", zone=h(zone_name())), "",
              t("sched_window", window=window_text(settings), mode=mode)]
     lines += [conflict] if conflict else []
-    lines += ["", t("sched_reboots", days=reboot_days(0)), *(_slot_line(slot) for slot in slots), "", backup, "",
-              t("sched_daily")]
+    lines += ["", t("sched_reboots", days=reboot_days(0)), *(_slot_line(slot) for slot in slots), "", backup]
+    lines += [t("sched_geo", schedule=geo)] if geo else []
+    lines += ["", t("sched_daily")]
     lines += [t("sched_daily_line", what=t(f"sched_daily_{timer.key}"), when=clock_range(timer.minute, timer.spread))
               for timer in daily]
     if notice:

@@ -32,7 +32,8 @@ themselves.** The screen says so before «▶️ Включить».
 A profile is the JSON the apps themselves use. The bot keeps it as it came: an import followed by an
 export gives the same object, with the fields the bot does not know. The apps know a profile by its
 `Name`, so the name of a saved profile never changes; `LastUpdated` grows with every change, which
-makes the apps load the geo files again.
+makes the apps load the geo files again. These weigh about 28 MB; the bot can give out small ones itself
+([geo-files.md](geo-files.md)).
 
 The starter is «RU без VPN»: Russian sites and addresses, the local network and the time servers
 direct, the rest through the VPN. There can be up to 20 profiles, one of them is the default.

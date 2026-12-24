@@ -64,6 +64,8 @@ LimitNOFILE=65536
 # cleans up the directory, so nothing under /run needs to pre-exist.
 RuntimeDirectory=vpn-bot-subscription
 RuntimeDirectoryMode=0700
+# A restart keeps it: how many geo files were sent today is counted there (geo.json).
+RuntimeDirectoryPreserve=restart
 
 # Hardening. Like vpnbot-hy2-auth this unit runs no sudo helpers, so it locks
 # down fully — including NoNewPrivileges.

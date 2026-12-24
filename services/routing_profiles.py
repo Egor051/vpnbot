@@ -46,6 +46,8 @@ DNS_TYPES = ("DoH", "DoU")
 # remote: names of what goes through the VPN; domestic: of what goes past it.
 DNS_SIDES = {"remote": "Remote", "domestic": "Domestic"}
 GEO_IP, GEO_SITE = GEO_URLS = ("Geoipurl", "Geositeurl")
+# The categories of the admin's own (docs/geo-files.md) begin like this; none of the originals' does.
+OWN_PREFIX = "my-"
 NAME, LAST_UPDATED, GLOBAL, ORDER, STRATEGY, FAKE_DNS, HOSTS = (
     "Name", "LastUpdated", "GlobalProxy", "RouteOrder", "DomainStrategy", "FakeDNS", "DnsHosts")
 
@@ -215,6 +217,16 @@ def unknown_fields(data: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(name for name in data if name not in KNOWN)
 
 
+def is_own(category: str) -> bool:
+    """A category of the admin's own: only the geo files the bot gives itself have it."""
+    return category.lower().startswith(OWN_PREFIX)
+
+
+def _named_own(entry: str) -> bool:
+    prefix, colon, rest = entry.partition(":")
+    return bool(colon) and prefix.lower() in ("geosite", "geoip") and is_own(rest.removeprefix("!"))
+
+
 def straight_to_russia(data: Mapping[str, Any]) -> bool:
     """The profile sends Russian sites past the VPN — what the person's switch is called after."""
     sites = {e.lower().partition("@")[0] for e in entries(data, DIRECT, SITES)}
@@ -373,15 +385,17 @@ _RULE_IDS = uuid.UUID("5e0c1f0e-5a55-4d0c-9e3b-6f0f5a1c7d11")
 
 def v2raytun_object(data: Mapping[str, Any]) -> dict[str, Any]:
     """The same rules after the example in docs.v2raytun.com. One rule per list: in Xray a rule with
-    both sites and addresses needs BOTH to match. The ids are the same every time."""
+    both sites and addresses needs BOTH to match. The ids are the same every time. The app has geo
+    files of its own, so the admin's own categories are left out: it would refuse all the rules."""
     name = str(data.get(NAME) or "")
 
     def rule(way: str, what: str, **match: Any) -> dict[str, Any]:
         return {**match, "id": str(uuid.uuid5(_RULE_IDS, f"{name}:{way}:{what}")).upper(), "outboundTag": way,
                 "type": "field", "__name__": f"{way} {what}"}
 
-    rules = [rule(way, kind, **{"domain" if kind == SITES else "ip": list(found)})
-             for way in order_of(data) for kind in KINDS if (found := entries(data, way, kind))]
+    rules = [rule(way, kind, **{"domain" if kind == SITES else "ip": found})
+             for way in order_of(data) for kind in KINDS
+             if (found := [entry for entry in entries(data, way, kind) if not _named_own(entry)])]
     if everything_else(data) == DIRECT:
         rules.append(rule(DIRECT, "rest", network="tcp,udp"))
     return {"domainStrategy": strategy_of(data), "id": str(uuid.uuid5(_RULE_IDS, name)).upper(), "balancers": [],

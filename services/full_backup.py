@@ -129,7 +129,7 @@ ARCHIVE_KEYS = frozenset({key for key, _path, _kind, restore in REGISTRY if rest
 NOT_STATE: tuple[str, ...] = (
     "/etc/vpn-bot/claim.json", "/var/lib/vpn-bot-wizard", "/var/lib/vpn-bot-deploy", "/var/lib/vpn-bot-host-check",
     "/var/lib/vpn-bot-protocol-install", "/var/lib/vpn-bot/ssh-migration.json", "/var/lib/vpn-bot/ufw-deadman.json",
-    "/var/lib/vpn-bot/warp-feeds", "/etc/vpn-bot/env",
+    "/var/lib/vpn-bot/warp-feeds", "/var/lib/vpn-bot-geo", "/etc/vpn-bot/env",
 )
 
 

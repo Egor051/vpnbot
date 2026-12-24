@@ -646,6 +646,7 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | People: give / take the moderator role | «Подтвердить» of the role change |
 | People: block (every key revoked) / unblock a user — a moderator, who has no TOTP, is not asked | «Подтвердить блокировку» / «Подтвердить разблокировку» |
 | The routing rules: a profile's save, the default one and delete, the switches, a template's choice ([routing.md](routing.md)) | «💾 Сохранить» under the difference, «▶️ Включить» / «⏹ Выключить» under the plan, «⭐ Сделать по умолчанию», «🗑 Удалить профиль», the choice on a template's card, «🧾 Свой экспорт v2rayTun» (the typed export checks the elevation again) |
+| Geo files: giving them out, the version before, your own categories ([geo-files.md](geo-files.md)) | «▶️ Включить» / «⏹ Выключить» and «↩️ Вернуть прошлую версию» under the plan, «💾 Сохранить» under the list, «🗑 Удалить категорию» under the question |
 | All-in-One: the bulk run over every subscription | «✅ Выполнить» under the dry run |
 | The main server's SSH port: confirm the new port (phase 2 closes the old one) ([host-state.md](host-state.md)) | «✅ Подтвердить: я зашёл на порт …» under the migration message |
 | UFW: confirm an armed policy change (the dead-man is disarmed) ([host-state.md](host-state.md#the-firewall-ufw)) | «✅ Подтвердить: SSH отвечает» under the dead-man message |

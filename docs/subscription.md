@@ -215,6 +215,13 @@ request carries neither: the `429` is decided before the token is read, and its 
 names only the limiter bucket (16 hex characters of a SHA-256 of the peer address, its /64 for IPv6) and the limit
 that was hit — enough to see the refusal in `journalctl` and nothing that identifies a token.
 
+### Geo files (`GET /geo/<secret>/<file>`)
+
+The small `geoip.dat` and `geosite.dat` for the routing rules, when the bot gives them out
+([geo-files.md](geo-files.md)). The address has no subscription token. A wrong secret or name gets the same
+empty `404`. The limit is its own: 60 requests in 10 minutes from an address, 1200 through one relay. The secret
+never gets into the log. A stop of the server waits at most 5 seconds for a file that is still being sent.
+
 ### Relay ssh-probe (`POST /relay/ssh-probe`)
 
 A relay's `vpn-relay-apply` calls it after it installed an input filter that is not confirmed yet,

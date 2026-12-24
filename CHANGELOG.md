@@ -80,6 +80,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Profiles by buttons, as text or from a `happ://routing/…` link**, shown in words; an import and an export keep
   every field. A template can choose another profile or none, a person switches the rules of their own subscription
   off on its card, and a single key gets them as a link and a QR code.
+- **«📦 Geo-файлы»: `geoip.dat` and `geosite.dat` from this server** (docs/geo-files.md). The bot downloads the
+  originals with a check of the sha256 and gives out small files with the categories the rules use: about 430 KB,
+  not 28 MB. The subscription server sends them at an address with a random secret. **Off after the deploy**;
+  without ready files the profiles keep the links to GitHub.
+- **The files follow the rules.** They are built anew when a profile changes, once a week by the schedule or by
+  «🔄 Обновить сейчас»; anything wrong leaves the former ones, and the previous version can be brought back. A
+  category that does not exist is an error when the rules are saved.
+- **Your own categories (`geosite:my-…`), «🔍 Проверить раздачу» straight and through every relay, and «🔎
+  Проверить домен или IP»**: which category has a site and where the rules send it.
 - **Agent 20**: `pkg-security`, the sets `security-nored` and `security-green`.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the

@@ -2328,61 +2328,62 @@ scripts/wizard/vpn-bot-wizard-snapshot:254	installer_journals_host		the installe
 scripts/wizard/vpn-bot-wizard-snapshot:255	host_ssh_port_migration_ssh_never		THIS host's SSH port migration (SSH is never restored)	—
 scripts/wizard/vpn-bot-wizard-snapshot:256	host_ufw_dead_man_ufw_computed		THIS host's UFW dead-man (UFW is computed, never restored)	—
 scripts/wizard/vpn-bot-wizard-snapshot:257	cache_downloaded_warp_split_feeds_fetched		a cache of downloaded WARP split feeds (fetched again)	—
-scripts/wizard/vpn-bot-wizard-snapshot:258	per_service_environment_files_every_deploy		the per-service environment files — every deploy renders them from .env	—
-scripts/wizard/vpn-bot-wizard-snapshot:490	database_cannot_opened	Мастер настройки: снимок и восстановление	the database {path} cannot be opened: {exc}	база {path} не открывается: {exc}
-scripts/wizard/vpn-bot-wizard-snapshot:498	database_snapshot_failed_quick_check	Мастер настройки: снимок и восстановление	the database snapshot failed quick_check: {row}	копия базы повреждена: {row}
-scripts/wizard/vpn-bot-wizard-snapshot:499	no_answer	Мастер настройки: снимок и восстановление	no answer	нет ответа
-scripts/wizard/vpn-bot-wizard-snapshot:502	database_snapshot_failed	Мастер настройки: снимок и восстановление	the database snapshot failed: {exc}	копия базы не сделана: {exc}
-scripts/wizard/vpn-bot-wizard-snapshot:514,537	database_image_cannot_read	Мастер настройки: снимок и восстановление	the database image cannot be read: {exc}	копия базы не читается: {exc}
-scripts/wizard/vpn-bot-wizard-snapshot:672	not_regular_file_directory_link	Мастер настройки: снимок и восстановление	{host}: not a regular file, a directory or a link	{host}: не файл, не папка и не ссылка
-scripts/wizard/vpn-bot-wizard-snapshot:675	bytes_more_than_mib_per_file	Мастер настройки: снимок и восстановление	{host}: {st_size} bytes — more than {max_file_bytes} MiB per file	{host}: {st_size} байт, а в копию помещаются файлы до {max_file_bytes} МиБ
-scripts/wizard/vpn-bot-wizard-snapshot:682	state_more_than_mib_before_compression	Мастер настройки: снимок и восстановление	the state is more than {max_raw_bytes} MiB before compression	данных больше {max_raw_bytes} МиБ до сжатия
-scripts/wizard/vpn-bot-wizard-snapshot:866	symlink_not_directory	Мастер настройки: снимок и восстановление	{path} is a symlink, not a directory	{path} — символическая ссылка, а нужна папка
-scripts/wizard/vpn-bot-wizard-snapshot:908	installed_but_missing_not_backup	Мастер настройки: снимок и восстановление	{protocol} is installed, but {path} is missing — not in the backup	{protocol} установлен, но {path} нет: в копию он не вошёл
-scripts/wizard/vpn-bot-wizard-snapshot:914	no_database	Мастер настройки: снимок и восстановление	no database at {db_path}	базы {db_path} нет
-scripts/wizard/vpn-bot-wizard-snapshot:951	snapshot_over_mib_mib_before_compression	Мастер настройки: снимок и восстановление	the snapshot was over {limit} MiB (or {max_raw_bytes} MiB before compression): {count} archive file(s) left out (manifest: skipped)	копия была больше {limit} МиБ (или {max_raw_bytes} МиБ до сжатия), поэтому без архивных файлов: {count}
-scripts/wizard/vpn-bot-wizard-snapshot:956	snapshot_mib_compressed_more_than_mib	Мастер настройки: снимок и восстановление	the snapshot is {count} MiB compressed — more than {limit} MiB (what Telegram lets a bot download once encrypted); see docs/backup-restore.md	сжатая копия {count} МиБ, а Telegram отдаёт боту файлы до {limit} МиБ
-scripts/wizard/vpn-bot-wizard-snapshot:1027	snapshot_has_no_env	Мастер настройки: снимок и восстановление	the snapshot has no .env	в копии нет .env
-scripts/wizard/vpn-bot-wizard-snapshot:1035	not_snapshot_not_tar_gz	Мастер настройки: снимок и восстановление	not a snapshot (not a tar.gz: {exc})	это не копия бота (не tar.gz: {exc})
-scripts/wizard/vpn-bot-wizard-snapshot:1042,1061	archive_damaged	Мастер настройки: снимок и восстановление	the archive is damaged: {exc}	архив повреждён: {exc}
-scripts/wizard/vpn-bot-wizard-snapshot:1044	too_many_members	Мастер настройки: снимок и восстановление	too many members	в архиве слишком много файлов
-scripts/wizard/vpn-bot-wizard-snapshot:1048	unexpected_member	Мастер настройки: снимок и восстановление	unexpected member {name}	в архиве лишний файл {name}
-scripts/wizard/vpn-bot-wizard-snapshot:1050	member_not_regular_file	Мастер настройки: снимок и восстановление	member {name} is not a regular file	{name} в архиве — не обычный файл
-scripts/wizard/vpn-bot-wizard-snapshot:1054	archive_unpacks_more_than_limit	Мастер настройки: снимок и восстановление	the archive unpacks to more than the limit	архив после распаковки слишком большой
-scripts/wizard/vpn-bot-wizard-snapshot:1057	member_unreadable	Мастер настройки: снимок и восстановление	member {name} unreadable	файл {name} в архиве не читается
-scripts/wizard/vpn-bot-wizard-snapshot:1065	not_full_snapshot_bot_no_format	Мастер настройки: снимок и восстановление	not a full snapshot of the bot (no FORMAT line)	это не полная копия бота
-scripts/wizard/vpn-bot-wizard-snapshot:1067	snapshot_format_newer_than_bot_reads	Мастер настройки: снимок и восстановление	the snapshot's format {m} is newer than this bot reads ({format_version}): update the bot	формат копии ({m}) новее, чем понимает бот ({format_version}). Обновите бота
-scripts/wizard/vpn-bot-wizard-snapshot:1072	manifest_not_json	Мастер настройки: снимок и восстановление	the manifest is not JSON	описание копии повреждено
-scripts/wizard/vpn-bot-wizard-snapshot:1074	manifest_does_not_match_format_line	Мастер настройки: снимок и восстановление	the manifest does not match the FORMAT line	описание копии не совпадает с её форматом
-scripts/wizard/vpn-bot-wizard-snapshot:1079	legacy_block_manifest_malformed	Мастер настройки: снимок и восстановление	the manifest's part about a copy of an earlier version is malformed	описание старой копии повреждено
-scripts/wizard/vpn-bot-wizard-snapshot:1083	database_snapshot_missing_sha256_differs	Мастер настройки: снимок и восстановление	the database in the snapshot is missing or its sha256 differs	базы в копии нет, или она повреждена
-scripts/wizard/vpn-bot-wizard-snapshot:1087	manifest_file_record_malformed	Мастер настройки: снимок и восстановление	a manifest file record is malformed	запись о файле в копии повреждена
-scripts/wizard/vpn-bot-wizard-snapshot:1090	manifest_path_refused	Мастер настройки: снимок и восстановление	a manifest path is refused: {path}	копия содержит запрещённый путь {path}
-scripts/wizard/vpn-bot-wizard-snapshot:1094	not_under_registry_entry	Мастер настройки: снимок и восстановление	{path} is not under its registry entry	{path} лежит в копии не на своём месте
-scripts/wizard/vpn-bot-wizard-snapshot:1096	belongs_another_registry_entry	Мастер настройки: снимок и восстановление	{path} belongs to another registry entry	{path} записан в копии не в тот раздел
-scripts/wizard/vpn-bot-wizard-snapshot:1102	missing_sha256_differs	Мастер настройки: снимок и восстановление	{path}: missing or its sha256 differs	файла {path} в копии нет, или он повреждён
-scripts/wizard/vpn-bot-wizard-snapshot:1106	link_without_target	Мастер настройки: снимок и восстановление	{path}: a link without a target	{path}: ссылка в никуда
-scripts/wizard/vpn-bot-wizard-snapshot:1108	unknown_type	Мастер настройки: снимок и восстановление	{path}: unknown type {kind}	{path}: неизвестный тип {kind}
-scripts/wizard/vpn-bot-wizard-snapshot:1110	bad_mode	Мастер настройки: снимок и восстановление	{path}: bad mode	{path}: неверные права
-scripts/wizard/vpn-bot-wizard-snapshot:1112	keep_outside_legacy_snapshot	Мастер настройки: снимок и восстановление	"{path}: ""keep"" outside a copy of an earlier version"	{path}: неверная отметка в описании копии
-scripts/wizard/vpn-bot-wizard-snapshot:1116	beneath_link_file_snapshot	Мастер настройки: снимок и восстановление	{beneath} is beneath a link or a file of the snapshot	{beneath} лежит внутри ссылки или файла
-scripts/wizard/vpn-bot-wizard-snapshot:1150	not_regular_file_4	Мастер настройки: снимок и восстановление	{name}: not a regular file	{name}: не обычный файл
-scripts/wizard/vpn-bot-wizard-snapshot:1156	more_than_bytes_3	Мастер настройки: снимок и восстановление	{name}: more than {max_archive_bytes} bytes	{name}: больше {max_archive_bytes} байт
-scripts/wizard/vpn-bot-wizard-snapshot:1385	crontab	Мастер настройки: снимок и восстановление	crontab: {out}	crontab: {out}
-scripts/wizard/vpn-bot-wizard-snapshot:1433	bad_file_name	Мастер настройки: снимок и восстановление	bad file name {name}	неверное имя файла {name}
-scripts/wizard/vpn-bot-wizard-snapshot:1493	not_root_refused	Мастер настройки: снимок и восстановление	{store_dir} is not root's — refused	папка копий {store_dir} принадлежит не root. Она отклонена
-scripts/wizard/vpn-bot-wizard-snapshot:1497	open_others_refused	Мастер настройки: снимок и восстановление	{store_dir} is open to others — refused	папка копий {store_dir} открыта посторонним. Она отклонена
-scripts/wizard/vpn-bot-wizard-snapshot:1510	not_private_regular_file_root_refused	Мастер настройки: снимок и восстановление	{store_dir}/{name}: not a private regular file of root — refused	{store_dir}/{name}: файл доступен не только root. Он отклонён
-scripts/wizard/vpn-bot-wizard-snapshot:1514	more_than_bytes_4	Мастер настройки: снимок и восстановление	{store_dir}/{name}: more than {limit} bytes	{store_dir}/{name}: больше {limit} байт
-scripts/wizard/vpn-bot-wizard-snapshot:1529	not_json	Мастер настройки: снимок и восстановление	{store_dir}/{store_manifest} is not JSON	список копий {store_dir}/{store_manifest} повреждён
-scripts/wizard/vpn-bot-wizard-snapshot:1573	stored_copy_does_not_match_manifest	Мастер настройки: снимок и восстановление	{store_dir}/{want}…: the stored copy does not match its manifest — refused	{store_dir}/{want}…: сохранённая копия не совпадает с описанием. Она отклонена
-scripts/wizard/vpn-bot-wizard-snapshot:1589	created	Мастер настройки: снимок и восстановление	created {created_at} on {hostname} ({ipv4})	создана {created_at} на {hostname} ({ipv4})
-scripts/wizard/vpn-bot-wizard-snapshot:1591	database_schema_v_users_keys_relays	Мастер настройки: снимок и восстановление	database: schema v{schema_version}, {users} users, {keys} keys, {relays} relays ({relays_pinned} pinned host keys)	база: версия {schema_version}, пользователей {users}, ключей {keys}, relay {relays} (сохранённых ключей SSH {relays_pinned})
-scripts/wizard/vpn-bot-wizard-snapshot:1594	protocols	Мастер настройки: снимок и восстановление	protocols: {have}	протоколы: {have}
-scripts/wizard/vpn-bot-wizard-snapshot:1594	none	Мастер настройки: снимок и восстановление	none	нет
-scripts/wizard/vpn-bot-wizard-snapshot:1595	files_restorable_registry_entries_kept_rebui	Мастер настройки: снимок и восстановление	files: {count} restorable in {sum} registry entries, {kept} kept for a rebuild (never restored)	файлы: восстановится {count} из разделов {sum}, только для справки {kept}
-scripts/wizard/vpn-bot-wizard-snapshot:1602	skipped_archive_path_too_big_unreadable	Мастер настройки: снимок и восстановление	"skipped: {count} archive path(s) (too big or unreadable: manifest ""skipped"")"	пропущено архивных файлов: {count} (слишком большие или не читаются)
-scripts/wizard/vpn-bot-wizard-snapshot:1604	warning_2	Мастер настройки: снимок и восстановление	WARNING: {w}	Внимание: {w}
+scripts/wizard/vpn-bot-wizard-snapshot:258	geo_files_routing_rules_downloaded_built		the geo files of the routing rules (downloaded and built again; docs/geo-files.md)	—
+scripts/wizard/vpn-bot-wizard-snapshot:259	per_service_environment_files_every_deploy		the per-service environment files — every deploy renders them from .env	—
+scripts/wizard/vpn-bot-wizard-snapshot:491	database_cannot_opened	Мастер настройки: снимок и восстановление	the database {path} cannot be opened: {exc}	база {path} не открывается: {exc}
+scripts/wizard/vpn-bot-wizard-snapshot:499	database_snapshot_failed_quick_check	Мастер настройки: снимок и восстановление	the database snapshot failed quick_check: {row}	копия базы повреждена: {row}
+scripts/wizard/vpn-bot-wizard-snapshot:500	no_answer	Мастер настройки: снимок и восстановление	no answer	нет ответа
+scripts/wizard/vpn-bot-wizard-snapshot:503	database_snapshot_failed	Мастер настройки: снимок и восстановление	the database snapshot failed: {exc}	копия базы не сделана: {exc}
+scripts/wizard/vpn-bot-wizard-snapshot:515,538	database_image_cannot_read	Мастер настройки: снимок и восстановление	the database image cannot be read: {exc}	копия базы не читается: {exc}
+scripts/wizard/vpn-bot-wizard-snapshot:673	not_regular_file_directory_link	Мастер настройки: снимок и восстановление	{host}: not a regular file, a directory or a link	{host}: не файл, не папка и не ссылка
+scripts/wizard/vpn-bot-wizard-snapshot:676	bytes_more_than_mib_per_file	Мастер настройки: снимок и восстановление	{host}: {st_size} bytes — more than {max_file_bytes} MiB per file	{host}: {st_size} байт, а в копию помещаются файлы до {max_file_bytes} МиБ
+scripts/wizard/vpn-bot-wizard-snapshot:683	state_more_than_mib_before_compression	Мастер настройки: снимок и восстановление	the state is more than {max_raw_bytes} MiB before compression	данных больше {max_raw_bytes} МиБ до сжатия
+scripts/wizard/vpn-bot-wizard-snapshot:867	symlink_not_directory	Мастер настройки: снимок и восстановление	{path} is a symlink, not a directory	{path} — символическая ссылка, а нужна папка
+scripts/wizard/vpn-bot-wizard-snapshot:909	installed_but_missing_not_backup	Мастер настройки: снимок и восстановление	{protocol} is installed, but {path} is missing — not in the backup	{protocol} установлен, но {path} нет: в копию он не вошёл
+scripts/wizard/vpn-bot-wizard-snapshot:915	no_database	Мастер настройки: снимок и восстановление	no database at {db_path}	базы {db_path} нет
+scripts/wizard/vpn-bot-wizard-snapshot:952	snapshot_over_mib_mib_before_compression	Мастер настройки: снимок и восстановление	the snapshot was over {limit} MiB (or {max_raw_bytes} MiB before compression): {count} archive file(s) left out (manifest: skipped)	копия была больше {limit} МиБ (или {max_raw_bytes} МиБ до сжатия), поэтому без архивных файлов: {count}
+scripts/wizard/vpn-bot-wizard-snapshot:957	snapshot_mib_compressed_more_than_mib	Мастер настройки: снимок и восстановление	the snapshot is {count} MiB compressed — more than {limit} MiB (what Telegram lets a bot download once encrypted); see docs/backup-restore.md	сжатая копия {count} МиБ, а Telegram отдаёт боту файлы до {limit} МиБ
+scripts/wizard/vpn-bot-wizard-snapshot:1028	snapshot_has_no_env	Мастер настройки: снимок и восстановление	the snapshot has no .env	в копии нет .env
+scripts/wizard/vpn-bot-wizard-snapshot:1036	not_snapshot_not_tar_gz	Мастер настройки: снимок и восстановление	not a snapshot (not a tar.gz: {exc})	это не копия бота (не tar.gz: {exc})
+scripts/wizard/vpn-bot-wizard-snapshot:1043,1062	archive_damaged	Мастер настройки: снимок и восстановление	the archive is damaged: {exc}	архив повреждён: {exc}
+scripts/wizard/vpn-bot-wizard-snapshot:1045	too_many_members	Мастер настройки: снимок и восстановление	too many members	в архиве слишком много файлов
+scripts/wizard/vpn-bot-wizard-snapshot:1049	unexpected_member	Мастер настройки: снимок и восстановление	unexpected member {name}	в архиве лишний файл {name}
+scripts/wizard/vpn-bot-wizard-snapshot:1051	member_not_regular_file	Мастер настройки: снимок и восстановление	member {name} is not a regular file	{name} в архиве — не обычный файл
+scripts/wizard/vpn-bot-wizard-snapshot:1055	archive_unpacks_more_than_limit	Мастер настройки: снимок и восстановление	the archive unpacks to more than the limit	архив после распаковки слишком большой
+scripts/wizard/vpn-bot-wizard-snapshot:1058	member_unreadable	Мастер настройки: снимок и восстановление	member {name} unreadable	файл {name} в архиве не читается
+scripts/wizard/vpn-bot-wizard-snapshot:1066	not_full_snapshot_bot_no_format	Мастер настройки: снимок и восстановление	not a full snapshot of the bot (no FORMAT line)	это не полная копия бота
+scripts/wizard/vpn-bot-wizard-snapshot:1068	snapshot_format_newer_than_bot_reads	Мастер настройки: снимок и восстановление	the snapshot's format {m} is newer than this bot reads ({format_version}): update the bot	формат копии ({m}) новее, чем понимает бот ({format_version}). Обновите бота
+scripts/wizard/vpn-bot-wizard-snapshot:1073	manifest_not_json	Мастер настройки: снимок и восстановление	the manifest is not JSON	описание копии повреждено
+scripts/wizard/vpn-bot-wizard-snapshot:1075	manifest_does_not_match_format_line	Мастер настройки: снимок и восстановление	the manifest does not match the FORMAT line	описание копии не совпадает с её форматом
+scripts/wizard/vpn-bot-wizard-snapshot:1080	legacy_block_manifest_malformed	Мастер настройки: снимок и восстановление	the manifest's part about a copy of an earlier version is malformed	описание старой копии повреждено
+scripts/wizard/vpn-bot-wizard-snapshot:1084	database_snapshot_missing_sha256_differs	Мастер настройки: снимок и восстановление	the database in the snapshot is missing or its sha256 differs	базы в копии нет, или она повреждена
+scripts/wizard/vpn-bot-wizard-snapshot:1088	manifest_file_record_malformed	Мастер настройки: снимок и восстановление	a manifest file record is malformed	запись о файле в копии повреждена
+scripts/wizard/vpn-bot-wizard-snapshot:1091	manifest_path_refused	Мастер настройки: снимок и восстановление	a manifest path is refused: {path}	копия содержит запрещённый путь {path}
+scripts/wizard/vpn-bot-wizard-snapshot:1095	not_under_registry_entry	Мастер настройки: снимок и восстановление	{path} is not under its registry entry	{path} лежит в копии не на своём месте
+scripts/wizard/vpn-bot-wizard-snapshot:1097	belongs_another_registry_entry	Мастер настройки: снимок и восстановление	{path} belongs to another registry entry	{path} записан в копии не в тот раздел
+scripts/wizard/vpn-bot-wizard-snapshot:1103	missing_sha256_differs	Мастер настройки: снимок и восстановление	{path}: missing or its sha256 differs	файла {path} в копии нет, или он повреждён
+scripts/wizard/vpn-bot-wizard-snapshot:1107	link_without_target	Мастер настройки: снимок и восстановление	{path}: a link without a target	{path}: ссылка в никуда
+scripts/wizard/vpn-bot-wizard-snapshot:1109	unknown_type	Мастер настройки: снимок и восстановление	{path}: unknown type {kind}	{path}: неизвестный тип {kind}
+scripts/wizard/vpn-bot-wizard-snapshot:1111	bad_mode	Мастер настройки: снимок и восстановление	{path}: bad mode	{path}: неверные права
+scripts/wizard/vpn-bot-wizard-snapshot:1113	keep_outside_legacy_snapshot	Мастер настройки: снимок и восстановление	"{path}: ""keep"" outside a copy of an earlier version"	{path}: неверная отметка в описании копии
+scripts/wizard/vpn-bot-wizard-snapshot:1117	beneath_link_file_snapshot	Мастер настройки: снимок и восстановление	{beneath} is beneath a link or a file of the snapshot	{beneath} лежит внутри ссылки или файла
+scripts/wizard/vpn-bot-wizard-snapshot:1151	not_regular_file_4	Мастер настройки: снимок и восстановление	{name}: not a regular file	{name}: не обычный файл
+scripts/wizard/vpn-bot-wizard-snapshot:1157	more_than_bytes_3	Мастер настройки: снимок и восстановление	{name}: more than {max_archive_bytes} bytes	{name}: больше {max_archive_bytes} байт
+scripts/wizard/vpn-bot-wizard-snapshot:1386	crontab	Мастер настройки: снимок и восстановление	crontab: {out}	crontab: {out}
+scripts/wizard/vpn-bot-wizard-snapshot:1434	bad_file_name	Мастер настройки: снимок и восстановление	bad file name {name}	неверное имя файла {name}
+scripts/wizard/vpn-bot-wizard-snapshot:1494	not_root_refused	Мастер настройки: снимок и восстановление	{store_dir} is not root's — refused	папка копий {store_dir} принадлежит не root. Она отклонена
+scripts/wizard/vpn-bot-wizard-snapshot:1498	open_others_refused	Мастер настройки: снимок и восстановление	{store_dir} is open to others — refused	папка копий {store_dir} открыта посторонним. Она отклонена
+scripts/wizard/vpn-bot-wizard-snapshot:1511	not_private_regular_file_root_refused	Мастер настройки: снимок и восстановление	{store_dir}/{name}: not a private regular file of root — refused	{store_dir}/{name}: файл доступен не только root. Он отклонён
+scripts/wizard/vpn-bot-wizard-snapshot:1515	more_than_bytes_4	Мастер настройки: снимок и восстановление	{store_dir}/{name}: more than {limit} bytes	{store_dir}/{name}: больше {limit} байт
+scripts/wizard/vpn-bot-wizard-snapshot:1530	not_json	Мастер настройки: снимок и восстановление	{store_dir}/{store_manifest} is not JSON	список копий {store_dir}/{store_manifest} повреждён
+scripts/wizard/vpn-bot-wizard-snapshot:1574	stored_copy_does_not_match_manifest	Мастер настройки: снимок и восстановление	{store_dir}/{want}…: the stored copy does not match its manifest — refused	{store_dir}/{want}…: сохранённая копия не совпадает с описанием. Она отклонена
+scripts/wizard/vpn-bot-wizard-snapshot:1590	created	Мастер настройки: снимок и восстановление	created {created_at} on {hostname} ({ipv4})	создана {created_at} на {hostname} ({ipv4})
+scripts/wizard/vpn-bot-wizard-snapshot:1592	database_schema_v_users_keys_relays	Мастер настройки: снимок и восстановление	database: schema v{schema_version}, {users} users, {keys} keys, {relays} relays ({relays_pinned} pinned host keys)	база: версия {schema_version}, пользователей {users}, ключей {keys}, relay {relays} (сохранённых ключей SSH {relays_pinned})
+scripts/wizard/vpn-bot-wizard-snapshot:1595	protocols	Мастер настройки: снимок и восстановление	protocols: {have}	протоколы: {have}
+scripts/wizard/vpn-bot-wizard-snapshot:1595	none	Мастер настройки: снимок и восстановление	none	нет
+scripts/wizard/vpn-bot-wizard-snapshot:1596	files_restorable_registry_entries_kept_rebui	Мастер настройки: снимок и восстановление	files: {count} restorable in {sum} registry entries, {kept} kept for a rebuild (never restored)	файлы: восстановится {count} из разделов {sum}, только для справки {kept}
+scripts/wizard/vpn-bot-wizard-snapshot:1603	skipped_archive_path_too_big_unreadable	Мастер настройки: снимок и восстановление	"skipped: {count} archive path(s) (too big or unreadable: manifest ""skipped"")"	пропущено архивных файлов: {count} (слишком большие или не читаются)
+scripts/wizard/vpn-bot-wizard-snapshot:1605	warning_2	Мастер настройки: снимок и восстановление	WARNING: {w}	Внимание: {w}
 scripts/wizard/vpn-bot-wizard-update:79	deploy_ok		===== DEPLOY OK =====	—
 scripts/wizard/vpn-bot-wizard-update:80	rollback_report_2		===== ROLLBACK REPORT =====	—
 scripts/wizard/vpn-bot-wizard-update:81	phase_1_report		===== PHASE 1 REPORT	—

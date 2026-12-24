@@ -32,6 +32,7 @@ def menu_keyboard(overview: RoutingOverview) -> InlineKeyboardMarkup:
     rows = [[_btn(t("btn_rt_off"), "rt:off") if settings.on else _btn(t("btn_rt_on"), "rt:on")]]
     rows += [[_btn(f"{'⭐ ' if row.default else '🧭 '}{_short(row.profile.name)}", f"rt:p:{row.profile.id}")] for row in overview.rows]
     rows.append([_btn(t("btn_rt_new"), "rt:new")])
+    rows.append([_btn(t("btn_geo_section"), "geo:menu")])
     rows.append([_btn(t("btn_rt_v2_off") if settings.v2raytun else t("btn_rt_v2_on"), f"rt:v2:{int(not settings.v2raytun)}")])
     rows.append([_btn(t("btn_back"), "admin:aio")])
     return InlineKeyboardMarkup(inline_keyboard=rows)

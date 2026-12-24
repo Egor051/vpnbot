@@ -36,6 +36,7 @@ from services.postboot import PostbootService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
 from services.key_templates_admin import KeyTemplateService
+from services.geo_admin import GeoService
 from services.routing_admin import RoutingService
 from services.display_zone import DisplayZoneService
 from services.packages import PackagesService
@@ -217,6 +218,8 @@ class Services:
     key_templates: KeyTemplateService | None = None
     # «🧭 Маршрутизация» (services/routing_admin.py, docs/routing.md).
     routing: RoutingService | None = None
+    # «📦 Geo-файлы» (services/geo_admin.py, docs/geo-files.md).
+    geo: GeoService | None = None
     # «🖥 Серверы» (services/servers.py, docs/servers.md): what is handed out through the main
     # server and each relay. None in test doubles.
     servers: ServerService | None = None

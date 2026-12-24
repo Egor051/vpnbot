@@ -85,7 +85,7 @@ log, `not_installed` in the bot's log at debug level). MTProto is never shown in
 **Never** in a snapshot (`NOT_STATE`, each with its reason): `/etc/vpn-bot/claim.json`, the SSH host
 private keys, the wizard's and the helpers' own state of THIS host (`/var/lib/vpn-bot-wizard`,
 `-deploy`, `-host-check`, `-protocol-install`, the SSH port migration, the UFW dead-man), the
-per-service environment files `/etc/vpn-bot/env` (every deploy renders them from `.env`). SSH, UFW
+geo files `/var/lib/vpn-bot-geo` (the bot downloads them again), the per-service environment files `/etc/vpn-bot/env` (every deploy renders them from `.env`). SSH, UFW
 and the network configuration are never restored. `tests/test_full_backup_registry.py` fails when
 the code names a state path under `/etc/vpn-bot` or `/var/lib/vpn-bot*`, or a protocol's default
 config path, that is in neither list.

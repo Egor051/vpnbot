@@ -639,7 +639,7 @@ async def routing_export(callback: CallbackQuery, state: FSMContext, services: S
         await safe_callback_answer(callback)
         if callback.message is None or isinstance(callback.message, InaccessibleMessage):
             return
-        link = rp.happ_value(profile.data)
+        link = await svc.link(rp.HAPP, profile.data)
         if len(link) <= rp.HEADER_MAX:
             await callback.message.answer(t("rt_export_link", name=h(profile.name)) + "\n\n" + code(link))
         await callback.message.answer_document(BufferedInputFile(

@@ -4,13 +4,14 @@ import logging
 import time
 from urllib.parse import quote
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from bot.formatters import hysteria2_key_link
 from config.settings import Settings
 from models.dto import VpnKey
 from models.enums import VpnKeyType
+from services.geo_serving import Serving, base_url, dressed
 from services.key_bundles import served_children, template_order
 from services.key_naming import (
     NameStyle,
@@ -23,6 +24,8 @@ from services.relay import RelayCatalog, RelaySnapshot
 from services.xray import XrayService
 from services.routing_profiles import (
     DEFAULT_ROUTING,
+    HAPP,
+    INCY,
     RoutingChoice,
     check,
     client_of,
@@ -30,6 +33,7 @@ from services.routing_profiles import (
     off_value,
     saying_off,
 )
+from subscription_server.hosts import request_host
 from subscription_server.store import BundleView
 from utils.dns_names import covers
 
@@ -235,10 +239,12 @@ def _hysteria2_link(
 
 def render_subscription(
     view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time, user_agent: str | None = None,
+    host: str | None = None, serving: Serving | None = None,
 ) -> RenderedSubscription:
     """Build the full base64 subscription body and its headers.
 
     *user_agent*: which app asks — the ``routing`` header is written for it (:func:`routing_header`).
+    *host*: the one the request came to; *serving*: the geo files given here (docs/geo-files.md).
 
     Raises :class:`SubscriptionRenderError` when the bundle has nothing to serve
     or any child fails to render — the caller must translate that into a 404 with
@@ -249,13 +255,26 @@ def render_subscription(
         raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
     body = base64.b64encode("\n".join(links).encode("utf-8")).decode("ascii")
     headers = _headers(view, settings)
-    routing = routing_header(view, settings, user_agent, now=int(clock()))
+    routing = routing_header(view, settings, user_agent, now=int(clock()), host=host, serving=serving)
     if routing is not None:
         headers["routing"] = routing
     return RenderedSubscription(body=body, headers=headers, link_count=len(links))
 
 
-def routing_header(view: BundleView, settings: Settings, user_agent: str | None, *, now: int) -> str | None:
+def geo_host(view: BundleView, settings: Settings, asked: str | None) -> str:
+    """The host the geo files are named at: the one the client came to with *asked* (it reaches that
+    one), but only when it is a name of ours the certificate covers. Anything else in the request:
+    the subscription's own host."""
+    name = request_host(asked)
+    ours = {view.backup_host, *(relay.host for relay in view.relays.enabled)}
+    if name is not None and view.cert_names is not None and name in ours and covers(view.cert_names, name):
+        return name
+    return (settings.hysteria2_sni or settings.hysteria2_host).strip()
+
+
+def routing_header(
+    view: BundleView, settings: Settings, user_agent: str | None, *, now: int, host: str | None = None, serving: Serving | None = None,
+) -> str | None:
     """What the ``routing`` header says to the app that asks (docs/routing.md); None: no header.
 
     None while the admin has never switched the rules on, for an app the bot does not know, and —
@@ -282,6 +301,10 @@ def routing_header(view: BundleView, settings: Settings, user_agent: str | None,
         problems = check(profile.data)
         if problems:
             raise problems[0].error
+        if client in (HAPP, INCY):  # v2rayTun's format has no addresses of geo files
+            name, port = geo_host(view, settings, host), settings.subscription_public_port
+            base = base_url(name, port, serving.secret) if serving is not None and name and port > 0 else None
+            profile = replace(profile, data=dressed(profile.data, serving, base))
         return header_value(client, profile, v2raytun=view.routing.settings.v2raytun)
     except Exception as exc:
         logger.warning("subscription: bundle_id=%s — the routing rules cannot be sent, served without them: %s", view.bundle.id, exc)
