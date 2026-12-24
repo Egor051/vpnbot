@@ -53,7 +53,9 @@ bot, no token, a grace already running.
 * **plan** — the root helper: the certificate's names before → after (each old name gets its
   twin; the certificate's own name stays — a reissue; `*.<new domain>` is always added, and names
   under it are not asked for one by one), every REALITY inbound's serverNames, the
-  vhost's `server_name` (the new names first), the `.env` keys; the bot's part through the wizard's
+  vhost's `server_name` (the new names first; of several vhosts on `127.0.0.1:8443` only the site's,
+  [site.md](site.md#several-vhosts-on-that-address) — another one with a name under the old domain is
+  left alone and named in a warning), the `.env` keys; the bot's part through the wizard's
   `ask` (`plan`): the A records, the failover set's twins, the direct links' name, each relay;
   warnings (a relay without an agent or with an agent older than `check-sni`). Refused: the
   DNS names at the spare server, a new name that points at another address, a name that cannot be read.

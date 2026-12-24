@@ -98,10 +98,137 @@ def test_a_site_the_helper_cannot_tell_or_must_not_touch_is_refused(host: SiteHo
     assert host.tree() == SITE_V1
 
 
-def test_two_vhosts_on_the_self_steal_port_are_ambiguous(host: SiteHost) -> None:
-    host.write("/etc/nginx/sites-enabled/other", f"server {{ listen 8443 ssl; server_name {DOMAIN}; root /var/www/other; }}")
+# --------------------------------------------------------------------------- #
+# Several vhosts on 127.0.0.1:8443: which one is the site
+# --------------------------------------------------------------------------- #
+OTHER = "/var/www/other"
+API = """server {
+    listen 127.0.0.1:8443 ssl http2;
+    server_name api.%s;
+    location = /v1/health { default_type application/json; return 200 '{"status":"ok"}'; }
+    location / { return 404 '{"error":"not found"}'; }
+}
+""" % DOMAIN
+
+
+def _vhost(names: str, root: str = "", *, listen: str = "127.0.0.1:8443 ssl http2") -> str:
+    return f"server {{ listen {listen}; server_name {names}; {f'root {root};' if root else 'return 404;'} }}\n"
+
+
+def _choice(host: SiteHost) -> tuple[int, str | None]:
+    """What `status` calls the site, and that `vhost` (the other modes ask it) says the same."""
     rc, status, _ = host.helper("status")
-    assert rc == 3 and "2 nginx vhosts listen" in status["problems"][0]
+    vhost_rc, vhost, _ = host.helper("vhost")
+    assert vhost_rc == rc and vhost["ok"] is (rc == 0) and vhost["problems"] == status["problems"]
+    if rc == 0:
+        assert (vhost["site"]["file"], vhost["site"]["roots"]) == (status["vhost"], [status["docroot"]])
+    return rc, status.get("docroot")
+
+
+def test_the_site_next_to_an_api_as_on_production(host: SiteHost) -> None:
+    """selfsteal.conf (names, root, default_server) and api.conf (no root) on one address."""
+    host.file("/etc/nginx/conf.d/decoy.conf").unlink()
+    selfsteal = _vhost(f"{DOMAIN} www.{DOMAIN}", DOCROOT, listen="127.0.0.1:8443 ssl http2 default_server")
+    host.write("/etc/nginx/conf.d/api.conf", API)
+    host.write("/etc/nginx/conf.d/selfsteal.conf", selfsteal)
+    assert _choice(host) == (0, DOCROOT)
+    _, status, _ = host.helper("status")
+    assert (status["vhost"], status["names"]) == ("/etc/nginx/conf.d/selfsteal.conf", [DOMAIN, f"www.{DOMAIN}"])
+    assert status["domain"] == DOMAIN and status["spx"]["in_sync"] is True and status["problems"] == []
+    rc, plan, _ = plan_deploy(host, zip_bytes(SITE_V2))
+    assert rc == 0 and (plan["vhost"], plan["docroot"]) == ("/etc/nginx/conf.d/selfsteal.conf", DOCROOT), plan
+    assert host.helper("apply", "--run", "1", "--expect-plan", plan["sha256"])[0] == 0
+    assert host.helper("verify", "--run", "1")[0] == 0 and host.helper("commit", "--run", "1")[0] == 0
+    assert host.tree() == SITE_V2 and host.helper("status")[1]["spx"]["in_sync"] is True
+    assert host.file("/etc/nginx/conf.d/api.conf").read_text() == API
+    assert host.file("/etc/nginx/conf.d/selfsteal.conf").read_text() == selfsteal
+
+
+@pytest.mark.parametrize(("env", "server_names", "other"), [
+    pytest.param(f"XRAY_SNI={DOMAIN}\n", [], "shop.example.com", id="XRAY_SNI"),
+    pytest.param(f"XRAY_SERVER_NAME={DOMAIN}\n", [], "shop.example.com", id="XRAY_SERVER_NAME"),
+    pytest.param("", [f"www.{DOMAIN}", DOMAIN], "shop.example.com", id="serverNames"),
+    pytest.param(f"XRAY_SNI={DOMAIN}\n", [DOMAIN, "shop.example.com"], "shop.example.com", id="the links' name first"),
+    pytest.param(f"XRAY_SNI={DOMAIN}\n", [], "*.example.com", id="an exact name before a wildcard"),
+])
+def test_two_sites_are_told_apart_by_the_reality_name(host: SiteHost, env: str, server_names: list[str], other: str) -> None:
+    host.write("/opt/vpn-service/.env", host.env() + env)
+    if server_names:
+        host.write("/usr/local/etc/xray/config.json", json.dumps({"inbounds": [
+            {"tag": "api"}, {"tag": "vless-in", "streamSettings": {"realitySettings": {"serverNames": server_names}}}]}))
+    # `default_server` does not outweigh the name.
+    host.write("/etc/nginx/conf.d/a.conf", _vhost(other, OTHER, listen="127.0.0.1:8443 ssl default_server"))
+    assert _choice(host) == (0, DOCROOT)
+
+
+def test_a_wildcard_name_answers_for_the_reality_name(host: SiteHost) -> None:
+    host.write("/opt/vpn-service/.env", host.env() + f"XRAY_SNI={DOMAIN}\n")
+    host.write("/etc/nginx/conf.d/decoy.conf", _vhost("*.example.com", DOCROOT))
+    host.write("/etc/nginx/conf.d/a.conf", _vhost("example.net", OTHER))
+    assert host.helper("vhost")[1]["site"]["file"] == "/etc/nginx/conf.d/decoy.conf"
+
+
+def test_two_sites_are_told_apart_by_default_server(host: SiteHost) -> None:
+    host.write("/etc/nginx/conf.d/a.conf", _vhost("shop.example.com", OTHER))
+    assert _choice(host)[0] == 3
+    host.write("/etc/nginx/conf.d/a.conf", _vhost("shop.example.com", OTHER, listen="127.0.0.1:8443 ssl default_server"))
+    assert _choice(host) == (0, OTHER)
+
+
+def test_an_unclear_choice_is_refused_and_names_every_candidate(host: SiteHost) -> None:
+    host.write("/opt/vpn-service/.env", host.env() + f"XRAY_SNI={DOMAIN}\n")
+    host.write("/etc/nginx/sites-enabled/other", _vhost(DOMAIN, OTHER))
+    host.write("/etc/nginx/conf.d/api.conf", API)
+    assert _choice(host) == (3, None)
+    rc, plan, _ = plan_deploy(host, zip_bytes(SITE_V2))
+    assert rc == 3 and host.tree() == SITE_V1
+    problems = host.helper("status")[1]["problems"]
+    assert plan["blocking"] == problems and problems[0].startswith("2 nginx vhosts on 127.0.0.1:8443 may be the site")
+    assert problems[1:] == [
+        f"candidate: /etc/nginx/conf.d/decoy.conf — server_name {DOMAIN}, root {DOCROOT}",
+        f"candidate: /etc/nginx/sites-enabled/other — server_name {DOMAIN}, root {OTHER}",
+    ], "the API has no root: it is no candidate"
+
+
+def test_vhosts_without_a_root_are_never_the_site(host: SiteHost) -> None:
+    host.write("/etc/nginx/conf.d/decoy.conf", _vhost(DOMAIN, listen="127.0.0.1:8443 ssl default_server"))
+    host.write("/etc/nginx/conf.d/api.conf", API)
+    assert _choice(host) == (3, None)
+    problems = host.helper("status")[1]["problems"]
+    assert "none has a `root`" in problems[0] and len(problems) == 3 and problems[2].endswith(f"{DOMAIN}, root —")
+
+
+def test_two_server_blocks_of_one_file(host: SiteHost) -> None:
+    host.write("/etc/nginx/conf.d/decoy.conf", "server { listen 80; return 301 https://$host; }\n" + API + _vhost(DOMAIN, DOCROOT))
+    assert _choice(host) == (0, DOCROOT)
+    _, vhost, _ = host.helper("vhost")
+    assert [v["block"] for v in vhost["vhosts"]] == [1, 2] and vhost["site"]["block"] == 2
+
+
+def test_a_vhost_on_every_address_does_not_compete_with_the_loopback_one(host: SiteHost) -> None:
+    """nginx asks the vhosts of `listen 8443` only when none names 127.0.0.1:8443."""
+    host.write("/etc/nginx/sites-enabled/other", _vhost(DOMAIN, OTHER, listen="8443 ssl default_server"))
+    host.write("/etc/nginx/sites-enabled/.other.swp", _vhost(DOMAIN, OTHER))
+    assert _choice(host) == (0, DOCROOT)
+    host.file("/etc/nginx/conf.d/decoy.conf").unlink()
+    assert _choice(host) == (0, OTHER)
+
+
+def test_the_name_an_install_is_about_to_give_reality(host: SiteHost) -> None:
+    host.write("/etc/nginx/conf.d/a.conf", _vhost("shop.example.com", OTHER))
+    assert host.helper("vhost")[0] == 3
+    rc, vhost, _ = host.helper("vhost", "--sni", "Shop.example.com")
+    assert rc == 0 and vhost["site"]["roots"] == [OTHER]
+
+
+@pytest.mark.parametrize("config", [
+    pytest.param("not json", id="broken"), pytest.param("[]", id="a list"), pytest.param('{"inbounds": [{"tag": "vless-in"}]}', id="no REALITY"),
+    pytest.param('{"inbounds": [1]}', id="a number"),
+])
+def test_an_unreadable_xray_config_leaves_the_choice_to_the_next_rule(host: SiteHost, config: str) -> None:
+    host.write("/usr/local/etc/xray/config.json", config)
+    host.write("/etc/nginx/conf.d/a.conf", _vhost("shop.example.com", OTHER))
+    assert _choice(host)[0] == 3
 
 
 def test_a_symlinked_docroot_is_refused(host: SiteHost) -> None:

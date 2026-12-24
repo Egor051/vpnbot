@@ -13,7 +13,8 @@ every zone's id). Two runs of this mode, each a plan → apply → verify → ro
                   REALITY       inbounds[*].streamSettings.realitySettings.serverNames of
                                 Xray's config.json: + the new names (under the bot's own
                                 ConfigFileLock, then `xray run -test`, restart xray)
-                  nginx         the vhost on 127.0.0.1:8443 (the self-steal / decoy site):
+                  nginx         the vhost on 127.0.0.1:8443 (the self-steal / decoy site; of
+                                several there, the one `vpn-bot-site vhost` names):
                                 server_name = the new names first, then the old ones
                                 (`nginx -t`, reload)
                   .env          XRAY_SNI / XRAY_SERVER_NAME / HYSTERIA2_SNI (the subscription's
@@ -104,9 +105,10 @@ XRAY_CONFIG = "/usr/local/etc/xray/config.json"      # XRAY_CONFIG_PATH
 # change, so the bot's next rewrite reads them (it rewrites the whole file).
 XRAY_BOT_LOCK = "/run/vpn-bot/xray/.config.json.lock"
 XRAY_LOCK_WAIT = 60
-NGINX_CONF_DIRS = (("/etc/nginx/conf.d", ".conf"), ("/etc/nginx/sites-enabled", ""))
+NGINX_DIR = "/etc/nginx"
 SELFSTEAL = "127.0.0.1:8443"
-SELFSTEAL_LISTENS = (SELFSTEAL,)
+SITE_HELPER = "/usr/local/sbin/vpn-bot-site"
+SITE_TIMEOUT = 60
 CERT_HELPER = "/usr/local/sbin/vpn-bot-cert"
 ACME_HOME = "/root/.acme.sh"
 CERT_STATE = "/var/lib/vpn-bot-cert/state.json"
@@ -445,48 +447,58 @@ def _unquote(tok: str) -> str:
     return tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in "\"'" else tok
 
 
-def nginx_files() -> list[Path]:
-    files: list[Path] = []
-    for directory, suffix in NGINX_CONF_DIRS:
-        base = lib.host_path(directory)
-        with contextlib.suppress(OSError):
-            files += sorted(p for p in base.iterdir() if p.is_file() and not p.name.startswith(".")
-                            and (not suffix or p.name.endswith(suffix)))
-    return files
-
-
-def nginx_facts() -> dict[str, Any]:
-    """The one vhost listening on 127.0.0.1:8443 and its single server_name directive."""
-    found: list[tuple[Path, dict[str, Any]]] = []
-    for path in nginx_files():
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for server in ngx_servers(text):
-            if any(d["name"] == "listen" and d["args"] and d["args"][0] in SELFSTEAL_LISTENS for d in server["directives"]):
-                found.append((path, server))
-    if not found:
+def nginx_facts(ctx: Any) -> dict[str, Any]:
+    """The site's vhost on 127.0.0.1:8443 — which one, vpn-bot-site says — and its single
+    server_name directive."""
+    rc, report, rest = helper_json(ctx, ["vpn-bot-site" if lib.SELFTEST else SITE_HELPER, "vhost", "--json"], SITE_TIMEOUT)
+    vhosts, site = report.get("vhosts"), report.get("site")
+    if not isinstance(vhosts, list):
+        why = report.get("detail") or (rest.splitlines()[-1] if rest else phrase("exit_3", "exit {rc}", rc=rc))
+        return {"present": True, "errors": [phrase("vpn_bot_site_vhost_failed", "vpn-bot-site did not name the site's vhost: {out}", out=why)]}
+    if not vhosts:
         return {"present": False}
-    if len(found) > 1:
-        return {"present": True, "error": phrase("vhosts_listen_which_one_edit_cannot", "{count} vhosts listen on {selfsteal}: {found} — which one to edit cannot be told",
-                                                 count=len(found), selfsteal=SELFSTEAL,
-                                                 found=", ".join(unroot(p) for p, _ in found))}
-    path, server = found[0]
-    directives = [d for d in server["directives"] if d["name"] == "server_name"]
+    if not site:
+        return {"present": True, "errors": [str(p) for p in report.get("problems") or []]}
+    path, block = str(site["file"]), int(site["block"])
+    facts: dict[str, Any] = {"present": True, "path": path, "block": block,
+                             "others": [v for v in vhosts if (v["file"], v["block"]) != (path, block)]}
+    try:
+        target = real_vhost(path)
+        directives = server_names_of(target.read_text(encoding="utf-8", errors="replace"), block)
+    except (OSError, lib.WizardError) as exc:
+        return {**facts, "errors": [exc.args[0] if isinstance(exc, lib.WizardError) else f"{path}: {exc.strerror}"]}
     if len(directives) != 1:
-        return {"present": True, "path": unroot(path),
-                "error": phrase("server_name_directives_vhost_edit_hand", "{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand",
-                                path=unroot(path), count=len(directives), selfsteal=SELFSTEAL)}
-    names = [n.lower() for n in directives[0]["args"]]
-    return {"present": True, "path": unroot(path), "names": names}
+        return {**facts, "errors": [
+            phrase("server_name_directives_vhost_edit_hand", "{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand",
+                   path=path, count=len(directives), selfsteal=SELFSTEAL)]}
+    return {**facts, "path": unroot(target), "names": [n.lower() for n in directives[0]["args"]]}
+
+
+def real_vhost(path: str) -> Path:
+    """The file itself: sites-enabled/ usually holds links to sites-available/, and the change
+    replaces a file, never the link."""
+    link = lib.host_path(path)
+    if not link.is_symlink():
+        return Path(link)
+    base = lib.host_path(NGINX_DIR)
+    try:
+        inside = Path(os.path.realpath(link)).relative_to(os.path.realpath(base))
+    except ValueError:
+        raise lib.WizardError(phrase("vhost_link_out_of_nginx", "{path} is a link to a file outside {nginx_dir} — edit its server_name by hand",
+                                     path=path, nginx_dir=NGINX_DIR)) from None
+    return Path(base / inside)
+
+
+def server_names_of(text: str, block: int) -> list[dict[str, Any]]:
+    servers = ngx_servers(text)
+    return [d for d in servers[block]["directives"] if d["name"] == "server_name"] if block < len(servers) else []
 
 
 def nginx_after(ng: dict[str, Any], old: str, new: str, stage: str) -> tuple[list[str] | None, list[str]]:
     if not ng.get("present"):
         return None, []
-    if ng.get("error"):
-        return None, [str(ng["error"])]
+    if ng.get("errors"):
+        return None, list(ng["errors"])
     before: list[str] = ng["names"]
     if stage == "add":
         adds = [m for m in (mapped(n, old, new) for n in before) if m and m not in before]
@@ -502,15 +514,12 @@ def nginx_after(ng: dict[str, Any], old: str, new: str, stage: str) -> tuple[lis
     return (after if after != before else None), []
 
 
-def write_server_name(path: Path, before: list[str], after: list[str]) -> None:
-    """The vhost's server_name directive := *after* (it must hold *before* now)."""
+def write_server_name(path: Path, block: int, before: list[str], after: list[str]) -> None:
+    """The server_name directive of the file's *block* := *after* (it must hold *before* now)."""
     lib.fence(path)
     st = os.stat(path, follow_symlinks=False)
     text = path.read_text(encoding="utf-8")
-    hits = []
-    for server in ngx_servers(text):
-        if any(d["name"] == "listen" and d["args"] and d["args"][0] in SELFSTEAL_LISTENS for d in server["directives"]):
-            hits += [d for d in server["directives"] if d["name"] == "server_name"]
+    hits = server_names_of(text, block)
     if len(hits) != 1 or [n.lower() for n in hits[0]["args"]] != before:
         raise lib.WizardError(phrase("server_name_not_any_more_changed", "{path}: server_name is not {before} any more — changed since the plan",
                                      path=unroot(path), before=' '.join(before)))
@@ -555,8 +564,12 @@ def run_group(ctx: Any, argv: list[str], timeout: int) -> tuple[int, str]:
 
 
 def cert_call(ctx: Any, *args: str, timeout: int = 120) -> tuple[int, dict[str, Any], str]:
-    """vpn-bot-cert <args> --json: (exit code, its JSON object, the rest of its output)."""
-    rc, out = run_group(ctx, cert_argv(*args, "--json"), timeout)
+    return helper_json(ctx, cert_argv(*args, "--json"), timeout)
+
+
+def helper_json(ctx: Any, argv: list[str], timeout: int) -> tuple[int, dict[str, Any], str]:
+    """A root helper with --json: (exit code, its JSON object, the rest of its output)."""
+    rc, out = run_group(ctx, argv, timeout)
     obj: dict[str, Any] = {}
     rest = []
     for line in out.splitlines():
@@ -679,7 +692,7 @@ def facts(ctx: Any) -> dict[str, Any]:
     zones = run_zones(p)
     env = app_env()
     xr = xray_facts(env)
-    ng = nginx_facts()
+    ng = nginx_facts(ctx)
     cf = cert_facts(ctx)
     blocking: list[str] = []
     warnings: list[str] = []
@@ -714,10 +727,15 @@ def facts(ctx: Any) -> dict[str, Any]:
     if not ng.get("present"):
         warnings.append(phrase("no_nginx_vhost_listens_no_server", "no nginx vhost listens on {selfsteal}: no server_name to change",
                                selfsteal=SELFSTEAL))
+    for other in ng.get("others") or []:
+        left = [n for n in other.get("names") or [] if under(str(n), old)]
+        if left:
+            warnings.append(phrase("other_vhost_keeps_old_names", "{path}: another vhost on {selfsteal} is named {names} — not the site's, it is left as it is; change it by hand",
+                                   path=other["file"], selfsteal=SELFSTEAL, names=" ".join(left)))
     return {
         "stage": stage, "old": old, "new": new, "zone": zone, "old_zone": p.get("old_zone", ""), "zones": zones,
         "env": echanges, "xray": xchanges,
-        "xray_path": xr.get("path"), "nginx": {"path": ng.get("path"), "before": ng.get("names"), "after": nafter},
+        "xray_path": xr.get("path"), "nginx": {"path": ng.get("path"), "block": ng.get("block"), "before": ng.get("names"), "after": nafter},
         "cert": cert, "cert_now": (cf.get("domain") or {}).get("names"), "blocking": blocking, "warnings": warnings,
         "sni": {k: env.get(k) for k in ("XRAY_SNI", "HYSTERIA2_SNI")},
     }
@@ -981,7 +999,7 @@ def do_nginx(ctx: Any, run: Apply) -> bool:
     run.journal["nginx"] = {"path": ng["path"], "backup": str(archive)}
     run.save()
     try:
-        write_server_name(path, ng["before"], ng["after"])
+        write_server_name(path, ng["block"], ng["before"], ng["after"])
     except (OSError, lib.WizardError) as exc:
         run.fail("dom_nginx", phrase("nginx", "nginx: {exc}", exc=exc))
         return False
@@ -1166,12 +1184,11 @@ def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
         else:
             item(ctx, "red", "xray", phrase("xray_not_active", "xray is not active"))
             good = False
-    ng = plan["nginx"] or {}
+    ng, now = plan["nginx"] or {}, nginx_facts(ctx)
     if ng.get("after"):
-        now = nginx_facts()
         if now.get("names") != ng["after"]:
             item(ctx, "red", "nginx", phrase("nginx_server_name_want", "nginx server_name {names}, want {after}",
-                                             names=now.get('names') or now.get('error'), after=ng['after']))
+                                             names=now.get('names') or "; ".join(now.get('errors') or []), after=ng['after']))
             good = False
         else:
             item(ctx, "green", "nginx", phrase("nginx_server_name_3", "nginx server_name {after}",
@@ -1182,7 +1199,7 @@ def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
         good = False
     elif plan["env"]:
         item(ctx, "green", "env", ".env: " + ", ".join(f"{c['key']}={c['after']}" for c in plan["env"]))
-    if nginx_facts().get("present"):
+    if now.get("present"):
         for name in probe_names(plan, dom):
             ok, why = tls_ok(ctx, name)
             item(ctx, "green" if ok else "red", "tls", phrase("tls_sni", "TLS {selfsteal} with SNI {name}: {why}",

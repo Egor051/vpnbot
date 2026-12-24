@@ -77,6 +77,16 @@ class SiteStatus:
         return str(value) if value else None
 
     @property
+    def vhost(self) -> str | None:
+        """The nginx file of the site's vhost, and its server_name."""
+        value = self.raw.get("vhost")
+        return str(value) if value else None
+
+    @property
+    def names(self) -> list[str]:
+        return [str(n) for n in self.raw.get("names") or []]
+
+    @property
     def current(self) -> dict[str, Any]:
         return self._dict("current")
 

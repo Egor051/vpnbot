@@ -25,6 +25,7 @@ from test_wizard_ipchange_mode import FakeBot
 pytestmark = pytest.mark.timeout(120)
 
 ROOT = Path(__file__).resolve().parents[1]
+SITE = ROOT / "scripts" / "vpn-bot-site"
 OLD = "vpn.example.org"
 NEW = "edge.example.org"
 ZONE = "example.org"
@@ -192,6 +193,9 @@ class DomainHost(Host):
             f.write_text(" ".join(CERT_NAMES) + "\n", encoding="utf-8")
         (self.bin.parent / "fake_cert.py").write_text(FAKE_CERT, encoding="utf-8")
         self.stub("vpn-bot-cert", 'exec python3 -I "$SD/fake_cert.py" "$@"\n')
+        # The real one, on the same root: which vhost is the site is its rule.
+        self.stub("vpn-bot-site", 'VPN_BOT_SITE_SELFTEST=1 VPN_BOT_SITE_ROOT="$VPN_BOT_WIZARD_ROOT" '
+                  f'VPN_BOT_SITE_SELFTEST_BIN="$VPN_BOT_WIZARD_SELFTEST_BIN" exec python3 -I {SITE} "$@"\n')
         self.stub("xray", 'exit "$(cat "$SD/xray-test-rc" 2>/dev/null || echo 0)"\n')
         self.stub("nginx", 'exit "$(cat "$SD/nginx-t-rc" 2>/dev/null || echo 0)"\n')
         self.stub("openssl", OPENSSL_STUB)
@@ -284,6 +288,67 @@ def test_the_add_plan_shows_every_change_and_changes_nothing(host: DomainHost) -
     assert list(host.acme()) == [f"{OLD}_ecc"] and not (host.bin.parent / "cert.log").exists()
     assert set(_steps(host, 1)) == {"dom_dns", "dom_cert", "dom_xray", "dom_nginx", "dom_env", "dom_bot", "dom_check",
                                     "dom_external", "dom_restart"}
+
+
+API = f"server {{\n    listen 127.0.0.1:8443 ssl http2;\n    server_name api.{OLD};\n    return 404;\n}}\n"
+
+
+def test_an_api_vhost_next_to_the_site_is_left_alone_and_named(host: DomainHost) -> None:
+    api = host.vhost.with_name("api.conf")
+    api.write_text(API, encoding="utf-8")
+    with FakeBot(host, 2, ADD_ANSWERS):
+        assert host.phase(2, "plan").returncode == 0
+        text = _plan(host, 2)["text"]
+        assert "⛔" not in text and f"⚠ /etc/nginx/conf.d/api.conf: another vhost on 127.0.0.1:8443 is named api.{OLD}" in text
+        proc = host.phase(2, "execute")
+    assert proc.returncode == 0, proc.stderr
+    assert api.read_text(encoding="utf-8") == API
+    assert f"    server_name {NEW} www.{NEW} {OLD} www.{OLD};   # the self-steal names\n" in host.vhost.read_text(encoding="utf-8")
+
+
+def test_the_site_block_of_a_shared_file_is_the_one_that_changes(host: DomainHost) -> None:
+    host.vhost.write_text(API + VHOST, encoding="utf-8")
+    with FakeBot(host, 2, ADD_ANSWERS):
+        assert host.phase(2, "plan").returncode == 0
+        assert host.phase(2, "execute").returncode == 0
+    text = host.vhost.read_text(encoding="utf-8")
+    assert text == API + VHOST.replace(f"server_name {OLD} www.{OLD};", f"server_name {NEW} www.{NEW} {OLD} www.{OLD};")
+
+
+def test_an_unclear_site_vhost_blocks_the_change(host: DomainHost) -> None:
+    host.vhost.with_name("twin.conf").write_text(VHOST, encoding="utf-8")
+    with FakeBot(host, 2, ADD_ANSWERS):
+        host.phase(2, "plan")
+    text = _plan(host, 2)["text"]
+    assert "⛔ 2 nginx vhosts on 127.0.0.1:8443 may be the site" in text
+    assert "⛔ candidate: /etc/nginx/conf.d/twin.conf" in text
+
+
+def test_a_linked_vhost_is_changed_in_its_own_file(host: DomainHost) -> None:
+    """sites-enabled/ holds a link to sites-available/: the link stays one."""
+    real, link = host.file("/etc/nginx/sites-available/site"), host.file("/etc/nginx/sites-enabled/site")
+    real.parent.mkdir()
+    link.parent.mkdir()
+    host.vhost.rename(real)
+    real.chmod(0o640)
+    link.symlink_to("../sites-available/site")
+    with FakeBot(host, 2, ADD_ANSWERS):
+        assert host.phase(2, "plan").returncode == 0
+        assert "nginx /etc/nginx/sites-available/site server_name" in _plan(host, 2)["text"]
+        assert host.phase(2, "execute").returncode == 0
+    assert link.is_symlink() and real.stat().st_mode & 0o777 == 0o640
+    assert f"server_name {NEW} www.{NEW}" in real.read_text(encoding="utf-8")
+
+
+def test_a_vhost_linked_from_elsewhere_blocks_the_change(host: DomainHost) -> None:
+    real = host.file("/srv/site.conf")
+    real.parent.mkdir()
+    host.vhost.rename(real)
+    host.vhost.symlink_to(real)
+    with FakeBot(host, 2, ADD_ANSWERS):
+        host.phase(2, "plan")
+    assert "⛔ /etc/nginx/conf.d/selfsteal.conf is a link to a file outside /etc/nginx" in _plan(host, 2)["text"]
+    assert real.read_text(encoding="utf-8") == VHOST
 
 
 def test_add_makes_both_names_work_and_points_everything_at_the_new_one(host: DomainHost) -> None:

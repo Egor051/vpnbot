@@ -492,130 +492,133 @@ scripts/vpn-bot-cert:2865	skipped_2		  {consumer}: skipped — {why}	—
 scripts/vpn-bot-cert:2869	release		release {dir} ({conf}):	—
 scripts/vpn-bot-cert:3032	rehearsed_staging_ca		rehearsed at the staging CA: {rehearsed}	—
 scripts/vpn-bot-cert:3036	nothing_serves_here		nothing serves it here	—
-scripts/vpn-bot-site:245	bearer		Bearer ***	—
-scripts/vpn-bot-site:320	selftest_vpn_bot_site_root_must		selftest: VPN_BOT_SITE_ROOT must be an existing directory other than /	—
-scripts/vpn-bot-site:322	selftest_vpn_bot_site_selftest_bin		selftest: VPN_BOT_SITE_SELFTEST_BIN must be a directory of stubs	—
-scripts/vpn-bot-site:336	selftest_refusing_touch_outside_fake_root		selftest: refusing to touch {path} outside the fake root	—
-scripts/vpn-bot-site:351	refused_selftest_not_stub		{argv}: refused (selftest: not a stub)	—
-scripts/vpn-bot-site:363	not_found_3		{argv}: not found	—
-scripts/vpn-bot-site:367	timed_out_after_3		"{out}
+scripts/vpn-bot-site:260	bearer		Bearer ***	—
+scripts/vpn-bot-site:335	selftest_vpn_bot_site_root_must		selftest: VPN_BOT_SITE_ROOT must be an existing directory other than /	—
+scripts/vpn-bot-site:337	selftest_vpn_bot_site_selftest_bin		selftest: VPN_BOT_SITE_SELFTEST_BIN must be a directory of stubs	—
+scripts/vpn-bot-site:351	selftest_refusing_touch_outside_fake_root		selftest: refusing to touch {path} outside the fake root	—
+scripts/vpn-bot-site:366	refused_selftest_not_stub		{argv}: refused (selftest: not a stub)	—
+scripts/vpn-bot-site:378	not_found_3		{argv}: not found	—
+scripts/vpn-bot-site:382	timed_out_after_3		"{out}
 {argv}: timed out after {timeout}s"	—
-scripts/vpn-bot-site:383	another_vpn_bot_site_run_holds	«🌐 Сайт»	another vpn-bot-site run holds its lock	уже идёт другая операция с сайтом. Повторите через минуту
-scripts/vpn-bot-site:415	symlink	«🌐 Сайт»	{path} is a symlink	{path} — символическая ссылка, а нужен файл
-scripts/vpn-bot-site:490	not_directory	«🌐 Сайт»	{path} is not a directory	{path} — не папка
-scripts/vpn-bot-site:492	must_root_owned_writable_root_only	«🌐 Сайт»	{path} must be root-owned and writable by root only (uid {st_uid}, mode {st_mode})	папка {path} должна принадлежать root и быть закрытой для записи остальным (сейчас владелец {st_uid}, права {st_mode})
-scripts/vpn-bot-site:657	no_nginx_vhost_listens_reality_self	«🌐 Сайт»	no nginx vhost listens on {selfsteal_addr} (the REALITY self-steal) — install Xray from the bot first	на {selfsteal_addr} нет сайта nginx для REALITY. Сначала установите Xray из бота
-scripts/vpn-bot-site:660	nginx_vhosts_listen_which_one_site	«🌐 Сайт»	{count} nginx vhosts listen on {selfsteal_addr}: {found} — which one is the site cannot be told	на {selfsteal_addr} сразу несколько сайтов nginx ({count}): {found}. Непонятно, какой из них менять
-scripts/vpn-bot-site:671	vhost_has_no_root	«🌐 Сайт»	{vhost}: the vhost on {selfsteal_addr} has no `root`	{vhost}: у сайта на {selfsteal_addr} не указана папка (root)
-scripts/vpn-bot-site:674	more_than_one_root	«🌐 Сайт»	{vhost}: more than one `root` ({roots})	{vhost}: у сайта указано несколько папок ({roots})
-scripts/vpn-bot-site:684	root_not_literal_path	«🌐 Сайт»	{vhost}: root {docroot} is not a literal path	{vhost}: папка {docroot} записана через переменную, бот её не поймёт
-scripts/vpn-bot-site:688	root_not_directory_below_helper_swaps	«🌐 Сайт»	{vhost}: root {docroot} is not a directory below {docroot_base}/ — the helper swaps only there	{vhost}: папка {docroot} лежит вне {docroot_base}/, а бот меняет сайт только там
-scripts/vpn-bot-site:692	no_server_name_no_hysteria2_sni	«🌐 Сайт»	{vhost}: no server_name and no HYSTERIA2_SNI — the site's domain (its SNI) cannot be told	{vhost}: не указан домен сайта (нет ни server_name, ни HYSTERIA2_SNI)
-scripts/vpn-bot-site:699	vhost_expects_proxy_protocol_xray_xver	«🌐 Сайт»	{vhost}: the vhost on {selfsteal_addr} expects the PROXY protocol (Xray `xver`) — the helper's checks cannot reach it directly	{vhost}: сайт на {selfsteal_addr} ждёт PROXY protocol (Xray xver), проверить его напрямую нельзя
-scripts/vpn-bot-site:705	symlink_helper_swaps_directory_not_link	«🌐 Сайт»	{docroot} is a symlink — the helper swaps a directory, not a link	{docroot} — символическая ссылка, а нужна папка
-scripts/vpn-bot-site:708	exists_not_directory	«🌐 Сайт»	{docroot} exists and is not a directory	{docroot} существует, но это не папка
-scripts/vpn-bot-site:842	backslash_nul_name	«🌐 Сайт»	{raw}: a backslash or NUL in the name	{raw}: недопустимый знак в имени файла
-scripts/vpn-bot-site:844	absolute_path	«🌐 Сайт»	{raw}: an absolute path	{raw}: путь начинается от корня диска, так нельзя
-scripts/vpn-bot-site:856	empty_part_path	«🌐 Сайт»	{raw}: `..`, `.` or an empty part in the path	{raw}: в пути есть «..», «.» или пустая часть
-scripts/vpn-bot-site:858	not_plain_name_za_z0_9	«🌐 Сайт»	{raw}: {p} is not a plain name ([A-Za-z0-9_] then [A-Za-z0-9._~-]; no hidden names)	{raw}: имя {p} не подходит. Можно латинские буквы, цифры и знаки . _ ~ -, без скрытых файлов
-scripts/vpn-bot-site:861	deeper_than_levels	«🌐 Сайт»	{raw}: deeper than {max_depth} levels	{raw}: слишком много вложенных папок, можно до {max_depth}
-scripts/vpn-bot-site:865	path_longer_than	«🌐 Сайт»	{raw}: a path longer than {max_path}	{raw}: путь длиннее {max_path} символов
-scripts/vpn-bot-site:870	not_static_file_site	«🌐 Сайт»	{rel}: not a static file of the site ({static_ext})	{rel}: такой файл для сайта не подходит. Можно: {static_ext}
-scripts/vpn-bot-site:883,969	more_than_files	«🌐 Сайт»	more than {max_files} files	в архиве больше {max_files} файлов
-scripts/vpn-bot-site:885	bytes_more_than_per_file	«🌐 Сайт»	{rel}: {declared} bytes, more than {max_file_bytes} per file	файл {rel} слишком большой: {declared} байт при пределе {max_file_bytes}
-scripts/vpn-bot-site:888,897,954	more_than_bytes_unpacked	«🌐 Сайт»	more than {max_total_bytes} bytes unpacked	распакованный архив больше {max_total_bytes} байт
-scripts/vpn-bot-site:894	more_than_bytes	«🌐 Сайт»	{rel}: more than {max_file_bytes} bytes	файл {rel} больше {max_file_bytes} байт
-scripts/vpn-bot-site:909	file_directory_same_name	«🌐 Сайт»	{rel}: a file and a directory of the same name	{rel}: файл и папка с одним именем
-scripts/vpn-bot-site:923	twice_archive_file_directory_same_name	«🌐 Сайт»	{rel}: twice in the archive (or a file and a directory of the same name)	{rel}: встречается в архиве дважды (или совпали имена файла и папки)
-scripts/vpn-bot-site:933	more_data_than_header_says	«🌐 Сайт»	{rel}: more data than its header says	{rel}: файл в архиве повреждён, данных больше заявленного
-scripts/vpn-bot-site:965	not_readable_zip	«🌐 Сайт»	not a readable zip: {exc}	архив zip не читается: {exc}
-scripts/vpn-bot-site:978	symlink_2	«🌐 Сайт»	{filename}: a symlink	{filename}: символическая ссылка, так нельзя
-scripts/vpn-bot-site:980	not_regular_file_directory	«🌐 Сайт»	{filename}: not a regular file or a directory	{filename}: не обычный файл и не папка
-scripts/vpn-bot-site:983	encrypted	«🌐 Сайт»	{filename}: encrypted	{filename}: файл в архиве защищён паролем
-scripts/vpn-bot-site:989,1042	twice_archive	«🌐 Сайт»	{rel}: twice in the archive	{rel}: встречается в архиве дважды
-scripts/vpn-bot-site:995	compression_method_only_stored_deflated	«🌐 Сайт»	{rel}: compression method {compress_type} (only stored / deflated)	{rel}: способ сжатия {compress_type} не поддерживается. Пересоберите архив обычным zip
-scripts/vpn-bot-site:1026	more_than_entries_archive	«🌐 Сайт»	more than {max_files} entries in the archive	в архиве больше {max_files} записей
-scripts/vpn-bot-site:1029	symlink_3	«🌐 Сайт»	{name}: a symlink	{name}: символическая ссылка, так нельзя
-scripts/vpn-bot-site:1031	hard_link	«🌐 Сайт»	{name}: a hard link	{name}: жёсткая ссылка, так нельзя
-scripts/vpn-bot-site:1033	sparse_file	«🌐 Сайт»	{name}: a sparse file	{name}: разреженный файл, так нельзя
-scripts/vpn-bot-site:1035	not_regular_file_directory_device_fifo	«🌐 Сайт»	{name}: not a regular file or a directory (a device, a FIFO, …)	{name}: не обычный файл и не папка
-scripts/vpn-bot-site:1050	unreadable_member	«🌐 Сайт»	{rel}: unreadable member	{rel}: файл в архиве не читается
-scripts/vpn-bot-site:1053	not_readable_tar_gz	«🌐 Сайт»	not a readable tar.gz: {exc}	архив tar.gz не читается: {exc}
-scripts/vpn-bot-site:1064	file_neither_zip_nor_tar_gz	«🌐 Сайт»	the file is neither a zip nor a tar.gz (by its first bytes)	это не zip и не tar.gz. Пришлите архив в одном из этих форматов
-scripts/vpn-bot-site:1087	no_index_html_top_archive_one	«🌐 Сайт»	no index.html at the top of the archive (or in its one folder)	в корне архива (или в его единственной папке) нет index.html
-scripts/vpn-bot-site:1104	send_archive_bot_again	«🌐 Сайт»	{upload_dir}: {exc} — send the archive to the bot again	архив не найден в {upload_dir}: {exc}. Пришлите его боту ещё раз
-scripts/vpn-bot-site:1110	send_archive_bot_again_2	«🌐 Сайт»	{upload_file}: {exc} — send the archive to the bot again	архив {upload_file} не читается: {exc}. Пришлите его боту ещё раз
-scripts/vpn-bot-site:1115	not_regular_file_2	«🌐 Сайт»	{upload_file} is not a regular file	{upload_file} — не обычный файл
-scripts/vpn-bot-site:1117	bytes_1	«🌐 Сайт»	{upload_file}: {st_size} bytes (1..{max_archive_bytes})	размер архива {upload_file} — {st_size} байт, а нужно от 1 до {max_archive_bytes}
-scripts/vpn-bot-site:1121	more_than_bytes_2	«🌐 Сайт»	{upload_file}: more than {max_archive_bytes} bytes	архив {upload_file} больше {max_archive_bytes} байт
-scripts/vpn-bot-site:1125	upload_not_archive_run_started_sha256	«🌐 Сайт»	the upload is not the archive this run was started for (its sha256 differs) — send it again	на сервере лежит другой архив, не тот, с которого начали. Пришлите его ещё раз
-scripts/vpn-bot-site:1206	unit_active	«🌐 Сайт»	{unit} active	{unit} работает
-scripts/vpn-bot-site:1206	unit_not_active	«🌐 Сайт»	{unit} NOT active	{unit} НЕ работает
-scripts/vpn-bot-site:1215	sni_3	«🌐 Сайт»	{selfsteal_addr} SNI {domain}: 	{selfsteal_addr}, SNI {domain}: 
-scripts/vpn-bot-site:1216	tls_domain_certificate	«🌐 Сайт»	the domain's certificate	сертификат домена
-scripts/vpn-bot-site:1217	certificate_not_verified_domain	«🌐 Сайт»	certificate NOT verified for the domain	сертификат к домену НЕ подходит
-scripts/vpn-bot-site:1218	alpn_h2	«🌐 Сайт»	ALPN h2	ALPN h2
-scripts/vpn-bot-site:1218	no_alpn_h2	«🌐 Сайт»	no ALPN h2	нет ALPN h2
-scripts/vpn-bot-site:1228	http_code_http_version_n		%{{http_code}} %{{http_version}}\n	—
-scripts/vpn-bot-site:1237	page_no_answer	«🌐 Сайт»	GET {path} → no answer	страница {path} не отвечает
-scripts/vpn-bot-site:1238	page_answers	«🌐 Сайт»	GET {path} → {code} over HTTP/{version}	страница {path}: ответ {code}, HTTP/{version}
-scripts/vpn-bot-site:1239	get_2	«🌐 Сайт»	GET {page} → {code}	страница {page}: ответ {code}
-scripts/vpn-bot-site:1302	run_left_unfinished_change_site_vpn	«🌐 Сайт»	run #{run} left an unfinished change of the site — `vpn-bot-site recover` first	запуск #{run} не закончил замену сайта. Сначала запустите мастер сайта ещё раз, он вернёт прежний
-scripts/vpn-bot-site:1307	more_than_files_bytes_not_decoy	«🌐 Сайт»	{docroot}: more than {scan_max_files} files or {scan_max_bytes} bytes — not a decoy site this helper replaces	в {docroot} больше {scan_max_files} файлов или {scan_max_bytes} байт. Это не похоже на сайт-прикрытие, бот его не меняет
-scripts/vpn-bot-site:1316	deploy_needs_digest_first_16_hex		deploy needs --digest: the first 16 hex of the upload's sha256	—
-scripts/vpn-bot-site:1328	run_has_no_unpacked_archive_start	«🌐 Сайт»	this run has no unpacked archive — start it again	архив этого запуска потерян. Начните заново
-scripts/vpn-bot-site:1331	run_unpacked_tree_outside_directory	«🌐 Сайт»	the run's unpacked tree is outside its directory	распакованный архив лежит не там. Начните заново
-scripts/vpn-bot-site:1339	no_kept_version_go_back_first	«🌐 Сайт»	no kept version to go back to (the first deploy keeps the one it replaces)	прежней версии нет: она появится после первой замены сайта ботом
-scripts/vpn-bot-site:1347	kept_version_differs_from_what_recorded	«🌐 Сайт»	the kept version {id} differs from what was recorded when it was kept	сохранённую версию {id} кто-то менял после сохранения
-scripts/vpn-bot-site:1350	kept_version_has_no_index_html	«🌐 Сайт»	the kept version {id} has no index.html	в сохранённой версии {id} нет index.html
-scripts/vpn-bot-site:1353	unknown_action		unknown action {action}	—
-scripts/vpn-bot-site:1370	new_site_has_no_page_spiderx	«🌐 Сайт»	the new site has no page a spiderX path can name, and XRAY_SPIDER_X_POOL is in use	на новом сайте нет страниц, подходящих для spiderX, а он включён (XRAY_SPIDER_X_POOL)
-scripts/vpn-bot-site:1381	hysteria2_masquerade_reads_own_copy_type	«🌐 Сайт»	Hysteria2's masquerade reads its own copy ({detail}, type: file): it shows the new site only once deploy/vpn-bot-decoy-freshen.sh mirrored it	Hysteria2 показывает свою копию сайта ({detail}). Новый сайт появится там после синхронизации копии (vpn-bot-decoy-freshen.sh)
-scripts/vpn-bot-site:1384	hysteria2_masquerade_proxies_not	«🌐 Сайт»	Hysteria2's masquerade proxies to {detail}, not to {selfsteal_addr}	Hysteria2 маскируется под {detail}, а не под {selfsteal_addr}
-scripts/vpn-bot-site:1387	live_site_has_symlink_they_kept	«🌐 Сайт»	the live site has {count} symlink(s): they are kept with the old version, the new one has none	на текущем сайте есть символические ссылки ({count}). Они останутся в старой версии, в новой их не будет
-scripts/vpn-bot-site:1398	not_active_site_has_nobody_serving	«🌐 Сайт»	{nginx_unit} is not active — the site has nobody serving it	{nginx_unit} не работает: сайт некому показывать
-scripts/vpn-bot-site:1401	self_steal_does_not_answer_as	«🌐 Сайт»	the self-steal does not answer as it must before the change ({text}) — fix the certificate first («🔐 Сертификат и DNS»)	сайт и до замены отвечает неправильно ({text}). Сначала исправьте сертификат: «🔐 Сертификат и DNS»
-scripts/vpn-bot-site:1407	live_site_answers	«🌐 Сайт»	the live site answers {text}	текущий сайт отвечает так: {text}
-scripts/vpn-bot-site:1428	selftest_failing_after		selftest: failing after {step}	—
-scripts/vpn-bot-site:1447	symlink_unpacked_tree	«🌐 Сайт»	{rel}/{d}: a symlink in the unpacked tree	{rel}/{d}: в распакованном архиве символическая ссылка
-scripts/vpn-bot-site:1454	not_regular_file_unpacked_tree	«🌐 Сайт»	{rel}/{f}: not a regular file in the unpacked tree	{rel}/{f}: в распакованном архиве не обычный файл
-scripts/vpn-bot-site:1463	staged_tree_not_planned_one	«🌐 Сайт»	the staged tree is not the planned one	подготовленный сайт не совпал с планом
-scripts/vpn-bot-site:1526	env_not_restored	«🌐 Сайт»	.env not restored: {exc}	.env не возвращён: {exc}
-scripts/vpn-bot-site:1540	state_json_not_restored	«🌐 Сайт»	state.json not restored: {exc}	state.json не возвращён: {exc}
-scripts/vpn-bot-site:1573	cannot_exchange_back_no_rename_exchange	«🌐 Сайт»	cannot exchange back: no RENAME_EXCHANGE	вернуть прежний сайт одним действием нельзя: система не поддерживает обмен папок
-scripts/vpn-bot-site:1579	site_not_swapped_back	«🌐 Сайт»	the site not swapped back: {exc}	прежний сайт не возвращён: {exc}
-scripts/vpn-bot-site:1635	site	«🌐 Сайт»	site: {docroot} ({domain})	сайт: {docroot} ({domain})
-scripts/vpn-bot-site:1639	version_page_file_deployed	«🌐 Сайт»	version: {tree} · {pages} page(s), {files} file(s) · deployed {deployed_at}	версия: {tree} · страниц {pages}, файлов {files} · поставлена {deployed_at}
-scripts/vpn-bot-site:1641	hand_2	«🌐 Сайт»	by hand	вручную
-scripts/vpn-bot-site:1642	problem		problem: {p}	—
-scripts/vpn-bot-site:1643	kept		kept: {releases}	—
-scripts/vpn-bot-site:1643,1804	none	«🌐 Сайт»	none	нет
-scripts/vpn-bot-site:1649	plan_2		{action} {docroot} ({domain}) · plan {sha256}	—
-scripts/vpn-bot-site:1694	expect_plan_must_plan_sha256		--expect-plan must be the plan's sha256	—
-scripts/vpn-bot-site:1698	no_plan_run_plan_first	«🌐 Сайт»	no plan of this run — plan it first	у этого запуска нет плана. Начните заново
-scripts/vpn-bot-site:1706	site_archive_pool_changed_since_plan	«🌐 Сайт»	the site, the archive or the pool changed since the plan	сайт, архив или список spiderX изменились, пока вы смотрели план
-scripts/vpn-bot-site:1707	plan_changed_nothing_done_plan_again	«🌐 Сайт»	the plan changed: nothing was done — plan it again	план устарел, ничего не изменено. Начните заново
-scripts/vpn-bot-site:1710	nothing_do_site_already_version	«🌐 Сайт»	nothing to do: the site already is this version	делать нечего: уже стоит эта версия сайта
-scripts/vpn-bot-site:1742	failed_rolled_back	«🌐 Сайт»	{current_step} failed: {detail}; rolled back{errors}	шаг {current_step} не удался: {detail}. Прежний сайт возвращён{errors}
-scripts/vpn-bot-site:1744	incompletely	«🌐 Сайт»	 INCOMPLETELY: {errors}	 НЕ ПОЛНОСТЬЮ: {errors}
-scripts/vpn-bot-site:1750	site_2	«🌐 Сайт»	the site is {tree} ({atomic})	поставлен сайт {tree} ({atomic})
-scripts/vpn-bot-site:1752	one_atomic_exchange	«🌐 Сайт»	one atomic exchange	замена одним действием
-scripts/vpn-bot-site:1752	two_renames	«🌐 Сайт»	two renames	замена в два шага
-scripts/vpn-bot-site:1759,1807	no_plan_run	«🌐 Сайт»	no plan of this run	у этого запуска нет плана
-scripts/vpn-bot-site:1765	site_files_are	«🌐 Сайт»	the files in {docroot}: {digest}{digest2}	файлы в {docroot}: {digest}{digest2}
-scripts/vpn-bot-site:1767	plan_3	«🌐 Сайт»	, the plan's is {tree}	, а в плане {tree}
-scripts/vpn-bot-site:1772	site_has_no_index_html	«🌐 Сайт»	the site has no index.html	на сайте нет index.html
-scripts/vpn-bot-site:1778	path_new_site	«🌐 Сайт»	{pool_key}: {count} path(s) of the new site	{pool_key}: путей нового сайта {count}
-scripts/vpn-bot-site:1780	not_planned_pool	«🌐 Сайт»	{pool_key} is not the planned pool	{pool_key} не совпадает с планом
-scripts/vpn-bot-site:1803	no_applied_change_run_commit_journal	«🌐 Сайт»	no applied change of run #{run_id} to commit (journal: {state})	нет замены сайта запуска #{run_id}, которую можно закрепить (состояние: {state})
-scripts/vpn-bot-site:1853	kept_copy_could_not_removed	«🌐 Сайт»	the kept copy {taken} could not be removed: {exc}	лишнюю копию {taken} не удалось удалить: {exc}
-scripts/vpn-bot-site:1860	state_json_after_prune	«🌐 Сайт»	state.json after the prune: {exc}	state.json после уборки не записан: {exc}
-scripts/vpn-bot-site:1865	committed_kept_dropped	«🌐 Сайт»	committed; kept {old_at}; dropped {dropped}	замена закреплена; сохранено: {old_at}; удалено: {dropped}
-scripts/vpn-bot-site:1866,1867	nothing	«🌐 Сайт»	nothing	ничего
-scripts/vpn-bot-site:1878	nothing_roll_back	«🌐 Сайт»	nothing to roll back	возвращать нечего
-scripts/vpn-bot-site:1887	rolled_back	«🌐 Сайт»	rolled back	всё возвращено
-scripts/vpn-bot-site:1887	rollback_incomplete	«🌐 Сайт»	rollback incomplete: {errors}	прежний сайт возвращён не полностью: {errors}
-scripts/vpn-bot-site:1934	run_as_root		run as root	—
+scripts/vpn-bot-site:398	another_vpn_bot_site_run_holds	«🌐 Сайт»	another vpn-bot-site run holds its lock	уже идёт другая операция с сайтом. Повторите через минуту
+scripts/vpn-bot-site:430	symlink	«🌐 Сайт»	{path} is a symlink	{path} — символическая ссылка, а нужен файл
+scripts/vpn-bot-site:505	not_directory	«🌐 Сайт»	{path} is not a directory	{path} — не папка
+scripts/vpn-bot-site:507	must_root_owned_writable_root_only	«🌐 Сайт»	{path} must be root-owned and writable by root only (uid {st_uid}, mode {st_mode})	папка {path} должна принадлежать root и быть закрытой для записи остальным (сейчас владелец {st_uid}, права {st_mode})
+scripts/vpn-bot-site:728	no_nginx_vhost_listens_reality_self	«🌐 Сайт»	no nginx vhost listens on {selfsteal_addr} (the REALITY self-steal) — install Xray from the bot first	на {selfsteal_addr} нет сайта nginx для REALITY. Сначала установите Xray из бота
+scripts/vpn-bot-site:734	nginx_vhosts_none_has_root	«🌐 Сайт»	{count} nginx vhosts listen on {selfsteal_addr}, none has a `root` of its own — none of them is the site	на {selfsteal_addr} сразу несколько сайтов nginx ({count}), но ни у одного не указана своя папка (root), поэтому сайта-приманки среди них нет
+scripts/vpn-bot-site:744	nginx_vhosts_which_one_site	«🌐 Сайт»	{count} nginx vhosts on {selfsteal_addr} may be the site: which one cannot be told by REALITY's SNI nor by `default_server`	на {selfsteal_addr} сразу несколько сайтов nginx, и приманкой может быть каждый из них ({count}). Ни имя REALITY, ни default_server не указывают на один. Оставьте имя REALITY только в server_name нужного
+scripts/vpn-bot-site:749	vhost_candidate	«🌐 Сайт»	candidate: {vhost} — server_name {names}, root {root}	кандидат {vhost}: server_name {names}, папка {root}
+scripts/vpn-bot-site:760	vhost_has_no_root	«🌐 Сайт»	{vhost}: the vhost on {selfsteal_addr} has no `root`	{vhost}: у сайта на {selfsteal_addr} не указана папка (root)
+scripts/vpn-bot-site:763	more_than_one_root	«🌐 Сайт»	{vhost}: more than one `root` ({roots})	{vhost}: у сайта указано несколько папок ({roots})
+scripts/vpn-bot-site:772	root_not_literal_path	«🌐 Сайт»	{vhost}: root {docroot} is not a literal path	{vhost}: папка {docroot} записана через переменную, бот её не поймёт
+scripts/vpn-bot-site:776	root_not_directory_below_helper_swaps	«🌐 Сайт»	{vhost}: root {docroot} is not a directory below {docroot_base}/ — the helper swaps only there	{vhost}: папка {docroot} лежит вне {docroot_base}/, а бот меняет сайт только там
+scripts/vpn-bot-site:780	no_server_name_no_hysteria2_sni	«🌐 Сайт»	{vhost}: no server_name and no HYSTERIA2_SNI — the site's domain (its SNI) cannot be told	{vhost}: не указан домен сайта (нет ни server_name, ни HYSTERIA2_SNI)
+scripts/vpn-bot-site:786	vhost_expects_proxy_protocol_xray_xver	«🌐 Сайт»	{vhost}: the vhost on {selfsteal_addr} expects the PROXY protocol (Xray `xver`) — the helper's checks cannot reach it directly	{vhost}: сайт на {selfsteal_addr} ждёт PROXY protocol (Xray xver), проверить его напрямую нельзя
+scripts/vpn-bot-site:792	symlink_helper_swaps_directory_not_link	«🌐 Сайт»	{docroot} is a symlink — the helper swaps a directory, not a link	{docroot} — символическая ссылка, а нужна папка
+scripts/vpn-bot-site:795	exists_not_directory	«🌐 Сайт»	{docroot} exists and is not a directory	{docroot} существует, но это не папка
+scripts/vpn-bot-site:929	backslash_nul_name	«🌐 Сайт»	{raw}: a backslash or NUL in the name	{raw}: недопустимый знак в имени файла
+scripts/vpn-bot-site:931	absolute_path	«🌐 Сайт»	{raw}: an absolute path	{raw}: путь начинается от корня диска, так нельзя
+scripts/vpn-bot-site:943	empty_part_path	«🌐 Сайт»	{raw}: `..`, `.` or an empty part in the path	{raw}: в пути есть «..», «.» или пустая часть
+scripts/vpn-bot-site:945	not_plain_name_za_z0_9	«🌐 Сайт»	{raw}: {p} is not a plain name ([A-Za-z0-9_] then [A-Za-z0-9._~-]; no hidden names)	{raw}: имя {p} не подходит. Можно латинские буквы, цифры и знаки . _ ~ -, без скрытых файлов
+scripts/vpn-bot-site:948	deeper_than_levels	«🌐 Сайт»	{raw}: deeper than {max_depth} levels	{raw}: слишком много вложенных папок, можно до {max_depth}
+scripts/vpn-bot-site:952	path_longer_than	«🌐 Сайт»	{raw}: a path longer than {max_path}	{raw}: путь длиннее {max_path} символов
+scripts/vpn-bot-site:957	not_static_file_site	«🌐 Сайт»	{rel}: not a static file of the site ({static_ext})	{rel}: такой файл для сайта не подходит. Можно: {static_ext}
+scripts/vpn-bot-site:970,1056	more_than_files	«🌐 Сайт»	more than {max_files} files	в архиве больше {max_files} файлов
+scripts/vpn-bot-site:972	bytes_more_than_per_file	«🌐 Сайт»	{rel}: {declared} bytes, more than {max_file_bytes} per file	файл {rel} слишком большой: {declared} байт при пределе {max_file_bytes}
+scripts/vpn-bot-site:975,984,1041	more_than_bytes_unpacked	«🌐 Сайт»	more than {max_total_bytes} bytes unpacked	распакованный архив больше {max_total_bytes} байт
+scripts/vpn-bot-site:981	more_than_bytes	«🌐 Сайт»	{rel}: more than {max_file_bytes} bytes	файл {rel} больше {max_file_bytes} байт
+scripts/vpn-bot-site:996	file_directory_same_name	«🌐 Сайт»	{rel}: a file and a directory of the same name	{rel}: файл и папка с одним именем
+scripts/vpn-bot-site:1010	twice_archive_file_directory_same_name	«🌐 Сайт»	{rel}: twice in the archive (or a file and a directory of the same name)	{rel}: встречается в архиве дважды (или совпали имена файла и папки)
+scripts/vpn-bot-site:1020	more_data_than_header_says	«🌐 Сайт»	{rel}: more data than its header says	{rel}: файл в архиве повреждён, данных больше заявленного
+scripts/vpn-bot-site:1052	not_readable_zip	«🌐 Сайт»	not a readable zip: {exc}	архив zip не читается: {exc}
+scripts/vpn-bot-site:1065	symlink_2	«🌐 Сайт»	{filename}: a symlink	{filename}: символическая ссылка, так нельзя
+scripts/vpn-bot-site:1067	not_regular_file_directory	«🌐 Сайт»	{filename}: not a regular file or a directory	{filename}: не обычный файл и не папка
+scripts/vpn-bot-site:1070	encrypted	«🌐 Сайт»	{filename}: encrypted	{filename}: файл в архиве защищён паролем
+scripts/vpn-bot-site:1076,1129	twice_archive	«🌐 Сайт»	{rel}: twice in the archive	{rel}: встречается в архиве дважды
+scripts/vpn-bot-site:1082	compression_method_only_stored_deflated	«🌐 Сайт»	{rel}: compression method {compress_type} (only stored / deflated)	{rel}: способ сжатия {compress_type} не поддерживается. Пересоберите архив обычным zip
+scripts/vpn-bot-site:1113	more_than_entries_archive	«🌐 Сайт»	more than {max_files} entries in the archive	в архиве больше {max_files} записей
+scripts/vpn-bot-site:1116	symlink_3	«🌐 Сайт»	{name}: a symlink	{name}: символическая ссылка, так нельзя
+scripts/vpn-bot-site:1118	hard_link	«🌐 Сайт»	{name}: a hard link	{name}: жёсткая ссылка, так нельзя
+scripts/vpn-bot-site:1120	sparse_file	«🌐 Сайт»	{name}: a sparse file	{name}: разреженный файл, так нельзя
+scripts/vpn-bot-site:1122	not_regular_file_directory_device_fifo	«🌐 Сайт»	{name}: not a regular file or a directory (a device, a FIFO, …)	{name}: не обычный файл и не папка
+scripts/vpn-bot-site:1137	unreadable_member	«🌐 Сайт»	{rel}: unreadable member	{rel}: файл в архиве не читается
+scripts/vpn-bot-site:1140	not_readable_tar_gz	«🌐 Сайт»	not a readable tar.gz: {exc}	архив tar.gz не читается: {exc}
+scripts/vpn-bot-site:1151	file_neither_zip_nor_tar_gz	«🌐 Сайт»	the file is neither a zip nor a tar.gz (by its first bytes)	это не zip и не tar.gz. Пришлите архив в одном из этих форматов
+scripts/vpn-bot-site:1174	no_index_html_top_archive_one	«🌐 Сайт»	no index.html at the top of the archive (or in its one folder)	в корне архива (или в его единственной папке) нет index.html
+scripts/vpn-bot-site:1191	send_archive_bot_again	«🌐 Сайт»	{upload_dir}: {exc} — send the archive to the bot again	архив не найден в {upload_dir}: {exc}. Пришлите его боту ещё раз
+scripts/vpn-bot-site:1197	send_archive_bot_again_2	«🌐 Сайт»	{upload_file}: {exc} — send the archive to the bot again	архив {upload_file} не читается: {exc}. Пришлите его боту ещё раз
+scripts/vpn-bot-site:1202	not_regular_file_2	«🌐 Сайт»	{upload_file} is not a regular file	{upload_file} — не обычный файл
+scripts/vpn-bot-site:1204	bytes_1	«🌐 Сайт»	{upload_file}: {st_size} bytes (1..{max_archive_bytes})	размер архива {upload_file} — {st_size} байт, а нужно от 1 до {max_archive_bytes}
+scripts/vpn-bot-site:1208	more_than_bytes_2	«🌐 Сайт»	{upload_file}: more than {max_archive_bytes} bytes	архив {upload_file} больше {max_archive_bytes} байт
+scripts/vpn-bot-site:1212	upload_not_archive_run_started_sha256	«🌐 Сайт»	the upload is not the archive this run was started for (its sha256 differs) — send it again	на сервере лежит другой архив, не тот, с которого начали. Пришлите его ещё раз
+scripts/vpn-bot-site:1293	unit_active	«🌐 Сайт»	{unit} active	{unit} работает
+scripts/vpn-bot-site:1293	unit_not_active	«🌐 Сайт»	{unit} NOT active	{unit} НЕ работает
+scripts/vpn-bot-site:1302	sni_3	«🌐 Сайт»	{selfsteal_addr} SNI {domain}: 	{selfsteal_addr}, SNI {domain}: 
+scripts/vpn-bot-site:1303	tls_domain_certificate	«🌐 Сайт»	the domain's certificate	сертификат домена
+scripts/vpn-bot-site:1304	certificate_not_verified_domain	«🌐 Сайт»	certificate NOT verified for the domain	сертификат к домену НЕ подходит
+scripts/vpn-bot-site:1305	alpn_h2	«🌐 Сайт»	ALPN h2	ALPN h2
+scripts/vpn-bot-site:1305	no_alpn_h2	«🌐 Сайт»	no ALPN h2	нет ALPN h2
+scripts/vpn-bot-site:1315	http_code_http_version_n		%{{http_code}} %{{http_version}}\n	—
+scripts/vpn-bot-site:1324	page_no_answer	«🌐 Сайт»	GET {path} → no answer	страница {path} не отвечает
+scripts/vpn-bot-site:1325	page_answers	«🌐 Сайт»	GET {path} → {code} over HTTP/{version}	страница {path}: ответ {code}, HTTP/{version}
+scripts/vpn-bot-site:1326	get_2	«🌐 Сайт»	GET {page} → {code}	страница {page}: ответ {code}
+scripts/vpn-bot-site:1389	run_left_unfinished_change_site_vpn	«🌐 Сайт»	run #{run} left an unfinished change of the site — `vpn-bot-site recover` first	запуск #{run} не закончил замену сайта. Сначала запустите мастер сайта ещё раз, он вернёт прежний
+scripts/vpn-bot-site:1394	more_than_files_bytes_not_decoy	«🌐 Сайт»	{docroot}: more than {scan_max_files} files or {scan_max_bytes} bytes — not a decoy site this helper replaces	в {docroot} больше {scan_max_files} файлов или {scan_max_bytes} байт. Это не похоже на сайт-прикрытие, бот его не меняет
+scripts/vpn-bot-site:1403	deploy_needs_digest_first_16_hex		deploy needs --digest: the first 16 hex of the upload's sha256	—
+scripts/vpn-bot-site:1415	run_has_no_unpacked_archive_start	«🌐 Сайт»	this run has no unpacked archive — start it again	архив этого запуска потерян. Начните заново
+scripts/vpn-bot-site:1418	run_unpacked_tree_outside_directory	«🌐 Сайт»	the run's unpacked tree is outside its directory	распакованный архив лежит не там. Начните заново
+scripts/vpn-bot-site:1426	no_kept_version_go_back_first	«🌐 Сайт»	no kept version to go back to (the first deploy keeps the one it replaces)	прежней версии нет: она появится после первой замены сайта ботом
+scripts/vpn-bot-site:1434	kept_version_differs_from_what_recorded	«🌐 Сайт»	the kept version {id} differs from what was recorded when it was kept	сохранённую версию {id} кто-то менял после сохранения
+scripts/vpn-bot-site:1437	kept_version_has_no_index_html	«🌐 Сайт»	the kept version {id} has no index.html	в сохранённой версии {id} нет index.html
+scripts/vpn-bot-site:1440	unknown_action		unknown action {action}	—
+scripts/vpn-bot-site:1457	new_site_has_no_page_spiderx	«🌐 Сайт»	the new site has no page a spiderX path can name, and XRAY_SPIDER_X_POOL is in use	на новом сайте нет страниц, подходящих для spiderX, а он включён (XRAY_SPIDER_X_POOL)
+scripts/vpn-bot-site:1468	hysteria2_masquerade_reads_own_copy_type	«🌐 Сайт»	Hysteria2's masquerade reads its own copy ({detail}, type: file): it shows the new site only once deploy/vpn-bot-decoy-freshen.sh mirrored it	Hysteria2 показывает свою копию сайта ({detail}). Новый сайт появится там после синхронизации копии (vpn-bot-decoy-freshen.sh)
+scripts/vpn-bot-site:1471	hysteria2_masquerade_proxies_not	«🌐 Сайт»	Hysteria2's masquerade proxies to {detail}, not to {selfsteal_addr}	Hysteria2 маскируется под {detail}, а не под {selfsteal_addr}
+scripts/vpn-bot-site:1474	live_site_has_symlink_they_kept	«🌐 Сайт»	the live site has {count} symlink(s): they are kept with the old version, the new one has none	на текущем сайте есть символические ссылки ({count}). Они останутся в старой версии, в новой их не будет
+scripts/vpn-bot-site:1485	not_active_site_has_nobody_serving	«🌐 Сайт»	{nginx_unit} is not active — the site has nobody serving it	{nginx_unit} не работает: сайт некому показывать
+scripts/vpn-bot-site:1488	self_steal_does_not_answer_as	«🌐 Сайт»	the self-steal does not answer as it must before the change ({text}) — fix the certificate first («🔐 Сертификат и DNS»)	сайт и до замены отвечает неправильно ({text}). Сначала исправьте сертификат: «🔐 Сертификат и DNS»
+scripts/vpn-bot-site:1494	live_site_answers	«🌐 Сайт»	the live site answers {text}	текущий сайт отвечает так: {text}
+scripts/vpn-bot-site:1515	selftest_failing_after		selftest: failing after {step}	—
+scripts/vpn-bot-site:1534	symlink_unpacked_tree	«🌐 Сайт»	{rel}/{d}: a symlink in the unpacked tree	{rel}/{d}: в распакованном архиве символическая ссылка
+scripts/vpn-bot-site:1541	not_regular_file_unpacked_tree	«🌐 Сайт»	{rel}/{f}: not a regular file in the unpacked tree	{rel}/{f}: в распакованном архиве не обычный файл
+scripts/vpn-bot-site:1550	staged_tree_not_planned_one	«🌐 Сайт»	the staged tree is not the planned one	подготовленный сайт не совпал с планом
+scripts/vpn-bot-site:1613	env_not_restored	«🌐 Сайт»	.env not restored: {exc}	.env не возвращён: {exc}
+scripts/vpn-bot-site:1627	state_json_not_restored	«🌐 Сайт»	state.json not restored: {exc}	state.json не возвращён: {exc}
+scripts/vpn-bot-site:1660	cannot_exchange_back_no_rename_exchange	«🌐 Сайт»	cannot exchange back: no RENAME_EXCHANGE	вернуть прежний сайт одним действием нельзя: система не поддерживает обмен папок
+scripts/vpn-bot-site:1666	site_not_swapped_back	«🌐 Сайт»	the site not swapped back: {exc}	прежний сайт не возвращён: {exc}
+scripts/vpn-bot-site:1722	site	«🌐 Сайт»	site: {docroot} ({domain})	сайт: {docroot} ({domain})
+scripts/vpn-bot-site:1725,1742	vhost_server_name	«🌐 Сайт»	vhost: {vhost}, server_name {names}	файл nginx: {vhost}, server_name {names}
+scripts/vpn-bot-site:1728	version_page_file_deployed	«🌐 Сайт»	version: {tree} · {pages} page(s), {files} file(s) · deployed {deployed_at}	версия: {tree} · страниц {pages}, файлов {files} · поставлена {deployed_at}
+scripts/vpn-bot-site:1730	hand_2	«🌐 Сайт»	by hand	вручную
+scripts/vpn-bot-site:1731,1743	problem		problem: {p}	—
+scripts/vpn-bot-site:1732	kept		kept: {releases}	—
+scripts/vpn-bot-site:1732,1904	none	«🌐 Сайт»	none	нет
+scripts/vpn-bot-site:1749	plan_2		{action} {docroot} ({domain}) · plan {sha256}	—
+scripts/vpn-bot-site:1794	expect_plan_must_plan_sha256		--expect-plan must be the plan's sha256	—
+scripts/vpn-bot-site:1798	no_plan_run_plan_first	«🌐 Сайт»	no plan of this run — plan it first	у этого запуска нет плана. Начните заново
+scripts/vpn-bot-site:1806	site_archive_pool_changed_since_plan	«🌐 Сайт»	the site, the archive or the pool changed since the plan	сайт, архив или список spiderX изменились, пока вы смотрели план
+scripts/vpn-bot-site:1807	plan_changed_nothing_done_plan_again	«🌐 Сайт»	the plan changed: nothing was done — plan it again	план устарел, ничего не изменено. Начните заново
+scripts/vpn-bot-site:1810	nothing_do_site_already_version	«🌐 Сайт»	nothing to do: the site already is this version	делать нечего: уже стоит эта версия сайта
+scripts/vpn-bot-site:1842	failed_rolled_back	«🌐 Сайт»	{current_step} failed: {detail}; rolled back{errors}	шаг {current_step} не удался: {detail}. Прежний сайт возвращён{errors}
+scripts/vpn-bot-site:1844	incompletely	«🌐 Сайт»	 INCOMPLETELY: {errors}	 НЕ ПОЛНОСТЬЮ: {errors}
+scripts/vpn-bot-site:1850	site_2	«🌐 Сайт»	the site is {tree} ({atomic})	поставлен сайт {tree} ({atomic})
+scripts/vpn-bot-site:1852	one_atomic_exchange	«🌐 Сайт»	one atomic exchange	замена одним действием
+scripts/vpn-bot-site:1852	two_renames	«🌐 Сайт»	two renames	замена в два шага
+scripts/vpn-bot-site:1859,1907	no_plan_run	«🌐 Сайт»	no plan of this run	у этого запуска нет плана
+scripts/vpn-bot-site:1865	site_files_are	«🌐 Сайт»	the files in {docroot}: {digest}{digest2}	файлы в {docroot}: {digest}{digest2}
+scripts/vpn-bot-site:1867	plan_3	«🌐 Сайт»	, the plan's is {tree}	, а в плане {tree}
+scripts/vpn-bot-site:1872	site_has_no_index_html	«🌐 Сайт»	the site has no index.html	на сайте нет index.html
+scripts/vpn-bot-site:1878	path_new_site	«🌐 Сайт»	{pool_key}: {count} path(s) of the new site	{pool_key}: путей нового сайта {count}
+scripts/vpn-bot-site:1880	not_planned_pool	«🌐 Сайт»	{pool_key} is not the planned pool	{pool_key} не совпадает с планом
+scripts/vpn-bot-site:1903	no_applied_change_run_commit_journal	«🌐 Сайт»	no applied change of run #{run_id} to commit (journal: {state})	нет замены сайта запуска #{run_id}, которую можно закрепить (состояние: {state})
+scripts/vpn-bot-site:1953	kept_copy_could_not_removed	«🌐 Сайт»	the kept copy {taken} could not be removed: {exc}	лишнюю копию {taken} не удалось удалить: {exc}
+scripts/vpn-bot-site:1960	state_json_after_prune	«🌐 Сайт»	state.json after the prune: {exc}	state.json после уборки не записан: {exc}
+scripts/vpn-bot-site:1965	committed_kept_dropped	«🌐 Сайт»	committed; kept {old_at}; dropped {dropped}	замена закреплена; сохранено: {old_at}; удалено: {dropped}
+scripts/vpn-bot-site:1966,1967	nothing	«🌐 Сайт»	nothing	ничего
+scripts/vpn-bot-site:1978	nothing_roll_back	«🌐 Сайт»	nothing to roll back	возвращать нечего
+scripts/vpn-bot-site:1987	rolled_back	«🌐 Сайт»	rolled back	всё возвращено
+scripts/vpn-bot-site:1987	rollback_incomplete	«🌐 Сайт»	rollback incomplete: {errors}	прежний сайт возвращён не полностью: {errors}
+scripts/vpn-bot-site:2037	run_as_root		run as root	—
 scripts/vpn-bot-ssh-port:266	not_found_3		{argv}: not found	—
 scripts/vpn-bot-ssh-port:268	timed_out_after_2		{argv}: timed out after {timeout}s	—
 scripts/vpn-bot-ssh-port:300	selftest_refusing_write_outside_root		selftest: refusing to write {path} outside --root {root}	—
@@ -872,220 +875,222 @@ scripts/vpn-bot-ufw-apply:1811	node_role_ufw_main_server_firewall		NODE_ROLE={ro
 scripts/vpn-bot-ufw-apply:1817	must_run_as_root_sudo_n		{cmd} must run as root (sudo -n {installed_path} {cmd} ...)	—
 scripts/vpn-bot-ufw-apply:1827	vpn_bot_ufw_apply_cannot_enter		vpn-bot-ufw-apply: cannot enter the host mount namespace ({exc}) — going on in this one	—
 scripts/vpn-bot-ufw-apply:1866	vpn_bot_ufw_apply_ss_failed		vpn-bot-ufw-apply: `ss` failed — the listeners are not checked	—
-scripts/vpn-bot-protocol-install:188	bin_sh_vpn_bot_protocol_install		"#!/bin/sh
+scripts/vpn-bot-protocol-install:190	bin_sh_vpn_bot_protocol_install		"#!/bin/sh
 # vpn-bot-protocol-install: no service starts while a package is installed
 exit 101
 "	—
-scripts/vpn-bot-protocol-install:237	managed_vpn_bot_protocol_install_deploy		# managed by vpn-bot-protocol-install (deploy/nginx/selfsteal.conf)	—
-scripts/vpn-bot-protocol-install:297	managed_vpn_bot_protocol_install_deploy_2		# managed by vpn-bot-protocol-install (deploy/danted.conf.example)	—
-scripts/vpn-bot-protocol-install:324	bearer		Bearer ***	—
-scripts/vpn-bot-protocol-install:421	user_nobody	Модули: установка протокола	user nobody	пользователь nobody
-scripts/vpn-bot-protocol-install:421	runs_xray_owns_config_logs_shared	Модули: установка протокола	runs Xray and owns its config and logs; a shared system account	от него работает Xray, это общий системный пользователь
-scripts/vpn-bot-protocol-install:423	reality_self_steal_target_127_0	Модули: установка протокола	the REALITY self-steal target on 127.0.0.1:8443 and the decoy site, shared with the host	сайт-прикрытие на 127.0.0.1:8443, общий для сервера
-scripts/vpn-bot-protocol-install:426	certificate_registry_vpn_bot_cert_nginx	Модули: установка протокола	the certificate's registry (vpn-bot-cert): nginx reads the pair there	общий сертификат: его читает nginx
-scripts/vpn-bot-protocol-install:428	installed_deploy_sh_managed_host_files	Модули: установка протокола	installed by deploy.sh (MANAGED_HOST_FILES)	ставится обновлением бота
-scripts/vpn-bot-protocol-install:445	masquerade_proxies_self_steal_127_0	Модули: установка протокола	the masquerade proxies to the self-steal on 127.0.0.1:8443 (the decoy site)	маскировка идёт на общий сайт-прикрытие 127.0.0.1:8443
-scripts/vpn-bot-protocol-install:448	certificate_registry_vpn_bot_cert_lays	Модули: установка протокола	the certificate's registry: vpn-bot-cert lays the pair out to /etc/hysteria	общий сертификат: он лежит в /etc/hysteria
-scripts/vpn-bot-protocol-install:450	user_vpn_bot	Модули: установка протокола	user vpn-bot	пользователь vpn-bot
-scripts/vpn-bot-protocol-install:450	vpnbot_hy2_auth_runs_as_bot	Модули: установка протокола	vpnbot-hy2-auth runs as the bot's user and reads vpn.db (deploy/create-vpn-bot-user.sh)	vpnbot-hy2-auth работает от пользователя бота и читает его базу
-scripts/vpn-bot-protocol-install:451	old_renewal_hook_deploy_sh	Модули: установка протокола	the old renewal hook, deploy.sh's	старый скрипт продления, ставится обновлением бота
-scripts/vpn-bot-protocol-install:464	package_conffile_written_here_removed_apt	Модули: установка протокола	the package's conffile: written here, removed by apt-get purge dante-server	файл настроек пакета: удаляется вместе с dante-server
-scripts/vpn-bot-protocol-install:515	selftest_vpn_bot_protocol_install_root		selftest: VPN_BOT_PROTOCOL_INSTALL_ROOT must be an existing directory other than /	—
-scripts/vpn-bot-protocol-install:517	selftest_vpn_bot_protocol_install_selftest		selftest: VPN_BOT_PROTOCOL_INSTALL_SELFTEST_BIN must be a directory of stubs	—
-scripts/vpn-bot-protocol-install:519	selftest_vpn_bot_protocol_install_repo		selftest: VPN_BOT_PROTOCOL_INSTALL_REPO must be the checkout	—
-scripts/vpn-bot-protocol-install:528	selftest_refusing_touch_outside_fake_root		selftest: refusing to touch {path} outside the fake root	—
-scripts/vpn-bot-protocol-install:545	refused_selftest_not_stub		{argv}: refused (selftest: not a stub)	—
-scripts/vpn-bot-protocol-install:559	not_found_3		{argv}: not found	—
-scripts/vpn-bot-protocol-install:563	timed_out_after_3		"{out}
+scripts/vpn-bot-protocol-install:238	managed_vpn_bot_protocol_install_deploy		# managed by vpn-bot-protocol-install (deploy/nginx/selfsteal.conf)	—
+scripts/vpn-bot-protocol-install:298	managed_vpn_bot_protocol_install_deploy_2		# managed by vpn-bot-protocol-install (deploy/danted.conf.example)	—
+scripts/vpn-bot-protocol-install:325	bearer		Bearer ***	—
+scripts/vpn-bot-protocol-install:422	user_nobody	Модули: установка протокола	user nobody	пользователь nobody
+scripts/vpn-bot-protocol-install:422	runs_xray_owns_config_logs_shared	Модули: установка протокола	runs Xray and owns its config and logs; a shared system account	от него работает Xray, это общий системный пользователь
+scripts/vpn-bot-protocol-install:424	reality_self_steal_target_127_0	Модули: установка протокола	the REALITY self-steal target on 127.0.0.1:8443 and the decoy site, shared with the host	сайт-прикрытие на 127.0.0.1:8443, общий для сервера
+scripts/vpn-bot-protocol-install:427	certificate_registry_vpn_bot_cert_nginx	Модули: установка протокола	the certificate's registry (vpn-bot-cert): nginx reads the pair there	общий сертификат: его читает nginx
+scripts/vpn-bot-protocol-install:429	installed_deploy_sh_managed_host_files	Модули: установка протокола	installed by deploy.sh (MANAGED_HOST_FILES)	ставится обновлением бота
+scripts/vpn-bot-protocol-install:446	masquerade_proxies_self_steal_127_0	Модули: установка протокола	the masquerade proxies to the self-steal on 127.0.0.1:8443 (the decoy site)	маскировка идёт на общий сайт-прикрытие 127.0.0.1:8443
+scripts/vpn-bot-protocol-install:449	certificate_registry_vpn_bot_cert_lays	Модули: установка протокола	the certificate's registry: vpn-bot-cert lays the pair out to /etc/hysteria	общий сертификат: он лежит в /etc/hysteria
+scripts/vpn-bot-protocol-install:451	user_vpn_bot	Модули: установка протокола	user vpn-bot	пользователь vpn-bot
+scripts/vpn-bot-protocol-install:451	vpnbot_hy2_auth_runs_as_bot	Модули: установка протокола	vpnbot-hy2-auth runs as the bot's user and reads vpn.db (deploy/create-vpn-bot-user.sh)	vpnbot-hy2-auth работает от пользователя бота и читает его базу
+scripts/vpn-bot-protocol-install:452	old_renewal_hook_deploy_sh	Модули: установка протокола	the old renewal hook, deploy.sh's	старый скрипт продления, ставится обновлением бота
+scripts/vpn-bot-protocol-install:465	package_conffile_written_here_removed_apt	Модули: установка протокола	the package's conffile: written here, removed by apt-get purge dante-server	файл настроек пакета: удаляется вместе с dante-server
+scripts/vpn-bot-protocol-install:516	selftest_vpn_bot_protocol_install_root		selftest: VPN_BOT_PROTOCOL_INSTALL_ROOT must be an existing directory other than /	—
+scripts/vpn-bot-protocol-install:518	selftest_vpn_bot_protocol_install_selftest		selftest: VPN_BOT_PROTOCOL_INSTALL_SELFTEST_BIN must be a directory of stubs	—
+scripts/vpn-bot-protocol-install:520	selftest_vpn_bot_protocol_install_repo		selftest: VPN_BOT_PROTOCOL_INSTALL_REPO must be the checkout	—
+scripts/vpn-bot-protocol-install:529	selftest_refusing_touch_outside_fake_root		selftest: refusing to touch {path} outside the fake root	—
+scripts/vpn-bot-protocol-install:546	refused_selftest_not_stub		{argv}: refused (selftest: not a stub)	—
+scripts/vpn-bot-protocol-install:560	not_found_3		{argv}: not found	—
+scripts/vpn-bot-protocol-install:564	timed_out_after_3		"{out}
 {argv}: timed out after {timeout}s"	—
-scripts/vpn-bot-protocol-install:779	not_regular_file_checkout	Модули: установка протокола	{rel}: not a regular file in the checkout {repo}	{rel}: в папке бота {repo} это не обычный файл
-scripts/vpn-bot-protocol-install:784	must_root_owned_not_group_other	Модули: установка протокола	{path} must be root-owned and not group/other-writable (it is uid {st_uid} gid {st_gid} mode {st_mode})	{path} должен принадлежать root и быть закрытым для записи остальным (сейчас uid {st_uid}, gid {st_gid}, права {st_mode})
-scripts/vpn-bot-protocol-install:792	missing_checkout	Модули: установка протокола	{repo_site}: missing in the checkout	в папке бота нет сайта-прикрытия {repo_site}
-scripts/vpn-bot-protocol-install:796	symlink_decoy_site	Модули: установка протокола	{p}: a symlink in the decoy site	{p}: в сайте-прикрытии символическая ссылка
-scripts/vpn-bot-protocol-install:801	empty_2	Модули: установка протокола	{repo_site}: empty	сайт-прикрытие {repo_site} пуст
-scripts/vpn-bot-protocol-install:808	does_not_start_managed_header	Модули: установка протокола	{repo_selfsteal}: does not start with its managed header	шаблон {repo_selfsteal} изменён не ботом
-scripts/vpn-bot-protocol-install:852	placeholder_installer_does_not_know	Модули: установка протокола	{repo_skeleton}: placeholder(s) this installer does not know: {missing}	в шаблоне {repo_skeleton} есть неизвестные поля: {missing}. Обновите бота
-scripts/vpn-bot-protocol-install:875	inbound	Модули: установка протокола	inbound {xray_inbound_tag} on :{xray_public_port}	вход {xray_inbound_tag} на порту {xray_public_port}
-scripts/vpn-bot-protocol-install:880	reality_target	Модули: установка протокола	REALITY target {reality_target}	цель REALITY {reality_target}
-scripts/vpn-bot-protocol-install:883	api_inbound	Модули: установка протокола	api inbound on {xray_api}	вход API на {xray_api}
-scripts/vpn-bot-protocol-install:885	inbound_2	Модули: установка протокола	inbound {xray_xhttp_tag}	inbound {xray_xhttp_tag}
-scripts/vpn-bot-protocol-install:898	private_key_2		private key	—
-scripts/vpn-bot-protocol-install:900	public_key		public key	—
-scripts/vpn-bot-protocol-install:903	xray_x25519_printed_no_key_pair	Модули: установка протокола	xray x25519 printed no key pair this installer can read	Xray не создал пару ключей
-scripts/vpn-bot-protocol-install:921	x25519_private_key_32_bytes		an X25519 private key is 32 bytes	—
-scripts/vpn-bot-protocol-install:968	vpn_bot_cert_status_gave_no	Модули: установка протокола	vpn-bot-cert status gave no report (exit {rc}): {out}	состояние сертификата не прочитано (код {rc}). {out}
-scripts/vpn-bot-protocol-install:986	certificate_status_cannot_read	Модули: установка протокола	the certificate's status cannot be read: {exc}	состояние сертификата не прочитано: {exc}
-scripts/vpn-bot-protocol-install:988	bot_has_no_certificate_yet_issue	Модули: установка протокола	the bot has no certificate yet: issue or adopt one in «🔐 Сертификат и DNS» first	у бота ещё нет сертификата. Сначала выпустите или примите его: «🔐 Сертификат и DNS»
-scripts/vpn-bot-protocol-install:993	certificate_not_usable	Модули: установка протокола	the certificate of {name} is not usable: {error}	сертификат {name} не подходит: {error}
-scripts/vpn-bot-protocol-install:994	no_key_pair	Модули: установка протокола	no key pair	нет пары ключей
-scripts/vpn-bot-protocol-install:999	certificate_expires_day_renew_first	Модули: установка протокола	the certificate of {name} expires in {days} day(s): renew it first	сертификат {name} истекает через {days} дн. Сначала продлите его
-scripts/vpn-bot-protocol-install:1003	not_dns_name_protocol_can_serve	Модули: установка протокола	{domain} is not a DNS name the protocol can serve	{domain} — неподходящее имя DNS
-scripts/vpn-bot-protocol-install:1006	certificate_does_not_cover	Модули: установка протокола	the certificate ({san}) does not cover {domain}	в сертификате ({san}) нет имени {domain}
-scripts/vpn-bot-protocol-install:1022	dpkg_query_failed_exit	Модули: установка протокола	dpkg-query failed (exit {rc})	список пакетов не прочитан (код {rc})
-scripts/vpn-bot-protocol-install:1052	not_active_after_start	Модули: установка протокола	{unit} is not active after the start{said}	{unit} не заработал после запуска{said}
-scripts/vpn-bot-protocol-install:1102	ss_shows_nobody	Модули: установка протокола	ss shows nobody	кто занял порт, неизвестно
-scripts/vpn-bot-protocol-install:1103	taken_something_else	Модули: установка протокола	{host}:{port} is taken by something else: {holder}	порт {host}:{port} уже занят: {holder}
-scripts/vpn-bot-protocol-install:1207	apt_get_install_nginx_policy_rc	Модули: установка протокола	apt-get install nginx; policy-rc.d keeps it stopped, its default site (:80) is disabled	установить nginx; до настройки он не запустится, его сайт по умолчанию (:80) будет выключен
-scripts/vpn-bot-protocol-install:1209	nginx_dpkg_status_not_installed_apt	Модули: установка протокола	nginx's dpkg status is '{status}', not installed: apt-get will repair it	пакет nginx установлен не до конца ({status}), apt его починит
-scripts/vpn-bot-protocol-install:1216	enable_now_no_vhost_ours_yet	Модули: установка протокола	enable --now (no vhost of ours yet)	включить и запустить (сайта бота ещё нет)
-scripts/vpn-bot-protocol-install:1218	already_serves_kept	Модули: установка протокола	{foreign} already serves {selfsteal_listen}: kept	{foreign} уже отвечает на {selfsteal_listen}, остаётся
-scripts/vpn-bot-protocol-install:1220	nginx_already_serves_from_vhost_stays	Модули: установка протокола	nginx already serves {selfsteal_listen} from {foreign}: that vhost stays the REALITY target	nginx уже отвечает на {selfsteal_listen} через {foreign}: целью REALITY останется этот сайт
-scripts/vpn-bot-protocol-install:1226	exists_not_directory_2	Модули: установка протокола	{site_root} exists and is not a directory	{site_root} существует, но это не папка
-scripts/vpn-bot-protocol-install:1229	decoy_site_there	Модули: установка протокола	the decoy site is there	сайт-прикрытие уже есть
-scripts/vpn-bot-protocol-install:1231	decoy_site_from	Модули: установка протокола	the decoy site from {repo_site}	сайт-прикрытие из {repo_site}
-scripts/vpn-bot-protocol-install:1236	symlink_4	Модули: установка протокола	{nginx_site_conf} is a symlink	{nginx_site_conf} — символическая ссылка
-scripts/vpn-bot-protocol-install:1240,1314,1438	as_repo	Модули: установка протокола	as in the repo	совпадает с версией бота
-scripts/vpn-bot-protocol-install:1242	ours_another_domain_older_template	Модули: установка протокола	ours, another domain or an older template	создан ботом, но для другого домена или по старому шаблону
-scripts/vpn-bot-protocol-install:1244	exists_not_installer	Модули: установка протокола	{nginx_site_conf} exists and is not this installer's	{nginx_site_conf} уже существует и создан не ботом
-scripts/vpn-bot-protocol-install:1248	listen_ssl_http2_tlsv1_3_server	Модули: установка протокола	listen {selfsteal_listen} ssl http2, TLSv1.3, server_name {domain}, root {site_root}	слушать {selfsteal_listen} (TLS 1.3, HTTP/2), имя {domain}, папка {site_root}
-scripts/vpn-bot-protocol-install:1257,1522	vpn_bot_cert_deploy	Модули: установка протокола	vpn-bot-cert deploy	разложить сертификат
-scripts/vpn-bot-protocol-install:1258	registry_pair_nginx_reader	Модули: установка протокола	the registry's pair to the nginx reader ({tls_fullchain}, {tls_privkey})	сертификат бота для nginx ({tls_fullchain}, {tls_privkey})
-scripts/vpn-bot-protocol-install:1268	env_installer_lays_out_skeleton_layout	Модули: установка протокола	.env {key}={have}: this installer lays out {want} (the skeleton's layout)	.env {key}={have}, а установщик настраивает {want}
-scripts/vpn-bot-protocol-install:1274	env_generated_config_uses	Модули: установка протокола	.env {key}={have}: the generated config uses {want}	.env {key}={have}, а в новых настройках будет {want}
-scripts/vpn-bot-protocol-install:1278	env_xray_xhttp_path_not_url	Модули: установка протокола	.env XRAY_XHTTP_PATH={xhttp_path} is not a URL path	.env XRAY_XHTTP_PATH={xhttp_path}: это не путь URL
-scripts/vpn-bot-protocol-install:1291	symlink_5	Модули: установка протокола	{xray_bin} is a symlink	{xray_bin} — символическая ссылка
-scripts/vpn-bot-protocol-install:1293,1486	installed_upgrade_not_installer_job	Модули: установка протокола	installed (an upgrade is not this installer's job)	уже установлено, здесь не обновляется
-scripts/vpn-bot-protocol-install:1295	no_pinned_xray_release_architecture	Модули: установка протокола	no pinned Xray release for the architecture {arch}	для архитектуры {arch} нет проверенной сборки Xray
-scripts/vpn-bot-protocol-install:1300	xray_sha256_pinned_release_dgst	Модули: установка протокола	Xray {xray_version}, sha256 {asset}… (pinned) = the release's .dgst	Xray {xray_version}, sha256 {asset}… (сверяется с суммой версии)
-scripts/vpn-bot-protocol-install:1302,1495	root_root_0755	Модули: установка протокола	root:root 0755	root:root 0755
-scripts/vpn-bot-protocol-install:1312,1436	symlink	Модули: установка протокола	{path} is a symlink	{path} — символическая ссылка, а нужен файл
-scripts/vpn-bot-protocol-install:1314,1438	differs_kept	Модули: установка протокола	differs: kept	отличается от версии бота, остаётся как есть
-scripts/vpn-bot-protocol-install:1316	root_root_0644	Модули: установка протокола	root:root 0644	root:root 0644
-scripts/vpn-bot-protocol-install:1320	not_directory_2	Модули: установка протокола	{xray_etc} is not a directory	{xray_etc} — не папка
-scripts/vpn-bot-protocol-install:1322	symlink_6	Модули: установка протокола	{xray_config} is a symlink	{xray_config} — символическая ссылка
-scripts/vpn-bot-protocol-install:1324	live_config_clients_reality_key_stays	Модули: установка протокола	the live config (its clients and REALITY key) stays	текущие настройки (клиенты и ключ REALITY) остаются
-scripts/vpn-bot-protocol-install:1328	no_longer_has	Модули: установка протокола	{repo_skeleton} no longer has: {skeleton_bad}	в шаблоне {repo_skeleton} не хватает: {skeleton_bad}. Обновите бота
-scripts/vpn-bot-protocol-install:1333	from_new_x25519_pair_one_shortid	Модули: установка протокола	from {repo_skeleton}: a new x25519 pair, one shortId, serverNames [{domain}], target {reality_target}, XHTTP on 127.0.0.1:{xray_xhttp_loopback_port} {xhttp_path}, api {xray_api}{send}; {xray_user}:{config_group} 0640	по шаблону {repo_skeleton}: новая пара ключей x25519, один shortId, serverNames [{domain}], цель {reality_target}, XHTTP на 127.0.0.1:{xray_xhttp_loopback_port} {xhttp_path}, API {xray_api}{send}; {xray_user}:{config_group} 0640
-scripts/vpn-bot-protocol-install:1336	sendthrough_warp	Модули: установка протокола	, sendThrough {send} (WARP)	, sendThrough {send} (WARP)
-scripts/vpn-bot-protocol-install:1342	0700_access_log_error_log	Модули: установка протокола	{xray_user}:{fallback_group} 0700, access.log, error.log	{xray_user}:{fallback_group} 0700, access.log, error.log
-scripts/vpn-bot-protocol-install:1360	xray_manage_short_ids_true_bot	Модули: установка протокола	XRAY_MANAGE_SHORT_IDS=true: the bot adds a shortId per key; the generated one stays	XRAY_MANAGE_SHORT_IDS=true: у каждого ключа будет свой shortId, созданный сейчас останется
-scripts/vpn-bot-protocol-install:1364	config_json_kept_but_env_has	Модули: установка протокола	config.json is kept, but .env has no {missing}: set them by hand	config.json остаётся прежним, но в .env нет {missing}: задайте их вручную
-scripts/vpn-bot-protocol-install:1370,1517	enable_now	Модули: установка протокола	enable --now	включить и запустить
-scripts/vpn-bot-protocol-install:1373,1394	reinstall_protocol_back_host	Модули: установка протокола	a reinstall: the protocol is back on the host	повторная установка: протокол возвращается на сервер
-scripts/vpn-bot-protocol-install:1412	bot_account_there	Модули: установка протокола	the bot's account is there	пользователь бота уже есть
-scripts/vpn-bot-protocol-install:1415	system_user_group_shared_never_removed	Модули: установка протокола	system user and group {bot_user}, {bot_home}, {nologin} (shared: never removed); vpn-bot-db-perms hands vpn.db to it	создать пользователя и группу {bot_user}, {bot_home}, {nologin} (общие, не удаляются); база бота перейдёт к нему
-scripts/vpn-bot-protocol-install:1419	account_there	Модули: установка протокола	the account is there	пользователь уже есть
-scripts/vpn-bot-protocol-install:1424	system_user_uid_taken_another_uid	Модули: установка протокола	system user (uid {hy2_uid} is taken: another uid; vpnbot-hy2-warp-mark finds it by name)	создать системного пользователя (uid {hy2_uid} занят, возьмётся другой)
-scripts/vpn-bot-protocol-install:1428	system_user_uid_vpnbot_hy2_warp	Модули: установка протокола	system user uid {hy2_uid} (vpnbot-hy2-warp-mark's HYUID), no home, {nologin}	создать системного пользователя uid {hy2_uid} без домашней папки, {nologin}
-scripts/vpn-bot-protocol-install:1461	expected_exactly_one	Модули: установка протокола	{repo_hy2_config}: expected exactly one {hy2_secret_placeholder}	в шаблоне {repo_hy2_config} должно быть ровно одно поле {hy2_secret_placeholder}
-scripts/vpn-bot-protocol-install:1473	env_deploy_hysteria_config_yaml_units	Модули: установка протокола	.env {key}={have}: deploy/hysteria/config.yaml and the units use {want} (the deploy's drift check compares every key of that file)	.env {key}={have}, а настройки и служба Hysteria2 используют {want}
-scripts/vpn-bot-protocol-install:1484	symlink_7	Модули: установка протокола	{hy2_bin} is a symlink	{hy2_bin} — символическая ссылка
-scripts/vpn-bot-protocol-install:1488	no_pinned_hysteria2_release_architecture	Модули: установка протокола	no pinned Hysteria2 release for the architecture {arch}	для архитектуры {arch} нет проверенной сборки Hysteria2
-scripts/vpn-bot-protocol-install:1493	hysteria2_sha256_pinned_release	Модули: установка протокола	Hysteria2 {hy2_version}, sha256 {asset}… (pinned) = the release's {hy2_hashes}	Hysteria2 {hy2_version}, sha256 {asset}… (сверяется с {hy2_hashes} версии)
-scripts/vpn-bot-protocol-install:1497	root_root	Модули: установка протокола	root:root {mode}	root:root {mode}
-scripts/vpn-bot-protocol-install:1500	not_directory_3	Модули: установка протокола	{hy2_etc} is not a directory	{hy2_etc} — не папка
-scripts/vpn-bot-protocol-install:1502	live_config_stats_secret_stays	Модули: установка протокола	the live config (its stats secret) stays	текущие настройки (секрет статистики) остаются
-scripts/vpn-bot-protocol-install:1506	from_udp_auth_http_trafficstats_new	Модули: установка протокола	from {repo_hy2_config}: UDP :{hy2_public_port}, auth http://{hy2_auth_listen}, trafficStats {hy2_stats_listen} with a new secret, masquerade proxy → https://{selfsteal_listen}; {hy2_user}:{hy2_user} 0600	по шаблону {repo_hy2_config}: порт UDP {hy2_public_port}, проверка ключей http://{hy2_auth_listen}, статистика {hy2_stats_listen} с новым секретом, маскировка https://{selfsteal_listen}; {hy2_user}:{hy2_user} 0600
-scripts/vpn-bot-protocol-install:1523	registry_pair_hysteria_reader_restarts_hyste	Модули: установка протокола	the registry's pair to the hysteria reader ({hy2_cert}, {hy2_key}); it restarts hysteria-server	сертификат бота для Hysteria2 ({hy2_cert}, {hy2_key}), hysteria-server перезапустится
-scripts/vpn-bot-protocol-install:1530	warp_deployed_hysteria_packets_follow_policy	Модули: установка протокола	WARP is deployed: hysteria's packets follow its policy table (vpnbot-hy2-warp-mark apply)	WARP установлен: трафик Hysteria2 пойдёт по его правилам
-scripts/vpn-bot-protocol-install:1537	placeholder_installer_does_not_fill	Модули: установка протокола	{repo_socks_conf}: a placeholder this installer does not fill	в шаблоне {repo_socks_conf} есть неизвестное поле. Обновите бота
-scripts/vpn-bot-protocol-install:1539	external		"{socks_header}
+scripts/vpn-bot-protocol-install:780	not_regular_file_checkout	Модули: установка протокола	{rel}: not a regular file in the checkout {repo}	{rel}: в папке бота {repo} это не обычный файл
+scripts/vpn-bot-protocol-install:785	must_root_owned_not_group_other	Модули: установка протокола	{path} must be root-owned and not group/other-writable (it is uid {st_uid} gid {st_gid} mode {st_mode})	{path} должен принадлежать root и быть закрытым для записи остальным (сейчас uid {st_uid}, gid {st_gid}, права {st_mode})
+scripts/vpn-bot-protocol-install:793	missing_checkout	Модули: установка протокола	{repo_site}: missing in the checkout	в папке бота нет сайта-прикрытия {repo_site}
+scripts/vpn-bot-protocol-install:797	symlink_decoy_site	Модули: установка протокола	{p}: a symlink in the decoy site	{p}: в сайте-прикрытии символическая ссылка
+scripts/vpn-bot-protocol-install:802	empty_2	Модули: установка протокола	{repo_site}: empty	сайт-прикрытие {repo_site} пуст
+scripts/vpn-bot-protocol-install:809	does_not_start_managed_header	Модули: установка протокола	{repo_selfsteal}: does not start with its managed header	шаблон {repo_selfsteal} изменён не ботом
+scripts/vpn-bot-protocol-install:853	placeholder_installer_does_not_know	Модули: установка протокола	{repo_skeleton}: placeholder(s) this installer does not know: {missing}	в шаблоне {repo_skeleton} есть неизвестные поля: {missing}. Обновите бота
+scripts/vpn-bot-protocol-install:876	inbound	Модули: установка протокола	inbound {xray_inbound_tag} on :{xray_public_port}	вход {xray_inbound_tag} на порту {xray_public_port}
+scripts/vpn-bot-protocol-install:881	reality_target	Модули: установка протокола	REALITY target {reality_target}	цель REALITY {reality_target}
+scripts/vpn-bot-protocol-install:884	api_inbound	Модули: установка протокола	api inbound on {xray_api}	вход API на {xray_api}
+scripts/vpn-bot-protocol-install:886	inbound_2	Модули: установка протокола	inbound {xray_xhttp_tag}	inbound {xray_xhttp_tag}
+scripts/vpn-bot-protocol-install:899	private_key_2		private key	—
+scripts/vpn-bot-protocol-install:901	public_key		public key	—
+scripts/vpn-bot-protocol-install:904	xray_x25519_printed_no_key_pair	Модули: установка протокола	xray x25519 printed no key pair this installer can read	Xray не создал пару ключей
+scripts/vpn-bot-protocol-install:922	x25519_private_key_32_bytes		an X25519 private key is 32 bytes	—
+scripts/vpn-bot-protocol-install:969	vpn_bot_cert_status_gave_no	Модули: установка протокола	vpn-bot-cert status gave no report (exit {rc}): {out}	состояние сертификата не прочитано (код {rc}). {out}
+scripts/vpn-bot-protocol-install:987	certificate_status_cannot_read	Модули: установка протокола	the certificate's status cannot be read: {exc}	состояние сертификата не прочитано: {exc}
+scripts/vpn-bot-protocol-install:989	bot_has_no_certificate_yet_issue	Модули: установка протокола	the bot has no certificate yet: issue or adopt one in «🔐 Сертификат и DNS» first	у бота ещё нет сертификата. Сначала выпустите или примите его: «🔐 Сертификат и DNS»
+scripts/vpn-bot-protocol-install:994	certificate_not_usable	Модули: установка протокола	the certificate of {name} is not usable: {error}	сертификат {name} не подходит: {error}
+scripts/vpn-bot-protocol-install:995	no_key_pair	Модули: установка протокола	no key pair	нет пары ключей
+scripts/vpn-bot-protocol-install:1000	certificate_expires_day_renew_first	Модули: установка протокола	the certificate of {name} expires in {days} day(s): renew it first	сертификат {name} истекает через {days} дн. Сначала продлите его
+scripts/vpn-bot-protocol-install:1004	not_dns_name_protocol_can_serve	Модули: установка протокола	{domain} is not a DNS name the protocol can serve	{domain} — неподходящее имя DNS
+scripts/vpn-bot-protocol-install:1007	certificate_does_not_cover	Модули: установка протокола	the certificate ({san}) does not cover {domain}	в сертификате ({san}) нет имени {domain}
+scripts/vpn-bot-protocol-install:1023	dpkg_query_failed_exit	Модули: установка протокола	dpkg-query failed (exit {rc})	список пакетов не прочитан (код {rc})
+scripts/vpn-bot-protocol-install:1053	not_active_after_start	Модули: установка протокола	{unit} is not active after the start{said}	{unit} не заработал после запуска{said}
+scripts/vpn-bot-protocol-install:1103	ss_shows_nobody	Модули: установка протокола	ss shows nobody	кто занял порт, неизвестно
+scripts/vpn-bot-protocol-install:1104	taken_something_else	Модули: установка протокола	{host}:{port} is taken by something else: {holder}	порт {host}:{port} уже занят: {holder}
+scripts/vpn-bot-protocol-install:1127	vpn_bot_site_vhost_failed	Модули: установка протокола	vpn-bot-site did not name the site's vhost: {out}	не удалось узнать, какой сайт nginx служит приманкой: {out}
+scripts/vpn-bot-protocol-install:1128	exit_3	Модули: установка протокола	exit {rc}	код выхода {rc}
+scripts/vpn-bot-protocol-install:1215	apt_get_install_nginx_policy_rc	Модули: установка протокола	apt-get install nginx; policy-rc.d keeps it stopped, its default site (:80) is disabled	установить nginx; до настройки он не запустится, его сайт по умолчанию (:80) будет выключен
+scripts/vpn-bot-protocol-install:1217	nginx_dpkg_status_not_installed_apt	Модули: установка протокола	nginx's dpkg status is '{status}', not installed: apt-get will repair it	пакет nginx установлен не до конца ({status}), apt его починит
+scripts/vpn-bot-protocol-install:1224	enable_now_no_vhost_ours_yet	Модули: установка протокола	enable --now (no vhost of ours yet)	включить и запустить (сайта бота ещё нет)
+scripts/vpn-bot-protocol-install:1226	already_serves_kept	Модули: установка протокола	{foreign} already serves {selfsteal_listen}: kept	{foreign} уже отвечает на {selfsteal_listen}, остаётся
+scripts/vpn-bot-protocol-install:1228	nginx_already_serves_from_vhost_stays	Модули: установка протокола	nginx already serves {selfsteal_listen} from {foreign}: that vhost stays the REALITY target	nginx уже отвечает на {selfsteal_listen} через {foreign}: целью REALITY останется этот сайт
+scripts/vpn-bot-protocol-install:1235	exists_not_directory_2	Модули: установка протокола	{site_root} exists and is not a directory	{site_root} существует, но это не папка
+scripts/vpn-bot-protocol-install:1238	decoy_site_there	Модули: установка протокола	the decoy site is there	сайт-прикрытие уже есть
+scripts/vpn-bot-protocol-install:1240	decoy_site_from	Модули: установка протокола	the decoy site from {repo_site}	сайт-прикрытие из {repo_site}
+scripts/vpn-bot-protocol-install:1245	symlink_4	Модули: установка протокола	{nginx_site_conf} is a symlink	{nginx_site_conf} — символическая ссылка
+scripts/vpn-bot-protocol-install:1249,1323,1447	as_repo	Модули: установка протокола	as in the repo	совпадает с версией бота
+scripts/vpn-bot-protocol-install:1251	ours_another_domain_older_template	Модули: установка протокола	ours, another domain or an older template	создан ботом, но для другого домена или по старому шаблону
+scripts/vpn-bot-protocol-install:1253	exists_not_installer	Модули: установка протокола	{nginx_site_conf} exists and is not this installer's	{nginx_site_conf} уже существует и создан не ботом
+scripts/vpn-bot-protocol-install:1257	listen_ssl_http2_tlsv1_3_server	Модули: установка протокола	listen {selfsteal_listen} ssl http2, TLSv1.3, server_name {domain}, root {site_root}	слушать {selfsteal_listen} (TLS 1.3, HTTP/2), имя {domain}, папка {site_root}
+scripts/vpn-bot-protocol-install:1266,1531	vpn_bot_cert_deploy	Модули: установка протокола	vpn-bot-cert deploy	разложить сертификат
+scripts/vpn-bot-protocol-install:1267	registry_pair_nginx_reader	Модули: установка протокола	the registry's pair to the nginx reader ({tls_fullchain}, {tls_privkey})	сертификат бота для nginx ({tls_fullchain}, {tls_privkey})
+scripts/vpn-bot-protocol-install:1277	env_installer_lays_out_skeleton_layout	Модули: установка протокола	.env {key}={have}: this installer lays out {want} (the skeleton's layout)	.env {key}={have}, а установщик настраивает {want}
+scripts/vpn-bot-protocol-install:1283	env_generated_config_uses	Модули: установка протокола	.env {key}={have}: the generated config uses {want}	.env {key}={have}, а в новых настройках будет {want}
+scripts/vpn-bot-protocol-install:1287	env_xray_xhttp_path_not_url	Модули: установка протокола	.env XRAY_XHTTP_PATH={xhttp_path} is not a URL path	.env XRAY_XHTTP_PATH={xhttp_path}: это не путь URL
+scripts/vpn-bot-protocol-install:1300	symlink_5	Модули: установка протокола	{xray_bin} is a symlink	{xray_bin} — символическая ссылка
+scripts/vpn-bot-protocol-install:1302,1495	installed_upgrade_not_installer_job	Модули: установка протокола	installed (an upgrade is not this installer's job)	уже установлено, здесь не обновляется
+scripts/vpn-bot-protocol-install:1304	no_pinned_xray_release_architecture	Модули: установка протокола	no pinned Xray release for the architecture {arch}	для архитектуры {arch} нет проверенной сборки Xray
+scripts/vpn-bot-protocol-install:1309	xray_sha256_pinned_release_dgst	Модули: установка протокола	Xray {xray_version}, sha256 {asset}… (pinned) = the release's .dgst	Xray {xray_version}, sha256 {asset}… (сверяется с суммой версии)
+scripts/vpn-bot-protocol-install:1311,1504	root_root_0755	Модули: установка протокола	root:root 0755	root:root 0755
+scripts/vpn-bot-protocol-install:1321,1445	symlink	Модули: установка протокола	{path} is a symlink	{path} — символическая ссылка, а нужен файл
+scripts/vpn-bot-protocol-install:1323,1447	differs_kept	Модули: установка протокола	differs: kept	отличается от версии бота, остаётся как есть
+scripts/vpn-bot-protocol-install:1325	root_root_0644	Модули: установка протокола	root:root 0644	root:root 0644
+scripts/vpn-bot-protocol-install:1329	not_directory_2	Модули: установка протокола	{xray_etc} is not a directory	{xray_etc} — не папка
+scripts/vpn-bot-protocol-install:1331	symlink_6	Модули: установка протокола	{xray_config} is a symlink	{xray_config} — символическая ссылка
+scripts/vpn-bot-protocol-install:1333	live_config_clients_reality_key_stays	Модули: установка протокола	the live config (its clients and REALITY key) stays	текущие настройки (клиенты и ключ REALITY) остаются
+scripts/vpn-bot-protocol-install:1337	no_longer_has	Модули: установка протокола	{repo_skeleton} no longer has: {skeleton_bad}	в шаблоне {repo_skeleton} не хватает: {skeleton_bad}. Обновите бота
+scripts/vpn-bot-protocol-install:1342	from_new_x25519_pair_one_shortid	Модули: установка протокола	from {repo_skeleton}: a new x25519 pair, one shortId, serverNames [{domain}], target {reality_target}, XHTTP on 127.0.0.1:{xray_xhttp_loopback_port} {xhttp_path}, api {xray_api}{send}; {xray_user}:{config_group} 0640	по шаблону {repo_skeleton}: новая пара ключей x25519, один shortId, serverNames [{domain}], цель {reality_target}, XHTTP на 127.0.0.1:{xray_xhttp_loopback_port} {xhttp_path}, API {xray_api}{send}; {xray_user}:{config_group} 0640
+scripts/vpn-bot-protocol-install:1345	sendthrough_warp	Модули: установка протокола	, sendThrough {send} (WARP)	, sendThrough {send} (WARP)
+scripts/vpn-bot-protocol-install:1351	0700_access_log_error_log	Модули: установка протокола	{xray_user}:{fallback_group} 0700, access.log, error.log	{xray_user}:{fallback_group} 0700, access.log, error.log
+scripts/vpn-bot-protocol-install:1369	xray_manage_short_ids_true_bot	Модули: установка протокола	XRAY_MANAGE_SHORT_IDS=true: the bot adds a shortId per key; the generated one stays	XRAY_MANAGE_SHORT_IDS=true: у каждого ключа будет свой shortId, созданный сейчас останется
+scripts/vpn-bot-protocol-install:1373	config_json_kept_but_env_has	Модули: установка протокола	config.json is kept, but .env has no {missing}: set them by hand	config.json остаётся прежним, но в .env нет {missing}: задайте их вручную
+scripts/vpn-bot-protocol-install:1379,1526	enable_now	Модули: установка протокола	enable --now	включить и запустить
+scripts/vpn-bot-protocol-install:1382,1403	reinstall_protocol_back_host	Модули: установка протокола	a reinstall: the protocol is back on the host	повторная установка: протокол возвращается на сервер
+scripts/vpn-bot-protocol-install:1421	bot_account_there	Модули: установка протокола	the bot's account is there	пользователь бота уже есть
+scripts/vpn-bot-protocol-install:1424	system_user_group_shared_never_removed	Модули: установка протокола	system user and group {bot_user}, {bot_home}, {nologin} (shared: never removed); vpn-bot-db-perms hands vpn.db to it	создать пользователя и группу {bot_user}, {bot_home}, {nologin} (общие, не удаляются); база бота перейдёт к нему
+scripts/vpn-bot-protocol-install:1428	account_there	Модули: установка протокола	the account is there	пользователь уже есть
+scripts/vpn-bot-protocol-install:1433	system_user_uid_taken_another_uid	Модули: установка протокола	system user (uid {hy2_uid} is taken: another uid; vpnbot-hy2-warp-mark finds it by name)	создать системного пользователя (uid {hy2_uid} занят, возьмётся другой)
+scripts/vpn-bot-protocol-install:1437	system_user_uid_vpnbot_hy2_warp	Модули: установка протокола	system user uid {hy2_uid} (vpnbot-hy2-warp-mark's HYUID), no home, {nologin}	создать системного пользователя uid {hy2_uid} без домашней папки, {nologin}
+scripts/vpn-bot-protocol-install:1470	expected_exactly_one	Модули: установка протокола	{repo_hy2_config}: expected exactly one {hy2_secret_placeholder}	в шаблоне {repo_hy2_config} должно быть ровно одно поле {hy2_secret_placeholder}
+scripts/vpn-bot-protocol-install:1482	env_deploy_hysteria_config_yaml_units	Модули: установка протокола	.env {key}={have}: deploy/hysteria/config.yaml and the units use {want} (the deploy's drift check compares every key of that file)	.env {key}={have}, а настройки и служба Hysteria2 используют {want}
+scripts/vpn-bot-protocol-install:1493	symlink_7	Модули: установка протокола	{hy2_bin} is a symlink	{hy2_bin} — символическая ссылка
+scripts/vpn-bot-protocol-install:1497	no_pinned_hysteria2_release_architecture	Модули: установка протокола	no pinned Hysteria2 release for the architecture {arch}	для архитектуры {arch} нет проверенной сборки Hysteria2
+scripts/vpn-bot-protocol-install:1502	hysteria2_sha256_pinned_release	Модули: установка протокола	Hysteria2 {hy2_version}, sha256 {asset}… (pinned) = the release's {hy2_hashes}	Hysteria2 {hy2_version}, sha256 {asset}… (сверяется с {hy2_hashes} версии)
+scripts/vpn-bot-protocol-install:1506	root_root	Модули: установка протокола	root:root {mode}	root:root {mode}
+scripts/vpn-bot-protocol-install:1509	not_directory_3	Модули: установка протокола	{hy2_etc} is not a directory	{hy2_etc} — не папка
+scripts/vpn-bot-protocol-install:1511	live_config_stats_secret_stays	Модули: установка протокола	the live config (its stats secret) stays	текущие настройки (секрет статистики) остаются
+scripts/vpn-bot-protocol-install:1515	from_udp_auth_http_trafficstats_new	Модули: установка протокола	from {repo_hy2_config}: UDP :{hy2_public_port}, auth http://{hy2_auth_listen}, trafficStats {hy2_stats_listen} with a new secret, masquerade proxy → https://{selfsteal_listen}; {hy2_user}:{hy2_user} 0600	по шаблону {repo_hy2_config}: порт UDP {hy2_public_port}, проверка ключей http://{hy2_auth_listen}, статистика {hy2_stats_listen} с новым секретом, маскировка https://{selfsteal_listen}; {hy2_user}:{hy2_user} 0600
+scripts/vpn-bot-protocol-install:1532	registry_pair_hysteria_reader_restarts_hyste	Модули: установка протокола	the registry's pair to the hysteria reader ({hy2_cert}, {hy2_key}); it restarts hysteria-server	сертификат бота для Hysteria2 ({hy2_cert}, {hy2_key}), hysteria-server перезапустится
+scripts/vpn-bot-protocol-install:1539	warp_deployed_hysteria_packets_follow_policy	Модули: установка протокола	WARP is deployed: hysteria's packets follow its policy table (vpnbot-hy2-warp-mark apply)	WARP установлен: трафик Hysteria2 пойдёт по его правилам
+scripts/vpn-bot-protocol-install:1546	placeholder_installer_does_not_fill	Модули: установка протокола	{repo_socks_conf}: a placeholder this installer does not fill	в шаблоне {repo_socks_conf} есть неизвестное поле. Обновите бота
+scripts/vpn-bot-protocol-install:1548	external		"{socks_header}
 # external: {external}
 {body}"	—
-scripts/vpn-bot-protocol-install:1553	env_package_unit	Модули: установка протокола	.env {key}={have}: the package's unit is {want}	.env {key}={have}, а служба пакета называется {want}
-scripts/vpn-bot-protocol-install:1557	env_socks5_port_not_port	Модули: установка протокола	.env SOCKS5_PORT={port} is not a port	.env SOCKS5_PORT={port}: это не порт
-scripts/vpn-bot-protocol-install:1566	apt_get_install_dante_server_policy	Модули: установка протокола	apt-get install dante-server; policy-rc.d keeps it stopped	установить dante-server; до настройки он не запустится
-scripts/vpn-bot-protocol-install:1573	no_default_route_wan_device_danted	Модули: установка протокола	no default route: the WAN device for danted's `external:` is not known	нет маршрута по умолчанию: неизвестно, через какой интерфейс выпускать SOCKS5
-scripts/vpn-bot-protocol-install:1577	symlink_8	Модули: установка протокола	{socks_conf} is a symlink	{socks_conf} — символическая ссылка
-scripts/vpn-bot-protocol-install:1580	from_port_external_socksmethod_username	Модули: установка протокола	from {repo_socks_conf}: port {port}, external {external}, socksmethod username	по шаблону {repo_socks_conf}: порт {port}, выход {external}, вход по логину
-scripts/vpn-bot-protocol-install:1583	as_installer_writes	Модули: установка протокола	as the installer writes it	уже такой, как нужен
-scripts/vpn-bot-protocol-install:1585	ours_another_port_external	Модули: установка протокола	ours, another port or external	создан ботом, но с другим портом или выходом
-scripts/vpn-bot-protocol-install:1587	operator_danted_conf_kept	Модули: установка протокола	an operator's danted.conf: kept	danted.conf настроен вручную, остаётся
-scripts/vpn-bot-protocol-install:1588	not_installer_kept_as	Модули: установка протокола	{socks_conf} is not this installer's: kept as it is	{socks_conf} настроен не ботом, остаётся как есть
-scripts/vpn-bot-protocol-install:1591	warp_ordering_drop_deploy_sh_managed	Модули: установка протокола	the WARP ordering drop-in (deploy.sh's MANAGED_HOST_FILES entry, gate=SOCKS5 — the same bytes)	порядок запуска относительно WARP (ставится обновлением бота)
-scripts/vpn-bot-protocol-install:1597	enable_restart	Модули: установка протокола	enable, restart	включить и перезапустить
-scripts/vpn-bot-protocol-install:1602	domain_not_lowercase_dns_name	Модули: установка протокола	--domain {wanted_domain} is not a lowercase DNS name	{wanted_domain} — не имя DNS строчными буквами
-scripts/vpn-bot-protocol-install:1618	does_not_exist_2	Модули: установка протокола	{env_file} does not exist	файла {env_file} нет
-scripts/vpn-bot-protocol-install:1704	backup_check_missing_from	Модули: установка протокола	backup check: {missing} missing from {archive}	копия {archive} неполная, в ней нет {missing}
-scripts/vpn-bot-protocol-install:1712	selftest_fault_injected_after_step		selftest fault injected after step {step}	—
-scripts/vpn-bot-protocol-install:1718	systemctl_failed_exit_2	Модули: установка протокола	systemctl {args} failed (exit {rc}): {out}	команда systemctl {args} завершилась с ошибкой (код {rc}). {out}
-scripts/vpn-bot-protocol-install:1741	not_active_after_enable_now	Модули: установка протокола	{nginx_unit} is not active after enable --now	{nginx_unit} не заработал
-scripts/vpn-bot-protocol-install:1749	registry_pair_shared_not_undone_rollback	Модули: установка протокола	the registry's pair: shared, not undone by a rollback	общий сертификат: при откате остаётся
-scripts/vpn-bot-protocol-install:1752,2179	vpn_bot_cert_deploy_failed_exit	Модули: установка протокола	vpn-bot-cert deploy failed (exit {rc}): {out}	сертификат не разложен (код {rc}). {out}
-scripts/vpn-bot-protocol-install:1756,2183	not_there_after_vpn_bot_cert	Модули: установка протокола	{path} is not there after vpn-bot-cert deploy	после раскладки сертификата нет файла {path}
-scripts/vpn-bot-protocol-install:1788	nginx_t_refused_self_steal_vhost	Модули: установка протокола	nginx -t refused the self-steal vhost (exit {rc}): {out}	nginx не принял сайт для REALITY (код {rc}). {out}
-scripts/vpn-bot-protocol-install:1823	selftest_no_vpn_bot_protocol_install		selftest: no {name} in VPN_BOT_PROTOCOL_INSTALL_SELFTEST_RELEASES	—
-scripts/vpn-bot-protocol-install:1829	larger_than_bytes_2	Модули: установка протокола	{url}: larger than {max_download} bytes	{url}: файл больше {max_download} байт
-scripts/vpn-bot-protocol-install:1868,2086	cannot_download	Модули: установка протокола	cannot download {url}: {exc}	не удалось скачать {url}: {exc}
-scripts/vpn-bot-protocol-install:1872	sha256_not_pinned_refusing_install_2	Модули: установка протокола	{asset}: sha256 {got} is not the pinned {want} — refusing to install it	{asset}: контрольная сумма не совпала ({got} вместо {want}). Файл не установлен
-scripts/vpn-bot-protocol-install:1875	release_dgst_says_download	Модули: установка протокола	{asset}: the release's .dgst says {published}, the download is {got}	{asset}: контрольная сумма не совпала с суммой версии ({published} и {got})
-scripts/vpn-bot-protocol-install:1882	does_not_hold_xray	Модули: установка протокола	{asset} does not hold xray and {xray_geo}	в {asset} нет xray или {xray_geo}
-scripts/vpn-bot-protocol-install:1898	version_failed_exit	Модули: установка протокола	{xray_bin} version failed (exit {rc}): {out}	{xray_bin} не запускается (код {rc}). {out}
-scripts/vpn-bot-protocol-install:1930	xray_x25519_failed_exit	Модули: установка протокола	xray x25519 failed (exit {rc})	Xray не создал ключи (код {rc})
-scripts/vpn-bot-protocol-install:1937	xray_x25519_printed_public_key_not	Модули: установка протокола	xray x25519 printed a public key that is not the private key's	Xray создал ключи, которые не подходят друг к другу
-scripts/vpn-bot-protocol-install:1953	xray_run_test_refused_generated_config	Модули: установка протокола	xray run -test refused the generated config (exit {rc}): {out}	Xray не принял новые настройки (код {rc}). {out}
-scripts/vpn-bot-protocol-install:1983	no_generated_value	Модули: установка протокола	no generated value for {empty}	не создано значение для {empty}
-scripts/vpn-bot-protocol-install:1990	edit_env_would_change_more_than	Модули: установка протокола	the edit of .env would change more than the planned keys	правка .env задела бы лишние ключи. Она отменена
-scripts/vpn-bot-protocol-install:2050	groupadd_failed_exit	Модули: установка протокола	groupadd {bot_user} failed (exit {rc}): {out}	группа {bot_user} не создана (код {rc}). {out}
-scripts/vpn-bot-protocol-install:2055	useradd_failed_exit	Модули: установка протокола	useradd {bot_user} failed (exit {rc}): {out}	пользователь {bot_user} не создан (код {rc}). {out}
-scripts/vpn-bot-protocol-install:2065	vpn_bot_db_perms_failed_exit	Модули: установка протокола	vpn-bot-db-perms failed (exit {rc}): {out}	права на базу не выданы (код {rc}). {out}
-scripts/vpn-bot-protocol-install:2075	useradd_failed_exit_2	Модули: установка протокола	useradd {hy2_user} failed (exit {rc}): {out}	пользователь {hy2_user} не создан (код {rc}). {out}
-scripts/vpn-bot-protocol-install:2094	sha256_not_pinned_refusing_install_3	Модули: установка протокола	{sums_name}: sha256 {got} is not the pinned {want} — refusing to install it	{sums_name}: контрольная сумма не совпала ({got} вместо {want}). Файл не установлен
-scripts/vpn-bot-protocol-install:2097	release_says_download	Модули: установка протокола	{sums_name}: the release's {rsplit} says {published}, the download is {got}	{sums_name}: контрольная сумма {rsplit} не совпала ({published} и {got})
-scripts/vpn-bot-protocol-install:2112	version_failed_exit_2	Модули: установка протокола	{hy2_bin} version failed (exit {rc}): {out}	{hy2_bin} не запускается (код {rc}). {out}
-scripts/vpn-bot-protocol-install:2174	registry_pair_shared_not_undone_reader	Модули: установка протокола	the registry's pair: shared, not undone (the reader's files go with /etc/hysteria)	общий сертификат: при откате остаётся (файлы в /etc/hysteria удалятся)
-scripts/vpn-bot-protocol-install:2215	danted_v_refused_exit	Модули: установка протокола	danted -V refused {socks_conf} (exit {rc}): {out}	SOCKS5 не принял настройки {socks_conf} (код {rc}). {out}
-scripts/vpn-bot-protocol-install:2253	apt_get_install_failed_exit	Модули: установка протокола	apt-get install {package} failed (exit {rc}): {out}	пакет {package} не установился (код {rc}). {out}
-scripts/vpn-bot-protocol-install:2260	not_installed_after_apt_get_install	Модули: установка протокола	{package} is not installed after apt-get install	пакета {package} нет после установки
-scripts/vpn-bot-protocol-install:2318	another_protocol_install_uninstall_running	Модули: установка протокола	another protocol install or uninstall is running	уже идёт установка или удаление протокола. Повторите позже
-scripts/vpn-bot-protocol-install:2327	expect_plan_must_64_hex_plan		--expect-plan must be the 64 hex of the plan's sha256	—
-scripts/vpn-bot-protocol-install:2331	host_no_longer_matches_confirmed_plan	Модули: установка протокола	the host no longer matches the confirmed plan	сервер изменился, пока вы смотрели план
-scripts/vpn-bot-protocol-install:2370	not_3	Модули: установка протокола	{rel} is not in {archive}	в копии {archive} нет {rel}
-scripts/vpn-bot-protocol-install:2373	refusing_backup_member	Модули: установка протокола	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
-scripts/vpn-bot-protocol-install:2439	userdel_exit	Модули: установка протокола	userdel {name}: exit {rc}	пользователь {name} не удалён: код {rc}
-scripts/vpn-bot-protocol-install:2460	apt_get_purge_exit	Модули: установка протокола	apt-get purge {pkgs}: exit {rc}	пакеты {pkgs} не удалены: код {rc}
-scripts/vpn-bot-protocol-install:2469	systemctl_reload_nginx_failed_after_rollback	Модули: установка протокола	systemctl reload nginx failed after the rollback	nginx не перечитал настройки после отката
-scripts/vpn-bot-protocol-install:2521,2552,2590,2632	unit_active	Модули: установка протокола	{unit} active	{unit} работает
-scripts/vpn-bot-protocol-install:2521,2552,2590,2632	unit_not_active	Модули: установка протокола	{unit} NOT active	{unit} НЕ работает
-scripts/vpn-bot-protocol-install:2523	nginx_self_steal_listens	Модули: установка протокола	nginx self-steal listens on {selfsteal_listen}	сайт для REALITY слушает {selfsteal_listen}
-scripts/vpn-bot-protocol-install:2525	nothing_listens_nginx_self_steal	Модули: установка протокола	nothing listens on {selfsteal_listen} (nginx self-steal)	{selfsteal_listen} никто не слушает (сайт nginx для REALITY)
-scripts/vpn-bot-protocol-install:2534	127_0_0_1_8443_sni	Модули: установка протокола	127.0.0.1:8443 SNI {domain}: {value}	127.0.0.1:8443, имя {domain}: {value}
-scripts/vpn-bot-protocol-install:2536	certificate_domain	Модули: установка протокола	certificate of the domain	сертификат домена подходит
-scripts/vpn-bot-protocol-install:2536	certificate_not_verified_domain	Модули: установка протокола	certificate NOT verified for the domain	сертификат к домену НЕ подходит
-scripts/vpn-bot-protocol-install:2536	tlsv1_3	Модули: установка протокола	TLSv1.3	TLSv1.3
-scripts/vpn-bot-protocol-install:2536	not_tlsv1_3	Модули: установка протокола	not TLSv1.3	не TLSv1.3
-scripts/vpn-bot-protocol-install:2536	alpn_h2	Модули: установка протокола	ALPN h2	ALPN h2
-scripts/vpn-bot-protocol-install:2536	no_alpn_h2	Модули: установка протокола	no ALPN h2	нет ALPN h2
-scripts/vpn-bot-protocol-install:2541	get_https_8443	Модули: установка протокола	GET https://{domain}:8443/ → {code}{version}	https://{domain}:8443/ → {code}{version}
-scripts/vpn-bot-protocol-install:2542,2606	no_answer	Модули: установка протокола	no answer	нет ответа
-scripts/vpn-bot-protocol-install:2543	over_http	Модули: установка протокола	 over HTTP/{version}	 по HTTP/{version}
-scripts/vpn-bot-protocol-install:2549	xray_run_test_ok	Модули: установка протокола	xray run -test: ok	настройки Xray верны
-scripts/vpn-bot-protocol-install:2549	xray_run_test_exit	Модули: установка протокола	xray run -test: exit {rc} {out}	настройки Xray с ошибкой: код {rc} {out}
-scripts/vpn-bot-protocol-install:2554	xray_vless	Модули: установка протокола	xray vless-in	Xray, вход VLESS
-scripts/vpn-bot-protocol-install:2554	xray_api	Модули: установка протокола	xray api	API Xray
-scripts/vpn-bot-protocol-install:2555	xray_xhttp	Модули: установка протокола	xray xhttp	Xray, вход XHTTP
-scripts/vpn-bot-protocol-install:2557,2599	listens	Модули: установка протокола	{who} listens on {addr}	{who}: слушает {addr}
-scripts/vpn-bot-protocol-install:2557,2599	nothing_listens_2	Модули: установка протокола	nothing listens on {addr} ({who})	{addr} никто не слушает ({who})
-scripts/vpn-bot-protocol-install:2567	servernames	Модули: установка протокола	serverNames {names} {domain} {domain2}	serverNames {names} {domain} {domain2}
-scripts/vpn-bot-protocol-install:2569	include	Модули: установка протокола	include	содержит
-scripts/vpn-bot-protocol-install:2569	do_not_include	Модули: установка протокола	do NOT include	не содержит
-scripts/vpn-bot-protocol-install:2573	xray_short_id_shortid_vless	Модули: установка протокола	XRAY_SHORT_ID is a shortId of vless-in	XRAY_SHORT_ID есть в настройках Xray
-scripts/vpn-bot-protocol-install:2573	xray_short_id_not_shortids	Модули: установка протокола	XRAY_SHORT_ID is not in shortIds	XRAY_SHORT_ID нет в shortIds
-scripts/vpn-bot-protocol-install:2582	xray_reality_public_key_public_half	Модули: установка протокола	XRAY_REALITY_PUBLIC_KEY is the public half of the REALITY key	XRAY_REALITY_PUBLIC_KEY подходит к закрытому ключу REALITY
-scripts/vpn-bot-protocol-install:2583	xray_reality_public_key_does_not	Модули: установка протокола	XRAY_REALITY_PUBLIC_KEY does NOT match the REALITY private key	XRAY_REALITY_PUBLIC_KEY НЕ подходит к закрытому ключу REALITY
-scripts/vpn-bot-protocol-install:2593	hysteria_listens_udp	Модули: установка протокола	hysteria listens on UDP :{hy2_public_port}	Hysteria2 слушает порт UDP {hy2_public_port}
-scripts/vpn-bot-protocol-install:2595	nothing_listens_udp	Модули: установка протокола	nothing listens on UDP :{hy2_public_port}	порт UDP {hy2_public_port} никто не слушает
-scripts/vpn-bot-protocol-install:2597	hysteria_trafficstats	Модули: установка протокола	hysteria trafficStats	статистика Hysteria2
-scripts/vpn-bot-protocol-install:2605	vpnbot_hy2_auth_healthz	Модули: установка протокола	vpnbot-hy2-auth /healthz → {code}{code2}	vpnbot-hy2-auth отвечает: {code}{code2}
-scripts/vpn-bot-protocol-install:2607	vpn_db_not_readable	Модули: установка протокола	 (vpn.db not readable?)	 (возможно, не читается база)
-scripts/vpn-bot-protocol-install:2614	holds_bot_certificate	Модули: установка протокола	{hy2_cert} holds the bot's certificate	в {hy2_cert} лежит сертификат бота
-scripts/vpn-bot-protocol-install:2616	not_registry_pair_vpn_bot_cert	Модули: установка протокола	{hy2_cert} is not the registry's pair (vpn-bot-cert status)	в {hy2_cert} не сертификат бота
-scripts/vpn-bot-protocol-install:2620	warp_deployed	Модули: установка протокола	{hy2_mark_unit} {active} (WARP is deployed)	{hy2_mark_unit}: {active} (WARP установлен)
-scripts/vpn-bot-protocol-install:2622	active	Модули: установка протокола	active	работает
-scripts/vpn-bot-protocol-install:2622	not_active_3	Модули: установка протокола	NOT active	НЕ работает
-scripts/vpn-bot-protocol-install:2629	danted_v_ok	Модули: установка протокола	danted -V: ok	настройки SOCKS5 верны
-scripts/vpn-bot-protocol-install:2629	danted_v_exit	Модули: установка протокола	danted -V: exit {rc} {out}	настройки SOCKS5 с ошибкой: код {rc} {out}
-scripts/vpn-bot-protocol-install:2634	danted_listens	Модули: установка протокола	danted listens on :{port}	SOCKS5 слушает порт {port}
-scripts/vpn-bot-protocol-install:2634	nothing_listens_tcp	Модули: установка протокола	nothing listens on TCP :{port}	порт TCP {port} никто не слушает
-scripts/vpn-bot-protocol-install:2703	domain_plan	Модули: установка протокола	{protocol}: {state}, domain {domain}, plan {sha256}	{protocol}: {state}, домен {domain}, план {sha256}
-scripts/vpn-bot-protocol-install:2707	blocking		  BLOCKING: {b}	—
-scripts/vpn-bot-protocol-install:2707	warning		  warning: {w}	—
-scripts/vpn-bot-protocol-install:2775	last_install_committed_verified_remove_proto	Модули: установка протокола	the last install is committed (verified): remove the protocol with vpn-bot-protocol-uninstall	последняя установка уже закреплена. Чтобы убрать протокол, удалите его в «Модули протоколов»
-scripts/vpn-bot-protocol-install:2778	nothing_roll_back	Модули: установка протокола	nothing to roll back	возвращать нечего
-scripts/vpn-bot-protocol-install:2781	rolled_back	Модули: установка протокола	rolled back	всё возвращено
-scripts/vpn-bot-protocol-install:2789	nothing_commit_journal_state	Модули: установка протокола	nothing to commit (journal state {state})	закреплять нечего (состояние {state})
-scripts/vpn-bot-protocol-install:2796	refused	Модули: установка протокола	refused: {exc}	отказ: {exc}
-scripts/vpn-bot-protocol-install:2799	cannot	Модули: установка протокола	cannot: {exc}	не получилось: {exc}
+scripts/vpn-bot-protocol-install:1562	env_package_unit	Модули: установка протокола	.env {key}={have}: the package's unit is {want}	.env {key}={have}, а служба пакета называется {want}
+scripts/vpn-bot-protocol-install:1566	env_socks5_port_not_port	Модули: установка протокола	.env SOCKS5_PORT={port} is not a port	.env SOCKS5_PORT={port}: это не порт
+scripts/vpn-bot-protocol-install:1575	apt_get_install_dante_server_policy	Модули: установка протокола	apt-get install dante-server; policy-rc.d keeps it stopped	установить dante-server; до настройки он не запустится
+scripts/vpn-bot-protocol-install:1582	no_default_route_wan_device_danted	Модули: установка протокола	no default route: the WAN device for danted's `external:` is not known	нет маршрута по умолчанию: неизвестно, через какой интерфейс выпускать SOCKS5
+scripts/vpn-bot-protocol-install:1586	symlink_8	Модули: установка протокола	{socks_conf} is a symlink	{socks_conf} — символическая ссылка
+scripts/vpn-bot-protocol-install:1589	from_port_external_socksmethod_username	Модули: установка протокола	from {repo_socks_conf}: port {port}, external {external}, socksmethod username	по шаблону {repo_socks_conf}: порт {port}, выход {external}, вход по логину
+scripts/vpn-bot-protocol-install:1592	as_installer_writes	Модули: установка протокола	as the installer writes it	уже такой, как нужен
+scripts/vpn-bot-protocol-install:1594	ours_another_port_external	Модули: установка протокола	ours, another port or external	создан ботом, но с другим портом или выходом
+scripts/vpn-bot-protocol-install:1596	operator_danted_conf_kept	Модули: установка протокола	an operator's danted.conf: kept	danted.conf настроен вручную, остаётся
+scripts/vpn-bot-protocol-install:1597	not_installer_kept_as	Модули: установка протокола	{socks_conf} is not this installer's: kept as it is	{socks_conf} настроен не ботом, остаётся как есть
+scripts/vpn-bot-protocol-install:1600	warp_ordering_drop_deploy_sh_managed	Модули: установка протокола	the WARP ordering drop-in (deploy.sh's MANAGED_HOST_FILES entry, gate=SOCKS5 — the same bytes)	порядок запуска относительно WARP (ставится обновлением бота)
+scripts/vpn-bot-protocol-install:1606	enable_restart	Модули: установка протокола	enable, restart	включить и перезапустить
+scripts/vpn-bot-protocol-install:1611	domain_not_lowercase_dns_name	Модули: установка протокола	--domain {wanted_domain} is not a lowercase DNS name	{wanted_domain} — не имя DNS строчными буквами
+scripts/vpn-bot-protocol-install:1627	does_not_exist_2	Модули: установка протокола	{env_file} does not exist	файла {env_file} нет
+scripts/vpn-bot-protocol-install:1713	backup_check_missing_from	Модули: установка протокола	backup check: {missing} missing from {archive}	копия {archive} неполная, в ней нет {missing}
+scripts/vpn-bot-protocol-install:1721	selftest_fault_injected_after_step		selftest fault injected after step {step}	—
+scripts/vpn-bot-protocol-install:1727	systemctl_failed_exit_2	Модули: установка протокола	systemctl {args} failed (exit {rc}): {out}	команда systemctl {args} завершилась с ошибкой (код {rc}). {out}
+scripts/vpn-bot-protocol-install:1750	not_active_after_enable_now	Модули: установка протокола	{nginx_unit} is not active after enable --now	{nginx_unit} не заработал
+scripts/vpn-bot-protocol-install:1758	registry_pair_shared_not_undone_rollback	Модули: установка протокола	the registry's pair: shared, not undone by a rollback	общий сертификат: при откате остаётся
+scripts/vpn-bot-protocol-install:1761,2188	vpn_bot_cert_deploy_failed_exit	Модули: установка протокола	vpn-bot-cert deploy failed (exit {rc}): {out}	сертификат не разложен (код {rc}). {out}
+scripts/vpn-bot-protocol-install:1765,2192	not_there_after_vpn_bot_cert	Модули: установка протокола	{path} is not there after vpn-bot-cert deploy	после раскладки сертификата нет файла {path}
+scripts/vpn-bot-protocol-install:1797	nginx_t_refused_self_steal_vhost	Модули: установка протокола	nginx -t refused the self-steal vhost (exit {rc}): {out}	nginx не принял сайт для REALITY (код {rc}). {out}
+scripts/vpn-bot-protocol-install:1832	selftest_no_vpn_bot_protocol_install		selftest: no {name} in VPN_BOT_PROTOCOL_INSTALL_SELFTEST_RELEASES	—
+scripts/vpn-bot-protocol-install:1838	larger_than_bytes_2	Модули: установка протокола	{url}: larger than {max_download} bytes	{url}: файл больше {max_download} байт
+scripts/vpn-bot-protocol-install:1877,2095	cannot_download	Модули: установка протокола	cannot download {url}: {exc}	не удалось скачать {url}: {exc}
+scripts/vpn-bot-protocol-install:1881	sha256_not_pinned_refusing_install_2	Модули: установка протокола	{asset}: sha256 {got} is not the pinned {want} — refusing to install it	{asset}: контрольная сумма не совпала ({got} вместо {want}). Файл не установлен
+scripts/vpn-bot-protocol-install:1884	release_dgst_says_download	Модули: установка протокола	{asset}: the release's .dgst says {published}, the download is {got}	{asset}: контрольная сумма не совпала с суммой версии ({published} и {got})
+scripts/vpn-bot-protocol-install:1891	does_not_hold_xray	Модули: установка протокола	{asset} does not hold xray and {xray_geo}	в {asset} нет xray или {xray_geo}
+scripts/vpn-bot-protocol-install:1907	version_failed_exit	Модули: установка протокола	{xray_bin} version failed (exit {rc}): {out}	{xray_bin} не запускается (код {rc}). {out}
+scripts/vpn-bot-protocol-install:1939	xray_x25519_failed_exit	Модули: установка протокола	xray x25519 failed (exit {rc})	Xray не создал ключи (код {rc})
+scripts/vpn-bot-protocol-install:1946	xray_x25519_printed_public_key_not	Модули: установка протокола	xray x25519 printed a public key that is not the private key's	Xray создал ключи, которые не подходят друг к другу
+scripts/vpn-bot-protocol-install:1962	xray_run_test_refused_generated_config	Модули: установка протокола	xray run -test refused the generated config (exit {rc}): {out}	Xray не принял новые настройки (код {rc}). {out}
+scripts/vpn-bot-protocol-install:1992	no_generated_value	Модули: установка протокола	no generated value for {empty}	не создано значение для {empty}
+scripts/vpn-bot-protocol-install:1999	edit_env_would_change_more_than	Модули: установка протокола	the edit of .env would change more than the planned keys	правка .env задела бы лишние ключи. Она отменена
+scripts/vpn-bot-protocol-install:2059	groupadd_failed_exit	Модули: установка протокола	groupadd {bot_user} failed (exit {rc}): {out}	группа {bot_user} не создана (код {rc}). {out}
+scripts/vpn-bot-protocol-install:2064	useradd_failed_exit	Модули: установка протокола	useradd {bot_user} failed (exit {rc}): {out}	пользователь {bot_user} не создан (код {rc}). {out}
+scripts/vpn-bot-protocol-install:2074	vpn_bot_db_perms_failed_exit	Модули: установка протокола	vpn-bot-db-perms failed (exit {rc}): {out}	права на базу не выданы (код {rc}). {out}
+scripts/vpn-bot-protocol-install:2084	useradd_failed_exit_2	Модули: установка протокола	useradd {hy2_user} failed (exit {rc}): {out}	пользователь {hy2_user} не создан (код {rc}). {out}
+scripts/vpn-bot-protocol-install:2103	sha256_not_pinned_refusing_install_3	Модули: установка протокола	{sums_name}: sha256 {got} is not the pinned {want} — refusing to install it	{sums_name}: контрольная сумма не совпала ({got} вместо {want}). Файл не установлен
+scripts/vpn-bot-protocol-install:2106	release_says_download	Модули: установка протокола	{sums_name}: the release's {rsplit} says {published}, the download is {got}	{sums_name}: контрольная сумма {rsplit} не совпала ({published} и {got})
+scripts/vpn-bot-protocol-install:2121	version_failed_exit_2	Модули: установка протокола	{hy2_bin} version failed (exit {rc}): {out}	{hy2_bin} не запускается (код {rc}). {out}
+scripts/vpn-bot-protocol-install:2183	registry_pair_shared_not_undone_reader	Модули: установка протокола	the registry's pair: shared, not undone (the reader's files go with /etc/hysteria)	общий сертификат: при откате остаётся (файлы в /etc/hysteria удалятся)
+scripts/vpn-bot-protocol-install:2224	danted_v_refused_exit	Модули: установка протокола	danted -V refused {socks_conf} (exit {rc}): {out}	SOCKS5 не принял настройки {socks_conf} (код {rc}). {out}
+scripts/vpn-bot-protocol-install:2262	apt_get_install_failed_exit	Модули: установка протокола	apt-get install {package} failed (exit {rc}): {out}	пакет {package} не установился (код {rc}). {out}
+scripts/vpn-bot-protocol-install:2269	not_installed_after_apt_get_install	Модули: установка протокола	{package} is not installed after apt-get install	пакета {package} нет после установки
+scripts/vpn-bot-protocol-install:2327	another_protocol_install_uninstall_running	Модули: установка протокола	another protocol install or uninstall is running	уже идёт установка или удаление протокола. Повторите позже
+scripts/vpn-bot-protocol-install:2336	expect_plan_must_64_hex_plan		--expect-plan must be the 64 hex of the plan's sha256	—
+scripts/vpn-bot-protocol-install:2340	host_no_longer_matches_confirmed_plan	Модули: установка протокола	the host no longer matches the confirmed plan	сервер изменился, пока вы смотрели план
+scripts/vpn-bot-protocol-install:2379	not_3	Модули: установка протокола	{rel} is not in {archive}	в копии {archive} нет {rel}
+scripts/vpn-bot-protocol-install:2382	refusing_backup_member	Модули: установка протокола	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
+scripts/vpn-bot-protocol-install:2448	userdel_exit	Модули: установка протокола	userdel {name}: exit {rc}	пользователь {name} не удалён: код {rc}
+scripts/vpn-bot-protocol-install:2469	apt_get_purge_exit	Модули: установка протокола	apt-get purge {pkgs}: exit {rc}	пакеты {pkgs} не удалены: код {rc}
+scripts/vpn-bot-protocol-install:2478	systemctl_reload_nginx_failed_after_rollback	Модули: установка протокола	systemctl reload nginx failed after the rollback	nginx не перечитал настройки после отката
+scripts/vpn-bot-protocol-install:2530,2561,2599,2641	unit_active	Модули: установка протокола	{unit} active	{unit} работает
+scripts/vpn-bot-protocol-install:2530,2561,2599,2641	unit_not_active	Модули: установка протокола	{unit} NOT active	{unit} НЕ работает
+scripts/vpn-bot-protocol-install:2532	nginx_self_steal_listens	Модули: установка протокола	nginx self-steal listens on {selfsteal_listen}	сайт для REALITY слушает {selfsteal_listen}
+scripts/vpn-bot-protocol-install:2534	nothing_listens_nginx_self_steal	Модули: установка протокола	nothing listens on {selfsteal_listen} (nginx self-steal)	{selfsteal_listen} никто не слушает (сайт nginx для REALITY)
+scripts/vpn-bot-protocol-install:2543	127_0_0_1_8443_sni	Модули: установка протокола	127.0.0.1:8443 SNI {domain}: {value}	127.0.0.1:8443, имя {domain}: {value}
+scripts/vpn-bot-protocol-install:2545	certificate_domain	Модули: установка протокола	certificate of the domain	сертификат домена подходит
+scripts/vpn-bot-protocol-install:2545	certificate_not_verified_domain	Модули: установка протокола	certificate NOT verified for the domain	сертификат к домену НЕ подходит
+scripts/vpn-bot-protocol-install:2545	tlsv1_3	Модули: установка протокола	TLSv1.3	TLSv1.3
+scripts/vpn-bot-protocol-install:2545	not_tlsv1_3	Модули: установка протокола	not TLSv1.3	не TLSv1.3
+scripts/vpn-bot-protocol-install:2545	alpn_h2	Модули: установка протокола	ALPN h2	ALPN h2
+scripts/vpn-bot-protocol-install:2545	no_alpn_h2	Модули: установка протокола	no ALPN h2	нет ALPN h2
+scripts/vpn-bot-protocol-install:2550	get_https_8443	Модули: установка протокола	GET https://{domain}:8443/ → {code}{version}	https://{domain}:8443/ → {code}{version}
+scripts/vpn-bot-protocol-install:2551,2615	no_answer	Модули: установка протокола	no answer	нет ответа
+scripts/vpn-bot-protocol-install:2552	over_http	Модули: установка протокола	 over HTTP/{version}	 по HTTP/{version}
+scripts/vpn-bot-protocol-install:2558	xray_run_test_ok	Модули: установка протокола	xray run -test: ok	настройки Xray верны
+scripts/vpn-bot-protocol-install:2558	xray_run_test_exit	Модули: установка протокола	xray run -test: exit {rc} {out}	настройки Xray с ошибкой: код {rc} {out}
+scripts/vpn-bot-protocol-install:2563	xray_vless	Модули: установка протокола	xray vless-in	Xray, вход VLESS
+scripts/vpn-bot-protocol-install:2563	xray_api	Модули: установка протокола	xray api	API Xray
+scripts/vpn-bot-protocol-install:2564	xray_xhttp	Модули: установка протокола	xray xhttp	Xray, вход XHTTP
+scripts/vpn-bot-protocol-install:2566,2608	listens	Модули: установка протокола	{who} listens on {addr}	{who}: слушает {addr}
+scripts/vpn-bot-protocol-install:2566,2608	nothing_listens_2	Модули: установка протокола	nothing listens on {addr} ({who})	{addr} никто не слушает ({who})
+scripts/vpn-bot-protocol-install:2576	servernames	Модули: установка протокола	serverNames {names} {domain} {domain2}	serverNames {names} {domain} {domain2}
+scripts/vpn-bot-protocol-install:2578	include	Модули: установка протокола	include	содержит
+scripts/vpn-bot-protocol-install:2578	do_not_include	Модули: установка протокола	do NOT include	не содержит
+scripts/vpn-bot-protocol-install:2582	xray_short_id_shortid_vless	Модули: установка протокола	XRAY_SHORT_ID is a shortId of vless-in	XRAY_SHORT_ID есть в настройках Xray
+scripts/vpn-bot-protocol-install:2582	xray_short_id_not_shortids	Модули: установка протокола	XRAY_SHORT_ID is not in shortIds	XRAY_SHORT_ID нет в shortIds
+scripts/vpn-bot-protocol-install:2591	xray_reality_public_key_public_half	Модули: установка протокола	XRAY_REALITY_PUBLIC_KEY is the public half of the REALITY key	XRAY_REALITY_PUBLIC_KEY подходит к закрытому ключу REALITY
+scripts/vpn-bot-protocol-install:2592	xray_reality_public_key_does_not	Модули: установка протокола	XRAY_REALITY_PUBLIC_KEY does NOT match the REALITY private key	XRAY_REALITY_PUBLIC_KEY НЕ подходит к закрытому ключу REALITY
+scripts/vpn-bot-protocol-install:2602	hysteria_listens_udp	Модули: установка протокола	hysteria listens on UDP :{hy2_public_port}	Hysteria2 слушает порт UDP {hy2_public_port}
+scripts/vpn-bot-protocol-install:2604	nothing_listens_udp	Модули: установка протокола	nothing listens on UDP :{hy2_public_port}	порт UDP {hy2_public_port} никто не слушает
+scripts/vpn-bot-protocol-install:2606	hysteria_trafficstats	Модули: установка протокола	hysteria trafficStats	статистика Hysteria2
+scripts/vpn-bot-protocol-install:2614	vpnbot_hy2_auth_healthz	Модули: установка протокола	vpnbot-hy2-auth /healthz → {code}{code2}	vpnbot-hy2-auth отвечает: {code}{code2}
+scripts/vpn-bot-protocol-install:2616	vpn_db_not_readable	Модули: установка протокола	 (vpn.db not readable?)	 (возможно, не читается база)
+scripts/vpn-bot-protocol-install:2623	holds_bot_certificate	Модули: установка протокола	{hy2_cert} holds the bot's certificate	в {hy2_cert} лежит сертификат бота
+scripts/vpn-bot-protocol-install:2625	not_registry_pair_vpn_bot_cert	Модули: установка протокола	{hy2_cert} is not the registry's pair (vpn-bot-cert status)	в {hy2_cert} не сертификат бота
+scripts/vpn-bot-protocol-install:2629	warp_deployed	Модули: установка протокола	{hy2_mark_unit} {active} (WARP is deployed)	{hy2_mark_unit}: {active} (WARP установлен)
+scripts/vpn-bot-protocol-install:2631	active	Модули: установка протокола	active	работает
+scripts/vpn-bot-protocol-install:2631	not_active_3	Модули: установка протокола	NOT active	НЕ работает
+scripts/vpn-bot-protocol-install:2638	danted_v_ok	Модули: установка протокола	danted -V: ok	настройки SOCKS5 верны
+scripts/vpn-bot-protocol-install:2638	danted_v_exit	Модули: установка протокола	danted -V: exit {rc} {out}	настройки SOCKS5 с ошибкой: код {rc} {out}
+scripts/vpn-bot-protocol-install:2643	danted_listens	Модули: установка протокола	danted listens on :{port}	SOCKS5 слушает порт {port}
+scripts/vpn-bot-protocol-install:2643	nothing_listens_tcp	Модули: установка протокола	nothing listens on TCP :{port}	порт TCP {port} никто не слушает
+scripts/vpn-bot-protocol-install:2712	domain_plan	Модули: установка протокола	{protocol}: {state}, domain {domain}, plan {sha256}	{protocol}: {state}, домен {domain}, план {sha256}
+scripts/vpn-bot-protocol-install:2716	blocking		  BLOCKING: {b}	—
+scripts/vpn-bot-protocol-install:2716	warning		  warning: {w}	—
+scripts/vpn-bot-protocol-install:2784	last_install_committed_verified_remove_proto	Модули: установка протокола	the last install is committed (verified): remove the protocol with vpn-bot-protocol-uninstall	последняя установка уже закреплена. Чтобы убрать протокол, удалите его в «Модули протоколов»
+scripts/vpn-bot-protocol-install:2787	nothing_roll_back	Модули: установка протокола	nothing to roll back	возвращать нечего
+scripts/vpn-bot-protocol-install:2790	rolled_back	Модули: установка протокола	rolled back	всё возвращено
+scripts/vpn-bot-protocol-install:2798	nothing_commit_journal_state	Модули: установка протокола	nothing to commit (journal state {state})	закреплять нечего (состояние {state})
+scripts/vpn-bot-protocol-install:2805	refused	Модули: установка протокола	refused: {exc}	отказ: {exc}
+scripts/vpn-bot-protocol-install:2808	cannot	Модули: установка протокола	cannot: {exc}	не получилось: {exc}
 scripts/wizard/vpn-bot-wizard:76	missing_value		{flag}: missing value	—
 scripts/wizard/vpn-bot-wizard:87	unexpected_argument_2		unexpected argument {flag}	—
 scripts/wizard/vpn-bot-wizard:89	need_mode_m_run_n_phase		need --mode M --run N --phase plan|execute	—
@@ -1476,146 +1481,148 @@ scripts/wizard/vpn-bot-wizard-core:1202	again	Мастер настройки: X
 scripts/wizard/vpn-bot-wizard-core:1207	rollback_incomplete	Мастер настройки: Xray / Hysteria2	rollback incomplete: {errors}	прежний сайт возвращён не полностью: {errors}
 scripts/wizard/vpn-bot-wizard-core:1209	rolled_back_2	Мастер настройки: Xray / Hysteria2	rolled back: {done}	возвращено: {done}
 scripts/wizard/vpn-bot-wizard-core:1210	nothing_had_changed_swap_never_happened	Мастер настройки: Xray / Hysteria2	nothing had changed (the swap never happened)	ничего не менялось (до замены не дошло)
-scripts/wizard/vpn-bot-wizard-domain:213	not_regular_file_3	Мастер настройки: смена домена	{env_file} is not a regular file	{env_file} — не обычный файл
-scripts/wizard/vpn-bot-wizard-domain:226	env_changed_since_plan_no_longer	Мастер настройки: смена домена	.env changed since the plan: {missing} no longer hold the planned value	.env изменился, пока вы смотрели план: {missing}. Начните заново
-scripts/wizard/vpn-bot-wizard-domain:281	cannot_read_3	Мастер настройки: смена домена	cannot read: {exc}	файл не читается: {exc}
-scripts/wizard/vpn-bot-wizard-domain:283	not_json_object	Мастер настройки: смена домена	not a JSON object	файл повреждён (не JSON)
-scripts/wizard/vpn-bot-wizard-domain:292	xray_config	Мастер настройки: смена домена	Xray's config {path}: {error}	настройки Xray {path}: {error}
-scripts/wizard/vpn-bot-wizard-domain:297	xray_inbound_servernames_not_list	Мастер настройки: смена домена	Xray inbound {tag}: serverNames is not a list	Xray, вход {tag}: список serverNames повреждён
-scripts/wizard/vpn-bot-wizard-domain:308	xray_inbound_servernames_have_no_new	Мастер настройки: смена домена	Xray inbound {tag}: serverNames {orphans} have no new counterpart there — «Добавить новый домен» first	Xray, вход {tag}: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
-scripts/wizard/vpn-bot-wizard-domain:312	xray_inbound_no_servername_would_left	Мастер настройки: смена домена	Xray inbound {tag}: no serverName would be left	Xray, вход {tag}: не осталось бы ни одного имени
-scripts/wizard/vpn-bot-wizard-domain:343	held_bot_writing_xray_config_try	Мастер настройки: смена домена	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
-scripts/wizard/vpn-bot-wizard-domain:356	before		before	—
-scripts/wizard/vpn-bot-wizard-domain:356	after		after	—
-scripts/wizard/vpn-bot-wizard-domain:366	xray_inbound_has_no_realitysettings_any	Мастер настройки: смена домена	Xray inbound {tag} has no realitySettings any more	Xray, вход {tag}: настройки REALITY пропали
-scripts/wizard/vpn-bot-wizard-domain:372	xray_inbound_servernames_not_changed_hand	Мастер настройки: смена домена	Xray inbound {tag}: serverNames are {now}, not {change} — changed by hand since the plan	Xray, вход {tag}: сейчас serverNames {now}, а ожидались {change}. Их кто-то изменил, начните заново
-scripts/wizard/vpn-bot-wizard-domain:385	xray_run_test_refused_config	Мастер настройки: смена домена	xray run -test refused the config: {out}	Xray не принял новые настройки. {out}
-scripts/wizard/vpn-bot-wizard-domain:397	xray_did_not_come_back_after	Мастер настройки: смена домена	xray did not come back after the restart: {out}	Xray не заработал после перезапуска. {out}
-scripts/wizard/vpn-bot-wizard-domain:472	vhosts_listen_which_one_edit_cannot	Мастер настройки: смена домена	{count} vhosts listen on {selfsteal}: {found} — which one to edit cannot be told	на {selfsteal} сразу несколько сайтов nginx ({count}): {found}. Непонятно, какой менять
-scripts/wizard/vpn-bot-wizard-domain:479	server_name_directives_vhost_edit_hand	Мастер настройки: смена домена	{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand	{path}: у сайта на {selfsteal} несколько server_name ({count}). Исправьте его вручную
-scripts/wizard/vpn-bot-wizard-domain:497	nginx_server_name_have_no_new	Мастер настройки: смена домена	nginx server_name {orphans} have no new counterpart — «Добавить новый домен» first	nginx: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
-scripts/wizard/vpn-bot-wizard-domain:501	nginx_no_server_name_would_left	Мастер настройки: смена домена	nginx: no server_name would be left	nginx: не осталось бы ни одного имени
-scripts/wizard/vpn-bot-wizard-domain:515	server_name_not_any_more_changed	Мастер настройки: смена домена	{path}: server_name is not {before} any more — changed since the plan	{path}: server_name уже не {before}. Его кто-то изменил, начните заново
-scripts/wizard/vpn-bot-wizard-domain:518	server_name		{text}server_name {after};{text2}	—
-scripts/wizard/vpn-bot-wizard-domain:535	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
-scripts/wizard/vpn-bot-wizard-domain:544	not_found_3		{argv}: not found	—
-scripts/wizard/vpn-bot-wizard-domain:552	timed_out_after_process_group_killed		"{partial}
+scripts/wizard/vpn-bot-wizard-domain:215	not_regular_file_3	Мастер настройки: смена домена	{env_file} is not a regular file	{env_file} — не обычный файл
+scripts/wizard/vpn-bot-wizard-domain:228	env_changed_since_plan_no_longer	Мастер настройки: смена домена	.env changed since the plan: {missing} no longer hold the planned value	.env изменился, пока вы смотрели план: {missing}. Начните заново
+scripts/wizard/vpn-bot-wizard-domain:283	cannot_read_3	Мастер настройки: смена домена	cannot read: {exc}	файл не читается: {exc}
+scripts/wizard/vpn-bot-wizard-domain:285	not_json_object	Мастер настройки: смена домена	not a JSON object	файл повреждён (не JSON)
+scripts/wizard/vpn-bot-wizard-domain:294	xray_config	Мастер настройки: смена домена	Xray's config {path}: {error}	настройки Xray {path}: {error}
+scripts/wizard/vpn-bot-wizard-domain:299	xray_inbound_servernames_not_list	Мастер настройки: смена домена	Xray inbound {tag}: serverNames is not a list	Xray, вход {tag}: список serverNames повреждён
+scripts/wizard/vpn-bot-wizard-domain:310	xray_inbound_servernames_have_no_new	Мастер настройки: смена домена	Xray inbound {tag}: serverNames {orphans} have no new counterpart there — «Добавить новый домен» first	Xray, вход {tag}: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
+scripts/wizard/vpn-bot-wizard-domain:314	xray_inbound_no_servername_would_left	Мастер настройки: смена домена	Xray inbound {tag}: no serverName would be left	Xray, вход {tag}: не осталось бы ни одного имени
+scripts/wizard/vpn-bot-wizard-domain:345	held_bot_writing_xray_config_try	Мастер настройки: смена домена	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
+scripts/wizard/vpn-bot-wizard-domain:358	before		before	—
+scripts/wizard/vpn-bot-wizard-domain:358	after		after	—
+scripts/wizard/vpn-bot-wizard-domain:368	xray_inbound_has_no_realitysettings_any	Мастер настройки: смена домена	Xray inbound {tag} has no realitySettings any more	Xray, вход {tag}: настройки REALITY пропали
+scripts/wizard/vpn-bot-wizard-domain:374	xray_inbound_servernames_not_changed_hand	Мастер настройки: смена домена	Xray inbound {tag}: serverNames are {now}, not {change} — changed by hand since the plan	Xray, вход {tag}: сейчас serverNames {now}, а ожидались {change}. Их кто-то изменил, начните заново
+scripts/wizard/vpn-bot-wizard-domain:387	xray_run_test_refused_config	Мастер настройки: смена домена	xray run -test refused the config: {out}	Xray не принял новые настройки. {out}
+scripts/wizard/vpn-bot-wizard-domain:399	xray_did_not_come_back_after	Мастер настройки: смена домена	xray did not come back after the restart: {out}	Xray не заработал после перезапуска. {out}
+scripts/wizard/vpn-bot-wizard-domain:456,587,1118	exit_3	Мастер настройки: смена домена	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-domain:457	vpn_bot_site_vhost_failed	Мастер настройки: смена домена	vpn-bot-site did not name the site's vhost: {out}	не удалось узнать, какой сайт nginx служит приманкой: {out}
+scripts/wizard/vpn-bot-wizard-domain:472	server_name_directives_vhost_edit_hand	Мастер настройки: смена домена	{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand	{path}: у сайта на {selfsteal} несколько server_name ({count}). Исправьте его вручную
+scripts/wizard/vpn-bot-wizard-domain:487	vhost_link_out_of_nginx	Мастер настройки: смена домена	{path} is a link to a file outside {nginx_dir} — edit its server_name by hand	{path} ведёт на файл вне {nginx_dir}. Измените server_name в нём вручную
+scripts/wizard/vpn-bot-wizard-domain:509	nginx_server_name_have_no_new	Мастер настройки: смена домена	nginx server_name {orphans} have no new counterpart — «Добавить новый домен» first	nginx: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»
+scripts/wizard/vpn-bot-wizard-domain:513	nginx_no_server_name_would_left	Мастер настройки: смена домена	nginx: no server_name would be left	nginx: не осталось бы ни одного имени
+scripts/wizard/vpn-bot-wizard-domain:524	server_name_not_any_more_changed	Мастер настройки: смена домена	{path}: server_name is not {before} any more — changed since the plan	{path}: server_name уже не {before}. Его кто-то изменил, начните заново
+scripts/wizard/vpn-bot-wizard-domain:527	server_name		{text}server_name {after};{text2}	—
+scripts/wizard/vpn-bot-wizard-domain:544	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
+scripts/wizard/vpn-bot-wizard-domain:553	not_found_3		{argv}: not found	—
+scripts/wizard/vpn-bot-wizard-domain:561	timed_out_after_process_group_killed		"{partial}
 {argv}: timed out after {timeout}s (its process group killed)"	—
-scripts/wizard/vpn-bot-wizard-domain:574,1100	exit_3	Мастер настройки: смена домена	exit {rc}	код выхода {rc}
-scripts/wizard/vpn-bot-wizard-domain:596	vpn_bot_cert_status_failed	Мастер настройки: смена домена	vpn-bot-cert status failed: {out}	состояние сертификата не прочитано. {out}
-scripts/wizard/vpn-bot-wizard-domain:617	no_acme_sh_domain_bot_yet_3	Мастер настройки: смена домена	no acme.sh domain is the bot's yet — «🔐 Сертификат и DNS» → adopt it first	бот ещё не управляет сертификатом. Откройте «🔐 Сертификат и DNS» и примите его
-scripts/wizard/vpn-bot-wizard-domain:619	bot_has_no_readable_cloudflare_token_2	Мастер настройки: смена домена	the bot has no readable Cloudflare token — «🔐 Сертификат и DNS» → token	у бота нет рабочего токена Cloudflare. Задайте его: «🔐 Сертификат и DNS» → «Токен Cloudflare»
-scripts/wizard/vpn-bot-wizard-domain:623	certificate_carries_no_name	Мастер настройки: смена домена	the certificate ({names}) carries no name of {old}	в сертификате ({names}) нет имён {old}
-scripts/wizard/vpn-bot-wizard-domain:633	certificate_have_no_new_counterpart_first	Мастер настройки: смена домена	the certificate's {orphans} have no new counterpart in it — «Добавить новый домен» first	в сертификате нет новых имён для {orphans}. Сначала выполните «Добавить новый домен»
-scripts/wizard/vpn-bot-wizard-domain:646	certificate_would_carry_no_name	Мастер настройки: смена домена	the certificate would carry no name	в сертификате не осталось бы имён
-scripts/wizard/vpn-bot-wizard-domain:649	not_zone_vpn_bot_cert_validates	Мастер настройки: смена домена	not in the zone(s) {zones}: {outside} — vpn-bot-cert validates a name only in a Cloudflare zone of the bot's token	не входят в зоны Cloudflare {zones}: {outside}. Сертификат можно выпустить только на имена из зон, которые видит токен бота
-scripts/wizard/vpn-bot-wizard-domain:652	names_vpn_bot_cert_issues_most	Мастер настройки: смена домена	{count} names — vpn-bot-cert issues at most {max_cert_names}	имён {count}, а в одном сертификате может быть до {max_cert_names}
-scripts/wizard/vpn-bot-wizard-domain:687	old_domain_new_one_cloudflare_zone	Мастер настройки: смена домена	the old domain, the new one and the Cloudflare zone are needed (the bot passes them)	не переданы старый домен, новый домен и зона Cloudflare. Начните с экрана «Смена домена»
-scripts/wizard/vpn-bot-wizard-domain:689	old_new_domain_same	Мастер настройки: смена домена	the old and the new domain are the same	старый и новый домен совпадают
-scripts/wizard/vpn-bot-wizard-domain:691	one_under_other_domain_change_moves	Мастер настройки: смена домена	{new} and {old}: one is under the other — a domain change moves between two separate names	{new} и {old}: один вложен в другой, а нужны два отдельных имени
-scripts/wizard/vpn-bot-wizard-domain:694	not_zone_2	Мастер настройки: смена домена	{new} is not in the zone {zone}	{new} не входит в зону {zone}
-scripts/wizard/vpn-bot-wizard-domain:696	not_zone_3	Мастер настройки: смена домена	{old} is not in the zone {old_zone}{old_zone2}	{old} не входит в зону {old_zone}{old_zone2}
-scripts/wizard/vpn-bot-wizard-domain:698	move_between_zones_names_old_domain	Мастер настройки: смена домена	 — a move between zones names the old domain's zone (old_zone)	. Если домены в разных зонах, нужна и зона старого домена
-scripts/wizard/vpn-bot-wizard-domain:709	env_still_names_first	Мастер настройки: смена домена	.env still names {old} ({still}) — «Добавить новый домен» first	в .env ещё остался {old} ({still}). Сначала выполните «Добавить новый домен»
-scripts/wizard/vpn-bot-wizard-domain:712	xray_not_installed_here_no_servernames	Мастер настройки: смена домена	Xray is not installed here ({path}): no serverNames to change	Xray не установлен ({path}): менять в нём нечего
-scripts/wizard/vpn-bot-wizard-domain:715	no_nginx_vhost_listens_no_server	Мастер настройки: смена домена	no nginx vhost listens on {selfsteal}: no server_name to change	на {selfsteal} нет сайта nginx: менять в нём нечего
-scripts/wizard/vpn-bot-wizard-domain:740	zones	Мастер настройки: смена домена	zones {zones} → {zones2}	зоны {zones} → {zones2}
-scripts/wizard/vpn-bot-wizard-domain:740	zone	Мастер настройки: смена домена	zone {zone}	зона {zone}
-scripts/wizard/vpn-bot-wizard-domain:742	add_new_domain_grace_both_work	Мастер настройки: смена домена	Add the new domain (grace: both work): {old} → {new} ({where})	Добавляем новый домен (пока работают оба): {old} → {new} ({where})
-scripts/wizard/vpn-bot-wizard-domain:742	finish_domain_change_old_names_go	Мастер настройки: смена домена	Finish the domain change (the old names go): {old} → {new} ({where})	Завершаем смену домена (старые имена уходят): {old} → {new} ({where})
-scripts/wizard/vpn-bot-wizard-domain:743	host_root	Мастер настройки: смена домена	On this host (root):	На сервере:
-scripts/wizard/vpn-bot-wizard-domain:746	certificate	Мастер настройки: смена домена	  certificate: {before}	  сертификат: {before}
-scripts/wizard/vpn-bot-wizard-domain:747	let_encrypt_dns_01_via_cloudflare	Мастер настройки: смена домена	            → {after} — Let's Encrypt, DNS-01 via Cloudflare{count}	            → {after}. Выпускает Let's Encrypt с проверкой через DNS Cloudflare{count}
-scripts/wizard/vpn-bot-wizard-domain:749	both_zones_each_name_own	Мастер настройки: смена домена	 in both zones (each name in its own: {zones})	 в обеих зонах (каждое имя в своей: {zones})
-scripts/wizard/vpn-bot-wizard-domain:751	name_new_acme_sh_domain_old	Мастер настройки: смена домена	    its name {rename_from} → {after}: a new acme.sh domain; the old one is released and moved aside (acme.sh stops renewing it)	    основное имя {rename_from} → {after}: новый домен в acme.sh, старый убирается и больше не продлевается
-scripts/wizard/vpn-bot-wizard-domain:753	readers_get_new_pair	Мастер настройки: смена домена	    readers: {readers} get the new pair	    новый сертификат получат: {readers}
-scripts/wizard/vpn-bot-wizard-domain:754	none_installed	Мастер настройки: смена домена	none installed	никто, служб нет
-scripts/wizard/vpn-bot-wizard-domain:756	certificate_unchanged	Мастер настройки: смена домена	  certificate: {cert_now} — unchanged	  сертификат: {cert_now}, без изменений
-scripts/wizard/vpn-bot-wizard-domain:759	xray_servernames	Мастер настройки: смена домена	  Xray {tag} serverNames: {before}	  Xray {tag}, serverNames: {before}
-scripts/wizard/vpn-bot-wizard-domain:761	xray_run_test_restart_xray	Мастер настройки: смена домена	            → {after} (xray run -test, restart xray)	            → {after} (проверка настроек, перезапуск Xray)
-scripts/wizard/vpn-bot-wizard-domain:764	xray_servernames_unchanged	Мастер настройки: смена домена	  Xray serverNames: unchanged	  Xray, serverNames: без изменений
-scripts/wizard/vpn-bot-wizard-domain:767	nginx_server_name	Мастер настройки: смена домена	  nginx {path} server_name: {before}	  nginx {path}, server_name: {before}
-scripts/wizard/vpn-bot-wizard-domain:769	nginx_t_reload_2	Мастер настройки: смена домена	            → {after} (nginx -t, reload)	            → {after} (проверка настроек, nginx перечитает их)
-scripts/wizard/vpn-bot-wizard-domain:771	nginx_server_name_unchanged	Мастер настройки: смена домена	  nginx server_name: {before} — unchanged	  nginx, server_name: {before}, без изменений
-scripts/wizard/vpn-bot-wizard-domain:774	env_backed_up_first_key	Мастер настройки: смена домена	  .env (backed up first): {count} key(s)	  .env (копия будет сохранена): ключей {count}
-scripts/wizard/vpn-bot-wizard-domain:776	subscription_host_follows_hysteria2_sni_bot	Мастер настройки: смена домена	    the subscription's host follows HYSTERIA2_SNI; the bot and the subscription endpoint restart after a green verify	    адрес подписок берётся из HYSTERIA2_SNI; бот и сервер подписок перезапустятся после проверки
-scripts/wizard/vpn-bot-wizard-domain:778	env_no_key_names	Мастер настройки: смена домена	  .env: no key names {old}	  .env: имени {old} там нет
-scripts/wizard/vpn-bot-wizard-domain:780	dead_man_rolls_xray_nginx_env	Мастер настройки: смена домена	  a dead-man rolls Xray, nginx and .env back in {deadman_seconds} min if the run is lost	  если запуск оборвётся, через {deadman_seconds} мин Xray, nginx и .env вернутся сами
-scripts/wizard/vpn-bot-wizard-domain:782	bot_dns_database_relays	Мастер настройки: смена домена	The bot (DNS, database, relays):	Бот (DNS, база, relay):
-scripts/wizard/vpn-bot-wizard-domain:784	bot_did_not_answer_2	Мастер настройки: смена домена	  — the bot did not answer	  бот не ответил
-scripts/wizard/vpn-bot-wizard-domain:786	nothing_change	Мастер настройки: смена домена	  nothing to change	  менять нечего
-scripts/wizard/vpn-bot-wizard-domain:793	verify_certificate_covers_both_xray_nginx	Мастер настройки: смена домена	Verify: the certificate covers both, Xray and nginx carry both, a TLS handshake on {selfsteal} with {new} and with {old} verifies, .env as planned; then from outside — DoH and a relay's agent with the new SNI. A failure rolls everything back.	Проверка: сертификат, Xray и nginx знают оба домена, на {selfsteal} отвечают и {new}, и {old}, .env как в плане; затем снаружи, через DNS и relay. Если что-то не так, всё вернётся.
-scripts/wizard/vpn-bot-wizard-domain:796	verify_certificate_without_xray_nginx_withou	Мастер настройки: смена домена	Verify: the certificate without {old}, Xray and nginx without it, a TLS handshake with {new} verifies; then from outside. A failure rolls everything back.	Проверка: в сертификате, Xray и nginx нет {old}, а {new} отвечает; затем снаружи. Если что-то не так, всё вернётся.
-scripts/wizard/vpn-bot-wizard-domain:852	bot_did_not_answer_part_plan_2	Мастер настройки: смена домена	the bot did not answer: its part of the plan (DNS, relays) is unknown	бот не ответил, и его часть плана (DNS, relay) неизвестна
-scripts/wizard/vpn-bot-wizard-domain:861	nothing_do_3	Мастер настройки: смена домена	"
+scripts/wizard/vpn-bot-wizard-domain:609	vpn_bot_cert_status_failed	Мастер настройки: смена домена	vpn-bot-cert status failed: {out}	состояние сертификата не прочитано. {out}
+scripts/wizard/vpn-bot-wizard-domain:630	no_acme_sh_domain_bot_yet_3	Мастер настройки: смена домена	no acme.sh domain is the bot's yet — «🔐 Сертификат и DNS» → adopt it first	бот ещё не управляет сертификатом. Откройте «🔐 Сертификат и DNS» и примите его
+scripts/wizard/vpn-bot-wizard-domain:632	bot_has_no_readable_cloudflare_token_2	Мастер настройки: смена домена	the bot has no readable Cloudflare token — «🔐 Сертификат и DNS» → token	у бота нет рабочего токена Cloudflare. Задайте его: «🔐 Сертификат и DNS» → «Токен Cloudflare»
+scripts/wizard/vpn-bot-wizard-domain:636	certificate_carries_no_name	Мастер настройки: смена домена	the certificate ({names}) carries no name of {old}	в сертификате ({names}) нет имён {old}
+scripts/wizard/vpn-bot-wizard-domain:646	certificate_have_no_new_counterpart_first	Мастер настройки: смена домена	the certificate's {orphans} have no new counterpart in it — «Добавить новый домен» first	в сертификате нет новых имён для {orphans}. Сначала выполните «Добавить новый домен»
+scripts/wizard/vpn-bot-wizard-domain:659	certificate_would_carry_no_name	Мастер настройки: смена домена	the certificate would carry no name	в сертификате не осталось бы имён
+scripts/wizard/vpn-bot-wizard-domain:662	not_zone_vpn_bot_cert_validates	Мастер настройки: смена домена	not in the zone(s) {zones}: {outside} — vpn-bot-cert validates a name only in a Cloudflare zone of the bot's token	не входят в зоны Cloudflare {zones}: {outside}. Сертификат можно выпустить только на имена из зон, которые видит токен бота
+scripts/wizard/vpn-bot-wizard-domain:665	names_vpn_bot_cert_issues_most	Мастер настройки: смена домена	{count} names — vpn-bot-cert issues at most {max_cert_names}	имён {count}, а в одном сертификате может быть до {max_cert_names}
+scripts/wizard/vpn-bot-wizard-domain:700	old_domain_new_one_cloudflare_zone	Мастер настройки: смена домена	the old domain, the new one and the Cloudflare zone are needed (the bot passes them)	не переданы старый домен, новый домен и зона Cloudflare. Начните с экрана «Смена домена»
+scripts/wizard/vpn-bot-wizard-domain:702	old_new_domain_same	Мастер настройки: смена домена	the old and the new domain are the same	старый и новый домен совпадают
+scripts/wizard/vpn-bot-wizard-domain:704	one_under_other_domain_change_moves	Мастер настройки: смена домена	{new} and {old}: one is under the other — a domain change moves between two separate names	{new} и {old}: один вложен в другой, а нужны два отдельных имени
+scripts/wizard/vpn-bot-wizard-domain:707	not_zone_2	Мастер настройки: смена домена	{new} is not in the zone {zone}	{new} не входит в зону {zone}
+scripts/wizard/vpn-bot-wizard-domain:709	not_zone_3	Мастер настройки: смена домена	{old} is not in the zone {old_zone}{old_zone2}	{old} не входит в зону {old_zone}{old_zone2}
+scripts/wizard/vpn-bot-wizard-domain:711	move_between_zones_names_old_domain	Мастер настройки: смена домена	 — a move between zones names the old domain's zone (old_zone)	. Если домены в разных зонах, нужна и зона старого домена
+scripts/wizard/vpn-bot-wizard-domain:722	env_still_names_first	Мастер настройки: смена домена	.env still names {old} ({still}) — «Добавить новый домен» first	в .env ещё остался {old} ({still}). Сначала выполните «Добавить новый домен»
+scripts/wizard/vpn-bot-wizard-domain:725	xray_not_installed_here_no_servernames	Мастер настройки: смена домена	Xray is not installed here ({path}): no serverNames to change	Xray не установлен ({path}): менять в нём нечего
+scripts/wizard/vpn-bot-wizard-domain:728	no_nginx_vhost_listens_no_server	Мастер настройки: смена домена	no nginx vhost listens on {selfsteal}: no server_name to change	на {selfsteal} нет сайта nginx: менять в нём нечего
+scripts/wizard/vpn-bot-wizard-domain:733	other_vhost_keeps_old_names	Мастер настройки: смена домена	{path}: another vhost on {selfsteal} is named {names} — not the site's, it is left as it is; change it by hand	{path}: ещё один сайт nginx на {selfsteal} называется {names}. Это не приманка, бот его не меняет. При необходимости исправьте имя вручную
+scripts/wizard/vpn-bot-wizard-domain:758	zones	Мастер настройки: смена домена	zones {zones} → {zones2}	зоны {zones} → {zones2}
+scripts/wizard/vpn-bot-wizard-domain:758	zone	Мастер настройки: смена домена	zone {zone}	зона {zone}
+scripts/wizard/vpn-bot-wizard-domain:760	add_new_domain_grace_both_work	Мастер настройки: смена домена	Add the new domain (grace: both work): {old} → {new} ({where})	Добавляем новый домен (пока работают оба): {old} → {new} ({where})
+scripts/wizard/vpn-bot-wizard-domain:760	finish_domain_change_old_names_go	Мастер настройки: смена домена	Finish the domain change (the old names go): {old} → {new} ({where})	Завершаем смену домена (старые имена уходят): {old} → {new} ({where})
+scripts/wizard/vpn-bot-wizard-domain:761	host_root	Мастер настройки: смена домена	On this host (root):	На сервере:
+scripts/wizard/vpn-bot-wizard-domain:764	certificate	Мастер настройки: смена домена	  certificate: {before}	  сертификат: {before}
+scripts/wizard/vpn-bot-wizard-domain:765	let_encrypt_dns_01_via_cloudflare	Мастер настройки: смена домена	            → {after} — Let's Encrypt, DNS-01 via Cloudflare{count}	            → {after}. Выпускает Let's Encrypt с проверкой через DNS Cloudflare{count}
+scripts/wizard/vpn-bot-wizard-domain:767	both_zones_each_name_own	Мастер настройки: смена домена	 in both zones (each name in its own: {zones})	 в обеих зонах (каждое имя в своей: {zones})
+scripts/wizard/vpn-bot-wizard-domain:769	name_new_acme_sh_domain_old	Мастер настройки: смена домена	    its name {rename_from} → {after}: a new acme.sh domain; the old one is released and moved aside (acme.sh stops renewing it)	    основное имя {rename_from} → {after}: новый домен в acme.sh, старый убирается и больше не продлевается
+scripts/wizard/vpn-bot-wizard-domain:771	readers_get_new_pair	Мастер настройки: смена домена	    readers: {readers} get the new pair	    новый сертификат получат: {readers}
+scripts/wizard/vpn-bot-wizard-domain:772	none_installed	Мастер настройки: смена домена	none installed	никто, служб нет
+scripts/wizard/vpn-bot-wizard-domain:774	certificate_unchanged	Мастер настройки: смена домена	  certificate: {cert_now} — unchanged	  сертификат: {cert_now}, без изменений
+scripts/wizard/vpn-bot-wizard-domain:777	xray_servernames	Мастер настройки: смена домена	  Xray {tag} serverNames: {before}	  Xray {tag}, serverNames: {before}
+scripts/wizard/vpn-bot-wizard-domain:779	xray_run_test_restart_xray	Мастер настройки: смена домена	            → {after} (xray run -test, restart xray)	            → {after} (проверка настроек, перезапуск Xray)
+scripts/wizard/vpn-bot-wizard-domain:782	xray_servernames_unchanged	Мастер настройки: смена домена	  Xray serverNames: unchanged	  Xray, serverNames: без изменений
+scripts/wizard/vpn-bot-wizard-domain:785	nginx_server_name	Мастер настройки: смена домена	  nginx {path} server_name: {before}	  nginx {path}, server_name: {before}
+scripts/wizard/vpn-bot-wizard-domain:787	nginx_t_reload_2	Мастер настройки: смена домена	            → {after} (nginx -t, reload)	            → {after} (проверка настроек, nginx перечитает их)
+scripts/wizard/vpn-bot-wizard-domain:789	nginx_server_name_unchanged	Мастер настройки: смена домена	  nginx server_name: {before} — unchanged	  nginx, server_name: {before}, без изменений
+scripts/wizard/vpn-bot-wizard-domain:792	env_backed_up_first_key	Мастер настройки: смена домена	  .env (backed up first): {count} key(s)	  .env (копия будет сохранена): ключей {count}
+scripts/wizard/vpn-bot-wizard-domain:794	subscription_host_follows_hysteria2_sni_bot	Мастер настройки: смена домена	    the subscription's host follows HYSTERIA2_SNI; the bot and the subscription endpoint restart after a green verify	    адрес подписок берётся из HYSTERIA2_SNI; бот и сервер подписок перезапустятся после проверки
+scripts/wizard/vpn-bot-wizard-domain:796	env_no_key_names	Мастер настройки: смена домена	  .env: no key names {old}	  .env: имени {old} там нет
+scripts/wizard/vpn-bot-wizard-domain:798	dead_man_rolls_xray_nginx_env	Мастер настройки: смена домена	  a dead-man rolls Xray, nginx and .env back in {deadman_seconds} min if the run is lost	  если запуск оборвётся, через {deadman_seconds} мин Xray, nginx и .env вернутся сами
+scripts/wizard/vpn-bot-wizard-domain:800	bot_dns_database_relays	Мастер настройки: смена домена	The bot (DNS, database, relays):	Бот (DNS, база, relay):
+scripts/wizard/vpn-bot-wizard-domain:802	bot_did_not_answer_2	Мастер настройки: смена домена	  — the bot did not answer	  бот не ответил
+scripts/wizard/vpn-bot-wizard-domain:804	nothing_change	Мастер настройки: смена домена	  nothing to change	  менять нечего
+scripts/wizard/vpn-bot-wizard-domain:811	verify_certificate_covers_both_xray_nginx	Мастер настройки: смена домена	Verify: the certificate covers both, Xray and nginx carry both, a TLS handshake on {selfsteal} with {new} and with {old} verifies, .env as planned; then from outside — DoH and a relay's agent with the new SNI. A failure rolls everything back.	Проверка: сертификат, Xray и nginx знают оба домена, на {selfsteal} отвечают и {new}, и {old}, .env как в плане; затем снаружи, через DNS и relay. Если что-то не так, всё вернётся.
+scripts/wizard/vpn-bot-wizard-domain:814	verify_certificate_without_xray_nginx_withou	Мастер настройки: смена домена	Verify: the certificate without {old}, Xray and nginx without it, a TLS handshake with {new} verifies; then from outside. A failure rolls everything back.	Проверка: в сертификате, Xray и nginx нет {old}, а {new} отвечает; затем снаружи. Если что-то не так, всё вернётся.
+scripts/wizard/vpn-bot-wizard-domain:870	bot_did_not_answer_part_plan_2	Мастер настройки: смена домена	the bot did not answer: its part of the plan (DNS, relays) is unknown	бот не ответил, и его часть плана (DNS, relay) неизвестна
+scripts/wizard/vpn-bot-wizard-domain:879	nothing_do_3	Мастер настройки: смена домена	"
 
 Nothing to do: {stage}"	"
 
 Делать нечего: {stage}"
-scripts/wizard/vpn-bot-wizard-domain:862	every_name_new_domain_already_place	Мастер настройки: смена домена	every name of the new domain is already in place.	все имена нового домена уже на месте.
-scripts/wizard/vpn-bot-wizard-domain:862	nothing_host_bot_names_any_more	Мастер настройки: смена домена	nothing on this host or in the bot names {old} any more.	{old} больше нигде не упоминается.
-scripts/wizard/vpn-bot-wizard-domain:877	no_plan_run_plan_first_2	Мастер настройки: смена домена	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-domain:881	plan_another_stage_other_names	Мастер настройки: смена домена	the plan is of another stage or other names	план составлен для других имён или другого этапа. Начните заново
-scripts/wizard/vpn-bot-wizard-domain:932	vpn_bot_cert_issue	Мастер настройки: смена домена	vpn-bot-cert issue: {after}	выпускаю сертификат: {after}
-scripts/wizard/vpn-bot-wizard-domain:939	certificate_2	Мастер настройки: смена домена	the certificate: {out}	сертификат не выпущен. {out}
-scripts/wizard/vpn-bot-wizard-domain:952	old_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the old acme.sh domain {name} moved aside	старый домен acme.sh убран в {name}
-scripts/wizard/vpn-bot-wizard-domain:970,1319	xray_servernames_2	Мастер настройки: смена домена	Xray serverNames: {exc}	имена в Xray не изменены: {exc}
-scripts/wizard/vpn-bot-wizard-domain:972	xray_servernames_3	Мастер настройки: смена домена	Xray serverNames: {changes}	имена в Xray: {changes}
-scripts/wizard/vpn-bot-wizard-domain:986,1313	nginx	Мастер настройки: смена домена	nginx: {exc}	nginx: {exc}
-scripts/wizard/vpn-bot-wizard-domain:990	nginx_t_refused_vhost	Мастер настройки: смена домена	nginx -t refused the vhost: {out}	nginx не принял настройки сайта. {out}
-scripts/wizard/vpn-bot-wizard-domain:994	nginx_reload	Мастер настройки: смена домена	nginx reload: {out}	nginx не перечитал настройки. {out}
-scripts/wizard/vpn-bot-wizard-domain:996	nginx_server_name_2	Мастер настройки: смена домена	nginx server_name: {after}	имена в nginx: {after}
-scripts/wizard/vpn-bot-wizard-domain:1018	bot_step	Мастер настройки: смена домена	the bot's {what} step: {text}	бот не выполнил свой шаг «{what}»: {text}
-scripts/wizard/vpn-bot-wizard-domain:1020,1224	bot_did_not_answer	Мастер настройки: смена домена	the bot did not answer	бот не ответил
-scripts/wizard/vpn-bot-wizard-domain:1040	host_changed_since_plan_certificate_xray	Мастер настройки: смена домена	the host changed since the plan (the certificate, Xray, nginx or .env): nothing was changed — start again	сертификат, Xray, nginx или .env изменились, пока вы смотрели план. Ничего не изменено, начните заново
-scripts/wizard/vpn-bot-wizard-domain:1079	certificate_3	Мастер настройки: смена домена	the certificate {after}	сертификат {after}
-scripts/wizard/vpn-bot-wizard-domain:1080	xray_inbound	Мастер настройки: смена домена	Xray {count} inbound(s)	Xray: входов {count}
-scripts/wizard/vpn-bot-wizard-domain:1081	nginx_2		nginx	—
-scripts/wizard/vpn-bot-wizard-domain:1082	env_key	Мастер настройки: смена домена	.env {count} key(s)	.env: ключей {count}
-scripts/wizard/vpn-bot-wizard-domain:1083	bot_change	Мастер настройки: смена домена	the bot {bot} change(s)	изменений у бота: {bot}
-scripts/wizard/vpn-bot-wizard-domain:1086	applied_2	Мастер настройки: смена домена	applied: {parts}	применено: {parts}
-scripts/wizard/vpn-bot-wizard-domain:1087	nothing	Мастер настройки: смена домена	nothing	ничего
-scripts/wizard/vpn-bot-wizard-domain:1118	served_check_failed	Мастер настройки: смена домена	vpn-bot-cert served failed: {out}	проверка того, что отдают сервисы, не выполнилась: {out}
-scripts/wizard/vpn-bot-wizard-domain:1134	vpn_bot_cert_status_no_bot	Мастер настройки: смена домена	vpn-bot-cert status: no bot domain ({out})	сертификат бота не найден. {out}
-scripts/wizard/vpn-bot-wizard-domain:1144	san_does_not_cover_2	Мастер настройки: смена домена	the SAN does not cover {missing}	в сертификате нет имён {missing}
-scripts/wizard/vpn-bot-wizard-domain:1145	san_still_carries	Мастер настройки: смена домена	the SAN still carries {left}	в сертификате ещё остались {left}
-scripts/wizard/vpn-bot-wizard-domain:1146	do_not_hold_new_pair	Мастер настройки: смена домена	{stale} do not hold the new pair	новый сертификат не взяли: {stale}
-scripts/wizard/vpn-bot-wizard-domain:1147	acme_sh_pair_still_old_one	Мастер настройки: смена домена	acme.sh's pair is still the old one	сертификат остался прежним
-scripts/wizard/vpn-bot-wizard-domain:1149	certificate_4	Мастер настройки: смена домена	the certificate: {why}	сертификат: {why}
-scripts/wizard/vpn-bot-wizard-domain:1152	certificate_days_left_every_reader_holds	Мастер настройки: смена домена	the certificate: {san}, {days_left} days left, every reader holds it	сертификат: {san}, осталось дней: {days_left}, его взяли все службы
-scripts/wizard/vpn-bot-wizard-domain:1160	xray_servernames_want	Мастер настройки: смена домена	Xray {tag} serverNames {get}, want {after}	Xray, вход {tag}: имена {get}, а нужны {after}
-scripts/wizard/vpn-bot-wizard-domain:1165	xray_active_planned_servernames	Мастер настройки: смена домена	Xray is active with the planned serverNames	Xray работает с новыми именами
-scripts/wizard/vpn-bot-wizard-domain:1167	xray_not_active	Мастер настройки: смена домена	xray is not active	Xray не работает
-scripts/wizard/vpn-bot-wizard-domain:1173	nginx_server_name_want	Мастер настройки: смена домена	nginx server_name {names}, want {after}	nginx: имена {names}, а нужны {after}
-scripts/wizard/vpn-bot-wizard-domain:1177	nginx_server_name_3	Мастер настройки: смена домена	nginx server_name {after}	nginx: имена {after}
-scripts/wizard/vpn-bot-wizard-domain:1181	env_not_as_planned	Мастер настройки: смена домена	.env: {wrong} are not as planned	.env не совпадает с планом: {wrong}
-scripts/wizard/vpn-bot-wizard-domain:1188	tls_sni	Мастер настройки: смена домена	TLS {selfsteal} with SNI {name}: {why}	{selfsteal}, имя {name}: {why}
-scripts/wizard/vpn-bot-wizard-domain:1190	verified	Мастер настройки: смена домена	verified	сертификат подходит
-scripts/wizard/vpn-bot-wizard-domain:1213	verify_host_not_as_planned	Мастер настройки: смена домена	verify: the host is not as planned	проверка: сервер не совпадает с планом
-scripts/wizard/vpn-bot-wizard-domain:1223	verify_from_outside	Мастер настройки: смена домена	verify from outside: {text}	проверка снаружи: {text}
-scripts/wizard/vpn-bot-wizard-domain:1230	verify_passed_but_dead_man_could	Мастер настройки: смена домена	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
-scripts/wizard/vpn-bot-wizard-domain:1232	checked_from_outside	Мастер настройки: смена домена	checked from outside	проверено снаружи
-scripts/wizard/vpn-bot-wizard-domain:1240	subscription_endpoint_restarted	Мастер настройки: смена домена	the subscription endpoint restarted	сервер подписок перезапущен
-scripts/wizard/vpn-bot-wizard-domain:1240	restart_vpn_bot_subscription_read_env	Мастер настройки: смена домена	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
-scripts/wizard/vpn-bot-wizard-domain:1241	bot_restarts_read_env	Мастер настройки: смена домена	the bot restarts to read .env	бот перезапустится и прочитает .env
-scripts/wizard/vpn-bot-wizard-domain:1241	restart_bot_read_env	Мастер настройки: смена домена	restart the bot to read .env	перезапустите бота, чтобы он прочитал .env
-scripts/wizard/vpn-bot-wizard-domain:1245	both_names_work	Мастер настройки: смена домена	{old} + {new}: both names work	{old} + {new}: работают оба домена
-scripts/wizard/vpn-bot-wizard-domain:1246	gone_stays	Мастер настройки: смена домена	{old} is gone, {new} stays	домен {old} убран, остаётся {new}
-scripts/wizard/vpn-bot-wizard-domain:1264	new_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the new acme.sh domain {name} moved aside	новый домен acme.sh убран в {name}
-scripts/wizard/vpn-bot-wizard-domain:1270	acme_sh_domain_put_back	Мастер настройки: смена домена	the acme.sh domain {name} put back	домен acme.sh {name} возвращён
-scripts/wizard/vpn-bot-wizard-domain:1275	certificate_files	Мастер настройки: смена домена	the certificate's files	файлы сертификата
-scripts/wizard/vpn-bot-wizard-domain:1277	certificate_backup	Мастер настройки: смена домена	the certificate's backup: {exc}	копия сертификата не вернулась: {exc}
-scripts/wizard/vpn-bot-wizard-domain:1281	vpn_bot_cert_act	Мастер настройки: смена домена	vpn-bot-cert act: {out}	службы не взяли прежний сертификат. {out}
-scripts/wizard/vpn-bot-wizard-domain:1283	every_reader_acted_again	Мастер настройки: смена домена	every reader acted on again	службы перечитали сертификат
-scripts/wizard/vpn-bot-wizard-domain:1289	nothing_roll_back_host	Мастер настройки: смена домена	nothing to roll back on this host	на сервере возвращать нечего
-scripts/wizard/vpn-bot-wizard-domain:1289	already_rolled_back	Мастер настройки: смена домена	already rolled back	всё уже возвращено
-scripts/wizard/vpn-bot-wizard-domain:1309	nginx_after_restore	Мастер настройки: смена домена	nginx after the restore: {out}	nginx после возврата не заработал. {out}
-scripts/wizard/vpn-bot-wizard-domain:1311	nginx_server_name_4	Мастер настройки: смена домена	nginx server_name	имена в nginx
-scripts/wizard/vpn-bot-wizard-domain:1317	xray_servernames_4	Мастер настройки: смена домена	Xray serverNames	имена в Xray
-scripts/wizard/vpn-bot-wizard-domain:1327	dead_man_2	Мастер настройки: смена домена	 (by the dead-man)	 (автоматически)
-scripts/wizard/vpn-bot-wizard-domain:1329	rollback_incomplete_2	Мастер настройки: смена домена	rollback{who} incomplete: {errors}	возврат{who} не полный: {errors}
-scripts/wizard/vpn-bot-wizard-domain:1332	rolled_back_bot_puts_own_changes	Мастер настройки: смена домена	rolled back{who}: {done}; the bot puts its own changes back itself	возвращено{who}: {done}. Свои изменения бот вернёт сам
-scripts/wizard/vpn-bot-wizard-domain:1334	nothing_had_changed_host	Мастер настройки: смена домена	nothing had changed on this host	на сервере ничего не менялось
+scripts/wizard/vpn-bot-wizard-domain:880	every_name_new_domain_already_place	Мастер настройки: смена домена	every name of the new domain is already in place.	все имена нового домена уже на месте.
+scripts/wizard/vpn-bot-wizard-domain:880	nothing_host_bot_names_any_more	Мастер настройки: смена домена	nothing on this host or in the bot names {old} any more.	{old} больше нигде не упоминается.
+scripts/wizard/vpn-bot-wizard-domain:895	no_plan_run_plan_first_2	Мастер настройки: смена домена	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-domain:899	plan_another_stage_other_names	Мастер настройки: смена домена	the plan is of another stage or other names	план составлен для других имён или другого этапа. Начните заново
+scripts/wizard/vpn-bot-wizard-domain:950	vpn_bot_cert_issue	Мастер настройки: смена домена	vpn-bot-cert issue: {after}	выпускаю сертификат: {after}
+scripts/wizard/vpn-bot-wizard-domain:957	certificate_2	Мастер настройки: смена домена	the certificate: {out}	сертификат не выпущен. {out}
+scripts/wizard/vpn-bot-wizard-domain:970	old_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the old acme.sh domain {name} moved aside	старый домен acme.sh убран в {name}
+scripts/wizard/vpn-bot-wizard-domain:988,1336	xray_servernames_2	Мастер настройки: смена домена	Xray serverNames: {exc}	имена в Xray не изменены: {exc}
+scripts/wizard/vpn-bot-wizard-domain:990	xray_servernames_3	Мастер настройки: смена домена	Xray serverNames: {changes}	имена в Xray: {changes}
+scripts/wizard/vpn-bot-wizard-domain:1004,1330	nginx	Мастер настройки: смена домена	nginx: {exc}	nginx: {exc}
+scripts/wizard/vpn-bot-wizard-domain:1008	nginx_t_refused_vhost	Мастер настройки: смена домена	nginx -t refused the vhost: {out}	nginx не принял настройки сайта. {out}
+scripts/wizard/vpn-bot-wizard-domain:1012	nginx_reload	Мастер настройки: смена домена	nginx reload: {out}	nginx не перечитал настройки. {out}
+scripts/wizard/vpn-bot-wizard-domain:1014	nginx_server_name_2	Мастер настройки: смена домена	nginx server_name: {after}	имена в nginx: {after}
+scripts/wizard/vpn-bot-wizard-domain:1036	bot_step	Мастер настройки: смена домена	the bot's {what} step: {text}	бот не выполнил свой шаг «{what}»: {text}
+scripts/wizard/vpn-bot-wizard-domain:1038,1241	bot_did_not_answer	Мастер настройки: смена домена	the bot did not answer	бот не ответил
+scripts/wizard/vpn-bot-wizard-domain:1058	host_changed_since_plan_certificate_xray	Мастер настройки: смена домена	the host changed since the plan (the certificate, Xray, nginx or .env): nothing was changed — start again	сертификат, Xray, nginx или .env изменились, пока вы смотрели план. Ничего не изменено, начните заново
+scripts/wizard/vpn-bot-wizard-domain:1097	certificate_3	Мастер настройки: смена домена	the certificate {after}	сертификат {after}
+scripts/wizard/vpn-bot-wizard-domain:1098	xray_inbound	Мастер настройки: смена домена	Xray {count} inbound(s)	Xray: входов {count}
+scripts/wizard/vpn-bot-wizard-domain:1099	nginx_2		nginx	—
+scripts/wizard/vpn-bot-wizard-domain:1100	env_key	Мастер настройки: смена домена	.env {count} key(s)	.env: ключей {count}
+scripts/wizard/vpn-bot-wizard-domain:1101	bot_change	Мастер настройки: смена домена	the bot {bot} change(s)	изменений у бота: {bot}
+scripts/wizard/vpn-bot-wizard-domain:1104	applied_2	Мастер настройки: смена домена	applied: {parts}	применено: {parts}
+scripts/wizard/vpn-bot-wizard-domain:1105	nothing	Мастер настройки: смена домена	nothing	ничего
+scripts/wizard/vpn-bot-wizard-domain:1136	served_check_failed	Мастер настройки: смена домена	vpn-bot-cert served failed: {out}	проверка того, что отдают сервисы, не выполнилась: {out}
+scripts/wizard/vpn-bot-wizard-domain:1152	vpn_bot_cert_status_no_bot	Мастер настройки: смена домена	vpn-bot-cert status: no bot domain ({out})	сертификат бота не найден. {out}
+scripts/wizard/vpn-bot-wizard-domain:1162	san_does_not_cover_2	Мастер настройки: смена домена	the SAN does not cover {missing}	в сертификате нет имён {missing}
+scripts/wizard/vpn-bot-wizard-domain:1163	san_still_carries	Мастер настройки: смена домена	the SAN still carries {left}	в сертификате ещё остались {left}
+scripts/wizard/vpn-bot-wizard-domain:1164	do_not_hold_new_pair	Мастер настройки: смена домена	{stale} do not hold the new pair	новый сертификат не взяли: {stale}
+scripts/wizard/vpn-bot-wizard-domain:1165	acme_sh_pair_still_old_one	Мастер настройки: смена домена	acme.sh's pair is still the old one	сертификат остался прежним
+scripts/wizard/vpn-bot-wizard-domain:1167	certificate_4	Мастер настройки: смена домена	the certificate: {why}	сертификат: {why}
+scripts/wizard/vpn-bot-wizard-domain:1170	certificate_days_left_every_reader_holds	Мастер настройки: смена домена	the certificate: {san}, {days_left} days left, every reader holds it	сертификат: {san}, осталось дней: {days_left}, его взяли все службы
+scripts/wizard/vpn-bot-wizard-domain:1178	xray_servernames_want	Мастер настройки: смена домена	Xray {tag} serverNames {get}, want {after}	Xray, вход {tag}: имена {get}, а нужны {after}
+scripts/wizard/vpn-bot-wizard-domain:1183	xray_active_planned_servernames	Мастер настройки: смена домена	Xray is active with the planned serverNames	Xray работает с новыми именами
+scripts/wizard/vpn-bot-wizard-domain:1185	xray_not_active	Мастер настройки: смена домена	xray is not active	Xray не работает
+scripts/wizard/vpn-bot-wizard-domain:1190	nginx_server_name_want	Мастер настройки: смена домена	nginx server_name {names}, want {after}	nginx: имена {names}, а нужны {after}
+scripts/wizard/vpn-bot-wizard-domain:1194	nginx_server_name_3	Мастер настройки: смена домена	nginx server_name {after}	nginx: имена {after}
+scripts/wizard/vpn-bot-wizard-domain:1198	env_not_as_planned	Мастер настройки: смена домена	.env: {wrong} are not as planned	.env не совпадает с планом: {wrong}
+scripts/wizard/vpn-bot-wizard-domain:1205	tls_sni	Мастер настройки: смена домена	TLS {selfsteal} with SNI {name}: {why}	{selfsteal}, имя {name}: {why}
+scripts/wizard/vpn-bot-wizard-domain:1207	verified	Мастер настройки: смена домена	verified	сертификат подходит
+scripts/wizard/vpn-bot-wizard-domain:1230	verify_host_not_as_planned	Мастер настройки: смена домена	verify: the host is not as planned	проверка: сервер не совпадает с планом
+scripts/wizard/vpn-bot-wizard-domain:1240	verify_from_outside	Мастер настройки: смена домена	verify from outside: {text}	проверка снаружи: {text}
+scripts/wizard/vpn-bot-wizard-domain:1247	verify_passed_but_dead_man_could	Мастер настройки: смена домена	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
+scripts/wizard/vpn-bot-wizard-domain:1249	checked_from_outside	Мастер настройки: смена домена	checked from outside	проверено снаружи
+scripts/wizard/vpn-bot-wizard-domain:1257	subscription_endpoint_restarted	Мастер настройки: смена домена	the subscription endpoint restarted	сервер подписок перезапущен
+scripts/wizard/vpn-bot-wizard-domain:1257	restart_vpn_bot_subscription_read_env	Мастер настройки: смена домена	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-domain:1258	bot_restarts_read_env	Мастер настройки: смена домена	the bot restarts to read .env	бот перезапустится и прочитает .env
+scripts/wizard/vpn-bot-wizard-domain:1258	restart_bot_read_env	Мастер настройки: смена домена	restart the bot to read .env	перезапустите бота, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-domain:1262	both_names_work	Мастер настройки: смена домена	{old} + {new}: both names work	{old} + {new}: работают оба домена
+scripts/wizard/vpn-bot-wizard-domain:1263	gone_stays	Мастер настройки: смена домена	{old} is gone, {new} stays	домен {old} убран, остаётся {new}
+scripts/wizard/vpn-bot-wizard-domain:1281	new_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the new acme.sh domain {name} moved aside	новый домен acme.sh убран в {name}
+scripts/wizard/vpn-bot-wizard-domain:1287	acme_sh_domain_put_back	Мастер настройки: смена домена	the acme.sh domain {name} put back	домен acme.sh {name} возвращён
+scripts/wizard/vpn-bot-wizard-domain:1292	certificate_files	Мастер настройки: смена домена	the certificate's files	файлы сертификата
+scripts/wizard/vpn-bot-wizard-domain:1294	certificate_backup	Мастер настройки: смена домена	the certificate's backup: {exc}	копия сертификата не вернулась: {exc}
+scripts/wizard/vpn-bot-wizard-domain:1298	vpn_bot_cert_act	Мастер настройки: смена домена	vpn-bot-cert act: {out}	службы не взяли прежний сертификат. {out}
+scripts/wizard/vpn-bot-wizard-domain:1300	every_reader_acted_again	Мастер настройки: смена домена	every reader acted on again	службы перечитали сертификат
+scripts/wizard/vpn-bot-wizard-domain:1306	nothing_roll_back_host	Мастер настройки: смена домена	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-domain:1306	already_rolled_back	Мастер настройки: смена домена	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-domain:1326	nginx_after_restore	Мастер настройки: смена домена	nginx after the restore: {out}	nginx после возврата не заработал. {out}
+scripts/wizard/vpn-bot-wizard-domain:1328	nginx_server_name_4	Мастер настройки: смена домена	nginx server_name	имена в nginx
+scripts/wizard/vpn-bot-wizard-domain:1334	xray_servernames_4	Мастер настройки: смена домена	Xray serverNames	имена в Xray
+scripts/wizard/vpn-bot-wizard-domain:1344	dead_man_2	Мастер настройки: смена домена	 (by the dead-man)	 (автоматически)
+scripts/wizard/vpn-bot-wizard-domain:1346	rollback_incomplete_2	Мастер настройки: смена домена	rollback{who} incomplete: {errors}	возврат{who} не полный: {errors}
+scripts/wizard/vpn-bot-wizard-domain:1349	rolled_back_bot_puts_own_changes	Мастер настройки: смена домена	rolled back{who}: {done}; the bot puts its own changes back itself	возвращено{who}: {done}. Свои изменения бот вернёт сам
+scripts/wizard/vpn-bot-wizard-domain:1351	nothing_had_changed_host	Мастер настройки: смена домена	nothing had changed on this host	на сервере ничего не менялось
 scripts/wizard/vpn-bot-wizard-dump:77	exit_4		"{out}
 (exit {rc})"	—
 scripts/wizard/vpn-bot-wizard-dump:83	exit_5		? (exit {rc})	—
@@ -2221,66 +2228,67 @@ scripts/wizard/vpn-bot-wizard-site:153	gib	Мастер настройки: са
 scripts/wizard/vpn-bot-wizard-site:164	more_5	Мастер настройки: сайт	  … and {total} more	  … и ещё {total}
 scripts/wizard/vpn-bot-wizard-site:174	deploy_archive_to	Мастер настройки: сайт	deploy an archive → {path} ({name})	Новый сайт из архива → {path} ({name})
 scripts/wizard/vpn-bot-wizard-site:175	back_kept_version_to	Мастер настройки: сайт	back to the kept version → {path} ({name})	Вернуть сохранённую версию → {path} ({name})
-scripts/wizard/vpn-bot-wizard-site:179	deployed	Мастер настройки: сайт	deployed {deployed_at}	выложен {deployed_at}
-scripts/wizard/vpn-bot-wizard-site:179	not_deployed_bot	Мастер настройки: сайт	not deployed by the bot	поставлен не ботом
-scripts/wizard/vpn-bot-wizard-site:180	now_page_file	Мастер настройки: сайт	Now: {tree} · {pages} page(s), {files} file(s), {bytes} · {origin}	Сейчас: {tree} · страниц {pages}, файлов {files}, {bytes} · {origin}
-scripts/wizard/vpn-bot-wizard-site:183	no_site_yet	Мастер настройки: сайт	no site yet	сайта ещё нет
-scripts/wizard/vpn-bot-wizard-site:185	archive	Мастер настройки: сайт	archive {archive}	архив {archive}
-scripts/wizard/vpn-bot-wizard-site:185	kept_5	Мастер настройки: сайт	kept {release}	сохранённая версия {release}
-scripts/wizard/vpn-bot-wizard-site:189	folder_unwrapped	Мастер настройки: сайт	, its folder {unwrapped} unwrapped	, содержимое папки {unwrapped} поднято в корень
-scripts/wizard/vpn-bot-wizard-site:191	junk_entr_ies_skipped	Мастер настройки: сайт	, {skipped} junk entr(ies) skipped	, лишних файлов пропущено: {skipped}
-scripts/wizard/vpn-bot-wizard-site:192	new_page_file	Мастер настройки: сайт	New: {tree} · {pages} page(s), {files} file(s), {bytes} · {src}{extra}	Будет: {tree} · страниц {pages}, файлов {files}, {bytes} · {src}{extra}
-scripts/wizard/vpn-bot-wizard-site:196	nothing_do_site_already_version_2	Мастер настройки: сайт	Nothing to do: the site already is this version.	Делать нечего: уже стоит эта версия сайта.
-scripts/wizard/vpn-bot-wizard-site:199	files_2	Мастер настройки: сайт	Files: +{n_added} −{n_removed} ~{n_changed} (={n_same})	Файлы: новых {n_added}, удалится {n_removed}, изменится {n_changed}, без изменений {n_same}
-scripts/wizard/vpn-bot-wizard-site:206	pages	Мастер настройки: сайт	Pages: {before} → {after}	Страницы: {before} → {after}
-scripts/wizard/vpn-bot-wizard-site:212	spiderx_off_xray_spider_x_pool	Мастер настройки: сайт	spiderX: off (XRAY_SPIDER_X_POOL is empty) — not touched	spiderX выключен (XRAY_SPIDER_X_POOL пуст), не меняется
-scripts/wizard/vpn-bot-wizard-site:214	spiderx_pool_xray_spider_x_pool	Мастер настройки: сайт	spiderX pool (XRAY_SPIDER_X_POOL): {count} path(s), all on the new site — unchanged	spiderX (XRAY_SPIDER_X_POOL): путей {count}, все есть на новом сайте, без изменений
-scripts/wizard/vpn-bot-wizard-site:217	spiderx_pool_xray_spider_x_pool_2	Мастер настройки: сайт	spiderX pool (XRAY_SPIDER_X_POOL, .env backed up first): {count} → {count2} path(s)	spiderX (XRAY_SPIDER_X_POOL, копия .env будет сохранена): путей {count} → {count2}
-scripts/wizard/vpn-bot-wizard-site:224	key_stored_spx	Мастер настройки: сайт	{moved} of {total} key(s) with a stored spx	{moved} из {total} ключей со своим spx
-scripts/wizard/vpn-bot-wizard-site:225	keys	Мастер настройки: сайт	the keys	ключи
-scripts/wizard/vpn-bot-wizard-site:226	whose_path_leaves_pool_get_one	Мастер настройки: сайт	  {keys} whose path leaves the pool get one of the new site (the bot re-lays them after the run)	  {keys}: их путь пропадёт, бот даст им путь нового сайта после замены
-scripts/wizard/vpn-bot-wizard-site:228	vpn_bot_subscription_bot_restart_read	Мастер настройки: сайт	  vpn-bot-subscription and the bot restart to read the pool	  бот и vpn-bot-subscription перезапустятся, чтобы прочитать новый список
-scripts/wizard/vpn-bot-wizard-site:232	kept_versions_replaced_one_kept_last	Мастер настройки: сайт	Kept versions: the replaced one is kept ({save_as}), the last {keep}	Прежние версии: текущая сохранится ({save_as}), хранятся последние {keep}
-scripts/wizard/vpn-bot-wizard-site:235	kept_versions_nothing_keep_no_site	Мастер настройки: сайт	Kept versions: nothing to keep (no site yet), the last {keep}	Прежние версии: сохранять нечего (сайта ещё нет), хранятся последние {keep}
-scripts/wizard/vpn-bot-wizard-site:238	dropped_2	Мастер настройки: сайт	; dropped: {drop}	; удалятся: {drop}
-scripts/wizard/vpn-bot-wizard-site:240	swap_new_tree_next_docroot_then	Мастер настройки: сайт	Swap: the new tree next to the docroot, then one atomic exchange of the two directories; nginx's configuration and the certificate are not touched	Замена: новая папка ляжет рядом и одним действием встанет на место старой. Настройки nginx и сертификат не меняются
-scripts/wizard/vpn-bot-wizard-site:244	hysteria2_masquerade_proxies_same_site	Мастер настройки: сайт	Hysteria2 masquerade: proxies to {detail} — the same site	Маскировка Hysteria2: идёт на {detail}, то есть на этот же сайт
-scripts/wizard/vpn-bot-wizard-site:247	hysteria2_masquerade_own_copy	Мастер настройки: сайт	Hysteria2 masquerade: its own copy ({detail})	Маскировка Hysteria2: своя копия сайта ({detail})
-scripts/wizard/vpn-bot-wizard-site:251	before_change	Мастер настройки: сайт	Before the change: {checks}	Проверка до замены: {checks}
-scripts/wizard/vpn-bot-wizard-site:258	verify_get_every_page_200_over	Мастер настройки: сайт	Verify: GET / and every page 200 over HTTP/2, ALPN h2, the domain's certificate; a failure rolls back	Проверка после: главная и все страницы должны отвечать 200 по HTTP/2 с сертификатом домена. Если нет, вернётся прежний сайт
-scripts/wizard/vpn-bot-wizard-site:259	plan_4	Мастер настройки: сайт	plan {sha256}	план {sha256}
-scripts/wizard/vpn-bot-wizard-site:272	unfinished_change_site_could_not_rolled	Мастер настройки: сайт	an unfinished change of the site could not be rolled back: {rollback_errors}	прошлую незаконченную замену сайта не удалось отменить: {rollback_errors}
-scripts/wizard/vpn-bot-wizard-site:273,295,388	exit_3	Мастер настройки: сайт	exit {rc}	код выхода {rc}
-scripts/wizard/vpn-bot-wizard-site:276	run_had_left_change_site_unfinished	Мастер настройки: сайт	run #{run} had left its change of the site unfinished: rolled back first	запуск #{run} не закончил замену сайта. Она сначала отменена
-scripts/wizard/vpn-bot-wizard-site:289	deploy_needs_archive_digest_send_archive	Мастер настройки: сайт	deploy needs the archive's digest: send the archive to the bot again	архив не передан. Пришлите его боту ещё раз
-scripts/wizard/vpn-bot-wizard-site:297	plan_failed_exit_2	Мастер настройки: сайт	{recovered}plan failed (exit {rc}): {reason}	{recovered}план не составлен (код {rc}): {reason}
-scripts/wizard/vpn-bot-wizard-site:314	no_plan_run_plan_first_2	Мастер настройки: сайт	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-site:316	plan_another_action	Мастер настройки: сайт	the plan is of another action	план составлен для другого действия. Начните заново
-scripts/wizard/vpn-bot-wizard-site:347	nothing_do_site_already_version	Мастер настройки: сайт	nothing to do: the site already is this version	делать нечего: уже стоит эта версия сайта
-scripts/wizard/vpn-bot-wizard-site:349	one_atomic_exchange	Мастер настройки: сайт	one atomic exchange	замена одним действием
-scripts/wizard/vpn-bot-wizard-site:349	two_renames_no_rename_exchange_here	Мастер настройки: сайт	two renames (no RENAME_EXCHANGE here)	замена в два шага: обмен папок здесь не поддерживается
-scripts/wizard/vpn-bot-wizard-site:350	site_3	Мастер настройки: сайт	the site is {tree} ({how}){env_changed}	поставлен сайт {tree} ({how}){env_changed}
-scripts/wizard/vpn-bot-wizard-site:352	xray_spider_x_pool_follows_pages	Мастер настройки: сайт	; XRAY_SPIDER_X_POOL follows its pages	; список spiderX обновлён по его страницам
-scripts/wizard/vpn-bot-wizard-site:356	site_archive_pool_changed_since_plan_2	Мастер настройки: сайт	the site, the archive or the pool changed since the plan: nothing was changed — start again	сайт, архив или список spiderX изменились, пока вы смотрели план. Ничего не изменено, начните заново
-scripts/wizard/vpn-bot-wizard-site:358	step_failed_rolled_back	Мастер настройки: сайт	step {failed_step} failed: {detail}; rolled back{rollback_errors}	шаг {failed_step} не удался: {detail}. Всё возвращено{rollback_errors}
-scripts/wizard/vpn-bot-wizard-site:360	incompletely_2	Мастер настройки: сайт	 INCOMPLETELY: {rollback_errors}	 НЕ ПОЛНОСТЬЮ: {rollback_errors}
-scripts/wizard/vpn-bot-wizard-site:362	refused_exit	Мастер настройки: сайт	refused (exit {rc}): {detail}	установка не начата (код {rc}): {detail}
-scripts/wizard/vpn-bot-wizard-site:382	page_do_not_answer_200_over	Мастер настройки: сайт	{count} of {count2} page(s) do not answer 200 over h2: {listed}	не отвечают как надо страницы: {count} из {count2}. {listed}
-scripts/wizard/vpn-bot-wizard-site:385	all_page_answer_200_over_http	Мастер настройки: сайт	all {count} page(s) answer 200 over HTTP/2	все страницы ({count}) отвечают 200 по HTTP/2
-scripts/wizard/vpn-bot-wizard-site:390	verify_2	Мастер настройки: сайт	verify: {bad_text}	проверка: {bad_text}
-scripts/wizard/vpn-bot-wizard-site:393	site_already_version_page_answer_200	Мастер настройки: сайт	the site already was this version: {count} page(s) answer 200	эта версия сайта уже стояла, страницы отвечают: {count}
-scripts/wizard/vpn-bot-wizard-site:399	verify_ok_but_change_could_not	Мастер настройки: сайт	verify ok, but the change could not be committed: {detail}	сайт проверен, но закрепить замену не удалось: {detail}
-scripts/wizard/vpn-bot-wizard-site:403	new_site_answers_page_200_over	Мастер настройки: сайт	the new site answers: {count} page(s) 200 over HTTP/2	новый сайт работает, страницы отвечают: {count}
-scripts/wizard/vpn-bot-wizard-site:406	replaced_version_kept	Мастер настройки: сайт	the replaced version kept ({name})	прежняя версия сохранена ({name})
-scripts/wizard/vpn-bot-wizard-site:409	dropped_3	Мастер настройки: сайт	dropped {dropped}	удалены старые версии: {dropped}
-scripts/wizard/vpn-bot-wizard-site:418	xray_spider_x_pool_path_new	Мастер настройки: сайт	XRAY_SPIDER_X_POOL: {count} path(s) of the new site; {src}; {brc}	список spiderX: путей нового сайта {count}; {src}; {brc}
-scripts/wizard/vpn-bot-wizard-site:420	subscription_endpoint_restarted	Мастер настройки: сайт	the subscription endpoint restarted	сервер подписок перезапущен
-scripts/wizard/vpn-bot-wizard-site:420	restart_vpn_bot_subscription_read	Мастер настройки: сайт	restart vpn-bot-subscription to read it	перезапустите vpn-bot-subscription, чтобы он прочитал список
-scripts/wizard/vpn-bot-wizard-site:421	bot_restarts_read	Мастер настройки: сайт	the bot restarts to read it	бот перезапустится и прочитает его
-scripts/wizard/vpn-bot-wizard-site:421	restart_bot_read	Мастер настройки: сайт	restart the bot to read it	перезапустите бота, чтобы он прочитал его
-scripts/wizard/vpn-bot-wizard-site:430	rolled_back_site_one_plan_found	Мастер настройки: сайт	rolled back: the site is the one the plan found	возвращён сайт, который был до запуска
-scripts/wizard/vpn-bot-wizard-site:431	nothing_roll_back	Мастер настройки: сайт	nothing to roll back	возвращать нечего
-scripts/wizard/vpn-bot-wizard-site:433	rollback_incomplete_exit	Мастер настройки: сайт	rollback incomplete (exit {rc}): {rollback_errors}	установка отменена не полностью (код {rc}): {rollback_errors}
+scripts/wizard/vpn-bot-wizard-site:177	vhost_server_name	Мастер настройки: сайт	vhost: {vhost}, server_name {names}	файл nginx: {vhost}, server_name {names}
+scripts/wizard/vpn-bot-wizard-site:182	deployed	Мастер настройки: сайт	deployed {deployed_at}	выложен {deployed_at}
+scripts/wizard/vpn-bot-wizard-site:182	not_deployed_bot	Мастер настройки: сайт	not deployed by the bot	поставлен не ботом
+scripts/wizard/vpn-bot-wizard-site:183	now_page_file	Мастер настройки: сайт	Now: {tree} · {pages} page(s), {files} file(s), {bytes} · {origin}	Сейчас: {tree} · страниц {pages}, файлов {files}, {bytes} · {origin}
+scripts/wizard/vpn-bot-wizard-site:186	no_site_yet	Мастер настройки: сайт	no site yet	сайта ещё нет
+scripts/wizard/vpn-bot-wizard-site:188	archive	Мастер настройки: сайт	archive {archive}	архив {archive}
+scripts/wizard/vpn-bot-wizard-site:188	kept_5	Мастер настройки: сайт	kept {release}	сохранённая версия {release}
+scripts/wizard/vpn-bot-wizard-site:192	folder_unwrapped	Мастер настройки: сайт	, its folder {unwrapped} unwrapped	, содержимое папки {unwrapped} поднято в корень
+scripts/wizard/vpn-bot-wizard-site:194	junk_entr_ies_skipped	Мастер настройки: сайт	, {skipped} junk entr(ies) skipped	, лишних файлов пропущено: {skipped}
+scripts/wizard/vpn-bot-wizard-site:195	new_page_file	Мастер настройки: сайт	New: {tree} · {pages} page(s), {files} file(s), {bytes} · {src}{extra}	Будет: {tree} · страниц {pages}, файлов {files}, {bytes} · {src}{extra}
+scripts/wizard/vpn-bot-wizard-site:199	nothing_do_site_already_version_2	Мастер настройки: сайт	Nothing to do: the site already is this version.	Делать нечего: уже стоит эта версия сайта.
+scripts/wizard/vpn-bot-wizard-site:202	files_2	Мастер настройки: сайт	Files: +{n_added} −{n_removed} ~{n_changed} (={n_same})	Файлы: новых {n_added}, удалится {n_removed}, изменится {n_changed}, без изменений {n_same}
+scripts/wizard/vpn-bot-wizard-site:209	pages	Мастер настройки: сайт	Pages: {before} → {after}	Страницы: {before} → {after}
+scripts/wizard/vpn-bot-wizard-site:215	spiderx_off_xray_spider_x_pool	Мастер настройки: сайт	spiderX: off (XRAY_SPIDER_X_POOL is empty) — not touched	spiderX выключен (XRAY_SPIDER_X_POOL пуст), не меняется
+scripts/wizard/vpn-bot-wizard-site:217	spiderx_pool_xray_spider_x_pool	Мастер настройки: сайт	spiderX pool (XRAY_SPIDER_X_POOL): {count} path(s), all on the new site — unchanged	spiderX (XRAY_SPIDER_X_POOL): путей {count}, все есть на новом сайте, без изменений
+scripts/wizard/vpn-bot-wizard-site:220	spiderx_pool_xray_spider_x_pool_2	Мастер настройки: сайт	spiderX pool (XRAY_SPIDER_X_POOL, .env backed up first): {count} → {count2} path(s)	spiderX (XRAY_SPIDER_X_POOL, копия .env будет сохранена): путей {count} → {count2}
+scripts/wizard/vpn-bot-wizard-site:227	key_stored_spx	Мастер настройки: сайт	{moved} of {total} key(s) with a stored spx	{moved} из {total} ключей со своим spx
+scripts/wizard/vpn-bot-wizard-site:228	keys	Мастер настройки: сайт	the keys	ключи
+scripts/wizard/vpn-bot-wizard-site:229	whose_path_leaves_pool_get_one	Мастер настройки: сайт	  {keys} whose path leaves the pool get one of the new site (the bot re-lays them after the run)	  {keys}: их путь пропадёт, бот даст им путь нового сайта после замены
+scripts/wizard/vpn-bot-wizard-site:231	vpn_bot_subscription_bot_restart_read	Мастер настройки: сайт	  vpn-bot-subscription and the bot restart to read the pool	  бот и vpn-bot-subscription перезапустятся, чтобы прочитать новый список
+scripts/wizard/vpn-bot-wizard-site:235	kept_versions_replaced_one_kept_last	Мастер настройки: сайт	Kept versions: the replaced one is kept ({save_as}), the last {keep}	Прежние версии: текущая сохранится ({save_as}), хранятся последние {keep}
+scripts/wizard/vpn-bot-wizard-site:238	kept_versions_nothing_keep_no_site	Мастер настройки: сайт	Kept versions: nothing to keep (no site yet), the last {keep}	Прежние версии: сохранять нечего (сайта ещё нет), хранятся последние {keep}
+scripts/wizard/vpn-bot-wizard-site:241	dropped_2	Мастер настройки: сайт	; dropped: {drop}	; удалятся: {drop}
+scripts/wizard/vpn-bot-wizard-site:243	swap_new_tree_next_docroot_then	Мастер настройки: сайт	Swap: the new tree next to the docroot, then one atomic exchange of the two directories; nginx's configuration and the certificate are not touched	Замена: новая папка ляжет рядом и одним действием встанет на место старой. Настройки nginx и сертификат не меняются
+scripts/wizard/vpn-bot-wizard-site:247	hysteria2_masquerade_proxies_same_site	Мастер настройки: сайт	Hysteria2 masquerade: proxies to {detail} — the same site	Маскировка Hysteria2: идёт на {detail}, то есть на этот же сайт
+scripts/wizard/vpn-bot-wizard-site:250	hysteria2_masquerade_own_copy	Мастер настройки: сайт	Hysteria2 masquerade: its own copy ({detail})	Маскировка Hysteria2: своя копия сайта ({detail})
+scripts/wizard/vpn-bot-wizard-site:254	before_change	Мастер настройки: сайт	Before the change: {checks}	Проверка до замены: {checks}
+scripts/wizard/vpn-bot-wizard-site:261	verify_get_every_page_200_over	Мастер настройки: сайт	Verify: GET / and every page 200 over HTTP/2, ALPN h2, the domain's certificate; a failure rolls back	Проверка после: главная и все страницы должны отвечать 200 по HTTP/2 с сертификатом домена. Если нет, вернётся прежний сайт
+scripts/wizard/vpn-bot-wizard-site:262	plan_4	Мастер настройки: сайт	plan {sha256}	план {sha256}
+scripts/wizard/vpn-bot-wizard-site:275	unfinished_change_site_could_not_rolled	Мастер настройки: сайт	an unfinished change of the site could not be rolled back: {rollback_errors}	прошлую незаконченную замену сайта не удалось отменить: {rollback_errors}
+scripts/wizard/vpn-bot-wizard-site:276,298,391	exit_3	Мастер настройки: сайт	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-site:279	run_had_left_change_site_unfinished	Мастер настройки: сайт	run #{run} had left its change of the site unfinished: rolled back first	запуск #{run} не закончил замену сайта. Она сначала отменена
+scripts/wizard/vpn-bot-wizard-site:292	deploy_needs_archive_digest_send_archive	Мастер настройки: сайт	deploy needs the archive's digest: send the archive to the bot again	архив не передан. Пришлите его боту ещё раз
+scripts/wizard/vpn-bot-wizard-site:300	plan_failed_exit_2	Мастер настройки: сайт	{recovered}plan failed (exit {rc}): {reason}	{recovered}план не составлен (код {rc}): {reason}
+scripts/wizard/vpn-bot-wizard-site:317	no_plan_run_plan_first_2	Мастер настройки: сайт	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-site:319	plan_another_action	Мастер настройки: сайт	the plan is of another action	план составлен для другого действия. Начните заново
+scripts/wizard/vpn-bot-wizard-site:350	nothing_do_site_already_version	Мастер настройки: сайт	nothing to do: the site already is this version	делать нечего: уже стоит эта версия сайта
+scripts/wizard/vpn-bot-wizard-site:352	one_atomic_exchange	Мастер настройки: сайт	one atomic exchange	замена одним действием
+scripts/wizard/vpn-bot-wizard-site:352	two_renames_no_rename_exchange_here	Мастер настройки: сайт	two renames (no RENAME_EXCHANGE here)	замена в два шага: обмен папок здесь не поддерживается
+scripts/wizard/vpn-bot-wizard-site:353	site_3	Мастер настройки: сайт	the site is {tree} ({how}){env_changed}	поставлен сайт {tree} ({how}){env_changed}
+scripts/wizard/vpn-bot-wizard-site:355	xray_spider_x_pool_follows_pages	Мастер настройки: сайт	; XRAY_SPIDER_X_POOL follows its pages	; список spiderX обновлён по его страницам
+scripts/wizard/vpn-bot-wizard-site:359	site_archive_pool_changed_since_plan_2	Мастер настройки: сайт	the site, the archive or the pool changed since the plan: nothing was changed — start again	сайт, архив или список spiderX изменились, пока вы смотрели план. Ничего не изменено, начните заново
+scripts/wizard/vpn-bot-wizard-site:361	step_failed_rolled_back	Мастер настройки: сайт	step {failed_step} failed: {detail}; rolled back{rollback_errors}	шаг {failed_step} не удался: {detail}. Всё возвращено{rollback_errors}
+scripts/wizard/vpn-bot-wizard-site:363	incompletely_2	Мастер настройки: сайт	 INCOMPLETELY: {rollback_errors}	 НЕ ПОЛНОСТЬЮ: {rollback_errors}
+scripts/wizard/vpn-bot-wizard-site:365	refused_exit	Мастер настройки: сайт	refused (exit {rc}): {detail}	установка не начата (код {rc}): {detail}
+scripts/wizard/vpn-bot-wizard-site:385	page_do_not_answer_200_over	Мастер настройки: сайт	{count} of {count2} page(s) do not answer 200 over h2: {listed}	не отвечают как надо страницы: {count} из {count2}. {listed}
+scripts/wizard/vpn-bot-wizard-site:388	all_page_answer_200_over_http	Мастер настройки: сайт	all {count} page(s) answer 200 over HTTP/2	все страницы ({count}) отвечают 200 по HTTP/2
+scripts/wizard/vpn-bot-wizard-site:393	verify_2	Мастер настройки: сайт	verify: {bad_text}	проверка: {bad_text}
+scripts/wizard/vpn-bot-wizard-site:396	site_already_version_page_answer_200	Мастер настройки: сайт	the site already was this version: {count} page(s) answer 200	эта версия сайта уже стояла, страницы отвечают: {count}
+scripts/wizard/vpn-bot-wizard-site:402	verify_ok_but_change_could_not	Мастер настройки: сайт	verify ok, but the change could not be committed: {detail}	сайт проверен, но закрепить замену не удалось: {detail}
+scripts/wizard/vpn-bot-wizard-site:406	new_site_answers_page_200_over	Мастер настройки: сайт	the new site answers: {count} page(s) 200 over HTTP/2	новый сайт работает, страницы отвечают: {count}
+scripts/wizard/vpn-bot-wizard-site:409	replaced_version_kept	Мастер настройки: сайт	the replaced version kept ({name})	прежняя версия сохранена ({name})
+scripts/wizard/vpn-bot-wizard-site:412	dropped_3	Мастер настройки: сайт	dropped {dropped}	удалены старые версии: {dropped}
+scripts/wizard/vpn-bot-wizard-site:421	xray_spider_x_pool_path_new	Мастер настройки: сайт	XRAY_SPIDER_X_POOL: {count} path(s) of the new site; {src}; {brc}	список spiderX: путей нового сайта {count}; {src}; {brc}
+scripts/wizard/vpn-bot-wizard-site:423	subscription_endpoint_restarted	Мастер настройки: сайт	the subscription endpoint restarted	сервер подписок перезапущен
+scripts/wizard/vpn-bot-wizard-site:423	restart_vpn_bot_subscription_read	Мастер настройки: сайт	restart vpn-bot-subscription to read it	перезапустите vpn-bot-subscription, чтобы он прочитал список
+scripts/wizard/vpn-bot-wizard-site:424	bot_restarts_read	Мастер настройки: сайт	the bot restarts to read it	бот перезапустится и прочитает его
+scripts/wizard/vpn-bot-wizard-site:424	restart_bot_read	Мастер настройки: сайт	restart the bot to read it	перезапустите бота, чтобы он прочитал его
+scripts/wizard/vpn-bot-wizard-site:433	rolled_back_site_one_plan_found	Мастер настройки: сайт	rolled back: the site is the one the plan found	возвращён сайт, который был до запуска
+scripts/wizard/vpn-bot-wizard-site:434	nothing_roll_back	Мастер настройки: сайт	nothing to roll back	возвращать нечего
+scripts/wizard/vpn-bot-wizard-site:436	rollback_incomplete_exit	Мастер настройки: сайт	rollback incomplete (exit {rc}): {rollback_errors}	установка отменена не полностью (код {rc}): {rollback_errors}
 scripts/wizard/vpn-bot-wizard-snapshot:186	bot_env_all_settings_admin_ids	Мастер настройки: снимок и восстановление	the bot's .env (all settings, ADMIN_IDS, the offsite key)	.env бота (все настройки, ADMIN_IDS, ключ бэкапа)
 scripts/wizard/vpn-bot-wizard-snapshot:187	xray_reality_keys_clients	Мастер настройки: снимок и восстановление	Xray: REALITY keys and clients	Xray: ключи REALITY и клиенты
 scripts/wizard/vpn-bot-wizard-snapshot:189	hysteria2_config_stats_secret_certificate_ma	Мастер настройки: снимок и восстановление	Hysteria2: config (stats secret), certificate, masquerade	Hysteria2: настройки, сертификат, маскировка
@@ -2591,10 +2599,10 @@ services/compromise.py:329	totp_secret_do_not_decrypt	Мастер настро�
 services/compromise.py:330	every_totp_secret_decrypts_new_key	Мастер настройки: компрометация	every TOTP secret decrypts with the new key	все секреты TOTP открываются новым ключом
 services/compromise.py:333	user_tell	Мастер настройки: компрометация	{users} user(s) to tell («📣 Разослать»)	сообщить надо {users} польз. («📣 Разослать»)
 services/compromise.py:341	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
-services/site.py:198	vpn_bot_site_status		vpn-bot-site status	—
-services/site.py:199	exit_2	Мастер настройки: сайт	exit {returncode}	код выхода {returncode}
-services/site.py:292	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
-services/site.py:305	spiderx_key_moved_paths_new_site	Мастер настройки: сайт	spiderX: {moved} key(s) moved to paths of the new site	spiderX: ключей переведено на пути нового сайта: {moved}
+services/site.py:208	vpn_bot_site_status		vpn-bot-site status	—
+services/site.py:209	exit_2	Мастер настройки: сайт	exit {returncode}	код выхода {returncode}
+services/site.py:302	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
+services/site.py:315	spiderx_key_moved_paths_new_site	Мастер настройки: сайт	spiderX: {moved} key(s) moved to paths of the new site	spiderX: ключей переведено на пути нового сайта: {moved}
 services/first_setup.py:289	cancelled_superadmin	Первичная настройка	cancelled by a superadmin	отменено суперадмином
 services/first_setup.py:479	run_ended_as	Первичная настройка	the run #{id} ended as {run_state}: {summary}	запуск #{id} закончился {run_state}: {summary}
 services/first_setup.py:485	waiting_run	Первичная настройка	waiting for the run #{id} ({run_mode})	жду, пока закончится запуск #{id} ({run_mode})

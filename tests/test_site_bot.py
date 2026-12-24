@@ -34,7 +34,7 @@ from bot.handlers import admin_site
 from bot.site_views import screen_keyboard, screen_text
 from bot.wizard_views import final_text, menu_keyboard
 from db.database import Database
-from i18n import t
+from i18n import t, use_locale
 from models.dto import ShellResult
 from models.enums import UserRole, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
@@ -374,6 +374,20 @@ async def test_the_screen_shows_the_version_the_kept_ones_and_the_pool(tmp_path:
     assert "#7" in text and "20261126T113826Z-fba40f8635ee" in text and "4" in text
     assert "***" not in text
     assert _callbacks(markup) == ["site:upload", "site:revert", "site:pages:0", "site:menu", "wiz:menu"]
+
+
+def test_the_screen_names_the_vhost_and_the_candidates_of_an_unclear_choice() -> None:
+    text = screen_text(SiteStatus(report(names=["site.example.com", "www.site.example.com"])))
+    assert "/etc/nginx/conf.d/decoy.conf" in text and "site.example.com www.site.example.com" in text
+    problems = [
+        "2 nginx vhosts on 127.0.0.1:8443 may be the site: which one cannot be told by REALITY's SNI nor by `default_server`",
+        "candidate: /etc/nginx/conf.d/a.conf — server_name a.example.com, root /var/www/a",
+        "candidate: /etc/nginx/conf.d/b.conf — server_name b.example.com, root /var/www/b",
+    ]
+    with use_locale("ru"):
+        text = screen_text(SiteStatus({"ok": False, "problems": problems}))
+    assert "сразу несколько сайтов nginx" in text and "nginx vhosts" not in text and "candidate" not in text
+    assert "• кандидат /etc/nginx/conf.d/a.conf: server_name a.example.com, папка /var/www/a" in text
 
 
 def test_a_hand_made_site_without_kept_versions_offers_no_revert() -> None:

@@ -75,7 +75,8 @@ root 0600) **before** it acts, so a failure — or a kill — half way is undone
 existing path a step may change, `.env` included, is in the backup first:
 `/var/backups/vpn-bot/install/<proto>-<UTC ts>.tar.gz` (root 0600, directory 0700), checked by
 reading it back. What exists is never replaced: an installed `xray`, a `config.json` with its
-clients, an operator's nginx vhost — the plan says `keep`.
+clients, an operator's nginx vhost — the plan says `keep`. Which of several vhosts on
+`127.0.0.1:8443` is the site, `vpn-bot-site` says ([site.md](site.md#several-vhosts-on-that-address)).
 
 | Step | What | Rolled back by |
 |---|---|---|

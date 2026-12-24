@@ -3145,7 +3145,8 @@ STRINGS: dict[str, str] = {
         "подтверждение. Конфигурацию nginx и сертификат выкладка не меняет."
     ),
     "site_status_unavailable": "Состояние сайта недоступно.",
-    "site_where_line": "<b>Каталог:</b> {docroot} · <b>домен:</b> {domain}",
+    "site_where_line": "<b>Каталог (<code>root</code>):</b> {docroot} · <b>домен:</b> {domain}",
+    "site_vhost_line": "<b>nginx:</b> {vhost} · <code>server_name</code> {names}",
     "site_version_line": "<b>Версия:</b> {sha} — {origin}",
     "site_version_deployed": "выложена ботом {when} (запуск #{run})",
     "site_version_by_hand": "выложена не через бота (файлы от {when})",

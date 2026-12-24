@@ -233,12 +233,56 @@ def test_existing_xray_and_config_are_kept(host: InstallHost) -> None:
     assert plan["state"] == "partial"
 
 
-def test_a_foreign_selfsteal_vhost_is_kept(host: InstallHost) -> None:
-    host.file("/etc/nginx/conf.d").mkdir(parents=True)
-    host.file("/etc/nginx/conf.d/site.conf").write_text("server {\n  listen 127.0.0.1:8443 ssl http2;\n}\n")
+API_VHOST = "server {\n  listen 127.0.0.1:8443 ssl http2;\n  server_name api.example.com;\n  return 404;\n}\n"
+
+
+def _vhosts(host: InstallHost, **files: str) -> None:
+    host.file("/etc/nginx/conf.d").mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        host.file(f"/etc/nginx/conf.d/{name}.conf").write_text(text)
+
+
+def _site_vhost(names: str, root: str) -> str:
+    return f"server {{ listen 127.0.0.1:8443 ssl http2; server_name {names}; root /var/www/{root}; }}\n"
+
+
+def _kept_vhost(plan: dict[str, Any]) -> str | None:
+    """The file the plan leaves as the REALITY target; None: the installer's own is managed."""
+    skipped = [c["detail"] for c in plan["changes"] if c["target"] == PI.NGINX_SITE_CONF and c["action"] == "skip"]
+    assert bool(skipped) == any("already serves" in w for w in plan["warnings"])
+    return skipped[0].split(" ", 1)[0] if skipped else None
+
+
+@pytest.mark.parametrize(("files", "kept"), [
+    pytest.param({"site": "server {\n  listen 127.0.0.1:8443 ssl http2;\n}\n"}, "site", id="one, without a root"),
+    pytest.param({"api": API_VHOST, "selfsteal": _site_vhost(DOMAIN, "decoy")}, "selfsteal", id="by hand, next to an API"),
+    pytest.param({"a": _site_vhost("shop.example.com", "shop"), "b": _site_vhost(DOMAIN, "decoy")}, "b", id="the one of the new domain"),
+])
+def test_a_foreign_selfsteal_vhost_is_kept(host: InstallHost, files: dict[str, str], kept: str) -> None:
+    _vhosts(host, **files)
     plan = host.plan()
-    assert any(c["target"] == PI.NGINX_SITE_CONF and c["action"] == "skip" for c in plan["changes"])
-    assert any("already serves" in w for w in plan["warnings"])
+    assert _kept_vhost(plan) == f"/etc/nginx/conf.d/{kept}.conf" and plan["ok"], plan["blocking"]
+
+
+def test_an_unclear_foreign_site_is_kept_and_its_candidates_named(host: InstallHost) -> None:
+    _vhosts(host, a=_site_vhost(DOMAIN, "a"), b=_site_vhost(DOMAIN, "b"))
+    plan = host.plan()
+    assert _kept_vhost(plan) == "/etc/nginx/conf.d/a.conf"
+    assert sum(w.startswith("candidate: ") for w in plan["warnings"]) == 2
+
+
+def test_an_api_next_to_our_own_vhost_does_not_take_its_place(host: InstallHost) -> None:
+    assert host.install()[0] == 0
+    _vhosts(host, api=API_VHOST)
+    plan = host.plan()
+    assert _kept_vhost(plan) is None
+    assert any(c["target"] == PI.NGINX_SITE_CONF and c["action"] == "keep" for c in plan["changes"])
+
+
+def test_no_plan_without_the_site_helpers_answer(host: InstallHost) -> None:
+    (host.bin / "vpn-bot-site").unlink()
+    proc = host.helper("plan", "xray", "--json")
+    assert proc.returncode == PI.EXIT_CANNOT and "vpn-bot-site did not name" in proc.stdout
 
 
 def test_warp_proxy_egress_binds_the_freedom_outbound(host: InstallHost) -> None:
