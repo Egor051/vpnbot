@@ -60,6 +60,7 @@ from bot.handlers.common import (
 )
 from bot.keyboards import admin_key_templates as kb
 from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.miniapp import put_away_open
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import Timer
 from bot.stored_message import StoredMessage
@@ -265,17 +266,18 @@ async def tpl_menu(callback: CallbackQuery, services: Services, state: FSMContex
         await drop_input(state)
         rows = await svc.templates(callback.from_user.id)
         await safe_callback_answer(callback)
+        await put_away_open(callback.message, state)
         await safe_edit_message_text(callback.message, menu_text(rows), reply_markup=kb.templates_menu_keyboard(rows))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def _show_card(message: Message | InaccessibleMessage | None, svc: KeyTemplateService, actor: int,
+async def show_card(message: Message | InaccessibleMessage | None, svc: KeyTemplateService, actor: int,
                      template_id: int, prefix: str = "") -> None:
     row = await svc.template(actor, template_id)
     text = card_text(row, await svc.preview(row.template))
     await safe_edit_message_text(message, f"{prefix}\n\n{text}" if prefix else text,
-                                 reply_markup=kb.template_card_keyboard(row))
+                                 reply_markup=kb.template_card_keyboard(row, editor=await svc.has_editor()))
 
 
 @router.callback_query(F.data.startswith("tpl:t:"))
@@ -288,7 +290,8 @@ async def tpl_card(callback: CallbackQuery, services: Services, state: FSMContex
         await drop_input(state)
         (template_id,) = callback_ints(callback.data, "tpl:t:", 1)
         await safe_callback_answer(callback)
-        await _show_card(callback.message, svc, callback.from_user.id, template_id)
+        await put_away_open(callback.message, state)
+        await show_card(callback.message, svc, callback.from_user.id, template_id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -301,7 +304,7 @@ async def tpl_new(callback: CallbackQuery, services: Services) -> None:
         if svc is None:
             return
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, t("tpl_new_ask"), reply_markup=kb.new_template_keyboard())
+        await safe_edit_message_text(callback.message, t("tpl_new_ask"), reply_markup=kb.new_template_keyboard(editor=await svc.has_editor()))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -315,7 +318,7 @@ async def tpl_new_from(callback: CallbackQuery, services: Services) -> None:
             return
         made = await svc.create_from(callback.from_user.id, callback.data.removeprefix("tpl:newb:"))
         await safe_callback_answer(callback, t("tpl_created"))
-        await _show_card(callback.message, svc, callback.from_user.id, made.id, t("tpl_created_hidden"))
+        await show_card(callback.message, svc, callback.from_user.id, made.id, t("tpl_created_hidden"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -330,7 +333,7 @@ async def tpl_copy(callback: CallbackQuery, services: Services) -> None:
         (template_id,) = callback_ints(callback.data, "tpl:copy:", 1)
         made = await svc.copy(callback.from_user.id, template_id)
         await safe_callback_answer(callback, t("tpl_created"))
-        await _show_card(callback.message, svc, callback.from_user.id, made.id)
+        await show_card(callback.message, svc, callback.from_user.id, made.id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -347,7 +350,7 @@ async def tpl_visibility(callback: CallbackQuery, services: Services) -> None:
         other = next(v for v in VISIBILITIES if v != row.template.visibility)
         await svc.update(callback.from_user.id, template_id, visibility=other)
         await safe_callback_answer(callback, t("tpl_saved"))
-        await _show_card(callback.message, svc, callback.from_user.id, template_id)
+        await show_card(callback.message, svc, callback.from_user.id, template_id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -365,7 +368,7 @@ async def tpl_kind(callback: CallbackQuery, services: Services) -> None:
         tpl = row.template
         await svc.update(callback.from_user.id, template_id, kind="basic" if tpl.kind == "extended" else "extended")
         await safe_callback_answer(callback, t("tpl_saved"))
-        await _show_card(callback.message, svc, callback.from_user.id, template_id)
+        await show_card(callback.message, svc, callback.from_user.id, template_id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -380,7 +383,7 @@ async def tpl_default(callback: CallbackQuery, services: Services) -> None:
         (template_id,) = callback_ints(callback.data, "tpl:def:", 1)
         await svc.set_default(callback.from_user.id, template_id)
         await safe_callback_answer(callback, t("tpl_saved"))
-        await _show_card(callback.message, svc, callback.from_user.id, template_id)
+        await show_card(callback.message, svc, callback.from_user.id, template_id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -412,7 +415,7 @@ async def tpl_restore(callback: CallbackQuery, services: Services) -> None:
         (template_id,) = callback_ints(callback.data, "tpl:rstok:", 1)
         await svc.restore(callback.from_user.id, template_id)
         await safe_callback_answer(callback, t("tpl_saved"))
-        await _show_card(callback.message, svc, callback.from_user.id, template_id, t("tpl_restored"))
+        await show_card(callback.message, svc, callback.from_user.id, template_id, t("tpl_restored"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -531,7 +534,7 @@ async def tpl_name_input(message: Message, state: FSMContext, services: Services
             return
         await state.set_state(None)
         row = await svc.template(message.from_user.id, template_id)
-        await message.answer(card_text(row, await svc.preview(row.template)), reply_markup=kb.template_card_keyboard(row))
+        await message.answer(card_text(row, await svc.preview(row.template)), reply_markup=kb.template_card_keyboard(row, editor=await svc.has_editor()))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -594,7 +597,7 @@ async def tpl_description_auto(callback: CallbackQuery, services: Services, stat
         _, _, raw_id, language = callback.data.split(":")
         await svc.set_description(callback.from_user.id, int(raw_id), language, "")
         await safe_callback_answer(callback, t("tpl_saved"))
-        await _show_card(callback.message, svc, callback.from_user.id, int(raw_id))
+        await show_card(callback.message, svc, callback.from_user.id, int(raw_id))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -656,7 +659,7 @@ async def tpl_description_save(callback: CallbackQuery, state: FSMContext, servi
         await drop_input(state)
         await state.update_data(**{_PENDING_DESCRIPTION: None})
         await safe_callback_answer(callback, t("tpl_saved"))
-        await _show_card(callback.message, svc, callback.from_user.id, template_id)
+        await show_card(callback.message, svc, callback.from_user.id, template_id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -913,7 +916,7 @@ async def tpl_confirm_names(callback: CallbackQuery, state: FSMContext, services
         await svc.update(callback.from_user.id, template_id, members=members, confirmed=True)
         await state.update_data(**{_PENDING: None})
         await safe_callback_answer(callback, t("tpl_saved"))
-        await _show_card(callback.message, svc, callback.from_user.id, template_id, t("tpl_names_saved"))
+        await show_card(callback.message, svc, callback.from_user.id, template_id, t("tpl_names_saved"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

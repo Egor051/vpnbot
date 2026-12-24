@@ -144,7 +144,8 @@ All of these go through it:
 - «🛡 Отказоустойчивость» (its token, the zone check, the preflight's reads, the writes of the names it moves);
 - the IP change and the domain change (their reads of a name's A records, and the domain change's
   rollback);
-- the certificate and the first setup.
+- the certificate and the first setup;
+- the own domain of the mini app: one `CNAME`, the same plan → verify → rollback ([miniapp.md](miniapp.md)).
 
 None of them holds a Cloudflare client of its own any more.
 

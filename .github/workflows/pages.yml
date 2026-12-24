@@ -1,0 +1,112 @@
+name: Mini app
+
+# The page of the template editor (miniapp/, docs/miniapp.md) on GitHub Pages of this repository.
+#
+# GITHUB_TOKEN cannot switch Pages on, and no personal token is kept for that: the owner chooses
+# Settings → Pages → Source: GitHub Actions once. Until then a run says so and ends green. Nothing
+# starts a workflow when Pages are switched on, so the schedule finds it.
+
+on:
+  push:
+    branches: [main]
+    paths: ["miniapp/**", ".github/workflows/pages.yml"]
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publication at a time; the one that runs is never cut off.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Check and pack the page
+    # A copy of the repository has its own Pages, or none.
+    if: github.repository == 'Egor051/vpnbot' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      publish: ${{ steps.pages.outputs.publish }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the page
+        run: node --test miniapp/tests/core.test.mjs
+
+      - name: Pack the page
+        # Only what the page loads: neither its tests nor anything else of the repository.
+        run: |
+          mkdir site
+          cp miniapp/index.html miniapp/style.css miniapp/app.js miniapp/core.js miniapp/inflate.js \
+            miniapp/strings.js miniapp/miniapp.json site/
+
+      - name: See whether Pages are on and the page is out of date
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          echo "publish=no" >> "$GITHUB_OUTPUT"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" > pages.json 2> pages.err; then
+            if grep -q "HTTP 404" pages.err; then
+              echo "::notice title=GitHub Pages are off::Settings → Pages → Source: GitHub Actions. Nothing was published."
+              say "GitHub Pages are off, nothing was published. The owner switches them on once: **Settings → Pages → Source: GitHub Actions**. The page is published by itself after that, within three hours; «Run workflow» does it at once."
+              exit 0
+            fi
+            cat pages.err >&2
+            exit 1
+          fi
+          if [ "$(jq -r '.build_type // ""' pages.json)" != "workflow" ]; then
+            echo "::notice title=GitHub Pages publish a branch::Settings → Pages → Source: GitHub Actions. Nothing was published."
+            say "GitHub Pages publish a branch, not this workflow; nothing was published. The owner chooses **Settings → Pages → Source: GitHub Actions**."
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            address="$(jq -r '.html_url' pages.json)"
+            same=yes
+            for file in site/*; do
+              rm -f live
+              curl -fsSL --max-time 20 --max-filesize 1000000 "${address%/}/$(basename "$file")" -o live 2>/dev/null || true
+              cmp -s live "$file" || { same=no; break; }
+            done
+            if [ "$same" = yes ]; then
+              say "The page is published and up to date."
+              exit 0
+            fi
+          fi
+          echo "publish=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the page
+        if: steps.pages.outputs.publish == 'yes'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    name: Publish the page
+    needs: [build]
+    if: needs.build.outputs.publish == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

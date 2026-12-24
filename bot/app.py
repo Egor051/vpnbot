@@ -36,8 +36,9 @@ from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
 from bot.geo import geo_failed_text
+from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -99,6 +100,7 @@ from services.key_naming import SingleNames
 from services.key_templates_admin import KeyTemplateService
 from services.errors import ServiceError
 from services.geo_admin import GeoService
+from services.miniapp import MiniAppService
 from services.routing_admin import RoutingService
 from services.key_expiry import KeyExpiryService
 from services.maintenance import MaintenanceService
@@ -1221,6 +1223,14 @@ async def _build_app(
     geo_service.cert_names = lambda: relay_failover_service.coverage.names
     geo_service.spawn = lambda work: tracked_ops.spawn(work, name="geo-scheduled")
     wizard_service.add_tick_hook(geo_service.tick)
+    # The page of the template editor: whether it opens, and the wizard of its own domain.
+    miniapp_service = MiniAppService(
+        store=db, users=user_service, audit=audit_service, dns=dns_service, doh=doh_resolve_a, sni=settings.xray_sni,
+        enabled=settings.subscription_enabled, cert_names=lambda: relay_failover_service.coverage.names, site_domain=site_service.domain,
+    )
+    miniapp_service.spawn = lambda work: tracked_ops.spawn(work, name="miniapp-check")
+    key_template_service.editor_ready = miniapp_service.ready
+    wizard_service.add_tick_hook(miniapp_service.tick)
     # «📦 Пакеты» (services/packages.py, docs/packages.md): the daily checks (main's
     # check.json, the relays' summaries), the main server's upgrade as a wizard run, the
     # relays' through their agents (followed with tracked_ops), the mode and its window.
@@ -1342,6 +1352,7 @@ async def _build_app(
         key_templates=key_template_service,
         routing=routing_service,
         geo=geo_service,
+        miniapp=miniapp_service,
         servers=server_service,
     )
 
@@ -1389,6 +1400,8 @@ async def _build_app(
         await broadcast_to_admins(bot, settings.admin_ids, geo_failed_text(error), geo_keyboards.back_keyboard())
 
     geo_service.notify = _geo_notify
+    miniapp_notifier = MiniAppNotifier(bot, services)
+    miniapp_service.show, miniapp_service.tell = miniapp_notifier.show, miniapp_notifier.tell
 
     async def _packages_notify(notice: PackagesNotice) -> None:
         # Raises when no admin got it: the notice is then not remembered and is told again.
@@ -1476,6 +1489,8 @@ async def _build_app(
     # Early: its FSM-state message handlers read the TOTP codes, and the gate of a
     # dangerous action can be asked from any screen.
     dp.include_router(security.router)
+    # Early too: what the editor of the templates sends back comes whatever is being typed now.
+    dp.include_router(admin_miniapp.router)
     dp.include_router(common.router)
     dp.include_router(settings_handler.router)
     dp.include_router(admin.router)

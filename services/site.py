@@ -203,6 +203,10 @@ class SiteService:
         await self.users.require_superadmin(actor_user_id)
         return SiteStatus(await self._raw_status())
 
+    async def domain(self) -> str | None:
+        """The site's name, for the bot's own checks (services/miniapp.py)."""
+        return SiteStatus(await self._raw_status()).domain
+
     # ── the upload ────────────────────────────────────────────────────────────
 
     @property
