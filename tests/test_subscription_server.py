@@ -2896,7 +2896,7 @@ async def test_relay_probe_connects_to_every_port_at_once(tmp_path: Path) -> Non
 
 # ── external relays with the failover in use: rate limit, ssh-probe, fallback-url ──
 #
-# docs/relay-roles.md. While the DNS names are at a spare every client — and every relay in
+# docs/failover.md. While the DNS names are at a spare every client — and every relay in
 # Russia — reaches this server from that relay's address (it masquerades), so a limit per
 # peer would be one bucket for everybody and the ssh-probe would connect back to the spare
 # instead of the relay that asked. Which external relay is the spare can change at any
@@ -3321,7 +3321,7 @@ async def test_fallback_url_header_points_at_the_spare_when_switched_on(tmp_path
 
 
 async def test_the_backup_url_goes_through_the_internal_relay_before_the_spare(tmp_path: Path) -> None:
-    """docs/relay-roles.md: the name the bot stored (schema_meta) — read on every request,
+    """docs/failover.md: the name the bot stored (schema_meta) — read on every request,
     so switching it needs no restart of the endpoint."""
     harness = await _seed(tmp_path)
     await _make_hub(harness)

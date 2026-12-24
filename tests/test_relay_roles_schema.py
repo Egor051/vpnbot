@@ -1,4 +1,4 @@
-"""v50: relays.location and relay_names (docs/relay-roles.md, db/database.py)."""
+"""v50: relays.location and relay_names (docs/failover.md, db/database.py)."""
 
 from __future__ import annotations
 

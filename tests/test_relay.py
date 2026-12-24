@@ -1053,7 +1053,7 @@ async def test_relay_source_ips_are_not_recorded() -> None:
 
 @pytest.mark.parametrize("location", ["internal", "external", None])
 async def test_relays_of_every_role_are_excluded(location: str | None) -> None:
-    """docs/relay-roles.md: clients come from an internal relay, an internal relay's
+    """docs/failover.md: clients come from an internal relay, an internal relay's
     connections from an external one — both would look like one user on many keys."""
     svc = _anomaly(relays=_RelayTable(replace(make_relay(1, "r1", source_ips="203.0.113.9"), location=location)))
     await svc._refresh_relay_source_ips()

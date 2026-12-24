@@ -1,4 +1,4 @@
-"""scripts/vpn-relay-apply — the failover's part (docs/relay-roles.md «How it switches»).
+"""scripts/vpn-relay-apply — the failover's part (docs/failover.md «How it switches»).
 
 `failover-set <id> <ipv4>` / `failover-clear` move EVERY forwarded port at once and then drop
 the tracked flows to the old address. Pinned here, at the level of the commands run (the

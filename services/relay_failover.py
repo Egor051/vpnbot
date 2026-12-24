@@ -1,5 +1,5 @@
 """Relays in Russia and abroad («internal», «external»), and the failover that needs both — the
-bot's half (docs/relay-roles.md; the relay's half is scripts/vpn-relay-failover).
+bot's half (docs/failover.md; the relay's half is scripts/vpn-relay-failover).
 
 WHO DECIDES. A relay in Russia itself: it probes main and the external relays and moves its
 forward, without the bot. This service only says WITH WHAT it works — the upstreams by
@@ -98,6 +98,38 @@ def upstream_id(external: Relay, relays: Sequence[Relay]) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class Drill:
+    """A drill as the relay reports it (agent 18+, services/relay_drill.py)."""
+
+    to: str
+    # By the relay's clock.
+    at: int
+    until: int
+    ended: int | None = None
+    why: str = ""  # time | backup | main_dead | stopped | not_started
+    ms: int | None = None
+    udp: bool | None = None
+    stage: str = ""
+    error: str = ""
+
+    @classmethod
+    def parse(cls, raw: object) -> Drill | None:
+        if not isinstance(raw, Mapping):
+            return None
+
+        def number(key: str) -> int | None:
+            value = raw.get(key)
+            return value if type(value) is int else None
+
+        to, at, until, udp = raw.get("to"), number("at"), number("until"), raw.get("udp")
+        if not isinstance(to, str) or not to or at is None or until is None:
+            return None
+        return cls(to=to[:32], at=at, until=until, ended=number("ended"), why=str(raw.get("why") or "")[:32], ms=number("ms"),
+                   udp=udp if isinstance(udp, bool) else None, stage=str(raw.get("stage") or "")[:32],
+                   error=service_text(raw, "error")[:200])
+
+
+@dataclass(frozen=True, slots=True)
 class FailoverState:
     """What an internal relay reported last, checked (it comes from another host)."""
 
@@ -117,6 +149,8 @@ class FailoverState:
     ip: str = ""
     # Since when its own probes find main good, without a break.
     main_ok_since: int | None = None
+    # The last drill, running or over.
+    drill: Drill | None = None
 
     @property
     def on_main(self) -> bool:
@@ -158,7 +192,7 @@ def failover_state(report: Mapping[str, Any] | None) -> FailoverState | None:
         upstreams=tuple(upstreams), switched_at=when(last.get("at")), switched_from=text(last.get("from"), 32),
         switched_to=text(last.get("to"), 32), switched_reason=text(last.get("reason"), 32),
         switched_auto=last.get("auto") is True, switched_stage=text(last.get("stage"), 32), ip=text(state.get("ip"), 45),
-        main_ok_since=when(state.get("main_ok_since")),
+        main_ok_since=when(state.get("main_ok_since")), drill=Drill.parse(state.get("drill")),
     )
 
 
@@ -276,11 +310,6 @@ class Overview:
     acting: Relay | None = None
     # The bot can move the DNS names (:meth:`services.fallback.FallbackService.configured`).
     dns_ready: bool = False
-
-    @property
-    def legacy(self) -> bool:
-        """No internal relay: everything works as before relays had roles."""
-        return not self.internal
 
 
 class RelayFailoverService:

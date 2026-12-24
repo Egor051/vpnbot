@@ -1,4 +1,4 @@
-# vpnbot L4 relay — an INTERNAL relay chooses its upstream itself (docs/relay-roles.md).
+# vpnbot L4 relay — an INTERNAL relay chooses its upstream itself (docs/failover.md).
 #
 # One pass: probe the upstream in use (TLS + HTTP + tcp 2096); after N failures in a row,
 # when the relay's own network works, move every forwarded port to the next live one.

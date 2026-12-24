@@ -1,5 +1,5 @@
 """What the superadmins hear about the internal relays (services/relay_failover_monitor.py,
-docs/relay-roles.md): one message per event and one when it is over, across restarts of the
+docs/failover.md): one message per event and one when it is over, across restarts of the
 bot; a dead internal relay's names move; Russia's own view of the subscription is taken
 from an internal relay, never from main, and is not judged while that relay's network is
 broken.
@@ -131,7 +131,7 @@ async def test_a_switch_is_told_once_with_the_reason_and_the_way_back(world: Rol
     [(text, buttons)] = told.take()
     assert "RU1" in text and "he2" in text and stage_text("cut") in text
     assert t("rf_no_conntrack") not in text
-    assert buttons == [f"admin:rf:ret:{ru1.id}", "admin:rf"]
+    assert buttons == [f"admin:ft:ret:{ru1.id}", "admin:ft"]
     # The admin's own button is no news; a return of the relay's own is.
     sim.switch("main", auto=False, reason="return", at=AT + 300)
     await monitor.relay_status(ru1, sim.facts(with_check=False))
@@ -142,7 +142,7 @@ async def test_a_switch_is_told_once_with_the_reason_and_the_way_back(world: Rol
     sim.switch("main", reason="back", at=AT + 9000)
     await monitor.relay_status(ru1, sim.facts(with_check=False))
     [(away, _), (back, buttons)] = told.take()
-    assert t("rf_no_conntrack") in away and back.startswith("✅") and buttons == ["admin:rf"]
+    assert t("rf_no_conntrack") in away and back.startswith("✅") and buttons == ["admin:ft"]
 
 
 async def test_an_old_switch_seen_for_the_first_time_is_history(world: Roles, told: Told) -> None:
@@ -244,7 +244,7 @@ async def test_a_dead_internal_relays_names_move_to_a_live_one_once(world: Roles
     # It answers again: told once, the names stay until the admin's button.
     await _passes(told.monitor(), relays, {}, BACK_PASSES + 2)
     [(text, buttons)] = told.take()
-    assert PX in text and buttons[0] == f"admin:rf:home:{ru1.id}" and world.cf.a(PX)[0]["content"] == RU2
+    assert PX in text and buttons[0] == f"admin:ft:home:{ru1.id}" and world.cf.a(PX)[0]["content"] == RU2
     assert ru2.internal
 
 
@@ -384,7 +384,7 @@ async def test_with_every_switch_off_no_name_moves_and_nothing_is_said(world: Ro
     told.answers = {RU1}
     await _passes(told.monitor(), relays, {}, BACK_PASSES + 1)
     [(_, buttons)] = told.take()
-    assert buttons[0] == f"admin:rf:home:{ru1.id}"
+    assert buttons[0] == f"admin:ft:home:{ru1.id}"
 
 
 async def test_names_move_without_telegram_and_every_step_is_told_later_in_order(world: Roles, told: Told) -> None:
@@ -579,7 +579,7 @@ async def test_what_is_broken_is_named_told_once_and_over_once(world: Roles, tol
         await told.checks().run()
     [(text, buttons)] = told.take()
     assert SUB_HOST in text and stage_text("cut") in text and stage_text("cert") in text
-    assert buttons == ["cert:wild", "admin:rf:chk", "admin:rf"]
+    assert buttons == ["cert:wild", "admin:ft:chk", "admin:ft"]
     # Another address breaks: that is news.
     sim.bad[targets["direct"]] = sim.bad[targets["he2"]] = "tcp"
     await told.checks().run()

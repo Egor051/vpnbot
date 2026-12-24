@@ -20,12 +20,12 @@ from test_relay_failover_monitor import Told, _ready
 from test_relay_failover_monitor import told as told  # noqa: PLC0414 — a fixture
 from test_relay_failover_monitor import world as world  # noqa: PLC0414 — a fixture
 
-import bot.handlers.admin_relay_roles as ui
+import bot.handlers.admin_resilience as ui
 from adapters.shell_runner import ShellResult, ShellRunner
 from bot.cert_views import issue_text, offer_keyboard, offer_text, screen_text
 from bot.handlers import admin_cert
-from bot.keyboards.admin_relay_roles import roles_keyboard
-from bot.relay_roles import plan_text, screen_text as roles_text
+from bot.keyboards.admin_resilience import more_keyboard
+from bot.resilience import Screen, more_text, plan_text
 from i18n import t
 from repositories.failover import FailoverRepository
 from services.cert import CertStatus
@@ -113,6 +113,10 @@ class CountingShell(ShellRunner):
 # --------------------------------------------------------------------------- #
 # The backup address
 # --------------------------------------------------------------------------- #
+async def _screen(world: Roles) -> Screen:
+    return await ui.read_screen(SimpleNamespace(relay_failover=world.failover), ADMIN)  # type: ignore[arg-type]
+
+
 async def _given(world: Roles) -> tuple[str | None, str]:
     return world.failover.backup_host, await world.repo.sub_backup_host()
 
@@ -122,9 +126,9 @@ async def test_an_address_the_certificate_does_not_cover_is_not_given_until_it_d
     await world.add("ru1", RU1, "internal")
     await world.failover.set_backup(ADMIN, True)
     assert await _given(world) == (None, "") and SUB_PORT in world.sim.hosts[RU1].tcp, "the relay is ready all the same"
-    overview = await world.failover.overview(ADMIN)
-    assert t("rf_line_backup_uncovered", host=f"<code>ru1.{ZONE}</code>") in roles_text(overview, None)
-    assert "cert:wild" in _callbacks(roles_keyboard(overview))
+    screen = await _screen(world)
+    assert t("rf_line_backup_uncovered", host=f"<code>ru1.{ZONE}</code>") in more_text(screen)
+    assert "cert:wild" in _callbacks(more_keyboard(screen))
     assert await world.failover.client_hosts() == [f"ru1.{ZONE}"], "asked for with the wildcard, probed after the issue"
     # Issued: given without another button.
     world.coverage.san = [ZONE, WILD]
@@ -132,7 +136,7 @@ async def test_an_address_the_certificate_does_not_cover_is_not_given_until_it_d
     assert await _given(world) == (None, "")
     await world.failover.wizard_finished(SimpleNamespace(mode="cert"))  # type: ignore[arg-type]
     assert await _given(world) == (f"ru1.{ZONE}", f"ru1.{ZONE}")
-    assert "cert:wild" not in _callbacks(roles_keyboard(await world.failover.overview(ADMIN)))
+    assert "cert:wild" not in _callbacks(more_keyboard(await _screen(world)))
 
 
 async def test_the_first_covered_relay_serves_and_a_renewal_without_the_name_takes_it_back(world: Roles) -> None:
@@ -163,7 +167,7 @@ async def test_an_unreadable_certificate_keeps_the_address_and_adds_no_new_one(w
     assert await _given(world) == (None, "")
     overview = await world.failover.overview(ADMIN)
     assert overview.uncovered == f"new.{ZONE}" and not overview.cert_known
-    assert t("rf_line_backup_unread", host=f"<code>new.{ZONE}</code>") in roles_text(overview, None)
+    assert t("rf_line_backup_unread", host=f"<code>new.{ZONE}</code>") in more_text(await _screen(world))
 
 
 async def test_the_check_from_russia_names_the_certificate_and_leads_to_the_plan(world: Roles, told: Told) -> None:
@@ -189,7 +193,7 @@ async def test_switching_it_on_without_the_name_says_what_it_waits_for(world: Ro
     assert plan.adds_backup == f"ru1.{ZONE}"
     assert t("rf_backup_after_reissue", host=f"<code>ru1.{ZONE}</code>") in plan_text(plan, world.failover.config)
     services = SimpleNamespace(relay_failover=world.failover, users=world.failover.users, totp=None, ru_checks=None)
-    cb = FakeCallback("admin:rf:bk:ok")
+    cb = FakeCallback("admin:ft:bk:ok")
     await ui.backup_toggle(cb, _fsm(), services)  # type: ignore[arg-type]
     text, markup = cb.message.edits[-1]
     assert t("rf_backup_on_waits") in text and "cert:wild" in _callbacks(markup)

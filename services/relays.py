@@ -208,11 +208,13 @@ AGENT_PACKAGES = 14
 AGENT_UPDATE_UNIT = 12
 # 16 — `pkg-upgrade … repair=1`, `pkg-status` with `alive` / `end`, `past` in update.json.
 AGENT_PACKAGES_REPAIR = 16
-# 15 — an internal relay chooses its upstream itself (docs/relay-roles.md): `failover` in status,
+# 15 — an internal relay chooses its upstream itself (docs/failover.md): `failover` in status,
 # failover-set / -off / -return, probe, `apply … opt=`.
 AGENT_FAILOVER = 15
 # 17 — failover-pin; `probe deep=1` (32 KB of answers, as the relay judges its own upstreams).
 AGENT_PIN = 17
+# 18 — failover-drill: through a spare for two minutes on purpose, back by itself (services/relay_drill.py).
+AGENT_DRILL = 18
 # 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
 # the host-key probe (no secret) tells the version before the hello (audit Z09-008).
 AGENT_HELLO_STDIN = 8
@@ -428,7 +430,7 @@ def agent_older_than(agent: RelayAgent | None, version: int) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class FailoverConfig:
-    """What an internal relay is told (docs/relay-roles.md): the SNI and the port of its probe,
+    """What an internal relay is told (docs/failover.md): the SNI and the port of its probe,
     N failures in a row within T seconds, the least time between two switches of its own, the
     auto-return (0: off) and its other upstreams by priority as (relay name, host)."""
 
@@ -880,11 +882,14 @@ class RelayPackagesRefused(RelayAgentError):
 
 
 class RelayFailoverRefused(RelayAgentError):
-    """``failover-return`` was refused: main does not pass the relay's probe (*stage*)."""
+    """``failover-return`` or ``failover-drill`` was refused: main (*upstream* None), or the
+    spare server, does not pass the relay's probe (*stage*)."""
 
-    def __init__(self, *, relay: str, stage: str, error: str) -> None:
-        super().__init__(f"main does not answer the relay: {stage} {error}", key="relay_failover_main_dead",
-                         params={"name": relay, "stage": stage_text(stage), "error": error[:200] or "—"})
+    def __init__(self, *, relay: str, stage: str, error: str, upstream: str | None = None) -> None:
+        params: dict[str, object] = {"name": relay, "stage": stage_text(stage), "error": error[:200] or "—"}
+        super().__init__(f"{upstream or 'main'} does not answer the relay: {stage} {error}",
+                         key="relay_failover_main_dead" if upstream is None else "relay_failover_backup_dead",
+                         params=params if upstream is None else {**params, "upstream": upstream})
         self.stage = stage
 
 
@@ -1171,7 +1176,7 @@ class RelayService:
         # Whether an external relay looks dead now (the health loop's latch, by its id): it is
         # the last one a call goes through. Set by the bot's wiring.
         self.looks_dead: Callable[[int], bool] = lambda relay_id: False
-        # Refuses a forward that would break the scheme of docs/relay-roles.md
+        # Refuses a forward that would break the scheme of docs/failover.md
         # (services/relay_failover.py). Set by the bot's wiring.
         self.forward_guard: Callable[[Relay, str], Awaitable[None]] | None = None
         # Addresses opened on the external relays for a pairing step that is running.
@@ -1983,7 +1988,7 @@ class RelayService:
         """``status`` the usual way; an INTERNAL relay that does not answer directly is
         asked through an external one as well: what cuts main off from Russia cuts this very
         connection too, and then the relay's own report is worth the most
-        (docs/relay-roles.md)."""
+        (docs/failover.md)."""
         return await self._reach(relay, "status")
 
     async def _reach(self, relay: Relay, request: str, *, timeout: float = 120.0) -> AgentReply:
@@ -2287,7 +2292,7 @@ class RelayService:
                            **({} if reply.ok else {"error": reply.error[:300]})})
         return self._require_ok(reply)
 
-    # ── the internal relay's choice of its upstream (docs/relay-roles.md; agent 15) ──
+    # ── the internal relay's choice of its upstream (docs/failover.md; agent 15) ──
     async def failover_set(self, actor_user_id: int | None, relay_id: int, config: FailoverConfig) -> dict[str, Any]:
         """``failover-set …``: the relay keeps *config* and makes one pass; its ``failover``
         report. The relay checks the ranges again and refuses what does not fit."""
@@ -2309,6 +2314,13 @@ class RelayService:
         return await self._failover_command(actor_user_id, relay_id, "failover-pin to=" + upstream, "relay_failover_pin",
                                             {"upstream": upstream})
 
+    async def failover_drill(self, actor_user_id: int, relay_id: int, upstream: str, seconds: int) -> dict[str, Any]:
+        """``failover-drill``: through that external relay for *seconds*, then back by itself —
+        the relay's own timer ends it, not the bot. Refused unless both main and the spare
+        pass the relay's probe."""
+        return await self._failover_command(actor_user_id, relay_id, f"failover-drill to={upstream} seconds={seconds}",
+                                            "relay_failover_drill", {"upstream": upstream, "seconds": seconds})
+
     async def _failover_command(
         self, actor_user_id: int | None, relay_id: int, request: str, action: str, details: dict[str, object],
     ) -> dict[str, Any]:
@@ -2327,8 +2339,9 @@ class RelayService:
             await self.refresh_catalog()
         await self._audit(actor_user_id, action, relay.id,
                           {"name": relay.name, "ok": reply.ok, **details, **({} if reply.ok else {"error": reply.error[:300]})})
-        if not reply.ok and reply.payload.get("refused") == "main_dead":
-            raise RelayFailoverRefused(relay=relay.name, stage=str(reply.payload.get("stage") or "")[:32], error=reply.error)
+        if not reply.ok and (refused := reply.payload.get("refused")) in ("main_dead", "backup_dead"):
+            raise RelayFailoverRefused(relay=relay.name, stage=str(reply.payload.get("stage") or "")[:32], error=reply.error,
+                                       upstream=None if refused == "main_dead" else str(details.get("upstream") or "?"))
         self._require_ok(reply)
         return report if isinstance(report, dict) else {}
 

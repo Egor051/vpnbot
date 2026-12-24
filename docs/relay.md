@@ -19,7 +19,7 @@ A new relay is added with [one command from the bot](#installing-a-relay-with-on
 **«➕ Добавить relay»** is the only way to create one.
 
 **Where it stands.** An internal relay (in Russia) can probe its upstreams and leave a dead one by
-itself, and carry SOCKS5 and the subscription's backup address: [relay-roles.md](relay-roles.md). All of
+itself, and carry SOCKS5 and the subscription's backup address: [failover.md](failover.md). All of
 it is off by default, and a relay then works as described here.
 
 ## Topology
@@ -212,10 +212,9 @@ confirmed set.
   `ABSENT — the dead-man removed it at …`, `off (RELAY_INPUT_FILTER=off)`; DEPLOY OK prints it as
   `input filter`. The marker says who confirmed: `confirmed_by=ssh-session` or `main-probe`.
   When main's probe could not run or did not answer, the PENDING line says why in plain words
-  (`no answer in time: main is not reachable from this relay (blocked on the way? the fallback
-  mode)`, `the connection to main was cut`, a 404 that also covers a request through another relay, …;
-  `main probe: no result for this TCP set` when there is none) and the way that is left: a new
-  ssh session — the bot's (by itself, or the card's button) or yours.
+  (`no answer in time: main is not reachable from this relay (blocked on the way?)`, `the connection
+  to main was cut`, a 404 that also covers a request through another relay, …; `main probe: no result
+  for this TCP set` when there is none) and the way that is left: a new ssh session — the bot's (by itself, or the card's button) or yours.
 
 #### Main confirms the filter: `POST /relay/ssh-probe`
 
@@ -241,7 +240,7 @@ either:
    port that is also forwarded (main would reach itself through the DNAT) — leaves the filter
    PENDING with the reason in `input-status` and in DEPLOY OK; the dead-man reverts it unless
    `input-confirm` comes, which works exactly as before. The probe never fails `apply`. While the
-   relay is on a backup upstream ([relay-roles.md](relay-roles.md)) there is no probe: main would see
+   relay is on a backup upstream ([failover.md](failover.md)) there is no probe: main would see
    the external relay's address and test SSH there, not here.
 
 What it needs:
@@ -291,7 +290,7 @@ helper for `HYSTERIA2_PORT`): optional `export`, spaces around `=`, quotes, trai
 | `RELAY_UPSTREAM_HOST` | — | its DNS name instead (exactly one of the two; the installer writes this one) — [a DNS name as the upstream](#a-dns-name-as-the-upstream). |
 | `RELAY_FORWARD_TCP_PORTS` | `443` | Comma-separated, 1..65535; each forwarded 1:1. |
 | `RELAY_FORWARD_UDP_PORTS` | `443` | Same for UDP (Hysteria2). |
-| `RELAY_OPTIONAL_TCP_PORTS` | — | Those of the forwarded TCP ports (never 443) whose silence is a `check` warning, not exit `13`: the SOCKS5 port, which may be down while the VPN works. Written by the agent ([relay-roles.md](relay-roles.md#socks5-must-not-look-like-a-dead-upstream)). |
+| `RELAY_OPTIONAL_TCP_PORTS` | — | Those of the forwarded TCP ports (never 443) whose silence is a `check` warning, not exit `13`: the SOCKS5 port, which may be down while the VPN works. Written by the agent ([failover.md](failover.md#socks5-must-not-look-like-a-dead-upstream)). |
 | `RELAY_WAN_IFACE` | the IPv4 default-route interface | WAN interface of the DNAT/masquerade rules. Without it the helper refuses a host with no default route or with default routes through several interfaces. |
 | `RELAY_CHECK_SNI` | — | When set (and 443 is forwarded), `vpn-relay-apply check` also does a TLS handshake to the upstream with this SNI and **verifies the certificate**. Use the main server's `XRAY_SNI`: REALITY hands an unknown client to its decoy, whose certificate is valid for that name. |
 | `RELAY_CONNTRACK_MAX` | `65536` | `net.netfilter.nf_conntrack_max`, an integer in 8192..1048576. Every relayed flow is one conntrack entry; when the table is full the kernel drops new flows. |
@@ -317,7 +316,7 @@ before anything is applied, like a bad port.
 | `input-off` | Remove `table inet vpnrelay_input` only, the reason to the journal. What the dead-man runs; by hand it lasts until the next apply. |
 | `input-status` | The input filter's state in one line (DEPLOY OK prints it). |
 | `resolve` | `RELAY_UPSTREAM_HOST` only: resolve again and apply when the live DNAT target is no longer one of its addresses (what `vpn-relay-resolve.timer` runs every 5 minutes). Does nothing while the relay is on a backup upstream. |
-| `failover-set <id> <ipv4>` | Every forwarded port to another upstream in one nft transaction, then the conntrack entries of the old address are dropped. The choice is in `/etc/vpn-relay/failover.target` and survives `apply` and a reboot. Run by `vpn-relay-failover` ([relay-roles.md](relay-roles.md)). |
+| `failover-set <id> <ipv4>` | Every forwarded port to another upstream in one nft transaction, then the conntrack entries of the old address are dropped. The choice is in `/etc/vpn-relay/failover.target` and survives `apply` and a reboot. Run by `vpn-relay-failover` ([failover.md](failover.md)). |
 | `failover-clear` | The same, back to the upstream of `.env`. |
 
 Exit codes: `0` ok · `2` usage · `3` bad/missing `.env` value · `4` WAN interface unresolved ·
@@ -700,7 +699,7 @@ what the installer installs and what the host check expects — never a hard-cod
 | `vpn-relay-resolve.timer` | installed verbatim, enabled, started when it is not active |
 | `vpn-relay-resolve.service` | installed verbatim only — its timer runs it; the deploy never starts it |
 | `vpn-relay-failover.timer` | installed verbatim, enabled, started when it is not active |
-| `vpn-relay-failover.service` | installed verbatim only — its timer runs it; without `/etc/vpn-relay/failover.json` (until the bot switches the [failover](relay-roles.md) on) systemd skips the start |
+| `vpn-relay-failover.service` | installed verbatim only — its timer runs it; without `/etc/vpn-relay/failover.json` (until the bot switches the [failover](failover.md) on) systemd skips the start |
 
 A unit whose installed copy already matches is not rewritten: a second deploy reports every
 unit `synced` and changes none of them. The [host invariants](host-state.md#effective-state)
@@ -1365,8 +1364,8 @@ offset**, so main and the relays never go down together: 01:00 UTC +
 
 SUPERADMIN only. **🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🛰 Relay** — ONE screen for
 every relay; the setup wizard's «🛰 Relay» opens it too (it has no list of its own). «⬅️ Назад» leads
-back to where the screen was opened from — at any depth (a relay's page, its steps, the codes, «🛟 Режим
-фолбэка», «🛡 Довести»): the origin rides in the buttons of the message (`~w` in the callback data,
+back to where the screen was opened from — at any depth (a relay's page, its steps, the codes,
+«🛡 Отказоустойчивость», «🛡 Довести»): the origin rides in the buttons of the message (`~w` in the callback data,
 `bot/nav.py`), so two messages of this screen opened from each entry keep their own way back. The list shows
 each relay with its label, name, host for links, on/off, what is handed out through it, the number
 of active keys, its [health](#health-monitor) (one icon, one reason) and how it is managed —
@@ -1540,14 +1539,14 @@ public port (`XRAY_PUBLIC_PORT`, `HYSTERIA2_PORT`), because the relay forwards 1
 When the TSPU cuts the main server off from Russia, a relay **abroad** carries the traffic of the others:
 the relays in Russia forward to it by themselves, and the bot points the server's DNS names at it. Who
 forwards where, the DNS names, the token, the switches, the thresholds and the proxies' address —
-[relay-roles.md](relay-roles.md). Here: what changes on main for clients who come through a relay, and how
+[failover.md](failover.md). Here: what changes on main for clients who come through a relay, and how
 the bot reaches a relay it cannot reach directly.
 
 ### Clients who come through a relay
 
 - **The subscription's rate limit.** Every client behind a relay reaches the main server from one IP, so a
   bucket per peer would be one bucket for everybody. Requests whose peer is inside the source IPs of a relay
-  with a known [place](relay-roles.md#two-halves-one-switch) are limited per **token hash** (its own prefix:
+  with a known [place](failover.md#two-halves-one-switch) are limited per **token hash** (its own prefix:
   neither the token nor its fingerprint can be recovered from the bucket; the token is never logged). The
   429 still comes **before** the token is looked up. The relays' networks are cached in the subscription
   process for 30 s (an expired cache is re-read by one request, the others wait for it). Cycling random

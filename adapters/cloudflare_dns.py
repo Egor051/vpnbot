@@ -1,6 +1,6 @@
 """The bot's DNS: the Cloudflare API, DNS-over-HTTPS and the API token's file.
 
-docs/relay-roles.md «The DNS names». Three small pieces, all behind one injectable
+docs/failover.md «The DNS names». Three small pieces, all behind one injectable
 HTTP transport so the tests never leave the process:
 
 * :class:`CloudflareDns` — the Cloudflare API v4 calls the bot needs: verify the

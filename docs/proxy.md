@@ -21,8 +21,8 @@ relevant env flags (see [Configuration](configuration.md)).
 ## Through an internal relay
 
 With an internal relay (in Russia) SOCKS5 can be handed out through it **always**, not only while
-main is cut off: «🛰 Relay» → «🧭 Роли и failover» → «🧦 SOCKS5 через relay» (off by default,
-[relay-roles.md](relay-roles.md)).
+main is cut off: «🛰 Relay» → «🛡 Отказоустойчивость» → «⚙️ Дополнительно» → «🧦 SOCKS5 через relay» (off by default,
+[failover.md](failover.md)).
 
 - **The address** in the links is a DNS name (`px.<zone>`), not an IP. When the relay dies or changes,
   the bot moves the name and the links stay the same.
@@ -37,13 +37,13 @@ main is cut off: «🛰 Relay» → «🧭 Роли и failover» → «🧦 SOC
 ## While main is cut off from Russia
 
 Main's address is dead at the border then, and a proxy handed out as `SOCKS5_HOST:SOCKS5_PORT` is dead for
-users in Russia. When the DNS names are at the [spare server](relay-roles.md#the-spare-server):
+users in Russia. When the DNS names are at the [spare server](failover.md#the-spare-server):
 
 - **The address.** The «Прокси» section and everything the bot hands out for SOCKS5 and MTProto
   (`Host`/`Port`, `socks5://`, `https://t.me/socks?…`, `https://t.me/proxy?…`, the stats) is rendered
   with **the spare's IPv4**, the port unchanged; the names back at main — `SOCKS5_HOST` / `MTPROTO_HOST`
   again. One source: `ProxyEndpoints.endpoint()` in services/proxy_endpoint.py. Logins, passwords and
-  secrets stay. Details: [relay-roles.md → The proxies' address](relay-roles.md#the-proxies-address).
+  secrets stay. Details: [failover.md → The proxies' address](failover.md#the-proxies-address).
 - **The forward.** While the failover is on, every relay abroad forwards `SOCKS5_PORT` (and `MTPROTO_PORT`
   when that module is on) all the time, as an optional port: a stopped danted is a warning there, never a
   dead relay. The bot keeps it so by itself. Do **not** switch the SOCKS5 module off and on to «kick» it: that

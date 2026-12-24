@@ -328,7 +328,7 @@ CREATE TABLE IF NOT EXISTS server_hidden_templates (
   PRIMARY KEY (server_id, template_id)
 );
 
--- The DNS names the bot points at an INTERNAL relay (docs/relay-roles.md) and moves to
+-- The DNS names the bot points at an INTERNAL relay (docs/failover.md) and moves to
 -- another one when it dies. Written through the DNS service (services/relay_failover.py).
 -- Mirrors _migrate_v50.
 --   kind          — 'proxy': the name every SOCKS5 link carries; 'host': an internal

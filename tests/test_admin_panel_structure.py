@@ -41,7 +41,6 @@ from bot.fsm.states import (
 )
 from bot.handlers import (
     admin_fallback,
-    admin_relay_roles,
     admin,
     admin_backup,
     admin_bundles,
@@ -51,6 +50,7 @@ from bot.handlers import (
     admin_maintenance,
     admin_modules,
     admin_relays,
+    admin_resilience,
     admin_warp,
     admin_warp_split,
     admin_warp_split_sources,
@@ -84,8 +84,8 @@ from bot.keyboards import admin_bundles as kb_aio
 from bot.keyboards import admin_key_templates as kb_tpl
 from bot.keyboards import servers as kb_srv
 from bot.keyboards import admin_modules as kb_mod
-from bot.keyboards import admin_relay_roles as kb_roles
 from bot.keyboards import admin_relays as kb_rel
+from bot.keyboards import admin_resilience as kb_res
 from bot.keyboards import common as kb_common
 from bot.keyboards import keys as kb_keys
 from bot.keyboards import warp_keyboard as kb_warp
@@ -106,7 +106,12 @@ from models.dto import AccessRequest, Relay, RelayAgent, RelayName, RelayPairing
 from models.enums import AccessRequestStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.announcements import AnnouncementBatch
 from repositories.protocol_modules import ProtocolModule
-from services.relay_failover import FailoverSettings, Overview
+from bot.resilience import Screen
+from models.failover_settings import FailoverSettings, FailoverView
+from services.failover_outlook import Facts
+from services.fallback import FailoverName, FallbackOverview
+from services.relay_drill import DrillOption
+from services.relay_failover import Overview
 from services.relays import RelayOverview
 from repositories.relays import ServerUsage
 from services.servers import Server, ServerView
@@ -119,7 +124,7 @@ REPO = Path(__file__).resolve().parent.parent
 # Same order as bot/app.py (pinned by test_router_order_matches_app below).
 ROUTERS = [
     start, security, common, settings_handler, admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
-    admin_warp_split_sources, admin_modules, admin_fallback, admin_relay_roles, admin_servers, admin_relays, admin_maintenance,
+    admin_warp_split_sources, admin_modules, admin_fallback, admin_resilience, admin_servers, admin_relays, admin_maintenance,
     ssh_port, relay_hardening, relay_sshd, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, first_setup,
@@ -171,20 +176,30 @@ def _server_view(server_id: int = 0, policy: ServerPolicy | None = None, *, to_n
     return ServerView(server, ServerUsage(4, 2, 3), ("Базовая",), paths=1, servers=2, to_notify=to_notify)
 
 
-def _roles(*, legacy: bool = False) -> Overview:
-    """«🧭 Роли и failover»: an internal relay on a backup upstream, one external, one without
-    a role, a name away from home — or, legacy, external relays only."""
+def _resilience(*, abroad: bool = False, relays: bool = True, backup: bool = False) -> Screen:
+    """«🛡 Отказоустойчивость»: a relay in Russia on a spare, two abroad, one nobody placed yet, a
+    name away from home, a switch that is not finished — or, *abroad*, relays abroad only."""
     state = {"current": "he2", "status": "ok", "upstreams": {}}
     internal = dataclasses.replace(_relay(agent=True), location="internal")
     assert internal.agent is not None
     internal = dataclasses.replace(internal, agent=dataclasses.replace(internal.agent, last_status={"failover": {"enabled": True, "state": state}}))
-    external = tuple(dataclasses.replace(_relay(), id=n, name=f"he{n}", location="external") for n in (2, 3))
-    return Overview(
-        settings=FailoverSettings(enabled=not legacy), internal=() if legacy else (internal,), external=external,
-        unknown=((dataclasses.replace(_relay(), id=9, name="r9"), "RU"),),
-        names=() if legacy else (RelayName(1, "px.example.net", "proxy", 7, 2, "203.0.113.5", NOW, None),),
-        proxy_name=None, backup_host=None, uncovered=None, cert_known=True,
+    external = tuple(dataclasses.replace(_relay(), id=n, name=f"he{n}", location="external") for n in (2, 3)) if relays else ()
+    inside = () if abroad or not relays else (internal,)
+    config = FailoverSettings(enabled=not abroad, dns=not abroad, backup=backup)
+    overview = Overview(
+        settings=config, internal=inside, external=external,
+        unknown=((dataclasses.replace(_relay(), id=9, name="r9"), "RU"),) if relays else (),
+        names=(RelayName(1, "px.example.net", "proxy", 7, 2, "203.0.113.5", NOW, None),) if inside else (),
+        proxy_name=None, backup_host=None, uncovered=None if abroad else "r1.example.net", cert_known=True, dns_ready=True,
     )
+    names = (FailoverName(1, "vpn.example.net", None, None, None, None, NOW, None),)
+    dns = FallbackOverview(
+        mode_on=not abroad, mode_at=NOW, spares=external, spare=external[0] if external else None, main_ipv4="198.51.100.1",
+        spare_ipv4="203.0.113.5", origin="origin.example.net", names=names, token_set=True, token_fingerprint="ab", sub_fallback_url=False,
+        direct_host=None, direct_keys=0, direct_people=0, proxy_notice=() if abroad else ("socks5",), switching=not abroad,
+    )
+    facts = Facts(relays=(*inside, *external), view=FailoverView(settings=config), main_ipv4="198.51.100.1", names=1, dns_ready=True, alive={})
+    return Screen(overview, dns, facts)
 
 
 def _pairing(kind: str = "new") -> RelayPairing:
@@ -322,20 +337,24 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("relays", lambda: kb_rel.relays_list_keyboard(
         [RelayOverview(_relay(), 3), RelayOverview(_relay(agent=True), 0)], {}, [_pairing(), _pairing("attach")]
     ), None),
-    ("relay_roles", lambda: kb_roles.roles_keyboard(_roles()), None),
-    ("relay_roles_legacy", lambda: kb_roles.roles_keyboard(_roles(legacy=True)), None),
-    ("relay_roles_change", lambda: kb_roles.change_roles_keyboard([_relay()]), None),
+    ("resilience", lambda: kb_res.main_keyboard(_resilience()), None),
+    ("resilience_abroad", lambda: kb_res.main_keyboard(_resilience(abroad=True)), None),
+    ("resilience_nobody", lambda: kb_res.main_keyboard(_resilience(relays=False)), None),
+    ("resilience_more", lambda: kb_res.more_keyboard(_resilience(backup=True)), None),
+    ("resilience_more_abroad", lambda: kb_res.more_keyboard(_resilience(abroad=True)), None),
+    ("resilience_places", lambda: kb_res.places_keyboard([_relay()]), None),
     *[
-        (f"relay_roles_confirm:{data}", lambda data=data: kb_roles.confirm_keyboard("ok", f"admin:rf:{data}:ok"), None)
-        for data in ("on", "off", "ret:7")
+        (f"resilience_confirm:{data}", lambda data=data: kb_res.confirm_keyboard("ok", f"admin:ft:{data}:ok"), None)
+        for data in ("on", "off", "ret:7", "drill:7:2")
     ],
-    ("relay_roles_numbers", lambda: kb_roles.numbers_keyboard(FailoverSettings()), None),
-    ("relay_roles_order", lambda: kb_roles.order_keyboard([_relay()]), None),
+    ("resilience_numbers", lambda: kb_res.numbers_keyboard(FailoverSettings()), None),
+    ("resilience_order", lambda: kb_res.order_keyboard([_relay()]), None),
     *[
-        (f"relay_roles_proxy:{on}", lambda on=on: kb_roles.proxy_keyboard(on=on, notice=on), None)
+        (f"resilience_proxy:{on}", lambda on=on: kb_res.proxy_keyboard(on=on, notice=on), None)
         for on in (True, False)
     ],
-    ("relay_roles_checks", kb_roles.checks_keyboard, None),
+    ("resilience_checks", lambda: kb_res.checks_keyboard(cert=True), None),
+    ("resilience_drill", lambda: kb_res.drill_keyboard([DrillOption(_relay(), _relay())]), None),
     ("relays_servers", lambda: kb_rel.relays_list_keyboard([RelayOverview(_relay(), 3)], {}, (), servers=True), None),
     *[
         (f"server:{name}", lambda view=view, subs=subs: kb_srv.server_keyboard(view, subscriptions=subs), None)
@@ -515,7 +534,7 @@ def test_router_order_matches_app() -> None:
 # ── «Назад» leads to the parent ────────────────────────────────────────────────
 
 BACK_TEXT_KEYS = {"btn_back", "btn_admin_panel", "btn_to_users", "btn_relays_back", "btn_back_to_settings",
-                  "btn_to_requests", "btn_to_list", "btn_back_to_user", "btn_aio_back", "btn_rf_back"}
+                  "btn_to_requests", "btn_to_list", "btn_back_to_user", "btn_aio_back", "btn_ft_back", "btn_ft_more_back"}
 
 # (case, factory, the callback its «Назад» must carry)
 PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
@@ -533,14 +552,16 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("modules", lambda: kb_mod.modules_panel_keyboard([]), "admin:grp:infra"),
     ("relays", lambda: kb_rel.relays_list_keyboard([]), "admin:grp:infra"),
     ("relay_card", lambda: kb_rel.relay_card_keyboard(_relay()), "admin:relays"),
-    ("relay_roles", lambda: kb_roles.roles_keyboard(_roles()), "admin:relays"),
-    ("relay_roles_legacy", lambda: kb_roles.roles_keyboard(_roles(legacy=True)), "admin:relays"),
-    ("relay_roles_change", lambda: kb_roles.change_roles_keyboard([_relay()]), "admin:rf"),
-    ("relay_roles_numbers", lambda: kb_roles.numbers_keyboard(FailoverSettings()), "admin:rf"),
-    ("relay_roles_order", lambda: kb_roles.order_keyboard([_relay()]), "admin:rf"),
-    ("relay_roles_proxy", lambda: kb_roles.proxy_keyboard(on=True, notice=True), "admin:rf"),
-    ("relay_roles_checks", kb_roles.checks_keyboard, "admin:rf"),
-    ("relay_roles_back", kb_roles.back_keyboard, "admin:rf"),
+    ("resilience", lambda: kb_res.main_keyboard(_resilience()), "admin:relays"),
+    ("resilience_nobody", lambda: kb_res.main_keyboard(_resilience(relays=False)), "admin:relays"),
+    ("resilience_more", lambda: kb_res.more_keyboard(_resilience()), "admin:ft"),
+    ("resilience_places", lambda: kb_res.places_keyboard([_relay()]), "admin:ft:more"),
+    ("resilience_numbers", lambda: kb_res.numbers_keyboard(FailoverSettings()), "admin:ft:more"),
+    ("resilience_order", lambda: kb_res.order_keyboard([_relay()]), "admin:ft"),
+    ("resilience_proxy", lambda: kb_res.proxy_keyboard(on=True, notice=True), "admin:ft:more"),
+    ("resilience_checks", kb_res.checks_keyboard, "admin:ft"),
+    ("resilience_drill", lambda: kb_res.drill_keyboard([]), "admin:ft"),
+    ("resilience_back", kb_res.back_keyboard, "admin:ft"),
     ("servers", lambda: kb_srv.servers_keyboard([_server_view()], subscriptions=True), "admin:aio"),
     ("servers_no_subscriptions", lambda: kb_srv.servers_keyboard([_server_view()], subscriptions=False), "admin:relays"),
     ("server", lambda: kb_srv.server_keyboard(_server_view(), subscriptions=True), "srv:menu"),
@@ -587,7 +608,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule,
-                 admin_servers, admin_key_templates, admin_template_text, admin_relay_roles]
+                 admin_servers, admin_key_templates, admin_template_text, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
 NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}

@@ -72,9 +72,11 @@ everything else is refused with exit 2 before anything is read or changed:
                                           when it broke — why, read-only
     failover-set sni=<name> [port=<n>] fails=<n> window=<s> interval=<s> back=<s|0> [via=<id>@<host>[,...]]
                                           an internal relay: choose the upstream itself, from
-                                          main and these external relays (docs/relay-roles.md)
+                                          main and these external relays (docs/failover.md)
     failover-off                          back to the configured upstream, no choice any more
     failover-return                       back to main now — refused while main fails the probe
+    failover-drill to=<id> seconds=<n>    on purpose: through that external relay for n seconds,
+                                          then back by itself (vpn-relay-failover drill)
     failover-pin to=<id>                  main's name points at that external relay now: name the
                                           upstream so — the traffic stays; refused when it is not there
     probe [deep=1] targets=<host>:<port>/<sni>[,...]
@@ -354,7 +356,7 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # summary of the daily check), `pkg-check [refresh=1]`, `pkg-upgrade scope=security|all` (the
 # network check first: dns / egress refuse it, as they refuse `update`; then the engine's
 # `run` in vpn-pkg-update.service, not waited for) and `pkg-status` (its run.json and unit).
-# 15: the failover (scripts/vpn-relay-failover, docs/relay-roles.md): `failover` in `status`,
+# 15: the failover (scripts/vpn-relay-failover, docs/failover.md): `failover` in `status`,
 # `failover-set`, `failover-off`, `failover-return`, `probe`; `apply` takes opt=.
 # 16: update.json keeps the verdicts of the runs before it (`past`): a run right after another
 # («already at vX», a second long) no longer erases how that one ended, and the bot finds the
@@ -363,7 +365,9 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # `packages` in `status`: `repair`, `reboot_skip`.
 # 17: `failover-pin` — an internal relay on a spare by main's NAME calls that upstream by its
 # own name, so the name it forwards to can change without a switch; `probe deep=1` (32 KB).
-AGENT_VERSION = "17"
+# 18: `failover-drill` — an internal relay goes through a spare for two minutes on purpose and
+# returns by itself; `failover.state.drill` in `status` says how it went.
+AGENT_VERSION = "18"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -424,7 +428,7 @@ PKG_RUN_FILE = P("/var/lib/vpn-pkg-update/run.json")
 PKG_REBOOT_SKIP = P("/var/lib/vpn-pkg-update/reboot-skip.json")
 PKG_CHECK_OUT = "/var/lib/vpn-pkg-update/check.json"
 PKG_MAX = 512 << 10
-# THE FAILOVER (docs/relay-roles.md): the helper probes, decides and switches by itself (its
+# THE FAILOVER (docs/failover.md): the helper probes, decides and switches by itself (its
 # timer); the agent hands it the bot's settings and its state to the bot.
 FAILOVER_HELPER = "/usr/local/sbin/vpn-relay-failover"
 FAILOVER_MAX = 64 << 10
@@ -575,6 +579,7 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "failover-off": re.compile(r"failover-off"),
     "failover-return": re.compile(r"failover-return"),
     "failover-pin": re.compile(r"failover-pin to=(?P<to>[a-z0-9][a-z0-9-]{0,31})"),
+    "failover-drill": re.compile(r"failover-drill to=(?P<to>[a-z0-9][a-z0-9-]{0,31}) seconds=(?P<seconds>[0-9]{1,3})"),
     "probe": re.compile(rf"probe(?: deep=(?P<deep>1))? targets=(?P<targets>{_PROBE}(?:,{_PROBE}){{0,{MAX_PROBES - 1}}})"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
@@ -1221,6 +1226,7 @@ def _failover_state(raw: Any) -> dict[str, Any]:
             }
     last = state.get("last_switch")
     fails = state.get("fails")
+    drill = state.get("drill")
     return {
         "current": text(state.get("current"), 32), "ip": text(state.get("ip"), 45), "status": text(state.get("status"), 32),
         "at": when(state.get("at")), "net": text(state.get("net"), 16), "fails": len(fails) if isinstance(fails, list) else 0,
@@ -1231,6 +1237,12 @@ def _failover_state(raw: Any) -> dict[str, Any]:
             "reason": text(last.get("reason"), 32), "auto": last.get("auto") is True,
             "stage": text(last.get("stage"), 32), "error": text(last.get("error")),
         } if isinstance(last, dict) else None,
+        "drill": {
+            "to": text(drill.get("to"), 32), "at": when(drill.get("at")), "until": when(drill.get("until")),
+            "ended": when(drill.get("ended")), "why": text(drill.get("why"), 32), "passes": when(drill.get("passes")),
+            "ms": when(drill.get("ms")), "udp": drill.get("udp") if isinstance(drill.get("udp"), bool) else None,
+            "stage": text(drill.get("stage"), 32), "error": text(drill.get("error")),
+        } if isinstance(drill, dict) else None,
     }
 
 
@@ -1478,9 +1490,9 @@ def cmd_check_sni(args: dict[str, str]) -> dict[str, Any]:
 def _failover_done(rc: int, data: dict[str, Any]) -> dict[str, Any]:
     if rc == 0 and data.get("ok") is True:
         return failover_facts()
-    error = str(data.get("error") or phrase("vpn_relay_failover_exit", "vpn-relay-failover exit {rc}", rc=rc))[:300]
+    error = str(data.get("error") or phrase("vpn_relay_failover_exit", "the switch of the way stopped with exit {rc}", rc=rc))[:300]
     if rc == E_REFUSED:
-        raise Refused(phrase("failover", "failover: {error}", error=error))
+        raise Refused(phrase("failover", "the switch of the way: {error}", error=error))
     if rc == E_BUSY:
         raise Busy(error)
     raise Failed(error, extra={"failover": failover_facts(), "refused": str(data.get("reason") or "")[:32],
@@ -1522,6 +1534,13 @@ def cmd_failover_pin(args: dict[str, str]) -> dict[str, Any]:
         return {"failover": _failover_done(rc, data)}
 
 
+def cmd_failover_drill(args: dict[str, str]) -> dict[str, Any]:
+    with exclusive():
+        require_paired()
+        rc, data = _failover("drill", args["to"], args["seconds"], timeout=300)
+        return {"failover": _failover_done(rc, data)}
+
+
 def cmd_probe(args: dict[str, str]) -> dict[str, Any]:
     """`probe [deep=1] targets=…` — read-only, no lock: it may run while an update goes on."""
     require_paired()
@@ -1531,7 +1550,7 @@ def cmd_probe(args: dict[str, str]) -> dict[str, Any]:
         raise Refused(phrase("probe", "probe: {error}", error=str(data.get('error') or '')[:300]))
     rows = data.get("targets")
     if rc != 0 or not isinstance(rows, dict):
-        raise Failed(str(data.get("error") or phrase("vpn_relay_failover_exit", "vpn-relay-failover exit {rc}", rc=rc))[:300])
+        raise Failed(str(data.get("error") or phrase("vpn_relay_failover_exit", "the switch of the way stopped with exit {rc}", rc=rc))[:300])
     found: dict[str, Any] = {}
     for target in targets:
         raw = rows.get(target)
@@ -2597,6 +2616,7 @@ COMMANDS = {
     "failover-off": cmd_failover_off,
     "failover-return": cmd_failover_return,
     "failover-pin": cmd_failover_pin,
+    "failover-drill": cmd_failover_drill,
     "probe": cmd_probe,
 }
 

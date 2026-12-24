@@ -28,12 +28,11 @@ def relays_list_keyboard(
     pending: Sequence[RelayPairing] = (),
     *,
     servers: bool = False,
-    fallback: bool = False,
-    roles: bool = False,
+    resilience: bool = False,
 ) -> InlineKeyboardMarkup:
-    """The relay list. *servers* adds «🖥 Серверы» (bot/handlers/admin_servers.py); *fallback* adds
-    «🛟 Режим фолбэка» (bot/handlers/admin_fallback.py), *roles* «🧭 Роли и failover»
-    (bot/handlers/admin_relay_roles.py), marked while a relay has no role."""
+    """The relay list. *servers* adds «🖥 Серверы» (bot/handlers/admin_servers.py); *resilience*
+    «🛡 Отказоустойчивость» (bot/handlers/admin_resilience.py), marked while it is not said where
+    some relay stands."""
     from bot.relays import relay_icon
 
     probes = probes or {}
@@ -48,11 +47,9 @@ def relays_list_keyboard(
         rows.append(_row(f"⏳ {pairing.name}", f"admin:rpair:{pairing.id}"))
     if servers:
         rows.append(_row(t("btn_srv_section"), "srv:menu"))
-    if fallback:
-        rows.append(_row(t("btn_fb_open"), "admin:fb"))
-    if roles and overviews:
+    if resilience:
         ask = any(overview.relay.location is None for overview in overviews)
-        rows.append(_row(("❔ " if ask else "") + t("btn_rf_open"), "admin:rf"))
+        rows.append(_row(("❔ " if ask else "") + t("btn_ft_open"), "admin:ft"))
     rows.append(_row(t("btn_relay_add"), "admin:relay:add"))
     # Back where the section was opened from: «Протоколы и маршрутизация» or the wizard.
     rows.append(_row(t("btn_back"), nav.relays_back()))

@@ -41,7 +41,7 @@ _HOSTS_KEY: web.AppKey[HostCounter | None] = web.AppKey("subscription_hosts")
 
 class _HubNetworks:
     """The source IPs of every relay whose place is known, in Russia or abroad
-    (docs/relay-roles.md), cached for :attr:`ttl` seconds.
+    (docs/failover.md), cached for :attr:`ttl` seconds.
 
     The rate limiter asks on every ``GET /sub`` BEFORE anything else, and that check
     exists to keep a flood away from the database — so it must not read the database

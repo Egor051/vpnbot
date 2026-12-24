@@ -1,4 +1,4 @@
-"""The DNS half of the failover (docs/relay-roles.md): the failover set, the origin, the spare
+"""The DNS half of the failover (docs/failover.md): the failover set, the origin, the spare
 server and the switch (services/fallback.py), with the repository behind them.
 
 The automatics are in tests/test_fallback_auto.py, the migration from the hub role in

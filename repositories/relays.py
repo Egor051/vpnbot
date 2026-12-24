@@ -481,7 +481,7 @@ class RelayRepository:
         return cursor.rowcount == 1
 
     async def set_location(self, relay_id: int, location: str, *, now: str, updated_by: int | None) -> bool:
-        """'internal' / 'external' (docs/relay-roles.md); False when the relay is gone. Kept
+        """'internal' / 'external' (docs/failover.md); False when the relay is gone. Kept
         out of :data:`UPDATABLE_COLUMNS`: the roles' service changes the failover with it."""
         if location not in RELAY_LOCATIONS:
             raise ValueError(f"relays: bad location {location!r}")

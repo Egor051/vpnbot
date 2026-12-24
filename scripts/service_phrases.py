@@ -53,7 +53,7 @@ NOT_SHOWN = "—"
 WIZARD = "Мастер настройки"
 PY_SOURCES: Mapping[str, str] = {
     "scripts/vpn-relay-agent": "Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay",
-    "scripts/vpn-relay-failover": "Карточка relay: апстримы и переключение; оповещения failover",
+    "scripts/vpn-relay-failover": "Карточка relay: путь к main и переключение; оповещения",
     "scripts/vpn-relay-netcheck": "Карточка relay: сеть; «Обновить агент»; оповещения о сети",
     "scripts/vpn-relay-reboot": "«📦 Пакеты»: ребут relay",
     "scripts/vpn-pkg-update": "«📦 Пакеты»; мастер → пакеты",
@@ -108,7 +108,7 @@ BOT_SOURCES: Mapping[str, str] = {
     "warp/split_manager.py": "WARP split: применение списка",
     "warp/split_merge.py": "WARP split: источники списка",
     "adapters/warp_feed_fetcher.py": "WARP split: источники списка",
-    "adapters/cloudflare_dns.py": "«🔐 Сертификат и DNS», режим фолбэка, смена домена и IP",
+    "adapters/cloudflare_dns.py": "«🔐 Сертификат и DNS», отказоустойчивость, смена домена и IP",
     "adapters/github_releases.py": "Мастер настройки: Xray / Hysteria2",
     "adapters/privileged_helpers.py": "Любое действие через root-хелпер",
 }
@@ -272,8 +272,8 @@ CODES: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
                          ("unconfirmed", "timeout")),
     "probe_stage": ("scripts/vpn-relay-failover", "Карточка relay: проверка апстрима", ("dns", "tcp", "tls", "http", "cut")),
     "failover_reason": ("scripts/vpn-relay-failover", "Карточка relay и оповещения: почему переключился",
-                        ("dead", "return", "manual", "removed", "main_dead", "switch_failed", "refused", "busy", "failed",
-                         "interval", "elsewhere")),
+                        ("dead", "return", "manual", "removed", "main_dead", "drill", "switch_failed", "refused", "busy",
+                         "failed", "interval", "elsewhere")),
     "net_result": ("scripts/vpn-relay-netcheck", "Карточка relay: сеть", ("ok", "dns", "egress", "unknown")),
     "system_state": ("systemctl is-system-running", "Отчёт по пакетам: состояние systemd",
                      ("running", "degraded", "starting", "initializing", "maintenance", "stopping", "offline", "unknown")),
@@ -629,8 +629,6 @@ def keyless_errors(root: Path) -> list[tuple[str, str]]:
     return found
 
 
-# The screens of the fallback mode leave the bot in a change of their own.
-LEAVING_KEYS = ("fb_", "btn_fb_")
 # What is never prose: code, tags, placeholders, links, paths, .env and other suffixes, key=value, &lt;, @names.
 _MARKUP = re.compile(
     r"<(code|pre)>.*?</\1>|<[^>]+>|\{[^}]*\}|https?://\S+|&\w+;|@\w+|(?<!\w)~?/[\w.*#/-]+"
@@ -732,7 +730,7 @@ def rows(root: Path = ROOT) -> list[Row]:
     keep = keep_english(root)
     words: dict[str, list[str]] = {}
     for key, text in russian_strings(root).items():
-        for word in () if key.startswith(LEAVING_KEYS) else english_words(text, keep):
+        for word in english_words(text, keep):
             keys = words.setdefault(word.lower(), [])
             if key not in keys:
                 keys.append(key)

@@ -165,7 +165,7 @@ SAME_REQUESTS = [
     ("sshd-override-off path=/etc/ssh/sshd_config.d/.x.conf", False),
     # RELAY_CHECK_SNI from the bot («🌐 Смена домена»), agent 6.
     ("check-sni sni=vpn.example.net", True),
-    # The failover (docs/relay-roles.md), agent 15; the ranges are the helper's own check.
+    # The failover (docs/failover.md), agent 15; the ranges are the helper's own check.
     ("apply target=vpn.example.com tcp=443,31337 udp=443 opt=31337", True),
     ("apply target=vpn.example.com tcp=443 udp=443 opt=none", True),
     ("apply target=vpn.example.com tcp=443 udp=443 opt=", False),

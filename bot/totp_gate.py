@@ -101,10 +101,10 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "relay_reboot": "dangerous_relay_reboot",
     # «📣 Разослать новую ссылку прокси» (bot/handlers/admin_fallback.py): a broadcast to proxy users.
     "fallback_proxy_notice": "dangerous_fallback_proxy_notice",
-    # «🧭 Роли и failover» (bot/handlers/admin_relay_roles.py): a relay's role, the internal
-    # relays' own switching, SOCKS5 and the subscription's second URL through them.
+    # «🛡 Отказоустойчивость» (bot/handlers/admin_resilience.py): the switch, where a relay
+    # stands, the thresholds, the drill, SOCKS5 and the subscription's second URL through them.
     "relay_failover": "dangerous_relay_failover",
-    # The fallback mode (bot/handlers/admin_fallback.py): the switch itself, the origin,
+    # The DNS names the bot switches (bot/handlers/admin_fallback.py): the switch by hand, the origin,
     # the DNS API token and the settings the switch writes.
     "fallback_switch": "dangerous_fallback_switch",
     "fallback_origin": "dangerous_fallback_origin",

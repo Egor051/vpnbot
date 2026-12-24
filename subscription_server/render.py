@@ -258,7 +258,7 @@ def fallback_url(view: BundleView, settings: Settings) -> str | None:
     """The subscription's second update URL, or None.
 
     ``https://<internal relay's name>:<SUBSCRIPTION_PUBLIC_PORT>/sub/<token>`` while the
-    admin has «резервный адрес подписки» on (docs/relay-roles.md) — reachable from Russia
+    admin has «резервный адрес подписки» on (docs/failover.md) — reachable from Russia
     whatever is blocked abroad. Else ``https://<spare server's host>:…/sub/<token>``, only
     when the admin switched «fallback-url в подписке» on (off by default): the first external
     relay (services.relay.spare_order) whose name the certificate covers. Always only with a

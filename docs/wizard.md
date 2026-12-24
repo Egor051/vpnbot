@@ -609,9 +609,10 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Relay: uninstall on the relay (delete of a relay with an agent, «🧹 Отключить и снять с relay») | the final button |
 | Relay: the SSH port — close the old port, keep it, resume, change the port ([host-state.md](host-state.md#a-relays-migration-from-the-bot)) | «✅ Подтвердить закрытие …», «Оставить …», «↩️ Вернуться к переезду», «✏️ Сменить порт» (the typed port checks the elevation again) |
 | Relay: bring a relay to the defaults — the input filter on, SSH off 22 ([relay.md](relay.md#bringing-a-relay-to-the-defaults)) | «🛡 Довести до нормы» (the plan) and «✅ Подтвердить» (the run) |
-| Fallback mode: switch on / off / repeat ([docs/relay-roles.md](relay-roles.md#the-dns-names)) | «✅ Да, …» of the confirmation, «🔁 Повторить» |
-| Fallback mode: the relays' origin | «🎯 Origin (адрес main для relay)» (the typed name checks the elevation again) |
-| Fallback mode: the DNS API token | «✏️ Задать токен» (the typed token checks the elevation again), «🗑 Удалить токен» |
+| Resilience: the switch, where the relays stand, the thresholds, the order, the drill, SOCKS5 and the backup subscription address through a relay ([failover.md](failover.md#the-screen)) | the button of each plan, a relay's place, a threshold; the drill: «✅ Начать» |
+| Resilience: the DNS names to a spare server and back by hand, a repeat ([failover.md](failover.md#the-dns-names)) | «✅ Да, …» of the confirmation, «🔁 Завершить переключение имён» |
+| Resilience: main's service name (origin) | «🎯 Служебное имя main (origin)» (the typed name checks the elevation again) |
+| Resilience: the DNS API token | «✏️ Задать токен» (the typed token checks the elevation again), «🗑 Удалить токен» |
 | Certificate and DNS: a run of the `cert` mode — adopt, issue, renew, lay out ([certificate.md](certificate.md)) | «🔁 Принять текущий сертификат», «▶️ Составить план», «🔄 Проверить продление», «📦 Разложить заново»; «✅ Применить» of the plan |
 | Protocol modules: install a protocol on the server ([protocol-install.md](protocol-install.md)) | «📦 Установить» (the run's plan) and «✅ Применить» of the plan |
 | Site: deploy an archive / revert to the kept version ([site.md](site.md)) | «⬆️ Загрузить архив» (before the document; the document checks the elevation again), «↩️ Откатить на предыдущую», and «✅ Применить» of the plan |
@@ -632,8 +633,8 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | OS packages: an upgrade of a relay, or of every relay | «⬆️ Только безопасность» / «⬆️ Все пакеты» of a relay, «⬆️ Безопасность на всех relay» / «⬆️ Все пакеты на всех relay» |
 | OS packages: the mode and the maintenance window | «⚙️ Режим», «🕒 Окно», «⏱ … ч» |
 | Restore: a full backup laid over this host | «♻️ Восстановить из бэкапа» (before the document; the document and the key check the elevation again) and «✅ Применить» of the plan |
-| Fallback mode: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
-| Fallback mode: broadcast of the new proxy address ([relay-roles.md](relay-roles.md#the-proxies-address)) | «✅ Разослать» |
+| Resilience: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
+| Resilience: broadcast of the new proxy address ([failover.md](failover.md#the-proxies-address)) | «✅ Разослать» |
 | Relay: complete a pairing — the relay's host key ([relay.md](relay.md#the-relays-host-key-fingerprint)) | «✅ Совпадает» under the fingerprint (asked again when the code is no longer fresh) |
 | Protocol modules: enable a protocol (the backend serves, the firewall opens its ports) | «Включить протокол» of the confirmation |
 | WARP: the routes on / off / re-run, the kill-switch ([warp.md](warp.md)) | «🟢 Включить», «Подтвердить» of «🔴 Выключить» / «🔄 Перезапустить» / «🛡 … kill-switch» |

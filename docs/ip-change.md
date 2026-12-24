@@ -110,8 +110,8 @@ Audit (entity `wizard`): the run's own rows, `ipchange_dns_applied`, `ipchange_v
 ## Links on a DNS name
 
 Links whose host is a name survive an address change: only its A record moves. **🌐 Смена IP →
-🔗 Ссылки на DNS-имя** (also «🛟 Режим фолбэка → ⚙️ Настройки → 🔗 Host прямых ссылок» — one
-way) puts the direct links on such a name. It is **its own, confirmed step**, because it
+🔗 Ссылки на DNS-имя** (also «🛡 Отказоустойчивость → ⚙️ Дополнительно → 🔗 Адрес прямых ссылок» —
+one way) puts the direct links on such a name. It is **its own, confirmed step**, because it
 changes the host of every direct VLESS/Hysteria2 link.
 
 * **What existed before.** `RelaySnapshot.direct_host` (`schema_meta` `failover_direct_host`)

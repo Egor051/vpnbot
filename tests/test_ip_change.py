@@ -365,9 +365,9 @@ async def test_the_plan_names_every_point_that_depends_on_the_address(fb: Fallba
     text = "\n".join(plan["lines"])
     assert f"A record (the bot's, fallback_origin): {ORIGIN} {MAIN} → {NEW}" in text
     assert f"A record (the bot's, host): {HOST_NAME} {MAIN} → {NEW}" in text
-    assert f"failover set: {ZONE} {MAIN} → {NEW}" in text
-    assert f"failover set: relay.example.net {MAIN} → {NEW}" in text
-    assert f"the main IPv4 override (failover_main_ipv4): {MAIN} → {NEW}" in text
+    assert f"switched names: {ZONE} {MAIN} → {NEW}" in text
+    assert f"switched names: relay.example.net {MAIN} → {NEW}" in text
+    assert f"main's IPv4 set by hand: {MAIN} → {NEW}" in text
     assert "direct links carry the address" in text
     assert "relays: 2 with an agent forward to names" in text
     assert "anomaly detection: excludes only the relays' source IPs" in text
@@ -384,7 +384,7 @@ async def test_the_fallback_mode_on_leaves_the_failover_set_alone(fb: Fallback) 
     await fb.repo.begin_switch(1, now=NOW)
     plan = await ip_world(fb, shell=FakeShell(addresses=(NEW,)), egress=[NEW]).plan_part(_run())
     text = "\n".join(plan["lines"])
-    assert "they point at the spare server, not touched" in text and f"failover set: {ZONE}" not in text
+    assert "they point at the spare server, not touched" in text and f"switched names: {ZONE}" not in text
     assert f"{ORIGIN} {MAIN} → {NEW}" in text, "the origin moves either way"
 
 
@@ -481,7 +481,7 @@ async def test_verify_asks_the_hub_until_it_forwards_to_the_new_address(fb: Fall
 
 @pytest.mark.parametrize("sees", [True, False])
 async def test_verify_takes_the_word_of_a_relay_that_left_main(fb: Fallback, sees: bool) -> None:
-    """docs/relay-roles.md: an internal relay on a backup upstream forwards there, and goes on
+    """docs/failover.md: an internal relay on a backup upstream forwards there, and goes on
     probing main under its new address — that is the check from outside. Main it does not
     reach is a failure however alive the backup is."""
     await prod_world(fb)

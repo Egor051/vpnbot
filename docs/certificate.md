@@ -160,7 +160,7 @@ rollback.
 
 The bot reads the names of the subscription's certificate (`SUBSCRIPTION_TLS_CERT`) and gives no client
 an address outside them: the subscription's backup address
-([relay-roles.md](relay-roles.md#subscriptions-for-russia)) and the `fallback-url` through an external
+([failover.md](failover.md#subscriptions-for-russia)) and the `fallback-url` through an external
 relay ([relay.md](relay.md)). It decides again when the backup address is switched on, a relay is added
 or its host changes, after every issue and on every check of the relays. While the file cannot be read
 the previous decision stands: a working address does not vanish and a new one does not appear. TLS
@@ -168,11 +168,11 @@ verification is never switched off.
 
 ## The Cloudflare token: one per bot
 
-One file, `/etc/vpn-bot/dns_failover/cloudflare_token` (0600, owned by the bot's user): the fallback
-mode switches its names with it, the bot writes its DNS records with it, and `vpn-bot-cert` hands it
+One file, `/etc/vpn-bot/dns_failover/cloudflare_token` (0600, owned by the bot's user): the bot
+moves the names of «🛡 Отказоустойчивость» and writes its DNS records with it, and `vpn-bot-cert` hands it
 to acme.sh for DNS-01 — as `CF_Token` in acme.sh's environment, never on a command line. Entered in
-the bot only («🔑 Токен Cloudflare», or the fallback mode's «🔑 DNS API token» — the same file, the
-same check): the message is **deleted** the moment it is read. Its permissions: **«Zone · Zone ·
+the bot only («🔑 Токен Cloudflare», or «🔑 Токен DNS API» of «🛡 Отказоустойчивость» — the same file,
+the same check): the message is **deleted** the moment it is read. Its permissions: **«Zone · Zone ·
 Read»** and **«Zone · DNS · Edit»** on the zone — the bot and `vpn-bot-cert` find the zone by its name
 (`GET /zones?name=`, which needs Zone Read), so a token with DNS Edit alone is refused at step 2.
 Before it is stored the bot checks it through the API (`services/dns.py`):
@@ -243,7 +243,7 @@ pointing at an address that is not expected, are refused and nothing is written.
 only a record the bot owns **and created**; an adopted one loses its ownership and stays at
 Cloudflare; a name the bot does not own is refused.
 
-The failover's [origin](relay-roles.md#the-origin) is such a row: its screen writes it through
+The failover's [origin](failover.md#the-origin) is such a row: its screen writes it through
 `upsert_a(purpose="fallback_origin")` (one from before v48 is `adopted`: the database never recorded
 whether the bot created it). The failover set (`failover_names`) is **not** ownership: those names are the server's
 own domain — the bot switches their address through the same `write_a`, but never created them and

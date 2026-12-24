@@ -19,7 +19,7 @@ re-pointed with them; a name needs a DNS lookup on the client, which is exactly 
 is unreliable where the proxy is needed; and the IPv4 is what the switch writes into the
 failover records, so the proxy and the VPN names move together.
 
-INTERNAL RELAYS (docs/relay-roles.md): with «прокси через внутренний relay» on, SOCKS5 is
+INTERNAL RELAYS (docs/failover.md): with «прокси через внутренний relay» on, SOCKS5 is
 handed out by a DNS name the bot points at an internal relay — always, not only then.
 A name here, unlike above, is the point: the bot moves it to another relay when one dies, and
 no link has to be sent again.
@@ -59,7 +59,7 @@ class ProxyEndpoint:
     port: int | None
     # Through the spare server the DNS names point at, by its IPv4.
     via_spare: bool = False
-    # Through an internal relay, by a DNS name of the bot's (docs/relay-roles.md).
+    # Through an internal relay, by a DNS name of the bot's (docs/failover.md).
     via_relay: bool = False
 
     @property

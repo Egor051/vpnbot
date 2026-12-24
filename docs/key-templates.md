@@ -31,8 +31,8 @@ A template is a name, a description, a **style** (basic / extended) and an order
 * a route: **напрямую** (main), **через relay X** (that relay only), or **через каждый relay «в
   подписках»** (one copy per relay that is enabled and handed out in subscriptions, at the place of the first such
   member — what the factory compositions do), **через любой внутренний relay** / **через любой внешний relay**
-  (the same, only for the relays of that role, [relay-roles.md](relay-roles.md); a relay without a
-  role belongs to neither, and a changed role reaches issued subscriptions through «🔁 Применить к
+  (the same, only for the relays that stand there, [failover.md](failover.md); a relay without a
+  place belongs to neither, and a changed place reaches issued subscriptions through «🔁 Применить к
   существующим»);
 * a **name template**, or none: then the key is named by the style's rule.
 

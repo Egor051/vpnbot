@@ -1,4 +1,4 @@
-"""The DNS half of the failover (docs/relay-roles.md): the names of the failover set point at
+"""The DNS half of the failover (docs/failover.md): the names of the failover set point at
 main, or at a spare relay abroad when main is cut off from Russia.
 
 WHY. The TSPU drops the main server's address at the Russian border in both directions:

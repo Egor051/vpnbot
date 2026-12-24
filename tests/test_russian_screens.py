@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from bot import packages_views, relay_roles, relays
+from bot import packages_views, relays, resilience
 from bot.details import place_details
 from bot.handlers.common import service_error_text
 from bot.handlers.relay_hardening import filter_screen
@@ -129,7 +129,7 @@ def failover(**over: Any) -> str:
     state = failover_state({"enabled": True, "state": {
         "current": "main", "status": "switch_failed", "at": 1797670000, "conntrack": False,
         "upstreams": {"main": {"ok": False, "stage": "cut"}, "he2": {"ok": True}}, **over}})
-    return "\n".join(relay_roles.internal_lines(relay(), state, enabled=True))
+    return "\n".join(resilience.relay_trouble_lines(state))
 
 
 # id → the screen, with an answer that carries no code: what an older helper sends.

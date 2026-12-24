@@ -157,7 +157,7 @@ async def test_the_add_plan_names_every_point_of_the_bot(fb: Fallback) -> None:
     for line in (
         f"A record (the bot's, host): www.{NEW} → {MAIN} (created",
         f"A record (the bot's, host): panel.{NEW} → {MAIN} (created",
-        f"failover set: + {NEW} (its A record → {MAIN})",
+        f"switched names: + {NEW} (its A record → {MAIN})",
         f"relay ru1: forwards to {OLD} → {NEW}",
         f"relay ru1: RELAY_CHECK_SNI {OLD} → {NEW}",
         f"the subscription URL's host stays {OLD}",
@@ -269,7 +269,7 @@ async def test_finish_removes_only_the_old_names(fb: Fallback) -> None:
     assert plan["blocking"] == [], plan
     lines = "\n".join(plan["lines"])
     assert f"A record (the bot's, host): panel.{OLD} — deleted at Cloudflare" in lines
-    assert f"failover set: − {OLD}" in lines
+    assert f"switched names: − {OLD}" in lines
     applied = await service.apply_part(_run(2, stage="finish"), plan["digest"])
     assert applied["ok"], applied
     assert fb.cf.a(f"panel.{OLD}") == [] and (await fb.records_repo.get(f"panel.{OLD}")) is None

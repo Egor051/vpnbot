@@ -2190,7 +2190,7 @@ class Database:
             await self.conn.execute("ALTER TABLE relays ADD COLUMN basic_visible INTEGER NOT NULL DEFAULT 1")
 
     async def _migrate_v46(self) -> None:
-        # The fallback mode (its hub role: until v53, docs/relay-roles.md). Both steps are
+        # The fallback mode (its hub role: until v53, docs/failover.md). Both steps are
         # idempotent and additive, mirrored in schema.sql:
         #
         #  1) relays.role — 'edge' | 'hub'. NOT NULL DEFAULT 'edge', so every
@@ -2316,7 +2316,7 @@ class Database:
         await self.conn.execute("UPDATE vpn_keys SET name_rand = lower(hex(randomblob(6))) WHERE name_rand IS NULL")
 
     async def _migrate_v50(self) -> None:
-        # Internal and external relays — docs/relay-roles.md. Idempotent and additive,
+        # Internal and external relays — docs/failover.md. Idempotent and additive,
         # mirrored in schema.sql:
         #
         #  1) relays.location — 'internal' (in Russia, clients connect to it) or
@@ -2428,7 +2428,7 @@ class Database:
         await self.conn.execute("DELETE FROM schema_meta WHERE key = 'basic_visible_main'")
 
     async def _migrate_v53(self) -> None:
-        # No relay is «the hub» any more (docs/relay-roles.md): a relay stands in Russia or
+        # No relay is «the hub» any more (docs/failover.md): a relay stands in Russia or
         # abroad, and the bot takes the first live external one as the spare. What the role
         # said moves to schema_meta; nothing is switched, no record and no relay is touched:
         #

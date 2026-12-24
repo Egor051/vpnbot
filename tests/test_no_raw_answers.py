@@ -15,6 +15,7 @@ test renders:
 from __future__ import annotations
 
 import ast
+import importlib
 import re
 from collections.abc import Iterator
 from functools import lru_cache
@@ -27,9 +28,6 @@ from i18n import en, ru
 from scripts.service_phrases import english_words, keep_english, keyless_errors
 
 ROOT = Path(__file__).resolve().parents[1]
-# The screens of the fallback mode leave the bot in a change of their own.
-LEAVING = ("bot/fallback.py", "bot/handlers/admin_fallback.py", "services/fallback.py", "services/fallback_auto.py")
-LEAVING_KEYS = ("fb_", "btn_fb_")
 
 ANSWER_FIELDS = frozenset({"message", "text", "error", "why", "reason", "detail", "last_error", "stderr", "stdout",
                            "output", "excerpt"})
@@ -152,10 +150,9 @@ def scan() -> dict[str, Scan]:
     found = {}
     for path in (p for folder in ("bot", "services", "warp") for p in sorted((ROOT / folder).rglob("*.py"))):
         name = path.relative_to(ROOT).as_posix()
-        if name not in LEAVING:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            found[name] = Scan(list(raw_substitutions(tree)), list(error_keys(tree)), list(cut_before_said(tree)),
-                               list(russian_literals(tree)))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        found[name] = Scan(list(raw_substitutions(tree)), list(error_keys(tree)), list(cut_before_said(tree)),
+                           list(russian_literals(tree)))
     return found
 
 
@@ -198,9 +195,20 @@ def test_every_service_error_names_its_string() -> None:
 
 def test_the_russian_catalogue_has_no_english_word() -> None:
     keep = keep_english(ROOT)
-    left = {key: words for key, text in ru.STRINGS.items() if not key.startswith(LEAVING_KEYS)
-            if (words := english_words(text, keep))}
+    left = {key: words for key, text in ru.STRINGS.items() if (words := english_words(text, keep))}
     assert not left, "translate the word, put a command or a value into <code>, or add the term to i18n/keep_english.txt"
+
+
+# The words of the two screens «🛡 Отказоустойчивость» took the place of: nobody has to know them.
+_GONE = re.compile(r"(?i)hub|fallback|failover|legacy|фолб[эе]к|фейловер|легаси|\bхаб")
+# What is written so on the server: a path, a command. And GitHub.
+_NAMES = re.compile(r"\{\w+\}|/etc/vpn-bot/dns_failover|vpn-relay-failover|GitHub|github")
+
+
+@pytest.mark.parametrize("catalogue", ["ru", "en", "service_ru", "service_en"])
+def test_no_text_says_hub_fallback_failover_or_legacy(catalogue: str) -> None:
+    strings = importlib.import_module(f"i18n.{catalogue}").STRINGS
+    assert not {key: text for key, text in strings.items() if _GONE.search(_NAMES.sub("", text))}
 
 
 # ── the other way round: no Russian in the English interface ──

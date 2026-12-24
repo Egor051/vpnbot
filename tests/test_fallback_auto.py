@@ -1,4 +1,4 @@
-"""The bot moves the DNS names itself (services/fallback_auto.py, docs/relay-roles.md «The DNS
+"""The bot moves the DNS names itself (services/fallback_auto.py, docs/failover.md «The DNS
 names»): to a spare relay when main is cut off from Russia, to the next one when that spare
 dies, back to main after it worked from Russia long enough — once per event, told once, over a
 restart, with Cloudflare or Telegram down. The world: tests/failover_sky.py.
@@ -309,7 +309,7 @@ async def test_with_the_names_half_off_the_bot_only_suggests_once(sky: Sky) -> N
     assert sky.names() == {MAIN}, "a suggestion switches nothing"
     [(text, markup)] = sky.sent
     assert "ru1" in text and "he2" in text
-    assert [b.callback_data for row in markup.inline_keyboard for b in row] == ["admin:fb:on"]
+    assert [b.callback_data for row in markup.inline_keyboard for b in row] == ["admin:ft:go"]
 
 
 async def test_no_switch_by_itself_within_an_hour_after_the_admins_own(sky: Sky) -> None:

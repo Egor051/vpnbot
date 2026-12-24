@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""vpn-relay-failover — an internal relay chooses its upstream itself (docs/relay-roles.md).
+"""vpn-relay-failover — an internal relay chooses its upstream itself (docs/failover.md).
 
 A relay in Russia sees first that the main server is cut off, at a moment when the bot (on
 the main server, the other side of the cut) may not be able to tell it anything. So the
@@ -34,6 +34,12 @@ THE DECISION (`decide`, a pure function):
   automatic switch; none alive -> nothing changes, the state says so;
 * back to main: `return`, or — off by default — once main has been stable long enough.
 
+A DRILL (`drill`) moves the relay to a backup for a while on purpose. It ends HERE, by the
+passes of the timer, whether the bot is there or not: when its time is up, or at the first
+probe the backup fails. When main itself does not answer then, the relay stays where it is and
+asks again; after 5 minutes it is a switch like any other. A drill is no failure of main: it
+starts no interval.
+
 The switch itself is vpn-relay-apply's (`failover-set` / `failover-clear`: one nft
 transaction for every port, then the old flows are dropped).
 
@@ -46,6 +52,9 @@ transaction for every port, then the old flows are dropped).
     vpn-relay-failover pin <id>               main's NAME points at that backup now (the bot moved it):
                                               call the upstream by its own name from here on. The
                                               traffic stays where it is; refused when it is not there
+    vpn-relay-failover drill <id> <s>         on purpose: through that backup for <s> seconds, then
+                                              back by itself; refused unless the relay is on main and
+                                              both pass the probe
     vpn-relay-failover status                 config + state (no probe)
     vpn-relay-failover probe [deep] <host>:<port>/<sni> ...
                                               TLS + one HTTP request to each (at most 8), for the
@@ -81,7 +90,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +181,10 @@ DEFAULT_WINDOW, MAX_WINDOW = 180, 3600
 WINDOW_PER_FAIL = 45
 DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL = 600, 60, 86400
 MIN_RETURN, MAX_RETURN = 600, 86400
+MIN_DRILL, MAX_DRILL = 60, 300
+# Main does not answer when a drill should end: how long the relay waits for it before it calls
+# itself switched for real.
+DRILL_GRACE = 300
 # The upstreams nobody uses now are probed this often (and at once when the current fails).
 OTHERS_EVERY = 300
 PROBE_TIMEOUT = 5.0      # one connect / one read
@@ -740,6 +753,33 @@ def int_or_none(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def running_drill(state: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The drill that has not ended yet."""
+    drill = table(state.get("drill"))
+    return dict(drill) if int_or_none(drill.get("until")) is not None and drill.get("ended") is None else None
+
+
+def judge_drill(drill: dict[str, Any], now: int, *, current: Upstream, main_ok: bool, result: Mapping[str, Any]) -> bool:
+    """One pass of a drill, written into *drill*. True: back to main now."""
+    if current.ident != drill.get("to"):
+        drill.update(ended=now, why="stopped")  # by hand, or its backup is off the list
+        return False
+    drill["passes"] = (int_or_none(drill.get("passes")) or 0) + 1
+    if current.ok:
+        drill.update(ms=result.get("ms"), udp=result.get("udp"))
+    elif not drill.get("stage"):
+        drill.update(stage=result.get("stage") or "tcp", error=result.get("error", ""))
+    # The clock moved back: a drill that began in the future would never end.
+    over = not (int_or_none(drill.get("at")) or 0) <= now < drill["until"]
+    if not over and not drill.get("stage"):
+        return False
+    if main_ok:
+        drill.update(ended=now, why="backup" if drill.get("stage") else "time")
+    elif not (int_or_none(drill.get("at")) or 0) <= now < drill["until"] + DRILL_GRACE:
+        drill.update(ended=now, why="main_dead")
+    return main_ok
+
+
 def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, Any]:
     """Probe, decide, switch, remember. Returns the new state (also written)."""
     now = int(host.clock())
@@ -777,7 +817,8 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
     rest = {i: addresses[i] for i in order if i != current_id or (on_backup and addresses[i] != current_ip)}
     known = current_id in order
     due = force_all or not current_ok or not known or others_at is None or not 0 <= now - others_at < OTHERS_EVERY
-    if not due and cfg.return_after and current_id != MAIN:
+    drill = running_drill(state)
+    if not due and (cfg.return_after or drill is not None) and current_id != MAIN:
         results = probed({MAIN: addresses[MAIN]})  # main's stable run is counted every pass
     else:
         results = probed(rest) if due else {}
@@ -803,16 +844,30 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
     memory = Memory(fails=tuple(t for t in state.get("fails") or () if isinstance(t, int)) if state.get("current") == current_id else (),
                     auto_at=int_or_none(state.get("auto_at")),
                     main_ok_since=int_or_none(state.get("main_ok_since")) if same_main else None)
-    step = decide(cfg, memory, now, current=Upstream(current_id, current_ip, current_ok), others=others, net=net, known=known)
+    current = Upstream(current_id, current_ip, current_ok)
+    main = next((u for u in others if u.ident == MAIN), None)
+    last_switch, auto_at = state.get("last_switch"), memory.auto_at
+    if drill is not None and judge_drill(drill, now, current=current, main_ok=main is not None and main.ok, result=current_result):
+        step = Decision("switch", to=main, reason="drill", main_ok_since=memory.main_ok_since if memory.main_ok_since is not None else now)
+    else:
+        if drill is not None and drill.get("why") == "main_dead":
+            # Main died meanwhile: from here on the relay is on the backup for real.
+            row, auto_at = results.get(MAIN, {}), now
+            last_switch = {"at": now, "from": MAIN, "to": current_id, "reason": "dead", "auto": True,
+                           "stage": row.get("stage", ""), "error": row.get("error", "")}
+            memory = replace(memory, auto_at=now)
+        # While the drill goes on, main that works is no reason to return.
+        running = drill is not None and drill.get("ended") is None
+        step = decide(replace(cfg, return_after=0) if running else cfg, memory, now, current=current, others=others, net=net, known=known)
     # Main was not looked at in this pass: its stable run goes on as it was.
     main_since = step.main_ok_since if MAIN in results or current_id == MAIN else memory.main_ok_since
 
     out: dict[str, Any] = {
         "v": VERSION, "at": now, "current": current_id, "ip": current_ip, "status": step.status, "net": net,
         "fails": list(step.fails), "reason": step.reason, "upstreams": rows, "order": order,
-        "auto_at": memory.auto_at, "main_ok_since": main_since,
-        "others_at": now if due else others_at, "last_switch": state.get("last_switch"), "error": "",
-        "conntrack": conntrack_present(),
+        "auto_at": auto_at, "main_ok_since": main_since,
+        "others_at": now if due else others_at, "last_switch": last_switch, "error": "",
+        "conntrack": conntrack_present(), "drill": drill if drill is not None else state.get("drill"),
     }
     if step.to is not None:
         note(f"{current_id} ({current_ip}) -> {step.to.ident} ({step.to.ip}): {step.reason}"
@@ -821,11 +876,15 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
         if error:
             # The counter stays full, so the next pass tries again.
             out.update(status="switch_failed", error=error, fails=[now] * cfg.fails if step.reason == "dead" else [])
+            if step.reason == "drill" and drill is not None:
+                drill.update(ended=None)
         else:
             out.update(status="ok", current=step.to.ident, ip=step.to.ip, fails=[], reason="",
-                       # An upstream the admin took off the list is no flap: the interval does not start.
-                       auto_at=memory.auto_at if step.reason == "removed" else now,
-                       last_switch={"at": now, "from": current_id, "to": step.to.ident, "reason": step.reason, "auto": True,
+                       # An upstream the admin took off the list is no flap, nor is the end of a
+                       # drill: the interval does not start.
+                       auto_at=memory.auto_at if step.reason in ("removed", "drill") else now,
+                       last_switch={"at": now, "from": current_id, "to": step.to.ident, "reason": step.reason,
+                                    "auto": step.reason != "drill",
                                     "stage": current_result.get("stage", ""), "error": current_result.get("error", "")})
     elif step.status not in ("ok", state.get("status")):
         note(f"{current_id} ({current_ip}): {step.status} {step.reason} "
@@ -874,7 +933,7 @@ def cmd_off(host: Host) -> int:
 def cmd_return(host: Host) -> int:
     cfg = load_config()
     if cfg is None:
-        raise Refused(phrase("failover_off_relay", "the failover is off on this relay"))
+        raise Refused(phrase("failover_off_relay", "automatic switching is off on this relay"))
     env = read_text(P(ENV_FILE))
     before = kv(read_text(P(TARGET_FILE))).get("id", MAIN) or MAIN
     ip = main_address(env, host, host.live_target())
@@ -888,6 +947,9 @@ def cmd_return(host: Host) -> int:
     state = read_json(P(STATE_FILE))
     if before != MAIN:
         state["last_switch"] = {"at": now, "from": before, "to": MAIN, "reason": "manual", "auto": False, "stage": "", "error": ""}
+    drill = running_drill(state)
+    if drill is not None:
+        state["drill"] = {**drill, "ended": now, "why": "stopped"}
     state.update(v=VERSION, at=now, current=MAIN, ip=ip, status="ok", fails=[], error="", reason="", main_ok_since=now)
     write_json(P(STATE_FILE), state)
     note(f"{before} -> {MAIN} ({ip}): by hand")
@@ -901,7 +963,7 @@ def cmd_pin(args: Sequence[str], host: Host) -> int:
     is the ordinary one: after a full run of passed probes."""
     cfg = load_config()
     if cfg is None:
-        raise Refused(phrase("failover_off_relay", "the failover is off on this relay"))
+        raise Refused(phrase("failover_off_relay", "automatic switching is off on this relay"))
     names = dict(cfg.backups)
     if len(args) != 1 or args[0] not in names:
         raise Refused(phrase("pin_wants_backup", "pin wants one of the relay's own backups"))
@@ -919,6 +981,49 @@ def cmd_pin(args: Sequence[str], host: Host) -> int:
     state.update(v=VERSION, current=ident, ip=live, fails=[], main_ok_since=None, auto_at=int(host.clock()))
     write_json(P(STATE_FILE), state)
     note(f"{MAIN} -> {ident} ({live}): the same address under its own name")
+    return answer({"ok": True, "enabled": True, "state": state})
+
+
+def cmd_drill(args: Sequence[str], host: Host) -> int:
+    """Through a backup on purpose. What was asked is written BEFORE the switch: a helper
+    killed between the two leaves a drill that ends like any other."""
+    cfg = load_config()
+    if cfg is None:
+        raise Refused(phrase("failover_off_relay", "automatic switching is off on this relay"))
+    names = dict(cfg.backups)
+    if len(args) != 2 or args[0] not in names:
+        raise Refused(phrase("drill_wants_backup", "drill wants one of the relay's own backups and the seconds"))
+    ident, seconds = args[0], number(args[1], "seconds", MIN_DRILL, MAX_DRILL)
+    held = kv(read_text(P(TARGET_FILE))).get("id", MAIN) or MAIN
+    if held != MAIN:
+        return answer({"ok": False, "reason": "elsewhere", "error": phrase(
+            "relay_backup_already", "the relay is already on {ident}", ident=held)}, E_FAILED)
+    env, live = read_text(P(ENV_FILE)), host.live_target()
+    what, main_ip = load_ports(env, cfg.port), main_address(env, host, live)
+    found = [ip for ip in host.resolve(names[ident]) if ip not in (main_ip, live)]
+    nameless: dict[str, Any] = {"ok": False, "stage": "dns", "error": phrase("name_does_not_resolve", "the name does not resolve")}
+
+    def job(ip: str) -> Callable[[], dict[str, Any]]:
+        return lambda: host.probe(ip, cfg.sni, what) if ip else nameless
+
+    results = in_parallel({MAIN: job(main_ip), ident: job(found[0] if found else "")})
+    for key, reason in ((MAIN, "main_dead"), (ident, "backup_dead")):
+        if not results[key]["ok"]:
+            return answer({"ok": False, "reason": reason, "stage": results[key]["stage"], "error": results[key]["error"]}, E_FAILED)
+    now, state = int(host.clock()), read_json(P(STATE_FILE))
+    drill = {"to": ident, "at": now, "until": now + seconds, "ended": None, "why": "", "passes": 0,
+             "ms": results[ident].get("ms"), "udp": results[ident].get("udp"), "stage": "", "error": ""}
+    write_json(P(STATE_FILE), {**state, "drill": drill})
+    error = host.switch(Upstream(ident, found[0], True))
+    if error:
+        write_json(P(STATE_FILE), {**state, "drill": {**drill, "ended": now, "why": "not_started"}})
+        return answer({"ok": False, "reason": "switch_failed", "error": error}, E_FAILED)
+    state.update(v=VERSION, at=now, current=ident, ip=found[0], status="ok", fails=[], error="", reason="", drill=drill,
+                 upstreams={**table(state.get("upstreams")), ident: {**results[ident], "ip": found[0], "at": now},
+                            MAIN: {**results[MAIN], "ip": main_ip, "at": now}},
+                 last_switch={"at": now, "from": MAIN, "to": ident, "reason": "drill", "auto": False, "stage": "", "error": ""})
+    write_json(P(STATE_FILE), state)
+    note(f"drill: {MAIN} -> {ident} ({found[0]}) for {seconds} s")
     return answer({"ok": True, "enabled": True, "state": state})
 
 
@@ -968,7 +1073,7 @@ def main(argv: Sequence[str], host: Host | None = None) -> int:
     host = Host() if host is None else host
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     try:
-        if cmd not in ("set", "pin", "probe") and args:
+        if cmd not in ("set", "pin", "drill", "probe") and args:
             raise Refused(phrase("takes_no_arguments", "{cmd} takes no arguments", cmd=repr(cmd[:32])))
         if cmd == "status":
             return cmd_status()
@@ -979,9 +1084,9 @@ def main(argv: Sequence[str], host: Host | None = None) -> int:
                 return cmd_run(host)
         commands: dict[str, Callable[[], int]] = {
             "set": lambda: cmd_set(args, host), "off": lambda: cmd_off(host), "return": lambda: cmd_return(host),
-            "pin": lambda: cmd_pin(args, host)}
+            "pin": lambda: cmd_pin(args, host), "drill": lambda: cmd_drill(args, host)}
         if cmd not in commands:
-            raise Refused(phrase("usage_vpn_relay_failover_run_set", "usage: vpn-relay-failover run | set <key=value>... | off | return | pin <id> | status | probe [deep] <target>..."))
+            raise Refused(phrase("usage_vpn_relay_failover_run_set", "usage: vpn-relay-failover run | set <key=value>... | off | return | pin <id> | drill <id> <seconds> | status | probe [deep] <target>..."))
         with exclusive(90):
             return commands[cmd]()
     except Refused as exc:

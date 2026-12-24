@@ -536,7 +536,7 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
 | `[deploy:step <i>/<n> <name>]` | начался шаг: `preflight`, `fetch`, `tests`, `checks`, `backup`, `install`, `restart`, `verify` (`CHECK=1`: первые четыре) |
 | `[deploy:skip <name>] <why>` | шаг пропущен (тесты — по отметке) |
 | `[deploy:tests total=<N>]` | сколько тестов собрал гейт (`pytest --collect-only`): читающие считают символы результатов pytest против этого числа — «N/M» и проценты в боте |
-| `[deploy:warn <code>] <text>` | находка успешного деплоя (`upstream_preexisting`: [relay.ru.md](relay.ru.md#что-делает-scriptsredeploysh-на-relay); `flaky_tests`: [выше](#нестабильные-тесты-в-phase-1); `tests_unlimited`: [выше](#лимит-памяти-тестов-phase-1); `conntrack_missing`: [relay-roles.ru.md](relay-roles.ru.md#на-relay-vpn-relay-failover)) |
+| `[deploy:warn <code>] <text>` | находка успешного деплоя (`upstream_preexisting`: [relay.ru.md](relay.ru.md#что-делает-scriptsredeploysh-на-relay); `flaky_tests`: [выше](#нестабильные-тесты-в-phase-1); `tests_unlimited`: [выше](#лимит-памяти-тестов-phase-1); `conntrack_missing`: [failover.ru.md](failover.ru.md#на-relay-vpn-relay-failover)) |
 | `[deploy:result ok]` / `[deploy:result noop]` | зелёный / нечего деплоить |
 | `[deploy:result failed step=<name> reason=<class>]` | почему остановился — на любом выходе: `FAIL`, ошибка под `set -e`, откат |
 
