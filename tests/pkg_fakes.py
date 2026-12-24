@@ -6,6 +6,8 @@ Every stub logs its argv to $CALLS. What it answers comes from a file next to th
   apt-sim / apt-sim-rc           the simulated upgrade (`apt-get -s …`)
   apt-run / apt-run-rc           the real install / upgrade (streamed); apt-run-touch: paths under
                                  the fake root it creates (a .dpkg-dist, /var/run/reboot-required …)
+  apt-ties                       «a b»: a needs the new b — what the pinned simulation keeps back and
+                                 what `install --only-upgrade a` brings along (apt-sim.py)
   held                           `apt-mark showhold`
   uu-config                      `apt-config shell UU …` (e.g. UU='1')
   dpkg-audit                     `dpkg --audit`
@@ -118,10 +120,36 @@ UU_LOG = """2026-12-17 06:12:01,100 INFO Starting unattended upgrades script
 DKMS_OLD_ONLY = "amneziawg/1.0.20241112, 5.15.0-130-generic, x86_64: installed\n"
 DKMS_BOTH = DKMS_OLD_ONLY + "amneziawg/1.0.20241112, 5.15.0-131-generic, x86_64: installed\n"
 
+# apt's solver, as far as the engine asks it: the packages pinned in the preferences file, and
+# whatever needs one of them, are kept back; `install --only-upgrade` brings what is needed.
+APT_SIM = r'''
+import os, re, sys
+sd, args = os.environ["SD"], sys.argv[1:]
+read = lambda n: open(os.path.join(sd, n), encoding="utf-8").read() if os.path.exists(os.path.join(sd, n)) else ""
+insts = {l.split()[1]: l for l in read("apt-sim").splitlines() if l.startswith("Inst ")}
+ties = [l.split() for l in read("apt-ties").splitlines() if l.strip()]
+pins = next((a.split("=", 1)[1] for a in args if a.startswith("Dir::Etc::Preferences=")), "")
+if "install" in args:
+    want = {a for a in args[args.index("install") + 1:] if not a.startswith("-")}
+    while new := {b for a, b in ties if a in want} - want:
+        want |= new
+    print("\n".join(l for n, l in insts.items() if n in want))
+else:
+    out = {n for r in re.findall(r"^Package: (.*)$", open(pins, encoding="utf-8").read(), re.M) for n in r.split()}
+    while new := {a for a, b in ties if b in out} - out:
+        out |= new
+    needed = {b for a, b in ties}
+    # a new package (no «[old]») comes only when something that is installed needs it
+    keep = [n for n, l in insts.items() if n not in out and ("[" in l.split("(")[0] or n not in needed
+            or any(b == n and a not in out for a, b in ties))]
+    print("\n".join(insts[n] for n in keep))
+'''
+
 STUBS: dict[str, str] = {
     "apt-get": r'''
 case " $* " in
   *" update "*) cat "$SD/apt-update" 2>/dev/null; exit "$(cat "$SD/apt-update-rc" 2>/dev/null || echo 0)" ;;
+  *" -s "*Dir::Etc::Preferences=*|*" -s "*" install "*) exec "${PY:-python3}" -I "$SD/apt-sim.py" "$@" ;;
   *" -s "*) cat "$SD/apt-sim" 2>/dev/null; exit "$(cat "$SD/apt-sim-rc" 2>/dev/null || echo 0)" ;;
 esac
 printf '%s\n' "$*" > "$SD/apt-run-argv"
@@ -134,7 +162,7 @@ exit "$(cat "$SD/apt-run-rc" 2>/dev/null || echo 0)"
 ''',
     "apt-mark": 'cat "$SD/held" 2>/dev/null || true\n',
     "apt-config": 'cat "$SD/uu-config" 2>/dev/null || echo "UU=\'0\'"\n',
-    "dpkg": 'cat "$SD/dpkg-audit" 2>/dev/null || true\n',
+    "dpkg": 'if [[ "$1" == -S ]]; then cat "$SD/dpkg-search" 2>/dev/null; exit 0; fi\ncat "$SD/dpkg-audit" 2>/dev/null || true\n',
     "uname": 'cat "$SD/uname" 2>/dev/null || echo 5.15.0-130-generic\n',
     "dkms": '[[ -f "$SD/no-dkms" ]] && exit 127\ncat "$SD/dkms" 2>/dev/null || true\n',
     "needrestart": 'cat "$SD/needrestart" 2>/dev/null || true\n',
@@ -163,6 +191,7 @@ def world(sd: Path, root: Path, *, update: str = UPDATE_OK, sim: str = SIMULATIO
     (sd / "apt-update").write_text(update, encoding="utf-8")
     (sd / "apt-sim").write_text(sim, encoding="utf-8")
     (sd / "apt-run").write_text(run, encoding="utf-8")
+    (sd / "apt-sim.py").write_text(APT_SIM, encoding="utf-8")
     boot = root / "boot"
     boot.mkdir(parents=True, exist_ok=True)
     for k in kernels:

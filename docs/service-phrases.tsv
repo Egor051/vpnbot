@@ -1,154 +1,155 @@
 источник	код	где показывается	что видно сейчас	что будет
-scripts/vpn-relay-agent:515	deploy_ok_relay		===== DEPLOY OK (relay) =====	—
-scripts/vpn-relay-agent:516	rollback_report_relay		===== ROLLBACK REPORT (relay) =====	—
-scripts/vpn-relay-agent:633	ports_1_8_comma_separated_ports	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ports: 1..8 comma-separated ports	неверный список портов: нужно от 1 до 8 портов через запятую
-scripts/vpn-relay-agent:637	ports_not_port_1_65535	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ports: {item} is not a port in 1..65535	{item} — не порт: нужно число от 1 до 65535
-scripts/vpn-relay-agent:639	ports_twice	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ports: {item} twice	порт {item} указан дважды
-scripts/vpn-relay-agent:659	open_1_host_port_entries	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	open: 1..{max_jump_open} host:port entries	неверный список адресов: нужно от 1 до {max_jump_open} записей вида «хост:порт»
-scripts/vpn-relay-agent:666	open_not_dns_name_ipv4_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	open: {item} is not <dns name or ipv4>:<port>	{item} — неверная запись: нужно «имя DNS или IPv4:порт»
-scripts/vpn-relay-agent:669	open_port_not_1_65535	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	open: {item} — the port is not in 1..65535	{item} — порт должен быть от 1 до 65535
-scripts/vpn-relay-agent:671	open_twice	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	open: {host}:{port} twice	{host}:{port} указан дважды
-scripts/vpn-relay-agent:681	key_not_base64	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	key: not base64	ключ повреждён: это не base64
-scripts/vpn-relay-agent:683	key_not_ssh_ed25519_public_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	key: not an ssh-ed25519 public key	это не открытый ключ ssh-ed25519
-scripts/vpn-relay-agent:690	no_command_key_only_runs_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no command (this key only runs the relay agent)	команда не передана: этот SSH-ключ запускает только агента relay
-scripts/vpn-relay-agent:692	malformed_request	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	malformed request	агент не разобрал запрос бота
-scripts/vpn-relay-agent:697	not_agent_command	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an agent command	агент на этом relay не знает такой команды: он старее бота. Нажмите «⬆️ Обновить агент»
-scripts/vpn-relay-agent:742	exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{name} exit {returncode}: {out}	команда {name} на relay завершилась с ошибкой (код {returncode}): {out}
-scripts/vpn-relay-agent:802	bytes_output_not_kept		"
+scripts/vpn-relay-agent:522	deploy_ok_relay		===== DEPLOY OK (relay) =====	—
+scripts/vpn-relay-agent:523	rollback_report_relay		===== ROLLBACK REPORT (relay) =====	—
+scripts/vpn-relay-agent:554	risk_p_risk_0_39		(?: risk=(?P<risk>-|{pkg_label}(?:,{pkg_label}){{0,39}}))?	—
+scripts/vpn-relay-agent:645	ports_1_8_comma_separated_ports	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ports: 1..8 comma-separated ports	неверный список портов: нужно от 1 до 8 портов через запятую
+scripts/vpn-relay-agent:649	ports_not_port_1_65535	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ports: {item} is not a port in 1..65535	{item} — не порт: нужно число от 1 до 65535
+scripts/vpn-relay-agent:651	ports_twice	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ports: {item} twice	порт {item} указан дважды
+scripts/vpn-relay-agent:671	open_1_host_port_entries	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	open: 1..{max_jump_open} host:port entries	неверный список адресов: нужно от 1 до {max_jump_open} записей вида «хост:порт»
+scripts/vpn-relay-agent:678	open_not_dns_name_ipv4_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	open: {item} is not <dns name or ipv4>:<port>	{item} — неверная запись: нужно «имя DNS или IPv4:порт»
+scripts/vpn-relay-agent:681	open_port_not_1_65535	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	open: {item} — the port is not in 1..65535	{item} — порт должен быть от 1 до 65535
+scripts/vpn-relay-agent:683	open_twice	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	open: {host}:{port} twice	{host}:{port} указан дважды
+scripts/vpn-relay-agent:693	key_not_base64	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	key: not base64	ключ повреждён: это не base64
+scripts/vpn-relay-agent:695	key_not_ssh_ed25519_public_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	key: not an ssh-ed25519 public key	это не открытый ключ ssh-ed25519
+scripts/vpn-relay-agent:702	no_command_key_only_runs_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no command (this key only runs the relay agent)	команда не передана: этот SSH-ключ запускает только агента relay
+scripts/vpn-relay-agent:704	malformed_request	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	malformed request	агент не разобрал запрос бота
+scripts/vpn-relay-agent:709	not_agent_command	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an agent command	агент на этом relay не знает такой команды: он старее бота. Нажмите «⬆️ Обновить агент»
+scripts/vpn-relay-agent:754	exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{name} exit {returncode}: {out}	команда {name} на relay завершилась с ошибкой (код {returncode}): {out}
+scripts/vpn-relay-agent:814	bytes_output_not_kept		"
 [… {dropped} bytes of output not kept …]
 "	—
-scripts/vpn-relay-agent:878	another_agent_call_running	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	another agent call is running	relay сейчас выполняет другую команду бота. Подождите минуту и повторите
-scripts/vpn-relay-agent:925	unreadable	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{env_file} is unreadable: {exc}	файл настроек {env_file} на relay не читается: {exc}
-scripts/vpn-relay-agent:1086,1201,1988	exit_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	exit {returncode}	код выхода {returncode}
-scripts/vpn-relay-agent:1094	network_check_said_nothing_usable	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the network check said nothing usable	проверка сети на relay не дала результата
-scripts/vpn-relay-agent:1121	relay_reaches_independent_networks_unreachab	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this relay reaches {reached} of {count} independent networks (unreachable: {unreachable}) — its hoster's network is down; nothing was changed	relay видит только {reached} из {count} независимых сетей (недоступны: {unreachable}). Похоже, сеть лежит у хостера. На relay ничего не изменено
-scripts/vpn-relay-agent:1125	no_answer	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no answer	нет ответа
-scripts/vpn-relay-agent:1126	relay_does_not_resolve_dns_does	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this relay does not resolve {name} ({error}) — its DNS does not work; nothing was changed	на relay не работает DNS: имя {name} не находится ({error}). На relay ничего не изменено
-scripts/vpn-relay-agent:1334	relay_has_no_pairing_run_scripts	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this relay has no pairing (run scripts/install.sh with a pairing code)	relay не подключён к боту. Запустите на нём установщик с кодом подключения из бота
-scripts/vpn-relay-agent:1341	not_paired_yet_hello_first	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not paired yet: hello first	подключение relay не завершено: он ещё не подтвердил код бота
-scripts/vpn-relay-agent:1353	hello_no_pairing_token_stdin	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	hello: no pairing token on stdin	relay не получил токен подключения
-scripts/vpn-relay-agent:1363	token_does_not_match_relay_pairing	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	token does not match this relay's pairing code	код подключения не подходит к этому relay
-scripts/vpn-relay-agent:1367	pairing_code_has_expired_issue_new	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the pairing code has expired — issue a new one in the bot and re-run the installer	код подключения истёк. Выпустите новый в боте и запустите установщик ещё раз
-scripts/vpn-relay-agent:1407	target_not_dns_name	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	target: {target} is not a DNS name	{target} — не имя DNS
-scripts/vpn-relay-agent:1413	tcp_where_sshd_listens_forwarding_would	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	tcp {clash} is where sshd listens — forwarding it would lock the bot out	порт {clash} занят SSH. Если пробросить его, бот потеряет доступ к relay
-scripts/vpn-relay-agent:1416	does_not_resolve_ipv4_address_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{target} does not resolve to an IPv4 address on the relay — nothing changed	relay не находит IPv4-адрес для {target}. Ничего не изменено
-scripts/vpn-relay-agent:1423	opt_only_forwarded_tcp_ports_other	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	opt: only forwarded tcp ports other than 443	дополнительными могут быть только пробрасываемые TCP-порты, кроме 443
-scripts/vpn-relay-agent:1456,1594,1609	restored_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	restored	возвращено
-scripts/vpn-relay-agent:1456,1594,1609	restore_failed_rc	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	RESTORE FAILED, rc {returncode}	⚠️ вернуть прежние настройки не удалось, код {returncode}
-scripts/vpn-relay-agent:1459	new_forward_did_not_work_vpn	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the new forward did not work (vpn-relay-apply exit {returncode}), rolled back ({restored}): {out}	новый проброс не заработал (код {returncode}), прежние настройки: {restored}. {out}
-scripts/vpn-relay-agent:1469	sni_not_dns_name	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sni: {sni} is not a DNS name	{sni} — не имя DNS
-scripts/vpn-relay-agent:1484	check_sni_did_not_pass_vpn	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the check with sni={sni} did not pass (vpn-relay-apply exit {returncode}), .env put back: {out}	проверка с SNI {sni} не прошла (код {returncode}), прежние настройки возвращены. {out}
-scripts/vpn-relay-agent:1493,1553	vpn_relay_failover_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the switch of the way stopped with exit {rc}	проверка путей на relay завершилась с ошибкой (код {rc})
-scripts/vpn-relay-agent:1495	failover	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the switch of the way: {error}	переключение пути: {error}
-scripts/vpn-relay-agent:1550	probe	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	probe: {error}	проверка апстрима: {error}
-scripts/vpn-relay-agent:1596	vpn_relay_apply_apply_exit_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=off — .env put back ({restored}): {out}	входной фильтр не выключился (код {returncode}), прежние настройки: {restored}. {out}
-scripts/vpn-relay-agent:1611	vpn_relay_apply_apply_exit_relay_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=on — the live .env applied again ({restored}): {out}	входной фильтр не включился (код {returncode}), прежние настройки: {restored}. {out}
-scripts/vpn-relay-agent:1650	update_unit_ended_without_result_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the update unit ended without a result (exit {returncode}): {out}	обновление оборвалось и не сообщило результат (код {returncode}). {out}
-scripts/vpn-relay-agent:1652,1669	see_journalctl_u_vpn_relay_update	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	see journalctl -u vpn-relay-update	журнал на relay: journalctl -u vpn-relay-update
-scripts/vpn-relay-agent:1653	update_unit_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	update unit exit {returncode}	обновление завершилось с ошибкой (код {returncode})
-scripts/vpn-relay-agent:1667	rollback_unit_ended_without_result_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the rollback unit ended without a result (exit {returncode}): {out}	откат оборвался и не сообщил результат (код {returncode}). {out}
-scripts/vpn-relay-agent:1670	rollback_unit_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	rollback unit exit {returncode}	откат завершился с ошибкой (код {returncode})
-scripts/vpn-relay-agent:1697	uninstall_unit_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	uninstall unit exit {returncode}	удаление завершилось с ошибкой (код {returncode})
-scripts/vpn-relay-agent:1709	vpn_relay_apply_input_confirm_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply input-confirm exit {returncode}: {out}	relay не подтвердил входной фильтр (код {returncode}). {out}
-scripts/vpn-relay-agent:1730	ssh_ed25519		{jump_prefix}{permits},{jump_command} ssh-ed25519 {blob} {jump_comment}	—
-scripts/vpn-relay-agent:1767,2413	does_not_exist_not_relay_agent	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} does not exist — not a relay this agent was installed on	на relay нет файла {path}: агент ставили не на этот сервер
-scripts/vpn-relay-agent:1771	key_already_has_another_line_authorized	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this key already has another line in authorized_keys — refusing to make it a jump key	этот ключ уже записан в authorized_keys с другими правами, транзитным он не станет
-scripts/vpn-relay-agent:1798	sshd_t_failed_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T failed (exit {returncode}): {out}	relay не показал настройки SSH (код {returncode}). {out}
-scripts/vpn-relay-agent:1814	sshd_forwards_nothing_here_allowtcpforwardin	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd forwards nothing here (allowtcpforwarding {tcp}, disableforwarding {disableforwarding}) — the jump would not work	SSH на этом сервере запрещает проброс (allowtcpforwarding {tcp}, disableforwarding {disableforwarding}): подключение через него не заработает
-scripts/vpn-relay-agent:1817	sshd_forwards_more_than_local_tcp	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd forwards more than local TCP here (allowtcpforwarding {tcp}, allowstreamlocalforwarding {unix}): a jump key could open listeners on this host — deploy this relay first (scripts/deploy.sh installs /etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf)	SSH на этом сервере разрешает лишний проброс (allowtcpforwarding {tcp}, allowstreamlocalforwarding {unix}). Сначала обновите этот relay: «⬆️ Обновить агент»
-scripts/vpn-relay-agent:1842	port_not_1_65535	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	port: {raw} is not in 1..65535	{raw} — не порт: нужно число от 1 до 65535
-scripts/vpn-relay-agent:1848	since_not_migration_start	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	since: {raw} is not a migration start	кнопка относится к другому переезду порта ({raw}). Откройте экран заново
-scripts/vpn-relay-agent:1876	root_authorized_keys_has_no_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	root's authorized_keys has no key without command= (only the agent's / the jump key): {what} would leave a key-only relay nobody but the bot can enter — add your own key first; nothing changed	на relay нет вашего личного SSH-ключа: {what} оставит вход только у бота. Сначала добавьте свой ключ. Ничего не изменено
-scripts/vpn-relay-agent:1943	minutes_not_0_minutes_after_01	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	minutes: {raw} is not in 0..{reboot_offset_max} (minutes after 01:00 UTC)	{raw} — неверное время: нужно от 0 до {reboot_offset_max} минут после 01:00 UTC
-scripts/vpn-relay-agent:1965	packages_check_said_nothing_usable_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the packages check said nothing usable (exit {returncode}): {out}	проверка пакетов не дала результата (код {returncode}). {out}
-scripts/vpn-relay-agent:1984	update_relay_runs_now_packages_wait	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	an update of this relay runs now — the packages wait for it	на relay идёт обновление агента. Обновите пакеты, когда оно закончится
-scripts/vpn-relay-agent:2002	packages_engine_said_nothing_usable_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the packages engine said nothing usable (exit {returncode}): {out}	relay не сообщил состояние пакетов (код {returncode}). {out}
-scripts/vpn-relay-agent:2031	unreadable_restored	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{reboot_dropin} is unreadable: {exc} ({reboot_offset_key} restored)	файл {reboot_dropin} не читается: {exc}. Прежнее время перезагрузки ({reboot_offset_key}) возвращено
-scripts/vpn-relay-agent:2036	vpn_relay_reboot_render_exit_restored	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-reboot render exit {returncode} ({reboot_offset_key} restored): {out}	новое время перезагрузки не применилось (код {returncode}), прежнее ({reboot_offset_key}) возвращено. {out}
-scripts/vpn-relay-agent:2049	systemctl_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	systemctl {what} exit {returncode}: {out}	команда systemctl {what} завершилась с ошибкой (код {returncode}). {out}
-scripts/vpn-relay-agent:2059	did_not_start_again_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	; {reboot_timer} did not start again (exit {returncode}): {out}	. Таймер {reboot_timer} не запустился снова (код {returncode}). {out}
-scripts/vpn-relay-agent:2062	timer_drop_restored	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{exc} — {reboot_offset_key} and the timer's drop-in restored{restarted}	{exc} Прежнее время перезагрузки ({reboot_offset_key}) возвращено{restarted}
-scripts/vpn-relay-agent:2073	not_ssh_session_there_no_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an ssh session: there is no port it came in on	запрос пришёл не по SSH: неизвестно, через какой порт
-scripts/vpn-relay-agent:2076	session_came_not_call_new_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this session came in on {local_port}, not on {port}: call it on the new port	бот подключён через порт {local_port}, а не {port}. Подтверждать нужно через новый порт
-scripts/vpn-relay-agent:2078	closing_old_ssh_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	closing the old SSH port	закрытие старого порта SSH
-scripts/vpn-relay-agent:2084	vpn_bot_ssh_port_confirm_session	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-ssh-port confirm-session exit {returncode}: {out}	relay не подтвердил новый порт SSH (код {returncode}). {out}
-scripts/vpn-relay-agent:2096	vpn_bot_ssh_port_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-ssh-port {hold} exit {returncode}: {out}	relay не выполнил команду переезда порта SSH «{hold}» (код {returncode}). {out}
-scripts/vpn-relay-agent:2097	hold	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	hold	оставить как есть
-scripts/vpn-relay-agent:2097	unhold	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	unhold	продолжить переезд
-scripts/vpn-relay-agent:2119	tcp_forwarded_relay_cannot_ssh_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	tcp {port} is forwarded by this relay — it cannot be the SSH port	порт {port} уже пробрасывается этим relay. Для SSH нужен другой
-scripts/vpn-relay-agent:2124	moving_ssh	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	moving SSH to {port}	переезд SSH на порт {port}
-scripts/vpn-relay-agent:2132	vpn_bot_ssh_port_begin_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-ssh-port begin exit {returncode} (SSH_PORT restored): {out}	переезд порта SSH не начался (код {returncode}), прежний порт в настройках возвращён. {out}
-scripts/vpn-relay-agent:2227	vpn_bot_host_check_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-host-check exit {returncode}: {out}	проверка сервера завершилась с ошибкой (код {returncode}). {out}
-scripts/vpn-relay-agent:2291	private_key		PRIVATE KEY	—
-scripts/vpn-relay-agent:2313,2317	not_key_blob		not a key blob	—
-scripts/vpn-relay-agent:2328	private_key_send_public_one_pub	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	that is a PRIVATE key — send the public one (the .pub line)	это ЗАКРЫТЫЙ ключ. Пришлите открытый: строку из файла .pub
-scripts/vpn-relay-agent:2332	send_one_public_key_line_type	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	send ONE public key line: <type> <base64> [comment]	нужна ОДНА строка открытого ключа: <тип> <base64> [комментарий]
-scripts/vpn-relay-agent:2337	not_accepted_ssh_ed25519_ecdsa_sha2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{ktype} is not accepted: ssh-ed25519, ecdsa-sha2-nistp256/384/521, ssh-rsa of {rsa_min_bits}+ bits	ключ {ktype} не подходит. Можно ssh-ed25519, ecdsa-sha2-nistp256/384/521 или ssh-rsa от {rsa_min_bits} бит
-scripts/vpn-relay-agent:2340	line_options_command_from_not_accepted	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	a line with options (command=, from=, …) is not accepted: send the bare key, <type> <base64> [comment]	строка с параметрами (command=, from=, …) не подходит. Пришлите только ключ: <тип> <base64> [комментарий]
-scripts/vpn-relay-agent:2341	not_public_key_line_type_base64	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not a public key line: <type> <base64> [comment]	это не строка открытого ключа. Нужно: <тип> <base64> [комментарий]
-scripts/vpn-relay-agent:2345	key_base64_not_valid	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the key's base64 is not valid	ключ повреждён: неверный base64
-scripts/vpn-relay-agent:2349	key_base64_not_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the key's base64 is not a key	ключ повреждён: внутри base64 не ключ
-scripts/vpn-relay-agent:2351	key_data_not	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the key's data is not {ktype}	ключ повреждён: внутри не {ktype}
-scripts/vpn-relay-agent:2354	not_ed25519_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an ed25519 key	это не ключ ed25519
-scripts/vpn-relay-agent:2358,2362	not_rsa_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an RSA key	это не ключ RSA
-scripts/vpn-relay-agent:2364	ssh_rsa_bits_least_needed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ssh-rsa of {bits} bits: at least {rsa_min_bits} are needed	ключ ssh-rsa на {bits} бит слишком короткий: нужно от {rsa_min_bits}
-scripts/vpn-relay-agent:2370	not_ecdsa_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an ECDSA {curve} key	это не ключ ECDSA {curve}
-scripts/vpn-relay-agent:2373	comment_longer_than_characters_holds_control	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the comment is longer than {max_key_comment} characters or holds control ones	комментарий ключа длиннее {max_key_comment} символов или содержит управляющие символы
-scripts/vpn-relay-agent:2384	more_than_bytes_stdin_send_one	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	more than {max_key_stdin} bytes on stdin: send ONE public key line	слишком много данных (больше {max_key_stdin} байт). Пришлите ОДНУ строку открытого ключа
-scripts/vpn-relay-agent:2389	key_line_not_utf_8	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the key line is not UTF-8	строка ключа не в UTF-8
-scripts/vpn-relay-agent:2401	ssh_keygen_l_does_not_accept	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ssh-keygen -l does not accept the key (exit {returncode}): {out}	ssh-keygen на relay не принял ключ (код {returncode}). {out}
-scripts/vpn-relay-agent:2416	larger_than_bytes_not_touched	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is larger than {authorized_keys_max} bytes — not touched	файл {path} больше {authorized_keys_max} байт. Он не изменён
-scripts/vpn-relay-agent:2421	not_utf_8_not_touched	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is not UTF-8 — not touched	файл {path} не в UTF-8. Он не изменён
-scripts/vpn-relay-agent:2427	key_authorized_keys_behind_command_bot	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this key is in authorized_keys behind command= (the bot's agent or jump key): it never becomes a shell key	это служебный ключ бота. Ключом для входа он не станет
-scripts/vpn-relay-agent:2447	ssh_keygen_fingerprint_not_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ssh-keygen's fingerprint is not the key's	отпечаток ключа на relay не совпал. Ключ не добавлен
-scripts/vpn-relay-agent:2482	path_not_file_directly	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	path: {path} is not a file directly in {sshd_dropin_dir}	{path} — не файл прямо в {sshd_dropin_dir}
-scripts/vpn-relay-agent:2486	repo_own_drop_deploy_host_ssh	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is the repo's own drop-in (deploy/host/ssh/{name}) — not a foreign override	{path} — файл самого проекта ({name}), а не чужая настройка
-scripts/vpn-relay-agent:2492	root_authorized_keys_has_no_key_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	root's authorized_keys has no key without command= (only the agent's / the jump key): with key-only login you would lose your way in — add your own key first	на relay нет вашего личного SSH-ключа. После отключения пароля вы не сможете войти. Сначала добавьте свой ключ
-scripts/vpn-relay-agent:2498	vpn_bot_host_check_does_not	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-host-check does not report {path} beating an sshd auth key — nothing to move	файл {path} не мешает настройкам входа по SSH. Убирать нечего
-scripts/vpn-relay-agent:2503	not_file_host	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is not a file on this host	файла {path} на relay нет
-scripts/vpn-relay-agent:2522	put_back_but_sshd_t_reload	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	put back, but sshd -t / reload exit {returncode}	файл возвращён, но SSH его не принял (код {returncode})
-scripts/vpn-relay-agent:2525	put_back_failed_file	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	PUT BACK FAILED: {exc} — the file is at {moved_to}	⚠️ вернуть файл не удалось: {exc}. Он лежит в {moved_to}
-scripts/vpn-relay-agent:2531	sshd_t_failed_without_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -t failed without {name} (exit {returncode}): {out}	без файла {name} SSH не проходит проверку (код {returncode}). {out}
-scripts/vpn-relay-agent:2535	reloading_ssh_failed_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	reloading ssh failed (exit {returncode}): {out}	SSH не перечитал настройки (код {returncode}). {out}
-scripts/vpn-relay-agent:2539	sshd_t_failed_after_reload	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T failed after the reload	после перезагрузки настроек SSH не показывает их
-scripts/vpn-relay-agent:2551	sshd_t_still_shows_without	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T still shows {shown} without it	без этого файла настройки SSH не изменились: {shown}
-scripts/vpn-relay-agent:2564	no_deploy_log_known_last_update	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no deploy log is known for the last update	журнал последнего обновления не найден
-scripts/vpn-relay-agent:2568	cannot_read	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{log} cannot be read: {exc}	журнал {log} не читается: {exc}
-scripts/vpn-relay-agent:2861	systemctl_show_result_oom_kill		systemctl show {dv_deploy_unit}: Result=oom-kill	—
-scripts/vpn-relay-agent:2929,3110	not_relay_installed_install_sh_refusing	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this is not a relay installed by install.sh — refusing	это не relay, поставленный установщиком проекта. Обновление не начато
-scripts/vpn-relay-agent:2931	fetching_release_tags	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	fetching release tags	ищу новые версии
-scripts/vpn-relay-agent:2935	not_git_checkout	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{app_dir} is not a git checkout	в {app_dir} нет репозитория git. Обновление не начато
-scripts/vpn-relay-agent:2948	git_fetch_failed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	git fetch failed: {out}	не удалось получить новые версии с GitHub. {out}
-scripts/vpn-relay-agent:2954	no_release_tag_behind_nothing_roll	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no release tag behind {old} — nothing to roll back to	более старой версии, чем {old}, нет: откатываться некуда
-scripts/vpn-relay-agent:2961	no_release_tag_v_repository	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no release tag (v*) in the repository	в репозитории нет ни одной выпущенной версии
-scripts/vpn-relay-agent:2966	already_past	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	already at or past {latest}	уже стоит последняя версия ({latest})
-scripts/vpn-relay-agent:2969	not_ancestor_not_moving_sideways	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{old} is not an ancestor of {latest} — not moving sideways	установленная версия {old} не предшествует {latest}. Обновление не начато, чтобы не потерять изменения
-scripts/vpn-relay-agent:2979	checkout_cannot_deploy_release_no_deploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{redeploy} of this checkout cannot deploy a release (no DEPLOY_REF) — deploy the relay once by hand: sudo DEPLOY_REF=main bash scripts/redeploy.sh	установленная версия не умеет обновляться из бота ({redeploy}). Один раз обновите relay вручную: sudo DEPLOY_REF=main bash scripts/redeploy.sh
-scripts/vpn-relay-agent:2987	rolling_back_scripts_redeploy_sh_deploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	rolling back to {latest} (scripts/redeploy.sh, DEPLOY_REF={latest} DEPLOY_ROLLBACK=1)	откатываю на {latest}
-scripts/vpn-relay-agent:2990	deploying_scripts_redeploy_sh_deploy_ref	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	deploying {latest} (scripts/redeploy.sh, DEPLOY_REF={latest})	ставлю {latest}
-scripts/vpn-relay-agent:3029	to	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{rollback} to {latest}	{rollback} {latest}
-scripts/vpn-relay-agent:3030	rolled_back	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	rolled back	всё возвращено
-scripts/vpn-relay-agent:3030	updated	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	updated	обновлено до
-scripts/vpn-relay-agent:3036	rollback_did_not_move_checkout_redeploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the rollback to {latest} did not move the checkout (a redeploy.sh/deploy.sh without DEPLOY_ROLLBACK?): {out}	откат на {latest} ничего не поменял: версия на relay прежняя. {out}
-scripts/vpn-relay-agent:3042	deploy_sh_found_nothing_deploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	deploy.sh found nothing to deploy for {latest}: {out}	для {latest} нечего обновлять. {out}
-scripts/vpn-relay-agent:3047	min	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{update_quiet_limit} min	{update_quiet_limit} мин
-scripts/vpn-relay-agent:3048	printed_nothing_looks_hung_agent_stopped	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	printed nothing for {quiet} — it looks hung, the agent stopped waiting (it may still run: systemctl status vpn-bot-deploy)	нет вывода уже {quiet}. Похоже, обновление зависло, агент больше не ждёт. Проверьте на relay: systemctl status vpn-bot-deploy
-scripts/vpn-relay-agent:3051	killed_lack_memory_oom_systemd_stopped	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	was killed for lack of memory (OOM: systemd stopped {dv_deploy_unit}, exit {returncode})	обновление остановлено: не хватило памяти ({dv_deploy_unit}, код {returncode})
-scripts/vpn-relay-agent:3054	failed_rolled_back_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	failed and rolled back (exit {returncode})	обновление не удалось, прежняя версия возвращена (код {returncode})
-scripts/vpn-relay-agent:3056	reported_deploy_ok_but_checkout_not	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	reported DEPLOY OK but the checkout is at {now}, not {target}	обновление сообщило об успехе, но на relay стоит {now}, а не {target}
-scripts/vpn-relay-agent:3059	stopped_before_any_change_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	stopped before any change (exit {returncode})	обновление остановилось до любых изменений (код {returncode})
-scripts/vpn-relay-agent:3061	the	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the {rollback} {latest} {verdict}: {out}	{rollback} {latest}: {verdict}. {out}
-scripts/vpn-relay-agent:3062	rollback	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	rollback to	откат на
-scripts/vpn-relay-agent:3062	deploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	deploy of	обновление до
-scripts/vpn-relay-agent:3126	table_could_not_removed_units_stopped	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	table {left} could not be removed — the units are stopped, but the key, the pairing and the helpers stay so the bot can retry uninstall	не удалось снять таблицу {left}. Службы остановлены, а ключ и привязка оставлены, чтобы повторить удаление из бота
-scripts/vpn-relay-agent:3131	units_stopped_disabled_tables_removed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	units stopped and disabled ({units}), tables removed	службы остановлены и выключены ({units}), таблицы сняты
-scripts/vpn-relay-agent:3141	sysctl_file_removed_ip_forward	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sysctl file removed, ip_forward={before}	файл sysctl удалён, ip_forward={before}
-scripts/vpn-relay-agent:3143	agent_jump_key_line_removed_from	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{strip_agent_keys} agent/jump key line(s) removed from {keys}	из {keys} удалено строк с ключами бота: {strip_agent_keys}
-scripts/vpn-relay-agent:3153	removed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{app_dir} removed	{app_dir} удалён
-scripts/vpn-relay-agent:3155	relay_uninstalled	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	relay uninstalled{backups}	relay удалён{backups}
-scripts/vpn-relay-agent:3156	pre_install_relay_kept	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	; the pre-install relay is kept in {backups}	. Прежние настройки сохранены в {backups}
-scripts/vpn-relay-agent:3181	arguments_not_accepted_request_comes_from	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	arguments are not accepted; the request comes from SSH_ORIGINAL_COMMAND	агент не принимает аргументы: запрос приходит только по SSH
-scripts/vpn-relay-agent:3189	refused	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	refused: {exc}	отказ: {exc}
+scripts/vpn-relay-agent:890	another_agent_call_running	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	another agent call is running	relay сейчас выполняет другую команду бота. Подождите минуту и повторите
+scripts/vpn-relay-agent:937	unreadable	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{env_file} is unreadable: {exc}	файл настроек {env_file} на relay не читается: {exc}
+scripts/vpn-relay-agent:1098,1216,2021	exit_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	exit {returncode}	код выхода {returncode}
+scripts/vpn-relay-agent:1106	network_check_said_nothing_usable	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the network check said nothing usable	проверка сети на relay не дала результата
+scripts/vpn-relay-agent:1133	relay_reaches_independent_networks_unreachab	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this relay reaches {reached} of {count} independent networks (unreachable: {unreachable}) — its hoster's network is down; nothing was changed	relay видит только {reached} из {count} независимых сетей (недоступны: {unreachable}). Похоже, сеть лежит у хостера. На relay ничего не изменено
+scripts/vpn-relay-agent:1137	no_answer	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no answer	нет ответа
+scripts/vpn-relay-agent:1138	relay_does_not_resolve_dns_does	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this relay does not resolve {name} ({error}) — its DNS does not work; nothing was changed	на relay не работает DNS: имя {name} не находится ({error}). На relay ничего не изменено
+scripts/vpn-relay-agent:1349	relay_has_no_pairing_run_scripts	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this relay has no pairing (run scripts/install.sh with a pairing code)	relay не подключён к боту. Запустите на нём установщик с кодом подключения из бота
+scripts/vpn-relay-agent:1356	not_paired_yet_hello_first	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not paired yet: hello first	подключение relay не завершено: он ещё не подтвердил код бота
+scripts/vpn-relay-agent:1368	hello_no_pairing_token_stdin	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	hello: no pairing token on stdin	relay не получил токен подключения
+scripts/vpn-relay-agent:1378	token_does_not_match_relay_pairing	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	token does not match this relay's pairing code	код подключения не подходит к этому relay
+scripts/vpn-relay-agent:1382	pairing_code_has_expired_issue_new	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the pairing code has expired — issue a new one in the bot and re-run the installer	код подключения истёк. Выпустите новый в боте и запустите установщик ещё раз
+scripts/vpn-relay-agent:1422	target_not_dns_name	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	target: {target} is not a DNS name	{target} — не имя DNS
+scripts/vpn-relay-agent:1428	tcp_where_sshd_listens_forwarding_would	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	tcp {clash} is where sshd listens — forwarding it would lock the bot out	порт {clash} занят SSH. Если пробросить его, бот потеряет доступ к relay
+scripts/vpn-relay-agent:1431	does_not_resolve_ipv4_address_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{target} does not resolve to an IPv4 address on the relay — nothing changed	relay не находит IPv4-адрес для {target}. Ничего не изменено
+scripts/vpn-relay-agent:1438	opt_only_forwarded_tcp_ports_other	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	opt: only forwarded tcp ports other than 443	дополнительными могут быть только пробрасываемые TCP-порты, кроме 443
+scripts/vpn-relay-agent:1471,1609,1624	restored_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	restored	возвращено
+scripts/vpn-relay-agent:1471,1609,1624	restore_failed_rc	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	RESTORE FAILED, rc {returncode}	⚠️ вернуть прежние настройки не удалось, код {returncode}
+scripts/vpn-relay-agent:1474	new_forward_did_not_work_vpn	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the new forward did not work (vpn-relay-apply exit {returncode}), rolled back ({restored}): {out}	новый проброс не заработал (код {returncode}), прежние настройки: {restored}. {out}
+scripts/vpn-relay-agent:1484	sni_not_dns_name	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sni: {sni} is not a DNS name	{sni} — не имя DNS
+scripts/vpn-relay-agent:1499	check_sni_did_not_pass_vpn	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the check with sni={sni} did not pass (vpn-relay-apply exit {returncode}), .env put back: {out}	проверка с SNI {sni} не прошла (код {returncode}), прежние настройки возвращены. {out}
+scripts/vpn-relay-agent:1508,1568	vpn_relay_failover_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the switch of the way stopped with exit {rc}	проверка путей на relay завершилась с ошибкой (код {rc})
+scripts/vpn-relay-agent:1510	failover	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the switch of the way: {error}	переключение пути: {error}
+scripts/vpn-relay-agent:1565	probe	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	probe: {error}	проверка апстрима: {error}
+scripts/vpn-relay-agent:1611	vpn_relay_apply_apply_exit_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=off — .env put back ({restored}): {out}	входной фильтр не выключился (код {returncode}), прежние настройки: {restored}. {out}
+scripts/vpn-relay-agent:1626	vpn_relay_apply_apply_exit_relay_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=on — the live .env applied again ({restored}): {out}	входной фильтр не включился (код {returncode}), прежние настройки: {restored}. {out}
+scripts/vpn-relay-agent:1665	update_unit_ended_without_result_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the update unit ended without a result (exit {returncode}): {out}	обновление оборвалось и не сообщило результат (код {returncode}). {out}
+scripts/vpn-relay-agent:1667,1684	see_journalctl_u_vpn_relay_update	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	see journalctl -u vpn-relay-update	журнал на relay: journalctl -u vpn-relay-update
+scripts/vpn-relay-agent:1668	update_unit_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	update unit exit {returncode}	обновление завершилось с ошибкой (код {returncode})
+scripts/vpn-relay-agent:1682	rollback_unit_ended_without_result_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the rollback unit ended without a result (exit {returncode}): {out}	откат оборвался и не сообщил результат (код {returncode}). {out}
+scripts/vpn-relay-agent:1685	rollback_unit_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	rollback unit exit {returncode}	откат завершился с ошибкой (код {returncode})
+scripts/vpn-relay-agent:1712	uninstall_unit_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	uninstall unit exit {returncode}	удаление завершилось с ошибкой (код {returncode})
+scripts/vpn-relay-agent:1724	vpn_relay_apply_input_confirm_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply input-confirm exit {returncode}: {out}	relay не подтвердил входной фильтр (код {returncode}). {out}
+scripts/vpn-relay-agent:1745	ssh_ed25519		{jump_prefix}{permits},{jump_command} ssh-ed25519 {blob} {jump_comment}	—
+scripts/vpn-relay-agent:1782,2446	does_not_exist_not_relay_agent	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} does not exist — not a relay this agent was installed on	на relay нет файла {path}: агент ставили не на этот сервер
+scripts/vpn-relay-agent:1786	key_already_has_another_line_authorized	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this key already has another line in authorized_keys — refusing to make it a jump key	этот ключ уже записан в authorized_keys с другими правами, транзитным он не станет
+scripts/vpn-relay-agent:1813	sshd_t_failed_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T failed (exit {returncode}): {out}	relay не показал настройки SSH (код {returncode}). {out}
+scripts/vpn-relay-agent:1829	sshd_forwards_nothing_here_allowtcpforwardin	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd forwards nothing here (allowtcpforwarding {tcp}, disableforwarding {disableforwarding}) — the jump would not work	SSH на этом сервере запрещает проброс (allowtcpforwarding {tcp}, disableforwarding {disableforwarding}): подключение через него не заработает
+scripts/vpn-relay-agent:1832	sshd_forwards_more_than_local_tcp	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd forwards more than local TCP here (allowtcpforwarding {tcp}, allowstreamlocalforwarding {unix}): a jump key could open listeners on this host — deploy this relay first (scripts/deploy.sh installs /etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf)	SSH на этом сервере разрешает лишний проброс (allowtcpforwarding {tcp}, allowstreamlocalforwarding {unix}). Сначала обновите этот relay: «⬆️ Обновить агент»
+scripts/vpn-relay-agent:1857	port_not_1_65535	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	port: {raw} is not in 1..65535	{raw} — не порт: нужно число от 1 до 65535
+scripts/vpn-relay-agent:1863	since_not_migration_start	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	since: {raw} is not a migration start	кнопка относится к другому переезду порта ({raw}). Откройте экран заново
+scripts/vpn-relay-agent:1891	root_authorized_keys_has_no_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	root's authorized_keys has no key without command= (only the agent's / the jump key): {what} would leave a key-only relay nobody but the bot can enter — add your own key first; nothing changed	на relay нет вашего личного SSH-ключа: {what} оставит вход только у бота. Сначала добавьте свой ключ. Ничего не изменено
+scripts/vpn-relay-agent:1958	minutes_not_0_minutes_after_01	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	minutes: {raw} is not in 0..{reboot_offset_max} (minutes after 01:00 UTC)	{raw} — неверное время: нужно от 0 до {reboot_offset_max} минут после 01:00 UTC
+scripts/vpn-relay-agent:1983,1999	packages_check_said_nothing_usable_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the packages check said nothing usable (exit {returncode}): {out}	проверка пакетов не дала результата (код {returncode}). {out}
+scripts/vpn-relay-agent:2016	update_relay_runs_now_packages_wait	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	an update of this relay runs now — the packages wait for it	на relay идёт обновление агента. Обновите пакеты, когда оно закончится
+scripts/vpn-relay-agent:2035	packages_engine_said_nothing_usable_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the packages engine said nothing usable (exit {returncode}): {out}	relay не сообщил состояние пакетов (код {returncode}). {out}
+scripts/vpn-relay-agent:2064	unreadable_restored	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{reboot_dropin} is unreadable: {exc} ({reboot_offset_key} restored)	файл {reboot_dropin} не читается: {exc}. Прежнее время перезагрузки ({reboot_offset_key}) возвращено
+scripts/vpn-relay-agent:2069	vpn_relay_reboot_render_exit_restored	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-reboot render exit {returncode} ({reboot_offset_key} restored): {out}	новое время перезагрузки не применилось (код {returncode}), прежнее ({reboot_offset_key}) возвращено. {out}
+scripts/vpn-relay-agent:2082	systemctl_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	systemctl {what} exit {returncode}: {out}	команда systemctl {what} завершилась с ошибкой (код {returncode}). {out}
+scripts/vpn-relay-agent:2092	did_not_start_again_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	; {reboot_timer} did not start again (exit {returncode}): {out}	. Таймер {reboot_timer} не запустился снова (код {returncode}). {out}
+scripts/vpn-relay-agent:2095	timer_drop_restored	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{exc} — {reboot_offset_key} and the timer's drop-in restored{restarted}	{exc} Прежнее время перезагрузки ({reboot_offset_key}) возвращено{restarted}
+scripts/vpn-relay-agent:2106	not_ssh_session_there_no_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an ssh session: there is no port it came in on	запрос пришёл не по SSH: неизвестно, через какой порт
+scripts/vpn-relay-agent:2109	session_came_not_call_new_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this session came in on {local_port}, not on {port}: call it on the new port	бот подключён через порт {local_port}, а не {port}. Подтверждать нужно через новый порт
+scripts/vpn-relay-agent:2111	closing_old_ssh_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	closing the old SSH port	закрытие старого порта SSH
+scripts/vpn-relay-agent:2117	vpn_bot_ssh_port_confirm_session	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-ssh-port confirm-session exit {returncode}: {out}	relay не подтвердил новый порт SSH (код {returncode}). {out}
+scripts/vpn-relay-agent:2129	vpn_bot_ssh_port_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-ssh-port {hold} exit {returncode}: {out}	relay не выполнил команду переезда порта SSH «{hold}» (код {returncode}). {out}
+scripts/vpn-relay-agent:2130	hold	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	hold	оставить как есть
+scripts/vpn-relay-agent:2130	unhold	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	unhold	продолжить переезд
+scripts/vpn-relay-agent:2152	tcp_forwarded_relay_cannot_ssh_port	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	tcp {port} is forwarded by this relay — it cannot be the SSH port	порт {port} уже пробрасывается этим relay. Для SSH нужен другой
+scripts/vpn-relay-agent:2157	moving_ssh	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	moving SSH to {port}	переезд SSH на порт {port}
+scripts/vpn-relay-agent:2165	vpn_bot_ssh_port_begin_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-ssh-port begin exit {returncode} (SSH_PORT restored): {out}	переезд порта SSH не начался (код {returncode}), прежний порт в настройках возвращён. {out}
+scripts/vpn-relay-agent:2260	vpn_bot_host_check_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-host-check exit {returncode}: {out}	проверка сервера завершилась с ошибкой (код {returncode}). {out}
+scripts/vpn-relay-agent:2324	private_key		PRIVATE KEY	—
+scripts/vpn-relay-agent:2346,2350	not_key_blob		not a key blob	—
+scripts/vpn-relay-agent:2361	private_key_send_public_one_pub	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	that is a PRIVATE key — send the public one (the .pub line)	это ЗАКРЫТЫЙ ключ. Пришлите открытый: строку из файла .pub
+scripts/vpn-relay-agent:2365	send_one_public_key_line_type	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	send ONE public key line: <type> <base64> [comment]	нужна ОДНА строка открытого ключа: <тип> <base64> [комментарий]
+scripts/vpn-relay-agent:2370	not_accepted_ssh_ed25519_ecdsa_sha2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{ktype} is not accepted: ssh-ed25519, ecdsa-sha2-nistp256/384/521, ssh-rsa of {rsa_min_bits}+ bits	ключ {ktype} не подходит. Можно ssh-ed25519, ecdsa-sha2-nistp256/384/521 или ssh-rsa от {rsa_min_bits} бит
+scripts/vpn-relay-agent:2373	line_options_command_from_not_accepted	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	a line with options (command=, from=, …) is not accepted: send the bare key, <type> <base64> [comment]	строка с параметрами (command=, from=, …) не подходит. Пришлите только ключ: <тип> <base64> [комментарий]
+scripts/vpn-relay-agent:2374	not_public_key_line_type_base64	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not a public key line: <type> <base64> [comment]	это не строка открытого ключа. Нужно: <тип> <base64> [комментарий]
+scripts/vpn-relay-agent:2378	key_base64_not_valid	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the key's base64 is not valid	ключ повреждён: неверный base64
+scripts/vpn-relay-agent:2382	key_base64_not_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the key's base64 is not a key	ключ повреждён: внутри base64 не ключ
+scripts/vpn-relay-agent:2384	key_data_not	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the key's data is not {ktype}	ключ повреждён: внутри не {ktype}
+scripts/vpn-relay-agent:2387	not_ed25519_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an ed25519 key	это не ключ ed25519
+scripts/vpn-relay-agent:2391,2395	not_rsa_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an RSA key	это не ключ RSA
+scripts/vpn-relay-agent:2397	ssh_rsa_bits_least_needed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ssh-rsa of {bits} bits: at least {rsa_min_bits} are needed	ключ ssh-rsa на {bits} бит слишком короткий: нужно от {rsa_min_bits}
+scripts/vpn-relay-agent:2403	not_ecdsa_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	not an ECDSA {curve} key	это не ключ ECDSA {curve}
+scripts/vpn-relay-agent:2406	comment_longer_than_characters_holds_control	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the comment is longer than {max_key_comment} characters or holds control ones	комментарий ключа длиннее {max_key_comment} символов или содержит управляющие символы
+scripts/vpn-relay-agent:2417	more_than_bytes_stdin_send_one	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	more than {max_key_stdin} bytes on stdin: send ONE public key line	слишком много данных (больше {max_key_stdin} байт). Пришлите ОДНУ строку открытого ключа
+scripts/vpn-relay-agent:2422	key_line_not_utf_8	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the key line is not UTF-8	строка ключа не в UTF-8
+scripts/vpn-relay-agent:2434	ssh_keygen_l_does_not_accept	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ssh-keygen -l does not accept the key (exit {returncode}): {out}	ssh-keygen на relay не принял ключ (код {returncode}). {out}
+scripts/vpn-relay-agent:2449	larger_than_bytes_not_touched	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is larger than {authorized_keys_max} bytes — not touched	файл {path} больше {authorized_keys_max} байт. Он не изменён
+scripts/vpn-relay-agent:2454	not_utf_8_not_touched	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is not UTF-8 — not touched	файл {path} не в UTF-8. Он не изменён
+scripts/vpn-relay-agent:2460	key_authorized_keys_behind_command_bot	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this key is in authorized_keys behind command= (the bot's agent or jump key): it never becomes a shell key	это служебный ключ бота. Ключом для входа он не станет
+scripts/vpn-relay-agent:2480	ssh_keygen_fingerprint_not_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ssh-keygen's fingerprint is not the key's	отпечаток ключа на relay не совпал. Ключ не добавлен
+scripts/vpn-relay-agent:2515	path_not_file_directly	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	path: {path} is not a file directly in {sshd_dropin_dir}	{path} — не файл прямо в {sshd_dropin_dir}
+scripts/vpn-relay-agent:2519	repo_own_drop_deploy_host_ssh	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is the repo's own drop-in (deploy/host/ssh/{name}) — not a foreign override	{path} — файл самого проекта ({name}), а не чужая настройка
+scripts/vpn-relay-agent:2525	root_authorized_keys_has_no_key_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	root's authorized_keys has no key without command= (only the agent's / the jump key): with key-only login you would lose your way in — add your own key first	на relay нет вашего личного SSH-ключа. После отключения пароля вы не сможете войти. Сначала добавьте свой ключ
+scripts/vpn-relay-agent:2531	vpn_bot_host_check_does_not	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-bot-host-check does not report {path} beating an sshd auth key — nothing to move	файл {path} не мешает настройкам входа по SSH. Убирать нечего
+scripts/vpn-relay-agent:2536	not_file_host	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is not a file on this host	файла {path} на relay нет
+scripts/vpn-relay-agent:2555	put_back_but_sshd_t_reload	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	put back, but sshd -t / reload exit {returncode}	файл возвращён, но SSH его не принял (код {returncode})
+scripts/vpn-relay-agent:2558	put_back_failed_file	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	PUT BACK FAILED: {exc} — the file is at {moved_to}	⚠️ вернуть файл не удалось: {exc}. Он лежит в {moved_to}
+scripts/vpn-relay-agent:2564	sshd_t_failed_without_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -t failed without {name} (exit {returncode}): {out}	без файла {name} SSH не проходит проверку (код {returncode}). {out}
+scripts/vpn-relay-agent:2568	reloading_ssh_failed_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	reloading ssh failed (exit {returncode}): {out}	SSH не перечитал настройки (код {returncode}). {out}
+scripts/vpn-relay-agent:2572	sshd_t_failed_after_reload	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T failed after the reload	после перезагрузки настроек SSH не показывает их
+scripts/vpn-relay-agent:2584	sshd_t_still_shows_without	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T still shows {shown} without it	без этого файла настройки SSH не изменились: {shown}
+scripts/vpn-relay-agent:2597	no_deploy_log_known_last_update	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no deploy log is known for the last update	журнал последнего обновления не найден
+scripts/vpn-relay-agent:2601	cannot_read	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{log} cannot be read: {exc}	журнал {log} не читается: {exc}
+scripts/vpn-relay-agent:2895	systemctl_show_result_oom_kill		systemctl show {dv_deploy_unit}: Result=oom-kill	—
+scripts/vpn-relay-agent:2963,3144	not_relay_installed_install_sh_refusing	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this is not a relay installed by install.sh — refusing	это не relay, поставленный установщиком проекта. Обновление не начато
+scripts/vpn-relay-agent:2965	fetching_release_tags	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	fetching release tags	ищу новые версии
+scripts/vpn-relay-agent:2969	not_git_checkout	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{app_dir} is not a git checkout	в {app_dir} нет репозитория git. Обновление не начато
+scripts/vpn-relay-agent:2982	git_fetch_failed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	git fetch failed: {out}	не удалось получить новые версии с GitHub. {out}
+scripts/vpn-relay-agent:2988	no_release_tag_behind_nothing_roll	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no release tag behind {old} — nothing to roll back to	более старой версии, чем {old}, нет: откатываться некуда
+scripts/vpn-relay-agent:2995	no_release_tag_v_repository	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no release tag (v*) in the repository	в репозитории нет ни одной выпущенной версии
+scripts/vpn-relay-agent:3000	already_past	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	already at or past {latest}	уже стоит последняя версия ({latest})
+scripts/vpn-relay-agent:3003	not_ancestor_not_moving_sideways	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{old} is not an ancestor of {latest} — not moving sideways	установленная версия {old} не предшествует {latest}. Обновление не начато, чтобы не потерять изменения
+scripts/vpn-relay-agent:3013	checkout_cannot_deploy_release_no_deploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{redeploy} of this checkout cannot deploy a release (no DEPLOY_REF) — deploy the relay once by hand: sudo DEPLOY_REF=main bash scripts/redeploy.sh	установленная версия не умеет обновляться из бота ({redeploy}). Один раз обновите relay вручную: sudo DEPLOY_REF=main bash scripts/redeploy.sh
+scripts/vpn-relay-agent:3021	rolling_back_scripts_redeploy_sh_deploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	rolling back to {latest} (scripts/redeploy.sh, DEPLOY_REF={latest} DEPLOY_ROLLBACK=1)	откатываю на {latest}
+scripts/vpn-relay-agent:3024	deploying_scripts_redeploy_sh_deploy_ref	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	deploying {latest} (scripts/redeploy.sh, DEPLOY_REF={latest})	ставлю {latest}
+scripts/vpn-relay-agent:3063	to	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{rollback} to {latest}	{rollback} {latest}
+scripts/vpn-relay-agent:3064	rolled_back	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	rolled back	всё возвращено
+scripts/vpn-relay-agent:3064	updated	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	updated	обновлено до
+scripts/vpn-relay-agent:3070	rollback_did_not_move_checkout_redeploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the rollback to {latest} did not move the checkout (a redeploy.sh/deploy.sh without DEPLOY_ROLLBACK?): {out}	откат на {latest} ничего не поменял: версия на relay прежняя. {out}
+scripts/vpn-relay-agent:3076	deploy_sh_found_nothing_deploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	deploy.sh found nothing to deploy for {latest}: {out}	для {latest} нечего обновлять. {out}
+scripts/vpn-relay-agent:3081	min	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{update_quiet_limit} min	{update_quiet_limit} мин
+scripts/vpn-relay-agent:3082	printed_nothing_looks_hung_agent_stopped	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	printed nothing for {quiet} — it looks hung, the agent stopped waiting (it may still run: systemctl status vpn-bot-deploy)	нет вывода уже {quiet}. Похоже, обновление зависло, агент больше не ждёт. Проверьте на relay: systemctl status vpn-bot-deploy
+scripts/vpn-relay-agent:3085	killed_lack_memory_oom_systemd_stopped	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	was killed for lack of memory (OOM: systemd stopped {dv_deploy_unit}, exit {returncode})	обновление остановлено: не хватило памяти ({dv_deploy_unit}, код {returncode})
+scripts/vpn-relay-agent:3088	failed_rolled_back_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	failed and rolled back (exit {returncode})	обновление не удалось, прежняя версия возвращена (код {returncode})
+scripts/vpn-relay-agent:3090	reported_deploy_ok_but_checkout_not	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	reported DEPLOY OK but the checkout is at {now}, not {target}	обновление сообщило об успехе, но на relay стоит {now}, а не {target}
+scripts/vpn-relay-agent:3093	stopped_before_any_change_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	stopped before any change (exit {returncode})	обновление остановилось до любых изменений (код {returncode})
+scripts/vpn-relay-agent:3095	the	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the {rollback} {latest} {verdict}: {out}	{rollback} {latest}: {verdict}. {out}
+scripts/vpn-relay-agent:3096	rollback	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	rollback to	откат на
+scripts/vpn-relay-agent:3096	deploy	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	deploy of	обновление до
+scripts/vpn-relay-agent:3160	table_could_not_removed_units_stopped	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	table {left} could not be removed — the units are stopped, but the key, the pairing and the helpers stay so the bot can retry uninstall	не удалось снять таблицу {left}. Службы остановлены, а ключ и привязка оставлены, чтобы повторить удаление из бота
+scripts/vpn-relay-agent:3165	units_stopped_disabled_tables_removed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	units stopped and disabled ({units}), tables removed	службы остановлены и выключены ({units}), таблицы сняты
+scripts/vpn-relay-agent:3175	sysctl_file_removed_ip_forward	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sysctl file removed, ip_forward={before}	файл sysctl удалён, ip_forward={before}
+scripts/vpn-relay-agent:3177	agent_jump_key_line_removed_from	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{strip_agent_keys} agent/jump key line(s) removed from {keys}	из {keys} удалено строк с ключами бота: {strip_agent_keys}
+scripts/vpn-relay-agent:3187	removed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{app_dir} removed	{app_dir} удалён
+scripts/vpn-relay-agent:3189	relay_uninstalled	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	relay uninstalled{backups}	relay удалён{backups}
+scripts/vpn-relay-agent:3190	pre_install_relay_kept	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	; the pre-install relay is kept in {backups}	. Прежние настройки сохранены в {backups}
+scripts/vpn-relay-agent:3215	arguments_not_accepted_request_comes_from	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	arguments are not accepted; the request comes from SSH_ORIGINAL_COMMAND	агент не принимает аргументы: запрос приходит только по SSH
+scripts/vpn-relay-agent:3223	refused	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	refused: {exc}	отказ: {exc}
 scripts/vpn-relay-failover:302	another_run_progress	Карточка relay: путь к main и переключение; оповещения	another run is in progress	проверка апстримов уже идёт. Повторите через минуту
 scripts/vpn-relay-failover:330	not_dns_name	Карточка relay: путь к main и переключение; оповещения	{what} is not a DNS name	{what}: это не имя DNS
 scripts/vpn-relay-failover:346	upstream_host	Карточка relay: путь к main и переключение; оповещения	an upstream's host	адрес апстрима
@@ -207,56 +208,81 @@ scripts/vpn-relay-reboot:200	running		{unit} is running	—
 scripts/vpn-relay-reboot:203	ssh_port_migration_step_holds		an SSH port migration step holds {migration_lock}	—
 scripts/vpn-relay-reboot:205	ssh_port_migration_phase_1		an SSH port migration is in phase 1 ({migration_state})	—
 scripts/vpn-relay-reboot:231	root_test_seam_vpn_relay_reboot		--root is the test seam (VPN_RELAY_REBOOT_SELFTEST=1)	—
-scripts/vpn-pkg-update:300	last_kib		"(the last {log_out} KiB)
+scripts/vpn-pkg-update:328	last_kib		"(the last {log_out} KiB)
 "	—
-scripts/vpn-pkg-update:310	refused_2		{name}: refused	—
-scripts/vpn-pkg-update:318	not_found		{name}: not found	—
-scripts/vpn-pkg-update:330	timed_out_after		{name}: timed out after {timeout}s	—
-scripts/vpn-pkg-update:339	refused_3		{args}: refused	—
-scripts/vpn-pkg-update:348	not_found_2		{args}: not found	—
-scripts/vpn-pkg-update:352,381	no_stdout_pipe		no stdout pipe	—
-scripts/vpn-pkg-update:409	bearer		Bearer ***	—
-scripts/vpn-pkg-update:727	package_manager_runs_now_dpkg_lock	«📦 Пакеты»; мастер → пакеты	a package manager runs now{who} — the dpkg lock is held; try again when it ends	сейчас работает другой менеджер пакетов{who}, dpkg занят. Повторите, когда он закончит
-scripts/vpn-pkg-update:730	no_package_manager_running	«📦 Пакеты»; мастер → пакеты	no package manager is running	менеджеры пакетов не работают
-scripts/vpn-pkg-update:733	dpkg_every_package_installed_configured	«📦 Пакеты»; мастер → пакеты	dpkg: every package is installed and configured	все пакеты установлены и настроены
-scripts/vpn-pkg-update:736,1294	dpkg_reports_packages_not_installed_configur	«📦 Пакеты»; мастер → пакеты	dpkg reports packages not installed or configured ({out}) — `dpkg --configure -a` first	часть пакетов установлена не до конца ({out}). Сначала выполните на сервере dpkg --configure -a
-scripts/vpn-pkg-update:737,1295	exit_3	«📦 Пакеты»; мастер → пакеты	exit {rc}	код выхода {rc}
-scripts/vpn-pkg-update:744	free_space_unknown	«📦 Пакеты»; мастер → пакеты	free space on {which}: unknown	не удалось узнать, сколько места на {which}
-scripts/vpn-pkg-update:747	mib_free_least_mib_needed	«📦 Пакеты»; мастер → пакеты	{free} MiB free on {which} — at least {minimum} MiB are needed	на {which} свободно {free} МиБ, а нужно не меньше {minimum} МиБ
-scripts/vpn-pkg-update:751	mib_free	«📦 Пакеты»; мастер → пакеты	{free} MiB free on {which}	на {which} свободно {free} МиБ
-scripts/vpn-pkg-update:804	missing_4	«📦 Пакеты»; мастер → пакеты	missing	нет
-scripts/vpn-pkg-update:810	amneziawg_not_installed_dkms_after_reboot	«📦 Пакеты»; мастер → пакеты	amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; `dkms autoinstall -k {newest}` first	для ядра {newest} нет модуля amneziawg ({dkms}). После перезагрузки в это ядро не поднимутся awg0 и WARP. Сначала выполните на сервере dkms autoinstall -k {newest}
-scripts/vpn-pkg-update:811	nothing_built	«📦 Пакеты»; мастер → пакеты	nothing built	сборки нет
-scripts/vpn-pkg-update:869	apt_get_upgrade_failed_exit	«📦 Пакеты»; мастер → пакеты	apt-get -s upgrade failed (exit {rc}): {out}	apt не смог просчитать обновление (код {rc}): {out}
-scripts/vpn-pkg-update:951	restart_needrestart_runs_old_library	«📦 Пакеты»; мастер → пакеты	restart {unit} (needrestart: it runs an old library)	перезапускаю {unit}: он работает на старой библиотеке
-scripts/vpn-pkg-update:956	restart_failed	«📦 Пакеты»; мастер → пакеты	restart {unit} failed: {out}	{unit} не перезапустился: {out}
-scripts/vpn-pkg-update:982	upgrade_stopped	«📦 Пакеты»; мастер → пакеты	the upgrade was stopped (SIGTERM) at «{step}»	обновление остановили на шаге «{step}»
-scripts/vpn-pkg-update:993	check_after_upgrade	«📦 Пакеты»; мастер → пакеты	what is left to upgrade	что осталось обновить
-scripts/vpn-pkg-update:997	check_after_upgrade_failed	«📦 Пакеты»; мастер → пакеты	the check after the upgrade failed: {error}	проверить пакеты после обновления не удалось: {error}
-scripts/vpn-pkg-update:1005	check_after_upgrade_failed_2	«📦 Пакеты»; мастер → пакеты	the check after the upgrade failed: {name}: {exc}	проверить пакеты после обновления не удалось ({name}): {exc}
-scripts/vpn-pkg-update:1012	scope		scope {scope}	—
-scripts/vpn-pkg-update:1023	upgrade_crashed	«📦 Пакеты»; мастер → пакеты	the upgrade broke off at «{step}»: {name}: {exc}	обновление прервалось на шаге «{step}» ({name}): {exc}
-scripts/vpn-pkg-update:1036	dpkg_configure_a	«📦 Пакеты»; мастер → пакеты	dpkg --configure -a	донастройка пакетов: dpkg --configure -a
-scripts/vpn-pkg-update:1055,1060	pre_checks	«📦 Пакеты»; мастер → пакеты	pre-checks ({scope})	предварительные проверки ({scope})
-scripts/vpn-pkg-update:1066	apt_get_update	«📦 Пакеты»; мастер → пакеты	apt-get update	обновляю списки пакетов
-scripts/vpn-pkg-update:1071	apt_get_update_reached_no_source	«📦 Пакеты»; мастер → пакеты	apt-get update reached no source: {out}	ни один источник пакетов не ответил: {out}
-scripts/vpn-pkg-update:1076	apt_get_upgrade_failed	«📦 Пакеты»; мастер → пакеты	apt-get -s upgrade failed: {out}	apt не смог просчитать обновление: {out}
-scripts/vpn-pkg-update:1088	nothing_upgrade	«📦 Пакеты»; мастер → пакеты	nothing to upgrade ({scope})	обновлять нечего ({scope})
-scripts/vpn-pkg-update:1098	apt_get_package	«📦 Пакеты»; мастер → пакеты	apt-get: {count} package(s) ({scope})	ставлю пакеты ({scope}): {count}
-scripts/vpn-pkg-update:1125	needrestart_services_run_old_library	«📦 Пакеты»; мастер → пакеты	needrestart: the services that run an old library	ищу службы, которые работают на старых библиотеках
-scripts/vpn-pkg-update:1127	host_after_upgrade	«📦 Пакеты»; мастер → пакеты	the host after the upgrade	проверяю сервер после обновления
-scripts/vpn-pkg-update:1136	apt_get_exited	«📦 Пакеты»; мастер → пакеты	apt-get exited {rc}: {apt_tail}	apt завершился с ошибкой (код {rc}): {apt_tail}
-scripts/vpn-pkg-update:1138	dpkg_audit_after_run	«📦 Пакеты»; мастер → пакеты	dpkg --audit after the run: {dpkg_audit}	после обновления остались ненастроенные пакеты: {dpkg_audit}
-scripts/vpn-pkg-update:1140	package_set_up	«📦 Пакеты»; мастер → пакеты	{count} package(s) set up ({scope})	установлено пакетов ({scope}): {count}
-scripts/vpn-pkg-update:1155	scope_one	«📦 Пакеты»; мастер → пакеты	scope {scope}: one of {scopes}	неизвестный набор пакетов {scope}: возможны {scopes}
-scripts/vpn-pkg-update:1160	upgrade_runs_already	«📦 Пакеты»; мастер → пакеты	an upgrade runs already	обновление пакетов уже идёт
-scripts/vpn-pkg-update:1162	systemd_does_not_answer	«📦 Пакеты»; мастер → пакеты	systemd does not answer now — nothing was started; try again in a minute	systemd сейчас не отвечает — ничего не запущено, повторите через минуту
-scripts/vpn-pkg-update:1177,1180	systemd_run_failed	«📦 Пакеты»; мастер → пакеты	systemd-run failed: {out}	мастер не запустился. {out}
-scripts/vpn-pkg-update:1276	dpkg_lock_held	«📦 Пакеты»; мастер → пакеты	the dpkg lock is held{who}	менеджер пакетов занят{who}
-scripts/vpn-pkg-update:1282	os_packages_upgrade_runs_pid	«📦 Пакеты»; мастер → пакеты	an OS packages upgrade runs (pid {pid})	идёт обновление пакетов ОС (процесс {pid})
-scripts/vpn-pkg-update:1286	os_packages_upgrade_being_started	«📦 Пакеты»; мастер → пакеты	an OS packages upgrade is being started	обновление пакетов ОС запускается
-scripts/vpn-pkg-update:1290	last_upgrade_broke_off	«📦 Пакеты»; мастер → пакеты	the last OS packages upgrade broke off at «{step}» — finish it first	прошлое обновление пакетов оборвалось на шаге «{step}» — сначала его нужно закончить
-scripts/vpn-pkg-update:1337	no_check_yet	«📦 Пакеты»; мастер → пакеты	no check yet	проверки ещё не было
+scripts/vpn-pkg-update:338	refused_2		{name}: refused	—
+scripts/vpn-pkg-update:346	not_found		{name}: not found	—
+scripts/vpn-pkg-update:358	timed_out_after		{name}: timed out after {timeout}s	—
+scripts/vpn-pkg-update:367	refused_3		{args}: refused	—
+scripts/vpn-pkg-update:376	not_found_2		{args}: not found	—
+scripts/vpn-pkg-update:380,409	no_stdout_pipe		no stdout pipe	—
+scripts/vpn-pkg-update:437	bearer		Bearer ***	—
+scripts/vpn-pkg-update:733	risk_own	«📦 Пакеты»; мастер → пакеты	the label is yours	метку поставили вы
+scripts/vpn-pkg-update:734	risk_kernel	«📦 Пакеты»; мастер → пакеты	takes a reboot; the amneziawg module is built anew for it	нужна перезагрузка; под новое ядро заново собирается модуль amneziawg
+scripts/vpn-pkg-update:735	risk_awg	«📦 Пакеты»; мастер → пакеты	the AmneziaWG tunnels break off, its module is built anew	туннели AmneziaWG оборвутся, модуль собирается заново
+scripts/vpn-pkg-update:736	risk_boot	«📦 Пакеты»; мастер → пакеты	the server boots with it: a mistake shows only after a reboot	участвует в загрузке сервера: ошибка видна только после перезагрузки
+scripts/vpn-pkg-update:737	risk_glibc	«📦 Пакеты»; мастер → пакеты	every program uses it: the services restart, complete only after a reboot	её использует каждая программа: службы перезапустятся, полностью вступит в силу после перезагрузки
+scripts/vpn-pkg-update:738	risk_systemd	«📦 Пакеты»; мастер → пакеты	runs every service, complete only after a reboot	запускает все службы, полностью вступит в силу после перезагрузки
+scripts/vpn-pkg-update:739	risk_dbus	«📦 Пакеты»; мастер → пакеты	the system bus, complete only after a reboot	системная шина, полностью вступит в силу после перезагрузки
+scripts/vpn-pkg-update:740	risk_ssh	«📦 Пакеты»; мастер → пакеты	the SSH login: its service restarts	вход по SSH: служба перезапустится
+scripts/vpn-pkg-update:741	risk_network	«📦 Пакеты»; мастер → пакеты	the network and the firewall: the rules may change	сеть и межсетевой экран: правила могут измениться
+scripts/vpn-pkg-update:742	risk_tls	«📦 Пакеты»; мастер → пакеты	encryption: the services with TLS restart	шифрование: перезапустятся службы с TLS
+scripts/vpn-pkg-update:743	risk_web	«📦 Пакеты»; мастер → пакеты	nginx restarts, its connections break off	nginx перезапустится, его соединения оборвутся
+scripts/vpn-pkg-update:744	risk_proxy	«📦 Пакеты»; мастер → пакеты	the SOCKS5 proxy restarts	прокси SOCKS5 перезапустится
+scripts/vpn-pkg-update:745	risk_database	«📦 Пакеты»; мастер → пакеты	SQLite: the bot keeps its database with it	SQLite: в ней бот хранит свою базу
+scripts/vpn-pkg-update:746	risk_python	«📦 Пакеты»; мастер → пакеты	the bot and the relay's agent run on Python	на Python работают бот и агент relay
+scripts/vpn-pkg-update:747	risk_epoch	«📦 Пакеты»; мастер → пакеты	another numbering of the versions (epoch): it may be incompatible	изменилась нумерация версий (epoch), возможна несовместимость
+scripts/vpn-pkg-update:748	risk_major	«📦 Пакеты»; мастер → пакеты	a new major version: it may be incompatible	новая мажорная версия, возможна несовместимость
+scripts/vpn-pkg-update:749	risk_used	«📦 Пакеты»; мастер → пакеты	used by: {services}	используют: {services}
+scripts/vpn-pkg-update:750	risk_new	«📦 Пакеты»; мастер → пакеты	a new package, comes with the others	новый пакет, ставится вместе с остальными
+scripts/vpn-pkg-update:751,753	risk_plain	«📦 Пакеты»; мастер → пакеты	no running service uses it	работающие службы его не используют
+scripts/vpn-pkg-update:822	most_labels		at most {max_own} labels	—
+scripts/vpn-pkg-update:1004	package_pin_release_pin_priority_1		"Package: {ordered}
+Pin: release *
+Pin-Priority: -1
+"	—
+scripts/vpn-pkg-update:1061,1063	apt_does_not_keep_back	«📦 Пакеты»; мастер → пакеты	apt does not keep back {names}	apt не соглашается оставить {names} без изменений
+scripts/vpn-pkg-update:1082,1302	apt_get_upgrade_failed_exit	«📦 Пакеты»; мастер → пакеты	apt-get -s upgrade failed (exit {rc}): {out}	apt не смог просчитать обновление (код {rc}): {out}
+scripts/vpn-pkg-update:1089,1526,1534	apt_get_upgrade_failed	«📦 Пакеты»; мастер → пакеты	apt-get -s upgrade failed: {out}	apt не смог просчитать обновление: {out}
+scripts/vpn-pkg-update:1161	package_manager_runs_now_dpkg_lock	«📦 Пакеты»; мастер → пакеты	a package manager runs now{who} — the dpkg lock is held; try again when it ends	сейчас работает другой менеджер пакетов{who}, dpkg занят. Повторите, когда он закончит
+scripts/vpn-pkg-update:1164	no_package_manager_running	«📦 Пакеты»; мастер → пакеты	no package manager is running	менеджеры пакетов не работают
+scripts/vpn-pkg-update:1167	dpkg_every_package_installed_configured	«📦 Пакеты»; мастер → пакеты	dpkg: every package is installed and configured	все пакеты установлены и настроены
+scripts/vpn-pkg-update:1170,1745	dpkg_reports_packages_not_installed_configur	«📦 Пакеты»; мастер → пакеты	dpkg reports packages not installed or configured ({out}) — `dpkg --configure -a` first	часть пакетов установлена не до конца ({out}). Сначала выполните на сервере dpkg --configure -a
+scripts/vpn-pkg-update:1171,1746	exit_3	«📦 Пакеты»; мастер → пакеты	exit {rc}	код выхода {rc}
+scripts/vpn-pkg-update:1178	free_space_unknown	«📦 Пакеты»; мастер → пакеты	free space on {which}: unknown	не удалось узнать, сколько места на {which}
+scripts/vpn-pkg-update:1181	mib_free_least_mib_needed	«📦 Пакеты»; мастер → пакеты	{free} MiB free on {which} — at least {minimum} MiB are needed	на {which} свободно {free} МиБ, а нужно не меньше {minimum} МиБ
+scripts/vpn-pkg-update:1185	mib_free	«📦 Пакеты»; мастер → пакеты	{free} MiB free on {which}	на {which} свободно {free} МиБ
+scripts/vpn-pkg-update:1238	missing_4	«📦 Пакеты»; мастер → пакеты	missing	нет
+scripts/vpn-pkg-update:1244	amneziawg_not_installed_dkms_after_reboot	«📦 Пакеты»; мастер → пакеты	amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; `dkms autoinstall -k {newest}` first	для ядра {newest} нет модуля amneziawg ({dkms}). После перезагрузки в это ядро не поднимутся awg0 и WARP. Сначала выполните на сервере dkms autoinstall -k {newest}
+scripts/vpn-pkg-update:1245	nothing_built	«📦 Пакеты»; мастер → пакеты	nothing built	сборки нет
+scripts/vpn-pkg-update:1402	restart_needrestart_runs_old_library	«📦 Пакеты»; мастер → пакеты	restart {unit} (needrestart: it runs an old library)	перезапускаю {unit}: он работает на старой библиотеке
+scripts/vpn-pkg-update:1407	restart_failed	«📦 Пакеты»; мастер → пакеты	restart {unit} failed: {out}	{unit} не перезапустился: {out}
+scripts/vpn-pkg-update:1433	upgrade_stopped	«📦 Пакеты»; мастер → пакеты	the upgrade was stopped (SIGTERM) at «{step}»	обновление остановили на шаге «{step}»
+scripts/vpn-pkg-update:1444	check_after_upgrade	«📦 Пакеты»; мастер → пакеты	what is left to upgrade	что осталось обновить
+scripts/vpn-pkg-update:1448	check_after_upgrade_failed	«📦 Пакеты»; мастер → пакеты	the check after the upgrade failed: {error}	проверить пакеты после обновления не удалось: {error}
+scripts/vpn-pkg-update:1456	check_after_upgrade_failed_2	«📦 Пакеты»; мастер → пакеты	the check after the upgrade failed: {name}: {exc}	проверить пакеты после обновления не удалось ({name}): {exc}
+scripts/vpn-pkg-update:1463	scope		scope {scope}	—
+scripts/vpn-pkg-update:1474	upgrade_crashed	«📦 Пакеты»; мастер → пакеты	the upgrade broke off at «{step}»: {name}: {exc}	обновление прервалось на шаге «{step}» ({name}): {exc}
+scripts/vpn-pkg-update:1487	dpkg_configure_a	«📦 Пакеты»; мастер → пакеты	dpkg --configure -a	донастройка пакетов: dpkg --configure -a
+scripts/vpn-pkg-update:1506,1511	pre_checks	«📦 Пакеты»; мастер → пакеты	pre-checks ({scope})	предварительные проверки ({scope})
+scripts/vpn-pkg-update:1517	apt_get_update	«📦 Пакеты»; мастер → пакеты	apt-get update	обновляю списки пакетов
+scripts/vpn-pkg-update:1522	apt_get_update_reached_no_source	«📦 Пакеты»; мастер → пакеты	apt-get update reached no source: {out}	ни один источник пакетов не ответил: {out}
+scripts/vpn-pkg-update:1543	nothing_upgrade	«📦 Пакеты»; мастер → пакеты	nothing to upgrade ({scope})	обновлять нечего ({scope})
+scripts/vpn-pkg-update:1549	apt_get_package	«📦 Пакеты»; мастер → пакеты	apt-get: {count} package(s) ({scope})	ставлю пакеты ({scope}): {count}
+scripts/vpn-pkg-update:1576	needrestart_services_run_old_library	«📦 Пакеты»; мастер → пакеты	needrestart: the services that run an old library	ищу службы, которые работают на старых библиотеках
+scripts/vpn-pkg-update:1578	host_after_upgrade	«📦 Пакеты»; мастер → пакеты	the host after the upgrade	проверяю сервер после обновления
+scripts/vpn-pkg-update:1587	apt_get_exited	«📦 Пакеты»; мастер → пакеты	apt-get exited {rc}: {apt_tail}	apt завершился с ошибкой (код {rc}): {apt_tail}
+scripts/vpn-pkg-update:1589	dpkg_audit_after_run	«📦 Пакеты»; мастер → пакеты	dpkg --audit after the run: {dpkg_audit}	после обновления остались ненастроенные пакеты: {dpkg_audit}
+scripts/vpn-pkg-update:1591	package_set_up	«📦 Пакеты»; мастер → пакеты	{count} package(s) set up ({scope})	установлено пакетов ({scope}): {count}
+scripts/vpn-pkg-update:1606	scope_one	«📦 Пакеты»; мастер → пакеты	scope {scope}: one of {scopes}	неизвестный набор пакетов {scope}: возможны {scopes}
+scripts/vpn-pkg-update:1611	upgrade_runs_already	«📦 Пакеты»; мастер → пакеты	an upgrade runs already	обновление пакетов уже идёт
+scripts/vpn-pkg-update:1613	systemd_does_not_answer	«📦 Пакеты»; мастер → пакеты	systemd does not answer now — nothing was started; try again in a minute	systemd сейчас не отвечает — ничего не запущено, повторите через минуту
+scripts/vpn-pkg-update:1628,1631	systemd_run_failed	«📦 Пакеты»; мастер → пакеты	systemd-run failed: {out}	мастер не запустился. {out}
+scripts/vpn-pkg-update:1727	dpkg_lock_held	«📦 Пакеты»; мастер → пакеты	the dpkg lock is held{who}	менеджер пакетов занят{who}
+scripts/vpn-pkg-update:1733	os_packages_upgrade_runs_pid	«📦 Пакеты»; мастер → пакеты	an OS packages upgrade runs (pid {pid})	идёт обновление пакетов ОС (процесс {pid})
+scripts/vpn-pkg-update:1737	os_packages_upgrade_being_started	«📦 Пакеты»; мастер → пакеты	an OS packages upgrade is being started	обновление пакетов ОС запускается
+scripts/vpn-pkg-update:1741	last_upgrade_broke_off	«📦 Пакеты»; мастер → пакеты	the last OS packages upgrade broke off at «{step}» — finish it first	прошлое обновление пакетов оборвалось на шаге «{step}» — сначала его нужно закончить
+scripts/vpn-pkg-update:1803	no_check_yet	«📦 Пакеты»; мастер → пакеты	no check yet	проверки ещё не было
 scripts/vpn-bot-cert:238	deploy_2		{installed_path} deploy	—
 scripts/vpn-bot-cert:316	vpn_bot_cert_dns_01_hook		"# vpn-bot-cert's DNS-01 hook for acme.sh (docs/certificate.md) — written by {installed_path}, do not edit.
 # A certificate whose names span several Cloudflare zones of the bot's token: acme.sh calls these per
@@ -1063,60 +1089,61 @@ scripts/wizard/vpn-bot-wizard:230	usage_vpn_bot_wizard_launch_run		usage: vpn-bo
 scripts/wizard/vpn-bot-wizard:234	active_takes_no_arguments		active takes no arguments	—
 scripts/wizard/vpn-bot-wizard:237	systemctl_list_units_failed	Мастер настройки	systemctl list-units failed	не удалось узнать, какие запуски мастера идут
 scripts/wizard/vpn-bot-wizard:241	unknown_verb		unknown verb {verb}	—
-scripts/wizard/vpn-bot-wizard-lib:235	must_integer	Мастер настройки: все режимы	must be an integer {minimum}..{maximum}	нужно целое число от {minimum} до {maximum}
-scripts/wizard/vpn-bot-wizard-lib:240	must_0_1	Мастер настройки: все режимы	must be 0 or 1	нужно 0 или 1
-scripts/wizard/vpn-bot-wizard-lib:244	must_one	Мастер настройки: все режимы	must be one of {choices}	можно только: {choices}
-scripts/wizard/vpn-bot-wizard-lib:249	must_up_distinct_lowercase_dns_names	Мастер настройки: все режимы	must be up to {max_names} distinct lowercase DNS names, comma-separated	нужно до {max_names} разных имён DNS строчными буквами через запятую
-scripts/wizard/vpn-bot-wizard-lib:254	must_dns_zone_name_lowercase	Мастер настройки: все режимы	must be a DNS zone name (lowercase)	нужно имя зоны DNS строчными буквами
-scripts/wizard/vpn-bot-wizard-lib:259	must_up_distinct_dns_zone_names	Мастер настройки: все режимы	must be up to {max_names} distinct DNS zone names (lowercase), comma-separated	нужно до {max_names} разных зон DNS строчными буквами через запятую
-scripts/wizard/vpn-bot-wizard-lib:264	must_16_lowercase_hex_characters	Мастер настройки: все режимы	must be 16 lowercase hex characters	нужно 16 шестнадцатеричных знаков
-scripts/wizard/vpn-bot-wizard-lib:268	must_unicast_ipv4_address	Мастер настройки: все режимы	must be a unicast IPv4 address	нужен обычный адрес IPv4
-scripts/wizard/vpn-bot-wizard-lib:272	must_one_lowercase_dns_name	Мастер настройки: все режимы	must be one lowercase DNS name	нужно одно имя DNS строчными буквами
-scripts/wizard/vpn-bot-wizard-lib:276	must_deploy_backup_name_backup_sha	Мастер настройки: все режимы	must be a deploy backup's name (backup-<sha>-<YYYYmmddTHHMMSS>)	нужно имя копии прежней версии
-scripts/wizard/vpn-bot-wizard-lib:280	must_reality_shortid_2_16_lowercase	Мастер настройки: все режимы	must be a REALITY shortId (2..16 lowercase hex, even length)	нужен shortId REALITY: от 2 до 16 шестнадцатеричных знаков, чётное число
-scripts/wizard/vpn-bot-wizard-lib:284	must_release_tag_vx_y_z	Мастер настройки: все режимы	must be a release tag (vX.Y.Z or app/vX.Y.Z)	нужен номер версии (vX.Y.Z или app/vX.Y.Z)
-scripts/wizard/vpn-bot-wizard-lib:286	unknown_parameter_kind		unknown parameter kind {kind}	—
-scripts/wizard/vpn-bot-wizard-lib:316	step_has_no_total_limit_size		{helper}: the {step} step has no total limit to size a wait in	—
-scripts/wizard/vpn-bot-wizard-lib:526	unknown_mode	Мастер настройки: все режимы	unknown mode {name}	неизвестный раздел мастера {name}. Обновите бота
-scripts/wizard/vpn-bot-wizard-lib:532	bad_run_id		bad run id {raw}	—
-scripts/wizard/vpn-bot-wizard-lib:543	bad_parameter_want_name_value		bad parameter {pair} (want name=value)	—
-scripts/wizard/vpn-bot-wizard-lib:546	mode_has_no_parameter		mode {mode_name} has no parameter {name}	—
-scripts/wizard/vpn-bot-wizard-lib:548	parameter_given_twice		parameter {name} given twice	—
-scripts/wizard/vpn-bot-wizard-lib:552	parameter	Мастер настройки: все режимы	parameter {name}: {exc}	параметр {name}: {exc}
-scripts/wizard/vpn-bot-wizard-lib:573	vpn_bot_wizard_selftest_1_needs		VPN_BOT_WIZARD_SELFTEST=1 needs VPN_BOT_WIZARD_ROOT	—
-scripts/wizard/vpn-bot-wizard-lib:580	selftest_refusing_write_outside		selftest: refusing to write {path} outside {fake_root}	—
-scripts/wizard/vpn-bot-wizard-lib:593	bad_artifact_name		bad artifact name {name}	—
-scripts/wizard/vpn-bot-wizard-lib:616	symlink_9	Мастер настройки: все режимы	{d} is a symlink	{d} — символическая ссылка, а нужна папка
-scripts/wizard/vpn-bot-wizard-lib:678	bearer		Bearer ***	—
-scripts/wizard/vpn-bot-wizard-lib:782	refused_vpn_bot_wizard_selftest_not		{args}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
-scripts/wizard/vpn-bot-wizard-lib:800	not_found_3		{argv}: not found	—
-scripts/wizard/vpn-bot-wizard-lib:806	timed_out_after_4		"{partial}
+scripts/wizard/vpn-bot-wizard-lib:238	must_integer	Мастер настройки: все режимы	must be an integer {minimum}..{maximum}	нужно целое число от {minimum} до {maximum}
+scripts/wizard/vpn-bot-wizard-lib:243	must_0_1	Мастер настройки: все режимы	must be 0 or 1	нужно 0 или 1
+scripts/wizard/vpn-bot-wizard-lib:247	must_one	Мастер настройки: все режимы	must be one of {choices}	можно только: {choices}
+scripts/wizard/vpn-bot-wizard-lib:252	must_up_distinct_lowercase_dns_names	Мастер настройки: все режимы	must be up to {max_names} distinct lowercase DNS names, comma-separated	нужно до {max_names} разных имён DNS строчными буквами через запятую
+scripts/wizard/vpn-bot-wizard-lib:257	must_dns_zone_name_lowercase	Мастер настройки: все режимы	must be a DNS zone name (lowercase)	нужно имя зоны DNS строчными буквами
+scripts/wizard/vpn-bot-wizard-lib:262	must_up_distinct_dns_zone_names	Мастер настройки: все режимы	must be up to {max_names} distinct DNS zone names (lowercase), comma-separated	нужно до {max_names} разных зон DNS строчными буквами через запятую
+scripts/wizard/vpn-bot-wizard-lib:267	must_16_lowercase_hex_characters	Мастер настройки: все режимы	must be 16 lowercase hex characters	нужно 16 шестнадцатеричных знаков
+scripts/wizard/vpn-bot-wizard-lib:271	must_unicast_ipv4_address	Мастер настройки: все режимы	must be a unicast IPv4 address	нужен обычный адрес IPv4
+scripts/wizard/vpn-bot-wizard-lib:275	must_one_lowercase_dns_name	Мастер настройки: все режимы	must be one lowercase DNS name	нужно одно имя DNS строчными буквами
+scripts/wizard/vpn-bot-wizard-lib:279	must_deploy_backup_name_backup_sha	Мастер настройки: все режимы	must be a deploy backup's name (backup-<sha>-<YYYYmmddTHHMMSS>)	нужно имя копии прежней версии
+scripts/wizard/vpn-bot-wizard-lib:283	must_reality_shortid_2_16_lowercase	Мастер настройки: все режимы	must be a REALITY shortId (2..16 lowercase hex, even length)	нужен shortId REALITY: от 2 до 16 шестнадцатеричных знаков, чётное число
+scripts/wizard/vpn-bot-wizard-lib:287	must_release_tag_vx_y_z	Мастер настройки: все режимы	must be a release tag (vX.Y.Z or app/vX.Y.Z)	нужен номер версии (vX.Y.Z или app/vX.Y.Z)
+scripts/wizard/vpn-bot-wizard-lib:291	must_package_labels	Мастер настройки: все режимы	must be package labels (NAME:r|y|g, comma-separated) or «-»	нужны метки пакетов (ИМЯ:r|y|g через запятую) или «-»
+scripts/wizard/vpn-bot-wizard-lib:293	unknown_parameter_kind		unknown parameter kind {kind}	—
+scripts/wizard/vpn-bot-wizard-lib:323	step_has_no_total_limit_size		{helper}: the {step} step has no total limit to size a wait in	—
+scripts/wizard/vpn-bot-wizard-lib:534	unknown_mode	Мастер настройки: все режимы	unknown mode {name}	неизвестный раздел мастера {name}. Обновите бота
+scripts/wizard/vpn-bot-wizard-lib:540	bad_run_id		bad run id {raw}	—
+scripts/wizard/vpn-bot-wizard-lib:551	bad_parameter_want_name_value		bad parameter {pair} (want name=value)	—
+scripts/wizard/vpn-bot-wizard-lib:554	mode_has_no_parameter		mode {mode_name} has no parameter {name}	—
+scripts/wizard/vpn-bot-wizard-lib:556	parameter_given_twice		parameter {name} given twice	—
+scripts/wizard/vpn-bot-wizard-lib:560	parameter	Мастер настройки: все режимы	parameter {name}: {exc}	параметр {name}: {exc}
+scripts/wizard/vpn-bot-wizard-lib:581	vpn_bot_wizard_selftest_1_needs		VPN_BOT_WIZARD_SELFTEST=1 needs VPN_BOT_WIZARD_ROOT	—
+scripts/wizard/vpn-bot-wizard-lib:588	selftest_refusing_write_outside		selftest: refusing to write {path} outside {fake_root}	—
+scripts/wizard/vpn-bot-wizard-lib:601	bad_artifact_name		bad artifact name {name}	—
+scripts/wizard/vpn-bot-wizard-lib:624	symlink_9	Мастер настройки: все режимы	{d} is a symlink	{d} — символическая ссылка, а нужна папка
+scripts/wizard/vpn-bot-wizard-lib:686	bearer		Bearer ***	—
+scripts/wizard/vpn-bot-wizard-lib:790	refused_vpn_bot_wizard_selftest_not		{args}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
+scripts/wizard/vpn-bot-wizard-lib:808	not_found_3		{argv}: not found	—
+scripts/wizard/vpn-bot-wizard-lib:814	timed_out_after_4		"{partial}
 {argv}: timed out after {timeout}s"	—
-scripts/wizard/vpn-bot-wizard-lib:895	refusing_redirect_non_https_url	Мастер настройки: все режимы	refusing a redirect to a non-https URL {newurl}	сайт перенаправил на незащищённый адрес {newurl}. Загрузка отменена
-scripts/wizard/vpn-bot-wizard-lib:905,934	refusing_non_https_url	Мастер настройки: все режимы	refusing a non-https URL {url}	адрес {url} без https. Загрузка отменена
-scripts/wizard/vpn-bot-wizard-lib:923,959	larger_than_bytes_3	Мастер настройки: все режимы	{url}: larger than {limit} bytes	{url}: больше {limit} байт
-scripts/wizard/vpn-bot-wizard-lib:978	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
-scripts/wizard/vpn-bot-wizard-lib:984	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
-scripts/wizard/vpn-bot-wizard-lib:986	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
-scripts/wizard/vpn-bot-wizard-lib:1110	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца
-scripts/wizard/vpn-bot-wizard-lib:1144	dead_man_interval_must_30_3600		dead-man interval must be 30..3600 s	—
-scripts/wizard/vpn-bot-wizard-lib:1152	description_vpn_bot_wizard_run_dead		--description=vpn-bot wizard run {run_id}: dead-man rollback	—
-scripts/wizard/vpn-bot-wizard-lib:1162	cannot_arm_dead_man	Мастер настройки: все режимы	cannot arm the dead-man: {out}	автоматический откат не включился. Ничего не изменено. {out}
-scripts/wizard/vpn-bot-wizard-lib:1183	bad_nonce		bad nonce {nonce}	—
-scripts/wizard/vpn-bot-wizard-lib:1211	bot_answer	Мастер настройки: все режимы	the bot's answer: {exc}	ответ бота не читается: {exc}
-scripts/wizard/vpn-bot-wizard-lib:1215	bot_answer_not_regular_file	Мастер настройки: все режимы	the bot's answer is not a regular file	ответ бота повреждён
-scripts/wizard/vpn-bot-wizard-lib:1217	bot_answer_owner_uid_mode_refused	Мастер настройки: все режимы	the bot's answer: owner uid {st_uid}, mode {st_mode} — refused	ответ бота записан не ботом (владелец {st_uid}, права {st_mode}). Он отклонён
-scripts/wizard/vpn-bot-wizard-lib:1221	bot_answer_too_big	Мастер настройки: все режимы	the bot's answer is too big	ответ бота слишком большой
-scripts/wizard/vpn-bot-wizard-lib:1225	bot_answer_not_json	Мастер настройки: все режимы	the bot's answer is not JSON	ответ бота повреждён: это не JSON
-scripts/wizard/vpn-bot-wizard-lib:1227	bot_answer_another_run	Мастер настройки: все режимы	the bot's answer is of another run	ответ бота от другого запуска
-scripts/wizard/vpn-bot-wizard-lib:1241	bad_ask		bad ask {what}	—
-scripts/wizard/vpn-bot-wizard-lib:1314	refusing_backup_member	Мастер настройки: все режимы	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
-scripts/wizard/vpn-bot-wizard-lib:1373	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
-scripts/wizard/vpn-bot-wizard-lib:1387	unexpected_argument_2		unexpected argument {flag}	—
-scripts/wizard/vpn-bot-wizard-lib:1389	run_n_required		--run N is required	—
-scripts/wizard/vpn-bot-wizard-lib:1397	run_as_root		run as root	—
-scripts/wizard/vpn-bot-wizard-lib:1404	no_step		{mode_name}: no {step} step	—
-scripts/wizard/vpn-bot-wizard-lib:1418	must_root_owned_not_group_other_2	Мастер настройки: все режимы	{path} must be root-owned and not group/other-writable	файл {path} могут менять посторонние. Запуск отменён
+scripts/wizard/vpn-bot-wizard-lib:903	refusing_redirect_non_https_url	Мастер настройки: все режимы	refusing a redirect to a non-https URL {newurl}	сайт перенаправил на незащищённый адрес {newurl}. Загрузка отменена
+scripts/wizard/vpn-bot-wizard-lib:913,942	refusing_non_https_url	Мастер настройки: все режимы	refusing a non-https URL {url}	адрес {url} без https. Загрузка отменена
+scripts/wizard/vpn-bot-wizard-lib:931,967	larger_than_bytes_3	Мастер настройки: все режимы	{url}: larger than {limit} bytes	{url}: больше {limit} байт
+scripts/wizard/vpn-bot-wizard-lib:986	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
+scripts/wizard/vpn-bot-wizard-lib:992	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
+scripts/wizard/vpn-bot-wizard-lib:994	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
+scripts/wizard/vpn-bot-wizard-lib:1118	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца
+scripts/wizard/vpn-bot-wizard-lib:1152	dead_man_interval_must_30_3600		dead-man interval must be 30..3600 s	—
+scripts/wizard/vpn-bot-wizard-lib:1160	description_vpn_bot_wizard_run_dead		--description=vpn-bot wizard run {run_id}: dead-man rollback	—
+scripts/wizard/vpn-bot-wizard-lib:1170	cannot_arm_dead_man	Мастер настройки: все режимы	cannot arm the dead-man: {out}	автоматический откат не включился. Ничего не изменено. {out}
+scripts/wizard/vpn-bot-wizard-lib:1191	bad_nonce		bad nonce {nonce}	—
+scripts/wizard/vpn-bot-wizard-lib:1219	bot_answer	Мастер настройки: все режимы	the bot's answer: {exc}	ответ бота не читается: {exc}
+scripts/wizard/vpn-bot-wizard-lib:1223	bot_answer_not_regular_file	Мастер настройки: все режимы	the bot's answer is not a regular file	ответ бота повреждён
+scripts/wizard/vpn-bot-wizard-lib:1225	bot_answer_owner_uid_mode_refused	Мастер настройки: все режимы	the bot's answer: owner uid {st_uid}, mode {st_mode} — refused	ответ бота записан не ботом (владелец {st_uid}, права {st_mode}). Он отклонён
+scripts/wizard/vpn-bot-wizard-lib:1229	bot_answer_too_big	Мастер настройки: все режимы	the bot's answer is too big	ответ бота слишком большой
+scripts/wizard/vpn-bot-wizard-lib:1233	bot_answer_not_json	Мастер настройки: все режимы	the bot's answer is not JSON	ответ бота повреждён: это не JSON
+scripts/wizard/vpn-bot-wizard-lib:1235	bot_answer_another_run	Мастер настройки: все режимы	the bot's answer is of another run	ответ бота от другого запуска
+scripts/wizard/vpn-bot-wizard-lib:1249	bad_ask		bad ask {what}	—
+scripts/wizard/vpn-bot-wizard-lib:1322	refusing_backup_member	Мастер настройки: все режимы	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
+scripts/wizard/vpn-bot-wizard-lib:1381	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
+scripts/wizard/vpn-bot-wizard-lib:1395	unexpected_argument_2		unexpected argument {flag}	—
+scripts/wizard/vpn-bot-wizard-lib:1397	run_n_required		--run N is required	—
+scripts/wizard/vpn-bot-wizard-lib:1405	run_as_root		run as root	—
+scripts/wizard/vpn-bot-wizard-lib:1412	no_step		{mode_name}: no {step} step	—
+scripts/wizard/vpn-bot-wizard-lib:1426	must_root_owned_not_group_other_2	Мастер настройки: все режимы	{path} must be root-owned and not group/other-writable	файл {path} могут менять посторонние. Запуск отменён
 scripts/wizard/vpn-bot-wizard-backup:84	does_not_exist_bot_not_running	Мастер настройки: бэкап	{bot_runtime} does not exist — the bot is not running	папки {bot_runtime} нет: бот не запущен
 scripts/wizard/vpn-bot-wizard-backup:87	not_directory_4	Мастер настройки: бэкап	{bot_runtime} is not a directory	{bot_runtime} — не папка
 scripts/wizard/vpn-bot-wizard-backup:102	not_directory_5	Мастер настройки: бэкап	{out_dir} is not a directory	{out_dir} — не папка
@@ -1693,49 +1720,53 @@ scripts/wizard/vpn-bot-wizard-ipchange:720	dead_man_2	Мастер настро�
 scripts/wizard/vpn-bot-wizard-ipchange:722	rollback_incomplete_2	Мастер настройки: смена IP	rollback{who} incomplete: {errors}	возврат{who} не полный: {errors}
 scripts/wizard/vpn-bot-wizard-ipchange:725	rolled_back_bot_puts_dns_records	Мастер настройки: смена IP	rolled back{who}: {done}; the bot puts its DNS records back itself	возвращено{who}: {done}. Записи DNS бот вернёт сам
 scripts/wizard/vpn-bot-wizard-ipchange:727	nothing_had_changed_host	Мастер настройки: смена IP	nothing had changed on this host	на сервере ничего не менялось
-scripts/wizard/vpn-bot-wizard-packages:78	not_installed_next_wizard_deploy_installs	Мастер настройки: пакеты	{engine_name} is not installed next to the wizard (deploy installs it)	модуль обновления пакетов {engine_name} не установлен. Обновите бота
-scripts/wizard/vpn-bot-wizard-packages:123	apt_get_update_simulated_upgrade	Мастер настройки: пакеты	apt-get update and a simulated upgrade …	обновляю списки пакетов и просчитываю обновление…
-scripts/wizard/vpn-bot-wizard-packages:142	apt_get_update_reached_no_source_2	Мастер настройки: пакеты	apt-get update reached no source — the lists may be old ({error})	ни один источник пакетов не ответил, списки могут быть старыми ({error})
-scripts/wizard/vpn-bot-wizard-packages:143	no_detail	Мастер настройки: пакеты	no detail	подробностей нет
-scripts/wizard/vpn-bot-wizard-packages:145	left_out_2	Мастер настройки: пакеты	{source}: {reason} — left out	источник {source} пропущен: {reason}
-scripts/wizard/vpn-bot-wizard-packages:147,209	failed_2	Мастер настройки: пакеты	failed	ошибка
-scripts/wizard/vpn-bot-wizard-packages:151	unattended_upgrades_installs_security_update	Мастер настройки: пакеты	unattended-upgrades is on: it installs security updates by itself{last_run}	включены автоматические обновления ОС: обновления безопасности ставятся сами{last_run}
-scripts/wizard/vpn-bot-wizard-packages:152	last_run	Мастер настройки: пакеты	 (last run {last_run})	 (последний запуск {last_run})
-scripts/wizard/vpn-bot-wizard-packages:154	held_left_as_they	Мастер настройки: пакеты	held, left as they are: {held}	закреплены и не обновляются: {held}
-scripts/wizard/vpn-bot-wizard-packages:157	kept_back_apt	Мастер настройки: пакеты	kept back by apt: {kept_back}	apt отложил: {kept_back}
-scripts/wizard/vpn-bot-wizard-packages:161	reboot_required_already	Мастер настройки: пакеты	a reboot is required already ({reasons})	перезагрузка уже нужна ({reasons})
-scripts/wizard/vpn-bot-wizard-packages:171	scope_2	Мастер настройки: пакеты	scope: {scope}	какие пакеты: {scope}
-scripts/wizard/vpn-bot-wizard-packages:172	available_security_kernel_other	Мастер настройки: пакеты	available: security {security}, kernel {kernel}, other {other}	доступно: безопасность {security}, ядро {kernel}, остальное {other}
-scripts/wizard/vpn-bot-wizard-packages:174	install_package	Мастер настройки: пакеты	to install: {count} package(s)	будет установлено пакетов: {count}
-scripts/wizard/vpn-bot-wizard-packages:176	repair_first	Мастер настройки: пакеты	first: dpkg --configure -a — the packages a broken run left half-configured	сначала dpkg --configure -a — донастройка пакетов после оборванного обновления
-scripts/wizard/vpn-bot-wizard-packages:180	more_3	Мастер настройки: пакеты	  … and {count} more	  … и ещё {count}
-scripts/wizard/vpn-bot-wizard-packages:183	not_run_package	Мастер настройки: пакеты	not in this run: {left} package(s){scope}	не войдёт в этот запуск: {left}{scope}
-scripts/wizard/vpn-bot-wizard-packages:185	not_security_held	Мастер настройки: пакеты	 (not security, or held)	 (не безопасность или закреплены)
-scripts/wizard/vpn-bot-wizard-packages:185	held	Мастер настройки: пакеты	 (held)	 (закреплены)
-scripts/wizard/vpn-bot-wizard-packages:188	blocked_red_item_above_must_fixed	Мастер настройки: пакеты	BLOCKED: the red item(s) above must be fixed first — nothing to confirm	СТОП: сначала исправьте красные пункты выше. Подтверждать пока нечего
-scripts/wizard/vpn-bot-wizard-packages:190	only_checked	Мастер настройки: пакеты	only checked — nothing is installed	это только проверка — ничего не установлено
-scripts/wizard/vpn-bot-wizard-packages:192	nothing_install	Мастер настройки: пакеты	nothing to install	устанавливать нечего
-scripts/wizard/vpn-bot-wizard-packages:194	apply_apt_get_non_interactive_changed	Мастер настройки: пакеты	apply: apt-get, non-interactive; a changed conffile keeps your version (the package's is listed); the services on needrestart's list are restarted — the bot too; a reboot is offered when required	как пойдёт: apt без вопросов; изменённые вами файлы настроек останутся вашими, а новые версии лягут рядом; службы на старых библиотеках перезапустятся, бот тоже; если нужна перезагрузка, бот её предложит
-scripts/wizard/vpn-bot-wizard-packages:201	check_never_applies	Мастер настройки: пакеты	this run only checks — it installs nothing	этот запуск только проверяет, он ничего не устанавливает
-scripts/wizard/vpn-bot-wizard-packages:207	exit_3	Мастер настройки: пакеты	exit {rc}	код выхода {rc}
-scripts/wizard/vpn-bot-wizard-packages:208	upgrade_failed	Мастер настройки: пакеты	the upgrade failed ({reason}): {why}	обновление не удалось ({reason}): {why}
-scripts/wizard/vpn-bot-wizard-packages:211	upgrade_failed_2	Мастер настройки: пакеты	upgrade failed: {why}	обновление не удалось: {why}
-scripts/wizard/vpn-bot-wizard-packages:220	nothing_install_2	Мастер настройки: пакеты	nothing was to install	устанавливать было нечего
-scripts/wizard/vpn-bot-wizard-packages:222	package_set_up_2	Мастер настройки: пакеты	{count} package(s) set up	установлено пакетов: {count}
-scripts/wizard/vpn-bot-wizard-packages:227	your_version_kept_package_next_as	Мастер настройки: пакеты	your version kept (the package's is next to it as .dpkg-dist): {conffiles}	оставлены ваши файлы настроек (новые лежат рядом с окончанием .dpkg-dist): {conffiles}
-scripts/wizard/vpn-bot-wizard-packages:232	needrestart_not_installed_services_keep_old	Мастер настройки: пакеты	needrestart is not installed: the services keep the old libraries until they restart	needrestart не установлен: службы работают на старых библиотеках до перезапуска
-scripts/wizard/vpn-bot-wizard-packages:234	restarted_2	Мастер настройки: пакеты	restarted: {restarted}	перезапущены: {restarted}
-scripts/wizard/vpn-bot-wizard-packages:237	restart_failed_2	Мастер настройки: пакеты	a restart failed: {failed}	не перезапустились: {failed}
-scripts/wizard/vpn-bot-wizard-packages:241	run_old_library_not_restarted_here	Мастер настройки: пакеты	run an old library, not restarted here (a reboot takes them): {skipped}	работают на старой библиотеке, обновятся после перезагрузки: {skipped}
-scripts/wizard/vpn-bot-wizard-packages:247	failed_since_upgrade	Мастер настройки: пакеты	failed since the upgrade: {new}	сломались после обновления: {new}
-scripts/wizard/vpn-bot-wizard-packages:251	failed_before_already	Мастер настройки: пакеты	failed before it already: {failed}	не работали и до обновления: {failed}
-scripts/wizard/vpn-bot-wizard-packages:255	systemctl_system_running	Мастер настройки: пакеты	systemctl is-system-running: {system}	состояние системы: {system}
-scripts/wizard/vpn-bot-wizard-packages:259	reboot_required	Мастер настройки: пакеты	a reboot is required ({reasons}) — «🔁 Безопасный ребут»	нужна перезагрузка ({reasons}): «🔁 Безопасный ребут»
-scripts/wizard/vpn-bot-wizard-packages:260	other	Мастер настройки: пакеты	other	другое
-scripts/wizard/vpn-bot-wizard-packages:263	reboot_blocked	Мастер настройки: пакеты	the reboot is BLOCKED: {why}	перезагружать НЕЛЬЗЯ: {why}
-scripts/wizard/vpn-bot-wizard-packages:272	run_json_says	Мастер настройки: пакеты	run.json says {state}: {message}	итог обновления — {state}: {message}
-scripts/wizard/vpn-bot-wizard-packages:273	nothing	Мастер настройки: пакеты	nothing	ничего
-scripts/wizard/vpn-bot-wizard-packages:286	os_packages_not_rolled_back_apt	Мастер настройки: пакеты	the OS packages are not rolled back — apt has no undo; the run's report and its log say what changed	обновление пакетов ОС не откатывается: у apt нет отмены. Что изменилось, видно в отчёте и журнале
+scripts/wizard/vpn-bot-wizard-packages:82	not_installed_next_wizard_deploy_installs	Мастер настройки: пакеты	{engine_name} is not installed next to the wizard (deploy installs it)	модуль обновления пакетов {engine_name} не установлен. Обновите бота
+scripts/wizard/vpn-bot-wizard-packages:128	apt_get_update_simulated_upgrade	Мастер настройки: пакеты	apt-get update and a simulated upgrade …	обновляю списки пакетов и просчитываю обновление…
+scripts/wizard/vpn-bot-wizard-packages:146,240	left_out_tied	Мастер настройки: пакеты	left out: {names} — they need {because}, which has a higher label	отложены: {names} — им нужны {because} с более высокой меткой
+scripts/wizard/vpn-bot-wizard-packages:147,241	others	Мастер настройки: пакеты	others	другие пакеты
+scripts/wizard/vpn-bot-wizard-packages:149	comes_along	Мастер настройки: пакеты	comes along with them: {names}	вместе с ними ставятся: {names}
+scripts/wizard/vpn-bot-wizard-packages:154	apt_get_update_reached_no_source_2	Мастер настройки: пакеты	apt-get update reached no source — the lists may be old ({error})	ни один источник пакетов не ответил, списки могут быть старыми ({error})
+scripts/wizard/vpn-bot-wizard-packages:155	no_detail	Мастер настройки: пакеты	no detail	подробностей нет
+scripts/wizard/vpn-bot-wizard-packages:157	left_out_2	Мастер настройки: пакеты	{source}: {reason} — left out	источник {source} пропущен: {reason}
+scripts/wizard/vpn-bot-wizard-packages:159,223	failed_2	Мастер настройки: пакеты	failed	ошибка
+scripts/wizard/vpn-bot-wizard-packages:163	unattended_upgrades_installs_security_update	Мастер настройки: пакеты	unattended-upgrades is on: it installs security updates by itself{last_run}	включены автоматические обновления ОС: обновления безопасности ставятся сами{last_run}
+scripts/wizard/vpn-bot-wizard-packages:164	last_run	Мастер настройки: пакеты	 (last run {last_run})	 (последний запуск {last_run})
+scripts/wizard/vpn-bot-wizard-packages:166	held_left_as_they	Мастер настройки: пакеты	held, left as they are: {held}	закреплены и не обновляются: {held}
+scripts/wizard/vpn-bot-wizard-packages:169	kept_back_apt	Мастер настройки: пакеты	kept back by apt: {kept_back}	apt отложил: {kept_back}
+scripts/wizard/vpn-bot-wizard-packages:173	reboot_required_already	Мастер настройки: пакеты	a reboot is required already ({reasons})	перезагрузка уже нужна ({reasons})
+scripts/wizard/vpn-bot-wizard-packages:182	scope_2	Мастер настройки: пакеты	scope: {scope}	какие пакеты: {scope}
+scripts/wizard/vpn-bot-wizard-packages:183	available_security_kernel_other	Мастер настройки: пакеты	available: security {security}, kernel {kernel}, other {other}	доступно: безопасность {security}, ядро {kernel}, остальное {other}
+scripts/wizard/vpn-bot-wizard-packages:185	install_package	Мастер настройки: пакеты	to install: {count} package(s)	будет установлено пакетов: {count}
+scripts/wizard/vpn-bot-wizard-packages:187	repair_first	Мастер настройки: пакеты	first: dpkg --configure -a — the packages a broken run left half-configured	сначала dpkg --configure -a — донастройка пакетов после оборванного обновления
+scripts/wizard/vpn-bot-wizard-packages:189	labels	Мастер настройки: пакеты	labels: 🔴 {red} · 🟡 {yellow} · 🟢 {green}	метки: 🔴 {red} · 🟡 {yellow} · 🟢 {green}
+scripts/wizard/vpn-bot-wizard-packages:192	not_run_package	Мастер настройки: пакеты	not in this run: {left} package(s){scope}	не войдёт в этот запуск: {left}{scope}
+scripts/wizard/vpn-bot-wizard-packages:194	held	Мастер настройки: пакеты	 (held)	 (закреплены)
+scripts/wizard/vpn-bot-wizard-packages:194	outside_scope	Мастер настройки: пакеты	 (outside your choice, or held)	 (вне вашего выбора или на удержании)
+scripts/wizard/vpn-bot-wizard-packages:197	blocked_red_item_above_must_fixed	Мастер настройки: пакеты	BLOCKED: the red item(s) above must be fixed first — nothing to confirm	СТОП: сначала исправьте красные пункты выше. Подтверждать пока нечего
+scripts/wizard/vpn-bot-wizard-packages:199	only_checked	Мастер настройки: пакеты	only checked — nothing is installed	это только проверка — ничего не установлено
+scripts/wizard/vpn-bot-wizard-packages:201	nothing_install	Мастер настройки: пакеты	nothing to install	устанавливать нечего
+scripts/wizard/vpn-bot-wizard-packages:203	apply_apt_get_non_interactive_changed	Мастер настройки: пакеты	apply: apt-get, non-interactive; a changed conffile keeps your version (the package's is listed); the services on needrestart's list are restarted — the bot too; a reboot is offered when required	как пойдёт: apt без вопросов; изменённые вами файлы настроек останутся вашими, а новые версии лягут рядом; службы на старых библиотеках перезапустятся, бот тоже; если нужна перезагрузка, бот её предложит
+scripts/wizard/vpn-bot-wizard-packages:208	more_3	Мастер настройки: пакеты	  … and {count} more	  … и ещё {count}
+scripts/wizard/vpn-bot-wizard-packages:215	check_never_applies	Мастер настройки: пакеты	this run only checks — it installs nothing	этот запуск только проверяет, он ничего не устанавливает
+scripts/wizard/vpn-bot-wizard-packages:221	exit_3	Мастер настройки: пакеты	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-packages:222	upgrade_failed	Мастер настройки: пакеты	the upgrade failed ({reason}): {why}	обновление не удалось ({reason}): {why}
+scripts/wizard/vpn-bot-wizard-packages:225	upgrade_failed_2	Мастер настройки: пакеты	upgrade failed: {why}	обновление не удалось: {why}
+scripts/wizard/vpn-bot-wizard-packages:234	nothing_install_2	Мастер настройки: пакеты	nothing was to install	устанавливать было нечего
+scripts/wizard/vpn-bot-wizard-packages:236	package_set_up_2	Мастер настройки: пакеты	{count} package(s) set up	установлено пакетов: {count}
+scripts/wizard/vpn-bot-wizard-packages:245	your_version_kept_package_next_as	Мастер настройки: пакеты	your version kept (the package's is next to it as .dpkg-dist): {conffiles}	оставлены ваши файлы настроек (новые лежат рядом с окончанием .dpkg-dist): {conffiles}
+scripts/wizard/vpn-bot-wizard-packages:250	needrestart_not_installed_services_keep_old	Мастер настройки: пакеты	needrestart is not installed: the services keep the old libraries until they restart	needrestart не установлен: службы работают на старых библиотеках до перезапуска
+scripts/wizard/vpn-bot-wizard-packages:252	restarted_2	Мастер настройки: пакеты	restarted: {restarted}	перезапущены: {restarted}
+scripts/wizard/vpn-bot-wizard-packages:255	restart_failed_2	Мастер настройки: пакеты	a restart failed: {failed}	не перезапустились: {failed}
+scripts/wizard/vpn-bot-wizard-packages:259	run_old_library_not_restarted_here	Мастер настройки: пакеты	run an old library, not restarted here (a reboot takes them): {skipped}	работают на старой библиотеке, обновятся после перезагрузки: {skipped}
+scripts/wizard/vpn-bot-wizard-packages:265	failed_since_upgrade	Мастер настройки: пакеты	failed since the upgrade: {new}	сломались после обновления: {new}
+scripts/wizard/vpn-bot-wizard-packages:269	failed_before_already	Мастер настройки: пакеты	failed before it already: {failed}	не работали и до обновления: {failed}
+scripts/wizard/vpn-bot-wizard-packages:273	systemctl_system_running	Мастер настройки: пакеты	systemctl is-system-running: {system}	состояние системы: {system}
+scripts/wizard/vpn-bot-wizard-packages:277	reboot_required	Мастер настройки: пакеты	a reboot is required ({reasons}) — «🔁 Безопасный ребут»	нужна перезагрузка ({reasons}): «🔁 Безопасный ребут»
+scripts/wizard/vpn-bot-wizard-packages:278	other	Мастер настройки: пакеты	other	другое
+scripts/wizard/vpn-bot-wizard-packages:281	reboot_blocked	Мастер настройки: пакеты	the reboot is BLOCKED: {why}	перезагружать НЕЛЬЗЯ: {why}
+scripts/wizard/vpn-bot-wizard-packages:290	run_json_says	Мастер настройки: пакеты	run.json says {state}: {message}	итог обновления — {state}: {message}
+scripts/wizard/vpn-bot-wizard-packages:291	nothing	Мастер настройки: пакеты	nothing	ничего
+scripts/wizard/vpn-bot-wizard-packages:304	os_packages_not_rolled_back_apt	Мастер настройки: пакеты	the OS packages are not rolled back — apt has no undo; the run's report and its log say what changed	обновление пакетов ОС не откатывается: у apt нет отмены. Что изменилось, видно в отчёте и журнале
 scripts/wizard/vpn-bot-wizard-postboot:119	boot_kernel_up_min	Мастер настройки: проверка после ребута	boot {boot}, kernel {kernel}, up {up} min	запуск {boot}, ядро {kernel}, работает {up} мин
 scripts/wizard/vpn-bot-wizard-postboot:126	reboot_gate_expected_grub_booted_another	Мастер настройки: проверка после ребута	 — the reboot's gate expected {want}: GRUB booted another kernel	. Ожидалось ядро {want}, а загрузилось другое
 scripts/wizard/vpn-bot-wizard-postboot:130	reboot_still_required_var_run_reboot	Мастер настройки: проверка после ребута	; a reboot is still required (/var/run/reboot-required)	; всё ещё нужна перезагрузка
@@ -2572,50 +2603,52 @@ services/full_backup.py:751	restoring_backup		restoring a backup	—
 services/full_backup.py:752	ufw_3	Бэкап и восстановление	UFW: {summary}	UFW: {summary}
 services/full_backup.py:752	ufw_rules_not_applied	Бэкап и восстановление	the UFW rules are not applied: {summary}	правила UFW не применены: {summary}
 services/full_backup.py:755	ufw_rules_not_applied_2	Бэкап и восстановление	the UFW rules are not applied: {name}	правила UFW не применены: {name}
-services/packages.py:499	upgrade_unit_ended_without_verdict	«📦 Пакеты»	the upgrade's unit ended without a verdict	итог она записать не успела
-services/packages.py:775,845	scope_security_all		scope: security | all	—
-services/relays.py:232	pending_confirm		PENDING CONFIRM	—
-services/relays.py:448	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
-services/relays.py:449	via		 via={via}	—
-services/relays.py:713	rolled_back	Карточка relay, «Обновить агент»	rolled back	всё возвращено
-services/relays.py:713	updated	Карточка relay, «Обновить агент»	updated	обновлено до
-services/relays.py:714	to_3		{word} to {release}	—
-services/relays.py:728	update_unit_ended_without_result_see	Карточка relay, «Обновить агент»	the update unit ended without a result — see journalctl -u vpn-relay-update on the relay	обновление прервалось, итог неизвестен. Причина — в журнале на relay: journalctl -u vpn-relay-update
-services/relays.py:836	hello		hello {token}	—
-services/relays.py:867	relay_update	Карточка relay, «Обновить агент»	relay update: {reason}: {message}	обновление relay: {reason}: {message}
-services/relays.py:890	does_not_answer_relay	Карточка relay, «Обновить агент»	{upstream} does not answer the relay: {stage} {error}	{upstream} не отвечает relay: {stage} {error}
-services/relays.py:890	main		main	—
-services/relays.py:929	tcp_udp		TCP {mark}, UDP {mark2}	—
-services/relays.py:930	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
-services/relays.py:1904	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
-services/relays.py:2240	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
-services/relays.py:2281	check_sni_sni		check-sni sni={name}	—
-services/relays.py:2314	failover_pin		failover-pin to={upstream}	—
-services/relays.py:2321	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
-services/relays.py:2358	probe_deep_1_targets		probe deep=1 targets=	—
-services/relays.py:2358	probe_targets		probe targets=	—
-services/relays.py:2388	pkg_check_refresh_1		pkg-check refresh=1	—
-services/relays.py:2422	scope_security_all		scope: security | all	—
-services/relays.py:2429	pkg_upgrade_scope_2		pkg-upgrade scope={scope}{repair}	—
-services/relays.py:2429	repair_1		 repair=1	—
-services/relays.py:2558,2573	input_filter		input-filter on	—
-services/relays.py:2655	sshd_override_off_path		sshd-override-off path={path}	—
-services/relays.py:2669,2903,3471	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
-services/relays.py:2802,2871	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
-services/relays.py:2910	input_filter_off		input-filter off	—
-services/relays.py:2934	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
-services/relays.py:2951	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
-services/relays.py:2953	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
-services/relays.py:2962	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
-services/relays.py:2990	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
-services/relays.py:3034	ssh_port_since		ssh-port-{keep} since={since}	—
-services/relays.py:3034	keep		keep	—
-services/relays.py:3034	resume		resume	—
-services/relays.py:3054	ssh_port_set_port_2		ssh-port-set port={port}	—
-services/relay_ssh.py:246	jump_key_open		jump key={fields} open={entries}	—
-services/relay_ssh.py:269	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
-services/relay_ssh.py:308	sha256	Карточка relay: связь по SSH	SHA256:{digest} ({key_labels})	SHA256:{digest} ({key_labels})
-services/relay_ssh.py:542	ssh	Карточка relay: связь по SSH	ssh: {last}	ssh: {last}
+services/packages.py:605	upgrade_unit_ended_without_verdict	«📦 Пакеты»	the upgrade's unit ended without a verdict	итог она записать не успела
+services/packages.py:954,1025,1097	scope_4		scope: {scopes}	—
+services/relays.py:237	pending_confirm		PENDING CONFIRM	—
+services/relays.py:453	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
+services/relays.py:454	via		 via={via}	—
+services/relays.py:718	rolled_back	Карточка relay, «Обновить агент»	rolled back	всё возвращено
+services/relays.py:718	updated	Карточка relay, «Обновить агент»	updated	обновлено до
+services/relays.py:719	to_3		{word} to {release}	—
+services/relays.py:733	update_unit_ended_without_result_see	Карточка relay, «Обновить агент»	the update unit ended without a result — see journalctl -u vpn-relay-update on the relay	обновление прервалось, итог неизвестен. Причина — в журнале на relay: journalctl -u vpn-relay-update
+services/relays.py:846	hello		hello {token}	—
+services/relays.py:877	relay_update	Карточка relay, «Обновить агент»	relay update: {reason}: {message}	обновление relay: {reason}: {message}
+services/relays.py:900	does_not_answer_relay	Карточка relay, «Обновить агент»	{upstream} does not answer the relay: {stage} {error}	{upstream} не отвечает relay: {stage} {error}
+services/relays.py:900	main		main	—
+services/relays.py:939	tcp_udp		TCP {mark}, UDP {mark2}	—
+services/relays.py:940	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
+services/relays.py:1914	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
+services/relays.py:2250	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
+services/relays.py:2291	check_sni_sni		check-sni sni={name}	—
+services/relays.py:2324	failover_pin		failover-pin to={upstream}	—
+services/relays.py:2331	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
+services/relays.py:2368	probe_deep_1_targets		probe deep=1 targets=	—
+services/relays.py:2368	probe_targets		probe targets=	—
+services/relays.py:2424	pkg_check_refresh_1		pkg-check refresh=1	—
+services/relays.py:2455,2484	scope_3		scope: {package_scopes}	—
+services/relays.py:2459	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
+services/relays.py:2493	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
+services/relays.py:2493	repair_1		 repair=1	—
+services/relays.py:2622,2637	input_filter		input-filter on	—
+services/relays.py:2719	sshd_override_off_path		sshd-override-off path={path}	—
+services/relays.py:2733,2967,3535	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
+services/relays.py:2866,2935	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
+services/relays.py:2974	input_filter_off		input-filter off	—
+services/relays.py:2998	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
+services/relays.py:3015	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
+services/relays.py:3017	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
+services/relays.py:3026	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
+services/relays.py:3054	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
+services/relays.py:3098	ssh_port_since		ssh-port-{keep} since={since}	—
+services/relays.py:3098	keep		keep	—
+services/relays.py:3098	resume		resume	—
+services/relays.py:3118	ssh_port_set_port_2		ssh-port-set port={port}	—
+services/relay_ssh.py:97	risk_0_39		(?: risk=(?:-|{pkg_label}(?:,{pkg_label}){{0,39}}))?	—
+services/relay_ssh.py:251	jump_key_open		jump key={fields} open={entries}	—
+services/relay_ssh.py:274	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
+services/relay_ssh.py:313	sha256	Карточка relay: связь по SSH	SHA256:{digest} ({key_labels})	SHA256:{digest} ({key_labels})
+services/relay_ssh.py:547	ssh	Карточка relay: связь по SSH	ssh: {last}	ssh: {last}
 services/host_check.py:100	row_field_not_string		row field {name} is not a string	—
 services/host_check.py:109	not_json_2	Состояние хоста	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
 services/host_check.py:111	not_json_object	Состояние хоста	not a JSON object	файл повреждён (не JSON)

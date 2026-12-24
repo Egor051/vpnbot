@@ -208,7 +208,8 @@ async def test_enqueue_waits_its_turn_without_duplicates_and_the_carrying_one_is
         await world.svc.start_relays(ADMIN, [5], "security")
     assert caught.value.key == "packages_relay_busy" and caught.value.params == {"name": "ru3"}
     assert await world.svc.enqueue(ADMIN, [5], "security", chat_id=10, message_id=21) == Queued("ru3", ("ru5",), 0)
-    assert (await world.svc.enqueue(ADMIN, [5, 5, 3], "all", chat_id=10, message_id=22)).added == (), "one place each"
+    again = await world.svc.enqueue(ADMIN, [5, 5, 3], "all", chat_id=10, message_id=22)
+    assert again.added == () and again.changed == ("ru5",), "one place each, the wider set"
     assert await world.svc.enqueue(ADMIN, [6], "security", chat_id=10, message_id=23) == Queued("ru3", ("ru6",), 0)
     chain = await world.svc.running_chain()
     assert chain is not None and [(e.relay_id, e.scope) for e in chain.queue] == [(6, "security"), (5, "all")]
@@ -217,7 +218,7 @@ async def test_enqueue_waits_its_turn_without_duplicates_and_the_carrying_one_is
     await world.settle()
     assert upgraded(world) == ["3", "6", "5"], "it carries the others' traffic: last"
     assert [(r.relay_id, r.message_id) for r in world.reports if r.kind == "done"] == [(3, 20), (6, 23), (5, 21)]
-    assert [r["details"]["names"] for r in world.audit.rows if r["action"] == "relay_packages_queued"] == [["ru5"], ["ru6"]]
+    assert [r["details"]["names"] for r in world.audit.rows if r["action"] == "relay_packages_queued"] == [["ru5"], ["ru5"], ["ru6"]]
 
 
 async def test_a_queue_is_for_a_superadmin_and_known_relays(tmp_path: Path) -> None:
@@ -304,7 +305,7 @@ async def test_the_summary_is_written_after_a_check_and_after_a_run(tmp_path: Pa
     world = three(tmp_path)
     world.relays.checks[3] = {**CHECK, "checked_at": STARTED + 500}
     shown = await world.svc.refresh_relay(ADMIN, 3, "ru3")
-    assert shown is not None and shown.names["security"] == ("openssl",)
+    assert shown is not None and [p.name for p in shown.packages if p.security and not p.kernel] == ["openssl"]
     kept = world.relays.recorded[3]
     assert kept["checked_at"] == STARTED + 500 and kept["counts"]["security"] == 1 and "names" not in kept
     menu = relay_packages(managed(3, "ru3", kept))

@@ -69,8 +69,9 @@ def test_the_plan_keeps_the_check_and_a_broken_source_is_yellow(host: PkgWizardH
     assert outcome(events) == "planned"
     plan = event(events, "plan")
     assert plan["blocked"] is False and plan["noop"] is False and plan["count"] == 4 and plan["scope"] == "security"
-    assert "libc6 2.35-0ubuntu3.6 → 2.35-0ubuntu3.7 [security]" in plan["text"]
-    assert "not in this run: 2 package(s) (not security, or held)" in plan["text"]
+    assert "🔴 libc6 2.35-0ubuntu3.6 → 2.35-0ubuntu3.7 [security]\n    every program uses it" in plan["text"]
+    assert "labels: 🔴 3 · 🟡 1 · 🟢 0" in plan["text"]
+    assert "not in this run: 2 package(s) (outside your choice, or held)" in plan["text"]
     levels = keyed(events)
     assert levels["source"] == ["yellow"] and levels["dpkg_lock"] == ["green"] and levels["kept_back"] == ["yellow"]
     check = json.loads(host.file("/var/lib/vpn-pkg-update/check.json").read_text(encoding="utf-8"))
@@ -133,15 +134,18 @@ def test_nothing_in_the_scope_is_a_plan_without_a_confirmation(host: PkgWizardHo
 
 
 def test_a_plan_past_the_kept_list_counts_every_package(host: PkgWizardHost) -> None:
-    """More packages than the engine keeps (MAX_PACKAGES): the plan's count and «… and N
-    more» are of the whole simulation, the security ones at its very end included."""
+    """More packages than the engine keeps (MAX_PACKAGES): the plan sees the whole simulation,
+    the security ones at its very end included, and says how many more there are."""
     others = [f"Inst lib{i:04d} [1.0-1] (1.0-2 Ubuntu:22.04/jammy-updates [amd64])" for i in range(450)]
     tail = ["Inst openssl [3.0.2-0ubuntu1.15] (3.0.2-0ubuntu1.18 Ubuntu:22.04/jammy-security [amd64])"]
     host.put("apt-sim", "\n".join(others + tail) + "\n")
     plan = event(run_phase(host, 6, "packages", "plan", "scope=security"), "plan")
     assert plan["count"] == 1 and plan["noop"] is False
-    assert "to install: 1 package(s)" in plan["text"] and "… and 1 more" in plan["text"]
+    assert "to install: 1 package(s)" in plan["text"] and "🟡 openssl " in plan["text"]
     assert "not in this run: 450 package(s)" in plan["text"]
+    plan = event(run_phase(host, 7, "packages", "plan", "scope=all"), "plan")
+    assert plan["count"] == 451 and "🟡 openssl " in plan["text"], "the higher labels first"
+    assert "… and 421 more" in plan["text"]
 
 
 def test_unattended_upgrades_on_is_shown(host: PkgWizardHost) -> None:
@@ -160,7 +164,9 @@ def test_execute_installs_the_security_packages_and_reports(host: PkgWizardHost)
     events = run_phase(host, 6, "packages", "execute", "scope=security")
     assert outcome(events) == "succeeded", events
     argv = (host.bin.parent / "apt-run-argv").read_text(encoding="utf-8").split()
-    assert argv[-6:] == ["install", "--only-upgrade", "libc6", "libc-bin", "openssl", "linux-image-generic"]
+    assert argv[-2:] == ["--with-new-pkgs", "upgrade"]
+    pins = next(Path(a.partition("=")[2]) for a in argv if a.startswith("Dir::Etc::Preferences="))
+    assert "Package: curl linux-image-5.15.0-131-generic\n" in pins.read_text(encoding="utf-8"), "not security: as they are"
     assert "Dpkg::Options::=--force-confold" in argv
     levels = keyed(events)
     assert levels["conffiles"] == ["yellow"]
@@ -212,7 +218,7 @@ def test_apt_failing_fails_the_run_and_nothing_is_rolled_back(host: PkgWizardHos
 def test_the_launcher_knows_the_mode_and_its_scope(host: PkgWizardHost) -> None:
     assert host.launcher("launch", "--mode", "packages", "--run", "11", "--phase", "plan").returncode == 0
     (call,) = host.calls_of("systemd-run")
-    assert call.endswith("--phase plan --param check=0 --param repair=0 --param scope=security")
+    assert call.endswith("--phase plan --param check=0 --param repair=0 --param risk= --param scope=security")
     refused = host.launcher("launch", "--mode", "packages", "--run", "12", "--phase", "plan", "--param", "scope=dist-upgrade")
     assert refused.returncode == 2
 

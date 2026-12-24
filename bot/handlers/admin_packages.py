@@ -2,12 +2,14 @@
 
 SUPERADMIN only. The callbacks are bot/packages_views.py's list. The main server's upgrade
 is a run of the wizard's ``packages`` mode — its plan (a fresh check), then «✅ Применить»
-(bot/handlers/admin_wizard.py), both behind TOTP ``wizard_packages``; a relay's upgrade
-starts on the relay (TOTP ``packages_relay``) and its report lands in this message
-(services/packages.py follows it, across the bot's restart). While another relay is upgraded
+(bot/handlers/admin_wizard.py), both behind TOTP ``wizard_packages``; a relay's shows its plan,
+starts on the relay behind TOTP ``packages_relay``, and its report lands in this message
+(services/packages.py follows it, across the bot's restart). main goes last: while relays wait
+for their 🔴 packages, main's say so first. While another relay is upgraded
 the screen says which one and offers the queue button; a start that is refused after the screen
 said «запускается» puts the reason in its place. The setting is TOTP
-``packages_settings``: ``auto_security`` installs without asking.
+``packages_settings``: ``auto_security`` installs without asking; so are the admin's own labels:
+they decide what «всё, кроме 🔴» and «только 🟢» install.
 """
 
 from __future__ import annotations
@@ -18,13 +20,28 @@ from typing import cast
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.container import Services
+from bot.fsm.states import PackagesStates
 from bot.guards import require_superadmin
-from bot.handlers.common import answer_callback_error, service_error_text, show_callback_error
+from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text, show_callback_error
 from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.packages_plan_views import (
+    label_ask_keyboard,
+    label_keyboard,
+    label_text,
+    labels_keyboard,
+    labels_text,
+    plan_keyboard,
+    plan_text,
+    relays_first,
+    relays_plan_keyboard,
+    relays_plan_text,
+)
+from bot.packages_question import FILE_NAME, message_part, question
 from bot.packages_views import (
+    ago_text,
     back_keyboard,
     host_keyboard,
     host_text,
@@ -33,15 +50,18 @@ from bot.packages_views import (
     packages_text,
     queue_offer,
     queued_text,
+    relays_keyboard,
 )
-from bot.private_chat import ensure_private_callback
+from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.totp_gate import require_totp
 from bot.wizard_views import mode_title, run_view
 from i18n import t
 from models.dto import WizardRun
 from services.errors import InvalidOperation, ServiceError
+from services.package_labels import ICONS, RISKS, checked_name
 from services.packages import MODES, HostPackages, PackagesService, RunningChain
 from services.wizard import WizardService
+from utils.display_time import when
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -99,16 +119,30 @@ async def packages_menu(callback: CallbackQuery, state: FSMContext, services: Se
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^pkg:h:(main|[1-9][0-9]{0,9})$"))
+async def _listed(service: PackagesService, actor: int, target: str, *, kept: bool = False) -> tuple[HostPackages | None, str]:
+    """A host with every package of its last check: main's file, a relay asked over ssh."""
+    if target == "main":
+        return await service.main(), "main"
+    for relay, _ in await service.relays_overview():
+        if str(relay.id) == target:
+            return await service.relay_host(actor, relay, kept=kept), relay.name
+    raise ServiceError("relay не найден", key="err_relay_not_found")
+
+
+@router.callback_query(F.data.regexp(r"^pkg:h:(main|[1-9][0-9]{0,9})(:[0-9]{1,2})?$"))
 async def packages_host(callback: CallbackQuery, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
-        assert callback.data is not None
-        target = callback.data.rsplit(":", 1)[-1]
-        host, name = await _host(_service(services), target)
+        assert callback.data is not None and callback.from_user is not None
+        parts = callback.data.split(":")
+        target, page = parts[2], int(parts[3]) if len(parts) > 3 else 0
+        service = _service(services)
+        await _host(service, target)  # still there: a refusal after the answer below would not be seen
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, host_text(host, name), reply_markup=host_keyboard(host, target))
+        host, name = await _listed(service, callback.from_user.id, target, kept=len(parts) > 3)
+        await safe_edit_message_text(callback.message, host_text(host, name, page=page),
+                                     reply_markup=host_keyboard(host, target, page))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -208,24 +242,72 @@ async def _start_relays(callback: CallbackQuery, service: PackagesService, targe
             await _offer_queue(callback, service, running, target, relay_ids, scope, repair=repair)
 
 
-@router.callback_query(F.data.regexp(r"^pkg:(go|fix):(main|[1-9][0-9]{0,9}):(security|all)$"))
-async def packages_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """The upgrade of one host: main — the wizard's plan; a relay — started there. ``fix``:
-    «🩹 Доделать» — `dpkg --configure -a` before it."""
+async def _start_main(callback: CallbackQuery, state: FSMContext, services: Services, scope: str, *, repair: bool = False) -> None:
+    """main's plan: a run of the wizard's ``packages`` mode, behind its TOTP."""
+    assert callback.from_user is not None and callback.message is not None
+    if await _wizard(services).active() is None and not await require_totp(callback, state, services, action="wizard_packages"):
+        return
+    service = _service(services)
+    actor, chat, message = callback.from_user.id, callback.message.chat.id, callback.message.message_id
+    await _main_run(callback, services, lambda: service.start_main(actor, scope, chat_id=chat, message_id=message, repair=repair))
+
+
+@router.callback_query(F.data.regexp(r"^pkg:(go|now):main:(all|nored|green|security)$"))
+async def packages_go_main(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """main's upgrade: the wizard's plan. ``go`` with 🔴 packages while relays still wait for theirs
+    says first that main goes last; ``now``: main all the same."""
     try:
         if not await _guard(callback, services):
             return
-        assert callback.data is not None and callback.from_user is not None and callback.message is not None
+        assert callback.data is not None
+        _p, what, _main, scope = callback.data.split(":")
+        waiting = await _service(services).relays_before_main(scope) if what == "go" else []
+        if waiting:
+            await safe_callback_answer(callback)
+            text, markup = relays_first(waiting, scope)
+            await safe_edit_message_text(callback.message, text, reply_markup=markup)
+            return
+        await _start_main(callback, state, services, scope)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^pkg:go:([1-9][0-9]{0,9}):(all|nored|green|security)$"))
+async def packages_plan(callback: CallbackQuery, services: Services) -> None:
+    """What the upgrade would install on a relay: simulated there, nothing is changed."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None and callback.from_user is not None
+        _p, _go, target, scope = callback.data.split(":")
+        service = _service(services)
+        _host_now, name = await _host(service, target)
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, t("packages_planning", name=h(name)))
+        try:
+            plan = await service.plan_relay(callback.from_user.id, int(target), scope)
+        except Exception as exc:
+            await show_callback_error(callback, exc, back_keyboard())
+            return
+        checked = f"{when(plan.checked_at)} ({ago_text(plan.checked_at)})"
+        await safe_edit_message_text(callback.message, plan_text(plan, checked), reply_markup=plan_keyboard(plan))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^pkg:(ok|fix):(main|[1-9][0-9]{0,9}):(all|nored|green|security)$"))
+async def packages_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The upgrade of one host: a relay — started there. ``fix``: «🩹 Доделать» —
+    `dpkg --configure -a` before it; main's is the wizard's run."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None
         _p, what, target, scope = callback.data.split(":")
         repair = what == "fix"
         service = _service(services)
         if target == "main":
-            if await _wizard(services).active() is None and not await require_totp(
-                    callback, state, services, action="wizard_packages"):
-                return
-            actor, chat, message = callback.from_user.id, callback.message.chat.id, callback.message.message_id
-            await _main_run(callback, services, lambda: service.start_main(
-                actor, scope, chat_id=chat, message_id=message, repair=repair))
+            await _start_main(callback, state, services, scope, repair=repair)
             return
         if not await require_totp(callback, state, services, action="packages_relay"):
             return
@@ -237,9 +319,44 @@ async def packages_go(callback: CallbackQuery, state: FSMContext, services: Serv
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^pkg:all:(security|all)$"))
+@router.callback_query(F.data == "pkg:rel")
+async def packages_relays(callback: CallbackQuery, services: Services) -> None:
+    """Every relay at once: which packages."""
+    try:
+        if not await _guard(callback, services):
+            return
+        relays = await _service(services).relays_overview()
+        if not relays:
+            await safe_callback_answer(callback, t("packages_no_relays"), show_alert=True)
+            return
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, t("packages_relays_ask"), reply_markup=relays_keyboard(
+            any(host is not None and host.labelled for _, host in relays)))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^pkg:all:(all|nored|green|security)$"))
+async def packages_plan_relays(callback: CallbackQuery, services: Services) -> None:
+    """Every relay: in which order, how many packages, main last."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None and callback.from_user is not None
+        scope = callback.data.rsplit(":", 1)[-1]
+        order = await _service(services).plan_relays(callback.from_user.id)
+        if not order:
+            await safe_callback_answer(callback, t("packages_no_relays"), show_alert=True)
+            return
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, relays_plan_text(order, scope), reply_markup=relays_plan_keyboard(scope))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^pkg:allok:(all|nored|green|security)$"))
 async def packages_all_relays(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """Every relay, one at a time (the service puts the one that carries the others last); the progress edits this message."""
+    """Every relay, one at a time (the service keeps the order); the progress edits this message."""
     try:
         if not await _guard(callback, services):
             return
@@ -258,7 +375,7 @@ async def packages_all_relays(callback: CallbackQuery, state: FSMContext, servic
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^pkg:q:(all|[1-9][0-9]{0,9}):(security|all)(:fix)?$"))
+@router.callback_query(F.data.regexp(r"^pkg:q:(all|[1-9][0-9]{0,9}):(all|nored|green|security)(:fix)?$"))
 async def packages_queue(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """The queue button: after the relay that is upgraded now (it ended meanwhile: started at once)."""
     try:
@@ -303,5 +420,118 @@ async def packages_settings(callback: CallbackQuery, state: FSMContext, services
         settings = await service.set_mode(callback.from_user.id, MODES[(MODES.index(current.mode) + 1) % len(MODES)])
         await safe_callback_answer(callback, t("packages_mode_set", mode=mode_label(settings.mode)))
         await _show_menu(callback, service)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^pkg:ai:(main|[1-9][0-9]{0,9})$"))
+async def packages_ai(callback: CallbackQuery, services: Services) -> None:
+    """The question for a neural network: a message to copy and the whole of it as a file."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None and callback.from_user is not None
+        target = callback.data.rsplit(":", 1)[-1]
+        service = _service(services)
+        host, _name = await _listed(service, callback.from_user.id, target, kept=True)
+        if host is None or not host.packages:
+            await safe_callback_answer(callback, t("packages_ai_empty"), show_alert=True)
+            return
+        role = "main"
+        if target != "main":
+            role = next("internal" if relay.internal else "external" for relay, _ in await service.relays_overview()
+                        if str(relay.id) == target)
+        await safe_callback_answer(callback)
+        text = question(host, role)
+        part, cut = message_part(text)
+        message = cast(Message, callback.message)
+        await message.answer(f"<pre>{h(part)}</pre>" + (t("packages_ai_cut") if cut else ""))
+        await message.answer_document(BufferedInputFile(text.encode("utf-8"), filename=FILE_NAME), caption=t("packages_ai_caption"))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+# ── the admin's labels ───────────────────────────────────────────────────────
+NAME = r"[a-z0-9][a-z0-9+.-]{1,54}"
+
+
+async def _label_screen(service: PackagesService, name: str) -> tuple[str, InlineKeyboardMarkup]:
+    own = (await service.labels()).get(name)
+    return label_text(name, own, await service.find_package(name)), label_keyboard(name, own)
+
+
+@router.callback_query(F.data == "pkg:lab")
+async def packages_labels(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    try:
+        if not await _guard(callback, services):
+            return
+        await state.clear()
+        await safe_callback_answer(callback)
+        labels = await _service(services).labels()
+        await safe_edit_message_text(callback.message, labels_text(labels), reply_markup=labels_keyboard(labels))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data == "pkg:lab:new")
+async def packages_label_new(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The name is typed: a package need not be in today's updates."""
+    try:
+        if not await _guard(callback, services):
+            return
+        await state.set_state(PackagesStates.label_name)
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, t("packages_label_ask"), reply_markup=label_ask_keyboard())
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.message(PackagesStates.label_name)
+async def packages_label_name(message: Message, state: FSMContext, services: Services) -> None:
+    try:
+        if message.from_user is None or not await ensure_private_message(message, t("admin_private_only_text")):
+            return
+        await require_superadmin(services, message.from_user.id)
+        try:
+            name = checked_name(message.text or "")
+        except ServiceError as exc:
+            await message.answer(h(service_error_text(exc)), reply_markup=label_ask_keyboard())
+            return
+        await state.clear()
+        text, markup = await _label_screen(_service(services), name)
+        await message.answer(text, reply_markup=markup)
+    except Exception as exc:
+        await answer_message_error(message, exc)
+
+
+@router.callback_query(F.data.regexp(rf"^pkg:l:{NAME}$"))
+async def packages_label(callback: CallbackQuery, services: Services) -> None:
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None
+        await safe_callback_answer(callback)
+        text, markup = await _label_screen(_service(services), callback.data.removeprefix("pkg:l:"))
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(rf"^pkg:ls:[ryg0]:{NAME}$"))
+async def packages_label_set(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The admin's own label (0 — by the rules again): it decides what the sets by label install."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None and callback.from_user is not None
+        if not await require_totp(callback, state, services, action="packages_settings"):
+            return
+        _p, _ls, letter, name = callback.data.split(":", 3)
+        service = _service(services)
+        risk = next((r for r in RISKS if r[0] == letter), None)
+        labels = await service.set_label(callback.from_user.id, name, risk)
+        await safe_callback_answer(callback)
+        notice = t("packages_label_set", icon=ICONS[risk], name=h(name)) if risk else t("packages_label_reset", name=h(name))
+        await safe_edit_message_text(callback.message, labels_text(labels, notice), reply_markup=labels_keyboard(labels))
     except Exception as exc:
         await answer_callback_error(callback, exc)

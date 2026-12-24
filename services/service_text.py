@@ -195,6 +195,12 @@ def service_text(record: Mapping[str, object], key: str = "text") -> ServiceText
     return ServiceText(raw, msg, args)
 
 
+def coded_phrase(code: str, **args: object) -> ServiceText:
+    """The phrase *code* of a helper (i18n/service_en.py), as the helper itself says it with *args*."""
+    text = service_en.PHRASES[f"svc_{code}"]
+    return ServiceText(text.format(**args), code, args)
+
+
 def error_said(exc: BaseException) -> ServiceText:
     """A service's error as a text for another error or a report: ``str(exc)`` for the log and
     the audit, the error's own catalogue string for the reader."""

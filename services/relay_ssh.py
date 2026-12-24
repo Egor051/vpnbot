@@ -91,6 +91,10 @@ _JUMP_OPEN = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}"
 # `failover-set` / `probe` (docs/failover.md): an upstream, a target.
 _VIA = r"[a-z0-9][a-z0-9-]{0,31}@[A-Za-z0-9.-]{1,253}"
 _PROBE = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}/[A-Za-z0-9.-]{1,253}"
+# `pkg-…`: the scopes and the admin's labels of the OS packages (docs/packages.md).
+_PKG_SCOPES = r"(?:security|all|nored|green)"
+_PKG_LABEL = r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg]"
+_PKG_RISK = rf"(?: risk=(?:-|{_PKG_LABEL}(?:,{_PKG_LABEL}){{0,39}}))?"
 # The whitelist of scripts/vpn-relay-agent, again: nothing else is ever sent.
 # tests/test_relay_jump.py runs both on the same requests.
 _REQUEST = re.compile(
@@ -98,7 +102,8 @@ _REQUEST = re.compile(
     r"|ssh-port-finish port=[0-9]{1,5} since=[0-9]{1,12}|ssh-port-keep since=[0-9]{1,12}"
     r"|ssh-port-resume since=[0-9]{1,12}|ssh-port-set port=[0-9]{1,5}|sshd-check|update-log"
     r"|check-sni sni=[A-Za-z0-9.-]{1,253}|authorized-key-add|reboot-offset-set minutes=[0-9]{1,3}"
-    r"|pkg-check(?: refresh=[01])?|pkg-upgrade scope=(?:security|all)(?: repair=1)?|pkg-status"
+    rf"|pkg-check(?: refresh=[01])?{_PKG_RISK}|pkg-plan scope={_PKG_SCOPES}{_PKG_RISK}"
+    rf"|pkg-upgrade scope={_PKG_SCOPES}(?: repair=1)?{_PKG_RISK}|pkg-status"
     r"|sshd-override-off path=/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
     r"|apply target=[A-Za-z0-9.-]{1,253} tcp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7} udp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"
     r"(?: opt=(?:none|[0-9]{1,5}(?:,[0-9]{1,5}){0,7}))?"

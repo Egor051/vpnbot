@@ -201,6 +201,9 @@ _SID_RE = re.compile(r"^(?:[0-9a-f]{2}){1,8}$")
 # Parameter kind "tag": a core's release tag — Xray's vX.Y.Z, Hysteria2's app/vX.Y.Z — or ""
 # (the latest stable release). Which form a component takes is the «core» helper's check.
 _TAG_PARAM_RE = re.compile(r"^(?:app/)?v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
+# Parameter kind "labels": the admin's labels of packages (scripts/vpn-pkg-update --risk).
+_LABELS_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg](?:,[a-z0-9][a-z0-9+.-]{1,54}:[ryg])*")
+MAX_LABELS = 40
 STEPS = ("plan", "apply", "verify", "rollback")
 # The bot's answers to ask_bot (its RuntimeDirectory, deploy/vpn-bot.service).
 BOT_ANSWER_DIR = "/run/vpn-bot/wizard"
@@ -223,7 +226,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -282,6 +285,10 @@ class Param:
         if self.kind == "tag":
             if raw and not _TAG_PARAM_RE.match(raw):
                 raise WizardError(phrase("must_release_tag_vx_y_z", "must be a release tag (vX.Y.Z or app/vX.Y.Z)"), 2)
+            return raw
+        if self.kind == "labels":
+            if raw and raw != "-" and (not _LABELS_RE.fullmatch(raw) or raw.count(",") >= MAX_LABELS):
+                raise WizardError(phrase("must_package_labels", "must be package labels (NAME:r|y|g, comma-separated) or «-»"), 2)
             return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
@@ -449,7 +456,8 @@ MODES: dict[str, Mode] = {
         params={"delay": Param("int", "60", minimum=30, maximum=600)},
         timeouts={"plan": 120, "apply": 120, "verify": 60, "rollback": 60},
     ),
-    # «📦 Пакеты» (docs/packages.md): the OS packages of this host, security only or all —
+    # «📦 Пакеты» (docs/packages.md): the OS packages of this host — security only, all, or up to
+    # a label (nored, green; `risk`: the admin's own labels) —
     # plan = a fresh check (scripts/vpn-pkg-update: apt-get update, the simulated upgrade, the
     # dpkg lock, dpkg --audit, free space); apply = its `run` (DEBIAN_FRONTEND=noninteractive,
     # --force-confold, needrestart's services restarted — the bot's own too: this unit outlives
@@ -457,8 +465,8 @@ MODES: dict[str, Mode] = {
     "packages": Mode(
         helper="vpn-bot-wizard-packages",
         read_only=False,
-        params={"scope": Param("enum", "security", choices=("security", "all")), "repair": Param("bool", "0"),
-                "check": Param("bool", "0")},
+        params={"scope": Param("enum", "security", choices=("security", "all", "nored", "green")), "repair": Param("bool", "0"),
+                "check": Param("bool", "0"), "risk": Param("labels", "")},
         timeouts={"plan": 900, "apply": 5400, "verify": 300, "rollback": 60},
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY — the listeners, WARP's routes and

@@ -62,12 +62,16 @@ everything else is refused with exit 2 before anything is read or changed:
     check-sni sni=<dns name>              RELAY_CHECK_SNI in .env — the name `vpn-relay-apply
                                           check` does its verified TLS handshake to main
                                           with — kept only when that check passes (below)
-    pkg-check [refresh=1]                 the OS packages (docs/packages.md): the daily
+    pkg-check [refresh=1] [risk=<labels>] the OS packages (docs/packages.md): the daily
                                           check of vpn-pkg-update, or a fresh one
-    pkg-upgrade scope=security|all [repair=1]
+    pkg-plan scope=<scope> [risk=<labels>]
+                                          what that upgrade would install, what comes along
+                                          and what is left out; nothing is changed
+    pkg-upgrade scope=security|all|nored|green [repair=1] [risk=<labels>]
                                           the network check (dns / egress refuse it), then
                                           the upgrade in vpn-pkg-update.service, not waited
-                                          for; repair=1: `dpkg --configure -a` first
+                                          for; repair=1: `dpkg --configure -a` first;
+                                          risk: the admin's labels (name:r|y|g,… or -)
     pkg-status                            that upgrade's run.json, its unit, its process and —
                                           when it broke — why, read-only
     failover-set sni=<name> [port=<n>] fails=<n> window=<s> interval=<s> back=<s|0> [via=<id>@<host>[,...]]
@@ -367,7 +371,10 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # own name, so the name it forwards to can change without a switch; `probe deep=1` (32 KB).
 # 18: `failover-drill` — an internal relay goes through a spare for two minutes on purpose and
 # returns by itself; `failover.state.drill` in `status` says how it went.
-AGENT_VERSION = "18"
+# 19: the labels of the OS packages (what an update may break, scripts/vpn-pkg-update):
+# `pkg-plan`; `pkg-upgrade scope=nored|green`; `risk=` with the labels the admin set in the bot,
+# kept on the relay; `packages` in `status` counts the packages by label (`risks`).
+AGENT_VERSION = "19"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -541,6 +548,10 @@ _PROBE = rf"{_HOST}:[0-9]{{1,5}}/{_HOST}"
 # A drop-in of sshd directly in /etc/ssh/sshd_config.d: a plain name, never a glob.
 _SSHD_DROPIN = r"/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
 # services/relay_ssh.py _REQUEST is the same list (tests/test_relay_jump.py runs both).
+# The scopes and the labels of scripts/vpn-pkg-update (SCOPES, _OWN_RE, MAX_OWN).
+_PKG_SCOPES = r"security|all|nored|green"
+_PKG_LABEL = r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg]"
+_PKG_RISK = rf"(?: risk=(?P<risk>-|{_PKG_LABEL}(?:,{_PKG_LABEL}){{0,39}}))?"
 WHITELIST: dict[str, re.Pattern[str]] = {
     # A bare `hello`: the token on stdin (v8). With the token: deprecated, older bots.
     "hello": re.compile(rf"hello(?: (?P<token>{_TOKEN_RE}))?"),
@@ -568,8 +579,9 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     # The key itself is ONE line on stdin (v10): never in the request.
     "authorized-key-add": re.compile(r"authorized-key-add"),
     "reboot-offset-set": re.compile(r"reboot-offset-set minutes=(?P<minutes>[0-9]{1,3})"),
-    "pkg-check": re.compile(r"pkg-check(?: refresh=(?P<refresh>[01]))?"),
-    "pkg-upgrade": re.compile(r"pkg-upgrade scope=(?P<scope>security|all)(?: repair=(?P<repair>1))?"),
+    "pkg-check": re.compile(rf"pkg-check(?: refresh=(?P<refresh>[01]))?{_PKG_RISK}"),
+    "pkg-plan": re.compile(rf"pkg-plan scope=(?P<scope>{_PKG_SCOPES}){_PKG_RISK}"),
+    "pkg-upgrade": re.compile(rf"pkg-upgrade scope=(?P<scope>{_PKG_SCOPES})(?: repair=(?P<repair>1))?{_PKG_RISK}"),
     "pkg-status": re.compile(r"pkg-status"),
     "failover-set": re.compile(
         rf"failover-set sni=(?P<sni>{_HOST})(?: port=(?P<port>[0-9]{{1,5}}))? fails=(?P<fails>[0-9]{{1,2}}) window=(?P<window>[0-9]{{1,4}})"
@@ -1147,7 +1159,8 @@ def _pkg_broken_run() -> str:
             return ""
     elif state != "failed" or run_now.get("reason") not in ("crashed", "stopped"):
         return ""
-    return "all" if run_now.get("scope") == "all" else "security"
+    scope = run_now.get("scope")
+    return scope if isinstance(scope, str) and re.fullmatch(_PKG_SCOPES, scope) else "security"
 
 
 def packages_summary() -> dict[str, Any]:
@@ -1178,6 +1191,8 @@ def packages_summary() -> dict[str, Any]:
         "checked_at": data.get("checked_at") if isinstance(data.get("checked_at"), int) else None,
         "ok": data.get("ok") is True,
         "counts": {k: num(counts.get(k)) for k in ("security", "kernel", "other", "kernel_security")},
+        # By what the update may break (the engine's labels); no key: an engine before them.
+        **({"risks": {k: num(obj(data["risks"]).get(k)) for k in ("green", "yellow", "red")}} if "risks" in data else {}),
         "digest": str(data.get("digest") or "")[:16],
         "sources_broken": len(broken),
         "unattended": uu.get("enabled") is True,
@@ -1954,12 +1969,15 @@ def _restore(path: Path, text: str | None, mode: int) -> None:
 
 
 def cmd_pkg_check(args: dict[str, str]) -> dict[str, Any]:
-    """`pkg-check [refresh=1]`: the daily check as it is (no apt), or a fresh one (apt-get
-    update and the simulated upgrade, under the agent's lock: never next to an update)."""
+    """`pkg-check [refresh=1] [risk=…]`: the daily check as it is (no apt), or a fresh one (apt-get
+    update and the simulated upgrade, under the agent's lock: never next to an update). With
+    *risk*, the check that is kept gets these labels of the admin's."""
     require_paired()
-    if args.get("refresh") == "1":
+    fresh, risk = args.get("refresh") == "1", args.get("risk")
+    if fresh or risk:
         with exclusive():
-            done = run([PKG_HELPER, "check", "--refresh", "--out", PKG_CHECK_OUT], timeout=900)
+            done = run([PKG_HELPER, "check", "--refresh" if fresh else "--relabel", "--out", PKG_CHECK_OUT,
+                        *(["--risk", risk] if risk else [])], timeout=900)
         data = _pkg_json(done.stdout)
         if data is None:
             raise Failed(phrase("packages_check_said_nothing_usable_exit", "the packages check said nothing usable (exit {returncode}): {out}",
@@ -1969,8 +1987,22 @@ def cmd_pkg_check(args: dict[str, str]) -> dict[str, Any]:
     return {"packages": (_pkg_json(raw) if raw else None) or {}}
 
 
+def cmd_pkg_plan(args: dict[str, str]) -> dict[str, Any]:
+    """`pkg-plan scope=… [risk=…]`: what the upgrade would install by the lists as they are (the
+    engine's `plan`: simulations, no apt-get update)."""
+    require_paired()
+    risk = args.get("risk")
+    with exclusive():
+        done = run([PKG_HELPER, "plan", "--scope", args["scope"], *(["--risk", risk] if risk else [])], timeout=900)
+    data = _pkg_json(done.stdout)
+    if data is None:
+        raise Failed(phrase("packages_check_said_nothing_usable_exit", "the packages check said nothing usable (exit {returncode}): {out}",
+                            returncode=done.returncode, out=tail(done.stderr or done.stdout, 3)))
+    return {"plan": data}
+
+
 def cmd_pkg_upgrade(args: dict[str, str]) -> dict[str, Any]:
-    """`pkg-upgrade scope=security|all [repair=1]`: the network check (dns / egress refuse it, before
+    """`pkg-upgrade scope=… [repair=1] [risk=…]`: the network check (dns / egress refuse it, before
     anything changes — the reasons `update` gives), no relay update running, then the
     engine's `start` (its own pre-checks: the dpkg lock, dpkg --audit, free space) — the
     upgrade runs in vpn-pkg-update.service, followed with `pkg-status`."""
@@ -1982,7 +2014,8 @@ def cmd_pkg_upgrade(args: dict[str, str]) -> dict[str, Any]:
             raise Failed(refusal, extra={"refused": net["result"], "net": net})
         if unit_state(f"{UPDATE_UNIT}.service") in ("active", "activating", "reloading"):
             raise Failed(phrase("update_relay_runs_now_packages_wait", "an update of this relay runs now — the packages wait for it"), extra={"refused": "busy"})
-        done = run([PKG_HELPER, "start", "--scope", args["scope"], *(["--repair"] if args.get("repair") else [])], timeout=120)
+        done = run([PKG_HELPER, "start", "--scope", args["scope"], *(["--repair"] if args.get("repair") else []),
+                    *(["--risk", args["risk"]] if args.get("risk") else [])], timeout=120)
     data = _pkg_json(done.stdout) or {}
     if done.returncode != 0:
         message = str(data.get("message") or tail(done.stderr or done.stdout, 3) or phrase("exit_2", "exit {returncode}",
@@ -2610,6 +2643,7 @@ COMMANDS = {
     "authorized-key-add": cmd_authorized_key_add,
     "reboot-offset-set": cmd_reboot_offset_set,
     "pkg-check": cmd_pkg_check,
+    "pkg-plan": cmd_pkg_plan,
     "pkg-upgrade": cmd_pkg_upgrade,
     "pkg-status": cmd_pkg_status,
     "failover-set": cmd_failover_set,

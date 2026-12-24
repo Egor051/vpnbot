@@ -38,7 +38,7 @@ the rest of a failed install):
 | `vpn-bot-wizard-reality` | Mode «🔑 Ротация REALITY» (a new X25519 key and/or shared shortId, the shortId with a grace; also the REALITY part of «Компрометация», loaded like the lib — [reality-rotation.md](reality-rotation.md)) |
 | `vpn-bot-wizard-compromise` | Mode «🚨 Компрометация» (the ticked secrets in one run: the host's part — REALITY, the TOTP key file, a leftover claim file —, the bot's through `ask_bot`, [compromise.md](compromise.md)) |
 | `vpn-bot-wizard-core` | Mode «⬆️ Xray / Hysteria2» (any GitHub release or a kept binary, or Xray's geodata, checked, tested with the live config before an atomic swap, verified, rolled back, [core-update.md](core-update.md)) |
-| `vpn-bot-wizard-packages` | Mode «📦 Пакеты ОС» (the main server's OS packages, security only or all: a fresh check and the pre-checks in the plan, apt noninteractive with the changed conffiles kept, the services on old libraries restarted, the report; no rollback — apt has none; the engine is `/usr/local/sbin/vpn-pkg-update`, [packages.md](packages.md)) |
+| `vpn-bot-wizard-packages` | Mode «📦 Пакеты ОС» (the main server's OS packages, by their risk labels: a fresh check and the pre-checks in the plan, apt noninteractive with the changed conffiles kept, the services on old libraries restarted, the report; no rollback — apt has none; the engine is `/usr/local/sbin/vpn-pkg-update`, [packages.md](packages.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -461,11 +461,11 @@ Xray's geodata is a separate run (`component=geodata`). The bot pins the version
 ### 📦 Пакеты ОС
 
 The mode `packages` (helper `vpn-bot-wizard-packages`, the engine `vpn-pkg-update` loaded as a module): parameter
-`scope` = `security` | `all`. No button in the plan list: «📦 Пакеты ОС» opens the packages screen of every host
+`scope` = `all` | `nored` (all but 🔴) | `green` | `security`, `risk` (the admin's own labels). No button in the plan list: «📦 Пакеты ОС» opens the packages screen of every host
 (main and the relays), whose main-server buttons start this mode.
 
 - **plan**: a fresh check — `apt-get update` (a broken source is a yellow line, never a failure), the simulated
-  upgrade, what the scope installs, held and kept-back packages, unattended-upgrades, a reboot already required —
+  upgrade, what the scope installs with [labels](packages.md#the-labels), what is left out and why, held and kept-back packages, unattended-upgrades, a reboot already required —
   and the pre-checks: the dpkg lock, `dpkg --audit`, free space (a red one blocks the plan). Nothing in the scope: a
   plan with nothing to confirm.
 - **apply**: the upgrade in this run's unit (needrestart may restart the bot; the unit goes on), noninteractive,
@@ -629,8 +629,8 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Compromise: the run of the ticked secrets ([compromise.md](compromise.md)) | «▶️ Составить план» and «✅ Применить» of the plan |
 | Compromise: the one broadcast of the new links | «✅ Разослать» |
 | Xray / Hysteria2: the update of a core ([core-update.md](core-update.md)) | «⬆️ Обновить …» (the plan downloads the release) and «✅ Применить» of the plan |
-| OS packages: an upgrade of the main server ([packages.md](packages.md)) | «⬆️ Только безопасность» / «⬆️ Все пакеты» (before the plan) and «✅ Применить» of the plan |
-| OS packages: an upgrade of a relay, or of every relay | «⬆️ Только безопасность» / «⬆️ Все пакеты» of a relay, «⬆️ Безопасность на всех relay» / «⬆️ Все пакеты на всех relay» |
+| OS packages: an upgrade of the main server ([packages.md](packages.md)) | «⬆️ Всё» / «⬆️ Всё, кроме 🔴» / «⬆️ Только 🟢» / «⬆️ Только security» (before the plan) and «✅ Применить» of the plan |
+| OS packages: an upgrade of a relay, or of every relay | «✅ Установить» of a relay's plan, or of the plan for all of them |
 | OS packages: the mode and the maintenance window | «⚙️ Режим», «🕒 Окно», «⏱ … ч» |
 | Restore: a full backup laid over this host | «♻️ Восстановить из бэкапа» (before the document; the document and the key check the elevation again) and «✅ Применить» of the plan |
 | Resilience: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |

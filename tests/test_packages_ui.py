@@ -77,9 +77,10 @@ def pv_host(relay_id: int) -> HostPackages:
 def test_the_host_keyboard() -> None:
     main = replace(host(), reboot_required=True)
     data = [b.callback_data for row in pv.host_keyboard(main, "main").inline_keyboard for b in row]
-    assert data == ["pkg:chk:main", "pkg:go:main:security", "pkg:go:main:all", "wiz:start:reboot", "pkg:menu"]
+    assert data == ["pkg:chk:main", "pkg:go:main:all", "pkg:go:main:nored", "pkg:go:main:green", "pkg:go:main:security",
+                    "pkg:ai:main", "wiz:start:reboot", "pkg:menu"]
     data = [b.callback_data for row in pv.host_keyboard(pv_host(3), "3").inline_keyboard for b in row]
-    assert data == ["pkg:chk:3", "pkg:go:3:security", "pkg:go:3:all", "pkg:menu"], "a relay: no reboot button"
+    assert data == ["pkg:chk:3", "pkg:go:3:all", "pkg:go:3:security", "pkg:menu"], "a relay: no reboot button; no labels: two sets"
     broken = replace(pv_host(3), repair=True, repair_scope="all")
     data = [b.callback_data for row in pv.host_keyboard(broken, "3").inline_keyboard for b in row]
     assert data[:2] == ["pkg:chk:3", "pkg:fix:3:all"] and t("packages_repair_line") in pv.host_text(broken, "ru3")
@@ -119,8 +120,8 @@ def test_the_report_offers_to_finish_only_what_can_be(over: dict[str, Any], offe
 
 @pytest.mark.parametrize(("mode", "buttons"), [
     ("notify", ["pkg:h:main"]),
-    ("confirm", ["pkg:go:main:security", "pkg:go:main:all", "pkg:h:main"]),
-    ("auto_security", ["pkg:go:main:security", "pkg:go:main:all", "pkg:h:main"]),
+    ("confirm", ["pkg:go:main:all", "pkg:go:main:security", "pkg:h:main"]),
+    ("auto_security", ["pkg:go:main:all", "pkg:go:main:security", "pkg:h:main"]),
 ])
 def test_an_updates_notice_has_the_buttons_its_mode_allows(mode: str, buttons: list[str]) -> None:
     notice = PackagesNotice("updates", host(), PackagesSettings(mode))
@@ -240,7 +241,7 @@ async def test_the_menu_and_a_host(tmp_path: Path) -> None:
     assert "ru3" in cb.message.edits[-1]
     cb = Callback("pkg:h:9")
     await admin_packages.packages_host(cb, services)  # type: ignore[arg-type]
-    assert cb.alerts[-1][1] is True, "a relay that is gone"
+    assert [show for _, show in cb.alerts] == [True], "a relay that is gone: said, not lost behind an empty answer"
 
 
 async def test_a_relays_fresh_check_is_what_the_screen_shows(tmp_path: Path) -> None:
@@ -257,13 +258,13 @@ async def test_a_relays_fresh_check_is_what_the_screen_shows(tmp_path: Path) -> 
     assert world.relays.calls == ["check 3 True"]
     text = cb.message.edits[-1]
     assert "lib0" in text and t("packages_refreshed") in text
-    assert t("packages_class_security", n=7, names="x").split("x")[0] in text
+    assert t("packages_counts", security=7, kernel=0, other=0) in text
 
 
 async def test_main_with_totp_asks_the_code_first(tmp_path: Path) -> None:
     _world, services = env(tmp_path, totp=True)
     state = fsm()
-    await admin_packages.packages_go(Callback("pkg:go:main:security"), state, services)  # type: ignore[arg-type]
+    await admin_packages.packages_go_main(Callback("pkg:go:main:security"), state, services)  # type: ignore[arg-type]
     assert services.wizard.started == []
     assert await state.get_state() == TotpStates.gate_code.state
     data = await state.get_data()
@@ -273,9 +274,9 @@ async def test_main_with_totp_asks_the_code_first(tmp_path: Path) -> None:
 async def test_main_starts_the_wizards_packages_plan(tmp_path: Path) -> None:
     _world, services = env(tmp_path)
     cb = Callback("pkg:go:main:all")
-    await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
+    await admin_packages.packages_go_main(cb, fsm(), services)  # type: ignore[arg-type]
     assert services.wizard.started == [("packages", {"chat_id": UID, "message_id": 10})]
-    assert services.wizard.raw == [{"scope": "all"}]
+    assert services.wizard.raw == [{"scope": "all", "risk": "-"}]
     assert cb.message.edits, "the screen became the run's message"
 
 
@@ -283,14 +284,14 @@ async def test_main_while_another_run_is_active(tmp_path: Path) -> None:
     _world, services = env(tmp_path)
     services.wizard.running = wizard_run(id=9, mode="update")
     cb = Callback("pkg:go:main:security")
-    await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
+    await admin_packages.packages_go_main(cb, fsm(), services)  # type: ignore[arg-type]
     assert services.wizard.started == [] and cb.alerts[-1][1] is True
 
 
 async def test_a_relay_with_totp_asks_packages_relay(tmp_path: Path) -> None:
     world, services = env(tmp_path, totp=True, relays=[managed(3, "ru3", summary())])
     state = fsm()
-    await admin_packages.packages_go(Callback("pkg:go:3:security"), state, services)  # type: ignore[arg-type]
+    await admin_packages.packages_go(Callback("pkg:ok:3:security"), state, services)  # type: ignore[arg-type]
     assert (await state.get_data())["totp_action"] == "packages_relay"
     assert not [c for c in world.relays.calls if c.startswith("upgrade")]
 
@@ -298,7 +299,7 @@ async def test_a_relay_with_totp_asks_packages_relay(tmp_path: Path) -> None:
 async def test_a_relay_starts_there(tmp_path: Path) -> None:
     world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
     world.relays.statuses[3] = [{"run": {"state": "ok", "started_at": 0}, "unit": "inactive"}]
-    cb = Callback("pkg:go:3:all")
+    cb = Callback("pkg:ok:3:all")
     await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
     assert world.relays.calls[:2] == ["before 3", f"upgrade 3 all {UID}"]
     await world.settle()
@@ -311,7 +312,7 @@ async def test_of_all_relays_the_one_that_carries_the_others_goes_last(tmp_path:
     world.relays.carrying = {2}
     for relay_id in (2, 3, 5):
         world.relays.upgrade[relay_id] = RelayPackagesRefused("busy", refused="busy", relay=str(relay_id))
-    await admin_packages.packages_all_relays(Callback("pkg:all:security"), fsm(), services)  # type: ignore[arg-type]
+    await admin_packages.packages_all_relays(Callback("pkg:allok:security"), fsm(), services)  # type: ignore[arg-type]
     assert [c.split()[1] for c in world.relays.calls if c.startswith("upgrade")] == ["3", "5", "2"]
 
 
@@ -323,7 +324,7 @@ async def test_a_refusal_after_the_screen_said_starting_takes_its_place(tmp_path
         raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
 
     world.svc.start_relays = refused
-    for data, handler in (("pkg:go:3:all", admin_packages.packages_go), ("pkg:all:all", admin_packages.packages_all_relays)):
+    for data, handler in (("pkg:ok:3:all", admin_packages.packages_go), ("pkg:allok:all", admin_packages.packages_all_relays)):
         cb = Callback(data)
         await handler(cb, fsm(), services)  # type: ignore[arg-type]
         assert len(cb.message.edits) == 2 and cb.message.edits[-1] == "❌ " + t("relay_agent_unavailable")
@@ -333,7 +334,7 @@ async def test_while_a_relay_upgrades_another_one_is_offered_the_queue(tmp_path:
     world, services = env(tmp_path, relays=[managed(3, "ru3", summary()), managed(5, "ru5", summary())])
     await world.tracked.put(TrackedOp(kind=TRACK_KIND, target="3", started_at=int(world.clock[0]), initiator=UID, chat_id=UID,
                                       message_id=99, data={"scope": "all", "name": "ru3", "actor": UID, "queue": []}))
-    cb = Callback("pkg:go:5:all")
+    cb = Callback("pkg:ok:5:all")
     await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
     assert len(cb.message.edits) == 1, "never «запускается»"
     assert "ru3" in cb.message.edits[0] and t("packages_busy_offer") in cb.message.edits[0]
@@ -342,7 +343,7 @@ async def test_while_a_relay_upgrades_another_one_is_offered_the_queue(tmp_path:
     assert "ru5" in cb.message.edits[-1]
     (op,) = await world.tracked.all()
     assert [(e["id"], e["scope"], e["message_id"]) for e in op.data["queue"]] == [(5, "all", 10)]
-    cb = Callback("pkg:go:5:security")
+    cb = Callback("pkg:ok:5:security")
     await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
     assert t("packages_busy_covered") in cb.message.edits[-1], "it waits already: no second offer"
     assert not [c for c in world.relays.calls if c.startswith("upgrade")]
@@ -352,7 +353,7 @@ async def test_a_second_press_leaves_the_progress_message_alone(tmp_path: Path) 
     world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
     await world.tracked.put(TrackedOp(kind=TRACK_KIND, target="3", started_at=int(world.clock[0]), initiator=UID, chat_id=UID,
                                       message_id=10, data={"scope": "all", "name": "ru3", "actor": UID, "queue": []}))
-    cb = Callback("pkg:go:3:all")
+    cb = Callback("pkg:ok:3:all")
     await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
     assert cb.message.edits == [] and cb.alerts == [(t("packages_relay_busy", name="ru3"), True)]
 
@@ -360,7 +361,7 @@ async def test_a_second_press_leaves_the_progress_message_alone(tmp_path: Path) 
 async def test_two_presses_at_once_start_one_upgrade(tmp_path: Path) -> None:
     world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
     world.relays.statuses[3] = [run_status("ok")]
-    first, second = Callback("pkg:go:3:all"), Callback("pkg:go:3:all")
+    first, second = Callback("pkg:ok:3:all"), Callback("pkg:ok:3:all")
     await asyncio.gather(*(admin_packages.packages_go(cb, fsm(), services) for cb in (first, second)))  # type: ignore[arg-type]
     await world.settle()
     assert len([c for c in world.relays.calls if c.startswith("upgrade")]) == 1
@@ -383,14 +384,14 @@ async def test_repair_goes_to_the_agent_and_to_the_wizard(tmp_path: Path) -> Non
     await world.settle()
     assert f"upgrade 3 security {UID} repair" in world.relays.calls
     await admin_packages.packages_go(Callback("pkg:fix:main:all"), fsm(), services)  # type: ignore[arg-type]
-    assert services.wizard.raw == [{"scope": "all", "repair": "1"}]
+    assert services.wizard.raw == [{"scope": "all", "risk": "-", "repair": "1"}]
 
 
 async def test_mains_check_only_checks(tmp_path: Path) -> None:
     _world, services = env(tmp_path, totp=True)
     cb = Callback("pkg:chk:main")
     await admin_packages.packages_check_main(cb, services)  # type: ignore[arg-type]
-    assert services.wizard.raw == [{"scope": "all", "check": "1"}], "nothing is installed: no code asked"
+    assert services.wizard.raw == [{"scope": "all", "check": "1", "risk": "-"}], "nothing is installed: no code asked"
     _world, services = env(tmp_path, superadmin=False)
     await admin_packages.packages_check_main(Callback("pkg:chk:main"), services)  # type: ignore[arg-type]
     assert services.wizard.raw == []

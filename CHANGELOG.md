@@ -59,6 +59,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   subscription address and the proxies through a relay are in «⚙️ Дополнительно». Old buttons open the new screen.
 - **«🧪 Учебная проверка»**: a relay in Russia goes through the spare server for 2 minutes and comes back, with a
   report. The relay itself ends the drill, so it comes back without the bot too (agent 18, `failover-drill`).
+- **Risk labels of OS packages** (docs/packages.md). Every package has a label with its reason — 🔴 the kernel, glibc,
+  systemd, dbus, SSH, the network, amneziawg; 🟡 TLS, nginx, SQLite, Python, what a running service has loaded, a new
+  major version or epoch; 🟢 the rest — and the plan shows `installed → new`. «🏷 Метки» sets your own label.
+- **Four sets: «Всё», «Всё, кроме 🔴», «Только 🟢», «Только security»**, with a plan before the start on a relay too. A
+  package that needs one of a higher label is left out with its group and named, never installed silently.
+- **«🤖 Скопировать для нейросети»**: a ready question about the updates, without addresses, domains, tokens or names.
+- **Agent 19**: `pkg-plan`, the sets by label and the admin's labels.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
   Russian text of `docs/releases/vX.Y.Z.md`, `install.sh` and `SHA256SUMS`. The tag appears last, when the
@@ -121,6 +128,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The packages of several servers go in a safe order**: a relay abroad nobody else goes through first, the one
+  that carries the others last, main after them; after each relay its traffic is checked, and the queue stops when it
+  no longer passes.
 - **An address the certificate does not cover is no longer given to clients**: the subscription's backup address
   and the `fallback-url` through the external relay. It is given by itself once a certificate covers it, and
   while the certificate cannot be read the previous decision stands. The check from Russia and its alert lead
