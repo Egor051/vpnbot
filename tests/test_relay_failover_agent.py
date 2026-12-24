@@ -1,6 +1,6 @@
 """The relay agent's failover requests, its units and the package the switch needs.
 
-docs/relay-roles.md. The agent (scripts/vpn-relay-agent, v15) hands the bot's settings to
+docs/failover.md. The agent (scripts/vpn-relay-agent, v15) hands the bot's settings to
 vpn-relay-failover and its state back; here the helper is a stub that keeps its argv (the
 helper itself: tests/test_relay_failover.py). Then: the timer pair the deploy installs, and
 relay_ensure_conntrack of scripts/deploy.sh.
@@ -162,12 +162,24 @@ def test_pin_names_one_upstream(host: FailoverHost) -> None:
         assert host.run(wrong)[0] == 2, wrong
 
 
+def test_a_drill_names_one_upstream_and_the_seconds(host: FailoverHost) -> None:
+    host.answers["drill"] = (0, {"ok": True})
+    rc, payload = host.run("failover-drill to=he2 seconds=120")
+    assert rc == 0 and host.helper_calls() == [f"{HELPER} drill he2 120"], payload
+    host.answers["drill"] = (4, {"ok": False, "reason": "backup_dead", "stage": "cut", "error": "timed out"})
+    rc, payload = host.run("failover-drill to=he2 seconds=120")
+    assert rc == 4 and (payload["refused"], payload["stage"]) == ("backup_dead", "cut")
+    for wrong in ("failover-drill", "failover-drill to=he2", "failover-drill to=he2 seconds=1200", "failover-drill to=he2 seconds=-1",
+                  "failover-drill seconds=120 to=he2", "failover-drill to=he2;id seconds=120"):
+        assert host.run(wrong)[0] == 2, wrong
+
+
 def test_a_helper_that_is_busy(host: FailoverHost) -> None:
     host.answers["off"] = (5, {"ok": False, "reason": "busy", "error": "another run is in progress"})
     assert host.run("failover-off")[0] == 5
 
 
-@pytest.mark.parametrize("request_", ["failover-off", "failover-return", "failover-pin to=he2", "probe targets=a.example.com:443/a.example.com",
+@pytest.mark.parametrize("request_", ["failover-off", "failover-return", "failover-pin to=he2", "failover-drill to=he2 seconds=120", "probe targets=a.example.com:443/a.example.com",
                                       "failover-set sni=www.example.com fails=3 window=180 interval=600 back=0"])
 def test_nothing_before_the_pairing(tmp_path: Path, request_: str) -> None:
     host = FailoverHost(tmp_path)

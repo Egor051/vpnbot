@@ -1,8 +1,8 @@
-"""Text of the «🛟 Режим фолбэка» screens (admin panel → «🛰 Relay»).
+"""Texts about the DNS names the bot switches: «🛡 Отказоустойчивость» → «⚙️ Дополнительно»
+(docs/failover.md «The DNS names»). The section's own screens: bot/resilience.py.
 
 Kept apart from the handlers (bot/handlers/admin_fallback.py) so the screens can be
 rendered and tested without aiogram, the way bot/relays.py does it for relays.
-docs/relay-roles.md «The DNS names».
 """
 
 from __future__ import annotations
@@ -26,17 +26,9 @@ from services.fallback import (
     name_settled,
 )
 from services.proxy_endpoint import ProxyEndpoint, ProxyEndpoints
+from services.service_text import said_params, say_short
 from utils.display_time import DATETIME_S, when
 from utils.formatting import code, h
-
-
-def fallback_state_line(overview: FallbackOverview) -> str:
-    """The one line of the relay list: the names at main / at a spare / not finished."""
-    if overview.state == "partial":
-        return t("fb_line_partial", count=len(overview.pending))
-    if overview.state == "on":
-        return t("fb_line_on", spare=h(overview.spare.name if overview.spare is not None else "—"))
-    return t("fb_line_off")
 
 
 def _name_line(name: FailoverName, overview: FallbackOverview) -> str:
@@ -52,54 +44,16 @@ def _name_line(name: FailoverName, overview: FallbackOverview) -> str:
         )
     line = f"{icon} {code(name.name)} — {where}"
     if name.last_error:
-        line += "\n   " + t("fb_name_error", error=h(name.last_error[:200]))
+        line += "\n   " + t("fb_name_error", error=h(say_short(name.last_error, 200)))
     return line
 
 
-def fallback_text(overview: FallbackOverview, notice: str | None = None) -> str:
-    lines: list[str] = []
-    if notice:
-        lines.extend([notice, ""])
-    lines.extend([t("fb_title"), "", t("fb_intro"), ""])
-    state_key = {"on": "fb_state_on", "off": "fb_state_off", "partial": "fb_state_partial"}[overview.state]
-    lines.append(t(state_key, count=len(overview.pending)))
-    if overview.mode_at:
-        lines.append(t("fb_state_since", at=h(when(overview.mode_at, DATETIME_S))))
-    lines.append("")
-    lines.extend(spare_lines(overview))
-    lines.append(addresses_line(overview))
-    lines.append(
-        t("fb_token_set", fp=code(overview.token_fingerprint or "?")) if overview.token_set else t("fb_token_none")
-    )
-    lines.append("")
-    lines.append(t("fb_names_title", count=len(overview.names)))
-    if overview.names:
-        lines.extend(_name_line(name, overview) for name in overview.names)
-    else:
-        lines.append(t("fb_names_empty"))
-    lines.append("")
-    lines.append(direct_line(overview))
-    lines.append(sub_header_line(overview))
-    if overview.proxies:
-        lines.append("")
-        lines.extend(proxy_line(kind, endpoint) for kind, endpoint in overview.proxies)
-    if overview.proxy_notice:
-        lines.append(t("fb_proxy_notice_pending", proxies=h(", ".join(PROXY_TITLES[k] for k in overview.proxy_notice))))
-    return "\n".join(lines)
+def token_line(overview: FallbackOverview) -> str:
+    return t("fb_token_set", fp=code(overview.token_fingerprint or "?")) if overview.token_set else t("fb_token_none")
 
 
-def spare_lines(overview: FallbackOverview) -> list[str]:
-    """The spare server in use or the one that would be, the order after it, the origin."""
-    lines: list[str] = []
-    if overview.spare is None:
-        lines.append(t("fb_spare_none"))
-    else:
-        key = "fb_spare_now" if overview.mode_on else "fb_spare_first"
-        lines.append(t(key, name=h(overview.spare.name), host=code(overview.spare.host)))
-        if len(overview.spares) > 1:
-            lines.append(t("fb_spare_order", names=h(" → ".join(relay.name for relay in overview.spares))))
-    lines.append(t("fb_origin_line", origin=code(overview.origin)) if overview.origin else t("fb_origin_none"))
-    return lines
+def origin_line(overview: FallbackOverview) -> str:
+    return t("fb_origin_line", origin=code(overview.origin)) if overview.origin else t("fb_origin_none")
 
 
 def addresses_line(overview: FallbackOverview) -> str:
@@ -115,7 +69,7 @@ def direct_line(overview: FallbackOverview) -> str:
 
 
 def sub_header_line(overview: FallbackOverview) -> str:
-    """«fallback-url в подписке»: off, on, or on and not sent — the certificate lacks the spare server's name."""
+    """The subscription's address through the spare server (``fallback-url``): off, on, or on and not sent — the certificate lacks the spare server's name."""
     if not overview.sub_fallback_url:
         return t("fb_sub_header_off")
     if overview.sub_header_uncovered and overview.spare is not None:
@@ -148,7 +102,7 @@ def _route_line(route: ProxyRoute, target: str) -> str:
 
 def preflight_item_text(item: PreflightItem) -> str:
     icon = "ℹ️" if item.info else ("✅" if item.ok else ("⚠️" if item.warning else "❌"))
-    params = {key: h(str(value)) for key, value in item.params.items()}
+    params = {key: h(str(value)) for key, value in said_params(item.params).items()}
     return f"{icon} {t(item.key, **params)}"
 
 
@@ -160,13 +114,13 @@ def preflight_text(preflight: Preflight) -> str:
 
 def _doh_text(answers: Sequence[DohAnswer]) -> str:
     return "; ".join(
-        f"{h(answer.resolver)}: {h(answer.error or ', '.join(answer.addresses) or '—')}" for answer in answers
+        f"{h(answer.resolver)}: {h(say_short(answer.error, 200) if answer.error else ', '.join(answer.addresses) or '—')}" for answer in answers
     ) or "—"
 
 
 def _result_line(result: NameResult) -> str:
     if not result.ok:
-        return t("fb_result_failed", name=code(result.name), error=h((result.error or "")[:200]))
+        return t("fb_result_failed", name=code(result.name), error=h(say_short(result.error or "", 200)))
     key = "fb_result_propagated" if result.propagated else "fb_result_not_yet"
     return t(key, name=code(result.name), ip=code(result.ipv4), doh=_doh_text(result.doh))
 
@@ -200,19 +154,6 @@ def names_text(overview: FallbackOverview, candidates: Sequence[str]) -> str:
 
 
 # ── the setup, the candidates, the switch's steps (C1, C4, D) ─────────────────
-
-
-def not_configured_text(overview: FallbackOverview, notice: str | None = None) -> str:
-    """The screen while the mode is not set up: what it is, what is missing."""
-    lines: list[str] = []
-    if notice:
-        lines.extend([notice, ""])
-    lines.extend([t("fb_title"), "", t("fb_intro"), "", t("fb_setup_needed")])
-    lines.append(("✅ " if overview.token_set else "⚪ ") + t("fb_setup_item_token"))
-    lines.append(("✅ " if overview.origin else "⚪ ") + t("fb_setup_item_origin"))
-    lines.append(("✅ " if overview.spares else "⚪ ") + t("fb_setup_item_spare"))
-    lines.append(("✅ " if overview.names else "⚪ ") + t("fb_setup_item_names", count=len(overview.names)))
-    return "\n".join(lines)
 
 
 def candidates_text(title: str, candidates: Sequence[Candidate], unchecked: Sequence[str]) -> str:

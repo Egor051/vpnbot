@@ -1,5 +1,5 @@
 """The bot moves the DNS names itself: to a spare relay, to the next one, back to main
-(docs/relay-roles.md «The DNS names»). A pass listener of the health loop
+(docs/failover.md «The DNS names»). A pass listener of the health loop
 (services/relay_health.py): every pass, :meth:`FallbackAutoSwitch.observe`.
 
 TO A SPARE. When the TSPU cuts main at the border, every relay in Russia looks the same: its
@@ -92,9 +92,28 @@ def relay_cut(probe: ProbeResult | None) -> bool:
     return not probe.tcp and agent is not None and not agent.ok and bool(agent.error_key)
 
 
+def relay_serves(relay: Relay, relays: Sequence[Relay], probe: ProbeResult | None, *, now: float) -> bool | None:
+    """Whether *relay* can be the spare server now: alive for main in its last pass, reaches
+    main — and is not dead for every relay in Russia that looked at it lately. None: not
+    probed yet."""
+    if probe is None:
+        return None
+    if not probe.tcp or (probe.agent is not None and probe.agent.rc in UPSTREAM_CODES):
+        return False
+    seen: list[bool] = []
+    for other in relays:
+        state = failover_state(failover_report(other)) if other.internal else None
+        if state is None or state.at is None or now - state.at > REPORT_SECONDS:
+            continue
+        alive = state.alive(upstream_id(relay, relays))
+        if alive is not None:
+            seen.append(alive)
+    return not seen or any(seen)
+
+
 def offer_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=t("btn_fb_auto_enable"), callback_data="admin:fb:on")
+        InlineKeyboardButton(text=t("btn_fb_auto_enable"), callback_data="admin:ft:go")
     ]])
 
 
@@ -224,20 +243,7 @@ class FallbackAutoSwitch:
                 await self._tell("\n".join([t("fb_auto_next_spare", old=name, spare=h(report.spare.name)), *self._partial(report)]))
 
     def _serves(self, relay: Relay, relays: Sequence[Relay], last: Mapping[int, ProbeResult]) -> bool:
-        """This relay is alive for main in this pass, reaches main — and is not dead for every
-        relay in Russia that looked at it lately."""
-        probe = last.get(relay.id)
-        if probe is None or not probe.tcp or (probe.agent is not None and probe.agent.rc in UPSTREAM_CODES):
-            return False
-        seen: list[bool] = []
-        for other in relays:
-            state = failover_state(failover_report(other)) if other.internal else None
-            if state is None or state.at is None or self._wall() - state.at > REPORT_SECONDS:
-                continue
-            alive = state.alive(upstream_id(relay, relays))
-            if alive is not None:
-                seen.append(alive)
-        return not seen or any(seen)
+        return relay_serves(relay, relays, last.get(relay.id), now=self._wall()) is True
 
     @staticmethod
     def _not_serving(relays: Sequence[Relay], view: FailoverView, serving: Sequence[Relay]) -> set[int]:

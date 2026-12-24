@@ -1,4 +1,4 @@
-"""Relay roles and the internal relays' failover, the bot's half (docs/relay-roles.md;
+"""Relay roles and the internal relays' failover, the bot's half (docs/failover.md;
 services/relay_failover.py) — on a real database, a fake Cloudflare and agents that answer
 as scripts/vpn-relay-agent does (tests/relay_world.py).
 
@@ -85,11 +85,11 @@ async def test_the_topology_and_the_countries(world: Roles) -> None:
     await world.add("ru1", RU1, None)
     await world.add("he2", HE2, None)
     overview = await world.failover.overview(ADMIN)
-    assert overview.legacy and [(r.name, c) for r, c in overview.unknown] == [("ru1", "RU"), ("he2", "DE")]
+    assert not overview.internal and [(r.name, c) for r, c in overview.unknown] == [("ru1", "RU"), ("he2", "DE")]
     await world.failover.set_location(ADMIN, 1, "internal")
     await world.failover.set_location(ADMIN, 2, "external")
     overview = await world.failover.overview(ADMIN)
-    assert not overview.legacy and not overview.unknown
+    assert overview.internal and not overview.unknown
     assert ([r.name for r in overview.internal], [r.name for r in overview.external]) == (["ru1"], ["he2"])
     assert world.audit.actions().count("relay_location_changed") == 2
     with pytest.raises(AccessDenied):
@@ -561,4 +561,4 @@ async def test_a_legacy_topology_is_left_exactly_as_it_was(world: Roles) -> None
     assert len(world.cf.calls) == writes
     assert world.endpoints.socks5() == ProxyEndpoint(MAIN, SOCKS_PORT, via_spare=False)
     overview = await world.failover.overview(ADMIN)
-    assert overview.legacy and overview.backup_host is None and overview.names == ()
+    assert not overview.internal and overview.backup_host is None and overview.names == ()

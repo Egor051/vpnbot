@@ -165,7 +165,7 @@
 # input.probe (what waits for a confirmation / what the dead-man removed / what main's
 # probe answered for that set).
 #
-# FAILOVER (docs/relay-roles.md). An internal relay chooses its upstream itself
+# FAILOVER (docs/failover.md). An internal relay chooses its upstream itself
 # (vpn-relay-failover); this helper carries the choice out:
 #   failover-set <id> <ipv4>   every forwarded port to <ipv4>: the choice is written to
 #                              ${RELAY_STATE_DIR}/failover.target (id=, ipv4=, at=), ONE nft
@@ -1038,13 +1038,13 @@ probe_http_reason() {
 
 # What a curl exit code means for the probe, as " — ..." (nothing for the rest).
 # 28/7/56/52/35: main does not answer from here or the connection is cut on the way —
-# the case of the fallback mode, where the TSPU blocks the main server.
+# the case where the TSPU blocks the main server.
 curl_meaning() {
   case "$1" in
     6)  printf '%s' " — the name does not resolve" ;;
     7)  printf '%s' " — the connection to main was refused or dropped: main is not reachable from this relay" ;;
-    28) printf '%s' " — no answer in time: main is not reachable from this relay (blocked on the way? the fallback mode)" ;;
-    35|52|56) printf '%s' " — the connection to main was cut (blocked on the way? the fallback mode)" ;;
+    28) printf '%s' " — no answer in time: main is not reachable from this relay (blocked on the way?)" ;;
+    35|52|56) printf '%s' " — the connection to main was cut (blocked on the way?)" ;;
     60) printf '%s' " — main's certificate does not verify for ${CONFIRM_HOST}" ;;
   esac
 }
@@ -1654,7 +1654,7 @@ cmd_resolve() {
 }
 
 # --------------------------------------------------------------------------- #
-# The failover's switch (docs/relay-roles.md «How it switches»)
+# The failover's switch (docs/failover.md «How it switches»)
 # --------------------------------------------------------------------------- #
 # Drop the flows tracked to the OLD upstream. They were DNAT'ed there when they began, and
 # a tracked flow never looks at the new rule: a client would go on sending to the dead

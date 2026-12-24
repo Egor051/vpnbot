@@ -122,7 +122,7 @@ class RelaySnapshot:
     @property
     def shared_networks(self) -> tuple[ipaddress.IPv4Network, ...]:
         """The source IPs behind which many subscribers stand: every internal relay
-        (docs/relay-roles.md: the subscription's second URL goes through it) and every
+        (docs/failover.md: the subscription's second URL goes through it) and every
         external one (a spare way in). A limit per address would be one limit for all of
         them."""
         return _networks_of(relay for relay in self.relays if relay.location is not None)

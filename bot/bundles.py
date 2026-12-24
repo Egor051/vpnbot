@@ -111,7 +111,7 @@ def subscription_backup_host(services: Services) -> str | None:
 def subscription_url(settings: Settings, token: str, *, host: str | None = None) -> str | None:
     """Build ``https://<host>[:<port>]/sub/<token>``, or None when unreachable.
 
-    *host*: another name of the same endpoint — the backup URL's (docs/relay-roles.md).
+    *host*: another name of the same endpoint — the backup URL's (docs/failover.md).
 
     Returns None — never a half-built URL — when the endpoint has no public
     listener (``SUBSCRIPTION_PUBLIC_PORT=0``, i.e. loopback-only) or no host is

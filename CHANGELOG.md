@@ -43,7 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   «▶️ Открыть снова» hands out as before.
 - **«🧩 Сделать личный шаблон из этой подписки»** on a subscription's card: a template of the keys it has, for it
   alone. Its keys and its link stay.
-- **The failover without the role «hub»** (docs/relay-roles.md, schema 53). The bot chooses the spare server
+- **The failover without the role «hub»** (docs/failover.md, schema 53). The bot chooses the spare server
   itself: the first live relay abroad by the admin's order, and the next one when it dies. One switch turns on
   both halves: the relays in Russia choose their upstream, the bot moves the DNS names.
 - **The DNS names return to main by themselves**: only after the relays in Russia got TLS and 32 KB of data from
@@ -53,6 +53,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The scheme of the traffic is checked before every change of an upstream** (services/relay_topology.py): a
   relay abroad goes straight to main, one in Russia to main or to one relay abroad, never in a loop.
 - **Agent 17**: `failover-pin` (an upstream is called by its own name, the traffic stays) and `probe deep=1`.
+- **«🛡 Отказоустойчивость», one screen** (docs/failover.md) instead of «Режим фолбэка» and «Роли и failover»: one
+  switch, the way of every relay now, and «если упадёт main / he2 / he3 / ru1, то …» worked out from the
+  configuration, with ⚠️ where there is no other way. Thresholds, names, the DNS token, addresses, the backup
+  subscription address and the proxies through a relay are in «⚙️ Дополнительно». Old buttons open the new screen.
+- **«🧪 Учебная проверка»**: a relay in Russia goes through the spare server for 2 minutes and comes back, with a
+  report. The relay itself ends the drill, so it comes back without the bot too (agent 18, `failover-drill`).
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
   Russian text of `docs/releases/vX.Y.Z.md`, `install.sh` and `SHA256SUMS`. The tag appears last, when the

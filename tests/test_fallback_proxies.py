@@ -281,9 +281,10 @@ async def test_the_broadcast_is_offered_counted_and_sent_through_the_announcemen
 ) -> None:
     from types import SimpleNamespace
 
-    from test_admin_fallback_ui import FakeCallback, _callbacks, _fsm
+    from test_admin_fallback_ui import FakeCallback, _callbacks, _failover, _fsm
 
     from bot.handlers import admin_fallback
+    from bot.keyboards.admin_fallback import result_keyboard
 
     async def yes(*_: Any) -> bool:
         return True
@@ -293,19 +294,17 @@ async def test_the_broadcast_is_offered_counted_and_sent_through_the_announcemen
     await fb.service.enable(ADMIN)
     announcements = _Announcements()
     services = SimpleNamespace(fallback=fb.service, users=fb.service.users, totp=None, settings=fb.settings,
-                               announcements=announcements)
-    screen = FakeCallback("admin:fb")
-    await admin_fallback.fallback_panel(screen, _fsm(), services)  # type: ignore[arg-type]
-    assert "admin:fb:pxn" in _callbacks(screen.message.edits[-1][1]), "offered after the switch"
-    ask = FakeCallback("admin:fb:pxn")
+                               announcements=announcements, relay_failover=_failover(fb))
+    assert "admin:ft:pxn" in _callbacks(result_keyboard(partial=False, notice=bool(await fb.service.proxy_notice()))), "offered"
+    ask = FakeCallback("admin:ft:pxn")
     await admin_fallback.fallback_proxy_notice(ask, services)  # type: ignore[arg-type]
     text, markup = ask.message.edits[-1]
     assert t("fb_proxy_notice_confirm", count=3) in text and f"{SPARE}:{SOCKS_PORT}" in text
     assert announcements.counted[-1].protocols == ("socks5",)
-    assert _callbacks(markup)[:2] == ["admin:fb:pxn:ok", "admin:fb:pxn:no"]
+    assert _callbacks(markup)[:2] == ["admin:ft:pxn:ok", "admin:ft:pxn:no"]
     assert announcements.sent == [], "nothing sent before the confirmation"
     bot = _Bot()
-    send = FakeCallback("admin:fb:pxn:ok")
+    send = FakeCallback("admin:ft:pxn:ok")
     await admin_fallback.fallback_proxy_notice_send(send, _fsm(), services, bot)  # type: ignore[arg-type]
     [sent] = announcements.sent
     assert sent["message_id"] == 99 and sent["recipient_filter"].protocols == ("socks5",)

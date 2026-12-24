@@ -10,7 +10,7 @@ subscription process and the tests all use it.
   * route — ``direct`` (main), ``relay:<name>`` (that relay) or ``relays`` (every relay
     enabled and «в подписках»: one group per relay, at the place of the first such
     member — today's behaviour), ``relays:internal`` / ``relays:external`` (the same, only
-    the relays of that role, docs/relay-roles.md);
+    the relays of that role, docs/failover.md);
   * name — a name template, or ``None``: the kind's own naming rule
     (services/key_naming.py), byte for byte what a subscription served before templates.
 * Every template can be renamed, changed and deleted. Two were seeded (``basic`` /

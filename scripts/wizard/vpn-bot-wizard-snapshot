@@ -1076,7 +1076,7 @@ def read(data: bytes) -> Snapshot:
     image = members.get(DB_MEMBER)
     legacy = manifest.get("legacy")
     if legacy is not None and (not isinstance(legacy, dict) or legacy.get("kind") not in ("db", "recovery", "system")):
-        raise SnapshotError(phrase("legacy_block_manifest_malformed", "the legacy block of the manifest is malformed"))
+        raise SnapshotError(phrase("legacy_block_manifest_malformed", "the manifest's part about a copy of an earlier version is malformed"))
     if image is None and legacy and not db:
         pass  # an old recovery or system bundle: no database in it
     elif image is None or sha256(image) != db.get("sha256"):
@@ -1109,7 +1109,7 @@ def read(data: bytes) -> Snapshot:
         if not isinstance(rec.get("mode"), int) or not 0 <= rec["mode"] <= 0o7777:
             raise SnapshotError(phrase("bad_mode", "{path}: bad mode", path=path[:120]))
         if rec.get("keep") is not None and (not legacy or not isinstance(rec.get("keep"), bool)):
-            raise SnapshotError(phrase("keep_outside_legacy_snapshot", "{path}: \"keep\" outside a legacy snapshot",
+            raise SnapshotError(phrase("keep_outside_legacy_snapshot", "{path}: \"keep\" outside a copy of an earlier version",
                                        path=path[:120]))
     beneath = record_beneath_leaf({rec["path"]: str(rec.get("type")) for rec in manifest.get("files") or []})
     if beneath is not None:

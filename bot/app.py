@@ -35,7 +35,7 @@ from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -108,6 +108,7 @@ from services.proxy_endpoint import ProxyEndpoints
 from services.relay import RelayCatalog
 from services.host_check import HostCheckMonitor
 from services.relay_hardening import RelayHardeningMonitor
+from services.relay_drill import RelayDrillService
 from services.relay_failover import RelayFailoverService
 from services.relay_failover_monitor import RelayFailoverMonitor, RuChecks
 from services.relay_net import RelayNetMonitor
@@ -797,7 +798,7 @@ async def _build_app(
     # ONE health verdict per relay: traffic through it (TLS, QUIC) and, for a relay
     # with an agent, the agent's own status — one latch, one alert per change.
     relay_health_supervisor = build_relay_health_supervisor(settings, relays_repo.list_all, relay_service.poll_agent)
-    # The spare server (services/fallback.py, docs/relay-roles.md): the origin, the DNS
+    # The spare server (services/fallback.py, docs/failover.md): the origin, the DNS
     # failover set and the switch, through the DNS API with a token the admin enters in
     # the panel (adapters/cloudflare_dns.py). The health loop asks it which relays main
     # cannot be expected to reach right now (no alert storm).
@@ -845,7 +846,7 @@ async def _build_app(
         fallback_service, gap_seconds=max(GAP_SECONDS, 2.5 * settings.relay_health_interval),
     )
     relay_health_supervisor.pass_listeners.append(fallback_auto.observe)
-    # «🧭 Роли и failover» (docs/relay-roles.md): what the internal relays are told to choose
+    # «🛡 Отказоустойчивость» (docs/failover.md): what the internal relays are told to choose
     # from, the proxies' and the subscription's names through them. Every kept status of a
     # relay is compared with it, so a change cut short by a restart finishes by itself.
     relay_failover_service = RelayFailoverService(
@@ -868,6 +869,8 @@ async def _build_app(
         admin_ids=settings.admin_ids, settings=settings, subscription_host=subscription_host(settings),
     )
     relay_health_supervisor.pass_listeners.append(ru_checks.observe)
+    # «🧪 Учебная проверка»: a relay in Russia through a spare for two minutes, on purpose.
+    relay_drill_service = RelayDrillService(relays=relay_service, fallback=fallback_service, users=user_service, store=db, settings=settings)
     # What the host check (vpn-bot-host-check.timer) last found; alerts the
     # superadmins on a change, remembering what it reported in schema_meta.
     host_check_monitor = HostCheckMonitor(store=db, admin_ids=settings.admin_ids)
@@ -1287,6 +1290,7 @@ async def _build_app(
         relay_health=relay_health_supervisor,
         relay_failover=relay_failover_service,
         ru_checks=ru_checks,
+        relay_drill=relay_drill_service,
         hysteria_health_probe=hysteria_health_probe,
         protocol_uninstall=protocol_uninstall_service,
         host_check=host_check_monitor,
@@ -1457,7 +1461,8 @@ async def _build_app(
     dp.include_router(admin_warp_split_sources.router)
     dp.include_router(admin_modules.router)
     dp.include_router(admin_fallback.router)
-    dp.include_router(admin_relay_roles.router)
+    # After admin_fallback: its last handler takes every other callback of the section.
+    dp.include_router(admin_resilience.router)
     # Before the relays: it answers the buttons of theirs that it replaced.
     dp.include_router(admin_servers.router)
     dp.include_router(admin_relays.router)
@@ -1487,6 +1492,7 @@ async def _build_app(
     # The relay deploys a restart left running are followed again (main.py resumes them).
     admin_relays.install_relay_deploy_resumer(bot, services)
     admin_key_templates.install_bulk_resumer(bot, services)
+    admin_resilience.install_drill_resumer(bot, services)
 
     return bot, dp, db, backend_health, services
 

@@ -69,7 +69,7 @@ def relay_state_text(relay: Relay) -> str:
 
 
 def location_text(relay: Relay) -> str:
-    """Where the relay stands (docs/relay-roles.md): internal, external, not chosen yet."""
+    """Where the relay stands (docs/failover.md): internal, external, not chosen yet."""
     return t(f"rf_role_{relay.location}") if relay.location in RELAY_LOCATIONS else t("rf_role_unknown")
 
 
@@ -94,12 +94,12 @@ def relays_list_text(
     *,
     pending: Sequence[RelayPairing] = (),
     reason: ReasonFn | None = None,
-    fallback_line: str | None = None,
+    resilience: str | None = None,
 ) -> str:
     """The relay list: one entry per relay (``id`` order), then the codes still waiting."""
     lines = [t("relays_title"), "", t("relays_intro")]
-    if fallback_line:
-        lines.extend(["", fallback_line])
+    if resilience:
+        lines.extend(["", resilience])
     if not overviews and not pending:
         lines.extend(["", t("relays_empty")])
         return "\n".join(lines)
@@ -137,7 +137,7 @@ def _agent_status_lines(agent: RelayAgent) -> list[str]:
         lines.append(t("relay_agent_status_live", target=h(str(live))))
     failover = failover_state(status["failover"]) if isinstance(status.get("failover"), dict) else None
     if failover is not None:
-        # It chooses its upstream itself (docs/relay-roles.md): the one in use now.
+        # It chooses its upstream itself (docs/failover.md): the one in use now.
         lines.append(t("relay_agent_status_upstream", name=upstream_text(failover.current), at=since_text(failover.at)))
     units = status.get("units")
     if isinstance(units, dict):

@@ -132,7 +132,7 @@ class RelaySshPortStates(StatesGroup):
 
 
 class AdminFallbackStates(StatesGroup):
-    """«🛟 Режим фолбэка» typed steps (bot/handlers/admin_fallback.py)."""
+    """The switched DNS names' typed steps (bot/handlers/admin_fallback.py)."""
 
     # A name for the failover set.
     name = State()

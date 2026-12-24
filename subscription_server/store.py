@@ -157,7 +157,7 @@ class BundleView:
     # The «fallback-url в подписке» switch (schema_meta, off by default): the response then
     # carries ``fallback-url`` pointing at the spare server.
     fallback_url: bool = False
-    # The internal relay's name of the second update URL (docs/relay-roles.md), "" for none.
+    # The internal relay's name of the second update URL (docs/failover.md), "" for none.
     # Goes before the spare server's: it is the way in from Russia.
     backup_host: str = ""
     # The names this server's certificate covers; None: not known (services/cert_coverage.py).

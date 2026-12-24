@@ -1,4 +1,4 @@
-"""Schema v53 on a server where the DNS names are at a spare (docs/relay-roles.md «After the
+"""Schema v53 on a server where the DNS names are at a spare (docs/failover.md «After the
 update»): the update to it moves nobody. No record is written, a relay in Russia goes on along the
 way it goes, and it comes back to main by the ordinary rules — after main worked long enough.
 

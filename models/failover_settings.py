@@ -1,4 +1,4 @@
-"""The settings of the failover and what is stored beside them (docs/relay-roles.md) — read by
+"""The settings of the failover and what is stored beside them (docs/failover.md) — read by
 the bot's services and, for the subscription's second address, by the subscription endpoint."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 
 from models.dto import Relay
 
-# The numbers an admin picks from (the relay checks the ranges again, docs/relay-roles.md).
+# The numbers an admin picks from (the relay checks the ranges again, docs/failover.md).
 FAILS_CHOICES = (2, 3, 5, 10)
 WINDOW_CHOICES = (120, 180, 300, 600, 1200)
 INTERVAL_CHOICES = (300, 600, 1800, 3600)

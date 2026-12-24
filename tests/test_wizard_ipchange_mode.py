@@ -121,7 +121,7 @@ class FakeBot(threading.Thread):
 
 BOT_PLAN = {"ok": True, "changes": 2, "digest": "00000000000000ab",
             "lines": [f"A record (the bot's, fallback_origin): origin.example.net {OLD} → {NEW}",
-                      f"failover set: vpn.example.net {OLD} → {NEW}"],
+                      f"switched names: vpn.example.net {OLD} → {NEW}"],
             "warnings": [], "blocking": []}
 BOT_OK = {"ok": True, "text": "2 change(s)", "items": [{"level": "green", "key": "dns", "text": f"origin.example.net → {NEW}"}]}
 BOT_VERIFY_OK = {"ok": True, "text": f"relay he1 sees {NEW} and reaches 443",
@@ -202,7 +202,7 @@ def test_the_plan_shows_every_point_that_depends_on_the_address(host: IpHost) ->
         f"UFW: 2 rule line(s) carry {OLD} — not changed",
         f"/etc/danted.conf:2: external: {OLD}",
         f"origin.example.net {OLD} → {NEW}",
-        f"failover set: vpn.example.net {OLD} → {NEW}",
+        f"switched names: vpn.example.net {OLD} → {NEW}",
         "Verify: the new address on the WAN",
     ):
         assert line in text, line

@@ -1,10 +1,11 @@
-"""A world with roles for the tests of docs/relay-roles.md: the fallback mode's world
+"""A world with roles for the tests of docs/failover.md: the fallback mode's world
 (tests/test_fallback_mode.py) with an agent per relay that ANSWERS AS THE REAL ONE does —
 it keeps what `apply` / `failover-set` told it, `apply` returns no check, a dead main is
 refused (scripts/vpn-relay-agent, scripts/vpn-relay-failover)."""
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -18,6 +19,7 @@ from adapters.clock import ClockProvider
 from models.dto import Relay, RelayAgent
 from services.fallback import FallbackService
 from services.proxy_endpoint import ProxyEndpoints
+from services.relay_drill import RelayDrillService
 from services.relay_failover import RelayFailoverService
 from services.relay_ssh import AgentReply, JumpHost, RelaySshError
 from utils.dns_names import covers
@@ -57,6 +59,11 @@ class SimRelay:
         self.main_dead = ""
         # Since when its own probes find main good (agent 17 reports it).
         self.main_ok_since: int | None = None
+        # A drill: the spare stops answering at this moment; its traffic does not get to main;
+        # the relay's own timer does not bring it back.
+        self.spare_dies: float | None = None
+        self.cut_through: set[str] = set()
+        self.stuck = False
 
     def address(self, name: str) -> str:
         return self.resolve(name) or MAIN
@@ -133,11 +140,22 @@ class SimRelay:
                 return AgentReply(4, {"ok": False, "reason": "elsewhere", "error": "the relay forwards elsewhere"})
             state["current"] = args["to"]
             return AgentReply(0, {"ok": True, "failover": self.failover})
+        if cmd == "failover-drill" and int(self.agent) >= 18:
+            state, to = self.failover["state"], args["to"]
+            for dead, reason in ((self.main_dead, "main_dead"), (self.bad.get(to, ""), "backup_dead")):
+                if dead:
+                    return AgentReply(4, {"ok": False, "error": "timed out", "refused": reason, "stage": dead, "failover": self.failover})
+            self.switch(to, auto=False, reason="drill", at=self.now)
+            state["drill"] = {"to": to, "at": self.now, "until": self.now + int(args["seconds"]), "ended": None, "why": "",
+                              "passes": 0, "ms": 90, "udp": True, "stage": "", "error": ""}
+            return AgentReply(0, {"ok": True, "failover": self.failover})
         if cmd == "failover-return":
             if self.main_dead:
                 return AgentReply(3, {"ok": False, "error": "main is dead", "refused": "main_dead", "stage": self.main_dead,
                                       "failover": self.failover})
             self.switch("main", auto=False, reason="return", at=AT + 900)
+            if (drill := self.failover["state"].get("drill")) and drill["ended"] is None:
+                drill |= {"ended": self.now, "why": "stopped"}
             return AgentReply(0, {"ok": True, "failover": self.failover})
         if cmd == "probe":
             if args.get("deep") == "1" and int(self.agent) < 17:
@@ -150,6 +168,26 @@ class SimRelay:
                                 "ip": self.ips.get(host) or self.resolve(host) or host}
             return AgentReply(0, {"ok": True, "probe": {"net": self.net, "targets": rows}})
         return AgentReply(4, {"ok": False, "error": f"unexpected {cmd}"})
+
+    # The relay's clock, moved by the tests (DrillTimer).
+    now = AT
+
+    def tick(self, now: int) -> None:
+        """One pass of the relay's own timer over a running drill (scripts/vpn-relay-failover)."""
+        self.now = now
+        drill = (self.failover.get("state") or {}).get("drill")
+        if not drill or drill["ended"] is not None or self.stuck:
+            return
+        dead = self.spare_dies is not None and now >= self.spare_dies
+        if dead:
+            drill["stage"] = "cut"
+        if not dead and now < drill["until"]:
+            return
+        if not self.main_dead:
+            self.switch("main", auto=False, reason="drill", at=now)
+            drill |= {"ended": now, "why": "backup" if dead else "time"}
+        elif now >= drill["until"] + 300:
+            drill |= {"ended": now, "why": "main_dead"}
 
     def switch(self, to: str, *, auto: bool = True, reason: str = "dead", stage: str = "cut", at: int = AT + 60) -> None:
         """The relay switched — its report from then on."""
@@ -283,6 +321,42 @@ class Roles(Fallback):
     async def close(self) -> None:
         await self.failover.shutdown()
         await super().close()
+
+
+class DrillTimer:
+    """Time for services/relay_drill.py: a wait costs nothing, and the relays' own timers come
+    meanwhile. *at*: what happens on the way, by the second."""
+
+    def __init__(self, world: Roles, at: Mapping[int, Callable[[], object]] | None = None) -> None:
+        self.world, self.at, self.t = world, dict(at or {}), 0.0
+
+    def now(self) -> float:
+        return self.t
+
+    def clock(self) -> float:
+        return AT + self.t
+
+    async def wait(self, event: asyncio.Event, timeout: float) -> bool:
+        self.t += timeout
+        for second in [s for s in self.at if s <= self.t]:
+            self.at.pop(second)()
+        for sim in self.world.sim.hosts.values():
+            sim.tick(int(self.clock()))
+        await asyncio.sleep(0)
+        return event.is_set()
+
+
+def drills(world: Roles, timer: DrillTimer | None = None) -> RelayDrillService:
+    """The drill's service; its TLS check of a relay's traffic is answered by the simulated relays."""
+
+    async def passes(address: str, port: int, sni: str) -> bool:
+        sim = world.sim.hosts[address]
+        state = sim.failover.get("state") or {"current": "main"}
+        return not sim.down and address not in world.sim.cut and (
+            not sim.main_dead if state["current"] == "main" else state["current"] not in sim.cut_through)
+
+    return RelayDrillService(relays=world.relay_service, fallback=world.service, users=_Users(),  # type: ignore[arg-type]
+                             store=world.db, settings=world.settings, clock=(timer or DrillTimer(world)).clock, probe=passes)
 
 
 async def roles_world(tmp_path: Path, **settings: Any) -> Roles:

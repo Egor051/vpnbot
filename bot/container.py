@@ -26,6 +26,7 @@ from services.first_setup import FirstSetupService
 from services.protocol_install import ProtocolInstallService
 from services.protocol_uninstall import ProtocolUninstallService
 from services.proxy import ProxyService
+from services.relay_drill import RelayDrillService
 from services.relay_failover import RelayFailoverService
 from services.relay_failover_monitor import RuChecks
 from services.relay_health import RelayHealthSupervisor
@@ -162,12 +163,14 @@ class Services:
     # The same switch made by the bot itself (services/fallback_auto.py): kept here for the
     # shutdown. None in test doubles.
     fallback_auto: FallbackAutoSwitch | None = None
-    # «🧭 Роли и failover» (services/relay_failover.py, docs/relay-roles.md): internal and
+    # «🛡 Отказоустойчивость» (services/relay_failover.py, docs/failover.md): internal and
     # external relays, the internal ones' upstreams, the proxies and the subscription's
     # second URL through them — and the checks from Russia
     # (services/relay_failover_monitor.py). None in test doubles.
     relay_failover: RelayFailoverService | None = None
     ru_checks: RuChecks | None = None
+    # «🧪 Учебная проверка» (services/relay_drill.py). None in test doubles.
+    relay_drill: RelayDrillService | None = None
     # The bot's ONE Cloudflare token and the DNS records it owns (services/dns.py). None
     # in test doubles.
     dns: DnsService | None = None

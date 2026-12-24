@@ -1,10 +1,11 @@
-"""Admin panel → «🛰 Relay» → «🛟 Режим фолбэка» (docs/relay-roles.md «The DNS names»).
+"""«🛡 Отказоустойчивость» → «⚙️ Дополнительно»: the DNS names the bot switches
+(docs/failover.md «The DNS names»).
 
-The DNS names of the failover set and where they point: at main, or at a spare server — the
-first living relay abroad, which the bot chooses itself. The addresses, the origin, the DNS
+Where they point — at main, or at a spare server, the first living relay abroad, which the bot
+chooses itself — and the switch by hand in both directions. The addresses, the origin, the DNS
 API token, the set and the two settings (direct links' host, the subscription's
-``fallback-url``); «Включить» / «Выключить» / «Повторить» and a preflight that changes
-nothing.
+``fallback-url``); a preflight that changes nothing. The section's own screens, and the one
+button that switches everything on: bot/handlers/admin_resilience.py.
 
 SUPERADMIN only — every handler checks it and the service checks it again. Every
 change is a dangerous action behind the TOTP gate; a typed step checks the
@@ -24,36 +25,33 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.container import Services
 from bot.fallback import (
-    addresses_line,
     candidates_text,
-    direct_line,
     failure_keys,
-    fallback_text,
     names_text,
-    not_configured_text,
+    origin_line,
     preflight_text,
     proxy_notice_text,
     report_text,
     setup_step_title,
-    sub_header_line,
     switch_step_titles,
+    token_line,
 )
 from bot.fsm.states import AdminFallbackStates
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text, show_callback_error
 from bot.handlers import admin_ipchange
+from bot.handlers.admin_resilience import main_screen, more_screen
 from bot.keyboards.admin_fallback import (
     back_keyboard,
     cancel_keyboard,
     candidates_keyboard,
     confirm_keyboard,
-    fallback_keyboard,
     fix_keyboard,
     name_tag,
     names_keyboard,
     origin_keyboard,
     proxy_notice_keyboard,
-    settings_keyboard,
+    result_keyboard,
     token_keyboard,
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
@@ -79,7 +77,7 @@ _ADDRESS_STATES = {"main": AdminFallbackStates.main_ipv4, "spare": AdminFallback
 def _service(services: Services) -> FallbackService:
     fallback = getattr(services, "fallback", None)
     if fallback is None:
-        raise ServiceError("режим фолбэка не подключён", key="fb_err_unavailable")
+        raise ServiceError("отказоустойчивость не подключена", key="fb_err_unavailable")
     return cast(FallbackService, fallback)
 
 
@@ -112,32 +110,6 @@ async def _guard_message(message: Message, services: Services) -> bool:
     return True
 
 
-async def _screen(services: Services, actor: int, notice: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
-    """The main screen: set up — state, spare server, names; not set up — what is missing."""
-    fallback = _service(services)
-    overview = await fallback.overview(actor)
-    if not await fallback.configured():
-        return not_configured_text(overview, notice), fallback_keyboard(overview, configured=False)
-    return fallback_text(overview, notice), fallback_keyboard(overview)
-
-
-async def _settings_screen(services: Services, actor: int, notice: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
-    fallback = _service(services)
-    overview = await fallback.overview(actor)
-    auto_on = (await fallback.view()).settings.dns
-    lines = [notice, ""] if notice else []
-    lines += [t("fb_settings_title"), ""]
-    lines.append(addresses_line(overview))
-    lines.append(t("fb_origin_line", origin=code(overview.origin)) if overview.origin else t("fb_origin_none"))
-    lines.append(
-        t("fb_token_set", fp=code(overview.token_fingerprint or "?")) if overview.token_set else t("fb_token_none")
-    )
-    lines.append(direct_line(overview))
-    lines.append(sub_header_line(overview))
-    lines += ["", t("fb_auto_line_on") if auto_on else t("fb_auto_line_off")]
-    return "\n".join(lines), settings_keyboard(overview, auto_on=auto_on)
-
-
 async def _edit(callback: CallbackQuery, screen: tuple[str, InlineKeyboardMarkup]) -> None:
     text, markup = screen
     await safe_edit_message_text(callback.message, text, reply_markup=markup)
@@ -145,7 +117,7 @@ async def _edit(callback: CallbackQuery, screen: tuple[str, InlineKeyboardMarkup
 
 async def _show(callback: CallbackQuery, services: Services, notice: str | None = None) -> None:
     assert callback.from_user is not None
-    await _edit(callback, await _screen(services, callback.from_user.id, notice))
+    await _edit(callback, await main_screen(services, callback.from_user.id, notice))
 
 
 async def _leave(state: FSMContext) -> None:
@@ -161,32 +133,7 @@ def _spare_id(overview: FallbackOverview) -> int | None:
 # ── the screen ────────────────────────────────────────────────────────────────
 
 
-@router.callback_query(F.data == "admin:fb")
-async def fallback_panel(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    try:
-        if not await _guard(callback, services):
-            return
-        await _leave(state)
-        await safe_callback_answer(callback)
-        await _show(callback, services)
-    except Exception as exc:
-        await answer_callback_error(callback, exc)
-
-
-@router.callback_query(F.data == "admin:fb:set")
-async def fallback_settings(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    try:
-        if not await _guard(callback, services):
-            return
-        assert callback.from_user is not None
-        await _leave(state)
-        await safe_callback_answer(callback)
-        await _edit(callback, await _settings_screen(services, callback.from_user.id))
-    except Exception as exc:
-        await answer_callback_error(callback, exc)
-
-
-@router.callback_query(F.data == "admin:fb:pf")
+@router.callback_query(F.data == "admin:ft:pf")
 async def fallback_preflight(callback: CallbackQuery, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -209,14 +156,17 @@ async def _progress_edit(message: object, text: str, *, reply_markup: InlineKeyb
     return await safe_edit_message_text(message, text, reply_markup=reply_markup)  # type: ignore[arg-type]
 
 
+_TITLES = {"go": "fb_progress_on", "back": "fb_progress_off", "retry": "fb_progress_retry"}
+
+
 def _switch_progress(callback: CallbackQuery, action: str) -> ProgressMessage:
-    return ProgressMessage(callback.message, t(f"fb_progress_{action}"), steps_of(switch_step_titles()), edit=_progress_edit)
+    return ProgressMessage(callback.message, t(_TITLES[action]), steps_of(switch_step_titles()), edit=_progress_edit)
 
 
-@router.callback_query(F.data.regexp(r"^admin:fb:(on|off)$"))
+@router.callback_query(F.data.regexp(r"^admin:ft:(go|back)$"))
 async def fallback_confirm(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
-    """«Включить» / «Выключить»: the plan (every step ⚪) and «✅ Да». «Включить» with an
-    empty failover set opens the names to switch with — never a silent refusal (C4)."""
+    """The names to a spare server (go) or back to main (back): the plan (every step ⚪) and
+    «✅ Да». «go» with an empty set opens the names to switch with — never a silent refusal (C4)."""
     try:
         if not await _guard(callback, services):
             return
@@ -225,16 +175,16 @@ async def fallback_confirm(callback: CallbackQuery, services: Services, state: F
         fallback = _service(services)
         overview = await fallback.overview(callback.from_user.id)
         await safe_callback_answer(callback)
-        if action == "on" and not await fallback.configured():
+        if action == "go" and not await fallback.configured():
             await safe_edit_message_text(
                 callback.message, t("fb_on_not_configured"),
                 reply_markup=fix_keyboard(["fb_err_not_configured"], spare_id=None),
             )
             return
-        if action == "on" and not overview.names:
+        if action == "go" and not overview.names:
             await _edit(callback, await _candidates_screen(services, callback.from_user.id, state, ctx="o"))
             return
-        if action == "on":
+        if action == "go":
             text = t(
                 "fb_confirm_on", count=len(overview.names), spare=h(overview.spare.name if overview.spare else "—"),
                 ip=code(overview.spare_ipv4 or "—"),
@@ -249,8 +199,8 @@ async def fallback_confirm(callback: CallbackQuery, services: Services, state: F
 
 
 async def _run_switch(callback: CallbackQuery, services: Services, action: str) -> None:
-    """THE switch with its progress (D) — then the screen, with the report and, for a
-    refusal, the cause and the button that removes it (C4)."""
+    """THE switch with its progress (D) — then the report and, for a refusal, the cause and the
+    button that removes it (C4)."""
     assert callback.from_user is not None
     fallback = _service(services)
     actor = callback.from_user.id
@@ -263,7 +213,7 @@ async def _run_switch(callback: CallbackQuery, services: Services, action: str) 
         view.set(step, step_state, done=done, total=total)
         await view.push()
 
-    run = {"on": fallback.enable, "off": fallback.disable, "retry": fallback.repeat}[action]
+    run = {"go": fallback.enable, "back": fallback.disable, "retry": fallback.repeat}[action]
     view.start("preflight")
     await view.push(force=True)
     try:
@@ -281,11 +231,10 @@ async def _run_switch(callback: CallbackQuery, services: Services, action: str) 
         return
     if report.complete:
         view.complete()
-    steps = view.text(activity=False).split("\n", 2)[-1].strip()
-    await _show(callback, services, f"{steps}\n\n{report_text(report)}")
+    await view.finish(report_text(report), result_keyboard(partial=not report.complete, notice=bool(await fallback.proxy_notice())))
 
 
-@router.callback_query(F.data.regexp(r"^admin:fb:(on:ok|off:ok|retry)$"))
+@router.callback_query(F.data.regexp(r"^admin:ft:(go:ok|back:ok|retry)$"))
 async def fallback_switch(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -307,7 +256,7 @@ def _proxy_filter(kinds: tuple[str, ...]) -> RecipientFilter:
     return RecipientFilter.create(protocols=[PROXY_KINDS[kind].value for kind in kinds if kind in PROXY_KINDS])
 
 
-@router.callback_query(F.data == "admin:fb:pxn")
+@router.callback_query(F.data == "admin:ft:pxn")
 async def fallback_proxy_notice(callback: CallbackQuery, services: Services) -> None:
     """The broadcast's confirmation: who gets it (the users with an active access of a
     proxy that moved) and exactly what they get. Optional — never sent by itself."""
@@ -330,7 +279,7 @@ async def fallback_proxy_notice(callback: CallbackQuery, services: Services) -> 
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "admin:fb:pxn:ok")
+@router.callback_query(F.data == "admin:ft:pxn:ok")
 async def fallback_proxy_notice_send(callback: CallbackQuery, state: FSMContext, services: Services, bot: Bot) -> None:
     """The broadcast, through the announcements (their ledger and their resume): the
     message below is posted here and copied to every recipient as it is."""
@@ -359,7 +308,7 @@ async def fallback_proxy_notice_send(callback: CallbackQuery, state: FSMContext,
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "admin:fb:pxn:no")
+@router.callback_query(F.data == "admin:ft:pxn:no")
 async def fallback_proxy_notice_skip(callback: CallbackQuery, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -372,7 +321,7 @@ async def fallback_proxy_notice_skip(callback: CallbackQuery, services: Services
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "admin:fb:subfb")
+@router.callback_query(F.data == "admin:ft:subfb")
 async def fallback_sub_header(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -387,7 +336,7 @@ async def fallback_sub_header(callback: CallbackQuery, state: FSMContext, servic
         notice = t("fb_sub_header_switched_on") if on else t("fb_sub_header_switched_off")
         if on and overview.spare is not None and host_is_ipv4(overview.spare.host):
             notice += "\n" + t("fb_sub_header_ip_warning")
-        await _edit(callback, await _settings_screen(services, callback.from_user.id, notice))
+        await _edit(callback, await more_screen(services, callback.from_user.id, notice))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -413,11 +362,11 @@ async def _candidates_screen(
     if ctx == "o":
         title = t("fb_cand_title_on")
         markup = candidates_keyboard(candidates, unchecked, ctx="o", confirm_text=t("btn_fb_on_with_names"),
-                                     confirm_data="admin:fb:on:names")
+                                     confirm_data="admin:ft:go:names")
     else:
         title = f"{setup_step_title(3)}\n{t('fb_cand_title_setup')}"
         markup = candidates_keyboard(candidates, unchecked, ctx="s", confirm_text=t("btn_fb_cand_add"),
-                                     confirm_data="admin:fb:setup:names:ok", skip_data="admin:fb:setup:pf")
+                                     confirm_data="admin:ft:setup:names:ok", skip_data="admin:ft:setup:pf")
     text = candidates_text(title, candidates, unchecked)
     return (f"{notice}\n\n{text}" if notice else text), markup
 
@@ -427,7 +376,7 @@ async def _selected(services: Services, actor: int, state: FSMContext | None, ct
     return [c.name for c in await _service(services).explained_candidates(actor) if name_tag(c.name) not in unchecked]
 
 
-@router.callback_query(F.data.regexp(r"^admin:fb:cand:(o|s):[0-9a-f]{10}$"))
+@router.callback_query(F.data.regexp(r"^admin:ft:cand:(o|s):[0-9a-f]{10}$"))
 async def fallback_candidate_toggle(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -443,9 +392,9 @@ async def fallback_candidate_toggle(callback: CallbackQuery, state: FSMContext, 
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "admin:fb:on:names")
+@router.callback_query(F.data == "admin:ft:go:names")
 async def fallback_on_with_names(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """«🛟 Enable with these names» (btn_fb_on_with_names): the checked candidates join the set, and the SAME
+    """«Move these names» (btn_fb_on_with_names): the checked candidates join the set, and the SAME
     action goes on — the switch, without a detour through the screen (C4)."""
     try:
         if not await _guard(callback, services):
@@ -468,12 +417,12 @@ async def fallback_on_with_names(callback: CallbackQuery, state: FSMContext, ser
             return
         await state.update_data({_UNCHECKED["o"]: []})
         await safe_callback_answer(callback, t("fb_switching"))
-        await _run_switch(callback, services, "on")
+        await _run_switch(callback, services, "go")
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-# ── «⚙️ Настроить фолбэк»: token → origin → names → preflight (C1) ────────────
+# ── «🧭 Настроить имена»: token → origin → names → preflight (C1) ─────────────
 
 
 async def _setup_screen(services: Services, actor: int, state: FSMContext, notice: str | None = None) -> tuple[str, InlineKeyboardMarkup] | None:
@@ -504,7 +453,7 @@ async def _setup_show(callback: CallbackQuery, services: Services, state: FSMCon
     await _edit(callback, screen)
 
 
-@router.callback_query(F.data.in_({"admin:fb:setup", "admin:fb:setup:pf"}))
+@router.callback_query(F.data.in_({"admin:ft:setup", "admin:ft:setup:pf"}))
 async def fallback_setup(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -543,7 +492,7 @@ async def _set_origin(services: Services, actor: int, name: str) -> tuple[str, b
     ), True
 
 
-@router.callback_query(F.data.regexp(r"^admin:fb:origin(:sug|:type)?$"))
+@router.callback_query(F.data.regexp(r"^admin:ft:origin(:sug|:type)?$"))
 async def fallback_origin(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """The origin: the name every relay reaches main by. ``origin.<zone>`` is offered, one tap."""
     try:
@@ -560,9 +509,8 @@ async def fallback_origin(callback: CallbackQuery, state: FSMContext, services: 
         await _leave(state)
         if not callback.data.endswith(":sug"):
             overview = await fallback.overview(callback.from_user.id)
-            now = t("fb_origin_line", origin=code(overview.origin)) if overview.origin else t("fb_origin_none")
             await safe_callback_answer(callback)
-            await safe_edit_message_text(callback.message, f"{now}\n\n{_origin_prompt(fallback)}", reply_markup=origin_keyboard(suggestion))
+            await safe_edit_message_text(callback.message, f"{origin_line(overview)}\n\n{_origin_prompt(fallback)}", reply_markup=origin_keyboard(suggestion))
             return
         if suggestion is None:
             await safe_callback_answer(callback, t("action_stale"), show_alert=True)
@@ -579,19 +527,19 @@ async def fallback_origin(callback: CallbackQuery, state: FSMContext, services: 
 
 
 async def _after_origin(message: object, services: Services, actor: int, state: FSMContext, notice: str, ok: bool) -> None:
-    """The setup goes on where it is not finished; a set-up mode shows its settings."""
+    """The setup goes on where it is not finished; else «⚙️ Дополнительно»."""
     fallback = _service(services)
     if not ok:
         screen: tuple[str, InlineKeyboardMarkup] | None = (notice, origin_keyboard(fallback.suggest_origin()))
     elif (await fallback.overview(actor)).names:
-        screen = await _settings_screen(services, actor, notice)
+        screen = await more_screen(services, actor, notice)
     else:
         screen = await _setup_screen(services, actor, state, notice)
     text, markup = screen or (notice, back_keyboard())
     await safe_edit_message_text(message, text, reply_markup=markup)  # type: ignore[arg-type]
 
 
-@router.callback_query(F.data == "admin:fb:setup:names:ok")
+@router.callback_query(F.data == "admin:ft:setup:names:ok")
 async def fallback_setup_names(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -631,7 +579,7 @@ async def _names_screen(services: Services, actor: int, notice: str | None = Non
     return text, names_keyboard(overview, candidates)
 
 
-@router.callback_query(F.data == "admin:fb:names")
+@router.callback_query(F.data == "admin:ft:names")
 async def fallback_names(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -644,7 +592,7 @@ async def fallback_names(callback: CallbackQuery, state: FSMContext, services: S
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^admin:fb:nadd:[0-9a-f]{10}$"))
+@router.callback_query(F.data.regexp(r"^admin:ft:nadd:[0-9a-f]{10}$"))
 async def fallback_name_add_suggested(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -669,7 +617,7 @@ async def fallback_name_add_suggested(callback: CallbackQuery, state: FSMContext
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^admin:fb:nrm:\d+$"))
+@router.callback_query(F.data.regexp(r"^admin:ft:nrm:\d+$"))
 async def fallback_name_remove(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -702,19 +650,19 @@ async def _ask(
     await _message(callback).answer(prompt, reply_markup=markup or cancel_keyboard())
 
 
-@router.callback_query(F.data == "admin:fb:nnew")
+@router.callback_query(F.data == "admin:ft:nnew")
 async def fallback_name_new(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
         if not await require_totp(callback, state, services, action="fallback_settings"):
             return
-        await _ask(callback, state, AdminFallbackStates.name, t("fb_ask_name"), cancel_keyboard("admin:fb:names"))
+        await _ask(callback, state, AdminFallbackStates.name, t("fb_ask_name"), cancel_keyboard("admin:ft:names"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^admin:fb:addr:(main|spare)$"))
+@router.callback_query(F.data.regexp(r"^admin:ft:addr:(main|spare)$"))
 async def fallback_address(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -728,7 +676,7 @@ async def fallback_address(callback: CallbackQuery, state: FSMContext, services:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "admin:fb:direct")
+@router.callback_query(F.data == "admin:ft:direct")
 async def fallback_direct(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """«🔗 Host прямых ссылок» is «🌐 Смена IP → 🔗 Ссылки на DNS-имя» — ONE way: the switch
     changes every direct link, so it is a confirmed step there (the names the bot rewrites,
@@ -745,7 +693,7 @@ async def fallback_direct(callback: CallbackQuery, state: FSMContext, services: 
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "admin:fb:token")
+@router.callback_query(F.data == "admin:ft:token")
 async def fallback_token(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -754,9 +702,8 @@ async def fallback_token(callback: CallbackQuery, state: FSMContext, services: S
         await _leave(state)
         overview = await _service(services).overview(callback.from_user.id)
         text = t("fb_token_screen", path=code(str(_service(services).token_file.path)))
-        status = t("fb_token_set", fp=code(overview.token_fingerprint or "?")) if overview.token_set else t("fb_token_none")
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, f"{text}\n\n{status}", reply_markup=token_keyboard(overview.token_set))
+        await safe_edit_message_text(callback.message, f"{text}\n\n{token_line(overview)}", reply_markup=token_keyboard(overview.token_set))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -765,10 +712,10 @@ async def _ask_token(callback: CallbackQuery, state: FSMContext, *, setup: bool)
     """The DNS API token step (the setup's step 1, or «✏️ Задать токен»)."""
     prompt = f"{setup_step_title(1)}\n{t('fb_ask_token')}" if setup else t("fb_ask_token")
     await _ask(callback, state, AdminFallbackStates.token, prompt,
-               cancel_keyboard("admin:fb" if setup else "admin:fb:token"), setup=setup)
+               cancel_keyboard("admin:ft:more" if setup else "admin:ft:token"), setup=setup)
 
 
-@router.callback_query(F.data == "admin:fb:tok:set")
+@router.callback_query(F.data == "admin:ft:tok:set")
 async def fallback_token_set(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -780,7 +727,7 @@ async def fallback_token_set(callback: CallbackQuery, state: FSMContext, service
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "admin:fb:tok:del")
+@router.callback_query(F.data == "admin:ft:tok:del")
 async def fallback_token_delete(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
@@ -790,7 +737,7 @@ async def fallback_token_delete(callback: CallbackQuery, state: FSMContext, serv
             return
         removed = await _service(services).delete_token(callback.from_user.id)
         await safe_callback_answer(callback, t("fb_token_deleted") if removed else t("fb_token_none"))
-        await _edit(callback, await _settings_screen(services, callback.from_user.id))
+        await _edit(callback, await more_screen(services, callback.from_user.id))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -808,13 +755,13 @@ async def _typed(message: Message, state: FSMContext, services: Services) -> int
 
 
 async def _done(message: Message, state: FSMContext, services: Services, actor: int, notice: str) -> None:
-    """A typed setting is saved: back to «⚙️ Настройки» with the notice."""
+    """A typed setting is saved: back to «⚙️ Дополнительно» with the notice."""
     await state.clear()
-    text, markup = await _settings_screen(services, actor, notice)
+    text, markup = await more_screen(services, actor, notice)
     await message.answer(text, reply_markup=markup)
 
 
-async def _retry(message: Message, exc: ServiceError, cancel: str = "admin:fb") -> None:
+async def _retry(message: Message, exc: ServiceError, cancel: str = "admin:ft:more") -> None:
     await message.answer(f"{h(service_error_text(exc))}\n{t('relay_try_again')}", reply_markup=cancel_keyboard(cancel))
 
 
@@ -836,7 +783,7 @@ async def fallback_token_input(message: Message, state: FSMContext, services: Se
         try:
             status = await fallback.set_token(actor, raw)
         except InvalidOperation as exc:
-            await _retry(message, exc, "admin:fb" if setup else "admin:fb:token")
+            await _retry(message, exc, "admin:ft:more" if setup else "admin:ft:token")
             return
         notice = t("fb_token_saved", status=h(status))
         try:
@@ -865,7 +812,7 @@ async def fallback_name_input(message: Message, state: FSMContext, services: Ser
         try:
             await _service(services).add_name(actor, message.text or "")
         except InvalidOperation as exc:
-            await _retry(message, exc, "admin:fb:names")
+            await _retry(message, exc, "admin:ft:names")
             return
         await state.clear()
         text, markup = await _names_screen(services, actor, t("fb_name_added"))
@@ -904,16 +851,3 @@ async def fallback_origin_input(message: Message, state: FSMContext, services: S
         await _after_origin(progress, services, actor, state, notice, ok)
     except Exception as exc:
         await answer_message_error(message, exc)
-
-
-@router.callback_query(F.data.regexp(r"^admin:fb:"))
-async def stale_fallback_callback(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """Anything else under ``admin:fb:`` (an old button): a short note and the screen."""
-    try:
-        if not await _guard(callback, services):
-            return
-        await _leave(state)
-        await safe_callback_answer(callback, t("action_stale"), show_alert=True)
-        await _show(callback, services)
-    except Exception as exc:
-        await answer_callback_error(callback, exc)

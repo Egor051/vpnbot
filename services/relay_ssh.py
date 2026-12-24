@@ -88,7 +88,7 @@ MAX_JUMP_OPEN = 32
 # An ed25519 public key's base64 blob: "ssh-ed25519" + 32 bytes, always 68 characters.
 _ED25519_BLOB = r"AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}"
 _JUMP_OPEN = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}"
-# `failover-set` / `probe` (docs/relay-roles.md): an upstream, a target.
+# `failover-set` / `probe` (docs/failover.md): an upstream, a target.
 _VIA = r"[a-z0-9][a-z0-9-]{0,31}@[A-Za-z0-9.-]{1,253}"
 _PROBE = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}/[A-Za-z0-9.-]{1,253}"
 # The whitelist of scripts/vpn-relay-agent, again: nothing else is ever sent.
@@ -104,6 +104,7 @@ _REQUEST = re.compile(
     r"(?: opt=(?:none|[0-9]{1,5}(?:,[0-9]{1,5}){0,7}))?"
     r"|failover-set sni=[A-Za-z0-9.-]{1,253}(?: port=[0-9]{1,5})? fails=[0-9]{1,2} window=[0-9]{1,4} interval=[0-9]{1,5} back=[0-9]{1,5}"
     rf"(?: via={_VIA}(?:,{_VIA}){{0,3}})?|failover-off|failover-return|failover-pin to=[a-z0-9][a-z0-9-]{{0,31}}"
+    r"|failover-drill to=[a-z0-9][a-z0-9-]{0,31} seconds=[0-9]{1,3}"
     rf"|probe(?: deep=1)? targets={_PROBE}(?:,{_PROBE}){{0,7}}"
     rf"|jump key={_ED25519_BLOB} open={_JUMP_OPEN}(?:,{_JUMP_OPEN}){{0,{MAX_JUMP_OPEN - 1}}}"
 )

@@ -1,6 +1,6 @@
 """scripts/vpn-relay-failover — an internal relay chooses its upstream itself.
 
-docs/relay-roles.md. Three layers, each without a network beyond loopback:
+docs/failover.md. Three layers, each without a network beyond loopback:
 
 * ``decide`` — the state machine as a pure function: N failures in a row within T, the
   switch by priority, stickiness, the minimum interval, no switch while the relay's OWN
@@ -426,6 +426,104 @@ def test_the_deep_probe_asks_for_the_data_of_an_upstreams(relay: FakeRelay, monk
     assert relay.call("probe", target)[0] == relay.call("probe", "deep", target)[0] == 0
     assert asked == [0, fo.TRANSFER_BYTES] and fo.TRANSFER_BYTES == 32 * 1024
     assert relay.call("probe", "deep")[0] == 2 and relay.call("probe", "deeper", target)[0] == 2
+
+
+# ── the drill: through a backup on purpose, back by itself ──
+
+
+def test_a_drill_goes_there_and_the_timer_brings_it_back(relay: FakeRelay) -> None:
+    relay.enable()
+    rc, data = relay.call("drill", "he2", "120")
+    began = int(relay.now)
+    assert rc == 0 and relay.calls == [["failover-set", "he2", HE_IP]] and relay.live == HE_IP
+    assert data["state"]["current"] == "he2" and data["state"]["last_switch"]["reason"] == "drill"
+    assert data["state"]["last_switch"]["auto"] is False, "not a switch the relay had to make: no alert, no pause"
+    for _ in range(3):
+        state = relay.tick()
+        assert state["current"] == "he2" and state["drill"]["ended"] is None
+    state = relay.tick()
+    assert (relay.live, state["current"]) == (MAIN_IP, "main")
+    drill = state["drill"]
+    assert (drill["at"], drill["ended"], drill["why"], drill["udp"], drill["ms"]) == (began, began + 120, "time", True, 5)
+    # Main dies right after it: the relay leaves as fast as ever, no pause is counted from the drill.
+    relay.alive -= {MAIN_IP}
+    assert [relay.tick()["current"] for _ in range(3)] == ["main", "main", "he2"]
+
+
+def test_a_drill_ends_at_the_first_failure_of_the_backup(relay: FakeRelay) -> None:
+    relay.enable()
+    relay.call("drill", "he2", "120")
+    relay.alive -= {HE_IP}
+    state = relay.tick()
+    assert relay.live == MAIN_IP and state["current"] == "main"
+    assert (state["drill"]["why"], state["drill"]["stage"]) == ("backup", "tls")
+
+
+def test_main_dead_at_the_end_of_a_drill_makes_the_backup_the_real_way(relay: FakeRelay) -> None:
+    relay.enable()
+    relay.call("drill", "he2", "60")
+    relay.alive -= {MAIN_IP}
+    state = relay.tick(90)
+    assert relay.live == HE_IP and state["drill"]["ended"] is None, "main is waited for"
+    state = relay.tick(300)
+    assert relay.live == HE_IP and state["drill"]["why"] == "main_dead" and state["current"] == "he2"
+    assert (state["last_switch"]["auto"], state["last_switch"]["reason"]) == (True, "dead")
+
+
+def test_a_drill_main_comes_back_for_in_time(relay: FakeRelay) -> None:
+    relay.enable()
+    relay.call("drill", "he2", "60")
+    relay.alive -= {MAIN_IP}
+    relay.tick(90)
+    relay.alive |= {MAIN_IP}
+    state = relay.tick()
+    assert relay.live == MAIN_IP and state["drill"]["why"] == "time"
+
+
+def test_the_return_by_hand_ends_a_drill(relay: FakeRelay) -> None:
+    relay.enable()
+    relay.call("drill", "he2", "300")
+    rc, data = relay.call("return")
+    assert rc == 0 and relay.live == MAIN_IP and data["state"]["drill"]["why"] == "stopped"
+    assert relay.tick()["drill"]["why"] == "stopped"
+
+
+@pytest.mark.parametrize(("dead", "reason"), [(MAIN_IP, "main_dead"), (HE_IP, "backup_dead")])
+def test_a_drill_does_not_begin_with_a_dead_server(relay: FakeRelay, dead: str, reason: str) -> None:
+    relay.enable()
+    relay.alive -= {dead}
+    rc, data = relay.call("drill", "he2", "120")
+    assert rc == 4 and (data["reason"], data["stage"]) == (reason, "tls")
+    assert relay.calls == [] and relay.live == MAIN_IP
+
+
+def test_a_drill_that_could_not_switch_is_over_at_once(relay: FakeRelay) -> None:
+    relay.enable()
+    relay.apply_fails = "nft: Operation not permitted"
+    rc, data = relay.call("drill", "he2", "120")
+    assert rc == 4 and data["reason"] == "switch_failed"
+    state = json.loads(relay.file("/var/lib/vpn-relay/failover.json").read_text(encoding="utf-8"))
+    assert state["drill"]["why"] == "not_started" and state["current"] == "main"
+
+
+def test_a_drill_only_from_main_and_only_with_the_failover(relay: FakeRelay) -> None:
+    assert relay.call("drill", "he2", "120")[0] == 2
+    relay.enable()
+    for args in (("fr9", "120"), ("he2",), ("he2", "59"), ("he2", "301"), ("he2", "x")):
+        assert relay.call("drill", *args)[0] == 2, args
+    relay.alive -= {MAIN_IP}
+    for _ in range(3):
+        relay.tick()
+    relay.calls.clear()
+    rc, data = relay.call("drill", "nl1", "120")
+    assert rc == 4 and data["reason"] == "elsewhere" and relay.calls == []
+
+
+def test_a_clock_that_moved_back_ends_a_drill(relay: FakeRelay) -> None:
+    relay.enable()
+    relay.call("drill", "he2", "120")
+    state = relay.tick(-5000)
+    assert relay.live == MAIN_IP and state["drill"]["why"] == "time"
 
 
 def test_off_goes_back_and_forgets(relay: FakeRelay) -> None:

@@ -9,7 +9,7 @@ and «🧙 Мастер настройки». Its way out used to be hard-wired 
 * a typed step keeps the origin of the button that started it (the FSM data), and a
   button of another message pressed meanwhile does not change it;
 * every button of the section — the list, the card and everything under it, the
-  pairing, «🛟 Режим фолбэка», «🛡 Довести», «🧹 Убрать override», the TOTP gate's
+  pairing, «🛡 Отказоустойчивость», «🛡 Довести», «🧹 Убрать override», the TOTP gate's
   «▶️ Продолжить» and «Назад» — keeps the origin, and fits Telegram's 64 bytes;
 * for each entry, «войти → два уровня вглубь → «Назад» до конца» ends in that entry —
   through the real middleware and the real handlers.
@@ -33,7 +33,7 @@ from aiogram.types import User as TgUser
 from conftest import make_relay
 from test_admin_fallback_ui import FakeCallback
 from test_admin_fallback_ui import _services as fallback_services
-from test_admin_panel_structure import ROUTERS
+from test_admin_panel_structure import ROUTERS, _resilience
 from test_fallback_mode import Fallback, _ready
 from test_relay import ADMIN
 from test_relay_unified import Callback, Env, FakeTotp, Msg
@@ -41,16 +41,19 @@ from test_relay_unified import _services as relay_services
 
 from bot import nav
 from bot.fsm.states import AdminRelayStates, TotpStates
-from bot.handlers import admin_fallback, relay_hardening, ssh_port
+from bot.handlers import admin_fallback, admin_resilience, relay_hardening, ssh_port
 from bot.handlers import admin_relays as ui
 from bot.keyboards import admin as kb_admin
 from bot.keyboards import admin_fallback as kb_fb
 from bot.keyboards import admin_relays as kb_rel
+from bot.keyboards import admin_resilience as kb_res
 from bot.totp_gate import BACK_KEY, RESUME_KEY, require_totp, require_totp_in_place
 from bot.wizard_views import menu_keyboard
 from i18n import t
 from models.dto import RelayAgent, RelayPairing
+from models.failover_settings import FailoverSettings
 from services.fallback import Candidate, FallbackOverview
+from services.relay_drill import DrillOption
 from services.relays import RelayOverview
 
 pytestmark = pytest.mark.timeout(60)
@@ -245,7 +248,7 @@ def _overview(**changes: Any) -> FallbackOverview:
 RELAY_KEYBOARDS: dict[str, Any] = {
     "relays_list_keyboard": lambda: kb_rel.relays_list_keyboard(
         [RelayOverview(_relay(), 3), RelayOverview(_relay(agent=_agent()), 0)], {},
-        [_pairing("new"), _pairing("attach")], servers=True, fallback=True,
+        [_pairing("new"), _pairing("attach")], servers=True, resilience=True,
     ),
     "relay_card_keyboard": lambda: kb_rel.relay_card_keyboard(
         _relay(agent=_agent(), location="internal"), suggest_source_ip="203.0.113.255", fallback=True,
@@ -267,23 +270,33 @@ RELAY_KEYBOARDS: dict[str, Any] = {
     "target_keyboard": lambda: kb_rel.target_keyboard("vpn.example.com", "admin:relay:add:tg", "admin:relays"),
 }
 FALLBACK_KEYBOARDS: dict[str, Any] = {
-    "fallback_keyboard": lambda: kb_fb.fallback_keyboard(_overview(mode_on=True), True),
-    "fallback_keyboard:new": lambda: kb_fb.fallback_keyboard(_overview(), False),
-    "settings_keyboard": lambda: kb_fb.settings_keyboard(_overview(), auto_on=True),
+    "result_keyboard": lambda: kb_fb.result_keyboard(partial=True, notice=True),
     "candidates_keyboard": lambda: kb_fb.candidates_keyboard(
         [Candidate("a-long-name.example.com", ("sni",))], [], ctx="o", confirm_text="ok",
-        confirm_data="admin:fb:on:names", skip_data="admin:fb:setup:skip",
+        confirm_data="admin:ft:go:names", skip_data="admin:ft:setup:skip",
     ),
     "fix_keyboard": lambda: kb_fb.fix_keyboard(
         ["fb_pf_token", "fb_pf_agent", "fb_pf_names", "fb_err_no_spare"], spare_id=BIG
     ),
-    "confirm_keyboard": lambda: kb_fb.confirm_keyboard("off"),
+    "confirm_keyboard": lambda: kb_fb.confirm_keyboard("back"),
     "proxy_notice_keyboard": kb_fb.proxy_notice_keyboard,
     "back_keyboard": kb_fb.back_keyboard,
     "cancel_keyboard": kb_fb.cancel_keyboard,
     "names_keyboard": lambda: kb_fb.names_keyboard(_overview(), ["a-long-name.example.com"]),
     "token_keyboard": lambda: kb_fb.token_keyboard(True),
     "origin_keyboard": lambda: kb_fb.origin_keyboard("origin.example.com"),
+}
+RESILIENCE_KEYBOARDS: dict[str, Any] = {
+    "main_keyboard": lambda: kb_res.main_keyboard(_resilience()),
+    "more_keyboard": lambda: kb_res.more_keyboard(_resilience(backup=True)),
+    "places_keyboard": lambda: kb_res.places_keyboard([_relay()]),
+    "confirm_keyboard:drill": lambda: kb_res.confirm_keyboard("ok", f"admin:ft:drill:{BIG}:{BIG}:ok"),
+    "numbers_keyboard": lambda: kb_res.numbers_keyboard(FailoverSettings()),
+    "order_keyboard": lambda: kb_res.order_keyboard([_relay()]),
+    "proxy_keyboard": lambda: kb_res.proxy_keyboard(on=True, notice=True),
+    "checks_keyboard": lambda: kb_res.checks_keyboard(cert=True),
+    "drill_keyboard": lambda: kb_res.drill_keyboard([DrillOption(_relay(), _relay())]),
+    "back_keyboard:resilience": kb_res.back_keyboard,
 }
 HANDLER_KEYBOARDS: dict[str, Any] = {
     "update_log": lambda: ui._update_log_keyboard(BIG),
@@ -296,15 +309,15 @@ HANDLER_KEYBOARDS: dict[str, Any] = {
 
 def test_every_keyboard_of_the_section_is_checked() -> None:
     """A new keyboard of the section is added to this file, or this test fails."""
-    for module, checked in ((kb_rel, RELAY_KEYBOARDS), (kb_fb, FALLBACK_KEYBOARDS)):
+    for module, checked in ((kb_rel, RELAY_KEYBOARDS), (kb_fb, FALLBACK_KEYBOARDS), (kb_res, RESILIENCE_KEYBOARDS)):
         public = {name for name, fn in inspect.getmembers(module, inspect.isfunction)
                   if name.endswith("_keyboard") and fn.__module__ == module.__name__}
         assert public <= {name.split(":")[0] for name in checked}, public - set(checked)
 
 
 @pytest.mark.parametrize(
-    "factory", [*RELAY_KEYBOARDS.values(), *FALLBACK_KEYBOARDS.values(), *HANDLER_KEYBOARDS.values()],
-    ids=[*RELAY_KEYBOARDS, *FALLBACK_KEYBOARDS, *HANDLER_KEYBOARDS],
+    "factory", [*RELAY_KEYBOARDS.values(), *FALLBACK_KEYBOARDS.values(), *RESILIENCE_KEYBOARDS.values(), *HANDLER_KEYBOARDS.values()],
+    ids=[*RELAY_KEYBOARDS, *FALLBACK_KEYBOARDS, *RESILIENCE_KEYBOARDS, *HANDLER_KEYBOARDS],
 )
 def test_from_the_wizard_every_button_of_the_section_keeps_the_origin(factory: Any) -> None:
     with nav.origin_scope(nav.WIZARD):
@@ -316,7 +329,7 @@ def test_from_the_wizard_every_button_of_the_section_keeps_the_origin(factory: A
         if nav.in_section(base):
             assert origin == nav.WIZARD, f"{data}: the origin is lost"
         else:
-            assert origin == nav.ROUTING and base in {"wiz:menu"}, f"{data}: leaves the section with the origin"
+            assert origin == nav.ROUTING and base in {"wiz:menu", "cert:wild"}, f"{data}: leaves the section with the origin"
     # From the admin panel nothing changes: no button carries a suffix.
     assert not any(data.endswith(nav.SUFFIX) for data in _callbacks(factory()))
 
@@ -428,6 +441,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ui, "safe_edit_message_text", edit)
     monkeypatch.setattr(admin_fallback, "ensure_private_callback", ok)
     monkeypatch.setattr(admin_fallback, "ensure_private_message", ok)
+    monkeypatch.setattr(admin_resilience, "ensure_private_callback", ok)
 
 
 @pytest.fixture
@@ -508,17 +522,17 @@ async def fb_world(tmp_path: Path) -> Any:
 
 
 @pytest.mark.parametrize("entry", list(ENTRIES))
-async def test_fallback_settings_then_back_to_the_relay_list(fb_world: Fallback, entry: str) -> None:
-    """«🛟 Режим фолбэка» → «⚙️ Настройки» → «Назад» → «to the relay list»: the list of the
+async def test_the_advanced_screen_then_back_to_the_relay_list(fb_world: Fallback, entry: str) -> None:
+    """«🛡 Отказоустойчивость» → «⚙️ Дополнительно» → «Назад» → «to the relay list»: the list of the
     same origin (whose «Назад» the other chains follow to the entry)."""
     await _ready(fb_world)
     drive = Driver(fallback_services(fb_world), _fsm(), fake=FakeCallback)
-    opened = nav.cb("admin:fb", nav.WIZARD if entry == "wizard" else nav.ROUTING)
+    opened = nav.cb("admin:ft", nav.WIZARD if entry == "wizard" else nav.ROUTING)
     panel = await drive.press(opened)
-    settings = await drive.press(_data(panel.message.edits[-1][1], t("btn_fb_settings")))
-    panel = await drive.press(_data(settings.message.edits[-1][1], t("btn_fb_back")))
+    settings = await drive.press(_data(panel.message.edits[-1][1], t("btn_ft_more")))
+    panel = await drive.press(_data(settings.message.edits[-1][1], t("btn_ft_back")))
     to_list = _data(panel.message.edits[-1][1], t("btn_relays_back"))
     assert to_list == nav.cb("admin:relays", nav.WIZARD if entry == "wizard" else nav.ROUTING)
     assert await drive.resolve(to_list) == "admin_relays.relays_panel"
-    assert drive.trail == ["admin_fallback.fallback_panel", "admin_fallback.fallback_settings",
-                           "admin_fallback.fallback_panel"]
+    assert drive.trail == ["admin_resilience.resilience_panel", "admin_resilience.resilience_more",
+                           "admin_resilience.resilience_panel"]

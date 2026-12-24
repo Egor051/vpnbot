@@ -1,4 +1,4 @@
-# Every 30 seconds: vpn-relay-failover.service (docs/relay-roles.md). While the feature is
+# Every 30 seconds: vpn-relay-failover.service (docs/failover.md). While the feature is
 # off for this relay the service's ConditionPathExists skips the run.
 # Installed verbatim, enabled and started by scripts/install.sh (relay mode) and by
 # scripts/deploy.sh (role relay); the host check (role relay) wants it enabled + active.

@@ -548,7 +548,7 @@ The real kernel and systemd run in CI: `tests/e2e/run_phase1_oom_e2e.sh` (job `p
 | `[deploy:step <i>/<n> <name>]` | a step begins: `preflight`, `fetch`, `tests`, `checks`, `backup`, `install`, `restart`, `verify` (`CHECK=1`: the first four) |
 | `[deploy:skip <name>] <why>` | a step is skipped (the tests, on a stamp) |
 | `[deploy:tests total=<N>]` | the tests the gate collected (`pytest --collect-only`): the readers count pytest's result characters against it — «N/M» and the percentage in the bot |
-| `[deploy:warn <code>] <text>` | a finding of a deploy that succeeded (`upstream_preexisting`: [relay.md](relay.md#what-scriptsredeploysh-does-on-a-relay); `flaky_tests`: [above](#flaky-tests-in-phase-1); `tests_unlimited`: [above](#the-memory-limit-of-the-phase-1-tests); `conntrack_missing`: [relay-roles.md](relay-roles.md#on-the-relay-vpn-relay-failover)) |
+| `[deploy:warn <code>] <text>` | a finding of a deploy that succeeded (`upstream_preexisting`: [relay.md](relay.md#what-scriptsredeploysh-does-on-a-relay); `flaky_tests`: [above](#flaky-tests-in-phase-1); `tests_unlimited`: [above](#the-memory-limit-of-the-phase-1-tests); `conntrack_missing`: [failover.md](failover.md#on-the-relay-vpn-relay-failover)) |
 | `[deploy:result ok]` / `[deploy:result noop]` | green / nothing to deploy |
 | `[deploy:result failed step=<name> reason=<class>]` | why it stopped — on every way out: a `FAIL`, an error under `set -e`, a rollback |
 

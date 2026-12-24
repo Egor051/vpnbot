@@ -534,7 +534,7 @@ def test_relay_helper_is_registered_for_the_relay_role_only() -> None:
         "required",
         "relay",
     )
-    # An internal relay's failover (docs/relay-roles.md): a timer and the agent run it.
+    # An internal relay's failover (docs/failover.md): a timer and the agent run it.
     assert registry["vpn-relay-failover"] == (
         "scripts/vpn-relay-failover",
         "/usr/local/sbin/vpn-relay-failover",

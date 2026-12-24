@@ -183,7 +183,7 @@ throttled request cannot reveal whether the token exists either. The limit is a 
 the client is the peer address (a whole NAT shares one bucket, which is why the burst is not 1) —
 for an IPv6 peer its **/64**: an IPv6 host normally holds a whole /64 and picks source addresses in
 it at will, so a bucket per address would be no limit at all (an IPv4-mapped peer counts as its IPv4
-address). A peer inside the source IPs of a relay ([relay-roles.md](relay-roles.md)) is limited per
+address). A peer inside the source IPs of a relay ([failover.md](failover.md)) is limited per
 **token hash** instead, since every client behind it shares its address — see
 [relay.md](relay.md#clients-who-come-through-a-relay). The tokens
 that resolve to nothing through a relay spend its budget, each has its own,
@@ -200,7 +200,7 @@ bucket only.
 | `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours). |
 | `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic under the **«за всё время» (all time, deleted keys included)** scope — the same second line the personal cabinet and the admin user card print, off the same query (`repositories/traffic_scope.py`, `ALL_TIME`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. |
 | `Cache-Control` | `no-store` — the body is a live credential set. |
-| `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [relay-roles.md](relay-roles.md#subscriptions-for-russia)), else through the first spare server when «fallback-url в подписке» of the DNS names' settings is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
+| `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
 
 `total=` is deliberately **never** emitted: this deployment has no traffic quota, so any value
 there would be invented, and clients read a fabricated quota as a hard limit.
@@ -275,7 +275,7 @@ guard before any service is reached. There is **no new button in the main menu**
 
 ## The request limit behind a relay
 
-Everybody who comes through a [relay](relay-roles.md) is seen from one address, the relay's. For those addresses `SUBSCRIPTION_RATE_LIMIT_*` counts by token, not by address; for all
+Everybody who comes through a [relay](failover.md) is seen from one address, the relay's. For those addresses `SUBSCRIPTION_RATE_LIMIT_*` counts by token, not by address; for all
 others by address, as always.
 
 ## Which host a subscription is fetched through

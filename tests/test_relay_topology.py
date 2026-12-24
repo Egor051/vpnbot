@@ -1,4 +1,4 @@
-"""Who forwards where (services/relay_topology.py, docs/relay-roles.md «Who forwards where»):
+"""Who forwards where (services/relay_topology.py, docs/failover.md «Who forwards where»):
 an external relay straight to main by the origin, a relay in Russia to main or through one
 external relay — checked before every change of an upstream, whoever asks for it.
 """

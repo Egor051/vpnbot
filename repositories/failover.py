@@ -1,4 +1,4 @@
-"""Persistence of the DNS half of the failover (docs/relay-roles.md, services/fallback.py).
+"""Persistence of the DNS half of the failover (docs/failover.md, services/fallback.py).
 
 * ``failover_names`` — the DNS failover set: the names whose A record the bot
   switches between the main server's IPv4 and a spare relay's, with what the last write

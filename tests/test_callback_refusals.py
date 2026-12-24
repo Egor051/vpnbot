@@ -99,7 +99,7 @@ async def test_setting_the_origin_that_breaks_never_hangs(world: Fallback, monke
         raise RuntimeError("the agent went away")
 
     monkeypatch.setattr(world.service, "prepare_origin", broken)
-    callback = FakeCallback("admin:fb:origin:sug")
+    callback = FakeCallback("admin:ft:origin:sug")
     await admin_fallback.fallback_origin(callback, _fsm(), services)  # type: ignore[arg-type]
     texts = [text for text, _ in callback.message.edits]
     assert texts[0] == t("fb_origin_working") and texts[-1].startswith("❌ ")

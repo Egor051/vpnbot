@@ -1394,9 +1394,9 @@ def test_a_retry_that_reaches_main_confirms(probing: Relay) -> None:
 @pytest.mark.parametrize(
     ("rc", "meaning"),
     [
-        (28, "no answer in time: main is not reachable from this relay (blocked on the way? the fallback mode)"),
+        (28, "no answer in time: main is not reachable from this relay (blocked on the way?)"),
         (7, "the connection to main was refused or dropped: main is not reachable from this relay"),
-        (56, "the connection to main was cut (blocked on the way? the fallback mode)"),
+        (56, "the connection to main was cut (blocked on the way?)"),
     ],
 )
 def test_input_status_says_why_main_could_not_probe_and_what_is_left(probing: Relay, rc: int, meaning: str) -> None:

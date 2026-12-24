@@ -322,7 +322,7 @@ class Relay:
     via_hub: bool = False
     # Where it stands, the one thing said about it: 'internal' (in Russia: clients connect to
     # it, it chooses its own upstream) or 'external' (abroad: goes straight to main, a spare
-    # way in for everybody else); None — the admin has not said yet (docs/relay-roles.md).
+    # way in for everybody else); None — the admin has not said yet (docs/failover.md).
     location: str | None = None
 
     @property

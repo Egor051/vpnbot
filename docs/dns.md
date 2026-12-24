@@ -64,7 +64,7 @@ Then `services/dns.py`:
    after, whether it was verified or rolled back, the owners and the dependents. A TXT content is cut
    to 200 characters, and the audit redacts secrets.
 
-A DNS write is one API call made by the bot itself, like the fallback switch's. There is no detached
+A DNS write is one API call made by the bot itself, like the move of the names to a spare server. There is no detached
 unit and nothing to resume after a restart: a plan not yet applied is simply dropped.
 
 ## The bot's own records
@@ -75,9 +75,9 @@ The **database** says which records are the bot's, never a guess from a name
 - `dns_records`:
   - the server's domain of the first setup (`host`);
   - the relays' origin (`fallback_origin`);
-- `failover_names`: the fallback mode's failover set;
+- `failover_names`: the names «🛡 Отказоустойчивость» moves to a spare server ([failover.md](failover.md#the-dns-names));
 - `relay_names`: the names the bot keeps on an internal relay — the proxies' name, and a dead relay's
-  own name moved to a live one ([relay-roles.md](relay-roles.md)).
+  own name moved to a live one ([failover.md](failover.md)).
 
 Only their **A** records are the bot's: it writes nothing else there, so a TXT of the same name is
 not its.
@@ -141,7 +141,7 @@ name:
 
 All of these go through it:
 
-- the fallback mode (its token, the zone check, the preflight's reads, the failover set's writes);
+- «🛡 Отказоустойчивость» (its token, the zone check, the preflight's reads, the writes of the names it moves);
 - the IP change and the domain change (their reads of a name's A records, and the domain change's
   rollback);
 - the certificate and the first setup.

@@ -678,7 +678,7 @@ class DomainChangeService:
     ) -> tuple[int, int]:
         main = await self.fallback.main_ipv4() if self.fallback is not None else None
         if not main:
-            blocking.append("the main server's IPv4 is unknown (the fallback mode's main address)")
+            blocking.append("the main server's IPv4 is unknown (set it in the settings of the DNS names)")
         in_set = {n.name for n in set_names}
         set_new = sorted({m for n in set_names if (m := mapped(n.name, old, new)) and m not in in_set})
         wanted: dict[str, str] = {}
@@ -713,7 +713,7 @@ class DomainChangeService:
                 blocking.append(f"{name} → {', '.join(live)}: not the main server's address — not overwritten")
             else:
                 set_add.append({"name": name})
-                lines.append(f"failover set: + {name} (its A record → {main})")
+                lines.append(f"switched names: + {name} (its A record → {main})")
         if (records or set_add) and (self.dns is None or not self.dns.token_set()):
             blocking.append("the bot has no Cloudflare token — «🔐 Сертификат и DNS» → token")
         direct = await self.failover.direct_host()
@@ -767,9 +767,9 @@ class DomainChangeService:
         remove = [n for n in set_names if under(n.name, old)]
         for n in remove:
             twin = mapped(n.name, old, new)
-            lines.append(f"failover set: − {n.name}" + ("" if twin in in_set else " (no new twin in the set)"))
+            lines.append(f"switched names: − {n.name}" + ("" if twin in in_set else " (it has no new twin there)"))
             if n.applied == "failover":
-                blocking.append(f"failover set: {n.name} points at the spare server — return the names to main first")
+                blocking.append(f"switched names: {n.name} points at the spare server — return the names to main first")
         direct = await self.failover.direct_host()
         if direct and under(direct, old):
             blocking.append(f"direct links are still on {direct} — «Добавить новый домен» moves them")
@@ -875,7 +875,7 @@ class DomainChangeService:
                 noted["id"] = row.id
                 await self._save(journal)
                 await self.failover.record_applied(row.id, applied="normal", ipv4=main, now=self.clock.now())
-            items.append(_item("green", "dns", f"{name} → {main} ({change}, failover set)"))
+            items.append(_item("green", "dns", f"{name} → {main} ({change}, a switched name)"))
         await self._refresh()
         await self._audit(actor, "domain_dns_applied", run.id, {"stage": stage, "old": old, "new": new,
                                                                 "records": [i["text"] for i in items], "failed": failed})
@@ -921,7 +921,7 @@ class DomainChangeService:
                 journal.set_removed.append(dict(entry))
                 await self._save(journal)
                 removed = await self.failover.remove_name(int(entry["id"]))
-                items.append(_item("green", "dns", f"failover set: − {entry['name']}"
+                items.append(_item("green", "dns", f"switched names: − {entry['name']}"
                                    + ("" if removed is not None else " (already gone)")))
             for entry in plan.get("delete") or []:
                 if any(e["name"] == entry["name"] for e in journal.deleted):

@@ -648,7 +648,7 @@ class IpChangeService:
         owned_names = {r.name for r in owned}
         set_names = await self.failover.list_names()
         if mode_on and set_names:
-            lines.append(f"failover set ({len(set_names)} name(s)): they point at the spare server, not touched; "
+            lines.append(f"switched names ({len(set_names)}): they point at the spare server, not touched; "
                          f"their return to main writes {new}")
         else:
             for n in set_names:
@@ -656,17 +656,17 @@ class IpChangeService:
                     continue
                 live = await self._live_a(n.name)
                 if live is None:
-                    warnings.append(f"the A record of {n.name} (failover set) could not be read — not changed")
+                    warnings.append(f"the A record of {n.name} (a switched name) could not be read — not changed")
                 elif live == (old,):
                     names.append(n)
-                    lines.append(f"failover set: {n.name} {old} → {new}")
+                    lines.append(f"switched names: {n.name} {old} → {new}")
                 elif live == (new,):
-                    lines.append(f"failover set: {n.name} already → {new}")
+                    lines.append(f"switched names: {n.name} already → {new}")
                 elif live:
-                    warnings.append(f"failover set: {n.name} → {', '.join(live)} — not main's old address, not touched")
+                    warnings.append(f"switched names: {n.name} → {', '.join(live)} — not main's old address, not touched")
         meta_override = (await self.failover.get_setting(META_MAIN_IPV4)).strip() == old
         if meta_override:
-            lines.append(f"the main IPv4 override (failover_main_ipv4): {old} → {new}")
+            lines.append(f"main's IPv4 set by hand: {old} → {new}")
         if (records or names) and (self.dns is None or not self.dns.token_set()):
             blocking.append("the bot has no Cloudflare token: it cannot write the A records — «🔐 Сертификат и DNS» → token")
         managed = owned_names | {n.name for n in set_names}
@@ -786,13 +786,13 @@ class IpChangeService:
                 items.append(_item("red", "dns", f"{name}: {exc}"))
                 continue
             await self.failover.record_applied(name_id, applied="normal", ipv4=new, now=self.clock.now())
-            items.append(_item("green", "dns", f"{name} → {new} ({change}, failover set)"))
+            items.append(_item("green", "dns", f"{name} → {new} ({change}, a switched name)"))
         if plan.get("meta"):
             if journal.meta is None:
                 journal.meta = {META_MAIN_IPV4: old}
                 await self.store.set_meta(META_JOURNAL, journal.dump())
             await self.failover.set_setting(META_MAIN_IPV4, new)
-            items.append(_item("green", "meta", f"failover_main_ipv4 → {new}"))
+            items.append(_item("green", "meta", f"main's IPv4 set by hand → {new}"))
         await self._refresh()
         await self._audit(actor, "ipchange_dns_applied", run.id, {
             "old": old, "new": new, "records": [i["text"] for i in items], "failed": failed,
@@ -859,7 +859,7 @@ class IpChangeService:
                 away = main_seen(payload.get("failover"))
                 if away is not None:
                     # An internal relay that left main when its address died stays on the
-                    # backup (docs/relay-roles.md) — and goes on probing main: that is the
+                    # backup (docs/failover.md) — and goes on probing main: that is the
                     # check from outside.
                     live, reaches = away
                 if live == new and reaches:

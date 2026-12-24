@@ -69,8 +69,7 @@ from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import STATES, ProgressMessage, steps_of
 from bot.schedule_views import conflict_line
 from bot.stored_message import StoredMessage
-from bot.fallback import fallback_state_line
-from bot.relay_roles import mode_line
+from bot.resilience import relays_list_line
 from bot.relays import (
     outcome_text,
     pairing_text,
@@ -191,23 +190,20 @@ async def _list_screen(services: Services, actor_user_id: int, notice: str | Non
     overviews = await services.relays.list_overview(actor_user_id)
     pending = await services.relays.pending(actor_user_id)
     probes = {overview.relay.id: services.relay_health.last_probe(overview.relay.id) for overview in overviews}
-    fallback = getattr(services, "fallback", None)
-    fallback_line = fallback_state_line(await fallback.overview(actor_user_id)) if fallback is not None else None
-    roles = getattr(services, "relay_failover", None) is not None
-    if roles and overviews:
-        # The topology in one line, always: only external relays, or internal ones too.
-        fallback_line = "\n".join(filter(None, [mode_line([o.relay for o in overviews]), fallback_line]))
+    failover, resilience = getattr(services, "relay_failover", None), None
+    if failover is not None and overviews:
+        resilience = relays_list_line(await failover.overview(actor_user_id), await failover.fallback.overview(actor_user_id))
     text = relays_list_text(
         overviews,
         probes,
         pending=pending,
         reason=_reason(services),
-        fallback_line=fallback_line,
+        resilience=resilience,
     )
     if notice:
         text = f"{notice}\n\n{text}"
     return text, relays_list_keyboard(
-        overviews, probes, pending, servers=getattr(services, "servers", None) is not None, fallback=fallback is not None, roles=roles
+        overviews, probes, pending, servers=getattr(services, "servers", None) is not None, resilience=resilience is not None
     )
 
 

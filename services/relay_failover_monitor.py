@@ -1,5 +1,5 @@
 """What the internal relays did and whether Russia still gets in — told to the superadmins
-(docs/relay-roles.md «In the bot», «Subscriptions for Russia»).
+(docs/failover.md «In the bot», «Subscriptions for Russia»).
 
 Two monitors, both in the form of the relay-network alert (services/relay_net.py): ONE
 message per event, ONE when it is over, and what was told lives in ``schema_meta``, so a
@@ -85,9 +85,9 @@ def _row(key: str, data: str) -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton(text=t(key), callback_data=data)]
 
 
-def roles_keyboard(*first: tuple[str, str]) -> InlineKeyboardMarkup:
-    """*first* ((i18n key, callback) buttons), then the roles' screen."""
-    return InlineKeyboardMarkup(inline_keyboard=[*(_row(key, data) for key, data in first), _row("btn_rf_open", "admin:rf")])
+def section_keyboard(*first: tuple[str, str]) -> InlineKeyboardMarkup:
+    """*first* ((i18n key, callback) buttons), then «🛡 Отказоустойчивость»."""
+    return InlineKeyboardMarkup(inline_keyboard=[*(_row(key, data) for key, data in first), _row("btn_ft_open", "admin:ft")])
 
 
 def upstream_text(name: str) -> str:
@@ -196,12 +196,12 @@ class RelayFailoverMonitor(_Alerts):
         common = {"label": h(relay.label), "name": h(relay.name), "since": since_text(state.switched_at),
                   "to": upstream_text(state.switched_to), "from": upstream_text(state.switched_from)}
         if state.switched_to == MAIN:
-            await self._send(t("rf_alert_returned", **common), roles_keyboard())
+            await self._send(t("rf_alert_returned", **common), section_keyboard())
         else:
             text = t("rf_alert_switched", why=stage_text(state.switched_stage), **common)
             if not state.conntrack:
                 text += "\n\n" + t("rf_no_conntrack")
-            await self._send(text, roles_keyboard(("btn_rf_return", f"admin:rf:ret:{relay.id}")))
+            await self._send(text, section_keyboard(("btn_rf_return", f"admin:ft:ret:{relay.id}")))
         entry["switch"] = state.switched_at
         logger.warning("Relay %s: upstream %s -> %s by itself (%s) — told", relay.name, state.switched_from,
                        state.switched_to, state.switched_reason)
@@ -212,13 +212,13 @@ class RelayFailoverMonitor(_Alerts):
         common = {"label": h(relay.label), "name": h(relay.name)}
         if trouble and trouble != told:
             await self._send(t(f"rf_alert_{trouble}", upstreams=upstreams_text(state), error=h(say(state.error or "—")), **common),
-                             roles_keyboard())
+                             section_keyboard())
             entry["trouble"], entry["oks"] = trouble, 0
             logger.warning("Relay %s: %s — told", relay.name, trouble)
         elif told and not trouble and state.status == "ok":
             entry["oks"] = min(int(entry.get("oks") or 0) + 1, BACK_PASSES)
             if entry["oks"] >= BACK_PASSES:
-                await self._send(t("rf_alert_trouble_over", current=upstream_text(state.current), **common), roles_keyboard())
+                await self._send(t("rf_alert_trouble_over", current=upstream_text(state.current), **common), section_keyboard())
                 entry.pop("trouble")
                 entry.pop("oks")
         elif told and entry.get("oks"):
@@ -275,7 +275,7 @@ class RelayFailoverMonitor(_Alerts):
         cannot be worked out anew later: each text is kept until an admin receives it."""
         texts = entry.get("untold")
         while isinstance(texts, list) and texts:
-            await self._send(str(texts[0]), roles_keyboard())
+            await self._send(str(texts[0]), section_keyboard())
             del texts[0]
         entry.pop("untold", None)
 
@@ -290,7 +290,7 @@ class RelayFailoverMonitor(_Alerts):
         text = t("rf_alert_relay_back", label=h(relay.label), name=h(relay.name))
         if names:
             text += "\n\n" + t("rf_names_still_away", names=h(", ".join(names)))
-        await self._send(text, roles_keyboard(*((("btn_rf_names_home", f"admin:rf:home:{relay.id}"),) if names else ())))
+        await self._send(text, section_keyboard(*((("btn_rf_names_home", f"admin:ft:home:{relay.id}"),) if names else ())))
         for key in ("down", "back", "moved_to", "tries", "retry_at"):
             entry.pop(key, None)
 
@@ -311,7 +311,7 @@ class RelayFailoverMonitor(_Alerts):
         common = {"label": h(relay.label), "name": h(relay.name)}
         first = not entry.get("down")
         if not targets:
-            await self._send(t("rf_alert_relay_dead_single", **common), roles_keyboard())
+            await self._send(t("rf_alert_relay_dead_single", **common), section_keyboard())
             entry["down"] = True
             return
         entry["down"] = True
@@ -426,7 +426,7 @@ class RuReport:
     by: str
     checks: tuple[Check, ...]
     problems: tuple[Problem, ...]
-    # One internal relay: the client's own hop to it is not covered (docs/relay-roles.md).
+    # One internal relay: the client's own hop to it is not covered (docs/failover.md).
     limited: bool = False
 
     @property
@@ -532,7 +532,7 @@ class RuChecks(_Alerts):
         if told:
             memory["oks"] = int(memory.get("oks") or 0) + 1
             if memory["oks"] >= OKS_TO_RECOVER and self._can_tell:
-                await self._send(t("rf_ru_recovered", by=h(report.by)), roles_keyboard())
+                await self._send(t("rf_ru_recovered", by=h(report.by)), section_keyboard())
                 memory["told"], memory["oks"] = [], 0
 
     # ── one round ─────────────────────────────────────────────────────────────
@@ -688,4 +688,4 @@ def first_hops(template_id: int | None, relays: Iterable[str | None], snapshot: 
 
 def alert_keyboard(report: RuReport) -> InlineKeyboardMarkup:
     """A name the certificate does not cover has its own button: the plan of a reissue."""
-    return roles_keyboard(*((("btn_rf_cert", "cert:wild"),) if report.cert_refused else ()), ("btn_rf_check", "admin:rf:chk"))
+    return section_keyboard(*((("btn_rf_cert", "cert:wild"),) if report.cert_refused else ()), ("btn_rf_check", "admin:ft:chk"))

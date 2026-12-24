@@ -1,4 +1,4 @@
-"""The scheme of docs/relay-roles.md «Who forwards where», in one place: what a relay may
+"""The scheme of docs/failover.md «Who forwards where», in one place: what a relay may
 forward to, and which way its traffic goes now. Pure functions; no I/O.
 
 * an external relay forwards straight to main, by the origin name — never to another relay,

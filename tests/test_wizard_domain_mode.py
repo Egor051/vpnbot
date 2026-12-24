@@ -406,10 +406,10 @@ def test_the_plan_refuses_names_it_cannot_move(host: DomainHost, old: str, new: 
 
 
 def test_the_plan_takes_the_bots_blocking(host: DomainHost) -> None:
-    blocked = {**BOT_PLAN, "blocking": ["the fallback mode is ON: the failover set points at the hub — switch it off first"]}
+    blocked = {**BOT_PLAN, "blocking": ["switched names: vpn.example.net points at the spare server — return the names to main first"]}
     with FakeBot(host, 7, {"plan": blocked}):
         proc = host.phase(7, "plan")
-    assert proc.returncode != 0 and "the fallback mode is ON" in _plan(host, 7)["text"]
+    assert proc.returncode != 0 and "return the names to main first" in _plan(host, 7)["text"]
 
 
 def test_a_second_add_is_a_noop_once_the_grace_is_in_place(host: DomainHost) -> None:
