@@ -191,6 +191,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **«🌐 Сайт» works with a second vhost on 127.0.0.1:8443**, such as an API next to the site (docs/site.md). It
+  refused because there were two. The site is the one with a `root`, then the one named like REALITY's SNI,
+  then `default_server`; when that is not exactly one, the refusal lists the candidates. The domain change
+  and the protocol install follow the same rule, and the screen shows the vhost it picked.
 - **A relay in Russia said «main» while it went through the hub**: its main upstream was a name the bot itself
   pointed at the hub. The upstream is the origin now, and the screens show the actual address.
 - **The relays in Russia could not be managed when no relay abroad answered**: the bot now asks them directly.

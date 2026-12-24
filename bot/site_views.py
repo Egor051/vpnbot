@@ -16,6 +16,7 @@ PAGES_PER_SCREEN = 40
 # exceed Telegram's 4096 — each is cut to this many on the list.
 PAGE_SHOWN_CHARS = 80
 _MAX_PROBLEMS = 8
+_CANDIDATE = "candidate: "  # vpn-bot-site's phrase vhost_candidate
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
@@ -87,6 +88,8 @@ def screen_text(status: SiteStatus | None, *, error: str | None = None, notice: 
     lines.append("")
     if status.docroot:
         lines.append(t("site_where_line", docroot=code(_shown(status.docroot)), domain=code(_shown(status.domain))))
+    if status.vhost:
+        lines.append(t("site_vhost_line", vhost=code(_shown(status.vhost)), names=code(_shown(" ".join(status.names)))))
     if status.current:
         lines += _version_lines(status)
     keep = status.limits.get("keep", 5)
@@ -104,7 +107,8 @@ def screen_text(status: SiteStatus | None, *, error: str | None = None, notice: 
     problems = status.problems
     if problems:
         lines += ["", t("site_problems_title")]
-        lines += [f"⛔ {h(say(p))}" for p in problems[:_MAX_PROBLEMS]]
+        # The candidates of an unclear choice belong to the refusal above them.
+        lines += [f"{'•' if p.startswith(_CANDIDATE) else '⛔'} {h(say(p))}" for p in problems[:_MAX_PROBLEMS]]
     return "\n".join(lines)
 
 

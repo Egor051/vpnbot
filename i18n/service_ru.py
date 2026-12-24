@@ -695,7 +695,6 @@ PHRASES: dict[str, str] = {
     "svc_not_directory": "{path} — не папка",
     "svc_must_root_owned_writable_root_only": "папка {path} должна принадлежать root и быть закрытой для записи остальным (сейчас владелец {st_uid}, права {st_mode})",
     "svc_no_nginx_vhost_listens_reality_self": "на {selfsteal_addr} нет сайта nginx для REALITY. Сначала установите Xray из бота",
-    "svc_nginx_vhosts_listen_which_one_site": "на {selfsteal_addr} сразу несколько сайтов nginx ({count}): {found}. Непонятно, какой из них менять",
     "svc_vhost_has_no_root": "{vhost}: у сайта на {selfsteal_addr} не указана папка (root)",
     "svc_more_than_one_root": "{vhost}: у сайта указано несколько папок ({roots})",
     "svc_root_not_literal_path": "{vhost}: папка {docroot} записана через переменную, бот её не поймёт",
@@ -1435,7 +1434,6 @@ PHRASES: dict[str, str] = {
     "svc_xray_inbound_servernames_not_changed_hand": "Xray, вход {tag}: сейчас serverNames {now}, а ожидались {change}. Их кто-то изменил, начните заново",
     "svc_xray_run_test_refused_config": "Xray не принял новые настройки. {out}",
     "svc_xray_did_not_come_back_after": "Xray не заработал после перезапуска. {out}",
-    "svc_vhosts_listen_which_one_edit_cannot": "на {selfsteal} сразу несколько сайтов nginx ({count}): {found}. Непонятно, какой менять",
     "svc_server_name_directives_vhost_edit_hand": "{path}: у сайта на {selfsteal} несколько server_name ({count}). Исправьте его вручную",
     "svc_nginx_server_name_have_no_new": "nginx: для {orphans} нет нового имени. Сначала выполните «Добавить новый домен»",
     "svc_nginx_no_server_name_would_left": "nginx: не осталось бы ни одного имени",
@@ -2642,6 +2640,13 @@ PHRASES: dict[str, str] = {
     "svc_security_is_ubuntus": "security-обновления ставит Ubuntu (unattended-upgrades)",
     "svc_security_is_nobodys": "security-обновления автоматически не ставит никто: unattended-upgrades на этом сервере не установлен или выключен",
     "svc_security_owner_as_before": "security-обновления ставит тот же, кто и раньше",
+    "svc_nginx_vhosts_none_has_root": "на {selfsteal_addr} сразу несколько сайтов nginx ({count}), но ни у одного не указана своя папка (root), поэтому сайта-приманки среди них нет",
+    "svc_nginx_vhosts_which_one_site": "на {selfsteal_addr} сразу несколько сайтов nginx, и приманкой может быть каждый из них ({count}). Ни имя REALITY, ни default_server не указывают на один. Оставьте имя REALITY только в server_name нужного",
+    "svc_vhost_candidate": "кандидат {vhost}: server_name {names}, папка {root}",
+    "svc_vhost_server_name": "файл nginx: {vhost}, server_name {names}",
+    "svc_vpn_bot_site_vhost_failed": "не удалось узнать, какой сайт nginx служит приманкой: {out}",
+    "svc_vhost_link_out_of_nginx": "{path} ведёт на файл вне {nginx_dir}. Измените server_name в нём вручную",
+    "svc_other_vhost_keeps_old_names": "{path}: ещё один сайт nginx на {selfsteal} называется {names}. Это не приманка, бот его не меняет. При необходимости исправьте имя вручную",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

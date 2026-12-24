@@ -36,7 +36,7 @@ DOMAIN = "vpn.example.com"
 ASSET = "Xray-linux-64.zip"
 
 TOOLS = (
-    "systemctl", "dpkg-query", "apt-get", "nginx", "vpn-bot-cert", "xray", "ss", "openssl", "curl",
+    "systemctl", "dpkg-query", "apt-get", "nginx", "vpn-bot-cert", "vpn-bot-site", "xray", "ss", "openssl", "curl",
     "ufw", "userdel", "useradd", "groupadd", "groupdel", "usermod", "getent", "iptables-save", "pgrep", "nsenter",
     "vpn-bot-db-perms", "hysteria", "danted", "ip", "iptables", "journalctl",
 )
@@ -250,6 +250,11 @@ if name == "nginx":
                 if line.startswith("ssl_certificate") and not h(line.split()[1].rstrip(";")).is_file():
                     print(f"nginx: [emerg] cannot load certificate {line.split()[1]}", file=sys.stderr); sys.exit(1)
     sys.exit(0)
+
+if name == "vpn-bot-site":
+    site = Path(os.environ["INSTALL_HELPER"]).with_name("vpn-bot-site")
+    env = {**os.environ, "VPN_BOT_SITE_SELFTEST": "1", "VPN_BOT_SITE_ROOT": str(R), "VPN_BOT_SITE_SELFTEST_BIN": str(Path(sys.argv[0]).parent)}
+    os.execve(sys.executable, [sys.executable, "-I", str(site), *args], env)
 
 if name == "vpn-bot-cert":
     if args[:1] == ["status"]:

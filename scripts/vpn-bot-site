@@ -11,6 +11,10 @@ the certificate are read, never written.
 
   vpn-bot-site status [--json]                  read-only: the site, its version, its pages,
                                                 the kept versions, the spiderX pool
+  vpn-bot-site vhost [--sni NAME] [--json]      read-only: every vhost on 127.0.0.1:8443 and
+                                                the one that is the site (the wizard's domain
+                                                change and the protocol install ask it: the
+                                                rule below stands here only)
   vpn-bot-site plan deploy --run N --digest D [--json]
                                                 takes the bot's upload (UPLOAD_FILE, its
                                                 sha256 starting with D), unpacks it into an
@@ -42,6 +46,13 @@ on 127.0.0.1:8443 (/etc/nginx/conf.d/*.conf, /etc/nginx/sites-enabled/*) — /va
 on a host the bot installed (vpn-bot-protocol-install), /var/www/decoy on a host set up
 by hand. It must be one literal path below /var/www (no variable, not a symlink, a parent
 owned by root and writable by nobody else); anything else is refused, the site untouched.
+
+SEVERAL VHOSTS ON THAT ADDRESS (`server` blocks, also of one file; an API next to the site is
+common). The site is, in this order: the ones with a `root` of their own; of those, the one
+whose server_name has REALITY's SNI (XRAY_SNI of .env, then serverNames of Xray's inbound);
+then the one that is `default_server` there. Not exactly one: refused, with every candidate
+named. Vhosts on a wildcard address (`listen 8443`) count only when none names 127.0.0.1:8443
+— nginx asks them only then.
 
 THE ARCHIVE (zip or tar.gz, by its first bytes, not its name), unpacked as root into
 /var/lib/vpn-bot-site/work/<run>/ (root 0700) — nothing of it reaches the site before every
@@ -192,6 +203,9 @@ UPLOAD_FILE = f"{UPLOAD_DIR}/upload.bin"
 LOCK_FILE = "/run/vpn-bot-site.lock"
 LOG_FILE = "/var/log/vpn-bot-site.log"
 NGINX_CONF_DIRS = (("/etc/nginx/conf.d", ".conf"), ("/etc/nginx/sites-enabled", ""))
+XRAY_CONFIG = "/usr/local/etc/xray/config.json"      # XRAY_CONFIG_PATH
+XRAY_CONFIG_MAX = 32 << 20
+XRAY_INBOUND_TAG = "vless-in"                         # XRAY_INBOUND_TAG
 HY2_CONFIG = "/etc/hysteria/config.yaml"
 DOCROOT_BASE = "/var/www"
 SELFSTEAL_PORT = 8443
@@ -230,6 +244,7 @@ _ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*
 KEEP_RELEASES = 5
 MAX_POOL = 64
 MAX_LISTED = 300
+MAX_CANDIDATES = 7
 # A tree this helper did not write (the hand-made site) is hashed up to here.
 SCAN_MAX_FILES = 20000
 SCAN_MAX_BYTES = 1 << 30
@@ -628,7 +643,9 @@ def nginx_conf_files(ctx: Ctx) -> list[Path]:
     for d, suffix in NGINX_CONF_DIRS:
         base = ctx.host(d)
         if base.is_dir():
-            files += sorted(p for p in base.iterdir() if p.is_file() and (not suffix or p.name.endswith(suffix)))
+            # nginx's own `include …/*` leaves the hidden ones out (an editor's swap file).
+            files += sorted(p for p in base.iterdir() if p.is_file() and not p.name.startswith(".")
+                            and (not suffix or p.name.endswith(suffix)))
     return files
 
 
@@ -638,43 +655,114 @@ class Site:
     domain: str
     vhost: str            # the config file (unrooted)
     exists: bool
+    names: list[str] = field(default_factory=list)   # its server_name
 
 
-def discover(ctx: Ctx) -> tuple[Site | None, list[str]]:
-    """The vhost that listens on 127.0.0.1:8443 and its docroot; the reasons it cannot be used."""
-    found: list[tuple[Path, Directive]] = []
+@dataclass
+class Vhost:
+    """One `server` block that answers on the self-steal's address."""
+
+    file: str             # unrooted
+    block: int            # which `server` block of the file, from 0
+    names: list[str]
+    roots: list[str]      # of the block and of its `location /`, each once
+    exact: bool           # it names 127.0.0.1:8443 itself, not every address
+    default: bool
+    proxy_protocol: bool
+
+    def as_json(self) -> dict[str, Any]:
+        return {"file": self.file, "block": self.block, "names": self.names, "roots": self.roots, "default": self.default}
+
+    def answers(self, name: str) -> bool:
+        """nginx's `*.example.org` and `.example.org` (which is example.org as well)."""
+        return any(name.endswith(n.removeprefix("*")) or n == f".{name}" for n in self.names if n.startswith(("*.", ".")))
+
+
+def self_steal_vhosts(ctx: Ctx) -> list[Vhost]:
+    found: list[Vhost] = []
     for f in nginx_conf_files(ctx):
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for server in _servers(parse_nginx(text)):
+        for block, server in enumerate(_servers(parse_nginx(text))):
             assert server.children is not None
-            listens = [d for d in server.children if d.name == "listen" and d.args]
-            if any(d.args[0] in SELFSTEAL_LISTENS for d in listens):
-                found.append((f, server))
+            listens = [d.args for d in server.children if d.name == "listen" and d.args and d.args[0] in SELFSTEAL_LISTENS]
+            if not listens:
+                continue
+            exact = [args for args in listens if args[0] == SELFSTEAL_ADDR]
+            flags = {flag for args in exact or listens for flag in args[1:]}
+            roots = [d.args[0] for d in server.children if d.name == "root" and d.args]
+            for loc in server.children:
+                if loc.name == "location" and loc.args == ["/"] and loc.children is not None:
+                    roots += [d.args[0] for d in loc.children if d.name == "root" and d.args]
+            found.append(Vhost(
+                file=ctx.unroot(f), block=block, roots=list(dict.fromkeys(roots)), exact=bool(exact),
+                names=[n.lower() for d in server.children if d.name == "server_name" for n in d.args],
+                default=bool(flags & {"default_server", "default"}), proxy_protocol="proxy_protocol" in flags,
+            ))
+    return [v for v in found if v.exact] or found
+
+
+def reality_names(ctx: Ctx) -> list[list[str]]:
+    """REALITY's SNI, the surest first: the name of the bot's links, then every name Xray takes."""
+    env = read_env(ctx)
+    sni = (env.get("XRAY_SNI") or env.get("XRAY_SERVER_NAME") or "").strip().lower()
+    path = ctx.host(env.get("XRAY_CONFIG_PATH", "").strip() or XRAY_CONFIG)
+    tag = env.get("XRAY_INBOUND_TAG", "").strip() or XRAY_INBOUND_TAG
+    names: list[str] = []
+    try:
+        if path.stat().st_size <= XRAY_CONFIG_MAX:
+            inbounds = json.loads(path.read_text(encoding="utf-8"))["inbounds"]
+            inbound = next(i for i in inbounds if i.get("tag") == tag)
+            names = [str(n).lower() for n in inbound["streamSettings"]["realitySettings"]["serverNames"]]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, StopIteration):
+        pass  # no Xray, or another layout: the next rule decides
+    return [group for group in ([sni] if sni else [], names) if group]
+
+
+def choose_vhost(ctx: Ctx, found: list[Vhost], sni: str = "") -> tuple[Vhost | None, list[str]]:
+    """The one vhost of *found* that is the site (SEVERAL VHOSTS above), or why it cannot be
+    told. *sni*: REALITY's name when nothing of the host says it yet (an install)."""
     if not found:
         return None, [phrase("no_nginx_vhost_listens_reality_self", "no nginx vhost listens on {selfsteal_addr} (the REALITY self-steal) — install Xray from the bot first",
                              selfsteal_addr=SELFSTEAL_ADDR)]
-    if len(found) > 1:
-        return None, [phrase("nginx_vhosts_listen_which_one_site", "{count} nginx vhosts listen on {selfsteal_addr}: {found} — which one is the site cannot be told",
-                             count=len(found), selfsteal_addr=SELFSTEAL_ADDR,
-                             found=", ".join(ctx.unroot(f) for f, _ in found))]
-    f, server = found[0]
-    assert server.children is not None
-    roots = [d.args[0] for d in server.children if d.name == "root" and d.args]
-    for loc in server.children:
-        if loc.name == "location" and loc.args == ["/"] and loc.children is not None:
-            roots += [d.args[0] for d in loc.children if d.name == "root" and d.args]
-    vhost = ctx.unroot(f)
-    if not roots:
+    if len(found) == 1:
+        return found[0], []
+    left = [v for v in found if v.roots]
+    if not left:
+        return None, [phrase("nginx_vhosts_none_has_root", "{count} nginx vhosts listen on {selfsteal_addr}, none has a `root` of its own — none of them is the site",
+                             count=len(found), selfsteal_addr=SELFSTEAL_ADDR), *_named(found)]
+    for names in [[sni.lower()] if sni else [], *reality_names(ctx)]:
+        if len(left) > 1 and names:
+            left = ([v for v in left if set(names) & set(v.names)]
+                    or [v for v in left if any(v.answers(n) for n in names)] or left)
+    if len(left) > 1:
+        left = [v for v in left if v.default] or left
+    if len(left) == 1:
+        return left[0], []
+    return None, [phrase("nginx_vhosts_which_one_site", "{count} nginx vhosts on {selfsteal_addr} may be the site: which one cannot be told by REALITY's SNI nor by `default_server`",
+                         count=len(left), selfsteal_addr=SELFSTEAL_ADDR), *_named(left)]
+
+
+def _named(vhosts: list[Vhost]) -> list[str]:
+    return [phrase("vhost_candidate", "candidate: {vhost} — server_name {names}, root {root}", vhost=v.file,
+                   names=" ".join(v.names) or "—", root=", ".join(v.roots) or "—") for v in vhosts[:MAX_CANDIDATES]]
+
+
+def discover(ctx: Ctx) -> tuple[Site | None, list[str]]:
+    """The site's vhost on 127.0.0.1:8443 and its docroot; the reasons it cannot be used."""
+    chosen, why_not = choose_vhost(ctx, self_steal_vhosts(ctx))
+    if chosen is None:
+        return None, why_not
+    vhost, names = chosen.file, chosen.names
+    if not chosen.roots:
         return None, [phrase("vhost_has_no_root", "{vhost}: the vhost on {selfsteal_addr} has no `root`",
                              vhost=vhost, selfsteal_addr=SELFSTEAL_ADDR)]
-    if len(set(roots)) > 1:
+    if len(chosen.roots) > 1:
         return None, [phrase("more_than_one_root", "{vhost}: more than one `root` ({roots})",
-                             vhost=vhost, roots=', '.join(sorted(set(roots))))]
-    docroot = roots[0]
-    names = [n.lower() for d in server.children if d.name == "server_name" for n in d.args]
+                             vhost=vhost, roots=', '.join(sorted(chosen.roots)))]
+    docroot = chosen.roots[0]
     domain = next((n for n in names if _DNS_NAME_RE.match(n)), "")
     if not domain:
         env_sni = read_env(ctx).get("HYSTERIA2_SNI", "").strip().lower()
@@ -691,8 +779,7 @@ def discover(ctx: Ctx) -> tuple[Site | None, list[str]]:
     if not domain:
         problems.append(phrase("no_server_name_no_hysteria2_sni", "{vhost}: no server_name and no HYSTERIA2_SNI — the site's domain (its SNI) cannot be told",
                                vhost=vhost))
-    if any(d.name == "listen" and d.args and d.args[0] in SELFSTEAL_LISTENS and "proxy_protocol" in d.args
-           for d in server.children):
+    if chosen.proxy_protocol:
         # Xray's REALITY with xver sends a PROXY header first: openssl / curl on loopback
         # cannot speak it, so neither the checks before the change nor verify could tell a
         # working site from a broken one.
@@ -710,7 +797,7 @@ def discover(ctx: Ctx) -> tuple[Site | None, list[str]]:
             why = root_owned_dir(ctx, host_root.parent)
             if why:
                 problems.append(why)
-    return Site(docroot=docroot, domain=domain, vhost=vhost, exists=exists), problems
+    return Site(docroot=docroot, domain=domain, vhost=vhost, names=names, exists=exists), problems
 
 
 def hy2_layout(ctx: Ctx) -> dict[str, str]:
@@ -1296,7 +1383,7 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
     plan["blocking"] += problems
     if site is None:
         return _seal(plan)
-    plan.update(docroot=site.docroot, domain=site.domain, vhost=site.vhost)
+    plan.update(docroot=site.docroot, domain=site.domain, vhost=site.vhost, names=site.names)
     journal = load_journal(ctx)
     if journal.get("state") in ("applying", "applied", "committing"):
         plan["blocking"].append(phrase("run_left_unfinished_change_site_vpn", "run #{run} left an unfinished change of the site — `vpn-bot-site recover` first",
@@ -1610,7 +1697,7 @@ def cmd_status(ctx: Ctx) -> int:
         pages = tree.pages()
         cur = current_record(state)
         known = bool(cur) and bool(cur.get("tree"))
-        result.update(docroot=site.docroot, domain=site.domain, vhost=site.vhost, exists=site.exists)
+        result.update(docroot=site.docroot, domain=site.domain, vhost=site.vhost, names=site.names, exists=site.exists)
         result["current"] = {
             **_tree_json(tree),
             "deployed_at": cur.get("deployed_at") if known else None,
@@ -1634,6 +1721,8 @@ def cmd_status(ctx: Ctx) -> int:
     result["ok"] = site is not None and not problems
     text: list[str] = [phrase("site", "site: {docroot} ({domain})",
                               docroot=result.get('docroot', '?'), domain=result.get('domain', '?'))]
+    if site is not None:
+        text.append(phrase("vhost_server_name", "vhost: {vhost}, server_name {names}", vhost=site.vhost, names=" ".join(site.names) or "—"))
     if "current" in result:
         c = result["current"]
         text.append(phrase("version_page_file_deployed", "version: {tree} · {pages} page(s), {files} file(s) · deployed {deployed_at}",
@@ -1643,6 +1732,17 @@ def cmd_status(ctx: Ctx) -> int:
     text.append(f"kept: {', '.join(r['id'] for r in result['releases']) or 'none'}")
     out(ctx, result, "\n".join(text))
     return EXIT_OK if result["ok"] else EXIT_REFUSED
+
+
+def cmd_vhost(ctx: Ctx, sni: str) -> int:
+    found = self_steal_vhosts(ctx)
+    chosen, problems = choose_vhost(ctx, found, sni)
+    result = {"version": HELPER_VERSION, "ok": chosen is not None, "problems": problems,
+              "vhosts": [v.as_json() for v in found], "site": chosen.as_json() if chosen else None}
+    text = ([phrase("vhost_server_name", "vhost: {vhost}, server_name {names}", vhost=chosen.file, names=" ".join(chosen.names) or "—")]
+            if chosen else [f"problem: {p}" for p in problems])
+    out(ctx, result, "\n".join(text))
+    return EXIT_OK if chosen else EXIT_REFUSED
 
 
 def plan_text(plan: Mapping[str, Any]) -> str:
@@ -1901,6 +2001,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
     s = sub.add_parser("status")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("vhost")
+    s.add_argument("--sni", default="")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("plan")
     s.add_argument("action", choices=("deploy", "revert"))
     run_arg(s)
@@ -1935,6 +2038,7 @@ def main(argv: Sequence[str]) -> int:
         c = ctx = make_ctx(bool(getattr(ns, "json", False)))
         handlers: dict[str, Callable[[], int]] = {
             "status": lambda: cmd_status(c),
+            "vhost": lambda: cmd_vhost(c, ns.sni),
             "plan": lambda: cmd_plan(c, ns.run, ns.action, ns.digest),
             "apply": lambda: cmd_apply(c, ns.run, ns.expect_plan),
             "verify": lambda: cmd_verify(c, ns.run),
@@ -1942,7 +2046,8 @@ def main(argv: Sequence[str]) -> int:
             "rollback": lambda: cmd_rollback(c, ns.run),
             "recover": lambda: cmd_rollback(c, None),
         }
-        c.log(f"--- vpn-bot-site {' '.join(argv)}")
+        if ns.verb != "vhost":  # a question of another helper, in the middle of its own run
+            c.log(f"--- vpn-bot-site {' '.join(argv)}")
         return handlers[ns.verb]()
     except Refused as exc:
         return _fail(ctx, EXIT_REFUSED, "refused", str(exc))

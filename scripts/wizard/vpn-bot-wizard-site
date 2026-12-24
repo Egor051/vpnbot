@@ -173,6 +173,9 @@ def plan_text(plan: dict[str, Any], recovered: str = "") -> str:
     where = {"path": plan.get("docroot") or "?", "name": plan.get("domain") or "?"}
     lines.append(phrase("deploy_archive_to", "deploy an archive → {path} ({name})", **where) if action == "deploy"
                  else phrase("back_kept_version_to", "back to the kept version → {path} ({name})", **where))
+    if plan.get("vhost"):
+        lines.append(phrase("vhost_server_name", "vhost: {vhost}, server_name {names}", vhost=plan["vhost"],
+                            names=" ".join(map(str, plan.get("names") or [])) or "—"))
     cur = plan.get("current") or {}
     new = plan.get("new") or {}
     if cur:

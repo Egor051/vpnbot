@@ -692,7 +692,6 @@ PHRASES: dict[str, str] = {
     "svc_not_directory": "{path} is not a directory",
     "svc_must_root_owned_writable_root_only": "{path} must be root-owned and writable by root only (uid {st_uid}, mode {st_mode})",
     "svc_no_nginx_vhost_listens_reality_self": "no nginx vhost listens on {selfsteal_addr} (the REALITY self-steal) — install Xray from the bot first",
-    "svc_nginx_vhosts_listen_which_one_site": "{count} nginx vhosts listen on {selfsteal_addr}: {found} — which one is the site cannot be told",
     "svc_vhost_has_no_root": "{vhost}: the vhost on {selfsteal_addr} has no `root`",
     "svc_more_than_one_root": "{vhost}: more than one `root` ({roots})",
     "svc_root_not_literal_path": "{vhost}: root {docroot} is not a literal path",
@@ -1432,7 +1431,6 @@ PHRASES: dict[str, str] = {
     "svc_xray_inbound_servernames_not_changed_hand": "Xray inbound {tag}: serverNames are {now}, not {change} — changed by hand since the plan",
     "svc_xray_run_test_refused_config": "xray run -test refused the config: {out}",
     "svc_xray_did_not_come_back_after": "xray did not come back after the restart: {out}",
-    "svc_vhosts_listen_which_one_edit_cannot": "{count} vhosts listen on {selfsteal}: {found} — which one to edit cannot be told",
     "svc_server_name_directives_vhost_edit_hand": "{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand",
     "svc_nginx_server_name_have_no_new": "nginx server_name {orphans} have no new counterpart — «Добавить новый домен» first",
     "svc_nginx_no_server_name_would_left": "nginx: no server_name would be left",
@@ -2639,6 +2637,13 @@ PHRASES: dict[str, str] = {
     "svc_security_is_ubuntus": "Ubuntu installs the security updates (unattended-upgrades)",
     "svc_security_is_nobodys": "nobody installs the security updates by itself: unattended-upgrades is not installed, or is switched off on this server",
     "svc_security_owner_as_before": "who installs the security updates is as it was before",
+    "svc_nginx_vhosts_none_has_root": "{count} nginx vhosts listen on {selfsteal_addr}, none has a `root` of its own — none of them is the site",
+    "svc_nginx_vhosts_which_one_site": "{count} nginx vhosts on {selfsteal_addr} may be the site: which one cannot be told by REALITY's SNI nor by `default_server`",
+    "svc_vhost_candidate": "candidate: {vhost} — server_name {names}, root {root}",
+    "svc_vhost_server_name": "vhost: {vhost}, server_name {names}",
+    "svc_vpn_bot_site_vhost_failed": "vpn-bot-site did not name the site's vhost: {out}",
+    "svc_vhost_link_out_of_nginx": "{path} is a link to a file outside {nginx_dir} — edit its server_name by hand",
+    "svc_other_vhost_keeps_old_names": "{path}: another vhost on {selfsteal} is named {names} — not the site's, it is left as it is; change it by hand",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

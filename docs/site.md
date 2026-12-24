@@ -16,7 +16,7 @@ reloaded: it reads the files on every request.
 
 SUPERADMIN only. The screen reads `vpn-bot-site status --json` and shows:
 
-* **where the site is**: the docroot and the domain;
+* **where the site is**: the docroot and the domain, the vhost's nginx file and its `server_name`;
 * **the live version**: the sha256 of its tree (12 hex), when and by which run the bot
   deployed it (or *not deployed by the bot*, with the date of its newest file), pages,
   files and size. A tree that changed after the deploy is marked 🟡. This is expected
@@ -49,13 +49,34 @@ The docroot is not hard-coded. It is the `root` of the nginx vhost that listens 
 The domain is the vhost's `server_name`, or `HYSTERIA2_SNI` when the vhost has none. It is
 the SNI of every check. The helper refuses, and the screen says why, when:
 
-* no vhost listens there, or more than one does;
+* no vhost listens there, or which of several is the site cannot be told (below);
 * the `root` is missing, more than one, has a variable, or is not a directory below
   `/var/www/`;
 * the docroot is a symlink;
 * the vhost expects the PROXY protocol (`listen … proxy_protocol`, Xray's `xver`): the
   checks on loopback could not reach it;
 * the docroot's parent is not owned by root, or can be written by anyone else.
+
+### Several vhosts on that address
+
+Another vhost may listen on `127.0.0.1:8443` next to the site, for example an API of the same
+domain in `api.conf`. Both stay as they are. The helper looks at `server` blocks, not at files,
+and picks the site in this order:
+
+1. the blocks with a `root` of their own (of the block or of its `location /`). A block without
+   one is never the site;
+2. of those, the one whose `server_name` has REALITY's SNI: `XRAY_SNI` of `.env` first, then
+   `serverNames` of Xray's inbound (`vless-in`). An exact name comes before a wildcard one;
+3. of those left, the one that is `default_server` on that address.
+
+If that does not leave exactly one, nothing is changed: the screen lists every candidate with its
+file, `server_name` and `root`. To settle it, leave REALITY's name in the `server_name` of the
+site only. A single vhost is taken as it is. Vhosts on every address (`listen 8443`) count only
+when none names `127.0.0.1:8443`: nginx asks them only then.
+
+The screen shows the file, the `server_name` and the `root` of the vhost it picked, and so does the
+plan. This rule stands in `vpn-bot-site` alone. The domain change and the protocol install ask it:
+`vpn-bot-site vhost --json` (read-only).
 
 ## The archive
 
@@ -144,7 +165,7 @@ mirrors the docroot).
 
 | Path | What |
 |---|---|
-| `/usr/local/sbin/vpn-bot-site` | The root helper: `status`, `plan deploy\|revert`, `apply`, `verify`, `commit`, `rollback`, `recover` |
+| `/usr/local/sbin/vpn-bot-site` | The root helper: `status`, `vhost`, `plan deploy\|revert`, `apply`, `verify`, `commit`, `rollback`, `recover` |
 | `/usr/local/sbin/vpn-bot-wizard-site` | The wizard's mode helper |
 | `/var/lib/vpn-bot-site/state.json` | 0644: what is live (tree, archive, when, which run) and what is kept |
 | `/var/lib/vpn-bot-site/journal.json` | 0600: the last apply, step by step |
@@ -159,7 +180,8 @@ goes through `vpn-bot-wizard launch`.
 
 ## Tests
 
-`tests/test_site_helper.py` (the root helper on a fake host: every evil archive refused with
+`tests/test_site_helper.py` (the root helper on a fake host: the choice between several vhosts,
+every evil archive refused with
 nothing changed, deploy / keep / revert, every failed step and a failed verify or commit
 rolled back, with and without `RENAME_EXCHANGE`, the pool following the site),
 `tests/test_wizard_site_mode.py` (the mode through the launcher) and
