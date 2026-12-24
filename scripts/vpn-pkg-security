@@ -1,0 +1,422 @@
+#!/usr/bin/python3 -I
+"""vpn-pkg-security — who installs this host's security updates: Ubuntu (unattended-upgrades, the
+default) or the bot (docs/packages.md#who-installs-the-security-updates). Both roles; run as root.
+
+The bot's choice is ONE file of our own, /etc/apt/apt.conf.d/99vpn-bot-security, which switches off
+only the automatic INSTALLATION (APT::Periodic::Unattended-Upgrade "0", read last). The package
+unattended-upgrades, its files and apt's daily refresh of the lists stay as they are; no package
+owns our file, so neither an upgrade nor a deploy touches it. Back to Ubuntu = the file is gone.
+
+    vpn-pkg-security set --owner bot|ubuntu --choice N
+        *N*: when the admin chose (unix seconds, the bot's clock). An older choice than the one
+        in force changes nothing; the same one again changes nothing either — above all, it never
+        undoes what the guard below did after it.
+    vpn-pkg-security status
+        the state, and what apt says now.
+    vpn-pkg-security watch
+        THE GUARD, every 6 hours (vpn-pkg-security.timer), without the bot: while the bot installs,
+        Ubuntu gets it back when security updates wait and none was installed for WAIT_DAYS, or
+        when there was no usable check of the packages for as long (then nobody knows). The state
+        says when and why; the bot tells the admin as soon as it reads it. A file of ours that no
+        choice stands behind is removed at once.
+
+This program needs nothing else of the project but the daily check's result
+(/var/lib/vpn-pkg-update/check.json): after a rollback of the bot to a version that does not know
+this choice the guard still runs, and gives Ubuntu its job back.
+
+The state: /var/lib/vpn-pkg-update/security.json (0644; the bot and a relay's agent read it).
+One JSON object on stdout; exit 0, 1 failed (``message``), 2 usage, 3 not root.
+Stdlib only, no venv (python3 -I).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import re
+import subprocess  # noqa: S404 — fixed argv lists, never a shell
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
+
+SELFTEST = os.environ.get("VPN_PKG_UPDATE_SELFTEST") == "1"
+_ROOT = os.environ.get("VPN_PKG_UPDATE_ROOT", "") if SELFTEST else ""
+
+STATE_DIR = "/var/lib/vpn-pkg-update"
+STATE_FILE = f"{STATE_DIR}/security.json"
+LOCK_FILE = f"{STATE_DIR}/security.lock"
+CHECK_FILE = f"{STATE_DIR}/check.json"
+CONF_FILE = "/etc/apt/apt.conf.d/99vpn-bot-security"
+CONF = """\
+// The bot installs the security updates of this host (docs/packages.md of vpnbot).
+// Written and removed by /usr/local/sbin/vpn-pkg-security; without this file Ubuntu's
+// unattended-upgrades installs them again, and the guard of that program removes it when
+// security updates wait too long.
+APT::Periodic::Unattended-Upgrade "0";
+"""
+UU_BIN = "/usr/bin/unattended-upgrade"
+OWNERS = ("ubuntu", "bot")
+WAIT_DAYS = 7
+WAIT = WAIT_DAYS * 86400
+# A clock a little ahead of the one that wrote the file is no reason to distrust it.
+CLOCK_SKEW = 3600
+READ_MAX = 512 << 10
+MAX_SEEN = 400
+MAX_NAMES = 20
+LOCK_WAIT = 30
+SAFE_PATH = "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+_NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,127}")
+_VERSION_RE = re.compile(r"[A-Za-z0-9.+~:-]{0,128}")
+
+
+class Failed(Exception):
+    """The answer is an error; ``str()`` of it is said to the reader (a phrase with its code)."""
+
+
+# --------------------------------------------------------------------------- #
+# The host
+# --------------------------------------------------------------------------- #
+class Host:
+    """Where the files are and how a command runs. *root*: a test's fake root ("" on a host);
+    *resolve*: the executable of a command name (None: refused — the wizard's seam)."""
+
+    def __init__(self, *, root: str = "", resolve: Callable[[str], str | None] | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
+        self.root = root.rstrip("/")
+        self.resolve = resolve
+        self.clock = clock
+
+    def path(self, path: str) -> Path:
+        return Path(self.root + path)
+
+    def now(self) -> int:
+        return int(self.clock())
+
+    def run(self, argv: Sequence[str], *, timeout: int = 30) -> tuple[int, str]:
+        args = list(argv)
+        if self.resolve is not None:
+            exe = self.resolve(args[0])
+            if exe is None:
+                return 127, ""
+            args[0] = exe
+        env = {**os.environ, "LC_ALL": "C"}
+        if not SELFTEST and self.resolve is None:
+            env["PATH"] = SAFE_PATH
+        try:
+            done = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,  # noqa: S603 — argv list
+                                  stderr=subprocess.DEVNULL, timeout=timeout, env=env, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return 127, ""
+        return done.returncode, done.stdout[:READ_MAX].decode("utf-8", errors="replace")
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    try:
+        with path.open("rb") as fh:
+            data = json.loads(fh.read(READ_MAX).decode("utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """The whole file or the old one. The temporary name starts with a dot: apt reads no such file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(name, 0o644)
+        os.replace(name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
+        raise
+
+
+@contextlib.contextmanager
+def locked(host: Host) -> Iterator[None]:
+    """One change of the state at a time: the timer, the agent and the wizard may meet."""
+    path = host.path(LOCK_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise Failed(phrase("security_choice_busy", "another change of who installs the security updates runs now")) from None
+                time.sleep(0.2)
+        yield
+    finally:
+        os.close(fd)
+
+
+# --------------------------------------------------------------------------- #
+# The facts
+# --------------------------------------------------------------------------- #
+def number(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def version(value: object) -> str:
+    return value if isinstance(value, str) and _VERSION_RE.fullmatch(value) else ""
+
+
+def load(host: Host) -> dict[str, Any]:
+    """The state, every field of its own type (a damaged file reads as «Ubuntu»)."""
+    raw = read_json(host.path(STATE_FILE))
+    seen = raw.get("seen")
+    names = raw.get("names")
+    return {
+        "v": 1,
+        "owner": "bot" if raw.get("owner") == "bot" else "ubuntu",
+        "choice": number(raw.get("choice")),
+        "since": number(raw.get("since")),
+        # A security update that waits → when a check first saw it, over which installed version.
+        "seen": {n: {"at": number(one.get("at")), "from": version(one.get("from"))} for n, one in list(seen.items())[:MAX_SEEN]
+                 if isinstance(n, str) and _NAME_RE.fullmatch(n) and isinstance(one, dict) and number(one.get("at"))}
+        if isinstance(seen, dict) else {},
+        "checked_at": number(raw.get("checked_at")),
+        "installed_at": number(raw.get("installed_at")),
+        # When the guard gives the job back to Ubuntu if nothing is installed; 0: nothing waits.
+        "due_at": number(raw.get("due_at")),
+        "restored_at": number(raw.get("restored_at")),
+        "why": raw.get("why") if raw.get("why") in ("waiting", "blind") else "",
+        "names": [n for n in names[:MAX_NAMES] if isinstance(n, str) and _NAME_RE.fullmatch(n)] if isinstance(names, list) else [],
+        "installed": raw.get("installed") is True,
+        "enabled": raw.get("enabled") is True,
+        "at": number(raw.get("at")),
+    }
+
+
+def automatic(host: Host) -> tuple[bool, bool | None]:
+    """(unattended-upgrades is installed, it installs by itself — None: apt did not say).
+    == scripts/vpn-pkg-update unattended()."""
+    if not host.path(UU_BIN).exists():
+        return False, False
+    rc, out = host.run(["apt-config", "shell", "UU", "APT::Periodic::Unattended-Upgrade", "DAILY", "APT::Periodic::Enable"])
+    if rc != 0:
+        return True, None
+    said = dict(re.findall(r"^(UU|DAILY)='([^']*)'", out, re.M))
+    off = ("", "0", "false", "no")
+    return True, said.get("UU", "").strip().lower() not in off and said.get("DAILY", "1").strip().lower() not in off
+
+
+def save(host: Host, state: dict[str, Any]) -> dict[str, Any]:
+    installed, enabled = automatic(host)
+    state.update(installed=installed, enabled=enabled is True, at=host.now())
+    write_atomic(host.path(STATE_FILE), json.dumps(state, sort_keys=True) + "\n")
+    return state
+
+
+def conf_present(host: Host) -> bool:
+    return os.path.lexists(host.path(CONF_FILE))
+
+
+def remove_conf(host: Host) -> None:
+    host.path(CONF_FILE).unlink(missing_ok=True)
+
+
+# --------------------------------------------------------------------------- #
+# The choice
+# --------------------------------------------------------------------------- #
+def set_owner(host: Host, owner: str, choice: int) -> dict[str, Any]:
+    if owner not in OWNERS or choice <= 0:
+        raise Failed(phrase("security_choice_bad", "who installs: {owners}; when it was chosen: a time in seconds", owners=" | ".join(OWNERS)))
+    with locked(host):
+        state = load(host)
+        if choice < state["choice"]:
+            return save(host, state)
+        if choice == state["choice"] and (owner != "bot" or state["restored_at"] or (state["owner"] == "bot" and conf_present(host))):
+            if owner == "ubuntu":
+                remove_conf(host)
+            return save(host, state)
+        now = host.now()
+        state.update(choice=choice, since=now, seen={}, checked_at=0, installed_at=0, due_at=0, restored_at=0, why="", names=[])
+        if owner == "ubuntu":
+            # The file first: without it Ubuntu installs, whatever the state says.
+            remove_conf(host)
+            state["owner"] = "ubuntu"
+            return save(host, state)
+        # The state first: a file of ours with no choice behind it is what the guard removes.
+        before = {**load(host)}
+        state["owner"] = "bot"
+        save(host, state)
+        write_atomic(host.path(CONF_FILE), CONF)
+        _, enabled = automatic(host)
+        if enabled is not False:
+            remove_conf(host)
+            save(host, before)
+            raise Failed(phrase("security_choice_not_effective",
+                                "apt still installs the security updates by itself: another file of /etc/apt/apt.conf.d "
+                                "outranks ours — nothing was changed"))
+        return save(host, state)
+
+
+# --------------------------------------------------------------------------- #
+# The guard
+# --------------------------------------------------------------------------- #
+def waiting(check: Mapping[str, Any]) -> dict[str, str]:
+    """The security updates of a check that somebody could install (a held package waits by the
+    admin's own word) → the version installed now."""
+    held = check.get("held")
+    left_alone = {n for n in held if isinstance(n, str)} if isinstance(held, list) else set()
+    packages = check.get("packages")
+    found = [p for p in (packages if isinstance(packages, list) else [])
+             if isinstance(p, dict) and p.get("security") is True and isinstance(p.get("name"), str)
+             and _NAME_RE.fullmatch(p["name"]) and p["name"] not in left_alone]
+    return {p["name"]: version(p.get("from")) for p in found[:MAX_SEEN]}
+
+
+def note_check(host: Host, state: dict[str, Any], now: int) -> None:
+    """What the last usable check says of the security updates that wait. One that waits no
+    longer, or waits over another installed version, was installed in between — by the bot or by
+    hand, it does not matter by whom."""
+    check = read_json(host.path(CHECK_FILE))
+    checked = number(check.get("checked_at"))
+    if check.get("ok") is not True or not checked or checked > now + CLOCK_SKEW or checked <= state["checked_at"]:
+        return
+    pending, seen, at = waiting(check), state["seen"], min(checked, now)
+    if any(pending.get(name) != one["from"] for name, one in seen.items()):
+        state["installed_at"] = at
+    state["seen"] = {name: {"at": seen[name]["at"] if name in seen and seen[name]["from"] == over else at, "from": over}
+                     for name, over in pending.items()}
+    state["checked_at"] = at
+
+
+def watch(host: Host) -> dict[str, Any]:
+    with locked(host):
+        state = load(host)
+        if state["owner"] != "bot":
+            if conf_present(host):
+                remove_conf(host)
+                return {**save(host, state), "removed": True}
+            return state
+        now = host.now()
+        # Noted by a clock that ran ahead and was set right since: a time to come would put the end
+        # off until then, so it counts from now — once, this is stored.
+        for key in ("since", "checked_at", "installed_at"):
+            state[key] = min(state[key], now)
+        for one in state["seen"].values():
+            one["at"] = min(one["at"], now)
+        since = state["since"]
+        note_check(host, state, now)
+        seen = {name: one["at"] for name, one in state["seen"].items()}
+        waits = max(min(seen.values()), state["installed_at"], since) + WAIT if seen else 0
+        blind = max(state["checked_at"], since) + WAIT
+        state["due_at"] = waits
+        why = "waiting" if waits and now >= waits else "blind" if now >= blind else ""
+        if not why:
+            return save(host, state)
+        remove_conf(host)
+        state.update(owner="ubuntu", restored_at=now, why=why, due_at=0,
+                     names=sorted(seen, key=lambda n: (seen[n], n))[:MAX_NAMES], seen={})
+        return {**save(host, state), "restored": True}
+
+
+# --------------------------------------------------------------------------- #
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="vpn-pkg-security", description="who installs this host's security updates")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("set")
+    s.add_argument("--owner", required=True, choices=OWNERS)
+    s.add_argument("--choice", required=True, type=int)
+    sub.add_parser("status")
+    sub.add_parser("watch")
+    args = parser.parse_args(argv)
+    if os.geteuid() != 0 and not SELFTEST and args.cmd != "status":
+        print("vpn-pkg-security: run as root", file=sys.stderr)
+        return 3
+    host = Host(root=_ROOT)
+    try:
+        if args.cmd == "set":
+            said = {"ok": True, "state": set_owner(host, args.owner, args.choice)}
+        elif args.cmd == "watch":
+            said = {"ok": True, "state": watch(host)}
+        else:
+            state = load(host)
+            installed, enabled = automatic(host)
+            said = {"ok": True, "state": {**state, "installed": installed, "enabled": enabled is True}, "file": conf_present(host)}
+    except Failed as exc:
+        said = {"ok": False, "message": exc.args[0]}
+    except OSError as exc:
+        said = {"ok": False, "message": phrase("security_choice_not_written", "a file could not be changed: {exc}", exc=exc)}
+    print(json.dumps(coded(said), sort_keys=True))
+    return 0 if said["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

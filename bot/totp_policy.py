@@ -298,6 +298,8 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_packages.packages_relays": "view: which packages to install on every relay; the start is gated",
     "admin_packages.packages_plan_relays": "view: the order of the relays and their counts; the start is gated",
     "admin_packages.packages_ai": "view: the list of packages as a question — no addresses, domains, keys or names",
+    "admin_packages.packages_security": "view: who installs the security updates, per server; changing it is gated",
+    "admin_packages.packages_security_plan": "view: what a change of who installs them does; the change is gated",
     "admin_packages.packages_labels": "view: the package labels; setting one is gated",
     "admin_packages.packages_label": "view: one package's label and its reason; setting one is gated",
     "admin_packages.packages_label_new": "view: asks for the package's name; setting its label is gated",

@@ -406,16 +406,17 @@ def test_scan_on_a_relay_sees_only_the_relay_helpers(tmp_path: Path) -> None:
     """The relay data-plane helper, the relay agent (absent-ok: only the installer puts it
     there), the host invariants check and the SSH port helper (both roles run the two), and
     the scheduled reboot's helper (the ExecCondition= of the relay's even-day-reboot.service),
-    the network check (the agent's status and update gate) and the OS packages engine (the
-    daily check of both roles, the agent's pkg-* requests)."""
+    the network check (the agent's status and update gate), the OS packages engine (the
+    daily check of both roles, the agent's pkg-* requests) and the guard of the security updates."""
     out = _shared_functions_output(tmp_path, "NODE_ROLE=relay\n", 'scan_out_of_repo_helpers "$APP_DIR"')
     rows = [ln for ln in out.split("\n--SC--\n")[0].splitlines() if "|" in ln]
     assert [r.split("|")[0] for r in rows] == ["vpn-relay-apply", "vpn-relay-agent", "vpn-bot-host-check",
                                                "vpn-bot-ssh-port", "vpn-relay-reboot", "vpn-relay-netcheck",
-                                               "vpn-relay-failover", "vpn-pkg-update"]
+                                               "vpn-relay-failover", "vpn-pkg-update", "vpn-pkg-security"]
     assert [r.rsplit("|", 2)[1:] for r in rows] == [
         ["absent", "required"], ["absent", "absent-ok"], ["absent", "required"], ["absent", "required"],
         ["absent", "required"], ["absent", "required"], ["absent", "required"], ["absent", "required"],
+        ["absent", "required"],
     ]
 
 

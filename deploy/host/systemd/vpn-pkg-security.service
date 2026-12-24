@@ -1,0 +1,23 @@
+[Unit]
+Description=vpn-bot guard of the security updates: Ubuntu installs them again when nobody does (docs/packages.md)
+Documentation=file:///opt/vpn-service/docs/packages.md
+# The daily check first, when both are due: the guard reads its result.
+After=vpn-pkg-check.service
+
+[Service]
+Type=oneshot
+# While the bot installs the security updates (/etc/apt/apt.conf.d/99vpn-bot-security): when
+# some wait and none was installed for 7 days, that file is removed and unattended-upgrades
+# installs them again. With no such choice it does nothing. The bot is not needed.
+ExecStart=/usr/local/sbin/vpn-pkg-security watch
+StateDirectory=vpn-pkg-update
+StateDirectoryMode=0755
+UMask=0022
+ProtectSystem=full
+# ProtectSystem=full makes /etc read-only: the one directory the guard may change.
+ReadWritePaths=-/etc/apt/apt.conf.d
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+Nice=10
+TimeoutStartSec=5min

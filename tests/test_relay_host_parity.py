@@ -36,6 +36,9 @@ RELAY_MANIFEST = [
     # The daily OS packages check, as on main (docs/packages.md).
     "deploy/host/systemd/vpn-pkg-check.service|/etc/systemd/system/vpn-pkg-check.service|0644|root:root|unit|relay",
     "deploy/host/systemd/vpn-pkg-check.timer|/etc/systemd/system/vpn-pkg-check.timer|0644|root:root|unit|relay",
+    # The guard of the security updates, as on main (docs/packages.md).
+    "deploy/host/systemd/vpn-pkg-security.service|/etc/systemd/system/vpn-pkg-security.service|0644|root:root|unit|relay",
+    "deploy/host/systemd/vpn-pkg-security.timer|/etc/systemd/system/vpn-pkg-security.timer|0644|root:root|unit|relay",
     # Parity with main (this change).
     "deploy/host/journald/10-vpn-bot.conf|/etc/systemd/journald.conf.d/10-vpn-bot.conf|0644|root:root|journald|relay",
     "deploy/host/sysctl/99-swap-tuning.conf|/etc/sysctl.d/99-swap-tuning.conf|0644|root:root|sysctl|relay",
@@ -58,11 +61,12 @@ RELAY_MANIFEST = [
     "-|/etc/systemd/system/multipathd.service|-|-|masked|relay",
 ]
 # main's entries: the 57 of before the relay got its parity (unchanged by it), the daily
-# OS packages check (vpn-pkg-check.service / .timer, docs/packages.md) and the scheduled
+# OS packages check (vpn-pkg-check.service / .timer, docs/packages.md), the guard of the security
+# updates (vpn-pkg-security.service / .timer) and the scheduled
 # reboot's guard while an upgrade runs (even-day-reboot.service.d/10-vpn-bot-guard.conf).
 # A deliberate change of main's manifest updates this pin in the same PR.
-MAIN_MANIFEST_COUNT = 60
-MAIN_MANIFEST_SHA256 = "f30499e10b87d07579c6e4aa7d450a1a59c453bffdd9a4e6824a75d4472f668e"
+MAIN_MANIFEST_COUNT = 62
+MAIN_MANIFEST_SHA256 = "c3d54d3c0e07aa67b94b6092a70e3268d3351d7463ac919428d54e0c35e51b3d"
 # What a relay must NOT get of main's: it terminates no client TCP and has no UFW/WARP.
 MAIN_ONLY = {
     "/etc/sysctl.d/99-network-buffers.conf",  # socket buffers, tcp_rmem/wmem, somaxconn

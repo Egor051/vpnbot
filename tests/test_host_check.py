@@ -1627,3 +1627,56 @@ def test_no_proc_mounts_no_row(tmp_path: Path) -> None:
     lab = HostLab(tmp_path)
     lab.env.write_text("MTPROTO_ENABLED=true\n", encoding="utf-8")
     assert not [r for r in lab.run().rows if r[1] == "proc"]
+
+
+# --------------------------------------------------------------------------- #
+# Who installs the security updates (docs/packages.md): a choice, never a refusal
+# --------------------------------------------------------------------------- #
+SECURITY_CONF = "etc/apt/apt.conf.d/99vpn-bot-security"
+SECURITY_STATE = "var/lib/vpn-pkg-update/security.json"
+
+
+def _security_lab(tmp_path: Path, *, state: dict[str, object] | None, conf: bool, outranked: bool = False, helper: bool = True) -> HostLab:
+    lab = HostLab(tmp_path)
+    if helper:
+        lab.repo_file("scripts/vpn-pkg-security", (ROOT / "scripts/vpn-pkg-security").read_text(encoding="utf-8"))
+    lab.host("usr/bin/unattended-upgrade", "")
+    if conf:
+        lab.host(SECURITY_CONF, 'APT::Periodic::Unattended-Upgrade "0";\n')
+    if state is not None:
+        lab.host(SECURITY_STATE, json.dumps(state))
+    stub = lab.stub / "apt-config"
+    stub.write_text(f"#!/bin/bash\necho \"UU='{0 if conf and not outranked else 1}'\"\n", encoding="utf-8")
+    stub.chmod(0o755)
+    return lab
+
+
+@pytest.mark.parametrize("role", ["main", "relay"])
+@pytest.mark.parametrize(("state", "conf", "outranked", "verdict", "part"), [
+    pytest.param({"owner": "bot", "choice": 5, "at": 5}, True, False, "OK", "the bot installs", id="bot"),
+    pytest.param({"owner": "bot", "choice": 5, "at": 5}, True, True, "WARN", "outranks", id="bot_and_ubuntu"),
+    pytest.param({"owner": "bot", "choice": 5, "at": 5}, False, False, "WARN", "its file is gone", id="file_gone"),
+    pytest.param({"owner": "ubuntu", "choice": 5, "at": 5}, False, False, "OK", "Ubuntu installs", id="ubuntu"),
+    pytest.param({"owner": "ubuntu", "choice": 5, "at": 5, "restored_at": 9}, False, False, "INFO", "the guard", id="guard"),
+    pytest.param(None, True, False, "WARN", "no choice stands behind it", id="orphan"),
+])
+def test_who_installs_the_security_updates_never_stops_a_deploy(
+    tmp_path: Path, role: str, state: dict[str, object] | None, conf: bool, outranked: bool, verdict: str, part: str
+) -> None:
+    lab = _security_lab(tmp_path, state=state, conf=conf, outranked=outranked)
+    for args in ((), ("--pre-install",)):
+        res = lab.run(*args, role=role)
+        (found,) = [r for r in res.rows if r[1] == "security"]
+        assert found[0] == verdict and part in found[4], res.out
+        assert res.rc == 0, "a choice of the admin is no fault of the host"
+    assert (lab.root / SECURITY_CONF).exists() is conf, "read-only"
+
+
+def test_nobody_chose_and_nothing_is_said(tmp_path: Path) -> None:
+    res = _security_lab(tmp_path, state=None, conf=False).run()
+    assert [r for r in res.rows if r[1] == "security"] == []
+
+
+def test_a_checkout_without_the_program_does_not_judge(tmp_path: Path) -> None:
+    res = _security_lab(tmp_path, state=None, conf=True, helper=False).run()
+    assert [r[0] for r in res.rows if r[1] == "security"] == ["INFO"] and res.rc == 0

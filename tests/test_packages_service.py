@@ -19,6 +19,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -145,6 +146,9 @@ class Wizard:
 
     def register_after_finish(self, mode: str, hook: Any) -> None:
         self.finished[mode] = hook
+
+    def register_report_always(self, mode: str, predicate: Any) -> None:
+        self.told = predicate
 
 
 class Relays:
@@ -790,10 +794,11 @@ async def test_start_main_goes_through_the_wizard(world: World) -> None:
 
 async def test_the_line_under_a_run_says_a_reboot_is_required(world: World) -> None:
     hook = world.wizard.after["packages"]
-    assert await hook(None) is None
+    run: Any = SimpleNamespace(params={}, origin="manual", phase="execute")
+    assert await hook(run) is None
     world.flag.write_text("", encoding="utf-8")
     world.pkgs.write_text("libc6\n", encoding="utf-8")
-    line = await hook(None)
+    line = await hook(run)
     assert line is not None and "glibc" in line
 
 

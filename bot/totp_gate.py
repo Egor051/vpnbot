@@ -152,6 +152,7 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "wizard_packages": "dangerous_wizard_packages",
     "packages_relay": "dangerous_packages_relay",
     "packages_settings": "dangerous_packages_settings",
+    "packages_security": "dangerous_packages_security",
     # «🔁 Безопасный ребут»: the gate's plan and «✅ Применить» (the host reboots).
     "wizard_reboot": "dangerous_wizard_reboot",
     # «🧭 Первичная настройка» (bot/handlers/first_setup.py): its one confirmation (cert, installs, UFW).

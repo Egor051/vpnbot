@@ -82,6 +82,7 @@ extend-include = [
     "scripts/vpn-bot-ssh-port",
     "scripts/vpn-bot-totp-reset",
     "scripts/vpn-bot-ufw-apply",
+    "scripts/vpn-pkg-security",
     "scripts/vpn-pkg-update",
     "scripts/vpn-relay-agent",
     "scripts/vpn-relay-failover",

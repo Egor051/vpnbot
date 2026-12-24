@@ -91,13 +91,17 @@ def risk_counts(packages: Iterable[Package]) -> dict[str, int]:
     return {risk: found.count(risk) for risk in RISKS}
 
 
+# The highest label a scope installs; any other scope: every one (scripts/vpn-pkg-update SCOPES).
+HIGHEST = {"nored": "yellow", "green": "green", "security-nored": "yellow", "security-green": "green"}
+
+
 def in_scope(package: Package, scope: str, held: Sequence[str] = ()) -> bool:
     """Whether *scope* asks for the package (scripts/vpn-pkg-update selected)."""
     if package.name in held:
         return False
-    if scope == "security":
-        return package.security and bool(package.old)
-    return scope == "all" or rank(package.risk) <= {"nored": 1, "green": 0}.get(scope, 2)
+    if scope.startswith("security") and not (package.security and package.old):
+        return False
+    return rank(package.risk) <= rank(HIGHEST.get(scope, "red"))
 
 
 def consequence(package: Package) -> str:

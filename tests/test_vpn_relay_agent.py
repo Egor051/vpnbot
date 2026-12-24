@@ -577,7 +577,7 @@ def test_status_shows_the_data_plane_and_every_timer_of_the_set(host: Host, extr
     # And the host's own timers (agent 11; the daily packages check: agent 14): shown, never
     # part of the relay's unit set.
     assert set(payload["units"]) == {DATA_PLANE} | timers | {"even-day-reboot.timer", "vpn-bot-host-check.timer",
-                                                             "vpn-pkg-check.timer"}
+                                                             "vpn-pkg-check.timer", "vpn-pkg-security.timer"}
     assert not set(agent.HOST_TIMERS) & set(agent.checkout_unit_names(host.root / "opt/vpn-service"))
     assert all(state == "active" for state in payload["units"].values())
 
@@ -1581,7 +1581,7 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
 
 
 def test_the_agent_says_its_version() -> None:
-    assert agent.AGENT_VERSION == "19" and "input-filter" in agent.COMMANDS
+    assert agent.AGENT_VERSION == "20" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback",
             "authorized-key-add", "reboot-offset-set", "pkg-check", "pkg-plan", "pkg-upgrade", "pkg-status",
             "failover-set", "failover-off", "failover-return", "failover-pin", "failover-drill", "probe"} <= set(agent.COMMANDS)

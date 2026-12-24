@@ -62,7 +62,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -137,6 +137,12 @@ class ParamSpec:
                     not _LABELS_RE.fullmatch(value) or value.count(",") >= MAX_LABELS)):
                 raise WizardParamError(f"{name}: не метки пакетов", key="wizard_param_invalid", params={"name": name})
             return value
+        if self.kind == "stamp":
+            # A time in seconds, or "" (the lib's "stamp").
+            text = str(value) if isinstance(value, (int, str)) and not isinstance(value, bool) else "?"
+            if text and not re.fullmatch(r"[1-9][0-9]{0,10}", text):
+                raise WizardParamError(f"{name}: не время", key="wizard_param_invalid", params={"name": name})
+            return text
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
 
@@ -389,8 +395,10 @@ MODES: dict[str, WizardMode] = {
         dangerous=True,
         needs_confirmation=True,
         # repair: dpkg --configure -a first («🩹 Доделать»); check: a fresh check, nothing to confirm.
-        params={"scope": ParamSpec("enum", "security", choices=("security", "all", "nored", "green")), "repair": ParamSpec("bool", "0"),
-                "check": ParamSpec("bool", "0"), "risk": ParamSpec("labels", "")},
+        # owner / choice: who installs the security updates from now on (scripts/vpn-pkg-security).
+        params={"scope": ParamSpec("enum", "security", choices=("security", "all", "nored", "green", "security-nored", "security-green")),
+                "repair": ParamSpec("bool", "0"), "check": ParamSpec("bool", "0"), "risk": ParamSpec("labels", ""),
+                "owner": ParamSpec("enum", "none", choices=("none", "ubuntu", "bot")), "choice": ParamSpec("stamp", "")},
         menu=False,
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY, started by the bot once per boot id

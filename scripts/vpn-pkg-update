@@ -20,7 +20,7 @@
         (``pulled``), those left out (``left``) because they need one of a higher label (``because``).
     vpn-pkg-update last
         the kept check (/var/lib/vpn-pkg-update/check.json), no apt; exit 1 when none.
-    vpn-pkg-update run --scope security|all|nored|green [--started EPOCH]
+    vpn-pkg-update run --scope security|all|nored|green|security-nored|security-green [--started EPOCH]
         THE upgrade, in the foreground (a transient unit's job: `start` below, or the
         wizard's `packages` mode, whose unit already outlives the bot). Its progress and its
         verdict in /var/lib/vpn-pkg-update/run.json, the apt output in run.log (bounded):
@@ -190,8 +190,10 @@ APT_PREFERENCES = "/etc/apt/preferences"
 OS_RELEASE = "/etc/os-release"
 
 RISKS = ("green", "yellow", "red")
-# scope → (only the security packages, the highest label it installs)
-SCOPES = {"security": (True, "red"), "all": (False, "red"), "nored": (False, "yellow"), "green": (False, "green")}
+# scope → (only the security packages, the highest label it installs). The two security ones by
+# label are the bot's automatic runs (docs/packages.md#who-installs-the-security-updates).
+SCOPES = {"security": (True, "red"), "all": (False, "red"), "nored": (False, "yellow"), "green": (False, "green"),
+          "security-nored": (True, "yellow"), "security-green": (True, "green")}
 DISK_MIN_ROOT = 500 << 20
 DISK_MIN_BOOT = 150 << 20
 MAX_PACKAGES = 400
@@ -622,7 +624,8 @@ def rank(risk: object) -> int:
 def selected(packages: Sequence[Mapping[str, Any]], scope: str, held: Iterable[str]) -> list[str]:
     """The names a *scope* asks for, held ones left out: security = the security packages
     installed now (a new package comes in as a dependency); all = every package; nored, green =
-    those up to that label. What is really installed then is :func:`resolve`'s."""
+    those up to that label, security-… = the security ones among them. What is really installed
+    then is :func:`resolve`'s."""
     hold = set(held)
     only_security, highest = SCOPES[scope]
     return [str(p["name"]) for p in packages
@@ -805,6 +808,11 @@ def label(package: dict[str, Any], used: Sequence[str], own: str | None = None) 
 def risk_counts(packages: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     found = [str(p.get("risk")) for p in packages]
     return {risk: found.count(risk) for risk in RISKS}
+
+
+def security_risks(packages: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """The labels of the security updates that wait: a new package only comes along with one."""
+    return risk_counts(p for p in packages if p.get("security") and p.get("from"))
 
 
 def parse_own(raw: str) -> dict[str, str]:
@@ -1025,7 +1033,7 @@ def resolve(host: Host, packages: Sequence[dict[str, Any]], scope: str, held: Se
     if not wanted:
         return Choice()
     only_security, highest = SCOPES[scope]
-    ceiling = max((rank(known[n]["risk"]) for n in wanted), default=0) if only_security else rank(highest)
+    ceiling = max((rank(known[n]["risk"]) for n in wanted), default=0) if scope == "security" else rank(highest)
     allowed = set(asked)
 
     def meet(found: Sequence[dict[str, Any]]) -> list[str]:
@@ -1309,6 +1317,7 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
     data["packages"] = sorted(everything, key=lambda p: -rank(p["risk"]))[:MAX_PACKAGES]
     data["total"] = len(everything)
     data["counts"] = counts(everything)
+    data["security_risks"] = security_risks(everything)
     data["digest"] = digest(everything)
     data["kept_back"] = parse_kept_back(out) if rc == 0 else []
     data["held"] = held_packages(host)
@@ -1334,6 +1343,7 @@ def relabel(host: Host) -> dict[str, Any]:
     annotate(host, packages)
     held = [str(n) for n in data.get("held") or []]
     data.update(packages=sorted(packages, key=lambda p: -rank(p["risk"])), risks=risk_counts(packages),
+                security_risks=security_risks(packages),
                 selected=scope_counts(packages, held), kernel_in=scope_kernel(packages, held))
     return data
 

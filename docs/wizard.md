@@ -461,7 +461,7 @@ Xray's geodata is a separate run (`component=geodata`). The bot pins the version
 ### 📦 Пакеты ОС
 
 The mode `packages` (helper `vpn-bot-wizard-packages`, the engine `vpn-pkg-update` loaded as a module): parameter
-`scope` = `all` | `nored` (all but 🔴) | `green` | `security`, `risk` (the admin's own labels). No button in the plan list: «📦 Пакеты ОС» opens the packages screen of every host
+`scope` = `all` | `nored` (all but 🔴) | `green` | `security` | `security-nored` | `security-green` (the last two: the bot's automatic runs), `risk` (the admin's own labels). With `owner` = `ubuntu` | `bot` and `choice` (when it was chosen) the run installs nothing: it changes [who installs the security updates](packages.md#who-installs-the-security-updates) of the main server. No button in the plan list: «📦 Пакеты ОС» opens the packages screen of every host
 (main and the relays), whose main-server buttons start this mode.
 
 - **plan**: a fresh check — `apt-get update` (a broken source is a yellow line, never a failure), the simulated
@@ -632,6 +632,7 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | OS packages: an upgrade of the main server ([packages.md](packages.md)) | «⬆️ Всё» / «⬆️ Всё, кроме 🔴» / «⬆️ Только 🟢» / «⬆️ Только security» (before the plan) and «✅ Применить» of the plan |
 | OS packages: an upgrade of a relay, or of every relay | «✅ Установить» of a relay's plan, or of the plan for all of them |
 | OS packages: the mode and the maintenance window | «⚙️ Режим», «🕒 Окно», «⏱ … ч» |
+| OS packages: who installs the security updates, and which of them the bot installs without asking | «✅ Поручить боту» / «✅ Вернуть Ubuntu» of the plan, the label buttons of «🔒 Кто ставит security» |
 | Restore: a full backup laid over this host | «♻️ Восстановить из бэкапа» (before the document; the document and the key check the elevation again) and «✅ Применить» of the plan |
 | Resilience: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
 | Resilience: broadcast of the new proxy address ([failover.md](failover.md#the-proxies-address)) | «✅ Разослать» |
@@ -662,7 +663,7 @@ actions (rotations) register in `DANGEROUS_ACTIONS`
 
 ### The inventory
 
-`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `ssh_port_confirm`, `ufw_confirm`.
+`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `ssh_port_confirm`, `ufw_confirm`.
 
 Every staff handler of `bot/handlers` — one that checks `require_superadmin` or
 `require_moderator_or_admin` — is either gated (it reaches `require_totp`,

@@ -100,7 +100,8 @@ def test_every_reason_is_said_in_both_languages() -> None:
 def test_the_counts_follow_the_labels_at_once() -> None:
     plain = check_packages(labelled(), host="main", relay_id=None)
     assert plain is not None and plain.labelled and plain.risks == {"red": 1, "yellow": 3, "green": 2}
-    assert plain.selected == {"all": 6, "nored": 5, "green": 2, "security": 2}
+    assert plain.selected == {"all": 6, "nored": 5, "green": 2, "security": 2, "security-nored": 1, "security-green": 0}
+    assert plain.security_risks == {"red": 1, "yellow": 1, "green": 0}
     assert [p.name for p in plain.packages][:1] == ["libc6"]
     own = check_packages(labelled(), host="main", relay_id=None, own={"curl": "red", "libfoo1": "green"})
     assert own is not None and own.risks == {"red": 2, "yellow": 3, "green": 1}, "a new major version is never green"

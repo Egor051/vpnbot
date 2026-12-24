@@ -16,6 +16,7 @@ from i18n import t
 from models.dto import WizardRun
 from services.deploy_result import DEPLOY_STEPS
 from services.service_text import say, say_block, say_check, say_document, with_source
+from services.packages import ALL_SCOPES
 from services.wizard import BackupChoice, Item, StatusSnapshot
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.display_time import DATETIME_S, when
@@ -384,8 +385,8 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     if run.mode == "core":
         rows.append(_row(t("btn_wizard_core"), "core:menu"))
     if run.mode == "packages":
-        if run.state == "failed" and run.phase == "execute":
-            scope = "all" if run.params.get("scope") == "all" else "security"
+        if run.state == "failed" and run.phase == "execute" and run.params.get("owner", "none") == "none":
+            scope = run.params.get("scope") if run.params.get("scope") in ALL_SCOPES else "security"
             rows.append(_row(t("btn_packages_repair"), f"pkg:fix:main:{scope}"))
         # The reboot it may have left required («🔁 Безопасный ребут») is on that screen.
         rows.append(_row(t("btn_wizard_packages"), "pkg:menu"))

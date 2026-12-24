@@ -66,6 +66,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   package that needs one of a higher label is left out with its group and named, never installed silently.
 - **«🤖 Скопировать для нейросети»**: a ready question about the updates, without addresses, domains, tokens or names.
 - **Agent 19**: `pkg-plan`, the sets by label and the admin's labels.
+- **«🔒 Кто ставит security»: Ubuntu or the bot** (docs/packages.md). Ubuntu, as before, until you choose. The bot's
+  choice switches off only unattended-upgrades' automatic installation, with one file of our own in
+  `/etc/apt/apt.conf.d` on main and every relay; the package stays, and neither a deploy nor an upgrade resets it.
+  A relay that cannot be reached gets the choice later.
+- **A guard on every server, without the bot** (`vpn-pkg-security.timer`): when security updates wait and none was
+  installed for 7 days, the server gives them back to Ubuntu; the bot reminds before and tells after.
+- **What the bot installs without asking** is set by label: all, all but 🔴 (the default), only 🟢.
+- **Agent 20**: `pkg-security`, the sets `security-nored` and `security-green`.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
   Russian text of `docs/releases/vX.Y.Z.md`, `install.sh` and `SHA256SUMS`. The tag appears last, when the
@@ -131,6 +139,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The packages of several servers go in a safe order**: a relay abroad nobody else goes through first, the one
   that carries the others last, main after them; after each relay its traffic is checked, and the queue stops when it
   no longer passes.
+- **The mode «авто security в окне» says when it does nothing**: «ничего не делает: security ставит Ubuntu». Its
+  runs that find nothing are silent, and those on main that installed something are reported.
 - **An address the certificate does not cover is no longer given to clients**: the subscription's backup address
   and the `fallback-url` through the external relay. It is given by itself once a certificate covers it, and
   while the certificate cannot be read the previous decision stands. The check from Russia and its alert lead
