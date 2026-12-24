@@ -18,9 +18,10 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 50
+CURRENT_SCHEMA_VERSION = 51
 
-# bundle_templates (v49) — restated in schema.sql; tests/test_schema_drift.py keeps the two equal.
+# bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
+# keeps the two equal.
 BUNDLE_TEMPLATES_DDL = """
 CREATE TABLE IF NOT EXISTS bundle_templates (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,15 +38,16 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
   created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
 )
 """
-# The two built-in templates: today's compositions, member by member, in serving order
-# (services/key_templates.py reads the same vocabulary). "relays" = through every relay that
-# is enabled and «в подписках», one group per relay after the direct members; "name": null =
-# the kind's own naming rule (services/key_naming.py), byte for byte today's.
+# The two templates v49 seeds, member by member, in serving order (services/key_templates.py
+# FACTORY_MEMBERS is the same list for the running bot; tests/test_key_templates.py compares
+# them). "relays" = through every relay that is enabled and «в подписках», one group per relay
+# after the direct members; "name": null = the kind's own naming rule (services/key_naming.py),
+# byte for byte today's.
 BUILTIN_TEMPLATE_MEMBERS: dict[str, str] = {
     "basic": '[{"member":"xray_tcp","route":"direct","name":null},{"member":"hysteria2","route":"direct","name":null},{"member":"xray_tcp","route":"relays","name":null},{"member":"hysteria2","route":"relays","name":null}]',
     "extended": '[{"member":"xray_tcp","route":"direct","name":null},{"member":"hysteria2","route":"direct","name":null},{"member":"xray_http_base","route":"direct","name":null},{"member":"xray_http_multi","route":"direct","name":null},{"member":"xray_http_antisib","route":"direct","name":null},{"member":"xray_tcp","route":"relays","name":null},{"member":"hysteria2","route":"relays","name":null},{"member":"xray_http_base","route":"relays","name":null},{"member":"xray_http_multi","route":"relays","name":null},{"member":"xray_http_antisib","route":"relays","name":null}]',
 }
-# The built-ins are part of the schema, not an admin's edit: one fixed creation time, so a
+# The seeded templates are part of the schema, not an admin's edit: one fixed creation time, so a
 # fresh database is the same whenever it is made (the tests copy one made earlier —
 # tests/conftest.py, pinned by tests/test_bootstrap_template.py).
 BUILTIN_TEMPLATE_CREATED_AT = "2026-12-19T00:00:00+00:00"
@@ -518,6 +520,10 @@ class Database:
             await self._migrate_v50()
             await self._set_schema_version(50)
             version = 50
+        if version < 51:
+            await self._migrate_v51()
+            await self._set_schema_version(51)
+            version = 51
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2321,6 +2327,23 @@ class Database:
             )
             """
         )
+
+    async def _migrate_v51(self) -> None:
+        # Every subscription template can be changed and deleted — docs/key-templates.md.
+        # Idempotent and additive, mirrored in schema.sql:
+        #
+        #  1) bundle_templates.description_en — the English description; `description`
+        #     is the Russian one from here on. The text of the admin's own templates is
+        #     shown to everybody today, so it becomes both. The two seeded templates'
+        #     was never shown to a user: it stays Russian only.
+        #  2) bundle_templates.builtin = 0 — nothing is locked any more and nothing reads
+        #     the column. `slug` still says which two came from the factory: as long as
+        #     such a template keeps the factory members, its subscriptions are ordered and
+        #     named exactly as before (services/key_templates.BundleTemplate.factory).
+        if "description_en" not in await self._table_columns("bundle_templates"):
+            await self.conn.execute("ALTER TABLE bundle_templates ADD COLUMN description_en TEXT NOT NULL DEFAULT ''")
+            await self.conn.execute("UPDATE bundle_templates SET description_en = description WHERE builtin = 0")
+        await self.conn.execute("UPDATE bundle_templates SET builtin = 0 WHERE builtin != 0")
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

@@ -1,37 +1,33 @@
 """Keyboards of the admin «All-in-One» section (``admin:aio*`` callbacks).
 
-Two bulk operations over every active bundle, each a plan screen followed by a
-confirmation: switch every bundle to the basic kind, or top every bundle up to
-what the current settings would give a new one.
+The bulk operation over every active subscription (a plan screen, then a confirmation) and
+the way to «🧩 Шаблоны».
 """
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 
-# The two bulk modes, as they appear in callback data.
-MODE_BASIC = "basic"
-MODE_TOP_UP = "top"
-RECONCILE_MODES: tuple[str, ...] = (MODE_BASIC, MODE_TOP_UP)
+# The synchronisation in callback data (the same in the buttons of older messages).
+MODE_SYNC = "top"
 
 
 def admin_bundles_panel_keyboard() -> InlineKeyboardMarkup:
-    """The section screen: the two bulk operations, «🧩 Шаблоны» and the way back."""
+    """The section screen: the bulk operation, «🧩 Шаблоны» and the way back."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=t("btn_aio_to_basic"), callback_data=f"admin:aio:plan:{MODE_BASIC}")],
-            [InlineKeyboardButton(text=t("btn_aio_top_up"), callback_data=f"admin:aio:plan:{MODE_TOP_UP}")],
+            [InlineKeyboardButton(text=t("btn_aio_sync"), callback_data=f"admin:aio:plan:{MODE_SYNC}")],
             [InlineKeyboardButton(text=t("btn_tpl_section"), callback_data="tpl:menu")],
             [InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:infra")],
         ]
     )
 
 
-def admin_bundles_confirm_keyboard(mode: str) -> InlineKeyboardMarkup:
+def admin_bundles_confirm_keyboard() -> InlineKeyboardMarkup:
     """Run / cancel under a plan that has something to change."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=t("btn_aio_run"), callback_data=f"admin:aio:run:{mode}")],
+            [InlineKeyboardButton(text=t("btn_aio_run"), callback_data=f"admin:aio:run:{MODE_SYNC}")],
             [InlineKeyboardButton(text=t("btn_cancel"), callback_data="admin:aio")],
         ]
     )

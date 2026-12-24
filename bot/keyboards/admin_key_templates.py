@@ -14,7 +14,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from services.key_templates import MEMBERS, BundleTemplate, Placeholder
-from services.key_templates_admin import SingleType, TemplateRow
+from services.key_templates_admin import BASES, SingleType, TemplateRow
+from services.template_text import LANGUAGES, own_description, template_title
 
 # How many relays the «через relay» route offers one button each (the rest: «через все»).
 ROUTE_RELAYS_SHOWN = 12
@@ -43,8 +44,7 @@ def templates_menu_keyboard(rows: Sequence[TemplateRow]) -> InlineKeyboardMarkup
     """The list: one row per template (⭐ the default), new, placeholders, single keys, back."""
     buttons = [
         [_btn(
-            ("⭐ " if row.template.is_default else "") + _short(row.template.name if not row.template.builtin
-                                                              else t(f"bundle_kind_{row.template.kind}"))
+            ("⭐ " if row.template.is_default else "") + _short(template_title(row.template))
             + (f" ({row.subscriptions})" if row.subscriptions else ""),
             f"tpl:t:{row.template.id}",
         )]
@@ -58,27 +58,74 @@ def templates_menu_keyboard(rows: Sequence[TemplateRow]) -> InlineKeyboardMarkup
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
+def new_template_keyboard() -> InlineKeyboardMarkup:
+    """What a new template starts from (services/key_templates_admin.BASES)."""
+    buttons = [[_btn(t(f"btn_tpl_base_{base}"), f"tpl:newb:{base}")] for base in BASES]
+    buttons.append([_btn(t("btn_cancel"), "tpl:menu")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
 def template_card_keyboard(row: TemplateRow) -> InlineKeyboardMarkup:
-    """One template: edit, members, who sees it, style, default, copy, apply / move, delete."""
+    """One template: edit, members, who sees it, style, default, copy, apply / move, the
+    factory look (a seeded one that has been changed), delete."""
     tpl = row.template
-    buttons: list[list[InlineKeyboardButton]] = []
-    if not tpl.builtin:
-        buttons.append([_btn(t("btn_tpl_rename"), f"tpl:ed:{tpl.id}:n"), _btn(t("btn_tpl_describe"), f"tpl:ed:{tpl.id}:d")])
-        buttons.append([_btn(t("btn_tpl_members"), f"tpl:m:{tpl.id}")])
-        buttons.append([_btn(t("btn_tpl_kind", kind=t(f"bundle_kind_{tpl.kind}")), f"tpl:kind:{tpl.id}")])
-    else:
-        buttons.append([_btn(t("btn_tpl_describe"), f"tpl:ed:{tpl.id}:d")])
-    buttons.append([_btn(t("btn_tpl_visibility", who=t(f"tpl_vis_{tpl.visibility}")), f"tpl:vis:{tpl.id}")])
-    if not tpl.is_default:
+    buttons: list[list[InlineKeyboardButton]] = [
+        [_btn(t("btn_tpl_rename"), f"tpl:ed:{tpl.id}:n"), _btn(t("btn_tpl_describe"), f"tpl:ed:{tpl.id}:d")],
+        [_btn(t("btn_tpl_members"), f"tpl:m:{tpl.id}")],
+        [_btn(t("btn_tpl_kind", kind=t(f"bundle_kind_{tpl.kind}")), f"tpl:kind:{tpl.id}")],
+        [_btn(t("btn_tpl_visibility", who=t(f"tpl_vis_{tpl.visibility}")), f"tpl:vis:{tpl.id}")],
+    ]
+    if not tpl.is_default and tpl.members:
         buttons.append([_btn(t("btn_tpl_default"), f"tpl:def:{tpl.id}")])
     buttons.append([_btn(t("btn_tpl_copy"), f"tpl:copy:{tpl.id}")])
     if row.subscriptions:
         buttons.append([_btn(t("btn_tpl_apply", count=row.subscriptions), f"tpl:ap:{tpl.id}")])
         buttons.append([_btn(t("btn_tpl_move", count=row.subscriptions), f"tpl:mv:{tpl.id}")])
-    if not tpl.builtin and not tpl.is_default:
-        buttons.append([_btn(t("btn_tpl_delete"), f"tpl:del:{tpl.id}")])
+    if tpl.slug is not None and not (tpl.factory and tpl.unnamed):
+        buttons.append([_btn(t("btn_tpl_restore"), f"tpl:rst:{tpl.id}")])
+    buttons.append([_btn(t("btn_tpl_delete"), f"tpl:del:{tpl.id}")])
     buttons.append([_btn(t("btn_back"), "tpl:menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def template_restore_keyboard(template_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [_btn(t("btn_tpl_restore_yes"), f"tpl:rstok:{template_id}")],
+        [_btn(t("btn_cancel"), f"tpl:t:{template_id}")],
+    ])
+
+
+def description_keyboard(template: BundleTemplate) -> InlineKeyboardMarkup:
+    """The description in each language: change it, and drop the admin's own one."""
+    buttons = []
+    for language in LANGUAGES:
+        row = [_btn(f"✏️ {t(f'tpl_lang_{language}')}", f"tpl:dl:{template.id}:{language}")]
+        if own_description(template, language):
+            row.append(_btn(t("btn_tpl_desc_auto"), f"tpl:da:{template.id}:{language}"))
+        buttons.append(row)
+    buttons.append([_btn(t("btn_back"), f"tpl:t:{template.id}")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def description_input_keyboard(template: BundleTemplate, language: str) -> InlineKeyboardMarkup:
+    buttons = []
+    if own_description(template, language):
+        buttons.append([_btn(t("btn_tpl_desc_auto"), f"tpl:da:{template.id}:{language}")])
+    buttons.append([_btn(t("btn_cancel"), f"tpl:ed:{template.id}:d")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def description_confirm_keyboard(template_id: int) -> InlineKeyboardMarkup:
+    """Under the preview of the choice screen."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [_btn(t("btn_tpl_confirm_names"), f"tpl:ds:{template_id}")],
+        [_btn(t("btn_cancel"), f"tpl:ed:{template_id}:d")],
+    ])
+
+
+def menu_back_keyboard() -> InlineKeyboardMarkup:
+    """Back to the list (the template is gone)."""
+    return InlineKeyboardMarkup(inline_keyboard=[[_btn(t("btn_back"), "tpl:menu")]])
 
 
 def template_delete_keyboard(template_id: int) -> InlineKeyboardMarkup:
@@ -112,8 +159,8 @@ def members_keyboard(template: BundleTemplate) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def member_keyboard(template: BundleTemplate, index: int) -> InlineKeyboardMarkup:
-    """One member: up / down, its name (edit, back to the style's), remove, back."""
+def member_keyboard(template: BundleTemplate, index: int, *, removable: bool = True) -> InlineKeyboardMarkup:
+    """One member: up / down, its name (edit, back to the style's), remove (*removable*), back."""
     tid = template.id
     moves = []
     if index > 0:
@@ -124,7 +171,7 @@ def member_keyboard(template: BundleTemplate, index: int) -> InlineKeyboardMarku
     buttons.append([_btn(t("btn_tpl_member_name"), f"tpl:mn:{tid}:{index}")])
     if template.members[index].name is not None:
         buttons.append([_btn(t("btn_tpl_member_name_reset"), f"tpl:mc:{tid}:{index}")])
-    if len(template.members) > 1:
+    if removable:
         buttons.append([_btn(t("btn_tpl_member_remove"), f"tpl:mx:{tid}:{index}")])
     buttons.append([_btn(t("btn_back"), f"tpl:m:{tid}")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -151,19 +198,25 @@ def member_route_keyboard(template_id: int, member_index: int, relays: Sequence[
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def move_targets_keyboard(template_id: int, targets: Sequence[BundleTemplate]) -> InlineKeyboardMarkup:
-    """Where to move a template's subscriptions: every other template."""
+def targets_keyboard(
+    template_id: int, targets: Sequence[BundleTemplate], prefix: str, *, label: str | None = None, count: int = 0
+) -> InlineKeyboardMarkup:
+    """Another template to choose — to move the subscriptions to, or for the new default:
+    ``<prefix>:<this>:<that>``. *label*: the i18n key of the buttons, else the titles alone."""
     buttons = [
-        [_btn(_short(tpl.name if not tpl.builtin else t(f"bundle_kind_{tpl.kind}")), f"tpl:mvp:{template_id}:{tpl.id}")]
+        [_btn(t(label, count=count, name=_short(template_title(tpl))) if label else _short(template_title(tpl)),
+              f"{prefix}:{template_id}:{tpl.id}")]
         for tpl in targets
     ]
     buttons.append([_btn(t("btn_back"), f"tpl:t:{template_id}")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def apply_confirm_keyboard(template_id: int, target_id: int | None = None) -> InlineKeyboardMarkup:
+def apply_confirm_keyboard(
+    template_id: int, target_id: int | None = None, *, delete: bool = False
+) -> InlineKeyboardMarkup:
     """«Выполнить» under a plan that has something to change (dangerous: TOTP)."""
-    run = f"tpl:apr:{template_id}" if target_id is None else f"tpl:mvr:{template_id}:{target_id}"
+    run = f"tpl:apr:{template_id}" if target_id is None else f"tpl:{'dmr' if delete else 'mvr'}:{template_id}:{target_id}"
     return InlineKeyboardMarkup(inline_keyboard=[
         [_btn(t("btn_aio_run"), run)],
         [_btn(t("btn_cancel"), f"tpl:t:{template_id}")],

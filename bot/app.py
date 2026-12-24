@@ -3,6 +3,7 @@ import asyncio
 import dataclasses
 import logging
 import time
+from functools import partial
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
@@ -35,6 +36,7 @@ from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
 from bot.container import Services
 from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_key_templates, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_roles, admin_relays, admin_rotation, admin_schedule, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, security, settings as settings_handler, ssh_port, start, ufw
+from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
 from bot.details import DetailsMiddleware
@@ -1302,6 +1304,8 @@ async def _build_app(
         key_templates=key_template_service,
     )
 
+    # «Выберите вид подписки» must fit one message: the service refuses a save that breaks it.
+    key_template_service.choice_length = partial(longest_screen, services)
     await key_template_service.refresh()
     await _startup_reconcile_keys(services)
 
@@ -1466,6 +1470,7 @@ async def _build_app(
     dp.include_router(callbacks.router)
     # The relay deploys a restart left running are followed again (main.py resumes them).
     admin_relays.install_relay_deploy_resumer(bot, services)
+    admin_key_templates.install_bulk_resumer(bot, services)
 
     return bot, dp, db, backend_health, services
 

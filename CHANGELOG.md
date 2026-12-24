@@ -20,6 +20,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   SAN, and a strict TLS connection to every address clients are given. A certificate failure restores the
   previous one; an address that does not answer is a warning.
 - **The self-check finds a name clients are given that the certificate does not cover** (`cert:names`).
+- **No locked templates** (docs/key-templates.md, schema 51). «Базовая» and «Расширенная» can be renamed,
+  changed and deleted like any other, with «↩️ Вернуть заводской вид» on their cards. As long as nobody
+  changes them, their subscriptions are served byte for byte as before. A template in use is deleted together
+  with a move of its subscriptions (plan, TOTP, then in the background), the default one after another became
+  the default, the last one never.
+- **A new template starts empty or from a factory composition**, which is there even when «Базовая» and
+  «Расширенная» are changed or deleted.
+- **Descriptions on «Выберите вид подписки»**: up to 500 characters with line breaks, bold, italic and links,
+  Russian and English apart, `{protocols}`, a preview of the whole screen before the save.
+- **A bulk change of subscriptions goes on after a restart of the bot**, in the same message.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
   Russian text of `docs/releases/vX.Y.Z.md`, `install.sh` and `SHA256SUMS`. The tag appears last, when the
@@ -86,13 +96,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and the `fallback-url` through the external relay. It is given by itself once a certificate covers it, and
   while the certificate cannot be read the previous decision stands. The check from Russia and its alert lead
   straight to the plan of the reissue.
+- «Дополнить все подписки по текущим настройкам» is «🔄 Синхронизировать подписки с настройками»: it removes
+  keys too, and a plan that does lists the servers and the protocols that go.
+- «📋 Копировать» copies the template on the card; «➕ Новый шаблон» no longer copies the default one.
 - The self-check's messages `wizard_item_*` moved to the common catalogue as `svc_*`: one way to translate
   what a helper says, not two.
 - `release-installer.yml` is the spare way now, for a tag made by hand; both workflows build the files with
   `scripts/release.py installer`. It refuses a tag that has a draft release.
 
+### Removed
+
+- «Перевести все подписки в базовый вид»: use «↪️ Перенести подписки» on a template's card. An old button of it
+  answers so.
+
 ### Fixed
 
+- **The description of «Базовая» and «Расширенная» is shown to users.** It was saved and shown on the admin's
+  card only; the choice screen always had the automatic text.
+- **The note about relays promised a copy of every key through every relay** to all templates at once. It is
+  counted from the real composition now, and stands under each template when they differ.
 - **A refused start of a relay's packages is seen.** «⏳ … запускается — отчёт появится здесь» stayed for ever
   when the start was refused: the reason went into a second answer to the button, which Telegram does not
   show. The reason now takes the place of that text, here and in the other screens that work this way; an

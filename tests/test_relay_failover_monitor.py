@@ -508,7 +508,7 @@ async def _bundle(
 
 
 async def _template(world: Roles, kind: str = "extended") -> int:
-    return next(x.id for x in await KeyTemplateRepository(world.db).list_all() if x.builtin and x.kind == kind)
+    return next(x.id for x in await KeyTemplateRepository(world.db).list_all() if x.slug == kind)
 
 
 async def _targets(world: Roles) -> dict[str, str]:

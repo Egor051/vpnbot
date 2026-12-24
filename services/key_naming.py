@@ -187,7 +187,7 @@ def templated_display_name(
     """The display name of *key* by the name template *text* (services/key_templates.py).
 
     ``None`` — a member with no name template of its own, as every member of the two
-    built-ins — is :func:`key_display_name` with *style*, byte for byte. So is a template
+    factory compositions — is :func:`key_display_name` with *style*, byte for byte. So is a template
     whose rendered name cannot be a ``#fragment`` (empty, too long — say a relay's label
     grew after the template was saved): a key is always served, under the kind's name.
     """

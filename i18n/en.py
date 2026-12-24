@@ -995,6 +995,9 @@ STRINGS: dict[str, str] = {
     "bundle_kind_relay_note": (
         "ℹ️ Every key of the subscription also gets a copy through each relay: {relays}."
     ),
+    "bundle_kind_relay_note_some": "ℹ️ The subscription has keys through relays: {relays}.",
+    "bundle_tpl_relays_every": "↳ Every key also through relays: {relays}.",
+    "bundle_tpl_relays_some": "↳ Has keys through relays: {relays}.",
     "bundle_title": "All-in-One #{id}",
     "bundle_type_label": "All-in-One",
     "bundle_composition": "Contents",
@@ -1448,24 +1451,12 @@ STRINGS: dict[str, str] = {
     "module_uninstall_step_signal": "interruption",
     # ── admin «All-in-One» section: bulk composition reconcile ─────────────────
     "btn_admin_bundles": "🔗 All-in-One",
-    "btn_aio_to_basic": "Switch every subscription to basic",
-    "btn_aio_top_up": "Top every subscription up to current settings",
+    "btn_aio_sync": "🔄 Sync subscriptions with the settings",
     "btn_aio_run": "✅ Run",
     "btn_aio_back": "← Back to All-in-One",
-    "aio_panel_title": (
-        "<b>🔗 All-in-One</b>\n\n"
-        "<b>Switch every subscription to basic</b> — each active subscription gets the basic "
-        "set: VLESS (TCP) and Hysteria2, plus their copies through every enabled relay that is "
-        "«in subscriptions». VLESS (HTTP) keys are deleted, missing keys are created.\n\n"
-        "<b>Top every subscription up to current settings</b> — the same without changing the "
-        "kind: e.g. to add the keys of a protocol switched on after the subscriptions were "
-        "issued. A relay is added to and removed from the issued subscriptions on its own page "
-        "in «🛰 Relays».\n\n"
-        "Users keep their subscription link. A plan is shown first; nothing changes until you "
-        "confirm."
-    ),
-    "aio_mode_basic": "Switch to basic",
-    "aio_mode_top": "Top up to current settings",
+    "aio_panel_title": "<b>🔗 All-in-One</b>\n\n<b>🔄 Sync subscriptions with the settings</b> — every active subscription gets exactly what its template gives under the current settings: missing keys are created, and keys no longer in the set (a protocol switched off, a relay removed, a template changed) are <b>deleted</b>. The plan shows what will disappear. A relay is added to and removed from the issued subscriptions on its own page in «🛰 Relays».\n\n<b>🧩 Templates</b> — which keys a subscription gets, what they are called, moving subscriptions from one template to another.\n\nUsers keep their subscription link. A plan is shown first; nothing changes until you confirm.",
+    "aio_basic_removed": "This button is gone — move the subscriptions to a template instead.",
+    "aio_mode_top": "Sync of subscriptions with the settings",
     "aio_planning": "Working out the plan…",
     "aio_started": "Started",
     "aio_already_running": "A subscription reconcile is already running — wait for it to finish.",
@@ -1479,16 +1470,10 @@ STRINGS: dict[str, str] = {
         "Already in shape: {noop}\n"
         "To be skipped: {skipped}"
     ),
-    "aio_plan_note_basic": (
-        "VLESS (HTTP) keys will be deleted, missing members created, the kind becomes basic. "
-        "The subscription link does not change. Every VLESS key created or deleted applies the "
-        "Xray config."
-    ),
-    "aio_plan_note_top": (
-        "Missing members will be created for the current settings, and keys the current set "
-        "does not include will be deleted. The kind and the subscription link do not change. "
-        "Every VLESS key created or deleted applies the Xray config."
-    ),
+    "aio_plan_note_top": "Missing keys will be created, and keys the template does not hold now will be deleted. The subscription link does not change. Every VLESS key created or deleted applies the Xray config.",
+    "aio_lost_title": "⚠️ <b>Keys will disappear from subscriptions</b> (in brackets — from how many):",
+    "aio_lost_main": "main (direct)",
+    "aio_lost_relay": "relay {relay}",
     "aio_plan_nothing": "Nothing to change.",
     "aio_step_plan": "Check (dry run)",
     "aio_step_apply": "Applying to subscriptions",
@@ -1506,6 +1491,7 @@ STRINGS: dict[str, str] = {
     ),
     "aio_report_retry_hint": "Running it again finishes what failed and leaves subscriptions already in shape alone.",
     "aio_report_stopped": "⏹ The run stopped with the bot. Subscriptions not processed: {remaining}.",
+    "aio_report_paused": "⏸ The bot is restarting. The work goes on by itself in this message; subscriptions left: {remaining}.",
     "aio_failed": "<b>{title}</b>\n\n❌ Could not run: {error}",
     "aio_skipped_title": "<b>Skipped:</b>",
     "aio_failed_title": "<b>Errors:</b>",
@@ -3815,6 +3801,9 @@ STRINGS: dict[str, str] = {
     "dangerous_key_templates_apply": "applying a template to issued subscriptions (keys created and revoked)",
     "btn_tpl_section": "🧩 Subscription and key templates",
     "btn_tpl_new": "➕ New template",
+    "btn_tpl_base_empty": "▫️ Empty",
+    "btn_tpl_base_basic": "🏭 Basic (factory)",
+    "btn_tpl_base_extended": "🏭 Extended (factory)",
     "btn_tpl_placeholders": "🔤 Placeholders",
     "btn_tpl_singles": "🔑 Single keys",
     "btn_tpl_rename": "✏️ Name",
@@ -3824,10 +3813,14 @@ STRINGS: dict[str, str] = {
     "btn_tpl_visibility": "👁 Offered to: {who}",
     "btn_tpl_default": "⭐ Make it the default",
     "btn_tpl_copy": "📋 Copy",
+    "btn_tpl_restore": "↩️ Restore the factory look",
+    "btn_tpl_restore_yes": "↩️ Yes, restore",
+    "btn_tpl_desc_auto": "↩️ Back to automatic",
     "btn_tpl_apply": "🔁 Apply to existing ({count})",
     "btn_tpl_move": "↪️ Move subscriptions ({count})",
     "btn_tpl_delete": "🗑 Delete",
     "btn_tpl_delete_yes": "🗑 Yes, delete",
+    "btn_tpl_delete_move": "🗑 Move the subscriptions ({count}) to «{name}» and delete",
     "btn_tpl_confirm_names": "✅ Save",
     "btn_tpl_member_add": "➕ Add a member",
     "btn_tpl_up": "⬆️ Up",
@@ -3856,10 +3849,16 @@ STRINGS: dict[str, str] = {
     "tpl_deleted": "Deleted",
     "tpl_unavailable": "Templates are not available.",
     "tpl_menu_title": "<b>🧩 Subscription and key templates</b>",
-    "tpl_menu_intro": "A subscription template says which keys a subscription holds and what the client calls them. «Basic» and «Extended» are the built-in templates: subscriptions made from them look exactly as before templates. Your own template starts as a copy and is then edited. ⭐ is the default, 🔒 a built-in, the number on a button counts its active subscriptions.",
+    "tpl_menu_intro": "A subscription template says which keys a subscription holds, what the client calls them and what a user reads when choosing. Every template can be changed and deleted; «Basic» and «Extended» can be put back to their factory look. ⭐ is the default, the number on a button counts its active subscriptions.",
     "tpl_menu_row": "• {marks}<b>{name}</b> — {who}, subscriptions: {count}",
+    "tpl_empty_mark": "empty",
+    "tpl_new_name": "New template",
+    "tpl_new_ask": "What should the new template start from? The factory sets are always here, even when «Basic» and «Extended» are changed or deleted. «📋 Copy» on a template's card copies an existing one.",
+    "tpl_created_hidden": "✅ The template is created. Only admins see it so far: when it is ready, open it with «👁 Offered to».",
     "tpl_card_title": "<b>🧩 {name}</b>",
-    "tpl_card_builtin": "🔒 A built-in template: members and names as before templates; the description and who sees it can change.",
+    "tpl_card_desc": "📝 {language}: {text}",
+    "tpl_desc_auto": "automatic description",
+    "tpl_card_empty": "<b>No members</b> yet: add keys — until then the template is offered to nobody.",
     "tpl_card_fields": "Style: {kind}\nOffered to: {who}\nDefault: {default}\nActive subscriptions: {count}",
     "tpl_card_members": "<b>Members</b> (the order is the client's order):",
     "tpl_card_preview": "<b>Names in the client</b> (a sample key, the relays «in subscriptions» now):",
@@ -3868,9 +3867,22 @@ STRINGS: dict[str, str] = {
     "tpl_name_style": "the style's name ({text})",
     "tpl_name_help": "Placeholders: {builtin}. Your own: {own}.\n<code>{{rand}}</code> — the key's random tag (stored, the same at every update), <code>{{rand:N}}</code> — its first N characters; <code>{{proto}}</code> — the protocol, <code>{{profile}}</code> — the XHTTP profile, <code>{{route}}</code> — main or the relay's name, <code>{{relay}}</code> — the relay's marker, <code>{{flag}}</code> — the exit country's flag, <code>{{mark}}</code> — the coloured circle, <code>{{n}}</code> — the number in the subscription, <code>{{label}}</code> — the key's internal label.",
     "tpl_name_ask": "Send the template's new name (up to 40 characters).",
-    "tpl_desc_ask": "Send the template's description (up to 200 characters) — shown at the choice. «-» for none.",
+    "tpl_desc_ask": "Send the new description ({language}). The current text is below: copy it and change it.\n\n• up to {max} characters, several lines and emoji are fine;\n• formatting: bold, italic and a link — with Telegram's own tools or as <code>**bold**</code>, <code>__italic__</code>, <code>[text](https://example.com)</code>;\n• <code>{{protocols}}</code> — this template's protocols switched on now.\n\nThe whole screen is shown before it is saved.",
+    "tpl_lang_ru": "🇷🇺 Russian",
+    "tpl_lang_en": "🇬🇧 English",
+    "tpl_desc_title": "<b>📝 The description of «{name}»</b>",
+    "tpl_desc_intro": "It is shown on the «Choose the subscription kind» screen. Each language has its own; without one the automatic text is shown. It does not affect issued subscriptions and keys.",
+    "tpl_desc_confirm": "☝️ This is the screen a user will see. Save it? You can also send another text.",
+    "tpl_desc_not_offered": "ℹ️ Users are not shown this template now: it is empty or all its keys are switched off.",
     "tpl_try_again": "Send it again or press «Cancel».",
-    "tpl_delete_ask": "Delete the template «{name}»? No subscription uses it; revoked ones get the built-in of their kind.",
+    "tpl_delete_ask": "Delete the template «{name}»? No active subscription uses it; issued keys are not affected.",
+    "tpl_delete_default_ask": "«{name}» is the default template. Which one becomes the default instead?",
+    "tpl_delete_move_ask": "Active subscriptions made from «{name}»: {count}. Move them to another template — «{name}» is deleted after that. A plan comes first.",
+    "tpl_deleted_after_move": "🗑 The template is deleted.",
+    "tpl_not_deleted": "⚠️ The template is not deleted: it still has subscriptions, or it became the default. Repeat the delete — it finishes the rest.",
+    "tpl_restore_ask": "Put «{name}» back to its factory look? Its members, key names, order, style and name become the factory ones. The description, who sees it and the default mark stay.",
+    "tpl_restore_in_use": "Active subscriptions: {count}. The names and the order of their keys change at the next update, the keys themselves only through «🔁 Apply to existing».",
+    "tpl_restored": "✅ The template has its factory look again.",
     "tpl_members_title": "<b>🧱 Members of «{name}»</b>",
     "tpl_members_hint": "Press a member to move it, name it or remove it.",
     "tpl_member_title": "<b>Member {n}</b>: {member} · {route}",
@@ -3882,6 +3894,8 @@ STRINGS: dict[str, str] = {
     "tpl_nothing_pending": "Nothing to confirm — the change is saved already or outdated.",
     "tpl_apply_title": "Applying the template «{name}»",
     "tpl_move_title": "Moving the subscriptions of «{name}» → «{target}»",
+    "tpl_delete_title": "Moving the subscriptions of «{name}» → «{target}» and deleting the template",
+    "tpl_run_title": "Work on subscriptions",
     "tpl_move_ask": "Which template to move the subscriptions to? A plan comes first.",
     "tpl_plan_header": "<b>{title}: plan</b>\n\nActive subscriptions: {total}\nTo change: {planned}\n• keys to create: {create}\n• keys to revoke: {delete}\nAlready as wanted: {noop}\nTo skip: {skipped}",
     "tpl_plan_changes": "<b>Changes per subscription</b> (+ create, − revoke):",
@@ -3918,14 +3932,21 @@ STRINGS: dict[str, str] = {
     "tpl_err_name_renders_long": "A key's name from this template is longer than {max} characters ({got}).",
     "tpl_err_name_renders_bytes": "A key's name in the link (percent-encoded) is longer than {max} bytes.",
     "tpl_err_missing": "Template not found.",
-    "tpl_err_builtin": "A built-in template cannot be changed or deleted — make a copy.",
-    "tpl_err_default": "The default template cannot be deleted — make another one the default first.",
-    "tpl_err_in_use": "Active subscriptions made from this template: {count}. Move them to another template first.",
+    "tpl_err_default": "This is the default template. Make another one the default first.",
+    "tpl_err_last": "The last template cannot be deleted: a subscription is made from a template.",
+    "tpl_err_no_target": "There is no other template with keys: create one first.",
+    "tpl_err_empty": "This template has no keys: it cannot be the default or take subscriptions.",
+    "tpl_err_not_factory": "Only «Basic» and «Extended» have a factory look.",
+    "tpl_err_in_use": "Active subscriptions made from this template: {count}. It can be deleted together with a move of them to another template.",
     "tpl_err_tname": "A template name: 1 to {max} characters.",
-    "tpl_err_desc": "A description: up to {max} characters.",
+    "tpl_err_desc": "A description: up to {max} characters without the formatting ({got} now); link addresses have a limit too.",
+    "tpl_err_desc_empty": "The description is empty. To drop yours, press «↩️ Back to automatic».",
+    "tpl_err_desc_control": "The description has control characters.",
+    "tpl_err_desc_placeholder": "Unknown placeholder {{{name}}}. A description knows only {known}.",
+    "tpl_err_screen": "The choice screen would not fit one Telegram message: {got} of {max} characters. Shorten the templates' descriptions.",
     "tpl_err_tname_taken": "A template «{name}» exists already.",
     "tpl_err_duplicate": "This member is there already: {member} · {route}.",
-    "tpl_err_no_members": "A template holds at least one key.",
+    "tpl_err_no_members": "The default template, or one with active subscriptions, cannot be left without keys.",
     "tpl_err_many_members": "A template holds at most {max} keys.",
     # ── relay roles and the internal relays' failover (docs/relay-roles.md) ──
     "btn_rf_open": "🧭 Roles and failover",

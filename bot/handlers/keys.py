@@ -21,19 +21,18 @@ from bot.formatters import (
     xray_config_text,
 )
 from bot.availability import Availability, current_availability
+from bot.bundle_choice import choice_text, offered_now, screen_context, seeded_templates
 from bot.bundles import (
     BUNDLE_KEY_TYPE,
     bundle_create_confirm_text,
     bundle_created_text,
     bundle_detail_text,
     bundle_has_vless,
-    bundle_kind_prompt,
     subscription_backup_host,
     bundle_note_confirm_text,
     bundle_template_name,
     require_subscription_ui,
     subscription_ui_enabled,
-    template_available,
 )
 from bot.container import Services
 from bot.fsm.states import CreateKeyStates, EditFpStates, EditNoteStates, TrialRequestStates
@@ -54,7 +53,6 @@ from bot.keyboards.common import cancel_keyboard, confirm_cancel_keyboard
 from bot.keyboards.key_bundles import (
     bundle_actions_keyboard,
     bundle_awg_ack_keyboard,
-    bundle_kind_keyboard,
     bundle_template_keyboard,
 )
 from bot.keyboards.keys import (
@@ -84,7 +82,7 @@ from bot.messages import (
     send_config_with_qr,
 )
 from bot.pagination import MAX_PAGE, page_offset
-from bot.protocol_texts import bundle_awg_notice, bundle_kinds
+from bot.protocol_texts import bundle_awg_notice
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimiter
 from i18n import t
@@ -99,6 +97,7 @@ from services.key_templates import BundleTemplate
 from services.key_templates_admin import SINGLE_MEMBERS, KeyTemplateService
 from services.notes import MAX_NOTE_LENGTH
 from services.protocol_availability import Protocol
+from services.template_text import template_title
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -195,14 +194,17 @@ def _single_member(key_type: str, transport: str, xhttp_profile: str) -> str | N
 
 async def _require_bundle_offered(
     services: Services, user_id: int, kind: KeyBundleKind, template_id: int | None
-) -> None:
-    """Refuse a template (None: the built-in of *kind*) this user may not pick NOW."""
+) -> BundleTemplate | None:
+    """The template this user may pick NOW, else a refusal. *template_id* None: the seeded one
+    of *kind* (a button or a wizard of an older bot). None without a template store."""
     offer = await _bundle_offer(services, user_id, await current_availability(services))
     if offer is None:
-        return
-    if not any(tpl.id == template_id if template_id is not None else tpl.builtin and tpl.kind == kind.value
-               for tpl in offer):
+        return None
+    chosen = next((tpl for tpl in offer if (tpl.id == template_id if template_id is not None else tpl.slug == kind.value)),
+                  None)
+    if chosen is None:
         raise AccessDenied("template not offered", key="tpl_not_offered")
+    return chosen
 
 
 async def create_key_menu_view(
@@ -293,30 +295,19 @@ async def create_key_bundle_ack(callback: CallbackQuery, state: FSMContext, serv
 async def _bundle_offer(services: Services, user_id: int, available: Availability) -> list[BundleTemplate] | None:
     """The templates *user_id* may build a subscription from now; None without the service.
 
-    By visibility (docs/key-templates.md, «кому виден»), then by what would hold a
-    key now: a built-in by its kind (:func:`bot.protocol_texts.bundle_kinds`), an
-    admin's template by its members — their protocols and relays. The default comes first, then the
-    built-ins in kind order, then the admin's by id. Nothing left is an alert
-    before the wizard opens, never an empty choice.
+    By visibility (docs/key-templates.md, «кому виден»), then by what would hold a key now, in
+    the order of the buttons (bot/bundle_choice.offered_now). Nothing left is an alert before
+    the wizard opens, never an empty choice.
     """
     templates: KeyTemplateService | None = getattr(services, "key_templates", None)
     if templates is None:
         return None
-    kinds = {kind.value for kind in bundle_kinds(available)}
     catalog = getattr(services, "relays", None)
     relays = catalog.snapshot if catalog is not None else EMPTY_RELAYS
-    offered = [
-        template
-        for template in await templates.offered(user_id)
-        if (template.kind in kinds if template.builtin else template_available(template, available, relays))
-    ]
+    offered = offered_now(await templates.offered(user_id), available, relays)
     if not offered:
         raise AccessDenied("no template offered", key="tpl_none_offered")
-    order = {kind.value: i for i, kind in enumerate(KeyBundleKind)}
-    return sorted(
-        offered,
-        key=lambda tpl: (not tpl.is_default, not tpl.builtin, order.get(tpl.kind, 9) if tpl.builtin else tpl.id),
-    )
+    return offered
 
 
 async def _enter_bundle_wizard(
@@ -326,67 +317,32 @@ async def _enter_bundle_wizard(
     available: Availability,
     offer: list[BundleTemplate] | None = None,
 ) -> None:
-    """Open the kind step of the all-in-one wizard (shared by both entry points).
-
-    While only built-ins are offered the screen is today's kind choice, with the
-    kinds an admin keeps to admins left out. Once an admin's own template is
-    offered the buttons pick a template (``keys:create:bundle:tpl:<id>``) and the
-    screen describes those templates under the built-ins.
-    """
+    """Open the choice step of the all-in-one wizard (shared by both entry points): one
+    button per template offered (``keys:create:bundle:tpl:<id>``), each described above."""
     await state.set_state(CreateKeyStates.waiting_bundle_kind)
     await state.update_data(
         key_type=BUNDLE_KEY_TYPE,
         transport="tcp",
         cancel_target="keys:create",
     )
-    relay_labels = [relay.label for relay in services.relays.snapshot.for_subscriptions]
-    if offer is None:
-        await safe_edit_message_text(
-            message,
-            bundle_kind_prompt(available, relay_labels=relay_labels),
-            reply_markup=bundle_kind_keyboard(bundle_kinds(available)),
-        )
-        return
-    kinds = [KeyBundleKind(tpl.kind) for tpl in offer if tpl.builtin]
-    custom = [tpl for tpl in offer if not tpl.builtin]
-    ordered_kinds = [kind for kind in bundle_kinds(available) if kind in kinds]
+    offer = offer if offer is not None else seeded_templates(available)
+    _available, relays, main_in_basic = await screen_context(services)
     await safe_edit_message_text(
         message,
-        bundle_kind_prompt(available, relay_labels=relay_labels, relays=services.relays.snapshot, kinds=kinds,
-                           templates=custom),
-        reply_markup=(
-            bundle_template_keyboard(offer) if custom else bundle_kind_keyboard(ordered_kinds)
-        ),
+        choice_text(offer, available, relays, main_basic_visible=main_in_basic),
+        reply_markup=bundle_template_keyboard(offer),
     )
 
 
 @router.callback_query(
-    CreateKeyStates.waiting_bundle_kind, F.data.regexp(r"^keys:create:bundle:kind:(basic|extended)$")
+    CreateKeyStates.waiting_bundle_kind, F.data.regexp(r"^keys:create:bundle:(kind:(basic|extended)|tpl:\d{1,9})$")
 )
-async def create_key_bundle_kind(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """Record the chosen all-in-one kind and prompt for a note."""
-    if not await ensure_private_callback(callback):
-        return
-    if callback.from_user is None or callback.message is None or callback.data is None:
-        return
-    try:
-        require_subscription_ui(services)
-        await _ensure_can_enter_create(callback.from_user.id, services)
-        kind = KeyBundleKind(callback.data.rsplit(":", 1)[-1])
-        await _require_bundle_offered(services, callback.from_user.id, kind, None)
-        # A built-in template is its kind's: the bundle row takes it by the kind (None).
-        await _to_bundle_note(callback, state, kind, None)
-    except Exception as exc:
-        await answer_callback_error(callback, exc)
-
-
-@router.callback_query(CreateKeyStates.waiting_bundle_kind, F.data.regexp(r"^keys:create:bundle:tpl:\d{1,9}$"))
 async def create_key_bundle_template(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """Record the chosen template (built-in or the admin's own) and prompt for a note.
+    """Record the chosen template and prompt for a note.
 
-    The id comes from a button, so it is checked again here: a template the user
-    may not pick (hidden from their role, deleted, or holding nothing now) is an
-    alert, never a subscription.
+    The id comes from a button, so it is checked again here: a template the user may not pick
+    (hidden from their role, deleted, or holding nothing now) is an alert, never a
+    subscription. ``kind:<slug>`` is the button of an older bot: the seeded template of that kind.
     """
     if not await ensure_private_callback(callback):
         return
@@ -395,14 +351,13 @@ async def create_key_bundle_template(callback: CallbackQuery, state: FSMContext,
     try:
         require_subscription_ui(services)
         await _ensure_can_enter_create(callback.from_user.id, services)
-        template_id = int(callback.data.rsplit(":", 1)[-1])
-        offer = await _bundle_offer(services, callback.from_user.id, await current_availability(services)) or []
-        chosen = next((tpl for tpl in offer if tpl.id == template_id), None)
+        what, value = callback.data.removeprefix("keys:create:bundle:").split(":")
+        kind = KeyBundleKind(value) if what == "kind" else KeyBundleKind.EXTENDED
+        chosen = await _require_bundle_offered(services, callback.from_user.id, kind, int(value) if what == "tpl" else None)
         if chosen is None:
-            raise AccessDenied("template not offered", key="tpl_not_offered")
-        await _to_bundle_note(
-            callback, state, KeyBundleKind(chosen.kind), chosen.id, None if chosen.builtin else chosen.name
-        )
+            await _to_bundle_note(callback, state, kind, None)
+        else:
+            await _to_bundle_note(callback, state, KeyBundleKind(chosen.kind), chosen.id, template_title(chosen))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -1548,7 +1503,7 @@ def _bundle_kind(data: dict[str, Any]) -> KeyBundleKind:
 
 
 def _bundle_template(data: dict[str, Any]) -> int | None:
-    """The template the wizard chose, None for none (the kind's built-in then)."""
+    """The template the wizard chose, None for none (the seeded one of the kind then)."""
     value = data.get("bundle_template")
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
@@ -1576,7 +1531,7 @@ async def _create_bundle(
     for ``answer_callback_error``.
     """
     try:
-        if template_id is None:  # the kind's built-in template
+        if template_id is None:  # the seeded template of the kind
             return await services.key_bundles.create_bundle(
                 actor_user_id, owner, note, expires_at=expires_at, fingerprint=fingerprint, kind=kind
             )

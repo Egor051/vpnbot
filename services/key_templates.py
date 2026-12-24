@@ -13,8 +13,11 @@ subscription process and the tests all use it.
     the relays of that role, docs/relay-roles.md);
   * name — a name template, or ``None``: the kind's own naming rule
     (services/key_naming.py), byte for byte what a subscription served before templates.
-* The two built-ins (``basic`` / ``extended``) are today's compositions with ``None``
-  names: a built-in subscription is served exactly as before (tests/test_key_templates.py).
+* Every template can be renamed, changed and deleted. Two were seeded (``basic`` /
+  ``extended``, :data:`FACTORY_MEMBERS`): as long as such a template keeps the factory
+  members, its subscriptions are ordered and named by the kind's own rule, byte for byte
+  what they were before templates (:attr:`BundleTemplate.factory`). The factory lists live
+  here, so a template can be made from them whatever became of those two.
 * The kind (``basic`` / ``extended``) also decides whether «👁 в базовых» hides a
   server (basic), as before.
 * A **name template** is text with placeholders — :data:`BUILTIN_PLACEHOLDERS` plus the
@@ -98,17 +101,44 @@ class TemplateMember:
         return self.route[len(ROUTE_RELAY_PREFIX):] if self.route.startswith(ROUTE_RELAY_PREFIX) else None
 
 
+def _factory(kind: str) -> tuple[TemplateMember, ...]:
+    members = ("xray_tcp", "hysteria2") if kind == "basic" else MEMBERS
+    return tuple(TemplateMember(member, route) for route in (ROUTE_DIRECT, ROUTE_RELAYS) for member in members)
+
+
+# The two compositions every installation starts with, by kind: the direct members, then the
+# same through every relay «в подписках», all under the kind's own names.
+FACTORY_MEMBERS: dict[str, tuple[TemplateMember, ...]] = {kind: _factory(kind) for kind in KINDS}
+
+
 @dataclass(frozen=True, slots=True)
 class BundleTemplate:
+    """*description* / *description_en*: the admin's text of the choice screen in Russian /
+    English, '' for the automatic one (services/template_text.py)."""
+
     id: int
     name: str
     kind: str
     members: tuple[TemplateMember, ...]
     slug: str | None = None
     description: str = ""
-    builtin: bool = False
     is_default: bool = False
     visibility: str = "approved"
+    description_en: str = ""
+
+    @property
+    def factory(self) -> str | None:
+        """The kind of an UNTOUCHED seeded template, else None.
+
+        Its subscriptions are served by the kind's rule (services/key_bundles.template_order).
+        Not the same as a template that happens to list the same members: that one has always
+        been served by its own list, which orders a relay taken out of «в подписках» last."""
+        return self.slug if self.slug == self.kind and self.members == FACTORY_MEMBERS.get(self.kind) else None
+
+    @property
+    def unnamed(self) -> bool:
+        """A seeded template the admin has not named: «Базовая» / "Basic" in the reader's language."""
+        return self.slug is not None and self.name == self.slug
 
     @property
     def named(self) -> bool:
@@ -243,7 +273,7 @@ def expand(
     """The slots a template asks for, in serving order. *relays*: the relays enabled and
     «в подписках», in relay order; *locations*: their roles (a relay without one belongs to
     neither «внутренние» nor «внешние»). ``relays`` members expand at the place of the first
-    one, one group per relay (each group in the members' order) — so a built-in expands
+    one, one group per relay (each group in the members' order) — so a factory list expands
     exactly to services.key_bundles.bundle_composition; ``relays:internal`` and
     ``relays:external`` do the same, each for its own relays. A ``relay:<name>`` member counts only while
     that relay is in *relays*: a relay switched off or kept out of subscriptions gives no

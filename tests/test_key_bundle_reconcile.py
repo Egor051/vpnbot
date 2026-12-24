@@ -25,12 +25,14 @@ from conftest import make_relay, relay_snapshot
 from adapters.clock import ClockProvider
 from bot.handlers import admin_bundles
 from bot.keyboards.admin import admin_group_keyboard
+from bot.keyboards.admin_bundles import admin_bundles_panel_keyboard
 from config.settings import Settings
 from db.database import Database
 from i18n import t
 from models.dto import KeyBundle, TelegramUserProfile, User, VpnKey
 from models.enums import KeyBundleKind, KeyBundleStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.key_bundles import KeyBundleRepository
+from repositories.key_templates import KeyTemplateRepository
 from repositories.relays import RelayRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
@@ -46,6 +48,7 @@ from services.key_bundles import (
     child_audit_name,
 )
 from services.key_naming import key_member_name
+from services.key_templates import FACTORY_MEMBERS
 from services.relay import EMPTY_RELAYS, RelayCatalog
 from services.xray import XrayService
 from subscription_server.render import render_links
@@ -247,6 +250,7 @@ class _World:
         self.health = BackendHealth()
         self.ids = _Ids()
         self.repo = KeyBundleRepository(db)
+        self.templates = KeyTemplateRepository(db)
         self.vpn_keys = VpnKeyRepository(db)
         self.configure()
 
@@ -290,7 +294,21 @@ class _World:
             audit=self.audit,  # type: ignore[arg-type]
             backend_health=self.health,
             relays=self.catalog,
+            templates=self.templates,
         )
+
+    async def shrink_extended(self) -> None:
+        """The admin made «Расширенная» what «Базовая» is: every extended subscription has keys to lose."""
+        extended = await self.templates.get_by_slug("extended")
+        assert extended is not None
+        await self.templates.update(extended.id, name=extended.name, description="", description_en="", kind="basic",
+                                    visibility="approved", members=FACTORY_MEMBERS["basic"], now="now")
+
+    async def to_basic(self, bundle_id: int, **kwargs: Any) -> ReconcileResult:
+        """Move one subscription to the seeded «Базовая»."""
+        basic = await self.templates.get_by_slug("basic")
+        assert basic is not None
+        return await self.reconcile(bundle_id, target_template_id=basic.id, **kwargs)
 
     async def create(
         self,
@@ -383,7 +401,7 @@ async def test_extended_to_basic_without_relay_deletes_the_xhttp_children(world:
     assert len(await world.children(bundle.id)) == 5
     http_ids = {key.id for key in await world.children(bundle.id) if key_member_name(key) in XHTTP}
 
-    result = await world.reconcile(bundle.id, target_kind=KeyBundleKind.BASIC)
+    result = await world.to_basic(bundle.id)
 
     assert result.outcome is ReconcileOutcome.APPLIED
     assert set(result.deleted_key_ids) == http_ids
@@ -413,7 +431,7 @@ async def test_extended_to_basic_with_relay_creates_relay_members_and_deletes_xh
     bundle = await world.create(KeyBundleKind.EXTENDED)  # made before the relay existed
     world.configure(relay_enabled=True)
 
-    result = await world.reconcile(bundle.id, target_kind=KeyBundleKind.BASIC)
+    result = await world.to_basic(bundle.id)
 
     assert result.outcome is ReconcileOutcome.APPLIED
     assert result.to_create == ("xray_tcp_relay_ru1", "hysteria2_relay_ru1")
@@ -467,10 +485,10 @@ async def test_top_up_of_a_guest_bundle_passes_the_pending_owner_allowance(world
 async def test_second_call_is_a_noop(world: _World) -> None:
     bundle = await world.create(KeyBundleKind.EXTENDED)
     world.configure(relay_enabled=True)
-    await world.reconcile(bundle.id, target_kind=KeyBundleKind.BASIC)
+    await world.to_basic(bundle.id)
     keys, clients, audits = await world.key_count(), world.live_clients(), len(world.audit.items)
 
-    again = await world.reconcile(bundle.id, target_kind=KeyBundleKind.BASIC)
+    again = await world.to_basic(bundle.id)
     top_up = await world.reconcile(bundle.id)
 
     assert again.outcome is ReconcileOutcome.NOOP
@@ -484,7 +502,7 @@ async def test_dry_run_returns_the_plan_and_writes_nothing(world: _World) -> Non
     keys, clients, audits = await world.key_count(), world.live_clients(), len(world.audit.items)
     adds, removes = world.tcp.add_calls + world.http.add_calls, world.tcp.remove_calls + world.http.remove_calls
 
-    plan = await world.reconcile(bundle.id, target_kind=KeyBundleKind.BASIC, dry_run=True)
+    plan = await world.to_basic(bundle.id, dry_run=True)
 
     assert plan.outcome is ReconcileOutcome.PLANNED
     assert plan.to_create == ("xray_tcp_relay_ru1", "hysteria2_relay_ru1")
@@ -526,7 +544,7 @@ async def test_delete_failing_midway_returns_partial_and_a_rerun_finishes(world:
     bundle = await world.create(KeyBundleKind.EXTENDED)
     world.http.fail_remove_on = world.http.remove_calls + 2  # the second XHTTP delete
 
-    partial = await world.reconcile(bundle.id, target_kind=KeyBundleKind.BASIC)
+    partial = await world.to_basic(bundle.id)
 
     assert partial.outcome is ReconcileOutcome.PARTIAL
     assert len(partial.deleted_key_ids) == 1
@@ -536,7 +554,7 @@ async def test_delete_failing_midway_returns_partial_and_a_rerun_finishes(world:
     assert statuses == ["active", "delete_failed"]
     assert world.audit.bundle_records()[-1]["action"] == "key_bundle_reconcile_partial"
 
-    again = await world.reconcile(bundle.id, target_kind=KeyBundleKind.BASIC)
+    again = await world.to_basic(bundle.id)
 
     assert again.outcome is ReconcileOutcome.APPLIED
     assert len(again.deleted_key_ids) == 2  # the failed one and the untouched one
@@ -589,9 +607,9 @@ async def test_reconcile_all_stops_between_bundles_when_asked(world: _World) -> 
     async def on_progress(done: int, total: int) -> None:
         processed.append(done)
 
+    await world.shrink_extended()
     summary = await world.service.reconcile_all(
         actor_user_id=ADMIN,
-        target_kind=KeyBundleKind.BASIC,
         on_progress=on_progress,
         should_stop=lambda: len(processed) >= 1,
     )
@@ -619,7 +637,8 @@ async def test_mixed_expiry_duplicate_and_degraded_bundles_are_skipped_others_pr
     extra = (await world.xray.create_xray_key(ADMIN, TelegramUserProfile(OWNER, "u", "U"), None)).key
     await world.repo.attach_key_to_bundle(extra.id, duplicate.id, "now")
 
-    summary = await world.service.reconcile_all(actor_user_id=ADMIN, target_kind=KeyBundleKind.BASIC)
+    await world.shrink_extended()
+    summary = await world.service.reconcile_all(actor_user_id=ADMIN)
 
     by_id = {result.bundle_id: result for result in summary.results}
     assert by_id[mixed.id].skip_reason is ReconcileSkipReason.MIXED_EXPIRY
@@ -640,7 +659,8 @@ async def test_degraded_xray_skips_bundles_that_touch_it_and_processes_the_rest(
     world.configure()
     world.health.mark_degraded(VpnKeyType.XRAY, "test")
 
-    summary = await world.service.reconcile_all(actor_user_id=ADMIN, target_kind=KeyBundleKind.BASIC)
+    await world.shrink_extended()
+    summary = await world.service.reconcile_all(actor_user_id=ADMIN)
 
     by_id = {result.bundle_id: result for result in summary.results}
     assert by_id[needs_xray.id].outcome is ReconcileOutcome.SKIPPED
@@ -709,12 +729,13 @@ async def test_set_kind_validates_and_list_ids_by_status(world: _World) -> None:
     second = await world.create(KeyBundleKind.BASIC)
     await world.service.revoke_bundle(ADMIN, second.id)
     assert await world.repo.list_ids_by_status(KeyBundleStatus.ACTIVE) == [first.id]
-    await world.repo.set_kind(first.id, KeyBundleKind.BASIC, now="now")
-    assert (await world.bundle(first.id)).kind is KeyBundleKind.BASIC
+    await world.repo.set_kind(first.id, KeyBundleKind.BASIC, now="now", template_id=None)
+    changed = await world.bundle(first.id)
+    assert changed.kind is KeyBundleKind.BASIC and changed.template_id is None
     with pytest.raises(ValueError):
-        await world.repo.set_kind(first.id, "mega", now="now")
+        await world.repo.set_kind(first.id, "mega", now="now", template_id=None)
     with pytest.raises(RuntimeError):
-        await world.repo.set_kind(9999, KeyBundleKind.BASIC, now="now")
+        await world.repo.set_kind(9999, KeyBundleKind.BASIC, now="now", template_id=None)
 
 
 # ── admin UI ──────────────────────────────────────────────────────────────────
@@ -769,8 +790,9 @@ def test_admin_panel_shows_the_section_only_with_subscriptions_on() -> None:
     ("handler", "data"),
     [
         (admin_bundles.admin_bundles_panel, "admin:aio"),
-        (admin_bundles.admin_bundles_plan, "admin:aio:plan:basic"),
-        (admin_bundles.admin_bundles_run, "admin:aio:run:basic"),
+        (admin_bundles.admin_bundles_plan, "admin:aio:plan:top"),
+        (admin_bundles.admin_bundles_removed, "admin:aio:plan:basic"),
+        (admin_bundles.admin_bundles_removed, "admin:aio:run:basic"),
         (admin_bundles.admin_bundles_run, "admin:aio:run:top"),
     ],
 )
@@ -793,23 +815,46 @@ async def test_section_refused_while_subscriptions_are_off(world: _World) -> Non
     assert callback.answers[-1] == (t("err_subscription_disabled"), True)
 
 
-async def test_plan_then_run_switches_every_bundle_to_basic(world: _World) -> None:
+@pytest.mark.parametrize("data", ["admin:aio:plan:basic", "admin:aio:run:basic"])
+async def test_the_removed_button_only_says_where_to_go(world: _World, data: str) -> None:
+    """«Перевести все подписки в базовый вид» of an old message: an alert, no plan, no run."""
+    bundle = await world.create(KeyBundleKind.EXTENDED)
+    callback = _Callback(data)
+    await admin_bundles.admin_bundles_removed(callback, _services(world))
+    assert callback.answers == [(t("aio_basic_removed"), True)]
+    assert callback.message.edits == []
+    assert not admin_bundles.runner.running
+    assert (await world.bundle(bundle.id)).kind is KeyBundleKind.EXTENDED
+
+
+def test_the_bulk_handlers_take_the_removed_buttons_apart() -> None:
+    """The live handlers' filters do not match the old data: only the refusal does."""
+    assert "admin:aio:plan:top" in _callbacks(admin_bundles_panel_keyboard())
+    assert not [data for data in _callbacks(admin_bundles_panel_keyboard()) if data.endswith(":basic")]
+
+
+async def test_plan_then_run_brings_every_bundle_to_its_template(world: _World) -> None:
     first = await world.create(KeyBundleKind.EXTENDED)
     second = await world.create(KeyBundleKind.EXTENDED)
     world.configure(relay_enabled=True)
+    await world.shrink_extended()
     services = _services(world)
 
-    plan = _Callback("admin:aio:plan:basic")
+    plan = _Callback("admin:aio:plan:top")
     await admin_bundles.admin_bundles_plan(plan, services)
 
     text, markup = plan.message.edits[-1]
     assert plan.answers[0] == (t("aio_planning"), None)  # answered before the work
-    assert t("aio_plan_header", title=t("aio_mode_basic"), total=2, planned=2, create=4, delete=6,
+    assert t("aio_plan_header", title=t("aio_mode_top"), total=2, planned=2, create=4, delete=6,
              kinds=2, noop=0, skipped=0) in text
-    assert "admin:aio:run:basic" in _callbacks(markup)
+    assert "admin:aio:run:top" in _callbacks(markup)
+    # What disappears is spelled out: by server, with the number of subscriptions.
+    assert t("aio_lost_title") in text
+    assert "main" in text and ", ".join(f"{t(f'tpl_member_{m}')} (2)" for m in (
+        "xray_http_base", "xray_http_multi", "xray_http_antisib")) in text
     assert len(await world.children(first.id)) == 5  # the plan wrote nothing
 
-    run = _Callback("admin:aio:run:basic")
+    run = _Callback("admin:aio:run:top")
     await admin_bundles.admin_bundles_run(run, services)
     assert run.answers == [(t("aio_started"), None)]
     task = admin_bundles.runner.task
@@ -817,7 +862,7 @@ async def test_plan_then_run_switches_every_bundle_to_basic(world: _World) -> No
     await task
 
     final, final_markup = run.message.edits[-1]
-    assert t("aio_report_header", title=t("aio_mode_basic"), total=2, applied=2, created=4, deleted=6,
+    assert t("aio_report_header", title=t("aio_mode_top"), total=2, applied=2, created=4, deleted=6,
              noop=0, skipped=0, failed=0) in final
     assert "admin:aio" in _callbacks(final_markup)
     for bundle in (first, second):
@@ -846,9 +891,9 @@ async def test_second_run_is_refused_while_one_is_running(world: _World) -> None
     services.key_bundles = SimpleNamespace(reconcile_all=slow_reconcile_all)
     first = _Callback("admin:aio:run:top")
     await admin_bundles.admin_bundles_run(first, services)
-    second = _Callback("admin:aio:run:basic")
+    second = _Callback("admin:aio:run:top")
     await admin_bundles.admin_bundles_run(second, services)
-    plan = _Callback("admin:aio:plan:basic")
+    plan = _Callback("admin:aio:plan:top")
     await admin_bundles.admin_bundles_plan(plan, services)
 
     assert second.answers == [(t("aio_already_running"), True)]
@@ -870,15 +915,16 @@ async def test_one_bundle_error_does_not_stop_the_run_and_is_reported(world: _Wo
             raise RuntimeError("boom")
         return await original(bundle_id, **kwargs)
 
+    await world.shrink_extended()
     world.service.reconcile_composition = flaky  # type: ignore[method-assign]
-    run = _Callback("admin:aio:run:basic")
+    run = _Callback("admin:aio:run:top")
     await admin_bundles.admin_bundles_run(run, _services(world))
     task = admin_bundles.runner.task
     assert task is not None
     await task
 
     final, _ = run.message.edits[-1]
-    assert t("aio_report_header", title=t("aio_mode_basic"), total=2, applied=1, created=0, deleted=3,
+    assert t("aio_report_header", title=t("aio_mode_top"), total=2, applied=1, created=0, deleted=3,
              noop=0, skipped=0, failed=1) in final
     assert t("bundle_title", id=bad.display_no) in final
     assert (await world.bundle(good.id)).kind is KeyBundleKind.BASIC
@@ -914,7 +960,7 @@ def test_report_lists_skip_reasons_and_failures() -> None:
                             error=RuntimeError("x")),
         )
     )
-    text = admin_bundles.aio_report_text("basic", summary)
+    text = admin_bundles.reconcile_report_text("T", summary)
     assert f"{t('bundle_title', id=12)} — {t('aio_reason_mixed_expiry')} (2030, 2031)" in text
     assert t("aio_state_partial", done=1, total=3) in text
     assert t("aio_report_retry_hint") in text
@@ -940,8 +986,9 @@ async def test_shutdown_lets_the_current_bundle_finish_then_stops(world: _World)
         await gate.wait()
         return await original(bundle_id, **kwargs)
 
+    await world.shrink_extended()
     world.service.reconcile_composition = gated  # type: ignore[method-assign]
-    run = _Callback("admin:aio:run:basic")
+    run = _Callback("admin:aio:run:top")
     await admin_bundles.admin_bundles_run(run, _services(world))
     await entered.wait()  # the run is inside the first bundle
 

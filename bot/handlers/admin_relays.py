@@ -87,6 +87,7 @@ from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import STATES, ProgressMessage, Timer, steps_of
 from bot.schedule_views import conflict_line
+from bot.stored_message import StoredMessage
 from bot.fallback import fallback_state_line
 from bot.relay_roles import mode_line
 from bot.relays import (
@@ -1493,45 +1494,11 @@ def _override_manual(relay: Relay, paths: tuple[str, ...]) -> str:
 DEPLOY_OP_KIND = "relay_deploy"
 
 
-class _DeployScreen:
-    """Where a run is shown: the handler's message, or — after the bot's restart — the
-    chat and message ids it stored (edited by id; a message that can no longer be edited
-    is replaced by a new one, and the stored op follows it)."""
+class _DeployScreen(StoredMessage):
+    """Where a deploy is shown (bot/stored_message.py), edited through this module."""
 
-    def __init__(self, message: object | None = None, *, bot: Any = None, chat_id: int | None = None,
-                 message_id: int | None = None) -> None:
-        self.message = message
-        self.bot = bot
-        chat = getattr(message, "chat", None)
-        self.chat_id = chat_id if chat_id is not None else getattr(chat, "id", None)
-        self.message_id = message_id if message_id is not None else getattr(message, "message_id", None)
-        # Called once a new message replaced the old one (the stored op follows it).
-        self.on_move: Callable[[], Awaitable[None]] | None = None
-
-    async def edit(self, _message: object, text: str, *, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
-        if self.bot is None:
-            return await _progress_edit(self.message, text, reply_markup=reply_markup)
-        from aiogram.exceptions import TelegramBadRequest
-
-        from bot.messages import cap_telegram_html
-
-        text = cap_telegram_html(text)
-        if self.chat_id is None:
-            return False
-        if self.message_id is not None:
-            try:
-                await self.bot.edit_message_text(text, chat_id=self.chat_id, message_id=self.message_id,
-                                                 reply_markup=reply_markup)
-                return True
-            except TelegramBadRequest as exc:
-                if "message is not modified" in str(exc).lower():
-                    return True
-                logger.info("relay deploy: its message is not editable (%s) — sending a new one", exc)
-        sent = await self.bot.send_message(self.chat_id, text, reply_markup=reply_markup)
-        self.message_id = getattr(sent, "message_id", None)
-        if self.on_move is not None:
-            await self.on_move()
-        return True
+    async def _edit_own(self, text: str, reply_markup: InlineKeyboardMarkup | None) -> bool:
+        return await _progress_edit(self.message, text, reply_markup=reply_markup)
 
 
 def _tracked(services: Services) -> Any:

@@ -169,7 +169,7 @@ class BundleView:
     cert_names: tuple[str, ...] | None = None
     # The bundle's subscription template (docs/key-templates.md) and the admin's
     # placeholders, read in the same pass: the order and the names of the members.
-    # None — a built-in, or a view built by hand — serves exactly as before templates.
+    # None (a view built by hand) serves exactly as before templates.
     template: BundleTemplate | None = None
     placeholders: tuple[Placeholder, ...] = ()
 
@@ -280,7 +280,7 @@ class ReadOnlyBundleStore:
             fallback_url=fallback_url,
             backup_host=backup_host,
             cert_names=cert_names,
-            template=template if template is not None and not template.builtin else None,
+            template=template,
             placeholders=placeholders,
         )
 

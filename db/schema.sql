@@ -208,12 +208,17 @@ CREATE TABLE IF NOT EXISTS key_bundles (
   kind TEXT NOT NULL DEFAULT 'extended',
   -- The template the subscription was made from (bundle_templates, v49): its member
   -- names and order. A template in use cannot be deleted (RESTRICT). Every bundle
-  -- created before v49 points at the built-in of its kind. Mirrors _migrate_v49.
+  -- created before v49 points at the template of its kind. Mirrors _migrate_v49.
   template_id INTEGER REFERENCES bundle_templates(id) ON DELETE RESTRICT
 );
 
--- Subscription templates (docs/key-templates.md). Mirrors _migrate_v49.
---   slug       — 'basic' / 'extended' for the two built-ins, NULL for the admin's own.
+-- Subscription templates (docs/key-templates.md). Mirrors _migrate_v49 + _migrate_v51.
+--   slug       — 'basic' / 'extended' for the two seeded ones, NULL for the admin's own.
+--   name       — equal to the slug while the admin has not named it: shown as
+--                «Базовая» / "Basic" in the reader's language.
+--   description, description_en — the text on the choice screen, Russian and English
+--                ('' = the automatic one). **bold**, __italic__, [text](link), {protocols}.
+--   builtin    — 0 since v51 (before it: a template that could not be changed). Unused.
 --   kind       — the naming rule of a member without a name template, and whether
 --                «👁 в базовых» applies ('basic'); stored on the bundle as before.
 --   visibility — who may create a subscription from it: 'approved' users or 'admins'.
@@ -233,7 +238,8 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
   members TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
+  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
+  description_en TEXT NOT NULL DEFAULT ''
 );
 
 -- L4 relays — ONE table for every relay, whoever set it up (docs/relay.md).

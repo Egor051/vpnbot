@@ -208,8 +208,8 @@ def _template_order(
 ) -> tuple[tuple[VpnKey, ...], dict[tuple[str, str | None], str | None]]:
     """*keys* in the order of the bundle's template, and {(member, relay): name template}.
 
-    No template of the admin's (a built-in): the served order and no names — today's
-    subscription, byte for byte. Otherwise services/key_bundles.template_order.
+    No template (a view built by hand): the served order and no names. Otherwise
+    services/key_bundles.template_order, which keeps the old order of an unchanged factory one.
     """
     if view.template is None:
         return keys, {}

@@ -25,7 +25,7 @@ from services.key_templates import (
 PLACEHOLDERS_META_KEY = "key_name_placeholders"
 # The single keys: {member: {"self": bool, "visibility": "approved"|"admins", "name": text|null}}.
 SINGLE_TYPES_META_KEY = "key_single_types"
-_COLUMNS = "id, slug, name, description, builtin, is_default, visibility, kind, members"
+_COLUMNS = "id, slug, name, description, description_en, is_default, visibility, kind, members"
 
 
 def _template(row: Row) -> BundleTemplate:
@@ -36,9 +36,9 @@ def _template(row: Row) -> BundleTemplate:
         members=parse_members(str(row["members"])),
         slug=str(row["slug"]) if row["slug"] is not None else None,
         description=str(row["description"] or ""),
-        builtin=bool(row["builtin"]),
         is_default=bool(row["is_default"]),
         visibility=str(row["visibility"]),
+        description_en=str(row["description_en"] or ""),
     )
 
 
@@ -47,8 +47,8 @@ class KeyTemplateRepository:
         self.db = db
 
     async def list_all(self) -> list[BundleTemplate]:
-        """Every template: the built-ins first, then the admin's by id."""
-        cursor = await self.db.conn.execute(f"SELECT {_COLUMNS} FROM bundle_templates ORDER BY builtin DESC, id")
+        """Every template, the oldest first."""
+        cursor = await self.db.conn.execute(f"SELECT {_COLUMNS} FROM bundle_templates ORDER BY id")
         return [_template(row) for row in await cursor.fetchall()]
 
     async def get(self, template_id: int) -> BundleTemplate | None:
@@ -68,20 +68,14 @@ class KeyTemplateRepository:
         row = await cursor.fetchone()
         return _template(row) if row is not None else None
 
-    async def name_taken(self, name: str, *, other_than: int | None = None) -> bool:
-        cursor = await self.db.conn.execute(
-            "SELECT 1 FROM bundle_templates WHERE lower(name) = lower(?) AND id != ?", (name, other_than or 0)
-        )
-        return await cursor.fetchone() is not None
-
     async def create(
         self, *, name: str, description: str, kind: str, visibility: str, members: tuple[TemplateMember, ...],
-        now: str, actor: int,
+        now: str, actor: int, description_en: str = "",
     ) -> BundleTemplate:
         cursor = await self.db.conn.execute(
-            "INSERT INTO bundle_templates (name, description, builtin, is_default, visibility, kind, members, "
-            "created_at, updated_at, created_by) VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?)",
-            (name, description, visibility, kind, dump_members(members), now, now, actor),
+            "INSERT INTO bundle_templates (name, description, description_en, visibility, kind, members, "
+            "created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, description, description_en, visibility, kind, dump_members(members), now, now, actor),
         )
         await self.db.commit()
         made = await self.get(int(cursor.lastrowid)) if cursor.lastrowid is not None else None
@@ -90,16 +84,13 @@ class KeyTemplateRepository:
         return made
 
     async def update(
-        self, template_id: int, *, name: str, description: str, kind: str, visibility: str,
+        self, template_id: int, *, name: str, description: str, description_en: str, kind: str, visibility: str,
         members: tuple[TemplateMember, ...], now: str,
     ) -> None:
-        """An admin's template. A built-in keeps its name, kind and members (only its
-        description and visibility change): it is what a subscription served before templates."""
         await self.db.conn.execute(
-            "UPDATE bundle_templates SET name = CASE builtin WHEN 1 THEN name ELSE ? END, description = ?, "
-            "kind = CASE builtin WHEN 1 THEN kind ELSE ? END, visibility = ?, "
-            "members = CASE builtin WHEN 1 THEN members ELSE ? END, updated_at = ? WHERE id = ?",
-            (name, description, kind, visibility, dump_members(members), now, template_id),
+            "UPDATE bundle_templates SET name = ?, description = ?, description_en = ?, kind = ?, visibility = ?, "
+            "members = ?, updated_at = ? WHERE id = ?",
+            (name, description, description_en, kind, visibility, dump_members(members), now, template_id),
         )
         await self.db.commit()
 
@@ -112,25 +103,23 @@ class KeyTemplateRepository:
                                        (now, template_id))
 
     async def delete(self, template_id: int) -> bool:
-        """An admin's template no ACTIVE subscription uses. True: deleted.
+        """A template no ACTIVE subscription uses, not the default and so not the last one.
+        True: deleted.
 
-        A revoked (or deleted, or on its way there) subscription serves nothing and can
-        no longer be moved, so it goes back to the built-in of its kind in the same
-        transaction — the FK (ON DELETE RESTRICT) would refuse the delete otherwise.
+        A revoked (or deleted, or on its way there) subscription serves nothing and can no
+        longer be moved, so it is left without a template in the same transaction (its kind
+        stays on it) — the FK (ON DELETE RESTRICT) would refuse the delete otherwise.
         """
         async with self.db.transaction():
             cursor = await self.db.conn.execute(
-                "SELECT 1 FROM bundle_templates WHERE id = ? AND builtin = 0 AND is_default = 0 "
+                "SELECT 1 FROM bundle_templates WHERE id = ? AND is_default = 0 "
                 "AND NOT EXISTS (SELECT 1 FROM key_bundles WHERE template_id = ? AND status = 'active')",
                 (template_id, template_id),
             )
             if await cursor.fetchone() is None:
                 return False
             await self.db.conn.execute(
-                "UPDATE key_bundles SET template_id = (SELECT b.id FROM bundle_templates b "
-                "WHERE b.slug = key_bundles.kind) WHERE template_id = ? AND status != 'active'",
-                (template_id,),
-            )
+                "UPDATE key_bundles SET template_id = NULL WHERE template_id = ? AND status != 'active'", (template_id,))
             cursor = await self.db.conn.execute("DELETE FROM bundle_templates WHERE id = ?", (template_id,))
             return cursor.rowcount == 1
 

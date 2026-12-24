@@ -203,15 +203,15 @@ def _source(enabled: bool) -> SplitSource:
     return SplitSource(1, "goog", "Google", "https://example.com/goog.json", "json", "add", None, enabled, True, 86400)
 
 
-def _tpl_row(*, builtin: bool = False, count: int = 0) -> TemplateRow:
+def _tpl_row(*, seeded: bool = False, count: int = 0) -> TemplateRow:
     members = (
         TemplateMember("xray_tcp", "direct", None),
         TemplateMember("hysteria2", "relays", "{proto}_{rand}"),
         TemplateMember("xray_http_multi", "relay:r1", None),
     )
     template = BundleTemplate(
-        id=1 if builtin else 5, name="extended" if builtin else "Mine", kind="extended", members=members,
-        slug="extended" if builtin else None, builtin=builtin, is_default=builtin,
+        id=1 if seeded else 5, name="extended" if seeded else "Mine", kind="extended", members=members,
+        slug="extended" if seeded else None, is_default=seeded, description="**Для дома**",
     )
     return TemplateRow(template, count)
 
@@ -367,10 +367,10 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("relay_edit_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_cancel_keyboard("admin:relay:7")),
      AdminRelayStates.edit_host.state),
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, None),
-    ("aio_confirm", lambda: kb_aio.admin_bundles_confirm_keyboard("basic"), None),
+    ("aio_confirm", lambda: kb_aio.admin_bundles_confirm_keyboard(), None),
     ("aio_back", kb_aio.admin_bundles_back_keyboard, None),
-    ("tpl_menu", lambda: kb_tpl.templates_menu_keyboard([_tpl_row(builtin=True), _tpl_row()]), None),
-    ("tpl_card_builtin", lambda: kb_tpl.template_card_keyboard(_tpl_row(builtin=True, count=3)), None),
+    ("tpl_menu", lambda: kb_tpl.templates_menu_keyboard([_tpl_row(seeded=True), _tpl_row()]), None),
+    ("tpl_card_seeded", lambda: kb_tpl.template_card_keyboard(_tpl_row(seeded=True, count=3)), None),
     ("tpl_card", lambda: kb_tpl.template_card_keyboard(_tpl_row(count=2)), None),
     ("tpl_card_unused", lambda: kb_tpl.template_card_keyboard(_tpl_row()), None),
     ("tpl_delete", lambda: kb_tpl.template_delete_keyboard(5), None),
@@ -380,7 +380,18 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     *[(f"tpl_member:{i}", lambda i=i: kb_tpl.member_keyboard(_tpl_row().template, i), None) for i in range(3)],
     ("tpl_member_add", lambda: kb_tpl.member_add_keyboard(5), None),
     ("tpl_member_route", lambda: kb_tpl.member_route_keyboard(5, 1, ["r1", "fra-2"]), None),
-    ("tpl_move", lambda: kb_tpl.move_targets_keyboard(5, [_tpl_row(builtin=True).template]), None),
+    ("tpl_new", kb_tpl.new_template_keyboard, None),
+    ("tpl_restore", lambda: kb_tpl.template_restore_keyboard(1), None),
+    ("tpl_description", lambda: kb_tpl.description_keyboard(_tpl_row().template), None),
+    ("tpl_description_confirm", lambda: kb_tpl.description_confirm_keyboard(5), KeyTemplateStates.description.state),
+    ("tpl_menu_back", kb_tpl.menu_back_keyboard, None),
+    ("tpl_move", lambda: kb_tpl.targets_keyboard(5, [_tpl_row(seeded=True).template], "tpl:mvp"), None),
+    ("tpl_delete_default", lambda: kb_tpl.targets_keyboard(5, [_tpl_row(seeded=True).template], "tpl:dd"), None),
+    ("tpl_delete_move", lambda: kb_tpl.targets_keyboard(
+        5, [_tpl_row(seeded=True).template], "tpl:dmp", label="btn_tpl_delete_move", count=2), None),
+    ("tpl_delete_confirm", lambda: kb_tpl.apply_confirm_keyboard(5, 1, delete=True), None),
+    ("tpl_input_description", lambda: kb_tpl.description_input_keyboard(_tpl_row().template, "ru"),
+     KeyTemplateStates.description.state),
     ("tpl_apply_confirm", lambda: kb_tpl.apply_confirm_keyboard(5), None),
     ("tpl_move_confirm", lambda: kb_tpl.apply_confirm_keyboard(5, 1), None),
     ("tpl_placeholders", lambda: kb_tpl.placeholders_keyboard([Placeholder("city", "Paris")]), None),
@@ -520,6 +531,8 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, "admin:grp:infra"),
     ("tpl_menu", lambda: kb_tpl.templates_menu_keyboard([_tpl_row()]), "admin:aio"),
     ("tpl_card", lambda: kb_tpl.template_card_keyboard(_tpl_row(count=2)), "tpl:menu"),
+    ("tpl_menu_back", kb_tpl.menu_back_keyboard, "tpl:menu"),
+    ("tpl_description", lambda: kb_tpl.description_keyboard(_tpl_row().template), "tpl:t:5"),
     ("tpl_members", lambda: kb_tpl.members_keyboard(_tpl_row().template), "tpl:t:5"),
     ("tpl_member", lambda: kb_tpl.member_keyboard(_tpl_row().template, 1), "tpl:m:5"),
     ("tpl_member_add", lambda: kb_tpl.member_add_keyboard(5), "tpl:m:5"),
