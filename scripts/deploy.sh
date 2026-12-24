@@ -963,7 +963,7 @@ MANAGED_HOST_FILES=(
   # without command= in authorized_keys — RELAY PERSONAL KEY below). Without one it is
   # neither installed nor judged; one already there stays (the gate is closed, not retired).
   "deploy/host/ssh/00-vpnrelay-keyonly.conf|/etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf|0644|root:root|ssh|relay|gate=PERSONAL_KEY"
-  # Local forwarding only: a hub forwards the bot's jump key to the relays behind it,
+  # Local forwarding only: a relay abroad forwards the bot's jump key to the relays in Russia,
   # and nothing may open a listener (-R, TCP or Unix socket) — docs/relay.md.
   "deploy/host/ssh/00-vpnrelay-forwarding.conf|/etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf|0644|root:root|ssh|relay"
   "deploy/host/ssh/ssh.socket-override.conf|/etc/systemd/system/ssh.socket.d/override.conf|0644|root:root|ssh|relay|render=ssh-port"
@@ -983,7 +983,7 @@ MANAGED_HOST_FILES=(
   "deploy/host/sysctl/99-swap-tuning.conf|/etc/sysctl.d/99-swap-tuning.conf|0644|root:root|sysctl|relay"
   "deploy/host/sysctl/99-relay-forwarding.conf|/etc/sysctl.d/99-relay-forwarding.conf|0644|root:root|sysctl|relay"
   # Scheduled reboot, main's two units, moved by RELAY_REBOOT_OFFSET_MIN in .env (01:00
-  # UTC + the offset; docs/relay.md «Scheduled reboot») so main, the hub and the edges
+  # UTC + the offset; docs/relay.md «Scheduled reboot») so main and the relays
   # never reboot at once. The timer's drop-in is a TEMPLATE (render=reboot-offset:
   # scripts/vpn-relay-reboot render); the service's drop-in skips a run while an update,
   # a rollback, a deploy or an SSH port migration runs. The deploy enables the timer,
@@ -1037,7 +1037,7 @@ SSH_FW_OPENED=0                        # Phase 2 opened SSH_PLAN_TO in UFW (roll
 # RELAY PERSONAL KEY — no key-only login without a key of the operator's
 # (docs/relay.md «No personal key, no key-only»)
 # --------------------------------------------------------------------------- #
-# A relay's root authorized_keys holds the agent's line and (a hub) the jump line, both
+# A relay's root authorized_keys holds the agent's line and (abroad) the jump line, both
 # with command=; a PERSON logs in only with a line without it. he3, 2026-12-18: the deploy
 # moved ssh 22 -> 54321 and installed 00-vpnrelay-keyonly.conf with only those two lines
 # there — no password, no key of the operator's, no shell. Phase 1 (relay, not a release
@@ -8452,7 +8452,7 @@ EOF
 !! The relay forwards as configured, but the main server does not answer from here — it did
 !! not before the deploy either. Typically the main server's address is blocked on this
 !! relay's path (TSPU): check from the relay (vpn-relay-apply check), and consider the
-!! fallback mode (docs/relay.md «Режим фолбэка (hub)»).
+!! failover (docs/relay-roles.md).
 
 EOF
   fi
@@ -8465,7 +8465,7 @@ EOF
 !! otherwise the filter removes itself (${RELAY_DEADMAN_TIMER} -> vpn-relay-apply input-off).
 !! This session does not count: established connections always pass the filter.
 !! A relay with an agent: the bot confirms it by itself — its agent call is a new ssh
-!! session (through the hub in the fallback mode): after «Обновить агент», in the
+!! session (through an external relay when it has to): after «Обновить агент», in the
 !! health loop, or «🛡 Подтвердить входной фильтр» on the relay's card.
 
 EOF

@@ -152,8 +152,7 @@ def _pairing_id(data: str) -> int:
 
 async def _leave_relay_wizard(state: FSMContext | None) -> None:
     """Navigating to the list or a page abandons any relay step in progress — the
-    fallback mode's typed steps included: «Отмена» of «🛟 Сделать hub» leads to the
-    relay's page, and a cancelled origin step must not take the next message."""
+    fallback mode's typed steps included: a cancelled one must not take the next message."""
     if state is None:
         return
     current = await state.get_state()
@@ -221,6 +220,13 @@ async def _pending_attach(services: Services, actor_user_id: int, relay: Relay) 
     return None
 
 
+async def _acting(services: Services, relay: Relay) -> bool:
+    """The DNS names point at this relay now (services/fallback.py)."""
+    fallback = getattr(services, "fallback", None)
+    acting = await fallback.acting() if fallback is not None else None
+    return acting is not None and acting.id == relay.id
+
+
 async def _card_screen(
     services: Services,
     actor_user_id: int,
@@ -245,6 +251,7 @@ async def _card_screen(
         reason=_reason(services),
         pending_attach=pending,
         route=await services.relays.route_info(relay),
+        acting=await _acting(services, relay),
     )
     if notice:
         text = f"{notice}\n\n{text}"
@@ -918,7 +925,7 @@ async def relay_attach_target(message: Message, state: FSMContext, services: Ser
 # ── «⬆️ Обновить агент»: the plan, then the deploy with its progress (D) ───────
 
 # How often the bot asks a running update where it is (`update-status`, a second ssh
-# session — through the hub too): the animation runs locally in between.
+# session — through another relay too): the animation runs locally in between.
 UPDATE_POLL_SECONDS = 10.0
 # The one step of an agent that cannot report steps (older than AGENT_UPDATE_STATUS).
 LEGACY_STEP = "update"
@@ -1734,8 +1741,8 @@ async def relay_agent_update_log(callback: CallbackQuery, services: Services) ->
 
 @router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:hub$"))
 async def relay_via_hub_toggle(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """«🛟 Через hub»: the bot reaches this relay's agent through the hub, always
-    (the hub's jump line is rewritten to open it)."""
+    """«Управлять через другой relay»: the bot reaches this relay's agent through one abroad,
+    always (the jump lines there are rewritten to open it)."""
     try:
         if not await _guard(callback, services):
             return
@@ -1754,10 +1761,10 @@ async def relay_via_hub_toggle(callback: CallbackQuery, state: FSMContext, servi
             await _relay_gone(callback, services)
             return
         await safe_callback_answer(callback, t("relay_saved_short"))
-        key = "relay_via_hub_saved_on" if result.relay.via_hub else "relay_via_hub_saved_off"
+        key = "relay_via_saved_on" if result.relay.via_hub else "relay_via_saved_off"
         notice = t(key, label=h(result.relay.label))
         if result.sync_error is not None:
-            notice = f"{notice}\n{t('relay_via_hub_sync_failed', error=h(service_error_text(result.sync_error)))}"
+            notice = f"{notice}\n{t('relay_via_sync_failed', error=h(service_error_text(result.sync_error)))}"
         await _show_card(callback, services, relay_id, notice)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -2129,7 +2136,7 @@ def _reboot_push_line(push: RebootPush) -> str:
 
 @router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:rbt:auto$"))
 async def relay_reboot_auto(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """«⚙️ Авто для всех relay»: every managed relay to the bot's slot, the hub last."""
+    """«⚙️ Авто для всех relay»: every managed relay to the bot's slot, the one that carries the others last."""
     try:
         if not await _guard(callback, services):
             return

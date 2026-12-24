@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_fallback_mode import ADMIN, HUB, MAIN, ORIGIN, TOKEN, ZONE, Fallback
+from test_fallback_mode import ADMIN, SPARE, MAIN, ORIGIN, TOKEN, ZONE, Fallback
 from test_schema_upgrade_path import _materialise
 
 from adapters.cloudflare_dns import CloudflareDns, HttpReply
@@ -158,7 +158,7 @@ async def test_a_write_is_refused_on_several_records_a_foreign_one_or_another_pu
     assert caught.value.key == "dns_err_record_count"
     world.cf.add("foreign.example.net", "192.0.2.9")
     with pytest.raises(InvalidOperation) as caught:
-        await world.dns_service.upsert_a(ADMIN, "foreign.example.net", MAIN, purpose="host", allowed={MAIN, HUB})
+        await world.dns_service.upsert_a(ADMIN, "foreign.example.net", MAIN, purpose="host", allowed={MAIN, SPARE})
     assert caught.value.key == "dns_err_record_foreign" and world.cf.a("foreign.example.net")[0]["content"] == "192.0.2.9"
     await world.dns_service.upsert_a(ADMIN, "mine.example.net", MAIN, purpose="host")
     with pytest.raises(InvalidOperation) as caught:
@@ -187,7 +187,7 @@ async def test_delete_only_what_the_bot_owns_and_created(world: Fallback) -> Non
 
 
 async def test_the_hubs_origin_is_a_record_the_bot_owns(world: Fallback) -> None:
-    await world.hub()
+    await world.spare()
     owned = {r.name: r for r in await world.dns_service.owned()}
     assert list(owned) == [ORIGIN]
     assert owned[ORIGIN].purpose == "fallback_origin" and owned[ORIGIN].content == MAIN

@@ -70,7 +70,7 @@ ID Cloudflare (32 hex-символа) никогда не попадает в к
 
 - `dns_records`:
   - домен сервера из первичной настройки (`host`);
-  - origin hub фолбэка (`fallback_origin`);
+  - origin relay (`fallback_origin`);
 - `failover_names`: набор переключения фолбэка;
 - `relay_names`: имена, которые бот держит на внутреннем relay, — имя прокси и имя умершего relay,
   переведённое на живой ([relay-roles.ru.md](relay-roles.ru.md)).

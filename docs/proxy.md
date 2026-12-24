@@ -20,8 +20,8 @@ relevant env flags (see [Configuration](configuration.md)).
 
 ## Through an internal relay
 
-With an internal relay (in Russia) SOCKS5 can be handed out through it **always**, not only in the
-fallback mode: «🛰 Relay» → «🧭 Роли и failover» → «🧦 SOCKS5 через relay» (off by default,
+With an internal relay (in Russia) SOCKS5 can be handed out through it **always**, not only while
+main is cut off: «🛰 Relay» → «🧭 Роли и failover» → «🧦 SOCKS5 через relay» (off by default,
 [relay-roles.md](relay-roles.md)).
 
 - **The address** in the links is a DNS name (`px.<zone>`), not an IP. When the relay dies or changes,
@@ -34,33 +34,29 @@ fallback mode: «🛰 Relay» → «🧭 Роли и failover» → «🧦 SOCKS
   the links handed out keep working.
 - MTProto is not handed out through a relay.
 
-## Through the hub in the fallback mode
+## While main is cut off from Russia
 
-In the [fallback mode](relay.md#fallback-mode-hub) main's IP is banned at the border, and a proxy handed
-out as `SOCKS5_HOST:SOCKS5_PORT` is dead for users in Russia. So, while the mode is on:
+Main's address is dead at the border then, and a proxy handed out as `SOCKS5_HOST:SOCKS5_PORT` is dead for
+users in Russia. When the DNS names are at the [spare server](relay-roles.md#the-spare-server):
 
 - **The address.** The «Прокси» section and everything the bot hands out for SOCKS5 and MTProto
   (`Host`/`Port`, `socks5://`, `https://t.me/socks?…`, `https://t.me/proxy?…`, the stats) is rendered
-  with **the hub's IPv4**, the port unchanged. The mode off — `SOCKS5_HOST` / `MTPROTO_HOST` again. One
-  source: `ProxyEndpoints.endpoint()` in services/proxy_endpoint.py. Logins, passwords and secrets stay.
-- **The forward.** «Включить» adds `SOCKS5_PORT/tcp` (and `MTPROTO_PORT` when that module is on) to the
-  hub with the same agent `apply` as 443/2096; «Выключить» and switching the module off take it away.
-- **Reconciled, not only switched.** The bot also brings the hub's proxy ports to what the mode wants at
-  startup, on every health pass and when the mode's screen opens — a mode switched on before the bot
-  could forward proxies gets the port too. Only the proxy ports change (443/2096 never). A failed `apply`
-  is retried at most once an hour per port, the superadmins hear about it once per (port, error).
-  «🔍 Проверить» says ⚠️ «режим включён, но hub не форвардит SOCKS5:<port>» and offers **«🔁 Довести
-  прокси до hub»** (TOTP). Do **not** switch the SOCKS5 module off and on to «kick» it: that deletes every
-  SOCKS5 access. Details: [relay.md → The proxies through the hub](relay.md#the-proxies-through-the-hub).
+  with **the spare's IPv4**, the port unchanged; the names back at main — `SOCKS5_HOST` / `MTPROTO_HOST`
+  again. One source: `ProxyEndpoints.endpoint()` in services/proxy_endpoint.py. Logins, passwords and
+  secrets stay. Details: [relay-roles.md → The proxies' address](relay-roles.md#the-proxies-address).
+- **The forward.** While the failover is on, every relay abroad forwards `SOCKS5_PORT` (and `MTPROTO_PORT`
+  when that module is on) all the time, as an optional port: a stopped danted is a warning there, never a
+  dead relay. The bot keeps it so by itself. Do **not** switch the SOCKS5 module off and on to «kick» it: that
+  deletes every SOCKS5 access.
 - **The card.** The SOCKS5 card ends with a tap-to-add link «➕ Добавить прокси в Telegram»
   (`https://t.me/socks?…`) — not a «Telegram:» value, which read as a key of its own. With MTProto off
   nothing of it is shown in «Прокси» or sent in the broadcast.
-- **TCP CONNECT only.** UDP ASSOCIATE does not work through the hub (danted hands out its own address
+- **TCP CONNECT only.** UDP ASSOCIATE does not work through a relay (danted hands out its own address
   for UDP); Telegram needs TCP only.
-- **danted** sees every such connection from the hub's IP: `client pass` / `socks pass` must let it in
-  (the template has `from: 0.0.0.0/0`); a fail2ban of your own on danted — the hub in `ignoreip`.
+- **danted** sees every such connection from the relay's IP: `client pass` / `socks pass` must let it in
+  (the template has `from: 0.0.0.0/0`); a fail2ban of your own on danted — the relays in `ignoreip`.
 - **Saved links** do not move by themselves: after a switch — optionally — «📣 Разослать пользователям
-  с прокси новую ссылку» on the mode's screen.
+  с прокси новую ссылку» on the DNS names' screen.
 
 ## MTProto static mode
 

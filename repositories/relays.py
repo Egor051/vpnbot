@@ -29,9 +29,8 @@ from aiosqlite import Row
 from config.validators import format_ipv4_networks, parse_ipv4_networks
 from db.database import Database
 from models.dto import (
+    AGENT_UNINSTALLED_KEY,
     RELAY_LOCATIONS,
-    RELAY_ROLE_HUB,
-    RELAY_ROLES,
     SINGLES_ALL,
     SUBS_OFF,
     SUBS_ON,
@@ -42,13 +41,14 @@ from models.dto import (
     ServerPolicy,
 )
 from models.enums import VpnKeyStatus, VpnKeyType
+from models.failover_settings import FailoverSettings, FailoverView
 from repositories.vpn_keys import BUNDLE_OWNED
 
 _COLUMNS = (
     "id, name, label, host, source_ips, enabled, note, "
     "created_at, updated_at, created_by, updated_by, "
     "ssh_host, ssh_port, host_key, target_host, tcp_ports, udp_ports, "
-    "agent_version, agent_paired_at, agent_status_json, agent_status_at, role, via_hub, location, "
+    "agent_version, agent_paired_at, agent_status_json, agent_status_at, via_hub, location, "
     "subs, singles, protocols_off, closed, closed_at, notified_at, "
     "(SELECT group_concat(template_id) FROM server_hidden_templates h WHERE h.server_id = relays.id) AS hidden"
 )
@@ -66,10 +66,6 @@ _PAIRING_COLUMNS = (
     "relay_id, completed_at, kind, relay_host"
 )
 PAIRING_STATES = frozenset({"pending", "completed", "cancelled", "expired"})
-# Set in the agent's status once `uninstall` ran on the relay (services.relays): the
-# bot's key is gone there, and an interrupted delete/detach resumes without a second
-# uninstall. A status written later never drops it (record_agent_status).
-AGENT_UNINSTALLED_KEY = "uninstalled_at"
 # What patch_agent_status may replace on its own (a fixed set: the key is a JSON path).
 PATCHABLE_STATUS_KEYS = frozenset({"reboot", "failover", "optional_tcp", "tcp", "udp", "packages"})
 PAIRING_KINDS = frozenset({"new", "attach"})
@@ -80,10 +76,12 @@ UPDATABLE_COLUMNS: frozenset[str] = frozenset({"label", "host", "source_ips", "e
 # schema_meta key of the direct links' host (repositories.failover.META_DIRECT_HOST
 # is the same string; the fallback service writes it).
 DIRECT_HOST_META_KEY = "failover_direct_host"
-# schema_meta key of the fallback mode ("on" — every relay but a hub is managed
-# through the hub). repositories.failover.META_MODE is the same string; only the
-# fallback service writes it.
+# schema_meta keys of the failover, read together with the table (:meth:`RelayRepository.failover`);
+# repositories.failover has them too, only the failover's services write them. "on": the DNS
+# names point at a spare relay; its id; the settings (models/failover_settings.py).
 FALLBACK_MODE_META_KEY = "failover_mode"
+ACTING_SPARE_META_KEY = "failover_spare"
+RELAY_FAILOVER_META_KEY = "relay_failover"
 # schema_meta key of the operators' SSH keys the bot pushes to a new relay (a JSON list
 # of key lines; services/relay_operator_keys.py OPERATOR_KEYS_META_KEY is the same string).
 OPERATOR_KEYS_META_KEY = "relay_operator_ssh_keys"
@@ -169,7 +167,6 @@ def _row_to_relay(row: Row) -> Relay:
         updated_by=None if row["updated_by"] is None else int(row["updated_by"]),
         agent=_row_to_agent(row),
         policy=_row_to_policy(row),
-        role=str(row["role"]),
         via_hub=bool(row["via_hub"]),
         location=None if row["location"] is None else str(row["location"]),
     )
@@ -315,13 +312,6 @@ class RelayRepository:
         row = await self.db.conn.execute_fetchone(f"SELECT {_COLUMNS} FROM {_FROM} WHERE label = ?", (label,))
         return None if row is None else _row_to_relay(row)
 
-    async def list_hubs(self) -> list[Relay]:
-        """Every relay with the role 'hub' (enabled or not), in ``id`` order."""
-        rows = await self.db.conn.execute_fetchall(
-            f"SELECT {_COLUMNS} FROM {_FROM} WHERE role = ? ORDER BY id", (RELAY_ROLE_HUB,)
-        )
-        return [_row_to_relay(row) for row in rows]
-
     async def count(self) -> int:
         row = await self.db.conn.execute_fetchone("SELECT COUNT(*) AS n FROM relays")
         return int(row["n"]) if row is not None else 0
@@ -376,9 +366,20 @@ class RelayRepository:
         return value or None
 
     async def fallback_mode_on(self) -> bool:
-        """The fallback mode is on (the relay service routes every relay but a hub
-        through the hub then)."""
+        """The DNS names point at a spare relay (the relays in Russia are managed through an
+        external one then)."""
         return await self.db.get_meta(FALLBACK_MODE_META_KEY) == "on"
+
+    async def failover(self) -> FailoverView:
+        """The failover's settings and where the DNS names were sent last."""
+        acting = await self.db.get_meta(ACTING_SPARE_META_KEY) or ""
+        rows = await self.db.conn.execute_fetchall(
+            "SELECT DISTINCT applied_ipv4 FROM failover_names WHERE applied = 'failover' AND applied_ipv4 IS NOT NULL")
+        return FailoverView(
+            settings=FailoverSettings.parse(await self.db.get_meta(RELAY_FAILOVER_META_KEY)),
+            mode_on=await self.fallback_mode_on(), acting=int(acting) if acting.isdigit() else None,
+            held=frozenset(str(row["applied_ipv4"]) for row in rows),
+        )
 
     # ── the operators' SSH keys (schema_meta) ─────────────────────────────────
 
@@ -469,23 +470,9 @@ class RelayRepository:
             await self.db.commit()
         return await self.get_by_id(relay_id)
 
-    async def set_role(self, relay_id: int, role: str, *, now: str, updated_by: int | None) -> bool:
-        """The relay's role ('edge' | 'hub'); False when the relay is gone. Kept out
-        of :data:`UPDATABLE_COLUMNS`: only the fallback service changes it, after
-        its own checks (agent, origin name, no loop). A hub stands abroad: external."""
-        if role not in RELAY_ROLES:
-            raise ValueError(f"relays: bad role {role!r}")
-        cursor = await self.db.conn.execute(
-            "UPDATE relays SET role = ?, location = CASE ? WHEN 'hub' THEN 'external' ELSE location END, "
-            "updated_at = ?, updated_by = ? WHERE id = ?",
-            (role, role, now, updated_by, relay_id),
-        )
-        await self.db.commit()
-        return cursor.rowcount == 1
-
     async def set_via_hub(self, relay_id: int, via_hub: bool, *, now: str, updated_by: int | None) -> bool:
         """«Через hub» on / off; False when the relay is gone. Kept out of
-        :data:`UPDATABLE_COLUMNS`: the relay service syncs the hub's jump line with it."""
+        :data:`UPDATABLE_COLUMNS`: the relay service syncs the jump lines with it."""
         cursor = await self.db.conn.execute(
             "UPDATE relays SET via_hub = ?, updated_at = ?, updated_by = ? WHERE id = ?",
             (1 if via_hub else 0, now, updated_by, relay_id),

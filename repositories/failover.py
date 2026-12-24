@@ -1,7 +1,7 @@
-"""Persistence of the fallback mode (docs/relay.md#fallback-mode-hub, services/fallback.py).
+"""Persistence of the DNS half of the failover (docs/relay-roles.md, services/fallback.py).
 
 * ``failover_names`` — the DNS failover set: the names whose A record the bot
-  switches between the main server's IPv4 and the hub's, with what the last write
+  switches between the main server's IPv4 and a spare relay's, with what the last write
   did to each (a partial switch is visible per name and a repeat finishes it).
 * runtime settings in ``schema_meta`` (no DDL, read by both processes): the mode
   the admin asked for, the addresses the bot writes (overrides of what it derives),
@@ -22,19 +22,35 @@ from aiosqlite import Row
 from db.database import Database
 from models.dto import FailoverName
 from models.enums import VpnKeyStatus
-from repositories.relays import DIRECT_HOST_META_KEY, FALLBACK_MODE_META_KEY
+from repositories.relays import (
+    ACTING_SPARE_META_KEY,
+    DIRECT_HOST_META_KEY,
+    FALLBACK_MODE_META_KEY,
+    RELAY_FAILOVER_META_KEY,
+)
+from repositories.vpn_keys import BUNDLE_OWNED
 
 _COLUMNS = "id, name, applied, applied_ipv4, applied_at, last_error, created_at, created_by"
 APPLIED_STATES = frozenset({"normal", "failover"})
 
-# schema_meta keys. MODE: "on" — the admin switched the fallback mode on (every
-# name should point at the hub); anything else, the key absent included — off.
+# schema_meta keys. MODE: "on" — every name of the set should point at a spare relay
+# (SPARE: its id); anything else, the key absent included — at main.
 META_MODE = FALLBACK_MODE_META_KEY
-# When and by whom the mode was last asked to change (shown on the screen).
+META_SPARE = ACTING_SPARE_META_KEY
+# When the names were last sent somewhere (the least time between two switches counts from it).
 META_MODE_AT = "failover_mode_at"
-# The addresses the bot writes; absent — derived (services.fallback).
+# "1": a switch has begun and not every name is where it was sent (a bot restarted half-way,
+# Cloudflare down): it is finished by the bot itself.
+META_SWITCHING = "failover_switching"
+# The name every relay forwards to; it always points at main and never joins the set.
+META_ORIGIN = "failover_origin"
+# A domain change is rewriting the origin and the relays' upstreams (services/domain_change.py):
+# nobody else touches them until it is over. Its journal; "" when there is no run.
+META_DOMAIN_JOURNAL = "domain_journal"
+# The addresses the bot writes; absent — derived (services.fallback). The spares': a JSON
+# object {relay id: IPv4}.
 META_MAIN_IPV4 = "failover_main_ipv4"
-META_HUB_IPV4 = "failover_hub_ipv4"
+META_SPARE_IPV4 = "failover_spare_ipv4"
 # "1": the subscription endpoint sends `fallback-url` (Happ, Provider ID only).
 META_SUB_FALLBACK_URL = "failover_sub_fallback_url"
 # The DNS name direct links point at instead of XRAY_PUBLIC_HOST / HYSTERIA2_HOST
@@ -42,10 +58,10 @@ META_SUB_FALLBACK_URL = "failover_sub_fallback_url"
 META_DIRECT_HOST = DIRECT_HOST_META_KEY
 META_DIRECT_HOST_AT = "failover_direct_host_at"
 
-# The internal relays' failover (services/relay_failover.py, docs/relay-roles.md): its
-# settings (one JSON), and the internal relay's name subscriptions carry as their second
-# update URL ("" or absent: none) — the subscription endpoint reads it on every request.
-META_RELAY_FAILOVER = "relay_failover"
+# The failover's settings (one JSON, models/failover_settings.py), and the internal relay's
+# name subscriptions carry as their second update URL ("" or absent: none) — the
+# subscription endpoint reads it on every request.
+META_RELAY_FAILOVER = RELAY_FAILOVER_META_KEY
 META_SUB_BACKUP_HOST = "sub_backup_host"
 # The DNS names of the certificate the subscription is served with (a JSON list,
 # services/cert_coverage.py); absent: never read.
@@ -125,12 +141,20 @@ class FailoverRepository:
     async def mode_on(self) -> bool:
         return await self.db.get_meta(META_MODE) == "on"
 
-    async def set_mode(self, on: bool, *, now: str) -> None:
-        # One transaction (set_meta's own commit is a no-op inside it): the mode and
-        # the moment it changed are one fact, never half-written.
+    async def begin_switch(self, spare_id: int | None, *, now: str) -> None:
+        """Where the names are being sent: a spare relay, or main (None). One transaction
+        (set_meta's own commit is a no-op inside it): never half-written."""
         async with self.db.transaction():
-            await self.db.set_meta(META_MODE, "on" if on else "off")
+            await self.db.set_meta(META_MODE, "off" if spare_id is None else "on")
+            await self.db.set_meta(META_SPARE, "" if spare_id is None else str(spare_id))
             await self.db.set_meta(META_MODE_AT, now)
+            await self.db.set_meta(META_SWITCHING, "1")
+
+    async def switch_done(self) -> None:
+        await self.db.set_meta(META_SWITCHING, "")
+
+    async def switching(self) -> bool:
+        return await self.db.get_meta(META_SWITCHING) == "1"
 
     async def mode_changed_at(self) -> str | None:
         return await self.db.get_meta(META_MODE_AT)
@@ -168,9 +192,9 @@ class FailoverRepository:
 
     # ── keys whose link carries the main server's address ─────────────────────
 
-    async def single_direct_keys(self, *, issued_before: str | None = None) -> int:
-        """ACTIVE direct keys (no relay) of VLESS/Hysteria2 that are not subscription
-        children: the user imported their link once, with the host it had then.
+    async def single_direct_keys(self, *, issued_before: str | None = None) -> tuple[int, int]:
+        """(keys, people): ACTIVE direct keys (no relay) of VLESS/Hysteria2 that no
+        subscription owns — the user imported their link once, with the host it had then.
 
         *issued_before* counts only the ones issued before that instant (the moment
         the direct host became a name): those were imported with the IPv4 and do not
@@ -178,18 +202,15 @@ class FailoverRepository:
         """
         placeholders = ", ".join("?" for _ in _DIRECT_LINK_TYPES)
         params: list[object] = [_ACTIVE, *_DIRECT_LINK_TYPES]
-        # "Single" = active minus attached children (a set bundle_id is the
-        # unambiguous direction — see RelayRepository.usage).
         query = (
-            "SELECT COUNT(*) AS n, "
-            "COALESCE(SUM(CASE WHEN bundle_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS children "
-            f"FROM vpn_keys WHERE status = ? AND relay IS NULL AND key_type IN ({placeholders})"
+            f"SELECT COUNT(*) AS keys, COUNT(DISTINCT owner_user_id) AS people FROM vpn_keys "
+            f"WHERE status = ? AND relay IS NULL AND NOT {BUNDLE_OWNED} AND key_type IN ({placeholders})"
         )
         if issued_before:
             query += " AND created_at < ?"
             params.append(issued_before)
         row = await self.db.conn.execute_fetchone(query, tuple(params))
-        return int(row["n"]) - int(row["children"]) if row is not None else 0
+        return (int(row["keys"]), int(row["people"])) if row is not None else (0, 0)
 
     async def standalone_keys(
         self, key_types: Sequence[str], *, issued_before: str | None = None, with_relays: bool = False

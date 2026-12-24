@@ -45,19 +45,21 @@ to this server is left behind), then removes the row. A relay that still has key
 loses each through the SAME path the key screen uses (backend removal, traffic
 archive, audit), stopping at the first failure; running it again finishes the job.
 
-THROUGH THE HUB (docs/relay.md «Managing the RU relays through the hub»). The TSPU cuts SSH
-from the main server to the RU relays. Every agent call to a relay that is
-**behind the hub** — «через hub» on its card (``relays.via_hub``), or ANY relay but
-a hub while the fallback mode is on — goes through the hub (:meth:`_route`): ssh to
-the hub with the bot's JUMP key, ``-W`` on to the relay, both hops pinned
-(services/relay_ssh.py). The hub's agent keeps ONE authorized_keys line for the
-jump key whose ``permitopen`` lists exactly those relays' ``ssh_host:ssh_port``;
-:meth:`sync_hub_jump` writes it (``jump key=… open=…`` / ``jump-off``) whenever the
-set changes — the flag, the mode, a pairing, a detach, a delete, a new hub — and
-before the first call through the hub. A pairing completed while the relay is
-behind the hub says ``hello`` through it too; the outside checks from here cannot
-pass then, so the relay's own ``vpn-relay-apply check`` (``status``, through the
-hub) stands in for them.
+THROUGH AN EXTERNAL RELAY (docs/relay.md «Managing a relay through another one»). The TSPU cuts SSH
+from the main server to the RU relays. Every agent call to a relay that is **behind the
+hub** — «через hub» on its card (``relays.via_hub``), or any relay that is not external
+while the DNS names point at a spare — goes through an external relay, the jump host of
+the call (:meth:`_through`; the code and its messages call it «hub»; no relay HAS such a
+role: the spare in use, else the first live one by the admin's order, and the next one
+when it does not answer): ssh to it with the bot's JUMP key, ``-W`` on to the relay, both
+hops pinned (services/relay_ssh.py). Its agent keeps ONE authorized_keys line for the jump
+key whose ``permitopen`` lists exactly those relays' ``ssh_host:ssh_port``;
+:meth:`sync_jumps` writes it on EVERY external relay (``jump key=… open=…`` / ``jump-off``)
+whenever the set changes — the flag, a switch of the names, a pairing, a detach, a delete —
+so any of them can take over, and before a call through one. A pairing completed while the
+relay is behind the hub says ``hello`` through it too; the outside checks from here cannot
+pass then, so the relay's own ``vpn-relay-apply check`` (``status``, through the hub)
+stands in for them.
 
 BRINGING A RELAY TO THE DEFAULTS («Довести», :meth:`RelayService.harden`).
 scripts/install.sh writes a NEW relay ``SSH_PORT=<the port sshd listens on>`` and
@@ -111,9 +113,9 @@ from adapters.clock import ClockProvider
 from config import validators
 from config.settings import Settings
 from i18n import t
-from models.dto import Relay, RelayAgent, RelayPairing, ServerPolicy
+from models.dto import AGENT_UNINSTALLED_KEY, Relay, RelayAgent, RelayPairing, ServerPolicy
 from models.enums import AuditEntityType, VpnKeyType
-from repositories.relays import AGENT_UNINSTALLED_KEY, MAIN_SERVER_ID, RelayRepository, RelayUsage
+from repositories.relays import MAIN_SERVER_ID, RelayRepository, RelayUsage
 from services.audit import AuditService
 from services.deploy_result import (
     REPO_SSHD_DROPINS,
@@ -124,13 +126,14 @@ from services.deploy_result import (
 )
 from services.errors import InvalidOperation, NotFound, ServiceError
 from services.notes import MAX_NOTE_LENGTH, normalize_note
-from services.relay import RelayCatalog, RelaySnapshot, select_hub
+from services.relay import RelayCatalog, RelaySnapshot, relay_ipv4, spare_order
+from services.relay_topology import carriers
 from services.relay_health import AgentCheck, agent_check_from_status, stage_text, tls_probe, udp_relay_probe
 from services.relay_operator_keys import KEY_REASONS, RSA_MIN_BITS, OperatorKey, kept_keys, with_key
 from services.relay_reboot import (
     REBOOT_OFFSET_MAX,
     RebootStatus,
-    hub_slots,
+    last_slot,
     pairing_slot,
     reboot_slots,
     reboot_status_of,
@@ -208,6 +211,8 @@ AGENT_PACKAGES_REPAIR = 16
 # 15 — an internal relay chooses its upstream itself (docs/relay-roles.md): `failover` in status,
 # failover-set / -off / -return, probe, `apply … opt=`.
 AGENT_FAILOVER = 15
+# 17 — failover-pin; `probe deep=1` (32 KB of answers, as the relay judges its own upstreams).
+AGENT_PIN = 17
 # 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
 # the host-key probe (no secret) tells the version before the hello (audit Z09-008).
 AGENT_HELLO_STDIN = 8
@@ -228,6 +233,11 @@ INPUT_PENDING = "PENDING CONFIRM"
 CHECK_OK_CODES = frozenset({0, 16, 17, 18})
 # Why an ssh through the hub may just need the hub's jump line written again.
 _JUMP_RESYNC_KEYS = frozenset({"relay_ssh_jump_refused", "relay_ssh_jump_denied"})
+# An ssh that did not get to the relay through one external relay (nothing was asked of it):
+# the next one is tried.
+_JUMP_NEXT_KEYS = _JUMP_RESYNC_KEYS | {"relay_ssh_jump_connect", "relay_ssh_failed", "relay_agent_refused"}
+# External relays one call through another relay tries.
+JUMP_TRIES = 2
 _ADDRESS = re.compile(r"(?P<host>[A-Za-z0-9.-]{1,253})(?::(?P<port>[0-9]{1,5}))?")
 
 
@@ -387,7 +397,7 @@ def _audit_view(relay: Relay) -> dict[str, object]:
         "enabled": relay.enabled,
         "in_subscriptions": relay.in_subscriptions,
         "note": relay.note,
-        "role": relay.role,
+        "location": relay.location,
     }
     if relay.agent is not None:
         view["agent"] = {
@@ -446,16 +456,6 @@ class FailoverConfig:
         return (config.get("sni"), config.get("port", 443), config.get("fails"), config.get("window"), config.get("interval"),
                 config.get("return_after"), have) == (
                 self.sni, self.port, self.fails, self.window, self.interval, self.back, self.upstreams)
-
-
-def relay_ipv4(relay: Relay) -> str | None:
-    """A relay's one public IPv4: its host or SSH address when that is one, else its only
-    /32 source address (a DNS name is not resolved: it may be pointing elsewhere)."""
-    for value in (relay.host, relay.agent.ssh_host if relay.agent is not None else None):
-        if value and host_is_ipv4(value):
-            return value
-    singles = [n for n in relay.source_ips if n.prefixlen == 32]
-    return str(singles[0].network_address) if len(singles) == 1 else None
 
 
 def agent_release(agent: RelayAgent | None) -> str:
@@ -734,7 +734,7 @@ def unknown_request(reply: AgentReply) -> bool:
 
 def agent_uninstalled(agent: RelayAgent) -> bool:
     """``uninstall`` already ran on this relay (a delete or a detach that did not finish)."""
-    return bool((agent.last_status or {}).get(UNINSTALLED_KEY))
+    return agent.uninstalled
 
 
 def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
@@ -1042,23 +1042,23 @@ class PairingOutcome:
 
 @dataclass(frozen=True, slots=True)
 class JumpSync:
-    """What :meth:`RelayService.sync_hub_jump` left on the hub: the relays its jump
-    line opens (``hub`` None: there is no usable hub, nothing was done)."""
+    """What :meth:`RelayService.sync_jumps` left on the external relays: the relays their
+    jump line opens, those that have it now, and the first error of one that does not."""
 
-    hub: Relay | None
     opens: tuple[tuple[str, int], ...]
-    changed: bool = False
+    hubs: tuple[Relay, ...] = ()
+    error: ServiceError | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class RouteInfo:
-    """How the bot reaches a relay's agent, for its card: through the hub (because of
-    the «через hub» flag, or the fallback mode) or directly."""
+    """How the bot reaches a relay's agent, for its card: through an external relay (because
+    of the «через hub» flag, or while the DNS names point at a spare) or directly."""
 
     via_hub: bool
     # "flag" | "mode" | "" (directly).
     reason: str = ""
-    # The hub the calls go through; None with via_hub — there is none (calls fail).
+    # The one the calls go through; None with via_hub — there is none (calls fail).
     hub: Relay | None = None
 
 
@@ -1166,9 +1166,15 @@ class RelayService:
         self._lock = asyncio.Lock()
         # Relays an agent call is running on right now (taken/released under _lock).
         self._busy: set[int] = set()
-        # The hub's jump line as the bot last wrote it: hub id -> (jump key, opens).
+        # The jump line as the bot last wrote it: external relay's id -> (jump key, opens).
         self._jump_written: dict[int, tuple[str, tuple[tuple[str, int], ...]]] = {}
-        # Addresses opened on the hub for a pairing step that is running.
+        # Whether an external relay looks dead now (the health loop's latch, by its id): it is
+        # the last one a call goes through. Set by the bot's wiring.
+        self.looks_dead: Callable[[int], bool] = lambda relay_id: False
+        # Refuses a forward that would break the scheme of docs/relay-roles.md
+        # (services/relay_failover.py). Set by the bot's wiring.
+        self.forward_guard: Callable[[Relay, str], Awaitable[None]] | None = None
+        # Addresses opened on the external relays for a pairing step that is running.
         self._jump_pairing: set[tuple[str, int]] = set()
         # Pairing id -> the relay's host key step 1 learned, until «Совпадает» / «Нет».
         self._probes: dict[int, HostKeyProbe] = {}
@@ -1195,7 +1201,8 @@ class RelayService:
     async def load_snapshot(self) -> RelaySnapshot:
         """The table and the main server's policy as they are stored now."""
         return RelaySnapshot.of(
-            await self.relays.list_all(), direct_host=await self.relays.direct_host(), main=await self.relays.main_policy())
+            await self.relays.list_all(), direct_host=await self.relays.direct_host(), main=await self.relays.main_policy(),
+            failover=await self.relays.failover())
 
     async def reload(self) -> None:
         """:meth:`refresh_catalog` after a write made elsewhere (a template copied)."""
@@ -1484,7 +1491,7 @@ class RelayService:
         """
         await self.users.require_superadmin(actor_user_id)
         relay = await self._require(relay_id)
-        self._refuse_hub(relay)
+        await self._refuse_carrier(relay)
         uninstalled = relay.agent is not None and agent_uninstalled(relay.agent)
         if relay.agent is not None and relay_side and not uninstalled:
             if not with_keys:
@@ -1496,7 +1503,7 @@ class RelayService:
         async with self._lock:
             relay = await self._require(relay_id)
             self._ensure_idle(relay)
-            self._refuse_hub(relay)
+            await self._refuse_carrier(relay)
             deleted_ids: list[int] = []
             if with_keys:
                 for ref in await self.relays.list_keys(relay.name):
@@ -1567,7 +1574,7 @@ class RelayService:
             done = RelayDeletionReport(
                 relay=relay, deleted=True, deleted_key_ids=tuple(deleted_ids), uninstalled=uninstalled
             )
-        await self.sync_hub_jump_quietly()
+        await self.sync_jumps_quietly()
         return done
 
     # ── pairing codes ─────────────────────────────────────────────────────────
@@ -1695,22 +1702,24 @@ class RelayService:
     async def _pairing_route(
         self, ssh_host: str, ssh_port: int, target: Relay | None
     ) -> AsyncIterator[JumpHost | None]:
-        """Behind the hub (the fallback mode, or an attach to a relay «через hub»): the
-        hub's jump line opens this address too, for as long as the step runs — kept in
-        the set every sync builds, so a health poll syncing the line meanwhile does not
-        close it under the call. Yields the hub to go through (None: directly)."""
+        """Behind the hub (the DNS names are at a spare and the relay is not known to stand
+        abroad, or an attach to a relay «через hub»): the jump line opens this address too,
+        for as long as the step runs — kept in the set every sync builds, so a health poll
+        syncing the line meanwhile does not close it under the call. Yields the external
+        relay to go through (None: directly)."""
         opened: tuple[str, int] | None = None
-        if await self.relays.fallback_mode_on() or (target is not None and target.via_hub):
+        if (target is not None and target.via_hub) or (
+                await self.relays.fallback_mode_on() and not (target is not None and target.external)):
             opened = (ssh_host.lower(), ssh_port)
             self._jump_pairing.add(opened)
         try:
-            yield (await self._jump_to(None)) if opened is not None else None
+            yield (await self._jump_to((await self._jump_hosts())[0])) if opened is not None else None
         finally:
             if opened is not None:
                 # Paired: the relay itself is behind the hub now (the same set, nothing
                 # to write). Not paired: the address is closed again.
                 self._jump_pairing.discard(opened)
-                await self.sync_hub_jump_quietly()
+                await self.sync_jumps_quietly()
 
     async def probe_host_key(self, actor_user_id: int, pairing_id: int, address: str) -> HostKeyProbe:
         """Step 1 of completing a pairing: the operator sent the relay's SSH address.
@@ -1856,7 +1865,7 @@ class RelayService:
         pushed = await self._push_operator_keys(actor_user_id, relay)
         if pushed is not None:
             first_status = {**first_status, "personal_keys": pushed}
-        # Its slot of the scheduled reboot (agent 11+): the bot's order, the hub last.
+        # Its slot of the scheduled reboot (agent 11+): the bot's order, the spare last.
         reboot = await self._push_reboot_slots(actor_user_id, relay)
         if reboot is not None:
             first_status = {**first_status, "reboot": reboot}
@@ -1972,7 +1981,7 @@ class RelayService:
 
     async def _reach_status(self, relay: Relay) -> AgentReply:
         """``status`` the usual way; an INTERNAL relay that does not answer directly is
-        asked through the hub as well: what cuts main off from Russia cuts this very
+        asked through an external one as well: what cuts main off from Russia cuts this very
         connection too, and then the relay's own report is worth the most
         (docs/relay-roles.md)."""
         return await self._reach(relay, "status")
@@ -1982,12 +1991,12 @@ class RelayService:
         try:
             return await self._call(relay, request, timeout=timeout)
         except RelaySshError as direct:
-            if not relay.internal or await self._route(relay) is not None or await self._hub() is None:
+            if not relay.internal or await self._behind(relay) or not await self._jump_hosts(relay):
                 raise
             try:
                 return await self._call(relay, request, timeout=timeout, through_hub=True)
             except ServiceError as exc:
-                logger.info("Relay %s answers neither directly nor through the hub (%s)", relay.name, exc)
+                logger.info("Relay %s answers neither directly nor through an external relay (%s)", relay.name, exc)
                 raise direct from None
 
     async def update_agent(self, actor_user_id: int, relay_id: int, *, started_at: int | None = None,
@@ -2193,25 +2202,22 @@ class RelayService:
 
     async def change_forward(
         self, actor_user_id: int | None, relay_id: int, *, target_host: str, tcp: str, udp: str,
-        allow_hub: bool = False, optional: Iterable[int] = (), system: bool = False,
+        optional: Iterable[int] = (), system: bool = False, undo: bool = False,
     ) -> AgentReply:
         """``apply`` on the relay: forward to another main-server name / other ports.
 
         *optional* (agent 15+): forwarded ports that do not answer are a warning, not a
         failed check — a proxy's port, whose service may be down while the VPN works.
-        *system*: the bot itself (*actor_user_id* None) on a relay that is no hub.
+        *system*: the bot itself (*actor_user_id* None).
 
-        A hub's forward (its origin and the hub ports) belongs to the fallback mode
-        (services/fallback.py) and is refused here unless *allow_hub* — only the
-        fallback service passes it, after its own origin and loop checks. *actor_user_id*
-        None: the bot itself — only with *allow_hub* (the automatic switch's proxy ports).
+        Another target goes through :attr:`forward_guard` first: a relay never forwards to
+        another relay by its own upstream, nor to a name that the failover moves. *undo*: back to
+        the upstream it had a moment ago, which is not judged anew.
         """
         if actor_user_id is not None:
             await self.users.require_superadmin(actor_user_id)
-        elif not (allow_hub or system):
+        elif not system:
             raise InvalidOperation("нет инициатора", key="err_insufficient_rights")
-        if not allow_hub:
-            self._refuse_hub(await self._require(relay_id))
         try:
             target = parse_target_host(target_host)
             tcp_ports, udp_ports = parse_ports(tcp), parse_ports(udp)
@@ -2220,6 +2226,12 @@ class RelayService:
         relay = await self._claim(relay_id)
         agent = relay.agent
         assert agent is not None
+        if self.forward_guard is not None and not undo and target != agent.target_host.lower():
+            try:
+                await self.forward_guard(relay, target)
+            except BaseException:
+                self._busy.discard(relay.id)
+                raise
         request = f"apply target={target} tcp={format_ports(tcp_ports)} udp={format_ports(udp_ports)}"
         soft = sorted({port for port in optional if port in tcp_ports and port != 443})
         if soft and not agent_older_than(agent, AGENT_FAILOVER):
@@ -2291,6 +2303,12 @@ class RelayService:
         """«↩️ Вернуть на основной»: refused while main does not pass the relay's probe."""
         return await self._failover_command(actor_user_id, relay_id, "failover-return", "relay_failover_return", {})
 
+    async def failover_pin(self, actor_user_id: int | None, relay_id: int, upstream: str) -> dict[str, Any]:
+        """``failover-pin``: main's name points at that external relay now, so the relay names
+        its upstream so from here on. The traffic does not move; refused when it is elsewhere."""
+        return await self._failover_command(actor_user_id, relay_id, "failover-pin to=" + upstream, "relay_failover_pin",
+                                            {"upstream": upstream})
+
     async def _failover_command(
         self, actor_user_id: int | None, relay_id: int, request: str, action: str, details: dict[str, object],
     ) -> dict[str, Any]:
@@ -2314,15 +2332,17 @@ class RelayService:
         self._require_ok(reply)
         return report if isinstance(report, dict) else {}
 
-    async def probe_from(self, relay_id: int, targets: Sequence[str]) -> dict[str, Any] | None:
+    async def probe_from(self, relay_id: int, targets: Sequence[str], *, deep: bool = False) -> dict[str, Any] | None:
         """``probe targets=<host>:<port>/<sni>,…`` — TLS + HTTP as THIS relay sees them (no
         actor: the bot's own checks). None while an agent call runs on the relay; read-only,
         so it takes no claim and is not audited. A relay main cannot reach is asked through
-        the hub: that cut is what these checks are for. Raises when it does not answer."""
+        an external one: that cut is what these checks are for. *deep* (agent 17+): 32 KB of
+        answers, not one — a censor lets a handshake through and cuts later. Raises when the
+        relay does not answer."""
         relay = await self._require_managed(relay_id)
         if relay.id in self._busy:
             return None
-        reply = await self._reach(relay, "probe targets=" + ",".join(targets), timeout=90.0)
+        reply = await self._reach(relay, ("probe deep=1 targets=" if deep else "probe targets=") + ",".join(targets), timeout=90.0)
         if unknown_request(reply):
             raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
         self._require_ok(reply)
@@ -2340,6 +2360,10 @@ class RelayService:
     async def managed_relays(self) -> list[Relay]:
         """:meth:`managed` for the bot's own loops (no actor to check)."""
         return [r for r in await self.relays.list_all() if r.agent is not None and not agent_uninstalled(r.agent)]
+
+    async def carrying_relays(self) -> set[int]:
+        """The relays others' traffic goes through now (services/relay_topology.py)."""
+        return carriers(await self.relays.list_all(), await self.relays.failover())
 
     async def packages_check(self, actor_user_id: int | None, relay_id: int, *, refresh: bool) -> dict[str, Any]:
         """``pkg-check`` (agent 14+): the relay's daily packages check as it is, or — *refresh*
@@ -2446,7 +2470,7 @@ class RelayService:
         working until the relay is set up again."""
         await self.users.require_superadmin(actor_user_id)
         relay = await self._require_managed(relay_id)
-        self._refuse_hub(relay)
+        await self._refuse_carrier(relay)
         assert relay.agent is not None
         uninstalled = agent_uninstalled(relay.agent)
         if uninstall and not uninstalled:
@@ -2467,7 +2491,7 @@ class RelayService:
                  "uninstalled": uninstalled},
             )
             await self.refresh_catalog()
-        await self.sync_hub_jump_quietly()
+        await self.sync_jumps_quietly()
         return DetachReport(relay=after, uninstalled=uninstalled)
 
     # ── «Довести»: the input filter on, then SSH off 22 (module docstring) ────
@@ -2739,7 +2763,15 @@ class RelayService:
 
     async def reboot_slots(self, actor_user_id: int) -> dict[int, int]:
         """The bot's proposal for every managed relay (services.relay_reboot.reboot_slots)."""
-        return reboot_slots(await self.managed(actor_user_id))
+        return reboot_slots(await self.managed(actor_user_id), await self._last_to_reboot())
+
+    async def _last_to_reboot(self) -> int | None:
+        """The spare server of the failover — the one in use, else the first: the relays in
+        Russia and the DNS names may be on it, so it reboots after everybody. None while the
+        failover is not in use."""
+        view = await self.relays.failover()
+        spares = spare_order(await self.relays.list_all(), view) if view.in_use else ()
+        return spares[0].id if spares else None
 
     async def set_reboot_offset(self, actor_user_id: int, relay_id: int, minutes: int) -> RebootOutcome:
         """``reboot-offset-set``: RELAY_REBOOT_OFFSET_MIN on the relay, and the timer moved
@@ -2776,7 +2808,7 @@ class RelayService:
         one after another; a relay already there is left alone, one with an older agent
         is reported (RelayAgentError relay_reboot_agent_old)."""
         relays = await self.managed(actor_user_id)
-        slots = reboot_slots(relays)
+        slots = reboot_slots(relays, await self._last_to_reboot())
         pushes: list[RebootPush] = []
         for relay in sorted(relays, key=lambda r: slots[r.id]):
             minutes = slots[relay.id]
@@ -2792,28 +2824,28 @@ class RelayService:
         return pushes
 
     async def _push_reboot_slots(self, actor_user_id: int, relay: Relay) -> dict[str, Any] | None:
-        """At the pairing: the new relay's slot (:func:`pairing_slot`) and a hub's, after
-        every edge as they run (:func:`hub_slots`). The new relay's ``reboot`` facts after the call,
-        None when nothing went (an older agent, a failure — logged and audited, the
-        pairing stands)."""
-        relays = await self.managed(actor_user_id)
-        slots = reboot_slots(relays)
-        # An edge removed since the others were set leaves their timers where they are:
-        # the new relay takes a slot none of them has (the hub still goes last).
+        """At the pairing: the new relay's slot (:func:`pairing_slot`) and the spare's, after
+        every other one as they run (:func:`last_slot`). The new relay's ``reboot`` facts
+        after the call, None when nothing went (an older agent, a failure — logged and
+        audited, the pairing stands)."""
+        relays, last = await self.managed(actor_user_id), await self._last_to_reboot()
+        slots = reboot_slots(relays, last)
+        # A relay removed since the others were set leaves their timers where they are:
+        # the new one takes a slot none of them has (the spare still goes last).
         statuses = (reboot_status_of(r.agent.last_status) if r.agent is not None else None
-                    for r in relays if r.id != relay.id and not r.is_hub)
+                    for r in relays if r.id not in (relay.id, last))
         running = [s.offset_min for s in statuses if s is not None and s.offset_min is not None]
-        if not relay.is_hub:
-            slots[relay.id] = pairing_slot(relays, relay.id, running)
+        if relay.id != last:
+            slots[relay.id] = pairing_slot(relays, relay.id, running, last)
             running.append(slots[relay.id])
-        # The hub(s) after every edge as it runs, not only after the places: an edge left
-        # on a later slot by a removal would otherwise reboot together with the hub.
-        slots.update(hub_slots(relays, slots, running))
+        # The spare after every other one as it runs, not only after the places: a relay left
+        # on a later slot by a removal would otherwise reboot together with it.
+        slots.update(last_slot(relays, slots, running, last))
         fresh: dict[str, Any] | None = None
         done: dict[str, int] = {}
         failed: dict[str, str] = {}
         for other in sorted(relays, key=lambda r: slots[r.id]):
-            if other.id != relay.id and not other.is_hub:
+            if other.id not in (relay.id, last):
                 continue
             if other.agent is None or agent_older_than(other.agent, AGENT_REBOOT_OFFSET):
                 continue
@@ -2951,8 +2983,9 @@ class RelayService:
                 raise RelayAgentError("relay уже снят с хоста", key="relay_agent_uninstalled")
             client = self._require_client()
             via = None
-            if not relay.is_hub and (relay.via_hub or await self.relays.fallback_mode_on()):
-                via = await self._jump_to((agent.ssh_host.lower(), port))
+            if await self._behind(relay):
+                hosts = await self._jump_hosts(relay)
+                via = await self._jump_to(hosts[0], (agent.ssh_host.lower(), port))
             reply = await _agent_call(
                 client, agent.ssh_host, port, request, alias=f"vpn-relay-{relay.id}", host_key=agent.host_key,
                 timeout=300.0, via=via,
@@ -2973,7 +3006,7 @@ class RelayService:
         await step("probe", "ok")
         await step("phase2", "ok")
         await step("jump", "run")
-        await self.sync_hub_jump_quietly()
+        await self.sync_jumps_quietly()
         await step("jump", "ok")
         await step("filter", "run")
         await self._status_after(actor_user_id, relay.id)
@@ -3063,15 +3096,13 @@ class RelayService:
             raise ServiceError("jump-ключ не подключён", key="relay_agent_unavailable")
         return jump_keys
 
-    @staticmethod
-    def _refuse_hub(relay: Relay) -> None:
-        """A hub is not deleted, uninstalled, detached or re-pointed from its card:
-        in the fallback mode every client reaches the main server through it, and
-        its own key usage counts none of them. Its role is removed first
-        («🛟 Снять роль hub»), which the fallback service refuses while any failover
-        name may still point at it."""
-        if relay.is_hub:
-            raise InvalidOperation("relay — hub", key="relay_is_hub", params={"name": relay.name})
+    async def _refuse_carrier(self, relay: Relay) -> None:
+        """The relay the DNS names point at is not deleted, uninstalled or detached: every
+        client of a name reaches the main server through it, and its own key usage counts
+        none of them. The names go back to main, or to the next spare, first."""
+        view = await self.relays.failover()
+        if (view.mode_on and view.acting == relay.id) or relay_ipv4(relay) in view.held:
+            raise InvalidOperation("на relay указывают DNS-имена", key="relay_carries_names", params={"name": relay.name})
 
     def _ensure_idle(self, relay: Relay) -> None:
         if relay.id in self._busy:
@@ -3118,149 +3149,189 @@ class RelayService:
         if agent_uninstalled(agent) and request != "uninstall":
             raise RelayAgentError("relay уже снят с хоста", key="relay_agent_uninstalled")
         client = self._require_client()
-        extra = (agent.ssh_host.lower(), agent.ssh_port)
-        via = await self._jump_to(extra) if through_hub else await self._route(relay)
-        try:
-            return await _agent_call(
-                client, agent.ssh_host, agent.ssh_port, request, alias=f"vpn-relay-{relay.id}",
-                host_key=agent.host_key, timeout=timeout, via=via, stdin=stdin,
-            )
-        except RelaySshError as exc:
-            if via is None or exc.key not in _JUMP_RESYNC_KEYS:
-                raise
-            # The hub refused the forward: its jump line is not what the bot last
-            # wrote (the hub re-installed, edited by hand). Write it again, once.
-            logger.info("Relay %s: the hub refused the forward — rewriting its jump line", relay.name)
-            via = await self._jump_to(extra if through_hub else None, force=True)
+
+        async def ask(via: JumpHost | None) -> AgentReply:
             return await _agent_call(
                 client, agent.ssh_host, agent.ssh_port, request, alias=f"vpn-relay-{relay.id}",
                 host_key=agent.host_key, timeout=timeout, via=via, stdin=stdin,
             )
 
-    # ── through the hub ───────────────────────────────────────────────────────
+        if not through_hub and not await self._behind(relay):
+            return await ask(None)
+        extra = (agent.ssh_host.lower(), agent.ssh_port) if through_hub else None
+        try:
+            return await self._through(relay, ask, extra=extra)
+        except ServiceError as exc:
+            if through_hub or relay.via_hub or exc.key not in _JUMP_NEXT_KEYS | {"relay_hub_route_no_hub"}:
+                raise
+            # No external relay lets the call pass and nothing was asked of this one yet. The
+            # names being at a spare does not mean main cannot reach it: with every external
+            # relay dead only this way tells that main is back (services/fallback_auto.py).
+            try:
+                return await ask(None)
+            except RelaySshError:
+                raise exc from None
+
+    # ── through an external relay («hub» in the names below) ──────────────────
+
+    async def _behind(self, relay: Relay) -> bool:
+        """The bot reaches this relay's agent through an external one now."""
+        return self.behind_hub(relay, mode_on=await self.relays.fallback_mode_on())
 
     def behind_hub(self, relay: Relay, *, mode_on: bool) -> bool:
-        """The bot reaches this relay's agent through the hub: not a hub, an agent
-        that is still installed, and «через hub» or the fallback mode."""
+        """«Через hub» on the card, or the DNS names are at a spare — main is cut off from
+        Russia then — and the relay is not known to stand abroad."""
         return (
-            not relay.is_hub
-            and relay.agent is not None
+            relay.agent is not None
             and not agent_uninstalled(relay.agent)
-            and (relay.via_hub or mode_on)
+            and (relay.via_hub or (mode_on and not relay.external))
         )
 
     async def route_info(self, relay: Relay) -> RouteInfo:
         """How calls to *relay*'s agent go right now (its card says so)."""
-        if relay.is_hub or relay.agent is None:
+        if not await self._behind(relay):
             return RouteInfo(via_hub=False)
-        if relay.via_hub:
-            return RouteInfo(via_hub=True, reason="flag", hub=await self._hub())
-        if await self.relays.fallback_mode_on():
-            return RouteInfo(via_hub=True, reason="mode", hub=await self._hub())
-        return RouteInfo(via_hub=False)
+        hosts = await self._jump_hosts(relay, need=False)
+        return RouteInfo(via_hub=True, reason="flag" if relay.via_hub else "mode", hub=hosts[0] if hosts else None)
 
-    async def _hub(self) -> Relay | None:
-        """THE hub (services.relay.select_hub) when it can carry the jump: an agent
-        that is still installed."""
-        hub = select_hub(await self.relays.list_hubs())
-        if hub is None or hub.agent is None or agent_uninstalled(hub.agent):
-            return None
-        return hub
+    async def _jump_hosts(self, relay: Relay | None = None, *, need: bool = True) -> list[Relay]:
+        """The external relays a call to *relay* can go through, the one to try first: the
+        spare in use, then the admin's order, those that look dead last. Not one that is
+        itself reached through another. *need*: refused when there is none."""
+        hosts = [r for r in spare_order(await self.relays.list_all(), await self.relays.failover())
+                 if not r.via_hub and (relay is None or r.id != relay.id)]
+        if not hosts and need:
+            raise RelaySshError("нет внешнего relay для пути через hub", key="relay_hub_route_no_hub")
+        return sorted(hosts, key=lambda r: self.looks_dead(r.id))
 
-    async def _route(self, relay: Relay) -> JumpHost | None:
-        """How a call to *relay* goes: None — directly; a :class:`JumpHost` — through
-        the hub (refused when the relay is behind the hub and there is none)."""
-        if relay.is_hub or relay.agent is None:
-            return None
-        if not relay.via_hub and not await self.relays.fallback_mode_on():
-            return None
-        return await self._jump_to(None)
+    async def _through(
+        self, relay: Relay, ask: Callable[[JumpHost | None], Awaitable[AgentReply]], *, extra: tuple[str, int] | None,
+    ) -> AgentReply:
+        """*ask* through the first external relay that lets the call pass: one that cannot be
+        reached, or does not reach the relay, gives way to the next (nothing was asked of the
+        relay then). One whose jump line is not what the bot last wrote (installed anew,
+        edited by hand) gets it again, once."""
+        first: ServiceError | None = None
+        for host in (await self._jump_hosts(relay))[:JUMP_TRIES]:
+            for force in (False, True):
+                try:
+                    return await ask(await self._jump_to(host, extra, force=force))
+                except ServiceError as exc:
+                    if exc.key not in _JUMP_NEXT_KEYS:
+                        raise
+                    first = first or exc
+                    if exc.key not in _JUMP_RESYNC_KEYS:
+                        break
+                    logger.info("Relay %s: %s refused the forward — %s", relay.name, host.name,
+                                "rewriting its jump line" if not force else "again")
+        assert first is not None
+        raise first
 
-    async def _jump_to(self, extra: tuple[str, int] | None, *, force: bool = False) -> JumpHost:
-        sync = await self.sync_hub_jump(extra=extra, force=force)
-        hub = sync.hub
-        if hub is None or hub.agent is None:
-            raise RelaySshError("нет hub для пути через hub", key="relay_hub_route_no_hub")
+    async def _jump_to(self, host: Relay, extra: tuple[str, int] | None = None, *, force: bool = False) -> JumpHost:
+        assert host.agent is not None
+        opens = await self.jump_opens(extra)
+        async with self._jump_lock:
+            await self._sync_jump(None, host, opens, force=force)
         return JumpHost(
-            host=hub.agent.ssh_host,
-            port=hub.agent.ssh_port,
-            alias=f"vpn-relay-{hub.id}",
-            host_key=hub.agent.host_key,
-            opens=frozenset(sync.opens),
+            host=host.agent.ssh_host,
+            port=host.agent.ssh_port,
+            alias=f"vpn-relay-{host.id}",
+            host_key=host.agent.host_key,
+            opens=frozenset(opens),
         )
 
     async def jump_opens(self, extra: tuple[str, int] | None = None) -> tuple[tuple[str, int], ...]:
-        """``ssh_host:ssh_port`` of every relay behind the hub (+ *extra*), sorted."""
-        mode_on = await self.relays.fallback_mode_on()
+        """``ssh_host:ssh_port`` of every relay a call may have to go through another one to
+        (+ *extra*), sorted: those behind the hub now, and while the failover is in use every
+        relay in Russia — the line is there before main is cut off, not after."""
+        view = await self.relays.failover()
         opens = {
             (relay.agent.ssh_host.lower(), relay.agent.ssh_port)
             for relay in await self.relays.list_all()
-            if relay.agent is not None and self.behind_hub(relay, mode_on=mode_on)
+            if relay.agent is not None and (
+                self.behind_hub(relay, mode_on=view.mode_on)
+                or (view.in_use and relay.internal and not agent_uninstalled(relay.agent)))
         }
         opens |= self._jump_pairing
         if extra is not None:
             opens.add(extra)
         return tuple(sorted(opens))
 
-    async def sync_hub_jump(
-        self, actor_user_id: int | None = None, *, extra: tuple[str, int] | None = None, force: bool = False
-    ) -> JumpSync:
-        """Make the hub's jump line open exactly the relays behind it (+ *extra*, a
-        relay being paired). One agent call on the hub (reached directly) — none
-        when the line is already what the bot last wrote, unless *force*."""
-        async with self._jump_lock:
-            hub = await self._hub()
-            if hub is None:
-                return JumpSync(hub=None, opens=())
-            opens = await self.jump_opens(extra)
-            public = self._require_jump_keys().ensure()
-            if not force and self._jump_written.get(hub.id) == (public, opens):
-                return JumpSync(hub=hub, opens=opens)
-            reply = self._require_ok(await self._call(hub, jump_request(public, opens), timeout=60.0), hub)
-            self._jump_written = {hub.id: (public, opens)}
+    async def _sync_jump(
+        self, actor_user_id: int | None, host: Relay, opens: tuple[tuple[str, int], ...], *, force: bool,
+    ) -> None:
+        """*host*'s jump line opens exactly *opens* (under the jump lock). No agent call when
+        the line is already what the bot last wrote, unless *force*, and none to take a line
+        away where there is none."""
+        public = self._require_jump_keys().ensure()
+        written = self._jump_written.get(host.id)
+        if not force and written == (public, opens):
+            return
+        assert host.agent is not None
+        if not opens and written is None and not (host.agent.last_status or {}).get("jump"):
+            return
+        reply = self._require_ok(await self._call(host, jump_request(public, opens), timeout=60.0), host)
+        self._jump_written[host.id] = (public, opens)
         result = reply.payload.get("jump")
         changed = bool(result.get("changed")) if isinstance(result, dict) else False
         if changed or actor_user_id is not None:
             await self._audit(
-                actor_user_id, "relay_hub_jump_synced", hub.id,
-                {"hub": hub.name, "open": [f"{host}:{port}" for host, port in opens], "changed": changed},
+                actor_user_id, "relay_hub_jump_synced", host.id,
+                {"hub": host.name, "open": [f"{name}:{port}" for name, port in opens], "changed": changed},
             )
-        return JumpSync(hub=hub, opens=opens, changed=changed)
 
-    async def drop_hub_jump(self, actor_user_id: int | None, relay: Relay) -> bool:
-        """``jump-off`` on a relay that stops being the hub: its jump line goes. True
-        when the agent answered."""
-        if relay.agent is None or agent_uninstalled(relay.agent) or self.client is None:
-            return False
+    async def sync_jumps(self, actor_user_id: int | None = None, *, force: bool = False) -> JumpSync:
+        """The jump line of EVERY external relay, one after another; one that does not answer
+        does not keep the others from theirs (a call through it writes it then)."""
+        opens = await self.jump_opens()
+        done: list[Relay] = []
+        error: ServiceError | None = None
+        async with self._jump_lock:
+            for host in await self._jump_hosts(need=False):
+                try:
+                    await self._sync_jump(actor_user_id, host, opens, force=force)
+                    done.append(host)
+                except ServiceError as exc:
+                    logger.warning("Relay %s: its jump line was not written: %s", host.name, exc)
+                    error = error or exc
+        for relay in await self.managed_relays():
+            if not relay.external or relay.via_hub:
+                await self._drop_jump(relay)
+        return JumpSync(opens=opens, hubs=tuple(done), error=error)
+
+    async def _drop_jump(self, relay: Relay) -> None:
+        """No call goes through this relay (any more): its line goes, asked for once."""
+        assert relay.agent is not None
+        written = self._jump_written.get(relay.id)
+        reported = (relay.agent.last_status or {}).get("jump")
+        has = bool(written[1]) if written is not None else isinstance(reported, dict) and bool(reported.get("open"))
+        if not has:
+            return
         try:
-            reply = self._require_ok(await self._call(relay, "jump-off", timeout=60.0), relay)
+            public = self._require_jump_keys().ensure()
+            self._require_ok(await self._call(relay, jump_request(public, ()), timeout=60.0), relay)
         except ServiceError as exc:
-            logger.warning("Relay %s: jump-off failed: %s", relay.name, exc)
-            return False
-        self._jump_written.pop(relay.id, None)
-        await self._audit(actor_user_id, "relay_hub_jump_removed", relay.id,
-                          {"hub": relay.name, "changed": bool((reply.payload.get("jump") or {}).get("changed"))})
-        return True
+            logger.warning("Relay %s: its jump line was not removed: %s", relay.name, exc)
+            return
+        self._jump_written[relay.id] = (public, ())
+        await self._audit(None, "relay_hub_jump_synced", relay.id, {"hub": relay.name, "open": [], "changed": True})
 
-    async def sync_hub_jump_quietly(self) -> None:
-        """:meth:`sync_hub_jump` where a failure must not undo what was done (logged;
-        the next call through the hub writes the line again)."""
+    async def sync_jumps_quietly(self) -> None:
+        """:meth:`sync_jumps` where a failure must not undo what was done (logged)."""
         if getattr(self.client, "jump_keys", None) is None:
             return
         try:
-            await self.sync_hub_jump()
+            await self.sync_jumps()
         except ServiceError as exc:
-            logger.warning("The hub's jump line was not written: %s", exc)
+            logger.warning("The jump lines were not written: %s", exc)
 
     async def set_via_hub(self, actor_user_id: int, relay_id: int, on: bool) -> ViaHubResult:
-        """«Через hub»: the bot reaches this relay's agent through the hub, always."""
+        """«Через hub»: the bot always reaches this relay's agent through an external one."""
         await self.users.require_superadmin(actor_user_id)
         async with self._lock:
             relay = await self._require_managed(relay_id)
-            if relay.is_hub:
-                raise InvalidOperation("relay — hub", key="relay_via_hub_is_hub", params={"name": relay.name})
-            if on and await self._hub() is None:
-                raise InvalidOperation("нет hub", key="relay_hub_route_no_hub", params={"name": relay.name})
+            if on:
+                await self._jump_hosts(relay)  # refused when there is none
             if relay.via_hub == on:
                 return ViaHubResult(relay=relay)
             await self.relays.set_via_hub(relay.id, on, now=self.clock.now(), updated_by=actor_user_id)
@@ -3268,10 +3339,10 @@ class RelayService:
             after = await self._require(relay.id)
         await self._audit(actor_user_id, "relay_via_hub_changed", relay.id, {"name": relay.name, "via_hub": on})
         try:
-            await self.sync_hub_jump(actor_user_id)
+            error = (await self.sync_jumps(actor_user_id)).error
         except ServiceError as exc:
-            return ViaHubResult(relay=after, sync_error=exc)
-        return ViaHubResult(relay=after)
+            error = exc
+        return ViaHubResult(relay=after, sync_error=error)
 
     async def _checks_through(
         self, ssh_host: str, ssh_port: int, alias: str, host_key: str, via: JumpHost

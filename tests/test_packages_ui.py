@@ -7,7 +7,7 @@
 * The handlers: SUPERADMIN only; main's upgrade is the wizard's ``packages`` mode behind
   TOTP ``wizard_packages`` (never while another run is active); a relay's is
   ``packages_relay``; the setting cycles behind ``packages_settings``; «all relays» go the
-  edges first and the hub last.
+  one that carries the others' traffic last.
 """
 
 from __future__ import annotations
@@ -304,11 +304,11 @@ async def test_a_relay_starts_there(tmp_path: Path) -> None:
     await world.settle()
 
 
-async def test_all_relays_go_the_edges_first_and_the_hub_last(tmp_path: Path) -> None:
-    hub = replace(managed(2, "hub", summary()), role="hub")
-    world, services = env(tmp_path, relays=[hub, managed(5, "ru5", summary()), managed(3, "ru3", summary())])
+async def test_of_all_relays_the_one_that_carries_the_others_goes_last(tmp_path: Path) -> None:
+    world, services = env(tmp_path, relays=[managed(2, "he2", summary()), managed(5, "ru5", summary()), managed(3, "ru3", summary())])
     from services.relays import RelayPackagesRefused
 
+    world.relays.carrying = {2}
     for relay_id in (2, 3, 5):
         world.relays.upgrade[relay_id] = RelayPackagesRefused("busy", refused="busy", relay=str(relay_id))
     await admin_packages.packages_all_relays(Callback("pkg:all:security"), fsm(), services)  # type: ignore[arg-type]

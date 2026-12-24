@@ -3,8 +3,8 @@
 
 Main reboots on days 5, 10, 15, 20, 25, 30 at 01:00 UTC (deploy/host/systemd/even-day-reboot.timer).
 A relay runs the same units, its timer moved by ``RELAY_REBOOT_OFFSET_MIN`` of its .env
-(0..MAX_OFFSET minutes after 01:00; absent = DEFAULT_OFFSET), so main, the hub and the edges
-never reboot at once — the bot gives each relay 30 min x its place, the hub last.
+(0..MAX_OFFSET minutes after 01:00; absent = DEFAULT_OFFSET), so main and the relays
+never reboot at once — the bot gives each relay 30 min x its place, the spare server last.
 
     vpn-relay-reboot render --template FILE [--env FILE]
         the timer drop-in (deploy/host/systemd/even-day-reboot-offset.conf with @REBOOT_TIME@

@@ -71,8 +71,8 @@ class MtProtoService:
         self.accesses = accesses
         self.users = users
         self.settings = settings
-        # THE public address of the proxy now (services/proxy_endpoint.py): the hub's
-        # IPv4 in the fallback mode, MTPROTO_HOST otherwise.
+        # THE public address of the proxy now (services/proxy_endpoint.py): the spare
+        # server's IPv4 while the DNS names are there, MTPROTO_HOST otherwise.
         self.endpoints = endpoints or ProxyEndpoints(settings)
         self.clock = clock
         self.audit = audit

@@ -1,4 +1,6 @@
-"""Managing RU relays THROUGH the hub (docs/relay.md «Управление RU-relay через hub»).
+"""Managing the relays in Russia THROUGH an external one (docs/relay.md «Managing a relay
+through another one»). The relay on the way is called the hub in the code and here; no relay
+HAS such a role: it is the first external one that lets the call pass.
 
 Pinned:
 
@@ -19,11 +21,12 @@ Pinned:
   input-confirm`` as a direct child (never systemd-run); the relay service sends it
   from the card, after ``update`` and in the health loop when ``status`` reports
   PENDING CONFIRM.
-* **Routing** (services/relays.py) — «через hub» and the fallback mode route every
-  relay but a hub through the hub, the hub's jump line opens exactly those relays,
-  a pairing in the fallback mode says hello through the hub (the address opened for
-  it, the relay's own check instead of the outside probes), and no hub = a clear
-  refusal.
+* **Routing** (services/relays.py) — the flag on the card, and the DNS names being at a
+  spare, route every relay that is not abroad through an external one: the spare first,
+  the next one when it does not let the call pass, directly when none does. Every
+  external relay's jump line opens exactly those relays; a pairing meanwhile says hello
+  the same way (the address opened for it, the relay's own check instead of the outside
+  probes).
 """
 
 from __future__ import annotations
@@ -52,7 +55,7 @@ from adapters.clock import ClockProvider
 from adapters.shell_runner import ShellRunner
 from config import validators
 from db.database import CURRENT_SCHEMA_VERSION, Database
-from models.dto import RELAY_ROLE_HUB, RelayAgent
+from models.dto import RelayAgent
 from repositories.relays import RelayRepository
 from services.service_text import DETAILS_OPEN, say
 from services.errors import InvalidOperation, ServiceError
@@ -80,6 +83,7 @@ HUB_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHubHostKeyHubHostKeyHubHostKeyHu
 RELAY_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUm"
 OTHER_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAnotherKeyAnotherKeyAnotherKeyAnother0"
 HUB_IP = "198.51.100.9"
+HUB2_IP = "203.0.113.10"
 RU_IP = "203.0.113.50"
 RU2_IP = "203.0.113.60"
 NOW = "2026-11-18T00:00:00+00:00"
@@ -814,7 +818,7 @@ class World:
             source_root=root, tcp_probe=tcp, udp_probe=udp, resolve=resolve,
         )
         self.hub = await self._relay("he1", HUB_IP, host_key=HUB_KEY, port=2202)
-        await self.repo.set_role(self.hub.id, RELAY_ROLE_HUB, now=NOW, updated_by=None)
+        await self.repo.set_location(self.hub.id, "external", now=NOW, updated_by=None)
         self.hub = await self.repo.get_by_id(self.hub.id)
         self.ru1 = await self._relay("ru1", RU_IP)
         self.ru2 = await self._relay("ru2", RU2_IP)
@@ -828,7 +832,15 @@ class World:
         )
 
     async def mode(self, on: bool) -> None:
+        """The DNS names at the spare he1, or back at main."""
         await self.db.set_meta("failover_mode", "on" if on else "off")
+        await self.db.set_meta("failover_spare", str(self.hub.id) if on else "")
+
+    async def second(self) -> Any:
+        """Another relay abroad."""
+        relay = await self._relay("he2", HUB2_IP, host_key=HUB_KEY)
+        await self.repo.set_location(relay.id, "external", now=NOW, updated_by=None)
+        return await self.repo.get_by_id(relay.id)
 
     async def close(self) -> None:
         await self.db.close()
@@ -874,7 +886,7 @@ async def test_via_hub_routes_that_relay_through_the_hub_and_opens_exactly_it(wo
     assert _jump_requests(world) == ["jump-off"]
 
 
-async def test_the_fallback_mode_routes_every_relay_but_the_hub(world: World) -> None:
+async def test_with_the_names_at_a_spare_every_relay_not_abroad_goes_through_it(world: World) -> None:
     await world.mode(True)
     for relay in (world.ru1, world.ru2, world.hub):
         await world.service.agent_status(ADMIN, relay.id)
@@ -890,22 +902,68 @@ def BLOB_OF(world: World) -> str:  # noqa: N802 — reads like a constant in the
     return world.client.jump_keys.public_key().split()[1]
 
 
-async def test_a_relay_behind_the_hub_without_a_hub_is_refused_clearly(world: World) -> None:
-    await world.repo.set_role(world.hub.id, "edge", now=NOW, updated_by=None)
-    await world.mode(True)
-    with pytest.raises(RelaySshError) as exc:
-        await world.service.agent_status(ADMIN, world.ru1.id)
-    assert exc.value.key == "relay_hub_route_no_hub"
-    assert world.client.calls == []
-    with pytest.raises(InvalidOperation) as refused:
-        await world.service.set_via_hub(ADMIN, world.ru2.id, True)
-    assert refused.value.key == "relay_hub_route_no_hub"
-
-
-async def test_the_hub_itself_cannot_be_put_behind_the_hub(world: World) -> None:
-    with pytest.raises(InvalidOperation) as exc:
+async def test_with_no_external_relay_the_flag_is_refused_and_the_mode_goes_directly(world: World) -> None:
+    with pytest.raises(ServiceError) as itself:
         await world.service.set_via_hub(ADMIN, world.hub.id, True)
-    assert exc.value.key == "relay_via_hub_is_hub"
+    assert itself.value.key == "relay_hub_route_no_hub", "through itself is no way"
+    await world.service.set_via_hub(ADMIN, world.ru2.id, True)
+    await world.repo.set_location(world.hub.id, "internal", now=NOW, updated_by=None)
+    with pytest.raises(ServiceError) as refused:
+        await world.service.set_via_hub(ADMIN, world.ru1.id, True)
+    assert refused.value.key == "relay_hub_route_no_hub"
+    world.client.calls.clear()
+    with pytest.raises(RelaySshError) as flagged:
+        await world.service.agent_status(ADMIN, world.ru2.id)
+    assert flagged.value.key == "relay_hub_route_no_hub" and world.client.calls == [], "the admin said never directly"
+    await world.mode(True)
+    assert (await world.service.agent_status(ADMIN, world.ru1.id)).ok
+    assert world.client.requests() == [(RU_IP, "status", None)], "nobody to go through: main may reach it itself"
+
+
+async def test_an_external_relay_that_lets_nothing_pass_gives_way_to_the_next(world: World) -> None:
+    await world.second()
+    await world.mode(True)
+    await world.service.sync_jumps()
+    assert [(c["host"], _open_of(c["request"])) for c in world.client.calls] == [
+        (HUB_IP, f"{RU_IP}:22,{RU2_IP}:22"), (HUB2_IP, f"{RU_IP}:22,{RU2_IP}:22"),
+    ], "both are ready before they are needed"
+    world.client.calls.clear()
+    world.client.errors = [RelaySshError("no route", key="relay_ssh_jump_connect")]
+    assert (await world.service.agent_status(ADMIN, world.ru1.id)).ok
+    assert world.client.requests() == [(RU_IP, "status", HUB_IP), (RU_IP, "status", HUB2_IP)]
+    # One that looks dead is asked last.
+    world.client.calls.clear()
+    world.service.looks_dead = lambda relay_id: relay_id == world.hub.id
+    await world.service.agent_status(ADMIN, world.ru1.id)
+    assert world.client.requests() == [(RU_IP, "status", HUB2_IP)]
+
+
+async def test_with_every_external_relay_dead_main_tries_itself(world: World) -> None:
+    await world.second()
+    await world.mode(True)
+    await world.service.sync_jumps()
+    world.client.calls.clear()
+    dead = [RelaySshError(f"{n}", key="relay_ssh_failed") for n in range(2)]
+    world.client.errors = list(dead)
+    assert (await world.service.agent_status(ADMIN, world.ru1.id)).ok
+    assert world.client.requests() == [(RU_IP, "status", HUB_IP), (RU_IP, "status", HUB2_IP), (RU_IP, "status", None)]
+    # Not reached that way either: the reason is the one of the way it should have gone.
+    world.client.errors = [*dead, RelaySshError("direct", key="relay_ssh_failed")]
+    with pytest.raises(RelaySshError) as error:
+        await world.service.agent_status(ADMIN, world.ru1.id)
+    assert error.value is dead[0]
+
+
+async def test_an_answer_that_did_not_come_is_not_asked_for_another_way(world: World) -> None:
+    """The request may have reached the relay: an `apply` is never sent twice."""
+    await world.second()
+    await world.mode(True)
+    await world.service.sync_jumps()
+    world.client.calls.clear()
+    world.client.errors = [RelaySshError("late", key="relay_ssh_timeout")]
+    with pytest.raises(RelaySshError):
+        await world.service.change_forward(ADMIN, world.ru1.id, target_host="vpn.example.com", tcp="443", udp="443")
+    assert len(world.client.requests()) == 1
 
 
 async def test_a_refused_forward_rewrites_the_hubs_line_once(world: World) -> None:
@@ -938,7 +996,7 @@ async def test_a_health_poll_during_a_pairing_keeps_its_address_open(world: Worl
         if request.startswith("hello"):
             # A health poll of ru1 lands in the middle of the pairing: its route
             # rewrites the hub's line (forced, as after a refused forward).
-            await world.service.sync_hub_jump(force=True)
+            await world.service.sync_jumps(force=True)
         return await real_call(host, port, request, **kwargs)
 
     world.client.call = hello_with_a_poll  # type: ignore[method-assign]
@@ -957,17 +1015,37 @@ async def test_a_health_poll_during_a_pairing_keeps_its_address_open(world: Worl
     assert (new_ip, 22) in check["via"].opens
 
 
-async def test_the_switch_of_the_fallback_mode_follows_on_the_hubs_line(world: World) -> None:
+async def test_the_switch_of_the_names_follows_on_the_external_relays_line(world: World) -> None:
     await world.mode(True)
-    await world.service.sync_hub_jump_quietly()
+    await world.service.sync_jumps_quietly()
     await world.mode(False)
-    await world.service.sync_hub_jump_quietly()
+    await world.service.sync_jumps_quietly()
     assert [_open_of(r) if r != "jump-off" else r for r in _jump_requests(world)] == [
         f"{RU_IP}:22,{RU2_IP}:22", "jump-off",
     ]
 
 
-async def test_a_pairing_in_the_fallback_mode_says_hello_through_the_hub(world: World) -> None:
+async def test_a_relay_that_is_not_abroad_any_more_loses_its_line(world: World) -> None:
+    other = await world.second()
+    await world.mode(True)
+    await world.service.sync_jumps_quietly()
+    await world.repo.set_location(other.id, "internal", now=NOW, updated_by=None)
+    world.client.calls.clear()
+    await world.service.sync_jumps_quietly()
+    sent = [(host, request) for host, request, _ in world.client.requests()]
+    assert (HUB2_IP, "jump-off") in sent and (HUB_IP, "jump-off") not in sent
+    world.client.calls.clear()
+    await world.service.sync_jumps_quietly()
+    assert world.client.calls == [], "asked for once"
+    # The bot restarted meanwhile: the relay's own report says that the line is there.
+    world.service._jump_written.clear()
+    status = {"jump": {"open": [f"{RU_IP}:22"]}}
+    assert await world.repo.record_agent_status(other.id, status, now=NOW, agent_version="17")
+    await world.service.sync_jumps_quietly()
+    assert (HUB2_IP, "jump-off") in [(host, request) for host, request, _ in world.client.requests()]
+
+
+async def test_a_pairing_with_the_names_at_a_spare_says_hello_through_it(world: World) -> None:
     await world.mode(True)
     issued = await world.service.issue_new(ADMIN, name="ru3", host="ru3.example.net", target_host="vpn.example.com")
     new_ip = "203.0.113.70"
@@ -1102,9 +1180,8 @@ async def test_the_card_offers_via_hub_and_confirm_and_says_how_the_agent_is_rea
         return {b.callback_data or "": b.text for row in markup.inline_keyboard for b in row}
 
     base = f"admin:relay:{world.ru1.id}"
-    assert buttons(world.ru1)[f"{base}:ag:hub"] == t("btn_relay_via_hub_off")
+    assert buttons(world.ru1)[f"{base}:ag:hub"] == t("btn_relay_via_off")
     assert f"{base}:ag:hub" not in buttons(world.ru1, fallback=False)
-    assert f"admin:relay:{world.hub.id}:ag:hub" not in buttons(world.hub), "a hub is reached directly"
     assert f"{base}:ag:inconf" not in buttons(world.ru1)
 
     await world.repo.record_agent_status(world.ru1.id, {"input_status": PENDING}, now=NOW, agent_version="1")
@@ -1112,10 +1189,10 @@ async def test_the_card_offers_via_hub_and_confirm_and_says_how_the_agent_is_rea
     ru1 = await world.repo.get_by_id(world.ru1.id)
     assert ru1 is not None
     found = buttons(ru1)
-    assert found[f"{base}:ag:hub"] == t("btn_relay_via_hub_on")
+    assert found[f"{base}:ag:hub"] == t("btn_relay_via_on")
     assert found[f"{base}:ag:inconf"] == t("btn_relay_input_confirm")
     text = relay_card_text(ru1, active_keys=0, probe=None, route=await world.service.route_info(ru1))
-    assert t("relay_route_hub_flag", hub="he1 · he1") in text
+    assert t("relay_route_flag", relay="he1 · he1") in text
     assert say(PENDING).partition(DETAILS_OPEN)[0] in text and "ждёт подтверждения" in text
 
 

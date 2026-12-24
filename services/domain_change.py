@@ -15,7 +15,7 @@ a tick hook of the wizard's monitor) into ``<HELPER_STAGING_ROOT>/wizard/<run>.<
 
   stage=add
     plan    what the bot would change: the A records of the new names (owned, purpose
-            ``host``; the hub's origin keeps ``fallback_origin``) → main's IPv4, the failover
+            ``host``; the relays' origin keeps ``fallback_origin``) → main's IPv4, the failover
             set's new names, the direct links' name, every relay with an agent (its forward
             to an old name, its RELAY_CHECK_SNI), and what it cannot (a relay without an
             agent, an agent too old for ``check-sni``)
@@ -78,7 +78,7 @@ from config.settings import Settings
 from models.dto import FailoverName, OwnedDnsRecord, Relay, WizardRun
 from models.enums import AuditEntityType
 from repositories.dns_records import DnsRecordsRepository
-from repositories.failover import FailoverRepository
+from repositories.failover import META_DOMAIN_JOURNAL, META_ORIGIN, FailoverRepository
 from repositories.relays import RelayRepository
 from services.audit import AuditService
 from services.cert import CertService
@@ -97,7 +97,7 @@ logger = logging.getLogger(__name__)
 MODE = "domain"
 META_STATE = "domain_change"
 META_PLAN = "domain_plan"
-META_JOURNAL = "domain_journal"
+META_JOURNAL = META_DOMAIN_JOURNAL
 META_SNI_COUNTS = "domain_sni_counts"
 META_SUB_HOSTS = "domain_sub_hosts"
 STATS_HELPER = Path("/usr/local/sbin/vpn-bot-domain-stats")
@@ -230,16 +230,18 @@ class _Journal:
     created: list[dict[str, Any]] = field(default_factory=list)
     set_added: list[dict[str, Any]] = field(default_factory=list)
     direct: dict[str, Any] | None = None
+    origin: dict[str, Any] | None = None
     relays: list[dict[str, Any]] = field(default_factory=list)
     deleted: list[dict[str, Any]] = field(default_factory=list)
     set_removed: list[dict[str, Any]] = field(default_factory=list)
 
     def empty(self) -> bool:
-        return not (self.created or self.set_added or self.direct or self.relays or self.deleted or self.set_removed)
+        return not (self.created or self.set_added or self.direct or self.origin or self.relays or self.deleted or self.set_removed)
 
     def dump(self) -> str:
         return json.dumps({"run": self.run, "stage": self.stage, "old": self.old, "new": self.new,
                            "created": self.created, "set_added": self.set_added, "direct": self.direct,
+                           "origin": self.origin,
                            "relays": self.relays, "deleted": self.deleted, "set_removed": self.set_removed},
                           sort_keys=True)
 
@@ -628,7 +630,7 @@ class DomainChangeService:
         warnings: list[str] = []
         blocking: list[str] = []
         if await self.failover.mode_on():
-            blocking.append("the fallback mode is ON: the failover set points at the hub — switch it off first")
+            blocking.append("the DNS names point at the spare server — return them to main first")
         owned: list[OwnedDnsRecord] = await self.records.list_all()
         set_names: list[FailoverName] = await self.failover.list_names()
         agents = await self._agents()
@@ -718,15 +720,21 @@ class DomainChangeService:
         direct_after = mapped(direct, old, new) if direct else None
         if direct_after:
             lines.append(f"direct links: {direct} → {direct_after}")
+        origin = await self.failover.get_setting(META_ORIGIN)
+        origin_after = mapped(origin, old, new) if origin else None
+        if origin_after:
+            lines.append(f"the relays' origin: {origin} → {origin_after}")
         relay_steps: list[dict[str, Any]] = []
         for relay in agents:
             assert relay.agent is not None
             target = mapped(relay.agent.target_host, old, new)
+            if target and origin and relay.external and (target in in_set or target in set_new):
+                # A relay abroad never forwards to a name the bot may point at a relay.
+                target = origin_after or origin
             if target:
                 relay_steps.append({"id": relay.id, "name": relay.name, "what": "forward", "before": relay.agent.target_host,
-                                    "after": target, "hub": relay.is_hub})
-                lines.append(f"relay {relay.name}{' (hub)' if relay.is_hub else ''}: forwards to {relay.agent.target_host} "
-                             f"→ {target}")
+                                    "after": target})
+                lines.append(f"relay {relay.name}: forwards to {relay.agent.target_host} → {target}")
             sni = self._check_sni_of(relay)
             if sni is None or self._agent_version(relay) < AGENT_CHECK_SNI:
                 warnings.append(f"relay {relay.name}: its agent is older than check-sni — its TLS check keeps the old "
@@ -741,8 +749,8 @@ class DomainChangeService:
         if not agents:
             warnings.append("no relay with an agent: verify cannot check the new name from outside (the host's own "
                             "TLS check only)")
-        plan.update(records=records, set_add=set_add, direct=direct_after, main=main, relays=relay_steps)
-        return len(records) + len(set_add), int(bool(direct_after)) + len(relay_steps)
+        plan.update(records=records, set_add=set_add, direct=direct_after, main=main, relays=relay_steps, origin=origin_after)
+        return len(records) + len(set_add), int(bool(direct_after)) + int(bool(origin_after)) + len(relay_steps)
 
     async def _plan_finish(
         self, old: str, new: str, owned: Sequence[OwnedDnsRecord], set_names: Sequence[FailoverName],
@@ -752,13 +760,16 @@ class DomainChangeService:
         for r in delete:
             lines.append(f"A record (the bot's, {r.purpose}): {r.name} — "
                          + ("deleted at Cloudflare" if not r.adopted else "adopted: the bot lets go, the record stays"))
+        origin = await self.failover.get_setting(META_ORIGIN)
+        if origin and under(origin, old):
+            blocking.append(f"the relays' origin {origin} is still on the old domain — set another one first")
         in_set = {n.name for n in set_names}
         remove = [n for n in set_names if under(n.name, old)]
         for n in remove:
             twin = mapped(n.name, old, new)
             lines.append(f"failover set: − {n.name}" + ("" if twin in in_set else " (no new twin in the set)"))
             if n.applied == "failover":
-                blocking.append(f"failover set: {n.name} points at the hub — switch the fallback mode off first")
+                blocking.append(f"failover set: {n.name} points at the spare server — return the names to main first")
         direct = await self.failover.direct_host()
         if direct and under(direct, old):
             blocking.append(f"direct links are still on {direct} — «Добавить новый домен» moves them")
@@ -802,6 +813,7 @@ class DomainChangeService:
         return _Journal(run=run_id, stage=str(data.get("stage")), old=str(data.get("old")), new=str(data.get("new")),
                         created=list(data.get("created") or []), set_added=list(data.get("set_added") or []),
                         direct=data.get("direct") if isinstance(data.get("direct"), dict) else None,
+                        origin=data.get("origin") if isinstance(data.get("origin"), dict) else None,
                         relays=list(data.get("relays") or []), deleted=list(data.get("deleted") or []),
                         set_removed=list(data.get("set_removed") or []))
 
@@ -890,6 +902,13 @@ class DomainChangeService:
             except ServiceError as exc:
                 items.append(_item("red", "links", f"direct links → {plan['direct']}: {exc}"))
                 return {"ok": False, "items": items, "text": f"direct links: {exc}"}
+        if stage == "add" and plan.get("origin"):
+            before = await self.failover.get_setting(META_ORIGIN)
+            if journal.origin is None:
+                journal.origin = {"before": before, "after": plan["origin"]}
+                await self._save(journal)
+            await self.failover.set_setting(META_ORIGIN, str(plan["origin"]))
+            items.append(_item("green", "relay", f"the relays' origin: {before} → {plan['origin']}"))
         for step in plan.get("relays") or []:
             ok, text = await self._relay_step(run, journal, step)
             items.append(_item("green" if ok else "red", "relay", text))
@@ -934,14 +953,9 @@ class DomainChangeService:
             await self._save(journal)
         try:
             if step["what"] == "forward":
-                if step.get("hub"):
-                    reply = await self.relays.change_forward(None, relay.id, target_host=str(step["after"]),
-                                                             tcp=format_ports(relay.agent.tcp_ports),
-                                                             udp=format_ports(relay.agent.udp_ports), allow_hub=True)
-                else:
-                    reply = await self.relays.change_forward(run.started_by, relay.id, target_host=str(step["after"]),
-                                                             tcp=format_ports(relay.agent.tcp_ports),
-                                                             udp=format_ports(relay.agent.udp_ports))
+                reply = await self.relays.change_forward(run.started_by, relay.id, target_host=str(step["after"]),
+                                                         tcp=format_ports(relay.agent.tcp_ports),
+                                                         udp=format_ports(relay.agent.udp_ports), system=run.started_by is None)
                 live = reply.payload.get("live_target")
                 return True, f"relay {relay.name} forwards to {step['after']} ({live or '—'})"
             reply = await self.relays.set_check_sni(None, relay.id, str(step["after"]))
@@ -1057,6 +1071,8 @@ class DomainChangeService:
         """Every journaled write back (idempotent), in the reverse order."""
         restored: list[str] = []
         errors: list[str] = []
+        if journal.origin is not None:
+            await self.failover.set_setting(META_ORIGIN, str(journal.origin.get("before") or ""))
         for entry in reversed(journal.relays):
             step = {**entry, "before": entry["after"], "after": entry["before"]}
             if step["what"] == "sni" and not step["after"]:
@@ -1117,10 +1133,9 @@ class DomainChangeService:
             return False, f"relay {step['name']} is gone"
         try:
             if step["what"] == "forward":
-                hub = bool(step.get("hub"))
-                await self.relays.change_forward(None if hub else actor, relay.id, target_host=str(step["after"]),
+                await self.relays.change_forward(actor, relay.id, target_host=str(step["after"]),
                                                  tcp=format_ports(relay.agent.tcp_ports),
-                                                 udp=format_ports(relay.agent.udp_ports), allow_hub=hub)
+                                                 udp=format_ports(relay.agent.udp_ports), system=actor is None)
             else:
                 await self.relays.set_check_sni(None, relay.id, str(step["after"]))
         except ServiceError as exc:

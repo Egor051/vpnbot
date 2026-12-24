@@ -1,7 +1,7 @@
 """The «🛟 Режим фолбэка» screens (bot/handlers/admin_fallback.py, bot/fallback.py).
 
 Driven against the real FallbackService of tests/test_fallback_mode.py (SQLite,
-the in-memory Cloudflare, the hub's fake agent): what the admin sees, what each
+the in-memory Cloudflare, the spare's fake agent): what the admin sees, what each
 button does, and — above all — that the DNS API token typed into the chat is
 deleted at once and never echoed back.
 """
@@ -17,7 +17,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import InlineKeyboardMarkup
-from test_fallback_mode import HUB, MAIN, ORIGIN, TOKEN, ZONE, Fallback, _ready
+from test_fallback_mode import SPARE, MAIN, ORIGIN, TOKEN, ZONE, Fallback, _ready
 from test_ip_change import ip_world
 from test_relay import ADMIN
 
@@ -27,7 +27,8 @@ from bot.handlers import admin_fallback, admin_ipchange
 from bot.ipchange_views import name_tag as ipc_tag
 from bot.keyboards.admin_fallback import fallback_keyboard, name_tag, names_keyboard
 from bot.keyboards.admin_relays import relay_card_keyboard, relays_list_keyboard
-from bot.relays import relay_card_text
+from i18n import t
+from models.failover_settings import FailoverSettings
 from services.fallback import NameResult, Preflight, PreflightItem, SwitchReport
 
 pytestmark = pytest.mark.timeout(60)
@@ -77,8 +78,22 @@ def _fsm() -> FSMContext:
     return FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=ADMIN, user_id=ADMIN))
 
 
+class _Origins:
+    """The one call of services/relay_failover.py these screens make (its tests:
+    tests/test_relay_failover_service.py)."""
+
+    config = FailoverSettings()
+
+    def __init__(self, world: Fallback) -> None:
+        self.world = world
+
+    async def set_origin(self, actor: int, name: str) -> Any:
+        return await self.world.service.prepare_origin(actor, name)
+
+
 def _services(world: Fallback) -> Any:
-    return SimpleNamespace(fallback=world.service, users=world.service.users, totp=None, settings=world.settings)
+    return SimpleNamespace(fallback=world.service, users=world.service.users, totp=None, settings=world.settings,
+                           relay_failover=_Origins(world))
 
 
 def _callbacks(markup: InlineKeyboardMarkup) -> list[str]:
@@ -153,7 +168,7 @@ async def test_the_panel_and_every_callback_fits_telegram(world: Fallback) -> No
     callback = FakeCallback("admin:fb")
     await admin_fallback.fallback_panel(callback, _fsm(), _services(world))  # type: ignore[arg-type]
     text, markup = callback.message.edits[-1]
-    assert "he1" in text and ORIGIN in text and ZONE in text and MAIN in text and HUB in text
+    assert "he1" in text and ORIGIN in text and ZONE in text and MAIN in text and SPARE in text
     for data in _callbacks(markup):
         assert len(data.encode()) <= 64, data
     overview = await world.service.overview(ADMIN)
@@ -171,7 +186,7 @@ async def test_enable_through_the_buttons_then_the_relay_list_says_so(world: Fal
     run = FakeCallback("admin:fb:on:ok")
     await admin_fallback.fallback_switch(run, _fsm(), services)  # type: ignore[arg-type]
     final = run.message.edits[-1][0]
-    assert ZONE in final and HUB in final
+    assert ZONE in final and SPARE in final
     overview = await world.service.overview(ADMIN)
     assert overview.state == "on"
     assert "he1" in fallback_state_line(overview)
@@ -193,7 +208,7 @@ async def test_a_failing_preflight_is_shown_and_nothing_is_switched(world: Fallb
 
 
 async def test_names_through_the_buttons(world: Fallback) -> None:
-    await world.hub()
+    await world.spare()
     services = _services(world)
     screen = FakeCallback("admin:fb:names")
     await admin_fallback.fallback_names(screen, _fsm(), services)  # type: ignore[arg-type]
@@ -216,44 +231,48 @@ async def test_names_through_the_buttons(world: Fallback) -> None:
     assert await world.repo.list_names() == []
 
 
-async def test_make_hub_from_the_card_with_the_suggested_origin(world: Fallback) -> None:
-    relay = await world.relay("he1")
-    card = relay_card_keyboard(relay, fallback=True)
-    assert f"admin:fb:hub:{relay.id}" in _callbacks(card)
-    assert f"admin:fb:hub:{relay.id}" not in _callbacks(relay_card_keyboard(relay))
+async def test_the_origin_in_one_tap_and_the_old_hub_buttons_lead_to_the_screen(world: Fallback) -> None:
     services = _services(world)
-    start = FakeCallback(f"admin:fb:hub:{relay.id}")
-    await admin_fallback.fallback_hub_start(start, _fsm(), services)  # type: ignore[arg-type]
-    assert ORIGIN in start.message.answers[-1][0]
-    go = FakeCallback(f"admin:fb:hub:{relay.id}:sug")
-    await admin_fallback.fallback_hub_suggested(go, _fsm(), services)  # type: ignore[arg-type]
-    hub = await world.relays_repo.get_by_id(relay.id)
-    assert hub is not None and hub.is_hub
-    assert f"admin:fb:unhub:{relay.id}" in _callbacks(relay_card_keyboard(hub, fallback=True))
-    assert ORIGIN in relay_card_text(hub, active_keys=0, probe=None)
-    unhub = FakeCallback(f"admin:fb:unhub:{relay.id}")
-    await admin_fallback.fallback_hub_clear(unhub, _fsm(), services)  # type: ignore[arg-type]
-    assert not (await world.relays_repo.get_by_id(relay.id)).is_hub  # type: ignore[union-attr]
+    ask = FakeCallback("admin:fb:origin")
+    await admin_fallback.fallback_origin(ask, _fsm(), services)  # type: ignore[arg-type]
+    text, markup = ask.message.edits[-1]
+    assert t("fb_origin_none") in text and "admin:fb:origin:sug" in _callbacks(markup)
+    go = FakeCallback("admin:fb:origin:sug")
+    await admin_fallback.fallback_origin(go, _fsm(), services)  # type: ignore[arg-type]
+    assert await world.service.origin() == ORIGIN and world.cf.a(ORIGIN)[0]["content"] == MAIN
+    assert ORIGIN in go.message.edits[-1][0]
+    relay = await world.relay("he1", location="external")
+    assert not [data for data in _callbacks(relay_card_keyboard(relay, fallback=True)) if "hub:" in data]
+    for old in (f"admin:fb:hub:{relay.id}", f"admin:fb:hub:{relay.id}:sug", f"admin:fb:unhub:{relay.id}",
+                f"admin:fb:setup:hub:{relay.id}", f"admin:fb:setup:origin:{relay.id}", "admin:fb:auto", "admin:fb:pxr",
+                "admin:fb:addr:hub"):
+        stale = FakeCallback(old)
+        await admin_fallback.stale_fallback_callback(stale, _fsm(), services)  # type: ignore[arg-type]
+        assert stale.alerts == [(t("action_stale"), True)] and stale.message.edits, old
+    assert (await world.get(relay.id)).external, "nothing changed"
 
 
 async def test_origin_typed_by_hand_and_a_refusal(world: Fallback) -> None:
-    relay = await world.relay("he1")
     await world.repo.add_name(ORIGIN, now="x", created_by=None)
+    services = _services(world)
     state = _fsm()
-    await state.set_state(AdminFallbackStates.origin)
-    await state.update_data({"relay_id": relay.id})
+    await admin_fallback.fallback_origin(FakeCallback("admin:fb:origin:type"), state, services)  # type: ignore[arg-type]
+    assert await state.get_state() == AdminFallbackStates.origin.state
     message = FakeMessage(ORIGIN)
-    await admin_fallback.fallback_origin_input(message, state, _services(world))  # type: ignore[arg-type]
-    assert "❌" in message.everything()
-    assert not (await world.relays_repo.get_by_id(relay.id)).is_hub  # type: ignore[union-attr]
+    await admin_fallback.fallback_origin_input(message, state, services)  # type: ignore[arg-type]
+    assert "❌" in message.everything() and await world.service.origin() is None
+    message = FakeMessage("main.example.net")
+    await admin_fallback.fallback_origin_input(message, state, services)  # type: ignore[arg-type]
+    assert await world.service.origin() == "main.example.net"
 
 
 async def test_settings_steps(world: Fallback) -> None:
     services = _services(world)
     world.cf.add(ZONE, MAIN)
-    for which, value in (("main", "8.8.8.8"), ("hub", "-")):
+    await world.spare()
+    for which, value in (("main", "8.8.8.8"), ("spare", "-")):
         state = _fsm()
-        await state.set_state(AdminFallbackStates.main_ipv4 if which == "main" else AdminFallbackStates.hub_ipv4)
+        await state.set_state(AdminFallbackStates.main_ipv4 if which == "main" else AdminFallbackStates.spare_ipv4)
         await admin_fallback.fallback_address_input(FakeMessage(value), state, services)  # type: ignore[arg-type]
         assert await state.get_state() is None
     assert await world.service.main_ipv4() == "8.8.8.8"
@@ -304,8 +323,8 @@ def test_reports_and_preflight_render() -> None:
     blocked = report_text(SwitchReport(target="failover", preflight=preflight))
     assert ZONE in blocked
     done = report_text(SwitchReport(target="failover", preflight=None, results=(
-        NameResult(name=ZONE, ok=True, ipv4=HUB),
-        NameResult(name="relay.example.net", ok=False, ipv4=HUB, error="boom <b>"),
+        NameResult(name=ZONE, ok=True, ipv4=SPARE),
+        NameResult(name="relay.example.net", ok=False, ipv4=SPARE, error="boom <b>"),
     )))
     assert "relay.example.net" in done and "boom &lt;b&gt;" in done
 
@@ -320,14 +339,14 @@ async def test_texts_of_a_partial_switch(world: Fallback) -> None:
     assert "relay.example.net" in names_text(overview, [])
 
 
-async def test_cancelling_the_origin_step_from_the_relay_card_clears_it() -> None:
-    """«Отмена» of «🛟 Сделать hub» opens the relay's page; the page abandons the
-    origin step, so the next message is not taken as an origin."""
+async def test_opening_a_relay_card_leaves_the_origin_step() -> None:
+    """A relay's page opened while the origin is being typed abandons that step, so the next
+    message is not taken as an origin."""
     from bot.handlers.admin_relays import _leave_relay_wizard
 
     state = _fsm()
     await state.set_state(AdminFallbackStates.origin)
-    await state.update_data({"relay_id": 7})
+    await state.update_data({"any": 7})
     await _leave_relay_wizard(state)
     assert await state.get_state() is None
     assert await state.get_data() == {}

@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from aiogram.exceptions import TelegramBadRequest
 from test_admin_fallback_ui import FakeCallback, _fsm, _private_chat, _services  # noqa: F401 — _private_chat: autouse
-from test_fallback_mode import HUB, Fallback
+from test_fallback_mode import SPARE, Fallback
 
 from bot.handlers import admin_fallback
 from bot.handlers.common import answer_callback_error, service_error_text, show_callback_error
@@ -91,17 +91,15 @@ async def world(tmp_path: Any) -> Any:
     await fallback.close()
 
 
-@pytest.mark.parametrize("data", ["admin:fb:setup:origin:{id}", "admin:fb:hub:{id}:sug"])
-async def test_assigning_the_hub_that_breaks_never_hangs(world: Fallback, monkeypatch: pytest.MonkeyPatch, data: str) -> None:
-    relay = await world.relay("he1", ssh=HUB)
+async def test_setting_the_origin_that_breaks_never_hangs(world: Fallback, monkeypatch: pytest.MonkeyPatch) -> None:
+    await world.relay("he1", ssh=SPARE)
     services = _services(world)
 
     async def broken(*_: Any) -> None:
         raise RuntimeError("the agent went away")
 
-    monkeypatch.setattr(world.service, "assign_hub", broken)
-    callback = FakeCallback(data.format(id=relay.id))
-    handler = admin_fallback.fallback_setup_origin if "setup" in data else admin_fallback.fallback_hub_suggested
-    await handler(callback, _fsm(), services)  # type: ignore[arg-type]
+    monkeypatch.setattr(world.service, "prepare_origin", broken)
+    callback = FakeCallback("admin:fb:origin:sug")
+    await admin_fallback.fallback_origin(callback, _fsm(), services)  # type: ignore[arg-type]
     texts = [text for text, _ in callback.message.edits]
-    assert texts[0] == t("fb_hub_assigning") and texts[-1].startswith("❌ ")
+    assert texts[0] == t("fb_origin_working") and texts[-1].startswith("❌ ")

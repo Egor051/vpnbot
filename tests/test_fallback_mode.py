@@ -1,12 +1,12 @@
-"""The fallback mode (hub) — docs/relay.md#fallback-mode-hub.
+"""The DNS half of the failover (docs/relay-roles.md): the failover set, the origin, the spare
+server and the switch (services/fallback.py), with the repository behind them.
 
-Schema v46 (relays.role, failover_names) and the failover repository. The service,
-the DNS adapter and the screens have their own sections below / files.
+The automatics are in tests/test_fallback_auto.py, the migration from the hub role in
+tests/test_failover_migration.py, the screens in tests/test_admin_fallback_ui.py.
 """
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 import aiosqlite
@@ -14,7 +14,7 @@ import pytest
 
 from config import validators
 from db.database import CURRENT_SCHEMA_VERSION, Database
-from repositories.failover import FailoverRepository
+from repositories.failover import META_RELAY_FAILOVER, FailoverRepository
 from repositories.relays import RelayRepository
 
 SNAPSHOT_DIR = Path(__file__).resolve().parent / "schema_snapshots"
@@ -28,10 +28,10 @@ async def _db(tmp_path: Path) -> Database:
     return db
 
 
-# ── schema v46 ────────────────────────────────────────────────────────────────
+# ── the schema ────────────────────────────────────────────────────────────────
 
 
-async def test_v45_relays_come_out_as_edges_with_every_value_kept(tmp_path: Path) -> None:
+async def test_v45_relays_come_out_with_every_value_kept(tmp_path: Path) -> None:
     path = tmp_path / "v45.db"
     async with aiosqlite.connect(path) as conn:
         await conn.executescript((SNAPSHOT_DIR / "v45.sql").read_text(encoding="utf-8"))
@@ -46,39 +46,17 @@ async def test_v45_relays_come_out_as_edges_with_every_value_kept(tmp_path: Path
         await db.bootstrap()
         assert await db.get_meta("schema_version") == str(CURRENT_SCHEMA_VERSION)
         after = [dict(row) for row in await db.conn.execute_fetchall("SELECT * FROM relays ORDER BY id")]
-        assert [row.pop("role") for row in after] == ["edge", "edge", "edge"]
+        assert not [row for row in after if "role" in row]  # v53: there is no hub any more
         assert [row.pop("via_hub") for row in after] == [0, 0, 0]  # v47
         assert [row.pop("location") for row in after] == ["internal", None, None]  # v50: the name «ru1» says it
         moved = {"in_subscriptions", "basic_visible"}  # v52: server_policies (tests/test_servers.py)
         assert after == [{k: v for k, v in row.items() if k not in moved} for row in before]
         relays = await RelayRepository(db).list_all()
-        assert [(r.name, r.role, r.is_hub) for r in relays] == [
-            ("ru1", "edge", False), ("he2", "edge", False), ("manual", "edge", False),
+        assert [(r.name, r.internal, r.external) for r in relays] == [
+            ("ru1", True, False), ("he2", False, False), ("manual", False, False),
         ]
         assert await FailoverRepository(db).list_names() == []
         assert await FailoverRepository(db).mode_on() is False
-    finally:
-        await db.close()
-
-
-async def test_role_is_checked_by_the_database(tmp_path: Path) -> None:
-    db = await _db(tmp_path)
-    try:
-        relays = RelayRepository(db)
-        relay = await relays.create(
-            name="he1", label="he1", host="hub.example.net",
-            source_ips=validators.parse_ipv4_networks("s", "203.0.113.9/32"), now=NOW,
-        )
-        assert relay.role == "edge"
-        assert await relays.set_role(relay.id, "hub", now=NOW, updated_by=None) is True
-        assert [r.name for r in await relays.list_hubs()] == ["he1"]
-        assert (await relays.get_by_id(relay.id)).is_hub  # type: ignore[union-attr]
-        with pytest.raises(ValueError):
-            await relays.set_role(relay.id, "core", now=NOW, updated_by=None)
-        with pytest.raises(sqlite3.IntegrityError):
-            await db.conn.execute("UPDATE relays SET role = 'core' WHERE id = ?", (relay.id,))
-        await db.rollback()
-        assert await relays.set_role(999, "hub", now=NOW, updated_by=None) is False
     finally:
         await db.close()
 
@@ -93,7 +71,7 @@ async def test_names_are_unique_and_keep_what_the_last_write_did(tmp_path: Path)
         first = await repo.add_name("example.net", now=NOW, created_by=None)
         assert first is not None and first.applied is None
         assert await repo.add_name("example.net", now=NOW, created_by=None) is None
-        second = await repo.add_name("relay.example.net", now=NOW, created_by=None)
+        second = await repo.add_name(RELAY_NAME, now=NOW, created_by=None)
         assert second is not None
         await repo.record_error(first.id, "boom " * 200)
         stored = await repo.get_name(first.id)
@@ -106,9 +84,9 @@ async def test_names_are_unique_and_keep_what_the_last_write_did(tmp_path: Path)
         )
         with pytest.raises(ValueError):
             await repo.record_applied(first.id, applied="sideways", ipv4="1.2.3.4", now=NOW)
-        assert [n.name for n in await repo.list_names()] == ["example.net", "relay.example.net"]
+        assert [n.name for n in await repo.list_names()] == ["example.net", RELAY_NAME]
         removed = await repo.remove_name(second.id)
-        assert removed is not None and removed.name == "relay.example.net"
+        assert removed is not None and removed.name == RELAY_NAME
         assert await repo.remove_name(second.id) is None
     finally:
         await db.close()
@@ -119,16 +97,20 @@ async def test_runtime_settings_default_off(tmp_path: Path) -> None:
     try:
         repo = FailoverRepository(db)
         assert (await repo.mode_on(), await repo.sub_fallback_url(), await repo.direct_host()) == (False, False, None)
-        await repo.set_mode(True, now=NOW)
-        assert await repo.mode_on() is True
-        assert await repo.mode_changed_at() == NOW
+        await repo.begin_switch(7, now=NOW)
+        assert (await repo.mode_on(), await repo.switching(), await repo.mode_changed_at()) == (True, True, NOW)
+        view = await RelayRepository(db).failover()
+        assert (view.mode_on, view.acting, view.in_use, view.held) == (True, 7, True, frozenset())
+        await repo.switch_done()
+        assert await repo.switching() is False
         await repo.set_setting("failover_sub_fallback_url", "1")
         await repo.set_setting("failover_direct_host", " example.net ")
         assert await repo.sub_fallback_url() is True
         assert await repo.direct_host() == "example.net"
         assert await repo.get_setting("failover_main_ipv4") == ""
-        await repo.set_mode(False, now=NOW)
-        assert await repo.mode_on() is False
+        await repo.begin_switch(None, now=NOW)
+        view = await RelayRepository(db).failover()
+        assert (await repo.mode_on(), view.acting, view.in_use) == (False, None, False)
     finally:
         await db.close()
 
@@ -137,7 +119,7 @@ async def test_runtime_settings_default_off(tmp_path: Path) -> None:
 #
 # Cloudflare is a stateful fake transport (zones, A/AAAA records, the token's
 # status, injected failures); DoH answers from that same state unless a name is
-# marked stale; the hub's agent is the FakeClient of the relay tests.
+# marked stale; the relays' agent is the FakeClient of the relay tests.
 
 import json  # noqa: E402
 from collections.abc import Mapping  # noqa: E402
@@ -149,22 +131,25 @@ from test_relay_agents import FakeClient  # noqa: E402
 
 from adapters.clock import ClockProvider  # noqa: E402
 from adapters.cloudflare_dns import CloudflareDns, CloudflareTokenFile, DnsApiError, DohAnswer, HttpReply  # noqa: E402
+from i18n import t  # noqa: E402
 from models.dto import Relay, RelayAgent  # noqa: E402
+from models.failover_settings import FailoverSettings  # noqa: E402
 from services.errors import AccessDenied, InvalidOperation  # noqa: E402
 from repositories.dns_records import DnsRecordsRepository  # noqa: E402
 from services.dns import DnsService  # noqa: E402
 from services.dns_impact import DnsImpact  # noqa: E402
-from services.fallback import PROXY_TOLD_PER_PORT, FallbackService, check_reaches, name_settled  # noqa: E402
+from services.fallback import FallbackService, check_reaches, name_settled  # noqa: E402
 from services.relay import RelayCatalog, relay_link_host  # noqa: E402
 from services.relay_health import LEVEL_HUB, LEVEL_OK, AgentCheck, RelayHealthSupervisor  # noqa: E402
-from services.relay_ssh import AgentReply  # noqa: E402
+from services.relay_ssh import AgentReply, RelaySshError  # noqa: E402
 from services.relays import RelayService  # noqa: E402
 from utils.redact import forget_secret  # noqa: E402
 
 MAIN = "198.51.100.1"
-HUB = "203.0.113.9"
+SPARE, SPARE2, RU = "203.0.113.9", "203.0.113.19", "198.51.100.7"
 ZONE = "example.net"
 ORIGIN = "origin.example.net"
+RELAY_NAME = "relay.example.net"
 TOKEN = "cfTOKEN_0123456789abcdefghijklmnopqrstuv"
 
 
@@ -287,7 +272,7 @@ class FakeCloudflare:
 
 
 class Fallback:
-    """The world: DB, relays, the hub's agent, Cloudflare, DoH, the service."""
+    """The world: DB, relays, their agent, Cloudflare, DoH, the service."""
 
     def __init__(self, tmp_path: Path) -> None:
         self.tmp = tmp_path
@@ -362,26 +347,40 @@ class Fallback:
             ]},
         })
 
-    async def relay(self, name: str, *, target: str | None = ZONE, host: str | None = None, ssh: str = HUB,
-                    source: str = "203.0.113.9/32", enabled: bool = True) -> Relay:
+    async def relay(self, name: str, *, target: str | None = ZONE, host: str | None = None, ssh: str = SPARE,
+                    source: str | None = None, enabled: bool = True, location: str | None = None) -> Relay:
         agent = None if target is None else RelayAgent(
             ssh_host=ssh, ssh_port=22, host_key="ssh-ed25519 AAAA", target_host=target, tcp_ports=(443,),
             udp_ports=(443,), agent_version="1", paired_at=NOW,
         )
-        return await self.relays_repo.create(
+        if source is None:
+            source = f"{ssh}/32"
+        relay = await self.relays_repo.create(
             name=name, label=name, host=host or f"{name}.{ZONE}", source_ips=validators.parse_ipv4_networks("s", source),
             now=NOW, enabled=enabled, agent=agent,
         )
+        if location is None:
+            return relay
+        await self.relays_repo.set_location(relay.id, location, now=NOW, updated_by=None)
+        await self.relay_service.refresh_catalog()
+        return await self.get(relay.id)
 
-    async def hub(self) -> Relay:
-        """he1 made THE hub through the service (origin record created on the way)."""
-        relay = await self.relay("he1", ssh=HUB)
-        outcome = await self.service.assign_hub(ADMIN, relay.id, ORIGIN)
-        return outcome.relay
+    async def get(self, relay_id: int) -> Relay:
+        relay = await self.relays_repo.get_by_id(relay_id)
+        assert relay is not None
+        return relay
+
+    async def spare(self, name: str = "he1", ssh: str = SPARE) -> Relay:
+        """A relay abroad that can be the spare server: the origin is set, the relay forwards
+        the VPN ports to it (services/relay_failover.py keeps the real ones so)."""
+        relay = await self.relay(name, ssh=ssh, location="external")
+        await self.relays_repo.update_agent_forward(relay.id, target_host=ORIGIN, tcp_ports=(443, 2096), udp_ports=(443,))
+        if await self.service.origin() is None:
+            await self.service.prepare_origin(ADMIN, ORIGIN)
+        return await self.get(relay.id)
 
     async def close(self) -> None:
         forget_secret(TOKEN)
-        await self.service.shutdown()  # a background proxy reconcile still running
         await self.db.close()
 
 
@@ -392,119 +391,115 @@ async def fb(tmp_path: Path) -> Any:
     await world.close()
 
 
-# ── the hub ───────────────────────────────────────────────────────────────────
+# ── the origin ────────────────────────────────────────────────────────────────
 
 
-async def test_assign_hub_creates_the_origin_then_repoints_the_agent_then_sets_the_role(fb: Fallback) -> None:
-    relay = await fb.relay("he1")
-    outcome = await fb.service.assign_hub(ADMIN, relay.id, ORIGIN)
-    assert outcome.created_record and outcome.main_ipv4 == MAIN
-    [origin] = fb.cf.a(ORIGIN)
-    assert (origin["content"], origin["proxied"], origin["ttl"]) == (MAIN, False, 60)
-    assert [c["request"] for c in fb.client.calls] == [f"apply target={ORIGIN} tcp=443,2096 udp=443"]
-    hub = await fb.relays_repo.get_by_id(relay.id)
-    assert hub is not None and hub.is_hub and hub.agent is not None and hub.agent.target_host == ORIGIN
-    assert hub.agent.tcp_ports == (443, 2096)
-    assert fb.catalog.snapshot.hubs == (hub,)
-    assert "relay_hub_assigned" in fb.audit.actions()
-    # Assigned again: the record exists now (checked, not duplicated).
-    await fb.service.clear_hub(ADMIN, relay.id)
-    again = await fb.service.assign_hub(ADMIN, relay.id, ORIGIN)
+async def test_the_origin_is_created_checked_and_never_duplicated(fb: Fallback) -> None:
+    origin = await fb.service.prepare_origin(ADMIN, ORIGIN)
+    assert (origin.name, origin.main_ipv4, origin.created_record) == (ORIGIN, MAIN, True)
+    [record] = fb.cf.a(ORIGIN)
+    assert (record["content"], record["proxied"], record["ttl"]) == (MAIN, False, 60)
+    assert await fb.service.origin() == ORIGIN and "failover_origin_set" in fb.audit.actions()
+    assert fb.client.calls == [], "no relay is touched here"
+    again = await fb.service.prepare_origin(ADMIN, f"{ORIGIN}.".upper())
     assert again.created_record is False and len(fb.cf.a(ORIGIN)) == 1
 
 
 async def test_an_existing_origin_record_is_corrected_not_duplicated(fb: Fallback) -> None:
     fb.cf.add(ORIGIN, "192.0.2.77", proxied=True)
-    relay = await fb.relay("he1")
-    await fb.service.assign_hub(ADMIN, relay.id, ORIGIN)
+    await fb.service.prepare_origin(ADMIN, ORIGIN)
     [origin] = fb.cf.a(ORIGIN)
     assert (origin["content"], origin["proxied"], origin["ttl"]) == (MAIN, False, 60)
 
 
-@pytest.mark.parametrize("case", ["no_agent", "disabled", "origin_in_set", "origin_is_host", "second_hub",
-                                  "bad_name", "not_resolving", "loop", "no_main", "mode_on"])
-async def test_assign_hub_refusals_leave_the_role_alone(fb: Fallback, case: str) -> None:
-    relay = await fb.relay("he1", target=None if case == "no_agent" else ZONE, enabled=case != "disabled")
-    origin = ORIGIN
-    if case == "origin_in_set":
+@pytest.mark.parametrize(("case", "key"), [
+    ("in_set", "fb_err_origin_in_set"), ("relay_host", "fb_err_origin_is_relay_host"), ("bad_name", "fb_err_bad_name"),
+    ("not_resolving", "fb_err_origin_not_resolving"), ("no_main", "fb_err_no_main_ipv4"), ("mode_on", "fb_err_mode_on"),
+])
+async def test_a_refused_origin_is_not_kept(fb: Fallback, tmp_path: Path, case: str, key: str) -> None:
+    relay = await fb.relay("he1", location="external")
+    name = {"relay_host": relay.host, "bad_name": "203.0.113.1"}.get(case, ORIGIN)
+    if case == "in_set":
         await fb.repo.add_name(ORIGIN, now=NOW, created_by=None)
-    elif case == "origin_is_host":
-        origin = relay.host
-    elif case == "second_hub":
-        other = await fb.relay("he9", ssh="203.0.113.99", source="203.0.113.99/32")
-        await fb.relays_repo.set_role(other.id, "hub", now=NOW, updated_by=None)
-    elif case == "bad_name":
-        origin = "203.0.113.1"
     elif case == "not_resolving":
         fb.stale[ORIGIN] = ()
-    elif case == "loop":
-        fb.client.replies["apply"] = AgentReply(0, {"ok": True, "live_target": HUB, "resolved": [HUB]})
     elif case == "no_main":
         await fb.close()
-        fb2 = await Fallback(fb.tmp / "x").start(xray_public_host="vpn.example.com", hysteria2_host="vpn.example.com")
-        fb.__dict__.update(fb2.__dict__)
-        relay = await fb.relay("he1")
+        fb.__dict__.update((await Fallback(tmp_path / "x").start(
+            xray_public_host="vpn.example.com", hysteria2_host="vpn.example.com")).__dict__)
     elif case == "mode_on":
-        await fb.repo.set_mode(True, now=NOW)
-    with pytest.raises(InvalidOperation):
-        await fb.service.assign_hub(ADMIN, relay.id, origin)
-    assert not (await fb.relays_repo.get_by_id(relay.id)).is_hub  # type: ignore[union-attr]
-    if case in ("not_resolving", "origin_in_set", "second_hub"):
-        assert fb.client.calls == [], "the agent is never asked when the origin is not right"
-
-
-async def test_clear_hub_is_refused_while_a_name_still_points_at_the_hub(fb: Fallback) -> None:
-    """A switch-off that did not finish: the mode is off, but a record still points
-    at the hub — it keeps its role (and with it the subscription's hub rules)."""
-    await _ready(fb)
-    await fb.service.enable(ADMIN)
-    fb.cf.fail_writes.add("relay.example.net")
-    report = await fb.service.disable(ADMIN)
-    assert not report.complete and await fb.repo.mode_on() is False
-    hub = (await fb.relays_repo.list_hubs())[0]
+        await fb.repo.begin_switch(relay.id, now=NOW)
     with pytest.raises(InvalidOperation) as info:
-        await fb.service.clear_hub(ADMIN, hub.id)
-    assert info.value.key == "fb_err_hub_in_use"
-    fb.cf.fail_writes.clear()
-    assert (await fb.service.repeat(ADMIN)).complete
-    assert not (await fb.service.clear_hub(ADMIN, hub.id)).is_hub
+        await fb.service.prepare_origin(ADMIN, name)
+    assert info.value.key == key and await fb.service.origin() is None
 
 
-async def test_the_relay_card_cannot_delete_detach_or_repoint_a_hub(fb: Fallback) -> None:
-    hub = await fb.hub()
+# ── which relay is the spare ──────────────────────────────────────────────────
+
+
+async def test_the_spare_is_the_first_external_relay_by_the_admins_order(fb: Fallback) -> None:
+    he1 = await fb.spare()
+    he2 = await fb.spare("he2", ssh=SPARE2)
+    await fb.relay("ru1", ssh=RU, location="internal")
+    await fb.relay("unknown", ssh="192.0.2.8")
+    await fb.relay("off", ssh="192.0.2.9", location="external", enabled=False)
+    await fb.relay("manual", target=None, ssh="192.0.2.10", location="external")
+    assert [r.name for r in await fb.service.spares()] == ["he1", "he2"], "abroad, enabled, with an agent"
+    await fb.repo.set_setting(META_RELAY_FAILOVER, FailoverSettings(order=(he2.id, he1.id)).dump())
+    assert [r.name for r in await fb.service.spares()] == ["he2", "he1"]
+    # The one in use is not left for a better one while it serves.
+    await fb.repo.begin_switch(he1.id, now=NOW)
+    assert [r.name for r in await fb.service.spares()] == ["he1", "he2"]
+    assert (await fb.service.spare()).id == he1.id  # type: ignore[union-attr]
+
+
+async def test_a_spare_that_fails_the_preflight_is_passed_over(fb: Fallback) -> None:
+    await _ready(fb)
+    await fb.spare("he2", ssh=SPARE2)
+    good = fb.client.call
+
+    async def call(host: str, *args: Any, **kwargs: Any) -> AgentReply:
+        if host == SPARE:
+            raise RelaySshError("timed out", key="relay_ssh_timeout")
+        return await good(host, *args, **kwargs)
+
+    fb.client.call = call  # type: ignore[method-assign]
+    report = await fb.service.enable(ADMIN)
+    assert report.complete and report.spare is not None and report.spare.name == "he2"
+    assert {r["content"] for name in (ZONE, RELAY_NAME) for r in fb.cf.a(name)} == {SPARE2}
+    assert report.preflight is not None
+    warned = {item.key for item in report.preflight.items if item.warning and not item.ok}
+    assert {"fb_pf_spare_refused", "fb_pf_agent_failed"} <= warned, "why the first one was passed over is shown"
+
+
+async def test_the_relay_the_names_point_at_cannot_be_deleted_or_detached(fb: Fallback) -> None:
+    spare = await _ready(fb)
+    await fb.service.enable(ADMIN)
+    fb.client.calls.clear()
     for call in (
-        fb.relay_service.delete(ADMIN, hub.id, with_keys=False),
-        fb.relay_service.delete(ADMIN, hub.id, with_keys=True, relay_side=False),
-        fb.relay_service.detach_agent(ADMIN, hub.id, uninstall=True),
-        fb.relay_service.change_forward(ADMIN, hub.id, target_host=ZONE, tcp="443", udp="443"),
+        fb.relay_service.delete(ADMIN, spare.id, with_keys=False),
+        fb.relay_service.delete(ADMIN, spare.id, with_keys=True, relay_side=False),
+        fb.relay_service.detach_agent(ADMIN, spare.id, uninstall=True),
     ):
         with pytest.raises(InvalidOperation) as info:
             await call
-        assert info.value.key == "relay_is_hub"
-    assert [c["request"] for c in fb.client.calls] == [f"apply target={ORIGIN} tcp=443,2096 udp=443"], (
-        "nothing reached the hub's agent"
-    )
-    assert await fb.relays_repo.get_by_id(hub.id) is not None
-    # Once it is an ordinary relay again, the card works as before.
-    await fb.service.clear_hub(ADMIN, hub.id)
-    await fb.relay_service.change_forward(ADMIN, hub.id, target_host=ZONE, tcp="443", udp="443")
-
-
-async def test_clear_hub_is_refused_while_the_mode_is_on(fb: Fallback) -> None:
-    hub = await fb.hub()
-    await fb.repo.set_mode(True, now=NOW)
+        assert info.value.key == "relay_carries_names"
+    assert fb.client.calls == [], "nothing reached its agent"
+    # A return that did not finish: the mode is off, but a record still points at it.
+    fb.cf.fail_writes.add(RELAY_NAME)
+    report = await fb.service.disable(ADMIN)
+    assert not report.complete and await fb.repo.mode_on() is False
     with pytest.raises(InvalidOperation):
-        await fb.service.clear_hub(ADMIN, hub.id)
-    await fb.repo.set_mode(False, now=NOW)
-    assert not (await fb.service.clear_hub(ADMIN, hub.id)).is_hub
-    edge = await fb.relay("ru1", ssh="198.51.100.7", source="198.51.100.7/32")
-    assert (await fb.service.clear_hub(ADMIN, edge.id)).role == "edge"
+        await fb.relay_service.detach_agent(ADMIN, spare.id, uninstall=True)
+    fb.cf.fail_writes.clear()
+    assert (await fb.service.repeat(ADMIN)).complete
+    fb.client.replies["uninstall"] = AgentReply(0, {"ok": True})
+    await fb.relay_service.detach_agent(ADMIN, spare.id, uninstall=True)
 
 
 async def test_only_a_superadmin(fb: Fallback) -> None:
-    relay = await fb.relay("he1")
     for call in (
-        fb.service.overview(MODERATOR), fb.service.assign_hub(MODERATOR, relay.id, ORIGIN),
+        fb.service.overview(MODERATOR), fb.service.prepare_origin(MODERATOR, ORIGIN),
         fb.service.enable(MODERATOR), fb.service.disable(MODERATOR), fb.service.add_name(MODERATOR, ZONE),
         fb.service.set_token(MODERATOR, TOKEN), fb.service.preflight(MODERATOR),
     ):
@@ -516,9 +511,9 @@ async def test_only_a_superadmin(fb: Fallback) -> None:
 # ── the failover set ──────────────────────────────────────────────────────────
 
 
-async def test_names_never_include_a_hubs_origin_or_host(fb: Fallback) -> None:
-    hub = await fb.hub()
-    for value in (ORIGIN, hub.host):
+async def test_names_never_include_the_origin_or_an_external_relays_host(fb: Fallback) -> None:
+    spare = await fb.spare()
+    for value in (ORIGIN, spare.host):
         with pytest.raises(InvalidOperation):
             await fb.service.add_name(ADMIN, value)
     with pytest.raises(InvalidOperation):
@@ -531,18 +526,18 @@ async def test_names_never_include_a_hubs_origin_or_host(fb: Fallback) -> None:
     assert "failover_name_added" in fb.audit.actions()
 
 
-async def test_candidates_are_the_sni_and_the_edges_targets(fb: Fallback) -> None:
-    await fb.relay("ru1", target="relay-target.example.net", ssh="198.51.100.7", source="198.51.100.7/32")
-    await fb.relay("manual", target=None, ssh="198.51.100.8", source="198.51.100.8/32")
-    await fb.hub()
+async def test_candidates_are_the_sni_and_the_targets_of_relays_not_abroad(fb: Fallback) -> None:
+    await fb.relay("ru1", target="relay-target.example.net", ssh=RU, location="internal")
+    await fb.relay("manual", target=None, ssh="198.51.100.8")
+    await fb.spare()
     assert await fb.service.candidates(ADMIN) == [ZONE, "relay-target.example.net"]
     await fb.service.add_name(ADMIN, ZONE)
     assert await fb.service.candidates(ADMIN) == ["relay-target.example.net"]
 
 
-async def test_a_name_pointing_at_the_hub_cannot_be_removed(fb: Fallback) -> None:
+async def test_a_name_pointing_at_a_spare_cannot_be_removed(fb: Fallback) -> None:
     added = await fb.service.add_name(ADMIN, ZONE)
-    await fb.repo.record_applied(added.id, applied="failover", ipv4=HUB, now=NOW)
+    await fb.repo.record_applied(added.id, applied="failover", ipv4=SPARE, now=NOW)
     with pytest.raises(InvalidOperation):
         await fb.service.remove_name(ADMIN, added.id)
     await fb.repo.record_applied(added.id, applied="normal", ipv4=MAIN, now=NOW)
@@ -555,43 +550,43 @@ async def test_a_name_pointing_at_the_hub_cannot_be_removed(fb: Fallback) -> Non
 
 
 async def _ready(fb: Fallback) -> Relay:
-    """A hub, two names pointing at the main server, an RU relay forwarding to one."""
-    hub = await fb.hub()
+    """A spare, two names pointing at the main server, a relay in Russia on the origin."""
+    spare = await fb.spare()
     fb.cf.add(ZONE, MAIN)
-    fb.cf.add("relay.example.net", MAIN, ttl=1)
+    fb.cf.add(RELAY_NAME, MAIN, ttl=1)
     await fb.service.add_name(ADMIN, ZONE)
-    await fb.service.add_name(ADMIN, "relay.example.net")
-    await fb.relay("ru1", target=ZONE, ssh="198.51.100.7", source="198.51.100.7/32")
+    await fb.service.add_name(ADMIN, RELAY_NAME)
+    await fb.relay("ru1", target=ORIGIN, ssh=RU, location="internal")
     fb.client.calls.clear()
     fb.cf.calls.clear()
-    return hub
+    return spare
 
 
-async def test_enable_switches_every_name_to_the_hub_and_disable_switches_back(fb: Fallback) -> None:
-    hub = await _ready(fb)
+async def test_enable_switches_every_name_to_the_spare_and_disable_switches_back(fb: Fallback) -> None:
+    spare = await _ready(fb)
     report = await fb.service.enable(ADMIN)
     assert report.preflight is not None and report.preflight.passed, report.preflight
     assert report.complete and report.started
-    assert [(r.name, r.ok, r.propagated) for r in report.results] == [(ZONE, True, True), ("relay.example.net", True, True)]
-    for name in (ZONE, "relay.example.net"):
+    assert [(r.name, r.ok, r.propagated) for r in report.results] == [(ZONE, True, True), (RELAY_NAME, True, True)]
+    for name in (ZONE, RELAY_NAME):
         [record] = fb.cf.a(name)
-        assert (record["content"], record["proxied"], record["ttl"]) == (HUB, False, 60)
-    assert [c["request"] for c in fb.client.calls] == ["status"], "the preflight asks the hub's agent, once"
+        assert (record["content"], record["proxied"], record["ttl"]) == (SPARE, False, 60)
+    assert [c["request"] for c in fb.client.calls] == ["status"], "the preflight asks the spare's agent, once"
     overview = await fb.service.overview(ADMIN)
-    assert overview.hub is not None and overview.hub.id == hub.id
-    assert (overview.state, overview.hub_ipv4, overview.origin) == ("on", HUB, ORIGIN)
-    # Health: the RU relay forwarding to a failover name is behind the hub now; the
-    # hub and a relay forwarding elsewhere are not.
+    assert overview.spare is not None and overview.spare.id == spare.id
+    assert (overview.state, overview.spare_ipv4, overview.origin, overview.switching) == ("on", SPARE, ORIGIN, False)
+    # Health: main is not expected to reach a relay in Russia now; the spare and a relay whose
+    # place is not known that forwards elsewhere are judged as ever.
     ru1 = await fb.relays_repo.get_by_name("ru1")
-    other = await fb.relay("de1", target="elsewhere.example.org", ssh="192.0.2.5", source="192.0.2.5/32")
+    other = await fb.relay("de1", target="elsewhere.example.org", ssh="192.0.2.5")
     assert ru1 is not None and fb.service.behind_hub(ru1)
-    assert not fb.service.behind_hub(hub) and not fb.service.behind_hub(other)
+    assert not fb.service.behind_hub(spare) and not fb.service.behind_hub(other)
     details = json.dumps([row["details"] for row in fb.audit.rows if row["action"] == "failover_enabled"])
-    assert HUB in details and TOKEN not in details
+    assert SPARE in details and TOKEN not in details
 
     back = await fb.service.disable(ADMIN)
     assert back.preflight is None and back.complete
-    assert {r["content"] for name in (ZONE, "relay.example.net") for r in fb.cf.a(name)} == {MAIN}
+    assert {r["content"] for name in (ZONE, RELAY_NAME) for r in fb.cf.a(name)} == {MAIN}
     assert (await fb.service.overview(ADMIN)).state == "off"
     assert ru1 is not None and not fb.service.behind_hub(ru1)
     assert fb.audit.actions()[-1] == "failover_disabled"
@@ -611,20 +606,20 @@ async def test_a_failed_preflight_touches_no_record_and_keeps_the_mode(fb: Fallb
 
 
 @pytest.mark.parametrize("breakage", ["loop_live", "origin_public", "origin_in_set", "token", "foreign", "count",
-                                      "agent", "forward", "no_hub", "upstream_by_hand", "ip_forward",
+                                      "agent", "forward", "no_spare", "upstream_by_hand", "ip_forward",
                                       "udp_by_hand"])
 async def test_every_preflight_blocker(fb: Fallback, breakage: str) -> None:
-    hub = await _ready(fb)
+    spare = await _ready(fb)
     expected = {
         "loop_live": "fb_pf_loop", "origin_public": "fb_pf_loop", "origin_in_set": "fb_pf_loop",
         "token": "fb_pf_token", "foreign": "fb_pf_record_foreign", "count": "fb_pf_record_count",
-        "agent": "fb_pf_agent_failed", "forward": "fb_pf_forward", "no_hub": "fb_pf_hub",
+        "agent": "fb_pf_agent_failed", "forward": "fb_pf_forward", "no_spare": "fb_pf_no_spare",
         "upstream_by_hand": "fb_pf_loop", "ip_forward": "fb_pf_reach", "udp_by_hand": "fb_pf_forward",
     }[breakage]
     if breakage == "loop_live":
-        fb.client.replies["status"] = fb.status_reply(live=HUB)
+        fb.client.replies["status"] = fb.status_reply(live=SPARE)
     elif breakage == "origin_public":
-        fb.stale[ORIGIN] = (HUB,)
+        fb.stale[ORIGIN] = (SPARE,)
     elif breakage == "origin_in_set":
         await fb.db.conn.execute("INSERT INTO failover_names (name, created_at) VALUES (?, ?)", (ORIGIN, NOW))
         await fb.db.commit()
@@ -637,9 +632,9 @@ async def test_every_preflight_blocker(fb: Fallback, breakage: str) -> None:
     elif breakage == "agent":
         fb.client.replies["status"] = AgentReply(255, {})
     elif breakage == "forward":
-        await fb.relays_repo.update_agent_forward(hub.id, target_host=ORIGIN, tcp_ports=(443,), udp_ports=(443,))
-    elif breakage == "no_hub":
-        await fb.relays_repo.update(hub.id, {"enabled": False}, now=NOW, updated_by=None)
+        fb.client.replies["status"] = fb.status_reply(tcp=[443])
+    elif breakage == "no_spare":
+        await fb.relays_repo.update(spare.id, {"enabled": False}, now=NOW, updated_by=None)
     elif breakage == "upstream_by_hand":
         # Re-pointed on the relay by hand to a failover name: it resolves to main
         # today, so every address agrees — only the reported NAME tells.
@@ -650,7 +645,7 @@ async def test_every_preflight_blocker(fb: Fallback, breakage: str) -> None:
         fb.client.replies["status"] = fb.status_reply(udp=[8443])
     elif breakage == "ip_forward":
         # The check's FIRST failure is the input filter's (rc 16), but forwarding is
-        # off too: the hub would accept the names and forward nothing.
+        # off too: the relay would accept the names and forward nothing.
         fb.client.replies["status"] = fb.status_reply(rc=16, lines=[
             "FAIL: table inet vpnrelay_input is absent although RELAY_INPUT_FILTER=on",
             "FAIL: net.ipv4.ip_forward = 0, expected 1",
@@ -672,12 +667,12 @@ async def test_an_aaaa_record_is_a_warning_not_a_blocker(fb: Fallback) -> None:
 
 async def test_a_partial_switch_is_visible_per_name_and_the_repeat_finishes_it(fb: Fallback) -> None:
     await _ready(fb)
-    fb.cf.fail_writes.add("relay.example.net")
+    fb.cf.fail_writes.add(RELAY_NAME)
     report = await fb.service.enable(ADMIN)
-    assert report.started and not report.complete and report.failed_names == ("relay.example.net",)
+    assert report.started and not report.complete and report.failed_names == (RELAY_NAME,)
     overview = await fb.service.overview(ADMIN)
-    assert overview.state == "partial" and [n.name for n in overview.pending] == ["relay.example.net"]
-    failed = [n for n in overview.names if n.name == "relay.example.net"][0]
+    assert overview.state == "partial" and [n.name for n in overview.pending] == [RELAY_NAME]
+    failed = [n for n in overview.names if n.name == RELAY_NAME][0]
     assert failed.applied is None and "boom" in (failed.last_error or "")
     fb.cf.fail_writes.clear()
     again = await fb.service.repeat(ADMIN)
@@ -686,24 +681,24 @@ async def test_a_partial_switch_is_visible_per_name_and_the_repeat_finishes_it(f
     # record was patched again.
     patched = [c[1].rsplit("/", 1)[1] for c in fb.cf.calls if c[0] == "PATCH"]
     zone_id = fb.cf.a(ZONE)[0]["id"]
-    relay_id = fb.cf.a("relay.example.net")[0]["id"]
+    relay_id = fb.cf.a(RELAY_NAME)[0]["id"]
     assert patched == [zone_id, relay_id, relay_id]
 
 
 async def test_the_switch_waits_for_resolvers_then_reports_what_they_say(fb: Fallback) -> None:
     await _ready(fb)
-    fb.stale["relay.example.net"] = (MAIN,)
+    fb.stale[RELAY_NAME] = (MAIN,)
     report = await fb.service.enable(ADMIN)
     assert report.complete, "the records are written: a slow resolver is a report, not a failure"
-    assert [(r.name, r.propagated) for r in report.results] == [(ZONE, True), ("relay.example.net", False)]
+    assert [(r.name, r.propagated) for r in report.results] == [(ZONE, True), (RELAY_NAME, False)]
     assert fb.sleeps == [5.0, 5.0, 5.0, 5.0]
 
 
 async def test_disable_needs_only_the_token(fb: Fallback) -> None:
     await _ready(fb)
-    await fb.service.enable(ADMIN)
-    hub = (await fb.relays_repo.list_hubs())[0]
-    await fb.relays_repo.update(hub.id, {"enabled": False}, now=NOW, updated_by=None)
+    spare = (await fb.service.enable(ADMIN)).spare
+    assert spare is not None
+    await fb.relays_repo.update(spare.id, {"enabled": False}, now=NOW, updated_by=None)
     fb.client.replies["status"] = AgentReply(255, {})
     assert (await fb.service.disable(ADMIN)).complete
     fb.token_file.delete()
@@ -747,20 +742,25 @@ async def test_the_token_is_checked_before_it_is_stored_and_never_audited(fb: Fa
 
 async def test_addresses_are_derived_and_can_be_overridden(fb: Fallback) -> None:
     assert await fb.service.main_ipv4() == MAIN
-    hub = await fb.relay("he1", host="hub.example.org", ssh="hub-ssh.example.org", source="203.0.113.10/32")
-    assert await fb.service.hub_ipv4(hub) == "203.0.113.10"
-    await fb.service.set_address(ADMIN, "hub", "8.8.4.4")
-    assert await fb.service.hub_ipv4(hub) == "8.8.4.4"
-    await fb.service.set_address(ADMIN, "hub", "-")
-    assert await fb.service.hub_ipv4(hub) == "203.0.113.10"
+    with pytest.raises(InvalidOperation) as info:
+        await fb.service.set_address(ADMIN, "spare", "8.8.4.4")
+    assert info.value.key == "fb_err_no_spare", "there is no relay it could be about"
+    he1 = await fb.relay("he1", host="hub.example.org", ssh="hub-ssh.example.org", source="203.0.113.10/32", location="external")
+    he2 = await fb.relay("he2", ssh=SPARE2, location="external")
+    assert await fb.service.spare_ipv4(he1) == "203.0.113.10"
+    await fb.service.set_address(ADMIN, "spare", "8.8.4.4")
+    assert (await fb.service.spare_ipv4(he1), await fb.service.spare_ipv4(he2)) == ("8.8.4.4", SPARE2), "of that relay alone"
+    assert await fb.service.spare_addresses() == {"8.8.4.4", SPARE2}
+    await fb.service.set_address(ADMIN, "spare", "-")
+    assert await fb.service.spare_ipv4(he1) == "203.0.113.10"
     with pytest.raises(InvalidOperation):
         await fb.service.set_address(ADMIN, "main", "10.0.0.1")
     with pytest.raises(InvalidOperation):
         await fb.service.set_address(ADMIN, "main", "nonsense")
-    await fb.repo.set_mode(True, now=NOW)
+    await fb.repo.begin_switch(he1.id, now=NOW)
     with pytest.raises(InvalidOperation):
         await fb.service.set_address(ADMIN, "main", "8.8.8.8")
-    assert await fb.service.hub_ipv4(None) is None
+    assert await fb.service.spare_ipv4(None) is None
 
 
 async def test_the_direct_host_moves_new_direct_links_and_counts_the_old_ones(fb: Fallback) -> None:
@@ -774,7 +774,7 @@ async def test_the_direct_host_moves_new_direct_links_and_counts_the_old_ones(fb
     assert fb.catalog.snapshot.direct_host == ZONE
     assert relay_link_host(fb.catalog.snapshot, None, direct_host=MAIN) == ZONE
     overview = await fb.service.overview(ADMIN)
-    assert overview.direct_host == ZONE and overview.single_direct_keys == 0
+    assert overview.direct_host == ZONE and (overview.direct_keys, overview.direct_people) == (0, 0)
     assert await fb.service.set_direct_host(ADMIN, "-") is None
     assert fb.catalog.snapshot.direct_host is None
     assert relay_link_host(fb.catalog.snapshot, None, direct_host=MAIN) == MAIN
@@ -786,16 +786,16 @@ async def test_the_subscription_header_switch(fb: Fallback) -> None:
     await fb.service.set_sub_fallback_url(ADMIN, True)
     assert (await fb.service.overview(ADMIN)).sub_fallback_url is True
     assert fb.service.suggest_origin() == ORIGIN
-    assert fb.service.hub_ports() == ((443, 2096), (443,))
+    assert fb.service.vpn_ports() == ((443, 2096), (443,))
 
 
 async def test_single_direct_keys_are_counted_without_bundle_children(fb: Fallback) -> None:
     async def key(kid: int, *, key_type: str = "xray", relay: str | None = None, bundle: int | None = None,
-                  status: str = "active", created: str = "2026-01-01T00:00:00+00:00") -> None:
+                  status: str = "active", created: str = "2026-01-01T00:00:00+00:00", owner: int = ADMIN) -> None:
         await fb.db.conn.execute(
             "INSERT INTO vpn_keys (id, owner_user_id, key_type, status, created_by, created_at, updated_at, "
             "payload_json, public_payload_json, relay, bundle_id) VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '{}', ?, ?)",
-            (kid, ADMIN, key_type, status, ADMIN, created, created, relay, bundle),
+            (kid, owner, key_type, status, ADMIN, created, created, relay, bundle),
         )
 
     await fb.db.conn.execute(
@@ -808,9 +808,12 @@ async def test_single_direct_keys_are_counted_without_bundle_children(fb: Fallba
     await key(4, bundle=1)
     await key(5, status="revoked")
     await key(6, key_type="awg")
+    await fb.db.conn.execute(
+        "INSERT INTO users (telegram_user_id, first_name, role, created_at, updated_at) VALUES (77, 'B', 'APPROVED_USER', 'now', 'now')")
+    await key(7, owner=77)
     await fb.db.commit()
-    assert await fb.repo.single_direct_keys() == 2
-    assert await fb.repo.single_direct_keys(issued_before="2026-06-01T00:00:00+00:00") == 1
+    assert await fb.repo.single_direct_keys() == (3, 2), "the keys, and the people who hold them"
+    assert await fb.repo.single_direct_keys(issued_before="2026-06-01T00:00:00+00:00") == (2, 2)
 
 
 # ── pure helpers ──────────────────────────────────────────────────────────────
@@ -833,7 +836,7 @@ def test_check_reaches_accepts_16_to_18_only_when_every_failure_is_the_input_fil
 def test_check_reaches_reads_the_agents_check_lines() -> None:
     good = {"check": {"rc": 17, "lines": [f"ok: TCP connect {MAIN}:443", f"ok: TCP connect {MAIN}:2096"]}}
     assert check_reaches(good, MAIN, (443, 2096)) == (True, [])
-    assert check_reaches(good, HUB, (443,)) == (False, [443])
+    assert check_reaches(good, SPARE, (443,)) == (False, [443])
     bad = {"check": {"rc": 13, "lines": [f"ok: TCP connect {MAIN}:443", f"FAIL: TCP connect {MAIN}:2096 failed"]}}
     assert check_reaches(bad, MAIN, (443, 2096)) == (False, [2096])
     assert check_reaches({"check": {"rc": 11, "lines": good["check"]["lines"]}}, MAIN, (443,))[0] is False
@@ -849,15 +852,16 @@ def test_name_settled() -> None:
     assert name_settled(name(None), mode_on=False) and name_settled(name("normal"), mode_on=False)
     assert not name_settled(name("failover"), mode_on=False)
     assert name_settled(name("failover"), mode_on=True) and not name_settled(name(None), mode_on=True)
+    assert not name_settled(name("failover"), True, SPARE), "written for another spare, or by an older bot"
     assert not name_settled(name("normal", "boom"), mode_on=False)
 
 
-# ── health: «за hub», no alert storm ──────────────────────────────────────────
+# ── health: a relay main is not expected to reach, no alert storm ──────────────────────────────────────────
 
 
-async def test_health_marks_a_relay_behind_the_hub_without_an_alert() -> None:
+async def test_health_marks_a_relay_out_of_mains_reach_without_an_alert() -> None:
     ru1 = Relay(
-        id=1, name="ru1", label="ru1", host="relay.example.net",
+        id=1, name="ru1", label="ru1", host=RELAY_NAME,
         source_ips=validators.parse_ipv4_networks("s", "198.51.100.7/32"), enabled=True,
         note=None, created_at=NOW, updated_at=NOW, created_by=None, updated_by=None,
         agent=RelayAgent(ssh_host="198.51.100.7", ssh_port=22, host_key="k", target_host=ZONE, tcp_ports=(443,),
@@ -893,10 +897,10 @@ async def test_health_marks_a_relay_behind_the_hub_without_an_alert() -> None:
         await supervisor.check_once()
     assert supervisor.level(ru1.id) == LEVEL_HUB
     assert supervisor.last_probe(ru1.id).level == LEVEL_HUB  # type: ignore[union-attr]
-    assert "hub" in supervisor.reason(supervisor.last_probe(ru1.id)).lower()  # type: ignore[arg-type]
-    # Its agent is still asked: the relay service routes the call through the hub.
+    assert supervisor.reason(supervisor.last_probe(ru1.id)) == t("relay_reason_behind_hub")  # type: ignore[arg-type]
+    # Its agent is still asked: the relay service routes the call through an external relay.
     assert agent_calls == ["ru1"] * 4
-    assert sent == [], "no alert into or inside the fallback mode"
+    assert sent == [], "no alert while the names are at a spare"
     # The mode is switched off and the relay is reachable again: back to ok, silently.
     behind[0] = False
     traffic[0] = True
@@ -904,8 +908,8 @@ async def test_health_marks_a_relay_behind_the_hub_without_an_alert() -> None:
         now[0] = step * 10.0
         await supervisor.check_once()
     assert supervisor.level(ru1.id) == LEVEL_OK and sent == [] and agent_calls
-    # Off and unreachable: an ordinary «down», alerted as before.  (From «за hub»
-    # straight to «down» is covered by the test below.)
+    # Off and unreachable: an ordinary «down», alerted as before.  (From one straight to the
+    # other is covered by the test below.)
     traffic[0] = False
     for step in range(8, 12):
         now[0] = step * 10.0
@@ -913,10 +917,10 @@ async def test_health_marks_a_relay_behind_the_hub_without_an_alert() -> None:
     assert len(sent) == 1 and "🔴" in sent[0]
 
 
-async def test_leaving_the_fallback_mode_unreachable_alerts_down() -> None:
-    """hub → down (the mode is off, the relay did not come back) is NOT silent."""
+async def test_an_unreachable_relay_is_told_about_once_the_names_are_back() -> None:
+    """The names are at main again and the relay did not come back: NOT silent."""
     relay = Relay(
-        id=1, name="ru1", label="ru1", host="relay.example.net",
+        id=1, name="ru1", label="ru1", host=RELAY_NAME,
         source_ips=validators.parse_ipv4_networks("s", "198.51.100.7/32"), enabled=True,
         note=None, created_at=NOW, updated_at=NOW, created_by=None, updated_by=None,
     )
@@ -949,17 +953,3 @@ async def test_leaving_the_fallback_mode_unreachable_alerts_down() -> None:
         await supervisor.check_once()
     assert supervisor.level(relay.id) == "down"
     assert len(sent) == 1 and "🔴" in sent[0]
-
-
-async def test_the_told_proxy_errors_of_a_port_stay_bounded(fb: Fallback) -> None:
-    """An agent whose error text changes on every failed pass: each new text is told
-    once, and the bot remembers only the last PROXY_TOLD_PER_PORT of the port — not
-    one more entry per pass for as long as it stays broken (audit Z09-007)."""
-    service = fb.service
-    keep = PROXY_TOLD_PER_PORT
-    assert all(service._first_told(1080, f"timeout after {i}s") for i in range(50))
-    assert not service._first_told(1080, "timeout after 49s"), "a recent error is not told twice"
-    assert len(service._proxy_told) == keep
-    assert service._first_told(8443, "refused") and len(service._proxy_told) == keep + 1, "ports are apart"
-    service._forget_proxy_failure(1080)
-    assert list(service._proxy_told) == [(8443, "refused")]

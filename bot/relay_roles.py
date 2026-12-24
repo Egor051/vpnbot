@@ -7,11 +7,11 @@ from collections.abc import Sequence
 from bot.handlers.common import service_error_text
 from i18n import t
 from models.dto import Relay
+from models.failover_settings import FailoverSettings
 from services.service_text import say
 from services.relay_failover import (
     ROLE_ICONS,
     FailoverPlan,
-    FailoverSettings,
     FailoverState,
     Overview,
     RelayOutcome,
@@ -93,12 +93,15 @@ def screen_text(overview: Overview, checks: RuReport | None, notice: str | None 
             lines += internal_lines(relay, failover_state(failover_report(relay)), enabled=config.enabled)
     if overview.external:
         lines += ["", t("rf_external_title")]
-        lines += [f"{n}. 🌍 <b>{h(relay.label)}</b> ({code(relay.name)})" + (" · hub" if relay.is_hub else "")
+        lines += [f"{n}. 🌍 <b>{h(relay.label)}</b> ({code(relay.name)})" + (t("rf_acting_mark") if overview.acting is not None and overview.acting.id == relay.id else "")
                   for n, relay in enumerate(overview.external, start=1)]
+    if not overview.internal and not overview.external:
+        return "\n".join([*lines, "", t("rf_nobody")])
+    lines += ["", t("rf_line_failover_on") if config.any_on else t("rf_line_failover_off"), settings_line(config)]
+    if config.any_on and not config.dns:
+        lines.append(t("rf_line_dns_off"))
     if overview.legacy:
-        lines += ["", t("rf_legacy_text")]
         return "\n".join(lines)
-    lines += ["", t("rf_line_failover_on") if config.enabled else t("rf_line_failover_off"), settings_line(config)]
     lines.append(t("rf_line_proxy_on", name=code(overview.proxy_name or "—")) if config.proxy else t("rf_line_proxy_off"))
     if config.backup:
         if overview.backup_host is None and overview.uncovered is not None:
@@ -136,6 +139,8 @@ def _plan_line(plan: RelayPlan) -> str:
         parts.append(t("rf_plan_add", ports=_ports(plan.add_tcp, plan.add_udp)))
     if plan.drop_tcp:
         parts.append(t("rf_plan_drop", ports=_ports(plan.drop_tcp, ())))
+    if plan.target:
+        parts.append(t("rf_plan_target", name=h(plan.target)))
     if plan.upstreams:
         parts.append(t("rf_plan_upstreams", names=" → ".join(upstream_text(name) for name in plan.upstreams)))
     return line + ("; ".join(parts) or t("rf_plan_nothing"))
@@ -144,6 +149,7 @@ def _plan_line(plan: RelayPlan) -> str:
 def plan_text(plan: FailoverPlan, config: FailoverSettings) -> str:
     """What «▶️ Включить» will do, relay by relay."""
     lines = [t("rf_plan_title"), "", *(_plan_line(p) for p in (*plan.external, *plan.internal)), "", settings_line(config)]
+    lines += ["", t("rf_plan_dns" if plan.dns else "rf_plan_no_dns")]
     if plan.adds_backup:
         lines += ["", t("rf_plan_backup", host=code(plan.adds_backup)), t("rf_backup_risk")]
         if plan.uncovered:

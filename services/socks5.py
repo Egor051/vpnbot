@@ -63,8 +63,8 @@ class Socks5Service:
         self.users = users
         self.adapter = adapter
         self.settings = settings
-        # THE public address of the proxy now (services/proxy_endpoint.py): the hub's
-        # IPv4 in the fallback mode, SOCKS5_HOST otherwise.
+        # THE public address of the proxy now (services/proxy_endpoint.py): the spare
+        # server's IPv4 while the DNS names are there, SOCKS5_HOST otherwise.
         self.endpoints = endpoints or ProxyEndpoints(settings)
         self.clock = clock
         self.audit = audit

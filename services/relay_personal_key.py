@@ -1,6 +1,6 @@
 """A relay whose root has no personal key, as the superadmins see it (docs/relay.md «No personal key, no key-only»).
 
-WHAT. A relay's root ``authorized_keys`` holds the bot's agent line and, on a hub, the
+WHAT. A relay's root ``authorized_keys`` holds the bot's agent line and, on a relay abroad, the
 jump line — both with ``command=``: nobody gets a shell with them. A relay's deploy makes
 login key-only (``00-vpnrelay-keyonly.conf``) and moves the SSH port; with no key of a
 person's in the file that is a relay only the bot can enter (he3, 2026-12-18: 22 → 54321,

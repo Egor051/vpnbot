@@ -294,16 +294,10 @@ async def main() -> None:
                 await services.auto_refresh.shutdown()
             except Exception:
                 logger.warning("Live refresh loops shutdown failed", exc_info=True)
-            # The startup reconcile of the hub's proxy ports, if it is still running.
-            fallback = getattr(services, "fallback", None)
-            if fallback is not None:
-                try:
-                    await fallback.shutdown()
-                except Exception:
-                    logger.warning("Fallback proxy reconcile shutdown failed", exc_info=True)
-            # The relays' failover brought up to its settings, and a check from Russia: the
-            # first is taken up again by the next status, the second by the next pass.
-            for background in (getattr(services, "relay_failover", None), getattr(services, "ru_checks", None)):
+            # The relays' failover brought up to its settings, the DNS names' way back and a
+            # check from Russia: the first is taken up again by the next status, the others by
+            # the next pass. A switch cut short here is finished after the start.
+            for background in (getattr(services, name, None) for name in ("relay_failover", "fallback_auto", "ru_checks")):
                 if background is not None:
                     try:
                         await background.shutdown()

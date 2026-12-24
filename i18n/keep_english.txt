@@ -114,7 +114,7 @@ root
 main
 relay
 RU-relay
-hub
+origin
 All-in-One
 MASQUERADE
 SNAT

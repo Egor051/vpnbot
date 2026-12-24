@@ -42,8 +42,8 @@ everything else is refused with exit 2 before anything is read or changed:
     input-filter on|off                   RELAY_INPUT_FILTER in .env, through a
                                           confirmation (below)
     jump key=<ed25519 blob> open=<host>:<port>[,<host>:<port>...]
-                                          a hub: write the bot's ONE jump line (below)
-    jump-off                              a hub: remove that line
+                                          a relay abroad: write the bot's ONE jump line (below)
+    jump-off                              a relay abroad: remove that line
     ssh-port-finish port=<port> since=<epoch>
                                           the SSH port migration, phase 2: only from a
                                           session that came in on <port> (below)
@@ -75,7 +75,9 @@ everything else is refused with exit 2 before anything is read or changed:
                                           main and these external relays (docs/relay-roles.md)
     failover-off                          back to the configured upstream, no choice any more
     failover-return                       back to main now — refused while main fails the probe
-    probe targets=<host>:<port>/<sni>[,...]
+    failover-pin to=<id>                  main's name points at that external relay now: name the
+                                          upstream so — the traffic stays; refused when it is not there
+    probe [deep=1] targets=<host>:<port>/<sni>[,...]
                                           TLS and one HTTP request to each (at most 8) from this
                                           relay's point of view, read-only
 
@@ -142,7 +144,7 @@ bot_key.
 
 THE SCHEDULED REBOOT (v11, docs/relay.md «Scheduled reboot»). A relay reboots on main's
 days (5, 10, …, 30) at 01:00 UTC + RELAY_REBOOT_OFFSET_MIN of .env (absent: 30), so main,
-the hub and the edges never go down together. `reboot-offset-set` writes the value and,
+and the relays never go down together. `reboot-offset-set` writes the value and,
 where a deploy already installed even-day-reboot.timer, the timer's drop-in rendered by
 the installed scripts/vpn-relay-reboot (the bytes deploy.sh installs: a deploy then finds
 it synced), daemon-reload, try-restart of the timer (re-armed; nothing runs). Rolled back
@@ -154,7 +156,7 @@ active, the calendar's time, the next run) and the host's timers in `units`.
 THE SSH PORT (docs/host-state.md#the-ssh-port). A deploy moves ssh to SSH_PORT in two
 phases; phase 2 closes the old port only on a proof that the new one works from
 outside. `ssh-port-finish` IS that proof for a relay: the bot calls it on the NEW port
-(directly, or through the hub with the new port opened in the jump line), so this
+(directly, or through another relay with the new port opened in the jump line), so this
 session's own SSH_CONNECTION shows the port sshd accepted it on — refused unless it is
 <port>. Then `vpn-bot-ssh-port confirm-session` writes the proof and runs phase 2 at
 once, under the deploy lock. A confirmation that never reaches the relay over the new
@@ -174,9 +176,9 @@ paired, expired) · 4 failed (the operation itself; the relay is as it was) · 5
 Every call is logged to the journal (logger -t vpn-relay-agent) with the command
 name, the caller's address and the verdict — never the token.
 
-THE JUMP LINE (a hub, docs/relay.md «Managing the RU relays through the hub»). In the fallback
-mode the TSPU cuts SSH from the main server to the RU relays; the bot reaches them
-THROUGH the hub with a second key of its own, the jump key. `jump` keeps exactly ONE
+THE JUMP LINE (a relay abroad, docs/relay.md «Managing a relay through another one»). When
+the TSPU cuts SSH from the main server to the relays in Russia, the bot reaches them
+THROUGH a relay abroad with a second key of its own, the jump key. `jump` keeps exactly ONE
 line for it in root's authorized_keys:
 
     restrict,port-forwarding,permitopen="<host>:<port>"[,permitopen="..."],command="/bin/false" ssh-ed25519 <blob> vpn-bot-relay-jump
@@ -207,8 +209,8 @@ STAGED copy of .env with RELAY_INPUT_FILTER=on (/etc/vpn-relay/input-filter.env:
 not confirmed before arms the helper's dead-man (5 minutes) and main's probe may confirm
 it in that very apply. Confirmed (`input-status` OK / CONFIRMED) → .env gets
 RELAY_INPUT_FILTER=on and the stage goes ("committed"). Still PENDING → the answer says
-so; the bot runs `input-confirm` from a NEW ssh session (through the hub for a relay
-behind it) and asks `input-filter on` again, which then finds the set confirmed and
+so; the bot runs `input-confirm` from a NEW ssh session (through another relay when
+it has to) and asks `input-filter on` again, which then finds the set confirmed and
 commits. No confirmation → the dead-man removes the table and .env never said on: the
 relay is exactly as it was. A failed apply → the live .env is applied again, refused.
 `input-filter off`: RELAY_INPUT_FILTER=off in .env and apply (the table goes, a waiting
@@ -359,7 +361,9 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # verdict of the run it follows by its `started_at`. `pkg-upgrade … repair=1`; `pkg-status`
 # says whether the upgrade's process lives (`alive`) and why a broken one ended (`end`);
 # `packages` in `status`: `repair`, `reboot_skip`.
-AGENT_VERSION = "16"
+# 17: `failover-pin` — an internal relay on a spare by main's NAME calls that upstream by its
+# own name, so the name it forwards to can change without a switch; `probe deep=1` (32 KB).
+AGENT_VERSION = "17"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -396,7 +400,7 @@ UPDATE_UNIT = "vpn-relay-update"
 # `input-filter on`: .env with RELAY_INPUT_FILTER=on, applied before it is committed.
 INPUT_STAGE = P("/etc/vpn-relay/input-filter.env")
 LOCK_FILE = P("/run/vpn-relay-agent.lock")
-# authorized_keys has its own lock: a hub's `update` holds LOCK_FILE for minutes and the
+# authorized_keys has its own lock: this relay's `update` holds LOCK_FILE for minutes and the
 # jump list must still follow the relays behind it.
 JUMP_LOCK_FILE = P("/run/vpn-relay-agent.jump.lock")
 DEFAULT_AUTHORIZED_KEYS = "/root/.ssh/authorized_keys"
@@ -570,7 +574,8 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     ),
     "failover-off": re.compile(r"failover-off"),
     "failover-return": re.compile(r"failover-return"),
-    "probe": re.compile(rf"probe targets=(?P<targets>{_PROBE}(?:,{_PROBE}){{0,{MAX_PROBES - 1}}})"),
+    "failover-pin": re.compile(r"failover-pin to=(?P<to>[a-z0-9][a-z0-9-]{0,31})"),
+    "probe": re.compile(rf"probe(?: deep=(?P<deep>1))? targets=(?P<targets>{_PROBE}(?:,{_PROBE}){{0,{MAX_PROBES - 1}}})"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
 
@@ -1220,6 +1225,7 @@ def _failover_state(raw: Any) -> dict[str, Any]:
         "current": text(state.get("current"), 32), "ip": text(state.get("ip"), 45), "status": text(state.get("status"), 32),
         "at": when(state.get("at")), "net": text(state.get("net"), 16), "fails": len(fails) if isinstance(fails, list) else 0,
         "error": text(state.get("error")), "conntrack": state.get("conntrack") is True, "upstreams": upstreams,
+        "main_ok_since": when(state.get("main_ok_since")),
         "last_switch": {
             "at": when(last.get("at")), "from": text(last.get("from"), 32), "to": text(last.get("to"), 32),
             "reason": text(last.get("reason"), 32), "auto": last.get("auto") is True,
@@ -1509,11 +1515,18 @@ def cmd_failover_return(_: dict[str, str]) -> dict[str, Any]:
         return {"failover": _failover_done(rc, data)}
 
 
+def cmd_failover_pin(args: dict[str, str]) -> dict[str, Any]:
+    with exclusive():
+        require_paired()
+        rc, data = _failover("pin", args["to"], timeout=300)
+        return {"failover": _failover_done(rc, data)}
+
+
 def cmd_probe(args: dict[str, str]) -> dict[str, Any]:
-    """`probe targets=…` — read-only, no lock: it may run while an update goes on."""
+    """`probe [deep=1] targets=…` — read-only, no lock: it may run while an update goes on."""
     require_paired()
     targets = args["targets"].split(",")
-    rc, data = _failover("probe", *targets, timeout=60)
+    rc, data = _failover("probe", *(["deep"] if args.get("deep") else []), *targets, timeout=60)
     if rc == E_REFUSED:
         raise Refused(phrase("probe", "probe: {error}", error=str(data.get('error') or '')[:300]))
     rows = data.get("targets")
@@ -1680,7 +1693,7 @@ def cmd_input_confirm(_: dict[str, str]) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# The jump line (a hub)
+# The jump line (a relay abroad)
 # --------------------------------------------------------------------------- #
 def authorized_keys_path() -> Path:
     """root's authorized_keys as install.sh found it (install.json), else the default."""
@@ -2583,6 +2596,7 @@ COMMANDS = {
     "failover-set": cmd_failover_set,
     "failover-off": cmd_failover_off,
     "failover-return": cmd_failover_return,
+    "failover-pin": cmd_failover_pin,
     "probe": cmd_probe,
 }
 

@@ -6,7 +6,7 @@ refused (scripts/vpn-relay-agent, scripts/vpn-relay-failover)."""
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ from models.dto import Relay, RelayAgent
 from services.fallback import FallbackService
 from services.proxy_endpoint import ProxyEndpoints
 from services.relay_failover import RelayFailoverService
-from services.relay_ssh import AgentReply, RelaySshError
+from services.relay_ssh import AgentReply, JumpHost, RelaySshError
 from utils.dns_names import covers
 from config import validators
 
@@ -36,6 +36,8 @@ class SimRelay:
     def __init__(self, target: str, *, agent: str = "15") -> None:
         self.agent = agent
         self.target = target
+        # What a name points at in the world's DNS; None: at main.
+        self.resolve: Callable[[str], str | None] = lambda name: None
         self.tcp: list[int] = [443]
         self.udp: list[int] = [443]
         self.optional: list[int] = []
@@ -44,29 +46,45 @@ class SimRelay:
         self.down = False
         # apply answers an error (the new forward did not work, rolled back).
         self.apply_error = ""
-        # TCP ports of the upstream that do not answer the relay's own check.
+        # TCP ports of the upstream that do not answer the relay's own check, and its exit code.
         self.closed: set[int] = set()
+        self.rc = 0
         # The upstream it uses is this relay: a port that one does not forward is closed.
         self.closed_through: SimRelay | None = None
         # target → the stage that fails; a target that is not here answers.
         self.bad: dict[str, str] = {}
         self.ips: dict[str, str] = {}
         self.main_dead = ""
+        # Since when its own probes find main good (agent 17 reports it).
+        self.main_ok_since: int | None = None
+
+    def address(self, name: str) -> str:
+        return self.resolve(name) or MAIN
+
+    @property
+    def live(self) -> str:
+        """Where its traffic goes: the upstream it uses, by the address."""
+        state = self.failover.get("state")
+        if state is None or state["current"] == "main":
+            return self.address(self.target)
+        return self.address(next(r["host"] for r in self.failover["config"]["upstreams"] if r["id"] == state["current"]))
 
     def facts(self, *, with_check: bool) -> dict[str, Any]:
         found: dict[str, Any] = {
-            "ok": True, "agent": self.agent, "live_target": MAIN, "resolved": [MAIN], "target_host": self.target,
+            "ok": True, "agent": self.agent, "live_target": self.live, "resolved": [self.live], "target_host": self.target,
             "tcp": list(self.tcp), "udp": list(self.udp), "net": {"result": self.net},
         }
         if int(self.agent) >= 15:
             found |= {"optional_tcp": list(self.optional), "failover": self.failover}
+        if int(self.agent) >= 17 and "state" in self.failover:
+            self.failover["state"]["main_ok_since"] = self.main_ok_since
         if with_check:
             closed = self.closed | (set(self.tcp) - set(self.closed_through.tcp) if self.closed_through else set())
             lines = [
-                f"vpn-relay-apply: {'WARN' if p in self.optional else 'FAIL'}: TCP connect {MAIN}:{p}" if p in closed
-                else f"vpn-relay-apply: ok: TCP connect {MAIN}:{p}" for p in self.tcp
+                f"vpn-relay-apply: {'WARN' if p in self.optional else 'FAIL'}: TCP connect {self.live}:{p}" if p in closed
+                else f"vpn-relay-apply: ok: TCP connect {self.live}:{p}" for p in self.tcp
             ]
-            found["check"] = {"rc": 0, "lines": [*lines, "vpn-relay-apply: check OK"]}
+            found["check"] = {"rc": self.rc, "lines": [*lines, "vpn-relay-apply: check OK"]}
         return found
 
     def answer(self, request: str) -> AgentReply:
@@ -91,6 +109,7 @@ class SimRelay:
             rows = [dict(zip(("id", "host"), item.split("@"), strict=True)) for item in args.get("via", "").split(",") if item]
             if len({"main", *(r["id"] for r in rows)}) != len(rows) + 1:
                 return AgentReply(3, {"ok": False, "error": "an upstream's id is not a relay name of its own"})
+            kept = self.failover.get("state")
             self.failover = {
                 "enabled": True,
                 "config": {"sni": args["sni"], "port": int(args.get("port", 443)), "fails": int(args["fails"]), "window": int(args["window"]),
@@ -99,9 +118,20 @@ class SimRelay:
                           "upstreams": {name: {"ip": MAIN, "ok": True, "at": AT, "stage": ""}
                                         for name in ("main", *(r["id"] for r in rows))}, "last_switch": None},
             }
+            if kept is not None and kept["current"] in self.failover["state"]["upstreams"]:
+                self.failover["state"] |= {key: kept[key] for key in ("current", "status", "at", "last_switch")}
             return AgentReply(0, {"ok": True, "failover": self.failover})
         if cmd == "failover-off":
             self.failover = {"enabled": False}
+            return AgentReply(0, {"ok": True, "failover": self.failover})
+        if cmd in ("jump", "jump-off"):
+            return AgentReply(0, {"ok": True})
+        if cmd == "failover-pin" and int(self.agent) >= 17:
+            state = self.failover["state"]
+            if state["current"] != "main" or self.live != self.address(next(
+                    r["host"] for r in self.failover["config"]["upstreams"] if r["id"] == args["to"])):
+                return AgentReply(4, {"ok": False, "reason": "elsewhere", "error": "the relay forwards elsewhere"})
+            state["current"] = args["to"]
             return AgentReply(0, {"ok": True, "failover": self.failover})
         if cmd == "failover-return":
             if self.main_dead:
@@ -110,12 +140,14 @@ class SimRelay:
             self.switch("main", auto=False, reason="return", at=AT + 900)
             return AgentReply(0, {"ok": True, "failover": self.failover})
         if cmd == "probe":
+            if args.get("deep") == "1" and int(self.agent) < 17:
+                return AgentReply(3, {"ok": False, "error": "unknown argument"})
             rows = {}
             for target in args["targets"].split(","):
                 assert re.fullmatch(r"[A-Za-z0-9.-]+:\d+/[a-z0-9.-]+", target), target
                 host = target.split(":")[0]
                 rows[target] = {"ok": target not in self.bad, "stage": self.bad.get(target, ""), "error": "",
-                                "ip": self.ips.get(host, host)}
+                                "ip": self.ips.get(host) or self.resolve(host) or host}
             return AgentReply(0, {"ok": True, "probe": {"net": self.net, "targets": rows}})
         return AgentReply(4, {"ok": False, "error": f"unexpected {cmd}"})
 
@@ -139,13 +171,15 @@ class SimClient:
     def __init__(self) -> None:
         self.hosts: dict[str, SimRelay] = {}
         self.calls: list[tuple[str, str]] = []
-        # Addresses main itself cannot reach; through the hub they answer.
+        # Addresses main itself cannot reach; through an external relay they answer.
         self.cut: set[str] = set()
 
     async def call(self, host: str, port: int, request: str, *, alias: str, host_key: str | None,
                    timeout: float = 60.0, sensitive: Any = (), stdin: str | None = None, via: Any = None, **_: Any) -> AgentReply:
         self.calls.append((host, request))
         sim = self.hosts[host]
+        if via is not None and self.hosts[via.host].down:
+            raise RelaySshError(f"{via.host}: timed out", key="relay_ssh_failed")
         if sim.down or (host in self.cut and via is None):
             raise RelaySshError(f"{host}: timed out", key="relay_ssh_timeout")
         return sim.answer(request)
@@ -181,7 +215,15 @@ class Roles(Fallback):
         values.update(settings)
         await super().start(**values)
         self.sim = SimClient()
+        # The relays' own names, which nobody wrote to the fake Cloudflare.
+        self.addresses: dict[str, str] = {}
         self.relay_service.client = self.sim  # type: ignore[assignment]
+
+        async def jump(host: Relay, extra: tuple[str, int] | None = None, *, force: bool = False) -> JumpHost:
+            assert host.agent is not None  # its jump line itself: tests/test_relay_jump.py
+            return JumpHost(host=host.agent.ssh_host, port=22, alias=host.name, host_key="k", opens=frozenset({extra} if extra else ()))
+
+        self.relay_service._jump_to = jump  # type: ignore[method-assign]
         self.endpoints = ProxyEndpoints(self.settings)
         old = self.service
         self.service = FallbackService(
@@ -216,6 +258,8 @@ class Roles(Fallback):
         if location is not None:
             await self.relays_repo.set_location(relay.id, location, now=NOW, updated_by=ADMIN)
         self.sim.hosts[ip] = SimRelay(ZONE, agent=agent)
+        self.addresses[relay.host] = ip
+        self.sim.hosts[ip].resolve = lambda name: next((str(r["content"]) for r in self.cf.a(name)), self.addresses.get(name))
         await self.relay_service.refresh_catalog()
         await self.status(relay.id)
         return await self.get(relay.id)

@@ -10,7 +10,7 @@ what nobody did is told again on a later pass.
 
 * a relay switched its upstream by itself (or returned to main by itself); it finds no live
   upstream; it could not switch — from its report, a listener of the kept statuses;
-* an internal relay is DEAD: neither its agent (directly, then through the hub) nor its
+* an internal relay is DEAD: neither its agent (directly, then through an external relay) nor its
   traffic port answered :data:`DEAD_PASSES` passes in a row, and no other internal relay
   reaches it — from Russia it may be fine while main's own way to it is cut. Then its names
   move to another internal relay that forwards traffic; with none there is nothing to move to,
@@ -43,13 +43,13 @@ from models.dto import Relay
 from repositories.key_templates import KeyTemplateRepository
 from services.service_text import say
 from services.errors import ServiceError
-from services.relay import RelaySnapshot, relay_available
+from services.relay import RelaySnapshot, relay_available, relay_ipv4
 from services.relay_failover import MAIN, FailoverState, RelayFailoverService, failover_report, failover_state, forwarded
 from services.relay_health import AdminsUnreachable, ProbeResult, deliver_to_admins, stage_text, tls_probe
 from services.relay_net import MetaStore, since_text
 from services.relay_pairing import valid_dns_name
 from services.template_text import template_title
-from services.relays import AGENT_FAILOVER, RelayService, agent_older_than, relay_ipv4
+from services.relays import AGENT_FAILOVER, RelayService, agent_older_than
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -232,7 +232,7 @@ class RelayFailoverMonitor(_Alerts):
         await self.failover.keep_names()
         if not self._can_tell:
             return
-        internal = [r for r in relays if r.internal and not r.is_hub]
+        internal = [r for r in relays if r.internal]
         async with self._lock:
             data = await self._entries()
             known = json.dumps(data, sort_keys=True)
@@ -370,7 +370,7 @@ class RelayFailoverMonitor(_Alerts):
 
 def answered(relay: Relay, probe: ProbeResult | None) -> bool | None:
     """Whether the relay answered main in this pass — its traffic port, or its agent
-    (directly or through the hub). None: not known (not probed yet, an agent call running)."""
+    (directly or through an external relay). None: not known (not probed yet, an agent call running)."""
     if probe is None:
         return None
     if probe.tcp:
@@ -541,7 +541,7 @@ class RuChecks(_Alerts):
         snapshot = self.relays.snapshot
         # From the database: the snapshot's rows carry the status of the last CHANGE of a relay,
         # not of its last answer.
-        probers = [r for r in await self.relays.relays.list_all() if r.enabled and r.internal and not r.is_hub and r.agent is not None
+        probers = [r for r in await self.relays.relays.list_all() if r.enabled and r.internal and r.agent is not None
                    and not agent_older_than(r.agent, AGENT_FAILOVER)]
         ways = await self.templates.issued_ways()
         targets = self._targets(snapshot, {relay for sets in ways.values() for relays in sets for relay in relays})

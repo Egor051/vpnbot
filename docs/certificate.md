@@ -234,7 +234,7 @@ old names' DNS-01 needs a zone of this token.
 ## The DNS records the bot owns
 
 `dns_records` (schema v48) is the **one** list of the A records the bot keeps: name, purpose
-(`fallback_origin` — the hub's upstream, always the main server's IPv4; `host` — a name of this
+(`fallback_origin` — the relays' upstream, always the main server's IPv4; `host` — a name of this
 server), the address last written, Cloudflare's ids, and whether the record existed before the bot
 took it over (`adopted`). Every write goes through `DnsService.write_a`: the one record of the name
 holds the address, **`proxied=false`**, TTL 60 — whatever the record was (a proxied record would put
@@ -243,10 +243,9 @@ pointing at an address that is not expected, are refused and nothing is written.
 only a record the bot owns **and created**; an adopted one loses its ownership and stays at
 Cloudflare; a name the bot does not own is refused.
 
-The fallback mode's origin used to be kept only implicitly (the hub's upstream). It is a row now:
-«🛟 Сделать hub» writes it through `upsert_a(purpose="fallback_origin")`, and the v48 migration
-backfills the origin of an existing hub (`adopted`, the database never recorded whether the bot
-created it). The failover set (`failover_names`) is **not** ownership: those names are the server's
+The failover's [origin](relay-roles.md#the-origin) is such a row: its screen writes it through
+`upsert_a(purpose="fallback_origin")` (one from before v48 is `adopted`: the database never recorded
+whether the bot created it). The failover set (`failover_names`) is **not** ownership: those names are the server's
 own domain — the bot switches their address through the same `write_a`, but never created them and
 never deletes them.
 

@@ -120,15 +120,8 @@ def relay_card_keyboard(
         rows.append(_row(t("btn_relay_reboot"), f"{base}:ag:rbt"))
         rows.append(_row(t("btn_relay_detach"), f"{base}:ag:detach"))
         if fallback:
-            # The hub role of the fallback mode (bot/handlers/admin_fallback.py).
-            if relay.is_hub:
-                rows.append(_row(t("btn_fb_unhub"), f"admin:fb:unhub:{relay.id}"))
-            else:
-                rows.append(_row(t("btn_fb_make_hub"), f"admin:fb:hub:{relay.id}"))
-                # «Через hub»: its agent is reached through the hub, always.
-                rows.append(
-                    _row(t("btn_relay_via_hub_on") if relay.via_hub else t("btn_relay_via_hub_off"), f"{base}:ag:hub")
-                )
+            # Its agent is reached through a relay abroad, always (services/relays.py).
+            rows.append(_row(t("btn_relay_via_on") if relay.via_hub else t("btn_relay_via_off"), f"{base}:ag:hub"))
     else:
         rows.append(_row(t("btn_relay_detach"), f"{base}:ag:detach"))
     rows.append(_row(t("btn_relay_delete"), f"{base}:del"))

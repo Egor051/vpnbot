@@ -1,9 +1,8 @@
 """Admin panel → «🛰 Relay» → «🧭 Роли и failover» (docs/relay-roles.md).
 
-Where each relay stands (in Russia / abroad), the internal relays' own choice of an
-upstream, SOCKS5 and the subscription's second URL through them, the checks from Russia.
-A topology without internal relays shows its mode and the roles — everything else works
-there as before, in «🛟 Режим фолбэка».
+Where each relay stands (in Russia / abroad), the failover (the internal relays' own choice
+of an upstream and the DNS names the bot moves to a spare server, one switch), SOCKS5 and the
+subscription's second URL through the internal ones, the checks from Russia.
 
 SUPERADMIN only: every handler checks it and the service checks it again. Every change is
 behind the TOTP gate (``relay_failover``). Nothing is typed: every value is a button.

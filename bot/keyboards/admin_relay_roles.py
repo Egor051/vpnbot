@@ -10,7 +10,8 @@ from bot import nav
 from bot.relay_roles import number_text, role_icon
 from i18n import t
 from models.dto import Relay
-from services.relay_failover import NUMBERS, FailoverSettings, Overview, failover_report, failover_state
+from models.failover_settings import NUMBERS, FailoverSettings
+from services.relay_failover import Overview, failover_report, failover_state
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
@@ -32,7 +33,7 @@ def _choice(relay: Relay) -> list[InlineKeyboardButton]:
 
 def roles_keyboard(overview: Overview) -> InlineKeyboardMarkup:
     """The section. Relays without a role come first — nothing works before the admin has
-    said where they stand; a legacy topology shows nothing but the roles."""
+    said where they stand; what needs a relay in Russia is shown only with one."""
     rows = [_choice(relay) for relay, _ in overview.unknown]
     config = overview.settings
     if not overview.legacy:
@@ -43,11 +44,16 @@ def roles_keyboard(overview: Overview) -> InlineKeyboardMarkup:
         for relay_id in dict.fromkeys(n.home_relay_id for n in overview.names if n.moved and n.home_relay_id is not None):
             name = next((r.name for r in (*overview.internal, *overview.external) if r.id == relay_id), str(relay_id))
             rows.append(_row(t("btn_rf_names_home_named", name=name), f"admin:rf:home:{relay_id}"))
-        rows.append(_row(t("btn_rf_off"), "admin:rf:off") if config.enabled else _row(t("btn_rf_on"), "admin:rf:on"))
+    if overview.internal or overview.external:
+        rows.append(_row(t("btn_rf_off"), "admin:rf:off") if config.any_on else _row(t("btn_rf_on"), "admin:rf:on"))
+        if config.enabled and not config.dns and overview.dns_ready:
+            # One half is on (as it was before they had one switch): the plan of both.
+            rows.append(_row(t("btn_rf_on_dns"), "admin:rf:on"))
         line = [nav.button(t("btn_rf_numbers"), "admin:rf:num")]
         if len(overview.external) > 1:
             line.append(nav.button(t("btn_rf_order"), "admin:rf:ord"))
         rows.append(line)
+    if not overview.legacy:
         rows.append(_row(t("btn_rf_proxy_on") if config.proxy else t("btn_rf_proxy_off"), "admin:rf:px"))
         rows.append(_row(t("btn_rf_backup_on") if config.backup else t("btn_rf_backup_off"), "admin:rf:bk"))
         if config.backup and overview.backup_host is None and overview.uncovered is not None:
@@ -60,8 +66,8 @@ def roles_keyboard(overview: Overview) -> InlineKeyboardMarkup:
 
 
 def change_roles_keyboard(relays: Sequence[Relay]) -> InlineKeyboardMarkup:
-    """Every relay with its two roles; a hub has one."""
-    rows = [_choice(relay) for relay in relays if not relay.is_hub]
+    """Every relay with its two roles."""
+    rows = [_choice(relay) for relay in relays]
     return InlineKeyboardMarkup(inline_keyboard=[*rows, _back()])
 
 

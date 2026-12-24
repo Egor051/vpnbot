@@ -825,9 +825,8 @@ class FullBackupService:
                 await self.send_message(chain.chat, text)
 
     async def repoint_relays(self, actor: int | None) -> list[RelayRepoint]:
-        """Every enabled relay with an agent (not the hub: its forward is the fallback
-        mode's) asked to ``apply`` its own target and ports again — it resolves the moved
-        name NOW instead of on its 5-minute timer."""
+        """Every enabled relay with an agent asked to ``apply`` its own target and ports
+        again — it resolves the moved name NOW instead of on its 5-minute timer."""
         if self.relays is None or self.relays_repo is None:
             return []
         from services.relay_pairing import format_ports
@@ -840,7 +839,7 @@ class FullBackupService:
         out: list[RelayRepoint] = []
         for relay in await self.relays_repo.list_all():
             agent = relay.agent
-            if agent is None or not relay.enabled or relay.is_hub or agent_uninstalled(agent):
+            if agent is None or not relay.enabled or agent_uninstalled(agent):
                 continue
             try:
                 await self.relays.change_forward(who, relay.id, target_host=agent.target_host,

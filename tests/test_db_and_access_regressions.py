@@ -3062,7 +3062,7 @@ def test_wizard_busy_means_only_the_one_active_run_lock(tmp_path: Path) -> None:
 
 
 def test_failover_mode_and_its_timestamp_are_written_together(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """set_mode used to commit the mode, then the timestamp: a failure in between left
+    """The switch used to commit the mode, then the timestamp: a failure in between left
     the new mode with the previous change's time (Z01-017)."""
     from repositories.failover import META_MODE_AT, FailoverRepository
 
@@ -3072,7 +3072,7 @@ def test_failover_mode_and_its_timestamp_are_written_together(tmp_path: Path, mo
         try:
             await db.bootstrap()
             repo = FailoverRepository(db)
-            await repo.set_mode(False, now="t0")
+            await repo.begin_switch(None, now="t0")
             real_set_meta = db.set_meta
 
             async def failing_set_meta(key: str, value: str) -> None:
@@ -3082,7 +3082,7 @@ def test_failover_mode_and_its_timestamp_are_written_together(tmp_path: Path, mo
 
             monkeypatch.setattr(db, "set_meta", failing_set_meta)
             with pytest.raises(RuntimeError, match="disk full"):
-                await repo.set_mode(True, now="t1")
+                await repo.begin_switch(7, now="t1")
             assert not await repo.mode_on()
             assert await repo.mode_changed_at() == "t0"
         finally:

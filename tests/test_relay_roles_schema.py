@@ -27,6 +27,7 @@ async def test_the_migration_gives_a_role_only_where_the_data_says_it(tmp_path: 
         }
         # The admin's choice, a restart: the guess is made once, on NULL only.
         await relays.set_location(2, "external", now=NOW, updated_by=None)
+        await db.conn.execute("ALTER TABLE relays ADD COLUMN role TEXT NOT NULL DEFAULT 'edge'")  # v49 had it, v53 has not
         await db.set_meta("schema_version", "49")
         await db.bootstrap()
         assert {r.name: r.location for r in await relays.list_all()}["ru1"] == "external"

@@ -43,6 +43,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   «▶️ Открыть снова» hands out as before.
 - **«🧩 Сделать личный шаблон из этой подписки»** on a subscription's card: a template of the keys it has, for it
   alone. Its keys and its link stay.
+- **The failover without the role «hub»** (docs/relay-roles.md, schema 53). The bot chooses the spare server
+  itself: the first live relay abroad by the admin's order, and the next one when it dies. One switch turns on
+  both halves: the relays in Russia choose their upstream, the bot moves the DNS names.
+- **The DNS names return to main by themselves**: only after the relays in Russia got TLS and 32 KB of data from
+  main by its origin name for the whole wait (6 hours by default). No data or a doubt is not a «yes».
+- **Every relay abroad is ready to be the spare**: it forwards to the origin, with the VPN's and the proxies'
+  ports open, and lets the bot through to the relays in Russia. The bot keeps it so.
+- **The scheme of the traffic is checked before every change of an upstream** (services/relay_topology.py): a
+  relay abroad goes straight to main, one in Russia to main or to one relay abroad, never in a loop.
+- **Agent 17**: `failover-pin` (an upstream is called by its own name, the traffic stays) and `probe deep=1`.
 - **Releases make themselves** (`.github/workflows/release.yml`, `scripts/release.py`, docs/releasing.md).
   When a merged release PR passes CI on `main`, the workflow publishes `vX.Y.Z` on that very commit: the
   Russian text of `docs/releases/vX.Y.Z.md`, `install.sh` and `SHA256SUMS`. The tag appears last, when the
@@ -109,6 +119,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and the `fallback-url` through the external relay. It is given by itself once a certificate covers it, and
   while the certificate cannot be read the previous decision stands. The check from Russia and its alert lead
   straight to the plan of the reissue.
+- **A relay has only a place, «в РФ» or «за рубежом».** The update moves nobody: the former hub is the spare in
+  use, a relay in Russia keeps its way and goes to the straight one by the ordinary rule of the return.
+- The proxies' ports on the relays abroad are optional and always open; «🔁 Довести прокси до hub» is not needed.
 - «Дополнить все подписки по текущим настройкам» is «🔄 Синхронизировать подписки с настройками»: it removes
   keys too, and a plan that does lists the servers and the protocols that go.
 - «📋 Копировать» copies the template on the card; «➕ Новый шаблон» no longer copies the default one.
@@ -122,8 +135,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - «Перевести все подписки в базовый вид»: use «↪️ Перенести подписки» on a template's card. An old button of it
   answers so.
 
+- «🛟 Сделать hub» / «🛟 Снять роль hub» and `relays.role`: the bot chooses the spare server. The old buttons lead
+  to the screen.
+
 ### Fixed
 
+- **A relay in Russia said «main» while it went through the hub**: its main upstream was a name the bot itself
+  pointed at the hub. The upstream is the origin now, and the screens show the actual address.
+- **The relays in Russia could not be managed when no relay abroad answered**: the bot now asks them directly.
 - **The description of «Базовая» and «Расширенная» is shown to users.** It was saved and shown on the admin's
   card only; the choice screen always had the automatic text.
 - **The note about relays promised a copy of every key through every relay** to all templates at once. It is

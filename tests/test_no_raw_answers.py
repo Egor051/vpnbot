@@ -27,9 +27,9 @@ from i18n import en, ru
 from scripts.service_phrases import english_words, keep_english, keyless_errors
 
 ROOT = Path(__file__).resolve().parents[1]
-# The screens of the fallback mode and of the hub role leave the bot in a change of their own.
+# The screens of the fallback mode leave the bot in a change of their own.
 LEAVING = ("bot/fallback.py", "bot/handlers/admin_fallback.py", "services/fallback.py", "services/fallback_auto.py")
-LEAVING_KEYS = ("fb_", "btn_fb_", "relay_role_hub")
+LEAVING_KEYS = ("fb_", "btn_fb_")
 
 ANSWER_FIELDS = frozenset({"message", "text", "error", "why", "reason", "detail", "last_error", "stderr", "stdout",
                            "output", "excerpt"})

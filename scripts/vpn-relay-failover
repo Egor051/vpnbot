@@ -43,10 +43,14 @@ transaction for every port, then the old flows are dropped).
                                               write the config, then one pass
     vpn-relay-failover off                    back to the configured upstream, config removed
     vpn-relay-failover return                 back to main now; refused while main fails the probe
+    vpn-relay-failover pin <id>               main's NAME points at that backup now (the bot moved it):
+                                              call the upstream by its own name from here on. The
+                                              traffic stays where it is; refused when it is not there
     vpn-relay-failover status                 config + state (no probe)
-    vpn-relay-failover probe <host>:<port>/<sni> ...
+    vpn-relay-failover probe [deep] <host>:<port>/<sni> ...
                                               TLS + one HTTP request to each (at most 8), for the
-                                              bot's checks from this relay's point of view
+                                              bot's checks from this relay's point of view; deep:
+                                              32 KB of answers, as the probe of an upstream
 
 Every command prints one JSON object. Exit codes: 0 done; 2 a refused argument; 4 failed
 (the JSON says what); 5 another run holds the lock.
@@ -793,8 +797,12 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
             # Only a probe of THIS pass makes a candidate.
             others.append(Upstream(ident, addresses[ident], bool(results.get(ident, {}).get("ok"))))
 
+    # Another address (main moved, the relay was pointed at another name) has to prove itself
+    # from the start.
+    same_main = table(seen.get(MAIN)).get("ip") in (None, "", addresses[MAIN])
     memory = Memory(fails=tuple(t for t in state.get("fails") or () if isinstance(t, int)) if state.get("current") == current_id else (),
-                    auto_at=int_or_none(state.get("auto_at")), main_ok_since=int_or_none(state.get("main_ok_since")))
+                    auto_at=int_or_none(state.get("auto_at")),
+                    main_ok_since=int_or_none(state.get("main_ok_since")) if same_main else None)
     step = decide(cfg, memory, now, current=Upstream(current_id, current_ip, current_ok), others=others, net=net, known=known)
     # Main was not looked at in this pass: its stable run goes on as it was.
     main_since = step.main_ok_since if MAIN in results or current_id == MAIN else memory.main_ok_since
@@ -886,6 +894,34 @@ def cmd_return(host: Host) -> int:
     return answer({"ok": True, "enabled": True, "state": state})
 
 
+def cmd_pin(args: Sequence[str], host: Host) -> int:
+    """Main's name points at one of the backups (the bot moved it there): from now on that is
+    «the backup is in use», not «main». Only the word changes — the table keeps its address —
+    so that main's name can be changed without moving anybody, and the way back to main
+    is the ordinary one: after a full run of passed probes."""
+    cfg = load_config()
+    if cfg is None:
+        raise Refused(phrase("failover_off_relay", "the failover is off on this relay"))
+    names = dict(cfg.backups)
+    if len(args) != 1 or args[0] not in names:
+        raise Refused(phrase("pin_wants_backup", "pin wants one of the relay's own backups"))
+    ident, live = args[0], host.live_target()
+    held = kv(read_text(P(TARGET_FILE))).get("id", MAIN) or MAIN
+    if held == ident:
+        return answer({"ok": True, "enabled": True, "state": read_json(P(STATE_FILE))})
+    if held != MAIN or live is None or live not in host.resolve(names[ident]):
+        return answer({"ok": False, "reason": "elsewhere", "error": phrase(
+            "traffic_goes_elsewhere", "the relay forwards to {live}, not to {ident}", live=live or "?", ident=ident)}, E_FAILED)
+    error = host.switch(Upstream(ident, live, True))
+    if error:
+        return answer({"ok": False, "reason": "switch_failed", "error": error}, E_FAILED)
+    state = read_json(P(STATE_FILE))
+    state.update(v=VERSION, current=ident, ip=live, fails=[], main_ok_since=None, auto_at=int(host.clock()))
+    write_json(P(STATE_FILE), state)
+    note(f"{MAIN} -> {ident} ({live}): the same address under its own name")
+    return answer({"ok": True, "enabled": True, "state": state})
+
+
 def cmd_status() -> int:
     try:
         cfg = load_config()
@@ -897,6 +933,8 @@ def cmd_status() -> int:
 
 
 def cmd_probe(args: Sequence[str], host: Host) -> int:
+    transfer = TRANSFER_BYTES if args[:1] == ["deep"] else 0
+    args = args[1:] if transfer else args
     if not 1 <= len(args) <= MAX_PROBES:
         raise Refused(phrase("1_targets", "1..{max_probes} targets", max_probes=MAX_PROBES))
     jobs: dict[str, Callable[[], dict[str, Any]]] = {}
@@ -905,21 +943,21 @@ def cmd_probe(args: Sequence[str], host: Host) -> int:
         if m is None or not 1 <= int(m.group("port")) <= 65535:
             raise Refused(phrase("target_host_port_sni_not", "a target is <host>:<port>/<sni>, not {arg}",
                                  arg=repr(arg[:80])))
-        jobs[arg] = _probe_job(upstream_host(m.group("host")), int(m.group("port")), dns_name(m.group("sni"), phrase("sni", "the SNI")), host)
+        jobs[arg] = _probe_job(upstream_host(m.group("host")), int(m.group("port")), dns_name(m.group("sni"), phrase("sni", "the SNI")), host, transfer)
     results = in_parallel(jobs)
     # A failure means nothing while the relay's own network is broken.
     net = "ok" if any(r["ok"] for r in results.values()) else host.network()
     return answer({"ok": True, "net": net, "targets": results})
 
 
-def _probe_job(name: str, port: int, sni: str, host: Host) -> Callable[[], dict[str, Any]]:
+def _probe_job(name: str, port: int, sni: str, host: Host, transfer: int = 0) -> Callable[[], dict[str, Any]]:
     def job() -> dict[str, Any]:
         start = time.monotonic()
         found = host.resolve(name)
         if not found:
             return {"ok": False, "stage": "dns", "error": phrase("name_does_not_resolve", "the name does not resolve"), "ip": ""}
         try:
-            status = https(found[0], port, sni, transfer=0, deadline=time.monotonic() + PROBE_DEADLINE)
+            status = https(found[0], port, sni, transfer=transfer, deadline=time.monotonic() + PROBE_DEADLINE)
         except ProbeFailed as exc:
             return {"ok": False, "stage": exc.stage, "error": exc.error, "ip": found[0]}
         return {"ok": True, "stage": "", "error": "", "ip": found[0], "http": status, "ms": int((time.monotonic() - start) * 1000)}
@@ -930,7 +968,7 @@ def main(argv: Sequence[str], host: Host | None = None) -> int:
     host = Host() if host is None else host
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     try:
-        if cmd not in ("set", "probe") and args:
+        if cmd not in ("set", "pin", "probe") and args:
             raise Refused(phrase("takes_no_arguments", "{cmd} takes no arguments", cmd=repr(cmd[:32])))
         if cmd == "status":
             return cmd_status()
@@ -940,9 +978,10 @@ def main(argv: Sequence[str], host: Host | None = None) -> int:
             with exclusive(0):
                 return cmd_run(host)
         commands: dict[str, Callable[[], int]] = {
-            "set": lambda: cmd_set(args, host), "off": lambda: cmd_off(host), "return": lambda: cmd_return(host)}
+            "set": lambda: cmd_set(args, host), "off": lambda: cmd_off(host), "return": lambda: cmd_return(host),
+            "pin": lambda: cmd_pin(args, host)}
         if cmd not in commands:
-            raise Refused(phrase("usage_vpn_relay_failover_run_set", "usage: vpn-relay-failover run | set <key=value>... | off | return | status | probe <target>..."))
+            raise Refused(phrase("usage_vpn_relay_failover_run_set", "usage: vpn-relay-failover run | set <key=value>... | off | return | pin <id> | status | probe [deep] <target>..."))
         with exclusive(90):
             return commands[cmd]()
     except Refused as exc:

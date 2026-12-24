@@ -84,10 +84,10 @@ class Callback:
         self.answers.append(text or "")
 
 
-def rebooting(relay_id: int, name: str, facts: dict[str, Any] | None, *, role: str | None = None) -> Any:
+def rebooting(relay_id: int, name: str, facts: dict[str, Any] | None) -> Any:
     relay = managed(relay_id, name, None)
     agent = replace(relay.agent, last_status={"reboot": facts} if facts is not None else {})
-    return replace(relay, agent=agent, **({"role": role} if role else {}))
+    return replace(relay, agent=agent)
 
 
 # ── the rule ─────────────────────────────────────────────────────────────────
@@ -115,13 +115,13 @@ def test_the_nearest_free_window() -> None:
 
 
 def test_the_slots_of_the_servers() -> None:
-    relays = [rebooting(1, "he2", _facts(120), role="hub"), rebooting(2, "ru1", _facts(30, calendar="02:00")),
+    relays = [rebooting(1, "he2", _facts(120)), rebooting(2, "ru1", _facts(30, calendar="02:00")),
               rebooting(3, "old", None), rebooting(4, "bad", {"offset_min": "x"})]
-    main, ru1, he2, *rest = reboot_schedule(relays, NOW)
+    main, ru1, he2, *rest = reboot_schedule(relays, NOW, {1})
     assert main.name == "main" and main.minutes == (60,)
     assert main.next_run == int(datetime(2026, 12, 25, 1, tzinfo=UTC).timestamp())
     assert ru1.minutes == (120, 90), "systemd's time now, and .env's after the next deploy"
-    assert he2.minutes == (180,) and he2.is_hub
+    assert he2.minutes == (180,) and he2.carries and not ru1.carries
     assert {(s.name, s.known, s.minutes) for s in rest} == {("old", False, ()), ("bad", True, ())}
 
 
@@ -176,7 +176,8 @@ def _shown(callback: Callback) -> tuple[str, dict[str, str]]:
 
 @pytest.mark.parametrize("lang", ["ru", "en"])
 async def test_the_schedule_tells_of_everything(world: World, lang: str) -> None:
-    world.relays.relays = [rebooting(1, "he2", _facts(120), role="hub"), rebooting(3, "old", None)]
+    world.relays.relays = [rebooting(1, "he2", _facts(120)), rebooting(3, "old", None)]
+    world.relays.carrying = {1}
     with use_locale(lang):
         callback = Callback("sched:menu")
         await screen.schedule_menu(callback, fsm(), _services(world))  # type: ignore[arg-type]

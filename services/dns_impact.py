@@ -4,8 +4,8 @@ Two different things, both read from the bot's DB and settings, never guessed fr
 name's shape:
 
 * OWNERS — the records the bot itself writes and keeps (``dns_records``: the server's
-  domain of the first setup, the fallback hub's origin; ``failover_names``: the fallback
-  mode's failover set, switched between main and the hub; ``relay_names``: the proxies'
+  domain of the first setup, the failover's origin; ``failover_names``: the failover
+  set, switched between main and a spare relay; ``relay_names``: the proxies'
   name and a dead internal relay's, docs/relay-roles.md). An owned record is changed
   in the DNS editor only after a separate «это сломает …» warning (services/dns.py
   refuses the write without it): the bot rewrites it on its next switch / IP change, or

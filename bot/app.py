@@ -40,8 +40,6 @@ from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
 from bot.details import DetailsMiddleware
-from bot.fallback import proxy_alert_text
-from bot.keyboards.admin_fallback import open_keyboard as fallback_open_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
 from bot.messages import send_html_or_plain
 from bot.rotation_views import core_new_version_keyboard, core_new_version_text
@@ -126,7 +124,7 @@ from services.cert_coverage import CertCoverage, WildcardOffer
 from services.site import SiteService
 from services.dns import DnsService
 from services.dns_impact import DnsImpact
-from services.fallback import FallbackService, ProxyAlert
+from services.fallback import FallbackService
 from services.domain_change import DomainChangeService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
@@ -135,7 +133,7 @@ from services.packages import PackagesNotice, PackagesService
 from services.reality_rotation import RealityRotationService
 from services.ip_change import IpChangeService
 from adapters.egress_ip import egress_ipv4
-from services.fallback_auto import FallbackAutoSwitch
+from services.fallback_auto import GAP_SECONDS, FallbackAutoSwitch
 from services.relays import RelayService, resolve_ipv4, warn_legacy_relay_env
 from services.relay_ssh import RelayAgentClient, RelayKeyStore, jump_key_store
 from services.server_status import ServerStatusService
@@ -402,8 +400,8 @@ async def _build_app(
         catalog=relay_catalog,
         settings=settings,
         keys=relay_keys,
-        # The jump key (next to the agent key): the hub forwards it to the relays
-        # behind it — every RU relay while the fallback mode is on.
+        # The jump key (next to the agent key): an external relay forwards it to the relays
+        # in Russia — every one of them while the DNS names point at a spare server.
         client=RelayAgentClient(ShellRunner(max_output_chars=200_000), relay_keys, jump_keys=jump_key_store()),
         source_root=Path(__file__).resolve().parents[1],
     )
@@ -626,7 +624,7 @@ async def _build_app(
         },
     )
     # THE public address of each proxy now (services/proxy_endpoint.py): the fallback
-    # mode routes it through the hub; every place that shows a proxy reads this one.
+    # mode routes it through the spare server; every place that shows a proxy reads this one.
     proxy_endpoints = ProxyEndpoints(settings)
     proxy_service = ProxyService(
         accesses=proxy_accesses_repo, users=user_service, settings=settings, endpoints=proxy_endpoints,
@@ -799,15 +797,15 @@ async def _build_app(
     # ONE health verdict per relay: traffic through it (TLS, QUIC) and, for a relay
     # with an agent, the agent's own status — one latch, one alert per change.
     relay_health_supervisor = build_relay_health_supervisor(settings, relays_repo.list_all, relay_service.poll_agent)
-    # The fallback mode (services/fallback.py, docs/relay.md#fallback-mode-hub): the
-    # hub, the DNS failover set and the switch, through the DNS API with a token
-    # the admin enters in the panel (adapters/cloudflare_dns.py). The health loop
-    # asks it which relays are behind the hub right now (no alert storm).
+    # The spare server (services/fallback.py, docs/relay-roles.md): the origin, the DNS
+    # failover set and the switch, through the DNS API with a token the admin enters in
+    # the panel (adapters/cloudflare_dns.py). The health loop asks it which relays main
+    # cannot be expected to reach right now (no alert storm).
     fallback_token = CloudflareTokenFile()
     # CLOUDFLARE_API_BASE: only the CI mock of the first setup's end-to-end job sets it.
     cf_base = settings.cloudflare_api_base or CLOUDFLARE_API
     # The bot's ONE Cloudflare token (the same file) and the DNS records it owns
-    # (services/dns.py, docs/certificate.md): the fallback's origin, the certificate's
+    # (services/dns.py, docs/certificate.md): the failover's origin, the certificate's
     # names. Every A write is proxied=false; a token is checked before it is stored.
     # Every record the DNS editor shows is marked with whose it is and who reaches the
     # server through it (services/dns_impact.py) — read from these tables and .env.
@@ -837,16 +835,15 @@ async def _build_app(
         modules=protocol_modules_service,
     )
     await fallback_service.refresh_state()
-    # Reconcile, not only the switch: a mode switched on before this version could
-    # forward the proxies never put their port on the hub — the proxies would be handed
-    # out with main's banned address until the next switch. Brought to the hub now (and
-    # on every health pass, and when the screen opens); in the background — the agent's
-    # apply must not hold the bot's startup (services/fallback.py, «RECONCILED»).
-    fallback_service.reconcile_in_background()
     relay_health_supervisor.behind_hub = fallback_service.behind_hub
-    # RU relays cut from main, stably: one suggestion — or, with «Автопереключение»,
-    # the switch itself, always told (services/fallback_auto.py).
-    fallback_auto = FallbackAutoSwitch(fallback_service)
+    # Of several external relays the one that answers is tried first (services/relays.py).
+    relay_service.looks_dead = lambda relay_id: relay_health_supervisor.healthy(relay_id) is False
+    # Main cut off from Russia, the spare server dead, main back: the switch itself — or,
+    # with the failover off, one suggestion (services/fallback_auto.py). Two checks of main
+    # from Russia are one run while no more than a pass is missing between them.
+    fallback_auto = FallbackAutoSwitch(
+        fallback_service, gap_seconds=max(GAP_SECONDS, 2.5 * settings.relay_health_interval),
+    )
     relay_health_supervisor.pass_listeners.append(fallback_auto.observe)
     # «🧭 Роли и failover» (docs/relay-roles.md): what the internal relays are told to choose
     # from, the proxies' and the subscription's names through them. Every kept status of a
@@ -1302,6 +1299,7 @@ async def _build_app(
         totp=totp_service,
         wizard=wizard_service,
         fallback=fallback_service,
+        fallback_auto=fallback_auto,
         dns=dns_service,
         cert=cert_service,
         protocol_install=protocol_install_service,
@@ -1337,10 +1335,14 @@ async def _build_app(
     anomaly_detection_service.bot = bot
     relay_health_supervisor.bot = bot
 
-    async def _fallback_notify(text: str, markup: InlineKeyboardMarkup | None) -> None:
+    async def _admins_notify(text: str, markup: InlineKeyboardMarkup | None) -> None:
         await broadcast_to_admins(bot, settings.admin_ids, text, markup)
 
-    fallback_auto.notify = _fallback_notify
+    async def _failover_notify(text: str, markup: InlineKeyboardMarkup | None) -> None:
+        # Raises when no admin got it: kept and sent on a later pass.
+        await deliver_to_admins(bot, settings.admin_ids, text, markup)
+
+    fallback_auto.notify = _failover_notify
 
     async def _core_notify(component: str, tag: str) -> None:
         # Raises when no admin got it: the release is then not marked told and is tried again.
@@ -1364,15 +1366,10 @@ async def _build_app(
     packages_service.notify = _packages_notify
     packages_service.report = PackagesReporter(bot, settings.admin_ids)
 
-    async def _fallback_proxy_alert(alert: ProxyAlert) -> None:
-        await broadcast_to_admins(bot, settings.admin_ids, proxy_alert_text(alert), fallback_open_keyboard())
-
-    # A proxy port the reconcile could not move: once per (port, error).
-    fallback_service.proxy_alert = _fallback_proxy_alert
     # The address drift alert (once per expected → new) and «обновите ключ» to the owners.
-    ip_change_service.notify = _fallback_notify
+    ip_change_service.notify = _admins_notify
     # A safe reboot whose timer found the gate red and did not reboot.
-    postboot_service.notify = _fallback_notify
+    postboot_service.notify = _admins_notify
     ip_change_service.bot = bot
     compromise_service.bot = bot
     host_check_monitor.bot = bot

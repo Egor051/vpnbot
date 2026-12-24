@@ -32,7 +32,9 @@ import ipaddress
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
+from config import validators
 from models.dto import SERVER_PROTOCOLS, SINGLES_ALL, SINGLES_NOBODY, Relay, ServerPolicy
+from models.failover_settings import FailoverView
 from services.errors import InvalidOperation
 
 
@@ -59,6 +61,7 @@ def _networks_of(relays: Iterable[Relay]) -> tuple[ipaddress.IPv4Network, ...]:
 
 
 # A main server nobody restricted: everything is handed out, exactly as before the policies.
+_NO_FAILOVER = FailoverView()
 MAIN_POLICY = ServerPolicy()
 MAIN_TITLE = "main"
 
@@ -79,12 +82,20 @@ class RelaySnapshot:
     direct_host: str | None = None
     # What is handed out through the main server (a relay's is Relay.policy).
     main: ServerPolicy = MAIN_POLICY
+    # The external relays that can be the spare (:func:`spare_order`): the one in use, or the
+    # one that would be, comes first.
+    spares: tuple[Relay, ...] = ()
+    # The failover is in use: an external relay may carry the clients of the others.
+    carrying: bool = False
 
     @classmethod
     def of(
-        cls, relays: Iterable[Relay], *, direct_host: str | None = None, main: ServerPolicy = MAIN_POLICY
+        cls, relays: Iterable[Relay], *, direct_host: str | None = None, main: ServerPolicy = MAIN_POLICY,
+        failover: FailoverView = _NO_FAILOVER,
     ) -> RelaySnapshot:
-        return cls(tuple(sorted(relays, key=lambda relay: relay.id)), direct_host=direct_host or None, main=main)
+        rows = tuple(sorted(relays, key=lambda relay: relay.id))
+        return cls(rows, direct_host=direct_host or None, main=main, spares=spare_order(rows, failover),
+                   carrying=failover.in_use)
 
     def policy(self, server: str | None) -> ServerPolicy:
         """What is handed out through *server*: a relay's name, None — the main server. An
@@ -103,23 +114,18 @@ class RelaySnapshot:
             replace(relay, policy=policy) if relay.name == server else relay for relay in self.relays))
 
     @property
-    def hubs(self) -> tuple[Relay, ...]:
-        """Relays with the role 'hub' (enabled or not), in ``id`` order."""
-        return tuple(relay for relay in self.relays if relay.is_hub)
-
-    @property
-    def hub_networks(self) -> tuple[ipaddress.IPv4Network, ...]:
-        """The source IPs of every hub: in the fallback mode the main server sees
-        EVERY relayed client — and every RU relay — come from these."""
-        return _networks_of(self.hubs)
+    def carrier_networks(self) -> tuple[ipaddress.IPv4Network, ...]:
+        """The source IPs of the external relays while the failover is in use: main may see
+        any client of the others — and a relay in Russia itself — come from these."""
+        return _networks_of(relay for relay in self.relays if relay.external) if self.carrying else ()
 
     @property
     def shared_networks(self) -> tuple[ipaddress.IPv4Network, ...]:
-        """The source IPs behind which many subscribers stand: every hub, every internal
-        relay (docs/relay-roles.md: the subscription's second URL goes through it) and every
-        external one (an internal relay's upstream). A limit per address would be one limit
-        for all of them."""
-        return _networks_of(relay for relay in self.relays if relay.is_hub or relay.location is not None)
+        """The source IPs behind which many subscribers stand: every internal relay
+        (docs/relay-roles.md: the subscription's second URL goes through it) and every
+        external one (a spare way in). A limit per address would be one limit for all of
+        them."""
+        return _networks_of(relay for relay in self.relays if relay.location is not None)
 
     def get(self, name: str) -> Relay | None:
         """The relay named *name*, enabled or not; None when there is none."""
@@ -203,16 +209,25 @@ class RelayCatalog:
         self._snapshot = snapshot
 
 
-def select_hub(hubs: Iterable[Relay]) -> Relay | None:
-    """The hub the fallback mode uses — THE seam of a future balancer.
+def relay_ipv4(relay: Relay) -> str | None:
+    """A relay's one public IPv4: its host or SSH address when that is one, else its only
+    /32 source address (a DNS name is not resolved: it may be pointing elsewhere)."""
+    for value in (relay.host, relay.agent.ssh_host if relay.agent is not None else None):
+        address = validators.ipv4_address((value or "").strip())
+        if address is not None:
+            return str(address)
+    singles = [n for n in relay.source_ips if n.prefixlen == 32]
+    return str(singles[0].network_address) if len(singles) == 1 else None
 
-    The model allows several relays with the role 'hub'; today the mode works with
-    exactly one ENABLED hub and this returns it (None for none or several, which
-    the fallback service reports). A balancer would pick here, and the failover
-    names would then carry several addresses.
-    """
-    enabled = [relay for relay in hubs if relay.is_hub and relay.enabled]
-    return enabled[0] if len(enabled) == 1 else None
+
+def spare_order(relays: Iterable[Relay], failover: FailoverView) -> tuple[Relay, ...]:
+    """The relays that can be the spare server, the one to use first: every enabled external
+    relay the bot manages, in the admin's order — but the one the DNS names point at now
+    stays first for as long as it can serve (a spare that works is not left for a better
+    one). Whether it is alive is not known here (services/fallback_auto.py)."""
+    able = [r for r in relays if r.enabled and r.external and r.agent is not None and not r.agent.uninstalled]
+    ranked = failover.settings.ranked(able)
+    return tuple(sorted(ranked, key=lambda r: not (failover.mode_on and r.id == failover.acting)))
 
 
 def relay_available(relays: RelaySnapshot, relay: str) -> bool:

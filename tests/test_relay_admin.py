@@ -251,9 +251,7 @@ async def test_fresh_database_has_an_empty_relays_table(tmp_path: Path) -> None:
             # how the relay is managed: its agent, all NULL without one (v44)
             "ssh_host", "ssh_port", "host_key", "target_host", "tcp_ports", "udp_ports",
             "agent_version", "agent_paired_at", "agent_status_json", "agent_status_at",
-            # the fallback mode's hub role (v46)
-            "role",
-            # managed through the hub (v47)
+            # managed through another relay (v47); the hub role of v46 is gone (v53)
             "via_hub",
             # in Russia or abroad (v50)
             "location",

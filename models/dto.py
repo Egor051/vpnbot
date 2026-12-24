@@ -317,15 +317,12 @@ class Relay:
     agent: "RelayAgent | None" = None
     # What is handed out through it («🖥 Серверы»). A new relay starts out of subscriptions.
     policy: ServerPolicy = ServerPolicy()
-    # 'edge' (an ordinary relay) or 'hub': the relay outside the blocked region
-    # that, in the fallback mode, alone reaches the main server and receives every
-    # failover name (services/fallback.py, docs/relay.md#fallback-mode-hub).
-    role: str = "edge"
-    # The bot reaches this relay's agent THROUGH the hub, always (in the fallback
-    # mode every relay but a hub does anyway). Ignored for a hub.
+    # The bot always reaches this relay's agent through an external relay («через hub» — the
+    # jump host; while the DNS names point at a spare, every relay that is not external does).
     via_hub: bool = False
-    # 'internal' (in Russia: clients connect to it, it chooses its own upstream) or
-    # 'external' (abroad); None — the admin has not said yet (docs/relay-roles.md).
+    # Where it stands, the one thing said about it: 'internal' (in Russia: clients connect to
+    # it, it chooses its own upstream) or 'external' (abroad: goes straight to main, a spare
+    # way in for everybody else); None — the admin has not said yet (docs/relay-roles.md).
     location: str | None = None
 
     @property
@@ -339,10 +336,6 @@ class Relay:
         return self.agent is not None
 
     @property
-    def is_hub(self) -> bool:
-        return self.role == RELAY_ROLE_HUB
-
-    @property
     def internal(self) -> bool:
         return self.location == RELAY_INTERNAL
 
@@ -351,9 +344,10 @@ class Relay:
         return self.location == RELAY_EXTERNAL
 
 
-RELAY_ROLE_EDGE = "edge"
-RELAY_ROLE_HUB = "hub"
-RELAY_ROLES = frozenset({RELAY_ROLE_EDGE, RELAY_ROLE_HUB})
+# Set in the agent's status once `uninstall` ran on the relay (services.relays): the
+# bot's key is gone there, and an interrupted delete/detach resumes without a second
+# uninstall. A status written later never drops it (RelayRepository.record_agent_status).
+AGENT_UNINSTALLED_KEY = "uninstalled_at"
 RELAY_INTERNAL = "internal"
 RELAY_EXTERNAL = "external"
 RELAY_LOCATIONS = frozenset({RELAY_INTERNAL, RELAY_EXTERNAL})
@@ -403,6 +397,11 @@ class RelayAgent:
     last_status: dict[str, object] | None = field(default=None, hash=False)
     last_status_at: str | None = None
 
+    @property
+    def uninstalled(self) -> bool:
+        """``uninstall`` ran on the relay (a delete or a detach that did not finish)."""
+        return bool((self.last_status or {}).get(AGENT_UNINSTALLED_KEY))
+
 
 @dataclass(frozen=True, slots=True)
 class RelayPairing:
@@ -439,8 +438,8 @@ class RelayPairing:
 class FailoverName:
     """One name of the fallback mode's DNS failover set (table ``failover_names``).
 
-    Its A record is switched between the main server's IPv4 ('normal') and the
-    hub's ('failover'). ``applied`` is what the bot's last successful write put
+    Its A record is switched between the main server's IPv4 ('normal') and a spare
+    external relay's ('failover'). ``applied`` is what the bot's last successful write put
     there (None: never written); ``last_error`` the last write's failure, cleared
     by the next success.
     """

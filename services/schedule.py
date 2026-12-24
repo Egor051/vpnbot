@@ -11,7 +11,7 @@ Everything here is UTC: minutes of the day, as systemd's timers have them.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -32,7 +32,8 @@ class RebootSlot:
     name: str
     relay_id: int = 0
     minutes: tuple[int, ...] = ()
-    is_hub: bool = False
+    # Others' traffic goes through it now (services/relay_topology.py carriers).
+    carries: bool = False
     known: bool = True
     next_run: int | None = None
 
@@ -45,19 +46,19 @@ def minute_of(text: str | None) -> int | None:
     return hours * 60 + minutes if hours < 24 and minutes < 60 else None
 
 
-def relay_slot(relay: Relay) -> RebootSlot:
+def relay_slot(relay: Relay, *, carries: bool = False) -> RebootSlot:
     status = reboot_status_of(relay.agent.last_status if relay.agent is not None else None)
     if status is None:
-        return RebootSlot(relay.name, relay.id, is_hub=relay.is_hub, known=False)
+        return RebootSlot(relay.name, relay.id, carries=carries, known=False)
     times = (minute_of(status.calendar) if status.installed else None, minute_of(status.time))
-    return RebootSlot(relay.name, relay.id, tuple(dict.fromkeys(m for m in times if m is not None)), relay.is_hub,
+    return RebootSlot(relay.name, relay.id, tuple(dict.fromkeys(m for m in times if m is not None)), carries,
                       next_run=status.next_run)
 
 
-def reboot_schedule(relays: Iterable[Relay], now: datetime) -> tuple[RebootSlot, ...]:
+def reboot_schedule(relays: Iterable[Relay], now: datetime, carrying: Collection[int] = ()) -> tuple[RebootSlot, ...]:
     """main first, then the relays as they reboot; those without a known time last."""
     main = RebootSlot("main", minutes=(REBOOT_BASE_MIN,), next_run=int(next_slot(0, now).timestamp()))
-    slots = [relay_slot(relay) for relay in relays]
+    slots = [relay_slot(relay, carries=relay.id in carrying) for relay in relays]
     return (main, *sorted(slots, key=lambda s: (not s.minutes, s.minutes, s.relay_id)))
 
 

@@ -113,8 +113,8 @@ BOT_SOURCES: Mapping[str, str] = {
     "adapters/privileged_helpers.py": "Любое действие через root-хелпер",
 }
 _CONFIRM_WAY = (
-    "; confirm from a NEW ssh session: the bot does it by itself (vpn-relay-agent input-confirm — through the hub in the "
-    "fallback mode; «🛡 Подтвердить входной фильтр» on the relay's card), or run `vpn-relay-apply input-confirm` in one"
+    "; confirm from a NEW ssh session: the bot does it by itself (vpn-relay-agent input-confirm — through an external "
+    "relay when it has to; «🛡 Подтвердить входной фильтр» on the relay's card), or run `vpn-relay-apply input-confirm` in one"
 )
 # Lines of a bash helper that the bot shows as they are said — a state, not the cause of a
 # failure (those become a cause by code): the code and the template.
@@ -273,7 +273,7 @@ CODES: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "probe_stage": ("scripts/vpn-relay-failover", "Карточка relay: проверка апстрима", ("dns", "tcp", "tls", "http", "cut")),
     "failover_reason": ("scripts/vpn-relay-failover", "Карточка relay и оповещения: почему переключился",
                         ("dead", "return", "manual", "removed", "main_dead", "switch_failed", "refused", "busy", "failed",
-                         "interval")),
+                         "interval", "elsewhere")),
     "net_result": ("scripts/vpn-relay-netcheck", "Карточка relay: сеть", ("ok", "dns", "egress", "unknown")),
     "system_state": ("systemctl is-system-running", "Отчёт по пакетам: состояние systemd",
                      ("running", "degraded", "starting", "initializing", "maintenance", "stopping", "offline", "unknown")),
@@ -629,8 +629,8 @@ def keyless_errors(root: Path) -> list[tuple[str, str]]:
     return found
 
 
-# The screens of the fallback mode and of the hub role leave the bot in a change of their own.
-LEAVING_KEYS = ("fb_", "btn_fb_", "relay_role_hub")
+# The screens of the fallback mode leave the bot in a change of their own.
+LEAVING_KEYS = ("fb_", "btn_fb_")
 # What is never prose: code, tags, placeholders, links, paths, .env and other suffixes, key=value, &lt;, @names.
 _MARKUP = re.compile(
     r"<(code|pre)>.*?</\1>|<[^>]+>|\{[^}]*\}|https?://\S+|&\w+;|@\w+|(?<!\w)~?/[\w.*#/-]+"

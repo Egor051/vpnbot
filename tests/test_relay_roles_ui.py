@@ -63,11 +63,13 @@ def _last(callback: FakeCallback) -> tuple[str, list[str]]:
     return text, _callbacks(markup) if markup is not None else []
 
 
-async def test_a_legacy_topology_shows_its_mode_and_offers_only_the_roles(world: Roles) -> None:
+async def test_only_external_relays_show_their_mode(world: Roles) -> None:
     await world.add("he2", HE2, "external")
     text, buttons = _last(await _press(world, ui.roles_panel, "admin:rf"))
-    assert t("rf_mode_legacy") in text and t("rf_legacy_text") in text
-    assert buttons == ["admin:rf:roles", "admin:relays"]
+    assert t("rf_mode_legacy") in text and t("rf_line_failover_off") in text
+    # The names can go to a spare and come back without a relay in Russia; the proxies, the
+    # second address and the check from Russia need one.
+    assert buttons == ["admin:rf:on", "admin:rf:num", "admin:rf:roles", "admin:relays"]
     assert mode_line(await world.relays_repo.list_all()) == t("rf_mode_legacy")
 
 

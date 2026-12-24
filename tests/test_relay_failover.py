@@ -185,7 +185,7 @@ def test_nothing_alive_changes_nothing_and_a_revival_is_taken_at_once() -> None:
 
 
 def test_a_candidate_at_the_same_address_is_no_candidate() -> None:
-    """The fallback mode: main's own name points at the hub."""
+    """Main's own name points at the spare: the bot moved it there."""
     m = Machine(_config())
     m.ips = {"main": HE_IP, "he2": HE_IP, "nl1": NL_IP}
     for _ in range(3):
@@ -376,6 +376,56 @@ def test_the_return_by_hand(relay: FakeRelay) -> None:
     assert rc == 0 and relay.calls == [["failover-clear"]]
     assert data["state"]["current"] == "main" and data["state"]["last_switch"]["auto"] is False
     assert relay.tick()["current"] == "main"
+
+
+def test_a_pin_changes_the_word_and_not_the_way(relay: FakeRelay) -> None:
+    """The bot had pointed main's NAME at he2: the relay called it «main». Once it calls the
+    upstream by its own name, main's name may become another one and nobody moves."""
+    relay.names["main.example.com"] = [HE_IP]
+    relay.live = HE_IP
+    relay.enable("return=1800")
+    assert relay.tick()["current"] == "main"
+    rc, data = relay.call("pin", "nl1")
+    assert (rc, data["reason"]) == (4, "elsewhere") and relay.calls == [], "it goes through he2, not nl1"
+    for wrong in ((), ("main",), ("he9",), ("he2", "nl1")):
+        assert relay.call("pin", *wrong)[0] == 2 and relay.calls == []
+    rc, data = relay.call("pin", "he2")
+    assert rc == 0 and (data["state"]["current"], data["state"]["ip"]) == ("he2", HE_IP)
+    assert relay.calls == [["failover-set", "he2", HE_IP]] and relay.live == HE_IP
+    assert relay.call("pin", "he2")[0] == 0 and len(relay.calls) == 1, "said twice, done once"
+    # Main's name is main's again: back by the ordinary rule — after a full run of good probes.
+    relay.names["main.example.com"] = [MAIN_IP]
+    start = relay.now
+    while relay.live == HE_IP:
+        assert relay.tick(60)["status"] in ("ok", "switch") and relay.now < start + 4000
+    assert relay.live == MAIN_IP and relay.now - start >= 1800
+
+
+def test_the_stable_run_of_main_belongs_to_its_address(relay: FakeRelay) -> None:
+    relay.enable("return=1800")
+    relay.alive -= {MAIN_IP}
+    for _ in range(3):
+        relay.tick()
+    relay.alive |= {MAIN_IP}
+    for _ in range(20):
+        relay.tick(60)
+    before = relay.tick(60)["main_ok_since"]
+    relay.names["main.example.com"] = [NL_IP]
+    after = relay.tick(400)
+    assert after["current"] == "he2" and after["main_ok_since"] > before, "another address proves itself from the start"
+
+
+def test_a_pin_without_the_failover_is_refused(relay: FakeRelay) -> None:
+    assert relay.call("pin", "he2")[0] == 2
+
+
+def test_the_deep_probe_asks_for_the_data_of_an_upstreams(relay: FakeRelay, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[int] = []
+    monkeypatch.setattr(fo, "https", lambda *a, transfer, **k: asked.append(transfer) or 200)
+    target = f"main.example.com:443/{SNI}"
+    assert relay.call("probe", target)[0] == relay.call("probe", "deep", target)[0] == 0
+    assert asked == [0, fo.TRANSFER_BYTES] and fo.TRANSFER_BYTES == 32 * 1024
+    assert relay.call("probe", "deep")[0] == 2 and relay.call("probe", "deeper", target)[0] == 2
 
 
 def test_off_goes_back_and_forgets(relay: FakeRelay) -> None:

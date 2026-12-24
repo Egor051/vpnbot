@@ -145,7 +145,7 @@ def test_every_reason_says_its_kind_and_why() -> None:
         "admin_modules.admin_module_enable_exec", "admin_bundles.admin_bundles_run",
         "ssh_port.ssh_port_confirm", "ufw.ufw_deadman_confirm",
         # Already gated before: the fallback mode and the relays stay so.
-        "admin_fallback.fallback_switch", "admin_fallback.fallback_hub_start", "admin_relays.relay_add_start",
+        "admin_fallback.fallback_switch", "admin_fallback.fallback_origin", "admin_relays.relay_add_start",
         "admin_relays.relay_connect", "admin_relays.relay_connect_address", "admin_relays.relay_host_key_confirm",
     ],
 )

@@ -14,7 +14,7 @@ ONE engine on every host — scripts/vpn-pkg-update — and three ways to it:
   vpn-pkg-update.service; the bot follows ``pkg-status`` with services/tracked_ops.py —
   across a lost connection and its own restart. One relay at a time, a report each: the others
   wait in the queue, which is stored with the watched operation (a restart goes on with it),
-  names each relay once and has the hub — the others' way — last. While the state of one is
+  names each relay once and has the ones that carry the others last. While the state of one is
   unknown (still running past the limit, or unreachable) the queue waits. A unit is over only
   when systemd SAYS so, three answers in a row over a minute (systemd itself may be what is
   upgraded); a verdict that comes after «failed» all the same corrects that report.
@@ -157,6 +157,8 @@ class Wizard(Protocol):
 
 class RelayPackages(Protocol):
     async def managed_relays(self) -> list[Relay]: ...
+
+    async def carrying_relays(self) -> set[int]: ...
 
     async def packages_check(self, actor_user_id: int | None, relay_id: int, *, refresh: bool) -> dict[str, Any]: ...
 
@@ -651,7 +653,8 @@ class PackagesService:
     async def reboots(self) -> tuple[RebootSlot, ...]:
         """The scheduled reboots of main and of the managed relays (services/schedule.py)."""
         relays = await self.relays.managed_relays() if self.relays is not None else []
-        return reboot_schedule(relays, datetime.fromtimestamp(self.clock(), UTC))
+        carrying = await self.relays.carrying_relays() if self.relays is not None else set()
+        return reboot_schedule(relays, datetime.fromtimestamp(self.clock(), UTC), carrying)
 
     async def set_window(self, actor_user_id: int, start: int, hours: int) -> PackagesSettings:
         """The window from *start* (the hour, UTC). One that meets a scheduled reboot of any
@@ -821,8 +824,8 @@ class PackagesService:
     # ── relays: one at a time, followed ──────────────────────────────────────
     async def start_relays(self, actor_user_id: int | None, relay_ids: Sequence[int], scope: str, *,
                            chat_id: int | None = None, message_id: int | None = None, repair: bool = False) -> None:
-        """The upgrade on *relay_ids*, one after the other, the hub last; each reported as it
-        ends. While another relay is upgraded: refused (``packages_relay_busy``, with its name)
+        """The upgrade on *relay_ids*, one after the other, those that carry others last; each reported
+        as it ends. While another relay is upgraded: refused (``packages_relay_busy``, with its name)
         — :meth:`enqueue` puts them after it."""
         entries = await self._entries(actor_user_id, relay_ids, scope, chat_id, message_id, repair)
         async with self._one_chain() as admitted:
@@ -835,7 +838,7 @@ class PackagesService:
 
     async def _entries(self, actor: int | None, relay_ids: Sequence[int], scope: str, chat_id: int | None,
                        message_id: int | None, repair: bool) -> list[QueueEntry]:
-        """The checked request: a superadmin's, a known scope, each relay once, the hub last."""
+        """The checked request: a superadmin's, a known scope, each relay once, the carrying ones last."""
         if actor is not None:
             await self.users.require_superadmin(actor)
         if scope not in SCOPES:
@@ -843,13 +846,13 @@ class PackagesService:
         if self.relays is None or self.tracked is None:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
         ids = list(dict.fromkeys(int(i) for i in relay_ids))[:QUEUE_MAX]
-        return await self._hub_last([QueueEntry(i, scope, actor, chat_id, message_id, repair) for i in ids])
+        return await self._carrier_last([QueueEntry(i, scope, actor, chat_id, message_id, repair) for i in ids])
 
-    async def _hub_last(self, entries: Sequence[QueueEntry]) -> list[QueueEntry]:
+    async def _carrier_last(self, entries: Sequence[QueueEntry]) -> list[QueueEntry]:
         """The relay the others' traffic goes through is upgraded (and restarted) after them."""
         assert self.relays is not None
-        hubs = {relay.id for relay in await self.relays.managed_relays() if relay.is_hub}
-        return sorted(entries, key=lambda e: e.relay_id in hubs)
+        busy = await self.relays.carrying_relays()
+        return sorted(entries, key=lambda e: e.relay_id in busy)
 
     async def enqueue(self, actor_user_id: int, relay_ids: Sequence[int], scope: str, *, chat_id: int | None = None,
                       message_id: int | None = None, repair: bool = False) -> Queued:
@@ -872,7 +875,7 @@ class PackagesService:
                     if waiting is not None:
                         queue[e.relay_id] = replace(waiting, scope="all" if "all" in (waiting.scope, e.scope) else e.scope,
                                                     repair=waiting.repair or e.repair)
-                merged = await self._hub_last([*queue.values(), *added])
+                merged = await self._carrier_last([*queue.values(), *added])
                 await self.tracked.annotate(TRACK_KIND, op.target, {"queue": [e.as_json() for e in merged[:QUEUE_MAX]]})
                 first = next((i for i, e in enumerate(merged) if added and e.relay_id == added[0].relay_id), 0)
                 result = Queued(str(op.data.get("name") or op.target), tuple(names[e.relay_id] for e in added), first)
@@ -1287,7 +1290,7 @@ class PackagesService:
             # Each one is marked done for today as it starts (_start): one left over when
             # the window closes is due again in the next window.
             if due:
-                await self._next(None, await self._hub_last([QueueEntry(i, "security", None) for i in due]))
+                await self._next(None, await self._carrier_last([QueueEntry(i, "security", None) for i in due]))
 
     async def _auto_day(self) -> str | None:
         """The day an automatic start counts for (UTC) — None: not now (the mode is no longer

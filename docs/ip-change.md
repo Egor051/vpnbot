@@ -14,8 +14,8 @@ What the code and the host have, measured for this mode (step 0 of the PR):
 |---|---|---|
 | `.env` | `XRAY_PUBLIC_HOST` (alias `XRAY_SERVER_ADDRESS`), `HYSTERIA2_HOST`, `AWG_ENDPOINT_HOST`, `SOCKS5_HOST`, `MTPROTO_HOST`, `DEFAULT_PROXY_HOST` — **only** the keys whose value **is** the old address; a key that holds a DNS name is left alone | the root helper (a backup first) |
 | WARP | the anti-loop route `<endpoint>/32 via <WAN gateway> dev <WAN>` that `vpn-bot-warp-routes add` pins in the main table **and** in the tunnel's table T — a new address usually comes with a new gateway; `reassert` does not re-pin it | the root helper (`ip route replace`, both tables) |
-| the bot's A records | `dns_records`: the fallback hub's origin (`fallback_origin`), the first setup's domain (`host`) — those whose content is the old address | the bot (services/dns.py: proxied=false, TTL 60) |
-| the failover set | `failover_names` while the fallback mode is **off** and the name points at the old address. With the mode **on** they point at the hub and are not touched; switching off writes the new address | the bot |
+| the bot's A records | `dns_records`: the relays' origin (`fallback_origin`), the first setup's domain (`host`) — those whose content is the old address | the bot (services/dns.py: proxied=false, TTL 60) |
+| the failover set | `failover_names` while the name points at the old address. Names that are at the spare server are not touched; their return to main writes the new address | the bot |
 | the main IPv4 override | `schema_meta` `failover_main_ipv4` when it is the old address | the bot |
 | relays | an agent's relay forwards to a **DNS name** (`parse_target_host` refuses an IPv4) and re-resolves it every 5 minutes (`vpn-relay-resolve.timer`): nothing to change; a hand-made relay without an agent may use `RELAY_UPSTREAM_IPV4` — the plan names it, change it on the relay | — |
 | anomaly detection | excludes **only** the relays' source IPs (the database); the main server's address is in no list — nothing to change (a relay whose source IPs cover the old address is a warning) | — |
@@ -77,7 +77,7 @@ nonce, and removes it. The answer is data — a verdict and lines to show — ne
   anything but the old or the new address is refused, never overwritten.
 * **verify** — the new address on the WAN, `.env` and the routes as planned, a listener on
   `XRAY_PUBLIC_PORT`/tcp; then **from outside**: DoH sees the new address, and a relay's agent —
-  the hub first, then the relays forwarding to a name that moved — forwards to the new address
+  those forwarding to a name that moved (the origin is one of them), the ones abroad first — forwards to the new address
   (`live_target`, after its 5-minute re-resolve) and its own check reaches it on
   `XRAY_PUBLIC_PORT`. The bot asks every 30 s for up to 15 minutes. No relay with an agent: the
   run says it checked the host only (yellow). Green: the dead-man is disarmed,
@@ -117,14 +117,13 @@ changes the host of every direct VLESS/Hysteria2 link.
 * **What existed before.** `RelaySnapshot.direct_host` (`schema_meta` `failover_direct_host`)
   already replaced `XRAY_PUBLIC_HOST` / `HYSTERIA2_HOST` in every direct link the bot and the
   subscriptions render; it was a typed value checked only by DoH (the name resolves to main or
-  the hub). With `XRAY_PUBLIC_HOST` = an IPv4 — the live deployment — the fallback mode does
-  **not** move direct links: the names of the failover set go to the hub, the direct links stay
-  on main's banned address.
+  a relay abroad). With `XRAY_PUBLIC_HOST` = an IPv4 — the live deployment — the failover does
+  **not** move direct links: the names of the failover set go to the spare server, the direct links
+  stay on main's banned address.
 * **The names offered** — only names the bot rewrites itself: those of the failover set (they
-  also move to the hub in the fallback mode) and the bot's own A records (rewritten on an IP
-  change, not switched in the fallback mode — the screen says so). Never the hub's origin: the
-  hub forwards to it, it never moves to the hub. A name must resolve to main now (in the mode:
-  to the hub).
+  also move to the spare server when main is cut off) and the bot's own A records (rewritten on an IP
+  change, not switched by the failover — the screen says so). Never the origin: it always points at
+  main. A name must resolve to main now (or to a relay abroad while the names are there).
 * **The impact**, shown before the confirmation (TOTP `links_to_name`): subscriptions follow on
   their next refresh; relay keys and AWG do not change; **standalone** direct keys were imported
   with the address — their owners get «обновите ключ» with a button per key **right away**
