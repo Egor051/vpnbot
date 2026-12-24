@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from test_fallback_mode import HUB, MAIN, ZONE, Fallback
+from test_fallback_mode import SPARE, MAIN, ZONE, Fallback
 from test_ip_change import NOW, Clock, FakeWizard
 from test_relay import ADMIN
 from test_relay_admin import _Users
@@ -174,9 +174,9 @@ async def test_the_add_plan_refuses_a_name_that_points_elsewhere_and_the_fallbac
     service = world(fb)
     answer = await service.plan_part(_run())
     assert any(f"www.{NEW} → 192.0.2.77: not the main server's address" in b for b in answer["blocking"])
-    await fb.repo.set_mode(True, now=NOW)
+    await fb.repo.begin_switch(1, now=NOW)
     answer = await service.plan_part(_run())
-    assert any("the fallback mode is ON" in b for b in answer["blocking"])
+    assert any("the DNS names point at the spare server" in b for b in answer["blocking"])
 
 
 async def test_add_writes_the_plan_verifies_from_outside_and_starts_the_grace(fb: Fallback) -> None:

@@ -4,8 +4,9 @@ Main reboots on days 5, 10, 15, 20, 25, 30 at 01:00 UTC (deploy/host/systemd/
 even-day-reboot.timer). A relay runs the same timer, moved by RELAY_REBOOT_OFFSET_MIN of
 its .env — minutes after 01:00, 0..REBOOT_OFFSET_MAX, absent = REBOOT_OFFSET_DEFAULT
 (scripts/vpn-relay-reboot; the agent's ``reboot-offset-set``, agent 11). The bot's own
-proposal (:func:`reboot_slots`): REBOOT_STEP minutes times the relay's place — the edges by
-id, the hub last — so main, the hub and the edges never reboot at once.
+proposal (:func:`reboot_slots`): REBOOT_STEP minutes times the relay's place — by id, the
+spare server of the failover (*last*) after all the others — so main, the spare and the rest
+never reboot at once.
 
 Pure: no I/O. The agent's facts arrive as ``status["reboot"]`` (:func:`reboot_status_of`).
 """
@@ -50,12 +51,12 @@ def parse_offset(text: str) -> int:
     return int(value)
 
 
-def reboot_slots(relays: Iterable[Relay]) -> dict[int, int]:
-    """{relay id: its offset}: REBOOT_STEP times its place — the edges by id, then the hub(s).
+def reboot_slots(relays: Iterable[Relay], last: int | None = None) -> dict[int, int]:
+    """{relay id: its offset}: REBOOT_STEP times its place — by id, the relay *last* at the end.
 
     More relays than REBOOT_OFFSET_MAX // REBOOT_STEP share the six hours evenly (a
     smaller step) instead of piling up on the last slot."""
-    ordered = [r.id for r in sorted(relays, key=lambda r: (r.is_hub, r.id))]
+    ordered = [r.id for r in sorted(relays, key=lambda r: (r.id == last, r.id))]
     step = reboot_step(len(ordered))
     return {relay_id: step * (place + 1) for place, relay_id in enumerate(ordered)}
 
@@ -65,16 +66,16 @@ def reboot_step(count: int) -> int:
     return REBOOT_STEP if count <= REBOOT_OFFSET_MAX // REBOOT_STEP else max(1, REBOOT_OFFSET_MAX // count)
 
 
-def pairing_slot(relays: Iterable[Relay], new_id: int, taken: Iterable[int]) -> int:
+def pairing_slot(relays: Iterable[Relay], new_id: int, taken: Iterable[int], last: int | None = None) -> int:
     """The new relay's slot at its pairing: its place's from :func:`reboot_slots`, unless
     another relay reboots then already — a relay removed since the others were set moves
     the places, not their timers — then the earliest slot of the order nobody has.
 
-    *taken*: the offsets the OTHER edges run now (as their agents last said). A hub's own
-    place counts as taken too: the pairing moves the hub there or later (:func:`hub_slots`)."""
+    *taken*: the offsets the OTHER relays but *last* run now (as their agents last said). The
+    place of *last* counts as taken too: the pairing moves it there or later (:func:`last_slot`)."""
     relays = list(relays)
-    slots = reboot_slots(relays)
-    busy = set(taken) | {slots[r.id] for r in relays if r.is_hub and r.id != new_id}
+    slots = reboot_slots(relays, last)
+    busy = set(taken) | {slots[r.id] for r in relays if r.id == last and r.id != new_id}
     own = slots[new_id]
     if own not in busy:
         return own
@@ -83,22 +84,17 @@ def pairing_slot(relays: Iterable[Relay], new_id: int, taken: Iterable[int]) -> 
     return free[0] if free else own
 
 
-def hub_slots(relays: Iterable[Relay], slots: Mapping[int, int], edge_offsets: Iterable[int]) -> dict[int, int]:
-    """{hub id: its slot} at a pairing: its place's from *slots*, unless an edge runs at or
-    after it — a removed edge moves the places, not the other edges' timers — then a step
-    after the latest edge (hubs by id, each a step after the one before; 360 at most).
+def last_slot(relays: Iterable[Relay], slots: Mapping[int, int], offsets: Iterable[int], last: int | None) -> dict[int, int]:
+    """{*last*: its slot} at a pairing: its place's from *slots*, unless another relay runs at
+    or after it — a removed relay moves the places, not the others' timers — then a step after
+    the latest of them (360 at most). {} when *last* is none of *relays*.
 
-    *edge_offsets*: what the edges run once the pairing is done (the new edge's slot
-    included), as their agents last said."""
+    *offsets*: what the others run once the pairing is done (the new relay's slot included),
+    as their agents last said."""
     relays = list(relays)
-    hubs = sorted((r for r in relays if r.is_hub), key=lambda r: r.id)
-    step = reboot_step(len(relays))
-    before = max(edge_offsets, default=0)
-    placed: dict[int, int] = {}
-    for hub in hubs:
-        placed[hub.id] = min(max(slots[hub.id], before + step), REBOOT_OFFSET_MAX)
-        before = placed[hub.id]
-    return placed
+    if last not in {r.id for r in relays} or last is None:
+        return {}
+    return {last: min(max(slots[last], max(offsets, default=0) + reboot_step(len(relays))), REBOOT_OFFSET_MAX)}
 
 
 def next_slot(offset: int, now: datetime) -> datetime:

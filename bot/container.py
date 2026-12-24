@@ -42,6 +42,7 @@ from services.servers import ServerService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
+from services.fallback_auto import FallbackAutoSwitch
 from services.domain_change import DomainChangeService
 from services.ip_change import IpChangeService
 from services.relays import RelayService
@@ -154,10 +155,13 @@ class Services:
     # The setup wizard (services/wizard.py, «🧙 Мастер настройки»): runs of fixed root
     # helper modes in their own systemd units. None only in lightweight test doubles.
     wizard: WizardService | None = None
-    # The fallback mode (services/fallback.py, admin panel → «🛰 Relay» → «🛟 Режим
-    # фолбэка»): the hub role, the DNS failover set, the switch. None in test
+    # The spare server (services/fallback.py, admin panel → «🛰 Relay» → «🛟 Режим
+    # фолбэка»): the origin, the DNS failover set, the switch. None in test
     # doubles: the relay screens then show nothing about it.
     fallback: FallbackService | None = None
+    # The same switch made by the bot itself (services/fallback_auto.py): kept here for the
+    # shutdown. None in test doubles.
+    fallback_auto: FallbackAutoSwitch | None = None
     # «🧭 Роли и failover» (services/relay_failover.py, docs/relay-roles.md): internal and
     # external relays, the internal ones' upstreams, the proxies and the subscription's
     # second URL through them — and the checks from Russia

@@ -266,17 +266,13 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
 --             relay forwards (the main server's DNS name, comma-separated ports);
 --             agent_version, agent_paired_at; agent_status_json / agent_status_at
 --             — the last `status` answer and when it came.
---   role    — 'edge': an ordinary relay (every pre-v46 row); 'hub': the relay
---             outside the blocked region that, in the fallback mode, is the ONLY
---             thing that reaches the main server — every failover name points at
---             it and it forwards to the origin name (docs/relay.md, «Режим
---             фолбэка»). Only a relay with an agent becomes a hub
---             (services.fallback). Mirrors _migrate_v46.
---   via_hub — 1: the bot manages this relay's agent THROUGH the hub (SSH to the hub
---             with its jump key, then on to the relay — docs/relay.md «Управление
---             RU-relay через hub»), always; 0 (every pre-v47 row): directly, except
---             while the fallback mode is on, when every relay but a hub goes
---             through the hub anyway. Ignored for a hub. Mirrors _migrate_v47.
+--   via_hub — 1: the bot always manages this relay's agent through an external relay
+--             (SSH to it with the jump key, then on — docs/relay.md «Managing the
+--             RU relays»); 0: directly, except while the DNS names point at a spare,
+--             when every relay that is not external is managed so. Mirrors _migrate_v47.
+--   location — 'internal' (in Russia) / 'external' (abroad); NULL: not said yet. The
+--             only role a relay has: which external one is the spare in use is
+--             schema_meta failover_spare (_migrate_v53).
 CREATE TABLE IF NOT EXISTS relays (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE,
@@ -299,7 +295,6 @@ CREATE TABLE IF NOT EXISTS relays (
   agent_paired_at TEXT,
   agent_status_json TEXT,
   agent_status_at TEXT,
-  role TEXT NOT NULL DEFAULT 'edge' CHECK (role IN ('edge', 'hub')),
   via_hub INTEGER NOT NULL DEFAULT 0,
   location TEXT CHECK (location IS NULL OR location IN ('internal', 'external'))
 );
@@ -357,8 +352,8 @@ CREATE TABLE IF NOT EXISTS relay_names (
 
 -- The DNS failover set of the fallback mode (services/fallback.py, docs/relay.md
 -- «Режим фолбэка»): the names whose A record the bot switches between the main
--- server's IPv4 ('normal') and the hub's IPv4 ('failover') through the DNS API.
--- Mirrors _migrate_v46. The hub's own upstream (the origin name) is NEVER here.
+-- server's IPv4 ('normal') and a spare external relay's ('failover') through the DNS API.
+-- Mirrors _migrate_v46. The relays' own upstream (the origin name) is NEVER here.
 --   applied      — what the last successful write put in the record; NULL: the bot
 --                  never wrote it. applied_ipv4 / applied_at — that address, when.
 --   last_error   — the last write's failure (cleared by the next success): a
@@ -375,13 +370,13 @@ CREATE TABLE IF NOT EXISTS failover_names (
 );
 
 -- The DNS records the bot OWNS (services/dns.py, docs/certificate.md «DNS-записи»):
--- ONE list for every A record the bot keeps pointing somewhere — the fallback hub's
--- origin name among them (it lived only in the hub's upstream before). Written only
+-- ONE list for every A record the bot keeps pointing somewhere — the origin name, every
+-- relay's upstream, among them. Written only
 -- through the DNS service, always proxied=false; a name that is not here is never
 -- deleted by the bot. The failover set (failover_names above) is not ownership: those
 -- names belong to the server's own domain, the bot only switches their address.
 -- Mirrors _migrate_v48.
---   purpose  — 'fallback_origin': the hub's upstream, always the main server's IPv4;
+--   purpose  — 'fallback_origin': the relays' upstream, always the main server's IPv4;
 --              'host': a name of this server (the protocols' and the domain's work).
 --   content  — the address the bot last wrote (or found right); NULL: not read yet.
 --   zone_id / record_id — Cloudflare's ids at the last write (a cache, re-read on use).

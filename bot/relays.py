@@ -230,9 +230,11 @@ def relay_card_text(
     reason: ReasonFn | None = None,
     pending_attach: RelayPairing | None = None,
     route: RouteInfo | None = None,
+    acting: bool = False,
 ) -> str:
     """The relay page: the common fields, then how it is managed (its agent) and
-    how the bot reaches it (*route*: directly, or through the hub)."""
+    how the bot reaches it (*route*: directly, or through a relay abroad). *acting*: the DNS
+    names point at it now."""
     lines = [
         t("relay_card_title", label=h(relay.label)),
         f"{t('relay_field_name')}: {code(relay.name)} {t('relay_name_immutable')}",
@@ -247,9 +249,8 @@ def relay_card_text(
         lines.append(f"{t('relay_field_keys')}: {active_keys}")
     lines.append(f"{t('relay_field_health')}: {relay_health_text(probe, reason)}")
     lines.append(f"{t('relay_field_note')}: {h(relay.note or t('none'))}")
-    if relay.is_hub:
-        origin = relay.agent.target_host if relay.agent is not None else "—"
-        lines.append(t("relay_role_hub", origin=code(origin)))
+    if acting:
+        lines.append(t("relay_acting_spare"))
     if host_is_ipv4(relay.host):
         lines.append(t("relay_host_ipv4_hint"))
     lines.append("")
@@ -278,10 +279,10 @@ def relay_card_text(
         lines.append(warning)
     if route is not None and route.via_hub and not agent_uninstalled(agent):
         if route.hub is None:
-            lines.append(t("relay_route_no_hub"))
+            lines.append(t("relay_route_nobody"))
         else:
-            key = "relay_route_hub_flag" if route.reason == "flag" else "relay_route_hub_mode"
-            lines.append(t(key, hub=h(f"{route.hub.label} · {route.hub.name}")))
+            key = "relay_route_flag" if route.reason == "flag" else "relay_route_mode"
+            lines.append(t(key, relay=h(f"{route.hub.label} · {route.hub.name}")))
     if agent_uninstalled(agent):
         lines.append(t("relay_agent_uninstalled"))
     else:

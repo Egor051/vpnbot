@@ -183,7 +183,7 @@ def _roles(*, legacy: bool = False) -> Overview:
         settings=FailoverSettings(enabled=not legacy), internal=() if legacy else (internal,), external=external,
         unknown=((dataclasses.replace(_relay(), id=9, name="r9"), "RU"),),
         names=() if legacy else (RelayName(1, "px.example.net", "proxy", 7, 2, "203.0.113.5", NOW, None),),
-        proxy_name=None, backup_host=None, uncovered=None, cert_known=True, mode_on=False,
+        proxy_name=None, backup_host=None, uncovered=None, cert_known=True,
     )
 
 

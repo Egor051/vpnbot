@@ -39,8 +39,8 @@ FLUSH_EVERY_SECONDS = 60.0
 KEEP_DAYS = 3
 MAX_HOSTS = 16
 MAX_PER_HOST = 20_000
-# A subscription is imported with ONE host (two around a domain change, a hub's in
-# the fallback mode), so this many is plenty — and keeps one token that cycles junk
+# A subscription is imported with ONE host (two around a domain change, a relay's
+# as its backup), so this many is plenty — and keeps one token that cycles junk
 # Host headers from taking all MAX_HOSTS slots of the day before the real host is
 # counted (audit Z10-014).
 MAX_HOSTS_PER_FINGERPRINT = 4

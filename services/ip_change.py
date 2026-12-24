@@ -2,7 +2,7 @@
 
 WHY. The hoster may move the main server to another IPv4. Everything that names the old
 address then points at nothing: links whose host is the address (XRAY_PUBLIC_HOST /
-HYSTERIA2_HOST in .env), the A records the bot owns (the fallback hub's origin, the first
+HYSTERIA2_HOST in .env), the A records the bot owns (the relays' origin, the first
 setup's domain), the names of the failover set while they point at main, the WARP
 anti-loop route through the old gateway. Three pieces, all here:
 
@@ -30,7 +30,7 @@ ASKS the bot for its part — the wizard's ``ask`` lines (services/wizard.py) �
   apply   exactly that plan: each write journaled FIRST in ``ipchange_journal`` (a crash
           between the two leaves nothing unknown), then written through services/dns.py
           (proxied=false, TTL 60, a record that points elsewhere is refused).
-  verify  DoH sees the new address; then from OUTSIDE: a relay's agent (the hub first)
+  verify  DoH sees the new address; then from OUTSIDE: a relay's agent (an external one first)
           forwards to the new address (``live_target``, after vpn-relay-resolve.timer) and
           its own check reaches XRAY_PUBLIC_PORT there.
 
@@ -41,7 +41,7 @@ owners of the keys whose links still carry the old address get «📣 Разос
 
 LINKS ON A NAME (:meth:`links_switch`). Links whose host is a name survive an address
 change: only its A record moves. The name must be one the bot rewrites (an owned record
-or a name of the failover set — the latter also moves to the hub in the fallback mode)
+or a name of the failover set — the latter also moves to the spare server when main is cut off)
 and resolve to main now. The switch changes the host of every direct VLESS/Hysteria2 link
 (subscriptions re-render by themselves), so it is its own confirmed step, and the owners
 of standalone direct keys — imported with the address — are told at once to re-import.
@@ -80,7 +80,6 @@ from services.audit import AuditService
 from services.dns import DnsService
 from services.errors import InvalidOperation, ServiceError
 from services.fallback import FallbackService, check_reaches
-from services.relay import select_hub
 from services.relay_failover import main_seen
 from services.relay_pairing import valid_dns_name
 from services.relays import RelayService, agent_uninstalled
@@ -229,7 +228,7 @@ class LinksCandidate:
     in_set: bool
     owned: bool
     resolves: tuple[str, ...]
-    # Resolves (for public resolvers) to main — or, in the fallback mode, to the hub.
+    # Resolves (for public resolvers) to main — or to a relay of ours abroad.
     ok: bool
 
 
@@ -649,8 +648,8 @@ class IpChangeService:
         owned_names = {r.name for r in owned}
         set_names = await self.failover.list_names()
         if mode_on and set_names:
-            lines.append(f"failover set ({len(set_names)} name(s)): the fallback mode is ON — they point at the hub, "
-                         f"not touched; switching it off writes {new}")
+            lines.append(f"failover set ({len(set_names)} name(s)): they point at the spare server, not touched; "
+                         f"their return to main writes {new}")
         else:
             for n in set_names:
                 if n.name in owned_names:
@@ -818,12 +817,11 @@ class IpChangeService:
             await self.sleep(self.doh_interval)
 
     def _relay_order(self, relays: Sequence[Relay], moved: set[str]) -> list[Relay]:
-        """Who can see the new address: the hub (its origin is the bot's record), then the
-        relays forwarding to a name that moved."""
-        usable = [r for r in relays if r.agent is not None and r.enabled and not agent_uninstalled(r.agent)]
-        hubs = [r for r in usable if r.is_hub]
-        edges = [r for r in usable if not r.is_hub and r.agent is not None and r.agent.target_host.lower() in moved]
-        return (hubs + edges)[:MAX_RELAYS_ASKED]
+        """Who can see the new address: the relays forwarding to a name that moved (the origin
+        is one of them), those abroad first — nothing cuts them off from main."""
+        usable = [r for r in relays if r.agent is not None and r.enabled and not agent_uninstalled(r.agent)
+                  and r.agent.target_host.lower() in moved]
+        return sorted(usable, key=lambda r: not r.external)[:MAX_RELAYS_ASKED]
 
     async def verify_part(self, run: WizardRun) -> dict[str, Any]:
         """DoH sees the new address; a relay's agent forwards to it and reaches it."""
@@ -944,8 +942,8 @@ class IpChangeService:
     # ── links on a name ───────────────────────────────────────────────────────
 
     async def _link_names_owned(self) -> set[str]:
-        """The bot's own A records links may use: not the hub's origin — the hub forwards
-        to it, it never moves to the hub, so links on it would die in the fallback mode."""
+        """The bot's own A records links may use: not the origin — it always points at main,
+        so links on it would die with main cut off."""
         return {r.name for r in await self.records.list_all() if r.type == "A" and r.purpose != "fallback_origin"}
 
     def _link_host(self) -> str:
@@ -954,10 +952,9 @@ class IpChangeService:
     async def links_overview(self, actor_user_id: int) -> LinksOverview:
         await self.users.require_superadmin(actor_user_id)
         main = await self.fallback.main_ipv4() if self.fallback is not None else self._settings_ipv4()
-        hub_ip = None
+        allowed = {main} if main else set()
         if self.fallback is not None:
-            hub_ip = await self.fallback.hub_ipv4(select_hub(await self.relays_repo.list_hubs()))
-        allowed = {a for a in (main, hub_ip) if a}
+            allowed |= await self.fallback.spare_addresses()
         owned = await self._link_names_owned()
         in_set = {n.name for n in await self.failover.list_names()}
         candidates: list[LinksCandidate] = []

@@ -24,7 +24,7 @@ last runs and a reboot required (and why), with:
 | «🔄 Проверить сейчас» | a fresh check (apt-get update): a relay — by its agent; main — a run of the wizard that only checks, with nothing to confirm |
 | «🩹 Доделать» (after a run that broke off, or when dpkg has half-configured packages) | `dpkg --configure -a`, the pre-checks, then the upgrade again with the same scope |
 | «🔁 Безопасный ребут» (main, when a reboot is required) | the wizard's [safe reboot](reboot.md) |
-| «⬆️ Безопасность на всех relay» / «⬆️ Все пакеты на всех relay» | every managed relay, ONE AT A TIME (the edges first, the hub last), a report for each |
+| «⬆️ Безопасность на всех relay» / «⬆️ Все пакеты на всех relay» | every managed relay, ONE AT A TIME (the one that carries the others last), a report for each |
 
 Each start asks for TOTP when it is on: main's run is the wizard mode `packages` (TOTP `wizard_packages`
 before the plan and again before «✅ Применить»), a relay's run is `packages_relay`, a change of the mode
@@ -184,8 +184,8 @@ which waits while `vpn-pkg-update.service` runs.
 - «All relays» go one at a time: a relay that refuses (`dns`, `egress`, the dpkg lock …) is reported and
   the next one goes on. One chain at a time, the window's own included.
 - **While a relay is upgraded**, another start shows which one it is and who waits, and offers «➕ В
-  очередь». A relay stands in the queue once (with the wider scope of the two), and the hub — the one the
-  others' traffic goes through — is always last. The queue is stored with the operation that is followed,
+  очередь». A relay stands in the queue once (with the wider scope of the two), and the one the
+  others' traffic goes through is always last. The queue is stored with the operation that is followed,
   so a restart of the bot goes on with it, also when it stopped between two relays. A start that is refused
   after «запускается» puts its reason in that message.
 - A relay whose state is not known — still upgrading after 3 hours, or unreachable for 30 minutes after

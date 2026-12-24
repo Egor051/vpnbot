@@ -154,11 +154,11 @@ class BundleView:
     # to "no relays" (every relay child skipped) for callers that build a view by
     # hand.
     relays: RelaySnapshot = EMPTY_RELAYS
-    # The fallback mode's «fallback-url в подписке» switch (schema_meta, off by
-    # default): the response then carries ``fallback-url`` pointing at the hub.
+    # The «fallback-url в подписке» switch (schema_meta, off by default): the response then
+    # carries ``fallback-url`` pointing at the spare server.
     fallback_url: bool = False
     # The internal relay's name of the second update URL (docs/relay-roles.md), "" for none.
-    # Goes before the hub's: it is the way in from Russia.
+    # Goes before the spare server's: it is the way in from Russia.
     backup_host: str = ""
     # The names this server's certificate covers; None: not known (services/cert_coverage.py).
     cert_names: tuple[str, ...] | None = None
@@ -248,7 +248,7 @@ class ReadOnlyBundleStore:
                 totals = await self._vpn_keys.sum_traffic_for_owner(bundle.user_id, ALL_TIME)
                 relays = RelaySnapshot.of(
                     await self._relays.list_all(), direct_host=await self._relays.direct_host(),
-                    main=await self._relays.main_policy(),
+                    main=await self._relays.main_policy(), failover=await self._relays.failover(),
                 )
                 fallback_url = await self._failover.sub_fallback_url()
                 backup_host = await self._failover.sub_backup_host()
@@ -308,7 +308,8 @@ class ReadOnlyBundleStore:
             try:
                 await self._db.ensure_fresh()
                 relays = RelaySnapshot.of(
-                    await self._relays.list_all(), direct_host=await self._relays.direct_host()
+                    await self._relays.list_all(), direct_host=await self._relays.direct_host(),
+                    failover=await self._relays.failover(),
                 )
             except (aiosqlite.Error, OSError, ValueError) as exc:
                 self._infra_failures += 1

@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 52
+CURRENT_SCHEMA_VERSION = 53
 
 # bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
 # keeps the two equal.
@@ -548,6 +548,10 @@ class Database:
             await self._migrate_v52()
             await self._set_schema_version(52)
             version = 52
+        if version < 53:
+            await self._migrate_v53()
+            await self._set_schema_version(53)
+            version = 53
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2186,7 +2190,7 @@ class Database:
             await self.conn.execute("ALTER TABLE relays ADD COLUMN basic_visible INTEGER NOT NULL DEFAULT 1")
 
     async def _migrate_v46(self) -> None:
-        # The fallback mode (hub) — docs/relay.md#fallback-mode-hub. Both steps are
+        # The fallback mode (its hub role: until v53, docs/relay-roles.md). Both steps are
         # idempotent and additive, mirrored in schema.sql:
         #
         #  1) relays.role — 'edge' | 'hub'. NOT NULL DEFAULT 'edge', so every
@@ -2422,6 +2426,59 @@ class Database:
             if column in cols:
                 await self.conn.execute(f"ALTER TABLE relays DROP COLUMN {column}")
         await self.conn.execute("DELETE FROM schema_meta WHERE key = 'basic_visible_main'")
+
+    async def _migrate_v53(self) -> None:
+        # No relay is «the hub» any more (docs/relay-roles.md): a relay stands in Russia or
+        # abroad, and the bot takes the first live external one as the spare. What the role
+        # said moves to schema_meta; nothing is switched, no record and no relay is touched:
+        #
+        #  * failover_spare — the relay the DNS names point at now (the hub, while the mode is
+        #    on or a name was left at it);
+        #  * failover_origin — the name every relay will forward to: the hub's upstream;
+        #  * failover_spare_ipv4 — {relay id: address} instead of the one failover_hub_ipv4;
+        #  * relay_failover — the hub comes first in the order of the external relays; `dns`
+        #    (the bot moves the names by itself) — where the automatic switch was on, and where
+        #    the names are at the hub with the relays' own failover on: the way back to main
+        #    is automatic then.
+        if "role" not in await self._table_columns("relays"):
+            return
+
+        async def put(key: str, value: str) -> None:  # set_meta commits: not inside bootstrap
+            await self.conn.execute("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)", (key, value))
+
+        await self.conn.execute("UPDATE relays SET location = 'external' WHERE role = 'hub'")
+        hubs = await self.conn.execute_fetchall("SELECT id, enabled, target_host FROM relays WHERE role = 'hub' ORDER BY id")
+        enabled = [row for row in hubs if row["enabled"]]
+        hub = enabled[0] if len(enabled) == 1 else hubs[0] if len(hubs) == 1 else None
+        mode_on = await self.get_meta("failover_mode") == "on"
+        try:
+            stored = json.loads(await self.get_meta("relay_failover") or "null")
+        except ValueError:
+            stored = None
+        settings = dict(stored) if isinstance(stored, dict) else {}
+        before = dict(settings)
+        if await self.get_meta("fallback_auto_switch") == "1" or (mode_on and settings.get("enabled") is True):
+            settings["dns"] = True
+        if hub is not None:
+            left = await self.conn.execute_fetchone("SELECT 1 FROM failover_names WHERE applied = 'failover'")
+            if mode_on or left is not None:
+                await put("failover_spare", str(hub["id"]))
+            origin = str(hub["target_host"] or "").strip().lower().rstrip(".")
+            if "." in origin and not origin.replace(".", "").isdigit():
+                await put("failover_origin", origin)
+            address = (await self.get_meta("failover_hub_ipv4") or "").strip()
+            if address:
+                await put("failover_spare_ipv4", json.dumps({str(hub["id"]): address}))
+            order = [i for i in settings.get("order") or [] if type(i) is int]
+            others = await self.conn.execute_fetchall("SELECT id FROM relays WHERE location = 'external' ORDER BY id")
+            if (order or [int(row["id"]) for row in others])[0] != hub["id"]:
+                settings["order"] = [int(hub["id"]), *(i for i in order if i != hub["id"])]
+        if settings != before:
+            if not before and not settings.get("dns"):
+                settings["back"] = 21600  # never set up: the default of a first switching on
+            await put("relay_failover", json.dumps(settings, sort_keys=True, separators=(",", ":")))
+        await self.conn.execute("DELETE FROM schema_meta WHERE key IN ('fallback_auto_switch', 'failover_hub_ipv4')")
+        await self.conn.execute("ALTER TABLE relays DROP COLUMN role")
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

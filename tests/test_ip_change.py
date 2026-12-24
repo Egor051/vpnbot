@@ -26,7 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from test_fallback_mode import HUB, MAIN, ORIGIN, ZONE, Fallback, _ready
+from test_fallback_mode import SPARE, MAIN, ORIGIN, ZONE, Fallback, _ready
 from test_relay import ADMIN
 from test_relay_admin import _Users
 
@@ -381,11 +381,11 @@ async def test_the_plan_names_every_point_that_depends_on_the_address(fb: Fallba
 
 async def test_the_fallback_mode_on_leaves_the_failover_set_alone(fb: Fallback) -> None:
     await prod_world(fb)
-    await fb.repo.set_mode(True, now=NOW)
+    await fb.repo.begin_switch(1, now=NOW)
     plan = await ip_world(fb, shell=FakeShell(addresses=(NEW,)), egress=[NEW]).plan_part(_run())
     text = "\n".join(plan["lines"])
-    assert "the fallback mode is ON" in text and f"failover set: {ZONE}" not in text
-    assert f"{ORIGIN} {MAIN} → {NEW}" in text, "the hub's origin moves either way"
+    assert "they point at the spare server, not touched" in text and f"failover set: {ZONE}" not in text
+    assert f"{ORIGIN} {MAIN} → {NEW}" in text, "the origin moves either way"
 
 
 async def test_without_the_token_the_plan_is_blocked(fb: Fallback) -> None:
@@ -474,7 +474,7 @@ async def test_verify_asks_the_hub_until_it_forwards_to_the_new_address(fb: Fall
     fb.relay_service.client = Client()  # type: ignore[assignment]
     result = await service.verify_part(run)
     assert result["ok"], result
-    assert calls[0].startswith(HUB), "the hub is asked first"
+    assert calls[0].startswith(SPARE), "the hub is asked first"
     assert any(i["level"] == "green" and "relay he1 forwards to" in i["text"] for i in result["items"])
     assert clock.sleeps.count(30.0) == 1, "it waited one interval for the relay to re-resolve"
 
@@ -698,7 +698,7 @@ async def test_the_overview_reads_the_drift_and_the_links(fb: Fallback) -> None:
     await fb.db.set_meta(META_EXPECTED, MAIN)
     overview = await ip_world(fb, shell=FakeShell(addresses=(NEW,)), egress=[NEW]).overview(ADMIN)
     assert overview.expected == MAIN and overview.observation.drift and overview.links == "ip"
-    assert HUB != NEW
+    assert SPARE != NEW
 
 
 def test_both_tables_type_an_ipv4_alike() -> None:

@@ -609,8 +609,8 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | Relay: uninstall on the relay (delete of a relay with an agent, «🧹 Отключить и снять с relay») | the final button |
 | Relay: the SSH port — close the old port, keep it, resume, change the port ([host-state.md](host-state.md#a-relays-migration-from-the-bot)) | «✅ Подтвердить закрытие …», «Оставить …», «↩️ Вернуться к переезду», «✏️ Сменить порт» (the typed port checks the elevation again) |
 | Relay: bring a relay to the defaults — the input filter on, SSH off 22 ([relay.md](relay.md#bringing-a-relay-to-the-defaults)) | «🛡 Довести до нормы» (the plan) and «✅ Подтвердить» (the run) |
-| Fallback mode: switch on / off / repeat ([docs/relay.md](relay.md#fallback-mode-hub)) | «✅ Да, …» of the confirmation, «🔁 Повторить» |
-| Fallback mode: the hub role | «🛟 Сделать hub» (the typed origin checks the elevation again), «🛟 Снять роль hub» |
+| Fallback mode: switch on / off / repeat ([docs/relay-roles.md](relay-roles.md#the-dns-names)) | «✅ Да, …» of the confirmation, «🔁 Повторить» |
+| Fallback mode: the relays' origin | «🎯 Origin (адрес main для relay)» (the typed name checks the elevation again) |
 | Fallback mode: the DNS API token | «✏️ Задать токен» (the typed token checks the elevation again), «🗑 Удалить токен» |
 | Certificate and DNS: a run of the `cert` mode — adopt, issue, renew, lay out ([certificate.md](certificate.md)) | «🔁 Принять текущий сертификат», «▶️ Составить план», «🔄 Проверить продление», «📦 Разложить заново»; «✅ Применить» of the plan |
 | Protocol modules: install a protocol on the server ([protocol-install.md](protocol-install.md)) | «📦 Установить» (the run's plan) and «✅ Применить» of the plan |
@@ -633,7 +633,7 @@ Only when the superadmin has TOTP enabled (the factor is opt-in):
 | OS packages: the mode and the maintenance window | «⚙️ Режим», «🕒 Окно», «⏱ … ч» |
 | Restore: a full backup laid over this host | «♻️ Восстановить из бэкапа» (before the document; the document and the key check the elevation again) and «✅ Применить» of the plan |
 | Fallback mode: names, addresses, `fallback-url` (the direct links' host is «🔗 Ссылки на DNS-имя», below) | each button; a typed value checks the elevation again |
-| Fallback mode: broadcast of the new proxy address ([relay.md](relay.md#the-proxies-through-the-hub)) | «✅ Разослать» |
+| Fallback mode: broadcast of the new proxy address ([relay-roles.md](relay-roles.md#the-proxies-address)) | «✅ Разослать» |
 | Relay: complete a pairing — the relay's host key ([relay.md](relay.md#the-relays-host-key-fingerprint)) | «✅ Совпадает» under the fingerprint (asked again when the code is no longer fresh) |
 | Protocol modules: enable a protocol (the backend serves, the firewall opens its ports) | «Включить протокол» of the confirmation |
 | WARP: the routes on / off / re-run, the kill-switch ([warp.md](warp.md)) | «🟢 Включить», «Подтвердить» of «🔴 Выключить» / «🔄 Перезапустить» / «🛡 … kill-switch» |
@@ -661,7 +661,7 @@ actions (rotations) register in `DANGEROUS_ACTIONS`
 
 ### The inventory
 
-`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_proxy_reconcile`, `fallback_switch`, `fallback_hub`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `ssh_port_confirm`, `ufw_confirm`.
+`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `ssh_port_confirm`, `ufw_confirm`.
 
 Every staff handler of `bot/handlers` — one that checks `require_superadmin` or
 `require_moderator_or_admin` — is either gated (it reaches `require_totp`,

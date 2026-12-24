@@ -161,9 +161,13 @@ class Relays:
         self.checks: dict[int, dict[str, Any]] = {}
         self.calls: list[str] = []
         self.recorded: dict[int, dict[str, Any]] = {}
+        self.carrying: set[int] = set()
 
     async def managed_relays(self) -> list[Any]:
         return list(self.relays)
+
+    async def carrying_relays(self) -> set[int]:
+        return set(self.carrying)
 
     async def packages_check(self, actor: int | None, relay_id: int, *, refresh: bool) -> dict[str, Any]:
         self.calls.append(f"check {relay_id} {refresh}")

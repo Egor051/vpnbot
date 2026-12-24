@@ -1029,7 +1029,7 @@ one_line() {
 
 probe_http_reason() {
   case "$1" in
-    404) printf '%s' "main answered 404: this relay's address is not in the source IPs of an ENABLED relay in the admin panel (add the relay there first), or SUBSCRIPTION_ENABLED=false on main, or the request came through the hub (the fallback mode: main never probes back through a hub)" ;;
+    404) printf '%s' "main answered 404: this relay's address is not in the source IPs of an ENABLED relay in the admin panel (add the relay there first), or SUBSCRIPTION_ENABLED=false on main, or the request came through another relay (main never probes back through one)" ;;
     400) printf '%s' "main answered 400: it did not accept the request (ports $(list_text "${SSH_PORTS[@]}"))" ;;
     429) printf '%s' "main answered 429: too many probes from this address, try again in a minute" ;;
     *)   printf '%s' "main answered HTTP ${1}" ;;
@@ -1564,10 +1564,10 @@ cmd_input_confirm() {
 
 # What main's probe answered for the set with hash $1, as " — ..." for the PENDING
 # line, and the way that is left: a NEW ssh session — the bot's (it confirms by itself
-# when its agent sees PENDING, through the hub in the fallback mode) or the operator's.
+# when its agent sees PENDING, through an external relay when it has to) or the operator's.
 probe_note() {
   local result reason way
-  way="; confirm from a NEW ssh session: the bot does it by itself (vpn-relay-agent input-confirm — through the hub in the fallback mode; «🛡 Подтвердить входной фильтр» on the relay's card), or run \`${ME} input-confirm\` in one"
+  way="; confirm from a NEW ssh session: the bot does it by itself (vpn-relay-agent input-confirm — through an external relay when it has to; «🛡 Подтвердить входной фильтр» on the relay's card), or run \`${ME} input-confirm\` in one"
   if [[ -z "$1" || "$(kv_get "$INPUT_PROBE" sha256)" != "$1" ]]; then
     printf ' — main probe: no result for this TCP set%s' "$way"
     return 0

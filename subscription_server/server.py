@@ -40,12 +40,12 @@ _HOSTS_KEY: web.AppKey[HostCounter | None] = web.AppKey("subscription_hosts")
 
 
 class _HubNetworks:
-    """The source IPs of every hub (fallback mode) and of every relay with a role
+    """The source IPs of every relay whose place is known, in Russia or abroad
     (docs/relay-roles.md), cached for :attr:`ttl` seconds.
 
     The rate limiter asks on every ``GET /sub`` BEFORE anything else, and that check
     exists to keep a flood away from the database — so it must not read the database
-    per request. A hub added or removed in the panel is picked up within ``ttl``; a
+    per request. A relay added or removed in the panel is picked up within ``ttl``; a
     failed read keeps the previous set (fails toward the per-peer limit it had).
     """
 
@@ -273,9 +273,9 @@ def _client_bucket(network: str) -> int:
 
 
 def _token_key(token: str) -> int:
-    """The limiter bucket of one subscription token (a request that came through a hub).
+    """The limiter bucket of one subscription token (a request that came through a relay: a «hub» here).
 
-    In the fallback mode every client reaches this server from the hub's address, so
+    Every client behind one reaches this server from the relay's address, so
     a bucket per peer would be ONE bucket for everybody behind it. Such requests are
     limited per token instead — keyed by a hash under its own prefix (neither the
     token nor its log fingerprint can be read back from the bucket or its tag), and
@@ -581,13 +581,13 @@ async def _relay_ssh_probe_handler(request: web.Request) -> web.Response:
             relays = await store.load_relays()
         except BundleStoreUnavailable:
             return _not_found()
-        if any(caller in network for network in relays.hub_networks):
-            # A hub masquerades what it forwards: in the fallback mode an RU relay's
-            # probe reaches this server from the HUB's address, and connecting back
-            # would test the hub's SSH ports and "confirm" the RU relay's filter. The
-            # caller cannot be told apart, so nothing behind a hub is confirmed —
-            # the hub's own filter included (input-confirm by hand, docs/relay.md).
-            logger.info("relay ssh-probe: client %s is a hub — 404, nothing confirmed", _bucket_tag(bucket))
+        if any(caller in network for network in relays.carrier_networks):
+            # An external relay masquerades what it forwards: with the failover in use the
+            # probe of a relay in Russia may reach this server from ITS address, and
+            # connecting back would test the external relay's SSH ports and "confirm" the
+            # other one's filter. The caller cannot be told apart, so nothing is confirmed —
+            # the external relay's own filter included (input-confirm by hand, docs/relay.md).
+            logger.info("relay ssh-probe: client %s may carry another relay — 404, nothing confirmed", _bucket_tag(bucket))
             return _not_found()
         relay = _relay_of(relays.relays, caller)
         if relay is None:

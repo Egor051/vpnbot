@@ -213,7 +213,7 @@ model» below).
    address is not this host's. Once the restore succeeded and its unit is gone, the bot starts
    [«🌐 Смена IP»](ip-change.md) confirmed (the restore's confirmation covers it): `.env`, the WARP
    route, the bot's A records, the failover set, checked from outside through a relay's agent.
-5. Then every enabled relay with an agent (not the hub — its forward is the fallback mode's) is
+5. Then every enabled relay with an agent is
    asked to `apply` its own target and ports again: it resolves the moved name now instead of on
    its 5-minute timer. The result per relay goes to the chat. The relays reach the new host because
    the bot's key (`relay_ssh`) and their pinned host keys came with the backup and their input

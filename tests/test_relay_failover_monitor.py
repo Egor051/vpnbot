@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from conftest import make_relay
 from relay_world import AT, HE2, RU1, RU2, SOCKS_PORT, SUB_PORT, Roles, roles_world
-from test_fallback_mode import HUB, MAIN, NOW, ORIGIN, ZONE
+from test_fallback_mode import MAIN, NOW, SPARE, ZONE
 from test_relay import ADMIN
 
 from i18n import t
@@ -38,7 +38,6 @@ from services.relay_failover_monitor import (
     stage_text,
 )
 from services.relay_health import AdminsUnreachable, AgentCheck, ProbeResult
-from services.relay_ssh import JumpHost
 
 pytestmark = pytest.mark.timeout(60)
 PX = f"px.{ZONE}"
@@ -685,16 +684,9 @@ def test_a_subscription_shows_what_is_left_after_the_hidden_servers() -> None:
     assert first_hops(1, {None, "he2"}, snapshot) == ["direct", "relay:he2"], "never empty"
 
 
-async def test_a_relay_main_cannot_reach_is_asked_for_russia_through_the_hub(
-    world: Roles, told: Told, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def jump(extra: tuple[str, int], *, force: bool = False) -> JumpHost:
-        return JumpHost(host=HUB, port=22, alias="hub", host_key="ssh-ed25519 AAAA", opens=frozenset({extra}))
-
-    monkeypatch.setattr(world.relay_service, "_jump_to", jump)  # the hub's own line: test_relay_jump.py
+async def test_a_relay_main_cannot_reach_is_asked_through_an_external_one(world: Roles, told: Told) -> None:
     await _ready(world)
-    he1 = await world.add("he1", HUB, None)
-    await world.service.assign_hub(ADMIN, he1.id, ORIGIN)
+    await world.add("he1", SPARE, "external")
     await _bundle(world, await _template(world))
     world.sim.cut = {RU1}
     world.sim.hosts[RU1].bad = {(await _targets(world))["url_main"]: "cut"}

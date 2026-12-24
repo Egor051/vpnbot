@@ -2,7 +2,7 @@
 
 A client gets an address of the subscription only when the certificate it will see there is
 accepted for that name: the backup address through an internal relay
-(services/relay_failover.py), the hub's ``fallback-url`` (subscription_server/render.py).
+(services/relay_failover.py), a spare's ``fallback-url`` (subscription_server/render.py).
 
 The answer is the certificate itself, SUBSCRIPTION_TLS_CERT — the very file the endpoint
 serves, whoever issued it. It is read again whenever the file changes (a renewal by cron too),

@@ -138,10 +138,10 @@ class AdminFallbackStates(StatesGroup):
     name = State()
     # The DNS API token: the message is deleted as soon as it is read.
     token = State()
-    # The main server's / the hub's IPv4 override ("-" — derived again).
+    # The main server's / the spare server's IPv4 override ("-" — derived again).
     main_ipv4 = State()
-    hub_ipv4 = State()
-    # «🛟 Сделать hub»: the origin name.
+    spare_ipv4 = State()
+    # The origin: the name every relay reaches main by.
     origin = State()
 
 

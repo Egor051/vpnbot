@@ -19,7 +19,7 @@ from services.key_naming import (
     key_member_name,
     templated_display_name,
 )
-from services.relay import RelayCatalog, RelaySnapshot, select_hub
+from services.relay import RelayCatalog, RelaySnapshot
 from services.xray import XrayService
 from subscription_server.store import BundleView
 from utils.dns_names import covers
@@ -259,22 +259,23 @@ def fallback_url(view: BundleView, settings: Settings) -> str | None:
 
     ``https://<internal relay's name>:<SUBSCRIPTION_PUBLIC_PORT>/sub/<token>`` while the
     admin has «резервный адрес подписки» on (docs/relay-roles.md) — reachable from Russia
-    whatever is blocked abroad. Else ``https://<hub host>:…/sub/<token>``, only when the
-    admin switched «fallback-url в подписке» on (off by default) and there is exactly one
-    enabled hub (services.relay.select_hub). Always only with a public port.
+    whatever is blocked abroad. Else ``https://<spare server's host>:…/sub/<token>``, only
+    when the admin switched «fallback-url в подписке» on (off by default): the first external
+    relay (services.relay.spare_order) whose name the certificate covers. Always only with a
+    public port.
 
     Happ reads this header only for a subscription with a Provider ID, so the bot also
-    shows the second URL on the subscription's card; the fallback mode's real mechanism is
+    shows the second URL on the subscription's card; the failover's real mechanism is
     the DNS switch (docs/relay.md). The relay forwards the subscription port to this
     server, so the URL reaches the very same endpoint; its certificate must cover the name —
-    the bot gives no other backup host, and a hub outside the certificate gives no header.
+    the bot gives no other backup host, and a spare outside the certificate gives no header.
     """
     if settings.subscription_public_port <= 0:
         return None
     host = view.backup_host
     if not host:
-        hub = select_hub(view.relays.hubs) if view.fallback_url else None
-        host = hub.host if hub is not None and (view.cert_names is None or covers(view.cert_names, hub.host)) else ""
+        spares = view.relays.spares if view.fallback_url else ()
+        host = next((r.host for r in spares if view.cert_names is None or covers(view.cert_names, r.host)), "")
     if not host:
         return None
     netloc = host if settings.subscription_public_port == 443 else f"{host}:{settings.subscription_public_port}"

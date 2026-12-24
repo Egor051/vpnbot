@@ -1407,7 +1407,7 @@ def test_input_status_says_why_main_could_not_probe_and_what_is_left(probing: Re
     status = probing.run("input-status").stdout.strip()
     assert status.startswith("PENDING CONFIRM (reverts at ")
     assert f"main probe did not confirm it: main unreachable (curl exit {rc}" in status and meaning in status
-    assert "the bot does it by itself (vpn-relay-agent input-confirm — through the hub" in status
+    assert "the bot does it by itself (vpn-relay-agent input-confirm — through an external relay" in status
     assert "`vpn-relay-apply input-confirm`" in status
     assert "\n" not in status, "one line: DEPLOY OK prints it"
 

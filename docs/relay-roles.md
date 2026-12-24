@@ -1,41 +1,203 @@
-# Internal and external relays, failover from the inside
+# Internal and external relays, the failover
 
-[Русская версия](relay-roles.ru.md) · the relay itself: [relay.md](relay.md) · the fallback mode:
-[relay.md «Fallback mode (hub)»](relay.md#fallback-mode-hub)
+[Русская версия](relay-roles.ru.md) · the relay itself: [relay.md](relay.md)
 
 **The goal.** A user in Russia does not depend on which foreign address is blocked today.
 
-Everything here is **off by default**. With no internal relay, or with the switches off, the bot
-behaves exactly as before («legacy»); the relay section says which of the two it is.
+Everything here is **off by default**. With the switches off the bot changes no DNS record and no
+relay's upstream by itself.
 
-## Why the fallback mode is not enough
+## Who forwards where
 
-The fallback mode ([relay.md](relay.md#fallback-mode-hub)) moves DNS names from the main server to a
-hub. The bot does it, from the main server. Two things follow:
+The TSPU drops the main server's address at the Russian border **in both directions**: clients in
+Russia, the relays in Russia and the main server cannot reach each other. A relay abroad still
+reaches both sides.
 
-* somebody has to notice from Russia that the main server is cut, and the bot sits on the other side
-  of the cut;
-* the switch waits for DNS (TTL 60, then `vpn-relay-resolve.timer`, 5 minutes), and flows the kernel
-  already tracks keep going to the dead address.
+```
+usual:                                       main is cut off from Russia:
 
-A relay **inside** Russia sees the cut first and can act alone. That is the internal relay.
+client ─► relay in Russia ─► main            client ─► relay in Russia ─► relay abroad ─► main
+client ─► relay abroad ────► main            client ─► relay abroad ─► main
+client ─► a DNS name ──────► main            client ─► a DNS name ─► the spare (a relay abroad) ─► main
+```
 
-## Roles
+* A relay **abroad** (external) always forwards straight to main, by the [origin](#the-origin) name.
+  Never to another relay.
+* A relay **in Russia** (internal) forwards straight to main. Only while main does not answer from
+  Russia — to **one** live relay abroad, and that one to main. Main works steadily again → back to the
+  straight way. Never to another relay in Russia.
+* So there is at most one relay after the one in Russia, and no loop.
 
-| | internal | external |
-|---|---|---|
-| where | in Russia; clients connect to it | abroad |
-| what for | the entry point of a client | a spare way to the main server (the hub is one) |
-| chooses its upstream | itself, on the host | no: always the main server |
+`services/relay_topology.py` checks this before **every** change of an upstream, whoever asks for it:
+the bot or an admin on the relay's page. A name nobody here knows is judged by the address public
+resolvers give for it. After the bot moved an external relay, the address the relay itself reports
+must be main's; otherwise it is put back.
 
-The role is `relays.location` (`internal` / `external`; schema v50). It is **not** `relays.role`
-(`edge` / `hub`), which keeps its meaning: who the DNS names point at in the fallback mode. A hub is
-always external.
+**The way is told by the address, not by the name.** A relay that forwards to a name the bot has
+pointed at he2 goes through he2, whatever the name says.
 
-The migration sets what the data tells: a hub → external; a relay managed through the hub
-(`via_hub`), with 🇷🇺 in its label, or named `ru`, `ru1`, `ru-2`, … → internal. Anything else stays
-unset, and the relay-roles screen asks on first open, offering the country of the relay's IP address
-as a hint. An unset relay takes part in nothing below.
+**When main itself is down,** nothing here helps: every way ends on the main server. The relays keep
+their upstreams, the DNS names stay where they are, and you get the usual alert.
+
+## Two halves, one switch
+
+Two mechanisms save different people, so «🧭 Роли и failover» turns both on and off together:
+
+| | who is saved | who acts | how fast |
+|---|---|---|---|
+| **the relay's own choice** | keys through a relay in Russia | the relay itself, without the bot | about 2 minutes |
+| **the DNS names** | keys and subscriptions on a DNS name of main | the bot | 10 minutes, then the DNS (TTL 60) |
+
+A key with main's **IPv4** in it is saved by neither: see [Direct keys](#direct-keys-with-mains-ipv4).
+
+There is **no role «hub»** any more. A relay has only a place: `relays.location`, `internal` /
+`external`. The [spare server](#the-spare-server) is chosen by the bot. An unset relay takes part in
+nothing below; the roles' screen asks about it, with the country of its address as a hint.
+
+### Every relay abroad is ready beforehand
+
+At the moment main is cut off it is too late to prepare anything. So while the failover is on, **every**
+external relay:
+
+* forwards to the origin name;
+* has the VPN ports open: `XRAY_PUBLIC_PORT` and `SUBSCRIPTION_PUBLIC_PORT` (TCP), `HYSTERIA2_PORT` (UDP);
+* has the proxies' ports open (`SOCKS5_PORT`, `MTPROTO_PORT` of the modules that are on), as
+  [optional ones](#socks5-must-not-look-like-a-dead-upstream);
+* holds the jump line that lets the bot manage the relays in Russia through it
+  ([relay.md](relay.md#managing-a-relay-through-another-one)).
+
+The bot keeps it so: a relay that was unreachable, was added later or lost a port is brought there in
+the background, at most every 30 minutes. Other ports of a relay are left alone. A port you opened by
+hand that equals the configured `SOCKS5_PORT` or `MTPROTO_PORT` counts as the bot's.
+
+## The DNS names
+
+Screen: **🛰 Relay → 🛟 Режим фолбэка**.
+
+### The spare server
+
+The first **live** external relay in the admin's order (the same order the relays in Russia use). It must
+have an agent, be switched on and pass the preflight. One that fails it is passed over for the next one,
+and the report says why. While the names point at a relay it stays the spare for as long as it can
+serve: a spare that works is not left for a «better» one. **All** clients who use the names go through
+it, so size `RELAY_CONNTRACK_MAX` ([relay.md](relay.md#conntrack)) and the link of **every** external
+relay for that.
+
+While the names point at a relay it cannot be deleted, have its agent detached, or be moved to «in
+Russia».
+
+### The origin
+
+A separate name (`origin.example.net`) that **always** points at the main server's IPv4 and is **never**
+in the failover set. Every relay forwards to it. With a name of the set instead, the spare would forward
+to a name that points at itself: a loop, and every client loses the connection.
+
+«⚙️ Настройки → Origin» suggests `origin.<the zone of HYSTERIA2_SNI>`. The bot creates or corrects its A
+record (`proxied=false`, TTL 60) and waits until public resolvers answer main's IPv4. Then the relays go
+to it in the background. The loop is checked again before every switch.
+
+### The DNS API token
+
+Cloudflare's API, an **API token** with **«Zone · Zone · Read»** and **«Zone · DNS · Edit»** on the names'
+zone (the zone is found by its name, which needs Zone Read). It is the bot's **one** token: the
+certificate's DNS-01 and the bot's own records use the same file and the same check — before it is stored
+it is verified, the zone must be visible and readable, and a TXT probe is created and deleted
+([certificate.md](certificate.md#the-cloudflare-token-one-per-bot)).
+
+It is entered only in the admin panel: no `.env`, no CLI. The message with it is **deleted at once**; if
+Telegram refuses, the bot asks to delete it by hand. It is stored in
+`/etc/vpn-bot/dns_failover/cloudflare_token` (0600, owned by the bot's user, no symlinks). Logs and the
+audit never carry it, only a fingerprint (8 hex of its sha256). In the helper-nonroot model
+(`ProtectSystem=strict`) create the directory first:
+
+```bash
+install -d -m 0700 -o vpn-bot -g vpn-bot /etc/vpn-bot/dns_failover
+```
+
+and let the unit write it: `ReadWritePaths=-/etc/vpn-bot/dns_failover` (already in
+`deploy/vpn-bot.nonroot.example.service`).
+
+### The failover set
+
+The names whose A record is switched (table `failover_names`). The bot suggests `HYSTERIA2_SNI` (the
+subscription's and the Hysteria2 certificate's domain), a DNS-named `XRAY_PUBLIC_HOST` and the names
+relays forward to, each with why. The origin and an external relay's host cannot join. The addresses are
+derived: main — `XRAY_PUBLIC_HOST`, else `HYSTERIA2_HOST` when an IPv4; a relay — its host, else its SSH
+address, else its single /32 source IP. Both can be overridden while the names are at main; a relay's
+override is kept per relay.
+
+### A switch
+
+By an admin (confirmation + TOTP) or by the bot, the same steps:
+
+1. **preflight** — the token is active; every name has **exactly one** A record, **not proxied**, that
+   points at main, at a relay of ours abroad or where the bot wrote it last (a foreign address is never
+   overwritten silently); the spare's agent answers, its own check **reaches main** on every VPN port, it
+   forwards to the origin **now** and the origin is main (by public resolvers and by the relay's view).
+   An AAAA record is a warning. A failed preflight changes nothing;
+2. where the names go is **written down** — a bot restarted half-way knows what to finish;
+3. the jump lines, then every A record → the spare's IPv4;
+4. **DoH check** (cloudflare-dns.com and dns.google, never the system resolver), up to 30 s;
+5. the report per name: ✅ / ⏳ resolvers still give the old address / ❌ with the reason.
+
+What a write did is kept **per name**. A switch that did not reach every name is finished by the bot
+itself (every 10 minutes) or by «🔁 Повторить». Audited: `failover_enabled`, `failover_disabled`,
+`failover_resumed`, `failover_name_added` / `_removed`, `failover_token_set` / `_deleted` / `_rejected`,
+`failover_preflight_failed`, `failover_setting_changed`, `failover_direct_host_changed`.
+
+### What the bot does by itself
+
+`services/fallback_auto.py`, on every pass of the health loop (`RELAY_HEALTH_INTERVAL`; `0` switches these
+automatics off).
+
+* **To the spare.** Every relay in Russia is cut off from main (its own check says so, or main reaches
+  neither its port nor its agent, or it left main itself and still finds it dead) for **3 passes and at
+  least 10 minutes**, while main sees a spare alive.
+* **To the next spare.** The one in use does not answer main, cannot reach main, or no relay in Russia
+  gets through to it: **2 passes and 4 minutes**.
+* **Back to main.** The relays in Russia are asked about main by the origin name on every pass: TLS and
+  **32 KB of data** (`probe deep=1`, agent 17). One «no» starts the wait anew, so does a failure of the
+  relay's own 30-second probes. No data, a relay that does not answer or an older agent is **not** a
+  «yes»: nothing returns. The wait is «возврат» of the thresholds, 6 hours by default; «выключен» — by
+  hand only. One exception: **no spare is alive at all** — then main takes the names as soon as it
+  answers from Russia for 4 minutes, because it is the only way in.
+* **Pauses.** Between main and a spare, both ways, at least an hour (or the threshold's pause when it is
+  longer) since the last switch **by anybody**. It survives a restart.
+* **Messages.** One per event. A switch never waits for Telegram: a message nobody received is sent later.
+* Without a relay in Russia nobody can tell what works there, so nothing moves by itself.
+
+When only the relays' half was on before the update, the bot keeps it so: it **suggests** the switch
+of the names with one button, and «🧭 Роли и failover» offers to turn the second half on.
+
+### Direct keys with main's IPv4
+
+Subscriptions follow the DNS by themselves. A **single** direct key (VLESS / Hysteria2) was imported with
+the address of `.env`; when that is an IPv4, no switch of the names moves it. The screen shows how many
+such keys there are and how many **people** hold them (an upper bound: somebody may have re-imported).
+
+«🔗 Host прямых ссылок» opens **🌐 Смена IP → 🔗 Ссылки на DNS-имя**: new links carry a name of the
+failover set, and the owners of the old keys are asked to import theirs again. Nothing changes without
+that confirmation ([ip-change.md](ip-change.md#links-on-a-dns-name)). An existing key keeps working for as
+long as the main server is reachable: REALITY and Hysteria2 do not depend on the address in the link.
+
+### The proxies' address
+
+SOCKS5 (and MTProto, when on) is handed out as `SOCKS5_HOST:SOCKS5_PORT`, main's address. While the names
+are at a spare that forwards the port, everything the bot shows — host and port, `socks5://…`,
+`t.me/socks`, `t.me/proxy` — carries **the spare's IPv4** and the same port
+(`services/proxy_endpoint.py`, one source). Logins, passwords and secrets do not change.
+
+* **Why an IPv4 and not a name:** a name needs DNS on the client, which is exactly what is unreliable
+  there; and this is the address the switch writes into the A records, so both move together.
+* **A spare without the port** does not block the switch: the VPN goes first, the users keep main's
+  address and the report says so.
+* **Links people saved** do not move by themselves. After a switch the screen offers «📣 Разослать
+  пользователям с прокси новую ссылку»: the number of recipients, the text, TOTP. Never sent by itself.
+* **danted sees the relay's address.** `client pass` / `socks pass` must let it in (the template has
+  `from: 0.0.0.0/0`); a fail2ban of your own on danted needs the external relays in `ignoreip`.
+* **TCP CONNECT only.** danted answers UDP ASSOCIATE with its own address. Telegram needs TCP only.
+
+With SOCKS5 [through a relay in Russia](#in-the-bot) the links carry a DNS name instead, always.
 
 ## The parts
 
@@ -45,17 +207,17 @@ client ──443/udp─► nft DNAT ─► the CURRENT upstream         │
        ──2096────►                ├─ main                   │──► main server
        ──SOCKS5──►                └─ external relay ─► main  │
                  │ vpn-relay-failover.timer, every 30 s     │
-                 └── status ──► bot (directly or via the hub)
+                 └── status ──► bot (directly or via an external relay)
 ```
 
 ### On the relay: `vpn-relay-failover`
 
 A oneshot run by `vpn-relay-failover.timer` every 30 s. It needs no connection to the bot. Without
 `/etc/vpn-relay/failover.json` (written by the agent when the bot switches the feature on) systemd
-skips it, so a legacy relay runs nothing.
+skips it.
 
 **The upstreams.** `main` is what the relay's `.env` names (`RELAY_UPSTREAM_HOST` / `_IPV4`), always
-first. After it, up to four external relays in the order the admin set. An external relay named `main`
+first; the bot sets the [origin](#the-origin) there. After it, up to four external relays in the order the admin set. An external relay named `main`
 is listed there as `relay-main`: `main` in this list is always the main server.
 
 **One probe** of one upstream (a bare TCP connect proves nothing: the TSPU lets handshakes through
@@ -88,12 +250,13 @@ the bot tells the admin about the relay's network (the alert that exists already
 | dead: N failures in a row … | 3 | 2–10 |
 | … within T seconds | 180 | 45·N–3600 |
 | between two automatic switches, at least | 600 s | 60–86400 |
-| automatic return to main after main is stable for | off | off, 600–86400 s |
+| automatic return to main after main is stable for | 6 h (set by the bot) | off, 600–86400 s |
 
 * The switch goes to the first live upstream by priority. A candidate at the same address as the
-  dead one is skipped (in the fallback mode main's own name points at the hub).
+  dead one is skipped.
 * It is **sticky**: while the current upstream lives, the relay stays on it, even when main is back.
-  Main gets the traffic again by «↩️ Вернуть на основной», or by the automatic return when it is on.
+  Main gets the traffic again by the automatic return, or by «↩️ Вернуть на основной».
+* Another address behind main's name (main moved) has to prove itself from the start.
 * No live candidate → nothing changes, and the bot reports it.
 
 **How it switches.** `vpn-relay-apply failover-set <id> <ipv4>`, under the same lock as every other
@@ -116,29 +279,29 @@ own timeouts); the relay deploy installs the package, and the relay's status say
 
 ### SOCKS5 must not look like a dead upstream
 
-`vpn-relay-apply check` fails (exit 13) when **any** forwarded TCP port does not connect. That is why
-the hub forwards SOCKS5 only while the fallback mode is on. Internal relays need it always, so the
-relay's `.env` gets `RELAY_OPTIONAL_TCP_PORTS`: a port listed there is forwarded like the others, and
+`vpn-relay-apply check` fails (exit 13) when **any** forwarded TCP port does not connect. The relays
+forward the proxies' ports all the time, so the relay's `.env` gets `RELAY_OPTIONAL_TCP_PORTS`: a port listed there is forwarded like the others, and
 its failed probe is a warning, not a failure.
 
-### The agent (version 15)
+### The agent (versions 15 and 17)
 
 | Request | What it does |
 |---|---|
 | `failover-set sni=… [port=…] fails=… window=… interval=… back=… via=<id>@<host>,…` | writes the config and runs one pass; `port=` only when `XRAY_PUBLIC_PORT` is not 443 |
 | `failover-off` | back to main, config removed |
 | `failover-return` | back to main now; refused when main does not pass the probe |
-| `probe targets=<host>:<port>/<sni>,…` | TLS + HTTP from this relay's point of view (up to 8 targets) |
+| `failover-pin to=<id>` | agent 17. Main's **name** points at that external relay now: call the upstream by its own name from here on. The traffic stays where it is; refused when it is not there |
+| `probe [deep=1] targets=<host>:<port>/<sni>,…` | TLS + HTTP from this relay's point of view (up to 8 targets); `deep=1` (agent 17) — 32 KB of data as well |
 | `apply … opt=<ports>` | the optional ports above |
 
 `status` carries `failover`: the current upstream, every upstream's last probe, the last switch and
-its reason. The bot reads it directly or through the hub, as it does today.
+its reason. The bot reads it directly or through an external relay.
 
 ### In the bot
 
-«🛰 Relay» → «🧭 Роли и failover»: the mode (legacy / internal), each relay's role, the order of the
-upstreams, the thresholds, the automatic return, and for each internal relay its current upstream. Every
-change is behind TOTP (`relay_failover`).
+«🛰 Relay» → «🧭 Роли и failover»: where each relay stands, the common order of the external ones (the
+upstreams of the relays in Russia and the spares for the DNS names), the thresholds, the automatic
+return, and for each internal relay its current upstream. Every change is behind TOTP (`relay_failover`).
 
 * **Switching it on** starts with a plan: the ports each relay gets and the upstreams of the internal
   one. The external relays are prepared first. The wanted state is written before the first step: a
@@ -148,22 +311,21 @@ change is behind TOTP (`relay_failover`).
 
 * **Alerts**, in the form of the relay-network alert (one per event, one on recovery, kept across
   restarts): the relay switched; no live upstream; the relay cannot switch (an nft error).
-* **The fallback mode still works.** An internal relay that says «main is dead» counts as a relay
-  that does not reach the main server, so the automatic DNS switch for direct users still fires.
-* **Proxies.** While an internal relay is alive, SOCKS5 links are handed out through it, by a DNS
+* **Switching it off** returns every relay in Russia to main. Names that are at a spare **stay there**
+  until you return them on the DNS names' screen: a switch-off must not send people into a blocked way.
+* **SOCKS5 through a relay in Russia.** While an internal relay is alive, SOCKS5 links are handed out through it, by a DNS
   name of the bot's zone (default `px.<zone>`), never by address. When users already hold a proxy,
   the bot offers **one** announcement with the new link and sends it only after confirmation. The links
-  change last: first the port on every relay (the hub too, when there is one: the internal relay may be
-  on it by its own switch), then the relay reaches it, then the public DNS shows the
+  change last: first the port on every relay (an internal one may be on an external one by its own
+  switch), then the relay reaches it, then the public DNS shows the
   name. It is a switch of its own. Switched off, the name points at the main server, so the links
   handed out keep working. The name is chosen once: a change of the server's domain does not change
   it, so the old zone is needed while links with that name are in use. After a change of `SOCKS5_PORT`
   the bot replaces the old port with the new one on the relays by itself.
   **Who can read the password.** SOCKS5 encrypts neither the login and password nor the traffic. On the
-  direct way the network sees them; through a relay so does whoever has root on it (the same as the hub
-  in the fallback mode). The screen says so before it is switched on. The VPN's own traffic is encrypted
+  direct way the network sees them; through a relay so does whoever has root on it. The screen says so before it is switched on. The VPN's own traffic is encrypted
   to a relay.
-* **A dead internal relay.** Dead = its agent answers neither directly nor through the hub, and no
+* **A dead internal relay.** Dead = its agent answers neither directly nor through an external relay, and no
   other internal relay reaches it, for 5 passes. With another live internal relay the bot points the
   dead one's names (its host, the proxy name) at the live one; back by a button. Live here means that
   it passes traffic: its port 443 answered, or its agent reports a working forward. Of several, the one
@@ -173,12 +335,12 @@ change is behind TOTP (`relay_failover`).
   then at longer intervals up to an hour, while the relay is dead. While its host points at the live
   relay, the dead one is «back» only when its own address or its agent answers. Names move only while
   something of this section is on: the failover, SOCKS5 through a relay, or the subscription's backup
-  URL. A role the migration set is not enough by itself.
+  URL. A place the migration set is not enough by itself.
 * **Telegram cannot be reached.** A message counts as told once at least one admin received it; until
   then the bot repeats it on the next passes. The move of the names does not wait for Telegram.
 * **A relay restored or reconfigured** with fewer ports than the settings need gets them back: the bot
   compares with what the relay reports, not with what it was once told.
-* **Anomaly detection** already excludes the addresses of every relay, whatever its role.
+* **Anomaly detection** already excludes the addresses of every relay.
 
 ### Subscriptions for Russia
 
@@ -193,7 +355,7 @@ main server:
    **What a subscription risks.** The backup's name points at the relay, so whoever has root on the relay
    can get a certificate of their own for it and answer in the server's place. That gives them the tokens
    of the subscriptions updated through this address, and a token gives the VPN keys. The same holds for
-   `fallback-url` through the hub. The screen says so before it is switched on. A relay you do not trust
+   `fallback-url` through the spare server. The screen says so before it is switched on. A relay you do not trust
    as much as the main server should not be the backup address.
 2. **At least two independent ways to the keys** — two different first hops: an internal relay, the
    main server directly, an external relay. Checked for every active subscription by the keys it
@@ -202,7 +364,7 @@ main server:
    relays that are switched off serves nothing: an alert of its own.
 
 The check runs while the failover is on, or by «🔍 Проверить из РФ сейчас». An internal relay the main
-server cannot reach directly is asked through the hub. The alert comes after three
+server cannot reach directly is asked through an external one. The alert comes after three
 failed checks in a row, the recovery after two good ones. A relay whose own network is broken judges
 nothing.
 
@@ -217,19 +379,41 @@ with one, the check goes through its current upstream with the backup's name, wh
 everything except the client's own hop to the relay, and the report says so.
 
 The subscription's request limit counts by token, not by address, for clients behind an internal
-relay (they all arrive from its address), as it already does behind a hub.
+relay (they all arrive from its address), and behind an external one while the failover is in use.
 
-## Where this differs from the original idea
+## After the update to schema 53
 
-* «Main first» means the relay's configured upstream, not a fixed address: a domain or address
-  change of the main server reaches the relay the way it does today.
-* No Hysteria2 service account; see above.
-* The automatic switch counts its minimum interval from the last **automatic** switch: a manual
+The update moves nobody:
+
+* **no DNS record is written.** Names that are at the former hub stay there; it is the spare in use and the
+  first one of the common order;
+* **`relays.role` is gone.** The former hub is external; its upstream becomes the origin;
+* the automatic switch of the names stays on where it was on. Where the names had been moved **by hand** and
+  the relays' own failover is on, the automatic return is on as well;
+* **an external relay** whose upstream was not the origin is moved to the origin in the background, once
+  the failover is on. It goes straight to main from then on;
+* **a relay in Russia** goes on along the way it goes. If it forwarded to a name the bot had pointed at the
+  former hub, it called that way «main». After its agent is updated to 17 the bot first tells it what that
+  upstream is called (`failover-pin`), and only then changes its upstream to the origin: the traffic stays
+  where it was. It comes back to main by the ordinary rule, after main worked long enough.
+
+**Until the agents are updated to 17** (each relay's «⬆️ Обновить агент») nothing returns by itself, and a relay
+in Russia keeps its old upstream name. Everything else works as before the update.
+
+## Limits
+
+* The automatic switch counts a relay's minimum interval from its last **automatic** switch: a manual
   return never delays the next automatic one beyond it.
+* No Hysteria2 service account; see above.
+* IP anomalies of clients who come through a relay are not seen: they arrive from its address.
 
 ## Rolling back
 
-Switch the features off on the same screen: every internal relay returns to its configured upstream
-and its config file is removed. Proxy links by name keep working: the name moves to the main server. A relay
-deployed to an older release ignores `failover.target`; its next `apply` goes to the configured
-upstream.
+Switch the failover off on the same screen: every internal relay returns to its configured upstream
+and its config file is removed. Return the DNS names on «🛟 Режим фолбэка». Proxy links by name keep
+working: the name moves to the main server. A relay deployed to an older release ignores
+`failover.target`; its next `apply` goes to the configured upstream.
+
+The bot rolled back to a release with schema 52 or older gets the database of the backup made before the
+update ([version-rollback.md](version-rollback.md)): the role `hub` and the settings of that moment.
+Return the names to main first, when they were moved after the update.

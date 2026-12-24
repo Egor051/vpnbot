@@ -76,8 +76,8 @@ KEYLESS = ("ssh port: NOT moving 22 -> 54321 — root's authorized_keys has no p
            "agent's, the jump key); phase 1 would start (22 and 54321), but with key-only login and no key of yours a "
            "lost port is a lost relay. Add your own key first; nothing moves until then")
 PENDING = ("PENDING CONFIRM (reverts at 2026-12-20 10:05:00 UTC) — main probe did not confirm it: tcp 443 timed out; "
-           "confirm from a NEW ssh session: the bot does it by itself (vpn-relay-agent input-confirm — through the hub in "
-           "the fallback mode; «🛡 Подтвердить входной фильтр» on the relay's card), or run `vpn-relay-apply input-confirm` in one")
+           "confirm from a NEW ssh session: the bot does it by itself (vpn-relay-agent input-confirm — through an external "
+           "relay when it has to; «🛡 Подтвердить входной фильтр» on the relay's card), or run `vpn-relay-apply input-confirm` in one")
 
 
 def status(**more: Any) -> dict[str, Any]:

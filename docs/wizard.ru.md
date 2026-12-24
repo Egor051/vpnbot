@@ -602,8 +602,8 @@ Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под
 | Relay: uninstall на relay (удаление relay с агентом, «🧹 Отключить и снять с relay») | последняя кнопка |
 | Relay: SSH-порт — закрыть старый порт, оставить его, вернуться к переезду, сменить порт ([host-state.ru.md](host-state.ru.md#переезд-relay-из-бота)) | «✅ Подтвердить закрытие …», «Оставить …», «↩️ Вернуться к переезду», «✏️ Сменить порт» (введённый порт снова проверяет повышение) |
 | Relay: довести relay до нормы — входной фильтр включить, SSH увести с 22 ([relay.ru.md](relay.ru.md#довести-relay-до-нормы)) | «🛡 Довести до нормы» (план) и «✅ Подтвердить» (выполнение) |
-| Режим фолбэка: включить / выключить / повторить ([docs/relay.ru.md](relay.ru.md#режим-фолбэка-hub)) | «✅ Да, …» подтверждения, «🔁 Повторить» |
-| Режим фолбэка: роль hub | «🛟 Сделать hub» (введённый origin проверяет повышение ещё раз), «🛟 Снять роль hub» |
+| Режим фолбэка: включить / выключить / повторить ([docs/relay-roles.ru.md](relay-roles.ru.md#dns-имена)) | «✅ Да, …» подтверждения, «🔁 Повторить» |
+| Режим фолбэка: origin relay | «🎯 Origin (адрес main для relay)» (введённое имя проверяет повышение ещё раз) |
 | Режим фолбэка: токен DNS API | «✏️ Задать токен» (введённый токен проверяет повышение ещё раз), «🗑 Удалить токен» |
 | Сертификат и DNS: запуск режима `cert` — принятие, выпуск, продление, раскладка ([certificate.ru.md](certificate.ru.md)) | «🔁 Принять текущий сертификат», «▶️ Составить план», «🔄 Проверить продление», «📦 Разложить заново»; «✅ Применить» плана |
 | Модули протоколов: установка протокола на сервер ([protocol-install.ru.md](protocol-install.ru.md)) | «📦 Установить» (план прогона) и «✅ Применить» плана |
@@ -626,7 +626,7 @@ Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под
 | Пакеты ОС: режим и окно обслуживания | «⚙️ Режим», «🕒 Окно», «⏱ … ч» |
 | Восстановление: полный бэкап поверх этого хоста | «♻️ Восстановить из бэкапа» (перед документом; документ и ключ проверяют повышение ещё раз) и «✅ Применить» плана |
 | Режим фолбэка: имена, адреса, `fallback-url` (host прямых ссылок — «🔗 Ссылки на DNS-имя», ниже) | каждая кнопка; введённое значение проверяет повышение ещё раз |
-| Режим фолбэка: рассылка нового адреса прокси ([relay.ru.md](relay.ru.md#прокси-через-hub)) | «✅ Разослать» |
+| Режим фолбэка: рассылка нового адреса прокси ([relay-roles.ru.md](relay-roles.ru.md#адрес-прокси)) | «✅ Разослать» |
 | Relay: завершение pairing — ключ хоста relay ([relay.ru.md](relay.ru.md#отпечаток-ключа-хоста-relay)) | «✅ Совпадает» под отпечатком (код спрашивается снова, если уже не свежий) |
 | Модули протоколов: включение протокола (бэкенд начинает обслуживать, файрвол открывает порты) | «Включить протокол» подтверждения |
 | WARP: маршруты вкл / выкл / перезапуск, kill-switch ([warp.ru.md](warp.ru.md)) | «🟢 Включить», «Подтвердить» у «🔴 Выключить» / «🔄 Перезапустить» / «🛡 … kill-switch» |
@@ -655,7 +655,7 @@ Elevation живёт только в процессе бота — рестар�
 
 ### Инвентарь
 
-Ключи `DANGEROUS_ACTIONS` (`bot/totp_gate.py`): `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_proxy_reconcile`, `fallback_switch`, `fallback_hub`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `ssh_port_confirm`, `ufw_confirm`.
+Ключи `DANGEROUS_ACTIONS` (`bot/totp_gate.py`): `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `ssh_port_confirm`, `ufw_confirm`.
 
 Каждый staff-обработчик `bot/handlers` — тот, что проверяет `require_superadmin` или
 `require_moderator_or_admin`, — либо под гейтом (доходит до `require_totp`,

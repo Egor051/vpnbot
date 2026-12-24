@@ -1,8 +1,7 @@
 """Every ``docs/relay.md#<anchor>`` the code points at is a real heading there.
 
-A comment once sent readers to docs/relay.md «Режим фолбэка» — the Russian
-heading, which lives in docs/relay.ru.md; the English file calls it
-"Fallback mode (hub)". The anchors are GitHub's heading slugs.
+A comment once sent readers to the Russian heading, which lives in docs/relay.ru.md.
+The anchors are GitHub's heading slugs. The links inside docs/ are held to the same.
 """
 
 from __future__ import annotations
@@ -17,8 +16,8 @@ _HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 
 def _slug(heading: str) -> str:
     """GitHub's anchor of a heading: lower case, punctuation dropped, spaces to '-'."""
-    text = re.sub(r"[`*_]", "", heading.strip().lower())
-    text = re.sub(r"[^\w\- ]", "", text)
+    text = re.sub(r"[`*]", "", heading.strip().lower())
+    text = re.sub(r"[^\w\- \ufe0f]", "", text)  # an emoji goes, its variation selector stays
     return text.replace(" ", "-")
 
 
@@ -36,7 +35,7 @@ def _anchors(path: Path) -> set[str]:
 
 
 def test_the_slug_matches_github() -> None:
-    assert _slug("Fallback mode (hub)") == "fallback-mode-hub"
+    assert _slug("The parts (of a relay), «quoted»") == "the-parts-of-a-relay-quoted"
     assert _slug("Bringing a relay to the defaults") == "bringing-a-relay-to-the-defaults"
 
 
@@ -47,6 +46,18 @@ def test_code_points_only_at_real_relay_doc_anchors() -> None:
         for path in sorted((ROOT / folder).rglob("*.py")):
             for anchor in _REF.findall(path.read_text(encoding="utf-8")):
                 referenced.setdefault(anchor, []).append(str(path.relative_to(ROOT)))
-    assert "fallback-mode-hub" in referenced
+    assert "bringing-a-relay-to-the-defaults" in referenced
     missing = {anchor: files for anchor, files in referenced.items() if anchor not in anchors}
     assert missing == {}
+
+
+def test_the_links_between_the_docs_lead_to_real_headings() -> None:
+    docs = ROOT / "docs"
+    anchors = {path.name: _anchors(path) for path in docs.glob("*.md")}
+    missing = [
+        f"{path.name} -> {target or path.name}#{anchor}"
+        for path in sorted(docs.glob("*.md"))
+        for target, anchor in re.findall(r"\]\(([\w.-]+\.md)?#([^)\s]+)\)", path.read_text(encoding="utf-8"))
+        if anchor not in anchors.get(target or path.name, set())
+    ]
+    assert missing == []

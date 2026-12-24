@@ -17,7 +17,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import nav
 from i18n import t
-from services.fallback import Candidate, FallbackOverview, HubCandidate
+from services.fallback import Candidate, FallbackOverview
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
@@ -45,13 +45,13 @@ def fallback_keyboard(overview: FallbackOverview, configured: bool = True) -> In
         rows.append(_row(t("btn_fb_on"), "admin:fb:on"))
     if overview.state == "partial":
         rows.append(_row(t("btn_fb_repeat"), "admin:fb:retry"))
-    if overview.proxies_direct:
-        # The mode is on and a proxy is still handed out with main's address: the hub
-        # does not forward its port — the reconcile, at once (behind TOTP).
-        rows.append(_row(t("btn_fb_proxy_reconcile"), "admin:fb:pxr"))
     if overview.proxy_notice:
         # A switch moved a proxy: telling its users is offered, never done by itself.
         rows.append(_row(t("btn_fb_proxy_notice"), "admin:fb:pxn"))
+    if overview.direct_keys and not overview.direct_host:
+        # Keys with main's IPv4 do not move with the names: the way to a DNS name, with its
+        # own plan and confirmation (bot/handlers/admin_ipchange.py).
+        rows.append(_row(t("btn_fb_direct"), "admin:fb:direct"))
     rows.append(_row(t("btn_fb_preflight"), "admin:fb:pf"))
     rows.append(_row(t("btn_fb_settings"), "admin:fb:set"))
     rows.append(_row(t("btn_relays_back"), "admin:relays"))
@@ -59,16 +59,17 @@ def fallback_keyboard(overview: FallbackOverview, configured: bool = True) -> In
 
 
 def settings_keyboard(overview: FallbackOverview, *, auto_on: bool) -> InlineKeyboardMarkup:
-    """«⚙️ Настройки»: names, token, the two IPv4, direct links' host, fallback-url,
-    «Автопереключение», the setup again."""
+    """«⚙️ Настройки»: names, token, the two IPv4, the origin, direct links' host, fallback-url,
+    «Автопереключение» (its switch is the one of «Роли и failover»), the setup again."""
     rows = [
         [nav.button(t("btn_fb_names"), "admin:fb:names"),
          nav.button(t("btn_fb_token"), "admin:fb:token")],
         [nav.button(t("btn_fb_addr_main"), "admin:fb:addr:main"),
-         nav.button(t("btn_fb_addr_hub"), "admin:fb:addr:hub")],
+         nav.button(t("btn_fb_addr_spare"), "admin:fb:addr:spare")],
+        _row(t("btn_fb_origin"), "admin:fb:origin"),
         _row(t("btn_fb_direct"), "admin:fb:direct"),
         _row(t("btn_fb_sub_on") if overview.sub_fallback_url else t("btn_fb_sub_off"), "admin:fb:subfb"),
-        _row(t("btn_fb_auto_on") if auto_on else t("btn_fb_auto_off"), "admin:fb:auto"),
+        _row(t("btn_fb_auto_on") if auto_on else t("btn_fb_auto_off"), "admin:rf"),
         _row(t("btn_fb_setup_again"), "admin:fb:setup"),
         _row(t("btn_fb_back"), "admin:fb"),
     ]
@@ -93,21 +94,12 @@ def candidates_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def hub_choice_keyboard(candidates: Sequence[HubCandidate]) -> InlineKeyboardMarkup:
-    rows = [
-        _row(f"🛟 {c.relay.name}" + (f" · {c.country}" if c.country else " · ?"), f"admin:fb:setup:hub:{c.relay.id}")
-        for c in candidates
-    ]
-    rows.append(_row(t("btn_wizard_relay"), "admin:relays"))
-    rows.append(_row(t("btn_fb_back"), "admin:fb"))
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def setup_origin_keyboard(relay_id: int, suggestion: str | None) -> InlineKeyboardMarkup:
+def origin_keyboard(suggestion: str | None) -> InlineKeyboardMarkup:
+    """The origin's name: the suggested one in one tap, or typed."""
     rows: list[list[InlineKeyboardButton]] = []
     if suggestion:
-        rows.append(_row(t("btn_fb_origin_use", name=suggestion), f"admin:fb:setup:origin:{relay_id}"))
-    rows.append(_row(t("btn_fb_origin_other"), f"admin:fb:setup:origin:{relay_id}:type"))
+        rows.append(_row(t("btn_fb_origin_use", name=suggestion), "admin:fb:origin:sug"))
+    rows.append(_row(t("btn_fb_origin_other"), "admin:fb:origin:type"))
     rows.append(_row(t("btn_fb_back"), "admin:fb"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -122,7 +114,11 @@ _FIX: dict[str, tuple[str, str]] = {
     "fb_pf_token": ("btn_fb_fix_token", "admin:fb:tok:set"),
     "fb_err_no_names": ("btn_fb_fix_names", "admin:fb:on"),
     "fb_pf_names": ("btn_fb_fix_names", "admin:fb:on"),
-    "fb_pf_hub": ("btn_fb_fix_hub", "admin:fb:setup"),
+    "fb_pf_main_ipv4": ("btn_fb_addr_main", "admin:fb:addr:main"),
+    "fb_pf_origin": ("btn_fb_origin", "admin:fb:origin"),
+    # No external relay: its place in the world is said in «Роли и failover».
+    "fb_pf_no_spare": ("btn_rf_open", "admin:rf"),
+    "fb_err_no_spare": ("btn_rf_open", "admin:rf"),
     "fb_err_not_configured": ("btn_fb_setup", "admin:fb:setup"),
     "fb_pf_addresses": ("btn_fb_addr_main", "admin:fb:addr:main"),
     "fb_err_no_main_ipv4": ("btn_fb_addr_main", "admin:fb:addr:main"),
@@ -133,22 +129,18 @@ _FIX: dict[str, tuple[str, str]] = {
     "fb_err_record_count": ("btn_fb_fix_names_list", "admin:fb:names"),
     "fb_err_record_foreign": ("btn_fb_fix_names_list", "admin:fb:names"),
     "fb_err_dns": ("btn_fb_fix_names_list", "admin:fb:names"),
-    # The mode on, the proxy handed out with main's address: the hub does not forward
-    # its port (a warning of «Проверить», not a refusal) — the reconcile, at once.
-    "fb_pf_proxy_not_forwarded": ("btn_fb_proxy_reconcile", "admin:fb:pxr"),
-    "fb_pf_proxy_not_forwarded_failed": ("btn_fb_proxy_reconcile", "admin:fb:pxr"),
 }
-# Refusals about the hub itself: its card.
-_HUB_FIX = frozenset({"fb_pf_agent_failed", "fb_pf_agent", "fb_pf_forward", "fb_pf_reach", "fb_pf_loop", "fb_err_hub_loop"})
+# Refusals about the spare server itself: its card.
+_SPARE_FIX = frozenset({"fb_pf_agent_failed", "fb_pf_agent", "fb_pf_forward", "fb_pf_reach", "fb_pf_loop", "rf_err_relay_not_on_main"})
 
 
-def fix_keyboard(keys: Sequence[str], *, hub_id: int | None) -> InlineKeyboardMarkup:
+def fix_keyboard(keys: Sequence[str], *, spare_id: int | None) -> InlineKeyboardMarkup:
     """One button per distinct fix of *keys*, then «Проверить» and back to the screen."""
     rows: list[list[InlineKeyboardButton]] = []
     seen: set[str] = set()
     for key in keys:
-        if key in _HUB_FIX and hub_id is not None:
-            label, data = "btn_fb_fix_hub_card", f"admin:relay:{hub_id}"
+        if key in _SPARE_FIX and spare_id is not None:
+            label, data = "btn_fb_fix_spare_card", f"admin:relay:{spare_id}"
         elif key in _FIX:
             label, data = _FIX[key]
         else:
@@ -178,11 +170,6 @@ def proxy_notice_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-def open_keyboard() -> InlineKeyboardMarkup:
-    """One button: the mode's screen (an alert to the superadmins)."""
-    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_fb_open"), "admin:fb")])
-
-
 def back_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_fb_back"), "admin:fb")])
 
@@ -207,12 +194,4 @@ def token_keyboard(token_set: bool) -> InlineKeyboardMarkup:
     if token_set:
         rows.append(_row(t("btn_fb_token_delete"), "admin:fb:tok:del"))
     rows.append(_row(t("btn_fb_back"), "admin:fb"))
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def origin_keyboard(relay_id: int, suggestion: str | None) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    if suggestion:
-        rows.append(_row(t("btn_fb_origin_use", name=suggestion), f"admin:fb:hub:{relay_id}:sug"))
-    rows.append(_row(t("btn_cancel"), f"admin:relay:{relay_id}"))
     return InlineKeyboardMarkup(inline_keyboard=rows)

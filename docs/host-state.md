@@ -132,7 +132,7 @@ The relay runs no bot, so it sends no offsite backup: its files come back from t
 | Path | Class | Installed by | Notes |
 |---|---|---|---|
 | `/etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf` | repo-managed (`ssh`) | deploy.sh | key-only login |
-| `/etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf` | repo-managed (`ssh`) | deploy.sh | forwarding: local TCP only (`AllowTcpForwarding local`, `AllowStreamLocalForwarding no`): a hub forwards the bot's jump key to the relays behind it, nothing may open a listener (`-R`) — [relay.md](relay.md#managing-the-ru-relays-through-the-hub); the agent refuses `jump` without it |
+| `/etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf` | repo-managed (`ssh`) | deploy.sh | forwarding: local TCP only (`AllowTcpForwarding local`, `AllowStreamLocalForwarding no`): a relay abroad forwards the bot's jump key to the relays in Russia, nothing may open a listener (`-R`) — [relay.md](relay.md#managing-a-relay-through-another-one); the agent refuses `jump` without it |
 | `/etc/ssh/sshd_config` | package default (`pristine`, `ucf:/usr/share/openssh/sshd_config`) | openssh-server (ucf); deploy.sh puts the template back | as on main |
 | `/usr/local/sbin/vpn-relay-apply` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | |
 | `/usr/local/sbin/vpn-bot-host-check` | repo-managed (`OUT_OF_REPO_HELPERS`) | deploy.sh | the host invariants check |
@@ -778,7 +778,7 @@ When the port ssh listens on (`systemctl show -p Listen ssh.socket`) is not `SSH
 |---|---|---|
 | `relay-probe` | relay | main's probe (`POST /relay/ssh-probe`) connected to `SSH_PORT` through the input filter: `/etc/vpn-relay/input.confirmed` says `confirmed_by=main-probe`, its `tcp=` set holds `SSH_PORT`, `confirmed_at` ≥ `since` |
 | `journal` | both | sshd logged a connection from a **non-local** address on `SSH_PORT` (`journalctl -u ssh.service --since @<since> -n 20000`: only the newest 20000 entries since the start of phase 1 are read — a bounded read on a 1 GB host, and a proof is a recent connection). openssh 9.6 writes `Connection from <raddr> port <rport> on <laddr> port <lport> rdomain ""` **only at `LogLevel VERBOSE`** — measured with the noble binary; at `INFO` the line does not exist, hence the `LogLevel VERBOSE` in the Port drop-in. Loopback, the host's own addresses (`ip -o addr`) and `raddr == laddr` prove nothing |
-| `agent` | relay | a superadmin pressed **«Подтвердить закрытие <old>»** under the bot's message about the relay ([below](#a-relays-migration-from-the-bot)), and the bot's agent call came in **on `SSH_PORT`** — a NEW ssh session from main (or through the hub) that sshd accepted on the new port: the agent (`ssh-port-finish`) hands the helper its own `SSH_CONNECTION` (`vpn-bot-ssh-port confirm-session`), which refuses a session on any other port, writes the proof and runs phase 2 in the same call |
+| `agent` | relay | a superadmin pressed **«Подтвердить закрытие <old>»** under the bot's message about the relay ([below](#a-relays-migration-from-the-bot)), and the bot's agent call came in **on `SSH_PORT`** — a NEW ssh session from main (or through another relay) that sshd accepted on the new port: the agent (`ssh-port-finish`) hands the helper its own `SSH_CONNECTION` (`vpn-bot-ssh-port confirm-session`), which refuses a session on any other port, writes the proof and runs phase 2 in the same call |
 | `bot` | main | a superadmin pressed **«Подтвердить»** under the bot's message «SSH теперь и на порту N — подключись на него и нажми Подтвердить»; the bot runs `vpn-bot-ssh-port confirm --port N --since S --admin ID` (sudo, exact-path grant in `deploy/sudoers.d/vpn-bot.example`; under the non-root bot's `ProtectSystem=strict` the helper re-enters PID 1's mount namespace first, as the other helpers do) |
 
 **Without a proof there is no phase 2, ever.** It is looked for by every deploy (Phase 1's plan; a
@@ -819,13 +819,13 @@ deploy). The relay's agent reports the migration in every `status` (`ssh_migrati
   **«✅ Подтвердить закрытие 22»** and **«Оставить 22»**. Once per migration (`schema_meta`
   `relay_ssh_port_alerted`, keyed by relay and `since`); a new migration asks again.
 * **«Подтвердить»** (TOTP, `relay_ssh_port`): the bot calls the agent **on the new port** —
-  directly, or through the hub with the new port opened in the hub's jump line next to the old one —
+  directly, or through another relay with the new port opened in its jump line next to the old one —
   with `ssh-port-finish port=<new> since=<since>`. The agent refuses unless its own session came in
   on that port; then `vpn-bot-ssh-port confirm-session` writes the proof (`agent`) and runs phase 2
   under the deploy's lock (the same post-check and revert as `advance`). The same dead-man principle
   as the input filter: **a confirmation that does not arrive closes nothing** — a new port that does
   not answer from main fails the call before the relay is touched. After it the bot's row says the
-  new port, the hub's jump line opens it alone, and the input filter's new TCP set is confirmed by
+  new port, the jump line opens it alone, and the input filter's new TCP set is confirmed by
   the bot's next NEW session (`input-confirm`). When the timer or a deploy already finished THIS
   migration with another proof (the old port is closed and the bot cannot reach the relay on it),
   «Подтвердить» over the new port is still a success (`already finished`): the bot moves its row.

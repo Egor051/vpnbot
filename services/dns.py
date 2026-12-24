@@ -1,7 +1,7 @@
 """The bot's DNS: its ONE Cloudflare token and the A records it owns (docs/certificate.md).
 
 THE TOKEN. One per bot, one file: ``/etc/vpn-bot/dns_failover/cloudflare_token``
-(adapters.cloudflare_dns.CloudflareTokenFile) — the fallback mode switches its names
+(adapters.cloudflare_dns.CloudflareTokenFile) — the failover switches its names
 with it, this service writes the bot's records with it, and the root helper
 vpn-bot-cert hands it to acme.sh for the certificate's DNS-01. It is typed into the
 chat only (the message is deleted the moment it is read) and checked against the API
@@ -21,12 +21,12 @@ A token that fails a step is refused with the step's reason, and nothing is stor
 The audit carries only its fingerprint (8 hex of sha256), never the value.
 
 THE RECORDS. ``dns_records`` (repositories/dns_records.py) is the ONE list of the A
-records the bot owns — the fallback hub's origin among them. :meth:`upsert_a` writes
+records the bot owns — the failover's origin among them. :meth:`upsert_a` writes
 through Cloudflare with ``proxied=false`` and TTL 60, always (a proxied record would
 send the VPN into Cloudflare's HTTP proxy), and records the ownership;
 :meth:`delete_a` deletes only an owned record, and only one the bot created itself
-(an adopted one loses its ownership and stays at Cloudflare). The failover set of the
-fallback mode is not a row here (services/fallback.py writes those names through
+(an adopted one loses its ownership and stays at Cloudflare). The failover set
+is not a row here (services/fallback.py writes those names through
 :meth:`write_a`, the same proxied=false path); it is the bot's all the same — the DNS
 editor marks and protects both (services/dns_impact.py).
 

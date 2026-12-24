@@ -10,7 +10,7 @@
    restarted), an invalid offset stops Phase 1 with nothing changed; hc_registry_lines.
 4. The agent (v11): reboot-offset-set — .env, the drop-in through the installed helper,
    daemon-reload + try-restart, the rollback; `reboot` and the host's timers in status.
-5. The bot: the slots (edges by id, the hub last), the service (set, auto, the pairing),
+5. The bot: the slots (by id, the relay that carries the others last), the service (set, auto, the pairing),
    the card's lines and the panel's buttons.
 """
 
@@ -39,7 +39,7 @@ from services.relay_reboot import (
     REBOOT_DAYS,
     REBOOT_OFFSET_DEFAULT,
     REBOOT_OFFSET_MAX,
-    hub_slots,
+    last_slot,
     next_slot,
     pairing_slot,
     parse_offset,
@@ -96,7 +96,7 @@ def _render(tmp: Path, env_text: str | None) -> subprocess.CompletedProcess[str]
     pytest.param("RELAY_REBOOT_OFFSET_MIN=\n", "01:30", id="empty"),
     pytest.param("RELAY_REBOOT_OFFSET_MIN=0\n", "01:00", id="zero"),
     pytest.param("RELAY_REBOOT_OFFSET_MIN=90\n", "02:30", id="ninety"),
-    pytest.param('export RELAY_REBOOT_OFFSET_MIN = "120"  # the hub\n', "03:00", id="export_quoted_comment"),
+    pytest.param('export RELAY_REBOOT_OFFSET_MIN = "120"  # the last\n', "03:00", id="export_quoted_comment"),
     pytest.param("RELAY_REBOOT_OFFSET_MIN=30\nRELAY_REBOOT_OFFSET_MIN=45\n", "01:45", id="last_wins"),
     pytest.param("RELAY_REBOOT_OFFSET_MIN=360\n", "07:00", id="max"),
 ])
@@ -564,47 +564,45 @@ def test_status_carries_the_reboot_and_the_host_timers(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 # 5. The bot
 # --------------------------------------------------------------------------- #
-def _r(relay_id: int, *, hub: bool = False) -> Any:
-    return SimpleNamespace(id=relay_id, is_hub=hub)
+def _r(*ids: int) -> list[Any]:
+    return [SimpleNamespace(id=relay_id) for relay_id in ids]
 
 
-def test_slots_edges_by_id_the_hub_last() -> None:
-    assert reboot_slots([_r(5, hub=True), _r(3), _r(9)]) == {3: 30, 9: 60, 5: 90}
+def test_slots_go_by_id_and_the_one_that_carries_the_others_is_last() -> None:
+    assert reboot_slots(_r(5, 3, 9)) == {3: 30, 5: 60, 9: 90}
+    assert reboot_slots(_r(5, 3, 9), 5) == {3: 30, 9: 60, 5: 90}
     assert reboot_slots([]) == {}
-    assert reboot_slots([_r(1)]) == {1: 30}
+    assert reboot_slots(_r(1), 7) == {1: 30}, "one that is not there moves nobody"
     # More relays than six hours hold at 30 min: an even step, never two on one slot.
-    many = reboot_slots([_r(i) for i in range(1, 16)] + [_r(99, hub=True)])
-    assert len(set(many.values())) == 16 and max(many.values()) <= REBOOT_OFFSET_MAX and many[99] == max(many.values())
+    many = reboot_slots(_r(*range(1, 16), 99), 4)
+    assert len(set(many.values())) == 16 and max(many.values()) <= REBOOT_OFFSET_MAX and many[4] == max(many.values())
 
 
 def test_the_pairing_slot_is_one_nobody_runs() -> None:
-    # Edges 1, 2, 3 at 30, 60, 90, the hub at 120; edge 2 goes and edge 4 comes. Its place
-    # is the third (90), which edge 3 still runs: it takes 60, the slot nobody has.
-    relays = [_r(1), _r(3), _r(4), _r(7, hub=True)]
-    assert pairing_slot(relays, 4, [30, 90]) == 60
+    # Relays 1, 2, 3 at 30, 60, 90, the last one (7) at 120; 2 goes and 4 comes. Its place
+    # is the third (90), which 3 still runs: it takes 60, the slot nobody has.
+    relays = _r(1, 3, 4, 7)
+    assert pairing_slot(relays, 4, [30, 90], 7) == 60
     # Nothing in the way: the place's own slot.
-    assert pairing_slot(relays, 4, [30, 60]) == 90
-    # The hub's place is never handed out (the pairing moves the hub there); every other
+    assert pairing_slot(relays, 4, [30, 60], 7) == 90
+    # The last one's place is never handed out (the pairing moves it there); every other
     # slot run by hand: the place's own, as «auto» would set it.
-    assert pairing_slot([_r(1), _r(2), _r(9, hub=True)], 2, [30, 60]) == 60
-    assert pairing_slot([_r(1)], 1, []) == 30
+    assert pairing_slot(_r(1, 2, 9), 2, [30, 60], 9) == 60
+    assert pairing_slot(_r(1), 1, []) == 30
 
 
-def test_the_hub_goes_after_every_edge_as_it_runs() -> None:
-    # Edges at 30, 60, 90, 120 and the hub at 150; the middle two go, an edge comes and
-    # takes 90. The places say hub 120 — where the surviving edge still runs: the hub goes
-    # a step after the latest edge instead (150, where it is).
-    relays = [_r(1), _r(4), _r(5), _r(9, hub=True)]
-    slots = reboot_slots(relays)
+def test_the_last_one_goes_after_every_other_as_it_runs() -> None:
+    # The others at 30, 60, 90, 120 and the last at 150; the middle two go, a new one comes
+    # and takes 90. The places say 120 — where a surviving one still runs: the last goes a
+    # step after the latest of them instead (150, where it is).
+    relays = _r(1, 4, 5, 9)
+    slots = reboot_slots(relays, 9)
     assert slots[9] == 120
-    assert hub_slots(relays, slots, [30, 120, 90]) == {9: 150}
-    # The edges all before its place: the place's own slot.
-    assert hub_slots(relays, slots, [30, 60, 90]) == {9: 120}
-    # Two hubs: each a step after the one before; never past 360.
-    two = [_r(1), _r(8, hub=True), _r(9, hub=True)]
-    assert hub_slots(two, reboot_slots(two), [120]) == {8: 150, 9: 180}
-    assert hub_slots(two, reboot_slots(two), [350]) == {8: REBOOT_OFFSET_MAX, 9: REBOOT_OFFSET_MAX}
-    assert hub_slots([_r(1)], {1: 30}, [30]) == {}
+    assert last_slot(relays, slots, [30, 120, 90], 9) == {9: 150}
+    # The others all before its place: the place's own slot.
+    assert last_slot(relays, slots, [30, 60, 90], 9) == {9: 120}
+    assert last_slot(relays, slots, [350], 9) == {9: REBOOT_OFFSET_MAX}, "never past 360"
+    assert last_slot(relays, slots, [30], None) == last_slot(relays, slots, [30], 77) == {}
 
 
 @pytest.mark.parametrize(("text", "minutes"), [("0", 0), (" 90 ", 90), ("360", 360)])
@@ -696,17 +694,39 @@ async def test_the_pairing_gives_the_new_relay_its_slot(world: Any) -> None:
     assert first.id < second.id
 
 
-async def test_a_new_edge_moves_the_hub_to_the_end(world: Any) -> None:
-    hub = await _paired(world, "ru2")
-    await world.relay_repo.set_role(hub.id, "hub", now="now", updated_by=None)
+def _carries(world: Any, monkeypatch: pytest.MonkeyPatch, relay_id: int) -> None:
+    """The others' traffic goes through that relay. (With the names really at it a pairing goes
+    through it too: tests/test_relay_jump.py.)"""
+    async def last() -> int:
+        return relay_id
+
+    monkeypatch.setattr(world.service, "_last_to_reboot", last)
+
+
+async def test_the_spare_server_reboots_last(world: Any) -> None:
+    spare, other = await _paired(world, "he2"), await _paired(world, "ru3")
+    await world.relay_repo.set_location(spare.id, "external", now="now", updated_by=None)
+    assert await world.service.reboot_slots(ADMIN) == {spare.id: 30, other.id: 60}
+    await world.db.set_meta("failover_mode", "on")
+    await world.db.set_meta("failover_spare", str(spare.id))
+    assert await world.service.reboot_slots(ADMIN) == {other.id: 30, spare.id: 60}
+
+
+async def _offset(world: Any, relay_id: int) -> int | None:
+    status = reboot_status_of((await world.relay_repo.get_by_id(relay_id)).agent.last_status)
+    assert status is not None
+    return status.offset_min
+
+
+async def test_a_new_relay_moves_the_one_that_carries_the_traffic_to_the_end(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    spare = await _paired(world, "he2")
+    _carries(world, monkeypatch, spare.id)
     world.sent.clear()
-    edge = await _paired(world, "ru3")
-    # The edge takes 30, the hub moves to 60 — both told once.
+    new = await _paired(world, "ru3")
+    # The new one takes 30, the spare moves to 60 — both told once.
     assert sorted(r for r in world.sent if r.startswith("reboot-offset-set")) == [
         "reboot-offset-set minutes=30", "reboot-offset-set minutes=60"]
-    hub_now = reboot_status_of((await world.relay_repo.get_by_id(hub.id)).agent.last_status)
-    assert hub_now is not None and hub_now.offset_min == 60
-    assert edge.id > hub.id
+    assert await _offset(world, spare.id) == 60 and new.id > spare.id
 
 
 async def test_a_pairing_after_a_removal_takes_a_slot_nobody_runs(world: Any) -> None:
@@ -723,22 +743,22 @@ async def test_a_pairing_after_a_removal_takes_a_slot_nobody_runs(world: Any) ->
     assert stored is not None and stored.offset_min == 60
 
 
-async def test_a_pairing_after_removals_keeps_the_hub_after_every_edge(world: Any) -> None:
-    hub = await _paired(world, "hub")
-    await world.relay_repo.set_role(hub.id, "hub", now="now", updated_by=None)
-    edges = [await _paired(world, f"ru{n}") for n in range(2, 6)]  # 30, 60, 90, 120; the hub 150
-    hub_now = reboot_status_of((await world.relay_repo.get_by_id(hub.id)).agent.last_status)
-    assert hub_now is not None and hub_now.offset_min == 150
+async def test_a_pairing_after_removals_keeps_the_carrying_one_after_every_other(
+    world: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spare = await _paired(world, "he2")
+    _carries(world, monkeypatch, spare.id)
+    others = [await _paired(world, f"ru{n}") for n in range(2, 6)]  # 30, 60, 90, 120; the spare 150
+    assert await _offset(world, spare.id) == 150
     world.client.replies["uninstall"] = AgentReply(0, {"ok": True, "uninstall": {"ok": True}})
-    for gone in edges[1:3]:
+    for gone in others[1:3]:
         await world.service.delete(ADMIN, gone.id, with_keys=False)
     world.sent.clear()
     await _paired(world, "ru6")
-    # The new edge takes 90 (its place, nobody runs it); the places would put the hub on
-    # 120, where ru5 still runs: the hub stays at 150, after every edge, and is not called.
+    # The new one takes 90 (its place, nobody runs it); the places would put the spare on
+    # 120, where ru5 still runs: it stays at 150, after every other, and is not called.
     assert [r for r in world.sent if r.startswith("reboot-offset-set")] == ["reboot-offset-set minutes=90"]
-    hub_now = reboot_status_of((await world.relay_repo.get_by_id(hub.id)).agent.last_status)
-    assert hub_now is not None and hub_now.offset_min == 150
+    assert await _offset(world, spare.id) == 150
 
 
 async def test_an_older_agent_gets_no_slot_and_the_pairing_stands(world: Any) -> None:

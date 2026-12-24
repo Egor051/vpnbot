@@ -50,7 +50,7 @@ from bot.totp_gate import BACK_KEY, RESUME_KEY, require_totp, require_totp_in_pl
 from bot.wizard_views import menu_keyboard
 from i18n import t
 from models.dto import RelayAgent, RelayPairing
-from services.fallback import Candidate, FallbackOverview, HubCandidate
+from services.fallback import Candidate, FallbackOverview
 from services.relays import RelayOverview
 
 pytestmark = pytest.mark.timeout(60)
@@ -232,11 +232,11 @@ def _pairing(kind: str) -> RelayPairing:
 
 
 def _overview(**changes: Any) -> FallbackOverview:
-    hub = _relay(agent=_agent())
+    spare = _relay(agent=_agent(), location="external")
     values: dict[str, Any] = dict(
-        mode_on=False, mode_at=None, hubs=(hub,), hub=hub, main_ipv4="198.51.100.1", hub_ipv4="198.51.100.2",
-        names=(), token_set=True, token_fingerprint="abcd", sub_fallback_url=False, direct_host=None,
-        single_direct_keys=0,
+        mode_on=False, mode_at=None, spares=(spare,), spare=spare, main_ipv4="198.51.100.1", spare_ipv4="198.51.100.2",
+        origin="origin.example.com", names=(), token_set=True, token_fingerprint="abcd", sub_fallback_url=False,
+        direct_host=None, direct_keys=2, direct_people=1, proxy_notice=("socks5",), switching=True,
     )
     values.update(changes)
     return FallbackOverview(**values)
@@ -248,7 +248,7 @@ RELAY_KEYBOARDS: dict[str, Any] = {
         [_pairing("new"), _pairing("attach")], servers=True, fallback=True,
     ),
     "relay_card_keyboard": lambda: kb_rel.relay_card_keyboard(
-        _relay(agent=_agent(), role="edge"), suggest_source_ip="203.0.113.255", fallback=True,
+        _relay(agent=_agent(), location="internal"), suggest_source_ip="203.0.113.255", fallback=True,
     ),
     "relay_card_keyboard:attach": lambda: kb_rel.relay_card_keyboard(_relay(), pending_attach=_pairing("attach")),
     "relay_cancel_keyboard": lambda: kb_rel.relay_cancel_keyboard(f"admin:relay:{BIG}"),
@@ -274,19 +274,16 @@ FALLBACK_KEYBOARDS: dict[str, Any] = {
         [Candidate("a-long-name.example.com", ("sni",))], [], ctx="o", confirm_text="ok",
         confirm_data="admin:fb:on:names", skip_data="admin:fb:setup:skip",
     ),
-    "hub_choice_keyboard": lambda: kb_fb.hub_choice_keyboard([HubCandidate(_relay(agent=_agent()), "1.2.3.4", "DE")]),
-    "setup_origin_keyboard": lambda: kb_fb.setup_origin_keyboard(BIG, "origin.example.com"),
     "fix_keyboard": lambda: kb_fb.fix_keyboard(
-        ["fb_pf_token", "fb_pf_agent", "fb_pf_names", "fb_pf_proxy_not_forwarded"], hub_id=BIG
+        ["fb_pf_token", "fb_pf_agent", "fb_pf_names", "fb_err_no_spare"], spare_id=BIG
     ),
     "confirm_keyboard": lambda: kb_fb.confirm_keyboard("off"),
     "proxy_notice_keyboard": kb_fb.proxy_notice_keyboard,
-    "open_keyboard": kb_fb.open_keyboard,
     "back_keyboard": kb_fb.back_keyboard,
     "cancel_keyboard": kb_fb.cancel_keyboard,
     "names_keyboard": lambda: kb_fb.names_keyboard(_overview(), ["a-long-name.example.com"]),
     "token_keyboard": lambda: kb_fb.token_keyboard(True),
-    "origin_keyboard": lambda: kb_fb.origin_keyboard(BIG, "origin.example.com"),
+    "origin_keyboard": lambda: kb_fb.origin_keyboard("origin.example.com"),
 }
 HANDLER_KEYBOARDS: dict[str, Any] = {
     "update_log": lambda: ui._update_log_keyboard(BIG),

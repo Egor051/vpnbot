@@ -239,7 +239,7 @@ async def packages_go(callback: CallbackQuery, state: FSMContext, services: Serv
 
 @router.callback_query(F.data.regexp(r"^pkg:all:(security|all)$"))
 async def packages_all_relays(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """Every relay, one at a time (the service puts the hub last); the progress edits this message."""
+    """Every relay, one at a time (the service puts the one that carries the others last); the progress edits this message."""
     try:
         if not await _guard(callback, services):
             return

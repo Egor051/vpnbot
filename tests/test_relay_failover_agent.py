@@ -17,6 +17,8 @@ import pytest
 from test_relay_deploy import _source_and_run
 from test_vpn_relay_agent import Host, agent
 
+from services.relay_failover import failover_state
+
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = "vpn-relay-failover"
 STATE: dict[str, Any] = {
@@ -26,6 +28,7 @@ STATE: dict[str, Any] = {
         "main": {"ip": "203.0.113.10", "ok": False, "at": 990, "ms": 5000, "stage": "cut", "error": "timed out", "ports": {}, "udp": None},
         "he2": {"ip": "192.0.2.77", "ok": True, "at": 1000, "ms": 80, "stage": "", "error": "", "ports": {"2096": True, "31337": False}, "udp": True},
     },
+    "main_ok_since": 950,
     "last_switch": {"at": 900, "from": "main", "to": "he2", "reason": "dead", "auto": True, "stage": "cut", "error": "timed out"},
 }
 CONFIG = {"sni": "www.example.com", "fails": 3, "window": 180, "interval": 600, "return_after": 0,
@@ -77,6 +80,15 @@ def test_status_carries_the_choice_and_every_probe(host: FailoverHost) -> None:
     assert state["upstreams"]["he2"]["ports"] == {"2096": True, "31337": False}
     assert state["last_switch"]["to"] == "he2" and state["last_switch"]["auto"] is True
     assert "secret" not in json.dumps(got), "only the known keys"
+
+
+def test_the_bot_reads_everything_it_needs_from_the_agents_answer(host: FailoverHost) -> None:
+    """The agent slims the helper's state down: what services/relay_failover.py reads of it has
+    to be among what is left."""
+    kept = json.loads(json.dumps(STATE, sort_keys=True))  # as the helper writes its file
+    whole, slimmed = failover_state({"enabled": True, "state": kept}), failover_state(host.run("status")[1]["failover"])
+    assert slimmed is not None and slimmed == whole
+    assert slimmed.main_ok_since == 950 and slimmed.switched_at == 900 and slimmed.alive("main") is False
 
 
 def test_a_relay_that_does_not_choose_says_so(host: FailoverHost) -> None:
@@ -139,12 +151,23 @@ def test_a_return_to_a_dead_main_names_the_reason(host: FailoverHost) -> None:
     assert payload["failover"]["state"]["current"] == "he2", "where the relay still is"
 
 
+def test_pin_names_one_upstream(host: FailoverHost) -> None:
+    host.answers["pin"] = (0, {"ok": True})
+    rc, payload = host.run("failover-pin to=he2")
+    assert rc == 0 and host.helper_calls() == [f"{HELPER} pin he2"], payload
+    host.answers["pin"] = (4, {"ok": False, "reason": "elsewhere", "error": "the relay forwards to 192.0.2.9, not to he2"})
+    rc, payload = host.run("failover-pin to=he2")
+    assert rc == 4 and payload["refused"] == "elsewhere" and payload["failover"]["state"]["current"] == "he2"
+    for wrong in ("failover-pin", "failover-pin to=", "failover-pin to=he2;id", "failover-pin to=he2 to=nl1", "failover-pin to=-he2"):
+        assert host.run(wrong)[0] == 2, wrong
+
+
 def test_a_helper_that_is_busy(host: FailoverHost) -> None:
     host.answers["off"] = (5, {"ok": False, "reason": "busy", "error": "another run is in progress"})
     assert host.run("failover-off")[0] == 5
 
 
-@pytest.mark.parametrize("request_", ["failover-off", "failover-return", "probe targets=a.example.com:443/a.example.com",
+@pytest.mark.parametrize("request_", ["failover-off", "failover-return", "failover-pin to=he2", "probe targets=a.example.com:443/a.example.com",
                                       "failover-set sni=www.example.com fails=3 window=180 interval=600 back=0"])
 def test_nothing_before_the_pairing(tmp_path: Path, request_: str) -> None:
     host = FailoverHost(tmp_path)
@@ -163,6 +186,9 @@ def test_probe_answers_for_every_target(host: FailoverHost) -> None:
     assert rc == 0 and host.helper_calls() == [f"{HELPER} probe {good} {bad}"]
     targets = payload["probe"]["targets"]
     assert targets[good]["ok"] is True and targets[bad]["ok"] is False, "a missing answer is no success"
+    assert host.run(f"probe deep=1 targets={good}")[0] == 0
+    assert host.helper_calls()[-1] == f"{HELPER} probe deep {good}"
+    assert host.run(f"probe deep=2 targets={good}")[0] == 2 and host.run(f"probe targets={good} deep=1")[0] == 2
 
 
 # --------------------------------------------------------------------------- #

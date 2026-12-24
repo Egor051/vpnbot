@@ -711,7 +711,7 @@ def proxy_section_separator() -> str:
 
 def socks5_proxy_text(payload: dict[str, object]) -> str:
     """The SOCKS5 access as the user gets it — the payload's address is the one it is
-    reached at NOW (services/proxy_endpoint.py: the hub's IPv4 in the fallback mode)."""
+    reached at NOW (services/proxy_endpoint.py: the spare server's while the DNS names are there)."""
     lines = [
         "<b>SOCKS5</b>",
         f"{t('proxy_field_host')}: {code(payload.get('host') or '')}",

@@ -3,7 +3,7 @@ the summary in the database (services/packages.py, services/tracked_ops.py, bot/
 
 * `steady`: a run whose unit is gone is over only after GONE_POLLS answers in a row over
   GONE_SECONDS; `swap`: one operation gives its place to the next in one write.
-* The queue lives in the watched operation: no relay twice, the hub last, taken up by a
+* The queue lives in the watched operation: no relay twice, the one that carries the others last, taken up by a
   restarted bot wherever it stopped (between two relays included).
 * «failed: its unit is gone» is asked about a while longer: the verdict that comes corrects the
   same message and is audited.
@@ -42,9 +42,10 @@ from services.tracked_ops import FINISHED, GONE_POLLS, GONE_SECONDS, RUNNING, Tr
 pytestmark = pytest.mark.timeout(60)
 
 
-def three(tmp_path: Path, *, hub: int | None = None) -> World:
+def three(tmp_path: Path, *, carrying: int | None = None) -> World:
     relays = [managed(i, f"ru{i}", summary()) for i in (3, 5, 6)]
-    world = World(tmp_path, [replace(r, role="hub") if r.id == hub else r for r in relays])
+    world = World(tmp_path, relays)
+    world.relays.carrying = {carrying} if carrying is not None else set()
     world.relays.statuses = {i: [run_status("ok", installed=["openssl"])] for i in (3, 5, 6)}
     return world
 
@@ -199,8 +200,8 @@ async def test_a_late_verdict_is_not_waited_for_forever(tmp_path: Path, how: str
 
 
 # ── the queue ────────────────────────────────────────────────────────────────
-async def test_enqueue_waits_its_turn_without_duplicates_and_the_hub_is_last(tmp_path: Path) -> None:
-    world = three(tmp_path, hub=5)
+async def test_enqueue_waits_its_turn_without_duplicates_and_the_carrying_one_is_last(tmp_path: Path) -> None:
+    world = three(tmp_path, carrying=5)
     gate = held(world)
     await world.svc.start_relays(ADMIN, [3], "security", chat_id=10, message_id=20)
     with pytest.raises(InvalidOperation) as caught:
@@ -214,7 +215,7 @@ async def test_enqueue_waits_its_turn_without_duplicates_and_the_hub_is_last(tmp
     assert chain.covers(5, "security") and chain.covers(6, "security") and not chain.covers(6, "all")
     gate.set()
     await world.settle()
-    assert upgraded(world) == ["3", "6", "5"], "the hub carries the others' traffic: last"
+    assert upgraded(world) == ["3", "6", "5"], "it carries the others' traffic: last"
     assert [(r.relay_id, r.message_id) for r in world.reports if r.kind == "done"] == [(3, 20), (6, 23), (5, 21)]
     assert [r["details"]["names"] for r in world.audit.rows if r["action"] == "relay_packages_queued"] == [["ru5"], ["ru6"]]
 

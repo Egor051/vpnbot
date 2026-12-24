@@ -7,7 +7,7 @@
   model, where the bot cannot write ``/etc/vpn-bot``, create it once as root
   (docs/relay.md). The JUMP key (:func:`jump_key_store`,
   ``/etc/vpn-bot/relay_ssh/id_ed25519_jump``) is a second key of the same model:
-  it only opens the way THROUGH the hub (below) and never reaches an agent.
+  it only opens the way THROUGH another relay (below) and never reaches an agent.
 * :class:`RelayAgentClient` — one call = one ``ssh`` process (OpenSSH client) with
   every option pinned on the command line (``-F /dev/null``: no user or system
   config), the bot's key only, no agent, no forwarding, no tty, batch mode. The
@@ -26,8 +26,9 @@ writes that one key to a private temporary known_hosts and runs with
 (:class:`RelayHostKeyMismatch`). The alias makes the pin independent of the address
 (a relay re-addressed by DNS keeps its key).
 
-THROUGH THE HUB (:class:`JumpHost`). The TSPU cuts SSH from the main server to the
-RU relays in the fallback mode; the hub still reaches both. A call ``via`` a hub is
+THROUGH A HUB (:class:`JumpHost`) — here the word for the external relay a call goes
+through; no relay has such a role (services/relays.py chooses it per call). The TSPU cuts
+SSH from the main server to the relays in Russia; one abroad reaches both. Such a call is
 the same ssh to the relay with a ``ProxyCommand`` — a second, fully pinned ``ssh``
 (``-F /dev/null``, the SAME option set, the JUMP key, the hub's own alias and pinned
 host key, ``StrictHostKeyChecking=yes`` always) that only runs ``-W <relay>:<port>``.
@@ -102,8 +103,8 @@ _REQUEST = re.compile(
     r"|apply target=[A-Za-z0-9.-]{1,253} tcp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7} udp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"
     r"(?: opt=(?:none|[0-9]{1,5}(?:,[0-9]{1,5}){0,7}))?"
     r"|failover-set sni=[A-Za-z0-9.-]{1,253}(?: port=[0-9]{1,5})? fails=[0-9]{1,2} window=[0-9]{1,4} interval=[0-9]{1,5} back=[0-9]{1,5}"
-    rf"(?: via={_VIA}(?:,{_VIA}){{0,3}})?|failover-off|failover-return"
-    rf"|probe targets={_PROBE}(?:,{_PROBE}){{0,7}}"
+    rf"(?: via={_VIA}(?:,{_VIA}){{0,3}})?|failover-off|failover-return|failover-pin to=[a-z0-9][a-z0-9-]{{0,31}}"
+    rf"|probe(?: deep=1)? targets={_PROBE}(?:,{_PROBE}){{0,7}}"
     rf"|jump key={_ED25519_BLOB} open={_JUMP_OPEN}(?:,{_JUMP_OPEN}){{0,{MAX_JUMP_OPEN - 1}}}"
 )
 

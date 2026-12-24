@@ -205,8 +205,8 @@ async def udp_relay_probe(host: str, port: int) -> bool | None:
 LEVEL_OK = "ok"
 LEVEL_WARN = "warn"
 LEVEL_DOWN = "down"
-# The fallback mode (services/fallback.py): a relay the main server cannot reach
-# directly any more — its traffic runs client → relay → hub → main — whose hairpin
+# The DNS names are at a spare (services/fallback.py): a relay the main server cannot reach
+# directly any more — its traffic runs client → relay → spare → main — whose hairpin
 # probe from here fails. Not "down": it is expected. Moving into or out of this
 # level alerts nobody (an alert per RU relay every time the mode is switched would
 # be exactly the storm the mode does not need).
@@ -496,7 +496,7 @@ class RelayHealthSupervisor:
                 logger.warning("Relay UDP probe of %s raised", relay.name, exc_info=True)
                 udp = False
         agent: AgentCheck | None = None
-        # Behind the hub too: the relay service asks the agent THROUGH the hub (its
+        # Cut off from main too: the relay service asks the agent through an external one (its
         # status is kept and a pending input filter confirmed, as for any relay).
         if relay.agent is not None and self.agent_probe is not None:
             try:
@@ -542,9 +542,9 @@ class RelayHealthSupervisor:
             return await self._run_probe(self._current[relay_id])
 
         async def on_change(before: str, after: str) -> None:
-            # Silent: into «за hub», and back to ok from it (nothing was alerted).
-            # Out of it into down / warn alerts as usual: the fallback mode is off
-            # and the relay did not come back.
+            # Silent: into LEVEL_HUB, and back to ok from it (nothing was alerted).
+            # Out of it into down / warn alerts as usual: the names are
+            # back at main and the relay did not come back.
             if after == LEVEL_HUB or (before == LEVEL_HUB and after == LEVEL_OK):
                 logger.info("Relay %s: %s -> %s (fallback mode, no alert)", self._current[relay_id].name, before, after)
                 return

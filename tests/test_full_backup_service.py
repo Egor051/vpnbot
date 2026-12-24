@@ -310,13 +310,13 @@ class Relays:
 
 class RelaysRepo:
     async def list_all(self) -> list[Any]:
-        agent = SimpleNamespace(target_host="vpn.example.net", tcp_ports=(443,), udp_ports=(443,), last_status={})
+        agent = SimpleNamespace(target_host="vpn.example.net", tcp_ports=(443,), udp_ports=(443,), last_status={}, uninstalled=False)
         return [
-            SimpleNamespace(id=1, name="he1", enabled=True, is_hub=False, agent=agent),
-            SimpleNamespace(id=2, name="hub", enabled=True, is_hub=True, agent=agent),
-            SimpleNamespace(id=3, name="busy", enabled=True, is_hub=False, agent=agent),
-            SimpleNamespace(id=4, name="manual", enabled=True, is_hub=False, agent=None),
-            SimpleNamespace(id=5, name="off", enabled=False, is_hub=False, agent=agent),
+            SimpleNamespace(id=1, name="he1", enabled=True, agent=agent),
+            SimpleNamespace(id=2, name="spare", enabled=True, agent=agent),
+            SimpleNamespace(id=3, name="busy", enabled=True, agent=agent),
+            SimpleNamespace(id=4, name="manual", enabled=True, agent=None),
+            SimpleNamespace(id=5, name="off", enabled=False, agent=agent),
         ]
 
 
@@ -465,12 +465,12 @@ async def test_a_restore_queues_the_ip_change_and_the_tick_starts_it_once_the_un
     assert (actor, mode, params) == (ADMIN, "ipchange", {"old": IP_A, "new": IP_B})
     assert kw["confirmed"] is True and kw["chat_id"] == ADMIN and kw["message_id"] == 901
     assert await world.svc.tick() is False and len(world.wizard.started) == 1  # started once
-    # The IP change succeeded: the relays with an agent (not the hub, not off) re-pointed.
+    # The IP change succeeded: the relays with an agent (not one that is off) re-pointed.
     ipc = wizard_run(id=41, mode="ipchange", state="succeeded")
     await world.svc._on_finished(ipc)
-    assert world.relays.calls == [(ADMIN, 1, "vpn.example.net", "443", "443")]
+    assert world.relays.calls == [(ADMIN, n, "vpn.example.net", "443", "443") for n in (1, 2)]
     text = world.messages[-1][1]
-    assert "✅ he1" in text and "❌ busy" in text and "hub" not in text and "manual" not in text
+    assert "✅ he1" in text and "✅ spare" in text and "❌ busy" in text and "manual" not in text
     assert not await world.svc.chain_pending()
 
 

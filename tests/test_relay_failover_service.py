@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 from relay_world import AT, HE2, HE3, RU1, RU2, SOCKS_PORT, SUB_PORT, Roles, roles_world
-from test_fallback_mode import HUB, MAIN, NOW, ORIGIN, ZONE
+from test_fallback_mode import MAIN, NOW, ORIGIN, SPARE, ZONE
 from test_relay import ADMIN
 from test_relay_admin import MODERATOR
 from test_relay_failover import fo
@@ -39,7 +39,8 @@ from services.relay_failover import (
     main_dead_for,
     main_seen,
 )
-from services.relays import RelayFailoverRefused, relay_ipv4
+from services.relay import relay_ipv4
+from services.relays import RelayFailoverRefused
 
 pytestmark = pytest.mark.timeout(60)
 PX = f"px.{ZONE}"
@@ -67,7 +68,7 @@ def test_damaged_settings_fall_back_field_by_field() -> None:
     assert FailoverSettings.parse("{") == FailoverSettings()
     assert FailoverSettings.parse("[1]") == FailoverSettings()
     kept = FailoverSettings.parse(json.dumps({"enabled": True, "fails": 7, "interval": "600", "order": [3, "x", True, 1]}))
-    assert kept == FailoverSettings(enabled=True, order=(3, 1))
+    assert kept == FailoverSettings(enabled=True, order=(3, 1), back=0), "a return nobody can read about is by hand"
     assert FailoverSettings.parse(kept.dump()) == kept
 
 
@@ -97,13 +98,14 @@ async def test_the_topology_and_the_countries(world: Roles) -> None:
         await world.failover.set_location(ADMIN, 1, "sideways")
 
 
-async def test_a_hub_is_external_whatever_it_was(world: Roles) -> None:
-    he1 = await world.add("he1", HUB, "internal")
-    await world.service.assign_hub(ADMIN, he1.id, ORIGIN)
-    assert (await world.get(he1.id)).external
+async def test_the_relay_the_names_point_at_stays_an_external_one(world: Roles) -> None:
+    he1 = await world.add("he1", SPARE, "external")
+    await world.repo.begin_switch(he1.id, now=NOW)
     with pytest.raises(InvalidOperation) as refused:
         await world.failover.set_location(ADMIN, he1.id, "internal")
-    assert refused.value.key == "rf_err_hub_external"
+    assert refused.value.key == "rf_err_acting_external"
+    await world.repo.begin_switch(None, now=NOW)
+    assert (await world.failover.set_location(ADMIN, he1.id, "internal")).internal
 
 
 # ── «▶️ Включить автопереключение» ────────────────────────────────────────────
@@ -114,16 +116,16 @@ async def test_enable_prepares_the_external_relays_first_then_tells_the_internal
     plan = await world.failover.plan(ADMIN)
     assert plan.problem is None
     assert [(p.relay.name, p.add_tcp, p.upstreams) for p in (*plan.external, *plan.internal)] == [
-        ("he2", (SUB_PORT,), ()), ("ru1", (SUB_PORT,), ("main", "he2")),
+        ("he2", (SUB_PORT, SOCKS_PORT), ()), ("ru1", (SUB_PORT,), ("main", "he2")),
     ]
     assert not world.sim.requests(HE2, "apply"), "the plan changes nothing"
     world.sim.calls.clear()
     outcomes = await world.failover.enable(ADMIN)
     assert [(o.relay, o.ok) for o in outcomes] == [("he2", True), ("ru1", True)]
     assert [(h, r) for h, r in world.sim.calls if r != "status"] == [
-        (HE2, f"apply target={ZONE} tcp=443,2096 udp=443"),
+        (HE2, f"apply target={ZONE} tcp=443,2096,{SOCKS_PORT} udp=443 opt={SOCKS_PORT}"),
         (RU1, f"apply target={ZONE} tcp=443,2096 udp=443"),
-        (RU1, f"failover-set sni={ZONE} fails=3 window=180 interval=600 back=0 via=he2@he2.{ZONE}"),
+        (RU1, f"failover-set sni={ZONE} fails=3 window=180 interval=600 back=21600 via=he2@he2.{ZONE}"),
     ]
     state = failover_state(failover_report(await world.get(ru1)))
     assert state is not None and state.on_main and state.status == "ok"
@@ -170,7 +172,7 @@ async def test_a_new_external_relay_becomes_an_upstream_and_a_removed_one_does_n
     he3 = await world.add("he3", HE3, None)
     await world.failover.set_location(ADMIN, he3.id, "external")
     await world.settle()
-    assert world.sim.hosts[HE3].tcp == [443, SUB_PORT]
+    assert (world.sim.hosts[HE3].tcp, world.sim.hosts[HE3].optional) == ([443, SUB_PORT, SOCKS_PORT], [SOCKS_PORT])
     assert world.sim.requests(RU1, "failover-set")[-1].endswith(f"via=he2@he2.{ZONE},he3@he3.{ZONE}")
     await world.failover.move_up(ADMIN, he3.id)
     await world.settle()
@@ -196,12 +198,13 @@ async def test_a_relay_restored_with_fewer_ports_gets_them_back(world: Roles) ->
         world.sim.hosts[ip].tcp = [443]
     await world.status(ru1)
     await world.status(he2)
-    assert world.sim.hosts[RU1].tcp == world.sim.hosts[HE2].tcp == [443, SUB_PORT]
+    assert world.sim.hosts[RU1].tcp == [443, SUB_PORT]
+    assert world.sim.hosts[HE2].tcp == [443, SUB_PORT, SOCKS_PORT]
     assert len(world.sim.requests(RU1, "apply")) == applied + 1
     # A port somebody added on the relay is not the bot's to take away.
-    world.sim.hosts[HE2].tcp = [443, SUB_PORT, 8443]
+    world.sim.hosts[HE2].tcp = [443, SUB_PORT, 8080, SOCKS_PORT]
     await world.status(he2)
-    assert world.sim.hosts[HE2].tcp == [443, SUB_PORT, 8443]
+    assert world.sim.hosts[HE2].tcp == [443, SUB_PORT, 8080, SOCKS_PORT]
 
 
 async def test_an_external_relay_named_main_is_not_the_main_server(world: Roles) -> None:
@@ -235,7 +238,7 @@ async def test_the_thresholds_reach_the_relay_and_the_window_follows_the_failure
     config = await world.failover.set_number(ADMIN, "fails", 10)
     await world.settle()
     assert (config.fails, config.window) == (10, 600)
-    assert "fails=10 window=600 interval=600 back=0" in world.sim.requests(RU1, "failover-set")[-1]
+    assert "fails=10 window=600 interval=600 back=21600" in world.sim.requests(RU1, "failover-set")[-1]
     with pytest.raises(InvalidOperation) as small:
         await world.failover.set_number(ADMIN, "window", 120)
     assert small.value.key == "rf_err_window"
@@ -251,11 +254,15 @@ async def test_what_cannot_be_switched_on_says_why(world: Roles) -> None:
             await world.failover.enable(ADMIN)
         return str(error.value.key)
 
-    assert await refused() == "rf_err_no_internal"
-    ru1 = await world.add("ru1", RU1, "internal", agent="14")
     assert await refused() == "rf_err_no_external"
-    await world.add("he2", HE2, "external")
+    he2 = await world.add("he2", HE2, "external")
+    assert await refused() == "rf_err_no_internal", "and the bot cannot move the names: no origin"
+    await world.service.prepare_origin(ADMIN, ORIGIN)
+    assert (await world.failover.plan(ADMIN)).problem is None, "the names alone are worth switching on"
+    await world.repo.set_setting("failover_origin", "")
+    ru1 = await world.add("ru1", RU1, "internal", agent="14")
     assert await refused() == "rf_err_all_blocked"
+    assert he2.external
     [plan] = (await world.failover.plan(ADMIN)).internal
     assert plan.block is not None and plan.block.key == "rf_block_old_agent"
     assert not (await world.failover.overview(ADMIN)).settings.enabled
@@ -316,13 +323,13 @@ async def test_the_links_move_only_after_the_port_and_the_name_are_proven(world:
             assert (record["content"], record["proxied"], record["ttl"]) == (RU1, False, 60)
             assert world.sim.hosts[HE2].optional == world.sim.hosts[RU1].optional == [SOCKS_PORT]
 
-    assert world.endpoints.socks5() == ProxyEndpoint(MAIN, SOCKS_PORT, via_hub=False)
+    assert world.endpoints.socks5() == ProxyEndpoint(MAIN, SOCKS_PORT, via_spare=False)
     assert await world.failover.proxy_candidate(ADMIN) == PX
     assert await world.failover.proxy_on(ADMIN, on_progress=on_progress) == PX
     await world.settle()
     assert steps == [(s, r) for s in ("ports", "dns", "links") for r in ("run", "ok")]
     shown = world.endpoints.socks5()
-    assert (shown.host, shown.port, shown.via_relay, shown.via_hub) == (PX, SOCKS_PORT, True, False)
+    assert (shown.host, shown.port, shown.via_relay, shown.via_spare) == (PX, SOCKS_PORT, True, False)
     assert await world.service.proxy_notice() == ("socks5",), "the message is offered, never sent by itself"
     # The relay picks the upstream; a port of danted never fails its check: it is optional.
     assert f"opt={SOCKS_PORT}" in world.sim.requests(RU1, "apply")[-1]
@@ -352,15 +359,15 @@ async def test_a_new_port_of_the_proxies_takes_the_place_of_the_old_one(world: R
 
 
 @pytest.mark.parametrize("works", [True, False])
-async def test_the_hub_has_the_port_before_a_relay_that_may_be_on_it_is_asked(world: Roles, works: bool) -> None:
-    """The internal relay switched to the hub by itself, the fallback mode off: its check asks
-    for SOCKS5 THROUGH the hub, so the hub forwards the port first."""
+async def test_a_spare_has_the_port_before_a_relay_that_may_be_on_it_is_asked(world: Roles, works: bool) -> None:
+    """The internal relay switched to the spare by itself: its check asks for SOCKS5 THROUGH
+    the spare, so that one forwards the port already."""
     ru1 = await world.add("ru1", RU1, "internal")
-    hub = await world.add("he1", HUB, None)
-    await world.service.assign_hub(ADMIN, hub.id, ORIGIN)
+    await world.add("he1", SPARE, "external")
+    await world.service.prepare_origin(ADMIN, ORIGIN)
     await world.failover.enable(ADMIN)
-    assert SOCKS_PORT not in world.sim.hosts[HUB].tcp
-    world.sim.hosts[RU1].closed_through = world.sim.hosts[HUB]
+    assert SOCKS_PORT in world.sim.hosts[SPARE].tcp and SOCKS_PORT not in world.sim.hosts[RU1].tcp
+    world.sim.hosts[RU1].closed_through = world.sim.hosts[SPARE]
     if not works:
         world.stale[PX] = ("192.0.2.1",)  # a later step fails
         with pytest.raises(InvalidOperation) as refused:
@@ -368,13 +375,10 @@ async def test_the_hub_has_the_port_before_a_relay_that_may_be_on_it_is_asked(wo
         assert refused.value.key == "rf_err_name_not_resolving"
     else:
         assert await world.failover.proxy_on(ADMIN) == PX
-    task = world.service._reconcile_task
-    if task is not None:
-        await task
     await world.settle()
     await world.status(ru1.id)
-    assert (SOCKS_PORT in world.sim.hosts[HUB].tcp) is works, "a failed attempt leaves no port behind"
-    assert world.service.proxies_through_relays is works
+    assert (SOCKS_PORT in world.sim.hosts[RU1].tcp) is works, "a failed attempt leaves no port behind"
+    assert SOCKS_PORT in world.sim.hosts[SPARE].optional and world.failover.config.proxy is works
 
 
 @pytest.mark.parametrize("what", ["closed", "dns", "taken"])
@@ -543,8 +547,8 @@ async def test_a_name_follows_its_relays_new_address(world: Roles) -> None:
 
 async def test_a_legacy_topology_is_left_exactly_as_it_was(world: Roles) -> None:
     """Every switch off, no internal relay: no request to a relay, no DNS write, the same links."""
-    he1 = await world.add("he1", HUB, None)
-    await world.service.assign_hub(ADMIN, he1.id, ORIGIN)
+    await world.add("he1", SPARE, None)
+    await world.service.prepare_origin(ADMIN, ORIGIN)
     await world.add("he2", HE2, "external", agent="14")
     await world.add("old", HE3, None, agent="9")
     world.sim.calls.clear()
@@ -555,6 +559,6 @@ async def test_a_legacy_topology_is_left_exactly_as_it_was(world: Roles) -> None
     await world.failover.keep_names()
     assert {r for _, r in world.sim.calls} == {"status"}
     assert len(world.cf.calls) == writes
-    assert world.endpoints.socks5() == ProxyEndpoint(MAIN, SOCKS_PORT, via_hub=False)
+    assert world.endpoints.socks5() == ProxyEndpoint(MAIN, SOCKS_PORT, via_spare=False)
     overview = await world.failover.overview(ADMIN)
     assert overview.legacy and overview.backup_host is None and overview.names == ()

@@ -33,7 +33,7 @@ from bot.handlers.common import config_delivery
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from config.settings import Settings, SettingsError, load_settings
 from db.database import Database
-from models.dto import TelegramUserProfile, User, VpnKey
+from models.dto import RelayAgent, TelegramUserProfile, User, VpnKey
 from models.enums import KeyBundleStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.key_bundles import KeyBundleRepository
 from repositories.traffic_scope import ALL_TIME, CURRENT_KEYS
@@ -2894,12 +2894,13 @@ async def test_relay_probe_connects_to_every_port_at_once(tmp_path: Path) -> Non
         await harness.db.close()
 
 
-# ── the fallback mode (hub): rate limit, ssh-probe, fallback-url ──────────────
+# ── external relays with the failover in use: rate limit, ssh-probe, fallback-url ──
 #
-# docs/relay.md#fallback-mode-hub. In the fallback mode every client — and every RU
-# relay — reaches this server from the hub's address (the hub masquerades), so a
-# limit per peer would be one bucket for everybody and the ssh-probe would connect
-# back to the hub instead of the relay that asked.
+# docs/relay-roles.md. While the DNS names are at a spare every client — and every relay in
+# Russia — reaches this server from that relay's address (it masquerades), so a limit per
+# peer would be one bucket for everybody and the ssh-probe would connect back to the spare
+# instead of the relay that asked. Which external relay is the spare can change at any
+# moment: all of them count, for as long as the failover is on. Below «hub» is one of them.
 
 HUB_PEER = "192.0.2.10"
 
@@ -2909,7 +2910,13 @@ async def _make_hub(harness: _Harness, *, name: str = "he1", source_ips: str = "
     from repositories.relays import RelayRepository
 
     relay_id = await _add_relay(harness, name=name, source_ips=source_ips, enabled=enabled)
-    assert await RelayRepository(harness.db).set_role(relay_id, "hub", now="2026-11-17T00:00:00+00:00", updated_by=None)
+    relays = RelayRepository(harness.db)
+    assert await relays.set_location(relay_id, "external", now="2026-11-17T00:00:00+00:00", updated_by=None)
+    # Only one the bot manages can be the spare (services.relay.spare_order).
+    await relays.set_agent(relay_id, RelayAgent(
+        ssh_host="203.0.113.250", ssh_port=22, host_key="ssh-ed25519 AAAA", target_host="vpn.example.net",
+        tcp_ports=(443,), udp_ports=(443,), agent_version="17", paired_at="2026-11-17T00:00:00+00:00"), now="x", updated_by=None)
+    await harness.db.set_meta("relay_failover", '{"dns":true}')
     return relay_id
 
 
@@ -3200,12 +3207,12 @@ async def test_an_expired_hub_cache_is_refreshed_once_under_load(tmp_path: Path)
 
 
 @pytest.mark.parametrize("hub_enabled", [True, False])
-async def test_relay_probe_refuses_a_caller_inside_a_hubs_source_ips(tmp_path: Path, hub_enabled: bool) -> None:
-    """SECURITY: a hub masquerades the subscription port. In the fallback mode an RU
-    relay's POST /relay/ssh-probe arrives from the HUB's address; connecting back
-    would test the hub's SSH ports and confirm a filter that is somebody else's.
-    So a caller inside any hub's source IPs gets the stranger's 404 — even when an
-    ordinary relay also covers that address — and no connection is opened."""
+async def test_relay_probe_refuses_a_caller_inside_an_external_relays_source_ips(tmp_path: Path, hub_enabled: bool) -> None:
+    """SECURITY: an external relay masquerades the subscription port. While the failover is in
+    use, the POST /relay/ssh-probe of a relay in Russia may arrive from ITS address;
+    connecting back would test the external one's SSH ports and confirm a filter that is
+    somebody else's. So a caller inside any external relay's source IPs gets the stranger's
+    404 — even when an ordinary relay also covers that address — and no connection is opened."""
     harness = await _seed(tmp_path)
     await _make_hub(harness, source_ips="203.0.113.0/28", enabled=hub_enabled)
     # An enabled edge relay whose source IPs ALSO cover the peer: without the hub
@@ -3228,15 +3235,19 @@ async def test_relay_probe_refuses_a_caller_inside_a_hubs_source_ips(tmp_path: P
         await harness.db.close()
 
 
-async def test_a_relay_stops_being_probed_the_moment_it_becomes_a_hub(tmp_path: Path) -> None:
+async def test_an_external_relay_stops_being_probed_the_moment_the_failover_is_in_use(tmp_path: Path) -> None:
     from repositories.relays import RelayRepository
 
     harness = await _seed(tmp_path)
     relay_id = await _add_relay(harness)
     client, store, connect = await _probe_client(harness)
     try:
-        assert (await _post_probe(client, "[22]"))[0] == 200
-        await RelayRepository(harness.db).set_role(relay_id, "hub", now="2026-11-17T00:00:00+00:00", updated_by=None)
+        await RelayRepository(harness.db).set_location(relay_id, "external", now="x", updated_by=None)
+        assert (await _post_probe(client, "[22]"))[0] == 200, "it carries nobody's traffic but its own"
+        await _set_meta(harness, "relay_failover", '{"enabled":true}')
+        assert (await _post_probe(client, "[22]"))[:2] == (404, "")
+        await _set_meta(harness, "relay_failover", "{}")
+        await _set_meta(harness, "failover_mode", "on")
         assert (await _post_probe(client, "[22]"))[:2] == (404, "")
         assert len(connect.calls) == 1
     finally:
@@ -3277,7 +3288,7 @@ async def test_fallback_url_header_is_off_by_default(tmp_path: Path) -> None:
         await harness.db.close()
 
 
-async def test_fallback_url_header_points_at_the_hub_when_switched_on(tmp_path: Path) -> None:
+async def test_fallback_url_header_points_at_the_spare_when_switched_on(tmp_path: Path) -> None:
     harness = await _seed(tmp_path)
     hub_id = await _make_hub(harness)
     await _set_meta(harness, "failover_sub_fallback_url", "1")
@@ -3286,24 +3297,30 @@ async def test_fallback_url_header_points_at_the_hub_when_switched_on(tmp_path: 
         resp = await client.get(f"/sub/{harness.token}")
         assert resp.status == 200
         assert resp.headers["fallback-url"] == f"https://he1.example.net:2096/sub/{harness.token}"
-        # Two enabled hubs: no single hub to name (select_hub) — no header.
-        await _make_hub(harness, name="he9", source_ips="192.0.2.64/28")
-        assert "fallback-url" not in (await client.get(f"/sub/{harness.token}")).headers
-        # The extra hub switched off: the first is THE hub again.
+        # With two of them: the first of the admin's order, and while the names are at one
+        # of them — that one; a relay switched off is none.
         from repositories.relays import RelayRepository
 
-        extra = await RelayRepository(harness.db).get_by_name("he9")
-        assert extra is not None
-        await RelayRepository(harness.db).update(extra.id, {"enabled": False}, now="x", updated_by=None)
-        assert (await client.get(f"/sub/{harness.token}")).headers["fallback-url"].startswith("https://he1.example.net")
-        assert hub_id
+        extra = await _make_hub(harness, name="he9", source_ips="192.0.2.64/28")
+
+        async def given() -> str:
+            return (await client.get(f"/sub/{harness.token}")).headers["fallback-url"].partition(".example.net")[0]
+
+        assert await given() == "https://he1"
+        await _set_meta(harness, "relay_failover", f'{{"dns":true,"order":[{extra},{hub_id}]}}')
+        assert await given() == "https://he9"
+        await _set_meta(harness, "failover_mode", "on")
+        await _set_meta(harness, "failover_spare", str(hub_id))
+        assert await given() == "https://he1"
+        await RelayRepository(harness.db).update(hub_id, {"enabled": False}, now="x", updated_by=None)
+        assert await given() == "https://he9"
     finally:
         await client.close()
         await store.close()
         await harness.db.close()
 
 
-async def test_the_backup_url_goes_through_the_internal_relay_before_the_hub(tmp_path: Path) -> None:
+async def test_the_backup_url_goes_through_the_internal_relay_before_the_spare(tmp_path: Path) -> None:
     """docs/relay-roles.md: the name the bot stored (schema_meta) — read on every request,
     so switching it needs no restart of the endpoint."""
     harness = await _seed(tmp_path)
@@ -3316,14 +3333,14 @@ async def test_the_backup_url_goes_through_the_internal_relay_before_the_hub(tmp
         assert resp.headers["fallback-url"] == f"https://ru1.example.net:2096/sub/{harness.token}"
         await _set_meta(harness, "sub_backup_host", "")
         resp = await client.get(f"/sub/{harness.token}")
-        assert resp.headers["fallback-url"] == f"https://he1.example.net:2096/sub/{harness.token}", "the hub's, as before"
+        assert resp.headers["fallback-url"] == f"https://he1.example.net:2096/sub/{harness.token}", "the spare's, as before"
     finally:
         await client.close()
         await store.close()
         await harness.db.close()
 
 
-async def test_the_hubs_url_is_given_only_under_a_certificate_that_covers_it(tmp_path: Path) -> None:
+async def test_the_spares_url_is_given_only_under_a_certificate_that_covers_it(tmp_path: Path) -> None:
     harness = await _seed(tmp_path)
     await _make_hub(harness)
     await _set_meta(harness, "failover_sub_fallback_url", "1")
@@ -3341,10 +3358,10 @@ async def test_the_hubs_url_is_given_only_under_a_certificate_that_covers_it(tmp
         await harness.db.close()
 
 
-async def test_requests_through_a_relay_with_a_role_are_limited_per_token(tmp_path: Path) -> None:
+async def test_requests_through_a_relay_with_a_location_are_limited_per_token(tmp_path: Path) -> None:
     """Everybody whose client uses the second URL arrives from the internal relay's address:
-    one bucket for them all would refuse the third subscriber. A relay without a role is
-    limited as before."""
+    one bucket for them all would refuse the third subscriber. A relay whose location was never
+    said is limited as before."""
     from repositories.relays import RelayRepository
 
     harness = await _seed(tmp_path, subscription_rate_limit_seconds=30, subscription_rate_limit_burst=1)
@@ -3368,6 +3385,7 @@ def test_fallback_url_needs_a_public_port_and_drops_the_default_https_port(tmp_p
     from dataclasses import replace
 
     from models.dto import KeyBundle, Relay
+    from models.failover_settings import FailoverSettings, FailoverView
     from services.relay import RelaySnapshot
     from subscription_server.render import fallback_url
     from subscription_server.store import BundleView
@@ -3375,10 +3393,13 @@ def test_fallback_url_needs_a_public_port_and_drops_the_default_https_port(tmp_p
     hub = Relay(
         id=1, name="he1", label="he1", host="hub.example.net",
         source_ips=validators_networks("192.0.2.0/28"), enabled=True, note=None,
-        created_at="x", updated_at="x", created_by=None, updated_by=None, role="hub",
+        created_at="x", updated_at="x", created_by=None, updated_by=None, location="external",
+        agent=RelayAgent(ssh_host="203.0.113.250", ssh_port=22, host_key="k", target_host="vpn.example.net",
+                         tcp_ports=(443,), udp_ports=(443,), agent_version="17", paired_at="x"),
     )
+    failover = FailoverView(FailoverSettings(dns=True))
     bundle = SimpleNamespace(token="tok/en")
-    view = BundleView(bundle=bundle, keys=(), traffic=None, relays=RelaySnapshot.of([hub]), fallback_url=True)  # type: ignore[arg-type]
+    view = BundleView(bundle=bundle, keys=(), traffic=None, relays=RelaySnapshot.of([hub], failover=failover), fallback_url=True)  # type: ignore[arg-type]
     assert fallback_url(view, _settings(tmp_path, subscription_public_port=443)) == "https://hub.example.net/sub/tok%2Fen"
     assert fallback_url(view, _settings(tmp_path, subscription_public_port=0)) is None
     assert fallback_url(replace(view, fallback_url=False), _settings(tmp_path, subscription_public_port=443)) is None

@@ -26,7 +26,7 @@ from repositories.protocol_modules import PROTOCOL_DISPLAY, PROTOCOL_NAMES, Prot
 from services.proxy_endpoint import PROXY_KINDS
 from services.errors import ServiceError
 from services.protocol_uninstall import PlanChangedError, ProtocolUninstallService, UninstallPlan
-from services.service_text import error_said, say
+from services.service_text import say
 from utils.formatting import h
 
 router = Router()
@@ -173,7 +173,7 @@ async def admin_module_disable_exec(callback: CallbackQuery, services: Services,
         text = t("module_disabled_ok", label=label, deleted=deleted)
         if failed > 0:
             text += "\n\n" + t("module_disabled_partial", failed=failed)
-        text += await _hub_follows(services, name, callback.from_user.id)
+        text += await _relays_follow(services, name)
         await safe_edit_message_text(
             callback.message,
             text,
@@ -200,21 +200,15 @@ async def _failed_after_answer(callback: CallbackQuery, services: Services, exc:
     await safe_edit_message_text(callback.message, text, reply_markup=markup)
 
 
-async def _hub_follows(services: Services, name: str, actor: int) -> str:
-    """A proxying module switched on/off while the fallback mode is on: the hub's
-    forward follows it (services/fallback.py «THE PROXIES»). Best effort — what it did."""
-    fallback = getattr(services, "fallback", None)
-    if name not in PROXY_KINDS or fallback is None:
+async def _relays_follow(services: Services, name: str) -> str:
+    """A proxying module switched on/off: the relays that carry its port take it or drop it
+    (services/relay_failover.py), in the background."""
+    failover = getattr(services, "relay_failover", None)
+    if name not in PROXY_KINDS or failover is None:
         return ""
-    try:
-        routes = await fallback.sync_proxies(actor)
-    except Exception as exc:  # the module switch itself is done; the hub is a follow-up
-        logger.warning("Fallback: the hub did not follow %s: %s: %s", name, type(exc).__name__, exc)
-        return "\n" + t("module_hub_failed", error=h(say(error_said(exc))))
-    failed = [route for route in routes if not route.ok]
-    if failed:
-        return "\n" + t("module_hub_failed", error=h(say(failed[0].error)))
-    return "\n" + t("module_hub_followed") if fallback.mode_on else ""
+    failover.sync_in_background()
+    carried = failover.config.proxy or (await failover.fallback.view()).in_use
+    return "\n" + t("module_relays_follow") if carried else ""
 
 
 @router.callback_query(F.data.regexp(r"^admin:module:enable:[a-z0-9]+$"))
@@ -288,7 +282,7 @@ async def admin_module_enable_exec(callback: CallbackQuery, services: Services, 
         if firewall is not None:
             key = "module_firewall_ok" if firewall.ok else "module_firewall_failed"
             text += "\n" + t(key, summary=h(say(firewall.summary)))
-        text += await _hub_follows(services, name, callback.from_user.id)
+        text += await _relays_follow(services, name)
         await safe_edit_message_text(
             callback.message,
             text,

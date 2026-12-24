@@ -19,10 +19,10 @@ Measured in the code for this mode (step 0 of the PR):
 | REALITY | `inbounds[*].streamSettings.realitySettings.serverNames` in Xray's `config.json` — a REALITY client whose SNI is not in it is handed to the decoy | the root helper (under the bot's `ConfigFileLock`, `xray run -test`, restart) |
 | nginx | `server_name` of the vhost on `127.0.0.1:8443` (the self-steal target and the Hysteria2 masquerade); `vpn-bot-site` takes its first name as the site's domain | the root helper (`nginx -t`, reload) |
 | `.env` | `XRAY_SNI` (alias `XRAY_SERVER_NAME`), `HYSTERIA2_SNI` — the SNI of every link; **the subscription's host is `HYSTERIA2_SNI`** (`bot/bundles.py`), not a setting of its own; `XRAY_PUBLIC_HOST` / `HYSTERIA2_HOST` when they are names under the old domain (an IPv4 is left alone) | the root helper (a backup first; the bot and the subscription endpoint restart after a green verify) |
-| the bot's A records | `dns_records` (W1): a record of a name under the old domain gets a twin under the new one (same purpose; the hub's origin keeps `fallback_origin`), `proxied=false`, TTL 60 | the bot |
+| the bot's A records | `dns_records` (W1): a record of a name under the old domain gets a twin under the new one (same purpose; the relays' origin keeps `fallback_origin` and becomes the new one), `proxied=false`, TTL 60 | the bot |
 | the failover set | `failover_names`: a name under the old domain gets its twin in the set (its A record → main) — the set is not ownership, the old name's record is never deleted | the bot |
 | links on a name | `failover_direct_host` (W4) under the old domain → its twin | the bot |
-| relays | an agent's forward to a name under the old domain → its twin (`apply target=`; the hub through the fallback mode's own path); `RELAY_CHECK_SNI` — the SNI `vpn-relay-apply check` verifies main's certificate with — through the agent's new `check-sni` (agent 6) | the bot |
+| relays | an agent's forward to a name under the old domain → its twin (`apply target=`; a relay abroad never to a name of the failover set — to the origin); `RELAY_CHECK_SNI` — the SNI `vpn-relay-apply check` verifies main's certificate with — through the agent's new `check-sni` (agent 6) | the bot |
 | shown, not changed | a relay without an agent, a relay's own host under the old domain (its A record is not the bot's), standalone keys whose links carry the old SNI (counted) | — |
 
 The SSH port and UFW are never touched.
@@ -56,7 +56,7 @@ bot, no token, a grace already running.
   vhost's `server_name` (the new names first), the `.env` keys; the bot's part through the wizard's
   `ask` (`plan`): the A records, the failover set's twins, the direct links' name, each relay;
   warnings (a relay without an agent or with an agent older than `check-sni`). Refused: the
-  fallback mode on, a new name that points at another address, a name that cannot be read.
+  DNS names at the spare server, a new name that points at another address, a name that cannot be read.
 * **apply**, in this order — the bot's A records first (`ask dns`: a relay's new forward target
   and DoH need them), the certificate (`vpn-bot-cert issue`, DNS-01, with the trial issue: up to 3300 s; it changes no
   network, so it comes **before** the dead-man), then a **dead-man** (`systemd-run
@@ -118,7 +118,7 @@ old SNI, and what goes — then TOTP, then the run's own plan and «✅ Прим
   serverNames and `server_name` without them; the bot: the A records it owns under the old domain
   (deleted at Cloudflare — an adopted one only loses its ownership), the failover set's old names,
   a relay still on the old SNI. Refused: `.env` still on the old domain (add first), a name with
-  no twin, the direct links or a relay still on an old name, the fallback mode on.
+  no twin, the direct links or a relay still on an old name, the DNS names at the spare server.
 * **apply** — the certificate, the dead-man, Xray, nginx, the bot. **verify** — the SAN without
   the old names, the TLS handshake with the new ones, a relay's check. **rollback** — the
   certificate (the new acme.sh domain aside, the old one back, the backup restored, `act`),

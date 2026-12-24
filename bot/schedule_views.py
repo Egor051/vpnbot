@@ -81,7 +81,7 @@ def window_screen(settings: PackagesSettings, hours: int, slots: Sequence[Reboot
 
 # ── «🗓 Расписание» ──────────────────────────────────────────────────────────
 def _slot_line(slot: RebootSlot) -> str:
-    name = h(slot.name) + (f" ({t('sched_hub')})" if slot.is_hub else "")
+    name = h(slot.name) + (f" ({t('sched_carries')})" if slot.carries else "")
     if not slot.known:
         return t("sched_reboot_unknown", name=name)
     if not slot.minutes:

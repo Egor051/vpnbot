@@ -852,10 +852,10 @@ class Settings:
     # single client: with a burst of 1 two devices refreshing at once throttle
     # each other, which is what this exists to prevent.
     subscription_rate_limit_burst: int = 5
-    # Requests through a hub (the fallback mode) are limited per token, so tokens that
+    # Requests through another server (a relay) are limited per token, so tokens that
     # resolve to nothing were not limited at all (audit Z10-013). This many such misses
-    # per minute through all hubs together; beyond it a token the endpoint has not
-    # served yet gets 429 before it is looked up. Tokens it served keep working.
+    # per minute through each relay; beyond it a token of no active subscription gets
+    # 429 instead of a lookup. The subscriptions keep working.
     # 0 disables the budget. Applies only while subscription_rate_limit_seconds > 0.
     subscription_hub_miss_per_minute: int = 60
     # Single-instance lock of the endpoint process (mirrors BOT_LOCK_PATH). Its

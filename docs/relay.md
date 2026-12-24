@@ -184,7 +184,7 @@ confirmed set.
 
   instead of `OK`, followed by the instruction.
 - **The bot confirms it** on a relay with an agent: every agent call is a NEW ssh session of
-  the bot's — through the hub in the fallback mode ([below](#managing-the-ru-relays-through-the-hub)) —
+  the bot's — through another relay when it has to ([below](#managing-a-relay-through-another-one)) —
   so when `status` reports `PENDING CONFIRM`, the bot sends `input-confirm` and the agent runs
   `vpn-relay-apply input-confirm` inside that session (its «session began after the apply»
   check is the proof; the marker says `confirmed_by=ssh-session`). It does so right after
@@ -213,7 +213,7 @@ confirmed set.
   `input filter`. The marker says who confirmed: `confirmed_by=ssh-session` or `main-probe`.
   When main's probe could not run or did not answer, the PENDING line says why in plain words
   (`no answer in time: main is not reachable from this relay (blocked on the way? the fallback
-  mode)`, `the connection to main was cut`, a 404 that also covers a request through the hub, …;
+  mode)`, `the connection to main was cut`, a 404 that also covers a request through another relay, …;
   `main probe: no result for this TCP set` when there is none) and the way that is left: a new
   ssh session — the bot's (by itself, or the card's button) or yours.
 
@@ -427,7 +427,7 @@ while `vpn-relay` is active and there is no `vpn-bot` unit at all).
   moves when `SSH_PORT` asks for it (phase 1: both ports; the reload of `vpn-relay` then lets
   them in and main's probe confirms them); right after DEPLOY OK `vpn-bot-ssh-port.service` looks
   for the proof once — when main's probe got through, the relay finishes in the same run; when it
-  did not (the fallback mode, a blocked port), the bot asks a superadmin to confirm closing the old
+  did not (main cut off from Russia, a blocked port), the bot asks a superadmin to confirm closing the old
   port and proves the new one by its own agent call on it, with no redeploy
   ([host-state.md](host-state.md#a-relays-migration-from-the-bot)).
   DEPLOY OK carries `ssh port: …` and `input filter : …` from
@@ -468,7 +468,7 @@ next to it, every 10 s, **`update-status`** — a light, lock-free agent request
 and the tests — done of `[deploy:tests total=N]`) at most every 2 s while it reads the output.
 Between polls the activity line moves locally. Why a state file and polling, not a stream: the
 agent answers ONE JSON per call and its `update` channel is blocked on `systemd-run --wait`; a
-file survives a dropped ssh connection (and the hub's hop) and costs one short ssh session per
+file survives a dropped ssh connection (and another relay's hop) and costs one short ssh session per
 poll. The result closes the steps — ✅, or ❌ on the step deploy.sh failed in, with the cause.
 
 - **A poll answered after the update ended is dropped.** The poller stops before the result sets
@@ -858,10 +858,10 @@ installer decodes it with the same rules):
   `/etc/vpn-bot`, create it once as root:
   `install -d -m 0700 -o vpn-bot /etc/vpn-bot/relay_ssh && sudo -u vpn-bot ssh-keygen -t ed25519 -N '' -C vpn-bot-relay -f /etc/vpn-bot/relay_ssh/id_ed25519`.
   Next to it lives the bot's **jump key**, `/etc/vpn-bot/relay_ssh/id_ed25519_jump` — the same
-  model (generated on the first call through the hub; in the helper-nonroot model create it the
+  model (generated on the first call through another relay; in the helper-nonroot model create it the
   same way with `-C vpn-bot-relay-jump -f …/id_ed25519_jump`). It never reaches an agent: only the
-  hub's sshd knows it, and only to forward to the relays behind the hub
-  ([below](#managing-the-ru-relays-through-the-hub)).
+  external relays' sshd know it, and only to forward to the relays listed there
+  ([below](#managing-a-relay-through-another-one)).
 - `one_time_token` — 32 random bytes; the relay keeps only its sha256. The bot keeps the token
   while the pairing is pending (table `relay_pairings`) and clears it the moment the pairing is
   completed, cancelled or expired.
@@ -1043,14 +1043,14 @@ The rest goes into «Технические подробности» at the end 
 |---|---|
 | `hello` | Complete the pairing; the token is one line on stdin (agent 8). Answers the relay's facts. The only request before pairing. Every answer, a refusal too, carries `agent` (the agent's version) from agent 8 on. |
 | `hello <token>` | The same with the token in the request. **Deprecated**: kept for bots that predate agent 8; it goes once every agent is 8 or later. |
-| `status` | Facts: target, ports, the live DNAT target, what the name resolves to now, `ip_forward`, the units (`vpn-relay.service` and every timer of the set below), the ssh ports, the egress source address, the checkout, the last update, `vpn-relay-apply check`, `vpn-relay-apply input-status` (`input_status`), on a hub its jump line (`jump`: the relays it opens, the key's fingerprint), and from agent 5 `sshd_drift` (the login keys whose `sshd -T` value is not the repo's; cheap, every call) and `sshd_overrides` / `host_check_at` (what the host check's last run named — its `last.json`), [a foreign sshd override](#a-foreign-sshd-override); from agent 13 `net` — the [network check](#when-the-relays-network-is-broken). From agent 14 `packages` — the daily OS packages check's summary (the counts, its digest, broken sources, unattended-upgrades, a reboot required and why, a reboot blocked by amneziawg's DKMS) and `vpn-pkg-check.timer` among the units — [packages.md](packages.md). |
+| `status` | Facts: target, ports, the live DNAT target, what the name resolves to now, `ip_forward`, the units (`vpn-relay.service` and every timer of the set below), the ssh ports, the egress source address, the checkout, the last update, `vpn-relay-apply check`, `vpn-relay-apply input-status` (`input_status`), on a relay abroad its jump line (`jump`: the relays it opens, the key's fingerprint), and from agent 5 `sshd_drift` (the login keys whose `sshd -T` value is not the repo's; cheap, every call) and `sshd_overrides` / `host_check_at` (what the host check's last run named — its `last.json`), [a foreign sshd override](#a-foreign-sshd-override); from agent 13 `net` — the [network check](#when-the-relays-network-is-broken). From agent 14 `packages` — the daily OS packages check's summary (the counts, its digest, broken sources, unattended-upgrades, a reboot required and why, a reboot blocked by amneziawg's DKMS) and `vpn-pkg-check.timer` among the units — [packages.md](packages.md). |
 | `apply target=<dns name> tcp=<ports> udp=<ports>` | Re-point / re-port: refused for a name that is not a name or does not resolve on the relay, a port outside 1..65535, more than 8, a TCP port sshd listens on. Rewrites only `RELAY_UPSTREAM_HOST` / `RELAY_FORWARD_*`, applies, checks; puts `.env` back and re-applies when the ruleset or the check (table, sysctls, the upstream not answering) fails. |
 | `update` | In a transient unit (`systemd-run --wait`): fetch the release tags, pick the newest release ([the same rule as the deploy](#which-revision-a-relay-deploys)) — only forward, never backwards or sideways — and run the relay's deploy for it: `scripts/redeploy.sh` with `DEPLOY_REF=<tag>` (that tag's `deploy.sh`, in its own transient unit, log `/root/deploy-<ts>.log`): the pytest gate, helpers, units and host files, the reload of vpn-relay, the checks; `deploy.sh` rolls back by itself. The agent never checks anything out. The result (`running` / `noop` / `failed` / `succeeded`, `from_commit`, `to_commit`, `release`, `log`; for a failure `reason`, `step`, `excerpt` — the cause deploy.sh reported in its [result line](deployment.md#step-and-result-markers), its step and the lines that tell it; for a success `warnings`) is in `/var/lib/vpn-relay/update.json` and in `status`; a failed `update` answers with the whole result, and the bot shows the cause, the step, those lines and the log path instead of «the relay refused». It takes a while — on a 1 vCPU relay the pytest gate alone runs over 40 minutes — so neither the agent nor the bot has a total limit for it: the agent stops waiting only when the deploy prints nothing for 30 minutes (`UPDATE_QUIET_LIMIT`; pytest prints a character per test and every test has its own limit) and answers `reason=stalled` — the deploy itself is left running in its unit. A total limit (45 minutes until 3.5.0) reported a slow deploy as failed while it went on and finished (he2, 2026-12-16). From agent 13 it asks the [network check](#when-the-relays-network-is-broken) first and refuses on `dns` / `egress` before any change, and tries git fetch up to 3 times on a network error. |
 | `rollback` | Agent 7. «↩️ Откатить релиз»: [back to the previous release](#rolling-a-relay-back) — the newest release tag strictly behind the checkout — with `update`'s engine: `scripts/redeploy.sh` with `DEPLOY_REF=<tag> DEPLOY_ROLLBACK=1` in the same transient unit, its result and progress in `update.json` (`kind: rollback`, read by `update-status`). No release behind: `noop`. A deploy that did not move the checkout back (a wrapper without `DEPLOY_ROLLBACK`) is `failed`, never a silent no-op. |
 | `uninstall` | In a transient unit: the units of the set below stopped and removed (timers first, `vpn-relay.service` last), both tables deleted, the sysctl file removed and `ip_forward` back to what it was before the install, the helpers, `/etc/vpn-relay`, `/var/lib/vpn-relay`, the checkout (when the installer created it), the agent's key line and the jump line removed. The adoption backup stays. Refused on a host without the installer's `/etc/vpn-relay/install.json`. |
 | `input-confirm` | Runs `vpn-relay-apply input-confirm` as a direct child — the bot's ssh session (a new one) is among its ancestors, which is the proof that check wants ([dead-man](#keeping-access-the-dead-man-and-input-confirm)). Answers the helper's lines and the new `input-status`. Takes no agent lock: the filter waits for its confirmation exactly while `update` holds it. |
-| `jump key=<ed25519 blob> open=<host>:<port>[,…]` | A hub: write the bot's ONE jump line in root's authorized_keys (`restrict,port-forwarding,permitopen="<host>:<port>"[,…],command="/bin/false" ssh-ed25519 <blob> vpn-bot-relay-jump`) — [below](#managing-the-ru-relays-through-the-hub). A DNS name or IPv4 (not loopback, link-local, multicast), port 1..65535, unique, at most 32; a key that already has another line in the file (the agent's own) is refused; refused while `sshd -T` allows remote forwarding (not `allowtcpforwarding local`). Every other line stays byte-identical. Its own lock, so a hub's `update` does not hold it up. |
-| `jump-off` | A hub: remove that line. |
+| `jump key=<ed25519 blob> open=<host>:<port>[,…]` | A relay abroad: write the bot's ONE jump line in root's authorized_keys (`restrict,port-forwarding,permitopen="<host>:<port>"[,…],command="/bin/false" ssh-ed25519 <blob> vpn-bot-relay-jump`) — [below](#managing-a-relay-through-another-one). A DNS name or IPv4 (not loopback, link-local, multicast), port 1..65535, unique, at most 32; a key that already has another line in the file (the agent's own) is refused; refused while `sshd -T` allows remote forwarding (not `allowtcpforwarding local`). Every other line stays byte-identical. Its own lock, so the relay's `update` does not hold it up. |
+| `jump-off` | A relay abroad: remove that line. |
 | `ssh-port-finish port=<p> since=<s>` | Phase 2 of the SSH port migration — only from a session that came in on `<p>` (its `SSH_CONNECTION`): `vpn-bot-ssh-port confirm-session` writes the proof and closes the old port ([host-state.md](host-state.md#a-relays-migration-from-the-bot)). |
 | `ssh-port-keep since=<s>` / `ssh-port-resume since=<s>` | Hold phase 1 (the old port stays, no proof finishes it) / go on with the migration. |
 | `ssh-port-set port=<p>` | `SSH_PORT=<p>` in `.env`, then `vpn-bot-ssh-port begin --keep <this session's port>`: both ports listen now, no deploy; the port the bot came in on never closes; `.env` restored on a failure (a failed input filter included). A forwarded port is refused. |
@@ -1127,9 +1127,9 @@ relay before the row goes (a relay that does not answer offers «Удалить 
 call that takes minutes (update, apply, uninstall) marks only THAT relay busy — the screen stays
 usable, another change of that relay meanwhile is refused («relay занят»). Every change asks for the
 TOTP code ([below](#managing-relays-in-the-admin-panel)) and is audited (entity `relay`).
-With the fallback screen on, a relay that is not a hub also has **«🛟 Через hub: вкл/выкл»**
-([through the hub](#managing-the-ru-relays-through-the-hub)), and the page says when its agent is
-reached through the hub. While the agent's last `status` reports the input filter `PENDING CONFIRM`,
+A relay that is not external also has **«🛟 Управлять через другой relay: вкл/выкл»**
+([through another relay](#managing-a-relay-through-another-one)), and the page says when its agent is
+reached that way. While the agent's last `status` reports the input filter `PENDING CONFIRM`,
 **«🛡 Подтвердить входной фильтр»** sends `input-confirm` (the status lines show the filter's state).
 While the relay is not [at the defaults](#bringing-a-relay-to-the-defaults), the page says so in a
 warning line and has **«🛡 Довести до нормы»**.
@@ -1156,7 +1156,7 @@ warning line and has **«🛡 Довести до нормы»**.
 
 **Why.** `install.sh` (`relay_write_env`) writes a NEW relay `SSH_PORT=<the port sshd listens on
 now>` and `RELAY_INPUT_FILTER=off`, so its first deploy cannot cut the bot off. Nothing moved them
-on: he2 — the hub, through which ALL traffic goes in the fallback mode — kept `SSH_PORT=22`,
+on: he2 — the spare, through which ALL traffic goes while main is cut off — kept `SSH_PORT=22`,
 `RELAY_INPUT_FILTER=off`, sshd on `:22` only.
 
 **What is left** is read from the agent's last `status` (`hardening_of`, services/relays.py):
@@ -1183,8 +1183,8 @@ sent) shows the plan (each step ⚪, «✅ Подтвердить»), then runs 
    `sshd-override-off` for each file it names ([below](#a-foreign-sshd-override)). An agent older
    than 5 — the step is ⏭ (its status cannot name an override).
 1. **The input filter** — `input-filter on` (the staged apply, the dead-man armed); unless main's
-   probe confirmed it already, `input-confirm` from a NEW ssh session of the bot (through the
-   hub's jump for a relay behind the hub — [below](#managing-the-ru-relays-through-the-hub)); then
+   probe confirmed it already, `input-confirm` from a NEW ssh session of the bot (through
+   another relay when it has to — [below](#managing-a-relay-through-another-one)); then
    `input-filter on` again, which finds the set confirmed and commits `.env`. **Rollback**:
    `input-filter off`; a relay the bot cannot reach at all is rolled back by the dead-man within
    5 minutes (`.env` never said `on`).
@@ -1203,10 +1203,10 @@ proof for phase 2). The price: two more dead-man rounds, each confirmed by the b
 
 ### A foreign sshd override
 
-**What happened on he2 (the hub).** On 2026-11-18 `/etc/ssh/sshd_config.d/00-password-login.conf`
+**What happened on he2 (the spare in use).** On 2026-11-18 `/etc/ssh/sshd_config.d/00-password-login.conf`
 appeared (not from the repo; most likely the hoster's panel on a password reset) with
 `PasswordAuthentication yes` / `PermitRootLogin yes`. By file order (sshd takes the FIRST value) it
-beats `00-vpnrelay-keyonly.conf`: the hub takes passwords again. `vpn-bot-host-check --pre-install`
+beats `00-vpnrelay-keyonly.conf`: the relay takes passwords again. `vpn-bot-host-check --pre-install`
 reports it BEATEN and the relay's deploy stops in Phase 1 — rightly; but the bot showed only «2 fatal
 finding(s)», and only a hand could fix it.
 
@@ -1251,13 +1251,13 @@ run named — `vpn-bot-host-check.timer`, daily and 5 minutes after boot). The m
 file and its mtime (`schema_meta`, a restart does not repeat it): a repeated «password reset» in the
 hoster's panel is a new file, a new mtime — told again. A drift with no file named yet makes the bot
 ask `sshd-check` itself, at most hourly per relay. A second password reset never silently re-opens
-password login on the hub. The same check is the first step of [«Довести до
+password login. The same check is the first step of [«Довести до
 нормы»](#bringing-a-relay-to-the-defaults).
 
 ### No personal key, no key-only
 
 **What happened on he3.** On 2026-12-18 a relay deploy moved SSH 22 → 54321 and installed
-`00-vpnrelay-keyonly.conf` while root's `authorized_keys` held only the agent's line and the hub's
+`00-vpnrelay-keyonly.conf` while root's `authorized_keys` held only the agent's line and the
 jump line — both with `command=`, neither gives a shell. Password login off, no key of a person's:
 a relay only the bot could enter.
 
@@ -1324,7 +1324,7 @@ next deploy turns key-only on and moves the port.
 
 A relay reboots like main — days 5, 10, 15, 20, 25, 30, `even-day-reboot.timer`, a run missed
 while the host was off is not made up (`Persistent=false`) — but **later than main, by its own
-offset**, so main, the hub and the edges never go down together: 01:00 UTC +
+offset**, so main and the relays never go down together: 01:00 UTC +
 `RELAY_REBOOT_OFFSET_MIN` of the relay's `.env` (minutes, 0..360; absent: 30).
 
 - **What the deploy installs** (`MANAGED_HOST_FILES`, role relay): main's two units; the timer's
@@ -1343,13 +1343,13 @@ offset**, so main, the hub and the edges never go down together: 01:00 UTC +
   (the dpkg lock is held, an upgrade broke off or `dpkg --audit` is not empty, or the newest kernel has no amneziawg module while the relay uses it), a step of the SSH port migration holds its lock, or the migration is in phase 1
   (`/var/lib/vpn-bot/ssh-migration.json`; not one a superadmin parked with «Оставить 22»: both
   ports stay as they are across a reboot). The next slot is five days later.
-- **The bot's order** (`services/relay_reboot.py`): 30 min × the relay's place — the edges by id,
-  the hub last (more than 12 relays share the six hours evenly). The bot sets it on a new relay
-  at its pairing (and moves the hub when a new edge would otherwise reboot after it). A relay
-  removed since moves the places but not the others' timers: when another edge already runs
-  the new relay's slot, it takes the earliest slot of the order nobody runs, and no other edge
-  is touched. The hub goes after every edge as they run: its place's slot, or a step after the
-  latest edge when one still runs at or after that place (360 at most). «⚙️ Авто для всех relay»
+- **The bot's order** (`services/relay_reboot.py`): 30 min × the relay's place — by id, the
+  spare server of the failover last (more than 12 relays share the six hours evenly). The bot sets it on a
+  new relay at its pairing (and moves the spare when a new one would otherwise reboot after it). A relay
+  removed since moves the places but not the others' timers: when another one already runs
+  the new relay's slot, it takes the earliest slot of the order nobody runs, and no other
+  is touched. The spare goes after every other as they run: its place's slot, or a step after the
+  latest one when it still runs at or after that place (360 at most). «⚙️ Авто для всех relay»
   puts every relay back on its place.
 - **In the admin panel.** The card shows the slot, where it comes from and the next run as
   systemd has it, with a warning when the timer is not enabled/active, when `.env` holds an
@@ -1535,357 +1535,67 @@ Full reference: [Configuration → Relay](configuration.md#relay).
 **There is no relay port setting**: the port in a relay link is the protocol's own
 public port (`XRAY_PUBLIC_PORT`, `HYSTERIA2_PORT`), because the relay forwards 1:1.
 
-## Fallback mode (hub)
+## Through another relay
 
-**Why.** The TSPU blocks the main server's IP at the Russian border **in both directions**:
-clients in Russia, the RU relays and the main server cannot reach each other, and the main
-server's egress IP cannot change. The way out is the **hub**: a relay **outside Russia** with a
-clean IP that the main server still sees. In the fallback mode only the hub talks to the main
-server, and every name of the **failover set** points at the hub:
+When the TSPU cuts the main server off from Russia, a relay **abroad** carries the traffic of the others:
+the relays in Russia forward to it by themselves, and the bot points the server's DNS names at it. Who
+forwards where, the DNS names, the token, the switches, the thresholds and the proxies' address —
+[relay-roles.md](relay-roles.md). Here: what changes on main for clients who come through a relay, and how
+the bot reaches a relay it cannot reach directly.
 
-```
-normal mode:                            fallback mode:
+### Clients who come through a relay
 
-client ─▶ RU relay ─▶ main              client ─▶ RU relay ─▶ hub ─▶ main
-client ─────────────▶ main              client ─────────────▶ hub ─▶ main
-          (A: vpn.example.net → main)             (A: vpn.example.net → hub)
-                                         hub → origin.example.net → main's IPv4 (always)
-```
+- **The subscription's rate limit.** Every client behind a relay reaches the main server from one IP, so a
+  bucket per peer would be one bucket for everybody. Requests whose peer is inside the source IPs of a relay
+  with a known [place](relay-roles.md#two-halves-one-switch) are limited per **token hash** (its own prefix:
+  neither the token nor its fingerprint can be recovered from the bucket; the token is never logged). The
+  429 still comes **before** the token is looked up. The relays' networks are cached in the subscription
+  process for 30 s (an expired cache is re-read by one request, the others wait for it). Cycling random
+  tokens through a relay is not held back by the per-token limit, so the misses have **a budget, one per
+  relay**: `SUBSCRIPTION_HUB_MISS_PER_MINUTE` (default 60) well-formed tokens a minute that resolve to
+  nothing (malformed tokens never reach the database and cost nothing). While it is spent, a token of no
+  active subscription gets a `429` instead of a lookup of its own, and the endpoint logs it once per window.
+  The subscriptions are served as before, whoever spent the budget: meanwhile the endpoint reads the list of
+  the active tokens at most once per 10 s and keeps only their hashes (a subscription issued since the last
+  read comes through after the next one). `0` turns the budget off.
+- **`POST /relay/ssh-probe`** ([above](#main-confirms-the-filter-post-relayssh-probe)) answers **404** when
+  the caller's IP is inside the source IPs of an **external** relay while the failover is in use: a relay in
+  Russia may be forwarding through it, and the main server would dial the external relay's SSH ports and
+  «confirm» somebody else's filter. The input filter of those relays is confirmed by `input-confirm` from a
+  new SSH session, which the bot opens itself ([dead-man](#keeping-access-the-dead-man-and-input-confirm)).
+- **Health.** While the DNS names are at a spare, a relay main cannot reach whose way goes through another
+  one gets the level **🛟 «not reachable directly»**: moving into it, and from it back to 🟢, **alerts
+  nobody**. Its agent is still asked — through an external relay — so its status stays fresh. The names back
+  at main and the relay still unreachable — an ordinary 🔴 with its alert.
+- **Anomaly detection** loses the IP signal: the traffic through a relay arrives from the relay's IP, and
+  the source IPs of every relay are excluded.
 
-**The RU relays need no switching** — nor could they get it: the main server cannot reach them
-at that moment. They forward to a DNS name (`RELAY_UPSTREAM_HOST`,
-[above](#a-dns-name-as-the-upstream)), and `vpn-relay-resolve.timer` re-points their DNAT to the
-new A record by itself every 5 minutes. Subscriptions (`HYSTERIA2_SNI:2096`) are rendered per
-request and go through the hub too when the subscription's name is in the set.
+### Managing a relay through another one
 
-Screen: **🛰 Relay → 🛟 Fallback mode**. The relay list carries one line with the state (off / ON /
-⚠️ the switch is not finished).
-
-### What the hub needs
-
-- **outside Russia** with a **clean** IP: both the clients / RU relays and the main server must
-  reach it;
-- a relay **with an agent** (the bot re-points its forward itself), switched on;
-- **deployed** with local-only forwarding (`00-vpnrelay-forwarding.conf`, installed by every relay
-  deploy) before the bot can manage the RU relays through it
-  ([below](#managing-the-ru-relays-through-the-hub)) — «⬆️ Обновить агент» deploys it;
-- **conntrack and bandwidth**: **ALL** traffic of every client and every RU relay goes through the
-  hub — size `RELAY_CONNTRACK_MAX` ([conntrack](#conntrack)) and the link for the whole audience;
-- the hub forwards TCP `XRAY_PUBLIC_PORT` + `SUBSCRIPTION_PUBLIC_PORT` and UDP `HYSTERIA2_PORT`
-  (the bot sets that itself when it gives the role);
-- **one** enabled hub is supported for now. The model allows several (`relays.role`); the choice
-  goes through `services.relay.select_hub` — the place for a future balancer.
-
-### The origin name: why there is a loop without it
-
-The hub forwards to the **origin** — a separate name (e.g. `origin.example.net`) that
-**always** points at the main server's IPv4 and is **never** in the failover set. If the hub
-forwarded to a name of the set, that name would point at the hub itself after the switch — the
-hub would DNAT into itself and **every** client would lose the connection. Hence:
-
-- **«🛟 Make it the hub»** on the page of a relay with an agent asks for the origin (suggesting
-  `origin.<the zone of HYSTERIA2_SNI>`); the bot creates/corrects its A record through the DNS
-  API (`proxied=false`, TTL 60) → waits until public resolvers (DoH) answer the main server's
-  IPv4 → the agent runs `apply target=<origin> tcp=443,2096 udp=443` (the agent's check is a TCP
-  connect to the main server on **each** port; a failure rolls the relay back) → checks that the
-  hub looks at the main server (the agent's `live_target` / `resolved`) → the role `hub`. Any
-  failure leaves the role as it was;
-- the origin and the hub's host **cannot** join the set; a name of the set cannot be the origin;
-- the loop is checked when the role is given and **before every switch-on** (the preflight).
-
-The role can be removed only when no name of the set points at the hub — the mode is off **and**
-the switch-off finished (a name the bot moved to the hub and could not write back keeps the role).
-The hub's forward is left as it is. While a relay is the hub it cannot be deleted, have its agent
-detached (`uninstall` included) or its ports/target changed from its page: every client goes
-through it, and its own key count sees none of them. «🛟 Remove the hub role» first.
-
-### The DNS API token
-
-The DNS is switched through Cloudflare's API. It needs an **API token** with
-**«Zone · Zone · Read»** and **«Zone · DNS · Edit»** on the failover names' zone (the zone is found by
-its name, which needs Zone Read). It is the bot's **one** token: the certificate's
-DNS-01 (acme.sh `dns_cf`) and the bot's own DNS records use the same file and the same check —
-before it is stored it is verified, the zone must be visible and readable, and a TXT probe is
-created and deleted ([certificate.md](certificate.md#the-cloudflare-token-one-per-bot)). A token
-that cannot edit the zone is refused and not stored.
-
-The token is entered only in the admin panel (**🔑 DNS API token**) — no `.env`, no CLI. The
-message with it is **deleted at once** after it is read (if Telegram refuses, the bot asks to
-delete it by hand); the token is checked against the API and only then stored in
-`/etc/vpn-bot/dns_failover/cloudflare_token` (0600, owned by the bot's user, no symlinks — the
-checks of the relay key and the TOTP key). Logs and the audit never carry it: the value is masked
-by exact match wherever redaction runs, and the audit stores only a fingerprint (8 hex of
-sha256). In the helper-nonroot model (`ProtectSystem=strict`) create the directory first —
-`install -d -m 0700 -o vpn-bot -g vpn-bot /etc/vpn-bot/dns_failover` — and let the unit write it:
-`ReadWritePaths=-/etc/vpn-bot/dns_failover` (already in `deploy/vpn-bot.nonroot.example.service`;
-the `-` keeps the unit starting without the directory).
-
-### The failover set
-
-**📝 Names** — the names whose A record is switched: the main server's IPv4 in the normal mode,
-the hub's in the fallback mode. Stored in the database (`failover_names`). The bot suggests
-`HYSTERIA2_SNI` (the subscription's and the hy2 certificate's domain) and the names relays with an
-agent forward to (an RU relay's `target_host`). The addresses are derived: main — `XRAY_PUBLIC_HOST`,
-else `HYSTERIA2_HOST` (when an IPv4); the hub — its host, else its SSH address, else its single /32
-source IP. Both can be overridden with «Main IPv4» / «Hub IPv4» (while the mode is off).
-
-### Switching on and off
-
-**«🟥 Switch the fallback mode on»** (confirmation + TOTP):
-
-1. **preflight** — exactly one enabled hub with an agent; the agent answers a fresh `status`; the
-   hub forwards the needed ports and **reaches** the main server on TCP `XRAY_PUBLIC_PORT` and
-   `SUBSCRIPTION_PUBLIC_PORT` **by itself** (the agent's `vpn-relay-apply check` lines; an exit
-   16–18 counts only when **every** FAIL line is about the input filter, not `ip_forward` or the
-   forward); no loop (the origin is outside the set and points at the main server — by DoH and by
-   the hub's own view — and the upstream name and ports the hub reports in its fresh `status`
-   **now** are the origin and the hub ports: a hub
-   re-pointed by hand to a failover name resolves to main before the switch and would loop
-   after it); the token is active; every name has **exactly one** A record that is **not proxied**
-   (grey cloud) and points at the main server or the hub — a foreign address is never silently
-   overwritten. An AAAA record is a warning (IPv6 clients bypass the hub), not a blocker. A failed
-   preflight leaves the DNS untouched and the mode off;
-2. every A record → the hub's IPv4 (`proxied=false`, TTL 60);
-3. **DoH check** (cloudflare-dns.com and dns.google — never the system resolver): up to 30 s
-   waiting for the resolvers to answer the new address;
-4. **the report** per name: ✅ written and visible / ⏳ written, resolvers still answer the old one
-   (they may keep it up to the previous TTL — not an error) / ❌ not written (the reason).
-
-**«🟩 Switch off»** writes the main server's IPv4 back (only the token is needed; the hub may be
-switched off already).
-
-The mode the admin asked for is kept in the database, what the last write did — **per name**. When
-some names were not updated, the screen and the relay list say «⚠️ the switch is not finished»
-with those names, and **«🔁 Repeat»** finishes it (names already in place are left alone).
-Everything is audited (entity `relay`): `relay_hub_assigned`, `relay_hub_cleared`,
-`failover_name_added`/`_removed`, `failover_token_set`/`_deleted`/`_rejected`,
-`failover_preflight_failed`, `failover_enabled`, `failover_disabled`, `failover_setting_changed`,
-`failover_direct_host_changed`.
-
-The switch shows its **progress** in the same message (bot/progress.py): first the plan — the
-steps ⚪ (preflight, the hub's jump line, the A records, the resolvers' check) with «✅ Да» — then
-🔄 / ✅ / ❌ per step, «N/M» for the records, an activity line, at most one edit per 3 s; the result
-closes it.
-
-### The screen, the setup, «Включить» with an empty set
-
-**Not set up** (no DNS API token or no hub): the screen says what is missing and offers ONE button,
-**«⚙️ Настроить фолбэк»** — a wizard (TOTP), each step skipped when already done:
-
-1. **the token** — asked by the bot; the message is deleted at once; checked with the API and
-   **against the zone** of `HYSTERIA2_SNI` right away («Токен управляет зоной …» or why not);
-2. **the hub** — among the relays with an agent **outside Russia** (by the IP-to-ASN database's
-   country of their IPv4; a relay whose country is unknown is offered, marked so);
-3. **the origin** — `origin.<zone>` offered, one tap to confirm (or another name);
-4. **the failover set** — the bot suggests the candidates itself, **each with why** (HYSTERIA2_SNI:
-   the hy2 certificate; the subscription's name; the names the RU relays forward to, with those
-   relays; a DNS-named XRAY_PUBLIC_HOST), **all checked**; uncheck what is not wanted — one
-   confirmation, no typing;
-5. **the preflight** — with a button for each thing it finds wrong.
-
-**Set up**: the state, the hub, the names with their statuses — and only **«Включить/Выключить
-режим»**, **«Проверить»**, **«⚙️ Настройки»**, **«⬅️ Назад»** («🔁 Повторить» appears only while a
-switch did not reach every name). Names, the token, the main/hub IPv4, the direct links' host,
-`fallback-url` and «Автопереключение» are in «⚙️ Настройки». No «Обновить»: the screen is drawn
-anew when opened and after every action.
-
-**«Включить» with an empty failover set** never refuses silently: it opens the candidates screen
-(checked, each with why) with ONE button **«🛟 Включить с этими именами»** — the checked names join
-the set and the SAME action goes on with the switch, no detour through the screen. Every refusal
-of «Включить» — an empty set, the preflight, a loop, the token, no hub — shows **its cause and the
-button that removes it** («🔑 Задать токен DNS API», «🧭 Выбрать имена», «🛟 Выбрать hub», «🛰
-Карточка hub», «🧭 Имена набора», the IPv4), never a bare refusal.
-
-### Automatics
-
-The health loop already sees the RU (edge) relays — directly and through the hub. When **every**
-enabled edge relay with an agent is **cut from main** in a pass — its own check says the upstream
-does not answer (exit 13/14), or main reaches neither its traffic port nor its agent — while the
-hub is reachable from main, that is a pass of an incident. **Stably** = 3 passes in a row **and**
-at least 10 minutes (`services/fallback_auto.py`: `PASSES`, `MIN_SECONDS`). Then:
-
-* **«Автопереключение» off** (the default): every superadmin gets ONE message with ONE button
-  **«🛟 Включить режим фолбэка»** (the screen's confirmation, behind TOTP);
-* **on** (⚙️ Настройки): the bot switches itself (`_switch` with no actor — the full preflight,
-  the hub's status asked as the bot itself; the hub chosen by `select_hub`, the seam a balancer
-  will use) and **always** tells the superadmins, with the result.
-
-One message per incident (it ends only when a pass sees an edge relay reachable again); after any
-switch — by hand or automatic — nothing automatic happens for an hour (`COOLDOWN_SECONDS`): no
-flapping. **Back to normal only by hand**: once the mode is on, the RU relays forward to the hub,
-so the signal that switched it on is no longer observable (their check probes the hub and passes);
-a «recovery» read from it would be false and send every client back into the blocked path. A
-switch-off that comes late costs the hub's traffic; one that comes too early, the outage.
-
-### What moves and what does not
-
-- **Subscriptions** are rendered per request: their URL (`HYSTERIA2_SNI`) and their relay children
-  follow the DNS by themselves.
-- **Direct links** (`XRAY_PUBLIC_HOST` / `HYSTERIA2_HOST`) are an **IPv4** in the live deployment:
-  the DNS does not move them. **«🔗 Direct links' host»** replaces that IPv4 with a DNS name in every
-  new render — the bot's and the subscriptions' (`schema_meta`, empty by default = as before). The
-  name must resolve to the main server now. When it is **in the set**, the subscriptions' direct
-  entries go through the hub in the fallback mode; otherwise always directly. Existing keys do not
-  break: REALITY and hy2 do not depend on the address in the link (the SNI stays), and a link
-  imported with the IPv4 works as long as the main server does. **Single** direct keys
-  (VLESS/Hysteria2, not subscription children) issued before the name was set were imported with
-  the IPv4 and **do not move** — the screen shows how many (an upper bound: a user may have
-  re-imported).
-  The button opens **🌐 Смена IP → 🔗 Ссылки на DNS-имя** — one way, a confirmed step: only names
-  the bot rewrites (the set's, its own A records; never the hub's origin), the impact first, and
-  the owners of those single keys get «обновите ключ» with a button right away
-  ([ip-change.md](ip-change.md#links-on-a-dns-name)). A name of the set is what moves the direct
-  links to the hub in the fallback mode and survives an IP change of the main server.
-- **`fallback-url` in subscriptions** (off by default): the subscription carries
-  `fallback-url: https://<hub host>:<SUBSCRIPTION_PUBLIC_PORT>/sub/<token>`. Happ reads it **only**
-  for a subscription with a Provider ID. The subscription port's certificate must cover the hub's
-  host: while it does not (or the host is an IPv4), the header is not sent and the screen says so. The DNS is the real mechanism.
-
-### The proxies through the hub
-
-**Why.** SOCKS5 (and MTProto, when on) is handed out as `SOCKS5_HOST:SOCKS5_PORT` — today main's IPv4
-and port 31337. In the fallback mode main's IP is banned at the border: the proxy is dead for users in
-Russia, while the hub still reaches main.
-
-**The address — one source.** While the mode is on, the module is on and the hub forwards its port,
-the «Прокси» section and everything the bot hands out — `Host`/`Port`, `socks5://…`, the
-`https://t.me/socks?…` link, MTProto's `https://t.me/proxy?…` links, the stats lines — are rendered
-with **the hub's IPv4** (the address the failover names get), the port unchanged. The mode off —
-`SOCKS5_HOST` / `MTPROTO_HOST` again. One source: `ProxyEndpoints.endpoint()`
-(services/proxy_endpoint.py); no template reads `SOCKS5_HOST` itself, and the payload stored at issue
-is rewritten with the address «now» on every show. Logins, passwords and MTProto secrets do not
-change: the hub is an L4 forward, main's danted / mtproxy authenticate. Why the IPv4 and not the
-hub's host: the name may itself be a failover name or move with the mode; a name needs DNS on the
-client — exactly what is unreliable where the proxy is needed; the IPv4 is what the switch writes into
-the A records, so the proxy and the VPN names move together.
-
-**The forward on the hub.** «Включить» adds `SOCKS5_PORT/tcp` (and `MTPROTO_PORT` when that module is
-on) to the hub's TCP set — the same agent `apply` as 443/2096, BEFORE the DNS is written; the `apply`
-itself proves the hub reaches main:<port> or rolls the forward back. «Выключить» takes the port off
-after the names point at main again; switching a proxy module off while the mode is on takes it off
-at once (on — adds it). Chosen at the switch, not with the hub's role: outside the mode nobody needs
-danted through the hub, and every forwarded port is probed by the hub's own check (its health, its
-deploy's verify, the agent's `apply`) — a danted outage on main must not look like a dead hub, or roll
-its update back, while no proxy user needs it. A port that cannot be forwarded **never blocks** the
-switch: the VPN goes first, the report says what the proxies did, and users stay on the address that
-works. A port equal to the hub's SSH port is never sent (the agent would refuse it anyway).
-
-**Reconciled, not only at the switch.** The switch is an event, and a mode switched on before the bot
-could forward proxies never saw it: the hub never got SOCKS5_PORT and the proxy stayed on main's
-banned address for as long as the mode was on (prod, v3.3.0 installed after the mode). So the bot
-also brings the hub's proxy ports to what the mode wants whenever it looks —
-`FallbackService.reconcile_proxies`:
-
-- **when**: at startup (right after `refresh_state()`), on every pass of the fallback's health loop
-  (the relay health loop's pass listener, `FallbackAutoSwitch.observe`), when the «🛟 Режим фолбэка»
-  screen opens, and with «🔁 Довести прокси до hub». All but the button run in the background, one at a
-  time: an agent's `apply` (up to its 300 s timeout) never holds the bot's start or the health pass
-  that decides the automatic switch, and the screen waits for it 10 s at most. The switch's lock is
-  held only to plan and to record — never across the agent calls — so a switch (the automatic one
-  above all) never waits behind a reconcile; a plan the switch made stale is not sent, and one that
-  went out while the mode flipped is planned again at once;
-- **what**: the mode on and a proxying module on whose port the hub does not forward → the port is
-  added (the same agent `apply`: its check proves main:<port> or rolls back), the proxy then shows the
-  hub's IPv4 and «📣 Разослать» is offered; a proxy port the hub forwards that the mode does not want
-  (the mode off, the module off) → taken off. Only the configured proxy ports are ever added or taken
-  off: the rest of the hub's TCP set (443/2096 and anything else), its UDP set and its upstream are
-  sent back exactly as they are, and a hub whose set lacks a VPN port is left to the preflight (the
-  button says so). Before the `apply` the hub is asked for its live forward: one that is neither the
-  bot's copy nor already the wanted set (changed on the relay by hand, another upstream) is **not
-  overwritten** — a failure with that reason;
-- **a failure**: the port is not sent again for an hour (`RECONCILE_BACKOFF_SECONDS`; the button does
-  not wait). When the agent's check names the port it could not reach, only that one waits — another
-  proxy goes on the next pass without it. The superadmins get ONE message per (port, error), with the
-  agent's own error and a button to the screen (the bot remembers the last 8 errors of a port until it
-  is fixed); an alert raised before the bot is up is delivered on the next pass. Nothing sent is no failure: the hub not answering its `status`, a «relay busy»
-  refusal, a stale plan — neither backed off nor told, the next pass asks again.
-
-Never fix it by switching the SOCKS5 module off and on: `disable_protocol` deletes every SOCKS5 access.
-
-**The checks.** «🔍 Проверить» shows the proxy as a row of its own: the mode off — ℹ️ «the port goes
-on at the switch, the apply proves main:<port>»; on — ✅/⚠️ «the hub reaches main:<port>» (the hub's
-own check). An unreachable main:SOCKS5_PORT is a clear refusal of the PROXY (⚠️ and the error), not
-of the VPN: «the hub reaches main on 443/2096» does not count the proxy port. The mode on and the proxy
-still handed out «напрямую» — ⚠️ «режим включён, но hub не форвардит SOCKS5:<port>» (with the last
-`apply`'s error, if any) and **«🔁 Довести прокси до hub»** under it (TOTP, `fallback_proxy_reconcile`;
-the same button is on the mode's screen while a proxy is direct): the reconcile at once.
-
-**danted sees the hub.** Every connection through the hub reaches main from the hub's IP. Checked:
-`deploy/danted.conf.example` has `client pass` and `socks pass` `from: 0.0.0.0/0`, no network that
-would exclude the hub (keep the live, hand-made `/etc/danted.conf` the same); the bot neither limits
-nor counts SOCKS5 by the client's IP (the anomaly detector reads Xray's access log only, and it skips
-the relays' source IPs — the hub's among them — anyway); the socks5 module's UFW rule is `allow`, not
-`limit`. A fail2ban of your own on danted at main needs the hub's source IPs in `ignoreip`.
-
-**TCP CONNECT only.** UDP ASSOCIATE does not work through an L4 hub: danted hands the client its own
-address (main) for UDP, which the client cannot reach in the mode. Telegram needs TCP only.
-
-**Saved links** carry main's IP and do not move by themselves. After a switch that moved a proxy's
-address, the mode's screen offers **«📣 Разослать пользователям с прокси новую ссылку»** — optional,
-never automatic: a confirmation with the number of recipients (an active access to a moved proxy) and
-the text, TOTP (`fallback_proxy_notice`), sent through the regular announcements (a segment by
-protocol, the delivery ledger). The text carries the new address (the same for everyone) and says the
-ready link is in «Прокси».
-
-### Through the hub: the subscription limit, ssh-probe, health, anomaly detection
-
-- **The subscription's rate limit.** Through the hub every client reaches the main server from one
-  IP, so a bucket per peer would be one bucket for everybody. Requests whose peer is inside a hub's
-  source IPs are limited per **token hash** (its own prefix: neither the token nor its fingerprint
-  can be recovered from the bucket; the token is never logged). The 429 still comes **before** the
-  token is looked up. The hubs' networks are cached in the subscription process for 30 s (an
-  expired cache is re-read by one request, the others wait for it) so the limiter does not read
-  the database per request. Cycling random tokens through the hub is not held back by the
-  per-token limit, so the misses have **a budget, one per hub or relay with a role**: `SUBSCRIPTION_HUB_MISS_PER_MINUTE`
-  (default 60) well-formed tokens a minute that resolve to nothing (malformed tokens never reach
-  the database and cost nothing). While it is spent, a token of no active subscription gets a `429`
-  instead of a lookup of its own, and the endpoint logs it once per window. The subscriptions are
-  served as before, whoever spent the budget: meanwhile the endpoint reads the list of the active
-  tokens at most once per 10 s and keeps only their hashes (a subscription issued since the last read
-  comes through after the next one). `0` turns the budget off.
-- **`POST /relay/ssh-probe`** ([above](#main-confirms-the-filter-post-relayssh-probe)) answers
-  **404** when the caller's IP is inside the source IPs of **any** hub (enabled or not), even when
-  an ordinary relay covers that address too. A hub masquerades the subscription port: in the
-  fallback mode an RU relay's probe arrives from the hub's address, and the main server would dial
-  the hub's SSH ports and "confirm" somebody else's filter. Consequence: the input filter of **the
-  hub itself** and of RU relays in the fallback mode is confirmed by `input-confirm` from a new
-  SSH session — which the bot opens itself, through the hub
-  ([dead-man](#keeping-access-the-dead-man-and-input-confirm),
-  [below](#managing-the-ru-relays-through-the-hub)).
-- **Health.** In the fallback mode, a relay forwarding to a name of the set (or a relay without an
-  agent) whose hairpin probe fails gets the level **🛟 «behind the hub, not reachable directly»**:
-  moving into it, and from it back to 🟢, **alerts nobody**. Its agent is still asked — through the
-  hub — so its status stays fresh and a pending input filter is confirmed. The mode switched off and
-  the relay still unreachable — an ordinary 🔴 with its alert.
-- **Anomaly detection** loses the IP signal: all traffic through the hub arrives from the hub's IP,
-  and its source IPs are excluded like any relay's. While the mode is on, IP anomalies are not seen.
-
-Not done here: an automatic switch on health.
-
-### Managing the RU relays through the hub
-
-The TSPU cuts SSH from the main server to the RU relays too. The hub still reaches both, so the
-bot manages them **through the hub**:
+The TSPU cuts SSH from the main server to the relays in Russia too. A relay abroad still reaches both, so
+the bot manages them **through it**:
 
 ```
-bot ──ssh (jump key)──▶ hub sshd ──-W ru1:22──▶ ru1 sshd ──▶ vpn-relay-agent
-     pinned hub key                    pinned ru1 key, the agent key, forced command
+bot ──ssh (jump key)──▶ he2 sshd ──-W ru1:22──▶ ru1 sshd ──▶ vpn-relay-agent
+     pinned he2 key                    pinned ru1 key, the agent key, forced command
 ```
 
-- **When.** A relay goes through the hub when its card says **«🛟 Через hub: вкл»**
-  (`relays.via_hub`, schema v47 — always), and **every relay but a hub while the fallback mode is
-  on** (automatically, no flag). A hub is always reached directly. A relay behind the hub with no
-  hub (or a hub without an agent) is refused with a clear message, not a timeout. The card says how
-  the agent is reached: «SSH к агенту — через hub … (флаг «через hub» | режим фолбэка)».
+- **When.** Always for a relay whose card says **«🛟 Управлять через другой relay: вкл»** (`relays.via_hub`), and —
+  automatically, without the flag — for **every relay that is not external while the DNS names are at a
+  spare**. An external relay is always reached directly.
+- **Through which one.** The spare in use, else the first live external relay in the admin's order; when it
+  does not let the call pass, the next one. When none does, a relay without the flag is asked **directly**
+  (main may reach it again already); one with the flag is refused with a clear message, not a timeout. The
+  card says how the agent is reached.
 - **The ssh.** One `ssh` with a `ProxyCommand` — a second, fully pinned `ssh` (`-F /dev/null`, the
-  same option set, the **jump key**, the hub's own `HostKeyAlias` and pinned host key,
+  same option set, the **jump key**, the external relay's own `HostKeyAlias` and pinned host key,
   `StrictHostKeyChecking=yes` always) that only does `-W <relay ssh_host>:<ssh_port>`. Not `-J`:
   ProxyJump starts the jump ssh with defaults (`~/.ssh`, any identity) that cannot be pinned. The
   relay's hop is exactly a direct call: the agent key, its own alias and pinned key (TOFU on a
-  pairing). The ProxyCommand runs in `/bin/sh` (the bot's own `$SHELL` is nologin). The hub's hop
-  logs at `INFO`, so a refusal is named: «hub не пускает к …» (not in its permitopen) or «hub не
-  достучался до …».
-- **The hub's line.** The hub's agent keeps ONE line for the jump key in root's authorized_keys:
+  pairing). The ProxyCommand runs in `/bin/sh` (the bot's own `$SHELL` is nologin). The first hop
+  logs at `INFO`, so a refusal is named: not in its permitopen, or it could not reach the relay.
+- **The jump line.** The agent of **every external relay** keeps ONE line for the jump key in root's
+  authorized_keys, so any of them can take over:
 
   ```
   restrict,port-forwarding,permitopen="<ssh_host>:<ssh_port>"[,permitopen="…"],command="/bin/false" ssh-ed25519 <jump key> vpn-bot-relay-jump
@@ -1893,28 +1603,28 @@ bot ──ssh (jump key)──▶ hub sshd ──-W ru1:22──▶ ru1 sshd ─
 
   `restrict` (no pty, no agent/X11 forwarding), port forwarding back — but only to the listed
   relays' sshd — and `/bin/false` for a session: no shell. **`permitopen` limits only local
-  forwarding**: with port forwarding on, a key could also open listeners on the hub (`-R`: a TCP
+  forwarding**: with port forwarding on, a key could also open listeners there (`-R`: a TCP
   port on loopback, a root-owned Unix socket at a new path), and no authorized_keys option forbids
   that (`permitlisten` does not cover Unix sockets and has no `none`). So every relay's sshd forwards
   **local TCP only** (Unix-socket forwarding off in both directions — `permitopen` already refuses
   socket paths it does not list, so that part is defense in depth): `deploy.sh` installs `/etc/ssh/sshd_config.d/00-vpnrelay-forwarding.conf`
   (`AllowTcpForwarding local`, `AllowStreamLocalForwarding no`; `-R` is off for everyone on a
-  relay), the host check holds it in effect, and the hub's agent refuses `jump` until `sshd -T`
-  shows it — a hub installed but not deployed since gets no jump line (update it first). `permitopen` lists **exactly** the
-  relays with an agent that are behind the hub. The bot writes it (`jump key=… open=…`, or
-  `jump-off` when nothing is behind the hub) whenever that set changes — the flag, the mode
-  switched on/off, a hub given or taken (its line goes with the role), a pairing, a detach, a
-  delete — and before the first call through the hub after a restart. The client refuses a
-  target that is not in that list before any process starts; a hub that refuses the forward
-  anyway (re-installed, edited by hand) gets its line written again, once. The agent's own line —
+  relay), the host check holds it in effect, and the agent refuses `jump` until `sshd -T` shows it — a relay
+  installed but not deployed since gets no jump line (update it first). `permitopen` lists **exactly** the
+  relays with an agent that may need it: those with the flag, those behind a spare now, and while the
+  failover is in use every relay in Russia. The bot writes it (`jump key=… open=…`, or `jump-off` when there
+  is none) whenever that set changes — the flag, a switch of the names, another place of a relay, a pairing,
+  a detach, a delete — and before the first call through that relay after a restart. A relay
+  that no call goes through any more (moved to «in Russia», the flag) loses its line. The client refuses a
+  target that is not in that list before any process starts; a relay that refuses the forward anyway
+  (re-installed, edited by hand) gets its line written again, once. The agent's own line —
   `restrict,command="vpn-relay-agent"` — is untouched: it can never be a jump.
-- **A pairing during the ban** (the fallback mode on, or attaching an agent to a relay «через
-  hub») says `hello` through the hub: the hub's line opens that address for the pairing (and
+- **A pairing during the ban** (the names at a spare, or attaching an agent to a relay with the flag)
+  says `hello` through an external relay: its jump line opens that address for the pairing (and
   closes it again if the pairing fails). The outside checks from the main server cannot pass then,
   so the relay's own `vpn-relay-apply check` (TCP to its upstream on every forwarded port, TLS),
-  asked through the hub with the key the hello just learned, stands in for them (the result says
-  «relay's own check, via hub»).
-- **The input filter.** A session through the hub is a NEW ssh session on the relay. When `status`
+  asked the same way with the key the hello just learned, stands in for them (the result says so).
+- **The input filter.** A session through another relay is a NEW ssh session on the relay. When `status`
   reports `PENDING CONFIRM`, the bot sends `input-confirm` (after an update, in the health loop, or
   «🛡 Подтвердить входной фильтр» on the card) — main's probe is not needed
   ([dead-man](#keeping-access-the-dead-man-and-input-confirm)).
