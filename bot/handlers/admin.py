@@ -83,6 +83,7 @@ from bot.handlers.keys import ADMIN_KEYS_PAGE_SIZE, load_list_page, protocol_off
 from bot.keyboards.common import cancel_keyboard, confirm_cancel_keyboard
 from bot.keyboards.keys import VALID_FINGERPRINTS, expiry_choice_keyboard, fp_choice_keyboard, key_actions_keyboard, keys_list_keyboard, mtu_choice_keyboard
 from bot.messages import awg_config_filename, safe_callback_answer, safe_edit_message_text, send_config_with_qr
+from bot.notice_buttons import DISMISS_CALLBACKS
 from bot.pagination import MAX_PAGE, page_offset, split_page
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimitExceeded, RateLimiter
@@ -177,28 +178,21 @@ async def admin_command(message: Message, state: FSMContext, services: Services)
         await answer_message_error(message, exc)
 
 
-@router.callback_query(F.data == "admin:anomaly:dismiss")
-async def anomaly_alert_dismiss(callback: CallbackQuery) -> None:
-    """Delete the anomaly alert message for the admin who clicked the button."""
+@router.callback_query(F.data.in_(DISMISS_CALLBACKS))
+async def notice_dismiss(callback: CallbackQuery) -> None:
+    """«✅ Понял» under a message the bot sent by itself (bot/notice_buttons.py): it goes away for
+    the admin who pressed it. Telegram deletes nothing older than two days: such a one stays,
+    without its buttons."""
     if not await ensure_private_callback(callback):
         return
     await safe_callback_answer(callback)
     if callback.message is None or isinstance(callback.message, InaccessibleMessage):
         return
-    with suppress(TelegramBadRequest):
+    try:
         await callback.message.delete()
-
-
-@router.callback_query(F.data == "admin:warp:alert:dismiss")
-async def warp_alert_dismiss(callback: CallbackQuery) -> None:
-    """Delete the WARP tunnel alert message for the admin who clicked the button."""
-    if not await ensure_private_callback(callback):
-        return
-    await safe_callback_answer(callback)
-    if callback.message is None or isinstance(callback.message, InaccessibleMessage):
-        return
-    with suppress(TelegramBadRequest):
-        await callback.message.delete()
+    except TelegramBadRequest:
+        with suppress(TelegramBadRequest):
+            await callback.message.edit_reply_markup(reply_markup=None)
 
 
 @router.callback_query(F.data == "admin:panel")

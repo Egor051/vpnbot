@@ -194,7 +194,7 @@ async def test_a_window_is_chosen_from_the_list(world: World) -> None:
     for data in ("pkg:win", "pkg:winh"):  # both buttons of an old message
         callback = Callback(data)
         await screen.window_menu(callback, fsm(), services)  # type: ignore[arg-type]
-        assert (await world.svc.settings()) == PackagesSettings("off", 3, 2), "it moves nothing"
+        assert (await world.svc.settings()) == PackagesSettings("manual", 3, 2), "it moves nothing"
     _, buttons = _shown(callback)
     assert buttons["pkg:ws:3:2"] == "✅ 06:00" and buttons["pkg:ws:0:2"] == "⛔ 03:00"
     starts = [data for data in buttons if data.startswith("pkg:ws:")]
@@ -204,7 +204,7 @@ async def test_a_window_is_chosen_from_the_list(world: World) -> None:
     assert "pkg:ws:3:4" in _shown(callback)[1] and (await world.svc.settings()).window_hours == 2
     taken = Callback("pkg:ws:5:4")
     await screen.window_set(taken, fsm(), services)  # type: ignore[arg-type]
-    assert (await world.svc.settings()) == PackagesSettings("off", 5, 4)
+    assert (await world.svc.settings()) == PackagesSettings("manual", 5, 4)
     assert "08:00–12:00 МСК (05:00–09:00 UTC)" in _shown(taken)[0]
 
 

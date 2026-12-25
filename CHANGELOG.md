@@ -6,7 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **«🔔 Уведомления» on «📦 Пакеты ОС»** (docs/packages.md#notifications): what the bot writes about by itself, apart
+  from what it installs and from who installs the security updates — everything, one message a day about all
+  servers with the important news at once, only the important, or nothing. While the bot installed the security
+  updates, the notices could not be switched off at all. Under each one: «✅ Понял» (deletes it) and «🔔 Настроить».
+- **What went wrong last is on the packages screen** with ⚠️: a run that failed or whose end is unknown, a relay
+  without traffic after it, a scheduled reboot that was skipped — until the next run goes well.
+
+### Changed
+
+- **The packages tell only what is important by default, on servers that already run too**: an installation the bot
+  started failed or its result is unknown, no traffic through a relay after it, a scheduled reboot skipped or
+  blocked, security updates about to go back to Ubuntu or given back. «Все» brings the rest as before. A run an
+  admin started always reports in its own message.
+- **The packages mode has two values, «вручную» and «security — сам, в окне».** The earlier «выкл», «только
+  уведомлять» and «по подтверждению» read as «вручную»; nothing is installed by the change, and who installs the
+  security updates stays as it was.
+
 ### Fixed
+
+- **The list of updates is not told again because an installation made it shorter.**
+- **A report of a packages run that Telegram did not take is kept and sent later**, with the time it happened.
+  The end of a run on a relay was lost then.
+- **The report of the bot's own packages run on main named it a self-check with deviations.** It says what was
+  installed, or that the installation failed and where it stopped.
 
 - **«Отправьте …» goes away once it is answered, everywhere** (bot/input_prompt.py). Seven typed steps deleted
   their prompt, the others left it in the chat: the names of a certificate, the Cloudflare tokens, the DNS

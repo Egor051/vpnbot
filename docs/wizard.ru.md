@@ -470,8 +470,8 @@ geodata Xray — отдельный запуск (`component=geodata`). Бот �
   кнопкой «🔁 Безопасный ребут».
 - **rollback**: нет — у apt нет отмены; так и говорит, запуск завершается неудачей.
 
-Опасный: TOTP (`wizard_packages`) перед планом и перед apply. Настройка (выкл / уведомлять / по подтверждению / авто
-security в окне) и relay: [packages.ru.md](packages.ru.md).
+Опасный: TOTP (`wizard_packages`) перед планом и перед apply. Режим (вручную / security — сам,
+в окне), уровень уведомлений и relay: [packages.ru.md](packages.ru.md).
 
 ### 🛰 Relay
 

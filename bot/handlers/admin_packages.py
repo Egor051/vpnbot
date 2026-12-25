@@ -42,6 +42,7 @@ from bot.packages_plan_views import (
     relays_plan_text,
 )
 from bot import packages_security_views as security_views
+from bot.packages_notice_views import level_name, levels_keyboard, levels_text
 from bot.packages_question import FILE_NAME, message_part, question
 from bot.packages_views import (
     ago_text,
@@ -65,6 +66,7 @@ from services.errors import InvalidOperation, ServiceError
 from services.package_labels import ICONS, RISKS, checked_name
 from services.package_security import BOT
 from services.packages import ALL_SCOPES, MODES, HostPackages, PackagesService, RunningChain
+from services.packages_notices import LEVELS
 from services.wizard import WizardService
 from utils.display_time import when
 from utils.formatting import h
@@ -102,7 +104,7 @@ async def _show_menu(callback: CallbackQuery, service: PackagesService, notice: 
     main = await service.main()
     relays = await service.relays_overview()
     settings = await service.settings()
-    await safe_edit_message_text(callback.message, packages_text(main, relays, settings, notice),
+    await safe_edit_message_text(callback.message, packages_text(main, relays, settings, notice, await service.troubles()),
                                  reply_markup=packages_keyboard(main, relays, settings))
 
 
@@ -149,7 +151,8 @@ async def packages_host(callback: CallbackQuery, services: Services) -> None:
         await _host(service, target)  # still there: a refusal after the answer below would not be seen
         await safe_callback_answer(callback)
         host, name = await _listed(service, callback.from_user.id, target, kept=len(parts) > 3)
-        await safe_edit_message_text(callback.message, host_text(host, name, page=page),
+        trouble = (await service.troubles()).get(host.key) if host is not None else None
+        await safe_edit_message_text(callback.message, host_text(host, name, page=page, trouble=trouble),
                                      reply_markup=host_keyboard(host, target, page))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -415,7 +418,7 @@ async def packages_queue(callback: CallbackQuery, state: FSMContext, services: S
 
 @router.callback_query(F.data == "pkg:mode")
 async def packages_settings(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """The mode: the next one (TOTP: auto installs without asking). The window is a list of its
+    """The mode: the other one (TOTP: auto installs without asking). The window is a list of its
     own (bot/handlers/admin_schedule.py)."""
     try:
         if not await _guard(callback, services):
@@ -432,6 +435,33 @@ async def packages_settings(callback: CallbackQuery, state: FSMContext, services
         settings = await service.set_mode(callback.from_user.id, MODES[(MODES.index(current.mode) + 1) % len(MODES)])
         await safe_callback_answer(callback, t("packages_mode_set", mode=mode_text(settings.mode, await service.mode_idle())))
         await _show_menu(callback, service)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+# ── «🔔 Уведомления»: what the bot tells of by itself ────────────────────────
+@router.callback_query(F.data == "pkg:ntf")
+async def packages_notices(callback: CallbackQuery, services: Services) -> None:
+    try:
+        if not await _guard(callback, services):
+            return
+        await safe_callback_answer(callback)
+        settings = await _service(services).settings()
+        await safe_edit_message_text(callback.message, levels_text(settings), reply_markup=levels_keyboard(settings))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(rf"^pkg:ntf:({'|'.join(LEVELS)})$"))
+async def packages_notices_set(callback: CallbackQuery, services: Services) -> None:
+    """The level (no code: it installs nothing and opens nothing; the change is audited)."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None and callback.from_user is not None
+        settings = await _service(services).set_notices(callback.from_user.id, callback.data.rsplit(":", 1)[-1])
+        await safe_callback_answer(callback, t("packages_notices_set", level=level_name(settings.notices)))
+        await safe_edit_message_text(callback.message, levels_text(settings), reply_markup=levels_keyboard(settings))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

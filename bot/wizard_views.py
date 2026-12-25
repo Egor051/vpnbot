@@ -219,7 +219,7 @@ def rollback_list_text(run: WizardRun, snap: StatusSnapshot) -> str:
     return "\n".join(lines)
 
 
-def _items_block(items: list[Item]) -> str:
+def items_block(items: list[Item]) -> str:
     order = {"red": 0, "yellow": 1, "green": 2}
     return "\n".join(
         f"{LEVEL_ICONS[i.level]} <b>{h(say_check(i.key))}</b>: {h(say(i.text))}" for i in sorted(items, key=lambda i: order[i.level])
@@ -236,13 +236,13 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
             level: sum(1 for i in snap.items if i.level == level) for level in ("green", "yellow", "red")
         }
         lines.append(t("wizard_selfcheck_counts", green=counts["green"], yellow=counts["yellow"], red=counts["red"]))
-        lines += ["", _items_block(snap.items)]
+        lines += ["", items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
         lines.append(t("wizard_dump_ready"))
     elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core") and snap.helper_steps:
         lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
         if snap.items:
-            lines += ["", _items_block(snap.items)]
+            lines += ["", items_block(snap.items)]
         if snap.result_text:
             lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
     elif snap.result_text:
@@ -281,7 +281,7 @@ def scheduled_alert_text(run: WizardRun, snap: StatusSnapshot) -> str:
         return postboot_alert_text(run, snap)
     if run.state != "succeeded":
         return t("wizard_scheduled_failed", id=run.id, state=state_label(run.state))
-    return "\n".join([t("wizard_scheduled_alert", id=run.id), "", _items_block(snap.deviations)])
+    return "\n".join([t("wizard_scheduled_alert", id=run.id), "", items_block(snap.deviations)])
 
 
 def postboot_alert_text(run: WizardRun, snap: StatusSnapshot) -> str:
@@ -296,7 +296,7 @@ def postboot_alert_text(run: WizardRun, snap: StatusSnapshot) -> str:
         level: sum(1 for i in snap.items if i.level == level) for level in ("green", "yellow", "red")
     }
     lines.append(t("wizard_selfcheck_counts", green=counts["green"], yellow=counts["yellow"], red=counts["red"]))
-    lines += ["", _items_block(snap.deviations) if snap.deviations else t("wizard_postboot_all_green")]
+    lines += ["", items_block(snap.deviations) if snap.deviations else t("wizard_postboot_all_green")]
     return "\n".join(lines)
 
 

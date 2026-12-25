@@ -103,6 +103,7 @@ from bot.keyboards import warp_split_keyboard as kb_split
 from bot.keyboards import warp_split_sources_keyboard as kb_src
 from bot import cert_views as cv
 from bot import site_views as sv
+from bot import packages_notice_views as nv
 from bot import packages_views as pv
 from bot import nav, totp_gate, wizard_views as wv
 from services.cert import CertStatus
@@ -113,7 +114,8 @@ from services.geo_serving import ServedFile, Serving
 from services.miniapp import MiniAppState, PageCheck, Wizard
 from services.routing_admin import RoutingOverview, RoutingRow
 from services.routing_profiles import STARTER, RoutingProfile, RoutingSettings
-from services.packages import HostPackages, PackagesNotice, PackagesSettings
+from services.packages import HostPackages, PackagesSettings
+from services.packages_notices import PackagesDigest, PackagesEvent, PackagesNotice
 from services.site import SiteStatus
 from models.dto import WizardRun
 from i18n import use_locale
@@ -515,10 +517,13 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("packages_main", lambda: pv.host_keyboard(_pkg_host(reboot=True), "main"), None),
     ("packages_relay", lambda: pv.host_keyboard(_pkg_host(relay_id=3), "3"), None),
     *[
-        (f"packages_notice:{kind}:{mode}", lambda kind=kind, mode=mode: pv.notice_keyboard(
-            PackagesNotice(kind, _pkg_host(reboot=True), PackagesSettings(mode=mode))), None)
-        for kind in ("updates", "reboot") for mode in ("notify", "confirm", "auto_security")
+        (f"packages_notice:{kind}", lambda kind=kind: nv.notice_keyboard(
+            PackagesNotice(kind, _pkg_host(reboot=True), PackagesSettings())), None)
+        for kind in ("updates", "reboot", "reboot_blocked", "reboot_skipped", "security_due", "security_back")
     ],
+    ("packages_notice_event", lambda: nv.notice_keyboard(PackagesEvent("security_moved", 5, "r3", 3, owner="bot")), None),
+    ("packages_notice_digest", lambda: nv.notice_keyboard(PackagesDigest(PackagesSettings(), ())), None),
+    ("packages_notices", lambda: nv.levels_keyboard(PackagesSettings()), None),
     ("cert_screen_candidate", lambda: cv.screen_keyboard(CertStatus({"adopted": False, "candidate": "example.net"})), None),
     ("cert_screen_adopted", lambda: cv.screen_keyboard(CertStatus({
         "adopted": True, "domain": "example.net",
@@ -699,7 +704,7 @@ ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_war
                  admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 # Handlers that need no role: they only delete the alert message they sit under.
-NO_ROLE_NEEDED = {"anomaly_alert_dismiss", "warp_alert_dismiss"}
+NO_ROLE_NEEDED = {"notice_dismiss"}
 
 
 def _calls_a_guard(fn: ast.AST, helpers: dict[str, ast.AST], depth: int = 0) -> bool:

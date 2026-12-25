@@ -6,15 +6,17 @@ host: the deploy installs everything below on both roles.
 
 Russian version: [packages.ru.md](packages.ru.md).
 
-**The setting is off by default.** Until it is changed (and with it «выкл»), nothing is told and
-nothing is installed; the screen and its buttons work in any mode.
+**By default the bot installs nothing by itself** and tells only [what is important](#notifications). What is
+installed and what the bot writes about are two separate settings; the screen and its buttons work with any of
+them.
 
 ## Where it is
 
 Wizard → «📦 Пакеты ОС»: one line per host (main and each relay with an agent) — the updates by their
 [labels](#the-labels) and the security ones among them, a broken apt source, unattended-upgrades, a reboot required, an upgrade that did not
-finish, and how long ago it was checked — then the mode and the window. «🔃 Обновить экран» reads it all
-again. A host's screen lists every package — its label, its name, `installed version → new version` and what the
+finish, and how long ago it was checked — what went wrong last (⚠️: a run
+that failed or whose end is unknown, a scheduled reboot that was skipped), the mode, the window and the level of the
+notifications. «🔃 Обновить экран» reads it all again. A host's screen lists every package — its label, its name, `installed version → new version` and what the
 update means for this host —, the red ones first, page by page; then the sources that did not answer, unattended-upgrades'
 last runs and a reboot required (and why), with:
 
@@ -31,6 +33,7 @@ last runs and a reboot required (and why), with:
 | «⬆️ Все relay сразу» (in the menu) | every managed relay, ONE AT A TIME: the set, then the plan with [the order](#the-order-of-the-servers), then a report for each |
 | «🏷 Метки» (in the menu) | [your own labels](#a-label-of-your-own) |
 | «🔒 Security ставит: …» (in the menu) | [who installs the security updates](#who-installs-the-security-updates), Ubuntu or the bot |
+| «🔔 Уведомления: …» (in the menu) | [what the bot writes about by itself](#notifications) |
 
 Whatever a button leaves out (another label, a held package) stays in the list. A set that has nothing to
 install has no button.
@@ -42,7 +45,7 @@ how many packages stay.
 Each start asks for TOTP when it is on: main's run is the wizard mode `packages` (TOTP `wizard_packages`
 before the plan and again before «✅ Применить»), a relay's run is `packages_relay`, a change of the mode
 or the window and a label of your own are `packages_settings`, who installs the security updates is
-`packages_security`.
+`packages_security`. The level of the notifications asks for no code.
 
 ## The labels
 
@@ -132,14 +135,48 @@ verdict stays as it is. After a relay's report the bot takes the new summary its
 
 | Mode | What happens |
 |---|---|
-| `выкл` (default) | nothing is told, nothing is installed by the bot |
-| `только уведомлять` | a new set of updates is told once per host (a set = its packages and versions; the same set is never told twice); a reboot required is told once per reasons |
-| `по подтверждению` | the same notices, with the buttons that start the run |
-| `авто security в окне` | security updates are installed by the bot in the window (any hour, length 1, 2, 3, 4 or 6 h; default 03:00–05:00 UTC), once a day per host — main through the wizard, the relays one at a time (each starts only while the window is open and the mode is still this one; the ones left when it closes go in the next window); everything else is told with its buttons. **Where Ubuntu installs them, this mode does nothing**, and the screens say so: «ничего не делает: security ставит Ubuntu» ([who installs them](#who-installs-the-security-updates)) |
+| `вручную` (default) | the bot installs nothing by itself |
+| `security — сам, в окне` | security updates are installed by the bot in the window (any hour, length 1, 2, 3, 4 or 6 h; default 03:00–05:00 UTC), once a day per host — main through the wizard, the relays one at a time (each starts only while the window is open and the mode is still this one; the ones left when it closes go in the next window). **Where Ubuntu installs them, this mode does nothing**, and the screens say so: «ничего не делает: security ставит Ubuntu» ([who installs them](#who-installs-the-security-updates)) |
+
+The modes `выкл`, `только уведомлять` and `по подтверждению` of earlier versions read as `вручную`: what they
+differed in is the level of the [notifications](#notifications) now.
 
 «🔧 Окно обновлений» is a list of starts in the bot's [time zone](timezone.md); the window itself is kept in
 UTC. One into which the scheduled reboot of any server falls is not accepted, and the nearest free one is
 offered: [the window and the reboots](timezone.md#the-window-and-the-reboots).
+
+### Notifications
+
+«🔔 Уведомления» on the packages screen: what the bot writes about by itself, whatever the mode is and whoever
+installs the security updates. A superadmin changes it, without a TOTP code; the change is audited.
+
+| Level | What comes |
+|---|---|
+| 🔔 Все | everything, at once |
+| 📋 Сводка раз в день | what is important — at once; the rest — in one message about all servers, in the morning (from 09:00 in the bot's [time zone](timezone.md)) and only when something changed |
+| ❗ Только важное (default) | only what is important |
+| 🔕 Выключены | nothing |
+
+| Important | The rest |
+|---|---|
+| an installation the bot started failed, or did not start | a new set of updates (a set = its packages and versions) |
+| its result is unknown | a reboot is required |
+| no traffic passes through the relay after it | the bot installed security updates |
+| a report of a failure was wrong (it is corrected) | the check before an installation has remarks, though there is nothing to install |
+| a scheduled reboot was skipped because the packages are not finished | a relay that could not be reached got the choice of who installs the security updates |
+| a reboot is blocked: amneziawg is not built for the new kernel | |
+| a server gives the security updates back to Ubuntu in two days, or has given them back | |
+
+- **The level is `❗ Только важное` after an update from an earlier version too.** `🔔 Все` is only ever chosen.
+- **A run you started always reports**, in its own message, at every level.
+- **What a level kept quiet counts as shown.** A louder level brings nothing old: the state itself is on the
+  packages screen, where a failure and a skipped reboot stand with ⚠️ until the next run goes well (with `🔕` that is
+  the only place).
+- **The list that is left after an installation is not news**: it is shorter only because something was installed.
+- Each piece of news comes once (`schema_meta` `packages_notice`, `packages_told`), also across a restart of the
+  bot. It counts as told only when at least one admin received it: while Telegram is down it is kept, and goes
+  out at a later pass (every 10 minutes) with the time it happened.
+- Under every message: what can be done about it, «✅ Понял» (deletes the message) and «🔔 Настроить».
 
 ### The scheduled reboot
 
@@ -156,16 +193,14 @@ back. That is asked at the slot, not read from the last report: once `dkms autoi
 the module, the next slot reboots. A relay's slot asks the same engine
 ([relay.md](relay.md#scheduled-reboot)). Check: `systemctl cat even-day-reboot.service` shows the
 `ExecCondition=` line; `journalctl -u even-day-reboot.service` shows a skipped run with its reason. A reboot skipped because the
-packages are not finished is told to the superadmins once, in every mode, with «🩹 Доделать»
-(`/var/lib/vpn-pkg-update/reboot-skip.json`).
-
-A notice counts as told only when at least one admin received it. When Telegram is down, the notice is
-sent again at the bot's next pass (every 10 minutes).
+packages are not finished is told to the superadmins once, with «🩹 Доделать»
+(`/var/lib/vpn-pkg-update/reboot-skip.json`), at every [level](#notifications) but `🔕`; one that is skipped for the
+kernel is told as a blocked reboot.
 
 ### unattended-upgrades
 
 Where unattended-upgrades is **enabled**, it installs the security updates itself, daily — the bot does
-not race it: the automatic security run of `авто security в окне` is skipped on that host. What it
+not race it: the automatic security run of `security — сам, в окне` is skipped on that host. What it
 installed is shown (its log), and the reboot it leaves required is caught like any other: one notice per
 set of reasons. A run started by hand still works there: if unattended-upgrades holds the dpkg lock at
 that moment, the run is refused with that reason (or waits for it, `DPkg::Lock::Timeout=120`).
@@ -185,20 +220,20 @@ so neither an upgrade of the package nor a deploy resets the choice. Back to Ubu
 After writing it the program asks apt what is in force; when another file outranks ours, ours is taken away
 again and the change is reported as failed.
 
-**A relay that cannot be reached** shows «⏳ ждёт» and gets the choice as soon as it answers (the bot tells
-you then), also after a restart of the bot. One with an older agent (below 20) shows «⬆️ сначала обновите агент
+**A relay that cannot be reached** shows «⏳ ждёт» and gets the choice as soon as it answers, also after a restart of the bot. One with an older agent (below 20) shows «⬆️ сначала обновите агент
 relay» and gets it after «⬆️ Обновить агент». A relay added later takes the choice over. One that
 refused is asked again a day later; main is changed again only by you.
 
 **While the bot installs:**
 
-- the mode is «авто security в окне» whatever is stored; changing it is refused until Ubuntu has the updates
+- the mode is «security — сам, в окне» whatever is stored; changing it is refused until Ubuntu has the updates
   back, and then the stored one is in force again;
 - what it installs without asking is a setting of its own, by [labels](#the-labels): «🟢 🟡 🔴», «🟢 🟡»
   (the default) or «🟢». The rest is only told, with «⬆️ Только security» for you to press. A package whose
   group needs a higher label waits with it ([what goes together](#what-goes-together));
 - a run that finds nothing to install says nothing, and is not repeated until the updates change; one that
-  installed something is reported, on main as well.
+  installed something is reported as the [level](#notifications) says, on main as well. With `🔕` a failed one is not
+  told either: the screen warns of that when you choose it.
 
 ### The guard on the server itself
 
@@ -208,8 +243,8 @@ the bot installs the security updates, the server **gives them back to Ubuntu by
 - some wait and no security update was installed for 7 days — by anybody, 🔴 ones included; or
 - there was no usable check of the packages for 7 days, so nobody knows what waits.
 
-The bot reminds you two days before («⏰ …»), and tells you when it happened, as soon as it reads that server —
-in every mode. It does not take the updates again on its own: only a new «🤖 Поручить боту заново» does. The
+The bot reminds you two days before («⏰ …»), and tells you when it happened, as soon as it reads that server (at
+every [level](#notifications) but `🔕`). It does not take the updates again on its own: only a new «🤖 Поручить боту заново» does. The
 guard is a program of its own (`scripts/vpn-pkg-security`) that needs only the daily check's result, so
 it works also after a rollback to a version of the bot that knows nothing about this choice, and on a relay
 whose bot is gone. Uninstalling a relay, or taking its agent off the bot, gives the updates back to Ubuntu at once.
@@ -281,7 +316,8 @@ kernel GRUB boots next).
 
 ### After the run
 
-A reboot required (`/var/run/reboot-required` + `.pkgs`) is told with its reasons, with «🔁 Безопасный
+A reboot required (`/var/run/reboot-required` + `.pkgs`) is on the screen with its reasons, and told as the
+[level](#notifications) says, with «🔁 Безопасный
 ребут» on main ([reboot.md](reboot.md): the preflight, the drain, the report after the boot). A relay is
 not rebooted by this screen: it reboots in its scheduled slot ([relay.md](relay.md#scheduled-reboot)),
 which waits while `vpn-pkg-update.service` runs.
@@ -312,7 +348,7 @@ which waits while `vpn-pkg-update.service` runs.
 
 ## Audit
 
-`packages_settings_changed`, `packages_security_changed` (who installs the security updates),
+`packages_settings_changed` (the mode, the window, the level of the notifications), `packages_security_changed` (who installs the security updates),
 `packages_security_auto` (what the bot installs without asking), `relay_packages_security` (the choice brought to
 a relay, or refused by it), `packages_label_changed`, `relay_packages_upgrade` (started or refused, with the reason),
 `relay_packages_done` (the verdict; `corrected` — one that came after «failed»), `relay_packages_queued`,
@@ -320,13 +356,14 @@ a relay, or refused by it), `packages_label_changed`, `relay_packages_upgrade` (
 
 ## Turning it off, rolling it back
 
-- **The behaviour:** the mode «выкл» (the default) — no notice, no automatic run. The daily check
+- **The behaviour:** the mode «вручную» (the default) — no automatic run; «🔕» — no notice. The daily check
   still runs; it only reads (apt-get update and a simulation).
 - **The security updates:** «🔒 Security ставит: бот» → «↩️ Вернуть Ubuntu» — before a rollback of the code, if the
   bot installs them. Forgotten: the guard of each server gives them back within 7 days, or at once by hand,
   `sudo vpn-pkg-security set --owner ubuntu --choice $(date +%s)`.
 - **The code:** revert the commit and redeploy. The bot no longer shows the screen and ignores
-  `schema_meta` `packages_settings`, `packages_risk` and `packages_security`. The files the deploy installed stay on the host
+  `schema_meta` `packages_settings`, `packages_risk`, `packages_security` and `packages_told`. A version that has the
+  screen but not the levels reads the mode «вручную» as «выкл» and installs nothing by itself. The files the deploy installed stay on the host
   (`vpn-pkg-check.service` / `.timer`, `vpn-pkg-security.service` / `.timer`, `vpn-pkg-update`, `vpn-pkg-security`,
   `vpn-bot-wizard-packages`): Phase 1 lists them
   as unaccounted (a `WARN`, never fatal, [host-state.md](host-state.md#files-nothing-accounts-for)), and

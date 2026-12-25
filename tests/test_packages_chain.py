@@ -383,7 +383,7 @@ def rep(kind: str, **over: Any) -> RelayRunReport:
 
 async def test_the_end_is_a_new_message_and_the_first_one_says_so() -> None:
     bot = Bot()
-    reporter = PackagesReporter(bot, {1})  # type: ignore[arg-type]
+    reporter = PackagesReporter(bot)  # type: ignore[arg-type]
     assert await reporter(rep("progress", run={"step": "upgrade", "done": 1, "planned": 9})) is None
     assert [m for m, _ in bot.edits] == [20] and bot.sent == []
     assert await reporter(rep("done", run={"state": "ok", "installed": ["a"]})) == (10, 901)
@@ -395,17 +395,16 @@ async def test_the_end_is_a_new_message_and_the_first_one_says_so() -> None:
 @pytest.mark.parametrize("can_edit", [True, False], ids=["edited", "sent_anew"])
 async def test_a_correction_goes_into_the_wrong_report(can_edit: bool) -> None:
     bot = Bot(can_edit=can_edit)
-    reporter = PackagesReporter(bot, {1})  # type: ignore[arg-type]
+    reporter = PackagesReporter(bot)  # type: ignore[arg-type]
     where = await reporter(rep("corrected", run={"state": "ok", "installed": []}, message_id=555))
     said = bot.edits if can_edit else bot.sent
     assert where == ((10, 555) if can_edit else (10, 901)) and len(said) == 1
     assert t("packages_relay_corrected") in said[0][1]
 
 
-async def test_a_run_of_the_window_is_told_to_every_admin() -> None:
+async def test_a_run_of_the_window_never_comes_here() -> None:
+    """It is a notice, at the level the admin chose (tests/test_packages_notices.py)."""
     bot = Bot()
-    reporter = PackagesReporter(bot, {1, 2})  # type: ignore[arg-type]
-    await reporter(rep("progress", chat_id=None, message_id=None))
+    with pytest.raises(ValueError, match="notice"):
+        await PackagesReporter(bot)(rep("done", chat_id=None, message_id=None, run=unit_gone_run({"step": "upgrade"})))  # type: ignore[arg-type]
     assert bot.sent == []
-    assert await reporter(rep("done", chat_id=None, message_id=None, run=unit_gone_run({"step": "upgrade"}))) is None
-    assert sorted(chat for chat, _ in bot.sent) == [1, 2]

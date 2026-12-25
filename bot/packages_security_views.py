@@ -17,7 +17,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from bot import nav
 from i18n import t
 from services.package_security import BOT, UBUNTU, HostSecurity, HostState, SecurityChoice, host_state_text
-from services.packages import HostPackages, PackagesNotice, PackagesSettings
+from services.packages import HostPackages, PackagesSettings
 from services.service_text import say
 from utils.display_time import clock_range, when
 from utils.formatting import h
@@ -138,12 +138,11 @@ def updates_lines(host: HostPackages, settings: PackagesSettings) -> list[str]:
     return lines
 
 
-def notice_text(notice: PackagesNotice) -> str:
-    """``security_back``, ``security_due``, ``security_moved``."""
-    host, name = notice.host, h(notice.host.host)
-    if notice.kind == "security_moved":
-        return t("packages_notice_security_moved", name=name, who=owner_name(notice.settings.security.owner))
+def due_notice(host: HostPackages) -> str:
     facts = host.guard or HostSecurity(UBUNTU)
-    if notice.kind == "security_due":
-        return t("packages_notice_security_due", name=name, when=when(facts.due_at), n=host.security_total)
-    return t("packages_notice_security_back", name=name, when=when(facts.restored_at), why=_why_text(facts))
+    return t("packages_notice_security_due", name=h(host.host), when=when(facts.due_at), n=host.security_total)
+
+
+def back_notice(host: HostPackages) -> str:
+    facts = host.guard or HostSecurity(UBUNTU)
+    return t("packages_notice_security_back", name=h(host.host), when=when(facts.restored_at), why=_why_text(facts))
