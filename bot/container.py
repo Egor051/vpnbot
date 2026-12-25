@@ -9,6 +9,7 @@ from services.announcements import AnnouncementService
 from services.audit import AuditService
 from services.awg import AwgService
 from services.backend_health import BackendHealth
+from services.backend_recovery import BackendRecovery
 from services.dashboard import DashboardService
 from services.host_check import HostCheckMonitor
 from services.hysteria import HysteriaService
@@ -130,6 +131,9 @@ class Services:
     # reads /var/lib/vpn-bot-host-check/last.json, alerts on a change. None only in
     # lightweight test doubles; HOST_CHECK_INTERVAL gates the loop in main.py.
     host_check: HostCheckMonitor | None = None
+    # Brings Xray, AWG and SOCKS5 back after a fault (services/backend_recovery.py); the
+    # «🔁 Проверить сейчас» of the diagnostics. None only in lightweight test doubles.
+    backend_recovery: BackendRecovery | None = None
     # The SSH port migration (SSH_PORT, scripts/vpn-bot-ssh-port): tells the
     # superadmins when phase 1 starts (with «Подтвердить») and when it is done; the
     # button runs the helper's confirm. None only in lightweight test doubles.

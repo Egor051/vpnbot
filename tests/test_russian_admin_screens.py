@@ -62,7 +62,7 @@ def diagnostics() -> str:
         item("failed", "nginx.service: not active (rc=3)"),
         item("warning", "xray.service: systemctl did not answer within 5 s"),
         item("warning", "Skipped revocations since last restart: 2",
-                  details="Auto-revoke or expiry-revoke was skipped because a backend was degraded. Check logs for key_id details."),
+                  details="Some automatic revocations were skipped while a backend was in trouble. Expired keys are revoked at the next expiry check; keys named in anomaly alerts are revoked from their card."),
     )), disabled_modules=[])
 
 

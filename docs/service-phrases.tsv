@@ -41,7 +41,7 @@ scripts/vpn-relay-agent:1521	sni_not_dns_name	Карточка relay, «Обно
 scripts/vpn-relay-agent:1536	check_sni_did_not_pass_vpn	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the check with sni={sni} did not pass (vpn-relay-apply exit {returncode}), .env put back: {out}	проверка с SNI {sni} не прошла (код {returncode}), прежние настройки возвращены. {out}
 scripts/vpn-relay-agent:1545,1605	vpn_relay_failover_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the switch of the way stopped with exit {rc}	проверка путей на relay завершилась с ошибкой (код {rc})
 scripts/vpn-relay-agent:1547	failover	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the switch of the way: {error}	переключение пути: {error}
-scripts/vpn-relay-agent:1602	probe	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	probe: {error}	проверка апстрима: {error}
+scripts/vpn-relay-agent:1602	probe	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	probe: {error}	проверка пути: {error}
 scripts/vpn-relay-agent:1648	vpn_relay_apply_apply_exit_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=off — .env put back ({restored}): {out}	входной фильтр не выключился (код {returncode}), прежние настройки: {restored}. {out}
 scripts/vpn-relay-agent:1663	vpn_relay_apply_apply_exit_relay_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=on — the live .env applied again ({restored}): {out}	входной фильтр не включился (код {returncode}), прежние настройки: {restored}. {out}
 scripts/vpn-relay-agent:1702	update_unit_ended_without_result_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the update unit ended without a result (exit {returncode}): {out}	обновление оборвалось и не сообщило результат (код {returncode}). {out}
@@ -152,9 +152,9 @@ scripts/vpn-relay-agent:3247	relay_uninstalled	Карточка relay, «Обн�
 scripts/vpn-relay-agent:3248	pre_install_relay_kept	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	; the pre-install relay is kept in {backups}	. Прежние настройки сохранены в {backups}
 scripts/vpn-relay-agent:3273	arguments_not_accepted_request_comes_from	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	arguments are not accepted; the request comes from SSH_ORIGINAL_COMMAND	агент не принимает аргументы: запрос приходит только по SSH
 scripts/vpn-relay-agent:3281	refused	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	refused: {exc}	отказ: {exc}
-scripts/vpn-relay-failover:302	another_run_progress	Карточка relay: путь к main и переключение; оповещения	another run is in progress	проверка апстримов уже идёт. Повторите через минуту
+scripts/vpn-relay-failover:302	another_run_progress	Карточка relay: путь к main и переключение; оповещения	another run is in progress	проверка путей уже идёт. Повторите через минуту
 scripts/vpn-relay-failover:330	not_dns_name	Карточка relay: путь к main и переключение; оповещения	{what} is not a DNS name	{what}: это не имя DNS
-scripts/vpn-relay-failover:346	upstream_host	Карточка relay: путь к main и переключение; оповещения	an upstream's host	адрес апстрима
+scripts/vpn-relay-failover:346	upstream_host	Карточка relay: путь к main и переключение; оповещения	an upstream's host	адрес запасного сервера
 scripts/vpn-relay-failover:351	not_number	Карточка relay: путь к main и переключение; оповещения	{name} is not a number	{name}: нужно число
 scripts/vpn-relay-failover:354	not	Карточка relay: путь к main и переключение; оповещения	{name} is not {low}..{high}	{name}: нужно число от {low} до {high}
 scripts/vpn-relay-failover:363	return_not_0	Карточка relay: путь к main и переключение; оповещения	return is not 0 or {min_return}..{max_return}	время возврата: 0 или от {min_return} до {max_return} секунд
@@ -166,7 +166,7 @@ scripts/vpn-relay-failover:390	via_wants_id_host	Карточка relay: пут�
 scripts/vpn-relay-failover:415,441,593	timed_out	Карточка relay: путь к main и переключение; оповещения	timed out	время ожидания вышло
 scripts/vpn-relay-failover:434	selftest_loopback_only		selftest: loopback only	—
 scripts/vpn-relay-failover:480	body_ended_bytes_early	Карточка relay: путь к main и переключение; оповещения	the body ended {length} bytes early	ответ оборвался: не хватило {length} байт
-scripts/vpn-relay-failover:669	no_live_upstream	Карточка relay: путь к main и переключение; оповещения	no live upstream	нет ни одного живого апстрима
+scripts/vpn-relay-failover:669	no_live_upstream	Карточка relay: путь к main и переключение; оповещения	no live upstream	не отвечает ни main, ни один запасной сервер
 scripts/vpn-relay-failover:705	vpn_relay_netcheck_gave_no_answer		vpn-relay-netcheck gave no answer (exit {returncode}): {out}	—
 scripts/vpn-relay-failover:730	exit_2	Карточка relay: путь к main и переключение; оповещения	exit {returncode}	код выхода {returncode}
 scripts/vpn-relay-failover:806,940,1004,1063	name_does_not_resolve	Карточка relay: путь к main и переключение; оповещения	the name does not resolve	имя не находится в DNS
@@ -1995,7 +1995,7 @@ scripts/wizard/vpn-bot-wizard-reboot:394	cannot_arm_reboot_timer	Мастер н
 scripts/wizard/vpn-bot-wizard-reboot:400	reboot_fires_timer	Мастер настройки: безопасный ребут	the reboot fires in {delay} s ({unit}.timer)	перезагрузка через {delay} с ({unit}.timer)
 scripts/wizard/vpn-bot-wizard-reboot:407	timer	Мастер настройки: безопасный ребут	{timer_unit}.timer is {out}	{timer_unit}.timer: {out}
 scripts/wizard/vpn-bot-wizard-reboot:408	unknown	Мастер настройки: безопасный ребут	unknown	неизвестно
-scripts/wizard/vpn-bot-wizard-reboot:412	reboot_utc_into_report_comes_after	Мастер настройки: безопасный ребут	reboot at {fires_at} UTC into {kernel}; the report comes after the boot	перезагрузка в {fires_at} UTC, ядро {kernel}. Отчёт придёт после запуска
+scripts/wizard/vpn-bot-wizard-reboot:412	reboot_utc_into_report_comes_after	Мастер настройки: безопасный ребут	reboot at {fires_at} UTC into {kernel}; the report comes after the boot	перезагрузка в {fires_at}, ядро {kernel}. Отчёт придёт после запуска
 scripts/wizard/vpn-bot-wizard-reboot:414	default_kernel	Мастер настройки: безопасный ребут	the default kernel	по умолчанию
 scripts/wizard/vpn-bot-wizard-reboot:425	reboot_not_scheduled	Мастер настройки: безопасный ребут	the reboot is not scheduled	перезагрузка отменена
 scripts/wizard/vpn-bot-wizard-reboot:432	usage_vpn_bot_wizard_reboot_fire		usage: vpn-bot-wizard-reboot fire --run N	—
@@ -2716,16 +2716,16 @@ services/health.py:229	systemctl_did_not_answer_within	Диагностика п
 services/health.py:236	active_2	Диагностика при запуске и в админке	{service_name}: active	{service_name}: работает
 services/health.py:242	not_active_rc	Диагностика при запуске и в админке	{service_name}: not active (rc={returncode})	{service_name}: не работает (код {returncode})
 services/health.py:267	skipped_revocations_since_last_restart	Диагностика при запуске и в админке	Skipped revocations since last restart: {skipped}	Пропущено отзывов доступа с последнего перезапуска: {skipped}
-services/health.py:268	auto_revoke_expiry_revoke_skipped_because	Диагностика при запуске и в админке	Auto-revoke or expiry-revoke was skipped because a backend was degraded. Check logs for key_id details.	Автоматический отзыв доступа пропущен: протокол был в состоянии ошибки. Какие это ключи — в логе (key_id).
-services/backend_health.py:11	startup_reconciliation_failed	Диагностика: почему протокол работает с ограничениями	startup reconciliation failed	при запуске бота не удалось сверить ключи с базой. Перезапустите бота
-services/backend_health.py:12	startup_drift_reconciliation_failed	Диагностика: почему протокол работает с ограничениями	startup drift reconciliation failed	при запуске бота не удалось сверить конфиг с базой. Перезапустите бота
-services/backend_health.py:13	post_apply_mark_active_failed_compensation	Диагностика: почему протокол работает с ограничениями	post-apply mark_active failed and compensation failed	новый ключ применён, но не записан в базу, и убрать его не удалось. Проверьте конфиг и перезапустите бота
-services/backend_health.py:14	startup_pending_apply_mark_active_failed	Диагностика: почему протокол работает с ограничениями	startup pending_apply mark_active failed and rollback failed	доступ применён, но не записан в базу, и убрать его не удалось. Проверьте конфиг и перезапустите бота
-services/backend_health.py:15	startup_pending_apply_rollback_succeeded_but	Диагностика: почему протокол работает с ограничениями	startup pending_apply rollback succeeded but DB status update failed	доступ убран с сервера, но база это не записала. Перезапустите бота
-services/backend_health.py:16	ambiguous_orphan_client_xray_config	Диагностика: почему протокол работает с ограничениями	ambiguous orphan client in Xray config	в конфиге Xray есть ключ, которого нет в базе. Удалите его из конфига и перезапустите бота
-services/backend_health.py:17	ambiguous_orphan_awg_config_peer	Диагностика: почему протокол работает с ограничениями	ambiguous orphan AWG config peer	в конфиге AWG есть ключ, которого нет в базе. Удалите его из конфига и перезапустите бота
-services/backend_health.py:18	ambiguous_orphan_awg_runtime_peer	Диагностика: почему протокол работает с ограничениями	ambiguous orphan AWG runtime peer	в работающем AWG есть ключ, которого нет в базе. Перезапустите AWG, потом бота
-services/backend_health.py:19	bot_managed_orphan_awg_config_peer	Диагностика: почему протокол работает с ограничениями	bot-managed orphan AWG config peer has no public key	в конфиге AWG есть ключ бота без открытого ключа. Удалите его из конфига и перезапустите бота
+services/health.py:268	auto_revoke_expiry_revoke_skipped_because	Диагностика при запуске и в админке	Some automatic revocations were skipped while a backend was in trouble. Expired keys are revoked at the next expiry check; keys named in anomaly alerts are revoked from their card.	Часть автоматических отзывов пропущена: протокол был в состоянии ошибки. Истёкшие ключи бот отзовёт при ближайшей проверке сроков; ключи из предупреждений об аномалиях отзовите в их карточке.
+services/backend_health.py:11	startup_reconciliation_failed	Диагностика: почему протокол работает с ограничениями	startup reconciliation failed	не удалось сверить ключи с базой
+services/backend_health.py:12	startup_drift_reconciliation_failed	Диагностика: почему протокол работает с ограничениями	startup drift reconciliation failed	не удалось сверить конфиг с базой
+services/backend_health.py:13	post_apply_mark_active_failed_compensation	Диагностика: почему протокол работает с ограничениями	post-apply mark_active failed and compensation failed	новый ключ применён, но не записан в базу, и убрать его не удалось
+services/backend_health.py:14	startup_pending_apply_mark_active_failed	Диагностика: почему протокол работает с ограничениями	startup pending_apply mark_active failed and rollback failed	доступ применён, но не записан в базу, и убрать его не удалось
+services/backend_health.py:15	startup_pending_apply_rollback_succeeded_but	Диагностика: почему протокол работает с ограничениями	startup pending_apply rollback succeeded but DB status update failed	доступ убран с сервера, но база это не записала
+services/backend_health.py:16	ambiguous_orphan_client_xray_config	Диагностика: почему протокол работает с ограничениями	ambiguous orphan client in Xray config	в конфиге Xray есть клиент, которого нет в базе бота
+services/backend_health.py:17	ambiguous_orphan_awg_config_peer	Диагностика: почему протокол работает с ограничениями	ambiguous orphan AWG config peer	в конфиге AWG есть клиент, которого нет в базе бота
+services/backend_health.py:18	ambiguous_orphan_awg_runtime_peer	Диагностика: почему протокол работает с ограничениями	ambiguous orphan AWG runtime peer	в работающем AWG есть клиент, которого нет в базе бота
+services/backend_health.py:19	bot_managed_orphan_awg_config_peer	Диагностика: почему протокол работает с ограничениями	bot-managed orphan AWG config peer has no public key	в конфиге AWG есть запись бота без открытого ключа
 services/backend_health.py:20	hy2_auth_healthz_does_not_answer	Диагностика: почему протокол работает с ограничениями	hy2_auth /healthz does not answer	служба hy2_auth не отвечает. Проверьте, что она запущена
 services/ssh_port.py:100	not_port_3		not a port: {value}	—
 services/ssh_port.py:108	not_json_2	SSH-порт	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}

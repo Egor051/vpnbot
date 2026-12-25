@@ -2372,7 +2372,7 @@ PHRASES: dict[str, str] = {
     "svc_active_2": "{service_name}: active",
     "svc_not_active_rc": "{service_name}: not active (rc={returncode})",
     "svc_skipped_revocations_since_last_restart": "Skipped revocations since last restart: {skipped}",
-    "svc_auto_revoke_expiry_revoke_skipped_because": "Auto-revoke or expiry-revoke was skipped because a backend was degraded. Check logs for key_id details.",
+    "svc_auto_revoke_expiry_revoke_skipped_because": "Some automatic revocations were skipped while a backend was in trouble. Expired keys are revoked at the next expiry check; keys named in anomaly alerts are revoked from their card.",
     # services/backend_health.py
     "svc_startup_reconciliation_failed": "startup reconciliation failed",
     "svc_startup_drift_reconciliation_failed": "startup drift reconciliation failed",

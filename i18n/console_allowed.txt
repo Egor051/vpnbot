@@ -57,24 +57,6 @@ svc_apt_get_update | название шага, который выполняе�
 svc_dpkg_configure_a | название шага, который выполняет хелпер
 
 [долг]
-# PR-2: самовосстановление Xray, SOCKS5 и AWG.
-backend_degraded_blocked | PR-2: бот проверяет службу сам и пишет, когда следующая попытка
-block_action_warning | PR-2: неснятый доступ бот снимает повторно сам
-unblock_manual_check | PR-2: «🔁 Проверить сейчас» вместо ручной проверки
-unblock_vpn_check_warning | PR-2: «🔁 Проверить сейчас» вместо ручной проверки
-user_blocked_with_errors | PR-2: «🔁 Проверить сейчас» вместо ручной проверки
-module_disabled_partial | PR-2: неснятый доступ бот снимает повторно сам
-svc_startup_reconciliation_failed | PR-2: сверку повторяет бот
-svc_startup_drift_reconciliation_failed | PR-2: сверку повторяет бот
-svc_post_apply_mark_active_failed_compensation | PR-2: сверку повторяет бот
-svc_startup_pending_apply_mark_active_failed | PR-2: сверку повторяет бот
-svc_startup_pending_apply_rollback_succeeded_but | PR-2: сверку повторяет бот
-svc_ambiguous_orphan_client_xray_config | PR-2: «🗑 Убрать из конфига» и «🔁 Проверить снова»
-svc_ambiguous_orphan_awg_config_peer | PR-2: «🗑 Убрать из конфига» и «🔁 Проверить снова»
-svc_ambiguous_orphan_awg_runtime_peer | PR-2: «🗑 Убрать из конфига» и «🔁 Проверить снова»
-svc_bot_managed_orphan_awg_config_peer | PR-2: «🗑 Убрать из конфига» и «🔁 Проверить снова»
-svc_auto_revoke_expiry_revoke_skipped_because | PR-2: пропущенный отзыв бот повторяет после восстановления
-
 # PR-3: «⚙️ Параметры».
 module_env_off_alert | PR-3: флаг включает кнопка
 svc_nothing_applied_either_raise_warp_split | PR-3: предел меняется в «⚙️ Параметры» → WARP

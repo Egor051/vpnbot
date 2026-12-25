@@ -38,7 +38,8 @@ from bot.container import Services
 from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
-from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.backend_health_views import TelegramRecoveryNotifier
+from bot.handlers import admin, admin_backup, admin_packages, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -93,7 +94,8 @@ from services.auto_refresh import LiveRefreshManager
 from services.announcements import AnnouncementService
 from services.audit import AuditService
 from services.awg import AwgService
-from services.backend_health import HY2_AUTH_SILENT, STARTUP_FAILED, BackendHealth
+from services.backend_health import HY2_AUTH_SILENT, STARTUP_FAILED, BackendHealth, BackendType
+from services.backend_recovery import BackendRecovery, RecoveryTarget
 from services.dashboard import DashboardService
 from services.hysteria import HysteriaService
 from services.key_bundle_views import KeyBundleViewService
@@ -1271,6 +1273,37 @@ async def _build_app(
     # reported after a safe reboot, after any other boot as «📨 Отчёт после загрузки» says.
     postboot_service = PostbootService(wizard=wizard_service, store=db, audit=audit_service)
 
+    # Xray, AWG and SOCKS5 come back by themselves (services/backend_recovery.py): the start's
+    # reconcile again, with pauses, while a backend is marked as degraded.
+    recovery_targets: dict[BackendType, RecoveryTarget] = {
+        VpnKeyType.XRAY: RecoveryTarget(
+            "xray", settings.xray_service_name, xray_service.startup_reconcile, config=settings.xray_config_path
+        ),
+        VpnKeyType.AWG: RecoveryTarget(
+            "awg", f"awg-quick@{settings.awg_interface}", awg_service.startup_reconcile,
+            interface=settings.awg_interface, config=settings.awg_config_path,
+        ),
+    }
+    if settings.socks5_enabled:
+        recovery_targets[ProxyAccessType.SOCKS5] = RecoveryTarget(
+            "socks5", settings.socks5_service_name, socks5_service.reconcile_socks5_state
+        )
+
+    async def _units_in_work() -> bool:
+        # The wizard's execute phase and a protocol's removal stop and start units on purpose.
+        run = await wizard_service.active()
+        return protocol_uninstall_service.running or (run is not None and run.phase == "execute")
+
+    backend_recovery = BackendRecovery(
+        health=backend_health,
+        targets=recovery_targets,
+        systemd=systemctl,
+        store=db,
+        module_on=protocol_modules_service.is_enabled,
+        busy=_units_in_work,
+        can_start=not settings.privilege_helpers_enabled,
+    )
+
     # «🧭 Первичная настройка» (services/first_setup.py): walks the superadmin from a bare
     # install to a working protocol through the services above — never a second way.
     first_setup_service = FirstSetupService(
@@ -1329,6 +1362,7 @@ async def _build_app(
         hysteria_health_probe=hysteria_health_probe,
         protocol_uninstall=protocol_uninstall_service,
         host_check=host_check_monitor,
+        backend_recovery=backend_recovery,
         ssh_port=ssh_port_monitor,
         relay_hardening=relay_hardening_monitor,
         sshd_override=sshd_override_monitor,
@@ -1425,6 +1459,9 @@ async def _build_app(
     ip_change_service.bot = bot
     compromise_service.bot = bot
     host_check_monitor.bot = bot
+    backend_recovery.notifier = TelegramRecoveryNotifier(
+        bot=bot, admin_ids=settings.admin_ids, can_start=not settings.privilege_helpers_enabled
+    )
     ssh_port_monitor.bot = bot
     relay_hardening_monitor.bot = bot
     sshd_override_monitor.bot = bot
@@ -1523,6 +1560,7 @@ async def _build_app(
     dp.include_router(ssh_port.router)
     dp.include_router(relay_hardening.router)
     dp.include_router(relay_sshd.router)
+    dp.include_router(backend_buttons.router)
     dp.include_router(ufw.router)
     dp.include_router(admin_wizard.router)
     dp.include_router(admin_cert.router)
@@ -1614,13 +1652,16 @@ async def _startup_reconcile_keys(services: Services) -> None:
         socks5_summary = {"checked": 0, "recovered": 0, "failed": 0}
     backend_health = getattr(services, "backend_health", None)
     if backend_health is not None:
-        if xray_summary.get("failed", 0):
+        # A reconcile that knows why it failed has marked the backend itself (an unknown client,
+        # with its name and its button): the general reason only where there is none.
+        marked = {status.backend_type for status in backend_health.snapshot() if status.degraded}
+        if xray_summary.get("failed", 0) and VpnKeyType.XRAY not in marked:
             backend_health.mark_degraded(VpnKeyType.XRAY, STARTUP_FAILED)
-        if awg_summary.get("failed", 0):
+        if awg_summary.get("failed", 0) and VpnKeyType.AWG not in marked:
             backend_health.mark_degraded(VpnKeyType.AWG, STARTUP_FAILED)
         if mtproto_summary.get("fatal", 0):
             backend_health.mark_degraded(ProxyAccessType.MTPROTO, STARTUP_FAILED)
-        if socks5_summary.get("failed", 0):
+        if socks5_summary.get("failed", 0) and ProxyAccessType.SOCKS5 not in marked:
             backend_health.mark_degraded(ProxyAccessType.SOCKS5, STARTUP_FAILED)
     logger.info(
         "Startup access reconciliation: xray=%s xray_labels=%s awg=%s mtproto=%s socks5=%s",

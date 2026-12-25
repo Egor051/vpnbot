@@ -1106,8 +1106,8 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
     # Admin-panel screens (block/unblock reports, the module toggle itself).
     admin_only = {
         "unblock_no_auto_fix",
-        "unblock_vpn_check_warning",
-        "user_blocked_with_errors",
+        # «🗑 Убрать из конфига» (superadmin): what the TOTP code confirms.
+        "dangerous_backend_unknown_remove",
         "modules_panel_title",
         "module_disable_confirm1",
         "aio_panel_title",

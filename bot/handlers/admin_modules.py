@@ -3,7 +3,7 @@ import logging
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.container import Services
 from bot.guards import require_superadmin
@@ -168,19 +168,29 @@ async def admin_module_disable_exec(callback: CallbackQuery, services: Services,
     await safe_callback_answer(callback, t("module_disabling"))
     try:
         label = PROTOCOL_DISPLAY.get(name, name)
+        await _bring_back(services, name)
         deleted, failed = await services.modules.disable_protocol(name, callback.from_user.id)
         modules = await services.modules.get_all()
         text = t("module_disabled_ok", label=label, deleted=deleted)
         if failed > 0:
             text += "\n\n" + t("module_disabled_partial", failed=failed)
         text += await _relays_follow(services, name)
-        await safe_edit_message_text(
-            callback.message,
-            text,
-            reply_markup=_panel_markup(services, modules),
-        )
+        markup = _panel_markup(services, modules)
+        if failed > 0:
+            again = InlineKeyboardButton(text=t("btn_module_disable_again"), callback_data=f"admin:module:disable:{name}:exec")
+            markup = InlineKeyboardMarkup(inline_keyboard=[[again], *markup.inline_keyboard])
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await _failed_after_answer(callback, services, exc, name, "disable")
+
+
+async def _bring_back(services: Services, name: str) -> None:
+    """A degraded backend refuses the revocations the disable is about to ask for, and once the
+    module is off the background leaves it alone (services/backend_recovery.py): one check first."""
+    recovery = getattr(services, "backend_recovery", None)
+    backend = next((b for b, target in recovery.targets.items() if target.module == name), None) if recovery else None
+    if recovery is not None and backend is not None and services.backend_health.mark_of(backend) is not None:
+        await recovery.check_one(backend)
 
 
 async def _failed_after_answer(callback: CallbackQuery, services: Services, exc: Exception, name: str, verb: str) -> None:

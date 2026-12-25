@@ -54,6 +54,7 @@ async def main() -> None:
     from bot.fsm.ttl_storage import TTLMemoryStorage, fsm_cleanup_loop
     from bot.handlers.admin_bundles import runner as bundle_reconcile_runner
     from services.anomaly_detection import anomaly_detection_loop
+    from services.backend_recovery import backend_recovery_loop
     from services.host_check import host_check_loop
     from services.ssh_port import ssh_port_loop
     from services.ufw import ufw_deadman_loop
@@ -84,6 +85,7 @@ async def main() -> None:
         moderator_menus_task: asyncio.Task[int] | None = None
         warp_split_feeds_task: asyncio.Task[None] | None = None
         relay_health_task: asyncio.Task[None] | None = None
+        backend_recovery_task: asyncio.Task[None] | None = None
         host_check_task: asyncio.Task[None] | None = None
         ssh_port_task: asyncio.Task[None] | None = None
         ufw_deadman_task: asyncio.Task[None] | None = None
@@ -193,6 +195,12 @@ async def main() -> None:
                     )
                 else:
                     logger.warning("Relay health monitor not started: XRAY_SNI is empty")
+            # Xray, AWG and SOCKS5 marked as degraded are reconciled again until they pass
+            # (docs/operations.md, "A backend in trouble").
+            if services.backend_recovery is not None:
+                backend_recovery_task = asyncio.create_task(
+                    backend_recovery_loop(services.backend_recovery), name="backend-recovery"
+                )
             # Host invariants: what vpn-bot-host-check.timer (and every deploy) last
             # wrote to /var/lib/vpn-bot-host-check/last.json; an alert on a change.
             if settings.host_check_interval > 0 and services.host_check is not None:
@@ -333,6 +341,9 @@ async def main() -> None:
             if relay_health_task is not None:
                 relay_health_task.cancel()
                 await asyncio.gather(relay_health_task, return_exceptions=True)
+            if backend_recovery_task is not None:
+                backend_recovery_task.cancel()
+                await asyncio.gather(backend_recovery_task, return_exceptions=True)
             if host_check_task is not None:
                 host_check_task.cancel()
                 await asyncio.gather(host_check_task, return_exceptions=True)
