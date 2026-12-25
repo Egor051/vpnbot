@@ -68,6 +68,7 @@ RELAYS = "r"  # the list of relays
 CARD = "c"  # a relay's card
 DNS = "n"  # «🌐 DNS-записи»
 HISTORY = "h"  # the wizard's history
+PARAMS = "m"  # «⚙️ Параметры»
 
 MARK = "~"
 SUFFIX = MARK + WIZARD
@@ -113,9 +114,17 @@ BACKUP = Section(("bkp:",), {WIZARD: "wiz:menu", OPS: "admin:grp:ops"}, default=
 QUEUES = Section(("admin:reqs", "admin:req:", "admin:approve:", "admin:reject:", "admin:trial"),
                  {ROUTING: "admin:grp:people", PANEL: "admin:panel", DASHBOARD: "admin:dashboard"})
 MONITORING = Section(("admin:diagnostics", "admin:audit", "bh:"), {ROUTING: "admin:grp:mon", DASHBOARD: "admin:dashboard"})
-TOKEN = Section(("cert:token", "cert:tok:"), {ROUTING: "cert:menu", DNS: "dns:zones"})
+TOKEN = Section(("cert:token", "cert:tok:"), {ROUTING: "cert:menu", DNS: "dns:zones", PARAMS: "cert:menu"})
+# What «⚙️ Параметры» does not change itself but leads to: the wizard's screens of the certificate
+# (with the DNS records under it), the address and the domain, the relays' SSH port, the protocols.
+CERT = Section(("cert:menu", "cert:issue", "cert:names", "cert:wild", "cert:go:", "cert:adopt", "dns:"),
+               {WIZARD: "wiz:menu", PARAMS: "prm:menu"}, default=WIZARD)
+ADDRESS = Section(("ipc:",), {WIZARD: "wiz:menu", PARAMS: "prm:menu"}, default=WIZARD)
+DOMAIN = Section(("dom:",), {WIZARD: "wiz:menu", PARAMS: "prm:menu"}, default=WIZARD)
+SSH_PORT = Section(("admin:sshp",), {WIZARD: "wiz:menu", PARAMS: "prm:menu"}, default=WIZARD)
+MODULES = Section(("admin:modules", "admin:module:"), {ROUTING: "admin:grp:infra", PARAMS: "prm:menu"})
 RUN = Section(("wiz:run:",), {WIZARD: "wiz:menu", HISTORY: "wiz:hist:0"}, default=WIZARD)
-SECTIONS = (RELAY, SERVERS, SCHEDULE, BACKUP, QUEUES, MONITORING, TOKEN, RUN)
+SECTIONS = (RELAY, SERVERS, SCHEDULE, BACKUP, QUEUES, MONITORING, TOKEN, RUN, CERT, ADDRESS, DOMAIN, SSH_PORT, MODULES)
 
 LETTERS = frozenset(letter for section in SECTIONS for letter in section.exits if letter)
 _PATH_RE = re.compile(rf"[{''.join(sorted(LETTERS))}]{{1,{MAX_PATH}}}")

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
+from config.settings_catalog import PARAMETERS
 from utils.mtproto_secret import DD as MTPROTO_SECRET_DD
 from utils.mtproto_secret import INVALID as MTPROTO_SECRET_INVALID
 from utils.mtproto_secret import MtprotoSecret
@@ -52,14 +53,9 @@ LEGACY_OFFSITE_ENV_VARS: tuple[str, ...] = (
 # The largest value an SQLite INTEGER column holds (users.telegram_user_id).
 _SQLITE_MAX_INTEGER = 2**63 - 1
 
-# KEY_EXPIRY_NOTIFY_DAYS: a reminder further ahead than KEY_MAX_TRIAL_DAYS' own
-# ceiling means nothing, and a huge value overflowed timedelta in the expiry loop.
-KEY_EXPIRY_NOTIFY_DAYS_MAX = 3650
-
-
 # SERVER_FLAG_EMOJI is a display decoration, not data: a short cap keeps a typo
 # (a whole sentence pasted into it) from bloating every link name.
-SERVER_FLAG_EMOJI_MAX_CHARS = 16
+SERVER_FLAG_EMOJI_MAX_CHARS = PARAMETERS["SERVER_FLAG_EMOJI"].maximum
 
 
 def _required(name: str) -> str:
@@ -133,6 +129,29 @@ def _choice(name: str, default: str, allowed: set[str]) -> str:
     return value
 
 
+# The parameters the owner changes from the bot: factory values and ranges come from
+# config/settings_catalog.py, their one source (the screen shows the same row).
+def _param_int(name: str, default: int | None = None) -> int:
+    parameter = PARAMETERS[name]
+    factory = parameter.default if default is None else default
+    assert isinstance(factory, int)
+    return _int_range(name, factory, parameter.minimum, parameter.maximum)
+
+
+def _param_bool(name: str) -> bool:
+    return _bool(name, PARAMETERS[name].default is True)
+
+
+def _param_choice(name: str) -> str:
+    return _choice(name, str(PARAMETERS[name].default), set(PARAMETERS[name].choices))
+
+
+def _param_days(name: str) -> tuple[int, ...]:
+    parameter = PARAMETERS[name]
+    assert isinstance(parameter.default, tuple)
+    return _int_list_positive(name, parameter.default, parameter.maximum)
+
+
 def _non_empty(name: str, value: str) -> str:
     if not value:
         raise SettingsError(f"Не задана обязательная переменная окружения {name}")
@@ -178,7 +197,7 @@ def _ip2asn_db_path() -> Path:
     return Path(value)
 
 
-IP_DRIFT_CHECK_INTERVAL_MIN = 60
+IP_DRIFT_CHECK_INTERVAL_MIN = PARAMETERS["IP_DRIFT_CHECK_INTERVAL"].floor
 
 
 def _ip_drift_check_interval() -> int:
@@ -188,7 +207,7 @@ def _ip_drift_check_interval() -> int:
     seconds would hammer it on a 1-vCPU host. Never fatal: 1 to 59 is raised to 60
     with a WARNING — a bot that ran with it before still starts.
     """
-    value = _int_range("IP_DRIFT_CHECK_INTERVAL", 600, 0, 86400)
+    value = _param_int("IP_DRIFT_CHECK_INTERVAL")
     if 0 < value < IP_DRIFT_CHECK_INTERVAL_MIN:
         logger.warning(
             "IP_DRIFT_CHECK_INTERVAL=%d is below the minimum: using %d s (0 turns the check off)",
@@ -1157,7 +1176,7 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         _no_control_chars("XRAY_SPIDER_X_POOL", spider_x_path)
         if not spider_x_path.startswith("/"):
             raise SettingsError("XRAY_SPIDER_X_POOL: каждый путь должен начинаться с '/'")
-    anomaly_hysteria2_max_conn = _int_range("ANOMALY_HYSTERIA2_MAX_CONN", 0, 0, 10000)
+    anomaly_hysteria2_max_conn = _param_int("ANOMALY_HYSTERIA2_MAX_CONN")
     # ANOMALY_UNIQUE_NETS defaults to the (deprecated) ANOMALY_MIN_UNIQUE_IPS so
     # an operator's existing threshold tuning carries over unchanged.
     anomaly_min_unique_ips = _int_range("ANOMALY_MIN_UNIQUE_IPS", 3, 1, 1000)
@@ -1169,7 +1188,7 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
             "ANOMALY_HYSTERIA2_MAX_CONN>0 требует HYSTERIA2_STATS_SECRET "
             "(проверка одновременных подключений Hysteria2 использует Traffic Stats API)"
         )
-    server_flag_emoji = _server_flag_emoji("SERVER_FLAG_EMOJI", _optional("SERVER_FLAG_EMOJI", "🇫🇮"))
+    server_flag_emoji = _server_flag_emoji("SERVER_FLAG_EMOJI", _optional("SERVER_FLAG_EMOJI", str(PARAMETERS["SERVER_FLAG_EMOJI"].default)))
     # Legacy RELAY_*: only WHICH are set (never parsed — garbage there must not stop
     # the bot); see LEGACY_RELAY_ENV_VARS.
     relay_env_vars = tuple(name for name in LEGACY_RELAY_ENV_VARS if name in os.environ)
@@ -1199,11 +1218,7 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         ),
         xray_sni=_no_control_chars("XRAY_SNI", _optional("XRAY_SNI") or _optional("XRAY_SERVER_NAME")),
         xray_flow=_no_control_chars("XRAY_FLOW", _optional("XRAY_FLOW", "xtls-rprx-vision")),
-        xray_fingerprint=_choice(
-            "XRAY_FINGERPRINT",
-            "chrome",
-            {"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized", "randomizedalpn", "randomizednoalpn"},
-        ),
+        xray_fingerprint=_param_choice("XRAY_FINGERPRINT"),
         xray_network_type=_choice("XRAY_NETWORK_TYPE", "tcp", {"tcp", "raw"}),
         xray_short_id=xray_short_id,
         xray_manage_short_ids=xray_manage_short_ids,
@@ -1219,7 +1234,7 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
             {"auto", "packet-up", "stream-up", "stream-one"},
         ),
         xray_spider_x_pool=xray_spider_x_pool,
-        xray_spider_x_rotation_hours=_int_range("XRAY_SPIDER_X_ROTATION_HOURS", 0, 0, 720),
+        xray_spider_x_rotation_hours=_param_int("XRAY_SPIDER_X_ROTATION_HOURS"),
         awg_config_path=Path(_optional("AWG_CONFIG_PATH", "/etc/amnezia/amneziawg/awg0.conf")),
         awg_interface=_optional("AWG_INTERFACE", "awg0"),
         awg_network=awg_network,
@@ -1234,17 +1249,17 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         awg_allowed_ips=_no_control_chars("AWG_ALLOWED_IPS", _optional("AWG_ALLOWED_IPS", "0.0.0.0/0, ::/0")),
         awg_persistent_keepalive=_int_range("AWG_PERSISTENT_KEEPALIVE", 25, 0, 86400),
         awg_use_preshared_key=_bool("AWG_USE_PRESHARED_KEY", True),
-        awg_stats_interval=_int_range("AWG_STATS_INTERVAL", 60, 0, 3600),
-        xray_stats_interval=_int_range("XRAY_STATS_INTERVAL", 60, 0, 3600),
+        awg_stats_interval=_param_int("AWG_STATS_INTERVAL"),
+        xray_stats_interval=_param_int("XRAY_STATS_INTERVAL"),
         default_proxy_type=_optional("DEFAULT_PROXY_TYPE"),
         default_proxy_host=_optional("DEFAULT_PROXY_HOST"),
         default_proxy_port=_optional_int_range("DEFAULT_PROXY_PORT", 1, 65535),
         default_proxy_login=_optional("DEFAULT_PROXY_LOGIN"),
         default_proxy_password=_optional("DEFAULT_PROXY_PASSWORD"),
         default_proxy_note=_optional("DEFAULT_PROXY_NOTE"),
-        audit_retention_days=_int_range("AUDIT_RETENTION_DAYS", 180, 0, 3650),
-        config_backup_keep_last=_int_range("CONFIG_BACKUP_KEEP_LAST", 20, 1, 500),
-        xray_config_backup_keep=_int_range("XRAY_CONFIG_BACKUP_KEEP", 10, 1, 500),
+        audit_retention_days=_param_int("AUDIT_RETENTION_DAYS"),
+        config_backup_keep_last=_param_int("CONFIG_BACKUP_KEEP_LAST"),
+        xray_config_backup_keep=_param_int("XRAY_CONFIG_BACKUP_KEEP"),
         socks5_enabled=socks5_enabled,
         socks5_host=_no_control_chars("SOCKS5_HOST", socks5_host),
         socks5_port=socks5_port,
@@ -1280,28 +1295,28 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         mtproto_workers=_int_range("MTPROTO_WORKERS", 1, 1, 1024),
         mtproto_apply_timeout_seconds=_int_range("MTPROTO_APPLY_TIMEOUT_SECONDS", 10, 1, 3600),
         mtproto_rollback_on_apply_failure=_bool("MTPROTO_ROLLBACK_ON_APPLY_FAILURE", True),
-        mtproto_keep_last_backups=_int_range("MTPROTO_KEEP_LAST_BACKUPS", 10, 0, 1000),
+        mtproto_keep_last_backups=_param_int("MTPROTO_KEEP_LAST_BACKUPS"),
         health_port=_optional_int_range("HEALTH_PORT", 1, 65535),
         health_host=_optional("HEALTH_HOST", "127.0.0.1") or "127.0.0.1",
-        key_expiry_check_interval=_int_range("KEY_EXPIRY_CHECK_INTERVAL", 1800, 0, 86400),
-        key_expiry_notify_days=_int_list_positive("KEY_EXPIRY_NOTIFY_DAYS", (), KEY_EXPIRY_NOTIFY_DAYS_MAX),
-        key_max_trial_days=_int_range("KEY_MAX_TRIAL_DAYS", 365, 1, 3650),
+        key_expiry_check_interval=_param_int("KEY_EXPIRY_CHECK_INTERVAL"),
+        key_expiry_notify_days=_param_days("KEY_EXPIRY_NOTIFY_DAYS"),
+        key_max_trial_days=_param_int("KEY_MAX_TRIAL_DAYS"),
         privilege_helpers_enabled=privilege_helpers_enabled,
         helper_staging_root=helper_staging_root,
         offsite_backup_encryption_key=_fernet_key("OFFSITE_BACKUP_ENCRYPTION_KEY"),
-        offsite_backup_interval=_int_range("OFFSITE_BACKUP_INTERVAL", 604800, 0, 365 * 24 * 3600),
+        offsite_backup_interval=_param_int("OFFSITE_BACKUP_INTERVAL"),
         offsite_backup_system_extra_paths=offsite_backup_system_extra_paths,
         legacy_offsite_env_vars=legacy_offsite_env_vars,
-        anomaly_check_interval=_int_range("ANOMALY_CHECK_INTERVAL", 300, 0, 86400),
-        anomaly_window_seconds=_int_range("ANOMALY_WINDOW_SECONDS", 3600, 60, 86400),
+        anomaly_check_interval=_param_int("ANOMALY_CHECK_INTERVAL"),
+        anomaly_window_seconds=_param_int("ANOMALY_WINDOW_SECONDS"),
         anomaly_min_unique_ips=anomaly_min_unique_ips,
-        anomaly_unique_nets=_int_range("ANOMALY_UNIQUE_NETS", anomaly_min_unique_ips, 1, 1000),
+        anomaly_unique_nets=_param_int("ANOMALY_UNIQUE_NETS", default=anomaly_min_unique_ips),
         ip2asn_db_path=_ip2asn_db_path(),
-        anomaly_auto_revoke=_bool("ANOMALY_AUTO_REVOKE", False),
-        anomaly_cooldown_seconds=_int_range("ANOMALY_COOLDOWN_SECONDS", 7200, 0, 86400),
-        anomaly_concurrent_window_seconds=_int_range("ANOMALY_CONCURRENT_WINDOW_SECONDS", 600, 0, 86400),
+        anomaly_auto_revoke=_param_bool("ANOMALY_AUTO_REVOKE"),
+        anomaly_cooldown_seconds=_param_int("ANOMALY_COOLDOWN_SECONDS"),
+        anomaly_concurrent_window_seconds=_param_int("ANOMALY_CONCURRENT_WINDOW_SECONDS"),
         anomaly_hysteria2_max_conn=anomaly_hysteria2_max_conn,
-        scheduled_announcements_interval=_int_range("SCHEDULED_ANNOUNCEMENTS_INTERVAL", 60, 0, 86400),
+        scheduled_announcements_interval=_param_int("SCHEDULED_ANNOUNCEMENTS_INTERVAL"),
         xray_access_log_path=_optional("XRAY_ACCESS_LOG_PATH"),
         socks5_user_helper_path=Path(_optional("SOCKS5_USER_HELPER_PATH", "/usr/local/sbin/vpn-bot-socks5-user")),
         xray_apply_helper_path=Path(_optional("XRAY_APPLY_HELPER_PATH", "/usr/local/sbin/vpn-bot-xray-apply")),
@@ -1321,10 +1336,10 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         warp_status_helper_path=Path(_optional("WARP_STATUS_HELPER_PATH", "/usr/local/sbin/vpn-bot-warp-status")),
         warp_helper_staging_dir=Path(_optional("WARP_HELPER_STAGING_DIR", str(helper_staging_root / "warp"))),
         warp_monitor_observer_mode=_bool("WARP_MONITOR_OBSERVER_MODE", True),
-        warp_monitor_fail_window_seconds=_int_range("WARP_MONITOR_FAIL_WINDOW_SECONDS", 60, 1, 3600),
-        warp_monitor_recover_window_seconds=_int_range("WARP_MONITOR_RECOVER_WINDOW_SECONDS", 60, 1, 3600),
-        warp_monitor_interval_seconds=_int_range("WARP_MONITOR_INTERVAL_SECONDS", 10, 1, 3600),
-        warp_monitor_fast_interval_seconds=_int_range("WARP_MONITOR_FAST_INTERVAL_SECONDS", 3, 1, 3600),
+        warp_monitor_fail_window_seconds=_param_int("WARP_MONITOR_FAIL_WINDOW_SECONDS"),
+        warp_monitor_recover_window_seconds=_param_int("WARP_MONITOR_RECOVER_WINDOW_SECONDS"),
+        warp_monitor_interval_seconds=_param_int("WARP_MONITOR_INTERVAL_SECONDS"),
+        warp_monitor_fast_interval_seconds=_param_int("WARP_MONITOR_FAST_INTERVAL_SECONDS"),
         warp_split_list_path=Path(
             _optional("WARP_SPLIT_LIST_PATH", "/etc/vpn-bot/warp-split.list")
         ),
@@ -1338,30 +1353,24 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
             _optional("WARP_SPLIT_DISABLED_MARKER_PATH", "/etc/vpn-bot/warp-split.disabled")
         ),
         # 0 = scheduler off, same convention as every other interval here.
-        warp_split_feeds_interval_sec=_int_range("WARP_SPLIT_FEEDS_INTERVAL_SEC", 0, 0, 604800),
-        warp_split_feed_timeout_sec=_int_range("WARP_SPLIT_FEED_TIMEOUT_SEC", 20, 5, 300),
-        warp_split_feed_max_bytes=_int_range("WARP_SPLIT_FEED_MAX_BYTES", 2_000_000, 10_000, 50_000_000),
+        warp_split_feeds_interval_sec=_param_int("WARP_SPLIT_FEEDS_INTERVAL_SEC"),
+        warp_split_feed_timeout_sec=_param_int("WARP_SPLIT_FEED_TIMEOUT_SEC"),
+        warp_split_feed_max_bytes=_param_int("WARP_SPLIT_FEED_MAX_BYTES"),
         warp_split_feed_cache_dir=Path(
             _optional("WARP_SPLIT_FEED_CACHE_DIR", "/var/lib/vpn-bot/warp-feeds")
         ),
-        warp_split_feeds_mode=_choice(
-            "WARP_SPLIT_FEEDS_MODE", "review", {"off", "review", "auto"}
-        ),
-        warp_split_max_shrink_pct=_int_range("WARP_SPLIT_MAX_SHRINK_PCT", 20, 1, 100),
+        warp_split_feeds_mode=_param_choice("WARP_SPLIT_FEEDS_MODE"),
+        warp_split_max_shrink_pct=_param_int("WARP_SPLIT_MAX_SHRINK_PCT"),
         # Growth is measured against the applied baseline and can legitimately
         # exceed 100% (enabling a second feed doubles the list), so the ceiling is
         # high enough to express "effectively unlimited" without special-casing 0.
-        warp_split_max_growth_pct=_int_range("WARP_SPLIT_MAX_GROWTH_PCT", 50, 1, 100_000),
-        warp_split_confirm_streak=_int_range("WARP_SPLIT_CONFIRM_STREAK", 2, 1, 10),
-        warp_split_feed_stale_after_sec=_int_range(
-            "WARP_SPLIT_FEED_STALE_AFTER_SEC", 259_200, 3600, 2_592_000
-        ),
-        warp_split_alert_cooldown_sec=_int_range(
-            "WARP_SPLIT_ALERT_COOLDOWN_SEC", 3600, 0, 86_400
-        ),
-        warp_split_feed_fail_streak=_int_range("WARP_SPLIT_FEED_FAIL_STREAK", 3, 1, 100),
-        warp_split_max_prefixes=_int_range("WARP_SPLIT_MAX_PREFIXES", 1500, 1, 100_000),
-        warp_split_min_prefixlen=_int_range("WARP_SPLIT_MIN_PREFIXLEN", 8, 0, 32),
+        warp_split_max_growth_pct=_param_int("WARP_SPLIT_MAX_GROWTH_PCT"),
+        warp_split_confirm_streak=_param_int("WARP_SPLIT_CONFIRM_STREAK"),
+        warp_split_feed_stale_after_sec=_param_int("WARP_SPLIT_FEED_STALE_AFTER_SEC"),
+        warp_split_alert_cooldown_sec=_param_int("WARP_SPLIT_ALERT_COOLDOWN_SEC"),
+        warp_split_feed_fail_streak=_param_int("WARP_SPLIT_FEED_FAIL_STREAK"),
+        warp_split_max_prefixes=_param_int("WARP_SPLIT_MAX_PREFIXES"),
+        warp_split_min_prefixlen=_param_int("WARP_SPLIT_MIN_PREFIXLEN"),
         warp_proxy_egress_enabled=_bool("WARP_PROXY_EGRESS_ENABLED", _bool("WARP_PROXY_EGRESS", False)),
         bot_language=_choice("BOT_LANGUAGE", "ru", {"ru", "en"}),
         hysteria2_enabled=_bool("HYSTERIA2_ENABLED", False),
@@ -1377,11 +1386,11 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
             "HYSTERIA2_STATS_LISTEN", _optional("HYSTERIA2_STATS_LISTEN", "127.0.0.1:9999")
         ),
         hysteria2_stats_secret=hysteria2_stats_secret,
-        hysteria2_stats_interval=_int_range("HYSTERIA2_STATS_INTERVAL", 60, 0, 3600),
+        hysteria2_stats_interval=_param_int("HYSTERIA2_STATS_INTERVAL"),
         hysteria2_service_name=_optional("HYSTERIA2_SERVICE_NAME", "hysteria-server"),
         hysteria2_auth_service_name=_optional("HYSTERIA2_AUTH_SERVICE_NAME", "vpnbot-hy2-auth"),
         hysteria2_config_path=Path(_optional("HYSTERIA2_CONFIG_PATH", "/etc/hysteria/config.yaml")),
-        hysteria2_health_interval=_int_range("HYSTERIA2_HEALTH_INTERVAL", 60, 0, 3600),
+        hysteria2_health_interval=_param_int("HYSTERIA2_HEALTH_INTERVAL"),
         subscription_enabled=_bool("SUBSCRIPTION_ENABLED", False),
         subscription_bind_host=_loopback_host(
             "SUBSCRIPTION_BIND_HOST", _optional("SUBSCRIPTION_BIND_HOST", "127.0.0.1") or "127.0.0.1"
@@ -1390,16 +1399,16 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         subscription_public_port=_int_range("SUBSCRIPTION_PUBLIC_PORT", 0, 0, 65535),
         subscription_tls_cert=_optional_path("SUBSCRIPTION_TLS_CERT"),
         subscription_tls_key=_optional_path("SUBSCRIPTION_TLS_KEY"),
-        subscription_update_interval_hours=_int_range("SUBSCRIPTION_UPDATE_INTERVAL_HOURS", 12, 1, 168),
-        subscription_rate_limit_seconds=_int_range("SUBSCRIPTION_RATE_LIMIT_SECONDS", 5, 0, 3600),
-        subscription_rate_limit_burst=_int_range("SUBSCRIPTION_RATE_LIMIT_BURST", 5, 1, 100),
-        subscription_hub_miss_per_minute=_int_range("SUBSCRIPTION_HUB_MISS_PER_MINUTE", 60, 0, 6000),
+        subscription_update_interval_hours=_param_int("SUBSCRIPTION_UPDATE_INTERVAL_HOURS"),
+        subscription_rate_limit_seconds=_param_int("SUBSCRIPTION_RATE_LIMIT_SECONDS"),
+        subscription_rate_limit_burst=_param_int("SUBSCRIPTION_RATE_LIMIT_BURST"),
+        subscription_hub_miss_per_minute=_param_int("SUBSCRIPTION_HUB_MISS_PER_MINUTE"),
         subscription_lock_path=Path(
             _optional("SUBSCRIPTION_LOCK_PATH", "/run/vpn-bot-subscription/subscription.lock")
         ),
         relay_env_vars=relay_env_vars,
-        relay_health_interval=_int_range("RELAY_HEALTH_INTERVAL", 300, 0, 86400),
-        host_check_interval=_int_range("HOST_CHECK_INTERVAL", 300, 0, 86400),
+        relay_health_interval=_param_int("RELAY_HEALTH_INTERVAL"),
+        host_check_interval=_param_int("HOST_CHECK_INTERVAL"),
         ip_drift_check_interval=_ip_drift_check_interval(),
         ssh_port=_int_range("SSH_PORT", 54321, 1, 65535),
         server_flag_emoji=server_flag_emoji,

@@ -192,6 +192,13 @@ class SetupStates(StatesGroup):
     token = State()
 
 
+class ParamStates(StatesGroup):
+    """«⚙️ Параметры» (bot/handlers/admin_params.py)."""
+
+    # The value of the parameter named in the step's data, typed.
+    value = State()
+
+
 class IpChangeStates(StatesGroup):
     """«🌐 Смена IP» (bot/handlers/admin_ipchange.py)."""
 

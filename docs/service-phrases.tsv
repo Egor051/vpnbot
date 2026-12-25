@@ -1106,6 +1106,9 @@ scripts/wizard/vpn-bot-wizard:230	usage_vpn_bot_wizard_launch_run		usage: vpn-bo
 scripts/wizard/vpn-bot-wizard:234	active_takes_no_arguments		active takes no arguments	—
 scripts/wizard/vpn-bot-wizard:237	systemctl_list_units_failed	Мастер настройки	systemctl list-units failed	не удалось узнать, какие запуски мастера идут
 scripts/wizard/vpn-bot-wizard:241	unknown_verb		unknown verb {verb}	—
+scripts/wizard/vpn-bot-wizard-lib:255	setting_value_not_allowed	Мастер настройки: все режимы	a value outside the allowed range	значение вне допустимых
+scripts/wizard/vpn-bot-wizard-lib:327	setting_not_offered	Мастер настройки: все режимы	{key} is not a parameter that may be changed here	{key} нельзя менять отсюда
+scripts/wizard/vpn-bot-wizard-lib:331	setting_refused	Мастер настройки: все режимы	{key}: {exc}	{key}: {exc}
 scripts/wizard/vpn-bot-wizard-lib:238	must_integer	Мастер настройки: все режимы	must be an integer {minimum}..{maximum}	нужно целое число от {minimum} до {maximum}
 scripts/wizard/vpn-bot-wizard-lib:243	must_0_1	Мастер настройки: все режимы	must be 0 or 1	нужно 0 или 1
 scripts/wizard/vpn-bot-wizard-lib:247	must_one	Мастер настройки: все режимы	must be one of {choices}	можно только: {choices}
@@ -1143,6 +1146,8 @@ scripts/wizard/vpn-bot-wizard-lib:939,975	larger_than_bytes_3	Мастер на�
 scripts/wizard/vpn-bot-wizard-lib:994	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
 scripts/wizard/vpn-bot-wizard-lib:1000	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
 scripts/wizard/vpn-bot-wizard-lib:1002	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
+scripts/wizard/vpn-bot-wizard-lib:1326	not_regular_file_3	Мастер настройки: все режимы	{env_file} is not a regular file	{env_file} — не обычный файл
+scripts/wizard/vpn-bot-wizard-lib:1371	service_env_failed	Мастер настройки: все режимы	{path} could not be rebuilt from .env (exit {rc})	не удалось пересобрать {path} из .env (код {rc})
 scripts/wizard/vpn-bot-wizard-lib:1126	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца
 scripts/wizard/vpn-bot-wizard-lib:1160	dead_man_interval_must_30_3600		dead-man interval must be 30..3600 s	—
 scripts/wizard/vpn-bot-wizard-lib:1168	description_vpn_bot_wizard_run_dead		--description=vpn-bot wizard run {run_id}: dead-man rollback	—
@@ -2221,6 +2226,30 @@ scripts/wizard/vpn-bot-wizard-selfcheck:1134	read_only_self_check_changes_nothin
 scripts/wizard/vpn-bot-wizard-selfcheck:1143	checking	Мастер настройки: самопроверка	checking {check}	проверяю: {check}
 scripts/wizard/vpn-bot-wizard-selfcheck:1147	check_itself_failed	Мастер настройки: самопроверка	the check itself failed: {name}: {exc}	сама проверка сломалась: {name}: {exc}
 scripts/wizard/vpn-bot-wizard-selfcheck:1158	no_summary_line_checks_did_not	Мастер настройки: самопроверка	no summary line: the checks did not finish	проверки не дошли до конца: нет итоговой строки
+scripts/wizard/vpn-bot-wizard-settings:66	run_polling_bot		Run polling for bot @	—
+scripts/wizard/vpn-bot-wizard-settings:91	env_unreadable	Мастер настройки: параметры	.env cannot be read: {exc}	файл .env не читается: {exc}
+scripts/wizard/vpn-bot-wizard-settings:124	settings_check_failed	Мастер настройки: параметры	the check of the new .env did not run (exit {rc}): {out}	проверка нового .env не запустилась (код {rc}): {out}
+scripts/wizard/vpn-bot-wizard-settings:169	settings_plan_head	Мастер настройки: параметры	Parameters of .env to change: {count}	Изменений в .env: {count}
+scripts/wizard/vpn-bot-wizard-settings:173	settings_plan_restart	Мастер настройки: параметры	Then: a backup of .env, the restart of {units}, the wait for the bot's polling. A bot that does not come up gets the previous .env back.	Дальше: копия .env, перезапуск {units}, ожидание, пока бот начнёт отвечать. Если бот не заработает, прежний .env вернётся.
+scripts/wizard/vpn-bot-wizard-settings:182	settings_env_changed	Мастер настройки: параметры	the file .env changed since the screen was shown: nothing was changed — open the list again	файл .env изменился, пока экран был открыт. Ничего не менялось, откройте список заново
+scripts/wizard/vpn-bot-wizard-settings:189	settings_nothing	Мастер настройки: параметры	nothing to change: .env already says so	менять нечего: в .env уже эти значения
+scripts/wizard/vpn-bot-wizard-settings:199	settings_env_refused	Мастер настройки: параметры	the bot would not start with these values: {error}	с такими значениями бот не запустился бы: {error}
+scripts/wizard/vpn-bot-wizard-settings:211	no_plan_run_plan_first_2	Мастер настройки: параметры	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-settings:262,267	settings_unit_restart_failed	Мастер настройки: параметры	{unit} did not restart: {out}	{unit} не перезапустилась: {out}
+scripts/wizard/vpn-bot-wizard-settings:292	settings_bot_fell	Мастер настройки: параметры	the bot fell at its start: {why}	бот упал при запуске: {why}
+scripts/wizard/vpn-bot-wizard-settings:293	settings_bot_fell_silent	Мастер настройки: параметры	the bot fell at its start	бот упал при запуске
+scripts/wizard/vpn-bot-wizard-settings:296	settings_bot_not_ready	Мастер настройки: параметры	the bot did not start polling Telegram within {seconds} s	за {seconds} с бот не начал отвечать в Telegram
+scripts/wizard/vpn-bot-wizard-settings:319	settings_not_listening	Мастер настройки: параметры	{unit} does not listen on {port}/tcp	{unit} не слушает порт {port}/tcp
+scripts/wizard/vpn-bot-wizard-settings:335	settings_env_changed_plan	Мастер настройки: параметры	the file .env changed since the plan: nothing was changed — start again	файл .env изменился после плана. Ничего не менялось, начните заново
+scripts/wizard/vpn-bot-wizard-settings:349	settings_env_not_written	Мастер настройки: параметры	.env could not be written: {exc}	не удалось записать .env: {exc}
+scripts/wizard/vpn-bot-wizard-settings:367	settings_applied	Мастер настройки: параметры	parameters written: {count}	записано параметров: {count}
+scripts/wizard/vpn-bot-wizard-settings:388	verify_passed_but_dead_man_could	Мастер настройки: параметры	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
+scripts/wizard/vpn-bot-wizard-settings:393	settings_done	Мастер настройки: параметры	the bot works with the new values ({count})	бот работает с новыми значениями ({count})
+scripts/wizard/vpn-bot-wizard-settings:400	nothing_roll_back_host	Мастер настройки: параметры	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-settings:400	already_rolled_back	Мастер настройки: параметры	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-settings:408	settings_env_not_restored	Мастер настройки: параметры	the previous .env could not be put back: {exc}	не удалось вернуть прежний .env: {exc}
+scripts/wizard/vpn-bot-wizard-settings:417	settings_rollback_failed	Мастер настройки: параметры	the previous .env is back, but not everything runs: {why}	прежний .env вернулся, но работает не всё: {why}
+scripts/wizard/vpn-bot-wizard-settings:420	settings_rolled_back	Мастер настройки: параметры	the previous .env is back and the bot works with it	прежний .env вернулся, бот с ним работает
 scripts/wizard/vpn-bot-wizard-site:92	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-site:101	not_found_3		{argv}: not found	—
 scripts/wizard/vpn-bot-wizard-site:131	timed_out_after_process_group_killed_2		{argv}: timed out after {timeout}s (its process group killed)	—

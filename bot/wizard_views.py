@@ -10,6 +10,7 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import nav
+from bot.param_views import run_changes, run_end
 from bot.deploy_views import deploy_failure_text, deploy_report, deploy_warnings_text
 from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
@@ -18,6 +19,7 @@ from services.deploy_result import DEPLOY_STEPS
 from services.service_text import packages_unfinished, say, say_block, say_check, say_document, with_source
 from services.packages import ALL_SCOPES
 from services.wizard import BackupChoice, Item, StatusSnapshot
+from services.settings_param import has_flag
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.display_time import DATETIME_S, when
 from utils.formatting import h
@@ -147,7 +149,8 @@ def helper_steps_view(snap: StatusSnapshot | None, *, closed: str | None = None)
 def progress_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if snap.helper_steps and run.phase == "execute":
         # The helper's steps, the activity line moving with every new event.
-        return render_steps(header(run, snap), helper_steps_view(snap), tick=snap.events)
+        head = "\n".join([header(run, snap), *run_changes(snap.settings)])
+        return render_steps(head, helper_steps_view(snap), tick=snap.events)
     if run.mode in DEPLOY_MODES and (run.mode == "update" or snap.deploy_progress is not None):
         # The deploy's own steps (all of them: the plan's CHECK is the run's first
         # half), the activity line moving with every new event. «↩️ Откатить версию»: once
@@ -239,7 +242,8 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines += ["", items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
         lines.append(t("wizard_dump_ready"))
-    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core") and snap.helper_steps:
+    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core", "settings") and snap.helper_steps:
+        lines += run_changes(snap.settings)
         lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
         if snap.items:
             lines += ["", items_block(snap.items)]
@@ -272,7 +276,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if snap.notes:
         lines += [""] + [h(say(note)) for note in snap.notes]
     if run.state in ("failed", "rolled_back"):
-        lines += ["", t("wizard_failed_hint")]
+        lines += ["", *(run_end(run, snap) if run.mode == "settings" else [t("wizard_failed_hint")])]
     return "\n".join(lines)
 
 
@@ -363,6 +367,7 @@ RUN_SCREENS = {
     "reality": ("btn_wizard_reality", "rea:menu"),
     "compromise": ("btn_wizard_compromise", "cmp:menu"),
     "core": ("btn_wizard_core", "core:menu"),
+    "settings": ("btn_params", "prm:menu"),
 }
 
 
@@ -401,7 +406,9 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     if artifact:
         rows.append(_row(t("btn_wizard_artifact"), f"wiz:art:{run.id}"))
     if run.mode in RUN_SCREENS:
-        label, data = RUN_SCREENS[run.mode]
+        # A protocol switched on in .env: that was the protocols' screen.
+        flag = run.mode == "settings" and has_flag(run.params.get("changes", ""))
+        label, data = RUN_SCREENS["protocol" if flag else run.mode]
         rows.append(_row(t(label), data))
     rows += repair_rows(run, snap)
     if run.mode == "packages":

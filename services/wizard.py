@@ -48,6 +48,7 @@ from services.audit import AuditService
 from services.deploy_result import DeployFailure, DeployWarning, deploy_failure_from, deploy_warnings_from
 from services.errors import InvalidOperation, NotFound
 from services.service_text import service_text
+from services.settings_param import SettingsChanges, settings_changes
 from services.tracked_ops import GONE_POLLS, GONE_SECONDS
 from services.wizard_modes import WizardMode, get_mode
 from utils.redact import redact_text, redact_value
@@ -210,6 +211,9 @@ class StatusSnapshot:
     # «⬆️ Xray / Hysteria2»: the core a verify found healthy — {component, version, previous}
     # (its ``core`` event); the bot pins the version (services/core_update.py).
     core: dict[str, str] | None = None
+    # «⚙️ Параметры»: the run's changes and what restarts (the helper's ``settings`` event);
+    # the screens name the parameters in the reader's language (bot/param_views.py).
+    settings: SettingsChanges | None = None
 
     @property
     def finished(self) -> bool:
@@ -263,6 +267,8 @@ def parse_status(text: str) -> StatusSnapshot:
             snap.earlier_deploy_progress = rec["progress"]
         elif rec["event"] == "steps":
             snap.helper_steps = _helper_steps(rec.get("steps"), rec.get("order"))
+        elif rec["event"] == "settings":
+            snap.settings = settings_changes(rec)
     for rec in records[start:]:
         kind = rec["event"]
         if kind == "launched":
@@ -314,6 +320,8 @@ def parse_status(text: str) -> StatusSnapshot:
             fields = {k: rec.get(k) for k in ("component", "version", "previous")}
             if all(isinstance(v, str) and len(v) <= 32 for v in fields.values()):
                 snap.core = {k: str(v) for k, v in fields.items()}
+        elif kind == "settings":
+            snap.settings = settings_changes(rec)
         elif kind == "result":
             snap.result_text = service_text(rec)
             snap.result_verdict = str(rec.get("verdict") or "") or None
@@ -770,7 +778,7 @@ class WizardService:
             if snap.outcome == "planned":
                 await self._finish(run.id, "succeeded", snap.plan_text or "nothing to do")
                 return
-            await self._finish(run.id, "failed", snap.plan_text or snap.finish_summary or snap.failed_step_text or "plan failed")
+            await self._finish(run.id, "failed", snap.plan_text or snap.result_text or snap.finish_summary or snap.failed_step_text or "plan failed")
             return
         summary = snap.result_text or snap.finish_summary or snap.failed_step_text or ""
         if snap.counts is not None:

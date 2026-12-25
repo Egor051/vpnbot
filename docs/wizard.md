@@ -39,6 +39,7 @@ the rest of a failed install):
 | `vpn-bot-wizard-compromise` | Mode «🚨 Компрометация» (the ticked secrets in one run: the host's part — REALITY, the TOTP key file, a leftover claim file —, the bot's through `ask_bot`, [compromise.md](compromise.md)) |
 | `vpn-bot-wizard-core` | Mode «⬆️ Xray / Hysteria2» (any GitHub release or a kept binary, or Xray's geodata, checked, tested with the live config before an atomic swap, verified, rolled back, [core-update.md](core-update.md)) |
 | `vpn-bot-wizard-packages` | Mode «📦 Пакеты ОС» (the main server's OS packages, by their risk labels: a fresh check and the pre-checks in the plan, apt noninteractive with the changed conffiles kept, the services on old libraries restarted, the report; no rollback — apt has none; the engine is `/usr/local/sbin/vpn-pkg-update`, [packages.md](packages.md)) |
+| `vpn-bot-wizard-settings` | Mode «⚙️ Параметры» (the chosen parameters of `.env` and nothing else of it: checked by the real `load_settings` before the disk, an atomic replacement, the services' environment files, the restart of what reads them, verify by the bot's polling, rollback, [parameters.md](parameters.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -479,6 +480,14 @@ The mode `packages` (helper `vpn-bot-wizard-packages`, the engine `vpn-pkg-updat
 Dangerous: TOTP (`wizard_packages`) before the plan and before apply. The mode (manual / auto security
 in a window), the level of the notifications and the relays: [packages.md](packages.md).
 
+### ⚙️ Параметры
+
+The mode `settings` (helper `vpn-bot-wizard-settings`): parameters `changes` (`KEY:value;KEY:-`, a text as its code
+points; the keys, kinds and limits are the table `SETTINGS` of `vpn-bot-wizard-lib`) and `base` (the start of the sha256
+of the `.env` the bot showed). No button in the wizard's menu: «🛠 Обслуживание → ⚙️ Параметры» starts it, and
+«⚙️ Модули протоколов» for a protocol its `*_ENABLED` flag switches off. Dangerous: TOTP (`wizard_settings`). The steps
+and the screens: [parameters.md](parameters.md).
+
 ### 🛰 Relay
 
 Not a mode: the wizard's «🛰 Relay» opens the admin panel's ONE relay screen — see
@@ -666,7 +675,7 @@ actions (rotations) register in `DANGEROUS_ACTIONS`
 
 ### The inventory
 
-`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
+`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
 
 Every staff handler of `bot/handlers` — one that checks `require_superadmin` or
 `require_moderator_or_admin` — is either gated (it reaches `require_totp`,

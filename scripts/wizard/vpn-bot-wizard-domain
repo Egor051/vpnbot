@@ -123,8 +123,6 @@ SERVED_TIMEOUT = 150
 MAX_CERT_NAMES = 10                                   # vpn-bot-cert's MAX_NAMES
 PLAN_ARTIFACT = "domain-plan.json"
 JOURNAL_ARTIFACT = "domain-journal.json"
-SUBSCRIPTION_UNIT = "vpn-bot-subscription.service"
-BOT_UNIT = "vpn-bot.service"
 XRAY_UNIT = "xray"
 # The steps of apply and verify, in order (i18n install_step_<key>, bot/progress.py).
 ADD_STEPS = ("dom_dns", "dom_cert", "dom_xray", "dom_nginx", "dom_env", "dom_bot", "dom_check", "dom_external",
@@ -1251,11 +1249,10 @@ def step_verify(ctx: Any) -> int:
         if plan["env"]:
             states["dom_restart"] = "run"
             steps_event(ctx, states)
-            src, _ = ctx.run(["systemctl", "try-restart", SUBSCRIPTION_UNIT])
-            brc, _ = ctx.run(["systemctl", "try-restart", "--no-block", BOT_UNIT])
-            states["dom_restart"] = "ok" if src == 0 and brc == 0 else "fail"
-            parts.append((phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if src == 0 else phrase("restart_vpn_bot_subscription_read_env", "restart vpn-bot-subscription to read .env"))
-                         + ("; " + phrase("bot_restarts_read_env", "the bot restarts to read .env") if brc == 0 else "; " + phrase("restart_bot_read_env", "restart the bot to read .env")))
+            sub_ok, bot_ok = lib.restart_env_readers(ctx)
+            states["dom_restart"] = "ok" if sub_ok and bot_ok else "fail"
+            parts.append((phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if sub_ok else phrase("restart_vpn_bot_subscription_read_env", "restart vpn-bot-subscription to read .env"))
+                         + ("; " + phrase("bot_restarts_read_env", "the bot restarts to read .env") if bot_ok else "; " + phrase("restart_bot_read_env", "restart the bot to read .env")))
         else:
             states["dom_restart"] = "skip"
         steps_event(ctx, states)

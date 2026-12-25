@@ -5,6 +5,7 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, service_error_text
@@ -12,6 +13,7 @@ from bot.keyboards.admin_modules import (
     module_disable_confirm1_keyboard,
     module_disable_confirm2_keyboard,
     module_enable_confirm_keyboard,
+    module_env_on_keyboard,
     module_reinstall_keyboard,
     module_uninstall_plan_keyboard,
     modules_panel_keyboard,
@@ -21,13 +23,14 @@ from bot.private_chat import ensure_private_callback
 from bot.totp_gate import require_totp
 from bot.uninstall_texts import uninstall_plan_text, uninstall_report_text
 from bot.wizard_views import mode_title, run_view
+from config.settings_catalog import PROTOCOL_FLAGS
 from i18n import t
 from repositories.protocol_modules import PROTOCOL_DISPLAY, PROTOCOL_NAMES, ProtocolModule
 from services.proxy_endpoint import PROXY_KINDS
 from services.errors import ServiceError
 from services.protocol_uninstall import PlanChangedError, ProtocolUninstallService, UninstallPlan
 from services.service_text import say
-from utils.formatting import h
+from utils.formatting import code, h
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -41,14 +44,6 @@ def _uninstalled(services: Services) -> frozenset[str]:
     """Protocols removed from the host (their marker), for the panel."""
     uninstall = _uninstall(services)
     return uninstall.registry.names if uninstall is not None else frozenset()
-
-
-# The .env flag that gates each protocol (Xray and AWG have none).
-_ENV_FLAGS: dict[str, str] = {
-    "hysteria2": "HYSTERIA2_ENABLED",
-    "socks5": "SOCKS5_ENABLED",
-    "mtproto": "MTPROTO_ENABLED",
-}
 
 
 def _env_off(services: Services) -> frozenset[str]:
@@ -177,7 +172,7 @@ async def admin_module_disable_exec(callback: CallbackQuery, services: Services,
         text += await _relays_follow(services, name)
         markup = _panel_markup(services, modules)
         if failed > 0:
-            again = InlineKeyboardButton(text=t("btn_module_disable_again"), callback_data=f"admin:module:disable:{name}:exec")
+            again = InlineKeyboardButton(text=t("btn_module_disable_again"), callback_data=nav.cb(f"admin:module:disable:{name}:exec"))
             markup = InlineKeyboardMarkup(inline_keyboard=[[again], *markup.inline_keyboard])
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
@@ -249,9 +244,7 @@ async def admin_module_enable_confirm(callback: CallbackQuery, services: Service
             await safe_callback_answer(callback, t("module_enable_blocked_uninstalled"), show_alert=True)
             return
         if name in _env_off(services):
-            await safe_callback_answer(
-                callback, t("module_env_off_alert", label=PROTOCOL_DISPLAY.get(name, name), flag=_ENV_FLAGS[name]), show_alert=True
-            )
+            await _offer_env_on(callback, services, name)
             return
         label = PROTOCOL_DISPLAY.get(name, name)
         await safe_edit_message_text(
@@ -302,22 +295,35 @@ async def admin_module_enable_exec(callback: CallbackQuery, services: Services, 
         await _failed_after_answer(callback, services, exc, name, "enable")
 
 
+async def _offer_env_on(callback: CallbackQuery, services: Services, name: str) -> None:
+    """A protocol ``.env`` switches off: what «✅ Включить» does — a run of the wizard's
+    «settings» mode (bot/handlers/admin_params.py), as in «⚙️ Параметры»."""
+    label = PROTOCOL_DISPLAY.get(name, name)
+    if getattr(getattr(services, "settings", None), f"{name}_enabled", False):
+        # Hysteria2 is on, but has no host or SNI: the flag would change nothing.
+        await safe_callback_answer(callback, t("module_env_no_address", label=label), show_alert=True)
+        return
+    await safe_callback_answer(callback)
+    await safe_edit_message_text(
+        callback.message, t("module_env_on_confirm", label=label, flag=code(PROTOCOL_FLAGS[name])),
+        reply_markup=module_env_on_keyboard(name),
+    )
+
+
 @router.callback_query(F.data.regexp(r"^admin:module:envoff:[a-z0-9]+$"))
 async def admin_module_env_off(callback: CallbackQuery, services: Services) -> None:
-    """The «.env» info button next to a protocol that ``.env`` switches off: say which flag."""
+    """«Включить» next to a protocol that ``.env`` switches off."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    if callback.from_user is None or callback.data is None:
+    if callback.from_user is None or callback.message is None or callback.data is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
         name = callback.data.split(":")[-1]
-        if name not in _ENV_FLAGS:
+        if name not in PROTOCOL_FLAGS:
             await safe_callback_answer(callback)
             return
-        await safe_callback_answer(
-            callback, t("module_env_off_alert", label=PROTOCOL_DISPLAY.get(name, name), flag=_ENV_FLAGS[name]), show_alert=True
-        )
+        await _offer_env_on(callback, services, name)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

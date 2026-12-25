@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«⚙️ Параметры» on «🛠 Обслуживание»** (docs/parameters.md): 46 thresholds, intervals, terms and limits of `.env`
+  are changed from the bot — what each does, its value now and by default, the allowed range, what restarts. Changes
+  gather in a draft and are applied in one run (TOTP): the new file is checked by the real `load_settings` before it
+  reaches the disk, exactly the chosen lines change, and the previous file comes back when the bot does not start with
+  it. «↩️ Сбросить к заводскому» for one parameter and for a group, the last ten changes with a way back. Secrets,
+  paths, addresses and ports are not there; the address, the domain, the certificate, a relay's SSH port and the
+  protocols are a button away.
+- **A protocol switched off in `.env` is switched on by a button** on «⚙️ Модули протоколов»: the text that asked to
+  edit `.env` is gone.
 - **Xray, AWG and SOCKS5 come back by themselves after a fault** (docs/operations.md, «A backend in trouble»). A
   backend the bot marked as degraded refused new keys and revocations until the bot was restarted. Now the start's
   reconcile is repeated after 1, 2, 5 and 10 minutes, then every 30; a unit that is down is started (three times an
@@ -47,6 +56,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The subscription learns about a new address, domain or REALITY key at once.** «🌐 Смена IP», «🌐 Смена домена»,
+  «🔑 Ротация REALITY», «🚨 Компрометация», the installation of a protocol and «♻️ Восстановление» changed `.env`, but
+  the subscription server reads a file of its own (`/etc/vpn-bot/env/subscription.env`), which only a deploy rebuilt:
+  until then the subscriptions kept the previous values. These modes now rebuild it as the deploy does.
 - **An unknown client found at the start was reported as a general failure of the reconcile**: the reason was
   overwritten right after it was found.
 - **A new error of a backend can no longer be wiped by a check that began before it**: a mark is taken off only by
