@@ -37,9 +37,12 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import ProgressMessage, working
 from bot.totp_gate import require_totp, still_elevated
+from bot.wizard_start import run_title, start_run
 from bot.wizard_views import mode_title, run_view
 from i18n import t
+from models.dto import WizardRun
 from services.errors import ServiceError
 from services.full_backup import (
     MAX_DOCUMENT_BYTES,
@@ -229,7 +232,6 @@ def accepted_text(info: SnapshotInfo, actor: int) -> str:
                            relays=info.relays))
             lines.append(t("bkp_restore_admins", ids=code(", ".join(map(str, admins)) or "—")))
             lines.append(t("bkp_restore_you_admin") if actor in info.superadmins else t("bkp_restore_not_admin"))
-        lines += ["", t("bkp_restore_planning")]
         return "\n".join(lines)
     lines = [
         t("bkp_restore_accepted", created=h(when(info.created_at)), host=h(info.hostname or "?"), ip=h(info.ipv4 or "?")),
@@ -238,26 +240,26 @@ def accepted_text(info: SnapshotInfo, actor: int) -> str:
         t("bkp_restore_admins", ids=code(", ".join(map(str, admins)) or "—")),
     ]
     lines.append(t("bkp_restore_you_admin") if actor in info.superadmins else t("bkp_restore_not_admin"))
-    lines += ["", t("bkp_restore_planning")]
     return "\n".join(lines)
 
 
-async def _start(message: Message, services: Services, actor: int, plain: bytes, info: SnapshotInfo) -> None:
-    """The plaintext staged for root and the run's plan on a message of its own."""
-    svc, wizard = _service(services), _wizard(services)
+def _restore_steps(*first: str) -> list[tuple[str, str]]:
+    titles = {"download": t("wizard_step_download"), "check": t("bkp_step_check"), "launch": t("wizard_step_launch")}
+    return [(key, titles[key]) for key in (*first, "check", "launch")]
+
+
+async def _start(view: ProgressMessage, services: Services, actor: int, plain: bytes, info: SnapshotInfo) -> None:
+    """The plaintext staged for root and the run's plan in *view*'s message."""
+    svc = _service(services)
+    view.start("launch")
     # Hashing and writing up to 14 MiB: off the event loop, as the decryption.
     digest = await asyncio.to_thread(svc.stage, plain)
-    holder = await message.answer(accepted_text(info, actor))
-    async with wizard.exclusive():
-        busy = await wizard.active()
-        if busy is not None:
-            svc.discard_upload()
-            await safe_edit_message_text(holder, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))),
-                                         reply_markup=cancel_keyboard())
-            return
-        run = await svc.start_restore(actor, digest, chat_id=holder.chat.id, message_id=holder.message_id, info=info)
-        text, markup = run_view(run, await wizard.snapshot(run.id))
-        await safe_edit_message_text(holder, accepted_text(info, actor) + "\n\n" + text, reply_markup=markup)
+
+    async def start(chat: int, message_id: int | None) -> WizardRun:
+        return await svc.start_restore(actor, digest, chat_id=chat, message_id=message_id, info=info)
+
+    if not await start_run(view, _wizard(services), start, cancel_keyboard(), before=accepted_text(info, actor) + "\n\n"):
+        svc.discard_upload()
 
 
 @router.message(RestoreStates.file)
@@ -285,24 +287,26 @@ async def restore_file_input(message: Message, state: FSMContext, services: Serv
             await message.answer(t("wizard_already_running", id=active.id, mode=h(mode_title(active.mode))),
                                  reply_markup=cancel_keyboard())
             return
-        buffer = BytesIO()
-        await bot.download(document, destination=buffer)
-        blob = buffer.getvalue()
         svc = _service(services)
-        try:
-            # Fernet, gunzip, untar and every sha256 of up to 20 MiB: off the event loop.
-            plain, info = await asyncio.to_thread(svc.open_upload, blob)
-        except FullBackupError as exc:
-            if exc.key in ("fbk_err_need_key", "fbk_err_decrypt", "fbk_err_key_format"):
-                # Not this host's key (a fresh install has none): the superadmin sends it.
-                svc.hold(actor, blob)
-                await state.set_state(RestoreStates.key)
-                await message.answer(t("bkp_restore_need_key"), reply_markup=cancel_keyboard())
+        async with working(message, run_title("restore"), _restore_steps("download"), reply=True) as view:
+            buffer = BytesIO()
+            await bot.download(document, destination=buffer)
+            blob = buffer.getvalue()
+            view.start("check")
+            try:
+                # Fernet, gunzip, untar and every sha256 of up to 20 MiB: off the event loop.
+                plain, info = await asyncio.to_thread(svc.open_upload, blob)
+            except FullBackupError as exc:
+                if exc.key in ("fbk_err_need_key", "fbk_err_decrypt", "fbk_err_key_format"):
+                    # Not this host's key (a fresh install has none): the superadmin sends it.
+                    svc.hold(actor, blob)
+                    await state.set_state(RestoreStates.key)
+                    await view.result(t("bkp_restore_need_key"), cancel_keyboard())
+                    return
+                await view.result(f"{h(service_error_text(exc))}\n{t('cert_try_again')}", cancel_keyboard())
                 return
-            await message.answer(f"{h(service_error_text(exc))}\n{t('cert_try_again')}", reply_markup=cancel_keyboard())
-            return
-        await state.clear()
-        await _start(message, services, actor, plain, info)
+            await state.clear()
+            await _start(view, services, actor, plain, info)
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -331,13 +335,14 @@ async def restore_key_input(message: Message, state: FSMContext, services: Servi
             await state.set_state(RestoreStates.file)
             await message.answer(t("bkp_restore_send_again"), reply_markup=cancel_keyboard())
             return
-        try:
-            plain, info = await asyncio.to_thread(svc.open_upload, blob, raw)
-        except FullBackupError as exc:
-            await message.answer(f"{h(service_error_text(exc))}\n{t('bkp_restore_key_again')}", reply_markup=cancel_keyboard())
-            return
-        svc.drop_held(actor)
-        await state.clear()
-        await _start(message, services, actor, plain, info)
+        async with working(message, run_title("restore"), _restore_steps(), reply=True) as view:
+            try:
+                plain, info = await asyncio.to_thread(svc.open_upload, blob, raw)
+            except FullBackupError as exc:
+                await view.result(f"{h(service_error_text(exc))}\n{t('bkp_restore_key_again')}", cancel_keyboard())
+                return
+            svc.drop_held(actor)
+            await state.clear()
+            await _start(view, services, actor, plain, info)
     except Exception as exc:
         await answer_message_error(message, exc)

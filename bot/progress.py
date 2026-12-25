@@ -212,6 +212,13 @@ class ProgressMessage:
                 step.state = "ok"
         self.set(key, "run", note=note)
 
+    def stage(self, key: str, done: int | None = None, total: int | None = None) -> None:
+        """A service's ``on_stage`` (utils/stages.py): *key* runs now, *done* of *total* of it. A
+        stage the list does not have changes nothing: it never fails the operation."""
+        if any(step.key == key for step in self.steps):
+            self.start(key)
+            self.set(key, "run", done=done, total=total)
+
     def fail_at(self, key: str, note: str | None = None) -> None:
         """*key* failed: every step before it that still waits or runs is done (the
         operation got past it), *key* is ❌, a step after it that runs waits again."""
@@ -389,6 +396,14 @@ class ProgressMessage:
         await self.end()
         self._over = True
         return await self._write(text, markup)
+
+    async def withdraw(self) -> None:
+        """The result is a message or a file of its own: the progress one goes away."""
+        await self.end()
+        self._over = True
+        if self.message is not None and self.source is not None:
+            with contextlib.suppress(Exception):
+                await cast(Message, self.message).delete()
 
     async def give_back(self) -> None:
         """The work failed and the reason is told elsewhere: the screen it was started from is

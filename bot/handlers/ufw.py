@@ -13,13 +13,14 @@ import logging
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery
 
 from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error
 from bot.messages import safe_callback_answer
 from bot.private_chat import ensure_private_callback
+from bot.progress import working
 from bot.totp_gate import require_totp
 from i18n import t
 from services.ufw import CALLBACK_PREFIX, parse_callback_data
@@ -46,10 +47,10 @@ async def ufw_deadman_confirm(callback: CallbackQuery, services: Services, state
             return
         if not await require_totp(callback, state, services, action="ufw_confirm"):
             return
-        line = await services.ufw_deadman.confirm(callback.from_user.id, armed_at)
+        async with working(callback.message, t("ufw_confirm_title"), t("ufw_confirm_step"), reply=True) as view:
+            line = await services.ufw_deadman.confirm(callback.from_user.id, armed_at)
         logger.info("UFW policy change of %d confirmed by superadmin %d: %s", armed_at, callback.from_user.id, line)
         await safe_callback_answer(callback, t("ufw_confirmed_alert"), show_alert=True)
-        if isinstance(callback.message, Message):
-            await callback.message.answer(t("ufw_confirmed", line=h(line)))
+        await view.result(t("ufw_confirmed", line=h(line)))
     except Exception as exc:
         await answer_callback_error(callback, exc)

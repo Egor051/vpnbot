@@ -142,7 +142,7 @@ async def relay_sshd_override(callback: CallbackQuery, state: FSMContext, servic
                     [nav.button(t("btn_relay_update_cancel"), f"admin:relay:{relay.id}")],
                 ]))
             return
-        await safe_callback_answer(callback, t("relay_sshd_override_working"))
+        await safe_callback_answer(callback)
         await _run(cast(Message, callback.message), actor, relay, path, services)
     except Exception as exc:
         await answer_callback_error(callback, exc)

@@ -39,15 +39,18 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working
 from bot.totp_gate import require_totp, still_elevated
-from bot.wizard_views import mode_title, run_view
+from bot.wizard_start import run_title, start_run
+from bot.wizard_views import mode_title
 from i18n import t
+from models.dto import WizardRun
 from services.domain_change import DomainChangeService
 from services.errors import InvalidOperation, ServiceError
 from services.ip_change import NoticeResult
 from services.relay_pairing import valid_dns_name
 from services.wizard import WizardService
-from utils.formatting import code, h
+from utils.formatting import h
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -107,18 +110,21 @@ async def domain_menu(callback: CallbackQuery, state: FSMContext, services: Serv
         await answer_callback_error(callback, exc)
 
 
-async def _start(message: Message, actor: int, services: Services, stage: str, new: str | None = None) -> None:
-    """The run's plan on *message* (the caller checked TOTP and that nothing runs)."""
-    wizard = _wizard(services)
-    async with wizard.exclusive():
-        busy = await wizard.active()
-        if busy is not None:
-            await safe_edit_message_text(message, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))),
-                                         reply_markup=cancel_keyboard())
-            return
-        run = await _service(services).start(actor, stage, new, chat_id=message.chat.id, message_id=message.message_id)
-        text, markup = run_view(run, await wizard.snapshot(run.id))
-        await safe_edit_message_text(message, text, reply_markup=markup)
+async def _start(message: Message, actor: int, services: Services, stage: str, new: str | None = None, *,
+                 reply: bool = False) -> None:
+    """The run's plan on *message*, or under it (*reply*: the domain typed). The caller checked TOTP
+    and that nothing runs."""
+
+    async def start(chat: int, message_id: int | None) -> WizardRun:
+        return await _service(services).start(actor, stage, new, chat_id=chat, message_id=message_id)
+
+    async with working(message, run_title("domain"), t("dom_step_check" if new else "wizard_step_launch"), reply=reply) as view:
+        try:
+            await start_run(view, _wizard(services), start, cancel_keyboard())
+        except InvalidOperation as exc:
+            if not reply:
+                raise
+            await view.result(h(service_error_text(exc)), cancel_keyboard())
 
 
 @router.callback_query(F.data == "dom:new")
@@ -157,11 +163,7 @@ async def domain_new_input(message: Message, state: FSMContext, services: Servic
             await message.answer(t("dom_err_bad_name", value=h(value[:80])), reply_markup=cancel_keyboard())
             return
         await state.clear()
-        holder = await message.answer(t("dom_starting", new=code(value)))
-        try:
-            await _start(holder, message.from_user.id, services, "add", value)
-        except InvalidOperation as exc:
-            await safe_edit_message_text(holder, h(service_error_text(exc)), reply_markup=cancel_keyboard())
+        await _start(message, message.from_user.id, services, "add", value, reply=True)
     except Exception as exc:
         await answer_message_error(message, exc)
 

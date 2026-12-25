@@ -41,6 +41,7 @@ from bot.keyboards.warp_split_sources_keyboard import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation
@@ -297,10 +298,12 @@ async def _refresh_preview(
         return
     try:
         await require_superadmin(services, callback.from_user.id)
-        await safe_callback_answer(callback, t("warp_processing"))
-        result = await services.warp_split_feeds.refresh(
-            slugs=None if slug is None else [slug], apply=False
-        )
+        await safe_callback_answer(callback)
+        steps = [("fetch", t("warp_split_step_fetch")), ("merge", t("warp_split_step_merge"))]
+        async with working(callback.message, t("warp_split_run_title"), steps, handled=(InvalidOperation,)) as view:
+            result = await services.warp_split_feeds.refresh(
+                slugs=None if slug is None else [slug], apply=False, on_stage=view.stage
+            )
         summary = ", ".join(
             f"{item.slug}: {say_code('feed_status', item.status)}" + (f" ({item.prefix_count})" if item.ok else "")
             for item in result.sources
@@ -347,10 +350,12 @@ async def warp_split_sources_apply(callback: CallbackQuery, services: Services, 
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="warp_split"):
             return
-        await safe_callback_answer(callback, t("warp_processing"))
+        await safe_callback_answer(callback)
         service = services.warp_split_feeds
-        plan = await service.build_plan()
-        outcome = await service.apply_plan(plan, actor_user_id=callback.from_user.id)
+        async with working(callback.message, t("warp_split_run_title"), t("warp_split_step_apply"),
+                           handled=(InvalidOperation,)):
+            plan = await service.build_plan()
+            outcome = await service.apply_plan(plan, actor_user_id=callback.from_user.id)
         note = (
             t("warp_split_report_unchanged_identical")
             if outcome.unchanged
@@ -472,7 +477,7 @@ async def warp_split_source_delete(callback: CallbackQuery, services: Services, 
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="warp_split"):
             return
-        await safe_callback_answer(callback, t("warp_processing"))
+        await safe_callback_answer(callback)
         slug = _tail(callback.data)
         await services.warp_split_feeds.delete_source(slug)
         await _render_sources(callback, services, prefix=t("warp_split_source_deleted", slug=slug))
@@ -515,10 +520,12 @@ async def warp_split_migrate_execute(callback: CallbackQuery, services: Services
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="warp_split"):
             return
-        await safe_callback_answer(callback, t("warp_processing"))
-        moved, _outcome = await services.warp_split_feeds.migrate_manual_into_feeds(
-            actor_user_id=callback.from_user.id
-        )
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("warp_split_run_title"), t("warp_split_step_apply"),
+                           handled=(InvalidOperation,)):
+            moved, _outcome = await services.warp_split_feeds.migrate_manual_into_feeds(
+                actor_user_id=callback.from_user.id
+            )
         await _render_sources(callback, services, prefix=t("warp_split_migrated", count=moved))
     except InvalidOperation as exc:
         await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
@@ -569,9 +576,11 @@ async def warp_split_exclude_execute(callback: CallbackQuery, services: Services
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="warp_split"):
             return
-        await safe_callback_answer(callback, t("warp_processing"))
+        await safe_callback_answer(callback)
         cidr = callback.data.split(":", 2)[2]
-        await services.warp_split_feeds.exclude_prefix(cidr, actor_user_id=callback.from_user.id)
+        async with working(callback.message, t("warp_split_run_title"), t("warp_split_step_apply"),
+                           handled=(InvalidOperation,)):
+            await services.warp_split_feeds.exclude_prefix(cidr, actor_user_id=callback.from_user.id)
         await _render_sources(callback, services, prefix=t("warp_split_excluded", cidr=code(cidr)))
     except InvalidOperation as exc:
         await _render_sources(callback, services, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
@@ -600,10 +609,12 @@ async def warp_split_pending_apply(callback: CallbackQuery, services: Services, 
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="warp_split"):
             return
-        await safe_callback_answer(callback, t("warp_processing"))
-        outcome = await services.warp_split_feeds.apply_pending(
-            actor_user_id=callback.from_user.id
-        )
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("warp_split_run_title"), t("warp_split_step_apply"),
+                           handled=(InvalidOperation,)):
+            outcome = await services.warp_split_feeds.apply_pending(
+                actor_user_id=callback.from_user.id
+            )
         note = (
             t("warp_split_report_unchanged_identical")
             if outcome.unchanged

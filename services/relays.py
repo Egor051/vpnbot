@@ -163,6 +163,7 @@ from services.relay_ssh import (
 )
 from services.service_text import ServiceText, error_said
 from services.users import UserService
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -1504,9 +1505,10 @@ class RelayService:
     # ── delete ────────────────────────────────────────────────────────────────
 
     async def delete(
-        self, actor_user_id: int, relay_id: int, *, with_keys: bool, relay_side: bool = True
+        self, actor_user_id: int, relay_id: int, *, with_keys: bool, relay_side: bool = True, on_stage: OnStage = nobody,
     ) -> RelayDeletionReport:
-        """Delete a relay; with *with_keys*, first every key through it.
+        """Delete a relay; with *with_keys*, first every key through it. *on_stage*:
+        ``uninstall``, ``keys`` (counted), ``record``.
 
         A relay with an agent: ``uninstall`` runs on the relay FIRST, so no DNAT to
         this server is left behind; a refusal or an unreachable relay raises and
@@ -1531,6 +1533,7 @@ class RelayService:
                 usage = await self.relays.usage(relay.name)
                 if usage.keys:
                     return RelayDeletionReport(relay=relay, deleted=False, remaining_keys=usage.keys)
+            on_stage("uninstall")
             await self._uninstall(actor_user_id, relay)
             uninstalled = True
         async with self._lock:
@@ -1539,7 +1542,9 @@ class RelayService:
             await self._refuse_carrier(relay)
             deleted_ids: list[int] = []
             if with_keys:
-                for ref in await self.relays.list_keys(relay.name):
+                refs = await self.relays.list_keys(relay.name)
+                for number, ref in enumerate(refs):
+                    on_stage("keys", number, len(refs))
                     deleter = self._key_deleters.get(ref.key_type)
                     try:
                         if deleter is None:
@@ -1581,6 +1586,7 @@ class RelayService:
                             uninstalled=uninstalled,
                         )
                     deleted_ids.append(ref.id)
+            on_stage("record")
             if not await self.relays.delete_if_unused(relay_id, now=self.clock.now()):
                 remaining = (await self.relays.usage(relay.name)).keys
                 if deleted_ids:
@@ -1808,12 +1814,13 @@ class RelayService:
         """The key step 1 learned for this pairing and the operator has not answered yet."""
         return self._probes.get(pairing_id)
 
-    async def complete(self, actor_user_id: int, pairing_id: int, *, confirmed: str) -> PairingOutcome:
+    async def complete(self, actor_user_id: int, pairing_id: int, *, confirmed: str, on_stage: OnStage = nobody) -> PairingOutcome:
         """Step 2, «Совпадает»: *confirmed* is the :attr:`HostKeyProbe.tag` of the
         fingerprint the operator saw. The hello runs PINNED to that key (a host that
         shows another key now is refused), then the outside checks, then a new relay
         with its agent — or the agent written onto the existing relay — with the key.
-        Without a probe of this pairing, or for another fingerprint, nothing is done."""
+        Without a probe of this pairing, or for another fingerprint, nothing is done.
+        *on_stage*: ``hello``, ``checks``, ``setup``."""
         await self.users.require_superadmin(actor_user_id)
         client = self._require_client()
         async with self._lock:
@@ -1828,6 +1835,7 @@ class RelayService:
             async with self._pairing_route(ssh_host, ssh_port, target) as via:
                 alias = f"vpn-relay-pairing-{pairing.id}"
                 request, stdin = hello_request(pairing.token, probe.agent_version)
+                on_stage("hello")
                 reply = await _agent_call(
                     client,
                     ssh_host,
@@ -1844,6 +1852,7 @@ class RelayService:
                         f"relay отказал: {reply.error}", key="relay_agent_refused", params={"error": reply.error[:300]}
                     )
                 self._expect_pairing(reply.payload, pairing)
+                on_stage("checks")
                 if via is None:
                     checks = await self.checks(target.host if target is not None else ssh_host)
                 else:
@@ -1854,6 +1863,7 @@ class RelayService:
                         {"pairing_id": pairing.id, "host": ssh_host, "checks": checks.describe()},
                     )
                     raise PairingCheckFailed(checks)
+                on_stage("setup")
                 found = await self._source_ips(ssh_host, reply.payload)
                 now = self.clock.now()
                 agent = RelayAgent(
@@ -2592,21 +2602,24 @@ class RelayService:
                 **({"alive": alive} if isinstance(alive, bool) else {}),
                 **({"end": dict(end)} if isinstance(end, Mapping) else {})}
 
-    async def detach_agent(self, actor_user_id: int, relay_id: int, *, uninstall: bool) -> DetachReport:
+    async def detach_agent(self, actor_user_id: int, relay_id: int, *, uninstall: bool,
+                           on_stage: OnStage = nobody) -> DetachReport:
         """Forget the relay's agent: the agent columns are cleared, the relay and its
         keys stay (back to a relay managed by hand). With *uninstall*, ``uninstall``
         runs on the relay first — that also removes its forwarding, so its keys stop
-        working until the relay is set up again."""
+        working until the relay is set up again. *on_stage*: ``uninstall``, ``record``."""
         await self.users.require_superadmin(actor_user_id)
         relay = await self._require_managed(relay_id)
         await self._refuse_carrier(relay)
         assert relay.agent is not None
         uninstalled = agent_uninstalled(relay.agent)
         if uninstall and not uninstalled:
+            on_stage("uninstall")
             await self._uninstall(actor_user_id, relay)
             uninstalled = True
         elif not uninstalled:
             await self._give_security_back(relay)
+        on_stage("record")
         async with self._lock:
             current = await self._require(relay_id)
             self._ensure_idle(current)
@@ -2846,15 +2859,16 @@ class RelayService:
         )
 
     async def add_authorized_key_everywhere(
-        self, actor_user_id: int, key: OperatorKey, *, skip_relay_id: int | None = None
+        self, actor_user_id: int, key: OperatorKey, *, skip_relay_id: int | None = None, on_stage: OnStage = nobody,
     ) -> list[AuthorizedKeyPush]:
         """«Применить ко всем relay»: :meth:`add_authorized_key` on every relay the bot
-        manages (but *skip_relay_id*), one after another; each relay's outcome or error."""
+        manages (but *skip_relay_id*), one after another; each relay's outcome or error.
+        *on_stage*: ``relays``, counted."""
         await self.users.require_superadmin(actor_user_id)
         pushes: list[AuthorizedKeyPush] = []
-        for relay in await self.managed(actor_user_id):
-            if relay.id == skip_relay_id:
-                continue
+        relays = [relay for relay in await self.managed(actor_user_id) if relay.id != skip_relay_id]
+        for number, relay in enumerate(relays):
+            on_stage("relays", number, len(relays))
             try:
                 pushes.append(AuthorizedKeyPush(relay, outcome=await self.add_authorized_key(actor_user_id, relay.id, key)))
             except ServiceError as exc:
@@ -2934,14 +2948,15 @@ class RelayService:
             self._require_ok(reply, relay)
         return RebootOutcome(relay=relay, minutes=minutes, applied=applied, reboot=reboot_status_of(reply.payload))
 
-    async def auto_reboot_offsets(self, actor_user_id: int) -> list[RebootPush]:
+    async def auto_reboot_offsets(self, actor_user_id: int, *, on_stage: OnStage = nobody) -> list[RebootPush]:
         """«Авто для всех relay»: every managed relay to the bot's slot (reboot_slots),
         one after another; a relay already there is left alone, one with an older agent
-        is reported (RelayAgentError relay_reboot_agent_old)."""
+        is reported (RelayAgentError relay_reboot_agent_old). *on_stage*: ``relays``, counted."""
         relays = await self.managed(actor_user_id)
         slots = reboot_slots(relays, await self._last_to_reboot())
         pushes: list[RebootPush] = []
-        for relay in sorted(relays, key=lambda r: slots[r.id]):
+        for number, relay in enumerate(sorted(relays, key=lambda r: slots[r.id])):
+            on_stage("relays", number, len(relays))
             minutes = slots[relay.id]
             current = reboot_status_of(relay.agent.last_status if relay.agent is not None else None)
             if current is not None and current.offset_min == minutes and current.source == "env" and not current.pending:

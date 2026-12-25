@@ -708,7 +708,7 @@ async def test_the_plan_screen_and_the_confirmed_apply(tmp_path: Path) -> None:
                               "already_absent": [], "skipped": [], "errors": []}
         go = _Callback("admin:module:uninst:xray:x:" + "a" * 12)
         await handlers.admin_module_uninstall_exec(go, services)  # type: ignore[arg-type]
-        assert go.message.sent[0][0] == t("module_uninstall_running")
+        assert len(go.message.sent) == 1, "quick: no progress in between"
         assert t("module_uninstall_ok", label=PROTOCOL_DISPLAY["xray"], purged=2) in go.message.sent[-1][0]
     finally:
         await w.db.close()

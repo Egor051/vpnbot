@@ -41,7 +41,7 @@ from bot.keyboards.admin_resilience import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
-from bot.progress import ProgressMessage, current_timer, steps_of
+from bot.progress import ProgressMessage, current_timer, steps_of, working
 from bot.resilience import (
     Screen,
     drill_report_text,
@@ -308,9 +308,10 @@ async def return_main(callback: CallbackQuery, state: FSMContext, services: Serv
         if not await require_totp(callback, state, services, action="relay_failover"):
             return
         assert callback.data is not None
-        await safe_callback_answer(callback, t("rf_working"))
+        await safe_callback_answer(callback)
         try:
-            relay = await _service(services).return_main(_actor(callback), int(callback.data.split(":")[3]))
+            async with working(callback.message, t("ft_title"), t("rf_step_return"), handled=(ServiceError,)):
+                relay = await _service(services).return_main(_actor(callback), int(callback.data.split(":")[3]))
         except ServiceError as exc:
             # Main is still dead for the relay: it refused and stays where it is.
             await _show(callback, services, f"❌ {h(service_error_text(exc))}")
@@ -421,10 +422,11 @@ async def proxy_switch(callback: CallbackQuery, state: FSMContext, services: Ser
             return
         if not await require_totp(callback, state, services, action="relay_failover"):
             return
-        await safe_callback_answer(callback, t("rf_working"))
+        await safe_callback_answer(callback)
         service = _service(services)
         if callback.data == "admin:ft:px:off":
-            await service.proxy_off(_actor(callback))
+            async with working(callback.message, t("rf_progress_proxy_off"), t("rf_step_proxy_off")):
+                await service.proxy_off(_actor(callback))
             await _proxy_screen(callback, services, t("rf_proxy_off_done"))
             return
         view = ProgressMessage(callback.message, t("rf_progress_proxy"),
@@ -460,9 +462,16 @@ async def backup_toggle(callback: CallbackQuery, state: FSMContext, services: Se
             return
         if not await require_totp(callback, state, services, action="relay_failover"):
             return
-        await safe_callback_answer(callback, t("rf_working"))
+        await safe_callback_answer(callback)
         service = _service(services)
-        outcomes = await service.set_backup(_actor(callback), on)
+        relays = [(step.key, step.title) for step in (await _relays_progress(callback, services, "")).steps]
+        async with working(callback.message, t("rf_progress_backup"), relays if on and relays else t("rf_step_backup_off")) as view:
+
+            async def on_progress(relay: str, step_state: str) -> None:
+                if any(step.key == relay for step in view.steps):
+                    view.set(relay, step_state)
+
+            outcomes = await service.set_backup(_actor(callback), on, on_progress=on_progress)
         failed = [o for o in outcomes if not o.ok]
         if on and service.backup_host is None:
             notice = t("rf_backup_on_waits")  # the screen below says what for
@@ -485,8 +494,9 @@ async def check_now(callback: CallbackQuery, services: Services) -> None:
         checks = getattr(services, "ru_checks", None)
         if checks is None:
             raise ServiceError("роли relay не подключены", key="rf_err_unavailable")
-        await safe_callback_answer(callback, t("rf_working"))
-        report = await checks.run()
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("rf_ru_run_title"), t("rf_step_check")):
+            report = await checks.run()
         await _edit(callback, report_text(report) if report is not None else t("rf_ru_nobody"),
                     checks_keyboard(cert=report is not None and report.cert_refused))
     except Exception as exc:
@@ -502,8 +512,9 @@ async def names_home(callback: CallbackQuery, state: FSMContext, services: Servi
         if not await require_totp(callback, state, services, action="relay_failover"):
             return
         assert callback.data is not None
-        await safe_callback_answer(callback, t("rf_working"))
-        moved, failed = await _service(services).return_names(_actor(callback), int(callback.data.rsplit(":", 1)[1]))
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("ft_title"), t("rf_step_names")):
+            moved, failed = await _service(services).return_names(_actor(callback), int(callback.data.rsplit(":", 1)[1]))
         await _show(callback, services, names_result_text(moved, failed))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -555,10 +566,10 @@ async def drill_start(callback: CallbackQuery, state: FSMContext, services: Serv
             return
         assert callback.data is not None
         actor, (relay_id, spare_id) = _actor(callback), (int(part) for part in callback.data.split(":")[3:5])
-        await safe_callback_answer(callback, t("rf_working"))
-        await _edit(callback, t("drill_starting"), InlineKeyboardMarkup(inline_keyboard=[]))
+        await safe_callback_answer(callback)
         try:
-            run = await _drills(services).begin(actor, relay_id, spare_id)
+            async with working(callback.message, t("drill_title"), t("drill_step_ready"), handled=(Exception,)):
+                run = await _drills(services).begin(actor, relay_id, spare_id)
             await run_drill(services, actor, run, StoredMessage(callback.message))
         except Exception as exc:
             await show_callback_error(callback, exc, back_keyboard())

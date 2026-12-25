@@ -1,5 +1,6 @@
 
 import logging
+from bot.progress import working
 from contextlib import suppress
 from dataclasses import replace
 from typing import Any
@@ -632,14 +633,16 @@ async def admin_announcement_send(
             if rate_limiter is not None:
                 rate_limiter.check(callback.from_user.id, "announcement_send", 20)
             await state.clear()
-            await safe_callback_answer(callback, t("announce_sending"))
-            result = await services.announcements.send_to_all(
-                actor_user_id=callback.from_user.id,
-                bot=bot,
-                from_chat_id=from_chat_id,
-                message_id=message_id,
-                recipient_filter=recipient_filter,
-            )
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("announce_run_title"), [("send", t("announce_step_send"))]) as view:
+                result = await services.announcements.send_to_all(
+                    actor_user_id=callback.from_user.id,
+                    bot=bot,
+                    from_chat_id=from_chat_id,
+                    message_id=message_id,
+                    recipient_filter=recipient_filter,
+                    on_stage=view.stage,
+                )
         await safe_edit_message_text(
             callback.message,
             t("announce_sent", total=result.total, success=result.success, failed=result.failed, blocked=result.blocked),
@@ -799,20 +802,22 @@ async def admin_announcement_batch_action(
         if action != "cancelbatch" and not await require_totp(callback, state, services, action="broadcast"):
             return
         if action == "cancelbatch":
-            await safe_callback_answer(callback, t("announce_update_list"))
+            await safe_callback_answer(callback)
             result = await services.announcements.cancel_batch(
                 actor_user_id=callback.from_user.id,
                 announcement_id=batch_id,
             )
             prefix = t("batch_cancelled", id=result.batch.id) if result.changed else t("batch_already_cancelled", id=result.batch.id)
         else:
-            await safe_callback_answer(callback, t("batch_resume_sending"))
-            resume_result = await services.announcements.resume_batch(
-                actor_user_id=callback.from_user.id,
-                bot=bot,
-                announcement_id=batch_id,
-                retry_failed=action == "retry",
-            )
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("announce_run_title"), [("send", t("announce_step_send"))]) as view:
+                resume_result = await services.announcements.resume_batch(
+                    actor_user_id=callback.from_user.id,
+                    bot=bot,
+                    announcement_id=batch_id,
+                    retry_failed=action == "retry",
+                    on_stage=view.stage,
+                )
             prefix = t(
                 "batch_processed",
                 id=resume_result.announcement_id,

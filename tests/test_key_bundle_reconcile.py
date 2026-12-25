@@ -844,7 +844,7 @@ async def test_plan_then_run_brings_every_bundle_to_its_template(world: _World) 
     await admin_bundles.admin_bundles_plan(plan, services)
 
     text, markup = plan.message.edits[-1]
-    assert plan.answers[0] == (t("aio_planning"), None)  # answered before the work
+    assert plan.answers == [("", None)]  # answered before the work
     assert t("aio_plan_header", title=t("aio_mode_top"), total=2, planned=2, create=4, delete=6,
              kinds=2, noop=0, skipped=0) in text
     assert "admin:aio:run:top" in _callbacks(markup)

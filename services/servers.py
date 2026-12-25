@@ -253,7 +253,8 @@ class ServerService:
 
     # ── closing ──────────────────────────────────────────────────────────────
 
-    async def close_plan(self, actor_user_id: int, server_id: int, scope: str) -> ClosePlan:
+    async def close_plan(self, actor_user_id: int, server_id: int, scope: str, *,
+                         on_progress: Callable[[int, int], Awaitable[None]] | None = None) -> ClosePlan:
         """What :meth:`close` and :meth:`run_close` would do now. Writes nothing."""
         await self.users.require_superadmin(actor_user_id)
         snapshot = await self.relays.load_snapshot()
@@ -266,7 +267,8 @@ class ServerService:
             people |= await self.repo.server_owners(server.name, bundled=True)
             if self.bundles.settings.subscription_enabled:
                 bundles = await self.bundles.reconcile_server_members(
-                    server.name, ServerMembersAction.REMOVE, actor_user_id=actor_user_id, dry_run=True, snapshot=after)
+                    server.name, ServerMembersAction.REMOVE, actor_user_id=actor_user_id, dry_run=True, snapshot=after,
+                    on_progress=on_progress)
         singles: list[SingleKeyRef] = []
         cut_off: set[int] = set()
         if covers.closed_for_singles:

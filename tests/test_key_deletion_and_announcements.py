@@ -1345,7 +1345,7 @@ def test_announcement_confirm_keeps_fsm_data_when_rate_limited(monkeypatch: pyte
         assert state.current_state is None
         assert state.data == {}
         assert announcements.calls == 1
-        assert callback.answers[-1] == ("Отправляю...", None)
+        assert callback.answers[-1] == ("", None)
 
     asyncio.run(run())
 

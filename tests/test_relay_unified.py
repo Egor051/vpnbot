@@ -1532,7 +1532,7 @@ async def test_change_the_port_asks_it_and_runs_set(prod: Env, sshp: Any) -> Non
     good = Msg("60022")
     await sshp.relay_ssh_port_set_input(good, state, services)
     assert "ssh-port-set port=60022" in [c["request"] for c in prod.client.calls]
-    assert t("relay_ssh_port_set_done", port=60022) in good.answers[-1].edits[-1]
+    assert t("relay_ssh_port_set_done", port=60022) in good.shown and len(good.answers) == 1
     assert await state.get_state() is None
 
 

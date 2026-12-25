@@ -84,8 +84,8 @@ def _fsm() -> FSMContext:
 class _Failover(RelayFailoverService):
     """The relays' half with nothing pushed to them (that: tests/test_relay_failover_service.py)."""
 
-    async def set_origin(self, actor: int, name: str) -> Any:
-        return await self.fallback.prepare_origin(actor, name)
+    async def set_origin(self, actor: int, name: str, **stages: Any) -> Any:
+        return await self.fallback.prepare_origin(actor, name, **stages)
 
 
 def _failover(world: Fallback) -> _Failover:
