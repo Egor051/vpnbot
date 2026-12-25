@@ -44,11 +44,11 @@ from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
 from bot.details import DetailsMiddleware
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
-from bot.messages import send_html_or_plain
+from bot.messages import cap_telegram_html, send_html_or_plain
 from bot.rotation_views import core_new_version_keyboard, core_new_version_text
+from bot.packages_notice_views import notice_keyboard as packages_notice_keyboard
+from bot.packages_notice_views import notice_text as packages_notice_text
 from bot.packages_report import PackagesReporter
-from bot.packages_views import notice_keyboard as packages_notice_keyboard
-from bot.packages_views import notice_text as packages_notice_text
 from bot.wizard_notifier import TelegramWizardNotifier
 from bot.middlewares.access import BlockedUserMiddleware
 from bot.input_prompt import InputPromptMiddleware, ShownMessagesMiddleware, typed_states
@@ -139,7 +139,8 @@ from services.domain_change import DomainChangeService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
 from services.display_zone import DisplayZoneService
-from services.packages import PackagesNotice, PackagesService
+from services.packages import PackagesService
+from services.packages_notices import Told as PackagesTold
 from services.reality_rotation import RealityRotationService
 from services.ip_change import IpChangeService
 from adapters.egress_ip import egress_ipv4
@@ -1406,13 +1407,14 @@ async def _build_app(
     miniapp_notifier = MiniAppNotifier(bot, services)
     miniapp_service.show, miniapp_service.tell = miniapp_notifier.show, miniapp_notifier.tell
 
-    async def _packages_notify(notice: PackagesNotice) -> None:
+    async def _packages_notify(told: PackagesTold) -> None:
         # Raises when no admin got it: the notice is then not remembered and is told again.
-        await deliver_to_admins(bot, settings.admin_ids, packages_notice_text(notice), packages_notice_keyboard(notice))
+        await deliver_to_admins(bot, settings.admin_ids, cap_telegram_html(packages_notice_text(told)), packages_notice_keyboard(told))
 
-    # A new set of updates / a reboot required, once each (the mode says whether); a relay's run.
+    # Whatever the packages have to say by themselves, at the level the admin chose
+    # (services/packages_notices.py); the report of a relay's run an admin started.
     packages_service.notify = _packages_notify
-    packages_service.report = PackagesReporter(bot, settings.admin_ids)
+    packages_service.report = PackagesReporter(bot)
 
     # The address drift alert (once per expected → new) and «обновите ключ» to the owners.
     ip_change_service.notify = _admins_notify

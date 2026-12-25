@@ -219,7 +219,7 @@ def rollback_list_text(run: WizardRun, snap: StatusSnapshot) -> str:
     return "\n".join(lines)
 
 
-def _items_block(items: list[Item]) -> str:
+def items_block(items: list[Item]) -> str:
     order = {"red": 0, "yellow": 1, "green": 2}
     return "\n".join(
         f"{LEVEL_ICONS[i.level]} <b>{h(say_check(i.key))}</b>: {h(say(i.text))}" for i in sorted(items, key=lambda i: order[i.level])
@@ -236,13 +236,13 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
             level: sum(1 for i in snap.items if i.level == level) for level in ("green", "yellow", "red")
         }
         lines.append(t("wizard_selfcheck_counts", green=counts["green"], yellow=counts["yellow"], red=counts["red"]))
-        lines += ["", _items_block(snap.items)]
+        lines += ["", items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
         lines.append(t("wizard_dump_ready"))
     elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core") and snap.helper_steps:
         lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
         if snap.items:
-            lines += ["", _items_block(snap.items)]
+            lines += ["", items_block(snap.items)]
         if snap.result_text:
             lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
     elif snap.result_text:
@@ -281,7 +281,7 @@ def scheduled_alert_text(run: WizardRun, snap: StatusSnapshot) -> str:
         return postboot_alert_text(run, snap)
     if run.state != "succeeded":
         return t("wizard_scheduled_failed", id=run.id, state=state_label(run.state))
-    return "\n".join([t("wizard_scheduled_alert", id=run.id), "", _items_block(snap.deviations)])
+    return "\n".join([t("wizard_scheduled_alert", id=run.id), "", items_block(snap.deviations)])
 
 
 def postboot_alert_text(run: WizardRun, snap: StatusSnapshot) -> str:
@@ -296,7 +296,7 @@ def postboot_alert_text(run: WizardRun, snap: StatusSnapshot) -> str:
         level: sum(1 for i in snap.items if i.level == level) for level in ("green", "yellow", "red")
     }
     lines.append(t("wizard_selfcheck_counts", green=counts["green"], yellow=counts["yellow"], red=counts["red"]))
-    lines += ["", _items_block(snap.deviations) if snap.deviations else t("wizard_postboot_all_green")]
+    lines += ["", items_block(snap.deviations) if snap.deviations else t("wizard_postboot_all_green")]
     return "\n".join(lines)
 
 
@@ -350,6 +350,22 @@ def progress_keyboard(run: WizardRun) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_wizard_log"), f"wiz:log:{run.id}")])
 
 
+# The screen a mode is started from: what is left to do after a run is there («🏁 Завершить», «📣
+# Разослать «обновите ключ»», the counters), and «⬅️ Назад» leads to the wizard, not to it.
+RUN_SCREENS = {
+    "cert": ("btn_wizard_cert", "cert:menu"),
+    "protocol": ("btn_modules", "admin:modules"),
+    "site": ("btn_wizard_site", "site:menu"),
+    "backup": ("btn_wizard_backup", "bkp:menu"),
+    "restore": ("btn_wizard_backup", "bkp:menu"),
+    "ipchange": ("btn_wizard_ipchange", "ipc:menu"),
+    "domain": ("btn_wizard_domain", "dom:menu"),
+    "reality": ("btn_wizard_reality", "rea:menu"),
+    "compromise": ("btn_wizard_compromise", "cmp:menu"),
+    "core": ("btn_wizard_core", "core:menu"),
+}
+
+
 def plan_keyboard(run: WizardRun) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -370,27 +386,17 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))
     if artifact:
         rows.append(_row(t("btn_wizard_artifact"), f"wiz:art:{run.id}"))
-    if run.mode == "ipchange":
-        # «📣 Разослать «обновите ключ»» lives on the mode's screen (it says how many).
-        rows.append(_row(t("btn_wizard_ipchange"), "ipc:menu"))
-    if run.mode == "domain":
-        # The counter, «Завершить» and «обновите ключ» live on the mode's screen.
-        rows.append(_row(t("btn_wizard_domain"), "dom:menu"))
-    if run.mode == "reality":
-        # «Завершить переходный период» and «📣 Разослать «обновите ключ»» live on the mode's screen.
-        rows.append(_row(t("btn_wizard_reality"), "rea:menu"))
-    if run.mode == "compromise":
-        # The ONE broadcast («📣 Разослать») lives on the mode's screen.
-        rows.append(_row(t("btn_wizard_compromise"), "cmp:menu"))
-    if run.mode == "core":
-        rows.append(_row(t("btn_wizard_core"), "core:menu"))
+    if run.mode in RUN_SCREENS:
+        label, data = RUN_SCREENS[run.mode]
+        rows.append(_row(t(label), data))
     if run.mode == "packages":
         if run.state == "failed" and run.phase == "execute" and run.params.get("owner", "none") == "none":
             scope = run.params.get("scope") if run.params.get("scope") in ALL_SCOPES else "security"
             rows.append(_row(t("btn_packages_repair"), f"pkg:fix:main:{scope}"))
         # The reboot it may have left required («🔁 Безопасный ребут») is on that screen.
         rows.append(_row(t("btn_wizard_packages"), "pkg:menu"))
-    rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
+    # The wizard — or its history, when the run was opened from there.
+    rows.append(_row(t("btn_wizard_back"), nav.way_out(nav.RUN)))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -405,15 +411,15 @@ def history_text(runs: list[WizardRun], page: int, total: int) -> str:
 
 def history_keyboard(runs: list[WizardRun], page: int, has_next: bool) -> InlineKeyboardMarkup:
     rows = [
-        _row(f"{STATE_ICONS.get(r.state, '•')} #{r.id} {mode_title(r.mode)}", f"wiz:run:{r.id}") for r in runs
+        _row(f"{STATE_ICONS.get(r.state, '•')} #{r.id} {mode_title(r.mode)}", nav.enter(nav.HISTORY, f"wiz:run:{r.id}")) for r in runs
     ]
-    nav: list[InlineKeyboardButton] = []
+    pager: list[InlineKeyboardButton] = []
     if page > 0:
-        nav.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"wiz:hist:{page - 1}"))
+        pager.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"wiz:hist:{page - 1}"))
     if has_next:
-        nav.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"wiz:hist:{page + 1}"))
-    if nav:
-        rows.append(nav)
+        pager.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"wiz:hist:{page + 1}"))
+    if pager:
+        rows.append(pager)
     rows.append(_row(t("btn_wizard_menu"), "wiz:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

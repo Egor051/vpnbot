@@ -30,7 +30,7 @@ from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from bot import input_prompt
+from bot import input_prompt, nav
 from bot.container import Services
 from bot.fsm.states import RestoreStates
 from bot.guards import require_superadmin
@@ -71,14 +71,14 @@ def _wizard(services: Services) -> WizardService:
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    return [nav.button(text, data)]
 
 
 def menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         _row(t("btn_bkp_download"), "bkp:download"),
         _row(t("btn_bkp_restore"), "bkp:restore"),
-        _row(t("btn_wizard_back"), "wiz:menu"),
+        _row(t("btn_wizard_back"), nav.way_out(nav.BACKUP)),
     ])
 
 

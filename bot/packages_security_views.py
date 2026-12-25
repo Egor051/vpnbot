@@ -14,9 +14,10 @@ from collections.abc import Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from i18n import t
 from services.package_security import BOT, UBUNTU, HostSecurity, HostState, SecurityChoice, host_state_text
-from services.packages import HostPackages, PackagesNotice, PackagesSettings
+from services.packages import HostPackages, PackagesSettings
 from services.service_text import say
 from utils.display_time import clock_range, when
 from utils.formatting import h
@@ -81,7 +82,7 @@ def security_keyboard(choice: SecurityChoice, hosts: Sequence[HostState]) -> Inl
         if any(host.facts is not None and host.facts.owner == BOT for host in hosts):
             # A bot restored from a backup made before the choice, or a host that is still to be told.
             rows.append(_row(t("btn_packages_security_ubuntu"), "pkg:sec:ubuntu"))
-    rows.append(_row(t("btn_packages_window"), "pkg:win"))
+    rows.append(_row(t("btn_packages_window"), nav.enter(nav.SECURITY, "pkg:win")))
     rows.append(_row(t("btn_packages_back"), "pkg:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -137,12 +138,11 @@ def updates_lines(host: HostPackages, settings: PackagesSettings) -> list[str]:
     return lines
 
 
-def notice_text(notice: PackagesNotice) -> str:
-    """``security_back``, ``security_due``, ``security_moved``."""
-    host, name = notice.host, h(notice.host.host)
-    if notice.kind == "security_moved":
-        return t("packages_notice_security_moved", name=name, who=owner_name(notice.settings.security.owner))
+def due_notice(host: HostPackages) -> str:
     facts = host.guard or HostSecurity(UBUNTU)
-    if notice.kind == "security_due":
-        return t("packages_notice_security_due", name=name, when=when(facts.due_at), n=host.security_total)
-    return t("packages_notice_security_back", name=name, when=when(facts.restored_at), why=_why_text(facts))
+    return t("packages_notice_security_due", name=h(host.host), when=when(facts.due_at), n=host.security_total)
+
+
+def back_notice(host: HostPackages) -> str:
+    facts = host.guard or HostSecurity(UBUNTU)
+    return t("packages_notice_security_back", name=h(host.host), when=when(facts.restored_at), why=_why_text(facts))

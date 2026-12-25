@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from i18n import t
 from models.dto import OwnedDnsRecord
 from services.cert import CertStatus
@@ -187,12 +188,12 @@ def token_text(
 
 
 def token_keyboard(token_set: bool) -> InlineKeyboardMarkup:
-    rows = [_row(t("btn_cert_token_set"), "cert:tok:set")]
+    rows = [_row(t("btn_cert_token_set"), nav.cb("cert:tok:set"))]
     if token_set:
-        rows.append(_row(t("btn_cert_token_delete"), "cert:tok:del"))
-    rows.append(_row(t("btn_cert_back"), "cert:menu"))
+        rows.append(_row(t("btn_cert_token_delete"), nav.cb("cert:tok:del")))
+    rows.append(_row(t("btn_cert_back"), nav.way_out(nav.TOKEN)))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def cancel_keyboard(back: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_cert_cancel"), back)])
+    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_cert_cancel"), nav.cb(back))])

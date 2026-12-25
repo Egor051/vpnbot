@@ -350,6 +350,10 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_packages.packages_plan": "view: what a relay would install — a SIMULATED upgrade there; the start is gated",
     "admin_packages.packages_relays": "view: which packages to install on every relay; the start is gated",
     "admin_packages.packages_plan_relays": "view: the order of the relays and their counts; the start is gated",
+    "admin_packages.packages_notices": "view: what the bot tells of the packages by itself, by level",
+    "admin_packages.packages_notices_set": (
+        "safe: how much the bot tells of the packages by itself — nothing is installed or opened by it; audited"
+    ),
     "admin_packages.packages_ai": "view: the list of packages as a question — no addresses, domains, keys or names",
     "admin_packages.packages_security": "view: who installs the security updates, per server; changing it is gated",
     "admin_packages.packages_security_plan": "view: what a change of who installs them does; the change is gated",

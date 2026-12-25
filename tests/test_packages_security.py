@@ -27,6 +27,7 @@ from test_admin_wizard_handlers import Callback, FakeTotp, FakeWizard, fsm, wiza
 from test_admin_wizard_handlers import Users as People
 from test_packages_service import ADMIN, IN_WINDOW, OUT_OF_WINDOW, Relays, Timer, Users, Wizard, World, managed, run_status, summary
 
+from bot import packages_notice_views as nv
 from bot import packages_security_views as sv
 from bot import packages_views as pv
 from bot.fsm.states import TotpStates
@@ -46,7 +47,8 @@ from services.package_security import (
     read_choice,
     state_of,
 )
-from services.packages import META_SETTINGS, PackagesNotice, PackagesService, PackagesSettings, main_packages, relay_packages
+from services.packages import META_SETTINGS, PackagesService, PackagesSettings, main_packages, relay_packages
+from services.packages_notices import PackagesEvent, PackagesNotice
 from services.relay_ssh import RelaySshError
 from services.relays import RelayAgentError, _beside_check
 from services.service_text import ServiceText
@@ -138,12 +140,12 @@ def world(tmp_path: Path) -> SecWorld:
 
 # ── nobody has chosen ────────────────────────────────────────────────────────
 async def test_until_somebody_chooses_nothing_is_asked_of_anybody(world: SecWorld) -> None:
-    await world.mode("notify")
+    await world.mode("manual")
     assert await world.svc.maybe_auto_main() is None
     await world.tick()
     await world.settle()
     assert world.relays.asked == [] and world.wizard.starts == []
-    assert (await world.svc.settings()).mode == "notify"
+    assert (await world.svc.settings()).mode == "manual"
     assert await world.states() == {"main": "ubuntu", "ru3": "ubuntu", "ru4": "ubuntu"}
 
 
@@ -165,32 +167,32 @@ async def test_where_ubuntu_is_off_by_hand_the_mode_works_as_before(world: SecWo
 
 # ── there and back ───────────────────────────────────────────────────────────
 async def test_to_the_bot_and_back(world: SecWorld) -> None:
-    await world.mode("confirm")
+    await world.mode("manual")
     at = await world.choose("bot")
     assert world.wizard.starts == [(ADMIN, "packages", {"owner": "bot", "choice": str(at)}, "manual", True)]
     assert world.relays.asked == [(ADMIN, 3, "bot"), (ADMIN, 4, "bot")]
     assert await world.states() == {"main": "bot", "ru3": "bot", "ru4": "bot"}
     assert (await world.svc.settings()).mode == "auto_security"
-    assert json.loads(world.meta.values[META_SETTINGS])["mode"] == "confirm", "the admin's own mode is kept"
+    assert json.loads(world.meta.values[META_SETTINGS])["mode"] == "manual", "the admin's own mode is kept"
     main = await world.svc.main()
     assert main is not None and main.unattended is False, "the check is a day old, the change is not"
 
     later = await world.choose("ubuntu")
     assert later > at and world.wizard.starts[-1][2] == {"owner": "ubuntu", "choice": str(later)}
     assert await world.states() == {"main": "ubuntu", "ru3": "ubuntu", "ru4": "ubuntu"}
-    assert (await world.svc.settings()).mode == "confirm"
+    assert (await world.svc.settings()).mode == "manual"
     assert [r["details"]["owner"] for r in world.audit.rows if r["action"] == "packages_security_changed"] == ["bot", "ubuntu"]
 
 
 async def test_while_the_bot_installs_the_mode_is_not_changed(world: SecWorld) -> None:
     await world.choose("bot")
     with pytest.raises(InvalidOperation) as caught:
-        await world.svc.set_mode(ADMIN, "off")
+        await world.svc.set_mode(ADMIN, "manual")
     assert caught.value.key == "packages_security_mode_locked"
     await world.svc.set_window(ADMIN, 5, 2)
     settings = await world.svc.settings()
     assert (settings.window_start, settings.mode, settings.security.owner) == (5, "auto_security", "bot")
-    assert await world.svc.stored_mode() == "off", "the window's change keeps the admin's mode, not the one in force"
+    assert await world.svc.stored_mode() == "manual", "the window's change keeps the admin's mode, not the one in force"
 
 
 async def test_the_choice_is_a_superadmins_and_of_what_was_shown(world: SecWorld) -> None:
@@ -258,7 +260,8 @@ async def test_the_report_of_mains_run_names_the_relays(world: SecWorld) -> None
 # ── a relay later ────────────────────────────────────────────────────────────
 async def test_an_unreachable_relay_waits_and_gets_it_later(world: SecWorld) -> None:
     world.relays.answer[4] = RelaySshError("нет ответа", key="relay_ssh_timeout")
-    at = await world.choose("bot")
+    await world.level("all")
+    await world.choose("bot")
     assert await world.states() == {"main": "bot", "ru3": "bot", "ru4": "waits"}
     world.restart()
     await world.tick()
@@ -270,7 +273,7 @@ async def test_an_unreachable_relay_waits_and_gets_it_later(world: SecWorld) -> 
     await world.settle()
     assert (await world.states())["ru4"] == "bot"
     moved = [n for n in world.notices if n.kind == "security_moved"]
-    assert [(n.host.host, n.settings.security.at) for n in moved] == [("ru4", at)]
+    assert [(n.name, n.relay_id, n.owner) for n in moved] == [("ru4", 4, "bot")]
     await world.tick()
     await world.settle()
     assert len(world.relays.asked) == 4, "nothing is left to do"
@@ -326,10 +329,10 @@ async def test_what_the_guard_did_is_told_once_and_not_undone(world: SecWorld) -
     assert (await world.states())["ru3"] == "restored" and len(world.relays.asked) == asked
 
 
-async def test_the_guard_is_told_of_in_every_mode(world: SecWorld) -> None:
-    """The admin chose Ubuntu meanwhile, the notices are off: the news still comes."""
+async def test_the_guard_is_told_of_whoever_installs(world: SecWorld) -> None:
+    """The admin chose Ubuntu meanwhile: the news still comes."""
     world.relays.relays = [relay(3, "ru3", security=facts("ubuntu", NOW, restored_at=NOW + 5, why="blind"))]
-    assert (await world.svc.settings()).mode == "off"
+    assert (await world.svc.settings()).mode == "manual"
     await world.tick()
     assert [n.kind for n in world.notices] == ["security_back"]
 
@@ -411,8 +414,8 @@ async def test_mains_empty_night_is_not_repeated(world: SecWorld) -> None:
     assert await world.wizard.after["packages"](run) is None
     world.clock[0] += DAY
     assert await world.svc.maybe_auto_main() is None
-    assert await world.wizard.told(run) is False
-    assert await world.wizard.told(SimpleNamespace(phase="execute")) is True, "what it did install is reported"
+    await world.level("all")
+    assert await world.wizard.scheduled(run, SimpleNamespace(deviations=[])) is True and world.notices == []
 
 
 # ── what a relay's summary keeps ─────────────────────────────────────────────
@@ -462,12 +465,14 @@ def test_the_screens_render_in_both_locales(lang: str) -> None:
                 assert all(host.name in screen for host in hosts) and len(screen) < 4096
                 assert sv.plan_text(owner, settings, hosts, "mode")
                 assert f"pkg:secok:{owner}:5" in buttons(sv.plan_keyboard(owner, 5))
-        for kind in ("security_back", "security_due", "security_moved"):
+        for kind in ("security_back", "security_due"):
             for why in ("waiting", "blind"):
                 host = relay_packages(relay(3, "ru3", security=facts("ubuntu", 5, restored_at=NOW, due_at=NOW, why=why, names=["openssl"])))
                 assert host is not None
-                assert "ru3" in pv.notice_text(PackagesNotice(kind, host, PackagesSettings()))
-                assert "pkg:sec" in buttons(pv.notice_keyboard(PackagesNotice(kind, host, PackagesSettings())))
+                assert "ru3" in nv.notice_text(PackagesNotice(kind, host, PackagesSettings()))
+                assert "pkg:sec" in buttons(nv.notice_keyboard(PackagesNotice(kind, host, PackagesSettings())))
+        moved = PackagesEvent("security_moved", NOW, "ru3", 3, owner="bot")
+        assert "ru3" in nv.notice_text(moved) and "pkg:sec" in buttons(nv.notice_keyboard(moved))
         assert t("dangerous_packages_security") and "packages_security" in DANGEROUS_ACTIONS
 
 
@@ -480,7 +485,7 @@ def test_the_mode_says_that_it_does_nothing() -> None:
         relays = [(relay(3, "ru3"), relay_packages(relay(3, "ru3", security=facts())))]
         text = pv.packages_text(main, relays, settings)
         assert "ничего не делает" not in text and "🔒 ставит бот" in text
-        assert "ничего не делает" not in pv.packages_text(main, [], PackagesSettings("notify", 3, 2))
+        assert "ничего не делает" not in pv.packages_text(main, [], PackagesSettings("manual", 3, 2))
 
 
 def test_a_new_set_of_updates_says_what_the_bot_leaves() -> None:
@@ -488,9 +493,9 @@ def test_a_new_set_of_updates_says_what_the_bot_leaves() -> None:
     assert host is not None
     bot = PackagesSettings("auto_security", 3, 2, SecurityChoice("bot", 5))
     with use_locale("ru"):
-        text = pv.notice_text(PackagesNotice("updates", host, bot))
+        text = nv.notice_text(PackagesNotice("updates", host, bot))
         assert "Сам поставлю" in text and ": 3." in text and "Сам не поставлю: 1." in text
-        text = pv.notice_text(PackagesNotice("updates", host, replace(bot, security=SecurityChoice("bot", 5, "all"))))
+        text = nv.notice_text(PackagesNotice("updates", host, replace(bot, security=SecurityChoice("bot", 5, "all"))))
         assert ": 4." in text and "Сам не поставлю" not in text
 
 

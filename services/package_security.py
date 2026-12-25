@@ -324,7 +324,7 @@ class SecurityOwner:
             await relays.record_packages(relay.id, summary)
         await self._note(choice.at, relay.id)
         if relay.id in choice.waited and actor_user_id is None:
-            await self.packages.tell_security("security_moved", relay.name, relay.id, choice)
+            await self.packages.tell_security(relay.name, relay.id, choice)
 
     async def _note(self, at: int, relay_id: int, *, failed: tuple[int, ServiceText] | None = None, waited: bool = False) -> None:
         """What came of the choice *at* at the relay (nothing to note: it is there)."""

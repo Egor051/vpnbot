@@ -23,6 +23,7 @@ import pytest
 from test_admin_wizard_handlers import Callback, FakeTotp, FakeWizard, Users, fsm, wizard_run
 from test_packages_service import ADMIN, CHECK, World, managed, run_status, summary
 
+from bot import packages_notice_views as nv
 from bot import packages_views as pv
 from bot.fsm.states import TotpStates
 from bot.handlers import admin_packages, common
@@ -31,11 +32,10 @@ from services.errors import ServiceError
 from services.packages import (
     TRACK_KIND,
     HostPackages,
-    PackagesNotice,
     PackagesSettings,
-    RelayRunReport,
     main_packages,
 )
+from services.packages_notices import PackagesNotice, RelayRunReport
 from services.tracked_ops import TrackedOp
 
 pytestmark = pytest.mark.timeout(30)
@@ -100,9 +100,9 @@ def test_the_menu_says_how_old_each_check_is() -> None:
 
 def test_a_skipped_reboot_notice_offers_to_finish() -> None:
     broken = replace(pv_host(3), repair=True, repair_scope="all", reboot_skip_at=1766000000, reboot_skip=("dpkg_audit",))
-    notice = PackagesNotice("reboot_skipped", broken, PackagesSettings("off"))
-    assert [b.callback_data for row in pv.notice_keyboard(notice).inline_keyboard for b in row] == ["pkg:fix:3:all", "pkg:h:3"]
-    assert t("say_packages_skip_dpkg_audit") in pv.notice_text(notice)
+    notice = PackagesNotice("reboot_skipped", broken, PackagesSettings())
+    assert actions(notice) == ["pkg:fix:3:all", "pkg:h:3"]
+    assert t("say_packages_skip_dpkg_audit") in nv.notice_text(notice)
 
 
 @pytest.mark.parametrize(("over", "offers"), [
@@ -118,34 +118,38 @@ def test_the_report_offers_to_finish_only_what_can_be(over: dict[str, Any], offe
     assert data == (["pkg:fix:3:security"] if offers else []) + ["pkg:menu"]
 
 
-@pytest.mark.parametrize(("mode", "buttons"), [
-    ("notify", ["pkg:h:main"]),
-    ("confirm", ["pkg:go:main:all", "pkg:go:main:security", "pkg:h:main"]),
-    ("auto_security", ["pkg:go:main:all", "pkg:go:main:security", "pkg:h:main"]),
-])
-def test_an_updates_notice_has_the_buttons_its_mode_allows(mode: str, buttons: list[str]) -> None:
+def actions(notice: PackagesNotice) -> list[str]:
+    """What can be done about it: above «✅ Понял» and «🔔 Настроить», which are under every notice."""
+    *rows, last = nv.notice_keyboard(notice).inline_keyboard
+    assert [b.callback_data for b in last] == ["note:ok", "pkg:ntf"]
+    return [b.callback_data or "" for row in rows for b in row]
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto_security"])
+def test_an_updates_notice_offers_to_install_them(mode: str) -> None:
     notice = PackagesNotice("updates", host(), PackagesSettings(mode))
-    assert [b.callback_data for row in pv.notice_keyboard(notice).inline_keyboard for b in row] == buttons
-    text = pv.notice_text(notice)
+    assert actions(notice) == ["pkg:go:main:all", "pkg:go:main:security", "pkg:h:main"]
+    text = nv.notice_text(notice)
     assert "2" in text  # security + kernel security
     if mode == "auto_security":
         assert "03:00–05:00 UTC" in text
 
 
 def test_a_reboot_notice() -> None:
-    blocked = replace(host(), reboot_required=True, reboot_reasons=("kernel",), reboot_blocked=True, reboot_why="no module")
-    notice = PackagesNotice("reboot", blocked, PackagesSettings("notify"))
-    assert [b.callback_data for row in pv.notice_keyboard(notice).inline_keyboard for b in row] == ["wiz:start:reboot", "pkg:h:main"]
-    assert "no module" in pv.notice_text(notice)
+    needed = replace(host(), reboot_required=True, reboot_reasons=("kernel",))
+    notice = PackagesNotice("reboot", needed, PackagesSettings())
+    assert actions(notice) == ["wiz:start:reboot", "pkg:h:main"]
+    blocked = PackagesNotice("reboot_blocked", replace(needed, reboot_blocked=True, reboot_why="no module"), PackagesSettings())
+    assert "no module" in nv.notice_text(blocked) and actions(blocked) == ["pkg:h:main"], "nothing to reboot into"
     relay = replace(pv_host(3), reboot_required=True, reboot_reasons=("glibc",))
-    notice = PackagesNotice("reboot", relay, PackagesSettings("notify"))
-    assert [b.callback_data for row in pv.notice_keyboard(notice).inline_keyboard for b in row] == ["pkg:h:3"]
-    assert t("packages_notice_reboot_relay") in pv.notice_text(notice)
+    notice = PackagesNotice("reboot", relay, PackagesSettings())
+    assert actions(notice) == ["pkg:h:3"]
+    assert t("packages_notice_reboot_relay") in nv.notice_text(notice)
 
 
 def test_unattended_upgrades_is_said_in_the_notice() -> None:
     notice = PackagesNotice("updates", replace(host(), unattended=True), PackagesSettings("auto_security"))
-    assert t("packages_notice_uu") in pv.notice_text(notice)
+    assert t("packages_notice_uu") in nv.notice_text(notice)
 
 
 def report(kind: str, **over: Any) -> RelayRunReport:
@@ -402,12 +406,12 @@ async def test_the_setting_cycles_behind_its_totp(tmp_path: Path) -> None:
     state = fsm()
     await admin_packages.packages_settings(Callback("pkg:mode"), state, services)  # type: ignore[arg-type]
     assert (await state.get_data())["totp_action"] == "packages_settings"
-    assert (await world.svc.settings()).mode == "off", "nothing changed before the code"
+    assert (await world.svc.settings()).mode == "manual", "nothing changed before the code"
 
 
 async def test_the_setting_cycles(tmp_path: Path) -> None:
     _world, services = env(tmp_path)
-    for data, expect in (("pkg:mode", ("notify", 3, 2)), ("pkg:mode", ("confirm", 3, 2))):
+    for data, expect in (("pkg:mode", ("auto_security", 3, 2)), ("pkg:mode", ("manual", 3, 2))):
         await admin_packages.packages_settings(Callback(data), fsm(), services)  # type: ignore[arg-type]
         got = await services.packages.settings()
         assert (got.mode, got.window_start, got.window_hours) == expect

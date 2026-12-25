@@ -43,12 +43,12 @@ def _count(value: int) -> str:
 
 
 def servers_keyboard(views: Sequence[ServerView], *, subscriptions: bool) -> InlineKeyboardMarkup:
-    """One button per server; back to «🔗 All-in-One» — to the relays while it is off, or when
-    they were opened from the wizard."""
+    """One button per server; back to where the list was opened from: «🔗 All-in-One» or the relays
+    (always the relays while the subscriptions are off: there is no other way in)."""
     return _markup(
         *([_btn(f"{'🖥' if view.server.name is None else '🛰'} {view.server.title}", f"srv:s:{view.server.id}")]
           for view in views),
-        [_btn(t("btn_back"), "admin:aio" if subscriptions and nav.current() != nav.WIZARD else "admin:relays")],
+        [_btn(t("btn_back"), nav.way_out(nav.SERVERS) if subscriptions else "admin:relays")],
     )
 
 
@@ -83,9 +83,10 @@ def server_keyboard(view: ServerView, *, subscriptions: bool) -> InlineKeyboardM
         if view.to_notify:
             rows.append([_btn(t("btn_srv_notice", count=_count(view.to_notify)), f"srv:nt:{base}")])
         rows.append([_btn(t("btn_srv_open"), f"srv:open:{base}")])
-    if server.name is not None:
+    from_card = server.name is not None and nav.opened_from(nav.SERVERS, nav.CARD)
+    if server.name is not None and not from_card:
         rows.append([_btn(t("btn_srv_relay"), f"admin:relay:{base}")])
-    rows.append([_btn(t("btn_back"), "srv:menu")])
+    rows.append([_btn(t("btn_back"), f"admin:relay:{base}" if from_card else "srv:menu")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

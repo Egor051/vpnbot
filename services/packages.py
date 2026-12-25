@@ -24,13 +24,13 @@ ONE engine on every host — scripts/vpn-pkg-update — and three ways to it:
 A check, a run's report and a relay's own status all leave the newest summary in the database:
 an older one never replaces it. A run that broke off, or half-configured packages: «🩹 Доделать»
 (`dpkg --configure -a`, then the upgrade again), and the scheduled reboot that the engine's
-guard skipped for it is told once, in every mode.
+guard skipped for it is told once.
 
-The setting (``schema_meta`` ``packages_settings``): the mode — ``off`` (the default:
-nothing is told or done), ``notify`` (a new set of updates is told once), ``confirm`` (told
-with the buttons that start it), ``auto_security`` (security updates are installed by the
-bot in the maintenance window, everything else is told with its buttons) — and the window
-(UTC hour, length).
+The setting (``schema_meta`` ``packages_settings``): the mode — ``manual`` (the default: the bot
+installs nothing by itself; the ``off``, ``notify`` and ``confirm`` of earlier versions read as it) or
+``auto_security`` (security updates are installed by the bot in the maintenance window) —, the window
+(UTC hour, length), and the level of the notices: what the bot tells of by itself has nothing to do with
+what it installs (services/packages_notices.py, the one way out of the section).
 
 unattended-upgrades: where it is ENABLED (APT::Periodic::Unattended-Upgrade), it installs
 the security updates itself, daily — the bot does not race it: no automatic security
@@ -54,7 +54,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from models.dto import Relay, WizardRun
 from models.enums import AuditEntityType
@@ -73,7 +73,16 @@ from services.package_labels import (
     read_labels,
     risk_counts,
 )
-from services.package_security import BOT, HostSecurity, SecurityChoice, SecurityOwner, host_security, reminder_due
+from services.package_security import BOT, HostSecurity, SecurityChoice, SecurityOwner, host_security
+from services.packages_notices import (
+    DEFAULT_LEVEL,
+    LEVELS,
+    PackagesEvent,
+    PackagesNotices,
+    RelayRunReport,
+    Told,
+    Trouble,
+)
 from services.errors import InvalidOperation, ServiceError
 from services.relays import PACKAGE_SCOPES, SECURITY_SCOPES, RelayDeployDetached
 from services.tracked_ops import (
@@ -93,14 +102,16 @@ from services.tracked_ops import (
 )
 from utils.redact import redact_value
 
+if TYPE_CHECKING:
+    from services.wizard import StatusSnapshot
+
 logger = logging.getLogger(__name__)
 
 META_SETTINGS = "packages_settings"
-META_NOTICE = "packages_notice"
 META_AUTO = "packages_auto"
 META_LABELS = "packages_risk"
-MODES = ("off", "notify", "confirm", "auto_security")
-DEFAULT_MODE = "off"
+MODES = ("manual", "auto_security")
+DEFAULT_MODE = "manual"
 SCOPES = PACKAGE_SCOPES
 # Those a run can have; the buttons offer only SCOPES.
 ALL_SCOPES = (*SCOPES, *SECURITY_SCOPES)
@@ -156,8 +167,6 @@ UNIT_ENDED = ("inactive", "failed")
 # A run that broke off before its end (== scripts/vpn-pkg-update BROKEN_REASONS).
 BROKEN_REASONS = ("crashed", "stopped")
 UPGRADE_PROGRAMS = (b"vpn-pkg-update", b"vpn-bot-wizard-packages")
-# The reasons a skipped scheduled reboot is told for: somebody has to finish the packages.
-SKIP_TOLD = ("interrupted", "dpkg_audit")
 
 
 class MetaStore(Protocol):
@@ -188,7 +197,7 @@ class Wizard(Protocol):
 
     def register_after_finish(self, mode_key: str, hook: Callable[[WizardRun], Awaitable[str | None]]) -> None: ...
 
-    def register_report_always(self, mode_key: str, predicate: Callable[[WizardRun], Awaitable[bool]]) -> None: ...
+    def register_scheduled_report(self, mode_key: str, hook: Callable[[WizardRun, StatusSnapshot], Awaitable[bool]]) -> None: ...
 
 
 class RelayPackages(Protocol):
@@ -220,6 +229,8 @@ class PackagesSettings:
     window_start: int = DEFAULT_WINDOW[0]
     window_hours: int = DEFAULT_WINDOW[1]
     security: SecurityChoice = field(default_factory=SecurityChoice)
+    # What the bot tells of by itself (services/packages_notices.py LEVELS).
+    notices: str = DEFAULT_LEVEL
 
     def in_window(self, now: datetime) -> bool:
         hour = now.astimezone(UTC).hour
@@ -314,49 +325,6 @@ class UpgradePlan:
     blocks: tuple[str, ...] = ()
     checked_at: int | None = None
     labelled: bool = True
-
-
-@dataclass(frozen=True, slots=True)
-class PackagesNotice:
-    """What the bot tells the superadmins (bot/app.py renders it): ``updates`` — a new set
-    (with the buttons the mode allows); ``reboot`` — a reboot is required (and why);
-    ``reboot_skipped`` — a scheduled reboot did not happen: the packages must be finished first;
-    ``security_back`` — the host's own guard gave the security updates back to Ubuntu;
-    ``security_due`` — it soon will; ``security_moved`` — a relay that could not be reached when
-    the admin chose who installs them has the choice now."""
-
-    kind: str
-    host: HostPackages
-    settings: PackagesSettings
-
-
-@dataclass(frozen=True, slots=True)
-class RelayRunReport:
-    """A relay's upgrade for the bot layer: ``progress`` (the run.json so far), ``done``
-    (finished, *run* is its verdict), ``refused`` (did not start: *reason*, *error*),
-    ``lost`` (never confirmed / never ended: *outcome*), ``corrected`` (*message_id* is a
-    ``done`` report that was wrong: *run* is the verdict that came after it), ``traffic`` (the
-    run is over and clients' traffic no longer passes: the queue stopped). A ``lost`` one
-    is *waiting* while its relay's state is unknown — watched on, the queue held — and
-    *stopped* when that was given up: the *remaining* relays were not started. *last_here*:
-    no other relay of the queue shows its progress in *message_id*."""
-
-    kind: str
-    relay_id: int
-    relay: str
-    scope: str
-    chat_id: int | None
-    message_id: int | None
-    run: Mapping[str, Any] = field(default_factory=dict)
-    reason: str = ""
-    error: str = ""
-    outcome: str = ""
-    remaining: int = 0
-    waiting: bool = False
-    stopped: bool = False
-    last_here: bool = False
-    # The last relay is done, and main has something for the same scope: it is the last of all.
-    main_next: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -676,6 +644,14 @@ def _changes_owner(run: WizardRun) -> bool:
     return run.params.get("owner", "none") != "none"
 
 
+def _started(run: WizardRun) -> int:
+    """When *run* was created, as a unix time (0: unreadable)."""
+    try:
+        return int(datetime.fromisoformat(run.created_at).timestamp())
+    except ValueError:
+        return 0
+
+
 def _upgrade_alive(pid: object) -> bool:
     """main: is *pid* still the upgrade's process (== scripts/vpn-pkg-update upgrade_process_alive)?"""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
@@ -703,17 +679,6 @@ class _Timer:
 
 
 # ── the service ──────────────────────────────────────────────────────────────
-async def _tell(notify: Callable[[PackagesNotice], Awaitable[None]], notice: PackagesNotice) -> bool:
-    """One notice; False when it was not delivered (the bot's notify raises when no admin got it):
-    it is not remembered, so the next pass tells it again, and the others still go."""
-    try:
-        await notify(notice)
-    except Exception:
-        logger.warning("The packages notice %s of %s was not delivered", notice.kind, notice.host.key, exc_info=True)
-        return False
-    return True
-
-
 class PackagesService:
     def __init__(
         self,
@@ -752,16 +717,19 @@ class PackagesService:
         self._relabel_due = self._relabelling = False
         # Who installs the security updates.
         self.security = SecurityOwner(self)
-        # Wired by the bot layer (bot/app.py): a notice to every superadmin, a relay run's report.
-        self.notify: Callable[[PackagesNotice], Awaitable[None]] | None = None
-        # The report's answer: where it was shown (chat, message), for a correction.
+        # What the bot says by itself: every notice goes through it, and only it calls *notify*.
+        self.notices = PackagesNotices(self)
+        # Wired by the bot layer (bot/app.py): a notice to every superadmin (raises when none got it) …
+        self.notify: Callable[[Told], Awaitable[None]] | None = None
+        # … and the report of a run an admin started, into its own chat; the answer: where it was
+        # shown (chat, message), for a correction.
         self.report: Callable[[RelayRunReport], Awaitable[tuple[int, int] | None]] | None = None
         if wizard is not None:
             wizard.add_scheduler(self.maybe_auto_main)
             wizard.add_tick_hook(self.tick)
             wizard.register_after_success(WIZARD_MODE, self._after_main_run)
             wizard.register_after_finish(WIZARD_MODE, self._after_failed_main_run)
-            wizard.register_report_always(WIZARD_MODE, self._tells_of)
+            wizard.register_scheduled_report(WIZARD_MODE, self._tell_main)
         if tracked is not None:
             tracked.register(TRACK_KIND, self._resume)
             tracked.register(TRACK_LATE, self._watch_late)
@@ -793,17 +761,18 @@ class PackagesService:
             mode=str(mode),
             window_start=start if isinstance(start, int) and not isinstance(start, bool) and 0 <= start <= 23 else DEFAULT_WINDOW[0],
             window_hours=hours if hours in WINDOW_HOURS else DEFAULT_WINDOW[1],
+            notices=str(data["notices"]) if data.get("notices") in LEVELS else DEFAULT_LEVEL,
         )
 
     async def _save_settings(self, actor_user_id: int, settings: PackagesSettings, changed: str) -> PackagesSettings:
         await self.store.set_meta(META_SETTINGS, json.dumps(
-            {"mode": settings.mode, "window_start": settings.window_start, "window_hours": settings.window_hours},
-            sort_keys=True))
+            {"mode": settings.mode, "window_start": settings.window_start, "window_hours": settings.window_hours,
+             "notices": settings.notices}, sort_keys=True))
         await self.audit.write_best_effort(
             actor_user_id=actor_user_id, action="packages_settings_changed", entity_type=AuditEntityType.WIZARD,
             entity_id=WIZARD_MODE,
             details={"changed": changed, "mode": settings.mode, "window_start": settings.window_start,
-                     "window_hours": settings.window_hours},
+                     "window_hours": settings.window_hours, "notices": settings.notices},
         )
         return settings
 
@@ -816,6 +785,18 @@ class PackagesService:
             # Any other mode would leave the hosts without security updates until their guard acts.
             raise InvalidOperation("security ставит бот", key="packages_security_mode_locked")
         return await self._save_settings(actor_user_id, replace(current, mode=mode), "mode")
+
+    async def set_notices(self, actor_user_id: int, level: str) -> PackagesSettings:
+        """What the bot tells of by itself, whatever the mode and whoever installs the security
+        updates. What the level before kept quiet counts as shown."""
+        await self.users.require_superadmin(actor_user_id)
+        if level not in LEVELS:
+            raise InvalidOperation("нет такого уровня уведомлений", key="packages_bad_level")
+        stored = await self._stored_settings()
+        if level != stored.notices:
+            await self.notices.silence(stored.notices, await self.hosts())
+            await self._save_settings(actor_user_id, replace(stored, notices=level), "notices")
+        return await self.settings()
 
     async def reboots(self) -> tuple[RebootSlot, ...]:
         """The scheduled reboots of main and of the managed relays (services/schedule.py)."""
@@ -937,8 +918,7 @@ class PackagesService:
         """The mode is «auto security» and installs nothing: Ubuntu does it on every host."""
         if (await self.settings()).mode != "auto_security":
             return False
-        main = await self.main()
-        hosts = [*([main] if main is not None else []), *(h for _, h in await self.relays_overview() if h is not None)]
+        hosts = await self.hosts()
         return bool(hosts) and all(host.unattended for host in hosts)
 
     def _read_reboot(self) -> tuple[bool, tuple[str, ...]]:
@@ -972,6 +952,15 @@ class PackagesService:
         if self.relays is None:
             return []
         return [(r, relay_packages(r)) for r in await self.relays.managed_relays()]
+
+    async def hosts(self) -> list[HostPackages]:
+        """main and the relays, those with a check."""
+        main = await self.main()
+        return [*([main] if main is not None else []), *(host for _, host in await self.relays_overview() if host is not None)]
+
+    async def troubles(self) -> dict[str, Trouble]:
+        """The hosts whose last run did not end well, for the screen (:attr:`HostPackages.key`)."""
+        return await self.notices.troubles(await self.hosts())
 
     async def relay_host(self, actor_user_id: int, relay: Relay, *, kept: bool = False) -> HostPackages | None:
         """A relay's packages one by one: its daily check, read there (no apt). *kept*: the list read
@@ -1123,18 +1112,42 @@ class PackagesService:
         return t("packages_reboot_after_run", reasons=", ".join(reason_text(r) for r in reasons) or "—")
 
     async def _after_failed_main_run(self, run: WizardRun) -> str | None:
-        """Under a failed run of the main server: where it stopped and the end of its log."""
-        if run.state != "failed" or run.phase != "execute" or _changes_owner(run):
+        """After every run on the main server that was to install: how it ended, for the screen. Under a
+        failed one: where it stopped and the end of its log."""
+        if _changes_owner(run) or run.state == "cancelled" or (run.phase != "execute" and run.origin != "scheduled"):
             return None
-        state = await asyncio.to_thread(self._read_state, self.check_path.with_name(RUN_FILE_NAME))
-        with contextlib.suppress(ValueError):
-            if _int(state.get("started_at")) >= datetime.fromisoformat(run.created_at).timestamp():
-                return "\n".join(stopped_lines(state)) or None
-        return None  # another run's file: this one did not get as far as its own
+        await self.notices.ended(None, int(self.clock()), "" if run.state == "succeeded" else "failed")
+        if run.phase != "execute":
+            return None
+        await self.notices.began(None, _started(run))
+        if run.state != "failed":
+            return None
+        return "\n".join(stopped_lines(await self._main_run_state(run))) or None
 
-    async def _tells_of(self, run: WizardRun) -> bool:
-        """An automatic run on main that did something is reported, not only one that went wrong."""
-        return run.phase == "execute"
+    async def _main_run_state(self, run: WizardRun) -> dict[str, Any]:
+        """run.json of *run*; empty: another run's file, this one did not get as far as its own."""
+        state = await asyncio.to_thread(self._read_state, self.check_path.with_name(RUN_FILE_NAME))
+        return state if state and _int(state.get("started_at")) >= _started(run) else {}
+
+    async def _tell_main(self, run: WizardRun, snap: StatusSnapshot) -> bool:
+        """The end of a run on main the bot started itself; False: the wizard brings it again."""
+        owner, installed = "", []
+        if run.state == "cancelled":
+            return True  # by a superadmin
+        if run.state != "succeeded":
+            kind = "failed"
+        elif run.phase != "execute":
+            if not snap.deviations:
+                return True  # nothing to install: it is on the screen
+            kind = "warnings"
+        elif _changes_owner(run):
+            kind, owner = "security_moved", str(run.params.get("owner"))
+        else:
+            kind = "installed"
+            installed = _list_of((await self._main_run_state(run)).get("installed"))
+        return await self.notices.tell(PackagesEvent(
+            kind, int(self.clock()), MAIN, count=len(snap.deviations if kind == "warnings" else installed), owner=owner,
+            main=(run, snap)))
 
     async def maybe_auto_main(self) -> WizardRun | None:
         """The wizard's idle scheduler: the main server's security updates, in the window,
@@ -1356,6 +1369,7 @@ class PackagesService:
         started_at = started.get("started_at")
         known = started_at if isinstance(started_at, int) else None
         op = await self._change(op, started_at=known, drop=("starting",), answered=answered and known is not None)
+        await self.notices.began(relay_id, op.started_at)
         self.tracked.spawn(self._follow(op), name=f"pkg-update-{relay_id}")
         return True
 
@@ -1510,8 +1524,11 @@ class PackagesService:
                 # Nothing to install in what waits: said by the notice, not again every night.
                 waiting = next((h.digest for r, h in await self.relays_overview() if str(r.id) == op.target and h is not None), "")
                 await self._mark_auto(f"relay:{op.target}:noop", f"{_scope(op.data.get('scope'))}:{waiting}")
+                await self.notices.ended(int(op.target), int(self.clock()), "")
             else:
                 shown = await self._report_of(op, "done", run=run, main_next=await self._main_next(op))
+            if run.get("state") == "noop":
+                await self.notices.idle(int(op.target))
             await self._audit_run(op, run)
             await self.tracked.annotate(TRACK_KIND, op.target, {"reported": True})
             if guessed:
@@ -1582,21 +1599,19 @@ class PackagesService:
         await self.tracked.drop(TRACK_LATE, op.target)
 
     async def _report_of(self, op: TrackedOp, kind: str, **details: Any) -> tuple[int, int] | None:
-        """One report of the watched *op* (with the queue as it is now); where it was shown."""
-        if self.report is None or self.tracked is None:
+        """One report of the watched *op* (with the queue as it is now); where it was shown. A run the
+        bot started itself has no chat: its end is a notice (services/packages_notices.py)."""
+        if self.tracked is None:
             return None
         queue: list[QueueEntry] = []
         if op.kind == TRACK_KIND:
             queue = _queue_of(await self.tracked.get(TRACK_KIND, op.target) or op)
-        report = RelayRunReport(
+        actor = _entry_of(op).actor
+        return await self.notices.report(RelayRunReport(
             kind=kind, relay_id=int(op.target), relay=str(op.data.get("name") or op.target),
-            scope=str(op.data.get("scope") or "security"), chat_id=op.chat_id, message_id=op.message_id,
-            remaining=len(queue), last_here=all(e.message_id != op.message_id for e in queue), **details)
-        try:
-            return await self.report(report)
-        except Exception:
-            logger.exception("The packages report of relay %s failed", report.relay)
-        return None
+            scope=str(op.data.get("scope") or "security"),
+            chat_id=None if actor is None else actor if op.chat_id is None else op.chat_id, message_id=op.message_id,
+            remaining=len(queue), last_here=all(e.message_id != op.message_id for e in queue), **details))
 
     # ── the loop: notices and the window ─────────────────────────────────────
     async def tick(self) -> bool:
@@ -1608,92 +1623,21 @@ class PackagesService:
         self._last_tick = now
         try:
             settings = await self.settings()
-            hosts: list[HostPackages] = []
-            main = await self.main()
-            if main is not None:
-                hosts.append(main)
-            hosts += [h for _, h in await self.relays_overview() if h is not None]
-            await self._skipped_reboots(settings, hosts)
-            await self._guards(settings, hosts)
+            hosts = await self.hosts()
+            try:
+                await self.notices.run(settings, hosts)
+            except Exception:
+                logger.exception("The packages notices failed")  # the updates below do not wait for them
             await self.security.tick()
-            if settings.mode == "off":
-                return False
-            await self._notices(settings, hosts)
             if settings.mode == "auto_security":
                 await self._auto_relays(settings, hosts)
         except Exception:
             logger.exception("The packages pass failed")
         return False
 
-    async def _notified(self) -> dict[str, str]:
-        raw = await self.store.get_meta(META_NOTICE)
-        try:
-            data = json.loads(raw) if raw else {}
-        except ValueError:
-            data = {}
-        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
-
-    async def _remember(self, notified: Mapping[str, str]) -> None:
-        kept = dict(list(notified.items())[-NOTICE_HOSTS_MAX * 5:])
-        await self.store.set_meta(META_NOTICE, json.dumps(kept, sort_keys=True))
-
-    async def _skipped_reboots(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
-        """A scheduled reboot that did not happen because the packages are half-done: told once
-        per skip and in every mode — nobody else would notice that the host stopped rebooting."""
-        if self.notify is None:
-            return
-        notified = await self._notified()
-        for host in hosts:
-            mark = str(host.reboot_skip_at)
-            if (host.reboot_skip_at is None or not set(host.reboot_skip) & set(SKIP_TOLD)
-                    or notified.get(f"{host.key}:reboot_skip") == mark):
-                continue
-            if await _tell(self.notify, PackagesNotice("reboot_skipped", host, settings)):
-                notified[f"{host.key}:reboot_skip"] = mark
-                await self._remember(notified)
-
-    async def _guards(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
-        """What the hosts' own guards did, or soon will: once each, in every mode."""
-        if self.notify is None:
-            return
-        notified = await self._notified()
-        for host in hosts:
-            if host.guard is None:
-                continue
-            told = {"security_back": host.guard.restored_at,
-                    "security_due": host.guard.due_at if reminder_due(host, self.clock()) else 0}
-            for kind, at in told.items():
-                if at and notified.get(f"{host.key}:{kind}") != str(at) and await _tell(self.notify, PackagesNotice(kind, host, settings)):
-                    notified[f"{host.key}:{kind}"] = str(at)
-                    await self._remember(notified)
-
-    async def tell_security(self, kind: str, name: str, relay_id: int, choice: SecurityChoice) -> None:
+    async def tell_security(self, name: str, relay_id: int, choice: SecurityChoice) -> None:
         """services/package_security.py: a relay has the choice at last."""
-        if self.notify is not None:
-            settings = replace(await self.settings(), security=choice)
-            await _tell(self.notify, PackagesNotice(kind, HostPackages(name, relay_id, None, True), settings))
-
-    async def _notices(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
-        notify = self.notify
-        if notify is None:
-            return
-        notified = await self._notified()
-        changed = False
-        for host in hosts:
-            if (host.total > 0 and host.digest and notified.get(f"{host.key}:updates") != host.digest
-                    and await _tell(notify, PackagesNotice("updates", host, settings))):
-                notified[f"{host.key}:updates"] = host.digest
-                changed = True
-            reboot_mark = ",".join(host.reboot_reasons) or "yes"
-            if host.reboot_required and notified.get(f"{host.key}:reboot") != reboot_mark:
-                if await _tell(notify, PackagesNotice("reboot", host, settings)):
-                    notified[f"{host.key}:reboot"] = reboot_mark
-                    changed = True
-            elif not host.reboot_required and f"{host.key}:reboot" in notified:
-                notified.pop(f"{host.key}:reboot")
-                changed = True
-        if changed:
-            await self._remember(notified)
+        await self.notices.tell(PackagesEvent("security_moved", int(self.clock()), name, relay_id, owner=choice.owner))
 
     async def _auto_done(self) -> dict[str, str]:
         raw = await self.store.get_meta(META_AUTO)

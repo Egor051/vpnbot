@@ -421,6 +421,7 @@ class WizardService:
         # mode -> whether a scheduled run of it reports although nothing deviates (the report
         # after a boot: always after «🔁 Безопасный ребут», else as its setting says).
         self._report_always: dict[str, Callable[[WizardRun], Awaitable[bool]]] = {}
+        self._scheduled_reports: dict[str, Callable[[WizardRun, StatusSnapshot], Awaitable[bool]]] = {}
         # Told of every run once it has been reported (any outcome): «🧭 Первичная
         # настройка» moves on when the run it waits for ends (services/first_setup.py).
         self._finish_listeners: list[Callable[[WizardRun], Awaitable[None]]] = []
@@ -812,6 +813,13 @@ class WizardService:
         get_mode(mode_key)
         self._report_always[mode_key] = predicate
 
+    def register_scheduled_report(self, mode_key: str, hook: Callable[[WizardRun, StatusSnapshot], Awaitable[bool]]) -> None:
+        """*hook* tells of every scheduled run of *mode_key* that ended, in place of the self-check's
+        alert, and decides whether there is anything to tell (the packages: the level of their
+        notices). False: not delivered — it is asked again on the next pass."""
+        get_mode(mode_key)
+        self._scheduled_reports[mode_key] = hook
+
     def register_after_finish(self, mode_key: str, hook: AfterSuccess) -> None:
         """*hook* runs for every ended run of *mode_key* (succeeded, rolled back, failed,
         cancelled) before its report; a line it returns goes into the report."""
@@ -851,7 +859,9 @@ class WizardService:
         delivered = True
         if self.notifier is not None:
             try:
-                if run.origin == "scheduled":
+                if run.origin == "scheduled" and run.mode in self._scheduled_reports:
+                    delivered = await self._scheduled_reports[run.mode](run, snap)
+                elif run.origin == "scheduled":
                     # The daily self-check speaks only when something deviates (a mode may
                     # say it speaks always: the report after a boot).
                     if snap.deviations or run.state != "succeeded" or await self._always(run):

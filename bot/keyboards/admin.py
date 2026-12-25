@@ -1,6 +1,7 @@
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from i18n import t
 from models.access import is_blocked_user
 from models.dto import AccessRequest, Relay, User
@@ -14,8 +15,8 @@ def access_request_keyboard(request_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text=t("btn_approve"), callback_data=f"admin:approve:{request_id}"),
-                InlineKeyboardButton(text=t("btn_reject"), callback_data=f"admin:reject:{request_id}"),
+                InlineKeyboardButton(text=t("btn_approve"), callback_data=nav.cb(f"admin:approve:{request_id}")),
+                InlineKeyboardButton(text=t("btn_reject"), callback_data=nav.cb(f"admin:reject:{request_id}")),
             ]
         ]
     )
@@ -25,8 +26,8 @@ def access_request_decision_confirm_keyboard(request_id: int, action: str) -> In
     """Build the confirm/cancel keyboard for an access request decision."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=t("btn_confirm"), callback_data=f"admin:{action}:confirm:{request_id}")],
-            [InlineKeyboardButton(text=t("btn_cancel"), callback_data=f"admin:req:{request_id}")],
+            [InlineKeyboardButton(text=t("btn_confirm"), callback_data=nav.cb(f"admin:{action}:confirm:{request_id}"))],
+            [InlineKeyboardButton(text=t("btn_cancel"), callback_data=nav.cb(f"admin:req:{request_id}"))],
         ]
     )
 
@@ -42,11 +43,11 @@ def access_request_detail_keyboard(request: AccessRequest | None) -> InlineKeybo
     if request is not None:
         rows.append(
             [
-                InlineKeyboardButton(text=t("btn_approve"), callback_data=f"admin:approve:{request.id}"),
-                InlineKeyboardButton(text=t("btn_reject"), callback_data=f"admin:reject:{request.id}"),
+                InlineKeyboardButton(text=t("btn_approve"), callback_data=nav.cb(f"admin:approve:{request.id}")),
+                InlineKeyboardButton(text=t("btn_reject"), callback_data=nav.cb(f"admin:reject:{request.id}")),
             ]
         )
-    rows.append([InlineKeyboardButton(text=t("btn_to_requests"), callback_data="admin:reqs")])
+    rows.append([nav.button(t("btn_to_requests"), "admin:reqs")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -104,7 +105,7 @@ def admin_group_keyboard(group: str, *, subscription_enabled: bool = False) -> I
     elif group == "ops":
         rows = [
             row("btn_maintenance", "admin:maintenance"),
-            row("btn_db_backup", "bkp:menu"),
+            row("btn_db_backup", nav.enter(nav.OPS, "bkp:menu")),
             row("btn_schedule_screen", "sched:menu"),
             row("btn_timezone", "tz:menu"),
         ]
@@ -124,12 +125,12 @@ def dashboard_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [InlineKeyboardButton(text=t("btn_dashboard_refresh"), callback_data="admin:dashboard:refresh")],
             [
-                InlineKeyboardButton(text=t("btn_access_requests"), callback_data="admin:reqs"),
-                InlineKeyboardButton(text=t("btn_trial_accesses"), callback_data="admin:trial"),
+                InlineKeyboardButton(text=t("btn_access_requests"), callback_data=nav.enter(nav.DASHBOARD, "admin:reqs")),
+                InlineKeyboardButton(text=t("btn_trial_accesses"), callback_data=nav.enter(nav.DASHBOARD, "admin:trial")),
             ],
             [
-                InlineKeyboardButton(text=t("btn_backend_diagnostics"), callback_data="admin:diagnostics"),
-                InlineKeyboardButton(text=t("btn_action_logs"), callback_data="admin:audit"),
+                InlineKeyboardButton(text=t("btn_backend_diagnostics"), callback_data=nav.enter(nav.DASHBOARD, "admin:diagnostics")),
+                InlineKeyboardButton(text=t("btn_action_logs"), callback_data=nav.enter(nav.DASHBOARD, "admin:audit")),
             ],
             [InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:mon")],
         ]
@@ -210,9 +211,9 @@ def admin_panel_keyboard(
     rows: list[list[InlineKeyboardButton]] = []
     shortcuts: list[InlineKeyboardButton] = []
     if pending_requests > 0:
-        shortcuts.append(InlineKeyboardButton(text=t("btn_pending_requests", count=pending_requests), callback_data="admin:reqs"))
+        shortcuts.append(InlineKeyboardButton(text=t("btn_pending_requests", count=pending_requests), callback_data=nav.enter(nav.PANEL, "admin:reqs")))
     if pending_trials > 0:
-        shortcuts.append(InlineKeyboardButton(text=t("btn_pending_trials", count=pending_trials), callback_data="admin:trial"))
+        shortcuts.append(InlineKeyboardButton(text=t("btn_pending_trials", count=pending_trials), callback_data=nav.enter(nav.PANEL, "admin:trial")))
     if shortcuts:
         rows.append(shortcuts)
     rows.extend(
@@ -375,23 +376,23 @@ def pending_requests_keyboard(requests: list[AccessRequest], page: int = 0, has_
     rows: list[list[InlineKeyboardButton]] = []
     for request in requests:
         title = request.username or str(request.telegram_user_id)
-        rows.append([InlineKeyboardButton(text=f"{title} · #{request.id}", callback_data=f"admin:req:{request.id}")])
+        rows.append([InlineKeyboardButton(text=f"{title} · #{request.id}", callback_data=nav.cb(f"admin:req:{request.id}"))])
         rows.append(
             [
-                InlineKeyboardButton(text=t("btn_approve"), callback_data=f"admin:approve:{request.id}"),
-                InlineKeyboardButton(text=t("btn_reject"), callback_data=f"admin:reject:{request.id}"),
+                InlineKeyboardButton(text=t("btn_approve"), callback_data=nav.cb(f"admin:approve:{request.id}")),
+                InlineKeyboardButton(text=t("btn_reject"), callback_data=nav.cb(f"admin:reject:{request.id}")),
             ]
         )
     if page > 0 or has_next:
-        nav: list[InlineKeyboardButton] = []
+        pager: list[InlineKeyboardButton] = []
         if page > 0:
-            nav.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"admin:reqs:{page - 1}"))
-        nav.append(InlineKeyboardButton(text=f"{page + 1} / {total_pages}", callback_data="noop"))
+            pager.append(nav.button(t("btn_prev"), f"admin:reqs:{page - 1}"))
+        pager.append(InlineKeyboardButton(text=f"{page + 1} / {total_pages}", callback_data="noop"))
         if has_next:
-            nav.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"admin:reqs:{page + 1}"))
-        rows.append(nav)
-    # admin:grp:people is role-aware: a moderator lands on their own panel.
-    rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:people")])
+            pager.append(nav.button(t("btn_next"), f"admin:reqs:{page + 1}"))
+        rows.append(pager)
+    # «Люди и доступ» (role-aware: a moderator lands on their own panel), the panel or the dashboard.
+    rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data=nav.way_out(nav.QUEUES))])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -416,13 +417,13 @@ def users_keyboard(
             ]
         )
     if page > 0 or has_next:
-        nav: list[InlineKeyboardButton] = []
+        pager: list[InlineKeyboardButton] = []
         if page > 0:
-            nav.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"{nav_prefix}:{page - 1}"))
-        nav.append(InlineKeyboardButton(text=f"{page + 1} / {total_pages}", callback_data="noop"))
+            pager.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"{nav_prefix}:{page - 1}"))
+        pager.append(InlineKeyboardButton(text=f"{page + 1} / {total_pages}", callback_data="noop"))
         if has_next:
-            nav.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"{nav_prefix}:{page + 1}"))
-        rows.append(nav)
+            pager.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"{nav_prefix}:{page + 1}"))
+        rows.append(pager)
     rows.append([InlineKeyboardButton(text=t("btn_user_search"), callback_data="admin:users:find")])
     # admin:grp:people is role-aware: a moderator lands on their own panel.
     rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:people")])

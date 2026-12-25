@@ -452,6 +452,25 @@ async def test_daily_selfcheck_starts_when_due_and_alerts_only_on_deviation(worl
     assert "wizard_schedule_changed" in await world.actions()
 
 
+async def test_a_mode_may_tell_of_its_scheduled_runs_itself(world: World) -> None:
+    """register_scheduled_report: asked in place of the alert, and again until it says «delivered»."""
+    svc = world.service()
+    asked: list[tuple[int, str]] = []
+
+    async def tell(run: WizardRun, snap: StatusSnapshot) -> bool:
+        asked.append((run.id, run.state))
+        return len(asked) > 1
+
+    svc.register_scheduled_report("selfcheck", tell)
+    run = await svc.start(None, "selfcheck", origin="scheduled")
+    world.emit(run.id, "launched", phase="execute")
+    world.emit(run.id, "item", level="red", key="failed_units", text="xray.service")
+    world.emit(run.id, "finished", phase="execute", outcome="succeeded")
+    for _ in range(3):
+        await svc.poll_once()
+    assert asked == [(run.id, "succeeded")] * 2 and world.notifier.events == []
+
+
 async def test_log_document_is_redacted_and_audited(world: World) -> None:
     svc = world.service()
     run = await svc.start(ADMIN, "selfcheck", chat_id=5)

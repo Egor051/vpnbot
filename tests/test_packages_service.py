@@ -1,9 +1,9 @@
 """services/packages.py — the OS packages of the main server and the relays (docs/packages.md).
 
-* The setting: off (the default) / notify / confirm / auto_security, the maintenance window
-  (UTC, across midnight too); a damaged value reads as the default; every change audited.
-* The notices: a set of updates told ONCE (its digest), a required reboot once per reasons;
-  off tells nothing.
+* The setting: manual (the default) / auto_security, the maintenance window (UTC, across
+  midnight too); a damaged value reads as the default; every change audited.
+* The notices at «все»: a set of updates told ONCE (its digest), a required reboot once per
+  reasons (the levels: tests/test_packages_notices.py).
 * auto_security: the main server's security updates through the wizard (scheduled,
   confirmed), in the window, once a day — never where unattended-upgrades is on, never while
   another run is active; the relays the same, one at a time.
@@ -37,14 +37,13 @@ from services.packages import (
     TICK_EVERY_SECONDS,
     TRACK_KIND,
     UNRESOLVED_INTERVAL,
-    PackagesNotice,
     PackagesService,
     PackagesSettings,
-    RelayRunReport,
     judge_run,
     main_packages,
     relay_packages,
 )
+from services.packages_notices import RelayRunReport, Told
 from services.relay_ssh import RelaySshError
 from services.relays import RelayDeployDetached, RelayPackagesRefused
 from services.tracked_ops import FINISHED, RUNNING, STALE, TrackedOp, TrackedOps
@@ -147,8 +146,8 @@ class Wizard:
     def register_after_finish(self, mode: str, hook: Any) -> None:
         self.finished[mode] = hook
 
-    def register_report_always(self, mode: str, predicate: Any) -> None:
-        self.told = predicate
+    def register_scheduled_report(self, mode: str, hook: Any) -> None:
+        self.scheduled = hook
 
 
 class Relays:
@@ -258,10 +257,10 @@ class World:
             wizard=self.wizard, relays=self.relays, tracked=self.tracked, check_path=self.check,
             reboot_flag=self.flag, reboot_pkgs=self.pkgs, clock=lambda: self.clock[0], timer=Timer(),
         )
-        self.notices: list[PackagesNotice] = []
+        self.notices: list[Told] = []
         self.reports: list[RelayRunReport] = []
 
-        async def notify(notice: PackagesNotice) -> None:
+        async def notify(notice: Told) -> None:
             self.notices.append(notice)
 
         async def report(rep: RelayRunReport) -> None:
@@ -275,6 +274,9 @@ class World:
 
     async def mode(self, mode: str) -> None:
         await self.svc.set_mode(ADMIN, mode)
+
+    async def level(self, level: str) -> None:
+        await self.svc.set_notices(ADMIN, level)
 
     async def tick(self) -> None:
         self.clock[0] += TICK_EVERY_SECONDS
@@ -297,18 +299,19 @@ def world(tmp_path: Path) -> World:
 
 
 # ── the settings ─────────────────────────────────────────────────────────────
-async def test_the_default_is_off_and_a_damaged_value_reads_as_it(world: World) -> None:
-    assert await world.svc.settings() == PackagesSettings("off", 3, 2)
-    world.meta.values[META_SETTINGS] = "{not json"
-    assert await world.svc.settings() == PackagesSettings("off", 3, 2)
-    world.meta.values[META_SETTINGS] = json.dumps({"mode": "yolo", "window_start": 99, "window_hours": 5})
-    assert await world.svc.settings() == PackagesSettings("off", 3, 2)
+async def test_the_default_is_manual_and_a_damaged_value_reads_as_it(world: World) -> None:
+    default = PackagesSettings("manual", 3, 2, notices="important")
+    assert await world.svc.settings() == default
+    for damaged in ("{not json", "[]", json.dumps({"mode": "yolo", "window_start": 99, "window_hours": 5, "notices": "loud"}),
+                    json.dumps({"mode": ["auto_security"], "notices": {"all": 1}})):
+        world.meta.values[META_SETTINGS] = damaged
+        assert await world.svc.settings() == default
 
 
 async def test_mode_and_window_are_saved_and_audited(world: World) -> None:
-    await world.svc.set_mode(ADMIN, "confirm")
+    await world.svc.set_mode(ADMIN, "auto_security")
     await world.svc.set_window(ADMIN, 22, 3)
-    assert await world.svc.settings() == PackagesSettings("confirm", 22, 3)
+    assert await world.svc.settings() == PackagesSettings("auto_security", 22, 3)
     assert [r["action"] for r in world.audit.rows] == ["packages_settings_changed"] * 2
     assert world.audit.rows[1]["details"]["changed"] == "window"
     with pytest.raises(InvalidOperation):
@@ -318,7 +321,7 @@ async def test_mode_and_window_are_saved_and_audited(world: World) -> None:
     with pytest.raises(InvalidOperation):
         await world.svc.set_window(ADMIN, 3, 5)
     with pytest.raises(ServiceError):
-        await world.svc.set_mode(2, "notify")
+        await world.svc.set_mode(2, "manual")
 
 
 def test_the_window_wraps_midnight() -> None:
@@ -351,15 +354,9 @@ def test_a_relays_summary() -> None:
 
 
 # ── the notices ──────────────────────────────────────────────────────────────
-async def test_off_tells_nothing(world: World) -> None:
-    world.write_check()
-    await world.tick()
-    assert world.notices == []
-
-
 async def test_a_set_is_told_once_and_a_new_one_again(world: World) -> None:
+    await world.level("all")
     world.write_check()
-    await world.mode("notify")
     await world.tick()
     await world.tick()
     assert [(n.kind, n.host.key) for n in world.notices] == [("updates", MAIN)]
@@ -389,19 +386,19 @@ async def test_a_notice_no_admin_received_is_told_again(world: World) -> None:
 
     bot = Bot()
 
-    async def notify(notice: PackagesNotice) -> None:      # bot/app.py's _packages_notify
+    async def notify(notice: Any) -> None:      # bot/app.py's _packages_notify
         await deliver_to_admins(bot, {ADMIN}, f"{notice.kind} {notice.host.key}")  # type: ignore[arg-type]
 
     world.svc.notify = notify
+    await world.level("all")
     world.write_check()
     world.flag.write_text("*** System restart required ***\n")
-    await world.mode("notify")
     await world.tick()
     assert bot.sent == []
     # One delivered, one not: only the delivered one is remembered.
     sent = 0
 
-    async def flaky(notice: PackagesNotice) -> None:
+    async def flaky(notice: Any) -> None:
         nonlocal sent
         sent += 1
         if notice.kind == "reboot":
@@ -422,7 +419,7 @@ async def test_a_notice_no_admin_received_is_told_again(world: World) -> None:
 
 async def test_a_required_reboot_is_told_once_per_reasons(world: World) -> None:
     world.write_check(packages=[], counts={}, digest="")
-    await world.mode("confirm")
+    await world.level("all")
     world.flag.write_text("", encoding="utf-8")
     world.pkgs.write_text("libc6\n", encoding="utf-8")
     await world.tick()
@@ -439,8 +436,9 @@ async def test_a_required_reboot_is_told_once_per_reasons(world: World) -> None:
 
 
 async def test_the_relays_are_told_too(tmp_path: Path) -> None:
-    world = World(tmp_path, [managed(3, "ru3", summary()), managed(4, "ru4", None)])
-    await world.mode("notify")
+    world = World(tmp_path)
+    await world.level("all")
+    world.relays.relays = [managed(3, "ru3", summary()), managed(4, "ru4", None)]
     await world.tick()
     assert [(n.kind, n.host.key) for n in world.notices] == [("updates", "relay:3")]
 
@@ -456,14 +454,14 @@ async def test_auto_security_runs_the_wizard_once_a_day_in_the_window(world: Wor
     assert await world.svc.maybe_auto_main() is not None
 
 
-@pytest.mark.parametrize("case", ["out_of_window", "unattended", "nothing", "active", "confirm", "failed_check"])
+@pytest.mark.parametrize("case", ["out_of_window", "unattended", "nothing", "active", "manual", "failed_check"])
 async def test_auto_security_does_not_run(world: World, case: str) -> None:
     world.write_check(
         unattended={"installed": True, "enabled": case == "unattended", "last_run": "", "runs": []},
         counts={"security": 0, "kernel": 1, "other": 1, "kernel_security": 0} if case == "nothing" else CHECK["counts"],
         ok=case != "failed_check",
     )
-    await world.mode("confirm" if case == "confirm" else "auto_security")
+    await world.mode("manual" if case == "manual" else "auto_security")
     if case == "out_of_window":
         world.clock[0] = OUT_OF_WINDOW
     if case == "active":
@@ -477,11 +475,13 @@ async def test_auto_security_upgrades_the_relays_one_at_a_time(tmp_path: Path) -
                              managed(5, "ru5", summary(digest="eeeeeeeeeeeeeeee"))])
     world.relays.statuses = {3: [run_status("ok", installed=["openssl"])], 5: [run_status("ok")]}
     await world.mode("auto_security")
+    await world.level("all")
     await world.tick()
     await world.settle()
     upgrades = [c for c in world.relays.calls if c.startswith("upgrade")]
     assert upgrades == ["upgrade 3 security None", "upgrade 5 security None"], "ru4 has unattended-upgrades"
-    assert [(r.kind, r.relay_id) for r in world.reports if r.kind != "progress"] == [("done", 3), ("done", 5)]
+    assert [(n.kind, n.relay_id, n.count) for n in world.notices] == [("installed", 3, 1), ("installed", 5, 0)]
+    assert world.reports == [], "nobody's chat"
     await world.tick()
     await world.settle()
     assert len([c for c in world.relays.calls if c.startswith("upgrade")]) == 2, "once a day"
@@ -502,7 +502,7 @@ async def test_the_automatic_chain_stops_when_its_window_closes(tmp_path: Path, 
             if change == "window_closed":
                 world.clock[0] = OUT_OF_WINDOW
             else:
-                await world.svc.set_mode(ADMIN, "confirm")
+                await world.svc.set_mode(ADMIN, "manual")
         return answer
 
     world.relays.packages_status = status  # type: ignore[method-assign]

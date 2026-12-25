@@ -22,6 +22,7 @@ from test_admin_wizard_handlers import FakeTotp, fsm
 from test_packages_service import ADMIN, Users, World, managed
 from test_relay_reboot import _facts
 
+from bot import nav
 from bot.fsm.states import DisplayZoneStates, TotpStates
 from bot.handlers import admin_schedule as screen
 from bot.schedule_views import backup_line
@@ -171,7 +172,7 @@ def _services(world: World, *, code: bool = False) -> Any:
 
 def _shown(callback: Callback) -> tuple[str, dict[str, str]]:
     text, markup = callback.message.edits[-1]
-    return text, {b.callback_data: b.text for row in markup.inline_keyboard for b in row}
+    return text, {nav.split(b.callback_data)[0]: b.text for row in markup.inline_keyboard for b in row}
 
 
 @pytest.mark.parametrize("lang", ["ru", "en"])
@@ -193,7 +194,7 @@ async def test_a_window_is_chosen_from_the_list(world: World) -> None:
     for data in ("pkg:win", "pkg:winh"):  # both buttons of an old message
         callback = Callback(data)
         await screen.window_menu(callback, fsm(), services)  # type: ignore[arg-type]
-        assert (await world.svc.settings()) == PackagesSettings("off", 3, 2), "it moves nothing"
+        assert (await world.svc.settings()) == PackagesSettings("manual", 3, 2), "it moves nothing"
     _, buttons = _shown(callback)
     assert buttons["pkg:ws:3:2"] == "✅ 06:00" and buttons["pkg:ws:0:2"] == "⛔ 03:00"
     starts = [data for data in buttons if data.startswith("pkg:ws:")]
@@ -203,7 +204,7 @@ async def test_a_window_is_chosen_from_the_list(world: World) -> None:
     assert "pkg:ws:3:4" in _shown(callback)[1] and (await world.svc.settings()).window_hours == 2
     taken = Callback("pkg:ws:5:4")
     await screen.window_set(taken, fsm(), services)  # type: ignore[arg-type]
-    assert (await world.svc.settings()) == PackagesSettings("off", 5, 4)
+    assert (await world.svc.settings()) == PackagesSettings("manual", 5, 4)
     assert "08:00–12:00 МСК (05:00–09:00 UTC)" in _shown(taken)[0]
 
 

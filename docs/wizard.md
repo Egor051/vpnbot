@@ -476,8 +476,8 @@ The mode `packages` (helper `vpn-bot-wizard-packages`, the engine `vpn-pkg-updat
   «🔁 Безопасный ребут».
 - **rollback**: none — apt has no undo; says so, and the run ends failed.
 
-Dangerous: TOTP (`wizard_packages`) before the plan and before apply. The setting (off / notify / confirm / auto
-security in a window) and the relays: [packages.md](packages.md).
+Dangerous: TOTP (`wizard_packages`) before the plan and before apply. The mode (manual / auto security
+in a window), the level of the notifications and the relays: [packages.md](packages.md).
 
 ### 🛰 Relay
 

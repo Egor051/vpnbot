@@ -46,7 +46,7 @@ def relays_list_keyboard(
     for pairing in pending:
         rows.append(_row(f"⏳ {pairing.name}", f"admin:rpair:{pairing.id}"))
     if servers:
-        rows.append(_row(t("btn_srv_section"), "srv:menu"))
+        rows.append(_row(t("btn_srv_section"), nav.enter(nav.RELAYS, "srv:menu")))
     if resilience:
         ask = any(overview.relay.location is None for overview in overviews)
         rows.append(_row(("❔ " if ask else "") + t("btn_ft_open"), "admin:ft"))
@@ -82,7 +82,7 @@ def relay_card_keyboard(
                     t("btn_relay_disable") if relay.enabled else t("btn_relay_enable"),
                     f"{base}:toggle:enabled",
                 ),
-                nav.button(t("btn_srv_page"), f"srv:s:{relay.id}"),
+                nav.button(t("btn_srv_page"), nav.enter(nav.CARD, f"srv:s:{relay.id}")),
             ],
             _row(t("btn_relay_check"), f"{base}:check"),
         ]
