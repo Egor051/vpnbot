@@ -801,7 +801,8 @@ never writes phase 1 back.
 The bot tells the superadmins once when phase 1 starts (with the button) and once when the
 migration is done; when the migration is called off (`SSH_PORT` set back, phase 0), it says
 so once, and only if it had told them that phase 1 started (`schema_meta` remembers all
-three across restarts). The deploy prints the state in
+three across restarts). «Подтвердить» turns its message into the result; under a message of a
+migration that is already over it leaves only «✅ Ок». The deploy prints the state in
 Phase 1, in the report and in DEPLOY OK, e.g.
 
 ```text
@@ -951,7 +952,7 @@ still answers from outside** — the proofs of the SSH port migration: a new con
 non-local address on an ssh port in the sshd log **after the change** (`vpn-bot-ssh-port
 proof-journal --since <changed_at>`, the next whole second after the policy changed — a scanner's
 connection between the arming and the change came in under the old policy; `LogLevel VERBOSE`), or «Подтвердить» under the bot's message (`vpn-bot-ufw-apply confirm`, sudo, exact-path
-grant). Without one, 10 minutes after the change the previous incoming policy (and an inactive
+grant; the message becomes the result, and one that nothing waits for any more is left with «✅ Ок» only). Without one, 10 minutes after the change the previous incoming policy (and an inactive
 ufw) comes back — checked afterwards; a revert that failed stays pending and is retried every
 minute. A reboot ends the timer: `vpn-bot-ufw-deadman.service`, pulled in by
 `vpn-bot-host-check.service` (5 min after boot, daily), re-arms it or reverts. A timer that cannot

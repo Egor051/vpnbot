@@ -19,6 +19,7 @@ from i18n import t
 from models.access import is_blocked_user
 from models.dto import TelegramUserProfile
 from models.enums import UserRole
+from services.notices import with_ok
 from services.superadmin_claim import ClaimOutcome, claim_payload
 from utils.formatting import h
 
@@ -56,18 +57,18 @@ async def start_command(
             # no admin ping, only a neutral note with the time left (Z02-022).
             minutes_left = -(-result.retry_after_seconds // 60)
             await message.answer(
-                t("request_cooldown", hours=minutes_left // 60, minutes=minutes_left % 60)
+                t("request_cooldown", hours=minutes_left // 60, minutes=minutes_left % 60), reply_markup=with_ok()
             )
             return
         if is_blocked_user(result.user):
             if result.request is None:
-                await message.answer(t("blocked_no_request"))
+                await message.answer(t("blocked_no_request"), reply_markup=with_ok())
                 return
             if result.created:
-                await message.answer(t("blocked_request_created"))
+                await message.answer(t("blocked_request_created"), reply_markup=with_ok())
                 await _notify_admins(services, bot, result.request.id, profile.telegram_user_id, profile.username)
             else:
-                await message.answer(t("blocked_request_pending"))
+                await message.answer(t("blocked_request_pending"), reply_markup=with_ok())
             return
         # A moderator has access too: before, /start filed an access request for
         # them (see AccessApprovalService.create_or_get_request) and showed no menu.
@@ -79,12 +80,12 @@ async def start_command(
             return
 
         if result.request is None:
-            await message.answer(t("request_already_processed"))
+            await message.answer(t("request_already_processed"), reply_markup=with_ok())
         elif result.created:
-            await message.answer(t("request_created"))
+            await message.answer(t("request_created"), reply_markup=with_ok())
             await _notify_admins(services, bot, result.request.id, profile.telegram_user_id, profile.username)
         else:
-            await message.answer(t("request_pending"))
+            await message.answer(t("request_pending"), reply_markup=with_ok())
 
         await _send_trial_offer(message, services, profile.telegram_user_id)
     except Exception as exc:
@@ -101,10 +102,10 @@ async def _claim_superadmin(
     if outcome is not ClaimOutcome.CLAIMED:
         # One answer for every failure — wrong, expired, consumed, inert, rate
         # limited. The reason is in the bot log, never in the chat.
-        await message.answer(t("superadmin_claim_failed"))
+        await message.answer(t("superadmin_claim_failed"), reply_markup=with_ok())
         return
     await publish_admin_commands(bot, services.settings, profile.telegram_user_id)
-    await message.answer(t("superadmin_claim_success"))
+    await message.answer(t("superadmin_claim_success"), reply_markup=with_ok())
     # A host with no protocol yet: «🧭 Первичная настройка» walks from here to a working
     # protocol (services/first_setup.py) — its TOTP step replaces the offer below.
     setup = getattr(services, "first_setup", None)

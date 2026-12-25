@@ -36,6 +36,7 @@ from bot.handlers import admin, admin_maintenance, admin_warp, admin_warp_split,
 from bot.totp_gate import DANGEROUS_ACTIONS, DIALOG_KEY, REPEAT_KEY, RESUME_KEY, require_totp
 from bot.totp_policy import UNGATED_STAFF_HANDLERS
 from i18n import _CATALOGS, t
+from services.notices import with_ok
 from services.totp import VerifyResult
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -416,7 +417,7 @@ async def test_a_typed_split_command_asks_the_code_then_for_the_command_again() 
     bot = FakeBot()
     await security.totp_gate_code(FakeMessage(text="123456"), state, services, bot)  # type: ignore[arg-type]
     text, markup = bot.edited[-1]
-    assert markup is None and t("totp_gate_repeat_command") in text
+    assert markup == with_ok() and t("totp_gate_repeat_command") in text
     # Elevated now: the same command runs.
     await admin_warp_split.warp_split_add_cmd(FakeMessage(text="/warp_split_add 203.0.113.0/24"), services, state)  # type: ignore[arg-type]
     assert feeds.calls == ["add_manual"]

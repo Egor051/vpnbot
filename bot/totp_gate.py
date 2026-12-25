@@ -64,6 +64,7 @@ from bot.container import Services
 from bot.fsm.states import TotpStates
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from i18n import t
+from services.notices import with_ok
 
 logger = logging.getLogger(__name__)
 
@@ -333,13 +334,15 @@ def resume_keyboard(resume: str) -> InlineKeyboardMarkup:
 
 async def require_totp(
     callback: CallbackQuery, state: FSMContext | None, services: Services, *, action: str,
-    keep_dialog: bool = False,
+    keep_dialog: bool = False, resume: str | None = None,
 ) -> bool:
     """True: go on. False: a code prompt was shown instead; the handler must stop.
 
     Fails closed: when the code is required but cannot be asked (no FSM context, no
     message to answer under), the action is refused with an alert. *keep_dialog*: the
     button lives in an FSM dialog — its state comes back after the code (see above).
+    *resume*: the data of «▶️ Продолжить», when the pressed button's own is not enough
+    (bot/decision_card.py: which message the button stood under).
     """
     if action not in DANGEROUS_ACTIONS:
         raise ValueError(f"unknown dangerous action {action!r}")
@@ -359,7 +362,7 @@ async def require_totp(
     )
     # «▶️ Продолжить» is the very button that was pressed — with the origin it carried
     # (bot/nav.py strips it before the handler sees the data).
-    data: dict[str, object] = {RESUME_KEY: nav.cb(callback.data), ACTION_KEY: action, PROMPT_KEY: prompt.message_id}
+    data: dict[str, object] = {RESUME_KEY: nav.cb(resume or callback.data), ACTION_KEY: action, PROMPT_KEY: prompt.message_id}
     if dialog and dialog != TotpStates.gate_code.state:
         data[DIALOG_KEY] = dialog
     await _start_gate(state, data)
@@ -378,7 +381,7 @@ async def require_totp_message(
     if message.from_user is None or not await code_required(services, message.from_user.id):
         return True
     if state is None:
-        await message.answer(t("totp_gate_required"))
+        await message.answer(t("totp_gate_required"), reply_markup=with_ok())
         return False
     await state.set_state(TotpStates.gate_code)
     prompt = await message.answer(

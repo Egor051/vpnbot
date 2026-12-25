@@ -29,6 +29,7 @@ from bot.wizard_views import (
 )
 from i18n import t
 from models.dto import WizardRun
+from services.notices import with_ok
 from services.wizard import StatusSnapshot, WizardService
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,7 @@ class TelegramWizardNotifier:
     async def send_artifact(self, chat_id: int, run: WizardRun, name: str) -> bool:
         doc = await self.service.artifact_document(run, name)
         if doc is None:
-            await self.bot.send_message(chat_id, t("wizard_artifact_missing", id=run.id))
+            await self.bot.send_message(chat_id, t("wizard_artifact_missing", id=run.id), reply_markup=with_ok())
             return False
         filename, data = doc
         await self.bot.send_document(chat_id, BufferedInputFile(data, filename=filename), caption=t("wizard_artifact_caption", id=run.id))
@@ -103,7 +104,7 @@ class TelegramWizardNotifier:
 
     async def scheduled_alert(self, run: WizardRun, snap: StatusSnapshot) -> bool:
         text = cap_telegram_html(scheduled_alert_text(run, snap))
-        markup = final_keyboard(run)
+        markup = with_ok(final_keyboard(run))
         delivered = False
         for admin_id in self.admins():
             try:

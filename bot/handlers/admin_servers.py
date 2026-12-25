@@ -488,8 +488,8 @@ async def run_server_notice(
                 return NoticeReport(sent, index - sent, len(people) - index)
             await note_run(services, data, after=to.user.telegram_user_id)
             with use_locale(to.user.language):
-                text, markup = notice_text(server, to), replacement_keyboard()
-            ok, _error = await services.announcements.send_notice(bot, to.user.telegram_user_id, text, markup)
+                ok, _error = await services.announcements.send_notice(
+                    bot, to.user.telegram_user_id, notice_text(server, to), replacement_keyboard())
             sent += ok
             await progress(index + 1, len(people))
             await asyncio.sleep(NOTICE_PAUSE_SECONDS)

@@ -71,6 +71,7 @@ from bot.keyboards.keys import (
     xhttp_profile_keyboard,
 )
 from aiogram.types import BufferedInputFile
+from services.notices import with_ok
 from services.relay import EMPTY_RELAYS, require_server_for_issue, single_routes
 from bot.messages import (
     awg_config_filename,
@@ -607,7 +608,7 @@ async def create_key_note(message: Message, state: FSMContext, services: Service
         note = _clean_note(message.text)
         note_error = _note_input_error(note)
         if note_error is not None:
-            await message.answer(note_error)
+            await message.answer(note_error, reply_markup=with_ok())
             return
         data = await state.get_data()
         key_type = str(data.get("key_type") or "")
@@ -708,7 +709,7 @@ async def create_key_mtu_custom(message: Message, state: FSMContext, services: S
         await _ensure_can_enter_create(message.from_user.id, services)
         mtu = _parse_mtu(message.text or "")
         if mtu is None:
-            await message.answer(t("mtu_enter_integer", min=AWG_MTU_MIN, max=AWG_MTU_MAX))
+            await message.answer(t("mtu_enter_integer", min=AWG_MTU_MIN, max=AWG_MTU_MAX), reply_markup=with_ok())
             return
         await state.update_data(mtu=mtu)
         await state.set_state(CreateKeyStates.waiting_expiry)
@@ -777,12 +778,12 @@ async def create_key_custom_days(message: Message, state: FSMContext, services: 
         await _ensure_can_enter_create(message.from_user.id, services)
         text = (message.text or "").strip()
         if not text.isdigit():
-            await message.answer(t("days_enter_integer", max=services.settings.key_max_trial_days))
+            await message.answer(t("days_enter_integer", max=services.settings.key_max_trial_days), reply_markup=with_ok())
             return
         days = int(text)
         max_days = services.settings.key_max_trial_days
         if days < 1 or days > max_days:
-            await message.answer(t("days_enter_range", max=max_days))
+            await message.answer(t("days_enter_range", max=max_days), reply_markup=with_ok())
             return
         from datetime import datetime, timedelta, timezone
         expires_at = (datetime.now(timezone.utc) + timedelta(days=days)).replace(microsecond=0).isoformat()
@@ -870,7 +871,7 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
         elif key_type == VpnKeyType.HYSTERIA2.value:
             result = await services.hysteria.issue(callback.from_user.id, profile, note, expires_at=expires_at, relay=relay)
         else:
-            await safe_edit_message_text(callback.message, t("key_unknown_type"))
+            await safe_edit_message_text(callback.message, t("key_unknown_type"), reply_markup=with_ok())
             return
         owner_ctx = admin_owner_context(result.key, callback.from_user.id)
         await safe_edit_message_text(
@@ -1195,7 +1196,7 @@ async def edit_note_waiting(message: Message, state: FSMContext, services: Servi
         note = _clean_note(message.text)
         note_error = _note_input_error(note)
         if note_error is not None:
-            await message.answer(note_error)
+            await message.answer(note_error, reply_markup=with_ok())
             return
         await state.update_data(note=note)
         await state.set_state(EditNoteStates.confirming)
@@ -1405,6 +1406,7 @@ async def trial_request_proto(callback: CallbackQuery, state: FSMContext, servic
         await safe_edit_message_text(
             callback.message,
             t("trial_request_submitted"),
+            reply_markup=with_ok(),
         )
         from bot.keyboards.admin import trial_request_keyboard
         text = t(

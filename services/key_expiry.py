@@ -12,6 +12,7 @@ from models.enums import VpnKeyType
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
+from services.notices import with_ok
 from services.retention import DataRetentionService
 
 logger = logging.getLogger(__name__)
@@ -189,8 +190,9 @@ class KeyExpiryService:
         with i18n.use_locale(locale):
             noun = _days_noun_for(i18n.resolve_locale(), days)
             message = i18n.t("key_expiry_reminder", type=type_label, id=key.id, days=days, noun=noun)
+            markup = with_ok()
         # Let send errors propagate so mark_expiry_notified is not called on failure.
-        await self.bot.send_message(key.owner_user_id, message)
+        await self.bot.send_message(key.owner_user_id, message, reply_markup=markup)
 
     async def _notify_owner_expired(self, key: VpnKey) -> None:
         if self.bot is None:
@@ -200,8 +202,8 @@ class KeyExpiryService:
             owner = await self.users.get_by_id(key.owner_user_id)
             locale = owner.language if owner is not None else None
             with i18n.use_locale(locale):
-                message = i18n.t("key_expired_revoked", type=type_label, id=key.id)
-            await self.bot.send_message(key.owner_user_id, message)
+                message, markup = i18n.t("key_expired_revoked", type=type_label, id=key.id), with_ok()
+            await self.bot.send_message(key.owner_user_id, message, reply_markup=markup)
         except Exception:  # noqa: S110
             pass
 

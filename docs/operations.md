@@ -477,12 +477,29 @@ confirm the file does not come back.
 
 A superadmin can put the whole bot into maintenance from the admin panel (🛠 *Обслуживание* → 🛠 *Maintenance mode* → enable; ending it asks for a confirmation, since it notifies every user). While it is on, `MaintenanceModeMiddleware` drops every incoming update from non-superadmins and replies with the maintenance banner (a button press gets it as an alert — plain text of at most 200 characters, so the default banner has a short form there and a longer custom banner is cut); only the superadmins in `ADMIN_IDS` keep full access. A typed banner must be one text message, not a command, of at most 3500 characters — anything else is asked again (or use *No text (default)*). The state is persisted in the `maintenance_settings` table, so it **survives a bot restart** — turn it off from the panel when you are done. Use it as a bot-level lockdown for safe DB or backend edits; it is independent of the systemd unit and of backend DEGRADED state (which gates a single backend rather than the whole bot).
 
+## «✅ Ок» under the bot's messages
+
+Whatever the bot writes by itself — an alert or a notice to the admins, a notice or a broadcast to a user —
+and every answer that ends a dialog has «✅ Ок» in the last row (`services/notices.py`). It deletes that one
+message and does nothing else: a typed step goes on, the live panel keeps refreshing, a config on the screen
+stays. It works for a blocked user and during maintenance too, and asks for no role and no TOTP code. Under a
+broadcast it deletes the reader's own copy only.
+
+Telegram lets a bot delete a message for 48 hours. An older one turns into «✅ Прочитано» without buttons, or
+loses its buttons when it has no text to replace; when Telegram refuses that too, the bot asks to delete it by
+hand.
+
+There is no «✅ Ок» under a card that waits for a decision (the button would take «Подтвердить» away; once the
+decision is made, the card becomes the result and has it), a progress message the bot goes on editing, a key or
+a file, and a text to be copied. The full list with the reasons is `EXCEPTIONS` in `tests/test_notice_ok.py`: a
+new message without buttons that is not in it fails CI.
+
 ## Server status panel
 
 The admin panel's server-status view shows a real-time snapshot (CPU, disk, network, online clients). A superadmin toggle enables the detailed view; the choice is persisted in `server_status_settings.detailed_enabled`. It is a read-only observability panel and never changes backend state.
 
 The view (📊 Мониторинг → server status) refreshes itself every 3 s for as long as it is on screen — no
-time limit. Its loop ends when the superadmin leaves it: any other button (of this message or another)
+time limit. Its loop ends when the superadmin leaves it: any other button but «✅ Ок» (of this message or another)
 or anything sent to the bot, the message deleted or no longer editable (the bot blocked, …), the role
 taken away, the bot stopped or restarted (the loop is a task of the bot process; after a restart the
 message simply stops moving). One message has one loop: opening it again replaces the old one.

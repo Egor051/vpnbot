@@ -187,7 +187,7 @@ async def test_a_new_relay_left_on_22_without_a_filter_is_told_once_after_its_pa
     assert len(sent) == 1, "told right after the pairing"
     text, markup = sent[0]
     assert text.startswith("<b>⚠️ relay he2: " + t("relay_harden_what_ssh") + ", " + t("relay_harden_what_filter"))
-    assert _buttons(markup) == [f"rhard:go:{relay.id}", f"rhard:later:{relay.id}"]
+    assert _buttons(markup) == [f"rhard:go:{relay.id}", f"rhard:later:{relay.id}", "notice:ok"]
     env.client.replies["status"] = AgentReply(0, {"ok": True, "agent": "4", "input_status": OFF, "ssh_ports": [22],
                                                   "ssh_migration": {"ssh_port": "22", "state": "steady"}})
     await env.service.agent_status(ADMIN, relay.id)

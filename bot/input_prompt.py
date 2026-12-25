@@ -55,9 +55,10 @@ from aiogram.methods import (
     EditMessageText,
     TelegramMethod,
 )
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, TelegramObject
+from aiogram.types import CallbackQuery, Message, TelegramObject
 
 from bot.fsm.states import TotpStates
+from services.notices import leads_on
 
 if TYPE_CHECKING:
     from aiogram import Bot
@@ -77,7 +78,7 @@ class _Update:
     """What the bot did in one chat while one update was handled."""
 
     chat_id: int
-    # message id → it has inline buttons.
+    # message id → it has inline buttons («✅ Ок» alone only closes it: none).
     shown: dict[int, bool] = field(default_factory=dict)
     kept: set[int] = field(default_factory=set)
     screens: set[int] = field(default_factory=set)
@@ -91,7 +92,7 @@ class _Update:
     def saw(self, method: TelegramMethod[Any], response: object) -> None:
         if isinstance(method, _EDITS):
             if method.chat_id == self.chat_id and method.message_id is not None:
-                self.shown[method.message_id] = isinstance(method.reply_markup, InlineKeyboardMarkup)
+                self.shown[method.message_id] = leads_on(method.reply_markup)
         elif isinstance(method, DeleteMessage):
             if method.chat_id == self.chat_id:
                 self.shown.pop(method.message_id, None)
@@ -99,8 +100,7 @@ class _Update:
         else:
             for message in response if isinstance(response, list) else [response]:
                 if isinstance(message, Message) and message.chat.id == self.chat_id:
-                    self.shown[message.message_id] = isinstance(
-                        getattr(method, "reply_markup", None), InlineKeyboardMarkup)
+                    self.shown[message.message_id] = leads_on(getattr(method, "reply_markup", None))
 
     def prompt(self) -> list[int]:
         return [i for i in self.shown if i not in self.kept]

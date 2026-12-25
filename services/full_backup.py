@@ -43,10 +43,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
+from aiogram.types import InlineKeyboardMarkup
+
 from models.dto import WizardRun
 from models.enums import AuditEntityType
 from services.audit import AuditService
 from services.errors import InvalidOperation, ServiceError
+from services.notices import with_ok
 from services.wizard import STATE_DIR, WizardService
 
 logger = logging.getLogger(__name__)
@@ -413,7 +416,12 @@ class _Users(Protocol):
 
 
 SendDocument = Callable[[int, bytes, str, str], Awaitable[bool]]
-SendMessage = Callable[[int, str], Awaitable[int | None]]
+
+
+class SendMessage(Protocol):
+    """A message to a chat; its id."""
+
+    def __call__(self, chat_id: int, text: str, /, reply_markup: InlineKeyboardMarkup | None = None) -> Awaitable[int | None]: ...
 
 
 @dataclass(slots=True)
@@ -794,7 +802,8 @@ class FullBackupService:
                 with contextlib.suppress(Exception):
                     from i18n import t
 
-                    await self.send_message(chain.chat, t("fbk_chain_ipc_failed", old=chain.old, new=chain.new))
+                    await self.send_message(chain.chat, t("fbk_chain_ipc_failed", old=chain.old, new=chain.new),
+                                            reply_markup=with_ok())
             return False
         chain.stage, chain.ipchange = "waiting", run.id
         await self.store.set_meta(META_CHAIN, chain.dump())
@@ -822,7 +831,7 @@ class FullBackupService:
             text = "\n".join(lines)
         if chain.chat is not None and self.send_message is not None:
             with contextlib.suppress(Exception):
-                await self.send_message(chain.chat, text)
+                await self.send_message(chain.chat, text, reply_markup=with_ok())
 
     async def repoint_relays(self, actor: int | None) -> list[RelayRepoint]:
         """Every enabled relay with an agent asked to ``apply`` its own target and ports

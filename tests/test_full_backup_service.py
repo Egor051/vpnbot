@@ -39,6 +39,7 @@ from db.database import CURRENT_SCHEMA_VERSION
 from models.dto import WizardRun
 from services import full_backup as fb
 from services.errors import ServiceError
+from services.notices import with_ok
 
 pytestmark = pytest.mark.timeout(120)
 OTHER_KEY = base64.urlsafe_b64encode(b"z" * 32).decode()
@@ -342,6 +343,7 @@ class World:
         self.state.mkdir(parents=True)
         self.sent: list[tuple[int, bytes, str, str]] = []
         self.messages: list[tuple[int, str]] = []
+        self.markups: list[object] = []
         self.svc = fb.FullBackupService(
             wizard=self.wizard,  # type: ignore[arg-type]
             store=self.store, audit=self.audit, users=Users(), staging_root=self.staging,  # type: ignore[arg-type]
@@ -353,8 +355,9 @@ class World:
             self.sent.append((chat, data, name, caption))
             return True
 
-        async def send_message(chat: int, text: str) -> int | None:
+        async def send_message(chat: int, text: str, reply_markup: object = None) -> int | None:
             self.messages.append((chat, text))
+            self.markups.append(reply_markup)
             return 900 + len(self.messages)
 
         self.svc.send_document = send_document
@@ -471,6 +474,7 @@ async def test_a_restore_queues_the_ip_change_and_the_tick_starts_it_once_the_un
     assert world.relays.calls == [(ADMIN, n, "vpn.example.net", "443", "443") for n in (1, 2)]
     text = world.messages[-1][1]
     assert "✅ he1" in text and "✅ spare" in text and "❌ busy" in text and "manual" not in text
+    assert world.markups == [None, with_ok()], "the progress is edited by the wizard, the result may go"
     assert not await world.svc.chain_pending()
 
 
@@ -481,7 +485,7 @@ async def test_a_failed_ip_change_after_a_restore_says_so(world: World) -> None:
     await world.svc.tick()
     await world.svc._on_finished(wizard_run(id=41, mode="ipchange", state="rolled_back"))
     assert world.relays.calls == []
-    assert IP_B in world.messages[-1][1] and "❌" in world.messages[-1][1]
+    assert IP_B in world.messages[-1][1] and "❌" in world.messages[-1][1] and world.markups[-1] == with_ok()
     assert not await world.svc.chain_pending()
 
 

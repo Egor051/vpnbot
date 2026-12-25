@@ -12,6 +12,7 @@ from aiogram.types import CallbackQuery, InlineQuery, Message, TelegramObject
 
 from bot.messages import safe_callback_answer
 from bot.middlewares.access import _clear_state
+from bot.private_chat import ok_in_private
 from config.settings import Settings
 from services.maintenance import MaintenanceService
 
@@ -45,7 +46,7 @@ class MaintenanceModeMiddleware(BaseMiddleware):
             return await handler(event, data)
         await _clear_state(data)
         if isinstance(event, Message):
-            await event.answer(self.maintenance.banner_text())
+            await event.answer(self.maintenance.banner_text(), reply_markup=ok_in_private(event))
         elif isinstance(event, CallbackQuery):
             # An alert is plain text of at most 200 characters: not the HTML banner.
             await safe_callback_answer(event, self.maintenance.alert_text(), show_alert=True)

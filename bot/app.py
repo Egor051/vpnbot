@@ -56,6 +56,7 @@ from bot.middlewares.config_cleanup import ConfigDocumentCleanupMiddleware
 from bot.middlewares.live_refresh import LiveRefreshStopMiddleware
 from bot.middlewares.locale import LocaleMiddleware
 from bot.middlewares.maintenance import MaintenanceModeMiddleware
+from bot.middlewares.notice_ok import NoticeOkMiddleware
 from bot.nav import NavOriginMiddleware
 from bot.rate_limit import RateLimiter
 import config.settings as settings_module
@@ -102,6 +103,7 @@ from services.key_templates_admin import KeyTemplateService
 from services.errors import ServiceError
 from services.geo_admin import GeoService
 from services.miniapp import MiniAppService
+from services.notices import with_ok
 from services.routing_admin import RoutingService
 from services.key_expiry import KeyExpiryService
 from services.maintenance import MaintenanceService
@@ -946,7 +948,7 @@ async def _build_app(
         for admin_id in settings.admin_ids:
             try:
                 # Names and errors from outside: a broken HTML falls back to plain text.
-                await send_html_or_plain(bot, admin_id, text)
+                await send_html_or_plain(bot, admin_id, text, reply_markup=with_ok())
             except Exception:
                 logger.warning("Failed to send WARP split alert to admin %d", admin_id, exc_info=True)
 
@@ -1068,8 +1070,8 @@ async def _build_app(
             try:
                 admin = await users_repo.get_by_id(admin_id)
                 with i18n.use_locale(admin.language if admin is not None else None):
-                    text = render()
-                await bot.send_message(admin_id, text)
+                    text, markup = render(), with_ok()
+                await bot.send_message(admin_id, text, reply_markup=markup)
             except Exception:
                 logger.warning("Failed to send the TOTP lockout alert to admin %d", admin_id, exc_info=True)
 
@@ -1439,8 +1441,8 @@ async def _build_app(
         await bot.send_document(chat_id, BufferedInputFile(data, filename=filename), caption=caption)
         return True
 
-    async def _send_message(chat_id: int, text: str) -> int | None:
-        sent = await bot.send_message(chat_id, text)
+    async def _send_message(chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> int | None:
+        sent = await bot.send_message(chat_id, text, reply_markup=reply_markup)
         return sent.message_id
 
     full_backup_service.send_document = _send_document
@@ -1473,6 +1475,9 @@ async def _build_app(
         dp.my_chat_member,
     ):
         observer.outer_middleware(locale_middleware)
+        if observer is dp.callback_query:
+            # «✅ Ок» closes a message and ends here: before the gates and the cleanups below.
+            observer.outer_middleware(NoticeOkMiddleware())
         observer.outer_middleware(maintenance_middleware)
         observer.outer_middleware(blocked_middleware)
 

@@ -119,9 +119,9 @@ def test_the_report_offers_to_finish_only_what_can_be(over: dict[str, Any], offe
 
 
 def actions(notice: PackagesNotice) -> list[str]:
-    """What can be done about it: above «✅ Понял» and «🔔 Настроить», which are under every notice."""
-    *rows, last = nv.notice_keyboard(notice).inline_keyboard
-    assert [b.callback_data for b in last] == ["note:ok", "pkg:ntf"]
+    """What can be done about it: above «🔔 Настроить» and «✅ Ок», which are under every notice."""
+    *rows, tune, ok = nv.notice_keyboard(notice).inline_keyboard
+    assert [b.callback_data for b in (*tune, *ok)] == ["pkg:ntf", "notice:ok"]
     return [b.callback_data or "" for row in rows for b in row]
 
 

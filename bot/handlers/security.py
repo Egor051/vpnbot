@@ -47,6 +47,7 @@ from bot.totp_gate import (
 )
 from i18n import t
 from services.errors import ServiceError
+from services.notices import with_ok
 from services.totp import TotpLocked, TotpService
 from utils.formatting import h
 from utils.qr import render_config_qr
@@ -172,7 +173,7 @@ async def totp_enable_cancel(callback: CallbackQuery, state: FSMContext, service
         await answer_callback_error(callback, exc)
 
 
-async def _edit_prompt(bot: Bot, chat_id: int, data: dict[str, Any], text: str, markup: InlineKeyboardMarkup | None) -> None:
+async def _edit_prompt(bot: Bot, chat_id: int, data: dict[str, Any], text: str, markup: InlineKeyboardMarkup) -> None:
     prompt = data.get(PROMPT_KEY)
     if isinstance(prompt, int):
         try:
@@ -221,7 +222,7 @@ async def totp_enroll_code(message: Message, state: FSMContext, services: Servic
     except TotpLocked as exc:
         await state.clear()
         await _delete_ids(bot, chat_id, [int(i) for i in data.get(SECRET_MSGS_KEY, [])])
-        await bot.send_message(chat_id, service_error_text(exc))
+        await bot.send_message(chat_id, service_error_text(exc), reply_markup=with_ok())
         return
     except ServiceError as exc:
         await _edit_prompt(
@@ -234,7 +235,7 @@ async def totp_enroll_code(message: Message, state: FSMContext, services: Servic
         return
     except Exception as exc:
         logger.exception("TOTP enrollment failed")
-        await bot.send_message(chat_id, service_error_text(exc))
+        await bot.send_message(chat_id, service_error_text(exc), reply_markup=with_ok())
         return
     await state.clear()
     await _delete_ids(bot, chat_id, [int(i) for i in data.get(SECRET_MSGS_KEY, [])])
@@ -308,7 +309,7 @@ async def totp_disable_code(message: Message, state: FSMContext, services: Servi
         await totp.disable(message.from_user.id, code)
     except TotpLocked as exc:
         await state.clear()
-        await _edit_prompt(bot, message.chat.id, data, service_error_text(exc), None)
+        await _edit_prompt(bot, message.chat.id, data, service_error_text(exc), with_ok())
         return
     except ServiceError as exc:
         await _edit_prompt(bot, message.chat.id, data, t("totp_disable_prompt") + "\n\n" + service_error_text(exc), prompt_cancel_keyboard("sec:menu"))
@@ -330,13 +331,13 @@ async def totp_reissue_code(message: Message, state: FSMContext, services: Servi
         codes = await _totp(services).reissue_backup_codes(message.from_user.id, code)
     except TotpLocked as exc:
         await state.clear()
-        await _edit_prompt(bot, message.chat.id, data, service_error_text(exc), None)
+        await _edit_prompt(bot, message.chat.id, data, service_error_text(exc), with_ok())
         return
     except ServiceError as exc:
         await _edit_prompt(bot, message.chat.id, data, t("totp_reissue_prompt") + "\n\n" + service_error_text(exc), prompt_cancel_keyboard("sec:menu"))
         return
     await state.clear()
-    await _edit_prompt(bot, message.chat.id, data, t("totp_reissued_ok"), None)
+    await _edit_prompt(bot, message.chat.id, data, t("totp_reissued_ok"), with_ok())
     await bot.send_message(message.chat.id, codes_text(codes, t("totp_reissued_codes_title")), reply_markup=codes_keyboard())
 
 
@@ -360,7 +361,7 @@ async def totp_gate_code(message: Message, state: FSMContext, services: Services
         if in_place:
             await _edit_prompt(bot, message.chat.id, data, f"{screen}\n\n{service_error_text(exc)}", _back_keyboard(data))
             return
-        await _edit_prompt(bot, message.chat.id, data, service_error_text(exc), None)
+        await _edit_prompt(bot, message.chat.id, data, service_error_text(exc), with_ok())
         return
     except ServiceError as exc:
         if in_place:
@@ -396,12 +397,12 @@ async def totp_gate_code(message: Message, state: FSMContext, services: Services
         text += "\n" + t("totp_backup_used", left=result.backup_left)
     if data.get(REPEAT_KEY) is True:
         text += "\n" + t("totp_gate_repeat_command")
-    await _edit_prompt(bot, message.chat.id, data, text, resume_keyboard(resume) if isinstance(resume, str) else None)
+    await _edit_prompt(bot, message.chat.id, data, text, resume_keyboard(resume) if isinstance(resume, str) else with_ok())
 
 
-def _back_keyboard(data: dict[str, Any]) -> InlineKeyboardMarkup | None:
+def _back_keyboard(data: dict[str, Any]) -> InlineKeyboardMarkup:
     back = data.get(BACK_KEY)
-    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_back"), back)]) if isinstance(back, str) and back else None
+    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_back"), back)]) if isinstance(back, str) and back else with_ok()
 
 
 @router.callback_query(F.data == UNDO_DATA)

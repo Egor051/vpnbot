@@ -78,6 +78,7 @@ from aiogram.types import InlineKeyboardMarkup
 from config.settings import Settings
 from i18n import t
 from models.dto import Relay
+from services.notices import with_ok
 from services.service_text import said_params
 from utils.formatting import h
 
@@ -315,14 +316,13 @@ class RelayHealthMonitor:
 async def broadcast_to_admins(
     bot: Bot, admin_ids: AbstractSet[int], text: str, reply_markup: InlineKeyboardMarkup | None = None
 ) -> int:
-    """Send *text* to every admin; one admin failing never stops the rest. How many got it."""
+    """Send *text* to every admin, «✅ Ок» in the last row; one admin failing never stops the rest.
+    How many got it."""
     delivered = 0
+    markup = with_ok(reply_markup)
     for admin_id in admin_ids:
         try:
-            if reply_markup is None:
-                await bot.send_message(admin_id, text)
-            else:
-                await bot.send_message(admin_id, text, reply_markup=reply_markup)
+            await bot.send_message(admin_id, text, reply_markup=markup)
             delivered += 1
         except Exception:
             logger.warning("Failed to send relay alert to admin %d", admin_id, exc_info=True)

@@ -38,6 +38,7 @@ from bot.totp_gate import (
     screen_message,
 )
 from i18n import _CATALOGS
+from services.notices import with_ok
 from services.totp import TotpError, TotpLocked, VerifyResult
 from services.wizard_modes import MODES
 
@@ -207,7 +208,7 @@ async def test_a_lockout_ends_the_dialog() -> None:
     bot = FakeBot()
     await security.totp_gate_code(FakeMessage(text="000000"), state, services(totp), bot)  # type: ignore[arg-type]
     assert await state.get_state() is None
-    assert bot.edited[-1][1] is None and "15" in bot.edited[-1][0]
+    assert bot.edited[-1][1] == with_ok() and "15" in bot.edited[-1][0]
 
 
 async def test_protocol_removal_stops_at_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:

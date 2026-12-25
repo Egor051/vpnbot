@@ -607,7 +607,7 @@ async def test_mains_own_run_at_each_level(world: World) -> None:
     assert kinds(world) == ["installed", "failed"]
     rows = nv.notice_keyboard(world.notices[-1]).inline_keyboard
     assert [b.callback_data for row in rows for b in row] == [
-        "pkg:fix:main:security", f"wiz:log:{run.id}", "pkg:h:main", "note:ok", "pkg:ntf"]
+        "pkg:fix:main:security", f"wiz:log:{run.id}", "pkg:h:main", "pkg:ntf", "notice:ok"]
     # Cancelled by hand: whoever did it knows.
     await _main_run(world, replace(run, state="cancelled"))
     assert len(world.notices) == 2
@@ -678,36 +678,6 @@ async def test_the_level_is_chosen_without_a_code(world: World) -> None:
     assert (await world.svc.settings()).notices == "daily"
 
 
-# ── «✅ Понял» ───────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("data", ["note:ok", "admin:anomaly:dismiss", "admin:warp:alert:dismiss"])
-async def test_the_button_takes_the_message_away(data: str) -> None:
-    from aiogram.exceptions import TelegramBadRequest
-
-    from bot.notice_buttons import DISMISS_CALLBACKS
-
-    assert data in DISMISS_CALLBACKS
-
-    class Message:
-        chat = SimpleNamespace(id=ADMIN, type="private")
-
-        def __init__(self, old: bool) -> None:
-            self.old, self.done = old, []
-
-        async def delete(self) -> None:
-            if self.old:
-                raise TelegramBadRequest(method=None, message="message can't be deleted")  # type: ignore[arg-type]
-            self.done.append("deleted")
-
-        async def edit_reply_markup(self, reply_markup: Any = None) -> None:
-            self.done.append(f"keyboard {reply_markup}")
-
-    for old, done in ((False, ["deleted"]), (True, ["keyboard None"])):
-        message, callback = Message(old), _press(data)
-        callback.message = message  # type: ignore[assignment]
-        await admin.notice_dismiss(callback)  # type: ignore[arg-type]
-        assert message.done == done
-
-
 # ── THE one way out ──────────────────────────────────────────────────────────
 SENDERS = {"notify", "broadcast_to_admins", "deliver_to_admins", "send_message", "scheduled_alert", "send_document", "answer"}
 SECTION = [*sorted((ROOT / "services").glob("package*.py")), *sorted((ROOT / "bot").glob("packages_*.py")),
@@ -767,7 +737,7 @@ async def test_every_kind_has_a_text_and_the_two_buttons(world: World, lang: str
             for told in made.notices:
                 text = nv.notice_text(told)
                 assert ("ru3" in text or "main" in text) and "packages_" not in text
-                assert [b.callback_data for b in nv.notice_keyboard(told).inline_keyboard[-1]] == ["note:ok", "pkg:ntf"]
+                assert [b.callback_data for row in nv.notice_keyboard(told).inline_keyboard[-2:] for b in row] == ["pkg:ntf", "notice:ok"]
                 if isinstance(told, PackagesNotice | PackagesEvent):
                     seen.add(told.kind)
         assert kind in seen
