@@ -747,7 +747,7 @@ async def admin_announcement_batches(callback: CallbackQuery, services: Services
     """Show the list of incomplete announcement batches."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("announce_update_list"))
+    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None:
         return
     try:

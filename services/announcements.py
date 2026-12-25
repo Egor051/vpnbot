@@ -405,8 +405,9 @@ class AnnouncementService:
         if await self._batch_cancelled(batch.id):
             return await self._cancelled_ledger_result(batch.id, last_seen_id=None)
         last_seen_id = 0
-        # Those an earlier send has dealt with count as done.
-        done = batch.success_count + batch.skipped_count + (0 if retry_failed else batch.failed_count)
+        # Those an earlier send dealt with count as done; from the ledger: the batch's own counters
+        # are written when a send ends, and one cut short by a restart left none.
+        done = batch.total_count - await self.announcements.count_waiting(batch.id, retry_failed=retry_failed)
         try:
             while True:
                 if await self._batch_cancelled(batch.id):

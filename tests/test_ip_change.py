@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from stage_log import StageLog
 from test_fallback_mode import SPARE, MAIN, ORIGIN, ZONE, Fallback, _ready
 from test_relay import ADMIN
 from test_relay_admin import _Users
@@ -649,7 +650,9 @@ async def test_links_on_a_name_change_exactly_the_direct_links_and_tell_only_sta
     assert relay_link_host(after, None, direct_host=MAIN) == ZONE, "every direct link (standalone and children)"
     assert relay_link_host(after, "ru1", direct_host=MAIN) == relay_link_host(before, "ru1", direct_host=MAIN) == f"ru1.{ZONE}"
     assert sorted(spec["key_ids"]) == sorted([standalone_xray, standalone_hy2])
-    result = await service.send_notice(ADMIN, spec)
+    stages = StageLog()
+    result = await service.send_notice(ADMIN, spec, on_stage=stages)
+    assert stages == [("send", 0, 2), ("send", 1, 2)]
     assert (result.owners, result.keys, result.sent, result.failed) == (2, 2, 2, 0)
     assert sorted(chat for chat, _t, _m in bot.sent) == [a, f]
     _chat, text, markup = next(s for s in bot.sent if s[0] == a)

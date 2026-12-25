@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from stage_log import StageLog
 
 import bot.handlers.admin_modules as handlers
 from adapters.clock import ClockProvider
@@ -143,7 +144,9 @@ async def test_the_module_is_off_before_the_purge_starts(tmp_path: Path) -> None
             return await inner(actor_id, key_id)
 
         modules._key_purgers[VpnKeyType.XRAY] = purger
-        assert await modules.disable_protocol("xray", ADMIN) == (3, 0)
+        stages = StageLog()
+        assert await modules.disable_protocol("xray", ADMIN, on_stage=stages) == (3, 0)
+        assert stages == [("purge", number, 3) for number in range(3)]
         assert seen == [False] * len(key_ids)
     finally:
         await db.close()

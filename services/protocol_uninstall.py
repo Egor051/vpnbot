@@ -468,6 +468,7 @@ class ProtocolUninstallService:
             raise UninstallError("Удаление протокола уже выполняется.", key="module_uninstall_busy")
         async with self._lock:
             # 1. The host must still be the one the admin confirmed.
+            on_stage("check")
             fresh = await self._run_plan(name)
             if fresh.nothing_to_do:
                 self._registry.refresh()

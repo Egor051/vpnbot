@@ -15,11 +15,11 @@ wizard's ``domain`` mode — a plan with the diff, then «✅ Применить
 
 from __future__ import annotations
 
-import asyncio
 import logging
+from dataclasses import asdict
 from typing import cast
 
-from aiogram import Bot, F, Router
+from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
@@ -38,6 +38,7 @@ from bot.fsm.states import DomainStates
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.notice_run import notify_in_background
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import working, reading
 from bot.totp_gate import require_totp, still_elevated
@@ -47,14 +48,13 @@ from i18n import t
 from models.dto import WizardRun
 from services.domain_change import DomainChangeService
 from services.errors import InvalidOperation, ServiceError
-from services.ip_change import NoticeResult
 from services.relay_pairing import valid_dns_name
 from services.wizard import WizardService
 from utils.formatting import h
+from utils.stages import OnStage
 
 router = Router()
 logger = logging.getLogger(__name__)
-_SENDING: set[asyncio.Task[None]] = set()
 
 
 def _service(services: Services) -> DomainChangeService:
@@ -212,26 +212,6 @@ async def domain_finish_go(callback: CallbackQuery, state: FSMContext, services:
         await answer_callback_error(callback, exc)
 
 
-def _send_in_background(bot: Bot, chat_id: int, service: DomainChangeService, actor: int) -> None:
-    async def run() -> None:
-        try:
-            result: NoticeResult = await service.send_notice(actor)
-            await bot.send_message(chat_id, t("ipc_notice_sent", owners=result.owners, keys=result.keys, sent=result.sent,
-                                              failed=result.failed))
-        except Exception as exc:
-            logger.warning("Domain notice failed (%s: %s)", type(exc).__name__, exc)
-            try:
-                # A refusal in its own words; never raised out of the task (the admin may be
-                # unreachable too).
-                await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))))
-            except Exception as again:
-                logger.warning("Domain notice failure not reported (%s)", type(again).__name__)
-
-    task = asyncio.create_task(run())
-    _SENDING.add(task)
-    task.add_done_callback(_SENDING.discard)
-
-
 @router.callback_query(F.data == "dom:notify")
 async def domain_notify(callback: CallbackQuery, services: Services) -> None:
     try:
@@ -251,7 +231,7 @@ async def domain_notify(callback: CallbackQuery, services: Services) -> None:
 
 
 @router.callback_query(F.data == "dom:notify:go")
-async def domain_notify_go(callback: CallbackQuery, state: FSMContext, services: Services, bot: Bot) -> None:
+async def domain_notify_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
@@ -262,8 +242,13 @@ async def domain_notify_go(callback: CallbackQuery, state: FSMContext, services:
         if await service.notice_spec(callback.from_user.id) is None:
             await safe_callback_answer(callback, t("dom_err_no_grace"), show_alert=True)
             return
-        _send_in_background(bot, callback.message.chat.id, service, callback.from_user.id)
-        text, markup = await domain_view(services, callback.from_user.id, t("ipc_notice_sending"))
+        actor = callback.from_user.id
+
+        async def send(on_stage: OnStage) -> str:
+            return t("ipc_notice_sent", **asdict(await service.send_notice(actor, on_stage=on_stage)))
+
+        notify_in_background(callback.message, send)
+        text, markup = await domain_view(services, actor, t("ipc_notice_sending"))
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:

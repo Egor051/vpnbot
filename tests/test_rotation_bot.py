@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from stage_log import StageLog
 from cryptography.fernet import Fernet, InvalidToken
 
 from adapters.clock import ClockProvider
@@ -273,7 +274,9 @@ async def test_compromise_previews_rotates_and_tells_each_user_once(db: Database
     assert note is not None and "3 user(s)" in note
     bot = FakeBot()
     svc.bot = bot
-    result = await svc.send_notice(ADMIN)
+    stages = StageLog()
+    result = await svc.send_notice(ADMIN, on_stage=stages)
+    assert stages == [("send", number, 3) for number in range(3)]
     assert (result.users, result.sent, result.failed) == (3, 3, 0)
     assert sorted(chat for chat, _t, _m in bot.sent) == [ALICE, BOB, CAROL]
     buttons = {chat: [b.callback_data for row in markup.inline_keyboard for b in row] for chat, _t, markup in bot.sent}
@@ -403,7 +406,7 @@ async def test_the_reality_notice_is_sent_once_and_kept_when_refused(db: Databas
     class Ip:
         refuse = True
 
-        async def send_notice(self, actor: int, sent: Any) -> NoticeResult:
+        async def send_notice(self, actor: int, sent: Any, **_: Any) -> NoticeResult:
             calls.append(sent)
             if self.refuse:
                 raise InvalidOperation("busy", key="ipc_notice_busy")

@@ -22,6 +22,7 @@ from test_relay import ADMIN
 from test_rotation_bot import NEW_SID, OLD_SID, Wizard, add_key, audit, run_of
 
 from adapters.clock import ClockProvider
+from bot import notice_run
 from bot.handlers import admin_rotation
 from db.database import Database
 from models.dto import TelegramUserProfile, WizardRun
@@ -79,7 +80,7 @@ class IpChange:
     def __init__(self) -> None:
         self.specs: list[dict[str, Any]] = []
 
-    async def send_notice(self, actor: int, spec: dict[str, Any]) -> NoticeResult:
+    async def send_notice(self, actor: int, spec: dict[str, Any], **_: Any) -> NoticeResult:
         self.specs.append(dict(spec))
         return NoticeResult(owners=1, keys=1, sent=1, failed=0)
 
@@ -146,8 +147,8 @@ async def ui(tmp_path: Path) -> Any:
 
 
 async def _drain() -> None:
-    while admin_rotation._SENDING:
-        await asyncio.gather(*list(admin_rotation._SENDING), return_exceptions=True)
+    while notice_run.SENDING:
+        await asyncio.gather(*list(notice_run.SENDING), return_exceptions=True)
 
 
 # ── «🔑 Ротация REALITY» ──────────────────────────────────────────────────────
@@ -206,16 +207,15 @@ async def test_the_reality_notice_is_confirmed_then_sent_behind_totp(ui: Any, mo
     confirm = FakeCallback("rea:notify")
     await admin_rotation.reality_notify(confirm, ui.services)  # type: ignore[arg-type]
     assert _callbacks(confirm.message.edits[-1][1]) == ["rea:notify:go", "rea:menu"]
-    bot = Bot()
     go = FakeCallback("rea:notify:go")
-    await admin_rotation.reality_notify_go(go, _fsm(), ui.services, bot)  # type: ignore[arg-type]
+    await admin_rotation.reality_notify_go(go, _fsm(), ui.services)  # type: ignore[arg-type]
     assert ui.ip_change.specs == [], "the code first"
     ui.totp.elevated = True
     go = FakeCallback("rea:notify:go")
-    await admin_rotation.reality_notify_go(go, _fsm(), ui.services, bot)  # type: ignore[arg-type]
+    await admin_rotation.reality_notify_go(go, _fsm(), ui.services)  # type: ignore[arg-type]
     await _drain()
     assert ui.ip_change.specs and ui.ip_change.specs[0]["reason"] == "reality"
-    assert bot.sent and bot.sent[0][1] == t("ipc_notice_sent", owners=1, keys=1, sent=1, failed=0)
+    assert go.message.answers[-1][0] == t("ipc_notice_sent", owners=1, keys=1, sent=1, failed=0)
     assert not await ui.db.get_meta(META_NOTICE), "sent once"
 
 
@@ -260,10 +260,10 @@ async def test_the_one_broadcast_after_a_compromise(ui: Any) -> None:
     bot = Bot()
     ui.compromise.bot = bot
     go = FakeCallback("cmp:notify:go")
-    await admin_rotation.compromise_notify_go(go, _fsm(), ui.services, bot)  # type: ignore[arg-type]
+    await admin_rotation.compromise_notify_go(go, _fsm(), ui.services)  # type: ignore[arg-type]
     await _drain()
-    assert [chat for chat, _t in bot.sent] == [ALICE, ADMIN]
-    assert bot.sent[-1][1] == t("cmp_notice_sent", users=1, sent=1, failed=0)
+    assert [chat for chat, _t in bot.sent] == [ALICE]
+    assert go.message.answers[-1][0] == t("cmp_notice_sent", users=1, sent=1, failed=0)
 
 
 # ── «⬆️ Xray / Hysteria2» ─────────────────────────────────────────────────────

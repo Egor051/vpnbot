@@ -387,3 +387,33 @@ def test_fail_running_marks_the_running_step_and_keeps_the_rest() -> None:
     assert [s.state for s in view.steps] == ["ok", "fail", "wait"] and view.step("b").note == "x"
     with pytest.raises(ValueError):
         view.set("a", "bogus")
+
+
+async def test_a_stage_the_list_does_not_have_changes_nothing(fake_timer: FakeTimer) -> None:
+    message = _Message()
+    async with working(message, "T", [("a", "A"), ("b", "B")]) as view:  # type: ignore[arg-type]
+        view.stage("nobody", 1, 2)
+        view.stage("b", 3, 7)
+        await fake_timer.parked(1)
+        await fake_timer.advance(SHOW_AFTER_SECONDS)
+        assert message.edits == [("T\n\n✅ A\n🔄 B — 3/7\n\n* 42%", None)]
+
+
+async def test_a_result_of_its_own_takes_the_progress_away(fake_timer: FakeTimer) -> None:
+    deleted: list[bool] = []
+
+    class Sent(_Message):
+        async def delete(self) -> None:
+            deleted.append(True)
+
+    class Typed(_Message):
+        async def answer(self, text: str, reply_markup: Any = None, **_: Any) -> _Message:
+            self.answers.append(Sent())
+            return self.answers[-1]
+
+    typed = Typed()
+    async with working(typed, "T", "A", reply=True) as view:  # type: ignore[arg-type]
+        await fake_timer.parked(1)
+        await fake_timer.advance(SHOW_AFTER_SECONDS)
+    await view.withdraw()
+    assert deleted == [True] and not await view.push(force=True)

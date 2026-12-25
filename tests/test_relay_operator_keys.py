@@ -403,6 +403,7 @@ def test_the_key_never_goes_in_the_request() -> None:
 # 3. The service
 # --------------------------------------------------------------------------- #
 from relay_fakes import pair  # noqa: E402
+from stage_log import StageLog
 from services.relay_ssh import AgentReply  # noqa: E402
 from services.relays import AGENT_AUTHORIZED_KEY, RelayAgentError, personal_keys_of  # noqa: E402
 from test_relay import ADMIN  # noqa: E402
@@ -505,7 +506,9 @@ async def test_everywhere_skips_the_relay_it_came_from(world: Any) -> None:
     key = parse_operator_key(ed25519_key())
     assert await world.service.add_authorized_key_everywhere(ADMIN, key, skip_relay_id=relay.id) == []
     world.client.replies["authorized-key-add"] = _ok_add(added=False)
-    pushes = await world.service.add_authorized_key_everywhere(ADMIN, key)
+    stages = StageLog()
+    pushes = await world.service.add_authorized_key_everywhere(ADMIN, key, on_stage=stages)
+    assert stages == [("relays", 0, 1)]
     assert [(p.relay.id, p.outcome.added if p.outcome else None, p.error) for p in pushes] == [(relay.id, False, None)]
     world.client.replies["authorized-key-add"] = AgentReply(4, {"ok": False, "error": "disk full"})
     pushes = await world.service.add_authorized_key_everywhere(ADMIN, key)

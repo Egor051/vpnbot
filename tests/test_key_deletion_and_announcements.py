@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from aiogram.enums import ChatType
+from stage_log import StageLog
 
 from adapters.clock import ClockProvider
 from adapters.ip_allocator import IpAllocator
@@ -1557,8 +1558,10 @@ def test_announcement_resume_does_not_duplicate_already_sent_recipients(tmp_path
             cursor = await db.conn.execute("SELECT id FROM announcement_batches ORDER BY id DESC LIMIT 1")
             row = await cursor.fetchone()
             assert row is not None
-            result = await service.resume_batch(actor_user_id=1, bot=Bot(), announcement_id=int(row["id"]))  # type: ignore[arg-type]
+            stages = StageLog()
+            result = await service.resume_batch(actor_user_id=1, bot=Bot(), announcement_id=int(row["id"]), on_stage=stages)  # type: ignore[arg-type]
 
+            assert stages == [("send", 2, 3)], "it goes on from where the batch stopped"
             assert result.success == 3
             assert result.failed == 0
             assert calls == [1, 2, 3, 3]
