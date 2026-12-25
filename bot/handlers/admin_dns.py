@@ -29,6 +29,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from adapters.cloudflare_dns import EDITABLE_TYPES, PROXIABLE_TYPES, DnsRecord, DnsZone, RecordSpec
+from bot import input_prompt
 from bot.container import Services
 from bot.dns_views import (
     add_type_keyboard,
@@ -366,6 +367,7 @@ async def _change(callback: CallbackQuery, state: FSMContext, services: Services
         await state.set_state(DnsStates.value)
         await state.update_data({_FIELD: field})
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await callback.message.answer(ask_text(field, record.type, zone, current), reply_markup=cancel_keyboard("dns:card"))
         return
     if action == "px":
@@ -435,6 +437,7 @@ async def dns_add_type(callback: CallbackQuery, state: FSMContext, services: Ser
         await state.set_state(DnsStates.add_name)
         await state.update_data({_ADD: {"type": rtype}, _REC: None, _ACK: None, _PLAN: None})
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await callback.message.answer(ask_text("name", rtype, zone), reply_markup=cancel_keyboard())
     except Exception as exc:
         await _show_error(callback, state, exc)

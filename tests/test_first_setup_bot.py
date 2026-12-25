@@ -187,7 +187,8 @@ async def test_a_typed_domain_after_the_elevation_expired_does_nothing(setup_wor
     totp.elevated = False
     typed = _msg(DOMAIN)
     await handlers.setup_domain_input(typed, state, services)  # type: ignore[arg-type]
-    assert typed.answers[-1][0] == t("relay_reauth")
+    text, markup = typed.answers[-1]
+    assert text.startswith(t("relay_reauth")) and markup is not None, "the prompt is gone: the setup's buttons come with it"
     assert await state.get_state() is None
     assert setup_world.dns.records == {} and setup_world.cert.calls == []
     after = await svc.current()

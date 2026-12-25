@@ -327,18 +327,12 @@ def test_user_note_input_keeps_the_step_on_a_refused_note(monkeypatch: pytest.Mo
         async def require_superadmin(self, uid: int) -> User:
             return User(uid, "a", "A", UserRole.SUPERADMIN, "now", "now", None)
 
-    deleted: list[int] = []
-
-    async def delete_message(**kwargs: object) -> None:
-        deleted.append(int(kwargs["message_id"]))  # type: ignore[call-overload]
-
     message, answers = _note_message("x" * (MAX_NOTE_LENGTH + 1))
-    state = _NoteState({"target_user_id": 200, "note_prompt_msg_id": 55})
+    state = _NoteState({"target_user_id": 200})
     services = SimpleNamespace(notes=Notes(), users=Users())
-    bot = SimpleNamespace(delete_message=delete_message)
-    asyncio.run(admin.admin_edit_user_note_input(message, state, services, bot))  # type: ignore[arg-type]
+    asyncio.run(admin.admin_edit_user_note_input(message, state, services))  # type: ignore[arg-type]
     assert answers == [t("note_too_long", max=MAX_NOTE_LENGTH)]
-    assert deleted == [] and state.cleared is False
+    assert state.cleared is False
 
 
 def test_issue_wizard_refuses_a_bad_note_at_its_step(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -358,7 +352,6 @@ def test_issue_wizard_refuses_a_bad_note_at_its_step(monkeypatch: pytest.MonkeyP
 
     message, answers = _note_message("first line\nsecond line")
     state = _NoteState({"key_type": "xray", "owner_user_id": 200})
-    bot = SimpleNamespace()
-    asyncio.run(admin.admin_issue_note(message, state, SimpleNamespace(users=Users()), bot))  # type: ignore[arg-type]
+    asyncio.run(admin.admin_issue_note(message, state, SimpleNamespace(users=Users())))  # type: ignore[arg-type]
     assert answers == [t("note_no_newlines")]
     assert "note" not in state.data and "__state__" not in state.data and state.cleared is False

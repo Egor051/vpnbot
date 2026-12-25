@@ -27,6 +27,7 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from bot import input_prompt
 from bot.cert_views import (
     cancel_keyboard,
     issue_keyboard,
@@ -140,6 +141,7 @@ async def cert_names(callback: CallbackQuery, state: FSMContext, services: Servi
         assert callback.message is not None
         await state.set_state(CertStates.names)
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await callback.message.answer(t("cert_ask_names"), reply_markup=cancel_keyboard("cert:issue"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -277,6 +279,7 @@ async def cert_token_set(callback: CallbackQuery, state: FSMContext, services: S
             return
         await state.set_state(CertStates.token)
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await callback.message.answer(t("cert_ask_token"), reply_markup=cancel_keyboard("cert:token"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -306,7 +309,7 @@ async def cert_token_input(message: Message, state: FSMContext, services: Servic
         await message.delete()
     except Exception:
         logger.warning("Certificate: the message with the Cloudflare token could not be deleted — delete it by hand")
-        await message.answer(t("cert_token_delete_by_hand"))
+        input_prompt.keep(await message.answer(t("cert_token_delete_by_hand")))
     try:
         if not await _guard_message(message, services):
             return

@@ -51,6 +51,7 @@ from bot.packages_views import notice_keyboard as packages_notice_keyboard
 from bot.packages_views import notice_text as packages_notice_text
 from bot.wizard_notifier import TelegramWizardNotifier
 from bot.middlewares.access import BlockedUserMiddleware
+from bot.input_prompt import InputPromptMiddleware, ShownMessagesMiddleware, typed_states
 from bot.middlewares.config_cleanup import ConfigDocumentCleanupMiddleware
 from bot.middlewares.live_refresh import LiveRefreshStopMiddleware
 from bot.middlewares.locale import LocaleMiddleware
@@ -1368,6 +1369,8 @@ async def _build_app(
     )
     # «Технические подробности» of what a helper said, at the end of the message (bot/details.py).
     bot.session.middleware(DetailsMiddleware())
+    # What the bot shows while an update is handled: the prompts of the typed steps (bot/input_prompt.py).
+    bot.session.middleware(ShownMessagesMiddleware())
     key_expiry_service.bot = bot
     trial_access_service.bot = bot
     anomaly_detection_service.bot = bot
@@ -1535,6 +1538,11 @@ async def _build_app(
     dp.include_router(key_bundles.router)
     dp.include_router(proxy.router)
     dp.include_router(callbacks.router)
+    # «Отправьте …» goes away once it is answered. Inner, so that it knows the handler that took
+    # the update; after the routers, whose handlers say which states are typed.
+    input_prompt_middleware = InputPromptMiddleware(typed_states(dp))
+    dp.message.middleware(input_prompt_middleware)
+    dp.callback_query.middleware(input_prompt_middleware)
     # The relay deploys a restart left running are followed again (main.py resumes them).
     admin_relays.install_relay_deploy_resumer(bot, services)
     admin_key_templates.install_bulk_resumer(bot, services)

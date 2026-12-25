@@ -1,6 +1,5 @@
 
 import logging
-from contextlib import suppress
 from io import BytesIO
 
 from aiogram import Bot, F, Router
@@ -366,7 +365,7 @@ async def warp_upload_start(callback: CallbackQuery, state: FSMContext, services
             return
         back = "admin:warp:settings" if callback.data == "admin:warp:replace" else "admin:warp"
         await state.set_state(WarpConfigStates.waiting_config)
-        await state.update_data(cancel_target=back, upload_prompt_msg_id=callback.message.message_id)
+        await state.update_data(cancel_target=back)
         await safe_edit_message_text(
             callback.message,
             t("warp_upload_prompt"),
@@ -388,15 +387,15 @@ async def warp_upload_receive(message: Message, state: FSMContext, services: Ser
         return
     try:
         await require_superadmin(services, message.from_user.id)
+        upload_keyboard = warp_upload_keyboard(str((await state.get_data()).get("cancel_target") or "admin:warp"))
         if not await still_elevated(services, message.from_user.id):
             await state.clear()
             if message.document is not None:
                 await _delete_secret(message)
-            await message.answer(t("relay_reauth"))
+            await message.answer(t("relay_reauth"), reply_markup=upload_keyboard)
             return
         if rate_limiter is not None:
             rate_limiter.check(message.from_user.id, "warp_upload", 30)
-        upload_keyboard = warp_upload_keyboard(str((await state.get_data()).get("cancel_target") or "admin:warp"))
         document = message.document
         if document is None:
             # A config pasted as text carries the tunnel's PrivateKey just like the
@@ -430,13 +429,8 @@ async def warp_upload_receive(message: Message, state: FSMContext, services: Ser
                 reply_markup=upload_keyboard,
             )
             return
-        data = await state.get_data()
-        upload_prompt_msg_id = data.get("upload_prompt_msg_id")
         count = await services.warp.install_config(config_text)
         await state.clear()
-        if upload_prompt_msg_id:
-            with suppress(Exception):
-                await bot.delete_message(chat_id=message.chat.id, message_id=upload_prompt_msg_id)
         new_state = await services.warp.get_state()
         split_status = await services.warp_split.status()
         installed, keyboard = installed_report(

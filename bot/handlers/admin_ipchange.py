@@ -117,7 +117,8 @@ async def _start(message: Message, actor: int, services: Services, new: str) -> 
     async with wizard.exclusive():
         busy = await wizard.active()
         if busy is not None:
-            await safe_edit_message_text(message, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))))
+            await safe_edit_message_text(message, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))),
+                                         reply_markup=cancel_keyboard())
             return
         run = await _service(services).start(actor, new, chat_id=message.chat.id, message_id=message.message_id)
         text, markup = run_view(run, await wizard.snapshot(run.id))

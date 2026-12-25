@@ -40,7 +40,7 @@ from aiogram.types import (
     Message,
 )
 
-from bot import nav
+from bot import input_prompt, nav
 from bot.container import Services
 from bot.deploy_views import deploy_failure_text, deploy_warnings_text
 from bot.fsm.states import AdminFallbackStates, AdminRelayStates
@@ -628,7 +628,7 @@ async def _apply_edit(message: Message, state: FSMContext, services: Services, f
         raw_id = data.get("relay_id")
         if raw_id is None:
             await state.clear()
-            await message.answer(t("action_stale_msg"))
+            await message.answer(t("action_stale_msg"), reply_markup=relay_back_keyboard())
             return
         relay_id = int(raw_id)
         actor = message.from_user.id
@@ -1813,6 +1813,7 @@ async def relay_agent_forward(callback: CallbackQuery, state: FSMContext, servic
         await state.set_state(AdminRelayStates.forward)
         await state.update_data(relay_id=relay_id)
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await _message(callback).answer(
             t(
                 "relay_agent_ask_forward",
@@ -1908,6 +1909,7 @@ async def relay_ssh_key(callback: CallbackQuery, state: FSMContext, services: Se
         await state.set_state(AdminRelayStates.ssh_key)
         await state.update_data(relay_id=relay_id)
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await _message(callback).answer(
             t("relay_ssh_key_ask", name=code(relay.name)),
             reply_markup=relay_cancel_keyboard(f"admin:relay:{relay_id}"),
@@ -2062,6 +2064,7 @@ async def relay_reboot_set(callback: CallbackQuery, state: FSMContext, services:
         await state.set_state(AdminRelayStates.reboot_offset)
         await state.update_data(relay_id=relay.id)
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await _message(callback).answer(
             t("relay_reboot_ask", name=code(relay.name), auto=auto, main=reboot_clock(0),
               ex30=reboot_clock(30, utc=False), ex90=reboot_clock(90, utc=False),

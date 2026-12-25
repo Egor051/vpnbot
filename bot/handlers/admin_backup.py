@@ -30,6 +30,7 @@ from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from bot import input_prompt
 from bot.container import Services
 from bot.fsm.states import RestoreStates
 from bot.guards import require_superadmin
@@ -251,7 +252,8 @@ async def _start(message: Message, services: Services, actor: int, plain: bytes,
         busy = await wizard.active()
         if busy is not None:
             svc.discard_upload()
-            await safe_edit_message_text(holder, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))))
+            await safe_edit_message_text(holder, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))),
+                                         reply_markup=cancel_keyboard())
             return
         run = await svc.start_restore(actor, digest, chat_id=holder.chat.id, message_id=holder.message_id, info=info)
         text, markup = run_view(run, await wizard.snapshot(run.id))
@@ -280,7 +282,8 @@ async def restore_file_input(message: Message, state: FSMContext, services: Serv
         active = await _wizard(services).active()
         if active is not None:
             await state.clear()
-            await message.answer(t("wizard_already_running", id=active.id, mode=h(mode_title(active.mode))))
+            await message.answer(t("wizard_already_running", id=active.id, mode=h(mode_title(active.mode))),
+                                 reply_markup=cancel_keyboard())
             return
         buffer = BytesIO()
         await bot.download(document, destination=buffer)
@@ -312,7 +315,7 @@ async def restore_key_input(message: Message, state: FSMContext, services: Servi
         await message.delete()
     except Exception:
         logger.warning("Restore: the message with the backup key could not be deleted — delete it by hand")
-        await message.answer(t("bkp_restore_key_delete_by_hand"))
+        input_prompt.keep(await message.answer(t("bkp_restore_key_delete_by_hand")))
     try:
         if not await _guard_message(message, services):
             return

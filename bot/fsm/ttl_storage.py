@@ -8,6 +8,8 @@ from typing import Any
 from aiogram.fsm.storage.base import StateType, StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 
+from bot.input_prompt import note_state
+
 logger = logging.getLogger(__name__)
 
 
@@ -25,6 +27,7 @@ class TTLMemoryStorage(MemoryStorage):
         else:
             self._touched[key] = time.monotonic()
         await super().set_state(key, state)
+        note_state(key.chat_id, state)
 
     async def set_data(self, key: StorageKey, data: Mapping[str, Any]) -> None:
         # Only track sessions that actually hold data. Empty data means there is

@@ -404,7 +404,7 @@ async def warp_split_source_add_receive(
         await require_superadmin(services, message.from_user.id)
         if not await still_elevated(services, message.from_user.id):
             await state.clear()
-            await message.answer(t("relay_reauth"))
+            await message.answer(t("relay_reauth"), reply_markup=warp_split_back_keyboard())
             return
         fields = [line.strip() for line in (message.text or "").splitlines() if line.strip()]
         if len(fields) < 4:
@@ -418,10 +418,12 @@ async def warp_split_source_add_receive(
             slug=slug, title=title, url=url, kind=kind, mode=mode, scope_slug=scope
         )
         await state.clear()
-        await message.answer(t("warp_split_source_added", slug=slug))
+        await message.answer(t("warp_split_source_added", slug=slug), reply_markup=warp_split_back_keyboard())
     except InvalidOperation as exc:
         await state.clear()
-        await message.answer(t("warp_split_source_add_error", error=h(service_error_text(exc))))
+        await message.answer(
+            t("warp_split_source_add_error", error=h(service_error_text(exc))), reply_markup=warp_split_back_keyboard()
+        )
     except Exception as exc:
         await state.clear()
         await answer_message_error(message, exc)

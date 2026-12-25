@@ -24,6 +24,7 @@ from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
+from bot import input_prompt
 from bot.container import Services
 from bot.document_input import fits_message, read_document
 from bot.fsm.states import KeyTemplateStates
@@ -237,6 +238,7 @@ async def review_template(
     if draft.subscriptions and _needs_apply(changes):
         blocks.append(t("tpl_doc_apply_later", count=draft.subscriptions))
     new = draft.new
+    input_prompt.accepted()
     # The input stays open: another text gives another difference, until saved or cancelled.
     await state.update_data(**{PENDING: {
         "what": doc["what"], "expected": draft.version, "back": doc["back"], "id": new.id, "name": new.name, "kind": new.kind,
@@ -265,6 +267,7 @@ async def _review_settings(
     if not changes:
         await message.answer(t("tpl_doc_same"), reply_markup=back)
         return
+    input_prompt.accepted()
     await state.update_data(**{PENDING: {"what": doc["what"], "expected": version, "back": doc["back"], "new": pending}})
     title = t("tpl_doc_diff_title", name=t(f"tpl_doc_diff_{doc['what']}"))
     blocks = [*([t("tpl_doc_stale")] if stale else []),
