@@ -15,7 +15,7 @@ from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
 from models.dto import WizardRun
 from services.deploy_result import DEPLOY_STEPS
-from services.service_text import say, say_block, say_check, say_document, with_source
+from services.service_text import packages_unfinished, say, say_block, say_check, say_document, with_source
 from services.packages import ALL_SCOPES
 from services.wizard import BackupChoice, Item, StatusSnapshot
 from services.wizard_modes import DEPLOY_MODES, MODES
@@ -376,7 +376,21 @@ def plan_keyboard(run: WizardRun) -> InlineKeyboardMarkup:
     )
 
 
-def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[BackupChoice] | None = None) -> InlineKeyboardMarkup:
+def repair_rows(run: WizardRun, snap: StatusSnapshot | None) -> list[list[InlineKeyboardButton]]:
+    """«🩹 Доделать» under a run that left packages half-done: an upgrade that failed, or any run
+    that stopped on what dpkg had not finished before it — its text names the button."""
+    if run.state not in ("failed", "rolled_back"):
+        return []
+    upgrade = run.mode == "packages" and run.phase == "execute" and run.params.get("owner", "none") == "none"
+    said = (run.summary, snap.result_text, *(i.text for i in snap.items if i.level == "red")) if snap is not None else (run.summary,)
+    if not upgrade and not packages_unfinished(*said):
+        return []
+    scope = run.params.get("scope") if run.mode == "packages" else None
+    return [_row(t("btn_packages_repair"), f"pkg:fix:main:{scope if scope in ALL_SCOPES else 'security'}")]
+
+
+def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[BackupChoice] | None = None,
+                   snap: StatusSnapshot | None = None) -> InlineKeyboardMarkup:
     """The result: its log (and the dump's file), and «⬅️ Назад» to the wizard. The listing of
     «↩️ Откатить версию»: one button per backup the rollback may take."""
     rows = [
@@ -389,10 +403,8 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     if run.mode in RUN_SCREENS:
         label, data = RUN_SCREENS[run.mode]
         rows.append(_row(t(label), data))
+    rows += repair_rows(run, snap)
     if run.mode == "packages":
-        if run.state == "failed" and run.phase == "execute" and run.params.get("owner", "none") == "none":
-            scope = run.params.get("scope") if run.params.get("scope") in ALL_SCOPES else "security"
-            rows.append(_row(t("btn_packages_repair"), f"pkg:fix:main:{scope}"))
         # The reboot it may have left required («🔁 Безопасный ребут») is on that screen.
         rows.append(_row(t("btn_wizard_packages"), "pkg:menu"))
     # The wizard — or its history, when the run was opened from there.
@@ -430,7 +442,7 @@ def run_view(run: WizardRun, snap: StatusSnapshot) -> tuple[str, InlineKeyboardM
         return plan_text(run, snap), plan_keyboard(run)
     if run.active:
         return progress_text(run, snap), progress_keyboard(run)
-    return final_text(run, snap), final_keyboard(run, artifact=snap.artifact is not None, backups=listed_backups(run, snap))
+    return final_text(run, snap), final_keyboard(run, artifact=snap.artifact is not None, backups=listed_backups(run, snap), snap=snap)
 
 
 def listed_backups(run: WizardRun, snap: StatusSnapshot) -> list[BackupChoice]:

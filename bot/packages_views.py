@@ -47,7 +47,7 @@ from services.packages import (
 )
 from services.packages_notices import SKIP_TOLD, RelayRunReport, Trouble
 from services.relays import SECURITY_SCOPES
-from services.service_text import say, say_code, say_sentence, service_text
+from services.service_text import packages_unfinished, say, say_code, say_sentence, service_text
 from utils.display_time import moment, when
 from utils.formatting import h
 
@@ -243,7 +243,7 @@ def host_keyboard(host: HostPackages | None, target: str, page: int = 0) -> Inli
     if host is not None and (count := len(pages(host.packages))) > 1:
         rows.append(page_row(target, min(page, count - 1), count))
     rows.append(_row(t("btn_packages_refresh"), f"pkg:chk:{target}"))
-    if host is not None and host.repair:
+    if host is not None and (host.repair or packages_unfinished(host.error)):
         rows.append(_row(t("btn_packages_repair"), f"pkg:fix:{target}:{host.repair_scope}"))
     # main's own engine knows the labels from the deploy on, even while its last check does not.
     by_label = target == "main" or (host is not None and host.labelled)
@@ -358,8 +358,10 @@ def report_keyboard(report: RelayRunReport) -> InlineKeyboardMarkup | None:
     rows = []
     unfinished = report.reason == "dpkg_audit" if report.kind == "refused" else (
         report.run.get("state") == "failed" and report.run.get("reason") in REPAIRABLE)
-    if unfinished:
+    if unfinished or packages_unfinished(report.error, report.run.get("message")):
         rows.append(_row(t("btn_packages_repair"), f"pkg:fix:{report.relay_id}:{report.scope}"))
+    if report.kind == "traffic":
+        rows.append(_row(t("btn_relay_page"), f"admin:relay:{report.relay_id}"))
     if report.main_next:
         rows.append(_row(t("btn_packages_main_next"),
                          f"pkg:go:main:{'security' if report.scope in SECURITY_SCOPES else report.scope}"))

@@ -304,8 +304,10 @@ nothing is rolled back.
   ended (killed for memory, a signal, a time limit, a reboot of the host) and the last lines of the log.
 - **A verdict that comes after «не удалось»** corrects the same message and is written to the audit
   (`corrected`). The relay is asked for 30 more minutes, longer while its upgrade's process lives.
-- «🩹 Доделать» stands under such a report, on the host's screen and in the notice of a skipped reboot. A
-  relay needs agent 16 for it.
+- «🩹 Доделать» stands under such a report, on the host's screen and in the notice of a skipped reboot. It is
+  also wherever half-configured packages stopped something else: under a relay's plan that they block and
+  under the result of any wizard run on main. A relay needs agent 16 for it.
+- **No traffic through a relay after its upgrade**: the report has «🛰 Страница relay».
 
 ### A new kernel and amneziawg
 

@@ -1668,8 +1668,8 @@ STRINGS: dict[str, str] = {
     "warp_split_err_helper_failed": "apply helper failed (rc={rc}): {detail}",
     "warp_split_err_del_to_empty": (
         "the removal would empty the list — refused. "
-        "For full-tunnel: turn split off (systemctl disable vpn-bot-warp-split). "
-        "For all-direct: keep at least one sentinel prefix."
+        "To send all traffic through WARP, switch split off. "
+        "To send all of it directly, keep at least one sentinel prefix."
     ),
     "warp_split_err_invalid_cidr": "{token}: not a network address (CIDR)",
     "warp_split_err_ipv4_only": "{token}: only IPv4 is supported",
@@ -2273,7 +2273,7 @@ STRINGS: dict[str, str] = {
     "wizard_dump_ready": "📦 The dump is collected and redacted — the file is below.",
     "wizard_failed_hint": "Details are in the log («📄 Log»).",
     "wizard_scheduled_alert": "🩺 <b>Daily self-check</b> (run #{id}): something deviates.",
-    "wizard_scheduled_failed": "🩺 <b>Daily self-check</b> (run #{id}) did not complete: {state}. Details are in the log.",
+    "wizard_scheduled_failed": "🩺 <b>Daily self-check</b> (run #{id}) did not complete: {state}. Details: «📄 Log».",
     "wizard_history_empty": "📜 No wizard runs yet.",
     "wizard_history_title": "📜 <b>Run history</b> ({total} in total):",
     "wizard_artifact_missing": "The file of run #{id} was not found.",
@@ -2416,7 +2416,7 @@ STRINGS: dict[str, str] = {
     "relay_harden_what_sshd": "foreign sshd override ({count})",
     "relay_harden_step_sshd_check": "check for foreign sshd overrides (host check) and move them to /root/attic",
     "relay_update_log_missing": "the relay's update log is unavailable: {error}",
-    "relay_update_log_old_agent": "The relay's agent ({version}) does not hand out the update log. It is on the relay itself: /root/deploy-*.log.",
+    "relay_update_log_old_agent": "The relay's agent ({version}) cannot hand out the update log. «⬆️ Update the agent» first.",
     "relay_update_log_caption": "📄 Update log of relay {name} ({path}, the end of the file; secrets redacted)",
     # One message, one confirmation (bot/totp_gate.py in place; «Update bot» / «Update agent»).
     "totp_gate_in_place": "🔐 Send the code from your authenticator app (or a backup code) — it is the confirmation: {action} starts right away. The message with the code is deleted.",
@@ -2575,7 +2575,7 @@ STRINGS: dict[str, str] = {
     "fb_token_zone_ok": "The token manages zone {zone} ✅",
     "fb_err_token_zone": "The token does not see the zone of {name}: {error}",
     "fb_cand_intro": "The checked names will be switched to the spare server. Uncheck what is not needed — then one confirmation.",
-    "fb_cand_none": "Nothing to suggest: add a name by hand.",
+    "fb_cand_none": "Nothing to suggest: press «✏️ Add a name».",
     "fb_cand_why_sni": "the Hysteria2 certificate (HYSTERIA2_SNI): hy2 clients reach the server by it",
     "fb_cand_why_subscription": "the subscription's name: clients refresh the subscription by it",
     "fb_cand_why_relay": "relays reach main by it ({relays}): after the move they go to the spare server",
@@ -2595,7 +2595,7 @@ STRINGS: dict[str, str] = {
     "fb_pf_no_spare": "there is no enabled relay abroad with an agent",
     "fb_pf_main_ipv4": "main's IPv4 is known",
     "fb_pf_origin": "main's service name is set (the relays reach main by it)",
-    "fb_pf_proxy_ssh": "{proxy}: port {port} is the SSH port of relay {name} — it will not go through it (the agent refuses); change SOCKS5_PORT/MTPROTO_PORT or the relay's SSH port",
+    "fb_pf_proxy_ssh": "{proxy}: port {port} is the SSH port of relay {name} — it will not go through it (the agent refuses); move the relay's SSH: «🧙 Setup wizard» → «🔑 Relay SSH port»",
     "fb_pf_proxy_not_forwarded": "relay {name} does not forward {proxy}:{port}. While the names are at it, users get main's address {main}:{port}. With automatic switching on the bot adds the port itself",
     "fb_route_on": "🧦 {proxy}: users get the relay's address (port {port}, logins and passwords unchanged).",
     "fb_route_off": "🧦 {proxy}: users get main's address again (port {port}).",
@@ -3683,10 +3683,10 @@ STRINGS: dict[str, str] = {
     "packages_window_set": "Maintenance window: {window}",
     "packages_notice_late": "🕒 This happened {when}: it could not be sent at the time.",
     "packages_notice_installed": "✅ <b>{name}</b>: the bot installed security updates, packages: {n}.",
-    "packages_notice_failed": "❌ <b>{name}</b>: the bot could not install security updates. Details are in the log.",
+    "packages_notice_failed": "❌ <b>{name}</b>: the bot could not install security updates. Details: «📄 Log».",
     "packages_notice_warnings": "⚠️ <b>{name}</b>: nothing to install, but the check before the installation has remarks.",
     "packages_notice_owner_main": "✅ <b>{name}</b>: security updates are now installed by {who}.",
-    "packages_notice_owner_failed": "❌ <b>{name}</b>: could not change who installs security updates. Details are in the log.",
+    "packages_notice_owner_failed": "❌ <b>{name}</b>: could not change who installs security updates. Details: «📄 Log».",
     "packages_notice_reboot_blocked": "<b>{name}</b>: {blocked}\n\nAfter a reboot into the new kernel AmneziaWG and WARP would not come up, so scheduled reboots are skipped until the module is built.",
     "packages_digest_title": "<b>📋 OS packages: summary</b>",
     "packages_digest_risks": "📦 new updates: {risks} · 🔒 security {security}",
@@ -3733,7 +3733,7 @@ STRINGS: dict[str, str] = {
     "packages_plan_traffic": "After each one the traffic through it is checked. If it does not pass, the next ones are not upgraded.",
     "packages_plan_old_agents": "⚠️ A relay with an old agent cannot install this set: it needs «⬆️ Update the agent».",
     "packages_relays_first": "⚠️ There are 🔴 packages for main, and these relays still wait for theirs: <b>{names}</b>.\n\nStarting with a relay is safer: if the update breaks something, it shows on one relay and not on the server everything goes through. main goes last.",
-    "packages_relay_traffic": "⛔ {name}: the packages are installed, but no traffic passes through it any more. The queue stopped, relays not upgraded: {n}.\n\nCheck this relay's card and the upgrade's log, then start the others again.",
+    "packages_relay_traffic": "⛔ {name}: the packages are installed, but no traffic passes through it any more. The queue stopped, relays not upgraded: {n}.\n\nSee what is wrong with it: «🛰 Relay page». Then start the others again.",
     "packages_relay_main_next": "Every relay of the queue is done. main has updates too — it is main's turn.",
     "packages_queue_changed": "In the queue already: {names}. Now to be installed: {scope}.",
     "packages_labels_title": "<b>🏷 Package labels</b>",

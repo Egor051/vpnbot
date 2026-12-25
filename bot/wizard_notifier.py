@@ -81,7 +81,7 @@ class TelegramWizardNotifier:
 
     async def finished(self, run: WizardRun, snap: StatusSnapshot) -> bool:
         ok = await self._show(run, final_text(run, snap), final_keyboard(
-            run, artifact=snap.artifact is not None, backups=listed_backups(run, snap)))
+            run, artifact=snap.artifact is not None, backups=listed_backups(run, snap), snap=snap))
         chat = self._chat(run)
         if ok and chat is not None and snap.artifact and run.state == "succeeded":
             try:
@@ -104,7 +104,7 @@ class TelegramWizardNotifier:
 
     async def scheduled_alert(self, run: WizardRun, snap: StatusSnapshot) -> bool:
         text = cap_telegram_html(scheduled_alert_text(run, snap))
-        markup = with_ok(final_keyboard(run))
+        markup = with_ok(final_keyboard(run, snap=snap))
         delivered = False
         for admin_id in self.admins():
             try:

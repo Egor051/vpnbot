@@ -780,8 +780,8 @@ class DomainChangeService:
                 blocking.append(f"relay {relay.name} still forwards to {relay.agent.target_host} — re-point it first")
             sni = self._check_sni_of(relay)
             if sni is None or self._agent_version(relay) < AGENT_CHECK_SNI:
-                warnings.append(f"relay {relay.name}: its agent is older than check-sni — set RELAY_CHECK_SNI={new} on "
-                                "the relay by hand, or its check fails once the old name is gone")
+                warnings.append(f"relay {relay.name}: its agent is older than check-sni — «⬆️ Обновить агент» "
+                                "first, or its check fails once the old name is gone")
             elif under(sni, old) and (after := mapped(sni, old, new)):
                 relay_steps.append({"id": relay.id, "name": relay.name, "what": "sni", "before": sni, "after": after})
                 lines.append(f"relay {relay.name}: RELAY_CHECK_SNI {sni} → {after}")
