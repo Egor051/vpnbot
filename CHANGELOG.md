@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **«Отправьте …» goes away once it is answered, everywhere** (bot/input_prompt.py). Seven typed steps deleted
+  their prompt, the others left it in the chat: the names of a certificate, the Cloudflare tokens, the DNS
+  records, the relays, the templates, the routing and the rest. One mechanism does it for every typed step now,
+  a new one included: with the prompt go the refusals of a wrong input and the outdated screen above it.
+  A wrong input still leaves the prompt with «Отмена».
+- **Answers that ended a typed step without any button have one**: an expired TOTP confirmation, «Уже идёт
+  запуск», an added WARP source.
+
 ## [3.7.0](https://github.com/Egor051/vpnbot/releases/tag/v3.7.0) — 2026-12-25
 
 ### Added

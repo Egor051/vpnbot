@@ -16,6 +16,7 @@ from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from bot import input_prompt
 from bot.container import Services
 from bot.fsm.states import SetupStates
 from bot.guards import require_superadmin
@@ -113,6 +114,7 @@ async def setup_ask(callback: CallbackQuery, state: FSMContext, services: Servic
         await state.set_state(SetupStates.domain if what == "domain" else SetupStates.token)
         await state.update_data(setup_run=run_id)
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await callback.message.answer(t(f"setup_type_{what}"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -126,20 +128,21 @@ async def _typed(message: Message, state: FSMContext, services: Services, what: 
             await message.delete()
         except Exception:
             logger.warning("First setup: the message with the Cloudflare token could not be deleted — delete it by hand")
-            await message.answer(t("cert_token_delete_by_hand"))
+            input_prompt.keep(await message.answer(t("cert_token_delete_by_hand")))
     try:
         if message.from_user is None or not await ensure_private_message(message, t("admin_private_only_text")):
             return
         await require_superadmin(services, message.from_user.id)
         # The step was gated (dns_token / first_setup): the typed value checks the
         # elevation again — it may arrive long after the button.
+        run_id = int((await state.get_data()).get("setup_run") or 0)
+        setup = _setup(services)
         if not await still_elevated(services, message.from_user.id):
             await state.clear()
-            await message.answer(t("relay_reauth"))
+            view = await setup.get(run_id)
+            sent = await message.answer(f"{t('relay_reauth')}\n\n{setup_text(view)}", reply_markup=setup_keyboard(view))
+            await setup.attach_message(run_id, sent.message_id)
             return
-        data = await state.get_data()
-        run_id = int(data.get("setup_run") or 0)
-        setup = _setup(services)
         try:
             if what == "domain":
                 view = await setup.submit_domain(message.from_user.id, run_id, raw)

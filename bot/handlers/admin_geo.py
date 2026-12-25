@@ -19,6 +19,7 @@ from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from bot import input_prompt
 from bot.bundles import require_subscription_ui
 from bot.container import Services
 from bot.document_input import fits_message, read_document
@@ -388,6 +389,7 @@ async def geo_own_entries(message: Message, state: FSMContext, services: Service
             await message.answer("\n".join(lines), reply_markup=kb.back_keyboard("geo:own"))
             return
         await state.update_data(**{_OWN: asked | {"text": "\n".join(new.entries)}})
+        input_prompt.accepted()
         await message.answer(cap_telegram_html(own_difference(new, old)), reply_markup=kb.own_draft_keyboard(new.name, saved=old is not None))
     except Exception as exc:
         await answer_message_error(message, exc)
@@ -497,6 +499,7 @@ async def geo_look(message: Message, state: FSMContext, services: Services) -> N
         except InvalidOperation as exc:
             await message.answer(h(service_error_text(exc)), reply_markup=kb.back_keyboard())
             return
+        input_prompt.accepted(answer_stays=True)
         await message.answer(verdict_text(profile.name, verdict), reply_markup=kb.back_keyboard())
     except Exception as exc:
         await answer_message_error(message, exc)

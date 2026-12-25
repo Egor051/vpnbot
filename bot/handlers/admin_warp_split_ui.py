@@ -171,7 +171,7 @@ async def warp_split_add_receive(message: Message, state: FSMContext, services: 
         await require_superadmin(services, message.from_user.id)
         if not await still_elevated(services, message.from_user.id):
             await state.clear()
-            await message.answer(t("relay_reauth"))
+            await message.answer(t("relay_reauth"), reply_markup=warp_split_add_keyboard())
             return
         tokens = parse_cidr_tokens(message.text or "")
         if not tokens:

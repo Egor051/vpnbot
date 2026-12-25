@@ -177,7 +177,8 @@ async def site_archive_input(message: Message, state: FSMContext, services: Serv
         active = await wizard.active()
         if active is not None:
             await state.clear()
-            await message.answer(t("wizard_already_running", id=active.id, mode=h(mode_title(active.mode))))
+            await message.answer(t("wizard_already_running", id=active.id, mode=h(mode_title(active.mode))),
+                                 reply_markup=upload_keyboard())
             return
         buffer = BytesIO()
         await bot.download(document, destination=buffer)
@@ -194,7 +195,8 @@ async def site_archive_input(message: Message, state: FSMContext, services: Serv
             busy = await wizard.active()
             if busy is not None:
                 site.discard_upload()
-                await safe_edit_message_text(holder, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))))
+                await safe_edit_message_text(holder, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))),
+                                             reply_markup=upload_keyboard())
                 return
             run = await site.start(actor, "deploy", digest=digest, chat_id=holder.chat.id, message_id=holder.message_id)
             text, markup = run_view(run, await wizard.snapshot(run.id))

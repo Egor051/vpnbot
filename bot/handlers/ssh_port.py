@@ -30,7 +30,7 @@ from aiogram.types import (
     Message,
 )
 
-from bot import nav
+from bot import input_prompt, nav
 from bot.container import Services
 from bot.fsm.states import RelaySshPortStates
 from bot.guards import require_superadmin
@@ -225,6 +225,11 @@ async def relay_ssh_port_card(callback: CallbackQuery, state: FSMContext, servic
         await answer_callback_error(callback, exc)
 
 
+def _set_cancel_keyboard(relay_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=t("btn_cancel"), callback_data=f"admin:sshp:{relay_id}")]])
+
+
 @router.callback_query(F.data.regexp(r"^admin:sshp:\d+:set$"))
 async def relay_ssh_port_set_start(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
@@ -237,10 +242,9 @@ async def relay_ssh_port_set_start(callback: CallbackQuery, state: FSMContext, s
         await state.set_state(RelaySshPortStates.port)
         await state.update_data({"relay_id": relay_id})
         await safe_callback_answer(callback)
+        input_prompt.replaces(callback.message)
         await callback.message.answer(
-            t("relay_ssh_port_ask"),
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text=t("btn_cancel"), callback_data=f"admin:sshp:{relay_id}")]]),
+            t("relay_ssh_port_ask"), reply_markup=_set_cancel_keyboard(relay_id),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -252,15 +256,16 @@ async def relay_ssh_port_set_input(message: Message, state: FSMContext, services
         if message.from_user is None or not await ensure_private_message(message, t("admin_private_only_text")):
             return
         await require_superadmin(services, message.from_user.id)
+        relay_id = int((await state.get_data()).get("relay_id") or 0)
+        back = _set_cancel_keyboard(relay_id)
         if not await still_elevated(services, message.from_user.id):
             await state.clear()
-            await message.answer(t("relay_reauth"))
+            await message.answer(t("relay_reauth"), reply_markup=back)
             return
-        relay_id = int((await state.get_data()).get("relay_id") or 0)
         raw = (message.text or "").strip()
         # ASCII digits only: str.isdigit() also takes «²», which int() then refuses.
         if not (raw.isascii() and raw.isdigit() and len(raw) <= 5) or not 1 <= int(raw) <= 65535:
-            await message.answer(t("relay_ssh_port_bad", value=h(raw[:20])))
+            await message.answer(t("relay_ssh_port_bad", value=h(raw[:20])), reply_markup=back)
             return
         await state.clear()
         progress = await message.answer(t("relay_ssh_port_working"))

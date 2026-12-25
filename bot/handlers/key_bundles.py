@@ -295,7 +295,6 @@ async def edit_bundle_note_prompt(callback: CallbackQuery, state: FSMContext, se
             bundle_id=bundle.id,
             key_id=None,
             cancel_target=f"bundle:open:{bundle.id}",
-            note_prompt_msg_id=callback.message.message_id,
         )
         await safe_edit_message_text(
             callback.message,

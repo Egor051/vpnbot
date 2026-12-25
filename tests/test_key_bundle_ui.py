@@ -707,8 +707,8 @@ def test_bundle_wizard_asks_for_a_fingerprint_once() -> None:
 
     async def run() -> None:
         message = _NoteMessage()
-        state = _State({"key_type": "bundle", "note_prompt_msg_id": 1})
-        await create_key_note(message, state, _services(), _Bot())  # type: ignore[arg-type]
+        state = _State({"key_type": "bundle"})
+        await create_key_note(message, state, _services())  # type: ignore[arg-type]
 
         assert state.state == CreateKeyStates.waiting_fp
         assert message.last_text == t("bundle_fp_prompt")
@@ -722,9 +722,9 @@ def test_bundle_wizard_skips_the_fingerprint_step_when_xray_is_off() -> None:
 
     async def run() -> None:
         message = _NoteMessage()
-        state = _State({"key_type": "bundle", "note_prompt_msg_id": 1})
+        state = _State({"key_type": "bundle"})
         await create_key_note(  # type: ignore[arg-type]
-            message, state, _services(modules=_modules_enabled("xray")), _Bot()
+            message, state, _services(modules=_modules_enabled("xray"))
         )
 
         assert state.state == CreateKeyStates.waiting_expiry
@@ -1155,9 +1155,9 @@ def test_note_wizard_confirms_then_saves_the_note_on_the_bundle(monkeypatch: pyt
         from bot.handlers.keys import edit_note_confirm, edit_note_waiting
 
         services = _services(views=views)
-        state = _State({"bundle_id": 7, "note_prompt_msg_id": 5})
+        state = _State({"bundle_id": 7})
         message = _NoteMessage("home router")
-        await edit_note_waiting(message, state, services, _Bot())  # type: ignore[arg-type]
+        await edit_note_waiting(message, state, services)  # type: ignore[arg-type]
 
         assert state.state == EditNoteStates.confirming
         assert t("bundle_title", id=7 + DISPLAY_OFFSET) in message.answers[-1][0]

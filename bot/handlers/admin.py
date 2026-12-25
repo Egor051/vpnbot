@@ -1773,7 +1773,6 @@ async def _admin_prompt_route_or_note(
         )
         return
     await state.set_state(AdminCreateKeyStates.waiting_note)
-    await state.update_data(note_prompt_msg_id=callback.message.message_id)
     await safe_edit_message_text(
         callback.message,
         f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
@@ -1816,7 +1815,7 @@ async def admin_issue_route(callback: CallbackQuery, state: FSMContext, services
         require_server_for_issue(services.relays.snapshot, relay, _wizard_member(data), admin=True)
         await safe_callback_answer(callback)
         await state.set_state(AdminCreateKeyStates.waiting_note)
-        await state.update_data(relay=relay, note_prompt_msg_id=callback.message.message_id)
+        await state.update_data(relay=relay)
         await safe_edit_message_text(
             callback.message,
             f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
@@ -1868,7 +1867,7 @@ async def admin_issue_xhttp_profile(callback: CallbackQuery, state: FSMContext, 
 
 
 @router.message(AdminCreateKeyStates.waiting_note)
-async def admin_issue_note(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
+async def admin_issue_note(message: Message, state: FSMContext, services: Services) -> None:
     """Store the note and advance to MTU or expiry selection."""
     if message.from_user is None:
         return
@@ -1886,11 +1885,7 @@ async def admin_issue_note(message: Message, state: FSMContext, services: Servic
             return
         data = await state.get_data()
         key_type = str(data.get("key_type") or "")
-        note_prompt_msg_id = data.get("note_prompt_msg_id")
         await state.update_data(note=note)
-        if note_prompt_msg_id:
-            with suppress(Exception):
-                await bot.delete_message(chat_id=message.chat.id, message_id=note_prompt_msg_id)
         if key_type == VpnKeyType.AWG.value:
             await state.set_state(AdminCreateKeyStates.waiting_mtu)
             await message.answer(t("mtu_prompt"), reply_markup=mtu_choice_keyboard())
@@ -1970,14 +1965,13 @@ async def admin_issue_mtu_custom_request(callback: CallbackQuery, state: FSMCont
         return
     await safe_callback_answer(callback)
     await state.set_state(AdminCreateKeyStates.waiting_mtu_custom)
-    await state.update_data(mtu_prompt_msg_id=callback.message.message_id)
     # A typed value is expected, but the step keeps a way out (it used to have
     # none but the /cancel command).
     await safe_edit_message_text(callback.message, t("mtu_custom_prompt", min=AWG_MTU_MIN, max=AWG_MTU_MAX), reply_markup=cancel_keyboard())
 
 
 @router.message(AdminCreateKeyStates.waiting_mtu_custom)
-async def admin_issue_mtu_custom(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
+async def admin_issue_mtu_custom(message: Message, state: FSMContext, services: Services) -> None:
     """Validate the custom MTU input and advance to expiry selection."""
     if message.from_user is None:
         return
@@ -1989,12 +1983,7 @@ async def admin_issue_mtu_custom(message: Message, state: FSMContext, services: 
         if mtu is None:
             await message.answer(t("mtu_enter_integer", min=AWG_MTU_MIN, max=AWG_MTU_MAX))
             return
-        data = await state.get_data()
-        mtu_prompt_msg_id = data.get("mtu_prompt_msg_id")
         await state.update_data(mtu=mtu)
-        if mtu_prompt_msg_id:
-            with suppress(Exception):
-                await bot.delete_message(chat_id=message.chat.id, message_id=mtu_prompt_msg_id)
         await state.set_state(AdminCreateKeyStates.waiting_expiry)
         await message.answer(t("expiry_prompt"), reply_markup=expiry_choice_keyboard())
     except Exception as exc:
@@ -2379,7 +2368,6 @@ async def admin_edit_user_note(callback: CallbackQuery, state: FSMContext, servi
         await state.set_state(AdminEditUserNoteStates.waiting_note)
         await state.update_data(
             target_user_id=user_id,
-            note_prompt_msg_id=callback.message.message_id,
             cancel_target=f"admin:user:{user_id}",
         )
         current = t("admin_unote_current", note=h(user.note)) if user.note else ""
@@ -2393,7 +2381,7 @@ async def admin_edit_user_note(callback: CallbackQuery, state: FSMContext, servi
 
 
 @router.message(AdminEditUserNoteStates.waiting_note)
-async def admin_edit_user_note_input(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
+async def admin_edit_user_note_input(message: Message, state: FSMContext, services: Services) -> None:
     """Save the admin-entered note and re-render the user card."""
     if message.from_user is None:
         return
@@ -2403,16 +2391,12 @@ async def admin_edit_user_note_input(message: Message, state: FSMContext, servic
         await require_superadmin(services, message.from_user.id)
         data = await state.get_data()
         user_id = int(data["target_user_id"])
-        note_prompt_msg_id = data.get("note_prompt_msg_id")
         try:
             await services.notes.update_user_note(message.from_user.id, user_id, message.text)
         except NoteValidationError as exc:
             # The prompt (with «Отмена») stays and so does the step: type it again.
             await message.answer(service_error_text(exc))
             return
-        if note_prompt_msg_id:
-            with suppress(Exception):
-                await bot.delete_message(chat_id=message.chat.id, message_id=note_prompt_msg_id)
         await state.clear()
         text, markup = await user_card_view(services, message.from_user.id, user_id)
         await message.answer(text, reply_markup=markup)

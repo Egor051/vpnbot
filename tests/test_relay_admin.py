@@ -46,6 +46,7 @@ from test_relay import (
 from adapters.clock import ClockProvider
 from bot.fsm.states import AdminRelayStates
 from bot.handlers import admin_relays as panel
+from bot.input_prompt import InputPromptMiddleware, ShownMessagesMiddleware
 from config.settings import Settings, load_settings
 from db.database import CURRENT_SCHEMA_VERSION, Database
 from i18n import t
@@ -1328,13 +1329,17 @@ async def test_bot_startup_creates_nothing_from_env_and_warns_once(
     monkeypatch.setattr(ShellRunner, "run", no_shell)
 
     with caplog.at_level(logging.INFO, logger="services.relays"):
-        bot, _dp, db, _health, services = await app_module.create_app(settings)
+        bot, dp, db, _health, services = await app_module.create_app(settings)
         try:
             assert services.relays.snapshot.relays == ()
             assert services.xray.relays is services.hysteria.relays is services.key_bundles.relays
             assert services.relays.agents_available
             assert services.relay_health.agent_probe == services.relays.poll_agent
             assert not hasattr(services, "relay_agents")
+            # The prompts of the typed steps are cleaned up in one place (tests/test_input_prompt.py).
+            for observer in (dp.message, dp.callback_query):
+                assert any(isinstance(m, InputPromptMiddleware) for m in observer.middleware)
+            assert any(isinstance(m, ShownMessagesMiddleware) for m in bot.session.middleware)
         finally:
             await bot.session.close()
             await db.close()

@@ -33,6 +33,7 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
+from bot import input_prompt
 from bot.bundle_choice import automatic_description, choice_text, offered_now, screen_context
 from bot.bundles import require_subscription_ui
 from bot.container import Services
@@ -636,6 +637,7 @@ async def tpl_desc_input(message: Message, state: FSMContext, services: Services
         # The input stays open: another text gives another preview, until saved or cancelled.
         await state.update_data(**{_PENDING_DESCRIPTION: {
             "id": template_id, "language": language, "text": own_description(tpl, language)}})
+        input_prompt.accepted()
         await message.answer(screen)
         ask = t("tpl_desc_confirm")
         await message.answer(ask if offered else f"{ask}\n\n{t('tpl_desc_not_offered')}",

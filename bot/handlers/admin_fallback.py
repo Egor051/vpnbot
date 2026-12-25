@@ -23,6 +23,7 @@ from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from bot import input_prompt
 from bot.container import Services
 from bot.fallback import (
     candidates_text,
@@ -647,6 +648,7 @@ async def _ask(
     if data:
         await state.update_data(dict(data))
     await safe_callback_answer(callback)
+    input_prompt.replaces(callback.message)
     await _message(callback).answer(prompt, reply_markup=markup or cancel_keyboard())
 
 
@@ -773,7 +775,7 @@ async def fallback_token_input(message: Message, state: FSMContext, services: Se
         await message.delete()
     except Exception:
         logger.warning("Fallback: the message with the DNS API token could not be deleted — delete it by hand")
-        await message.answer(t("fb_token_delete_by_hand"))
+        input_prompt.keep(await message.answer(t("fb_token_delete_by_hand")))
     try:
         actor = await _typed(message, state, services)
         if actor is None:

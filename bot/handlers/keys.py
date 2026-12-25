@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-from contextlib import suppress
 from typing import Any
 
 from aiogram import Bot, F, Router
@@ -389,7 +388,6 @@ async def _to_bundle_note(
         bundle_template=template_id,
         bundle_label=label,
         cancel_target="keys:create",
-        note_prompt_msg_id=callback.message.message_id,
     )
     await safe_edit_message_text(
         callback.message,
@@ -553,7 +551,6 @@ async def _prompt_route_or_note(
         )
         return
     await state.set_state(CreateKeyStates.waiting_note)
-    await state.update_data(note_prompt_msg_id=callback.message.message_id)
     await safe_edit_message_text(
         callback.message,
         f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
@@ -588,7 +585,7 @@ async def create_key_choose_route(callback: CallbackQuery, state: FSMContext, se
         await _require_server(services, callback.from_user.id, await state.get_data(), relay)
         await safe_callback_answer(callback)
         await state.set_state(CreateKeyStates.waiting_note)
-        await state.update_data(relay=relay, note_prompt_msg_id=callback.message.message_id)
+        await state.update_data(relay=relay)
         await safe_edit_message_text(
             callback.message,
             f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
@@ -599,7 +596,7 @@ async def create_key_choose_route(callback: CallbackQuery, state: FSMContext, se
 
 
 @router.message(CreateKeyStates.waiting_note)
-async def create_key_note(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
+async def create_key_note(message: Message, state: FSMContext, services: Services) -> None:
     """Store the entered note and advance to MTU or expiry selection."""
     if message.from_user is None:
         return
@@ -614,11 +611,7 @@ async def create_key_note(message: Message, state: FSMContext, services: Service
             return
         data = await state.get_data()
         key_type = str(data.get("key_type") or "")
-        note_prompt_msg_id = data.get("note_prompt_msg_id")
         await state.update_data(note=note)
-        if note_prompt_msg_id:
-            with suppress(Exception):
-                await bot.delete_message(chat_id=message.chat.id, message_id=note_prompt_msg_id)
         if key_type == VpnKeyType.AWG.value:
             await state.set_state(CreateKeyStates.waiting_mtu)
             await message.answer(t("mtu_prompt"), reply_markup=mtu_choice_keyboard())
@@ -701,12 +694,11 @@ async def create_key_mtu_custom_request(callback: CallbackQuery, state: FSMConte
         return
     await safe_callback_answer(callback)
     await state.set_state(CreateKeyStates.waiting_mtu_custom)
-    await state.update_data(mtu_prompt_msg_id=callback.message.message_id)
     await safe_edit_message_text(callback.message, t("mtu_custom_prompt", min=AWG_MTU_MIN, max=AWG_MTU_MAX), reply_markup=cancel_keyboard())
 
 
 @router.message(CreateKeyStates.waiting_mtu_custom)
-async def create_key_mtu_custom(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
+async def create_key_mtu_custom(message: Message, state: FSMContext, services: Services) -> None:
     """Validate the custom MTU input and advance to expiry selection."""
     if message.from_user is None:
         return
@@ -718,12 +710,7 @@ async def create_key_mtu_custom(message: Message, state: FSMContext, services: S
         if mtu is None:
             await message.answer(t("mtu_enter_integer", min=AWG_MTU_MIN, max=AWG_MTU_MAX))
             return
-        data = await state.get_data()
-        mtu_prompt_msg_id = data.get("mtu_prompt_msg_id")
         await state.update_data(mtu=mtu)
-        if mtu_prompt_msg_id:
-            with suppress(Exception):
-                await bot.delete_message(chat_id=message.chat.id, message_id=mtu_prompt_msg_id)
         await state.set_state(CreateKeyStates.waiting_expiry)
         await message.answer(t("expiry_prompt"), reply_markup=expiry_choice_keyboard())
     except Exception as exc:
@@ -1178,7 +1165,7 @@ async def edit_note_prompt(callback: CallbackQuery, state: FSMContext, services:
             return
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
         await state.set_state(EditNoteStates.waiting_note)
-        await state.update_data(key_id=key_id, bundle_id=None, cancel_target=f"key:open:{key_id}", note_prompt_msg_id=callback.message.message_id)
+        await state.update_data(key_id=key_id, bundle_id=None, cancel_target=f"key:open:{key_id}")
         await safe_edit_message_text(
             callback.message,
             t("edit_note_prompt", type=key.key_type.value.upper(), id=key.id),
@@ -1189,7 +1176,7 @@ async def edit_note_prompt(callback: CallbackQuery, state: FSMContext, services:
 
 
 @router.message(EditNoteStates.waiting_note)
-async def edit_note_waiting(message: Message, state: FSMContext, services: Services, bot: Bot) -> None:
+async def edit_note_waiting(message: Message, state: FSMContext, services: Services) -> None:
     """Store the new note input and show the note change confirmation."""
     if message.from_user is None:
         return
@@ -1197,7 +1184,6 @@ async def edit_note_waiting(message: Message, state: FSMContext, services: Servi
         return
     data = await state.get_data()
     try:
-        note_prompt_msg_id = data.get("note_prompt_msg_id")
         # The same wizard serves keys and all-in-one bundles; ``bundle_id`` in the
         # FSM data is what says which entity the note belongs to.
         bundle_id = data.get("bundle_id")
@@ -1212,9 +1198,6 @@ async def edit_note_waiting(message: Message, state: FSMContext, services: Servi
             await message.answer(note_error)
             return
         await state.update_data(note=note)
-        if note_prompt_msg_id:
-            with suppress(Exception):
-                await bot.delete_message(chat_id=message.chat.id, message_id=note_prompt_msg_id)
         await state.set_state(EditNoteStates.confirming)
         confirm_text = (
             bundle_note_confirm_text(bundle, note) if bundle_id is not None else note_confirm_text(key, note)
