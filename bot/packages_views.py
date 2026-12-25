@@ -34,6 +34,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from bot import nav
 from bot import packages_security_views as security_views
 from bot.packages_plan_views import names_text, page_row, pages, risks_text, scope_rows
+from bot.progress import Step
 from i18n import t
 from models.dto import Relay
 from services.package_security import BOT
@@ -311,10 +312,7 @@ def report_text(report: RelayRunReport) -> str:
     name = h(report.relay)
     scope = t(f"packages_scope_{report.scope}")
     run = report.run
-    if report.kind == "progress":
-        lines = [t("packages_relay_progress", name=name, scope=scope, step=h(say_code("packages_step", run.get("step") or "starting")),
-                   done=_num(run.get("done")), planned=_num(run.get("planned")))]
-    elif report.kind == "refused":
+    if report.kind == "refused":
         lines = [t("packages_relay_refused", name=name, scope=scope, reason=refusal_text(report.reason)),
                  h(say_sentence(report.error, general=t("say_see_details"))) if report.error else ""]
     elif report.kind == "lost":
@@ -346,15 +344,42 @@ def report_text(report: RelayRunReport) -> str:
     return "\n".join(line for line in lines if line)
 
 
+# A relay's upgrade in order (scripts/vpn-pkg-update; ``starting``: its unit on the relay).
+RUN_STEPS = ("starting", "preflight", "repair", "update", "upgrade", "restart", "after", "recheck")
+
+
+def run_steps(run: Mapping[str, Any]) -> list[Step]:
+    """The upgrade's run.json as the steps of bot/progress.py. What this bot cannot place — nothing
+    known yet, an agent whose run.json has no steps, a step of a newer one — is one step."""
+    now = str(run.get("step") or "")
+    if now == "preflight" and "repaired" in run:
+        now = "repair"  # checked again after it: the list never goes back
+    if now not in RUN_STEPS and now != "done":
+        return [Step("run", t("packages_step_run"), "run")]
+    repair = run.get("repair") is True or now == "repair"
+    names = [name for name in RUN_STEPS if repair or name != "repair"]
+    at = len(names) if now == "done" else names.index(now)
+    steps = [Step(name, t(f"say_packages_step_{name}"), "ok" if i < at else "run" if i == at else "wait")
+             for i, name in enumerate(names)]
+    planned = _num(run.get("planned"))
+    if now == "upgrade" and planned:
+        steps[at].done, steps[at].total = min(_num(run.get("done")), planned), planned
+    return steps
+
+
+def progress_parts(report: RelayRunReport) -> tuple[str, list[Step], str]:
+    """A ``progress`` report for bot/progress.py: the title, the steps, the line under them."""
+    title = t("packages_relay_run", name=h(report.relay), scope=t(f"packages_scope_{report.scope}"))
+    return title, run_steps(report.run), t("packages_relay_remaining", n=report.remaining) if report.remaining else ""
+
+
 def ended_text(report: RelayRunReport) -> str:
     """What the message that started the run says once its report is a message below."""
     return t("packages_relay_ended", name=h(report.relay), scope=t(f"packages_scope_{report.scope}"))
 
 
-def report_keyboard(report: RelayRunReport) -> InlineKeyboardMarkup | None:
+def report_keyboard(report: RelayRunReport) -> InlineKeyboardMarkup:
     """Under the end of a run: «🩹 Доделать» when it can go on, and the way to the screen."""
-    if report.kind == "progress":
-        return None
     rows = []
     unfinished = report.reason == "dpkg_audit" if report.kind == "refused" else (
         report.run.get("state") == "failed" and report.run.get("reason") in REPAIRABLE)

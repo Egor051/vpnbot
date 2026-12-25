@@ -511,7 +511,9 @@ async def test_an_admins_run_reports_at_every_level(world: World, level: str, st
     world.relays.statuses[3] = [run_status("running", step="upgrade"), run_status(state)]
     await world.svc.start_relays(ADMIN, [3], "all", chat_id=10, message_id=20)
     await world.settle()
-    assert [(r.kind, r.chat_id, r.message_id) for r in world.reports] == [("progress", 10, 20), ("done", 10, 20)]
+    assert {(r.chat_id, r.message_id) for r in world.reports} == {(10, 20)}
+    assert [(r.kind, r.run.get("step")) for r in world.reports[:2]] == [("progress", "starting"), ("progress", "upgrade")]
+    assert [r.kind for r in world.reports[2:]] == ["done"]
     assert world.notices == []
 
 
@@ -521,7 +523,8 @@ async def test_an_admins_report_that_could_not_be_sent_comes_later(world: World)
     world.relays.statuses[3] = [run_status("ok", installed=["openssl"])]
     await world.svc.start_relays(ADMIN, [3], "all")
     await world.settle()
-    assert world.reports == []
+    assert [r.kind for r in world.reports] == ["progress"]
+    world.reports.clear()
     restart(world)
     telegram.down = False
     await pass_(world)
@@ -534,7 +537,7 @@ async def test_a_refused_run_of_an_admin_says_so_at_once(world: World) -> None:
     world.relays.upgrade[3] = RelayPackagesRefused("no dns", refused="dns", relay="ru3")
     await world.svc.start_relays(ADMIN, [3], "all", chat_id=10, message_id=20)
     await world.settle()
-    assert [r.kind for r in world.reports] == ["refused"] and world.notices == []
+    assert [r.kind for r in world.reports] == ["progress", "refused"] and world.notices == []
 
 
 # ── the list of the bot's own run ────────────────────────────────────────────

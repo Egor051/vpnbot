@@ -1156,12 +1156,12 @@ scripts/wizard/vpn-bot-wizard-lib:1242	bot_answer_not_json	Мастер наст
 scripts/wizard/vpn-bot-wizard-lib:1244	bot_answer_another_run	Мастер настройки: все режимы	the bot's answer is of another run	ответ бота от другого запуска
 scripts/wizard/vpn-bot-wizard-lib:1258	bad_ask		bad ask {what}	—
 scripts/wizard/vpn-bot-wizard-lib:1331	refusing_backup_member	Мастер настройки: все режимы	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
-scripts/wizard/vpn-bot-wizard-lib:1425	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
-scripts/wizard/vpn-bot-wizard-lib:1439	unexpected_argument_2		unexpected argument {flag}	—
-scripts/wizard/vpn-bot-wizard-lib:1441	run_n_required		--run N is required	—
-scripts/wizard/vpn-bot-wizard-lib:1449	run_as_root		run as root	—
-scripts/wizard/vpn-bot-wizard-lib:1456	no_step		{mode_name}: no {step} step	—
-scripts/wizard/vpn-bot-wizard-lib:1470	must_root_owned_not_group_other_2	Мастер настройки: все режимы	{path} must be root-owned and not group/other-writable	файл {path} могут менять посторонние. Запуск отменён
+scripts/wizard/vpn-bot-wizard-lib:1424	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
+scripts/wizard/vpn-bot-wizard-lib:1438	unexpected_argument_2		unexpected argument {flag}	—
+scripts/wizard/vpn-bot-wizard-lib:1440	run_n_required		--run N is required	—
+scripts/wizard/vpn-bot-wizard-lib:1448	run_as_root		run as root	—
+scripts/wizard/vpn-bot-wizard-lib:1455	no_step		{mode_name}: no {step} step	—
+scripts/wizard/vpn-bot-wizard-lib:1469	must_root_owned_not_group_other_2	Мастер настройки: все режимы	{path} must be root-owned and not group/other-writable	файл {path} могут менять посторонние. Запуск отменён
 scripts/wizard/vpn-bot-wizard-backup:84	does_not_exist_bot_not_running	Мастер настройки: бэкап	{bot_runtime} does not exist — the bot is not running	папки {bot_runtime} нет: бот не запущен
 scripts/wizard/vpn-bot-wizard-backup:87	not_directory_4	Мастер настройки: бэкап	{bot_runtime} is not a directory	{bot_runtime} — не папка
 scripts/wizard/vpn-bot-wizard-backup:102	not_directory_5	Мастер настройки: бэкап	{out_dir} is not a directory	{out_dir} — не папка
@@ -2422,21 +2422,21 @@ scripts/wizard/vpn-bot-wizard-update:662	no_deploy_ok_deploy_output	Мастер
 scripts/wizard/vpn-bot-wizard-update:666	after_deploy	Мастер настройки: обновление бота	{bot_unit} is {state} after the deploy	после деплоя {bot_unit}: {state}
 scripts/wizard/vpn-bot-wizard-update:667,688	unknown	Мастер настройки: обновление бота	unknown	неизвестно
 scripts/wizard/vpn-bot-wizard-update:687	no_rollback_report_deploy_sh_stopped_2	Мастер настройки: обновление бота	no ROLLBACK REPORT: deploy.sh stopped before Phase 2 (nothing changed) or did not finish — read the run log. {bot_unit}: {state}	обновление остановилось до изменений или не закончилось. Подробности в журнале запуска. {bot_unit}: {state}
-services/wizard.py:488	bad_artifact_name		bad artifact name {name}	—
-services/wizard.py:518	killed_out_memory_oom	Мастер настройки: все режимы	it was killed: out of memory (OOM)	не хватило памяти (OOM)
-services/wizard.py:521	systemd_says	Мастер настройки: все режимы	systemd says «{result_word}»	systemd сообщает «{result_word}»
-services/wizard.py:522	journal_does_not_say_why	Мастер настройки: все режимы	the journal does not say why	причины в журнале нет
-services/wizard.py:526	no_runner_vpn_bot_wizard	Мастер настройки: все режимы	no runner for vpn-bot-wizard	бот не может запустить мастер: служебный скрипт не подключён
-services/wizard.py:534	vpn_bot_wizard_could_not_run	Мастер настройки: все режимы	vpn-bot-wizard could not run: {name}	мастер не запустился: {name}
-services/wizard.py:538	exit_2	Мастер настройки: все режимы	exit {returncode}	код выхода {returncode}
-services/wizard.py:597,621,653	launch	Мастер настройки: все режимы	launch: {detail}	запуск не удался: {detail}
-services/wizard.py:617	before_start	Мастер настройки: все режимы	before the start	до запуска
-services/wizard.py:665	cancelled_superadmin	Мастер настройки: все режимы	cancelled by a superadmin	отменено суперадмином
-services/wizard.py:739	plan_not_confirmed_within_30_minutes	Мастер настройки: все режимы	the plan was not confirmed within 30 minutes	план не подтвердили за 30 минут
-services/wizard.py:768	unit_ended_without_final_status_step	Мастер настройки: все режимы	the unit {unit_prefix}{id} ended without a final status at step «{step}»: {cause}	служба {unit_prefix}{id} закончилась без итога на шаге «{step}»: {cause}
-services/wizard.py:804	nothing_do_2	Мастер настройки: все режимы	nothing to do	делать нечего
-services/wizard.py:806	plan_failed	Мастер настройки: все режимы	plan failed	план не составлен
-services/wizard.py:810	green_yellow_red	Мастер настройки: все режимы	green={green} yellow={yellow} red={red}	🟢 {green} · 🟡 {yellow} · 🔴 {red}
+services/wizard.py:490	bad_artifact_name		bad artifact name {name}	—
+services/wizard.py:520	killed_out_memory_oom	Мастер настройки: все режимы	it was killed: out of memory (OOM)	не хватило памяти (OOM)
+services/wizard.py:523	systemd_says	Мастер настройки: все режимы	systemd says «{result_word}»	systemd сообщает «{result_word}»
+services/wizard.py:524	journal_does_not_say_why	Мастер настройки: все режимы	the journal does not say why	причины в журнале нет
+services/wizard.py:528	no_runner_vpn_bot_wizard	Мастер настройки: все режимы	no runner for vpn-bot-wizard	бот не может запустить мастер: служебный скрипт не подключён
+services/wizard.py:536	vpn_bot_wizard_could_not_run	Мастер настройки: все режимы	vpn-bot-wizard could not run: {name}	мастер не запустился: {name}
+services/wizard.py:540	exit_2	Мастер настройки: все режимы	exit {returncode}	код выхода {returncode}
+services/wizard.py:599,623,655	launch	Мастер настройки: все режимы	launch: {detail}	запуск не удался: {detail}
+services/wizard.py:619	before_start	Мастер настройки: все режимы	before the start	до запуска
+services/wizard.py:667	cancelled_superadmin	Мастер настройки: все режимы	cancelled by a superadmin	отменено суперадмином
+services/wizard.py:743	plan_not_confirmed_within_30_minutes	Мастер настройки: все режимы	the plan was not confirmed within 30 minutes	план не подтвердили за 30 минут
+services/wizard.py:772	unit_ended_without_final_status_step	Мастер настройки: все режимы	the unit {unit_prefix}{id} ended without a final status at step «{step}»: {cause}	служба {unit_prefix}{id} закончилась без итога на шаге «{step}»: {cause}
+services/wizard.py:808	nothing_do_2	Мастер настройки: все режимы	nothing to do	делать нечего
+services/wizard.py:810	plan_failed	Мастер настройки: все режимы	plan failed	план не составлен
+services/wizard.py:814	green_yellow_red	Мастер настройки: все режимы	green={green} yellow={yellow} red={red}	🟢 {green} · 🟡 {yellow} · 🔴 {red}
 services/wizard_asks.py:87	unknown_ask	Мастер настройки: ответ бота на вопрос мастера	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
 services/wizard_asks.py:117	bot_answer_bytes_over	Мастер настройки: ответ бота на вопрос мастера	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
 services/domain_change.py:535	unknown_ask	Мастер настройки: смена домена	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
@@ -2838,15 +2838,15 @@ scripts/deploy.sh	deploy_warn:flaky_tests	Обновление бота и relay
 scripts/deploy.sh	deploy_warn:tests_unlimited	Обновление бота и relay: предупреждения	tests_unlimited	тесты шли без ограничения памяти
 scripts/deploy.sh	deploy_warn:conntrack_missing	Обновление бота и relay: предупреждения	conntrack_missing	на relay не установлен пакет conntrack
 scripts/deploy.sh	deploy_warn:no_personal_key	Обновление бота и relay: предупреждения	no_personal_key	на relay нет вашего личного SSH-ключа
-scripts/vpn-pkg-update	packages_step:starting	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	starting	запуск
-scripts/vpn-pkg-update	packages_step:preflight	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	preflight	проверка перед обновлением
-scripts/vpn-pkg-update	packages_step:repair	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	repair	донастройка пакетов
-scripts/vpn-pkg-update	packages_step:update	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	update	загрузка списка пакетов
-scripts/vpn-pkg-update	packages_step:upgrade	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	upgrade	установка пакетов
-scripts/vpn-pkg-update	packages_step:restart	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	restart	перезапуск служб
-scripts/vpn-pkg-update	packages_step:after	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	after	проверка после обновления
-scripts/vpn-pkg-update	packages_step:recheck	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	recheck	повторная проверка
-scripts/vpn-pkg-update	packages_step:done	Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»	done	готово
+scripts/vpn-pkg-update	packages_step:starting	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	starting	запуск
+scripts/vpn-pkg-update	packages_step:preflight	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	preflight	проверка перед обновлением
+scripts/vpn-pkg-update	packages_step:repair	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	repair	донастройка пакетов
+scripts/vpn-pkg-update	packages_step:update	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	update	загрузка списка пакетов
+scripts/vpn-pkg-update	packages_step:upgrade	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	upgrade	установка пакетов
+scripts/vpn-pkg-update	packages_step:restart	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	restart	перезапуск служб
+scripts/vpn-pkg-update	packages_step:after	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	after	проверка после обновления
+scripts/vpn-pkg-update	packages_step:recheck	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	recheck	повторная проверка
+scripts/vpn-pkg-update	packages_step:done	Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»	done	готово
 scripts/vpn-pkg-update	packages_fail:unit	Отчёт по пакетам relay: «не удалось — <причина>»	unit	служба обновления остановилась раньше времени
 scripts/vpn-pkg-update	packages_fail:apt_update	Отчёт по пакетам relay: «не удалось — <причина>»	apt_update	не загрузился список пакетов
 scripts/vpn-pkg-update	packages_fail:apt_simulate	Отчёт по пакетам relay: «не удалось — <причина>»	apt_simulate	apt не смог составить план обновления
