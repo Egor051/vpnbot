@@ -2439,158 +2439,158 @@ services/wizard.py:810	plan_failed	Мастер настройки: все ре�
 services/wizard.py:814	green_yellow_red	Мастер настройки: все режимы	green={green} yellow={yellow} red={red}	🟢 {green} · 🟡 {yellow} · 🔴 {red}
 services/wizard_asks.py:87	unknown_ask	Мастер настройки: ответ бота на вопрос мастера	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
 services/wizard_asks.py:117	bot_answer_bytes_over	Мастер настройки: ответ бота на вопрос мастера	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
-services/domain_change.py:535	unknown_ask	Мастер настройки: смена домена	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
-services/domain_change.py:560	bot_answer_bytes_over	Мастер настройки: смена домена	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
-services/domain_change.py:633	dns_names_point_spare_server_return	Мастер настройки: смена домена	the DNS names point at the spare server — return them to main first	имена DNS указывают на запасной сервер. Сначала верните их на main
-services/domain_change.py:645	relay_has_no_agent_if_relay	Мастер настройки: смена домена	relay {name} has no agent: if its RELAY_CHECK_SNI or upstream name is under {old}, change it on the relay	relay {name} без агента: если его RELAY_CHECK_SNI или имя главного сервера в домене {old}, поменяйте их на самом relay
-services/domain_change.py:648	relay_own_host_under_record_not	Мастер настройки: смена домена	relay {name}'s own host {host} is under {old}: its A record is not the bot's — its keys keep working while the name resolves	хост relay {name} ({host}) — в домене {old}, а его A-запись ведёт не бот: ключи работают, пока имя находится в DNS
-services/domain_change.py:654	standalone_keys_direct_relay_user_carry	Мастер настройки: смена домена	standalone keys (direct and relay): {count} of {owners} user(s) carry the SNI {old} — they keep working in the grace; «📣 Разослать «обновите ключ»» before «🏁 Завершить переезд»	отдельные ключи (прямые и через relay): {count} шт. у {owners} польз. со старым SNI {old}. В переходный период они работают; перед «🏁 Завершить переезд» нажмите «📣 Разослать «обновите ключ»»
-services/domain_change.py:661	standalone_key_user_were_issued_before	Мастер настройки: смена домена	{count} standalone key(s) of {count2} user(s) were issued before the grace: their links carry {old} and stop working now	{count} отдельных ключей у {count2} польз. выданы до переезда: в их ссылках {old}, и они перестанут работать
-services/domain_change.py:664	subscriptions_their_links_take_new_sni	Мастер настройки: смена домена	subscriptions: their links take the new SNI on the next refresh; the subscription URL's host stays {old} in the clients that imported it — counted on the screen	подписки: ссылки получат новый SNI при следующем обновлении; адрес самой подписки у тех, кто её уже добавил, остаётся {old} — их число на экране
-services/domain_change.py:681	main_server_ipv4_unknown_set_settings	Мастер настройки: смена домена	the main server's IPv4 is unknown (set it in the settings of the DNS names)	неизвестен IPv4 главного сервера: задайте его в настройках DNS-имён
-services/domain_change.py:700	record_cannot_read_bot_token	Мастер настройки: смена домена	the A record of {name} cannot be read — is {zone} the bot's token's?	A-запись {name} не прочиталась. Проверьте, что токен бота видит зону {zone}
-services/domain_change.py:702,713	not_main_server_address_not_overwritten	Мастер настройки: смена домена	{name} → {live}: not the main server's address — not overwritten	{name} → {live}: это не адрес главного сервера, поэтому запись не тронута
-services/domain_change.py:704	already_bot	Мастер настройки: смена домена	already the bot's	уже ведёт бот
-services/domain_change.py:704	taken_over	Мастер настройки: смена домена	taken over	бот берёт на себя
-services/domain_change.py:704	created_2	Мастер настройки: смена домена	created	создаётся
-services/domain_change.py:706	record_bot_proxied_false_ttl_60	Мастер настройки: смена домена	A record (the bot's, {purpose}): {name} → {main} ({verb}, proxied=false, TTL 60)	A-запись бота ({purpose}): {name} → {main} ({verb}, без прокси Cloudflare, TTL 60)
-services/domain_change.py:711	record_cannot_read	Мастер настройки: смена домена	the A record of {name} cannot be read	A-запись {name} не прочиталась
-services/domain_change.py:716	switched_names_record	Мастер настройки: смена домена	switched names: + {name} (its A record → {main})	переключаемые имена: + {name} (A-запись → {main})
-services/domain_change.py:718	bot_has_no_cloudflare_token_dns	Мастер настройки: смена домена	the bot has no Cloudflare token — «🔐 Сертификат и DNS» → token	у бота нет токена Cloudflare — добавьте его: «🔐 Сертификат и DNS» → токен
-services/domain_change.py:722	direct_links	Мастер настройки: смена домена	direct links: {direct} → {direct_after}	прямые ссылки: {direct} → {direct_after}
-services/domain_change.py:726	relays_origin	Мастер настройки: смена домена	the relays' origin: {origin} → {origin_after}	origin-имя relay: {origin} → {origin_after}
-services/domain_change.py:737	relay_forwards_3	Мастер настройки: смена домена	relay {name}: forwards to {target_host} → {target}	relay {name}: пересылает на {target_host} → {target}
-services/domain_change.py:740	relay_agent_older_than_check_sni	Мастер настройки: смена домена	relay {name}: its agent is older than check-sni — its TLS check keeps the old name (it works in the grace); «⬆️ Обновить агент», then run «🏁 Завершить переезд» to move it	relay {name}: старый агент не умеет менять имя проверки TLS. В переходный период это не мешает; нажмите «⬆️ Обновить агент», потом «🏁 Завершить переезд»
-services/domain_change.py:744	relay_relay_check_sni_verified_tls	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI {sni} → {after} (its verified TLS check to main with the new name is the outside check)	relay {name}: RELAY_CHECK_SNI {sni} → {after} (его проверка TLS с новым именем — это и есть проверка снаружи)
-services/domain_change.py:748	relay_relay_check_sni_not_set	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI (not set) → {new} — the outside check of the new name	relay {name}: RELAY_CHECK_SNI (не был задан) → {new} — проверка нового имени снаружи
-services/domain_change.py:750	no_relay_agent_verify_cannot_check	Мастер настройки: смена домена	no relay with an agent: verify cannot check the new name from outside (the host's own TLS check only)	нет relay с агентом: новое имя проверит только сам сервер, снаружи проверить некому
-services/domain_change.py:761	record_bot	Мастер настройки: смена домена	A record (the bot's, {purpose}): {name} — {adopted}	A-запись бота ({purpose}): {name} — {adopted}
-services/domain_change.py:762	deleted_cloudflare	Мастер настройки: смена домена	deleted at Cloudflare	удаляется в Cloudflare
-services/domain_change.py:762	adopted_bot_lets_go_record_stays	Мастер настройки: смена домена	adopted: the bot lets go, the record stays	была до бота: бот перестаёт её вести, запись остаётся
-services/domain_change.py:765	relays_origin_still_old_domain_set	Мастер настройки: смена домена	the relays' origin {origin} is still on the old domain — set another one first	origin-имя relay {origin} всё ещё на старом домене. Сначала задайте другое
-services/domain_change.py:770	switched_names	Мастер настройки: смена домена	switched names: − {name}{twin}	переключаемые имена: − {name}{twin}
-services/domain_change.py:770	has_no_new_twin_there	Мастер настройки: смена домена	 (it has no new twin there)	 (нового имени вместо него там нет)
-services/domain_change.py:772	switched_names_points_spare_server_return	Мастер настройки: смена домена	switched names: {name} points at the spare server — return the names to main first	переключаемые имена: {name} указывает на запасной сервер. Сначала верните имена на main
-services/domain_change.py:775	direct_links_still_moves_them	Мастер настройки: смена домена	direct links are still on {direct} — «Добавить новый домен» moves them	прямые ссылки ещё на {direct}: их переведёт «Добавить новый домен»
-services/domain_change.py:780	relay_still_forwards_re_point_first	Мастер настройки: смена домена	relay {name} still forwards to {target_host} — re-point it first	relay {name} всё ещё пересылает на {target_host}. Сначала смените ему адрес
-services/domain_change.py:783	relay_agent_older_than_check_sni_2	Мастер настройки: смена домена	relay {name}: its agent is older than check-sni — set RELAY_CHECK_SNI={new} on the relay by hand, or its check fails once the old name is gone	relay {name}: старый агент не умеет менять имя проверки TLS. Задайте на relay RELAY_CHECK_SNI={new} вручную или обновите агент, иначе после ухода старого имени его проверка не пройдёт
-services/domain_change.py:787	relay_relay_check_sni	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI {sni} → {after}	relay {name}: RELAY_CHECK_SNI {sni} → {after}
-services/domain_change.py:797	last_days_xhttp_connection_old_sni	Мастер настройки: смена домена	the last {warn_days} days: {xhttp_old} XHTTP connection(s) with an old SNI, {subs_old} subscription(s) fetched through an old host — they stop working now	за последние {warn_days} дн.: подключений XHTTP со старым SNI — {xhttp_old}, подписок через старый адрес — {subs_old}. Теперь они перестанут работать
-services/domain_change.py:878	switched_name	Мастер настройки: смена домена	{name} → {main} ({change}, a switched name)	{name} → {main} ({change}, переключаемое имя)
-services/domain_change.py:883	dns_change	Мастер настройки: смена домена	{sum} DNS change(s){failed}	изменений в DNS: {sum}{failed}
-services/domain_change.py:883	some_failed	Мастер настройки: смена домена	, some failed	, часть не прошла
-services/domain_change.py:901	direct_links_2	Мастер настройки: смена домена	direct links: {before} → {direct}	прямые ссылки: {before} → {direct}
-services/domain_change.py:903	direct_links_3	Мастер настройки: смена домена	direct links → {direct}: {exc}	прямые ссылки → {direct}: {exc}
-services/domain_change.py:904,1088	direct_links_4	Мастер настройки: смена домена	direct links: {exc}	прямые ссылки: {exc}
-services/domain_change.py:911	relays_origin_2	Мастер настройки: смена домена	the relays' origin: {before} → {origin}	origin-имя relay: {before} → {origin}
-services/domain_change.py:924	switched_names_2	Мастер настройки: смена домена	switched names: − {name}{removed}	переключаемые имена: − {name}{removed}
-services/domain_change.py:925	already_gone	Мастер настройки: смена домена	 (already gone)	 (его уже нет)
-services/domain_change.py:946,1130	no_relay_service	Мастер настройки: смена домена	no relay service	управление relay не подключено
-services/domain_change.py:949,1133	relay_gone	Мастер настройки: смена домена	relay {name} is gone	relay {name} больше нет в боте
-services/domain_change.py:960	relay_forwards_2	Мастер настройки: смена домена	relay {name} forwards to {after} ({live})	relay {name} пересылает на {after} ({live})
-services/domain_change.py:963	relay_relay_check_sni_tls_check	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI={after}, its TLS check {tls}	relay {name}: RELAY_CHECK_SNI={after}, проверка TLS {tls}
-services/domain_change.py:964	verified_main_certificate	Мастер настройки: смена домена	verified main's certificate	подтвердила сертификат главного сервера
-services/domain_change.py:964	did_not_run_443_not_forwarded	Мастер настройки: смена домена	did not run ({tls}: 443 not forwarded)	не запускалась ({tls}: порт 443 не пересылается)
-services/domain_change.py:966	relay	Мастер настройки: смена домена	relay {name} ({what} → {after}): {key}	relay {name} ({what} → {after}): {key}
-services/domain_change.py:988	public_resolvers	Мастер настройки: смена домена	{name} → {main} for the public resolvers	{name} → {main}: публичные серверы DNS уже отвечают так
-services/domain_change.py:990	public_resolvers_answer_ttl_60_new	Мастер настройки: смена домена	{name}: the public resolvers answer {seen} (TTL 60: new names may lag)	{name}: публичные серверы DNS отвечают {seen} (TTL 60: новое имя расходится не сразу)
-services/domain_change.py:1001	no_relay_checked_new_name_from	Мастер настройки: смена домена	no relay checked the new name from outside: the host's own TLS check only	снаружи новое имя никто не проверил: была только проверка TLS на самом сервере
-services/domain_change.py:1003	checked_host_only_no_relay_new	Мастер настройки: смена домена	checked on the host only — no relay with the new SNI	проверено только на самом сервере: relay с новым SNI нет
-services/domain_change.py:1009	relay_agent_did_not_answer	Мастер настройки: смена домена	relay {name}: its agent did not answer ({key})	relay {name}: агент не ответил ({key})
-services/domain_change.py:1018	relay_check_sni_passes	Мастер настройки: смена домена	relay {name}: its check with SNI {after} passes	relay {name}: проверка с SNI {after} проходит
-services/domain_change.py:1020	relay_sni_check_exit	Мастер настройки: смена домена	relay {name}: SNI {check_sni}, check exit {rc}	relay {name}: SNI {check_sni}, проверка закончилась с кодом {rc}
-services/domain_change.py:1023	no_relay_check_passes_sni	Мастер настройки: смена домена	no relay's check passes with SNI {new}	ни на одном relay проверка с SNI {new} не проходит
-services/domain_change.py:1025	relay_verify_from_outside	Мастер настройки: смена домена	{good} relay(s) verify {new} from outside	{new} подтверждён снаружи, relay: {good}
-services/domain_change.py:1079	relay_relay_check_sni_not_set_2	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI was not set before — left at {after}	relay {name}: раньше RELAY_CHECK_SNI не был задан — оставлен {after}
-services/domain_change.py:1086	direct_links_5	Мастер настройки: смена домена	direct links	прямые ссылки
-services/domain_change.py:1142	relay_2	Мастер настройки: смена домена	relay {name}: {key}	relay {name}: {key}
-services/domain_change.py:1143	relay_3	Мастер настройки: смена домена	relay {name}	relay {name}
-services/domain_change.py:1180	exit_2	Мастер настройки: смена домена	exit {returncode}	код выхода {returncode}
-services/ip_change.py:425	accepted	Мастер настройки: смена IP	accepted by {actor_user_id}	принял {actor_user_id}
-services/ip_change.py:569	unknown_ask	Мастер настройки: смена IP	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
-services/ip_change.py:595	bot_answer_bytes_over	Мастер настройки: смена IP	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
-services/ip_change.py:642	record_bot_2	Мастер настройки: смена IP	A record (the bot's, {purpose}): {name} {old} → {new}	A-запись бота ({purpose}): {name} {old} → {new}
-services/ip_change.py:645	record_bot_not_main_address_not	Мастер настройки: смена IP	A record (the bot's, {purpose}): {name} → {content} — not main's address, not touched	A-запись бота ({purpose}): {name} → {content} — это не адрес главного сервера, не трогаем
-services/ip_change.py:651	switched_names_they_point_spare_server	Мастер настройки: смена IP	switched names ({count}): they point at the spare server, not touched; their return to main writes {new}	переключаемые имена ({count}): указывают на запасной сервер, не трогаем; при возврате на main запишется {new}
-services/ip_change.py:659	record_switched_name_could_not_read	Мастер настройки: смена IP	the A record of {name} (a switched name) could not be read — not changed	A-запись {name} (переключаемое имя) не прочиталась — не меняем
-services/ip_change.py:662	switched_names_3	Мастер настройки: смена IP	switched names: {name} {old} → {new}	переключаемые имена: {name} {old} → {new}
-services/ip_change.py:664	switched_names_already	Мастер настройки: смена IP	switched names: {name} already → {new}	переключаемые имена: {name} уже → {new}
-services/ip_change.py:666	switched_names_not_main_old_address	Мастер настройки: смена IP	switched names: {name} → {live} — not main's old address, not touched	переключаемые имена: {name} → {live} — это не старый адрес главного сервера, не трогаем
-services/ip_change.py:669	main_ipv4_set_hand	Мастер настройки: смена IP	main's IPv4 set by hand: {old} → {new}	IPv4 главного сервера, заданный вручную: {old} → {new}
-services/ip_change.py:671	bot_has_no_cloudflare_token_cannot	Мастер настройки: смена IP	the bot has no Cloudflare token: it cannot write the A records — «🔐 Сертификат и DNS» → token	у бота нет токена Cloudflare, и A-записи он не поменяет — добавьте токен: «🔐 Сертификат и DNS» → токен
-services/ip_change.py:678	direct_links_name_bot_rewrites_links	Мастер настройки: смена IP	direct links: {direct} — a name the bot rewrites; the links themselves do not change	прямые ссылки: {direct} — это имя, его запись меняет бот; сами ссылки остаются прежними
-services/ip_change.py:682	direct_links_point_bot_does_not	Мастер настройки: смена IP	direct links point at {direct} → {old}: the bot does not manage that name — change its A record to {new} by hand	прямые ссылки указывают на {direct} → {old}, а это имя ведёт не бот. Поменяйте его A-запись на {new} вручную
-services/ip_change.py:685	direct_links_not_bot_name	Мастер настройки: смена IP	direct links: {direct} → {answers} (not the bot's name)	прямые ссылки: {direct} → {answers} (имя ведёт не бот)
-services/ip_change.py:691	direct_links_carry_address_xray_public	Мастер настройки: смена IP	direct links carry the address (XRAY_PUBLIC_HOST / HYSTERIA2_HOST): every link changes — subscriptions follow by themselves, standalone keys must be re-imported («📣 Разослать «обновите ключ»» after the run; «🔗 Ссылки на DNS-имя» avoids it next time)	в прямых ссылках стоит сам адрес (XRAY_PUBLIC_HOST / HYSTERIA2_HOST), поэтому сменятся все ссылки. Подписки обновятся сами, отдельные ключи надо добавить заново: после смены нажмите «📣 Разослать «обновите ключ»». Чтобы в следующий раз обойтись без этого, есть «🔗 Ссылки на DNS-имя»
-services/ip_change.py:696	awg_configs_carry_address_awg_endpoint	Мастер настройки: смена IP	AWG configs carry the address (AWG_ENDPOINT_HOST): their owners must re-import them	в конфигах AWG стоит сам адрес (AWG_ENDPOINT_HOST): владельцам надо добавить их заново
-services/ip_change.py:700	keys_whose_links_carry_user_offered	Мастер настройки: смена IP	keys whose links carry {old}: {count} of {count2} user(s) — offered «📣 Разослать» after the run	ключей со старым адресом {old} в ссылке: {count} у {count2} польз. После смены бот предложит «📣 Разослать»
-services/ip_change.py:705	relays_agent_forward_names_re_resolve	Мастер настройки: смена IP	relays: {count} with an agent forward to names and re-resolve them within 5 min (vpn-relay-resolve.timer); verify waits for one to see the new address	relay с агентом: {count}. Они пересылают на имена и увидят новый адрес за 5 минут (vpn-relay-resolve.timer); проверка дождётся первого из них
-services/ip_change.py:708	no_relay_agent_verify_cannot_check_2	Мастер настройки: смена IP	no relay with an agent: verify cannot check from outside (the host's own checks only)	нет relay с агентом: снаружи проверить некому, будут только проверки самого сервера
-services/ip_change.py:711	relay_has_no_agent_if_forwards	Мастер настройки: смена IP	relay {name} has no agent: if it forwards to RELAY_UPSTREAM_IPV4={old}, change it on the relay	relay {name} без агента: если он пересылает на RELAY_UPSTREAM_IPV4={old}, поменяйте адрес на самом relay
-services/ip_change.py:714	relay_source_ips_cover_anomaly_detection	Мастер настройки: смена IP	relay {name}'s source IPs cover {old}: anomaly detection excludes that network — fix them on the relay's card	в IP-адреса источника relay {name} попадает {old}: поиск аномалий эту сеть пропускает. Поправьте их в карточке relay
-services/ip_change.py:716	anomaly_detection_excludes_only_relays_sourc	Мастер настройки: смена IP	anomaly detection: excludes only the relays' source IPs — main's address is in no list	поиск аномалий пропускает только IP-адреса источника relay; адреса главного сервера там нет
-services/ip_change.py:718	wan_egress	Мастер настройки: смена IP	WAN {addresses}, egress {egress}	адрес на интерфейсе {addresses}, из интернета виден {egress}
-services/ip_change.py:719	bot_sees	Мастер настройки: смена IP	the bot sees: {seen}	бот видит: {seen}
-services/ip_change.py:721	egress_probe_sees_not	Мастер настройки: смена IP	the egress probe sees {egress}, not {new}	из интернета сервер виден как {egress}, а не {new}
-services/ip_change.py:754	bot_plan_changed_since_confirmation_start	Мастер настройки: смена IP	the bot's plan changed since the confirmation — start again	после подтверждения план бота изменился. Начните заново
-services/ip_change.py:789	switched_name_2	Мастер настройки: смена IP	{name} → {new} ({change}, a switched name)	{name} → {new} ({change}, переключаемое имя)
-services/ip_change.py:795	main_ipv4_set_hand_2	Мастер настройки: смена IP	main's IPv4 set by hand → {new}	IPv4 главного сервера, заданный вручную → {new}
-services/ip_change.py:836	public_resolvers_2	Мастер настройки: смена IP	{name} → {new} for the public resolvers	{name} → {new}: публичные серверы DNS уже отвечают так
-services/ip_change.py:838	public_resolvers_still_answer	Мастер настройки: смена IP	{name}: the public resolvers still answer {seen}	{name}: публичные серверы DNS ещё отвечают {seen}
-services/ip_change.py:840	no_relay_service_not_checked_from	Мастер настройки: смена IP	no relay service: not checked from outside	управление relay не подключено: снаружи не проверено
-services/ip_change.py:841	not_checked_from_outside_no_relay	Мастер настройки: смена IP	not checked from outside (no relay service)	снаружи не проверено (управление relay не подключено)
-services/ip_change.py:845	no_relay_agent_forwards_name_moved	Мастер настройки: смена IP	no relay with an agent forwards to a name that moved: not checked from outside	ни один relay с агентом не пересылает на переехавшее имя: снаружи не проверено
-services/ip_change.py:847	host_own_checks_only_no_relay	Мастер настройки: смена IP	the host's own checks only — no relay to check from outside	только проверки самого сервера: снаружи проверить некому
-services/ip_change.py:855	agent_did_not_answer	Мастер настройки: смена IP	its agent did not answer ({key})	агент не ответил ({key})
-services/ip_change.py:866	relay_forwards_reaches_tcp	Мастер настройки: смена IP	relay {name} forwards to {new} and reaches {port}/tcp	relay {name} пересылает на {new} и достаёт порт {port}/tcp
-services/ip_change.py:868	relay_sees_reaches	Мастер настройки: смена IP	relay {name} sees {new} and reaches {port}	relay {name} видит {new} и достаёт порт {port}
-services/ip_change.py:869	forwards_resolves_reaches	Мастер настройки: смена IP	forwards to {live}, resolves {resolved}, reaches {new}:{port}: {reaches}	пересылает на {live}, в DNS видит {resolved}, доступ к {new}:{port}: {reaches}
-services/ip_change.py:870	yes		yes	—
-services/ip_change.py:870	no_3	Мастер настройки: смена IP	no	нет
-services/ip_change.py:875	relay_4	Мастер настройки: смена IP	relay {name}: {why}	relay {name}: {why}
-services/ip_change.py:877	no_relay_sees_reachable_after_min	Мастер настройки: смена IP	no relay sees {new} reachable on {port} after {relay_wait} min (was {old})	за {relay_wait} мин ни один relay не достал {new} по порту {port} (раньше был {old})
-services/ip_change.py:891	run	Мастер настройки: смена IP	run #{id}	запуск #{id}
-services/reality_rotation.py:192	key_still_store_shortid_their_links	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid} — their links would break	{count} ключей ещё со старым shortId {old_sid}: их ссылки перестанут работать
-services/reality_rotation.py:193	keys_storing_shortid	Мастер настройки: ротация REALITY	keys storing the shortId {old_sid}: {count}	ключей с shortId {old_sid}: {count}
-services/reality_rotation.py:196	shortid_grace_open_grace_first	Мастер настройки: ротация REALITY	a shortId grace is open — «Завершить переходный период» first	идёт переходный период shortId — сначала «Завершить переходный период»
-services/reality_rotation.py:198	keys_storing_shared_shortid_they_get	Мастер настройки: ротация REALITY	keys storing the shared shortId {old_sid}: {count} — they get {new_sid} (their links and subscriptions render it from there)	ключей с общим shortId {old_sid}: {count} — они получат {new_sid} (он же попадёт в их ссылки и подписки)
-services/reality_rotation.py:202	keys_their_own_managed_shortid_not	Мастер настройки: ротация REALITY	keys with their own (managed) shortId: {managed} — not touched	ключей со своим shortId: {managed} — не трогаем
-services/reality_rotation.py:203	links_imported_hand_standalone_xray_key	Мастер настройки: ротация REALITY	links imported by hand: {count} standalone xray key(s) of {owners} user(s)	ссылки, добавленные вручную: {count} отдельных ключей Xray у {owners} польз.
-services/reality_rotation.py:210	no_shortid_move	Мастер настройки: ротация REALITY	no shortId to move	переносить нечего: shortId не меняется
-services/reality_rotation.py:213	key_moved_shortid	Мастер настройки: ротация REALITY	{moved} key(s) moved to the shortId {new_sid}	ключей переведено на shortId {new_sid}: {moved}
-services/reality_rotation.py:214	key_store_shortid	Мастер настройки: ротация REALITY	{moved} key(s) store the shortId {new_sid}	ключей с shortId {new_sid}: {moved}
-services/reality_rotation.py:251	nothing_bot_check_key_alone_links	Мастер настройки: ротация REALITY	nothing of the bot's to check (the key alone: links take pbk from .env)	в боте проверять нечего: сменился только ключ, ссылки берут его из .env
-services/reality_rotation.py:254	key_still_store_shortid	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid}	ключей ещё со старым shortId {old_sid}: {count}
-services/reality_rotation.py:255	keys_store	Мастер настройки: ротация REALITY	keys {left} store {old_sid}	ключи {left}: shortId {old_sid}
-services/reality_rotation.py:256	no_key_stores_old_shortid	Мастер настройки: ротация REALITY	no key stores the old shortId{new_sid}	ключей со старым shortId не осталось{new_sid}
-services/reality_rotation.py:256	they_store	Мастер настройки: ротация REALITY	; they store {new_sid}	; у всех {new_sid}
-services/reality_rotation.py:257	no_key_stores_shortid	Мастер настройки: ротация REALITY	no key stores the shortId {old_sid}	ключей с shortId {old_sid} нет
-services/reality_rotation.py:271	key_store_shortid_again	Мастер настройки: ротация REALITY	↩️ {back} key(s) store the shortId {old_sid} again	↩️ ключей возвращено на shortId {old_sid}: {back}
-services/reality_rotation.py:287	tells_user_about_key_imported_hand	Мастер настройки: ротация REALITY	📣 «Разослать» tells {count} user(s) about {count2} key(s) imported by hand	📣 «Разослать» сообщит {count} польз. о {count2} ключах, добавленных вручную
-services/compromise.py:239	hysteria2_active_key_get_new_password	Мастер настройки: компрометация	Hysteria2: {hy2_keys} active key(s) get a new password; live sessions are kicked	Hysteria2: новый пароль у {hy2_keys} активных ключей; живые подключения оборвутся
-services/compromise.py:240	hysteria2_links_imported_hand_key_re	Мастер настройки: компрометация	Hysteria2 links imported by hand: {count} key(s) — re-import (subscriptions follow on their next refresh)	ссылки Hysteria2, добавленные вручную: {count} — их надо добавить заново (подписки обновятся сами)
-services/compromise.py:243	socks5_active_access_es_get_new	Мастер настройки: компрометация	SOCKS5: {socks5} active access(es) get a new password (the Linux user's and the link)	SOCKS5: новый пароль у {socks5} активных доступов (у пользователя Linux и в ссылке)
-services/compromise.py:244	socks5_link_old_password_stops_once	Мастер настройки: компрометация	SOCKS5: {socks5} link(s) — the old password stops at once	SOCKS5: ссылок — {socks5}, старый пароль перестанет работать сразу
-services/compromise.py:246	subscriptions_active_one_get_new_token	Мастер настройки: компрометация	subscriptions: {subs} active one(s) get a new token	подписки: новый токен у {subs} активных
-services/compromise.py:247	subscriptions_every_old_sub_url_dies	Мастер настройки: компрометация	subscriptions: every old sub-URL dies — {subs} user link(s) to import again	подписки: старые адреса перестанут работать — {subs} ссылок надо добавить заново
-services/compromise.py:249	reality_keys_store_shortid_get	Мастер настройки: компрометация	REALITY: the keys that store the shortId {old_sid} get {new_sid}	REALITY: ключи с shortId {old_sid} получат {new_sid}
-services/compromise.py:251	vless_links_imported_hand_key	Мастер настройки: компрометация	VLESS links imported by hand: {count} key(s)	ссылки VLESS, добавленные вручную: {count}
-services/compromise.py:253	totp_stored_secret_re_encrypted_new	Мастер настройки: компрометация	TOTP: {totp} stored secret(s) re-encrypted with the new key	TOTP: перешифруется новым ключом секретов: {totp}
-services/compromise.py:261	totp_not_wired_bot	Мастер настройки: компрометация	TOTP is not wired in this bot	TOTP в этом боте не подключён
-services/compromise.py:263	totp_secret_re_encrypted	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted	перешифровано секретов TOTP: {done} из {total}
-services/compromise.py:264	totp_secret_re_encrypted_new_key	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted with the new key	перешифровано новым ключом секретов TOTP: {done} из {total}
-services/compromise.py:281	reality_no_shortid_move	Мастер настройки: компрометация	REALITY: no shortId to move	REALITY: shortId не меняется
-services/compromise.py:294	subscription	Мастер настройки: компрометация	subscription #{id}: {name}	подписка #{id}: {name}
-services/compromise.py:301	nothing	Мастер настройки: компрометация	nothing	ничего
-services/compromise.py:302	rotated_2	Мастер настройки: компрометация	{k}: {v} rotated	{k}: сменено {v}
-services/compromise.py:305	rotated_failed	Мастер настройки: компрометация	rotated {text}; failed: {failures}	сменено: {text}; не удалось: {failures}
-services/compromise.py:306	rotated_3	Мастер настройки: компрометация	rotated {text}	сменено: {text}
-services/compromise.py:311	not_wired_bot	Мастер настройки: компрометация	{kind}: not wired in this bot	{kind}: в этом боте не подключено
-services/compromise.py:328	totp_secret_do_not_decrypt_key	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt with the key file	секретов TOTP не открывается ключом из файла: {count}
-services/compromise.py:329	totp_secret_do_not_decrypt	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt	секретов TOTP не открывается: {count}
-services/compromise.py:330	every_totp_secret_decrypts_new_key	Мастер настройки: компрометация	every TOTP secret decrypts with the new key	все секреты TOTP открываются новым ключом
-services/compromise.py:333	user_tell	Мастер настройки: компрометация	{users} user(s) to tell («📣 Разослать»)	сообщить надо {users} польз. («📣 Разослать»)
-services/compromise.py:341	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
+services/domain_change.py:536	unknown_ask	Мастер настройки: смена домена	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
+services/domain_change.py:561	bot_answer_bytes_over	Мастер настройки: смена домена	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
+services/domain_change.py:634	dns_names_point_spare_server_return	Мастер настройки: смена домена	the DNS names point at the spare server — return them to main first	имена DNS указывают на запасной сервер. Сначала верните их на main
+services/domain_change.py:646	relay_has_no_agent_if_relay	Мастер настройки: смена домена	relay {name} has no agent: if its RELAY_CHECK_SNI or upstream name is under {old}, change it on the relay	relay {name} без агента: если его RELAY_CHECK_SNI или имя главного сервера в домене {old}, поменяйте их на самом relay
+services/domain_change.py:649	relay_own_host_under_record_not	Мастер настройки: смена домена	relay {name}'s own host {host} is under {old}: its A record is not the bot's — its keys keep working while the name resolves	хост relay {name} ({host}) — в домене {old}, а его A-запись ведёт не бот: ключи работают, пока имя находится в DNS
+services/domain_change.py:655	standalone_keys_direct_relay_user_carry	Мастер настройки: смена домена	standalone keys (direct and relay): {count} of {owners} user(s) carry the SNI {old} — they keep working in the grace; «📣 Разослать «обновите ключ»» before «🏁 Завершить переезд»	отдельные ключи (прямые и через relay): {count} шт. у {owners} польз. со старым SNI {old}. В переходный период они работают; перед «🏁 Завершить переезд» нажмите «📣 Разослать «обновите ключ»»
+services/domain_change.py:662	standalone_key_user_were_issued_before	Мастер настройки: смена домена	{count} standalone key(s) of {count2} user(s) were issued before the grace: their links carry {old} and stop working now	{count} отдельных ключей у {count2} польз. выданы до переезда: в их ссылках {old}, и они перестанут работать
+services/domain_change.py:665	subscriptions_their_links_take_new_sni	Мастер настройки: смена домена	subscriptions: their links take the new SNI on the next refresh; the subscription URL's host stays {old} in the clients that imported it — counted on the screen	подписки: ссылки получат новый SNI при следующем обновлении; адрес самой подписки у тех, кто её уже добавил, остаётся {old} — их число на экране
+services/domain_change.py:682	main_server_ipv4_unknown_set_settings	Мастер настройки: смена домена	the main server's IPv4 is unknown (set it in the settings of the DNS names)	неизвестен IPv4 главного сервера: задайте его в настройках DNS-имён
+services/domain_change.py:701	record_cannot_read_bot_token	Мастер настройки: смена домена	the A record of {name} cannot be read — is {zone} the bot's token's?	A-запись {name} не прочиталась. Проверьте, что токен бота видит зону {zone}
+services/domain_change.py:703,714	not_main_server_address_not_overwritten	Мастер настройки: смена домена	{name} → {live}: not the main server's address — not overwritten	{name} → {live}: это не адрес главного сервера, поэтому запись не тронута
+services/domain_change.py:705	already_bot	Мастер настройки: смена домена	already the bot's	уже ведёт бот
+services/domain_change.py:705	taken_over	Мастер настройки: смена домена	taken over	бот берёт на себя
+services/domain_change.py:705	created_2	Мастер настройки: смена домена	created	создаётся
+services/domain_change.py:707	record_bot_proxied_false_ttl_60	Мастер настройки: смена домена	A record (the bot's, {purpose}): {name} → {main} ({verb}, proxied=false, TTL 60)	A-запись бота ({purpose}): {name} → {main} ({verb}, без прокси Cloudflare, TTL 60)
+services/domain_change.py:712	record_cannot_read	Мастер настройки: смена домена	the A record of {name} cannot be read	A-запись {name} не прочиталась
+services/domain_change.py:717	switched_names_record	Мастер настройки: смена домена	switched names: + {name} (its A record → {main})	переключаемые имена: + {name} (A-запись → {main})
+services/domain_change.py:719	bot_has_no_cloudflare_token_dns	Мастер настройки: смена домена	the bot has no Cloudflare token — «🔐 Сертификат и DNS» → token	у бота нет токена Cloudflare — добавьте его: «🔐 Сертификат и DNS» → токен
+services/domain_change.py:723	direct_links	Мастер настройки: смена домена	direct links: {direct} → {direct_after}	прямые ссылки: {direct} → {direct_after}
+services/domain_change.py:727	relays_origin	Мастер настройки: смена домена	the relays' origin: {origin} → {origin_after}	origin-имя relay: {origin} → {origin_after}
+services/domain_change.py:738	relay_forwards_3	Мастер настройки: смена домена	relay {name}: forwards to {target_host} → {target}	relay {name}: пересылает на {target_host} → {target}
+services/domain_change.py:741	relay_agent_older_than_check_sni	Мастер настройки: смена домена	relay {name}: its agent is older than check-sni — its TLS check keeps the old name (it works in the grace); «⬆️ Обновить агент», then run «🏁 Завершить переезд» to move it	relay {name}: старый агент не умеет менять имя проверки TLS. В переходный период это не мешает; нажмите «⬆️ Обновить агент», потом «🏁 Завершить переезд»
+services/domain_change.py:745	relay_relay_check_sni_verified_tls	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI {sni} → {after} (its verified TLS check to main with the new name is the outside check)	relay {name}: RELAY_CHECK_SNI {sni} → {after} (его проверка TLS с новым именем — это и есть проверка снаружи)
+services/domain_change.py:749	relay_relay_check_sni_not_set	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI (not set) → {new} — the outside check of the new name	relay {name}: RELAY_CHECK_SNI (не был задан) → {new} — проверка нового имени снаружи
+services/domain_change.py:751	no_relay_agent_verify_cannot_check	Мастер настройки: смена домена	no relay with an agent: verify cannot check the new name from outside (the host's own TLS check only)	нет relay с агентом: новое имя проверит только сам сервер, снаружи проверить некому
+services/domain_change.py:762	record_bot	Мастер настройки: смена домена	A record (the bot's, {purpose}): {name} — {adopted}	A-запись бота ({purpose}): {name} — {adopted}
+services/domain_change.py:763	deleted_cloudflare	Мастер настройки: смена домена	deleted at Cloudflare	удаляется в Cloudflare
+services/domain_change.py:763	adopted_bot_lets_go_record_stays	Мастер настройки: смена домена	adopted: the bot lets go, the record stays	была до бота: бот перестаёт её вести, запись остаётся
+services/domain_change.py:766	relays_origin_still_old_domain_set	Мастер настройки: смена домена	the relays' origin {origin} is still on the old domain — set another one first	origin-имя relay {origin} всё ещё на старом домене. Сначала задайте другое
+services/domain_change.py:771	switched_names	Мастер настройки: смена домена	switched names: − {name}{twin}	переключаемые имена: − {name}{twin}
+services/domain_change.py:771	has_no_new_twin_there	Мастер настройки: смена домена	 (it has no new twin there)	 (нового имени вместо него там нет)
+services/domain_change.py:773	switched_names_points_spare_server_return	Мастер настройки: смена домена	switched names: {name} points at the spare server — return the names to main first	переключаемые имена: {name} указывает на запасной сервер. Сначала верните имена на main
+services/domain_change.py:776	direct_links_still_moves_them	Мастер настройки: смена домена	direct links are still on {direct} — «Добавить новый домен» moves them	прямые ссылки ещё на {direct}: их переведёт «Добавить новый домен»
+services/domain_change.py:781	relay_still_forwards_re_point_first	Мастер настройки: смена домена	relay {name} still forwards to {target_host} — re-point it first	relay {name} всё ещё пересылает на {target_host}. Сначала смените ему адрес
+services/domain_change.py:784	relay_agent_older_than_check_sni_2	Мастер настройки: смена домена	relay {name}: its agent is older than check-sni — set RELAY_CHECK_SNI={new} on the relay by hand, or its check fails once the old name is gone	relay {name}: старый агент не умеет менять имя проверки TLS. Задайте на relay RELAY_CHECK_SNI={new} вручную или обновите агент, иначе после ухода старого имени его проверка не пройдёт
+services/domain_change.py:788	relay_relay_check_sni	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI {sni} → {after}	relay {name}: RELAY_CHECK_SNI {sni} → {after}
+services/domain_change.py:798	last_days_xhttp_connection_old_sni	Мастер настройки: смена домена	the last {warn_days} days: {xhttp_old} XHTTP connection(s) with an old SNI, {subs_old} subscription(s) fetched through an old host — they stop working now	за последние {warn_days} дн.: подключений XHTTP со старым SNI — {xhttp_old}, подписок через старый адрес — {subs_old}. Теперь они перестанут работать
+services/domain_change.py:879	switched_name	Мастер настройки: смена домена	{name} → {main} ({change}, a switched name)	{name} → {main} ({change}, переключаемое имя)
+services/domain_change.py:884	dns_change	Мастер настройки: смена домена	{sum} DNS change(s){failed}	изменений в DNS: {sum}{failed}
+services/domain_change.py:884	some_failed	Мастер настройки: смена домена	, some failed	, часть не прошла
+services/domain_change.py:902	direct_links_2	Мастер настройки: смена домена	direct links: {before} → {direct}	прямые ссылки: {before} → {direct}
+services/domain_change.py:904	direct_links_3	Мастер настройки: смена домена	direct links → {direct}: {exc}	прямые ссылки → {direct}: {exc}
+services/domain_change.py:905,1089	direct_links_4	Мастер настройки: смена домена	direct links: {exc}	прямые ссылки: {exc}
+services/domain_change.py:912	relays_origin_2	Мастер настройки: смена домена	the relays' origin: {before} → {origin}	origin-имя relay: {before} → {origin}
+services/domain_change.py:925	switched_names_2	Мастер настройки: смена домена	switched names: − {name}{removed}	переключаемые имена: − {name}{removed}
+services/domain_change.py:926	already_gone	Мастер настройки: смена домена	 (already gone)	 (его уже нет)
+services/domain_change.py:947,1131	no_relay_service	Мастер настройки: смена домена	no relay service	управление relay не подключено
+services/domain_change.py:950,1134	relay_gone	Мастер настройки: смена домена	relay {name} is gone	relay {name} больше нет в боте
+services/domain_change.py:961	relay_forwards_2	Мастер настройки: смена домена	relay {name} forwards to {after} ({live})	relay {name} пересылает на {after} ({live})
+services/domain_change.py:964	relay_relay_check_sni_tls_check	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI={after}, its TLS check {tls}	relay {name}: RELAY_CHECK_SNI={after}, проверка TLS {tls}
+services/domain_change.py:965	verified_main_certificate	Мастер настройки: смена домена	verified main's certificate	подтвердила сертификат главного сервера
+services/domain_change.py:965	did_not_run_443_not_forwarded	Мастер настройки: смена домена	did not run ({tls}: 443 not forwarded)	не запускалась ({tls}: порт 443 не пересылается)
+services/domain_change.py:967	relay	Мастер настройки: смена домена	relay {name} ({what} → {after}): {key}	relay {name} ({what} → {after}): {key}
+services/domain_change.py:989	public_resolvers	Мастер настройки: смена домена	{name} → {main} for the public resolvers	{name} → {main}: публичные серверы DNS уже отвечают так
+services/domain_change.py:991	public_resolvers_answer_ttl_60_new	Мастер настройки: смена домена	{name}: the public resolvers answer {seen} (TTL 60: new names may lag)	{name}: публичные серверы DNS отвечают {seen} (TTL 60: новое имя расходится не сразу)
+services/domain_change.py:1002	no_relay_checked_new_name_from	Мастер настройки: смена домена	no relay checked the new name from outside: the host's own TLS check only	снаружи новое имя никто не проверил: была только проверка TLS на самом сервере
+services/domain_change.py:1004	checked_host_only_no_relay_new	Мастер настройки: смена домена	checked on the host only — no relay with the new SNI	проверено только на самом сервере: relay с новым SNI нет
+services/domain_change.py:1010	relay_agent_did_not_answer	Мастер настройки: смена домена	relay {name}: its agent did not answer ({key})	relay {name}: агент не ответил ({key})
+services/domain_change.py:1019	relay_check_sni_passes	Мастер настройки: смена домена	relay {name}: its check with SNI {after} passes	relay {name}: проверка с SNI {after} проходит
+services/domain_change.py:1021	relay_sni_check_exit	Мастер настройки: смена домена	relay {name}: SNI {check_sni}, check exit {rc}	relay {name}: SNI {check_sni}, проверка закончилась с кодом {rc}
+services/domain_change.py:1024	no_relay_check_passes_sni	Мастер настройки: смена домена	no relay's check passes with SNI {new}	ни на одном relay проверка с SNI {new} не проходит
+services/domain_change.py:1026	relay_verify_from_outside	Мастер настройки: смена домена	{good} relay(s) verify {new} from outside	{new} подтверждён снаружи, relay: {good}
+services/domain_change.py:1080	relay_relay_check_sni_not_set_2	Мастер настройки: смена домена	relay {name}: RELAY_CHECK_SNI was not set before — left at {after}	relay {name}: раньше RELAY_CHECK_SNI не был задан — оставлен {after}
+services/domain_change.py:1087	direct_links_5	Мастер настройки: смена домена	direct links	прямые ссылки
+services/domain_change.py:1143	relay_2	Мастер настройки: смена домена	relay {name}: {key}	relay {name}: {key}
+services/domain_change.py:1144	relay_3	Мастер настройки: смена домена	relay {name}	relay {name}
+services/domain_change.py:1181	exit_2	Мастер настройки: смена домена	exit {returncode}	код выхода {returncode}
+services/ip_change.py:426	accepted	Мастер настройки: смена IP	accepted by {actor_user_id}	принял {actor_user_id}
+services/ip_change.py:570	unknown_ask	Мастер настройки: смена IP	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
+services/ip_change.py:596	bot_answer_bytes_over	Мастер настройки: смена IP	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
+services/ip_change.py:643	record_bot_2	Мастер настройки: смена IP	A record (the bot's, {purpose}): {name} {old} → {new}	A-запись бота ({purpose}): {name} {old} → {new}
+services/ip_change.py:646	record_bot_not_main_address_not	Мастер настройки: смена IP	A record (the bot's, {purpose}): {name} → {content} — not main's address, not touched	A-запись бота ({purpose}): {name} → {content} — это не адрес главного сервера, не трогаем
+services/ip_change.py:652	switched_names_they_point_spare_server	Мастер настройки: смена IP	switched names ({count}): they point at the spare server, not touched; their return to main writes {new}	переключаемые имена ({count}): указывают на запасной сервер, не трогаем; при возврате на main запишется {new}
+services/ip_change.py:660	record_switched_name_could_not_read	Мастер настройки: смена IP	the A record of {name} (a switched name) could not be read — not changed	A-запись {name} (переключаемое имя) не прочиталась — не меняем
+services/ip_change.py:663	switched_names_3	Мастер настройки: смена IP	switched names: {name} {old} → {new}	переключаемые имена: {name} {old} → {new}
+services/ip_change.py:665	switched_names_already	Мастер настройки: смена IP	switched names: {name} already → {new}	переключаемые имена: {name} уже → {new}
+services/ip_change.py:667	switched_names_not_main_old_address	Мастер настройки: смена IP	switched names: {name} → {live} — not main's old address, not touched	переключаемые имена: {name} → {live} — это не старый адрес главного сервера, не трогаем
+services/ip_change.py:670	main_ipv4_set_hand	Мастер настройки: смена IP	main's IPv4 set by hand: {old} → {new}	IPv4 главного сервера, заданный вручную: {old} → {new}
+services/ip_change.py:672	bot_has_no_cloudflare_token_cannot	Мастер настройки: смена IP	the bot has no Cloudflare token: it cannot write the A records — «🔐 Сертификат и DNS» → token	у бота нет токена Cloudflare, и A-записи он не поменяет — добавьте токен: «🔐 Сертификат и DNS» → токен
+services/ip_change.py:679	direct_links_name_bot_rewrites_links	Мастер настройки: смена IP	direct links: {direct} — a name the bot rewrites; the links themselves do not change	прямые ссылки: {direct} — это имя, его запись меняет бот; сами ссылки остаются прежними
+services/ip_change.py:683	direct_links_point_bot_does_not	Мастер настройки: смена IP	direct links point at {direct} → {old}: the bot does not manage that name — change its A record to {new} by hand	прямые ссылки указывают на {direct} → {old}, а это имя ведёт не бот. Поменяйте его A-запись на {new} вручную
+services/ip_change.py:686	direct_links_not_bot_name	Мастер настройки: смена IP	direct links: {direct} → {answers} (not the bot's name)	прямые ссылки: {direct} → {answers} (имя ведёт не бот)
+services/ip_change.py:692	direct_links_carry_address_xray_public	Мастер настройки: смена IP	direct links carry the address (XRAY_PUBLIC_HOST / HYSTERIA2_HOST): every link changes — subscriptions follow by themselves, standalone keys must be re-imported («📣 Разослать «обновите ключ»» after the run; «🔗 Ссылки на DNS-имя» avoids it next time)	в прямых ссылках стоит сам адрес (XRAY_PUBLIC_HOST / HYSTERIA2_HOST), поэтому сменятся все ссылки. Подписки обновятся сами, отдельные ключи надо добавить заново: после смены нажмите «📣 Разослать «обновите ключ»». Чтобы в следующий раз обойтись без этого, есть «🔗 Ссылки на DNS-имя»
+services/ip_change.py:697	awg_configs_carry_address_awg_endpoint	Мастер настройки: смена IP	AWG configs carry the address (AWG_ENDPOINT_HOST): their owners must re-import them	в конфигах AWG стоит сам адрес (AWG_ENDPOINT_HOST): владельцам надо добавить их заново
+services/ip_change.py:701	keys_whose_links_carry_user_offered	Мастер настройки: смена IP	keys whose links carry {old}: {count} of {count2} user(s) — offered «📣 Разослать» after the run	ключей со старым адресом {old} в ссылке: {count} у {count2} польз. После смены бот предложит «📣 Разослать»
+services/ip_change.py:706	relays_agent_forward_names_re_resolve	Мастер настройки: смена IP	relays: {count} with an agent forward to names and re-resolve them within 5 min (vpn-relay-resolve.timer); verify waits for one to see the new address	relay с агентом: {count}. Они пересылают на имена и увидят новый адрес за 5 минут (vpn-relay-resolve.timer); проверка дождётся первого из них
+services/ip_change.py:709	no_relay_agent_verify_cannot_check_2	Мастер настройки: смена IP	no relay with an agent: verify cannot check from outside (the host's own checks only)	нет relay с агентом: снаружи проверить некому, будут только проверки самого сервера
+services/ip_change.py:712	relay_has_no_agent_if_forwards	Мастер настройки: смена IP	relay {name} has no agent: if it forwards to RELAY_UPSTREAM_IPV4={old}, change it on the relay	relay {name} без агента: если он пересылает на RELAY_UPSTREAM_IPV4={old}, поменяйте адрес на самом relay
+services/ip_change.py:715	relay_source_ips_cover_anomaly_detection	Мастер настройки: смена IP	relay {name}'s source IPs cover {old}: anomaly detection excludes that network — fix them on the relay's card	в IP-адреса источника relay {name} попадает {old}: поиск аномалий эту сеть пропускает. Поправьте их в карточке relay
+services/ip_change.py:717	anomaly_detection_excludes_only_relays_sourc	Мастер настройки: смена IP	anomaly detection: excludes only the relays' source IPs — main's address is in no list	поиск аномалий пропускает только IP-адреса источника relay; адреса главного сервера там нет
+services/ip_change.py:719	wan_egress	Мастер настройки: смена IP	WAN {addresses}, egress {egress}	адрес на интерфейсе {addresses}, из интернета виден {egress}
+services/ip_change.py:720	bot_sees	Мастер настройки: смена IP	the bot sees: {seen}	бот видит: {seen}
+services/ip_change.py:722	egress_probe_sees_not	Мастер настройки: смена IP	the egress probe sees {egress}, not {new}	из интернета сервер виден как {egress}, а не {new}
+services/ip_change.py:755	bot_plan_changed_since_confirmation_start	Мастер настройки: смена IP	the bot's plan changed since the confirmation — start again	после подтверждения план бота изменился. Начните заново
+services/ip_change.py:790	switched_name_2	Мастер настройки: смена IP	{name} → {new} ({change}, a switched name)	{name} → {new} ({change}, переключаемое имя)
+services/ip_change.py:796	main_ipv4_set_hand_2	Мастер настройки: смена IP	main's IPv4 set by hand → {new}	IPv4 главного сервера, заданный вручную → {new}
+services/ip_change.py:837	public_resolvers_2	Мастер настройки: смена IP	{name} → {new} for the public resolvers	{name} → {new}: публичные серверы DNS уже отвечают так
+services/ip_change.py:839	public_resolvers_still_answer	Мастер настройки: смена IP	{name}: the public resolvers still answer {seen}	{name}: публичные серверы DNS ещё отвечают {seen}
+services/ip_change.py:841	no_relay_service_not_checked_from	Мастер настройки: смена IP	no relay service: not checked from outside	управление relay не подключено: снаружи не проверено
+services/ip_change.py:842	not_checked_from_outside_no_relay	Мастер настройки: смена IP	not checked from outside (no relay service)	снаружи не проверено (управление relay не подключено)
+services/ip_change.py:846	no_relay_agent_forwards_name_moved	Мастер настройки: смена IP	no relay with an agent forwards to a name that moved: not checked from outside	ни один relay с агентом не пересылает на переехавшее имя: снаружи не проверено
+services/ip_change.py:848	host_own_checks_only_no_relay	Мастер настройки: смена IP	the host's own checks only — no relay to check from outside	только проверки самого сервера: снаружи проверить некому
+services/ip_change.py:856	agent_did_not_answer	Мастер настройки: смена IP	its agent did not answer ({key})	агент не ответил ({key})
+services/ip_change.py:867	relay_forwards_reaches_tcp	Мастер настройки: смена IP	relay {name} forwards to {new} and reaches {port}/tcp	relay {name} пересылает на {new} и достаёт порт {port}/tcp
+services/ip_change.py:869	relay_sees_reaches	Мастер настройки: смена IP	relay {name} sees {new} and reaches {port}	relay {name} видит {new} и достаёт порт {port}
+services/ip_change.py:870	forwards_resolves_reaches	Мастер настройки: смена IP	forwards to {live}, resolves {resolved}, reaches {new}:{port}: {reaches}	пересылает на {live}, в DNS видит {resolved}, доступ к {new}:{port}: {reaches}
+services/ip_change.py:871	yes		yes	—
+services/ip_change.py:871	no_3	Мастер настройки: смена IP	no	нет
+services/ip_change.py:876	relay_4	Мастер настройки: смена IP	relay {name}: {why}	relay {name}: {why}
+services/ip_change.py:878	no_relay_sees_reachable_after_min	Мастер настройки: смена IP	no relay sees {new} reachable on {port} after {relay_wait} min (was {old})	за {relay_wait} мин ни один relay не достал {new} по порту {port} (раньше был {old})
+services/ip_change.py:892	run	Мастер настройки: смена IP	run #{id}	запуск #{id}
+services/reality_rotation.py:193	key_still_store_shortid_their_links	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid} — their links would break	{count} ключей ещё со старым shortId {old_sid}: их ссылки перестанут работать
+services/reality_rotation.py:194	keys_storing_shortid	Мастер настройки: ротация REALITY	keys storing the shortId {old_sid}: {count}	ключей с shortId {old_sid}: {count}
+services/reality_rotation.py:197	shortid_grace_open_grace_first	Мастер настройки: ротация REALITY	a shortId grace is open — «Завершить переходный период» first	идёт переходный период shortId — сначала «Завершить переходный период»
+services/reality_rotation.py:199	keys_storing_shared_shortid_they_get	Мастер настройки: ротация REALITY	keys storing the shared shortId {old_sid}: {count} — they get {new_sid} (their links and subscriptions render it from there)	ключей с общим shortId {old_sid}: {count} — они получат {new_sid} (он же попадёт в их ссылки и подписки)
+services/reality_rotation.py:203	keys_their_own_managed_shortid_not	Мастер настройки: ротация REALITY	keys with their own (managed) shortId: {managed} — not touched	ключей со своим shortId: {managed} — не трогаем
+services/reality_rotation.py:204	links_imported_hand_standalone_xray_key	Мастер настройки: ротация REALITY	links imported by hand: {count} standalone xray key(s) of {owners} user(s)	ссылки, добавленные вручную: {count} отдельных ключей Xray у {owners} польз.
+services/reality_rotation.py:211	no_shortid_move	Мастер настройки: ротация REALITY	no shortId to move	переносить нечего: shortId не меняется
+services/reality_rotation.py:214	key_moved_shortid	Мастер настройки: ротация REALITY	{moved} key(s) moved to the shortId {new_sid}	ключей переведено на shortId {new_sid}: {moved}
+services/reality_rotation.py:215	key_store_shortid	Мастер настройки: ротация REALITY	{moved} key(s) store the shortId {new_sid}	ключей с shortId {new_sid}: {moved}
+services/reality_rotation.py:252	nothing_bot_check_key_alone_links	Мастер настройки: ротация REALITY	nothing of the bot's to check (the key alone: links take pbk from .env)	в боте проверять нечего: сменился только ключ, ссылки берут его из .env
+services/reality_rotation.py:255	key_still_store_shortid	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid}	ключей ещё со старым shortId {old_sid}: {count}
+services/reality_rotation.py:256	keys_store	Мастер настройки: ротация REALITY	keys {left} store {old_sid}	ключи {left}: shortId {old_sid}
+services/reality_rotation.py:257	no_key_stores_old_shortid	Мастер настройки: ротация REALITY	no key stores the old shortId{new_sid}	ключей со старым shortId не осталось{new_sid}
+services/reality_rotation.py:257	they_store	Мастер настройки: ротация REALITY	; they store {new_sid}	; у всех {new_sid}
+services/reality_rotation.py:258	no_key_stores_shortid	Мастер настройки: ротация REALITY	no key stores the shortId {old_sid}	ключей с shortId {old_sid} нет
+services/reality_rotation.py:272	key_store_shortid_again	Мастер настройки: ротация REALITY	↩️ {back} key(s) store the shortId {old_sid} again	↩️ ключей возвращено на shortId {old_sid}: {back}
+services/reality_rotation.py:288	tells_user_about_key_imported_hand	Мастер настройки: ротация REALITY	📣 «Разослать» tells {count} user(s) about {count2} key(s) imported by hand	📣 «Разослать» сообщит {count} польз. о {count2} ключах, добавленных вручную
+services/compromise.py:240	hysteria2_active_key_get_new_password	Мастер настройки: компрометация	Hysteria2: {hy2_keys} active key(s) get a new password; live sessions are kicked	Hysteria2: новый пароль у {hy2_keys} активных ключей; живые подключения оборвутся
+services/compromise.py:241	hysteria2_links_imported_hand_key_re	Мастер настройки: компрометация	Hysteria2 links imported by hand: {count} key(s) — re-import (subscriptions follow on their next refresh)	ссылки Hysteria2, добавленные вручную: {count} — их надо добавить заново (подписки обновятся сами)
+services/compromise.py:244	socks5_active_access_es_get_new	Мастер настройки: компрометация	SOCKS5: {socks5} active access(es) get a new password (the Linux user's and the link)	SOCKS5: новый пароль у {socks5} активных доступов (у пользователя Linux и в ссылке)
+services/compromise.py:245	socks5_link_old_password_stops_once	Мастер настройки: компрометация	SOCKS5: {socks5} link(s) — the old password stops at once	SOCKS5: ссылок — {socks5}, старый пароль перестанет работать сразу
+services/compromise.py:247	subscriptions_active_one_get_new_token	Мастер настройки: компрометация	subscriptions: {subs} active one(s) get a new token	подписки: новый токен у {subs} активных
+services/compromise.py:248	subscriptions_every_old_sub_url_dies	Мастер настройки: компрометация	subscriptions: every old sub-URL dies — {subs} user link(s) to import again	подписки: старые адреса перестанут работать — {subs} ссылок надо добавить заново
+services/compromise.py:250	reality_keys_store_shortid_get	Мастер настройки: компрометация	REALITY: the keys that store the shortId {old_sid} get {new_sid}	REALITY: ключи с shortId {old_sid} получат {new_sid}
+services/compromise.py:252	vless_links_imported_hand_key	Мастер настройки: компрометация	VLESS links imported by hand: {count} key(s)	ссылки VLESS, добавленные вручную: {count}
+services/compromise.py:254	totp_stored_secret_re_encrypted_new	Мастер настройки: компрометация	TOTP: {totp} stored secret(s) re-encrypted with the new key	TOTP: перешифруется новым ключом секретов: {totp}
+services/compromise.py:262	totp_not_wired_bot	Мастер настройки: компрометация	TOTP is not wired in this bot	TOTP в этом боте не подключён
+services/compromise.py:264	totp_secret_re_encrypted	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted	перешифровано секретов TOTP: {done} из {total}
+services/compromise.py:265	totp_secret_re_encrypted_new_key	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted with the new key	перешифровано новым ключом секретов TOTP: {done} из {total}
+services/compromise.py:282	reality_no_shortid_move	Мастер настройки: компрометация	REALITY: no shortId to move	REALITY: shortId не меняется
+services/compromise.py:295	subscription	Мастер настройки: компрометация	subscription #{id}: {name}	подписка #{id}: {name}
+services/compromise.py:302	nothing	Мастер настройки: компрометация	nothing	ничего
+services/compromise.py:303	rotated_2	Мастер настройки: компрометация	{k}: {v} rotated	{k}: сменено {v}
+services/compromise.py:306	rotated_failed	Мастер настройки: компрометация	rotated {text}; failed: {failures}	сменено: {text}; не удалось: {failures}
+services/compromise.py:307	rotated_3	Мастер настройки: компрометация	rotated {text}	сменено: {text}
+services/compromise.py:312	not_wired_bot	Мастер настройки: компрометация	{kind}: not wired in this bot	{kind}: в этом боте не подключено
+services/compromise.py:329	totp_secret_do_not_decrypt_key	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt with the key file	секретов TOTP не открывается ключом из файла: {count}
+services/compromise.py:330	totp_secret_do_not_decrypt	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt	секретов TOTP не открывается: {count}
+services/compromise.py:331	every_totp_secret_decrypts_new_key	Мастер настройки: компрометация	every TOTP secret decrypts with the new key	все секреты TOTP открываются новым ключом
+services/compromise.py:334	user_tell	Мастер настройки: компрометация	{users} user(s) to tell («📣 Разослать»)	сообщить надо {users} польз. («📣 Разослать»)
+services/compromise.py:342	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
 services/site.py:208	vpn_bot_site_status		vpn-bot-site status	—
 services/site.py:209	exit_2	Мастер настройки: сайт	exit {returncode}	код выхода {returncode}
 services/site.py:302	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
@@ -2634,47 +2634,47 @@ services/full_backup.py:752	ufw_rules_not_applied	Бэкап и восстано
 services/full_backup.py:755	ufw_rules_not_applied_2	Бэкап и восстановление	the UFW rules are not applied: {name}	правила UFW не применены: {name}
 services/packages.py:609	upgrade_unit_ended_without_verdict	«📦 Пакеты»	the upgrade's unit ended without a verdict	итог она записать не успела
 services/packages.py:1017,1088,1202	scope_4		scope: {scopes}	—
-services/relays.py:242	pending_confirm		PENDING CONFIRM	—
-services/relays.py:458	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
-services/relays.py:459	via		 via={via}	—
-services/relays.py:723	rolled_back	Карточка relay, «Обновить агент»	rolled back	всё возвращено
-services/relays.py:723	updated	Карточка relay, «Обновить агент»	updated	обновлено до
-services/relays.py:724	to_3		{word} to {release}	—
-services/relays.py:738	update_unit_ended_without_result_see	Карточка relay, «Обновить агент»	the update unit ended without a result — see journalctl -u vpn-relay-update on the relay	обновление прервалось, итог неизвестен. Причина — в журнале на relay: journalctl -u vpn-relay-update
-services/relays.py:864	hello		hello {token}	—
-services/relays.py:895	relay_update	Карточка relay, «Обновить агент»	relay update: {reason}: {message}	обновление relay: {reason}: {message}
-services/relays.py:918	does_not_answer_relay	Карточка relay, «Обновить агент»	{upstream} does not answer the relay: {stage} {error}	{upstream} не отвечает relay: {stage} {error}
-services/relays.py:918	main		main	—
-services/relays.py:957	tcp_udp		TCP {mark}, UDP {mark2}	—
-services/relays.py:958	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
-services/relays.py:1932	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
-services/relays.py:2268	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
-services/relays.py:2309	check_sni_sni		check-sni sni={name}	—
-services/relays.py:2342	failover_pin		failover-pin to={upstream}	—
-services/relays.py:2349	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
-services/relays.py:2386	probe_deep_1_targets		probe deep=1 targets=	—
-services/relays.py:2386	probe_targets		probe targets=	—
-services/relays.py:2442	pkg_check_refresh_1		pkg-check refresh=1	—
-services/relays.py:2472	owner_bot_ubuntu		owner: bot | ubuntu	—
-services/relays.py:2478	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
-services/relays.py:2506,2535	scope_3		scope: {package_scopes}	—
-services/relays.py:2510	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
-services/relays.py:2545	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
-services/relays.py:2545	repair_1		 repair=1	—
-services/relays.py:2676,2691	input_filter		input-filter on	—
-services/relays.py:2773	sshd_override_off_path		sshd-override-off path={path}	—
-services/relays.py:2787,3021,3589	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
-services/relays.py:2920,2989	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
-services/relays.py:3028	input_filter_off		input-filter off	—
-services/relays.py:3052	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
-services/relays.py:3069	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
-services/relays.py:3071	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
-services/relays.py:3080	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
-services/relays.py:3108	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
-services/relays.py:3152	ssh_port_since		ssh-port-{keep} since={since}	—
-services/relays.py:3152	keep		keep	—
-services/relays.py:3152	resume		resume	—
-services/relays.py:3172	ssh_port_set_port_2		ssh-port-set port={port}	—
+services/relays.py:243	pending_confirm		PENDING CONFIRM	—
+services/relays.py:459	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
+services/relays.py:460	via		 via={via}	—
+services/relays.py:724	rolled_back	Карточка relay, «Обновить агент»	rolled back	всё возвращено
+services/relays.py:724	updated	Карточка relay, «Обновить агент»	updated	обновлено до
+services/relays.py:725	to_3		{word} to {release}	—
+services/relays.py:739	update_unit_ended_without_result_see	Карточка relay, «Обновить агент»	the update unit ended without a result — see journalctl -u vpn-relay-update on the relay	обновление прервалось, итог неизвестен. Причина — в журнале на relay: journalctl -u vpn-relay-update
+services/relays.py:865	hello		hello {token}	—
+services/relays.py:896	relay_update	Карточка relay, «Обновить агент»	relay update: {reason}: {message}	обновление relay: {reason}: {message}
+services/relays.py:919	does_not_answer_relay	Карточка relay, «Обновить агент»	{upstream} does not answer the relay: {stage} {error}	{upstream} не отвечает relay: {stage} {error}
+services/relays.py:919	main		main	—
+services/relays.py:958	tcp_udp		TCP {mark}, UDP {mark2}	—
+services/relays.py:959	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
+services/relays.py:1942	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
+services/relays.py:2278	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
+services/relays.py:2319	check_sni_sni		check-sni sni={name}	—
+services/relays.py:2352	failover_pin		failover-pin to={upstream}	—
+services/relays.py:2359	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
+services/relays.py:2396	probe_deep_1_targets		probe deep=1 targets=	—
+services/relays.py:2396	probe_targets		probe targets=	—
+services/relays.py:2452	pkg_check_refresh_1		pkg-check refresh=1	—
+services/relays.py:2482	owner_bot_ubuntu		owner: bot | ubuntu	—
+services/relays.py:2488	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
+services/relays.py:2516,2545	scope_3		scope: {package_scopes}	—
+services/relays.py:2520	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
+services/relays.py:2555	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
+services/relays.py:2555	repair_1		 repair=1	—
+services/relays.py:2689,2704	input_filter		input-filter on	—
+services/relays.py:2786	sshd_override_off_path		sshd-override-off path={path}	—
+services/relays.py:2800,3036,3604	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
+services/relays.py:2934,3004	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
+services/relays.py:3043	input_filter_off		input-filter off	—
+services/relays.py:3067	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
+services/relays.py:3084	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
+services/relays.py:3086	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
+services/relays.py:3095	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
+services/relays.py:3123	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
+services/relays.py:3167	ssh_port_since		ssh-port-{keep} since={since}	—
+services/relays.py:3167	keep		keep	—
+services/relays.py:3167	resume		resume	—
+services/relays.py:3187	ssh_port_set_port_2		ssh-port-set port={port}	—
 services/relay_ssh.py:97	risk_0_39		(?: risk=(?:-|{pkg_label}(?:,{pkg_label}){{0,39}}))?	—
 services/relay_ssh.py:252	jump_key_open		jump key={fields} open={entries}	—
 services/relay_ssh.py:275	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
@@ -2735,14 +2735,14 @@ services/ufw.py:132	not_json_object	UFW: сообщение о смене пра
 services/ufw.py:135	state		state {state}	—
 services/ufw.py:255	cannot_read_2	UFW: сообщение о смене правил, модули, мастер	cannot read {path}: {exc}	файл {path} не читается: {exc}
 services/ufw.py:260	not_dead_man_state	UFW: сообщение о смене правил, модули, мастер	{path} is not a dead-man state: {exc}	{path} — не файл автоотката: {exc}
-services/warp_split_feeds.py:352	source_enabled_but_has_never_produced	WARP split: источники списка	source '{slug}' is enabled but has never produced a usable prefix set (no cache) — the list was left unchanged rather than applied without it	Источник «{slug}» включён, но ни разу не дал годного списка подсетей. Список оставлен как был
-services/warp_split_feeds.py:405	after_subtracting_list_came_prefixes_limit	WARP split: источники списка	after subtracting {pairs} the list came to {count} prefixes (limit {limit})	после вычитания {pairs} в списке {count} префиксов (предел {limit})
-services/warp_split_feeds.py:409	merged_list_came_prefixes_limit	WARP split: источники списка	the merged list came to {count} prefixes (limit {limit})	в общем списке {count} префиксов (предел {limit})
-services/warp_split_feeds.py:411	nothing_applied_either_raise_warp_split	WARP split: источники списка	{cause}. Nothing was applied. Either raise WARP_SPLIT_MAX_PREFIXES, or turn the subtraction off and take the base source whole.	{cause}. Ничего не применено. Поднимите WARP_SPLIT_MAX_PREFIXES или выключите вычитание, чтобы взять основной источник целиком.
-services/warp_split_feeds.py:832	there_no_change_waiting_approval	WARP split: источники списка	there is no change waiting for approval	Нет изменений, которые ждут решения
-services/warp_split_feeds.py:836	merge_no_longer_produces_list_card	WARP split: источники списка	the merge no longer produces the list this card described — nothing was applied; refresh the sources and decide again	Список уже не тот, что был в карточке. Ничего не применено: обновите источники и решите заново
-services/warp_split_feeds.py:847	merge_changed_while_approval_being_applied	WARP split: источники списка	the merge changed while the approval was being applied — nothing was written; refresh the sources and decide again	Пока изменение применялось, список поменялся. Ничего не записано: обновите источники и решите заново
-services/warp_split_feeds.py:1257	source_slug_already_exists	WARP split: источники списка	a source with slug '{slug}' already exists	Источник «{slug}» уже есть
+services/warp_split_feeds.py:353	source_enabled_but_has_never_produced	WARP split: источники списка	source '{slug}' is enabled but has never produced a usable prefix set (no cache) — the list was left unchanged rather than applied without it	Источник «{slug}» включён, но ни разу не дал годного списка подсетей. Список оставлен как был
+services/warp_split_feeds.py:406	after_subtracting_list_came_prefixes_limit	WARP split: источники списка	after subtracting {pairs} the list came to {count} prefixes (limit {limit})	после вычитания {pairs} в списке {count} префиксов (предел {limit})
+services/warp_split_feeds.py:410	merged_list_came_prefixes_limit	WARP split: источники списка	the merged list came to {count} prefixes (limit {limit})	в общем списке {count} префиксов (предел {limit})
+services/warp_split_feeds.py:412	nothing_applied_either_raise_warp_split	WARP split: источники списка	{cause}. Nothing was applied. Either raise WARP_SPLIT_MAX_PREFIXES, or turn the subtraction off and take the base source whole.	{cause}. Ничего не применено. Поднимите WARP_SPLIT_MAX_PREFIXES или выключите вычитание, чтобы взять основной источник целиком.
+services/warp_split_feeds.py:839	there_no_change_waiting_approval	WARP split: источники списка	there is no change waiting for approval	Нет изменений, которые ждут решения
+services/warp_split_feeds.py:843	merge_no_longer_produces_list_card	WARP split: источники списка	the merge no longer produces the list this card described — nothing was applied; refresh the sources and decide again	Список уже не тот, что был в карточке. Ничего не применено: обновите источники и решите заново
+services/warp_split_feeds.py:854	merge_changed_while_approval_being_applied	WARP split: источники списка	the merge changed while the approval was being applied — nothing was written; refresh the sources and decide again	Пока изменение применялось, список поменялся. Ничего не записано: обновите источники и решите заново
+services/warp_split_feeds.py:1264	source_slug_already_exists	WARP split: источники списка	a source with slug '{slug}' already exists	Источник «{slug}» уже есть
 warp/split_manager.py:431,517	no_output	WARP split: применение списка	no output	нет вывода
 warp/split_manager.py:519	state_helper_failed_rc	WARP split: применение списка	state helper '{verb}' failed (rc={returncode}): {detail}	Состояние WARP split не изменилось ({verb}, код {returncode}): {detail}
 warp/split_merge.py:108	more_than_ipv4_prefixes_one_document	WARP split: источники списка	{kind}: more than {max_feed_networks} IPv4 prefixes in one document — refused rather than built (the last good copy stays in use)	{kind}: в источнике больше {max_feed_networks} префиксов IPv4, он не принят. Работает последняя хорошая копия

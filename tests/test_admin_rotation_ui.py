@@ -147,8 +147,9 @@ async def ui(tmp_path: Path) -> Any:
 
 
 async def _drain() -> None:
-    while notice_run.SENDING:
-        await asyncio.gather(*list(notice_run.SENDING), return_exceptions=True)
+    # Once, not «while there are any»: gather() of a task that is done returns without a turn of the
+    # loop, and the callback that takes the task out of SENDING would never run.
+    await asyncio.gather(*notice_run.SENDING, return_exceptions=True)
 
 
 # ── «🔑 Ротация REALITY» ──────────────────────────────────────────────────────
