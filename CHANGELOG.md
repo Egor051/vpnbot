@@ -17,6 +17,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **One view of progress everywhere** (docs/wizard.md#progress-one-view): ✅ 🔄 ⚪ steps with a counter, and stars
+  that move by themselves every 3 s with the percentage beside them. There were three: the list of steps, «Состояние:
+  ⏳ выполняется (шаг: …)» for the packages, the self-check, the dump, the certificate, the backup, the rollback and
+  the reboot, and a line «⏳ …» that stood still or a toast over a silent screen for the relays, the failover, WARP,
+  the modules, DNS, keys, broadcasts and the reading screens. What ends within a second shows nothing in between.
+- **The packages' own steps are shown on main as on a relay**: repair, checks, the lists, installing 12/46, the
+  services, the check after.
+- **Broadcasts count their recipients while they go**, those to the keys' owners after a move of the server too.
 - **The packages tell only what is important by default, on servers that already run too**: an installation the bot
   started failed or its result is unknown, no traffic through a relay after it, a scheduled reboot skipped or
   blocked, security updates about to go back to Ubuntu or given back. «Все» brings the rest as before. A run an
@@ -27,6 +35,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A long step no longer looks hung**: the wizard's message changed only when the helper said something.
+- **A 429 or a lost network does not send the progress again as a new message**, and a late frame does not cover
+  the report. A report Telegram did not take is kept and sent when it answers.
+- **After a restart of the bot, and when a run is opened again from the menu, its progress goes on in that message.**
+- **A broadcast resumed after a restart counts from where it stopped**, not from 0.
 - **The list of updates is not told again because an installation made it shorter.**
 - **A report of a packages run that Telegram did not take is kept and sent later**, with the time it happened.
   The end of a run on a relay was lost then.
